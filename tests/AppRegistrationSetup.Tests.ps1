@@ -283,6 +283,54 @@ Describe 'App-Registration setup: three-state reporting + post-consent Graph rec
     }
 }
 
+Describe 'App-Registration setup: Fabric read-only admin API enablement (Task 7)' {
+    # Power BI/Fabric admin REST APIs used for activity-log-based Power BI Pro right-sizing
+    # are NOT Microsoft Graph permissions (Learn-verified 2026-09-01). A service principal
+    # reaches them only via (a) membership of an Entra SECURITY group and (b) the Fabric
+    # tenant setting "Service principals can access read-only admin APIs" enabled and scoped
+    # to that group -- a Fabric-admin portal action that cannot be flipped by script. STEP 9d
+    # creates/reuses the group and adds the service principal; the details file documents the
+    # remaining manual step. The app must NOT carry admin-consent Power BI application
+    # permissions -- that combination causes HTTP 401 for service-principal callers.
+
+    It 'Names the Fabric admin API security group and the exact tenant-setting name' {
+        $script:setupSource | Should -Match 'M365-LOA Fabric Admin API'
+        $script:setupSource | Should -Match 'Service principals can access read-only admin APIs'
+    }
+
+    It 'Points the customer at the Fabric admin portal tenant-settings URL' {
+        $script:setupSource | Should -Match 'admin-portal/tenantSettings'
+    }
+
+    It 'GRAPH PERMISSIONS: $graphPermissions carries no Power BI / Fabric / Tenant.Read.All entry (negative control)' {
+        # Power BI application permissions on the app registration BREAK service-principal
+        # access to these read-only admin APIs (HTTP 401), so the permission list must never
+        # gain one. Extract the array body by regex rather than eyeballing the file.
+        $gpMatch = [regex]::Match($script:setupSource, '\$graphPermissions\s*=\s*@\(\s*(?<body>.*?)\r?\n\)', [System.Text.RegularExpressions.RegexOptions]::Singleline)
+        $gpMatch.Success | Should -BeTrue
+        $gpMatch.Groups['body'].Value | Should -Not -Match '(?i)power ?bi|fabric|Tenant\.Read\.All'
+    }
+
+    It 'OUTCOME: $fabricGroupState defaults to Unverified and records Granted/Failed as observed (same three-state vocabulary as the EXO/retention roles)' {
+        $script:setupSource | Should -Match "\`$fabricGroupState\s*=\s*'Unverified'"
+        $script:setupSource | Should -Match "\`$fabricGroupState\s*=\s*'Granted'"
+        $script:setupSource | Should -Match "\`$fabricGroupState\s*=\s*'Failed'"
+    }
+
+    It 'DETAILS PATH: the details template renders the Fabric section, and it sits before Azure AD Role' {
+        $script:setupSource | Should -Match 'Fabric / Power BI read-only admin APIs \(MANUAL -- Fabric administrator\)'
+        $fabricIdx = $script:setupSource.IndexOf('Fabric / Power BI read-only admin APIs')
+        $azureRoleIdx = $script:setupSource.IndexOf('Azure AD Role:')
+        $fabricIdx | Should -BeGreaterThan 0
+        $azureRoleIdx | Should -BeGreaterThan 0
+        $fabricIdx | Should -BeLessThan $azureRoleIdx
+    }
+
+    It 'CONNECT: Connect-MgGraph requests Group.ReadWrite.All (delegated) -- without it, New-MgGroup / New-MgGroupMember / Get-MgGroupMember in STEP 9d always fail with 403, even for a Global Administrator, and the step silently degrades to the manual-only path' {
+        $script:setupSource | Should -Match 'Connect-MgGraph\s+-Scopes\s+"[^"]+"\s*,\s*"[^"]+"\s*,\s*"Group\.ReadWrite\.All"'
+    }
+}
+
 Describe 'App-Registration setup: retention collection needs no code change (chain honesty)' {
     # Guards the T2 claim that ONLY the permission grant is needed: ComplianceCollection.psm1
     # defaults RetentionPoliciesLoaded to $true and only the catch flips it false, so a

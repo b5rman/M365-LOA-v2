@@ -176,6 +176,29 @@ $retentionRoleGranted = 'Unverified'
 $exoRoleGranted = @{}
 foreach ($r in $exoRoles) { $exoRoleGranted[$r] = 'Unverified' }
 
+# ========================================================
+# FABRIC / POWER BI READ-ONLY ADMIN API GROUP (STEP 9d)
+# ========================================================
+# Power BI/Fabric admin REST APIs used for activity-log-based Power BI Pro
+# right-sizing are NOT Microsoft Graph permissions (Learn-verified 2026-09-01).
+# A service principal reaches them only by (a) membership of an Entra
+# SECURITY group and (b) the Fabric tenant setting "Service principals can
+# access read-only admin APIs" enabled and scoped to that group. That tenant
+# setting is a Fabric-admin portal action and cannot be flipped by script, so
+# STEP 9d only creates/reuses the group and adds the service principal as a
+# member -- App-Registration-Details.txt documents the remaining manual step.
+# The app must NOT carry admin-consent Power BI application permissions --
+# that combination causes HTTP 401 for service-principal callers of these
+# APIs, so $graphPermissions above stays untouched by this step.
+$fabricGroupName = "M365-LOA Fabric Admin API"
+
+# Same three-state grant-outcome vocabulary as $exoRoleGranted / $retentionRoleGranted:
+# 'Granted' (the group exists and the service principal is an observed member), 'Failed'
+# (an attempt threw or the observed membership check failed), 'Unverified' (STEP 9d was
+# skipped/declined, so the group's state was never observed this run). Default 'Unverified'
+# so a skipped step never renders a false NOT CREATED on a re-run.
+$fabricGroupState = 'Unverified'
+
 Write-Host "`n============================================================" -ForegroundColor Cyan
 Write-Host "  M365 LICENSE OPTIMIZATION AUDIT - CUSTOMER SETUP SCRIPT" -ForegroundColor Cyan
 Write-Host "  Creating Secure Auditor Access" -ForegroundColor Cyan
@@ -235,7 +258,7 @@ Write-Host "  + DLLPickle loaded (MSAL conflicts resolved)" -ForegroundColor Gre
 # Microsoft.Graph sub-modules must all be the same version.
 # A mismatch (e.g. Authentication 2.25 vs Applications 2.34) causes
 # assembly-load failures. Update all Graph modules together.
-$graphModules = @('Microsoft.Graph.Authentication', 'Microsoft.Graph.Applications', 'Microsoft.Graph.Identity.DirectoryManagement')
+$graphModules = @('Microsoft.Graph.Authentication', 'Microsoft.Graph.Applications', 'Microsoft.Graph.Identity.DirectoryManagement', 'Microsoft.Graph.Groups')
 
 foreach ($mod in $graphModules) {
     if (-not (Get-Module -ListAvailable -Name $mod)) {
@@ -274,8 +297,12 @@ Connect-ExchangeOnline -ShowBanner:$false -ErrorAction Stop
 Write-Host "  + Exchange Online connected" -ForegroundColor Green
 
 # Connect to Microsoft Graph
+# Group.ReadWrite.All (delegated) is required for STEP 9d (Fabric admin API group):
+# New-MgGroup / New-MgGroupMember / Get-MgGroupMember all need it; without it STEP 9d
+# always fails with 403, even for a Global Administrator, and silently degrades to
+# the manual-only path.
 Write-Host "  Connecting to Microsoft Graph..." -ForegroundColor White
-Connect-MgGraph -Scopes "Application.ReadWrite.All", "RoleManagement.ReadWrite.Directory" -NoWelcome
+Connect-MgGraph -Scopes "Application.ReadWrite.All", "RoleManagement.ReadWrite.Directory", "Group.ReadWrite.All" -NoWelcome
 
 $context = Get-MgContext
 if (-not $context) {
@@ -1123,6 +1150,79 @@ if ($setupRetention.Trim() -match '^[Yy]') {
 }
 
 # ========================================================
+# STEP 9d: CONFIGURE FABRIC / POWER BI READ-ONLY ADMIN API GROUP
+# ========================================================
+# See the $fabricGroupName / $fabricGroupState comment block above for the
+# facts this step is built on. A failure here must NOT abort the script --
+# the rest of the auditor package is still valid without Power BI activity
+# evidence, so this step is wrapped in its own try/catch and only prints the
+# manual remediation steps on failure.
+
+Write-Host "`n============================================================" -ForegroundColor Cyan
+Write-Host "STEP 9d: Configuring Fabric / Power BI Read-Only Admin API Group" -ForegroundColor Cyan
+Write-Host "============================================================" -ForegroundColor Cyan
+Write-Host "Creates (or reuses) the security group '$fabricGroupName' and adds" -ForegroundColor White
+Write-Host "the app's service principal as a member. A Fabric administrator must" -ForegroundColor White
+Write-Host "still enable the matching tenant setting manually (see the details file)." -ForegroundColor White
+
+$setupFabricGroup = Read-Host "`n  Create/reuse the Fabric admin API security group now? (Y/N)"
+
+if ($setupFabricGroup.Trim() -match '^[Yy]') {
+    try {
+        $fabricGroup = Get-MgGroup -Filter "displayName eq '$fabricGroupName'" -ErrorAction SilentlyContinue
+
+        if (-not $fabricGroup) {
+            Write-Host "`n  Creating security group '$fabricGroupName'..." -ForegroundColor Yellow
+            $fabricGroup = New-MgGroup -DisplayName $fabricGroupName -MailEnabled:$false -SecurityEnabled:$true -MailNickname 'M365-LOA-Fabric-Admin-API' -ErrorAction Stop
+            Write-Host "  + Security group created" -ForegroundColor Green
+        } else {
+            Write-Host "  + Security group '$fabricGroupName' already exists" -ForegroundColor Green
+        }
+
+        $fabricExistingMember = Get-MgGroupMember -GroupId $fabricGroup.Id -ErrorAction SilentlyContinue |
+            Where-Object { $_.Id -eq $servicePrincipal.Id }
+
+        if (-not $fabricExistingMember) {
+            try {
+                New-MgGroupMember -GroupId $fabricGroup.Id -DirectoryObjectId $servicePrincipal.Id -ErrorAction Stop
+                Write-Host "  + Service principal added as a member" -ForegroundColor Green
+            } catch {
+                # Tolerate an "already a member" race/report -- the verification query below
+                # is the sole arbiter of the final state, same idiom as STEP 9c's role group.
+                Write-Host "  + Service principal already a member (or add reported: $($_.Exception.Message))" -ForegroundColor Gray
+            }
+        } else {
+            Write-Host "  + Service principal already a member of the group" -ForegroundColor Green
+        }
+
+        # Verify membership -- 'Granted' is only ever an OBSERVED state, same as STEP 9c: the
+        # New-MgGroupMember catch above deliberately swallows ambiguous already-a-member
+        # errors, so this query is the sole arbiter of the final outcome.
+        $fabricVerifyMember = Get-MgGroupMember -GroupId $fabricGroup.Id -ErrorAction SilentlyContinue |
+            Where-Object { $_.Id -eq $servicePrincipal.Id }
+
+        if ($fabricVerifyMember) {
+            $fabricGroupState = 'Granted'   # OBSERVED: the group exists and the SP is a member
+            Write-Host "`n  + Fabric admin API security group configured" -ForegroundColor Green
+        } else {
+            $fabricGroupState = 'Failed'
+            Write-Host "`n  X Service principal is not a member of '$fabricGroupName' after the attempt" -ForegroundColor Red
+            Write-Host "     Add manually: New-MgGroupMember -GroupId $($fabricGroup.Id) -DirectoryObjectId $($servicePrincipal.Id)" -ForegroundColor Gray
+        }
+    } catch {
+        $fabricGroupState = 'Failed'    # OBSERVED failure -> NOT CREATED (not merely unverified)
+        Write-Host "`n  X Fabric admin API security group setup failed" -ForegroundColor Red
+        Write-Host "     Error: $($_.Exception.Message)" -ForegroundColor Gray
+        Write-Host "     Create/join manually in Entra: Groups > New group (Security) > '$fabricGroupName'," -ForegroundColor Yellow
+        Write-Host "     then add the app's service principal ($($servicePrincipal.Id)) as a member." -ForegroundColor Gray
+    }
+} else {
+    # $fabricGroupState stays 'Unverified' -- the step was declined, so the group's state was
+    # never observed; the details file will say NOT VERIFIED THIS RUN, never NOT CREATED.
+    Write-Host "`n  Skipped -- the Fabric admin API group can be created/joined manually later." -ForegroundColor Yellow
+}
+
+# ========================================================
 # STEP 10: ASSIGN AZURE AD ROLES (Security Reader)
 # ========================================================
 # OPEN QUESTION (deep-review DR-022b, decision D5, 2026-07-19): no scenario or
@@ -1244,6 +1344,16 @@ $retentionRoleLine = switch ($retentionRoleGranted) {
     default   { "    - $retentionRoleLabel [NOT VERIFIED THIS RUN -- the Purview retention step was skipped or could not be verified; if a previous setup run granted it, it is still in place. To grant manually $retentionScHint]" }
 }
 
+# Fabric / Power BI group line (STEP 9d). Rendered from the SAME three-state $fabricGroupState
+# outcome as the EXO/retention roles, following the retention line's switch idiom -- the manual
+# remediation for a NOT CREATED group is a directory action, never the Fabric tenant setting
+# itself (that step stays manual in every state, see the Fabric section of the template below).
+$fabricGroupLine = switch ($fabricGroupState) {
+    'Granted' { "[created, service principal added]" }
+    'Failed'  { "[NOT CREATED -- create it manually and add the app's service principal]" }
+    default   { "[NOT VERIFIED THIS RUN -- the Fabric admin API group step was skipped or could not be verified; if a previous setup run created it, it is still in place]" }
+}
+
 $detailsContent = @"
 # ========================================================
 # M365 License Optimization Audit - Connection Details
@@ -1281,6 +1391,17 @@ $exoRoleLines
 
   Microsoft Purview (Security & Compliance role group '$retentionRoleGroupName'):
 $retentionRoleLine
+
+  Fabric / Power BI read-only admin APIs (MANUAL -- Fabric administrator):
+    Security group '$fabricGroupName' $fabricGroupLine
+    1. Open https://app.fabric.microsoft.com/admin-portal/tenantSettings
+    2. Admin API settings > "Service principals can access read-only admin APIs" > Enabled
+    3. Apply to: Specific security groups > add '$fabricGroupName'
+    4. Apply, then wait up to 15 minutes before the auditor re-runs.
+    Without this setting the audit still runs; Power BI Pro right-sizing stays SKU-only
+    (overlap / Premium Per User). Activity-based author vs viewer detection is skipped.
+    Do NOT add Power BI application permissions to the app registration -- they break
+    service-principal access to these APIs (HTTP 401).
 
   Azure AD Role:
     - Security Reader
@@ -1326,6 +1447,7 @@ Write-Host "  1. Open App-Registration-Details.txt and fill in contact info" -Fo
 Write-Host "  2. ZIP the M365-LOA-Audit-Package folder" -ForegroundColor White
 Write-Host "  3. Send the ZIP to your auditor via secure channel" -ForegroundColor White
 Write-Host "  4. Share the certificate password SEPARATELY (phone/SMS/Teams)" -ForegroundColor White
+Write-Host "  5. As a Fabric administrator, complete the manual Fabric admin API tenant setting in App-Registration-Details.txt" -ForegroundColor White
 
 Write-Host "`n  SECURITY REMINDERS:" -ForegroundColor Yellow
 Write-Host "  - All access is READ-ONLY" -ForegroundColor Gray
