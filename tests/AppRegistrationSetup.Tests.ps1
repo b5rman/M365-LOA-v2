@@ -407,10 +407,25 @@ Describe 'App-Registration setup: Fabric read-only admin API enablement (Task 7)
         $switchMatch.Success | Should -BeTrue
         $body = $switchMatch.Groups['body'].Value
         $body | Should -Match "'Granted'\s*\{[^\r\n]*created, service principal added"
-        $body | Should -Match "'Failed'\s*\{[^\r\n]*NOT CREATED"
         $body | Should -Match 'default\s*\{[^\r\n]*NOT VERIFIED THIS RUN'
         # And the default arm must NOT assert the group was never created.
         [regex]::Match($body, 'default\s*\{(?<arm>[^\r\n]*)').Groups['arm'].Value | Should -Not -Match 'NOT CREATED'
+    }
+
+    It 'DETAILS FILE: the Failed arm renders NOT CONFIGURED and names both observed causes, never NOT CREATED' {
+        # Failed covers TWO distinct observed outcomes (see STEP 9d ~:1253/:1266): the
+        # create/add attempt itself threw, OR the group already exists and the verification
+        # read observed the service principal is NOT a member. "NOT CREATED" is false in the
+        # second case and would send a customer to create a duplicate group.
+        $switchMatch = [regex]::Match($script:setupSource, '\$fabricGroupLine\s*=\s*switch\s*\(\s*\$fabricGroupState\s*\)\s*\{(?<body>[\s\S]*?)\r?\n\}')
+        $switchMatch.Success | Should -BeTrue
+        $body = $switchMatch.Groups['body'].Value
+        $failedArm = [regex]::Match($body, "'Failed'\s*\{(?<arm>[^\r\n]*)").Groups['arm'].Value
+        $failedArm | Should -Not -BeNullOrEmpty
+        $failedArm | Should -Match 'NOT CONFIGURED'
+        $failedArm | Should -Match 'group could not be created'
+        $failedArm | Should -Match 'service principal is not a member'
+        $failedArm | Should -Not -Match 'NOT CREATED'
     }
 }
 

@@ -1639,7 +1639,10 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    Teams Unbundling (zero Teams on bundled suite)    : $E$($teamsUnbundlingSavings.ToString('N2'))  ($teamsUnbundlingCount users)")
     [void]$sb.AppendLine("    Device account / Stale Intune device reclaim     : $E$($deviceAcctSav.ToString('N2'))  ($deviceAcctCount users)")
     [void]$sb.AppendLine("    Cloud PC reclaim / downsize (dormant/low usage)  : $E$($cpcReclaimSav.ToString('N2'))  ($cpcReclaimCount users)")
-    [void]$sb.AppendLine("    Power BI Pro unused / viewer on capacity         : $E$($pbiActivitySav.ToString('N2'))  ($($pbiActivityUnused + $pbiViewerFree) users)")
+    # Union-safe count (matches the CSV row at :532): 176-PowerBiActivityRightsize emits at
+    # most one rec per user so PBI_SHELFWARE/PBI_VIEWER_FREE are exclusive today and the plain
+    # sum equals the union, but the two surfaces must never disagree if that ever changes.
+    [void]$sb.AppendLine("    Power BI Pro unused / viewer on capacity         : $E$($pbiActivitySav.ToString('N2'))  ($(& $tagCount @('PBI_SHELFWARE','PBI_VIEWER_FREE')) users)")
     [void]$sb.AppendLine("    Admin review (admin on paid productivity SKU)     : $E$($adminReviewSav.ToString('N2'))  ($adminReviewCount users)")
     [void]$sb.AppendLine("    Forwarding mailbox                                : $E$($forwardingSav.ToString('N2'))  ($forwardingCount users)")
     [void]$sb.AppendLine("    Non-human add-on (Copilot/Visio/PBI/Project)      : $E$($nonHumanAddonSav.ToString('N2'))  ($nonHumanAddonCount users)")

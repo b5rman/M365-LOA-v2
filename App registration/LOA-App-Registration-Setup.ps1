@@ -1404,7 +1404,7 @@ $retentionRoleLine = switch ($retentionRoleGranted) {
 # itself (that step stays manual in every state, see the Fabric section of the template below).
 $fabricGroupLine = switch ($fabricGroupState) {
     'Granted' { "[created, service principal added]" }
-    'Failed'  { "[NOT CREATED -- create it manually and add the app's service principal]" }
+    'Failed'  { "[NOT CONFIGURED -- the group could not be created, or the app's service principal is not a member of it. Check whether the group exists in Entra (Groups > search '$fabricGroupName'); create it only if it is absent, then add the service principal ($($servicePrincipal.Id)) as a member]" }
     default   { "[NOT VERIFIED THIS RUN -- the Fabric admin API group step was skipped or could not be verified; if a previous setup run created it, it is still in place]" }
 }
 

@@ -3373,4 +3373,28 @@ Describe 'Task 6 -- Power BI activity rows' {
         $txt | Should -Match 'F64\+ or Premium P'
         $txt | Should -Not -Match 'Graph Reports cannot distinguish creator from consumer'
     }
+
+    It 'The .txt Tier-2 line books the UNION of the two tags, not their sum, when one user carries both' {
+        # 176 fires at most one rec per user today, so PBI_SHELFWARE/PBI_VIEWER_FREE are
+        # exclusive on every real run and the plain sum ($pbiActivityUnused + $pbiViewerFree)
+        # happens to equal the union -- the fixture above can't tell the two forms apart. This
+        # one carries a user with BOTH tags in 'All Tags' so the two forms diverge: sum counts
+        # her twice (2+2=4), the union (matching the CSV row at :532) counts her once (3).
+        $bothRows = @(
+            (New-MockUserRow -UPN 'both@c.com' -Category 'Power BI Activity Review' -AnnualCost 145.20 -Savings 145.20 `
+                -Tags 'PBI_SHELFWARE;PBI_VIEWER_FREE' -Breakdown 'PBI_SHELFWARE=145.20')
+            (New-MockUserRow -UPN 'shelfonly@c.com' -Category 'Power BI Activity Review' -AnnualCost 145.20 -Savings 145.20 `
+                -Tags 'PBI_SHELFWARE' -Breakdown 'PBI_SHELFWARE=145.20')
+            (New-MockUserRow -UPN 'freeonly@c.com' -Category 'Power BI Activity Review' -AnnualCost 145.20 -Savings 145.20 `
+                -Tags 'PBI_VIEWER_FREE' -Breakdown 'PBI_VIEWER_FREE=145.20')
+        )
+        $bothSum = Build-ExecutiveSummary -UserRows $bothRows -SkuInventoryData @{}
+        $txtPath = Export-OptimizationSummaryText -UserRows $bothRows -SummaryRows $bothSum `
+            -OutputFolder $TestDrive -Timestamp 'PBIACT6UNION'
+        $lines = Get-Content $txtPath
+        $tier2Line = @($lines | Where-Object { $_ -match 'Power BI Pro unused / viewer on capacity' }) | Select-Object -First 1
+        $tier2Line | Should -Not -BeNullOrEmpty
+        $tier2Line | Should -Match '\(3 users\)' -Because 'both@c.com/shelfonly@c.com/freeonly@c.com is 3 distinct users -- a mutation back to the plain sum renders 4 (both@c.com counted under each tag)'
+        $tier2Line | Should -Not -Match '\(4 users\)'
+    }
 }

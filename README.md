@@ -383,7 +383,7 @@ scenarios/                               # 68 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 30 Pester test files, 6,437 tests
+tests/                                   # 30 Pester test files, 6,439 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -494,7 +494,7 @@ Current: **v0.9.200** -- latest change below; the full history (205 entries) is 
   author is never flagged, at any confidence. And a Power BI Pro held next to an E5-family
   suite that already includes it is left entirely to the existing overlap check, which has
   stronger evidence for that exact seat.
-- **Test coverage**: gated on 6437 tests across 30 Pester containers, measured
+- **Test coverage**: gated on 6439 tests across 30 Pester containers, measured
   against the 6,228 passing on the previous release.
 
 ### v0.9.199 -- A licence swap is only offered when there is a licence to swap
