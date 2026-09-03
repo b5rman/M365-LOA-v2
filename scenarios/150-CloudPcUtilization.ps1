@@ -164,6 +164,12 @@
             $cpcFriendlyGap = ($userCpcSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
             $rec = [Recommendation]::new()
             $rec.Tag = 'DATA_GAP'; $rec.Category = 'Data Gap'
+            # Priority in the informational band (adversarial review on PR #249): this is a
+            # Tier-3 collection notice, not a finding. At the definition's 150 it outranked
+            # 050's released Cloud PC card (151) on any run where this API failed, so every
+            # such seat was filed under 'Data Gap' instead of its zero-activity finding --
+            # the same principle that moved the overlap card to 281.
+            $rec.Priority = 282
             $rec.Text = "Cloud PC is provisioned ($cpcFriendlyGap) but the usage hours API did not return data for this tenant -- utilization cannot be assessed automatically. Check usage in the Intune admin center."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 3
             $results.Add($rec)

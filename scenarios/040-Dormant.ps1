@@ -791,6 +791,11 @@
             $rec2.Savings    = 0
             $rec2.Confidence = 'Review'
             $rec2.Tier       = 2
+            # ConversionBlocked (review round on PR #249): the BLOCKED variant keeps the licence, so a
+            # same-seat right-sizer (090/260) may still propose its swap; a HEDGED candidate (Savings
+            # withheld, conversion still the advice -- the PSTN-unmeasured hedge below) must NOT be read
+            # that way. The Savings axis cannot tell the two apart; this stamp can.
+            $rec2.Metadata['ConversionBlocked'] = $true
             $results.Add($rec2)
         }
 

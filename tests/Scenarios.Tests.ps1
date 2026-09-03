@@ -68616,6 +68616,7 @@ Describe 'Run 20260903_135829 finding 1 -- 090-TeamsUnbundling defers to a BOOKE
         $cand[0].Savings | Should -Be 0 -Because 'an unlicensed shared mailbox cannot keep an in-place archive, so the free path does not exist and 040 books nothing'
         $cand[0].Confidence | Should -Be 'Review'
         $cand[0].Tier | Should -Be 2 -Because 'a Savings-0 card at Tier 1 would be re-inflated to the full stack by OutputWriter (CodeRabbit) -- the blocked arm must stay Tier 2'
+        $cand[0].Metadata['ConversionBlocked'] | Should -BeTrue -Because 'the stamp is what tells 090 this candidate keeps the licence'
 
         $tu = @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
         $tu.Count | Should -Be 1 -Because 'the blocked card keeps the licence, and there the no-Teams swap is the live alternative -- which is why this defer is savings-aware and not presence-based'
@@ -68644,6 +68645,7 @@ Describe 'Run 20260903_135829 finding 1 -- 090-TeamsUnbundling defers to a BOOKE
         $blocked.HasArchiveMailbox = $true; $blocked.ArchiveStatus = 'Active'
         $results2 = @(Invoke-Scenarios -Scenarios @($script:t1s040, $s260) -Context $blocked -TenantContext $t)
         @($results2 | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' -and $_.Savings -eq 0 }).Count | Should -Be 1
+        @($results2 | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' -and $_.Metadata['ConversionBlocked'] -eq $true }).Count | Should -Be 1
         @($results2 | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }).Count | Should -Be 1 -Because 'a Savings-0 blocked candidate is not a claim'
     }
 
@@ -68662,14 +68664,66 @@ Describe 'Run 20260903_135829 finding 1 -- 090-TeamsUnbundling defers to a BOOKE
         @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }) | Should -BeNullOrEmpty
     }
 
-    It 'THE COUPLING (b): the same stand-in prior at Savings 0 does NOT silence 090' {
+    It 'THE COUPLING (b): a stand-in prior at Savings 0 WITHOUT the ConversionBlocked stamp still silences 090 (a hedged conversion is not a blocked one)' {
         $prior = New-B3wTagStub -Tag 'SHARED_MBX_CANDIDATE' -Savings 0
         $results = @(Invoke-Scenarios -Scenarios @($prior, $script:t1s090) -Context (New-T1SmbMdoCtx) -TenantContext (New-TestTenantContext))
-        @($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }) | Should -Not -BeNullOrEmpty `
-            -Because 'the prior has to be present for this to be the savings axis rather than the presence axis'
+        @($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }) | Should -Not -BeNullOrEmpty
+        @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }) | Should -BeNullOrEmpty `
+            -Because 'Savings 0 alone is not the blocked signal -- 040s PSTN hedge zeroes a candidate whose advice is still to convert'
+    }
+
+    It 'THE COUPLING (c): the same stand-in prior at Savings 0 WITH Metadata.ConversionBlocked leaves 090 live' {
+        $prior = @{
+            Tag = 'SHARED_MBX_CANDIDATE'; Category = 'Stub'; Tier = 2; Confidence = 'Review'; Priority = 42; DependsOn = @()
+            Evaluate = {
+                param($ctx, $pr, $tenant)
+                $r = [Recommendation]::new()
+                $r.Tag = 'SHARED_MBX_CANDIDATE'; $r.Text = 'blocked stub'; $r.Savings = 0; $r.Tier = 2; $r.Confidence = 'Review'
+                $r.Metadata['ConversionBlocked'] = $true
+                return $r
+            }
+        }
+        $results = @(Invoke-Scenarios -Scenarios @($prior, $script:t1s090) -Context (New-T1SmbMdoCtx) -TenantContext (New-TestTenantContext))
+        @($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }) | Should -Not -BeNullOrEmpty
         $tu = @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
-        $tu.Count | Should -Be 1
+        $tu.Count | Should -Be 1 -Because 'the blocked candidate keeps the licence, so the swap is the live alternative'
         $tu[0].Savings | Should -Be $script:t1NoTeamsAnnual
+    }
+
+    It 'THE HEDGE (adversarial review): a PSTN-hedged conversion on a telephony-bearing suite still silences 090' {
+        # 040 zeroes every card when PSTN evidence is unmeasured and the account holds a
+        # telephony licence (040:~877); the candidate then books 0 while its text still
+        # advises the conversion. The no-Teams swap must not be booked beside that.
+        $ctx = New-T1SmbMdoCtx
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.MonthlyCost = Get-SkuMonthlyPrice 'SPE_E5'
+        $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
+        [void]$ctx.EffectiveSkuSet.Add('MCOEV')
+        $t = New-TestTenantContext
+        $t.AvailableData = @($t.AvailableData | Where-Object { $_ -ne 'PstnData' })   # the hedge needs Authoritative = $false
+        $results = @(Invoke-Scenarios -Scenarios @($script:t1s040, $script:t1s090) -Context $ctx -TenantContext $t)
+        $cand = @($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' })
+        $cand.Count | Should -Be 1
+        $cand[0].Savings | Should -Be 0 -Because 'the PSTN hedge withholds the figure'
+        ($cand[0].Metadata -and $cand[0].Metadata.ContainsKey('ConversionBlocked')) | Should -BeFalse -Because 'hedged, not blocked'
+        @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }) | Should -BeNullOrEmpty -Because 'the conversion is still the advice on this seat'
+        # Control: 090 alone fires on this E5 seat, so the silence above is the defer.
+        $alone = @(Invoke-Scenarios -Scenarios @($script:t1s090) -Context $ctx -TenantContext $t)
+        @($alone | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' -and $_.Savings -gt 0 }).Count | Should -Be 1
+    }
+
+    It 'THE STAMP TWIN: 030s blocked candidate carries ConversionBlocked too' {
+        $ctx = New-T1SmbMdoCtx
+        $ctx.IsDormant = $false; $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+        $ctx.DaysSinceAccountCreated = 300
+        $ctx.HasArchiveMailbox = $true; $ctx.ArchiveStatus = 'Active'
+        $s030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        $s030 | Should -Not -BeNullOrEmpty
+        $results = @(Invoke-Scenarios -Scenarios @($s030) -Context $ctx -TenantContext (New-TestTenantContext))
+        $cand = @($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' })
+        $cand.Count | Should -Be 1 -Because 'non-vacuity: 030 must reach its blocked arm on this shape'
+        $cand[0].Savings | Should -Be 0
+        $cand[0].Metadata['ConversionBlocked'] | Should -BeTrue
     }
 }
 
@@ -68854,6 +68908,16 @@ Describe 'Run 20260903_135829 finding 2 -- 050 releases a Cloud PC it cannot rig
         $na[0].Tier | Should -Be 2
         $na[0].Metadata['CpcSeatReleased'] | Should -BeTrue
         @($results | Where-Object { $_.Tag -eq 'CPC_DORMANT' }).Count | Should -Be 1 -Because '150 still books the Cloud PC on this seat'
+    }
+
+    It 'THE DATA GAP (adversarial review): when the Cloud PC usage report did not load, the data-gap notice sits in the informational band and the released card keeps primary' {
+        $t = New-R2Tenant
+        $t.CloudPcUsageLoaded = $false
+        $results = @(Invoke-Scenarios -Scenarios @($script:r2s050, $script:r2s150) -Context (New-R2Ctx) -TenantContext $t)
+        $dg = @($results | Where-Object { $_.Tag -eq 'DATA_GAP' })
+        $dg.Count | Should -Be 1 -Because 'non-vacuity: the failed report must produce the notice'
+        [int]$dg[0].Priority | Should -BeGreaterThan 278 -Because 'a Tier-3 collection notice belongs in the informational band, like 281'
+        (Get-PrimaryCategory -Results $results) | Should -Be 'No Activity' -Because 'the finding leads the row; the notice is a secondary'
     }
 
     It 'THE SIBLING (local review): on a released seat with a large mailbox, COLD_STORAGE also sits below 150s card' {

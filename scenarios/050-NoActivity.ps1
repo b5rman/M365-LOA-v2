@@ -743,9 +743,10 @@
                     # nobody. Hand the Cloud PC to 150:
                     #  - Tier 2: the hatch is read only when a Tier-1 rec exists
                     #    (OutputWriter.psm1:130), so 150's figure now sums instead of being
-                    #    discarded; the hatch itself STAYS, because Test-AnyFullRemovalClaimed
-                    #    reads its PRESENCE as "right-size, the licence stays" (110's
-                    #    ComplianceCost and 170/210's quota cards depend on that reading).
+                    #    discarded; the hatch itself STAYS as the right-size marker every
+                    #    reader of the key expects (Test-AnyFullRemovalClaimed also requires
+                    #    Savings > 0, so at Savings 0 this card is a non-claim with or without
+                    #    it -- belt and braces, not load-bearing).
                     #  - Priority 151: 150's own card (money or CPC_PREREQUISITE) leads the
                     #    row and this review stays a secondary. 110 (109/110) can now outrank
                     #    it -- accepted: a priced compliance gap is the bigger ask on a seat
