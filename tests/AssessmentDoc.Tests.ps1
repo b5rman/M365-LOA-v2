@@ -308,7 +308,9 @@ Describe 'generate-report.js -- Other savings amount carries the /yr unit like i
     }
 
     It 'The Other-savings amount is rendered with an appended /yr suffix' {
-        $script:jsSrc.Contains('txt(`${d.otherSavings}/yr`, { bold: true, color: PURPLE, size: 20 })') | Should -BeTrue
+        # Body runs inherit the template size since the docx-brand.js move (v0.9.208), so
+        # the pin no longer carries a size token -- the /yr suffix is what this guards.
+        $script:jsSrc.Contains('txt(`${d.otherSavings}/yr`, { bold: true, color: PURPLE })') | Should -BeTrue
     }
 
     It 'The truthiness guard still reads the raw (unit-less) d.otherSavings field -- only the render call changed shape' {

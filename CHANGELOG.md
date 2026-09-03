@@ -1,10 +1,58 @@
 # Changelog
 
-Current: **v0.9.207**
+Current: **v0.9.208**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.208 -- The Word deliverables render in the EASI document template
+
+- **Both Word documents now carry the EASI document template's own design.** The
+  assessment report and the remediation proposal used to paint their own look: purple
+  headings, tinted table headers, a text-only footer and, on any machine where the two
+  brand images were absent, no logo at all. They now render in the template value for
+  value: A4 with 2.5 cm margins, Axiforma body text at 10pt in the template's text colour
+  with Axiforma SemiBold headings, headings numbered 1 / 1.1 / 1.1.1, plain 0.5pt grid
+  tables with a bold first row, dash bullets, the colour bar and the easi watermark on the
+  cover, the logo strip on every following page, and a "page / total" footer carrying the
+  document's date (the report date on the assessment, the proposal's own date on the
+  proposal). The template primitives live in one shared module, `docx-brand.js`, and the
+  two documents' style and numbering parts are held byte-identical by test.
+- **The cover follows the template's composition.** The document name in the template's
+  Title style, "Prepared for" and the date beneath it, the identity block (EASI, plus the
+  consultant's name, and role beneath it, when `LOA-Engagement.json` carries
+  `ConsultantName` and optionally `ConsultantRole`) and a "Classification: Confidential"
+  line. A Table of Contents page follows; "About This Assessment" and "Disclaimer" became
+  numbered sections so they appear in it.
+- **Nothing in the file says the document was generated.** After the document is written,
+  Word itself refreshes and re-saves it where Word is installed: the Table of Contents is
+  filled, so no update prompt appears on first open, and the application, author and
+  last-editor properties are Word's own. Without Word the document still stands, and Word
+  fills the contents when it is first opened. The document properties name the consultant
+  (or EASI) as author, the proposal cover carries its date as a plain line, and the
+  introduction no longer refers to "this tool".
+- **Headline figures keep their emphasis inside the template palette.** The annual-spend,
+  optimisation-potential, Copilot and compliance-cost callouts are bordered boxes; savings
+  figures are bold accent purple, spend and cost figures bold text, and the pink cost colour
+  and the purple tints are gone. Body text is one size, and notes are italic. A compliance
+  figure is reported even when the spend figures are absent.
+- **Artwork is looked for by the template's own file names** in the `assets` folder
+  (`header-allpages.jpg`, `header-frontpage.jpg`, `footer-frontpage.jpg`). A missing or
+  unreadable file prints a warning naming the expected path and the document still renders,
+  never silently unbranded. `-LogoPath` keeps working and now sets the cover watermark; an
+  image of another shape is fitted to the slot width at its own proportions with its bottom
+  edge kept in place, and the fit is reported, so nothing is ever stretched.
+- **Three deliberate departures from a byte copy of the template**: the footer date is the
+  document's date rather than a live date field (a deliverable's date must not change every
+  time it is opened); the Table of Contents sits on its own page, since the documents run
+  to ten pages and more and the cover watermark occupies the bottom third of page one; and
+  fonts are named, not embedded, exactly as in the template.
+- **Test coverage**: gated on 7059 tests across 32 Pester containers (the new
+  `tests/DocxBrand.Tests.ps1` asserts on the rendered documents' own parts: styles,
+  numbering, section geometry, header and footer artwork, cover, Table of Contents, document
+  properties, wording; `tests/DocxFinalize.Tests.ps1` covers the Word refresh contract),
+  measured against the 6974 passing on the previous release.
 
 ### v0.9.207 -- Three card-ranking fixes from the second v0.9.206 run
 
