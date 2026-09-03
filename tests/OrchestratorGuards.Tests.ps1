@@ -417,6 +417,42 @@ Describe 'Orchestrator wiring -- Power BI activity collection (Task 3)' {
         $pbiDefaultBlock.Value | Should -Not -Match 'PbiActivityDaysRead\s*=\s*\[int\]'
         $tenantBlock.Value | Should -Not -Match 'PbiActivityDaysRead\s*=\s*0\b'
     }
+
+    It 'Threads PbiDatasetMap and PbiWorkspaceMapComplete into the TenantContext and seeds both in the default hashtable (PR C)' {
+        # Same two-block discipline as the DaysRead guard above: scoped to the block each
+        # form must live in, so moving or deleting one assignment cannot pass on the other.
+        $pbiDefaultBlock = [regex]::Match($script:orchestratorSource, '(?ms)^\$PbiData\s*=\s*@\{.*?^\}')
+        $pbiDefaultBlock.Success | Should -BeTrue
+        $tenantBlock = [regex]::Match($script:orchestratorSource, '(?ms)^\$TenantContext\s*=\s*@\{.*?^\}')
+        $tenantBlock.Success | Should -BeTrue
+
+        # The dataset map rides the same bare read as PbiWorkspaceMap (both always carry the key).
+        $tenantBlock.Value | Should -Match 'PbiDatasetMap\s*=\s*\$PbiData\.DatasetMap'
+        $tenantBlock.Value | Should -Match 'PbiWorkspaceMap\s*=\s*\$PbiData\.WorkspaceMap'
+        # The completeness flag follows the PbiActivityComplete "-ne $false" idiom exactly.
+        $tenantBlock.Value | Should -Match 'PbiWorkspaceMapComplete\s*=\s*\(\$PbiData\.WorkspaceMapComplete\s+-ne\s+\$false\)'
+        # A -SkipPbiActivity run hands the default hashtable on: an absent key there would
+        # reach 176 as unmeasured (DatasetMap) or as "not complete" (WorkspaceMapComplete).
+        $pbiDefaultBlock.Value | Should -Match 'DatasetMap\s*=\s*@\{\}'
+        $pbiDefaultBlock.Value | Should -Match 'WorkspaceMapComplete\s*=\s*\$true'
+    }
+
+    It 'PbiWorkspaceMapComplete evaluates $false on a truncated list, $true otherwise, and $true when the key is absent (property-guarded)' {
+        # The EXACT expression is lifted out of the source and evaluated, so a "-eq $true"
+        # rewrite (absent key -> false -> 176 could never lift to High on an old collector)
+        # fails here rather than in a live run.
+        $tenantBlock = [regex]::Match($script:orchestratorSource, '(?ms)^\$TenantContext\s*=\s*@\{.*?^\}')
+        $m = [regex]::Match($tenantBlock.Value, 'PbiWorkspaceMapComplete\s*=\s*(\(\$PbiData\.WorkspaceMapComplete[^\r\n]*\))')
+        $m.Success | Should -BeTrue
+        $expr = $m.Groups[1].Value
+        foreach ($case in @(
+                @{ Data = @{ WorkspaceMapComplete = $false }; Expect = $false },
+                @{ Data = @{ WorkspaceMapComplete = $true };  Expect = $true },
+                @{ Data = @{};                                Expect = $true })) {
+            $PbiData = $case.Data
+            (Invoke-Expression $expr) | Should -Be $case.Expect
+        }
+    }
 }
 
 Describe 'M365-LOA-v08.ps1 -KeepHashedUPNs CLI switch (v0.7->v0.8 regression, #7)' {

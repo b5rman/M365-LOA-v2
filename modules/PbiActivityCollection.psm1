@@ -3,7 +3,10 @@
 # Task 1 ships the PURE layer only: the query window, the two operation vocabularies, the
 # capacity free-viewer rule, the per-user profile aggregation, and the viewer eligibility
 # resolver. No network call lives here yet -- Get-PbiData (Power BI Admin REST:
-# admin/activityevents + admin/capacities + admin/groups) is Task 2 and lands in this file.
+# admin/activityevents + admin/capacities + admin/groups?$expand=datasets) is Task 2 and
+# lands in this file. The datasets expansion (PR C, 2026-09-03) returns every semantic model
+# inline under the workspace that hosts it, so a viewed report's model can be traced to a
+# capacity without a second inventory request.
 #
 # The classification exists to answer one licensing question honestly: can a Power BI Pro
 # holder be moved to the free licence? Microsoft's rule is that a FREE user may consume
@@ -262,6 +265,18 @@ function ConvertTo-PbiUserProfile {
             FailedEventCount   rows whose IsSuccess said the attempt FAILED, which count
                                towards nothing else at all
             LastActivityUtc    the newest parseable CreationTime, or $null
+            ViewedDatasetIds   HashSet of the DatasetId (the semantic model) behind every
+                               SUCCESSFUL viewer operation that carries one
+            ViewerOpsWithoutDataset
+                               int: SUCCESSFUL viewer operations that carry NO DatasetId --
+                               dashboards (a ViewDashboard row names no model; a tile can pin
+                               visuals from several) and any ViewReport row shipped without
+                               one. Counted rather than ignored, because the eligibility
+                               resolver has to know a view happened whose model it cannot
+                               trace: that is an evidence gap, not a confirmed model.
+
+        Both dataset fields sit under the same successful-or-status-absent rule as
+        ViewedWorkspaceIds, and author/other operations touch neither.
 
         EventCount COUNTS ONLY SUCCESSFUL-OR-STATUS-ABSENT ROWS. Learn's get-activity-events
         reference documents IsSuccess per row, and a denied or failed attempt is not use of
@@ -360,6 +375,8 @@ function ConvertTo-PbiUserProfile {
                 AuthorEventCount   = 0
                 FailedEventCount   = 0
                 LastActivityUtc    = $null
+                ViewedDatasetIds   = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                ViewerOpsWithoutDataset = 0
             }
         }
         $entry = $profiles[$upn]
@@ -409,6 +426,20 @@ function ConvertTo-PbiUserProfile {
                 if ($isViewerOp) { [void]$entry.ViewedWorkspaceIds.Add($wsId) }
                 elseif ($isAuthorOp) { [void]$entry.AuthorWorkspaceIds.Add($wsId) }
             }
+        }
+
+        # DatasetId is the semantic model behind a ViewReport row (Learn admin-activity-log,
+        # sample response 2); a ViewDashboard row carries none. VIEWER ops only, and only
+        # the successful ones -- the IsSuccess gate above already dropped the failed rows,
+        # exactly as it does for ViewedWorkspaceIds. A successful viewer op WITHOUT a
+        # DatasetId is counted, never silently skipped: the resolver must know a view
+        # happened whose model it cannot trace, or an all-dashboard viewer would read as
+        # "every model confirmed" on zero models.
+        if ($isViewerOp) {
+            $dsId = Get-PbiPropertyValue -Row $row -Name 'DatasetId'
+            if ($null -ne $dsId) { $dsId = "$dsId".Trim() } else { $dsId = '' }
+            if ([string]::IsNullOrWhiteSpace($dsId)) { $entry.ViewerOpsWithoutDataset++ }
+            else { [void]$entry.ViewedDatasetIds.Add($dsId) }
         }
 
         $method = Get-PbiPropertyValue -Row $row -Name 'ConsumptionMethod'
@@ -505,17 +536,30 @@ function Resolve-PbiViewerEligibility {
     .SYNOPSIS
         Decides whether a view-only Power BI Pro holder could run on the free licence.
     .DESCRIPTION
-        Takes a profile from ConvertTo-PbiUserProfile (Role plus ViewedWorkspaceIds) and a
-        workspace map (workspaceId -> @{ Name; CapacityId; Sku; CapacityState;
-        AllowsFreeViewers; IsPpu; IsTrial; IsUnresolvedCapacity; Type; IsShared }) and
-        returns:
+        Takes a profile from ConvertTo-PbiUserProfile (Role plus ViewedWorkspaceIds, and
+        since PR C ViewedDatasetIds + ViewerOpsWithoutDataset), a workspace map
+        (workspaceId -> @{ Name; CapacityId; Sku; CapacityState; AllowsFreeViewers; IsPpu;
+        IsTrial; IsUnresolvedCapacity; Type; IsShared }) and an OPTIONAL dataset map
+        (datasetId -> workspaceId, the collector's DatasetMap) and returns SEVEN keys
+        (five until PR C; the contract is documented as CHANGED 5 -> 7):
 
-            CanUseFree               $true only when every viewed workspace qualifies
+            CanUseFree               $true only when every viewed workspace qualifies AND no
+                                     viewed report's semantic model sits somewhere that
+                                     blocks a free viewer (rules 9-10)
             Blocker                  CUSTOMER PROSE for the first reason free consumption is
                                      impossible, or ''
             BlockerCode              the machine token behind that prose, or ''
             QualifyingWorkspaceCount viewed workspaces that do allow free consumption
             BlockedWorkspaceCount    every other viewed workspace, unknown ids included
+            SemanticModelConfirmed   $true only when CanUseFree AND every viewed dataset
+                                     resolved to a qualifying workspace AND the profile
+                                     recorded no viewer op without a DatasetId
+            UnresolvedDatasetCount   viewed datasets that could not be traced to a
+                                     qualifying-or-blocking workspace, PLUS the profile's
+                                     ViewerOpsWithoutDataset
+
+        The two workspace counts count WORKSPACES the user viewed, never models: rules 9-10
+        leave them exactly as rules 1-8 computed them.
 
         Blocker is PROSE, not a token. It is spliced straight onto a customer card after
         "This account cannot move to Fabric (Free) -- ", so it is a complete lower-case clause
@@ -535,12 +579,44 @@ function Resolve-PbiViewerEligibility {
           7. a viewed workspace's capacity qualifies by SKU but
              is not in an Active state                              InactiveCapacity
           8. a viewed workspace is not on F64+/Premium capacity     NotOnCapacity
+         -- the semantic-model pass, run ONLY once rules 1-8 have said CanUseFree --
+          9. a viewed dataset's workspace is PPU                    DatasetPpu
+         10. a viewed dataset's workspace is on trial / not Active /
+             not F64+-or-P capacity                                DatasetNotOnCapacity
+         11. a viewed dataset is absent from the dataset map (or its
+             map value is blank -- the ambiguous marker), or its
+             workspace is absent from the workspace map or has an
+             unresolved capacity, or the profile has
+             ViewerOpsWithoutDataset > 0                           evidence gap: does NOT
+                                                                   block; SemanticModel-
+                                                                   Confirmed=$false and
+                                                                   UnresolvedDatasetCount
+                                                                   counts it
 
         Rules 3 and 4 sit ahead of 5-8 on purpose: an id or a capacity we cannot resolve is
         an evidence gap, and naming a different workspace's flag as the cause would
         misdescribe why the answer is no. Rule 7 sits ahead of 8 for the same reason in
         miniature -- an F64 that is merely suspended is a different customer conversation
         from a workspace that was never on qualifying capacity at all.
+
+        The model pass sits AFTER rules 1-8, and runs only when they returned CanUseFree,
+        for two reasons. A workspace-level cause is the cause the reader can act on first:
+        the report itself is somewhere a free viewer cannot open it, so where its model sits
+        is moot until that changes. And the model check is an ADDITIONAL absence claim
+        layered on top of a qualifying report -- Learn (end-user-license,
+        service-share-dashboards) requires BOTH the report and its semantic model on
+        F64+/P capacity for a free viewer, so a qualifying report only becomes a confirmed
+        free move once every model behind it is confirmed too. Rule 9 sits ahead of 10 for
+        the same reason 5 sits ahead of 8. The direction of every unknown in the pass is
+        fixed: unknown never CONFIRMS and unknown never BLOCKS. A model the map cannot place
+        leaves SemanticModelConfirmed false (Medium stays Medium on the card) but is not
+        evidence that the seat is in use, so it never turns CanUseFree off. Without a
+        -DatasetMap the five pre-PR-C keys are byte-identical to before, plus
+        SemanticModelConfirmed=$false. SemanticModelConfirmed also requires at least one
+        viewed dataset: a profile that reached CanUseFree with none (an older profile shape,
+        or a viewer whose every view was a dashboard -- the latter is already unconfirmed via
+        ViewerOpsWithoutDataset) must not read as confirmed on zero models; that is the
+        fail-closed default.
 
         Capacity is read from the MAP only, never from an event's own CapacityId -- that
         field is null for app-distributed views, so trusting it would silently downgrade a
@@ -562,7 +638,13 @@ function Resolve-PbiViewerEligibility {
         [hashtable]$UserProfile,
 
         [AllowNull()]
-        [hashtable]$WorkspaceMap
+        [hashtable]$WorkspaceMap,
+
+        # datasetId -> workspaceId (the collector's DatasetMap). Optional: an absent map
+        # makes every viewed dataset an evidence gap, which is the direction that neither
+        # confirms nor blocks.
+        [AllowNull()]
+        [hashtable]$DatasetMap
     )
 
     $result = @{
@@ -571,6 +653,8 @@ function Resolve-PbiViewerEligibility {
         BlockerCode              = ''
         QualifyingWorkspaceCount = 0
         BlockedWorkspaceCount    = 0
+        SemanticModelConfirmed   = $false
+        UnresolvedDatasetCount   = 0
     }
 
     $role = ''
@@ -673,6 +757,69 @@ function Resolve-PbiViewerEligibility {
     }
 
     $result.CanUseFree = $true
+
+    # -- semantic-model pass (rules 9-11) -- reached ONLY once rules 1-8 said CanUseFree.
+    # A workspace-level blocker above has already returned, so nothing here can change a
+    # verdict rules 1-8 decided, and the two workspace counts are left as they computed
+    # them. Every unknown below is an evidence gap: it neither confirms nor blocks.
+    $datasetIds = @()
+    if ($null -ne $UserProfile -and $UserProfile.ContainsKey('ViewedDatasetIds') -and $null -ne $UserProfile['ViewedDatasetIds']) {
+        $datasetIds = @($UserProfile['ViewedDatasetIds']) | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") }
+        $datasetIds = @($datasetIds)
+    }
+    # Property-guarded, TryParse-safe, non-negative: an older profile shape reads 0.
+    $withoutDs = Get-PbiProfileCount -UserProfile $UserProfile -Name 'ViewerOpsWithoutDataset'
+    $dsMap = $DatasetMap
+    if ($null -eq $dsMap) { $dsMap = @{} }
+
+    $dsUnresolved = 0
+    $dsPpuBlocker = ''
+    $dsCapBlocker = ''
+    foreach ($ds in $datasetIds) {
+        $dsKey = "$ds".Trim()
+        if (-not $dsMap.ContainsKey($dsKey)) { $dsUnresolved++; continue }
+        # A blank value is the collector's AMBIGUOUS marker (the same id listed under two
+        # workspaces); a workspace the map does not know is the same evidence gap.
+        $dsWsId = "$($dsMap[$dsKey])".Trim()
+        if ([string]::IsNullOrWhiteSpace($dsWsId) -or -not $map.ContainsKey($dsWsId)) { $dsUnresolved++; continue }
+
+        $dsEntry = $map[$dsWsId]
+        $dsName = "$(Get-PbiMapEntryValue -Entry $dsEntry -Name 'Name' -Default '')".Trim()
+        if ([string]::IsNullOrWhiteSpace($dsName)) { $dsName = $dsWsId }
+        $dsIsPpu = [bool](Get-PbiMapEntryValue -Entry $dsEntry -Name 'IsPpu' -Default $false)
+        $dsIsTrial = [bool](Get-PbiMapEntryValue -Entry $dsEntry -Name 'IsTrial' -Default $false)
+        $dsIsUnresolved = [bool](Get-PbiMapEntryValue -Entry $dsEntry -Name 'IsUnresolvedCapacity' -Default $false)
+        $dsAllowsFree = [bool](Get-PbiMapEntryValue -Entry $dsEntry -Name 'AllowsFreeViewers' -Default $false)
+
+        if ($dsIsUnresolved) { $dsUnresolved++; continue }
+        if ($dsIsPpu) {
+            if ([string]::IsNullOrEmpty($dsPpuBlocker)) { $dsPpuBlocker = "the data model behind a viewed report sits in workspace $dsName, which is a Premium Per User workspace" }
+        }
+        elseif ($dsIsTrial -or -not $dsAllowsFree) {
+            # Trial, inactive and shared capacity all land here: the collector already folds
+            # trial and state into AllowsFreeViewers, and IsTrial is read as belt and braces
+            # so a hand-shaped entry can never confirm a model on a trial.
+            if ([string]::IsNullOrEmpty($dsCapBlocker)) { $dsCapBlocker = "the data model behind a viewed report sits in workspace $dsName, which is not on F64+/Premium capacity" }
+        }
+    }
+
+    if (-not [string]::IsNullOrEmpty($dsPpuBlocker)) {
+        $result.CanUseFree = $false
+        $result.Blocker = $dsPpuBlocker
+        $result.BlockerCode = 'DatasetPpu'
+        return $result
+    }
+    if (-not [string]::IsNullOrEmpty($dsCapBlocker)) {
+        $result.CanUseFree = $false
+        $result.Blocker = $dsCapBlocker
+        $result.BlockerCode = 'DatasetNotOnCapacity'
+        return $result
+    }
+
+    $result.UnresolvedDatasetCount = $dsUnresolved + $withoutDs
+    # The Count -gt 0 term is the fail-closed default: zero viewed datasets is not "every
+    # model confirmed" (see the docstring).
+    $result.SemanticModelConfirmed = ($result.UnresolvedDatasetCount -eq 0 -and $datasetIds.Count -gt 0)
     return $result
 }
 
@@ -1339,6 +1486,14 @@ function Get-PbiData {
         # pending, i.e. some workspaces are missing from the map and an id 176 cannot resolve
         # may be a real, qualifying workspace rather than an evidence gap.
         WorkspaceMapComplete     = $true
+        # datasetId -> workspaceId, from each workspace's inline `datasets` array
+        # (admin/groups?$expand=datasets). An EVIDENCE source only: a dataset absent from it
+        # reads as unconfirmed in Resolve-PbiViewerEligibility (rule 11), never as blocked
+        # and never as confirmed. A value of '' marks an id the inventory listed under two
+        # DIFFERENT workspaces (ambiguous), which the resolver reads the same way. Present
+        # on every return path, the soft-fails included, because it sits on this one
+        # initialiser -- a consumer probing an absent key throws under StrictMode.
+        DatasetMap               = [hashtable]::new([StringComparer]::OrdinalIgnoreCase)
         Capacities               = @()
         HasQualifyingPbiCapacity = $false
         ActivityRowCount         = 0
@@ -1452,7 +1607,10 @@ function Get-PbiData {
         $groupsDrained = $false
         while ($groupPage -lt $MaxGroupPages) {
             $groupPage++
-            $groupsUri = "$($script:PbiApiRoot)/groups?`$top=$($script:PbiGroupsPageSize)"
+            # $expand=datasets (Learn GetGroupsAsAdmin) returns every semantic model inline
+            # under its hosting workspace: same request count as before (the 50/h groups
+            # limit is unchanged), bigger payload, and it is what fills DatasetMap.
+            $groupsUri = "$($script:PbiApiRoot)/groups?`$top=$($script:PbiGroupsPageSize)&`$expand=datasets"
             if ($skip -gt 0) { $groupsUri = "$groupsUri&`$skip=$skip" }
             $groupsResp = $null
             try {
@@ -1533,6 +1691,29 @@ function Get-PbiData {
                     Type                 = $wsType
                     IsShared             = $wsIsShared
                 }
+
+                # The inline datasets array from $expand=datasets: only id -> hosting
+                # workspace is kept. Property-guarded through the helper (the rows arrive as
+                # PSCustomObject from ConvertFrom-Json), so a workspace with no `datasets`
+                # key contributes nothing and sets nothing else. DUPLICATE GUARD: an id already
+                # recorded under a DIFFERENT workspace becomes '' (ambiguous) and STAYS '' --
+                # Power BI hosts a dataset in exactly one workspace, so the shape should not
+                # occur, and the resolver reads a blank workspace id as an evidence gap
+                # (never a blocker, never a confirmation). The same id under the same
+                # workspace twice is a no-op. When WorkspaceMapComplete ends up $false this
+                # map is partial too; no separate flag is needed, because the resolver treats
+                # a dataset absent from the map as an evidence gap (rule 11), never as
+                # anything decided.
+                foreach ($ds in @(Get-PbiMapEntryValue -Entry $ws -Name 'datasets' -Default @())) {
+                    if ($null -eq $ds) { continue }
+                    $dsId = "$(Get-PbiMapEntryValue -Entry $ds -Name 'id' -Default '')".Trim()
+                    if ([string]::IsNullOrWhiteSpace($dsId)) { continue }
+                    if ($result.DatasetMap.ContainsKey($dsId)) {
+                        if ("$($result.DatasetMap[$dsId])" -ine $wsId) { $result.DatasetMap[$dsId] = '' }
+                        continue
+                    }
+                    $result.DatasetMap[$dsId] = $wsId
+                }
             }
 
             if ($groupRows.Count -lt $script:PbiGroupsPageSize) { $groupsDrained = $true; break }
@@ -1541,7 +1722,7 @@ function Get-PbiData {
 
         if (-not $groupsDrained) {
             $result.WorkspaceMapComplete = $false
-            $groupsMessage = "Power BI workspace list truncated -- the $MaxGroupPages-page backstop tripped with a full page still pending; some workspaces are missing from the capacity map"
+            $groupsMessage = "Power BI workspace list truncated -- the $MaxGroupPages-page backstop tripped with a full page still pending; some workspaces (and the datasets they host) are missing from the capacity map"
             Write-Log $groupsMessage -Level WARN
             Write-Host "    WARNING: $groupsMessage" -ForegroundColor Yellow
             if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Power BI workspace inventory - $groupsMessage") }
@@ -1683,10 +1864,11 @@ function Get-PbiData {
             $principalNote = ", $principalRowsSkipped service-principal row(s) skipped"
         }
 
-        Write-Host "    Power BI activity: $($allRows.Count) event(s) over $($result.DayCount) day(s), $($result.PbiActivityProfile.Count) user(s), $($result.WorkspaceMap.Count) workspace(s)" -ForegroundColor DarkGreen
+        Write-Host "    Power BI activity: $($allRows.Count) event(s) over $($result.DayCount) day(s), $($result.PbiActivityProfile.Count) user(s), $($result.WorkspaceMap.Count) workspace(s), $($result.DatasetMap.Count) dataset(s)" -ForegroundColor DarkGreen
         # INFO, not DEBUG: a 3,000-user tenant is exactly the run nobody starts with
-        # -VerboseLog, and this line is the evidence that the collector actually ran.
-        Write-Log "Power BI activity: $($allRows.Count) events over $($result.DayCount) day(s) ($requestCount request(s), $($result.PbiActivityDaysRead) fully read), $($result.PbiActivityProfile.Count) user(s), $($result.WorkspaceMap.Count) workspace(s), qualifying capacity=$($result.HasQualifyingPbiCapacity), complete=$($result.PbiActivityComplete), workspace map complete=$($result.WorkspaceMapComplete)$principalNote"
+        # -VerboseLog, and this line is the evidence that the collector actually ran. The
+        # dataset count is the evidence that $expand=datasets was honoured.
+        Write-Log "Power BI activity: $($allRows.Count) events over $($result.DayCount) day(s) ($requestCount request(s), $($result.PbiActivityDaysRead) fully read), $($result.PbiActivityProfile.Count) user(s), $($result.WorkspaceMap.Count) workspace(s), $($result.DatasetMap.Count) dataset(s) via `$expand=datasets, qualifying capacity=$($result.HasQualifyingPbiCapacity), complete=$($result.PbiActivityComplete), workspace map complete=$($result.WorkspaceMapComplete)$principalNote"
     } catch {
         Write-Progress -Activity $progressActivity -Completed
         Write-Log 'Power BI activity collection failed -- Power BI activity rightsizing (176) will be skipped' -Level WARN -ErrorRecord $_

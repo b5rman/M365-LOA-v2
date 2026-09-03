@@ -312,7 +312,7 @@ $PstnData = Get-PstnData -ReportPeriod $ReportPeriod -SkippedWarnings $SkippedWa
 $PbiData = @{
     PbiActivityLoaded = $false; PbiActivityComplete = $true; PbiActivityWindowDays = 0
     PbiActivityDaysRead = 0
-    PbiActivityProfile = @{}; WorkspaceMap = @{}; Capacities = @(); HasQualifyingPbiCapacity = $false
+    PbiActivityProfile = @{}; WorkspaceMap = @{}; DatasetMap = @{}; Capacities = @(); HasQualifyingPbiCapacity = $false
     WorkspaceMapComplete = $true
     ActivityRowCount = 0; DayCount = 0; SkipReason = 'SkipPbiActivity'
 }
@@ -483,6 +483,15 @@ $TenantContext = @{
     # window and retract it two sentences later.
     PbiActivityDaysRead      = [int]$PbiData.PbiActivityDaysRead
     PbiWorkspaceMap          = $PbiData.WorkspaceMap
+    # datasetId -> workspaceId from admin/groups?$expand=datasets (PR C). Evidence only:
+    # 176's semantic-model check reads a dataset absent from it as unconfirmed, never as
+    # blocked. Same bare read as PbiWorkspaceMap -- the collector and the default hashtable
+    # both always carry the key.
+    PbiDatasetMap            = $PbiData.DatasetMap
+    # Follows the PbiActivityComplete idiom (defaults true; false only when the collector's
+    # workspace-page backstop tripped with a full page pending, so the workspace AND dataset
+    # maps are partial). 176 may lift a viewer verdict to High only when this is $true.
+    PbiWorkspaceMapComplete  = ($PbiData.WorkspaceMapComplete -ne $false)
     HasQualifyingPbiCapacity = ($PbiData.HasQualifyingPbiCapacity -eq $true)
     # Tenant family & cross-family gates
     TenantFamily    = $_tenantFamily

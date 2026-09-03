@@ -487,6 +487,80 @@ Describe 'ConvertTo-PbiUserProfile' {
         $e.AuthorEventCount | Should -Be 0
         $e.FailedEventCount | Should -Be 0
     }
+
+    Context 'PR C -- the semantic model behind each successful viewer op' {
+        It 'Records the DatasetId of a successful ViewReport in ViewedDatasetIds, case-insensitively and trimmed' {
+            $rows = @(
+                [pscustomobject]@{ UserId = 'd@t.com'; Activity = 'ViewReport'; WorkspaceId = 'ws-1'; DatasetId = 'ds-1';   IsSuccess = $true }
+                [pscustomobject]@{ UserId = 'd@t.com'; Activity = 'ViewReport'; WorkspaceId = 'ws-1'; DatasetId = ' DS-1 '; IsSuccess = $true }
+            )
+            $e = (ConvertTo-PbiUserProfile -Rows $rows)['d@t.com']
+            # -is, not -BeOfType: a HashSet unrolls through the Should pipeline into its members.
+            ($e.ViewedDatasetIds -is [System.Collections.Generic.HashSet[string]]) | Should -BeTrue
+            @($e.ViewedDatasetIds).Count | Should -Be 1
+            $e.ViewedDatasetIds.Contains('ds-1') | Should -BeTrue
+            $e.ViewerOpsWithoutDataset | Should -Be 0
+        }
+
+        It 'Ignores the DatasetId of a FAILED viewer row, and does not count a failed dashboard view either' {
+            # The IsSuccess gate precedes the dataset read exactly as it precedes the
+            # workspace read: a refused view proves nothing about which model was consumed.
+            $rows = @(
+                [pscustomobject]@{ UserId = 'f@t.com'; Activity = 'ViewReport';    WorkspaceId = 'ws-1'; DatasetId = 'ds-ok';     IsSuccess = $true }
+                [pscustomobject]@{ UserId = 'f@t.com'; Activity = 'ViewReport';    WorkspaceId = 'ws-1'; DatasetId = 'ds-failed'; IsSuccess = $false }
+                [pscustomobject]@{ UserId = 'f@t.com'; Activity = 'ViewDashboard'; WorkspaceId = 'ws-1';                          IsSuccess = $false }
+            )
+            $e = (ConvertTo-PbiUserProfile -Rows $rows)['f@t.com']
+            @($e.ViewedDatasetIds).Count | Should -Be 1
+            $e.ViewedDatasetIds.Contains('ds-failed') | Should -BeFalse
+            $e.ViewerOpsWithoutDataset | Should -Be 0 -Because 'a failed dashboard view is not a viewer op that happened'
+            $e.FailedEventCount | Should -Be 2
+        }
+
+        It 'Counts a successful ViewDashboard (no DatasetId property) in ViewerOpsWithoutDataset, and a blank DatasetId the same way' {
+            # MUTANT p2: skip a viewer op with no DatasetId instead of counting it -> an
+            # all-dashboard viewer reads as "every model confirmed" on zero models.
+            $rows = @(
+                [pscustomobject]@{ UserId = 'g@t.com'; Activity = 'ViewDashboard'; WorkspaceId = 'ws-1' }
+                [pscustomobject]@{ UserId = 'g@t.com'; Activity = 'ViewReport';    WorkspaceId = 'ws-1'; DatasetId = '' }
+                [pscustomobject]@{ UserId = 'g@t.com'; Activity = 'ViewReport';    WorkspaceId = 'ws-1'; DatasetId = '   ' }
+            )
+            $e = (ConvertTo-PbiUserProfile -Rows $rows)['g@t.com']
+            $e.ViewerOpsWithoutDataset | Should -Be 3
+            @($e.ViewedDatasetIds).Count | Should -Be 0
+            $e.Role | Should -Be 'Viewer'
+        }
+
+        It 'An author op or an other op carrying a DatasetId touches neither dataset field' {
+            # MUTANT p1: drop the $isViewerOp gate on the dataset read -> ds-a and ds-o join
+            # the set (and a DatasetId-less author op would inflate the counter).
+            $rows = @(
+                [pscustomobject]@{ UserId = 'a@t.com'; Activity = 'EditReport';     WorkspaceId = 'ws-1'; DatasetId = 'ds-a' }
+                [pscustomobject]@{ UserId = 'a@t.com'; Activity = 'ExploreDataset'; WorkspaceId = 'ws-1'; DatasetId = 'ds-o' }
+                [pscustomobject]@{ UserId = 'a@t.com'; Activity = 'CreateDataset';  WorkspaceId = 'ws-1' }
+            )
+            $e = (ConvertTo-PbiUserProfile -Rows $rows)['a@t.com']
+            @($e.ViewedDatasetIds).Count | Should -Be 0
+            $e.ViewerOpsWithoutDataset | Should -Be 0
+        }
+
+        It 'Starts every profile with exactly the sixteen documented keys (14 until PR C -> 16)' {
+            # An exact sorted-key pin: no exact-count pin existed before PR C, so a dropped or
+            # renamed key could only be caught by whichever consumer happened to read it.
+            $e = (ConvertTo-PbiUserProfile -Rows @([pscustomobject]@{ UserId = 'k@t.com'; Activity = 'ViewReport' }))['k@t.com']
+            $expected = [string[]]@('Role', 'AuthorOps', 'ViewerOps', 'OtherOps', 'ViewedWorkspaceIds', 'ViewerWorkspaceIds',
+                                    'AuthorWorkspaceIds', 'AllWorkspaceIds', 'ConsumptionMethods', 'EventCount', 'ViewerEventCount',
+                                    'AuthorEventCount', 'FailedEventCount', 'LastActivityUtc', 'ViewedDatasetIds', 'ViewerOpsWithoutDataset')
+            $expected.Count | Should -Be 16
+            [Array]::Sort($expected, [StringComparer]::Ordinal)
+            $actual = [string[]]@($e.Keys)
+            [Array]::Sort($actual, [StringComparer]::Ordinal)
+            ($actual -join ',') | Should -BeExactly ($expected -join ',')
+            # A ViewReport row with no DatasetId is the dashboard-like shape: counted, not confirmed.
+            $e.ViewerOpsWithoutDataset | Should -Be 1
+            @($e.ViewedDatasetIds).Count | Should -Be 0
+        }
+    }
 }
 
 Describe 'Resolve-PbiViewerEligibility' {
@@ -647,15 +721,225 @@ Describe 'Resolve-PbiViewerEligibility' {
         $r.QualifyingWorkspaceCount | Should -Be 1
     }
 
-    It 'Always returns all five contract keys' {
+    It 'Always returns all seven contract keys (five until PR C -- the contract CHANGED 5 -> 7)' {
         $r = Resolve-PbiViewerEligibility -UserProfile @{ Role='Unknown' } -WorkspaceMap $script:map
-        foreach ($key in @('CanUseFree','Blocker','BlockerCode','QualifyingWorkspaceCount','BlockedWorkspaceCount')) {
+        foreach ($key in @('CanUseFree','Blocker','BlockerCode','QualifyingWorkspaceCount','BlockedWorkspaceCount',
+                           'SemanticModelConfirmed','UnresolvedDatasetCount')) {
             $r.ContainsKey($key) | Should -BeTrue -Because "$key is part of the return contract"
         }
+        # Exact sorted-key pin (ordinal, not Sort-Object -- a culture sort is not stable across
+        # hosts): the ContainsKey loop above only checks presence, so an eighth key or a
+        # renamed one would pass it. The docstring says seven; this is what holds it there.
+        $keys = [string[]]@($r.Keys)
+        [Array]::Sort($keys, [StringComparer]::Ordinal)
+        ($keys -join ',') | Should -BeExactly 'BlockedWorkspaceCount,Blocker,BlockerCode,CanUseFree,QualifyingWorkspaceCount,SemanticModelConfirmed,UnresolvedDatasetCount'
+        $r.SemanticModelConfirmed | Should -BeFalse
+        $r.UnresolvedDatasetCount | Should -Be 0
         # The NotViewer state deliberately keeps the internal string: it is unreachable from
         # a customer card, because 176 only enters its blocked branch once the role IS Viewer.
         $r.Blocker | Should -Be 'not a viewer'
         $r.BlockerCode | Should -Be 'NotViewer'
+    }
+
+    Context 'PR C -- the semantic-model pass (rules 9-11)' {
+        BeforeAll {
+            # datasetId -> workspaceId, the shape the collector's DatasetMap takes. Every
+            # workspace named here is in $script:map above.
+            $script:dsMap = @{
+                'ds-q'     = 'ws-f64'       # model in a qualifying workspace
+                'ds-q2'    = 'ws-f64b'
+                'ds-ppu'   = 'ws-ppu'
+                'ds-pro'   = 'ws-pro'       # shared capacity
+                'ds-trial' = 'ws-trial'
+                'ds-susp'  = 'ws-susp'      # qualifying SKU, not Active
+                'ds-unres' = 'ws-unres'     # dedicated, capacity the admin API did not return
+                'ds-nows'  = 'ws-missing'   # workspace absent from the workspace map
+                'ds-amb'   = ''             # the collector's AMBIGUOUS marker (id under two workspaces)
+            }
+            function script:New-PbiViewerProfile {
+                param([string[]]$Workspaces = @('ws-f64'), [string[]]$Datasets = @(), [int]$WithoutDataset = 0)
+                @{ Role = 'Viewer'; ViewedWorkspaceIds = $Workspaces; ViewedDatasetIds = $Datasets; ViewerOpsWithoutDataset = $WithoutDataset }
+            }
+        }
+
+        It 'Confirms the model when the report AND its dataset sit in qualifying workspaces' {
+            # MUTANT r1: drop the "-eq 0" (SemanticModelConfirmed = UnresolvedDatasetCount -and ...)
+            # -> a fully resolved viewer reads unconfirmed, and the High lift never fires.
+            $r = Resolve-PbiViewerEligibility -UserProfile (New-PbiViewerProfile -Datasets @('ds-q', 'ds-q2')) -WorkspaceMap $script:map -DatasetMap $script:dsMap
+            $r.CanUseFree | Should -BeTrue
+            $r.SemanticModelConfirmed | Should -BeTrue
+            $r.UnresolvedDatasetCount | Should -Be 0
+            $r.BlockerCode | Should -BeNullOrEmpty
+            $r.Blocker | Should -BeNullOrEmpty
+            $r.QualifyingWorkspaceCount | Should -Be 1
+            $r.BlockedWorkspaceCount | Should -Be 0
+        }
+
+        It 'A dataset absent from the map is an evidence gap: still free-eligible, not confirmed, counted once' {
+            # MUTANT r2: treat an absent dataset as a capacity blocker -> CanUseFree false.
+            # MUTANT r3: treat an absent dataset as resolved (continue without counting) ->
+            # SemanticModelConfirmed true on a model nobody placed.
+            $r = Resolve-PbiViewerEligibility -UserProfile (New-PbiViewerProfile -Datasets @('ds-nowhere')) -WorkspaceMap $script:map -DatasetMap $script:dsMap
+            $r.CanUseFree | Should -BeTrue
+            $r.SemanticModelConfirmed | Should -BeFalse
+            $r.UnresolvedDatasetCount | Should -Be 1
+            $r.BlockerCode | Should -BeNullOrEmpty
+        }
+
+        It 'A dataset whose workspace is absent from the workspace map is the same evidence gap' {
+            $r = Resolve-PbiViewerEligibility -UserProfile (New-PbiViewerProfile -Datasets @('ds-nows')) -WorkspaceMap $script:map -DatasetMap $script:dsMap
+            $r.CanUseFree | Should -BeTrue
+            $r.SemanticModelConfirmed | Should -BeFalse
+            $r.UnresolvedDatasetCount | Should -Be 1
+            $r.BlockerCode | Should -BeNullOrEmpty
+        }
+
+        It 'A dataset whose workspace has an unresolved capacity is the same evidence gap, never a PPU verdict' {
+            $r = Resolve-PbiViewerEligibility -UserProfile (New-PbiViewerProfile -Datasets @('ds-unres')) -WorkspaceMap $script:map -DatasetMap $script:dsMap
+            $r.CanUseFree | Should -BeTrue
+            $r.SemanticModelConfirmed | Should -BeFalse
+            $r.UnresolvedDatasetCount | Should -Be 1
+            $r.BlockerCode | Should -BeNullOrEmpty
+        }
+
+        It 'The ambiguous marker (map value blank) is an evidence gap, never a blocker and never a confirmation' {
+            $r = Resolve-PbiViewerEligibility -UserProfile (New-PbiViewerProfile -Datasets @('ds-amb', 'ds-q')) -WorkspaceMap $script:map -DatasetMap $script:dsMap
+            $r.CanUseFree | Should -BeTrue
+            $r.SemanticModelConfirmed | Should -BeFalse
+            $r.UnresolvedDatasetCount | Should -Be 1
+            $r.BlockerCode | Should -BeNullOrEmpty
+        }
+
+        It 'Viewer ops without a DatasetId join the unresolved count even when every dataset resolved' {
+            # MUTANT r4: drop "+ $withoutDs" -> a viewer with two dashboard views and one
+            # confirmed report reads as fully confirmed.
+            $r = Resolve-PbiViewerEligibility -UserProfile (New-PbiViewerProfile -Datasets @('ds-q') -WithoutDataset 2) -WorkspaceMap $script:map -DatasetMap $script:dsMap
+            $r.CanUseFree | Should -BeTrue
+            $r.SemanticModelConfirmed | Should -BeFalse
+            $r.UnresolvedDatasetCount | Should -Be 2
+        }
+
+        It 'Blocks on a dataset in a PPU workspace, naming the DATASET workspace and not the report workspace' {
+            $r = Resolve-PbiViewerEligibility -UserProfile (New-PbiViewerProfile -Datasets @('ds-ppu')) -WorkspaceMap $script:map -DatasetMap $script:dsMap
+            $r.CanUseFree | Should -BeFalse
+            $r.BlockerCode | Should -Be 'DatasetPpu'
+            $r.Blocker | Should -Be 'the data model behind a viewed report sits in workspace PpuSpace, which is a Premium Per User workspace'
+            $r.Blocker | Should -Not -Match 'Finance' -Because 'the report workspace qualifies; the model workspace is the cause'
+            # The workspace counts still count WORKSPACES the user viewed, never models.
+            $r.QualifyingWorkspaceCount | Should -Be 1
+            $r.BlockedWorkspaceCount | Should -Be 0
+            $r.SemanticModelConfirmed | Should -BeFalse
+            $r.UnresolvedDatasetCount | Should -Be 0
+        }
+
+        It 'Blocks on a dataset in a shared-capacity workspace with DatasetNotOnCapacity' {
+            $r = Resolve-PbiViewerEligibility -UserProfile (New-PbiViewerProfile -Datasets @('ds-pro')) -WorkspaceMap $script:map -DatasetMap $script:dsMap
+            $r.CanUseFree | Should -BeFalse
+            $r.BlockerCode | Should -Be 'DatasetNotOnCapacity'
+            $r.Blocker | Should -Be 'the data model behind a viewed report sits in workspace Shared, which is not on F64+/Premium capacity'
+        }
+
+        It 'Blocks on a dataset in a trial-capacity workspace with DatasetNotOnCapacity (AllowsFreeViewers false)' {
+            $r = Resolve-PbiViewerEligibility -UserProfile (New-PbiViewerProfile -Datasets @('ds-trial')) -WorkspaceMap $script:map -DatasetMap $script:dsMap
+            $r.CanUseFree | Should -BeFalse
+            $r.BlockerCode | Should -Be 'DatasetNotOnCapacity'
+            $r.Blocker | Should -Match 'workspace TrialSpace'
+        }
+
+        It 'Blocks on a dataset in a suspended-F64 workspace with DatasetNotOnCapacity' {
+            $r = Resolve-PbiViewerEligibility -UserProfile (New-PbiViewerProfile -Datasets @('ds-susp')) -WorkspaceMap $script:map -DatasetMap $script:dsMap
+            $r.CanUseFree | Should -BeFalse
+            $r.BlockerCode | Should -Be 'DatasetNotOnCapacity'
+        }
+
+        It 'DatasetPpu wins over DatasetNotOnCapacity when both are present (rule 9 before 10)' {
+            # MUTANT r5: swap the two blocker returns -> the shared-capacity model, listed
+            # first, names the cause.
+            $r = Resolve-PbiViewerEligibility -UserProfile (New-PbiViewerProfile -Datasets @('ds-pro', 'ds-ppu')) -WorkspaceMap $script:map -DatasetMap $script:dsMap
+            $r.BlockerCode | Should -Be 'DatasetPpu'
+        }
+
+        It 'PRECEDENCE CONTROL: a workspace-level blocker wins and the model pass never runs' {
+            # MUTANT r6: run the model pass before the workspace walk -> DatasetPpu is
+            # reported for a report the free viewer cannot open in the first place.
+            $r = Resolve-PbiViewerEligibility -UserProfile (New-PbiViewerProfile -Workspaces @('ws-pro') -Datasets @('ds-ppu')) -WorkspaceMap $script:map -DatasetMap $script:dsMap
+            $r.CanUseFree | Should -BeFalse
+            $r.BlockerCode | Should -Be 'NotOnCapacity'
+            $r.Blocker | Should -Be 'workspace Shared is not on F64+/Premium capacity'
+            $r.SemanticModelConfirmed | Should -BeFalse
+            $r.UnresolvedDatasetCount | Should -Be 0 -Because 'nothing was resolved: the pass did not run'
+            # And the same for rules 1 and 2.
+            (Resolve-PbiViewerEligibility -UserProfile @{ Role = 'Author'; ViewedWorkspaceIds = @('ws-f64'); ViewedDatasetIds = @('ds-ppu') } -WorkspaceMap $script:map -DatasetMap $script:dsMap).BlockerCode | Should -Be 'NotViewer'
+            (Resolve-PbiViewerEligibility -UserProfile @{ Role = 'Viewer'; ViewedWorkspaceIds = @(); ViewedDatasetIds = @('ds-ppu') } -WorkspaceMap $script:map -DatasetMap $script:dsMap).BlockerCode | Should -Be 'NoWorkspaceId'
+        }
+
+        It 'Without -DatasetMap the five legacy keys are byte-identical to the pre-PR-C values on the existing fixtures, and nothing confirms' {
+            # Expected values are the existing Its' own assertions, restated as a table.
+            $cases = @(
+                @{ Ids = @('ws-f64', 'ws-f64b'); Free = $true;  Code = '';                   Blocker = '';                                                                                                             Q = 2; B = 0 }
+                @{ Ids = @('ws-f64', 'ws-pro');  Free = $false; Code = 'NotOnCapacity';      Blocker = 'workspace Shared is not on F64+/Premium capacity';                                                            Q = 1; B = 1 }
+                @{ Ids = @('ws-ppu');            Free = $false; Code = 'Ppu';                Blocker = 'workspace PpuSpace is a Premium Per User workspace, which requires a PPU license for every viewer';           Q = 0; B = 1 }
+                @{ Ids = @('ws-trial');          Free = $false; Code = 'Trial';              Blocker = 'workspace TrialSpace is on trial capacity, which lapses to Pro when the trial ends';                          Q = 0; B = 1 }
+                @{ Ids = @('ws-missing');        Free = $false; Code = 'UnknownWorkspace';   Blocker = "a viewed workspace (id ws-missing) is not in the tenant's workspace inventory, so its capacity could not be confirmed"; Q = 0; B = 1 }
+                @{ Ids = @();                    Free = $false; Code = 'NoWorkspaceId';      Blocker = 'the activity log did not record which workspace the viewed content came from, so its capacity could not be checked'; Q = 0; B = 0 }
+            )
+            foreach ($c in $cases) {
+                # Once with the pre-PR-C profile shape, once with dataset fields present: the
+                # legacy keys must not move in either.
+                foreach ($p in @(@{ Role = 'Viewer'; ViewedWorkspaceIds = $c.Ids },
+                                 (New-PbiViewerProfile -Workspaces $c.Ids -Datasets @('ds-q', 'ds-ppu') -WithoutDataset 1))) {
+                    $r = Resolve-PbiViewerEligibility -UserProfile $p -WorkspaceMap $script:map
+                    $r.CanUseFree | Should -Be $c.Free
+                    "$($r.BlockerCode)" | Should -BeExactly $c.Code
+                    "$($r.Blocker)" | Should -BeExactly $c.Blocker
+                    $r.QualifyingWorkspaceCount | Should -Be $c.Q
+                    $r.BlockedWorkspaceCount | Should -Be $c.B
+                    $r.SemanticModelConfirmed | Should -BeFalse -Because 'unknown never CONFIRMS'
+                }
+            }
+            # On the qualifying case with dataset fields and NO map, every dataset is an
+            # evidence gap: 2 datasets + 1 dashboard view = 3, and nothing blocked.
+            $r = Resolve-PbiViewerEligibility -UserProfile (New-PbiViewerProfile -Workspaces @('ws-f64') -Datasets @('ds-q', 'ds-ppu') -WithoutDataset 1) -WorkspaceMap $script:map
+            $r.CanUseFree | Should -BeTrue
+            $r.UnresolvedDatasetCount | Should -Be 3
+        }
+
+        It 'A legacy profile with no dataset fields that reaches CanUseFree is NOT confirmed (the fail-closed default)' {
+            # MUTANT r7: drop "-and $datasetIds.Count -gt 0" -> zero datasets and zero gaps
+            # read as "every model confirmed" and an older profile shape lifts to High.
+            $r = Resolve-PbiViewerEligibility -UserProfile @{ Role = 'Viewer'; ViewedWorkspaceIds = @('ws-f64') } -WorkspaceMap $script:map -DatasetMap $script:dsMap
+            $r.CanUseFree | Should -BeTrue
+            $r.SemanticModelConfirmed | Should -BeFalse
+            $r.UnresolvedDatasetCount | Should -Be 0
+        }
+
+        It 'Reads ViewerOpsWithoutDataset through the guarded count (garbage and negatives read as 0)' {
+            foreach ($bad in @('abc', -3, $null)) {
+                $p = New-PbiViewerProfile -Datasets @('ds-q')
+                $p['ViewerOpsWithoutDataset'] = $bad
+                $r = Resolve-PbiViewerEligibility -UserProfile $p -WorkspaceMap $script:map -DatasetMap $script:dsMap
+                $r.UnresolvedDatasetCount | Should -Be 0
+                $r.SemanticModelConfirmed | Should -BeTrue
+            }
+        }
+
+        It 'Accepts a HashSet dataset collection, trims ids and matches the map case-insensitively' {
+            $set = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            [void]$set.Add(' DS-Q ')
+            $ciMap = [hashtable]::new([StringComparer]::OrdinalIgnoreCase)
+            $ciMap['ds-q'] = 'WS-F64'
+            $r = Resolve-PbiViewerEligibility -UserProfile @{ Role = 'Viewer'; ViewedWorkspaceIds = @('ws-f64'); ViewedDatasetIds = $set; ViewerOpsWithoutDataset = 0 } -WorkspaceMap $script:map -DatasetMap $ciMap
+            $r.SemanticModelConfirmed | Should -BeTrue
+        }
+
+        It 'Both new blocker strings are lower-case clauses with no trailing period (the splice contract)' {
+            foreach ($ds in @('ds-ppu', 'ds-pro')) {
+                $r = Resolve-PbiViewerEligibility -UserProfile (New-PbiViewerProfile -Datasets @($ds)) -WorkspaceMap $script:map -DatasetMap $script:dsMap
+                $r.Blocker | Should -Not -BeNullOrEmpty
+                $r.Blocker | Should -Not -Match '\.$'
+                $r.Blocker | Should -MatchExactly '^[a-z]'
+            }
+        }
     }
 
     It 'Rejects -Profile, so the parameter can never shadow the automatic $PROFILE again' {
@@ -965,10 +1249,14 @@ Describe 'Get-PbiData -- connection state and the optional warnings accumulator'
 
     It 'Returns every contract key even on the connection soft-fail' {
         foreach ($key in @('PbiActivityLoaded', 'PbiActivityComplete', 'PbiActivityWindowDays', 'PbiActivityProfile',
-                           'WorkspaceMap', 'Capacities', 'HasQualifyingPbiCapacity', 'ActivityRowCount',
-                           'DayCount', 'SkipReason')) {
+                           'WorkspaceMap', 'WorkspaceMapComplete', 'DatasetMap', 'Capacities', 'HasQualifyingPbiCapacity',
+                           'ActivityRowCount', 'DayCount', 'SkipReason')) {
             $script:PbiNoThumbRes.ContainsKey($key) | Should -BeTrue -Because "$key is part of the return contract"
         }
+        # DatasetMap (PR C) sits on the ONE result initialiser, so the connection soft-fail
+        # carries it as an EMPTY map -- a consumer probing an absent key throws under StrictMode.
+        $script:PbiNoThumbRes.DatasetMap | Should -BeOfType [hashtable]
+        $script:PbiNoThumbRes.DatasetMap.Count | Should -Be 0
     }
 
     It 'Does not throw on a soft-fail path when no warnings accumulator is supplied (the guard form)' {
@@ -1018,6 +1306,12 @@ Describe 'Get-PbiData -- the access token cannot be acquired' {
     It 'Never reaches the admin API without a token' {
         Should -Invoke Invoke-PbiAdminRest -ModuleName PbiActivityCollection -Times 0 -Exactly -Scope Describe
     }
+
+    It 'Carries DatasetMap as an empty hashtable on the token soft-fail (PR C: the key is on the one initialiser)' {
+        $script:PbiTokenRes.ContainsKey('DatasetMap') | Should -BeTrue
+        $script:PbiTokenRes.DatasetMap | Should -BeOfType [hashtable]
+        $script:PbiTokenRes.DatasetMap.Count | Should -Be 0
+    }
 }
 
 Describe 'Get-PbiData -- the Fabric admin-API tenant setting is off (HTTP 401)' {
@@ -1058,6 +1352,12 @@ Describe 'Get-PbiData -- the Fabric admin-API tenant setting is off (HTTP 401)' 
 
     It 'Never requests the workspace list after the capacity probe was refused' {
         Should -Invoke Invoke-PbiAdminRest -ModuleName PbiActivityCollection -Times 0 -Exactly -ParameterFilter { $Uri -match 'groups' } -Scope Describe
+    }
+
+    It 'Carries DatasetMap as an empty hashtable on the 401 soft-fail (PR C: Set-PbiAdminUnavailable mutates the one initialiser)' {
+        $script:Pbi401Res.ContainsKey('DatasetMap') | Should -BeTrue
+        $script:Pbi401Res.DatasetMap | Should -BeOfType [hashtable]
+        $script:Pbi401Res.DatasetMap.Count | Should -Be 0
     }
 
     It 'Treats a 403 the same way (the tenant setting can present either code)' {
@@ -1874,6 +2174,107 @@ Describe 'Get-PbiData -- workspace list paging' {
     }
 }
 
+Describe 'Get-PbiData -- $expand=datasets builds the dataset map (PR C)' {
+    BeforeAll {
+        Mock Write-Log      -ModuleName PbiActivityCollection {}
+        Mock Write-Host     -ModuleName PbiActivityCollection {}
+        Mock Write-Progress -ModuleName PbiActivityCollection {}
+        Mock Get-PbiAccessToken -ModuleName PbiActivityCollection { 'tok-1' }
+        # The groups page goes through ConvertFrom-Json so the rows are PSCustomObject, the
+        # shape the live API hands the helper -- a fixture built as hashtables would let a
+        # bare ".datasets" read pass that fails on the real response.
+        $script:PbiDsGroupsJson = @'
+{ "value": [
+  { "id": "ws-a",   "name": "Alpha",    "type": "Workspace", "isOnDedicatedCapacity": true,  "capacityId": "cap-f64",
+    "datasets": [ { "id": "ds-1", "name": "Model 1" }, { "id": "ds-2", "name": "Model 2" }, { "id": "ds-dup", "name": "Twice" }, { "id": "   " } ] },
+  { "id": "ws-b",   "name": "Beta",     "type": "Workspace", "isOnDedicatedCapacity": false, "capacityId": "",
+    "datasets": [ { "id": "ds-3" }, { "id": "DS-3" } ] },
+  { "id": "ws-c",   "name": "NoModels", "type": "Workspace", "isOnDedicatedCapacity": true,  "capacityId": "cap-f64" },
+  { "id": "ws-ppu", "name": "PpuSpace", "type": "Workspace", "isOnDedicatedCapacity": true,  "capacityId": "cap-ppu",
+    "datasets": [ { "id": "ds-dup" }, { "id": "ds-p" } ] }
+] }
+'@
+        Mock Invoke-PbiAdminRest -ModuleName PbiActivityCollection {
+            param($AccessToken, $Uri, $MaxRetries)
+            if ($Uri -match 'capacities') {
+                return [pscustomobject]@{ value = @(
+                    [pscustomobject]@{ id = 'cap-f64'; displayName = 'Finance F64'; sku = 'F64'; state = 'Active' }
+                    [pscustomobject]@{ id = 'cap-ppu'; displayName = 'PPU pool';    sku = 'PPU'; state = 'Active' }
+                ) }
+            }
+            if ($Uri -match 'groups') { return ($script:PbiDsGroupsJson | ConvertFrom-Json) }
+            # A D1 window from 12:00Z touches two dates; only the second carries rows, so
+            # the per-user counts below are one view each, not one per date request.
+            if ($Uri -notmatch '2026-09-01') { return [pscustomobject]@{ activityEventEntities = @(); continuationToken = $null; continuationUri = $null } }
+            return [pscustomobject]@{
+                activityEventEntities = @(
+                    [pscustomobject]@{ UserId = 'viewer@t.com'; Activity = 'ViewReport';    WorkspaceId = 'ws-a'; DatasetId = 'ds-1';   CreationTime = '2026-09-01T09:00:00Z' }
+                    [pscustomobject]@{ UserId = 'dup@t.com';    Activity = 'ViewReport';    WorkspaceId = 'ws-a'; DatasetId = 'ds-dup'; CreationTime = '2026-09-01T09:01:00Z' }
+                    [pscustomobject]@{ UserId = 'dash@t.com';   Activity = 'ViewDashboard'; WorkspaceId = 'ws-a';                       CreationTime = '2026-09-01T09:02:00Z' }
+                )
+                continuationToken = $null
+                continuationUri   = $null
+            }
+        }
+        $script:PbiDs = Get-PbiData -ReportPeriod 'D1' -ConnectionState (Get-PbiTestConnection) -Now (Get-PbiTestNow)
+    }
+
+    It 'Sends $expand=datasets on the groups request (and on no other request)' {
+        Should -Invoke Invoke-PbiAdminRest -ModuleName PbiActivityCollection -Times 1 -Exactly -ParameterFilter { $Uri -match 'groups' -and $Uri -match '\$top=5000' -and $Uri -match '&\$expand=datasets' } -Scope Describe
+        Should -Invoke Invoke-PbiAdminRest -ModuleName PbiActivityCollection -Times 0 -Exactly -ParameterFilter { $Uri -notmatch 'groups' -and $Uri -match 'expand' } -Scope Describe
+    }
+
+    It 'Maps each inline dataset id to its hosting workspace, skipping a blank id' {
+        $script:PbiDs.PbiActivityLoaded | Should -BeTrue
+        $script:PbiDs.DatasetMap | Should -BeOfType [hashtable]
+        $script:PbiDs.DatasetMap.Count | Should -Be 5
+        $script:PbiDs.DatasetMap['ds-1'] | Should -Be 'ws-a'
+        $script:PbiDs.DatasetMap['ds-2'] | Should -Be 'ws-a'
+        $script:PbiDs.DatasetMap['ds-3'] | Should -Be 'ws-b'
+        $script:PbiDs.DatasetMap['ds-p'] | Should -Be 'ws-ppu'
+        $script:PbiDs.DatasetMap.ContainsKey('DS-1') | Should -BeTrue -Because 'the map is OrdinalIgnoreCase'
+    }
+
+    It 'A workspace row without a datasets key contributes nothing and does not throw' {
+        $script:PbiDs.WorkspaceMap.ContainsKey('ws-c') | Should -BeTrue
+        @($script:PbiDs.DatasetMap.Values | Where-Object { $_ -eq 'ws-c' }).Count | Should -Be 0
+        $script:PbiDs.SkipReason | Should -Be ''
+    }
+
+    It 'The same id twice under the SAME workspace is a no-op' {
+        $script:PbiDs.DatasetMap['ds-3'] | Should -Be 'ws-b'
+    }
+
+    It 'DUPLICATE GUARD: an id under two DIFFERENT workspaces becomes the blank ambiguous marker' {
+        # MUTANT c1: last-writer-wins (drop the ContainsKey guard) -> ds-dup reads ws-ppu and
+        # the resolver below reports DatasetPpu for a model nobody could place.
+        $script:PbiDs.DatasetMap.ContainsKey('ds-dup') | Should -BeTrue
+        $script:PbiDs.DatasetMap['ds-dup'] | Should -BeExactly ''
+    }
+
+    It 'End to end: the resolver confirms the traced model, gaps the ambiguous one, and never blocks on either' {
+        $ok = Resolve-PbiViewerEligibility -UserProfile $script:PbiDs.PbiActivityProfile['viewer@t.com'] -WorkspaceMap $script:PbiDs.WorkspaceMap -DatasetMap $script:PbiDs.DatasetMap
+        $ok.CanUseFree | Should -BeTrue
+        $ok.SemanticModelConfirmed | Should -BeTrue
+        $ok.UnresolvedDatasetCount | Should -Be 0
+
+        $dup = Resolve-PbiViewerEligibility -UserProfile $script:PbiDs.PbiActivityProfile['dup@t.com'] -WorkspaceMap $script:PbiDs.WorkspaceMap -DatasetMap $script:PbiDs.DatasetMap
+        $dup.CanUseFree | Should -BeTrue
+        $dup.BlockerCode | Should -Not -Be 'DatasetPpu' -Because 'ambiguity is an evidence gap, not a PPU verdict'
+        $dup.SemanticModelConfirmed | Should -BeFalse
+        $dup.UnresolvedDatasetCount | Should -Be 1
+
+        $dash = Resolve-PbiViewerEligibility -UserProfile $script:PbiDs.PbiActivityProfile['dash@t.com'] -WorkspaceMap $script:PbiDs.WorkspaceMap -DatasetMap $script:PbiDs.DatasetMap
+        $dash.CanUseFree | Should -BeTrue
+        $dash.SemanticModelConfirmed | Should -BeFalse -Because 'a dashboard view records no model'
+        $dash.UnresolvedDatasetCount | Should -Be 1
+    }
+
+    It 'Reports the dataset count on the completion line' {
+        Should -Invoke Write-Log -ModuleName PbiActivityCollection -Scope Describe -ParameterFilter { $Message -like 'Power BI activity: *4 workspace(s), 5 dataset(s) via $expand=datasets*' }
+    }
+}
+
 Describe 'Get-PbiData -- the workspace map records the group TYPE' {
     # Learn, Admin - Groups GetGroupsAsAdmin (GroupType): AdminWorkspace | PersonalGroup
     # ("My workspace") | Personal (SharePoint/OneDrive integration) | Group (v1 shared) |
@@ -2316,7 +2717,7 @@ Describe 'Get-PbiData -- service-principal rows are dropped and reported' {
         $r = Get-PbiPrincipalRunLog
         $r.PbiActivityProfile.Count | Should -Be 1
         $line = @($script:PbiPrincipalLogged | Where-Object { $_ -like 'Power BI activity: *events over*' })[0]
-        $line | Should -BeExactly "Power BI activity: $($r.ActivityRowCount) events over $($r.DayCount) day(s) (2 request(s), $($r.PbiActivityDaysRead) fully read), 1 user(s), 0 workspace(s), qualifying capacity=False, complete=True, workspace map complete=True"
+        $line | Should -BeExactly "Power BI activity: $($r.ActivityRowCount) events over $($r.DayCount) day(s) (2 request(s), $($r.PbiActivityDaysRead) fully read), 1 user(s), 0 workspace(s), 0 dataset(s) via `$expand=datasets, qualifying capacity=False, complete=True, workspace map complete=True"
         @($script:PbiPrincipalDebug).Count | Should -Be 0 -Because 'there is nothing to report when no row was dropped'
     }
 
@@ -2328,7 +2729,7 @@ Describe 'Get-PbiData -- service-principal rows are dropped and reported' {
         $r.PbiActivityProfile.ContainsKey('real@t.com') | Should -BeTrue
 
         $line = @($script:PbiPrincipalLogged | Where-Object { $_ -like 'Power BI activity: *events over*' })[0]
-        $line | Should -BeExactly "Power BI activity: $($r.ActivityRowCount) events over $($r.DayCount) day(s) (2 request(s), $($r.PbiActivityDaysRead) fully read), 1 user(s), 0 workspace(s), qualifying capacity=False, complete=True, workspace map complete=True, 2 service-principal row(s) skipped"
+        $line | Should -BeExactly "Power BI activity: $($r.ActivityRowCount) events over $($r.DayCount) day(s) (2 request(s), $($r.PbiActivityDaysRead) fully read), 1 user(s), 0 workspace(s), 0 dataset(s) via `$expand=datasets, qualifying capacity=False, complete=True, workspace map complete=True, 2 service-principal row(s) skipped"
         ($script:PbiPrincipalDebug -join ' ') | Should -Match 'service principal or app object id'
     }
 
