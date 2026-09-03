@@ -1387,18 +1387,16 @@ Describe 'A2/CR-244 -- only a COMPLETE Power BI activity log may assert a measur
         $body = @'
 using module '__REPO__\modules\Classes.psm1'
 $ErrorActionPreference = 'Stop'
-# Helpers + the catalogue are imported because the extracted REGION grew: spec D item D3
-# appended the entitlement fold (Test-SkuGrantsPowerBiPro) between the activity block and the
-# MDO marker below. The fold is not what THIS Describe tests -- it has its own harness in the
-# 'entitlement fold' Describe -- but a region that cannot run is a harness that reports a
-# defect it never found. The empty SkuList on a fresh [UserContext] happens to skip the
-# helper call today; leaving that as the reason the child works would make this evidence
-# depend on an accident.
-Import-Module "__REPO__\modules\Helpers.psm1" -Force -DisableNameChecking
-Initialize-SkuData -ScriptRoot '__REPO__' | Out-Null
 $src = [System.IO.File]::ReadAllText('__REPO__\M365-LOA-v08.ps1')
+# The region ends where the ACTIVITY block ends -- at the entitlement fold's own start
+# marker, not at the MDO marker further down. Running to the MDO marker swept the fold
+# (spec D item D3) into a child that does not test it, which then needed a Helpers import
+# and an Initialize-SkuData purely to satisfy code outside its subject. The fold keeps its
+# own harness in the 'Spec D / D3 -- the Power BI entitlement fold' Describe below, so an
+# edit to the fold reds THERE and leaves this Describe's evidence about the activity block
+# alone -- which is what makes each harness's verdict mean something on its own.
 $startMarker = '        # -- Power BI activity evidence (pre-computed, Stage 3f-bis) --'
-$endMarker   = '        # Shared mailbox domain validation for MDO'
+$endMarker   = '        # -- Power BI ENTITLEMENT (row-level three-state verdict) --'
 $s = $src.IndexOf($startMarker)
 $e = $src.IndexOf($endMarker)
 if ($s -lt 0 -or $e -le $s) { throw "block markers not found (s=$s e=$e)" }

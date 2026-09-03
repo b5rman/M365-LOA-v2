@@ -69349,7 +69349,7 @@ Describe 'Spec D / D2 -- 025 defers the cause and the option set to the 020 reta
 
         It 'States the switch and names the missing price, in two sentences' {
             $t = $script:dtwoUnpriced.Text
-            $t | Should -Match 'The retain assessment on this row keeps a license on the mailbox, so this is a switch to Exchange Online Plan 2 rather than a reclaim\.'
+            $t | Should -Match 'The retain assessment on this row keeps a license on the mailbox, so consider Exchange Online Plan 2 as a switch rather than a reclaim\.'
             $t | Should -Match 'No pricing data is available for EXCHANGEENTERPRISE, so verify its cost before acting\.'
         }
 

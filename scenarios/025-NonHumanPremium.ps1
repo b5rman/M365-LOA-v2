@@ -162,12 +162,12 @@
         if ($isRetain025) {
             $retainOverFifty025 = ($ctx.MailboxSizeMB -ge 51200)
             if ($exo2Price -gt 0) {
-                $retainNote025 = " The retain assessment on this row keeps a license on the mailbox, so this is a switch to Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) rather than a reclaim."
+                $retainNote025 = " The retain assessment on this row keeps a license on the mailbox, so consider Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) as a switch rather than a reclaim."
             } else {
                 # Structurally unreachable while EXCHANGEENTERPRISE is priced, but the
                 # unpriced arm below still renders this note, and a switch sentence naming a
                 # license with no price must say so rather than stay silent about it.
-                $retainNote025 = " The retain assessment on this row keeps a license on the mailbox, so this is a switch to Exchange Online Plan 2 rather than a reclaim. No pricing data is available for EXCHANGEENTERPRISE, so verify its cost before acting."
+                $retainNote025 = " The retain assessment on this row keeps a license on the mailbox, so consider Exchange Online Plan 2 as a switch rather than a reclaim. No pricing data is available for EXCHANGEENTERPRISE, so verify its cost before acting."
             }
             # 020's ARCHIVE arm names a SECOND sufficient license -- Exchange Online Plan 1
             # plus the Archiving add-on -- which prices below Plan 2, so the figure booked

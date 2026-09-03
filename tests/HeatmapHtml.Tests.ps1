@@ -34,7 +34,7 @@ BeforeAll {
             # Spec D item D3, CSV column 104. Defaults to 'Unknown' -- the class default and
             # the value that changes nothing: only a determined 'No' beside a measured zero
             # hides the activity block, so every pre-existing caller keeps the row it had.
-            [string]$PbiEntitled = 'Unknown'
+            [string]$PbiEntitlement = 'Unknown'
         )
         [PSCustomObject][ordered]@{
             'User Principal Name'              = $Upn
@@ -77,7 +77,7 @@ BeforeAll {
             'Power BI Clients'                 = $PbiClients
             # Real CSV column 104 (spec D item D3), last in the shipped order. A LICENCE fact,
             # not an activity one: 'Yes' | 'No' | 'Unknown'.
-            'Power BI Entitlement'             = $PbiEntitled
+            'Power BI Entitlement'             = $PbiEntitlement
         }
     }
 
@@ -3895,14 +3895,14 @@ Describe 'M365-Heatmap.ps1 -- Power BI activity section in the user modal (PR A)
         # function, so the twin is pinned the same way. MUTATION: shorten any one read below.
         # .Contains, not -Match: nothing here needs a pattern, and a literal cannot go vacuous
         # through an unescaped metacharacter.
-        # PbiEntitled joined this sweep in spec D item D3 -- it is read exactly like the four
+        # PbiEntitlement joined this sweep in spec D item D3 -- it is read exactly like the four
         # above, and a shortened read would silently make the entitlement gate below always
         # compare '' and never hide anything.
-        foreach ($prop in @('PbiRole', 'PbiEvents', 'PbiLast', 'PbiClients', 'PbiEntitled')) {
+        foreach ($prop in @('PbiRole', 'PbiEvents', 'PbiLast', 'PbiClients', 'PbiEntitlement')) {
             $fn.Contains('String(u.' + $prop + ')') |
                 Should -BeTrue -Because "the section's own body must read u.$prop"
         }
-        foreach ($short in @('u.Role', 'u.Events', 'u.Last', 'u.Clients', 'u.Entitled')) {
+        foreach ($short in @('u.Role', 'u.Events', 'u.Last', 'u.Clients', 'u.Entitlement')) {
             $fn.Contains($short) | Should -BeFalse -Because "$short is the rename this guard exists to catch"
         }
         $html | Should -Match "if \(role === 'Viewer'\)\s*return 'view-only';"
@@ -3961,7 +3961,7 @@ Describe 'M365-Heatmap.ps1 -- Power BI activity section in the user modal (PR A)
         $html = Invoke-Heatmap -Rows $bare -Folder (Join-Path $TestDrive 'pbi-oldschema')
         $html | Should -Match '"PbiRole":""'
         $html | Should -Not -Match '"PbiRole":"Unmeasured"'
-        $html | Should -Match '"PbiEntitled":""'
+        $html | Should -Match '"PbiEntitlement":""'
         $html | Should -Match 'Pbi Four'
     }
 
@@ -4060,7 +4060,7 @@ Describe 'M365-Heatmap.ps1 -- Power BI block hides on a determined non-holder (s
         }
         function script:New-D3User {
             param([string]$Role, [string]$Events, [string]$Entitled)
-            return @{ PbiRole = $Role; PbiEvents = $Events; PbiLast = ''; PbiClients = ''; PbiEntitled = $Entitled }
+            return @{ PbiRole = $Role; PbiEvents = $Events; PbiLast = ''; PbiClients = ''; PbiEntitlement = $Entitled }
         }
     }
 
@@ -4116,7 +4116,7 @@ Describe 'M365-Heatmap.ps1 -- Power BI block hides on a determined non-holder (s
         $res = "$tmp.json"
         try {
             $probe = @(
-                "var u = { PbiRole: 'None', PbiEvents: '0', PbiLast: '', PbiClients: '', PbiEntitled: 'No' };",
+                "var u = { PbiRole: 'None', PbiEvents: '0', PbiLast: '', PbiClients: '', PbiEntitlement: 'No' };",
                 'var html = pbiActivitySection(u);',
                 ("require('fs').writeFileSync(" + ($res | ConvertTo-Json) + ", JSON.stringify(html), 'utf8');")
             ) -join "`n"
@@ -4140,7 +4140,7 @@ Describe 'M365-Heatmap.ps1 -- Power BI block hides on a determined non-holder (s
         $res = "$tmp.json"
         try {
             $probe = @(
-                "var u = { PbiRole: 'None', PbiEvents: '0', PbiLast: '', PbiClients: '', PbiEntitled: 'Yes' };",
+                "var u = { PbiRole: 'None', PbiEvents: '0', PbiLast: '', PbiClients: '', PbiEntitlement: 'Yes' };",
                 'var html = pbiActivitySection(u);',
                 ("require('fs').writeFileSync(" + ($res | ConvertTo-Json) + ", JSON.stringify(html), 'utf8');")
             ) -join "`n"
@@ -4160,11 +4160,11 @@ Describe 'M365-Heatmap.ps1 -- Power BI block hides on a determined non-holder (s
         # $topUsers is an EXPLICIT Select-Object list, so a projection field not named there
         # is silently dropped -- which would leave `ent` permanently '' and the gate inert.
         $rows = @(New-HeatmapUserRow -Upn 'd3b@c.com' -Name 'D Three B' -Category 'Dormant' -AllTags 'DORMANT' `
-            -Savings '100' -Cost '100' -PbiRole 'None' -PbiEvents '0' -PbiEntitled 'No')
+            -Savings '100' -Cost '100' -PbiRole 'None' -PbiEvents '0' -PbiEntitlement 'No')
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'd3-embed')
-        $html | Should -Match '"PbiEntitled":"No"' -Because 'the CSV value must survive the projection AND the explicit $topUsers list'
+        $html | Should -Match '"PbiEntitlement":"No"' -Because 'the CSV value must survive the projection AND the explicit $topUsers list'
         $src = Get-Content -LiteralPath $script:scriptPath -Raw
-        $src | Should -Match 'PbiRole, PbiEvents, PbiLast, PbiClients, PbiEntitled\)' -Because 'the field must be named in the explicit embed list or it never reaches the modal'
+        $src | Should -Match 'PbiRole, PbiEvents, PbiLast, PbiClients, PbiEntitlement\)' -Because 'the field must be named in the explicit embed list or it never reaches the modal'
     }
 }
 

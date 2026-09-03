@@ -384,7 +384,7 @@ $userData = foreach ($r in $assessableRows) {
         # such column and StrictMode 2 would throw on a bare read). This is a LICENCE fact,
         # and it is the one that makes a measured absence mean something: 'None' with 0 events
         # is evidence about a Pro HOLDER and noise about an account holding no Power BI.
-        PbiEntitled = if ($r.PSObject.Properties['Power BI Entitlement'] -and $r.'Power BI Entitlement') { $r.'Power BI Entitlement' } else { '' }
+        PbiEntitlement = if ($r.PSObject.Properties['Power BI Entitlement'] -and $r.'Power BI Entitlement') { $r.'Power BI Entitlement' } else { '' }
     }
 }
 $userData = @($userData)
@@ -1087,7 +1087,7 @@ function To-JsonString([object]$obj) {
 # Select-Object emits.
 $topUsers = @($userData | Sort-Object Savings -Descending |
     Select-Object Name, UPN, Dept, Cost, Savings, CompCost, Category, Tags, RawTags, Licenses, Unlicensed, Rec, AdminPriv, CpApps, Conf,
-                  PbiRole, PbiEvents, PbiLast, PbiClients, PbiEntitled)
+                  PbiRole, PbiEvents, PbiLast, PbiClients, PbiEntitlement)
 
 $skuJs = @($skuData | ForEach-Object {
     $catArr = @($_.Categories.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 5 |
@@ -3660,7 +3660,7 @@ function pbiActivitySection(u) {
   // KEEP the block -- never hide on something unmeasured, the same rule the 'Unmeasured'
   // return above enforces on the activity axis. Any recorded event keeps it too, which is
   // what leaves 177's unlicensed-consumer population visible.
-  const ent = (u && u.PbiEntitled != null) ? String(u.PbiEntitled) : '';
+  const ent = (u && u.PbiEntitlement != null) ? String(u.PbiEntitlement) : '';
   if (role === 'None' && ev === '0' && ent === 'No') return '';
   const iso     = (u && u.PbiLast != null) ? String(u.PbiLast) : '';
   const clients = (u && u.PbiClients != null) ? String(u.PbiClients) : '';

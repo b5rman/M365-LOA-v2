@@ -2398,7 +2398,7 @@ function pbiActivitySection(u) {
   // uncatalogued SKU) and '' (an export predating CSV column 104) KEEP the block -- never
   // hide on something unmeasured, the same rule the 'Unmeasured' return above enforces on
   // the activity axis. Any recorded event keeps it too.
-  var ent = (u && u.PbiEntitled != null) ? String(u.PbiEntitled) : '';
+  var ent = (u && u.PbiEntitlement != null) ? String(u.PbiEntitlement) : '';
   if (role === 'None' && ev === '0' && ent === 'No') { return ''; }
   var iso     = (u && u.PbiLast != null) ? String(u.PbiLast) : '';
   var clients = (u && u.PbiClients != null) ? String(u.PbiClients) : '';

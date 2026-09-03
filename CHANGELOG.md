@@ -22,18 +22,18 @@ Pester test count the change was gated on. The current release is summarised in
   suite, and neither is cheaper. The savings figure, its tier and its confidence are
   unchanged on every shape, and a mailbox with no such second assessment reads exactly as
   before.
-- **The Power BI activity block is gone from accounts that hold no Power BI license.** The
-  per-user detail view on both dashboards printed "Role: no activity recorded / Events
-  recorded: 0" for a shared mailbox on Business Premium -- a license that includes no Power
-  BI Pro. That pair is what every account without Power BI looks like, so on those accounts
-  it said nothing and sat beside the assessment as noise. The report now carries the
-  account's Power BI entitlement as its own fact, and the block is shown only where it is
-  evidence: a Power BI Pro holder with no recorded activity (the finding behind an
-  unused-license assessment), any account with recorded activity (including one with no
-  license, which is its own compliance finding), and any account whose entitlement could
-  not be determined from the license catalogue. An undetermined entitlement, and a report
-  produced before this release, both keep the block -- nothing is hidden on the strength of
-  a question the audit could not answer.
+- **The Power BI activity block is gone from accounts that hold no Power BI license and
+  recorded no activity.** The per-user detail view on both dashboards printed "Role: no
+  activity recorded / Events recorded: 0" for a shared mailbox on Business Premium -- a
+  license that includes no Power BI Pro. That pair is what every account without Power BI
+  looks like, so on those accounts it said nothing and sat beside the assessment as noise.
+  The report now carries the account's Power BI entitlement as its own fact, and the block
+  is shown only where it is evidence: a Power BI Pro holder with no recorded activity (the
+  finding behind an unused-license assessment), any account with recorded activity
+  (including one with no license, which is its own compliance finding), and any account
+  whose entitlement could not be determined from the license catalogue. An undetermined
+  entitlement, and a report produced before this release, both keep the block -- nothing is
+  hidden on the strength of a question the audit could not answer.
 - **A new report column: Power BI Entitlement.** The per-user CSV gains a 104th column
   reading Yes, No or Unknown for whether the account holds Power BI Pro rights, derived from
   the assigned licenses through the same catalogue check the unlicensed-consumer assessment

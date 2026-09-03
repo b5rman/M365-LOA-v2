@@ -3867,8 +3867,8 @@ Describe 'M365-RemediationPlan.ps1 -- Power BI activity in the per-user detail v
         # Column 104 (spec D item D3) rides the same path, and the two fixture rows carry the
         # two determinations -- so a projection that dropped or collapsed the field would be
         # visible here rather than only in the rendered gate.
-        $measured[0].PbiEntitled   | Should -Be 'Yes'
-        $unmeasured[0].PbiEntitled | Should -Be 'No'
+        $measured[0].PbiEntitlement   | Should -Be 'Yes'
+        $unmeasured[0].PbiEntitlement | Should -Be 'No'
     }
 
     It 'Hides the whole section unless the row is measured, and escapes every value it prints' {
@@ -3919,11 +3919,11 @@ Describe 'M365-RemediationPlan.ps1 -- Power BI activity in the per-user detail v
             @{ Prop = 'PbiEvents';  Bind = "(u && u.PbiEvents != null) ? String(u.PbiEvents) : '';";              Render = "escHtml(ev)" }
             @{ Prop = 'PbiLast';    Bind = "(u && u.PbiLast != null) ? String(u.PbiLast) : '';";                  Render = 'exec(iso)' }
             @{ Prop = 'PbiClients'; Bind = "(u && u.PbiClients != null) ? String(u.PbiClients) : '';";            Render = 'escHtml(clients)' }
-            # Spec D item D3. PbiEntitled does not PRINT anything -- it decides whether the
+            # Spec D item D3. PbiEntitlement does not PRINT anything -- it decides whether the
             # section paints at all -- so its "Render" end is the gate expression itself. A
             # shortened read would leave `ent` permanently '' and the gate silently inert,
             # which is exactly the class this whole Describe was rewritten to catch.
-            @{ Prop = 'PbiEntitled'; Bind = "(u && u.PbiEntitled != null) ? String(u.PbiEntitled) : '';";        Render = "role === 'None' && ev === '0' && ent === 'No'" }
+            @{ Prop = 'PbiEntitlement'; Bind = "(u && u.PbiEntitlement != null) ? String(u.PbiEntitlement) : '';";        Render = "role === 'None' && ev === '0' && ent === 'No'" }
         )
         foreach ($r in $reads) {
             $script:pbiBody.Contains('u.' + $r.Prop) | Should -BeTrue -Because "the body must read u.$($r.Prop)"
@@ -3940,7 +3940,7 @@ Describe 'M365-RemediationPlan.ps1 -- Power BI activity in the per-user detail v
         $script:pbiBody.Contains('u.Events')   | Should -BeFalse
         $script:pbiBody.Contains('u.Last')     | Should -BeFalse
         $script:pbiBody.Contains('u.Clients')  | Should -BeFalse
-        $script:pbiBody.Contains('u.Entitled') | Should -BeFalse
+        $script:pbiBody.Contains('u.Entitlement') | Should -BeFalse
     }
 
     It 'The section is actually SPLICED into the detail view (computed-but-unused guard)' {
@@ -3974,11 +3974,11 @@ Describe 'M365-RemediationPlan.ps1 -- Power BI activity in the per-user detail v
         # named fields cannot rewrite a fifth it has never heard of. Adding a name to this
         # list is the deliberate review of exactly that question, and the four Power BI names
         # were reviewed on it: role / count / date / client-app names, never a person.
-        # PbiEntitled joined in spec D item D3 and was reviewed on the same question: it holds
+        # PbiEntitlement joined in spec D item D3 and was reviewed on the same question: it holds
         # 'Yes' / 'No' / 'Unknown' -- a verdict about a LICENCE STACK, never about a person.
         $pkgAllowed = @(
             'AllTags','AnnualCostEUR','Category','Dept','Licenses','Name','PbiClients',
-            'PbiEntitled','PbiEvents','PbiLast','PbiRole','Rec','SavingsEUR','UPN'
+            'PbiEntitlement','PbiEvents','PbiLast','PbiRole','Rec','SavingsEUR','UPN'
         )
         # UNION ACROSS EVERY RECORD, never [0] alone: the pool package's SKU pseudo-rows carry
         # a deliberately smaller shape, so a sweep that read one record could miss a field
@@ -3992,7 +3992,7 @@ Describe 'M365-RemediationPlan.ps1 -- Power BI activity in the per-user detail v
         }
         # Non-vacuity: the five Power BI names really are in that union, so the sweep is
         # reading the enriched shape and not a trimmed one.
-        foreach ($n in @('PbiRole','PbiEvents','PbiLast','PbiClients','PbiEntitled')) { $union | Should -Contain $n }
+        foreach ($n in @('PbiRole','PbiEvents','PbiLast','PbiClients','PbiEntitlement')) { $union | Should -Contain $n }
     }
 
     It 'Demo mode is unaffected: the evidence survives verbatim while identity is rewritten' {
@@ -4017,7 +4017,7 @@ Describe 'M365-RemediationPlan.ps1 -- Power BI activity in the per-user detail v
         $r.Demo | Should -Not -BeLike '*pbimeasured@contoso.com*'
         # Column 104 rides through the anonymizer for the same reason -- a licence verdict is
         # not identity -- and dropping it in the demo file would leave the gate inert there.
-        $demoMeasured[0].PbiEntitled | Should -Be 'Yes'
+        $demoMeasured[0].PbiEntitlement | Should -Be 'Yes'
     }
 }
 
@@ -4059,7 +4059,7 @@ Describe 'M365-RemediationPlan.ps1 -- Power BI block hides on a determined non-h
             $src = if ($Js) { $Js } else { Get-D3PlanJs -Html $script:d3PlanHtml }
             $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-d3p-$([guid]::NewGuid().ToString('N')).js")
             $res = "$tmp.json"
-            $u = @{ PbiRole = $Role; PbiEvents = $Events; PbiLast = ''; PbiClients = ''; PbiEntitled = $Entitled }
+            $u = @{ PbiRole = $Role; PbiEvents = $Events; PbiLast = ''; PbiClients = ''; PbiEntitlement = $Entitled }
             $probe = @(
                 "var u = $($u | ConvertTo-Json -Compress);",
                 'var html = pbiActivitySection(u);',
@@ -4127,7 +4127,7 @@ Describe 'M365-RemediationPlan.ps1 -- Power BI block hides on a determined non-h
         $gate = "role === 'None' && ev === '0' && ent === 'No'"
         $hm.Contains($gate) | Should -BeTrue -Because 'the heatmap must carry the gate'
         $rp.Contains($gate) | Should -BeTrue -Because 'the remediation plan must carry the identical gate'
-        $bind = "String(u.PbiEntitled)"
+        $bind = "String(u.PbiEntitlement)"
         $hm.Contains($bind) | Should -BeTrue
         $rp.Contains($bind) | Should -BeTrue
     }

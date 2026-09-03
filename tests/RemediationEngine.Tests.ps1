@@ -461,7 +461,7 @@ Describe 'Build-RemediationPlan -- grouping and single-claimant rule' {
             }
             $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:actionData -Config $script:cfg
             $u = ($plan.Phases | Where-Object Number -eq 1).Packages[0].Users[0]
-            $u.PbiEntitled | Should -BeExactly $state
+            $u.PbiEntitlement | Should -BeExactly $state
         }
     }
 
@@ -507,7 +507,7 @@ Describe 'Build-RemediationPlan -- grouping and single-claimant rule' {
         # Column 104 (spec D item D3) defaults the same way, and '' is deliberately NOT 'No':
         # only a determined 'No' may hide the activity block, so a pre-D3 export must leave
         # the block exactly as visible as it was before the column existed.
-        $u.PbiEntitled | Should -Be ''
+        $u.PbiEntitlement | Should -Be ''
     }
 
     It 'reads the legacy Recommendation column from a pre-rename CSV (dual-key)' {
