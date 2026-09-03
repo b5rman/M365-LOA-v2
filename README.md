@@ -460,16 +460,19 @@ Current: **v0.9.203** -- latest change below; the full history (208 entries) is 
   no card, because that is the whole test.
 - **What justifies the license is the workspace, not the role.** Content in a Premium Per
   User workspace requires a Premium Per User license from everyone who opens it, so one
-  recorded event in such a workspace settles the question outright -- a passive view
-  included. The converse is what makes this a finding. Premium Per User features cannot run
-  in a shared-capacity workspace, and on Fabric F64 or higher and on Premium P capacity an
-  author needs only Power BI Pro while a view-only account needs only Fabric (Free). So an
-  account whose whole recorded footprint sits outside Premium Per User workspaces is offered
-  the step down to Power BI Pro, and the figure booked is that swap rather than the whole
-  license. A view-only account whose every workspace already qualifies is told Fabric (Free)
-  is a further step, once each report's semantic model is confirmed on that capacity. For
-  the add-on there is no cheaper rung below it, so the card offers removing it while the
-  Power BI Pro license underneath it stays.
+  successful event in such a workspace settles the question outright -- a passive view
+  included. An attempt the log records as failed is not use of the product and counts
+  towards nothing, so both the zero reading and the use reading rest on successful events
+  (an event the log gives no status for counts as one). The converse is what makes this a
+  finding. Premium Per User features cannot run in a shared-capacity workspace, and on
+  Fabric F64 or higher and on Premium P capacity an author needs only Power BI Pro while a
+  view-only account needs only Fabric (Free). So an account whose whole recorded footprint
+  sits outside Premium Per User workspaces is offered the step down to Power BI Pro, and
+  the figure booked is that swap rather than the whole license. A view-only account whose
+  every workspace already qualifies is told Fabric (Free) is a further step, once each
+  report's semantic model is confirmed on that capacity. For the add-on there is no
+  cheaper rung below it, so the card offers removing it while the Power BI Pro license
+  underneath it stays.
 - **A seat with no recorded activity is a reclaim candidate, and names the smaller step
   too.** Removing the license is the first option, and a Power BI Pro license the
   alternative for content on shared capacity if Power BI is still used occasionally -- on a

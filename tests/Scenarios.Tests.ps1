@@ -65354,8 +65354,16 @@ Describe 'B1 -- 178-PowerBiPpuActivityReview (Premium Per User from the activity
         param([string[]]$SkuList = @('PBI_PREMIUM_PER_USER'), [string]$LastActivity = '')
         $ctx = New-BaseUserContext
         $ctx.SkuList = $SkuList
-        $ctx.AnnualCost = 249.60
-        $ctx.MonthlyCost = 20.80
+        # DERIVED from the live price list, never hardcoded. OutputWriter caps a row's
+        # Savings at AnnualCost, so a fixture frozen at today's price would sit BELOW the
+        # real stack cost after a price rise, and every figure this Describe books would
+        # still pass here while the card was trimmed on a real run. Mutation: raise
+        # PBI_PREMIUM_PER_USER in M365SkuPricing.csv -- this follows it, 249.60 would not.
+        # Decimal accumulator, not Measure-Object -Sum, so the stack cost stays exact.
+        $mo178 = [decimal]0
+        foreach ($sku178 in @($SkuList)) { $mo178 += (Get-SkuMonthlyPrice $sku178) }
+        $ctx.MonthlyCost = $mo178
+        $ctx.AnnualCost = [math]::Round($mo178 * 12, 2)
         $ctx.LicenseAssignmentPath = 'Direct'
         $ctx.LicenseGroups = ''
         $ctx.LicenseGroupsBySku = @{}
@@ -65596,11 +65604,18 @@ Describe 'B1 -- 178-PowerBiPpuActivityReview (Premium Per User from the activity
 
     Context 'Verdict 1 -- PBI_PPU_SHELFWARE (no events in the collected window)' {
         It 'Books the PPU annual price on a COMPLETE log, at Review, and stamps the SKU' {
-            $r = & $script:s178.Evaluate (New-Ppu178Ctx) @{} (New-Ppu178Tenant)
+            $ctx = New-Ppu178Ctx
+            $r = & $script:s178.Evaluate $ctx @{} (New-Ppu178Tenant)
             $r.Tag | Should -Be 'PBI_PPU_SHELFWARE'
             $r.Tier | Should -Be 2
             $r.Confidence | Should -Be 'Review'
             $r.Savings | Should -Be $script:ppu178Annual
+            # The cap invariant on the DEFAULT fixture, which the co-hold shapes below
+            # pin for their own stacks: OutputWriter caps a row's Savings at AnnualCost,
+            # so a whole-license removal has to be exactly the stack cost. Mutation:
+            # freeze the fixture's AnnualCost at a literal and raise the PPU price in
+            # M365SkuPricing.csv -- this fails, every other assertion here still passes.
+            $r.Savings | Should -Be $ctx.AnnualCost -Because 'the whole license is removed, so the figure is the stack cost and the savings cap cannot trim it'
             $r.Metadata.FlaggedSkus | Should -Be @('PBI_PREMIUM_PER_USER')
             $r.Text | Should -Match 'No Power BI activity was recorded for this account in the last 27 days\.'
             $r.Text | Should -Match "Potential annual savings: $($script:eur178t)$([regex]::Escape($script:ppu178Annual.ToString('N2')))\.$"
@@ -66371,8 +66386,25 @@ Describe 'B1 -- 178-PowerBiPpuActivityReview (Premium Per User from the activity
             $src = "$PSScriptRoot\..\scenarios\178-PowerBiPpuActivityReview.ps1"
             Test-Path $src | Should -BeTrue
             $bytes = [System.IO.File]::ReadAllBytes($src)
+            # BOM FIRST, and on its own. Every byte of every BOM is above 127, so the ASCII
+            # sweep below fires first on a BOM-bearing file and the reader is told the file
+            # is not ASCII when its real defect is a byte-order mark -- and the old
+            # ($bytes[0] -eq 0xEF) form could never fail for exactly that reason. UTF-16 LE
+            # and BE are named too, so each failure carries its own cause.
+            $boms178 = @(
+                @{ Name = 'UTF-8 BOM (EF BB BF)';     Sig = @(0xEF, 0xBB, 0xBF) }
+                @{ Name = 'UTF-16 LE BOM (FF FE)';    Sig = @(0xFF, 0xFE) }
+                @{ Name = 'UTF-16 BE BOM (FE FF)';    Sig = @(0xFE, 0xFF) }
+            )
+            foreach ($bom178 in $boms178) {
+                $sig178 = @($bom178.Sig)
+                $hit178 = ($bytes.Count -ge $sig178.Count)
+                for ($i178 = 0; $hit178 -and $i178 -lt $sig178.Count; $i178++) {
+                    if ($bytes[$i178] -ne $sig178[$i178]) { $hit178 = $false }
+                }
+                $hit178 | Should -BeFalse -Because "scenario files carry no BOM, found $($bom178.Name)"
+            }
             @($bytes | Where-Object { $_ -gt 127 }).Count | Should -Be 0
-            ($bytes[0] -eq 0xEF) | Should -BeFalse -Because 'scenario files carry no BOM'
         }
 
         It 'No string literal sentence exceeds the 40-token render budget' {
