@@ -1360,17 +1360,20 @@ Describe 'Exec summary tag-based Users sweep (demoted findings must be counted)'
     }
 
     It 'Emits a Teams Phone / Calling Plan row counting all 105/106 tags' {
+        # B3: the Amount is the col-98 slice sum over the row's own four tags. tp2's 74 is
+        # DORMANT money (a Tier-1 reclaim that co-fired with TEAMS_PHONE_RIGHTSIZE, which
+        # booked nothing on that row) and must not print here.
         $rows = @(
-            (New-MockUserRow -UPN 'tp1@c.com' -AnnualCost 104 -Savings 0 -Category 'Teams Phone Review' -Tags 'TEAMS_PHONE')
-            (New-MockUserRow -UPN 'tp2@c.com' -AnnualCost 104 -Savings 74 -Category 'Dormant' -Tags 'DORMANT; TEAMS_PHONE_RIGHTSIZE')
-            (New-MockUserRow -UPN 'tp3@c.com' -AnnualCost 250 -Savings 124 -Category 'Calling Plan Right-Sizing' -Tags 'PSTN_RIGHTSIZE')
-            (New-MockUserRow -UPN 'tp4@c.com' -AnnualCost 104 -Savings 104 -Category 'Teams Phone Review' -Tags 'CALLING_PLAN_SHELFWARE')
+            (New-MockUserRow -UPN 'tp1@c.com' -AnnualCost 104 -Savings 0 -Category 'Teams Phone Review' -Tags 'TEAMS_PHONE' -Breakdown '')
+            (New-MockUserRow -UPN 'tp2@c.com' -AnnualCost 104 -Savings 74 -Category 'Dormant' -Tags 'DORMANT; TEAMS_PHONE_RIGHTSIZE' -Breakdown 'DORMANT=74.00')
+            (New-MockUserRow -UPN 'tp3@c.com' -AnnualCost 250 -Savings 124 -Category 'Calling Plan Right-Sizing' -Tags 'PSTN_RIGHTSIZE' -Breakdown 'PSTN_RIGHTSIZE=124.00')
+            (New-MockUserRow -UPN 'tp4@c.com' -AnnualCost 104 -Savings 104 -Category 'Teams Phone Review' -Tags 'CALLING_PLAN_SHELFWARE' -Breakdown 'CALLING_PLAN_SHELFWARE=104.00')
         )
         $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
         $tpRow = $result | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'Teams Phone*' }
         $tpRow | Should -Not -BeNullOrEmpty
         $tpRow.Users | Should -Be 4
-        # Money = primary-based sum over the two 105/106 categories only (tp1 0 + tp3 124 + tp4 104)
+        # Money = the four tags' own slices (tp3 124 + tp4 104); tp2's DORMANT slice is not theirs
         [decimal]$tpRow.'Annual Amount (EUR)' | Should -Be ([decimal]228)
     }
 
@@ -2107,6 +2110,258 @@ Describe 'BF-173 -- Frontline / Teams Unbundling / Cloud PC display rows book on
             $flat = $r | ConvertTo-Json -Depth 6
             $flat | Should -Not -Match '90\s*days'
             $flat | Should -Not -Match '\b90d\b'
+        }
+    }
+}
+
+# ================================================================
+# B3 (run 20260903_100239) -- Tier 1 / Tier 2 display rows book only their own tag slices.
+# Fixture idiom follows BF-152/BF-173: 'Savings Breakdown' is CSV column 98
+# ('TAG=amount;TAG=amount', invariant-culture, RAW pre-cap) and is added to a fixture row
+# only when -Breakdown is passed, so omitting it exercises the trimmed-CSV fallback.
+# ================================================================
+
+Describe 'B3 -- Duplicate / Shared Mailbox / Non-Human Premium / Teams Phone / Admin Review rows stop relabelling other findings'' money' {
+
+    BeforeAll {
+        # Every row below is the measured shape from run 20260903_100239 (UPNs replaced):
+        #  (a) danny  -- 'Overlapping License' primary (115 is a EUR 0 hygiene card that
+        #      outranks 150), whole row 392.40 = a CPC_LOW_USAGE slice. Used to print on the
+        #      Duplicate Licenses row.
+        #  (b) oliver -- 'Duplicate Coverage' primary, 165.96 = DUPLICATE 20.76 + PBI_SHELFWARE 145.20.
+        #  (c) anna / personal -- 'Shared Mailbox' primary on 020's RETAIN card, 146.40 each =
+        #      025's NON_HUMAN_PREMIUM slice. Used to print as "2 users / 292.80" under a
+        #      'no license needed' label while the Non-Human Premium row read 0.
+        #  (d) sofie  -- 'Teams Phone Review' primary (TEAMS_PHONE books 0), 145.20 = PBI_SHELFWARE.
+        #  (e) kim    -- 'Admin Review' primary (ADMIN_REVIEW books 0), 145.20 = PBI_OVERLAP.
+        #  (f) smx    -- a REAL removable shared mailbox: the control that proves the Shared
+        #      Mailbox row still fires when 020's SHARED_MAILBOX card books money.
+        #  (g) dorm   -- Tier-1 control with no overlap, so the subtotal pin has plain rows too.
+        $script:b3Rows = @(
+            (New-MockUserRow -UPN 'danny@c.com' -AnnualCost 1200 -Savings 392.40 -Category 'Overlapping License' `
+                -Tags 'OVERLAPPING; CPC_LOW_USAGE' -Breakdown 'CPC_LOW_USAGE=392.40')
+            (New-MockUserRow -UPN 'oliver@c.com' -AnnualCost 600 -Savings 165.96 -Category 'Duplicate Coverage' `
+                -Tags 'DUPLICATE; PBI_SHELFWARE' -Breakdown 'DUPLICATE=20.76;PBI_SHELFWARE=145.20')
+            (New-MockUserRow -UPN 'anna@c.com' -AnnualCost 195.36 -Savings 146.40 -Category 'Shared Mailbox' -MailboxType 'SharedMailbox' `
+                -Tags 'SHARED_MAILBOX_RETAIN; NON_HUMAN_PREMIUM' -Breakdown 'NON_HUMAN_PREMIUM=146.40')
+            (New-MockUserRow -UPN 'personal@c.com' -AnnualCost 195.36 -Savings 146.40 -Category 'Shared Mailbox' -MailboxType 'SharedMailbox' `
+                -Tags 'SHARED_MAILBOX_RETAIN; NON_HUMAN_PREMIUM' -Breakdown 'NON_HUMAN_PREMIUM=146.40')
+            (New-MockUserRow -UPN 'sofie@c.com' -AnnualCost 400 -Savings 145.20 -Category 'Teams Phone Review' `
+                -Tags 'TEAMS_PHONE; PBI_SHELFWARE' -Breakdown 'PBI_SHELFWARE=145.20')
+            (New-MockUserRow -UPN 'kim@c.com' -AnnualCost 500 -Savings 145.20 -Category 'Admin Review' -AdminRoles 'Global Administrator' `
+                -Tags 'ADMIN_REVIEW; OVERLAPPING; PBI_OVERLAP' -Breakdown 'PBI_OVERLAP=145.20')
+            (New-MockUserRow -UPN 'smx@c.com' -AnnualCost 104 -Savings 104 -Category 'Shared Mailbox' -MailboxType 'SharedMailbox' `
+                -Tags 'SHARED_MAILBOX' -Breakdown 'SHARED_MAILBOX=104.00')
+            (New-MockUserRow -UPN 'dorm@c.com' -AnnualCost 400 -Savings 400 -Category 'Dormant' `
+                -Tags 'DORMANT' -Breakdown 'DORMANT=400.00')
+        )
+        $script:b3Sum = Build-ExecutiveSummary -UserRows $script:b3Rows -SkuInventoryData @{}
+
+        function script:Get-B3Row {
+            param([string]$Tier, [string]$CategoryLike)
+            $script:b3Sum | Where-Object { $_.Tier -eq $Tier -and $_.Category -like $CategoryLike } | Select-Object -First 1
+        }
+    }
+
+    It '(a)+(b) Duplicate Licenses books the DUPLICATE slice only and counts the 070 tags only' {
+        $row = Get-B3Row -Tier 'Tier 1' -CategoryLike 'Duplicate Licenses*'
+        $row | Should -Not -BeNullOrEmpty
+        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]20.76) -Because 'the 145.20 is a Power BI slice and the 392.40 a Cloud PC slice on an Overlapping-License primary'
+        [decimal]$row.'Annual Amount (EUR)' | Should -Not -Be ([decimal]558.36) -Because 'the whole-row catSavings sum over both categories is exactly the B3 defect'
+        $row.Users | Should -Be 1 -Because 'OVERLAPPING carriers (danny, kim) are not duplicate licences -- they keep their own Tenant row'
+    }
+
+    It '(a) The Cloud PC row carries the slice the Duplicate row used to print' {
+        $row = Get-B3Row -Tier 'Tier 2' -CategoryLike 'Cloud PC Reclaim / Downsize*'
+        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]392.40)
+        $row.Users | Should -Be 1
+    }
+
+    It '(b)+(d) The Power BI row carries both PBI_SHELFWARE slices, whatever their primary' {
+        $row = Get-B3Row -Tier 'Tier 2' -CategoryLike 'Power BI Pro Unused*'
+        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]290.40) -Because 'oliver (Duplicate-primary) 145.20 + sofie (Teams-Phone-primary) 145.20'
+        $row.Users | Should -Be 2
+    }
+
+    It '(c) Shared Mailbox counts and books ONLY the removable SHARED_MAILBOX finding' {
+        $row = Get-B3Row -Tier 'Tier 1' -CategoryLike 'Shared Mailbox (no license*'
+        $row | Should -Not -BeNullOrEmpty
+        $row.Users | Should -Be 1 -Because 'smx is the only SHARED_MAILBOX carrier; the two RETAIN rows are told to keep the licence'
+        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]104) -Because 'the two 146.40 figures are 025 NON_HUMAN_PREMIUM slices, not shared-mailbox removals'
+        [decimal]$row.'Annual Amount (EUR)' | Should -Not -Be ([decimal]396.80) -Because 'the whole-row catSavings("Shared Mailbox") figure is exactly the B3 defect'
+    }
+
+    It '(c) Non-Human Premium counts by tag and books its own slice -- the primary-category read printed 0' {
+        $row = Get-B3Row -Tier 'Tier 1' -CategoryLike 'Non-Human Premium*'
+        $row | Should -Not -BeNullOrEmpty
+        $row.Users | Should -Be 2 -Because '025 never wins primary against 020, so catCount("Non-Human Account Review") was always 0'
+        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]292.80)
+    }
+
+    It '(d) Teams Phone / Calling Plan Review books its own tags'' slices -- 0 here, not the Power BI money' {
+        $row = Get-B3Row -Tier 'Tier 2' -CategoryLike 'Teams Phone / Calling*'
+        $row | Should -Not -BeNullOrEmpty
+        $row.Users | Should -Be 1
+        # A money row with nothing booked prints a measured 0 (the Non-Human Premium row's
+        # own pre-B3 rendering and every sibling slice row), never blank: the four tags CAN
+        # carry money (calling-plan and right-size cards), so 0 is an answer, not an absence.
+        $row.'Annual Amount (EUR)' | Should -BeOfType [decimal]
+        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]0) -Because 'the 145.20 on that row is PBI_SHELFWARE money'
+    }
+
+    It '(e) Admin Review is count-only -- ADMIN_REVIEW books 0 by construction, so any euro here was someone else''s' {
+        $row = Get-B3Row -Tier 'Tier 2' -CategoryLike 'Admin Review (admin*'
+        $row | Should -Not -BeNullOrEmpty
+        $row.Users | Should -Be 1
+        # [decimal]0 -eq '' is $true in PowerShell, so -Be '' would not catch a 0-coercion.
+        $row.'Annual Amount (EUR)' | Should -BeOfType [string] -Because 'the Stale Sign-In idiom: a tag that never books money gets no euro cell'
+        $row.'Annual Amount (EUR)' | Should -BeExactly ''
+    }
+
+    It '(e) 060-AdminReview never assigns Savings -- the premise of the count-only row (source pin)' {
+        # If 060 ever books money the row must become slice-based; this pin makes that a
+        # deliberate decision instead of a silent zero on a real figure.
+        $src = Get-Content (Join-Path $PSScriptRoot '..' 'scenarios' '060-AdminReview.ps1') -Raw
+        $src.Length | Should -BeGreaterThan 0
+        $codeLines = @(($src -split "`r?`n") | Where-Object { $_ -notmatch '^\s*#' })
+        $codeLines.Count | Should -BeGreaterThan 10
+        @($codeLines | Where-Object { $_ -match '\.Savings\s*=' }).Count | Should -Be 0
+    }
+
+    It 'OVERLAPPING keeps its own count-only Tenant row -- it left the Duplicate row, it did not vanish' {
+        $row = Get-B3Row -Tier 'Tenant' -CategoryLike 'Overlapping Assignments*'
+        $row | Should -Not -BeNullOrEmpty
+        $row.Users | Should -Be 2 -Because 'danny and kim carry OVERLAPPING'
+        $row.'Annual Amount (EUR)' | Should -BeOfType [string]
+    }
+
+    It 'The RETAIN/HOLD exclusion is live: a row carrying SHARED_MAILBOX beside a retain tag is not counted (synthetic shape)' {
+        # 020 returns exactly one card per shared mailbox, so SHARED_MAILBOX and a retain
+        # tag never co-occur on a real row today. The exclusion exists for the day they do,
+        # and this is the shape that makes it falsifiable: drop the exclusion and both
+        # synthetic rows count.
+        $rows = @(
+            (New-MockUserRow -UPN 'both1@c.com' -AnnualCost 104 -Savings 0 -Category 'Shared Mailbox' -Tags 'SHARED_MAILBOX; SHARED_MAILBOX_RETAIN' -Breakdown '')
+            (New-MockUserRow -UPN 'both2@c.com' -AnnualCost 104 -Savings 0 -Category 'Shared Mailbox' -Tags 'SHARED_MAILBOX; SHARED_MAILBOX_HOLD' -Breakdown '')
+            (New-MockUserRow -UPN 'plain@c.com' -AnnualCost 104 -Savings 104 -Category 'Shared Mailbox' -Tags 'SHARED_MAILBOX' -Breakdown 'SHARED_MAILBOX=104.00')
+        )
+        $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $row = $sum | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -like 'Shared Mailbox (no license*' } | Select-Object -First 1
+        $row.Users | Should -Be 1 -Because 'only the plain carrier is removable; the CONTROL proves the row still counts a real one'
+        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]104)
+    }
+
+    It 'Neither subtotal nor the headline moves -- slices are display-only (BF-152 contract), pinned to values derived from the fixture' {
+        # Derived HERE from the fixture rows with the documented partition semantics, never
+        # from a captured copy of the previous code (that comparison goes vacuous the moment
+        # the change merges):
+        #   Tier 1 = whole-row savings over rows whose Assessment Category is in the Tier-1
+        #            inclusion list: danny (Overlapping License) 392.40 + oliver (Duplicate
+        #            Coverage) 165.96 + anna 146.40 + personal 146.40 + smx 104 (Shared
+        #            Mailbox) + dorm (Dormant) 400 = 1355.16
+        #   Tier 2 = whole-row savings, Savings > 0, category not excluded: sofie (Teams
+        #            Phone Review) 145.20 + kim (Admin Review) 145.20 = 290.40
+        #   Headline = every row's savings (no pool passed) = 1645.56
+        # None of the slice figures the display rows now print (20.76 / 104 / 292.80 / 0)
+        # may appear in any of the three.
+        $t1 = Get-B3Row -Tier 'Tier 1' -CategoryLike 'TIER 1 SUBTOTAL'
+        $t2 = Get-B3Row -Tier 'Tier 2' -CategoryLike 'TIER 2 SUBTOTAL'
+        $hl = $script:b3Sum | Where-Object { $_.Category -eq 'Estimated Optimization Potential' } | Select-Object -First 1
+        [decimal]$t1.'Annual Amount (EUR)' | Should -Be ([decimal]1355.16)
+        [decimal]$t2.'Annual Amount (EUR)' | Should -Be ([decimal]290.40)
+        [decimal]$hl.'Annual Amount (EUR)' | Should -Be ([decimal]1645.56)
+        $other = Get-B3Row -Tier 'Tier 2' -CategoryLike 'OTHER SAVINGS*'
+        $other | Should -BeNullOrEmpty -Because 'Tier 1 + Tier 2 already reconcile to the headline on this fixture'
+    }
+
+    It 'The .txt twins print the same figures as the exec CSV rows' {
+        $txtPath = Export-OptimizationSummaryText -UserRows $script:b3Rows -SummaryRows $script:b3Sum `
+            -OutputFolder $TestDrive -Timestamp 'B3TXT'
+        $lines = Get-Content $txtPath
+        $dupLine   = @($lines | Where-Object { $_ -match 'Duplicate licenses \(standalone in suite\)' })   | Select-Object -First 1
+        $smLine    = @($lines | Where-Object { $_ -match 'Shared mailbox \(no license needed <50 GB\)' }) | Select-Object -First 1
+        $nhLine    = @($lines | Where-Object { $_ -match 'Non-human premium \(shared/room on premium\)' }) | Select-Object -First 1
+        $adminLine = @($lines | Where-Object { $_ -match 'Admin review \(admin on paid productivity SKU\)' }) | Select-Object -First 1
+        $t1Line    = @($lines | Where-Object { $_ -match 'Tier 1 Subtotal' }) | Select-Object -First 1
+        $t2Line    = @($lines | Where-Object { $_ -match 'Tier 2 Subtotal' }) | Select-Object -First 1
+        foreach ($l in @($dupLine, $smLine, $nhLine, $adminLine, $t1Line, $t2Line)) { $l | Should -Not -BeNullOrEmpty }
+        # N2 rendering is culture-dependent ('20.76' or '20,76'), so pin the digits only.
+        $dupLine   | Should -Match '20[.,]76'
+        $dupLine   | Should -Not -Match '558[.,]36'
+        $dupLine   | Should -Match '\(1 flagged\)'
+        $smLine    | Should -Match '104[.,]00'
+        $smLine    | Should -Not -Match '396[.,]80'
+        $smLine    | Should -Match '\(1 flagged\)'
+        $nhLine    | Should -Match '292[.,]80'
+        $nhLine    | Should -Match '\(2 flagged\)'
+        $adminLine | Should -Not -Match '\d[.,]\d{2}' -Because 'count-only: no currency amount may ever render on this line'
+        $adminLine | Should -Match '\b1 users\b'
+        $adminLine | Should -Match 'no savings booked under this finding'
+        $t1Line    | Should -Match '1[.,]?355[.,]16'
+        $t2Line    | Should -Match '290[.,]40'
+        # QUICK WINS twins of the same counts
+        $qwDup = @($lines | Where-Object { $_ -match 'Duplicate suite coverage\s*:\s*1\b' })
+        $qwDup.Count | Should -Be 1 -Because 'OVERLAPPING carriers no longer inflate the duplicate-coverage count (they have their own line)'
+        $qwOvl = @($lines | Where-Object { $_ -match 'Overlapping license assign\.\s*:\s*2\b' })
+        $qwOvl.Count | Should -Be 1
+        $qwNh = @($lines | Where-Object { $_ -match 'Non-human account waste\s*:\s*2\b' })
+        $qwNh.Count | Should -Be 1
+    }
+
+    It 'The COST ANALYSIS Shared-mailbox line and its Total identified waste stay primary-partition (a slice is never read into a total)' {
+        $txtPath = Export-OptimizationSummaryText -UserRows $script:b3Rows -SummaryRows $script:b3Sum `
+            -OutputFolder $TestDrive -Timestamp 'B3COST'
+        $lines = Get-Content $txtPath
+        $costLine = @($lines | Where-Object { $_ -match 'Shared mailbox \(no license needed\)\s*:' }) | Select-Object -First 1
+        $totalLine = @($lines | Where-Object { $_ -match 'Total identified waste' }) | Select-Object -First 1
+        $costLine | Should -Not -BeNullOrEmpty
+        # anna 146.40 + personal 146.40 + smx 104 = 396.80 whole-row over the 'Shared Mailbox' primary
+        $costLine  | Should -Match '396[.,]80'
+        $costLine  | Should -Match '\(3 flagged\)'
+        # dorm 400 + shared-mailbox category 396.80 = 796.80 (no dormant/disabled/no-activity/shelfware/copilot rows)
+        $totalLine | Should -Match '796[.,]80'
+    }
+
+    It 'A trimmed CSV (no column 98) keeps the whole-row fallback on every converted money row' {
+        $trimmed = @(
+            (New-MockUserRow -UPN 'ldup@c.com' -AnnualCost 300 -Savings 100 -Category 'Duplicate Coverage' -Tags 'DUPLICATE')
+            (New-MockUserRow -UPN 'lsm@c.com' -AnnualCost 104 -Savings 104 -Category 'Shared Mailbox' -MailboxType 'SharedMailbox' -Tags 'SHARED_MAILBOX')
+            (New-MockUserRow -UPN 'lnh@c.com' -AnnualCost 195.36 -Savings 146.40 -Category 'Shared Mailbox' -MailboxType 'SharedMailbox' -Tags 'SHARED_MAILBOX_RETAIN; NON_HUMAN_PREMIUM')
+            (New-MockUserRow -UPN 'ltp@c.com' -AnnualCost 104 -Savings 104 -Category 'Teams Phone Review' -Tags 'CALLING_PLAN_SHELFWARE')
+            (New-MockUserRow -UPN 'ladm@c.com' -AnnualCost 500 -Savings 75 -Category 'Admin Review' -Tags 'ADMIN_REVIEW')
+        )
+        $sum = Build-ExecutiveSummary -UserRows $trimmed -SkuInventoryData @{}
+        $dup = $sum | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -like 'Duplicate Licenses*' } | Select-Object -First 1
+        $sm  = $sum | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -like 'Shared Mailbox (no license*' } | Select-Object -First 1
+        $nh  = $sum | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -like 'Non-Human Premium*' } | Select-Object -First 1
+        $tp  = $sum | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'Teams Phone / Calling*' } | Select-Object -First 1
+        $adm = $sum | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'Admin Review (admin*' } | Select-Object -First 1
+        [decimal]$dup.'Annual Amount (EUR)' | Should -Be ([decimal]100)
+        $dup.Users | Should -Be 1
+        [decimal]$sm.'Annual Amount (EUR)'  | Should -Be ([decimal]104) -Because 'the RETAIN row is excluded from the count and carries no SHARED_MAILBOX tag to fall back on'
+        $sm.Users | Should -Be 1
+        [decimal]$nh.'Annual Amount (EUR)'  | Should -Be ([decimal]146.40)
+        $nh.Users | Should -Be 1
+        [decimal]$tp.'Annual Amount (EUR)'  | Should -Be ([decimal]104)
+        # Admin Review has no money to fall back to: a whole-row fallback there would
+        # re-import exactly the relabel this fix removes (the 75 is not ADMIN_REVIEW money).
+        $adm.'Annual Amount (EUR)' | Should -BeOfType [string]
+        $adm.Users | Should -Be 1
+    }
+
+    It 'A present-but-empty column 98 contributes 0 on the converted rows rather than the row total (three-state contract)' {
+        $rows = @(
+            (New-MockUserRow -UPN 'edup@c.com' -AnnualCost 300 -Savings 120 -Category 'Compliance Gap' -Tags 'COMPLIANCE_GAP; DUPLICATE' -Breakdown '')
+            (New-MockUserRow -UPN 'enh@c.com' -AnnualCost 300 -Savings 120 -Category 'Compliance Gap' -Tags 'COMPLIANCE_GAP; NON_HUMAN_PREMIUM' -Breakdown '')
+            (New-MockUserRow -UPN 'esm@c.com' -AnnualCost 300 -Savings 120 -Category 'Compliance Gap' -Tags 'COMPLIANCE_GAP; SHARED_MAILBOX' -Breakdown '')
+            (New-MockUserRow -UPN 'etp@c.com' -AnnualCost 300 -Savings 120 -Category 'Compliance Gap' -Tags 'COMPLIANCE_GAP; PSTN_RIGHTSIZE' -Breakdown '')
+        )
+        $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        foreach ($like in @('Duplicate Licenses*', 'Non-Human Premium*', 'Shared Mailbox (no license*', 'Teams Phone / Calling*')) {
+            $row = $sum | Where-Object { $_.Category -like $like } | Select-Object -First 1
+            $row | Should -Not -BeNullOrEmpty
+            [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]0) -Because "$like -- an empty column 98 is a measured answer"
+            $row.Users | Should -Be 1 -Because "$like -- the user still carries the tag"
         }
     }
 }
@@ -3174,9 +3429,11 @@ Describe 'Executive summary CSV amounts are rounded, not binary floats' {
     It 'Duplicate Licenses amount is a 2-decimal decimal, not a binary float' {
         # Adding two category sums as [double] is how the Labeau exec CSV printed
         # 413,15999999999997. $addRow must store a rounded decimal before write.
+        # B3: the row reads the DUPLICATE/DUPLICATE_REVIEW tags only, so the second summand
+        # is a second DUPLICATE carrier (trimmed rows -> whole-row fallback, still [double]s).
         $rows = @(
             (New-MockUserRow -UPN 'dup@c.com' -Category 'Duplicate Coverage' -Savings ([double]206.58) -AnnualCost 300 -Tags 'DUPLICATE')
-            (New-MockUserRow -UPN 'ovl@c.com' -Category 'Overlapping License' -Savings ([double]206.58) -AnnualCost 300 -Tags 'OVERLAPPING')
+            (New-MockUserRow -UPN 'dup2@c.com' -Category 'Duplicate Coverage' -Savings ([double]206.58) -AnnualCost 300 -Tags 'DUPLICATE_REVIEW')
         )
         $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
         $dup = $result | Where-Object { $_.Category -like 'Duplicate Licenses*' }
