@@ -49,7 +49,7 @@ function script:Get-LoaJsSuiteContext {
     # $PSScriptRoot inside a function binds to the file that DECLARED it, so this
     # resolves the repo root identically at discovery and at run time.
     $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-    $dir = Join-Path $root 'tests\js'
+    $dir = Join-Path (Join-Path $root 'tests') 'js'
 
     $major = Get-LoaNodeMajor
     $hasNode = ($major -ge 0)

@@ -111,12 +111,20 @@ describe('Tier tables -- countOnly and advisory rows reach the page correctly', 
         { category: 'Stale Sign-In', amount: 'EUR 900,00', count: 2, countOnly: true },
         { category: 'Copilot At Risk', amount: 'EUR 500,00', count: 1, advisory: true }
       ],
-      subtotal: 'EUR 1.000,00/yr'
+      // Deliberately NOT any row amount, and not their sum: while the subtotal read
+      // 'EUR 1.000,00/yr' the ordinary-row test below passed on the subtotal's own
+      // text and would have stayed green with the Dormant row dropped entirely.
+      subtotal: 'EUR 7,77/yr'
     }
   };
 
-  test('an ordinary row shows its amount', () => {
-    assert.ok(render(payload).includes('EUR 1.000,00'));
+  test('an ordinary row shows its label and its amount', () => {
+    const text = render(payload);
+    assert.ok(text.includes('Dormant Accounts'), 'the row itself must be listed');
+    assert.ok(
+      text.includes('EUR 1.000,00'),
+      'and its amount must be printed -- no other element of this payload carries it'
+    );
   });
 
   test("a countOnly row's amount never appears in the document", () => {
@@ -140,8 +148,10 @@ describe('Tier tables -- countOnly and advisory rows reach the page correctly', 
   });
 
   test('the .txt-parsed subtotal is rendered verbatim, not recomputed from the rows', () => {
-    // 1.000 + 500 would be 1.500 if the doc summed displayed rows; it must not.
-    assert.ok(render(payload).includes('Tier 1 Subtotal: EUR 1.000,00/yr'));
+    // The subtotal is deliberately unrelated to the rows: summing the displayed ones
+    // would give 1.500 (or 1.000 excluding the advisory), never 7,77. So this passes
+    // only if the parsed value is carried through untouched.
+    assert.ok(render(payload).includes('Tier 1 Subtotal: EUR 7,77/yr'));
   });
 });
 

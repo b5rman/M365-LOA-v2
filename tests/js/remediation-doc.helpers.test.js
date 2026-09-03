@@ -46,12 +46,31 @@ describe('num -- numbers must never render as NaN', () => {
     assert.equal(num('0'), 0);
   });
 
-  test('non-numeric input becomes 0, never NaN', () => {
-    // A NaN reaching toLocaleString prints "NaN" in the customer's proposal.
+  test("a non-numeric VALUE becomes 0 rather than NaN in the generator's own arithmetic", () => {
+    // Scope: this pins num() as what it is -- a NaN guard around the sums and
+    // percentages remediation-doc.js computes from figures the engine already
+    // produced. A NaN reaching toLocaleString prints "NaN" in the customer's
+    // proposal, which is the defect it exists to prevent. It is NOT a statement
+    // that an unmeasured amount may be shown as zero.
     assert.equal(num('abc'), 0);
-    assert.equal(num(undefined), 0);
     assert.equal(num({}), 0);
     assert.equal(num(NaN), 0);
+  });
+
+  test("an ABSENT amount is a payload-shape defect, not a zero (num only records today's behaviour)", () => {
+    // Documented deliberately, because the bare assertion reads like the opposite of
+    // this repo's rule that unmeasured is never zero.
+    //
+    // Absence cannot arrive through the pipeline: RemediationEngine.psm1 always emits
+    // SavingsEUR as a decimal (:275 from ConvertTo-RemDecimal, :372 an explicit
+    // [decimal]0), so only a hand-made payload can carry an undefined amount. The
+    // right place to stop one is the shape validator in remediation-doc.js (the
+    // shapeErrors block), which today checks the plan keys and Totals.UserCount but
+    // not the amount fields -- so the value falls through to num() and renders as a
+    // euro zero. That validator change is a FOLLOW-UP to the generator and is out of
+    // scope here; this test records the current behaviour so the change is visible
+    // when it lands, and does not endorse it.
+    assert.equal(num(undefined), 0);
   });
 
   test('non-finite input becomes 0', () => {

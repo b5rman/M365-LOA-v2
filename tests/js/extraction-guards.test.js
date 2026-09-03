@@ -312,9 +312,18 @@ describe('the docx reader really reads documents', () => {
 
     const decoy = path.join(makeTempDir(), 'eocd-decoy.docx');
     fs.writeFileSync(decoy, withComment);
-    assert.ok(
-      docxText(decoy).includes('Licensing Compliance'),
-      'the real record must be found past the decoy'
+
+    // What the scan has to establish is that the REAL record was found and the body
+    // decoded -- so the expectation is derived from the same archive before the comment
+    // was appended, never from the report template's wording. Appending a comment
+    // changes no entry, so the text must come back identical; a generator reword moves
+    // both sides together and cannot fail this ZIP-reader test.
+    const expected = docxText(res.outputPath);
+    assert.ok(expected.length > 200, 'the fixture must decode to real text for this to mean anything');
+    assert.equal(
+      docxText(decoy),
+      expected,
+      'the real record must be found past the decoy, and decode to the same text'
     );
   });
 
@@ -326,7 +335,7 @@ describe('the docx reader really reads documents', () => {
     assert.equal(crc32Table(Buffer.from('123456789', 'utf8')), 0xcbf43926);
   });
 
-  test('the CRC-32 table fallback agrees with zlib.crc32, including past 64 KB', () => {
+  test('the CRC-32 table fallback agrees with zlib.crc32, including past 64 KB', (t) => {
     // A multi-block buffer: a table implementation that mishandles carry or block
     // boundaries agrees on short inputs and diverges on long ones.
     const big = Buffer.alloc(70 * 1024);
@@ -334,8 +343,11 @@ describe('the docx reader really reads documents', () => {
     const cases = [Buffer.alloc(0), Buffer.from('123456789'), big];
 
     if (typeof zlib.crc32 !== 'function') {
-      // Node < 22.2: there is nothing to compare against, and the published check
-      // values above already pin the implementation.
+      // Node < 22.2: there is nothing to compare against. Recorded as a SKIP rather
+      // than returning silently, which would bank a pass for a comparison that never
+      // happened. The published check values in the test above still pin the
+      // implementation on those runtimes.
+      t.skip('zlib.crc32 is unavailable before Node 22.2, so there is nothing to compare against');
       return;
     }
     for (const b of cases) {

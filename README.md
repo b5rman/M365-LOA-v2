@@ -385,7 +385,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
 tests/                                   # 33 Pester test files, 7,071 tests
-  js/                                    # Node test suite for the two docx generators, 155 tests
+  js/                                    # Node test suite for the two docx generators, 156 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -465,7 +465,7 @@ Current: **v0.9.209** -- latest change below; the full history (214 entries) is 
 ### v0.9.209 -- The Node test suite for the two Word generators runs with the rest of the gate
 
 - **The Node tests now actually run.** The two Word-document generators -- the assessment
-  report and the remediation proposal -- have a 155-test Node suite covering their payload
+  report and the remediation proposal -- have a 156-test Node suite covering their payload
   validation, their pure helpers, and the text that really lands in the .docx. It had no
   tracked entry point: its only runner lived in a file that is not distributed, so a fresh
   checkout ran none of it and the local Pester run, the only gate this repo has, never saw
@@ -515,7 +515,7 @@ Current: **v0.9.209** -- latest change below; the full history (214 entries) is 
 - **Nothing customer-facing changes**: no savings figure, tier, confidence or card text
   moves. This release is test-side only.
 - **Test coverage**: gated on 7071 tests across 33 Pester containers, measured against
-  the 7059 passing on the previous release. The Node suite is now 155 tests, up from the
+  the 7059 passing on the previous release. The Node suite is now 156 tests, up from the
   142 (of which 141 passed) it carried while it was untracked and unreviewed.
 
 ### v0.9.208 -- The Word deliverables render in the EASI document template
