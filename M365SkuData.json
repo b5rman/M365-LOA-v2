@@ -82,6 +82,8 @@
     "POWER_BI_PREMIUM_P": "Power BI Premium P (Capacity)",
     "POWER_BI_PREMIUM_PER_USER": "Power BI Premium Per User",
     "POWER_BI_PRO": "Power BI Pro",
+    "FABRIC_F64": "Microsoft Fabric F64 capacity (pay-as-you-go)",
+    "FABRIC_F64_RESERVED": "Microsoft Fabric F64 capacity (reservation)",
     "POWER_BI_STANDARD": "Microsoft Fabric (Free)",
     "POWER_PAGES_AUTHENTICATED": "Power Pages Authenticated",
     "POWERAPPS_DEV": "Microsoft Power Apps for Developer",

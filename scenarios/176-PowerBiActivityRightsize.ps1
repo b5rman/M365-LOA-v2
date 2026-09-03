@@ -530,6 +530,13 @@
             # keeps its Pro), so there is no group membership to redirect the admin to --
             # Get-LicenseGroupNote's own docstring carries the same rule.
             $rec.Text = "$lead$lastActNote$reason$option$truncNote$tail"
+            # PR C (C3): two FACTS for the orchestrator's tenant-row count, never a claim -- a
+            # zeroed card stamps no FlaggedSkus. OutputWriter reads only NoActRightsizeSave and
+            # FlaggedSkus, so these two keys are inert on every other surface. The orchestrator
+            # counts a NotOnCapacity code on a COMPLETE log as a measured reclaimable Pro seat
+            # (Sol verdict 1) and nothing else: PPU, trial, inactive-capacity, the evidence-gap
+            # codes and a truncated log all reach this same card, and none of them is one.
+            $rec.Metadata = @{ PbiBlockerCode = $blockerCode; PbiLogComplete = [bool]$complete }
             return $rec
         }
 

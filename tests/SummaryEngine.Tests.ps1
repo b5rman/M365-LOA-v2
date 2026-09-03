@@ -3651,3 +3651,206 @@ Describe 'B1 -- 178 Power BI PPU rows reach both summary surfaces' {
             Select-Object -First 1 | Should -Match ':\s*0'
     }
 }
+
+Describe 'PR C (C3) -- the Power BI capacity-trade tenant row prices the trade on the MEASURED population' {
+    BeforeAll {
+        $script:c3Rows = @((New-MockUserRow -UPN 'clean@c.com' -Category 'No Findings' -AnnualCost 400 -Savings 0))
+        # The SAME object Helpers holds: Initialize-SkuData returns its module-scope $script:SkuData
+        # by reference, so removing a key from THIS MonthlyPrices map is exactly what
+        # Get-SkuMonthlyPrice sees afterwards (the 095 S5 mutate-and-restore idiom in
+        # Scenarios.Tests.ps1). Re-initialising here is what the cg28 catalogue Describe in
+        # Helpers.Tests.ps1 does too.
+        $script:c3Sku   = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue
+        $script:c3Inv   = [System.Globalization.CultureInfo]::InvariantCulture
+        $script:c3Lead  = 'Power BI view-only seats on shared capacity:'
+
+        function script:Get-C3Exec {
+            param([int]$N, [int]$State)
+            return (Build-ExecutiveSummary -UserRows $script:c3Rows -SkuInventoryData @{} `
+                -PbiCapacityCandidateCount $N -PbiQualifyingCapacityState $State)
+        }
+        function script:Get-C3Row {
+            param([int]$N, [int]$State)
+            $exec = Get-C3Exec -N $N -State $State
+            return ($exec | Where-Object { $_.Tier -eq 'Tenant' -and $_.Category -like "$($script:c3Lead)*" } | Select-Object -First 1)
+        }
+        function script:Get-C3TxtLine {
+            param([int]$N, [int]$State, [string]$OutputFolder, [string]$Stamp)
+            $exec = Get-C3Exec -N $N -State $State
+            $txtPath = Export-OptimizationSummaryText -UserRows $script:c3Rows -SummaryRows $exec `
+                -OutputFolder $OutputFolder -Timestamp $Stamp `
+                -PbiCapacityCandidateCount $N -PbiQualifyingCapacityState $State
+            return (@(Get-Content $txtPath | Where-Object { $_ -like "*$($script:c3Lead)*" }) | Select-Object -First 1)
+        }
+        function script:Invoke-C3WithoutPrices {
+            # Removes the named price rows for the duration of $Body and restores them in
+            # finally -- INCLUDING the absent case, so the helper cannot leave a key behind
+            # (the 095 S5 symmetric-restore idiom).
+            param([string[]]$Skus, [scriptblock]$Body)
+            $saved = @{}
+            foreach ($s in $Skus) {
+                if ($script:c3Sku.MonthlyPrices.ContainsKey($s)) { $saved[$s] = $script:c3Sku.MonthlyPrices[$s] }
+            }
+            try {
+                foreach ($s in $Skus) { [void]$script:c3Sku.MonthlyPrices.Remove($s) }
+                & $Body
+            } finally {
+                foreach ($s in $Skus) {
+                    if ($saved.ContainsKey($s)) { $script:c3Sku.MonthlyPrices[$s] = $saved[$s] }
+                    else                        { [void]$script:c3Sku.MonthlyPrices.Remove($s) }
+                }
+            }
+        }
+        function script:Format-C3Money([decimal]$v) { return ('EUR ' + $v.ToString('N2', $script:c3Inv)) }
+    }
+
+    It 'renders at N=3 / state 0: Users 3, Amount BLANK, the Pro euros in prose only' {
+        $row = Get-C3Row -N 3 -State 0
+        $row | Should -Not -BeNullOrEmpty
+        $row.Tier | Should -Be 'Tenant'
+        [int]$row.Users | Should -Be 3
+        # MUTANT: pass $proAnnualTotal (435.60) as the Amount argument -> this pin fails.
+        # Count-only by contract: the euros belong to no subtotal and to no per-user card.
+        $row.'Annual Amount (EUR)' | Should -Be ''
+        $row.'Pct of Spend' | Should -Be ''
+        $pro = Get-SkuMonthlyPrice 'POWER_BI_PRO'
+        $pro | Should -BeGreaterThan ([decimal]0) -Because 'the shipped price list carries Power BI Pro'
+        $expectedAnnual = [math]::Round(3 * $pro * 12, 2)
+        $row.Category | Should -Match ([regex]::Escape("(about $(Format-C3Money $expectedAnnual)/yr in Pro licenses)"))
+        $row.Category | Should -Match '435\.60' -Because 'Pro 12.10 x 12 x 3 on the shipped list'
+        $row.Category | Should -Match '^Power BI view-only seats on shared capacity: 3 seats hold Power BI Pro only to view content that a free license could view on F64\+ or Premium capacity'
+        # Never the booking voice on a count-only row, and invisible to the money parsers.
+        $row.Category | Should -Not -Match 'Potential savings'
+        $row.Category | Should -Not -Match 'would save'
+        $row.Category | Should -Not -Match ':\s*EUR'
+    }
+
+    It 'state 0 on the LIVE price list: both break-even clauses, Z and Z2 DERIVED from the same price reads' {
+        $pro = Get-SkuMonthlyPrice 'POWER_BI_PRO'
+        $f64 = Get-SkuMonthlyPrice 'FABRIC_F64'
+        $res = Get-SkuMonthlyPrice 'FABRIC_F64_RESERVED'
+        $f64 | Should -BeGreaterThan ([decimal]0) -Because 'FABRIC_F64 ships priced'
+        $res | Should -BeGreaterThan ([decimal]0) -Because 'FABRIC_F64_RESERVED ships priced'
+        $z  = [long][math]::Ceiling($f64 / $pro)
+        $z2 = [long][math]::Ceiling($res / $pro)
+        $expectedTail = ". Fabric F64, the smallest capacity that qualifies view-only users for Fabric (Free), lists at about $(Format-C3Money $f64)/month pay-as-you-go, so it pays for itself from $(Get-LoaCountPhrase -Count $z -Singular 'such seat') (about $(Format-C3Money $res)/month on a one- or three-year reservation, or $(Get-LoaCountPhrase -Count $z2 -Singular 'seat'))."
+        $row = Get-C3Row -N 3 -State 0
+        $row.Category | Should -Match ([regex]::Escape($expectedTail) + '$')
+        $row.Category | Should -Not -Match 'not in the current price list'
+        $row.Category | Should -Not -Match 'already owns'
+        # Monthly on BOTH sides: a mutant dividing the annual F64 figure by the monthly Pro price
+        # (or the reverse) moves Z by a factor of 12 and the exact tail above fails.
+        $z | Should -BeGreaterThan 1
+        $z2 | Should -BeLessThan $z -Because 'the reservation lists below pay-as-you-go'
+    }
+
+    It 'state 0 with NEITHER F64 row priced: names the missing price row, no break-even, no reservation' {
+        Invoke-C3WithoutPrices -Skus @('FABRIC_F64', 'FABRIC_F64_RESERVED') -Body {
+            (Get-SkuMonthlyPrice 'FABRIC_F64') | Should -Be ([decimal]0) -Because 'the row really is gone for the call'
+            (Get-SkuMonthlyPrice 'FABRIC_F64_RESERVED') | Should -Be ([decimal]0)
+            $row = Get-C3Row -N 3 -State 0
+            $row | Should -Not -BeNullOrEmpty
+            $row.Category | Should -Match ([regex]::Escape('. No qualifying capacity was found in this tenant, and the Fabric F64 capacity price is not in the current price list.') + '$')
+            $row.Category | Should -Match '435\.60' -Because 'the Pro parenthetical is independent of the F64 price'
+            $row.Category | Should -Not -Match 'pays for itself'
+            $row.Category | Should -Not -Match 'reservation'
+            $row.Category | Should -Not -Match 'EUR 0\.00' -Because 'an absent price row is named, never rendered as a zero'
+        }
+        (Get-SkuMonthlyPrice 'FABRIC_F64') | Should -BeGreaterThan ([decimal]0) -Because 'the finally block restored the row'
+        (Get-SkuMonthlyPrice 'FABRIC_F64_RESERVED') | Should -BeGreaterThan ([decimal]0)
+    }
+
+    It 'state 0 with only the reservation row missing: the pay-as-you-go clause alone, no parenthetical' {
+        Invoke-C3WithoutPrices -Skus @('FABRIC_F64_RESERVED') -Body {
+            $pro = Get-SkuMonthlyPrice 'POWER_BI_PRO'
+            $f64 = Get-SkuMonthlyPrice 'FABRIC_F64'
+            $z   = [long][math]::Ceiling($f64 / $pro)
+            $row = Get-C3Row -N 3 -State 0
+            $row.Category | Should -Match ([regex]::Escape("lists at about $(Format-C3Money $f64)/month pay-as-you-go, so it pays for itself from $(Get-LoaCountPhrase -Count $z -Singular 'such seat').") + '$')
+            $row.Category | Should -Not -Match 'reservation'
+            $row.Category | Should -Not -Match 'price list'
+        }
+        (Get-SkuMonthlyPrice 'FABRIC_F64_RESERVED') | Should -BeGreaterThan ([decimal]0) -Because 'restored'
+    }
+
+    It 'state 1: the tenant already owns qualifying capacity -- no break-even, no price-list sentence' {
+        $row = Get-C3Row -N 3 -State 1
+        $row | Should -Not -BeNullOrEmpty
+        $row.Category | Should -Match ([regex]::Escape('in Pro licenses). The tenant already owns qualifying capacity, so moving that content there is the lever.') + '$')
+        $row.Category | Should -Not -Match 'Fabric F64,'
+        $row.Category | Should -Not -Match 'pays for itself'
+        $row.Category | Should -Not -Match 'price list'
+        $row.'Annual Amount (EUR)' | Should -Be ''
+    }
+
+    It 'state -1: the seat fact alone -- nothing about capacity ownership (MUTANT: -1 read as 0 renders the F64 sentence)' {
+        $row = Get-C3Row -N 3 -State -1
+        $row | Should -Not -BeNullOrEmpty
+        $row.Category | Should -Match ([regex]::Escape('in Pro licenses).') + '$')
+        $row.Category | Should -Not -Match 'Fabric F64,'
+        $row.Category | Should -Not -Match 'already owns'
+        $row.Category | Should -Not -Match 'price list'
+        $row.Category | Should -Not -Match 'pays for itself'
+        $row.Category | Should -Not -Match 'No qualifying capacity'
+    }
+
+    It 'agrees at a count of one (Get-LoaCountPhrase + verb agreement, no "1 seats hold")' {
+        $row = Get-C3Row -N 1 -State 1
+        $row.Category | Should -Match ([regex]::Escape('capacity: 1 seat holds Power BI Pro only'))
+        $row.Category | Should -Not -Match '1 seats'
+        $row.Category | Should -Not -Match '1 seat hold '
+        [int]$row.Users | Should -Be 1
+    }
+
+    It 'N=0 and N=-1 render no row on either surface, in every capacity state' {
+        foreach ($n in @(0, -1)) {
+            foreach ($state in @(-1, 0, 1)) {
+                (Get-C3Row -N $n -State $state) | Should -BeNullOrEmpty -Because "count $n / state $state must render no row"
+                (Get-C3TxtLine -N $n -State $state -OutputFolder $TestDrive -Stamp "C3NONE$([math]::Abs($n))S$([math]::Abs($state))") |
+                    Should -BeNullOrEmpty -Because "count $n / state $state must render no .txt twin either"
+            }
+        }
+    }
+
+    It 'the .txt twin carries the IDENTICAL sentence for the same inputs (one builder, two surfaces)' {
+        foreach ($state in @(-1, 0, 1)) {
+            $row  = Get-C3Row -N 3 -State $state
+            $line = Get-C3TxtLine -N 3 -State $state -OutputFolder $TestDrive -Stamp "C3TWIN$([math]::Abs($state))"
+            $line | Should -Not -BeNullOrEmpty
+            $line.Trim() | Should -BeExactly $row.Category -Because "state $state must read the same on both surfaces"
+            $line | Should -Match ':\s*3 seats' -Because 'a digit must follow the colon or the AssessmentDoc parser drops the line'
+            $line | Should -Not -Match ':\s*EUR'
+        }
+    }
+
+    It 'the count-only row above it is byte-identical (label pinned) and still books nothing' {
+        $exec = Get-C3Exec -N 3 -State 0
+        $countOnly = $exec | Where-Object { $_.Tier -eq 'Tenant' -and $_.Category -like 'Power BI viewers whose content is not confirmed*' } | Select-Object -First 1
+        $countOnly | Should -Not -BeNullOrEmpty
+        $countOnly.Category | Should -BeExactly 'Power BI viewers whose content is not confirmed on F64+/P capacity (Free candidates if capacity is added and workspaces moved)'
+        $countOnly.'Annual Amount (EUR)' | Should -BeNullOrEmpty
+        # ORDER: the priced row sits directly after the count-only one.
+        $cats = @($exec | ForEach-Object { $_.Category })
+        $i = [array]::IndexOf($cats, $countOnly.Category)
+        $cats[$i + 1] | Should -BeLike "$($script:c3Lead)*"
+    }
+
+    It 'BACK-COMPAT: a caller that passes nothing renders no row on either surface' {
+        $exec = Build-ExecutiveSummary -UserRows $script:c3Rows -SkuInventoryData @{}
+        @($exec | Where-Object { $_.Category -like "$($script:c3Lead)*" }) | Should -BeNullOrEmpty
+        $txtPath = Export-OptimizationSummaryText -UserRows $script:c3Rows -SummaryRows $exec `
+            -OutputFolder $TestDrive -Timestamp 'C3DEFAULT'
+        @(Get-Content $txtPath | Where-Object { $_ -like "*$($script:c3Lead)*" }) | Should -BeNullOrEmpty
+    }
+
+    It 'the two surfaces gate IDENTICALLY across the count x state matrix (parity)' {
+        foreach ($n in @(-5, -1, 0, 1, 3, 40)) {
+            foreach ($state in @(-1, 0, 1)) {
+                $csvHas = $null -ne (Get-C3Row -N $n -State $state)
+                $txtHas = $null -ne (Get-C3TxtLine -N $n -State $state -OutputFolder $TestDrive -Stamp "C3PAR$([math]::Abs($n))S$([math]::Abs($state))")
+                $txtHas | Should -Be $csvHas -Because "count $n / state $state must render on both surfaces or neither"
+                $csvHas | Should -Be ($n -gt 0) -Because "count $n renders only when positive, whatever the capacity state"
+            }
+        }
+    }
+}

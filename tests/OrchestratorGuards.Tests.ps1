@@ -1503,3 +1503,41 @@ $out['NotLoaded']        = Invoke-PbiBlock -upn 'present@c.com' -TenantContext (
         $ow | Should -Match 'PbiActivityComplete'
     }
 }
+
+Describe 'PR C (C3) -- the Power BI capacity-trade count and state are wired into BOTH summary surfaces' {
+    # Source-scan pin, the Purview wiring idiom above. Without the orchestrator wiring the row
+    # is dead code on every live run: 176 stamps the facts, nobody counts them, both summary
+    # functions keep their -1 defaults and the row never renders.
+    BeforeAll {
+        $script:c3OrchSrc = Get-Content -LiteralPath "$PSScriptRoot/../M365-LOA-v08.ps1" -Raw
+    }
+
+    It 'passes both into Build-ExecutiveSummary AND Export-OptimizationSummaryText' {
+        foreach ($p in @('PbiCapacityCandidateCount', 'PbiQualifyingCapacityState')) {
+            ([regex]::Matches($script:c3OrchSrc, '-' + $p + '\s')).Count |
+                Should -Be 2 -Because "-$p must feed Build-ExecutiveSummary AND Export-OptimizationSummaryText"
+        }
+        $script:c3OrchSrc | Should -Match '-PbiCapacityCandidateCount \$_pbiCapacityCandidates'
+        $script:c3OrchSrc | Should -Match '-PbiQualifyingCapacityState \$_pbiCapacityState'
+    }
+
+    It 'both start at the -1 unmeasured sentinel and move off it only under PbiActivityLoaded' {
+        $script:c3OrchSrc | Should -Match '\$_pbiCapacityCandidates\s*=\s*-1'
+        $script:c3OrchSrc | Should -Match '\$_pbiCapacityState\s*=\s*-1'
+        # The measured 0 and the tri-state read sit inside the SAME loaded gate, so an
+        # uncollected log can never read as "measured none".
+        $script:c3OrchSrc | Should -Match 'if \(\$TenantContext\.PbiActivityLoaded\)\s*\{\s*\$_pbiCapacityCandidates\s*=\s*0\s*\$_pbiCapacityState\s*=\s*if \(\$TenantContext\.HasQualifyingPbiCapacity -eq \$true\)\s*\{\s*1\s*\}\s*else\s*\{\s*0\s*\}'
+    }
+
+    It 'counts a NotOnCapacity or DatasetNotOnCapacity blocker on a COMPLETE log only, inside the per-user loop after Invoke-Scenarios' {
+        $script:c3OrchSrc | Should -Match "-in @\('NotOnCapacity', 'DatasetNotOnCapacity'\)" -Because 'a model on shared capacity behind a report on qualifying capacity is the same content-placement trade'
+        $script:c3OrchSrc | Should -Match "PbiLogComplete'\]\s*-eq\s*\`$true"
+        $script:c3OrchSrc | Should -Match '\$_pbiMeta -is \[hashtable\]' -Because 'every Metadata read is property-guarded'
+        $loopIdx  = $script:c3OrchSrc.IndexOf('$recommendations = Invoke-Scenarios')
+        $countIdx = $script:c3OrchSrc.IndexOf("-in @('NotOnCapacity', 'DatasetNotOnCapacity')")
+        $rowIdx   = $script:c3OrchSrc.IndexOf('$row = Build-UserRow')
+        $loopIdx | Should -BeGreaterThan 0
+        $countIdx | Should -BeGreaterThan $loopIdx -Because 'the recs exist only after Invoke-Scenarios'
+        $countIdx | Should -BeLessThan $rowIdx -Because 'the count runs inside the same per-user try block'
+    }
+}

@@ -6688,6 +6688,32 @@ Describe '2026-08-28 catalogue-gap pass -- the three new 0.00 rows and their sup
     }
 }
 
+Describe 'PR C (C3) -- the two Fabric F64 capacity price rows are priced, never free (Sol verdict 6)' {
+    # WHY THIS EXISTS. FreeSkuSet is built from exactly the pricing rows whose value is 0.00
+    # (SkuInventory.psm1:135-138, Helpers.psm1 Initialize-SkuData -- the PR #207 rule), so a
+    # FABRIC_F64 row priced 0.00 "until Bruno supplies the figure" would have joined it and
+    # called a capacity PURCHASE free in every generic SKU test that walks the set. The rows
+    # ship priced (Azure pricing page, West Europe, EUR, read 2026-09-03), and this pins that
+    # they stay strictly above zero and outside the set; the reservation price is pinned
+    # below pay-as-you-go so a swapped pair of figures fails loudly.
+    BeforeAll {
+        $script:c3Sku  = Initialize-SkuData -ScriptRoot (Split-Path -Parent $PSScriptRoot) -WarningAction SilentlyContinue
+        $script:c3Free = $script:c3Sku.FreeSkuSet
+    }
+
+    It 'FABRIC_F64 and FABRIC_F64_RESERVED are priced strictly above zero and sit outside FreeSkuSet' {
+        foreach ($sku in @('FABRIC_F64', 'FABRIC_F64_RESERVED')) {
+            (Get-SkuMonthlyPrice $sku) | Should -BeGreaterThan ([decimal]0) -Because "$sku ships priced -- an absent row would resolve to 0 and a 0.00 row would read as free"
+            $script:c3Sku.MonthlyPrices.ContainsKey($sku) | Should -BeTrue -Because "$sku must be a real row, not an absent one resolving to 0"
+            $script:c3Free.Contains($sku) | Should -BeFalse -Because "a capacity purchase must never read as a free SKU"
+        }
+    }
+
+    It 'the reservation price is below the pay-as-you-go price (live price list)' {
+        (Get-SkuMonthlyPrice 'FABRIC_F64_RESERVED') | Should -BeLessThan (Get-SkuMonthlyPrice 'FABRIC_F64') -Because 'a one- or three-year reservation lists below pay-as-you-go; a swapped pair would invert the break-even clause'
+    }
+}
+
 Describe 'BF-111 -- Test-IdentityOnlyLicenseStack recognises Entra ID Governance P2' {
     # ENTRA_ID_GOVERNANCE_P2 was the one identity SKU missing from the helper's list. It is a
     # real, independently-held partnumber (060-AdminReview.ps1:43-44 already classes it with

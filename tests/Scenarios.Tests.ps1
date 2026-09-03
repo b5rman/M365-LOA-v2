@@ -63593,6 +63593,51 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
         $rec.Text | Should -Match '28 days'
     }
 
+    It 'PR C (C3): the blocked card stamps the blocker FACTS for the tenant row -- code and log completeness, never a claim' {
+        # The orchestrator counts a NotOnCapacity code on a COMPLETE log as a measured
+        # reclaimable Pro seat (Sol verdict 1) and reads nothing else off this card. MUTANT:
+        # drop either key from the stamp -> the ContainsKey pin for it fails; stamp FlaggedSkus
+        # -> the existing no-claim pin fails.
+        $tenant = New-Pbi176Tenant -Rows @(
+            (New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-pro')
+        ) -WorkspaceMap @{ 'ws-pro' = (New-Pbi176Ws -Name 'Sales Shared') }
+        $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} $tenant
+        $rec.Tag | Should -Be 'PBI_VIEWER_BLOCKED'
+        ($rec.Metadata -is [hashtable]) | Should -BeTrue
+        $rec.Metadata.ContainsKey('PbiBlockerCode') | Should -BeTrue
+        $rec.Metadata['PbiBlockerCode'] | Should -BeExactly 'NotOnCapacity'
+        $rec.Metadata.ContainsKey('PbiLogComplete') | Should -BeTrue
+        $rec.Metadata['PbiLogComplete'] | Should -BeOfType [bool]
+        $rec.Metadata['PbiLogComplete'] | Should -BeTrue
+        $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'a zeroed card stamps no claim'
+        $rec.Savings | Should -Be 0
+        # A PPU blocker stamps ITS OWN code, so the orchestrator's NotOnCapacity filter has
+        # something to discriminate on -- a PPU workspace needs PPU, never a capacity move.
+        $ppu = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176Tenant -Rows @(
+            (New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-ppu')
+        ) -WorkspaceMap @{ 'ws-ppu' = (New-Pbi176Ws -Name 'Exec Analytics' -Ppu) })
+        $ppu.Tag | Should -Be 'PBI_VIEWER_BLOCKED'
+        $ppu.Metadata['PbiBlockerCode'] | Should -BeExactly 'Ppu'
+        $ppu.Metadata['PbiLogComplete'] | Should -BeTrue
+        $ppu.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+    }
+
+    It 'PR C (C3): a TRUNCATED log stamps PbiLogComplete $false on the blocked card, and still no claim' {
+        # The blocker survives a partial read (the workspace really failed the check) but the
+        # tenant row must not count the seat: on a truncated log the viewer ROLE itself is an
+        # absence claim the unread pages could overturn.
+        $tenant = New-Pbi176Tenant -Rows @(
+            (New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-pro')
+        ) -WorkspaceMap @{ 'ws-pro' = (New-Pbi176Ws -Name 'Sales Shared') } -Complete $false
+        $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} $tenant
+        $rec.Tag | Should -Be 'PBI_VIEWER_BLOCKED'
+        $rec.Metadata['PbiBlockerCode'] | Should -BeExactly 'NotOnCapacity'
+        $rec.Metadata['PbiLogComplete'] | Should -BeOfType [bool]
+        $rec.Metadata['PbiLogComplete'] | Should -BeFalse
+        $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        $rec.Savings | Should -Be 0
+    }
+
     It 'Blocks the downgrade on a PPU workspace and names PPU as the cause' {
         $tenant = New-Pbi176Tenant -Rows @(
             (New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-ppu')
