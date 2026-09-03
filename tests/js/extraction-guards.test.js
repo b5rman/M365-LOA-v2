@@ -22,7 +22,15 @@ const {
   compile,
   REPO_ROOT
 } = require('./helpers/extract.js');
-const { docxText, readZipEntry, zipEntryNames, partText } = require('./helpers/docx.js');
+const zlib = require('zlib');
+const {
+  docxText,
+  readZipEntry,
+  zipEntryNames,
+  partText,
+  crc32,
+  crc32Table
+} = require('./helpers/docx.js');
 const { runReport, makeTempDir, cleanupTempDirs } = require('./helpers/cli.js');
 
 after(cleanupTempDirs);
@@ -65,15 +73,26 @@ describe('every function the suites rely on is still extractable and callable', 
     // v0.9.208 consolidated it. Pinned positively so the identity guard that used to
     // compare the two copies could be dropped without losing what it defended: the two
     // customer documents cannot disagree about image type any more.
+    // The positive half accepts any declaration form, so moving it to a const or an
+    // arrow inside docx-brand.js does not fail this.
     const brand = readSource('docx-brand.js');
-    assert.ok(
-      brand.includes('\nfunction imageType('),
-      'docx-brand.js must declare imageType'
+    assert.match(
+      brand,
+      /(?:function|const|let|var)\s+imageType\s*[(=]/,
+      'docx-brand.js must declare imageType in some form'
     );
+
+    // The negative half bans the TOKEN outright rather than a declaration shape.
+    // Measured: neither generator contains the string at all today, so total absence
+    // is available and is strictly stronger -- it catches a re-added declaration in
+    // ANY form AND a re-added call site, both of which mean a generator is doing its
+    // own image typing again. The one thing it also forbids is merely MENTIONING the
+    // name in a comment there, which the message below says out loud.
     for (const file of ['generate-report.js', 'remediation-doc.js']) {
       assert.ok(
-        !readSource(file).includes('\nfunction imageType('),
-        `${file} must NOT re-declare imageType -- the shared template module owns it`
+        !readSource(file).includes('imageType'),
+        `${file} must not declare, call or even name imageType -- the shared template ` +
+          'module owns it. If this fired on a comment, move the comment.'
       );
     }
   });
@@ -297,6 +316,36 @@ describe('the docx reader really reads documents', () => {
       docxText(decoy).includes('Licensing Compliance'),
       'the real record must be found past the decoy'
     );
+  });
+
+  test('the CRC-32 table fallback hashes the published check values', () => {
+    // crc32Table is called DIRECTLY, so this covers the Node 18/20 path whatever
+    // version happens to be running. 0xCBF43926 is the standard CRC-32 check value
+    // for the ASCII string '123456789'.
+    assert.equal(crc32Table(Buffer.alloc(0)), 0, 'the empty buffer hashes to zero');
+    assert.equal(crc32Table(Buffer.from('123456789', 'utf8')), 0xcbf43926);
+  });
+
+  test('the CRC-32 table fallback agrees with zlib.crc32, including past 64 KB', () => {
+    // A multi-block buffer: a table implementation that mishandles carry or block
+    // boundaries agrees on short inputs and diverges on long ones.
+    const big = Buffer.alloc(70 * 1024);
+    for (let i = 0; i < big.length; i++) big[i] = (i * 31 + 7) & 0xff;
+    const cases = [Buffer.alloc(0), Buffer.from('123456789'), big];
+
+    if (typeof zlib.crc32 !== 'function') {
+      // Node < 22.2: there is nothing to compare against, and the published check
+      // values above already pin the implementation.
+      return;
+    }
+    for (const b of cases) {
+      assert.equal(
+        crc32Table(b),
+        zlib.crc32(b) >>> 0,
+        `the table path must match zlib.crc32 for a ${b.length}-byte buffer`
+      );
+      assert.equal(crc32(b), crc32Table(b), 'the dispatcher must agree with the table path');
+    }
   });
 
   test('a ZIP64 sentinel is rejected rather than read as a real offset', () => {

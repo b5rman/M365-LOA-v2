@@ -28,11 +28,19 @@ const CRC_TABLE = (() => {
   return t;
 })();
 
-function crc32(buf) {
-  if (typeof zlib.crc32 === 'function') return zlib.crc32(buf) >>> 0;
+// Exported separately from crc32 so the suite can exercise it DIRECTLY. crc32 prefers
+// zlib.crc32 wherever it exists, so on a modern runtime this path is never reached
+// through the reader -- and the Pester wrapper admits Node 18, where it is the only
+// path there is. An untested fallback is not a fallback.
+function crc32Table(buf) {
   let c = -1;
   for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
   return (c ^ -1) >>> 0;
+}
+
+function crc32(buf) {
+  if (typeof zlib.crc32 === 'function') return zlib.crc32(buf) >>> 0;
+  return crc32Table(buf);
 }
 
 // ZIP64 puts these "everything above me is in the ZIP64 extra field" sentinels in the
@@ -47,6 +55,11 @@ function findEocd(buf) {
   // bytes that follow it. Those four bytes can legitimately appear inside a ZIP comment
   // (or in compressed data), and taking the first match seen would then read the entry
   // count and central-directory offset out of unrelated bytes.
+  //
+  // Deliberately NARROW: requiring the comment length to reach exactly the end of
+  // the file also rejects an archive carrying trailing bytes after the comment.
+  // Some tools append such padding; the two generators never do, and this reader
+  // exists only to read their output, so the stricter rule is the safer one here.
   if (buf.length < 22) {
     throw new Error('not a ZIP archive: file is shorter than an end-of-central-directory record');
   }
@@ -217,4 +230,4 @@ function docxText(docxPath) {
     .join(' ');
 }
 
-module.exports = { readZipEntry, zipEntryNames, partText, docxText };
+module.exports = { readZipEntry, zipEntryNames, partText, docxText, crc32, crc32Table };

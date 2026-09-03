@@ -192,19 +192,6 @@ Describe 'tests/js -- the Node test suite for the two docx generators' -Skip:(-n
         $r.Pass | Should -BeGreaterThan 0 -Because "a file reporting 0 passes tested nothing. TAP output:`n$($r.Output)"
     }
 
-    It 'this machine has the full-ICU Node build the proposal generator needs' {
-        # remediation-doc.js formats every euro figure with
-        # toLocaleString('de-DE'). On a small-icu build that silently falls back to
-        # en-US and the customer proposal ships the wrong thousands separator. The Node
-        # suite SKIPS its grouping assertions there (it cannot fix the runtime it is
-        # given); this It FAILS instead, because a machine that builds the deliverables
-        # must have the locale data those deliverables depend on. It sits inside the
-        # CanRun-gated Describe, so a machine with no node at all still skips.
-        $probe = & node -e "process.stdout.write(new Intl.NumberFormat('de-DE').resolvedOptions().locale)" 2>$null
-        $LASTEXITCODE | Should -Be 0 -Because "the ICU probe itself must run"
-        ([string]$probe).Trim() | Should -Be 'de-DE' -Because 'remediation-doc.js formats euros with toLocaleString(''de-DE''); a build whose ICU data lacks that locale renders the wrong thousands separator in the customer proposal. Install a full-icu Node build (or set NODE_ICU_DATA).'
-    }
-
     It 'runs the whole suite rather than a fragment of it' {
         # Non-vacuity. Without this, deleting four of the five files -- or every test
         # inside them -- would still leave this container green.
@@ -255,6 +242,24 @@ Describe "tests/js -- the wrapper's own prerequisite and tracking guards" {
         Test-LoaNodePackageResolvable -HasNode $true -FromPath $script:ctx.Root `
             -Package 'docx' | Should -Be $requireWorks `
             -Because "the resolve-based probe must agree with an actual require() of the package"
+    }
+
+    It 'this machine has the full-ICU Node build the proposal generator needs' -Skip:(-not $script:jsDiscovery.HasNode) {
+        # remediation-doc.js formats every euro figure with
+        # toLocaleString('de-DE'). On a small-icu build that silently falls back to
+        # en-US and the customer proposal ships the wrong thousands separator. The Node
+        # suite SKIPS its grouping assertions there (it cannot fix the runtime it is
+        # given); this It FAILS instead, because a machine that builds the deliverables
+        # must have the locale data those deliverables depend on.
+        #
+        # It lives in the UNGATED Describe, gated only on node itself: inside the
+        # CanRun-gated block it also went silent whenever docx was absent, so a
+        # node-present, small-ICU, docx-absent machine skipped the one check that would
+        # have told it the proposal would be mis-formatted. Now the only thing that
+        # silences it is having no node to ask.
+        $probe = & node -e "process.stdout.write(new Intl.NumberFormat('de-DE').resolvedOptions().locale)" 2>$null
+        $LASTEXITCODE | Should -Be 0 -Because "the ICU probe itself must run"
+        ([string]$probe).Trim() | Should -Be 'de-DE' -Because 'remediation-doc.js formats euros with toLocaleString(''de-DE''); a build whose ICU data lacks that locale renders the wrong thousands separator in the customer proposal. Install a full-icu Node build (or set NODE_ICU_DATA).'
     }
 
     It 'the node major version is read from node itself, not assumed' {
