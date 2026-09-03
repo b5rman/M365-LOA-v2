@@ -1,10 +1,48 @@
 # Changelog
 
-Current: **v0.9.208**
+Current: **v0.9.209**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.209 -- The Node test suite for the two Word generators runs with the rest of the gate
+
+- **The Node tests now actually run.** The two Word-document generators -- the assessment
+  report and the remediation proposal -- have a 149-test Node suite covering their payload
+  validation, their pure helpers, and the text that really lands in the .docx. It had no
+  tracked entry point: its only runner lived in a file that is not distributed, so a fresh
+  checkout ran none of it and the local Pester run, the only gate this repo has, never saw
+  it. A new Pester container runs each of the five Node test files, reads the pass/fail
+  summary back, and fails if a file reports a failure, reports no passes at all, or hangs.
+  Where Node or the docx package is absent the suite is skipped with one warning naming
+  what to install -- never silently passed.
+- **A test that could only pass by accident now passes on purpose.** The check that the
+  .docx reader rejects a file that is not a .docx read a file which is not distributed with
+  the repo, so on a fresh checkout it failed with "file not found" instead of testing the
+  reader at all. It now writes its own fixture.
+- **A missing docx install now reads as a missing install.** Without that package neither
+  generator can start, and 65 tests failed with an opaque module-resolution dump that looked
+  exactly like a regression in the generators themselves. The harness checks once, up front,
+  and names the package to install.
+- **The reader the tests assert on reads the whole document.** It read the document body
+  only, so a test asserting an amount is absent "from the whole document" never covered the
+  header and footer, which both generators do emit. It now reads those too, rejects a
+  corrupt or ZIP64 archive instead of returning arbitrary bytes, checks the decompressed
+  size against the archive's own record, and no longer decodes an escaped ampersand twice
+  (text containing "&lt;" was being reported as markup).
+- **Four guards were narrowed or given a positive twin.** The euro-formatting tests that
+  need a full-ICU build of Node are skipped with a stated reason on a build without one,
+  rather than failing, and locale-independent twins run everywhere; a guard that accepted
+  any of three error messages now pins the one it actually throws; the whitespace-padded
+  Purview row is asserted to reach the page, not merely to avoid the gap note; and the
+  "never write into the repository" check compares Windows paths case-insensitively, so it
+  can fail as intended.
+- **Nothing customer-facing changes**: no savings figure, tier, confidence or card text
+  moves. This release is test-side only.
+- **Test coverage**: gated on 6985 tests across 31 Pester containers, measured against the
+  6974 passing on the previous release. The Node suite is now 149 tests, up from 142 of
+  which 141 passed.
 
 ### v0.9.208 -- The Word deliverables render in the EASI document template
 
