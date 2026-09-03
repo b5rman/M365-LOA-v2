@@ -255,10 +255,28 @@
         if ($e5VoiceClaimedSkus250 -contains $userE5) { return $null }
 
         # Suppress if already flagged for Tier 1 removal
+        #
+        # SHARED_MBX_CANDIDATE joins the chain via Test-SharedMbxConversionClaimed
+        # (2026-09-03 same-seat sweep): 040/030 emit it INSTEAD OF the DORMANT /
+        # NEVER_SIGNED_IN parents named here. This scenario had been shielded by accident --
+        # its E5_VOICE guard above stood down for it, and 180 was itself suppressed on the
+        # dormancy tags -- so the moment 180 learned the candidate, 12 seats surfaced here
+        # instead. The 180/250 pair is documented as individually load-bearing for exactly
+        # this reason; a defer added to one of them has to be added to both. STAMP-aware,
+        # not savings-aware -- see the helper's docstring.
+        #
+        # GUEST_REVIEW (2 seats) is here for the mirror-image reason: 125-GuestReview books
+        # the guest's residual whole stack but runs at Priority 125, AFTER this scenario, so
+        # its Get-PriorClaimedSkus netting cannot reach this card and it emits no tag this
+        # chain sees. SAVINGS-AWARE (class-(a) rule): 125's free-SKU and
+        # unpriced-dependency arms book 0, and there this swap still stands.
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
+            (Test-SharedMbxConversionClaimed $priorResults) -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
+        if ($priorResults.ContainsKey('GUEST_REVIEW') -and
+            (@($priorResults['GUEST_REVIEW'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
 
         $e5Name = Resolve-SkuFriendlyName $userE5
         $e5Price = Get-SkuMonthlyPrice $userE5

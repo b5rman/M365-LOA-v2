@@ -17,8 +17,22 @@
         if ($priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC')) { return $null }
         # Task D2 (2026-07-20 deep review Slice 2): a full-cost Tier-1 removal (030/040)
         # already claims the user's entire AnnualCost, so a partial add-on-removal rec on
-        # the same row would be contradictory.
+        # the same row would be contradictory. Since the 2026-09-03 same-seat sweep this
+        # also covers SHARED_MBX_CANDIDATE, which 040/030 emit instead of the dormancy tags.
         if (Test-FullCostRemovalClaimed $priorResults) { return $null }
+
+        # SHARED_MAILBOX (2026-09-03 same-seat sweep, 4 measured seats): 020-SharedMailbox
+        # removes the licence on its safe-removal arm (Tier 1, whole stack) and on its
+        # MDO-netted arm (Tier 2, AnnualCost minus MDO P1), so a redundant Defender add-on
+        # on that seat is already inside the figure 020 books -- the same reasoning the
+        # 050 and dormancy defers above carry, for a claim neither of them can see.
+        #
+        # SAVINGS-AWARE, the 070/BF-015 idiom. SHARED_MAILBOX_HOLD and
+        # SHARED_MAILBOX_RETAIN are separate always-Savings-0 keys where the licence STAYS,
+        # and a redundant add-on on a retained mailbox is still genuinely reclaimable --
+        # which is exactly what the DISABLED note above already records for the hold case.
+        if ($priorResults.ContainsKey('SHARED_MAILBOX') -and
+            (@($priorResults['SHARED_MAILBOX'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
         if ($ctx.SkuList.Count -lt 2) { return $null }
         if (-not $tenant -or -not $tenant.SkuData) { return $null }
 

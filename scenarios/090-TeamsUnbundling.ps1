@@ -78,14 +78,14 @@
         # conversion stays the advice) also books 0, and booking the swap beside it put a
         # 93.48 no-Teams delta on a seat the same report says to convert. So every candidate
         # rec is a claim UNLESS it carries Metadata.ConversionBlocked (stamped only on the
-        # blocked arms, 040:~794 / 030:~730). Property-guarded like Helpers.psm1:4729-4730.
-        $sharedMbxConversionClaimed090 = $priorResults.ContainsKey('SHARED_MBX_CANDIDATE') -and
-            (@($priorResults['SHARED_MBX_CANDIDATE'] | Where-Object {
-                $mdProp090 = $_.PSObject.Properties['Metadata']
-                -not ($mdProp090 -and ($mdProp090.Value -is [System.Collections.IDictionary]) -and
-                      $mdProp090.Value.ContainsKey('ConversionBlocked') -and $mdProp090.Value['ConversionBlocked'] -eq $true)
-            }).Count -gt 0)
-        if ($sharedMbxConversionClaimed090) { return $null }
+        # blocked arms, 040:~794 / 030:~730).
+        #
+        # 2026-09-03 same-seat sweep: the predicate that used to be inlined here now lives in
+        # Helpers as Test-SharedMbxConversionClaimed, because the matrix found eight more
+        # scenarios with the identical exposure and a private copy is the drift that hid
+        # BF-008. Behaviour is unchanged -- the helper is the same block, property guard and
+        # stamp check included.
+        if (Test-SharedMbxConversionClaimed $priorResults) { return $null }
 
         # 081-BusinessToFrontline (Priority 81) proposes an F3/F1 replacement for the SAME seat
         # this scenario would swap to a no-Teams variant. They are mutually exclusive -- and the

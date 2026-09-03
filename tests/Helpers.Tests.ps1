@@ -8049,3 +8049,87 @@ Describe 'B5 -- Test-HasHumanPbiSignal, Get-HumanPbiSignalPhrase, Get-Automation
     }
 }
 
+
+# ============================================================
+# Same-seat sweep (2026-09-03) -- the shared-mailbox-conversion claim predicate.
+#
+# 040-Dormant and 030-NeverSignedIn emit SHARED_MBX_CANDIDATE *instead of* the DORMANT /
+# NEVER_SIGNED_IN parents that every dormancy defer list names, so nine downgrade and swap
+# scenarios were pricing a licence the same report proposes to take away. This predicate is
+# what they defer on, and it was previously inlined byte-identically in 090 and 260.
+#
+# The distinction the tests below pin is the whole point: STAMP-aware, NOT savings-aware.
+# 040/030's PSTN-unmeasured hedge zeroes the figure while still advising the conversion, so
+# Savings cannot separate a hedged candidate from a blocked one; only the BLOCKED arms --
+# where the licence is KEPT and a downgrade is genuinely the live alternative -- stamp
+# Metadata.ConversionBlocked. Both readings have a test that fails under the other.
+# ============================================================
+Describe 'Test-SharedMbxConversionClaimed' {
+    It 'is exported from Helpers.psm1' {
+        (Get-Module Helpers).ExportedFunctions.ContainsKey('Test-SharedMbxConversionClaimed') | Should -BeTrue
+    }
+    It 'Returns false when SHARED_MBX_CANDIDATE is absent' {
+        Test-SharedMbxConversionClaimed @{ 'DORMANT' = @([PSCustomObject]@{ Savings = [decimal]100 }) } | Should -BeFalse
+    }
+    It 'Returns true for a BOOKED candidate' {
+        $prior = @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]229.20; Metadata = @{} }) }
+        Test-SharedMbxConversionClaimed $prior | Should -BeTrue
+    }
+    It 'Returns true for a HEDGED candidate -- Savings 0 with no stamp is still a claim (NOT savings-aware)' {
+        # 040/030 zero every figure when PSTN evidence is unmeasured on a telephony-bearing
+        # licence, while the card still says to convert the mailbox. A `Savings -gt 0` reading
+        # of this predicate books a downgrade beside that advice.
+        $prior = @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0; Metadata = @{} }) }
+        Test-SharedMbxConversionClaimed $prior | Should -BeTrue
+    }
+    It 'Returns FALSE for a BLOCKED candidate (Metadata.ConversionBlocked = $true) -- the licence is kept, so a swap is the live alternative' {
+        $prior = @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0; Metadata = @{ ConversionBlocked = $true } }) }
+        Test-SharedMbxConversionClaimed $prior | Should -BeFalse
+    }
+    It 'Returns true when the stamp is present but $false' {
+        $prior = @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0; Metadata = @{ ConversionBlocked = $false } }) }
+        Test-SharedMbxConversionClaimed $prior | Should -BeTrue
+    }
+    It 'Treats a prior carrying NO Metadata property at all as a claim (property-guarded, fails OPEN)' {
+        $prior = @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0 }) }
+        Test-SharedMbxConversionClaimed $prior | Should -BeTrue
+    }
+    It 'Returns true when only ONE of several candidate recs is unblocked' {
+        $prior = @{ 'SHARED_MBX_CANDIDATE' = @(
+            [PSCustomObject]@{ Savings = [decimal]0; Metadata = @{ ConversionBlocked = $true } },
+            [PSCustomObject]@{ Savings = [decimal]0; Metadata = @{} }
+        ) }
+        Test-SharedMbxConversionClaimed $prior | Should -BeTrue
+    }
+    It 'Returns false for null, empty, or an empty list under the key' {
+        Test-SharedMbxConversionClaimed $null | Should -BeFalse
+        Test-SharedMbxConversionClaimed @{} | Should -BeFalse
+        Test-SharedMbxConversionClaimed @{ 'SHARED_MBX_CANDIDATE' = @() } | Should -BeFalse
+    }
+}
+
+Describe 'Test-FullCostRemovalClaimed learns the shared-mailbox conversion claim (same-seat sweep 2026-09-03)' {
+    # The delegation is what closes 070-DuplicateDetection, 095-Shelfware, 230-DefenderOverlap
+    # and every other consumer of the two shared predicates without touching their own code.
+    It 'Returns true for a BOOKED candidate' {
+        Test-FullCostRemovalClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]229.20; Metadata = @{} }) } | Should -BeTrue
+    }
+    It 'Returns true for a HEDGED candidate -- proves the delegated term is NOT filtered through the savings-aware loop' {
+        Test-FullCostRemovalClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0; Metadata = @{} }) } | Should -BeTrue
+    }
+    It 'Returns FALSE for a BLOCKED candidate' {
+        Test-FullCostRemovalClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0; Metadata = @{ ConversionBlocked = $true } }) } | Should -BeFalse
+    }
+    It 'Test-AnyFullRemovalClaimed inherits it, both directions' {
+        Test-AnyFullRemovalClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0; Metadata = @{} }) } | Should -BeTrue
+        Test-AnyFullRemovalClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0; Metadata = @{ ConversionBlocked = $true } }) } | Should -BeFalse
+    }
+    It 'The four dormancy tags keep their SAVINGS-aware reading -- the exception is scoped to the candidate' {
+        foreach ($t in 'DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NEVER_SIGNED_IN') {
+            Test-FullCostRemovalClaimed @{ $t = @([PSCustomObject]@{ Savings = [decimal]0 }) } | Should -BeFalse -Because "$t at Savings 0 books nothing and is still not a claim"
+        }
+    }
+    It 'STALE_SIGNIN stays excluded' {
+        Test-FullCostRemovalClaimed @{ 'STALE_SIGNIN' = @([PSCustomObject]@{ Savings = [decimal]100 }) } | Should -BeFalse
+    }
+}

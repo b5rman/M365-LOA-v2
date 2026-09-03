@@ -4646,6 +4646,46 @@ function Get-UnlicensedOneDriveRetentionFact {
     return "an unlicensed OneDrive is read-only after 60 days, archived at 93, and eventually deleted unless pay-as-you-go retention billing is enabled"
 }
 
+function Test-SharedMbxConversionClaimed {
+    <#
+    .SYNOPSIS
+        True when 040-Dormant or 030-NeverSignedIn has already claimed this seat for
+        conversion to an unlicensed shared mailbox (SHARED_MBX_CANDIDATE), so a
+        downstream downgrade or swap of the same license must defer.
+    .DESCRIPTION
+        040/030 emit SHARED_MBX_CANDIDATE *instead of* the DORMANT / NEVER_SIGNED_IN
+        parents that every dormancy defer list names, so a scenario keying on those
+        parents never sees the claim. The candidate card's advice is "convert the mailbox
+        and take the license away"; a downgrade or swap of that same license beside it is
+        two mutually exclusive remedies summed on one seat.
+
+        STAMP-AWARE, NOT SAVINGS-AWARE, and the distinction is load-bearing (PR #249's
+        adversarial review). 040/030 zero the figure on their PSTN-unmeasured hedge while
+        the conversion stays the advice, so a Savings=0 candidate can still be a claim --
+        the Savings axis cannot separate a HEDGED candidate from a BLOCKED one. Only the
+        blocked arms (040:~794 / 030:~730, where an archive or an oversize mailbox means
+        the free unlicensed path does not exist and the license is KEPT) stamp
+        Metadata.ConversionBlocked, and there a downgrade or swap is the live alternative.
+        So: every candidate rec is a claim UNLESS it carries that stamp.
+
+        Property-guarded on Metadata exactly like Test-AnyFullRemovalClaimed, so a
+        PSCustomObject prior or a trimmed fixture without the property reads as "no
+        stamp" -- i.e. as a claim, the conservative direction for a suppression guard.
+
+        Extracted from the byte-identical inline copies in 090-TeamsUnbundling and
+        260-BizPremiumSecurityWaste (PR #249), following the Test-DisabledForRemoval /
+        Test-SkuClaimedByPrior pattern: a private copy of a single-claimant predicate is
+        the drift that hid BF-008.
+    #>
+    param($priorResults)
+    if ($null -eq $priorResults -or -not $priorResults.ContainsKey('SHARED_MBX_CANDIDATE')) { return $false }
+    return (@($priorResults['SHARED_MBX_CANDIDATE'] | Where-Object {
+        $mdProp = $_.PSObject.Properties['Metadata']
+        -not ($mdProp -and ($mdProp.Value -is [System.Collections.IDictionary]) -and
+              $mdProp.Value.ContainsKey('ConversionBlocked') -and $mdProp.Value['ConversionBlocked'] -eq $true)
+    }).Count -gt 0)
+}
+
 function Test-FullCostRemovalClaimed {
     <#
     .SYNOPSIS
@@ -4680,6 +4720,18 @@ function Test-FullCostRemovalClaimed {
         defer) -- Confidence is deliberately NOT checked: RC3's hold-demoted AUTOMATION_ACCOUNT/
         DORMANT_ADMIN branches keep Savings at full AnnualCost with Confidence=Review and must
         still count as a claim.
+
+        ONE STAMP-AWARE EXCEPTION to the "Savings ALONE" rule above, added 2026-09-03 for
+        the same-seat sweep after run 20260903_135829: SHARED_MBX_CANDIDATE. 040/030 emit
+        that tag INSTEAD OF the four dormancy tags matched here, so this helper was blind
+        to a seat those same two scenarios had already claimed -- and the claim is exactly
+        the kind this predicate exists to catch, since converting the mailbox takes the
+        license away. It is delegated to Test-SharedMbxConversionClaimed rather than folded
+        into the loop because it must NOT be savings-aware: 040/030's PSTN-unmeasured hedge
+        zeroes the figure while still advising the conversion, so only the BLOCKED arms'
+        Metadata.ConversionBlocked stamp -- which means the license is KEPT -- disqualifies
+        a candidate as a claim. See that helper's docstring for the full reasoning.
+        Test-AnyFullRemovalClaimed inherits this, since it calls this helper first.
     #>
     param($priorResults)
     if ($null -eq $priorResults) { return $false }
@@ -4687,6 +4739,7 @@ function Test-FullCostRemovalClaimed {
         if (-not $priorResults.ContainsKey($t)) { continue }
         if (@($priorResults[$t] | Where-Object { $_.Savings -gt 0 }).Count -gt 0) { return $true }
     }
+    if (Test-SharedMbxConversionClaimed $priorResults) { return $true }
     return $false
 }
 
@@ -4720,6 +4773,10 @@ function Test-AnyFullRemovalClaimed {
         under any of these tags is a review, not a claim. Property-guarded on Metadata, so
         a trimmed fixture or a PSCustomObject without the property reads as a flat removal
         -- failing OPEN to "claimed", the conservative direction for a suppression guard.
+
+        The one exception to "savings-aware throughout" is inherited, not added here:
+        Test-FullCostRemovalClaimed now also answers true for a shared-mailbox conversion
+        claim (SHARED_MBX_CANDIDATE), which is STAMP-aware. See its docstring.
     #>
     param($priorResults)
     if ($null -eq $priorResults) { return $false }
@@ -5211,6 +5268,7 @@ Export-ModuleMember -Function @(
     'Get-CpcPrereqSurvivors',
     'Test-ComplianceTokenSurvives',
     'Get-DesktopActivationCount',
+    'Test-SharedMbxConversionClaimed',
     'Test-FullCostRemovalClaimed',
     'Test-AnyFullRemovalClaimed',
     'Test-ExoDataVerified',

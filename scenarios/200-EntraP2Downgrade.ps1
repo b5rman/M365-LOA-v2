@@ -99,10 +99,34 @@
         # Suppress when a Tier-1 removal/dormancy rec already covers this user -- a P2->P1
         # downgrade on a license being recommended for removal is contradictory noise.
         # Matches the standard suppression set used by peer right-sizers.
+        #
+        # SHARED_MBX_CANDIDATE joins the chain via Test-SharedMbxConversionClaimed
+        # (2026-09-03 same-seat sweep, 6 measured seats): 040/030 emit it INSTEAD OF the
+        # DORMANT / NEVER_SIGNED_IN parents named here, so a mailbox already booked for
+        # conversion to an unlicensed shared mailbox also received this downgrade. The
+        # helper is STAMP-aware, not savings-aware -- see its docstring.
         if ($priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
+            (Test-SharedMbxConversionClaimed $priorResults) -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
+
+        # SHARED_MAILBOX (2026-09-03 same-seat sweep, 4 measured seats) and GUEST_REVIEW
+        # (2 seats): two more whole-account removal claims on this seat that the dormancy
+        # keys above cannot see. 020-SharedMailbox removes the licence on both its
+        # safe-removal (Tier 1) and MDO-netted (Tier 2) arms; 125-GuestReview books the
+        # guest's residual stack but runs AFTER this scenario, so it can neither net this
+        # figure out of its own nor defer to it. Either way the standalone Entra ID P2 this
+        # card would downgrade is inside a stack another card removes.
+        #
+        # BOTH SAVINGS-AWARE, the 070/BF-015 idiom -- and each has a real Savings-0 arm
+        # that must stay live: 020's HOLD/RETAIN keys keep the licence (a P2 downgrade on a
+        # retained mailbox is still real), and 125's unpriced-dependency arm books 0 at
+        # Review because it could not quantify the alternative stack.
+        foreach ($claimTag200 in 'SHARED_MAILBOX', 'GUEST_REVIEW') {
+            if (-not $priorResults.ContainsKey($claimTag200)) { continue }
+            if (@($priorResults[$claimTag200] | Where-Object { $_.Savings -gt 0 }).Count -gt 0) { return $null }
+        }
 
         $p2Price = Get-SkuMonthlyPrice "AAD_PREMIUM_P2"
         $p1Price = Get-SkuMonthlyPrice "AAD_PREMIUM"

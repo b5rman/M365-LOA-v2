@@ -1,10 +1,59 @@
 # Changelog
 
-Current: **v0.9.208**
+Current: **v0.9.210**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.210 -- A license the report says to take away is no longer also downgraded
+
+- **A booked shared-mailbox conversion now stands down every downgrade and swap on the
+  seat.** A receive-only mailbox already booked for conversion to an unlicensed shared
+  mailbox -- which takes the license away entirely -- was still being offered a cheaper plan
+  for that same license by eleven other card types: the E3-to-E1 downgrade, the
+  duplicate-license reclaim, the idle add-on reclaim, the E5 voice swap, the audio
+  conferencing swap, the Entra ID P2 downgrade, the calling-plan reclaim, the bundle
+  consolidation, the cross-family arbitrage downgrades, the bundle opportunity and the
+  redundant archive add-on. On a Microsoft 365 E3 seat costing EUR 476.04 a year the
+  conversion booked the whole license and the E1 downgrade added EUR 371.64 beside it. The
+  previous release closed two of these cards; a sweep of every seat shape against every
+  license stack found the rest. Only a conversion that is genuinely blocked -- an archive to
+  preserve, or a mailbox too large to convert free of charge -- keeps those options open;
+  one whose figure is merely withheld because telephony evidence was not collected still
+  counts as the booked path.
+- **A shared mailbox whose license is being removed no longer also collects add-on and swap
+  cards.** Where the report already recommends removing a shared mailbox's license outright,
+  an idle Visio, Project or Power BI add-on on the same account was booked again on top --
+  EUR 104.40 a year for the Visio add-on on a EUR 632.04 stack already recommended for
+  removal. The E5 voice swap, the Entra ID P2 downgrade and the redundant Defender add-on
+  reclaim did the same. A mailbox whose license must be RETAINED (a hold, an active archive,
+  or a mailbox over the free 50 GB conversion ceiling) keeps every one of those cards: the
+  license stays, so an unused add-on on it is still genuinely reclaimable.
+- **A licensed guest is assessed once, by the guest review.** The no-activity check was
+  right-sizing a guest's license -- proposing a cheaper plan -- while the guest review on
+  the same row said the guest should not hold a paid license at all, and the right-size
+  figure replaced the row total, so the weaker of the two claims won the row. Licensed
+  guests now go to the guest review, and eleven card types that run after it stand down when
+  it books a figure: the Business Standard and Business Premium downgrades, both
+  cross-family arbitrage routes, the Entra ID P2 downgrade, the redundant archive add-on,
+  E3-to-E1, F3-to-F1, the E5 voice and audio conferencing swaps, the bundle opportunity and
+  the idle Cloud PC assessment. On a Business Standard guest that pairing was EUR 110.88
+  plus EUR 76.44 against a EUR 152.88 license. Where the guest review books nothing -- a
+  free license, or a dependency it could not price -- every one of those cards stays.
+- **A compliance purchase is no longer priced for a seat being unlicensed.** On a seat whose
+  license a shared-mailbox conversion already claims, the Conditional Access gap no longer
+  quotes an Entra ID P1 purchase (EUR 76.92 a year on a standalone Exchange seat). The gap
+  itself is still reported, with the existing sentence explaining that removing the account
+  from the policy is the realistic step for a license being reclaimed.
+- **What deliberately did not change.** The guest review still nets findings raised BEFORE
+  it out of its own figure and names the excluded license on the card, so the frontline
+  downgrade, the duplicate reclaim, the idle add-on reclaim, the Copilot reclaim and the
+  calling-plan reclaim all keep firing alongside it without double-counting. The archive
+  add-on beside a right-sized license also keeps its card: that account keeps a cheaper
+  license, and its mailbox archive is still separately reclaimable.
+- **Test coverage**: gated on COUNT_TBD tests across 32 Pester containers, measured against the
+  7059 passing on the previous release.
 
 ### v0.9.208 -- The Word deliverables render in the EASI document template
 

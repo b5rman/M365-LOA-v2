@@ -39,6 +39,18 @@
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
 
+        # GUEST_REVIEW (2026-09-03 same-seat sweep, 2 measured seats): 125-GuestReview books
+        # the guest's residual whole stack and runs at Priority 125, AFTER this scenario, so
+        # its Get-PriorClaimedSkus netting cannot reach this card and it emits no tag the
+        # chain above sees. The pair only became visible in this sweep, because 050-NoActivity
+        # used to fire NO_ACTIVITY on an inactive licensed guest and suppress this file
+        # through that chain; 125 owns those seats now.
+        #
+        # SAVINGS-AWARE (class-(a) rule): 125's free-SKU and unpriced-dependency arms book 0,
+        # and there the F3 -> F1 downgrade remains a real option.
+        if ($priorResults.ContainsKey('GUEST_REVIEW') -and
+            (@($priorResults['GUEST_REVIEW'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
+
         # Defer to 235-OneDriveKioskWaste (Priority 235, runs before this scenario at
         # Priority 265) -- OD_KIOSK_WASTE means OneDrive storage is >=1.5 GB of the 2 GB
         # Kiosk ceiling (abandoned synced files, not active growth). Recommending F1 here

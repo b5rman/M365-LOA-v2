@@ -94,13 +94,13 @@
         # STAMP-aware, the 090 idiom: a candidate is a claim unless it carries
         # Metadata.ConversionBlocked (the archive-/oversize-BLOCKED arm keeps the licence, so
         # this downgrade is then a live alternative; a PSTN-HEDGED candidate books 0 but still
-        # advises the conversion and must keep suppressing). Property-guarded.
-        $sharedMbxConversionClaimed260 = $priorResults.ContainsKey('SHARED_MBX_CANDIDATE') -and
-            (@($priorResults['SHARED_MBX_CANDIDATE'] | Where-Object {
-                $mdProp260 = $_.PSObject.Properties['Metadata']
-                -not ($mdProp260 -and ($mdProp260.Value -is [System.Collections.IDictionary]) -and
-                      $mdProp260.Value.ContainsKey('ConversionBlocked') -and $mdProp260.Value['ConversionBlocked'] -eq $true)
-            }).Count -gt 0)
+        # advises the conversion and must keep suppressing).
+        #
+        # 2026-09-03 same-seat sweep: the inline predicate moved to Helpers as
+        # Test-SharedMbxConversionClaimed (eight more scenarios carried the same exposure,
+        # and a private copy of a single-claimant check is the BF-008 drift). Same block,
+        # same property guard, same stamp check -- behaviour unchanged.
+        $sharedMbxConversionClaimed260 = Test-SharedMbxConversionClaimed $priorResults
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
@@ -108,6 +108,18 @@
             $priorResults.ContainsKey('BIZ_DOWNGRADE') -or
             $exoOnlyClaimed260 -or $sharedMbxConversionClaimed260 -or
             $frontlineClaimed -or $teamsUnbundlingClaimed260) { return $null }
+
+        # GUEST_REVIEW (2026-09-03 same-seat sweep, 4 measured seats): 125-GuestReview books
+        # the guest's residual whole stack and runs at Priority 125, AFTER this scenario, so
+        # its Get-PriorClaimedSkus netting cannot reach this card and it emits no tag the
+        # chain above sees. The pair only became visible in this sweep, because 050-NoActivity
+        # used to fire NO_ACTIVITY on an inactive licensed guest and suppress this file
+        # through that chain; 125 owns those seats now.
+        #
+        # SAVINGS-AWARE, matching every other claim term in this file: 125's free-SKU and
+        # unpriced-dependency arms book 0, and there the Business Standard downgrade stands.
+        if ($priorResults.ContainsKey('GUEST_REVIEW') -and
+            (@($priorResults['GUEST_REVIEW'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
 
         $premPrice = Get-SkuMonthlyPrice $userBizPrem
 

@@ -976,11 +976,21 @@ Describe 'Run 20260903_135829 finding 2 -- the released Cloud PC seat books 150s
     }
 
     It 'REVIEW ROUND: a co-fired Tier-1 rec does not let the Tier-2 released hatch zero the row (Sol HIGH)' {
-        # The one reachable co-fire: 050 has no guest gate and 125-GuestReview fires Tier 1 on
-        # a licensed guest. Without the Tier-1 filter on the hatch carriers, the released
-        # card's exact-zero hatch replaced the row total and BOTH the guest figure and 150's
-        # Cloud PC figure vanished. A Tier-1 rec with Savings 0 takes the full-AnnualCost
-        # fallback (the D5 convention), so the row books the whole stack.
+        # The co-fire this rule was written for: 050 had no guest gate and 125-GuestReview
+        # fires Tier 1 on a licensed guest. Without the Tier-1 filter on the hatch carriers,
+        # the released card's exact-zero hatch replaced the row total and BOTH the guest
+        # figure and 150's Cloud PC figure vanished. A Tier-1 rec with Savings 0 takes the
+        # full-AnnualCost fallback (the D5 convention), so the row books the whole stack.
+        #
+        # REBASELINED 2026-09-03 (same-seat sweep): that route is CLOSED at the source --
+        # 050 now returns on IsGuest, so no released arm ever reaches a licensed guest, and
+        # a sweep of 20 released-arm rows across six seat shapes and ten stacks found ZERO
+        # remaining Tier-1 co-fires. This assertion is therefore LANDMINE-ONLY now, and is
+        # kept deliberately and said plainly rather than left as unfalsifiable code: the
+        # rule it pins ("a Tier-2 hatch carrier must never arm the exact-zero replacement")
+        # is what makes the next Tier-1 co-fire safe, and the repo keeps this posture for
+        # other measured-non-discriminating arithmetic (125's own Max floor, 232's Step-Up
+        # gate). The hand-built $guest below is a landmine mirror, not a live shape.
         $guest = [Recommendation]::new()
         $guest.Tag = 'GUEST_REVIEW'; $guest.Category = 'Guest Account Review'
         $guest.Text = 'stand-in for 125s full-cost guest reclaim'
@@ -1017,12 +1027,20 @@ Describe 'Run 20260903_135829 finding 2 -- the released Cloud PC seat books 150s
             -Because 'the released arm reaches Tier 2 through that flag, because the shared assignment at the end of the block would overwrite a direct one'
     }
 
-    It 'MIRROR DRIFT GUARD: the guest stand-in still mirrors a reachable 125 shape (Sol, review round 2)' {
-        # The co-fire the Tier-1 hatch filter exists for: 050 has no guest gate, and 125's
-        # definition is Tier 1. The real chain is pinned in Scenarios.Tests (finding 2,
-        # REACHABILITY); this scan keeps the hand-built $guest rec honest against both files.
+    It 'MIRROR DRIFT GUARD, REBASELINED (same-seat sweep 2026-09-03): the guest route into the hatch is CLOSED, so the stand-in is a landmine mirror' {
+        # WAS: 'the guest stand-in still mirrors a reachable 125 shape', which asserted
+        # `$script:r2rSrc050 | Should -Not -Match 'IsGuest'` -- i.e. that 050 has NO guest
+        # gate, which was true and was the whole reachability argument. The sweep added that
+        # gate (050 hands licensed guests to 125-GuestReview, which owns them), so the
+        # assertion inverts: the gate must be PRESENT, and the Describe above says in as
+        # many words that its Tier-1-hatch assertion is now landmine-only.
+        #
+        # 125 staying Tier 1 is still pinned: it is the shape the stand-in mirrors, and if
+        # 125 ever became Tier 2 the landmine would be mirroring nothing at all.
         $src125 = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\125-GuestReview.ps1" -Raw
         $src125 | Should -Match "Tag = 'GUEST_REVIEW'.*Tier = 1" -Because '125 reclaims at Tier 1 -- the shape the stand-in mirrors'
-        $script:r2rSrc050 | Should -Not -Match 'IsGuest' -Because '050 assesses guests too, so the co-fire is reachable; a guest gate in 050 would make this Describe mirror an impossible row'
+        $script:r2rSrc050 | Should -Not -BeNullOrEmpty -Because 'non-vacuity: a scan that read nothing would pass while proving nothing'
+        $script:r2rSrc050 | Should -Match ([regex]::Escape('if ($ctx.IsGuest) { return $null }')) `
+            -Because '050 hands licensed guests to 125, which is what closed the one reachable Tier-1 co-fire with the released arm'
     }
 }

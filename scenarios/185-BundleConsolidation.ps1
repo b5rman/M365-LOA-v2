@@ -133,9 +133,17 @@
         # blanket -not IsAccountEnabled, which over-suppressed the hold case.
         if (Test-DisabledForRemoval $priorResults) { return $null }
         # Suppress if already flagged for removal by Tier 1
+        #
+        # SHARED_MBX_CANDIDATE joins the chain via Test-SharedMbxConversionClaimed
+        # (2026-09-03 same-seat sweep, measured on the Office 365 E5 + EMS E5 + Windows E5
+        # trio): 040/030 emit it INSTEAD OF the DORMANT / NEVER_SIGNED_IN parents named
+        # here, so a receive-only mailbox already booked for conversion to an unlicensed
+        # shared mailbox was also told to consolidate the three licences it is about to
+        # lose. The helper is STAMP-aware, not savings-aware -- see its docstring.
         if ($priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
+            (Test-SharedMbxConversionClaimed $priorResults) -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
         # Skip if already has unified M365 suite or suite inversion already fired.
         # BF-115: MICROSOFT365_E5 -- the modern Microsoft 365 E5 partnumber -- was missing
