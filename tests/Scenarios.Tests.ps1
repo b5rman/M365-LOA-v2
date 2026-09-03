@@ -63338,10 +63338,15 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
             [string]$Activity,
             [string]$WorkspaceId = '',
             [string]$Upn = 'testuser@contoso.com',
-            [string]$CreationTime = '2026-08-20T10:00:00Z'
+            [string]$CreationTime = '2026-08-20T10:00:00Z',
+            # PR C: the semantic model behind a ViewReport row. Omitted (the default) the row
+            # carries NO DatasetId property, which is the dashboard-like shape the collector
+            # counts in ViewerOpsWithoutDataset.
+            [string]$DatasetId = ''
         )
         $o = [ordered]@{ UserId = $Upn; Activity = $Activity; CreationTime = $CreationTime }
         if (-not [string]::IsNullOrWhiteSpace($WorkspaceId)) { $o['WorkspaceId'] = $WorkspaceId }
+        if (-not [string]::IsNullOrWhiteSpace($DatasetId)) { $o['DatasetId'] = $DatasetId }
         return [PSCustomObject]$o
     }
 
@@ -63365,16 +63370,27 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
         param(
             [object[]]$Rows = @(),
             [hashtable]$WorkspaceMap = @{},
+            # PR C: datasetId -> workspaceId, the collector's DatasetMap. Defaults EMPTY, which
+            # 176 reads as "no usable map" -- every pre-PR-C test keeps its unconfirmed-model
+            # wording and Medium verdict unchanged. Tests of the model check pass a real map.
+            [hashtable]$DatasetMap = @{},
             [bool]$Complete = $true,
+            # PR C: mirrors the orchestrator, which always stamps PbiWorkspaceMapComplete
+            # (M365-LOA-v08.ps1, `-ne $false`). $true by default so the confirmed-model tests
+            # exercise the lift; the incomplete and ABSENT-key states are explicit shapes.
+            [bool]$WorkspaceMapComplete = $true,
             [int]$Days = 28,
             [int]$DaysRead = -1,
             [switch]$OmitCompleteKey,
-            [switch]$OmitDaysReadKey
+            [switch]$OmitDaysReadKey,
+            [switch]$OmitWorkspaceMapCompleteKey
         )
         $t = New-TestTenantContext
         $t.AvailableData = @($t.AvailableData) + 'PbiActivityData'
         $t.PbiActivityProfile = ConvertTo-PbiUserProfile -Rows $Rows
         $t.PbiWorkspaceMap = $WorkspaceMap
+        $t.PbiDatasetMap = $DatasetMap
+        if (-not $OmitWorkspaceMapCompleteKey) { $t.PbiWorkspaceMapComplete = $WorkspaceMapComplete }
         $t.PbiActivityWindowDays = $Days
         $t.PbiActivityLoaded = $true
         $t.HasQualifyingPbiCapacity = $true
@@ -63530,7 +63546,9 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
         $rec.Tag | Should -Be 'PBI_VIEWER_FREE'
         $rec.Tier | Should -Be 2
         $rec.Savings | Should -Be $script:pbiProAnnual
-        # Never High: v1 checks the report's workspace only, not its semantic model.
+        # Medium, not High: this fixture carries NO dataset map, so the semantic-model check
+        # never ran (PR C lifts to High only when every viewed model resolved over a complete
+        # inventory -- see the C2 Context below).
         $rec.Confidence | Should -Be 'Medium'
         ([string[]]$rec.Metadata['FlaggedSkus']) | Should -Contain 'POWER_BI_PRO'
         $rec.Text | Should -Match '28 days'
@@ -64204,20 +64222,23 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
 
         It 'DRIFT GUARD: the workspace-name extraction matches the collector''s own blocker strings' {
             # The determined leads recover the workspace NAME from the resolver's prose by
-            # stripping a known prefix and a known suffix. That makes four literals in
-            # 176 a copy of four literals in PbiActivityCollection.psm1, so this reads the
-            # scenario's map out of its SOURCE and checks it against what the REAL resolver
-            # emits. Reword a blocker in the collector and this fails, loudly, here --
-            # instead of silently rendering "The viewed content is not on capacity ..." for
-            # every blocked viewer in the tenant.
+            # stripping a known prefix and a known suffix. That makes six (prefix, suffix)
+            # pairs in 176 a copy of six literals in PbiActivityCollection.psm1, so this reads
+            # the scenario's map out of its SOURCE and checks it against what the REAL
+            # resolver emits. Reword a blocker in the collector and this fails, loudly, here
+            # -- instead of silently rendering "The viewed content is not on capacity ..." for
+            # every blocked viewer in the tenant. PR C: the two semantic-model codes carry a
+            # DIFFERENT prefix ("the data model behind a viewed report sits in workspace "),
+            # which is why the map holds a pair per code and this guard pins BOTH halves.
             $src = Get-Content "$PSScriptRoot\..\scenarios\176-PowerBiActivityRightsize.ps1" -Raw
-            $mapBlock = [regex]::Match($src, '\$blockerSuffixes\s*=\s*@\{(?<body>[\s\S]*?)\n\s*\}')
+            $mapBlock = [regex]::Match($src, '\$blockerShapes\s*=\s*@\{(?<body>[\s\S]*?)\n\s*\}')
             $mapBlock.Success | Should -BeTrue -Because 'the extraction map must be findable in the source'
-            $suffixes = @{}
-            foreach ($m in [regex]::Matches($mapBlock.Groups['body'].Value, "'(?<k>\w+)'\s*=\s*'(?<v>[^']*)'")) {
-                $suffixes[$m.Groups['k'].Value] = $m.Groups['v'].Value
+            $shapes = @{}
+            foreach ($m in [regex]::Matches($mapBlock.Groups['body'].Value, "'(?<k>\w+)'\s*=\s*@\{\s*Prefix\s*=\s*'(?<p>[^']*)'\s*;\s*Suffix\s*=\s*'(?<s>[^']*)'\s*\}")) {
+                $shapes[$m.Groups['k'].Value] = @{ Prefix = $m.Groups['p'].Value; Suffix = $m.Groups['s'].Value }
             }
-            $suffixes.Count | Should -Be 4 -Because 'four determined blocker codes, four suffixes'
+            $shapes.Count | Should -Be 6 -Because 'six determined blocker codes, six (prefix, suffix) pairs'
+            # Workspace-level probes: the viewed workspace itself carries the cause.
             $probe = @(
                 @{ Code = 'Ppu';              Name = 'WS Ppu';      Ws = (New-Pbi176Ws -Name 'WS Ppu' -Ppu) }
                 @{ Code = 'Trial';            Name = 'WS Trial';    Ws = (New-Pbi176Ws -Name 'WS Trial' -Trial) }
@@ -64228,20 +64249,37 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
                 $r = Resolve-PbiViewerEligibility -UserProfile @{ Role = 'Viewer'; ViewedWorkspaceIds = @('ws-x') } `
                         -WorkspaceMap @{ 'ws-x' = $p.Ws }
                 $r.BlockerCode | Should -Be $p.Code -Because 'the probe must really reach that code'
-                $suffixes.ContainsKey($p.Code) | Should -BeTrue
-                $r.Blocker | Should -BeExactly ("workspace " + $p.Name + $suffixes[$p.Code]) -Because "176 strips exactly this shape to recover the workspace name for $($p.Code)"
+                $shapes.ContainsKey($p.Code) | Should -BeTrue
+                $shapes[$p.Code].Prefix | Should -BeExactly 'workspace ' -Because 'the four workspace-level causes share the resolver''s "workspace " opening'
+                $r.Blocker | Should -BeExactly ($shapes[$p.Code].Prefix + $p.Name + $shapes[$p.Code].Suffix) -Because "176 strips exactly this shape to recover the workspace name for $($p.Code)"
+            }
+            # Semantic-model probes: the viewed REPORT sits on qualifying capacity and the
+            # cause is the workspace hosting its MODEL, reached through a dataset map.
+            $dsProbe = @(
+                @{ Code = 'DatasetPpu';           Name = 'Model Ppu';    Ws = (New-Pbi176Ws -Name 'Model Ppu' -Ppu) }
+                @{ Code = 'DatasetNotOnCapacity'; Name = 'Model Shared'; Ws = (New-Pbi176Ws -Name 'Model Shared') }
+            )
+            foreach ($p in $dsProbe) {
+                $r = Resolve-PbiViewerEligibility -UserProfile @{ Role = 'Viewer'; ViewedWorkspaceIds = @('ws-ok'); ViewedDatasetIds = @('ds-x'); ViewerOpsWithoutDataset = 0 } `
+                        -WorkspaceMap @{ 'ws-ok' = (New-Pbi176Ws -Name 'Report Space' -Free); 'ws-x' = $p.Ws } -DatasetMap @{ 'ds-x' = 'ws-x' }
+                $r.BlockerCode | Should -Be $p.Code -Because 'the probe must really reach that code'
+                $shapes.ContainsKey($p.Code) | Should -BeTrue
+                $shapes[$p.Code].Prefix | Should -Not -BeExactly 'workspace ' -Because 'a model cause opens with the model''s provenance, not the bare workspace prefix'
+                $r.Blocker | Should -BeExactly ($shapes[$p.Code].Prefix + $p.Name + $shapes[$p.Code].Suffix) -Because "176 strips exactly this shape to recover the MODEL workspace name for $($p.Code)"
+                $r.Blocker | Should -Not -Match 'Report Space' -Because 'the resolver names the model workspace, never the report workspace'
             }
 
             # Every code the map can extract a name for must have its OWN switch arm. The
-            # switch's default deliberately returns '' rather than a sentence, so a fifth code
-            # added to the map without one falls to the name-less wording instead of silently
-            # inheriting the shared-capacity sentence -- a different licensing fact. This pins
-            # the two lists equal so the omission is caught here rather than on a card.
+            # switch's default deliberately returns '' rather than a sentence, so a seventh
+            # code added to the map without one falls to the name-less wording instead of
+            # silently inheriting the shared-capacity sentence -- a different licensing fact.
+            # This pins the two lists equal so the omission is caught here rather than on a
+            # card.
             $switchBlock = [regex]::Match($src, '\$reason\s*=\s*switch \(\$blockerCode\)\s*\{(?<body>[\s\S]*?)\n\s*\}')
             $switchBlock.Success | Should -BeTrue -Because 'the cause switch must be findable in the source'
             $armKeys = @([regex]::Matches($switchBlock.Groups['body'].Value, "(?m)^\s*'(?<k>\w+)'\s*\{") | ForEach-Object { $_.Groups['k'].Value })
-            $armKeys.Count | Should -Be 4 -Because 'four determined causes, four explicitly named arms'
-            ($armKeys | Sort-Object) -join ',' | Should -BeExactly (($suffixes.Keys | Sort-Object) -join ',') -Because 'a code the extraction handles but the switch does not would render another cause''s sentence'
+            $armKeys.Count | Should -Be 6 -Because 'six determined causes, six explicitly named arms'
+            ($armKeys | Sort-Object) -join ',' | Should -BeExactly (($shapes.Keys | Sort-Object) -join ',') -Because 'a code the extraction handles but the switch does not would render another cause''s sentence'
             $switchBlock.Groups['body'].Value | Should -Match "default\s*\{\s*''\s*\}" -Because 'the default must return nothing, not a borrowed sentence'
         }
 
@@ -64369,6 +64407,295 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
             $sSent[1] | Should -BeExactly 'Consider whether its standalone Power BI Pro license is still needed.'
             # The retired third sentence stated what the Assigned Licenses column already shows.
             $shelf.Text | Should -Not -Match 'The account holds a standalone Power BI Pro license'
+        }
+    }
+
+    Context 'C2 -- the semantic-model check reaches the card (PR C)' {
+        # Learn (end-user-license, service-share-dashboards): a free viewer needs BOTH the
+        # report and its semantic model on F64+/P capacity. Since PR C the collector resolves
+        # the model behind every viewed report (tenant.PbiDatasetMap) and the resolver answers
+        # in three states, which 176 renders as three: CONFIRMED (every viewed model placed on
+        # qualifying capacity over a COMPLETE inventory -> High), UNCONFIRMED with a count
+        # (some viewed items could not be traced -> Medium, the count on the card), and the
+        # pre-PR-C hedge (no usable map, or a confirmed model over a PARTIAL inventory). Two
+        # new DETERMINED blocker codes name the MODEL's workspace. The amount never moves:
+        # Pro annual on a complete priced log, 0 everywhere else -- exactly as before.
+        BeforeAll {
+            $script:c2Confirmed = "Each viewed report's data model is on that capacity too, so this account can move to Fabric (Free)."
+            $script:c2OldHedge = "This account could move to Fabric (Free) if each report's semantic model is also on that capacity, which is worth confirming before changing the license."
+            $script:c2Untraced = 'could not be traced to a data model on that capacity, so consider confirming each report''s model before changing the license.'
+        }
+
+        # One report in the qualifying workspace 'ws-f64' whose model 'ds-1' the map places in
+        # that same workspace: the CONFIRMED shape. Every other shape is a variation on it.
+        function script:New-Pbi176ConfirmedTenant {
+            param([bool]$Complete = $true, [bool]$WorkspaceMapComplete = $true, [switch]$OmitWorkspaceMapCompleteKey, [int]$DaysRead = -1)
+            $splat = @{
+                Rows = @((New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-f64' -DatasetId 'ds-1'))
+                WorkspaceMap = @{ 'ws-f64' = (New-Pbi176Ws -Name 'Finance Reporting' -Free) }
+                DatasetMap = @{ 'ds-1' = 'ws-f64' }
+                Complete = $Complete
+                WorkspaceMapComplete = $WorkspaceMapComplete
+                DaysRead = $DaysRead
+            }
+            if ($OmitWorkspaceMapCompleteKey) { $splat.OmitWorkspaceMapCompleteKey = $true }
+            return New-Pbi176Tenant @splat
+        }
+
+        # The viewed REPORT sits on qualifying capacity ('Sales', F64); its MODEL 'ds-m' sits
+        # in $ModelWs. The model workspace is the cause, and the card must name IT.
+        function script:New-Pbi176ModelBlockedTenant {
+            param([hashtable]$ModelWs, [switch]$ReportOnSharedCapacity)
+            $reportWs = if ($ReportOnSharedCapacity) { New-Pbi176Ws -Name 'Sales' } else { New-Pbi176Ws -Name 'Sales' -Free }
+            return New-Pbi176Tenant -Rows @((New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-sales' -DatasetId 'ds-m')) `
+                -WorkspaceMap @{ 'ws-sales' = $reportWs; 'ws-model' = $ModelWs } -DatasetMap @{ 'ds-m' = 'ws-model' }
+        }
+
+        It 'CONFIRMED: every viewed model on qualifying capacity over a complete inventory lifts the booked card to High' {
+            # MUTANT c2-1: keep Confidence Medium on the confirmed path -> this fails.
+            $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176ConfirmedTenant)
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Tag | Should -Be 'PBI_VIEWER_FREE'
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'High' -Because 'every viewed item resolved to a model on qualifying capacity, over a complete inventory'
+            # The amount is the same figure the Medium card books: the check moves confidence,
+            # never money.
+            $rec.Savings | Should -Be $script:pbiProAnnual
+            ([string[]]$rec.Metadata['FlaggedSkus']) | Should -Contain 'POWER_BI_PRO'
+            $rec.Text | Should -Match ([regex]::Escape($script:c2Confirmed))
+            $rec.Text | Should -Not -Match ([regex]::Escape($script:c2OldHedge)) -Because 'the "could move ... if" hedge is replaced once the condition is confirmed'
+            $rec.Text | Should -Not -Match 'could not be traced'
+            $rec.Text | Should -Not -Match 'worth confirming'
+            $rec.Text | Should -Match ([regex]::Escape("Potential annual savings: $script:pbiEur$($script:pbiProAnnual.ToString('N2'))."))
+        }
+
+        It 'The lift needs a COMPLETE workspace inventory: $false keeps Medium and the hedge, and so does an ABSENT key' {
+            # Sol MEDIUM 5 / C1 deviation 5: a model "confirmed" against a partial inventory is
+            # a confirmation over the pages that happened to be read. MUTANT c2-2: drop the
+            # `-and $wsMapComplete` term -> both arms below read High and this fails.
+            foreach ($shape in @(
+                    @{ Name = 'PbiWorkspaceMapComplete = $false'; Tenant = (New-Pbi176ConfirmedTenant -WorkspaceMapComplete $false) }
+                    @{ Name = 'PbiWorkspaceMapComplete ABSENT';   Tenant = (New-Pbi176ConfirmedTenant -OmitWorkspaceMapCompleteKey) }
+                )) {
+                $shape.Tenant.ContainsKey('PbiWorkspaceMapComplete') | Should -Be ($shape.Name -notlike '*ABSENT*') -Because 'the fixture must really carry (or really omit) the key'
+                $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} $shape.Tenant
+                $rec.Tag | Should -Be 'PBI_VIEWER_FREE'
+                $rec.Confidence | Should -Be 'Medium' -Because "$($shape.Name): a partial (or unmeasured) inventory cannot confirm every model"
+                # Unconfirmed with a resolver count of 0 (the model itself resolved) renders
+                # the pre-PR-C hedge, verbatim.
+                $rec.Text | Should -Match ([regex]::Escape($script:c2OldHedge))
+                $rec.Text | Should -Not -Match ([regex]::Escape($script:c2Confirmed))
+                $rec.Text | Should -Not -Match 'could not be traced'
+                # Money unchanged by the completeness term: the seat still books at Medium.
+                $rec.Savings | Should -Be $script:pbiProAnnual
+                ([string[]]$rec.Metadata['FlaggedSkus']) | Should -Contain 'POWER_BI_PRO'
+            }
+            # Control: the identical rows and map with the inventory complete DO lift.
+            (& $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176ConfirmedTenant -WorkspaceMapComplete $true)).Confidence |
+                Should -Be 'High' -Because 'the completeness term is what held the two shapes above at Medium'
+        }
+
+        It 'A confirmed model never lifts a TRUNCATED log: Review, 0, the confirmed sentence beside the retraction' {
+            # The model check is one more ABSENCE claim (no model outside qualifying capacity)
+            # layered on the two a truncated page set already could not prove. MUTANT c2-3:
+            # lift the truncated arm to High when confirmed -> this fails.
+            $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176ConfirmedTenant -Complete $false -DaysRead 12)
+            $rec.Tag | Should -Be 'PBI_VIEWER_FREE'
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Savings | Should -Be 0
+            $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'a zero card must never suppress a later scenario claim'
+            $rec.Text | Should -Match ([regex]::Escape($script:c2Confirmed)) -Because 'the model check itself was measured and is stated'
+            $rec.Text | Should -Match ([regex]::Escape('The activity log for this run was truncated, so the view-only role and the workspace set could not be confirmed.'))
+            $rec.Text | Should -Not -Match 'Potential annual savings'
+            $rec.Text | Should -Match ([regex]::Escape("Annual cost: $script:pbiEur$($script:pbiProAnnual.ToString('N2'))."))
+            # Control: the same rows, map and inventory on a COMPLETE log lift to High -- the
+            # truncation is the one thing holding this card at Review/0.
+            $ctl = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176ConfirmedTenant -Complete $true)
+            $ctl.Confidence | Should -Be 'High'
+            $ctl.Savings | Should -Be $script:pbiProAnnual
+        }
+
+        It 'UNCONFIRMED: untraced items are counted on the card ("2 viewed items" / "1 viewed item") at Medium, money unchanged' {
+            # Two untraced: a report whose model the map does not know, plus a dashboard view
+            # (which records no model at all). The map is NON-EMPTY, so the check really ran.
+            $two = New-Pbi176Tenant -Rows @(
+                (New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-f64' -DatasetId 'ds-unknown')
+                (New-Pbi176Row -Activity 'ViewDashboard' -WorkspaceId 'ws-f64')
+            ) -WorkspaceMap @{ 'ws-f64' = (New-Pbi176Ws -Name 'Finance Reporting' -Free) } -DatasetMap @{ 'ds-1' = 'ws-f64' }
+            $rec2 = & $script:s176.Evaluate (New-Pbi176Ctx) @{} $two
+            $rec2.Tag | Should -Be 'PBI_VIEWER_FREE' -Because 'an unplaceable model is an evidence gap: it never BLOCKS'
+            $rec2.Confidence | Should -Be 'Medium'
+            $rec2.Text | Should -Match ([regex]::Escape("2 viewed items $script:c2Untraced"))
+            $rec2.Savings | Should -Be $script:pbiProAnnual -Because 'the count changes the hedge, never the figure'
+            ([string[]]$rec2.Metadata['FlaggedSkus']) | Should -Contain 'POWER_BI_PRO'
+            $rec2.Text | Should -Not -Match ([regex]::Escape($script:c2OldHedge))
+            $rec2.Text | Should -Not -Match ([regex]::Escape($script:c2Confirmed))
+
+            # One untraced: the report's model resolved, the dashboard view did not.
+            $one = New-Pbi176Tenant -Rows @(
+                (New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-f64' -DatasetId 'ds-1')
+                (New-Pbi176Row -Activity 'ViewDashboard' -WorkspaceId 'ws-f64')
+            ) -WorkspaceMap @{ 'ws-f64' = (New-Pbi176Ws -Name 'Finance Reporting' -Free) } -DatasetMap @{ 'ds-1' = 'ws-f64' }
+            $rec1 = & $script:s176.Evaluate (New-Pbi176Ctx) @{} $one
+            $rec1.Confidence | Should -Be 'Medium' -Because 'a dashboard view records no model, so the set is not fully confirmed'
+            $rec1.Text | Should -Match ([regex]::Escape("1 viewed item $script:c2Untraced"))
+            $rec1.Text | Should -Not -Match '1 viewed items' -Because 'the "1 add-on(s)" class (Get-LoaCountPhrase)'
+            $rec1.Savings | Should -Be $script:pbiProAnnual
+
+            # The collector's AMBIGUOUS marker (a dataset listed under two workspaces, map
+            # value blank) is the same evidence gap on the card: counted, never blocking.
+            $amb = New-Pbi176Tenant -Rows @((New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-f64' -DatasetId 'ds-1')) `
+                -WorkspaceMap @{ 'ws-f64' = (New-Pbi176Ws -Name 'Finance Reporting' -Free) } -DatasetMap @{ 'ds-1' = '' }
+            $recA = & $script:s176.Evaluate (New-Pbi176Ctx) @{} $amb
+            $recA.Tag | Should -Be 'PBI_VIEWER_FREE'
+            $recA.Confidence | Should -Be 'Medium'
+            $recA.Text | Should -Match ([regex]::Escape("1 viewed item $script:c2Untraced"))
+        }
+
+        It 'REGRESSION PIN: with no usable dataset map the card is byte-identical to the pre-PR-C card' {
+            # The pre-PR-C FreeViewer fixture (ViewReport + ViewDashboard, no dataset map):
+            # the whole card, built from the pieces the pre-PR-C test pinned, -BeExactly.
+            # NOTE the resolver reports UnresolvedDatasetCount = 2 for this fixture (it folds
+            # every dashboard view in, map or no map), so 176 keys the old hedge on the MAP
+            # being unusable, not on that count -- with nothing to place a model against, a
+            # check that never ran must not read as a check that partly failed (C2 spec
+            # deviation, recorded in the scenario). MUTANT c2-5: drop the `$hasDsMap -and`
+            # term -> "2 viewed items could not be traced" renders here and this fails.
+            $expected = 'This account only viewed Power BI content in the last 28 days.' +
+                ' The viewed workspace runs on Fabric F64 or higher, or on Premium P capacity, where view-only users do not need Power BI Pro.' +
+                " $script:c2OldHedge" +
+                " Potential annual savings: $script:pbiEur$($script:pbiProAnnual.ToString('N2'))."
+            $shapes = @(
+                @{ Name = 'empty map (the fixture default)'; Tenant = (New-Pbi176FreeViewerTenant) }
+            )
+            $removed = New-Pbi176FreeViewerTenant; $removed.Remove('PbiDatasetMap')
+            $shapes += @{ Name = 'key ABSENT'; Tenant = $removed }
+            $nulled = New-Pbi176FreeViewerTenant; $nulled.PbiDatasetMap = $null
+            $shapes += @{ Name = 'key null'; Tenant = $nulled }
+            foreach ($s in $shapes) {
+                $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} $s.Tenant
+                $rec.Tag | Should -Be 'PBI_VIEWER_FREE'
+                $rec.Text | Should -BeExactly $expected -Because "$($s.Name): the model check never ran, so the card must not change by a byte"
+                $rec.Confidence | Should -Be 'Medium'
+                $rec.Savings | Should -Be $script:pbiProAnnual
+                ([string[]]$rec.Metadata['FlaggedSkus']) | Should -Contain 'POWER_BI_PRO'
+            }
+            # Non-vacuity: the SAME rows with a real (non-empty) map DO render the count, so the
+            # pin above is discriminating between "no map" and "map present".
+            $withMap = New-Pbi176Tenant -Rows @(
+                (New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-f64')
+                (New-Pbi176Row -Activity 'ViewDashboard' -WorkspaceId 'ws-f64')
+            ) -WorkspaceMap @{ 'ws-f64' = (New-Pbi176Ws -Name 'Finance Reporting' -Free) } -DatasetMap @{ 'ds-1' = 'ws-f64' }
+            (& $script:s176.Evaluate (New-Pbi176Ctx) @{} $withMap).Text | Should -Match ([regex]::Escape("2 viewed items $script:c2Untraced"))
+        }
+
+        It 'DatasetPpu: the blocked card names the MODEL workspace, never the report workspace' {
+            # Report in 'Sales' (F64, qualifies); its model in 'Finance Models' (PPU). The card
+            # says "Finance Models" and never "Sales". MUTANT c2-4: remove the DatasetPpu switch
+            # arm -> the name-less wording renders and the exact-sentence pin fails.
+            $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176ModelBlockedTenant -ModelWs (New-Pbi176Ws -Name 'Finance Models' -Ppu))
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Tag | Should -Be 'PBI_VIEWER_BLOCKED'
+            $rec.Tier | Should -Be 2
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            $rec.Text | Should -Match ([regex]::Escape('The data model behind a viewed report sits in workspace Finance Models, a Premium Per User workspace that requires a Premium Per User license from every viewer, so the seat is in use.'))
+            $rec.Text | Should -Not -Match 'Sales' -Because 'the report workspace qualifies; the model workspace is the cause'
+            $rec.Text | Should -Not -Match 'PPU' -Because 'customer prose names the product, never the code'
+            $rec.Text | Should -Not -Match 'The viewed content is not on capacity' -Because 'the name-less fallback is for a code with no sentence of its own'
+            $rec.Text | Should -Not -Match 'cannot be released on this evidence' -Because 'DatasetPpu is a determination, not an evidence gap'
+            # The tenant-capacity option follows unchanged (New-Pbi176Tenant owns capacity).
+            $rec.Text | Should -Match ([regex]::Escape("This account can move to Fabric (Free) once that workspace is on the tenant's F64+ or Premium capacity"))
+        }
+
+        It 'DatasetNotOnCapacity: the blocked card names the MODEL workspace on shared capacity' {
+            $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176ModelBlockedTenant -ModelWs (New-Pbi176Ws -Name 'Shared Models'))
+            $rec.Tag | Should -Be 'PBI_VIEWER_BLOCKED'
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            $rec.Text | Should -Match ([regex]::Escape('The data model behind a viewed report sits in workspace Shared Models on shared capacity, where viewing needs Power BI Pro, so the seat is in use.'))
+            $rec.Text | Should -Not -Match 'Sales'
+            $rec.Text | Should -Not -Match 'Premium Per User' -Because 'shared capacity needs Pro, not PPU -- the sentences must not cross'
+            $rec.Text | Should -Not -Match 'The viewed content is not on capacity'
+            $rec.Text | Should -Match ([regex]::Escape("This account can move to Fabric (Free) once that workspace is on the tenant's F64+ or Premium capacity"))
+        }
+
+        It 'PRECEDENCE: a report on shared capacity outranks its model on PPU -- the workspace sentence renders, no model sentence' {
+            # Rules 1-8 decide first; the model pass runs only once they said CanUseFree. The
+            # reader acts on the report's own workspace before the model's location matters.
+            $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176ModelBlockedTenant -ModelWs (New-Pbi176Ws -Name 'Finance Models' -Ppu) -ReportOnSharedCapacity)
+            $rec.Tag | Should -Be 'PBI_VIEWER_BLOCKED'
+            $rec.Savings | Should -Be 0
+            $rec.Text | Should -Match ([regex]::Escape('Workspace Sales runs on shared capacity, where viewing needs Power BI Pro, so the seat is in use.'))
+            $rec.Text | Should -Not -Match 'data model behind'
+            $rec.Text | Should -Not -Match 'Finance Models'
+            $rec.Text | Should -Not -Match 'Premium Per User'
+        }
+
+        It 'The unpriced arm is unchanged: a confirmed model still books nothing and stays Review' {
+            # High is a statement about EVIDENCE; with no price row there is no figure to book,
+            # and the pre-PR-C Review/0 arm must not gain a High it never had.
+            $originalPrice = $script:minimalSkuData.MonthlyPrices['POWER_BI_PRO']
+            try {
+                $script:minimalSkuData.MonthlyPrices['POWER_BI_PRO'] = 0
+                $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176ConfirmedTenant)
+                $rec.Tag | Should -Be 'PBI_VIEWER_FREE'
+                $rec.Savings | Should -Be 0
+                $rec.Confidence | Should -Be 'Review'
+                $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+                $rec.Text | Should -Match ([regex]::Escape($script:c2Confirmed)) -Because 'the model fact was measured and is stated even where no money is booked'
+                $rec.Text | Should -Match 'not in the current price list'
+                $rec.Text | Should -Not -Match ([regex]::Escape("$script:pbiEur" + '0.00'))
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['POWER_BI_PRO'] = $originalPrice
+            }
+        }
+
+        It 'RENDERER: the confirmed and counted FREE cards bullet cleanly and chip; the model-blocked cards chip only their cost' {
+            # Through the real cleanBody -> case-sensitive split -> extractAmount chain. The
+            # counted sentence opens with a DIGIT, which the splitter accepts ([A-Z0-9]) -- pinned
+            # as its own bullet so a lowercase-initial rewrite cannot glue it to the capacity
+            # sentence (the PR #107 class).
+            $two = New-Pbi176Tenant -Rows @(
+                (New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-f64' -DatasetId 'ds-unknown')
+                (New-Pbi176Row -Activity 'ViewDashboard' -WorkspaceId 'ws-f64')
+            ) -WorkspaceMap @{ 'ws-f64' = (New-Pbi176Ws -Name 'Finance Reporting' -Free) } -DatasetMap @{ 'ds-1' = 'ws-f64' }
+            $booked = @(
+                @{ Name = 'confirmed'; Rec = (& $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176ConfirmedTenant)); Own = 'Each viewed report''s data model*' }
+                @{ Name = 'counted';   Rec = (& $script:s176.Evaluate (New-Pbi176Ctx) @{} $two);                          Own = '2 viewed items could not be traced*' }
+            )
+            foreach ($b in $booked) {
+                $sent = @(& $script:atxSentences $b.Rec.Text)
+                $sent.Count | Should -Be 4 -Because "$($b.Name): observation, capacity, model, money"
+                @($sent | Where-Object { $_ -like $b.Own }).Count | Should -Be 1 -Because "$($b.Name): the model sentence must be its own bullet"
+                foreach ($s in $sent) {
+                    if ($s -match $script:atxCalloutLead) { continue }
+                    (& $script:atxWordCount $s) | Should -BeLessOrEqual 40 -Because "$($b.Name) renders as one bullet: $s"
+                }
+                $sent[-1] | Should -BeLike 'Potential annual savings:*'
+                (& $script:atxChip (& $script:atxRendered $b.Rec.Text)) | Should -Match '(?i)^Potential annual savings:'
+                $b.Rec.Savings | Should -Be $script:pbiProAnnual
+            }
+            foreach ($blocked in @(
+                    (& $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176ModelBlockedTenant -ModelWs (New-Pbi176Ws -Name 'Finance Models' -Ppu))),
+                    (& $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176ModelBlockedTenant -ModelWs (New-Pbi176Ws -Name 'Shared Models')))
+                )) {
+                $blocked.Tag | Should -Be 'PBI_VIEWER_BLOCKED'
+                $bSent = @(& $script:atxSentences $blocked.Text)
+                $bSent.Count | Should -Be 4 -Because 'observation, cause, option, money'
+                $bSent[1] | Should -BeLike 'The data model behind a viewed report sits in workspace *'
+                foreach ($s in $bSent) {
+                    if ($s -match $script:atxCalloutLead) { continue }
+                    (& $script:atxWordCount $s) | Should -BeLessOrEqual 40 -Because "renders as one bullet: $s"
+                }
+                $bSent[-1] | Should -BeLike 'Annual cost:*'
+                $bChip = & $script:atxChip (& $script:atxRendered $blocked.Text)
+                $bChip | Should -Match '(?i)^Annual cost:'
+                $bChip | Should -Not -Match '(?i)savings' -Because 'a badge implying booked money on a Savings=0 card is the zero-fork misread'
+            }
         }
     }
 }
