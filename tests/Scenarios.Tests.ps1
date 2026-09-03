@@ -69856,7 +69856,11 @@ Describe 'Same-seat sweep 2026-09-03 -- 125-GuestReview owns the licensed guest,
                    -replace 'guestOdSuffix', 'odSuffix' `
                    -replace 'guestDataAtRiskNote', 'dataBackupNote')
         }
-        $rx = '(?s)\$hasMbBackupData = .*?\$dataBackupNote = " IMPORTANT: this account has data[^\r\n]*'
+        # The tail is anchored on the builder's CLOSING braces, not on the end of the
+        # IMPORTANT line: a `[^\r\n]*` tail stopped at that line's end, so drift appended
+        # after it -- another clause, a second sentence, a changed suffix variable -- sat
+        # outside the compared region entirely.
+        $rx = '(?s)\$hasMbBackupData = .*?\$dataBackupNote = " IMPORTANT: this account has data.*?\n\s*\}\s*\n\s*\}'
         $m040 = [regex]::Match((& $norm $src040), $rx)
         $m125 = [regex]::Match((& $norm $src125), $rx)
         $m040.Success | Should -BeTrue -Because 'the 040 block must be found, or this guard is vacuous'
@@ -69925,9 +69929,15 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         # CALLING_PLAN_SHELFWARE, 100 emits COPILOT_RECLAIM), so those two map to the owning
         # definition explicitly. A tag with no resolvable definition returns $null and is
         # NEVER treated as pre-125 -- unknown must not be what lets a pair through.
+        # The MINIMUM per Tag is the permissive direction, so rather than rely on that
+        # choice the uniqueness of the mapping is asserted in the R4 policy It -- if two
+        # definitions ever share a Tag it names them, and the choice stops being silent.
         $script:ssmDefPriority = @{}
+        $script:ssmDefOwners = @{}
         foreach ($s in $script:allScenarios) {
             if (-not $s.Tag) { continue }
+            if (-not $script:ssmDefOwners.ContainsKey($s.Tag)) { $script:ssmDefOwners[$s.Tag] = @() }
+            $script:ssmDefOwners[$s.Tag] += [int]$s.Priority
             if ((-not $script:ssmDefPriority.ContainsKey($s.Tag)) -or ([int]$s.Priority -lt $script:ssmDefPriority[$s.Tag])) {
                 $script:ssmDefPriority[$s.Tag] = [int]$s.Priority
             }
@@ -70002,6 +70012,7 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             # statement of intent, the same posture the repo takes with 125's Max floor
             # and 232's Step-Up gate, so a future rewrite that returns a List or a
             # HashSet (neither of which collapses) does not silently reopen it.
+            # NOT the reason: `$null -ne @()` is True, not falsy.
             $flaggedOf = {
                 param($rec)
                 $prop = $rec.PSObject.Properties['Metadata']
@@ -70027,13 +70038,17 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             param([string]$Tag, [int]$Priority, [string[]]$Flagged)
             $r = [Recommendation]::new()
             $r.Tag = $Tag; $r.Priority = $Priority; $r.Savings = 100; $r.Tier = 2
-            # The [object] cast is load-bearing: `$null -ne @()` uses PowerShell's
-            # array-filter semantics and evaluates FALSY, so a plain null test silently
-            # dropped an -Flagged @() into 'no key at all' -- which made the empty-array
-            # policy case pass without ever exercising the path it names (the R10 mutant
-            # survived on exactly that). ContainsKey separates 'not passed' from
-            # 'passed empty'; the cast separates $null from @().
-            if ($PSBoundParameters.ContainsKey('Flagged') -and ($null -ne ([object]$Flagged))) {
+            # ContainsKey states the intent: 'not passed at all' stores no key, while an
+            # explicitly passed @() DOES store an empty stamp, so the empty-stamp policy
+            # case below exercises the path it names.
+            #
+            # An earlier comment here claimed `$null -ne @()` is falsy and that an [object]
+            # cast was needed to work around it. Both were wrong -- measured: `$null -ne @()`
+            # and `$null -ne ([object]@())` are BOTH True, and a plain null test stores the
+            # empty array just as this does. The cast was inert and is gone. The real reason
+            # an empty stamp behaves as absent is in $flaggedOf below: a PowerShell
+            # scriptblock cannot RETURN an empty array.
+            if ($PSBoundParameters.ContainsKey('Flagged') -and $null -ne $Flagged) {
                 $r.Metadata['FlaggedSkus'] = [string[]]$Flagged
             }
             return $r
@@ -70183,8 +70198,17 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         # a booked claim, and one allow-list entry was for a pair the sweep could not
         # produce at all. Every removal tag must be observed as a Savings>0 (or hatch)
         # claim, and every allow key observed as a real pair, or the guard is not guarding.
+        # Item 8: a booked claim and a hatch-carrying Savings-0 card are different
+        # evidence, and merging them let a class look covered on the hatch alone. Counted
+        # apart, with a money floor for every tag whose class actually books.
         $claimSeen = @{}
-        foreach ($t in $script:ssmRemovalTags) { $claimSeen[$t] = 0 }
+        $claimBooked = @{}
+        $claimHatch = @{}
+        foreach ($t in $script:ssmRemovalTags) { $claimSeen[$t] = 0; $claimBooked[$t] = 0; $claimHatch[$t] = 0 }
+        # Item 5: $ssmRemovalTags is typed by hand, so a NEW Tier-1 removal tag would join
+        # nothing and be silently unguarded. Every tag seen booking at Tier 1 is collected
+        # and checked against the list below.
+        $tier1Booked = @{}
         $keySeen = @{}
         foreach ($k in $script:ssmAllow) { $keySeen[$k] = 0 }
         # BOTH PstnData states: without the token 040/030 hedge, which is the shape the fix
@@ -70210,6 +70234,16 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                         }
                         $recs = @(Invoke-Scenarios -Scenarios $script:allScenarios -Context $ctx -TenantContext $seatTenant)
                         $recTotal += $recs.Count
+                        # BEFORE the early exit below, deliberately: this census exists to
+                        # find Tier-1 removal tags that are NOT in the typed list, and such a
+                        # seat frequently has no typed claim at all -- collecting it after the
+                        # `continue` made the check blind to exactly the case it is for
+                        # (measured: the item-5 mutant survived until this moved).
+                        foreach ($r in $recs) {
+                            if ([int]$r.Tier -eq 1 -and ($r.Savings -gt 0 -or ($r.Metadata -and $r.Metadata.ContainsKey('NoActRightsizeSave')))) {
+                                $tier1Booked[$r.Tag] = 1
+                            }
+                        }
                         $claims = @($recs | Where-Object {
                             $_.Tag -in $script:ssmRemovalTags -and
                             ($_.Savings -gt 0 -or ($_.Metadata -and $_.Metadata.ContainsKey('NoActRightsizeSave')))
@@ -70219,7 +70253,10 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                         # version excluded removal tags from the money side, so it was blind to
                         # a removal-vs-removal double claim (275's EXO_SHELFWARE beside 125's
                         # guest reclaim -- 123.60 of slices on an 82.80 licence).
-                        foreach ($a in $claims) { $claimSeen[$a.Tag]++ }
+                        foreach ($a in $claims) {
+                            $claimSeen[$a.Tag]++
+                            if ($a.Savings -gt 0) { $claimBooked[$a.Tag]++ } else { $claimHatch[$a.Tag]++ }
+                        }
                         $money = @($recs | Where-Object { $_.Savings -gt 0 })
                         $gr = @($recs | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
                         $grDisclosed = ($gr.Count -gt 0 -and $gr[0].Text -match 'The figure above excludes')
@@ -70241,14 +70278,28 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         # No tag is excused today: all 15 are reachable with the shapes above. An excusal
         # would go here as an explicit entry with its reason, never as a silent zero.
         $script:ssmExcusedTags = @()
+        # Hatch-only would mean: seen, but never once with money behind it. Nothing is on
+        # this list either -- every class that books, books somewhere in the sweep.
+        $script:ssmHatchOnlyTags = @()
         $unseenClaims = @($claimSeen.GetEnumerator() | Where-Object { $_.Value -eq 0 -and $_.Key -notin $script:ssmExcusedTags } | ForEach-Object { $_.Key } | Sort-Object)
         $unseenKeys = @($keySeen.GetEnumerator() | Where-Object { $_.Value -eq 0 } | ForEach-Object { $_.Key } | Sort-Object)
-        Write-Host ("    guard coverage: " + (($claimSeen.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ' '))
+        $noMoney = @($claimBooked.GetEnumerator() | Where-Object {
+            $_.Value -eq 0 -and $_.Key -notin $script:ssmExcusedTags -and $_.Key -notin $script:ssmHatchOnlyTags -and $claimSeen[$_.Key] -gt 0
+        } | ForEach-Object { $_.Key } | Sort-Object)
+        # Item 5: a Tier-1 booked tag outside the typed list is an unguarded removal class.
+        $script:ssmTier1Excused = @()
+        $untypedTier1 = @($tier1Booked.Keys | Where-Object { $_ -notin $script:ssmRemovalTags -and $_ -notin $script:ssmTier1Excused } | Sort-Object)
+        Write-Host ("    guard coverage (booked/hatch): " + (($claimSeen.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name)=$($claimBooked[$_.Name])/$($claimHatch[$_.Name])" }) -join ' '))
         Write-Host ("    allow-key coverage: " + (($keySeen.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ' '))
+        Write-Host ("    Tier-1 booked tags seen: " + (($tier1Booked.Keys | Sort-Object) -join ' '))
         ($unseenClaims -join ', ') | Should -BeNullOrEmpty `
             -Because 'a removal-class tag this sweep never produces as a booked claim is a class the guard does not actually cover -- add a shape or excuse it in $ssmExcusedTags with the reason'
         ($unseenKeys -join ', ') | Should -BeNullOrEmpty `
-            -Because 'an allow-list entry for a pair the sweep cannot produce is dead permission -- the ENTRA_BUNDLE entry deleted this round was exactly that'
+            -Because 'an allow-list entry for a pair the sweep cannot produce is dead permission -- the ENTRA_BUNDLE entry deleted in the previous round was exactly that'
+        ($noMoney -join ', ') | Should -BeNullOrEmpty `
+            -Because 'a class seen only through the right-size hatch is not evidence that its MONEY path is guarded -- add a shape that books, or name it in $ssmHatchOnlyTags'
+        ($untypedTier1 -join ', ') | Should -BeNullOrEmpty `
+            -Because 'a tag that books at Tier 1 but is missing from $ssmRemovalTags is a removal class this guard silently does not cover -- add it to the list, or name it in $ssmTier1Excused with the reason'
         $recTotal | Should -BeGreaterThan 100 -Because 'a floor on volume as well, so a sweep that somehow produced the tags but almost nothing else still fails'
         ($offenders -join "`n") | Should -BeNullOrEmpty -Because 'a removal claim beside any other booked card on one seat is two incompatible actions for one licence, unless the two name disjoint licences'
     }
@@ -70303,6 +70354,14 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         # 110 re-ranks its unlicensed-CA card to 109 and 150's DATA_GAP to 282; a rec-level
         # read would let a mutated Priority speak for its scenario's real position.
         $script:ssmDefPriority['FRONTLINE'] | Should -Be 80 -Because 'non-vacuity: the map must be populated from the real definitions'
+        # The map takes the MINIMUM priority per Tag, which is the permissive direction. It
+        # only stays safe while no Tag has two owners, so that is asserted rather than
+        # assumed -- a duplicate would be named here instead of silently resolved.
+        $dupOwners = @($script:ssmDefOwners.GetEnumerator() | Where-Object { $_.Value.Count -gt 1 } |
+            ForEach-Object { "$($_.Key) owned by priorities $(($_.Value | Sort-Object) -join '/')" } | Sort-Object)
+        ($dupOwners -join '; ') | Should -BeNullOrEmpty `
+            -Because 'two definitions sharing a Tag would make the minimum-priority pick load-bearing and unexamined'
+        $script:ssmDefOwners.Count | Should -BeGreaterThan 60 -Because 'non-vacuity: the owner map must actually be populated'
         (& $script:ssmDefPriorityOf 'CALLING_PLAN_SHELFWARE') | Should -Be 105 -Because 'a sub-tag resolves through its owning definition'
         (& $script:ssmDefPriorityOf 'COPILOT_RECLAIM') | Should -Be 100
         (& $script:ssmDefPriorityOf 'NOT_A_REAL_TAG_ANYWHERE') | Should -BeNullOrEmpty -Because 'unknown must never be treated as pre-125'

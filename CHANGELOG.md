@@ -15,9 +15,10 @@ Pester test count the change was gated on. The current release is summarised in
   add-on reclaim, the E5 voice swap, the audio conferencing swap, the Entra ID P2
   downgrade, the calling-plan reclaim, the bundle consolidation, the cross-family arbitrage
   downgrades, the bundle opportunity, the standalone Exchange swap and the redundant
-  archive add-on. Twelve of the checks now name that claim directly and a further 23
-  inherit it through the shared removal-claim check. On a Microsoft 365 E3 seat costing EUR 476.04 a year the
-  conversion booked the whole license and the E1 downgrade added EUR 371.64 beside it. The
+  archive add-on. 12 checks now name that claim directly and a further 23 inherit it
+  through the shared removal-claim check. On a Microsoft 365 E3 seat costing EUR 476.04 a
+  year the conversion booked the whole license and the E1 downgrade added EUR 371.64
+  beside it. The
   previous release closed two of these cards; a sweep of every seat shape against every
   license stack found the rest. Only a conversion the report can actually cost takes those
   options away. A conversion that is genuinely blocked -- an archive to preserve, or a
@@ -42,13 +43,14 @@ Pester test count the change was gated on. The current release is summarised in
   right-sizing a guest's license -- proposing a cheaper plan -- while the guest review on
   the same row said the guest should not hold a paid license at all, and the right-size
   figure replaced the row total, so the weaker of the two claims won the row. Licensed
-  guests now go to the guest review, and the fourteen checks that run after it stand down
-  when it books a figure: the Business Standard and Business Premium downgrades, both
-  cross-family arbitrage routes, the Entra ID P2 downgrade, the redundant archive add-on,
-  E3-to-E1, F3-to-F1, the E5 voice and audio conferencing swaps, the bundle opportunity, the
-  idle Cloud PC assessment, the standalone Exchange reclaim, the Exchange Kiosk downgrade
-  and the Entra and Intune Suite consolidations. On a Business Standard guest that pairing
-  was EUR 110.88 plus EUR 76.44 against a EUR 152.88 license; on a guest holding a
+  guests now go to the guest review, and the 14 checks that run after it stand down when it
+  books a figure, covering 16 routes: the Business Standard and Business Premium
+  downgrades, both cross-family arbitrage routes, the Entra ID P2 downgrade, the redundant
+  archive add-on, E3-to-E1, F3-to-F1, the E5 voice and audio conferencing swaps, the bundle
+  opportunity, the idle Cloud PC assessment, the standalone Exchange reclaim, the Exchange
+  Kiosk downgrade, and the Entra and Intune Suite consolidations. On a Business Standard
+  guest that pairing was EUR 110.88 plus EUR 76.44 against a EUR 152.88 license; on a
+  guest holding a
   standalone Exchange plan the reclaim alone showed EUR 82.80 against an EUR 82.80 license
   while the guest review showed EUR 40.80 beside it. Where the guest review books nothing --
   a free license, or a dependency it could not price -- every one of those cards stays.
@@ -71,9 +73,12 @@ Pester test count the change was gated on. The current release is summarised in
   that recommends removing the same Exchange plan outright, so one seat carried both
   "shrink this plan" and "remove this plan" and the savings breakdown listed both figures.
   No email is not browser-only use, so the downgrade no longer applies there and the
-  removal card stands alone. The Kiosk figure disappears from those seats; the total for
-  the account is unchanged, because the removal already superseded it. A mailbox with any
-  send, receive or read activity is unaffected.
+  removal card stands alone. The Kiosk figure disappears from those seats. Where the
+  Exchange plan is the account's only paid license the account total is unchanged, because
+  the removal card supersedes the smaller figure anyway; where the plan is held beside
+  another license the removal is one of several figures that add up, so the Kiosk amount
+  leaves the total as well (EUR 118.68 to EUR 97.44 on an Exchange plan held with the
+  desktop apps). A mailbox with any send, receive or read activity is unaffected.
 - **The switch to a standalone Exchange plan is withheld on an unresolved phone line, like
   the no-Teams switch.** That swap removes Teams, so where an account holds a phone license
   and the call records were never collected it now stands down for the stated reason rather

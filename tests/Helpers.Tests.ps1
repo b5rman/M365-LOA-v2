@@ -8178,6 +8178,11 @@ Describe 'Test-FullCostRemovalClaimed learns the shared-mailbox conversion claim
         $files = @(Get-ChildItem -LiteralPath $scenDir -Filter '*.ps1')
         $files.Count | Should -BeGreaterThan 60 -Because 'non-vacuity: a scan over an empty directory would pass while proving nothing'
 
+        # PER CODE LINE, not per file. A file-scoped check ("does this file mention the
+        # helper anywhere?") let a bare presence test hide inside a file that already had a
+        # legitimate helper call elsewhere -- measured: inserting
+        # ContainsKey('SHARED_MBX_CANDIDATE') into 090, itself a helper caller, produced no
+        # offender at all. The mutation for this pin is exactly that insertion.
         $offenders = @()
         foreach ($f in $files) {
             if ($f.Name -in $allowed) { continue }
@@ -8187,12 +8192,19 @@ Describe 'Test-FullCostRemovalClaimed learns the shared-mailbox conversion claim
             # emits the claim rather than reasoning about someone else's, and a future
             # producer should not need an allow-list edit. 030 and 040 are today's two.
             if ($raw -match "Tag\s*=\s*'SHARED_MBX_CANDIDATE'") { continue }
-            # Strip full-line comments: the tag is discussed in prose all over the repo.
-            $code = ($raw -split "`n" | Where-Object { $_ -notmatch '^\s*#' }) -join "`n"
-            if ($code -match "SHARED_MBX_CANDIDATE") {
-                if ($code -notmatch 'Test-SharedMbxConversionClaimed') {
-                    $offenders += $f.Name
-                }
+            $lineNo = 0
+            foreach ($line in ($raw -split "`r?`n")) {
+                $lineNo++
+                # The tag is referenced in code as a quoted literal; prose mentions are
+                # everywhere and are not the subject.
+                $hit = $line.IndexOf("'SHARED_MBX_CANDIDATE'")
+                if ($hit -lt 0) { continue }
+                # A '#' before the literal makes this a comment (whole-line or trailing).
+                $hash = $line.IndexOf('#')
+                if ($hash -ge 0 -and $hash -lt $hit) { continue }
+                # A line that IS the helper call is the sanctioned form.
+                if ($line -match 'Test-SharedMbxConversionClaimed') { continue }
+                $offenders += "$($f.Name):$lineNo"
             }
         }
         ($offenders -join ', ') | Should -BeNullOrEmpty `
