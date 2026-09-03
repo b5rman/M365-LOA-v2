@@ -347,8 +347,12 @@
         # HasUsage is also true on the VoIP-proxy branch (Helpers.psm1:1965), and a proxy
         # must never delete a finding. Conjuncted into the SHAPE so it covers all three
         # exits (blocked, money, prose) with one change.
+        # A real Teams call, private chat or ORGANIZED meeting is direct human activity
+        # (TeamsMeetingsOrganized is not a TeamsTotal summand -- the cubic P1 class at the
+        # activity gate below), so it breaks the receive-only shape on all three exits.
         $isReceiveOnlyShape = ($ctx.EmailSend -eq 0 -and [int]$ctx.EmailReceive -gt 0 -and
                                -not $hasLivePstn030 -and
+                               -not $hasHumanTeamsSignal -and
                                $ctx.TeamsTotal -eq 0 -and $ctx.ODTotal -eq 0 -and $ctx.SPTotal -eq 0 -and
                                -not $ctx.UsesDesktop -and -not $ctx.UsesWeb -and -not $ctx.UsesMobile -and
                                -not $hasTeamsClientUse030 -and

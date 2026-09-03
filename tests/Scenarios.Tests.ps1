@@ -53144,6 +53144,33 @@ Describe 'Task S3 -- dormancy-family compaction (010/030/040/050, text-only)' {
             $rec.Savings | Should -Be 0
         }
 
+        It 'CONTROL (v0.9.205, CodeRabbit): an account that ORGANIZED Teams meetings is not receive-only -- no folded lead, no conversion offer, the meetings named' {
+            # TeamsMeetingsOrganized is not a TeamsTotal summand, so the receive-only shape
+            # must exclude the human Teams signal itself; otherwise a meeting organizer with
+            # received mail read 'no other workload activity' and was offered a shared-mailbox
+            # conversion. Mutation: drop `-not $hasHumanTeamsSignal` from the shape -> fails.
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $true
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 104.40
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 11
+            $ctx.MailboxSizeMB = 400
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.TeamsMeetingsOrganized = 5
+            $ctx.HasTeamsEntitlement = $false
+            $ctx.DaysSinceAccountCreated = 400
+            $results = Invoke-Scenarios -Scenarios @($script:s3s030) -Context $ctx -TenantContext (New-TestTenantContext)
+            $rec = $results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'which needs no sign-in'
+            $rec.Text | Should -Not -Match 'matches a mailbox used only to receive mail'
+            $rec.Text | Should -Not -Match 'conversion to a shared mailbox'
+            $rec.Text | Should -Match 'organized Teams meetings'
+            ($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }) | Should -BeNullOrEmpty
+        }
+
         It 'RENDERED (v0.9.205): the reference-shape receive-only card is FIVE bullets plus ONE MDO callout, nothing starts lowercase, the recency bullet is the shared helper''s state 3, and no badge renders' {
             # Real Evaluate + the canonical renderer mirror ($script:atx*). The fixture is the
             # 20260902_201750 reference shape: an ActiveUserDetail row WITH a blank Exchange
