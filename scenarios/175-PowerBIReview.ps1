@@ -45,8 +45,9 @@
         # collected this run, 176-PowerBiActivityRightsize renders the role-based
         # (author/viewer/none) card directly from measured events. This SKU-only
         # "consider the role before deciding" review would only duplicate it, so Path 1
-        # stands down when the token is present. Paths 2-4 are untouched -- they are
-        # about PPU, which 176 never touches.
+        # stands down when the token is present. Paths 2 and 3 stay -- they are SKU
+        # OVERLAPS (PPU beside a suite-supplied Pro, PPU beside a standalone Pro), which
+        # no activity reading answers. Path 4 stands down too since B1 (see its own note).
         $pbiActivityMeasured175 = $tenant -and $tenant.ContainsKey('AvailableData') -and (@($tenant.AvailableData) -contains 'PbiActivityData')
         if ($hasPbiPro -and $hasPbiPremiumCapacity -and -not $pbiActivityMeasured175) {
             $pbiProCost = [math]::Round((Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2)
@@ -139,7 +140,13 @@
         # epistemic situation must not carry savings -- see AI_OVERLAP_REVIEW
         # precedent). Fires only when Paths 1-3 stayed silent: with an overlap rec
         # already emitted, a third PBI segment is noise, not signal.
-        if ($hasPbiPPU -and $hasPbiPremiumCapacity -and -not $_ppuClaimedByShelfware -and $results.Count -eq 0) {
+        # B1 (2026-09-03): this path's whole content is "role and workspace types are
+        # unknowable from SKU data alone, so consider whether this user's workspaces justify
+        # PPU". 178-PowerBiPpuActivityReview answers exactly that question from the measured
+        # activity log -- which workspaces the account used and whether any is a Premium Per
+        # User workspace -- so when the token is present this SKU-only review would only
+        # duplicate it with weaker evidence. Same reasoning as Path 1 above, same token read.
+        if ($hasPbiPPU -and $hasPbiPremiumCapacity -and -not $_ppuClaimedByShelfware -and -not $pbiActivityMeasured175 -and $results.Count -eq 0) {
             $ppuMonthly = Get-SkuMonthlyPrice $matchedPpuSku
             $ppuAnnual = [math]::Round($ppuMonthly * 12, 2)
             $rec = [Recommendation]::new()

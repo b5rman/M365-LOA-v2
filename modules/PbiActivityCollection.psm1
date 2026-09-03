@@ -1700,4 +1700,9 @@ function Get-PbiData {
     return $result
 }
 
-Export-ModuleMember -Function Get-PbiActivityWindow, Get-PbiAuthorOperations, Get-PbiViewerOperations, Test-PbiCapacityAllowsFreeViewers, ConvertTo-PbiUserProfile, Resolve-PbiViewerEligibility, Get-PbiSharedConsumptionFacts, Get-PbiData
+# Get-PbiMapEntryValue is exported (B1, 2026-09-03) rather than copied: it is the
+# property-guarded accessor for ONE workspace-map field, and 178-PowerBiPpuActivityReview
+# reads IsPpu / IsUnresolvedCapacity / IsShared / AllowsFreeViewers off the same entries the two
+# resolvers above do. A private re-inlined copy in the scenario is the drift this repo has
+# been bitten by before (the 210/BF-008 class) -- there must be one reader of a map entry.
+Export-ModuleMember -Function Get-PbiActivityWindow, Get-PbiAuthorOperations, Get-PbiViewerOperations, Test-PbiCapacityAllowsFreeViewers, ConvertTo-PbiUserProfile, Resolve-PbiViewerEligibility, Get-PbiSharedConsumptionFacts, Get-PbiMapEntryValue, Get-PbiData

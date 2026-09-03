@@ -257,7 +257,7 @@ BeforeAll {
 }
 
 Describe 'Scenario contract compliance' {
-    It 'All 69 scenario files load successfully' {
+    It 'All 70 scenario files load successfully' {
         # 116-CloudLicensingHealth retired (RC2): its per-user TRIAL_LICENSE claim was
         # structurally unverifiable (Graph does not attribute individual seat assignments
         # to specific subscriptions, so a mixed trial+paid SKU cannot say WHICH user is on
@@ -268,7 +268,9 @@ Describe 'Scenario contract compliance' {
         # right-sizing from the Power BI Admin activity events): 67 -> 68.
         # 177-PowerBiUnlicensedConsumer added 2026-09-02 (A4: shared-capacity Power BI use
         # with no Power BI licence -- the compliance mirror of 176): 68 -> 69.
-        $script:allScenarios.Count | Should -Be 69
+        # 178-PowerBiPpuActivityReview added 2026-09-03 (B1: Premium Per User classified from
+        # the activity log -- the rung above 176's Pro question): 69 -> 70.
+        $script:allScenarios.Count | Should -Be 70
     }
 
     It 'All scenarios have required keys' {
@@ -63482,11 +63484,16 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
         $rec.Tag | Should -Be 'PBI_SHELFWARE'
     }
 
-    It 'Stays silent for a PPU co-hold -- 175 owns every Premium Per User question' {
-        foreach ($ppu in @('PBI_PREMIUM_PER_USER', 'POWER_BI_PREMIUM_PER_USER')) {
+    It 'Stays silent for a PPU co-hold -- 175 and 178 own every Premium Per User question' {
+        # B3 (code-reviewer, HIGH): the ADD-ON spelling is in the list too. Without it a
+        # Pro + add-on holder with zero events got this file's "remove Pro" card AND 178's
+        # add-on card, which states the Power BI Pro licence underneath stays -- two
+        # contradictory answers for one stack. 178's add-on leg prices Pro alongside the
+        # add-on, so it is the one file that answers the shape.
+        foreach ($ppu in @('PBI_PREMIUM_PER_USER', 'POWER_BI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER_ADDON')) {
             $ctx = New-Pbi176Ctx -SkuList @('POWER_BI_PRO', $ppu)
             & $script:s176.Evaluate $ctx @{} (New-Pbi176Tenant) |
-                Should -BeNullOrEmpty -Because "$ppu is 175's seat, and v1 never Frees a PPU holder"
+                Should -BeNullOrEmpty -Because "$ppu is 178's seat, and v1 never Frees a PPU holder"
         }
     }
 
@@ -64407,38 +64414,49 @@ Describe 'Task 5 -- 095/175 stand down when Power BI activity is measured' {
             $r.Text | Should -Match 'Power BI Service usage is not captured'
         }
 
-        It 'Still fires for a PPU-ONLY holder with the token present -- 176 refuses that seat' {
-            # 176 right-sizes the STANDALONE Pro and returns $null on a PPU co-hold (175 owns
-            # every Premium Per User question). Standing down for the PPU literals as well
-            # deleted this card and put nothing in its place -- the PR #152 receiver-predicate
-            # rule inverted: a stand-down may never be wider than the receiver's accept
-            # predicate.
+        It 'B1: stands down for a PPU-ONLY holder with the token present -- 178 accepts that seat' {
+            # Before B1 this test asserted the OPPOSITE, and correctly: 176 returns $null on a
+            # PPU co-hold, so standing down for the PPU literals deleted the card and put
+            # nothing in its place (the PR #152 receiver-predicate rule inverted). B1 added
+            # 178-PowerBiPpuActivityReview, whose accept predicate IS the PPU shape, so the
+            # stand-down is now exactly as wide as its receiver. The chained test further down
+            # proves 178 really picks the seat up rather than trusting this silence.
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E3', 'PBI_PREMIUM_PER_USER')
             $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false; $ctx.SPTotal = 0
             $tenant = New-TestTenantContext
             $tenant.AvailableData = @($tenant.AvailableData) + 'PbiActivityData'
             $results = @(Invoke-Scenarios -Scenarios @($script:t5s095) -Context $ctx -TenantContext $tenant)
+            @($results | Where-Object { $_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus') -and $_.Metadata.FlaggedSkus -contains 'PBI_PREMIUM_PER_USER' }).Count | Should -Be 0
+        }
+
+        It 'B1 control: the same PPU holder WITHOUT the token still gets the Review proxy card' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'PBI_PREMIUM_PER_USER')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false; $ctx.SPTotal = 0
+            $tenant = New-TestTenantContext
+            $results = @(Invoke-Scenarios -Scenarios @($script:t5s095) -Context $ctx -TenantContext $tenant)
             $r = $results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' } | Select-Object -First 1
-            $r | Should -Not -BeNullOrEmpty -Because 'no other scenario picks this seat up'
+            $r | Should -Not -BeNullOrEmpty -Because '178 is DependsOn-gated on the token, so without it nothing else takes the seat'
             $r.Metadata.FlaggedSkus | Should -Contain 'PBI_PREMIUM_PER_USER'
             $r.Savings | Should -BeGreaterThan 0
         }
 
-        It 'Still fires for the LEGACY PPU literal with the token present' {
+        It 'B1: stands down for the LEGACY PPU literal too, and still fires for it without the token' {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E3', 'POWER_BI_PREMIUM_PER_USER')
             $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false; $ctx.SPTotal = 0
-            $tenant = New-TestTenantContext
-            $tenant.AvailableData = @($tenant.AvailableData) + 'PbiActivityData'
-            $results = @(Invoke-Scenarios -Scenarios @($script:t5s095) -Context $ctx -TenantContext $tenant)
-            @($results | Where-Object { $_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus') -and $_.Metadata.FlaggedSkus -contains 'POWER_BI_PREMIUM_PER_USER' }).Count |
-                Should -Be 1
+            $withToken = New-TestTenantContext
+            $withToken.AvailableData = @($withToken.AvailableData) + 'PbiActivityData'
+            @(Invoke-Scenarios -Scenarios @($script:t5s095) -Context $ctx -TenantContext $withToken |
+                Where-Object { $_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus') -and $_.Metadata.FlaggedSkus -contains 'POWER_BI_PREMIUM_PER_USER' }).Count |
+                Should -Be 0
+            @(Invoke-Scenarios -Scenarios @($script:t5s095) -Context $ctx -TenantContext (New-TestTenantContext) |
+                Where-Object { $_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus') -and $_.Metadata.FlaggedSkus -contains 'POWER_BI_PREMIUM_PER_USER' }).Count |
+                Should -Be 1 -Because 'the stand-down is token-gated, not unconditional'
         }
 
-        It 'Control: a PPU holder who ALSO holds the standalone Pro still loses only the Pro card' {
-            # 176 returns $null for this whole seat (PPU co-hold), so both SKUs are 095's --
-            # but the stand-down is keyed on the SKU, and only POWER_BI_PRO is in scope.
+        It 'B1: a PPU holder who ALSO holds the standalone Pro loses both cards -- 176 takes the Pro, 178 the PPU' {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER')
             $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false; $ctx.SPTotal = 0
@@ -64446,7 +64464,15 @@ Describe 'Task 5 -- 095/175 stand down when Power BI activity is measured' {
             $tenant.AvailableData = @($tenant.AvailableData) + 'PbiActivityData'
             $results = @(Invoke-Scenarios -Scenarios @($script:t5s095) -Context $ctx -TenantContext $tenant)
             @($results | Where-Object { $_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus') -and $_.Metadata.FlaggedSkus -contains 'POWER_BI_PRO' }).Count | Should -Be 0
-            @($results | Where-Object { $_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus') -and $_.Metadata.FlaggedSkus -contains 'PBI_PREMIUM_PER_USER' }).Count | Should -Be 1
+            @($results | Where-Object { $_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus') -and $_.Metadata.FlaggedSkus -contains 'PBI_PREMIUM_PER_USER' }).Count | Should -Be 0
+        }
+
+        It 'B1: the PPU ADD-ON spelling is not in ExpensiveStandalone, so no stand-down line exists for it' {
+            # Guard against a future "completeness" edit adding PBI_PREMIUM_PER_USER_ADDON to
+            # the stand-down list: this loop only ever visits SkuData.ExpensiveStandalone keys,
+            # so such a line could never fire. Asserted against the catalogue, not the source.
+            $script:minimalSkuData.ExpensiveStandalone.ContainsKey('PBI_PREMIUM_PER_USER_ADDON') |
+                Should -BeFalse -Because '095 never reaches the add-on spelling, so a guard for it would be unfalsifiable code'
         }
 
         It 'Control: the skip is SKU-precise -- a co-held non-PBI expensive SKU still fires with the token present' {
@@ -64486,17 +64512,47 @@ Describe 'Task 5 -- 095/175 stand down when Power BI activity is measured' {
             $r.Text | Should -Match 'Consider this user''s role before deciding'
         }
 
-        It 'Path 4 still fires for a PPU-only holder in a capacity tenant even with the token present' {
+        It 'B1: Path 4 stands down for a PPU-only holder in a capacity tenant when the token is present' {
+            # Path 4's whole content is "role and workspace types are unknowable from SKU data
+            # alone -- consider whether this user's workspaces justify PPU". 178 answers that
+            # from the measured log, so with the token present this card would only duplicate
+            # it with weaker evidence. Before B1 this test asserted the opposite.
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E3', 'PBI_PREMIUM_PER_USER')
             $tenant = New-TestTenantContext
             $tenant.HasPbiPremiumCapacity = $true
             $tenant.AvailableData = @($tenant.AvailableData) + 'PbiActivityData'
             $results = @(Invoke-Scenarios -Scenarios @($script:t5s175) -Context $ctx -TenantContext $tenant)
+            @($results | Where-Object { $_.Tag -eq 'PBI_REVIEW' }).Count | Should -Be 0
+        }
+
+        It 'B1 control: Path 4 still fires for that holder WITHOUT the token' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'PBI_PREMIUM_PER_USER')
+            $tenant = New-TestTenantContext
+            $tenant.HasPbiPremiumCapacity = $true
+            $results = @(Invoke-Scenarios -Scenarios @($script:t5s175) -Context $ctx -TenantContext $tenant)
             $r = $results | Where-Object { $_.Tag -eq 'PBI_REVIEW' } | Select-Object -First 1
             $r | Should -Not -BeNullOrEmpty
             $r.Savings | Should -Be 0
             $r.Text | Should -Match 'Premium Per User'
+        }
+
+        It 'B1: Paths 2 and 3 are UNTOUCHED by the token -- a SKU overlap is not an activity reading' {
+            # The PPU + standalone-Pro overlap (Path 3) books the Pro's cost and must survive
+            # the token: 178 prices the PPU, 175 prices the redundant Pro, and the two figures
+            # are different euros on one seat. This is the discriminator for the narrowing --
+            # a blanket "PPU questions stand down" would have deleted it.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER')
+            $tenant = New-TestTenantContext
+            $tenant.AvailableData = @($tenant.AvailableData) + 'PbiActivityData'
+            $results = @(Invoke-Scenarios -Scenarios @($script:t5s175) -Context $ctx -TenantContext $tenant)
+            $r = $results | Where-Object { $_.Tag -eq 'PBI_OVERLAP' } | Select-Object -First 1
+            $r | Should -Not -BeNullOrEmpty -Because 'Path 3 is a SKU overlap, which no activity reading answers'
+            $r.Savings | Should -BeGreaterThan 0
+            $r.Metadata.FlaggedSkus | Should -Contain 'POWER_BI_PRO'
+            $r.Metadata.FlaggedSkus | Should -Not -Contain 'PBI_PREMIUM_PER_USER' -Because '178 claims the PPU, so Path 3 must not also stamp it'
         }
     }
 }
@@ -65266,6 +65322,1077 @@ Describe 'A4 -- 177-PowerBiUnlicensedConsumer (Power BI consumed without a Power
             foreach ($s in @($t.Text -csplit '(?<=[.!?])\s+(?=[A-Z0-9])')) {
                 $n = @($s -split '\s+' | Where-Object { $_ }).Count
                 $n | Should -BeLessOrEqual 40 -Because "a sentence over 40 tokens renders as one oversized bullet: '$s'"
+            }
+        }
+    }
+}
+
+# ============================================================
+# B1 -- 178-PowerBiPpuActivityReview (Premium Per User classified from the activity log)
+# ============================================================
+Describe 'B1 -- 178-PowerBiPpuActivityReview (Premium Per User from the activity log)' {
+    BeforeAll {
+        # Profiles are built with the REAL ConvertTo-PbiUserProfile, never hand-shaped: a
+        # hand-built hashtable keeps passing after the collector's shape moves.
+        Import-Module "$PSScriptRoot\..\modules\PbiActivityCollection.psm1" -Force -DisableNameChecking
+        $script:s178 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_PPU_SHELFWARE' }
+        $script:s095b1 = $script:allScenarios | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }
+        $script:s175b1 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_REVIEW' }
+        $script:s176b1 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_SHELFWARE' }
+        # Read every figure from the live price list: a CSV price change must move the
+        # expectation with it, not break the test.
+        $script:ppu178Monthly   = Get-SkuMonthlyPrice 'PBI_PREMIUM_PER_USER'
+        $script:ppu178Annual    = [math]::Round($script:ppu178Monthly * 12, 2)
+        $script:pro178Monthly   = Get-SkuMonthlyPrice 'POWER_BI_PRO'
+        $script:delta178Annual  = [math]::Round(($script:ppu178Monthly - $script:pro178Monthly) * 12, 2)
+        $script:addon178Monthly = Get-SkuMonthlyPrice 'PBI_PREMIUM_PER_USER_ADDON'
+        $script:addon178Annual  = [math]::Round($script:addon178Monthly * 12, 2)
+        $script:eur178t = [char]0x20AC
+    }
+
+    function script:New-Ppu178Ctx {
+        param([string[]]$SkuList = @('PBI_PREMIUM_PER_USER'), [string]$LastActivity = '')
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = $SkuList
+        $ctx.AnnualCost = 249.60
+        $ctx.MonthlyCost = 20.80
+        $ctx.LicenseAssignmentPath = 'Direct'
+        $ctx.LicenseGroups = ''
+        $ctx.LicenseGroupsBySku = @{}
+        $ctx.PbiLastActivityUtc = $LastActivity
+        return $ctx
+    }
+
+    function script:New-Ppu178Row {
+        param(
+            [string]$Activity,
+            [string]$WorkspaceId = '',
+            [string]$Upn = 'testuser@contoso.com',
+            [string]$CreationTime = '2026-08-20T10:00:00Z',
+            [object]$IsSuccess = $null
+        )
+        $o = [ordered]@{ UserId = $Upn; Activity = $Activity; CreationTime = $CreationTime }
+        if (-not [string]::IsNullOrWhiteSpace($WorkspaceId)) { $o['WorkspaceId'] = $WorkspaceId }
+        if ($null -ne $IsSuccess) { $o['IsSuccess'] = $IsSuccess }
+        return [PSCustomObject]$o
+    }
+
+    function script:New-Ppu178Ws {
+        # -Personal mirrors the shape the collector really builds for a "My workspace"
+        # (PbiActivityCollection.psm1:1476-1534): type PersonalGroup, never on dedicated
+        # capacity, so IsShared is false while IsPpu and IsUnresolvedCapacity are both false
+        # too -- the exact combination B3 had to stop reading as "resolved, not PPU".
+        param([string]$Name, [switch]$Free, [switch]$Ppu, [switch]$Unresolved, [switch]$Personal)
+        return @{
+            Name                 = $Name
+            CapacityId           = $(if ($Personal) { '' } else { 'cap-1' })
+            Sku                  = $(if ($Personal) { '' } elseif ($Free) { 'F64' } elseif ($Ppu) { 'PPU' } else { 'Pro' })
+            CapacityState        = $(if ($Personal) { '' } else { 'Active' })
+            AllowsFreeViewers    = ([bool]$Free -and -not $Personal)
+            IsPpu                = ([bool]$Ppu -and -not $Personal)
+            IsTrial              = $false
+            IsUnresolvedCapacity = [bool]$Unresolved
+            Type                 = $(if ($Personal) { 'PersonalGroup' } else { 'Workspace' })
+            IsShared             = (-not $Personal)
+        }
+    }
+
+    function script:New-Ppu178Tenant {
+        param(
+            [object[]]$Rows = @(),
+            [hashtable]$WorkspaceMap = @{},
+            [bool]$Complete = $true,
+            [int]$Days = 27,
+            [int]$DaysRead = -1,
+            [switch]$OmitToken,
+            [switch]$OmitCompleteKey
+        )
+        $t = New-TestTenantContext
+        if (-not $OmitToken) { $t.AvailableData = @($t.AvailableData) + 'PbiActivityData' }
+        $t.PbiActivityProfile = ConvertTo-PbiUserProfile -Rows $Rows
+        $t.PbiWorkspaceMap = $WorkspaceMap
+        $t.PbiActivityWindowDays = $Days
+        $t.PbiActivityLoaded = $true
+        $t.HasQualifyingPbiCapacity = $true
+        if (-not $OmitCompleteKey) { $t.PbiActivityComplete = $Complete }
+        # A fixture claiming the whole window WAS read while the collection was cut short is
+        # a shape the collector cannot produce (176's own fixture note).
+        $t.PbiActivityDaysRead = $(
+            if ($DaysRead -ge 0) { $DaysRead }
+            elseif ($Complete)   { $Days }
+            else                 { [math]::Min(12, $Days) }
+        )
+        return $t
+    }
+
+    function script:New-Ppu178Prior {
+        param([string]$Tag, [decimal]$Savings = 0, [string]$Sku = '')
+        $r = [Recommendation]::new()
+        $r.Tag = $Tag; $r.Savings = $Savings; $r.Tier = 2; $r.Confidence = 'Medium'; $r.Text = 'prior stub'
+        if (-not [string]::IsNullOrWhiteSpace($Sku)) { $r.Metadata = @{ FlaggedSkus = [string[]]@($Sku) } }
+        $list = [System.Collections.Generic.List[Recommendation]]::new()
+        $list.Add($r)
+        return @{ $Tag = $list }
+    }
+
+    Context 'Contract and population' {
+        It 'Scenario is registered with the expected contract' {
+            $script:s178 | Should -Not -BeNullOrEmpty
+            $script:s178.Priority | Should -Be 178
+            $script:s178.Tier | Should -Be 2
+            $script:s178.Confidence | Should -Be 'Review'
+            # Distinct from 175's 'Power BI Review', 176's 'Power BI Activity Review' and
+            # 240's 'Power BI Pro Overlap': the primary-category rollups must not merge a PPU
+            # activity verdict with a Pro one or with a SKU overlap.
+            $script:s178.Category | Should -Be 'Power BI PPU Activity Review'
+            $script:s178.Category | Should -Not -Be 'Power BI Activity Review'
+            @($script:s178.DependsOn).Count | Should -Be 1
+            $script:s178.DependsOn | Should -Contain 'PbiActivityData'
+        }
+
+        It 'Stays silent for an unlicensed account' {
+            $ctx = New-Ppu178Ctx
+            $ctx.IsLicensed = $false
+            & $script:s178.Evaluate $ctx @{} (New-Ppu178Tenant) | Should -BeNullOrEmpty
+        }
+
+        It 'Stays silent for a holder of neither PPU spelling nor the add-on' {
+            & $script:s178.Evaluate (New-Ppu178Ctx -SkuList @('SPE_E3', 'POWER_BI_PRO')) @{} (New-Ppu178Tenant) |
+                Should -BeNullOrEmpty
+        }
+
+        It 'Fires for the LEGACY PPU spelling as well as the Learn one' {
+            $r = & $script:s178.Evaluate (New-Ppu178Ctx -SkuList @('POWER_BI_PREMIUM_PER_USER')) @{} (New-Ppu178Tenant)
+            $r | Should -Not -BeNullOrEmpty
+            $r.Metadata.FlaggedSkus | Should -Contain 'POWER_BI_PREMIUM_PER_USER'
+        }
+
+        It 'Names the FULL PPU SKU on a co-hold -- the dearer license leads the finding' {
+            # The pick still prefers the full SKU (it is the licence whose swap this file
+            # prices), but B3 stopped that from leaving the add-on unassessed -- see the
+            # co-hold Context below for the money.
+            $r = & $script:s178.Evaluate (New-Ppu178Ctx -SkuList @('PBI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER_ADDON')) @{} (New-Ppu178Tenant)
+            $r.Metadata.FlaggedSkus | Should -Contain 'PBI_PREMIUM_PER_USER'
+            $r.Text | Should -Match 'its Power BI Premium Per User license and the Premium Per User add-on'
+        }
+
+        It 'Exits on every removal / dormancy / watch claim 176 exits on' -ForEach @(
+            @{ Tag = 'DISABLED_ACCOUNT'; Sav = 0 }
+            @{ Tag = 'INACTIVE_HOLD'; Sav = 0 }
+            @{ Tag = 'DISABLED_SHARED_MAILBOX'; Sav = 0 }
+            @{ Tag = 'NO_ACTIVITY'; Sav = 0 }
+            @{ Tag = 'BACKGROUND_SYNC'; Sav = 0 }
+            @{ Tag = 'ONBOARDING_WATCH'; Sav = 0 }
+            @{ Tag = 'DORMANT'; Sav = 400 }
+            @{ Tag = 'NEVER_SIGNED_IN'; Sav = 400 }
+        ) {
+            & $script:s178.Evaluate (New-Ppu178Ctx) (New-Ppu178Prior -Tag $Tag -Savings $Sav) (New-Ppu178Tenant) |
+                Should -BeNullOrEmpty
+        }
+
+        It 'Exits for a room, a phone resource and a shared mailbox' {
+            foreach ($flag in @('IsRoomOrEquipment', 'IsPhoneResource', 'IsSharedMailbox')) {
+                $ctx = New-Ppu178Ctx
+                $ctx.$flag = $true
+                & $script:s178.Evaluate $ctx @{} (New-Ppu178Tenant) | Should -BeNullOrEmpty -Because "$flag is 026's population"
+            }
+        }
+
+        It 'Defers SKU-precisely to a prior WHOLE-LICENSE claim on the SAME PPU spelling' -ForEach @(
+            @{ Tag = 'INACTIVE_ADDON' }
+            @{ Tag = 'NON_HUMAN_ADDON' }
+            @{ Tag = 'NON_HUMAN_PREMIUM' }
+            @{ Tag = 'DUPLICATE' }
+            @{ Tag = 'DUPLICATE_REVIEW' }
+        ) {
+            & $script:s178.Evaluate (New-Ppu178Ctx) (New-Ppu178Prior -Tag $Tag -Savings 200 -Sku 'PBI_PREMIUM_PER_USER') (New-Ppu178Tenant) |
+                Should -BeNullOrEmpty
+        }
+
+        It 'PBI_OVERLAP is NOT in that list -- 175 Path 2 claims only PART of the license' {
+            # B3 (Sol, HIGH): 175 Path 2 books full-PPU-minus-add-on and leaves the add-on's
+            # own price on the seat, so a full defer hid the stronger verdict and under-booked
+            # the seat by exactly that price. MUTATION: move 'PBI_OVERLAP' back into the
+            # removal-tag loop and this returns nothing.
+            $r = & $script:s178.Evaluate (New-Ppu178Ctx) (New-Ppu178Prior -Tag 'PBI_OVERLAP' -Savings 147.60 -Sku 'PBI_PREMIUM_PER_USER') (New-Ppu178Tenant)
+            $r | Should -Not -BeNullOrEmpty
+            $r.Tag | Should -Be 'PBI_PPU_SHELFWARE'
+        }
+
+        It 'PBI_REVIEW is deliberately NOT a claim tag -- all three of its emitters book zero' {
+            # Verified against 175's source, not assumed: 175:57 (Path 1), 175:84 (Path 2's
+            # unpriced add-on arm) and 175:160 (Path 4) all set Savings = 0, and the only one
+            # that stamps FlaggedSkus is the Path 2 arm. Under a savings-aware filter the term
+            # could never match, which is the permanent no-op 160:274-277 documents dropping.
+            # This test pins the FACT the omission rests on, so a 175 change that starts
+            # booking money under PBI_REVIEW fails here and forces the tag list to be revisited.
+            $src175 = Get-Content "$PSScriptRoot\..\scenarios\175-PowerBIReview.ps1"
+            $pbiReviewLines = @()
+            for ($i = 0; $i -lt $src175.Count; $i++) {
+                if ($src175[$i] -match "\`$rec\.Tag = 'PBI_REVIEW'") { $pbiReviewLines += $i }
+            }
+            $pbiReviewLines.Count | Should -Be 3 -Because '175 has exactly three PBI_REVIEW emitters today'
+            foreach ($start in $pbiReviewLines) {
+                $sav = $null
+                for ($j = $start; $j -lt [math]::Min($start + 12, $src175.Count); $j++) {
+                    if ($src175[$j] -match '\$rec\.Savings\s*=\s*([^;]+)') { $sav = $Matches[1].Trim(); break }
+                }
+                $sav | Should -Be '0' -Because "the PBI_REVIEW emitter at 175 line $($start + 1) must still book zero"
+            }
+            # And the behavioural half: a synthetic savings-bearing PBI_REVIEW stamp does NOT
+            # suppress 178, which is what the omission means in practice.
+            & $script:s178.Evaluate (New-Ppu178Ctx) (New-Ppu178Prior -Tag 'PBI_REVIEW' -Savings 200 -Sku 'PBI_PREMIUM_PER_USER') (New-Ppu178Tenant) |
+                Should -Not -BeNullOrEmpty
+        }
+
+        It 'Never tells a PPU + Pro co-holder to buy the Pro it already has' {
+            # The card-quality rule: a seat that already holds Power BI Pro is offered a
+            # RELEASE, not a purchase. 175 Path 3 claims the redundant Pro and NOT the PPU,
+            # so this co-hold reaches 178 by design and both its cards had to be reworded.
+            $ctx = New-Ppu178Ctx -SkuList @('POWER_BI_PRO', 'PBI_PREMIUM_PER_USER')
+            $shelf = & $script:s178.Evaluate $ctx @{} (New-Ppu178Tenant)
+            $shelf.Tag | Should -Be 'PBI_PPU_SHELFWARE'
+            $shelf.Text | Should -Match 'This account already holds a Power BI Pro license, which covers content on shared capacity\.'
+            $shelf.Text | Should -Not -Match 'If Power BI is still used occasionally'
+            $t = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-pro')) `
+                                  -WorkspaceMap @{ 'ws-pro' = (New-Ppu178Ws -Name 'Sales') }
+            $toPro = & $script:s178.Evaluate $ctx @{} $t
+            $toPro.Tag | Should -Be 'PBI_PPU_TO_PRO'
+            $toPro.Text | Should -Match 'the Power BI Pro license this account already holds'
+            $toPro.Text | Should -Not -Match 'could move to a Power BI Pro license'
+            # Money is untouched by the rewording: still the swap delta on both surfaces.
+            $toPro.Savings | Should -Be $script:delta178Annual
+            $shelf.Savings | Should -Be $script:ppu178Annual
+        }
+
+        It 'Reads a SUITE-supplied Power BI Pro as held too -- the disabled-plan-aware set' {
+            # EffectiveSkuSet is the disabled-plan-aware union, so a suite that really supplies
+            # Pro counts; the control below is the same fixture without it.
+            $ctx = New-Ppu178Ctx -SkuList @('PBI_PREMIUM_PER_USER')
+            [void]$ctx.EffectiveSkuSet.Add('POWER_BI_PRO')
+            (& $script:s178.Evaluate $ctx @{} (New-Ppu178Tenant)).Text |
+                Should -Match 'already holds a Power BI Pro license'
+            (& $script:s178.Evaluate (New-Ppu178Ctx) @{} (New-Ppu178Tenant)).Text |
+                Should -Match 'If Power BI is still used occasionally' -Because 'without a held Pro the buy-a-Pro alternative is the right one'
+        }
+
+        It 'Does NOT defer when 175 Path 3 claimed the standalone Pro instead of the PPU' {
+            # The designed co-fire: 175 says what the redundant Pro is worth, 178 says what
+            # the PPU itself is worth. Different euros on one seat.
+            $r = & $script:s178.Evaluate (New-Ppu178Ctx -SkuList @('POWER_BI_PRO', 'PBI_PREMIUM_PER_USER')) `
+                    (New-Ppu178Prior -Tag 'PBI_OVERLAP' -Savings 145.20 -Sku 'POWER_BI_PRO') (New-Ppu178Tenant)
+            $r | Should -Not -BeNullOrEmpty
+            $r.Metadata.FlaggedSkus | Should -Contain 'PBI_PREMIUM_PER_USER'
+        }
+
+        It 'Does NOT defer to a Savings-0 claim on the PPU -- a blocked prior is not a claim' {
+            # Keyed on PBI_OVERLAP, a tag that IS in the list and DOES book money on its live
+            # arms, so this proves the savings-awareness rather than the tag's absence.
+            $r = & $script:s178.Evaluate (New-Ppu178Ctx) (New-Ppu178Prior -Tag 'PBI_OVERLAP' -Savings 0 -Sku 'PBI_PREMIUM_PER_USER') (New-Ppu178Tenant)
+            $r | Should -Not -BeNullOrEmpty
+            $r.Savings | Should -Be $script:ppu178Annual -Because 'the alternative must stay fully live, not be demoted'
+        }
+    }
+
+    Context 'Verdict 1 -- PBI_PPU_SHELFWARE (no events in the collected window)' {
+        It 'Books the PPU annual price on a COMPLETE log, at Review, and stamps the SKU' {
+            $r = & $script:s178.Evaluate (New-Ppu178Ctx) @{} (New-Ppu178Tenant)
+            $r.Tag | Should -Be 'PBI_PPU_SHELFWARE'
+            $r.Tier | Should -Be 2
+            $r.Confidence | Should -Be 'Review'
+            $r.Savings | Should -Be $script:ppu178Annual
+            $r.Metadata.FlaggedSkus | Should -Be @('PBI_PREMIUM_PER_USER')
+            $r.Text | Should -Match 'No Power BI activity was recorded for this account in the last 27 days\.'
+            $r.Text | Should -Match "Potential annual savings: $($script:eur178t)$([regex]::Escape($script:ppu178Annual.ToString('N2')))\.$"
+            # Both options (095's convention): the rung below is named, with its price.
+            $r.Text | Should -Match 'a Power BI Pro license \('
+            $r.Text | Should -Match 'covers content on shared capacity'
+        }
+
+        It 'Books NOTHING on a truncated log, names what was read, and stamps no SKU' {
+            $r = & $script:s178.Evaluate (New-Ppu178Ctx) @{} (New-Ppu178Tenant -Complete $false)
+            $r.Tag | Should -Be 'PBI_PPU_SHELFWARE'
+            $r.Savings | Should -Be 0
+            ($null -eq $r.Metadata -or -not $r.Metadata.ContainsKey('FlaggedSkus')) | Should -BeTrue
+            $r.Text | Should -Match 'in the 12 days read before the collection was cut short'
+            $r.Text | Should -Match 'truncated, so absence of use cannot be confirmed'
+            $r.Text | Should -Not -Match 'Potential annual savings'
+            $r.Text | Should -Match "Annual cost: $($script:eur178t)"
+        }
+
+        It 'Books NOTHING when the completeness key is ABSENT -- unmeasured is not complete' {
+            $r = & $script:s178.Evaluate (New-Ppu178Ctx) @{} (New-Ppu178Tenant -OmitCompleteKey)
+            $r.Savings | Should -Be 0
+            $r.Text | Should -Not -Match 'Potential annual savings'
+        }
+
+        It 'Names the cut-short collection without a day count when not one whole day was read' {
+            $r = & $script:s178.Evaluate (New-Ppu178Ctx) @{} (New-Ppu178Tenant -Complete $false -DaysRead 0)
+            $r.Text | Should -Match 'cut short before a full day was read'
+            $r.Text | Should -Not -Match '0 days read'
+        }
+
+        It 'Prints the REAL collected window, never a hardcoded 27' {
+            $r = & $script:s178.Evaluate (New-Ppu178Ctx) @{} (New-Ppu178Tenant -Days 14)
+            $r.Text | Should -Match 'in the last 14 days'
+            $r.Text | Should -Not -Match 'in the last 27 days'
+        }
+
+        It 'Names the group when the PPU is group-assigned, and only that group' {
+            $ctx = New-Ppu178Ctx
+            $ctx.LicenseGroupsBySku = @{ 'PBI_PREMIUM_PER_USER' = @('PBI PPU Users'); 'SPE_E3' = @('All Staff E3') }
+            $r = & $script:s178.Evaluate $ctx @{} (New-Ppu178Tenant)
+            $r.Text | Should -Match 'PBI PPU Users'
+            $r.Text | Should -Not -Match 'All Staff E3' -Because 'the note is SKU-precise'
+        }
+    }
+
+    Context 'Verdict 2 -- justified, silently' {
+        It 'Emits NO card when a viewed workspace is a Premium Per User workspace' {
+            $t = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-ppu')) `
+                                  -WorkspaceMap @{ 'ws-ppu' = (New-Ppu178Ws -Name 'PPU Space' -Ppu) }
+            & $script:s178.Evaluate (New-Ppu178Ctx) @{} $t | Should -BeNullOrEmpty
+        }
+
+        It 'Emits NO card when an AUTHOR operation is in a Premium Per User workspace' {
+            $t = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity 'EditReport' -WorkspaceId 'ws-ppu')) `
+                                  -WorkspaceMap @{ 'ws-ppu' = (New-Ppu178Ws -Name 'PPU Space' -Ppu) }
+            & $script:s178.Evaluate (New-Ppu178Ctx) @{} $t | Should -BeNullOrEmpty
+        }
+
+        It 'MONEY GUARD: an OTHER-class operation in a PPU workspace justifies the seat too' {
+            # Analyze in Excel and dataset exploration are neither viewer nor author ops in the
+            # collector's vocabulary, and Microsoft's own PPU FAQ names exactly those as
+            # PPU-requiring. Reading only the viewer/author sets would book the swap delta on a
+            # seat that provably needs PPU -- this is the discriminator for reading the union.
+            foreach ($op in @('AnalyzeInExcel', 'ExploreDataset')) {
+                $t = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity $op -WorkspaceId 'ws-ppu')) `
+                                      -WorkspaceMap @{ 'ws-ppu' = (New-Ppu178Ws -Name 'PPU Space' -Ppu) }
+                & $script:s178.Evaluate (New-Ppu178Ctx) @{} $t | Should -BeNullOrEmpty -Because "$op in a PPU workspace is real PPU use"
+            }
+        }
+
+        It 'Justification survives a TRUNCATED log -- presence is the one claim a partial read supports' {
+            $t = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-ppu')) `
+                                  -WorkspaceMap @{ 'ws-ppu' = (New-Ppu178Ws -Name 'PPU Space' -Ppu) } -Complete $false
+            & $script:s178.Evaluate (New-Ppu178Ctx) @{} $t | Should -BeNullOrEmpty
+        }
+
+        It 'A FAILED attempt against a PPU workspace justifies nothing -- the collector drops it' {
+            # The IsSuccess gate lives in ConvertTo-PbiUserProfile (A7), before any workspace
+            # set is filled, so a refused view leaves no evidence at all: zero events, hence
+            # the shelfware verdict rather than a justification.
+            $t = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-ppu' -IsSuccess $false)) `
+                                  -WorkspaceMap @{ 'ws-ppu' = (New-Ppu178Ws -Name 'PPU Space' -Ppu) }
+            $r = & $script:s178.Evaluate (New-Ppu178Ctx) @{} $t
+            $r | Should -Not -BeNullOrEmpty
+            $r.Tag | Should -Be 'PBI_PPU_SHELFWARE'
+        }
+    }
+
+    Context 'Verdict 3 -- PBI_PPU_UNRESOLVED (an evidence gap, never a determination)' {
+        It 'Books nothing and states the gap when a touched workspace is not in the inventory' {
+            $t = New-Ppu178Tenant -Rows @(
+                    (New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-unknown')
+                    (New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-pro')
+                 ) -WorkspaceMap @{ 'ws-pro' = (New-Ppu178Ws -Name 'Sales') }
+            $r = & $script:s178.Evaluate (New-Ppu178Ctx) @{} $t
+            $r.Tag | Should -Be 'PBI_PPU_UNRESOLVED'
+            $r.Savings | Should -Be 0
+            $r.Confidence | Should -Be 'Review'
+            ($null -eq $r.Metadata -or -not $r.Metadata.ContainsKey('FlaggedSkus')) | Should -BeTrue
+            $r.Text | Should -Match 'One workspace is not in the tenant''s workspace inventory'
+            $r.Text | Should -Match 'cannot be assessed on this evidence'
+            $r.Text | Should -Not -Match 'Potential annual savings'
+        }
+
+        It 'Counts the unclassified workspaces and keeps the plural agreeing' {
+            $t = New-Ppu178Tenant -Rows @(
+                    (New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-a')
+                    (New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-b')
+                 ) -WorkspaceMap @{}
+            $r = & $script:s178.Evaluate (New-Ppu178Ctx) @{} $t
+            $r.Tag | Should -Be 'PBI_PPU_UNRESOLVED'
+            $r.Text | Should -Match '2 workspaces are not in the tenant''s workspace inventory'
+        }
+
+        It 'An UNRESOLVED-capacity workspace is the same class of ignorance as a missing one' {
+            $t = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-u')) `
+                                  -WorkspaceMap @{ 'ws-u' = (New-Ppu178Ws -Name 'Mystery' -Unresolved) }
+            $r = & $script:s178.Evaluate (New-Ppu178Ctx) @{} $t
+            $r.Tag | Should -Be 'PBI_PPU_UNRESOLVED'
+            $r.Savings | Should -Be 0
+        }
+
+        It 'Events with NO workspace id take the no-id wording and ask for the workspace list' {
+            $t = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity 'ViewReport'))
+            $r = & $script:s178.Evaluate (New-Ppu178Ctx) @{} $t
+            $r.Tag | Should -Be 'PBI_PPU_UNRESOLVED'
+            $r.Savings | Should -Be 0
+            $r.Text | Should -Match 'did not record which workspace the content came from'
+            $r.Text | Should -Match 'Checking in the Power BI admin portal which workspaces this account uses'
+            $r.Text | Should -Not -Match 'Confirming those workspaces' -Because 'there is no workspace list to point at'
+        }
+
+        It 'Carries no group note -- it proposes a check, not a license change' {
+            $ctx = New-Ppu178Ctx
+            $ctx.LicenseGroupsBySku = @{ 'PBI_PREMIUM_PER_USER' = @('PBI PPU Users') }
+            $t = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-x')) -WorkspaceMap @{}
+            $r = & $script:s178.Evaluate $ctx @{} $t
+            $r.Tag | Should -Be 'PBI_PPU_UNRESOLVED'
+            $r.Text | Should -Not -Match 'PBI PPU Users'
+        }
+    }
+
+    Context 'Verdict 4 -- PBI_PPU_TO_PRO (resolved, and no Premium Per User workspace)' {
+        It 'Books the PPU-to-Pro delta at Review on a complete log, and stamps the PPU' {
+            $t = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-pro')) `
+                                  -WorkspaceMap @{ 'ws-pro' = (New-Ppu178Ws -Name 'Sales') }
+            $r = & $script:s178.Evaluate (New-Ppu178Ctx) @{} $t
+            $r.Tag | Should -Be 'PBI_PPU_TO_PRO'
+            $r.Tier | Should -Be 2
+            # Review, never Medium: capacity mode is CURRENT while the events are up to 27
+            # days old (Sol, plan review 2026-09-02).
+            $r.Confidence | Should -Be 'Review'
+            $r.Savings | Should -Be $script:delta178Annual
+            $r.Savings | Should -BeLessThan $script:ppu178Annual -Because 'it is a swap delta, not a full reclaim'
+            $r.Metadata.FlaggedSkus | Should -Be @('PBI_PREMIUM_PER_USER')
+            $r.Text | Should -Match 'The one workspace this account used is not a Premium Per User workspace\.'
+            $r.Text | Should -Match 'Premium Per User is only required to work in Premium Per User workspaces\.'
+            $r.Text | Should -Match 'On shared capacity a Power BI Pro license is sufficient\.'
+            $r.Text | Should -Match "Potential annual savings: $($script:eur178t)$([regex]::Escape($script:delta178Annual.ToString('N2')))\.$"
+        }
+
+        It 'States the current-capacity-mode assumption on EVERY TO_PRO card' -ForEach @(
+            @{ Complete = $true }
+            @{ Complete = $false }
+        ) {
+            $t = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-pro')) `
+                                  -WorkspaceMap @{ 'ws-pro' = (New-Ppu178Ws -Name 'Sales') } -Complete $Complete
+            $r = & $script:s178.Evaluate (New-Ppu178Ctx) @{} $t
+            $r.Tag | Should -Be 'PBI_PPU_TO_PRO'
+            $r.Text | Should -Match 'This reading uses each workspace''s current capacity mode\.'
+        }
+
+        It 'Books NOTHING on a truncated log and retracts the workspace set' {
+            $t = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-pro')) `
+                                  -WorkspaceMap @{ 'ws-pro' = (New-Ppu178Ws -Name 'Sales') } -Complete $false
+            $r = & $script:s178.Evaluate (New-Ppu178Ctx) @{} $t
+            $r.Tag | Should -Be 'PBI_PPU_TO_PRO'
+            $r.Savings | Should -Be 0
+            ($null -eq $r.Metadata -or -not $r.Metadata.ContainsKey('FlaggedSkus')) | Should -BeTrue
+            $r.Text | Should -Match 'truncated, so the workspace set could not be confirmed'
+            $r.Text | Should -Not -Match 'Potential annual savings'
+        }
+
+        It 'Names the role: viewer, author, and neither' -ForEach @(
+            @{ Op = 'ViewReport'; Phrase = 'only viewed Power BI content' }
+            @{ Op = 'EditReport'; Phrase = 'worked in Power BI content' }
+            @{ Op = 'RefreshDataset'; Phrase = 'recorded Power BI activity' }
+        ) {
+            $t = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity $Op -WorkspaceId 'ws-pro')) `
+                                  -WorkspaceMap @{ 'ws-pro' = (New-Ppu178Ws -Name 'Sales') }
+            $r = & $script:s178.Evaluate (New-Ppu178Ctx) @{} $t
+            $r.Tag | Should -Be 'PBI_PPU_TO_PRO'
+            $r.Text | Should -Match ([regex]::Escape("This account $Phrase in the last 27 days."))
+        }
+
+        It 'Offers Fabric (Free) as a further step ONLY for a viewer whose every workspace qualifies' {
+            $free = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-f64')) `
+                                     -WorkspaceMap @{ 'ws-f64' = (New-Ppu178Ws -Name 'Finance' -Free) }
+            $rFree = & $script:s178.Evaluate (New-Ppu178Ctx) @{} $free
+            $rFree.Text | Should -Match 'A further step to Fabric \(Free\) is possible once each report''s semantic model is confirmed'
+            # Not booked: the free step is a further option, and the booked figure stays the
+            # Pro delta.
+            $rFree.Savings | Should -Be $script:delta178Annual
+
+            $mixed = New-Ppu178Tenant -Rows @(
+                        (New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-f64')
+                        (New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-pro')
+                     ) -WorkspaceMap @{ 'ws-f64' = (New-Ppu178Ws -Name 'Finance' -Free); 'ws-pro' = (New-Ppu178Ws -Name 'Sales') }
+            (& $script:s178.Evaluate (New-Ppu178Ctx) @{} $mixed).Text |
+                Should -Not -Match 'A further step to Fabric' -Because 'one non-qualifying workspace ends it'
+
+            $author = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity 'EditReport' -WorkspaceId 'ws-f64')) `
+                                       -WorkspaceMap @{ 'ws-f64' = (New-Ppu178Ws -Name 'Finance' -Free) }
+            (& $script:s178.Evaluate (New-Ppu178Ctx) @{} $author).Text |
+                Should -Not -Match 'A further step to Fabric' -Because 'free capacity buys free viewing, never free authoring'
+        }
+
+        It 'Adds the last-activity sentence from ctx.PbiLastActivityUtc, and omits it when blank' {
+            $t = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-pro')) `
+                                  -WorkspaceMap @{ 'ws-pro' = (New-Ppu178Ws -Name 'Sales') }
+            (& $script:s178.Evaluate (New-Ppu178Ctx -LastActivity '2026-08-20T10:00:00Z') @{} $t).Text |
+                Should -Match 'Last Power BI activity: 2026-08-20 \('
+            (& $script:s178.Evaluate (New-Ppu178Ctx) @{} $t).Text |
+                Should -Not -Match 'Last Power BI activity'
+        }
+
+        It 'Names the group holding the PPU on the downgrade card' {
+            $ctx = New-Ppu178Ctx
+            $ctx.LicenseGroupsBySku = @{ 'PBI_PREMIUM_PER_USER' = @('PBI PPU Users') }
+            $t = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-pro')) `
+                                  -WorkspaceMap @{ 'ws-pro' = (New-Ppu178Ws -Name 'Sales') }
+            (& $script:s178.Evaluate $ctx @{} $t).Text | Should -Match 'PBI PPU Users'
+        }
+    }
+
+    Context 'The add-on leg (PBI_PREMIUM_PER_USER_ADDON)' {
+        It 'Shelfware books the ADD-ON price, not a full PPU price, and words it as an add-on' {
+            # No Power BI Pro on the seat, so there is no Pro leg to add: the add-on's own
+            # price is the whole figure and the card states that the Pro underneath stays.
+            $r = & $script:s178.Evaluate (New-Ppu178Ctx -SkuList @('PBI_PREMIUM_PER_USER_ADDON')) @{} (New-Ppu178Tenant)
+            $r.Tag | Should -Be 'PBI_PPU_SHELFWARE'
+            $r.Savings | Should -Be $script:addon178Annual
+            $r.Savings | Should -Not -Be $script:ppu178Annual
+            $r.Metadata.FlaggedSkus | Should -Be @('PBI_PREMIUM_PER_USER_ADDON')
+            $r.Text | Should -Match 'removing it does not remove Power BI Pro'
+            $r.Text | Should -Not -Match 'Add-On license is still needed' -Because 'an add-on is not a license in its own right'
+        }
+
+        It 'The downgrade verdict books the ADD-ON price and says remove, never downgrade' {
+            $t = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-pro')) `
+                                  -WorkspaceMap @{ 'ws-pro' = (New-Ppu178Ws -Name 'Sales') }
+            $r = & $script:s178.Evaluate (New-Ppu178Ctx -SkuList @('POWER_BI_PRO', 'PBI_PREMIUM_PER_USER_ADDON')) @{} $t
+            $r.Tag | Should -Be 'PBI_PPU_TO_PRO'
+            $r.Savings | Should -Be $script:addon178Annual
+            $r.Text | Should -Match 'still needs the Premium Per User add-on, which can be removed while its Power BI Pro license stays'
+            $r.Text | Should -Not -Match 'could move to a Power BI Pro license' -Because 'there is no rung under the add-on'
+        }
+
+        It 'Books nothing on a truncated log, like the full-SKU leg' {
+            $t = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-pro')) `
+                                  -WorkspaceMap @{ 'ws-pro' = (New-Ppu178Ws -Name 'Sales') } -Complete $false
+            (& $script:s178.Evaluate (New-Ppu178Ctx -SkuList @('POWER_BI_PRO', 'PBI_PREMIUM_PER_USER_ADDON')) @{} $t).Savings |
+                Should -Be 0
+        }
+
+        It 'B3: zero events beside a STANDALONE Pro books Pro AND the add-on -- the whole idle stack' {
+            # The add-on exists only to layer Premium Per User features on a Power BI Pro
+            # licence, so a zero-event log makes the whole Power BI stack idle. 176 exits on
+            # the add-on spelling since B3, which is what makes this the single answer.
+            $ctx = New-Ppu178Ctx -SkuList @('POWER_BI_PRO', 'PBI_PREMIUM_PER_USER_ADDON')
+            $r = & $script:s178.Evaluate $ctx @{} (New-Ppu178Tenant)
+            $r.Tag | Should -Be 'PBI_PPU_SHELFWARE'
+            $r.Savings | Should -Be ([math]::Round(($script:pro178Monthly + $script:addon178Monthly) * 12, 2))
+            $r.Savings | Should -Not -Be $script:addon178Annual -Because 'the add-on alone was the under-booked figure B3 fixed'
+            @($r.Metadata.FlaggedSkus) | Should -Contain 'POWER_BI_PRO'
+            @($r.Metadata.FlaggedSkus) | Should -Contain 'PBI_PREMIUM_PER_USER_ADDON'
+            $r.Text | Should -Match 'Consider whether its Power BI Pro license and the Premium Per User add-on are still needed\.'
+            # Both options: the smaller step is named, and the retired sentence that said the
+            # Pro stays would now contradict the figure.
+            $r.Text | Should -Match 'Removing only the Premium Per User add-on and keeping the Power BI Pro license underneath it is the smaller step\.'
+            $r.Text | Should -Not -Match 'removing it does not remove Power BI Pro'
+        }
+
+        It 'B3: the swap verdict is UNCHANGED -- the Pro stays, so only the add-on is priced' {
+            $t = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-pro')) `
+                                  -WorkspaceMap @{ 'ws-pro' = (New-Ppu178Ws -Name 'Sales') }
+            $r = & $script:s178.Evaluate (New-Ppu178Ctx -SkuList @('POWER_BI_PRO', 'PBI_PREMIUM_PER_USER_ADDON')) @{} $t
+            $r.Tag | Should -Be 'PBI_PPU_TO_PRO'
+            $r.Savings | Should -Be $script:addon178Annual
+            @($r.Metadata.FlaggedSkus) | Should -Be @('PBI_PREMIUM_PER_USER_ADDON')
+            $r.Text | Should -Match 'which can be removed while its Power BI Pro license stays'
+        }
+
+        It 'B3: the Pro leg stands down where another owner has the same license' -ForEach @(
+            @{ Shape = 'a Pro-bearing E5 suite (240 owns it at High)'; SkuList = @('SPE_E5', 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER_ADDON'); Prior = @{} }
+            @{ Shape = 'a prior savings-bearing claim on the Pro'; SkuList = @('POWER_BI_PRO', 'PBI_PREMIUM_PER_USER_ADDON'); Prior = 'CLAIM' }
+            @{ Shape = 'a suite-supplied Pro that cannot be removed on its own'; SkuList = @('PBI_PREMIUM_PER_USER_ADDON'); Prior = @{} }
+        ) {
+            $prior = if ($Prior -eq 'CLAIM') { New-Ppu178Prior -Tag 'INACTIVE_ADDON' -Savings 145.20 -Sku 'POWER_BI_PRO' } else { @{} }
+            $ctx = New-Ppu178Ctx -SkuList $SkuList
+            if ($SkuList -notcontains 'POWER_BI_PRO') { [void]$ctx.EffectiveSkuSet.Add('POWER_BI_PRO') }
+            $r = & $script:s178.Evaluate $ctx $prior (New-Ppu178Tenant)
+            $r.Tag | Should -Be 'PBI_PPU_SHELFWARE'
+            $r.Savings | Should -Be $script:addon178Annual -Because "with $Shape the Pro's euros are not this card's to book"
+            @($r.Metadata.FlaggedSkus) | Should -Not -Contain 'POWER_BI_PRO'
+        }
+
+        It 'B3: 178 and 240 are exactly complementary on the Pro -- both read PbiProBearingSuites' {
+            # 240 fires only where a PbiProBearingSuites member is co-held, which is exactly
+            # the read that drops this file's Pro leg. Asserted against the catalogue rather
+            # than the source so a list change moves both sides together.
+            $suites = @($script:minimalSkuData.PbiProBearingSuites)
+            $suites.Count | Should -BeGreaterThan 0 -Because 'an empty list would make the guard vacuous'
+            $suites | Should -Contain 'SPE_E5'
+        }
+    }
+
+    Context 'B3 -- a full PPU beside the add-on prices BOTH' {
+        It 'Shelfware sums the full license and the add-on, stamps both, and names both once' {
+            $ctx = New-Ppu178Ctx -SkuList @('PBI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER_ADDON')
+            # A real co-holder pays for both, so the fixture's AnnualCost carries both. Without
+            # that the assertion below would sit ABOVE the fixture's own stack cost, and
+            # OutputWriter's cap-at-AnnualCost would silently trim the figure on a real run.
+            $ctx.AnnualCost = [math]::Round(($script:ppu178Monthly + $script:addon178Monthly) * 12, 2)
+            $r = & $script:s178.Evaluate $ctx @{} (New-Ppu178Tenant)
+            $r.Tag | Should -Be 'PBI_PPU_SHELFWARE'
+            $r.Savings | Should -Be ([math]::Round($script:ppu178Annual + $script:addon178Annual, 2))
+            $r.Savings | Should -Be $ctx.AnnualCost -Because 'a whole-stack removal is exactly the stack cost, so the savings cap cannot trim it'
+            $r.Savings | Should -BeGreaterThan $script:ppu178Annual -Because 'the add-on was unassessed money before B3'
+            @($r.Metadata.FlaggedSkus) | Should -Contain 'PBI_PREMIUM_PER_USER'
+            @($r.Metadata.FlaggedSkus) | Should -Contain 'PBI_PREMIUM_PER_USER_ADDON'
+            $r.Text | Should -Match 'Consider whether its Power BI Premium Per User license and the Premium Per User add-on are still needed\.'
+            @([regex]::Matches($r.Text, 'Premium Per User add-on')).Count | Should -Be 1 -Because 'the add-on is named once'
+        }
+
+        It 'The swap verdict adds the add-on price to the delta and says why' {
+            $t = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-pro')) `
+                                  -WorkspaceMap @{ 'ws-pro' = (New-Ppu178Ws -Name 'Sales') }
+            $ctx = New-Ppu178Ctx -SkuList @('PBI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER_ADDON')
+            $ctx.AnnualCost = [math]::Round(($script:ppu178Monthly + $script:addon178Monthly) * 12, 2)
+            $r = & $script:s178.Evaluate $ctx @{} $t
+            $r.Tag | Should -Be 'PBI_PPU_TO_PRO'
+            $r.Savings | Should -Be ([math]::Round($script:delta178Annual + $script:addon178Annual, 2))
+            $r.Savings | Should -BeLessThan $ctx.AnnualCost -Because 'it is a swap plus a removal, never the whole stack'
+            @($r.Metadata.FlaggedSkus) | Should -Contain 'PBI_PREMIUM_PER_USER_ADDON'
+            $r.Text | Should -Match 'The Premium Per User add-on layers the same Premium Per User features on a Power BI Pro license, so consider whether it is still needed\.'
+        }
+
+        It 'CONTROLS: the single-SKU legs are untouched' {
+            (& $script:s178.Evaluate (New-Ppu178Ctx) @{} (New-Ppu178Tenant)).Savings | Should -Be $script:ppu178Annual
+            (& $script:s178.Evaluate (New-Ppu178Ctx -SkuList @('PBI_PREMIUM_PER_USER_ADDON')) @{} (New-Ppu178Tenant)).Savings |
+                Should -Be $script:addon178Annual
+        }
+
+        It 'An UNPRICED add-on contributes nothing and is named as unpriced, on both verdicts' {
+            $original = $script:minimalSkuData.MonthlyPrices['PBI_PREMIUM_PER_USER_ADDON']
+            try {
+                $script:minimalSkuData.MonthlyPrices['PBI_PREMIUM_PER_USER_ADDON'] = 0
+                $ctx = New-Ppu178Ctx -SkuList @('PBI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER_ADDON')
+                $shelf = & $script:s178.Evaluate $ctx @{} (New-Ppu178Tenant)
+                $shelf.Savings | Should -Be $script:ppu178Annual -Because 'an unpriced leg contributes 0, never an invented figure'
+                @($shelf.Metadata.FlaggedSkus) | Should -Not -Contain 'PBI_PREMIUM_PER_USER_ADDON' -Because 'a claim with no euros must not suppress another finding'
+                $shelf.Text | Should -Match 'The Power BI Premium Per User Add-On is not in the current price list, so that cost is not included in the figure\.'
+                $shelf.Text | Should -Not -Match ([regex]::Escape("$script:eur178t" + '0.00'))
+                $t = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-pro')) `
+                                      -WorkspaceMap @{ 'ws-pro' = (New-Ppu178Ws -Name 'Sales') }
+                $toPro = & $script:s178.Evaluate $ctx @{} $t
+                $toPro.Savings | Should -Be $script:delta178Annual
+                $toPro.Text | Should -Match 'The Power BI Premium Per User Add-On is not in the current price list, so that cost is not included in the figure\.'
+                $toPro.Text | Should -Not -Match ([regex]::Escape("$script:eur178t" + '0.00'))
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['PBI_PREMIUM_PER_USER_ADDON'] = $original
+            }
+        }
+
+        It 'An invalid BASE swap books nothing even when the add-on is priced' {
+            # The add-on's euros ride a valid swap. A price list where Pro is not cheaper makes
+            # the swap unpriceable, and a positive figure there would price a move the card
+            # just said it cannot price.
+            $original = $script:minimalSkuData.MonthlyPrices['POWER_BI_PRO']
+            try {
+                $script:minimalSkuData.MonthlyPrices['POWER_BI_PRO'] = $script:ppu178Monthly
+                $t = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-pro')) `
+                                      -WorkspaceMap @{ 'ws-pro' = (New-Ppu178Ws -Name 'Sales') }
+                $r = & $script:s178.Evaluate (New-Ppu178Ctx -SkuList @('PBI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER_ADDON')) @{} $t
+                $r.Savings | Should -Be 0
+                $r.Text | Should -Match 'A Power BI Pro license is not cheaper than the current license'
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['POWER_BI_PRO'] = $original
+            }
+        }
+    }
+
+    Context 'B3 -- a personal workspace is an evidence gap, not a resolved non-PPU workspace' {
+        It 'A footprint that never left My workspace books nothing and says why' {
+            # B3 (Sol, HIGH): a personal workspace is never on dedicated capacity, so its map
+            # entry carries IsPpu false AND IsUnresolvedCapacity false -- which read here as a
+            # resolved workspace provably outside Premium Per User and booked the swap delta.
+            # MUTATION: drop the IsShared branch from the classification loop and this becomes
+            # a PBI_PPU_TO_PRO card booking the delta.
+            $t = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-my')) `
+                                  -WorkspaceMap @{ 'ws-my' = (New-Ppu178Ws -Name 'My workspace' -Personal) }
+            $r = & $script:s178.Evaluate (New-Ppu178Ctx) @{} $t
+            $r.Tag | Should -Be 'PBI_PPU_UNRESOLVED'
+            $r.Tier | Should -Be 2
+            $r.Confidence | Should -Be 'Review'
+            $r.Savings | Should -Be 0
+            ($null -eq $r.Metadata -or -not $r.Metadata.ContainsKey('FlaggedSkus')) | Should -BeTrue
+            $r.Text | Should -Match "This account's Power BI activity was only in its personal workspace, where Premium Per User features cannot be measured from the activity log\."
+            # The next step matches the gap: the workspace IS known, the feature use is not.
+            $r.Text | Should -Match 'Confirming with the account holder whether Premium Per User features are in use'
+            $r.Text | Should -Not -Match 'Confirming those workspaces in the Power BI admin portal'
+            $r.Text | Should -Not -Match 'cannot be assessed on this evidence' -Because 'the gap sentence already says it'
+        }
+
+        It 'Two personal workspaces keep the plural agreeing' {
+            $t = New-Ppu178Tenant -Rows @(
+                    (New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-my')
+                    (New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-my2')
+                 ) -WorkspaceMap @{
+                    'ws-my'  = (New-Ppu178Ws -Name 'My workspace' -Personal)
+                    'ws-my2' = (New-Ppu178Ws -Name 'Site workspace' -Personal)
+                 }
+            $r = & $script:s178.Evaluate (New-Ppu178Ctx) @{} $t
+            $r.Tag | Should -Be 'PBI_PPU_UNRESOLVED'
+            $r.Text | Should -Match 'was only in personal workspaces, where Premium Per User features cannot be measured'
+        }
+
+        It 'A blank or absent workspace TYPE reads as personal -- the collector''s own fail-closed rule' {
+            foreach ($ws in @(
+                @{ Name = 'Mystery'; CapacityId = ''; Sku = ''; CapacityState = ''; AllowsFreeViewers = $false; IsPpu = $false; IsTrial = $false; IsUnresolvedCapacity = $false; Type = ''; IsShared = $false }
+                @{ Name = 'Mystery'; CapacityId = ''; Sku = ''; CapacityState = ''; AllowsFreeViewers = $false; IsPpu = $false; IsTrial = $false; IsUnresolvedCapacity = $false }
+            )) {
+                $t = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-q')) -WorkspaceMap @{ 'ws-q' = $ws }
+                $r = & $script:s178.Evaluate (New-Ppu178Ctx) @{} $t
+                $r.Tag | Should -Be 'PBI_PPU_UNRESOLVED' -Because 'unknown must never be the reading that books a saving'
+                $r.Savings | Should -Be 0
+            }
+        }
+
+        It 'A personal workspace BESIDE a shared one still books the swap, counting only the shared ones' {
+            $t = New-Ppu178Tenant -Rows @(
+                    (New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-my')
+                    (New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-pro')
+                 ) -WorkspaceMap @{
+                    'ws-my'  = (New-Ppu178Ws -Name 'My workspace' -Personal)
+                    'ws-pro' = (New-Ppu178Ws -Name 'Sales')
+                 }
+            $r = & $script:s178.Evaluate (New-Ppu178Ctx) @{} $t
+            $r.Tag | Should -Be 'PBI_PPU_TO_PRO'
+            $r.Savings | Should -Be $script:delta178Annual
+            # The count names the SHARED workspaces, the only ones whose mode the log answers
+            # for -- without the qualifier the sentence would claim the personal one too.
+            $r.Text | Should -Match 'The one shared workspace this account used is not a Premium Per User workspace\.'
+            $r.Text | Should -Not -Match 'The one workspace this account used'
+        }
+
+        It 'An UNRESOLVED workspace outranks the personal gap -- the stronger ignorance wins' {
+            $t = New-Ppu178Tenant -Rows @(
+                    (New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-my')
+                    (New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-u')
+                 ) -WorkspaceMap @{
+                    'ws-my' = (New-Ppu178Ws -Name 'My workspace' -Personal)
+                    'ws-u'  = (New-Ppu178Ws -Name 'Mystery' -Unresolved)
+                 }
+            $r = & $script:s178.Evaluate (New-Ppu178Ctx) @{} $t
+            $r.Tag | Should -Be 'PBI_PPU_UNRESOLVED'
+            $r.Text | Should -Match 'One workspace is not in the tenant''s workspace inventory'
+            $r.Text | Should -Not -Match 'was only in its personal workspace'
+        }
+
+        It 'A Premium Per User workspace still justifies the seat when a personal one was also touched' {
+            $t = New-Ppu178Tenant -Rows @(
+                    (New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-my')
+                    (New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-ppu')
+                 ) -WorkspaceMap @{
+                    'ws-my'  = (New-Ppu178Ws -Name 'My workspace' -Personal)
+                    'ws-ppu' = (New-Ppu178Ws -Name 'PPU Space' -Ppu)
+                 }
+            & $script:s178.Evaluate (New-Ppu178Ctx) @{} $t | Should -BeNullOrEmpty
+        }
+
+        It 'A personal workspace ends the Fabric (Free) further step for a viewer' {
+            $t = New-Ppu178Tenant -Rows @(
+                    (New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-my')
+                    (New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-f64')
+                 ) -WorkspaceMap @{
+                    'ws-my'  = (New-Ppu178Ws -Name 'My workspace' -Personal)
+                    'ws-f64' = (New-Ppu178Ws -Name 'Finance' -Free)
+                 }
+            $r = & $script:s178.Evaluate (New-Ppu178Ctx) @{} $t
+            $r.Tag | Should -Be 'PBI_PPU_TO_PRO'
+            $r.Text | Should -Not -Match 'A further step to Fabric' -Because 'free consumption is a shared-capacity entitlement'
+        }
+    }
+
+    Context 'Price guards -- no invented figure, no EUR 0.00' {
+        # $script:minimalSkuData is the SAME hashtable Get-SkuMonthlyPrice reads from the
+        # module-scoped $script:SkuData, so mutating .MonthlyPrices here reaches the scenario
+        # (176's own technique). Every real PPU/Pro/add-on spelling is priced today, so this
+        # is the only way to reach the unpriced arms at all.
+        It 'The PPU has no price row: shelfware books nothing, names the gap, prints no EUR 0.00' {
+            $original = $script:minimalSkuData.MonthlyPrices['PBI_PREMIUM_PER_USER']
+            try {
+                $script:minimalSkuData.MonthlyPrices['PBI_PREMIUM_PER_USER'] = 0
+                $zeroEuro = [regex]::Escape("$script:eur178t" + '0.00')
+                $r = & $script:s178.Evaluate (New-Ppu178Ctx) @{} (New-Ppu178Tenant)
+                $r.Tag | Should -Be 'PBI_PPU_SHELFWARE'
+                $r.Savings | Should -Be 0
+                ($null -eq $r.Metadata -or -not $r.Metadata.ContainsKey('FlaggedSkus')) | Should -BeTrue
+                $r.Text | Should -Match 'Power BI Premium Per User is not in the current price list'
+                $r.Text | Should -Not -Match $zeroEuro
+                $r.Text | Should -Not -Match 'Potential annual savings'
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['PBI_PREMIUM_PER_USER'] = $original
+            }
+        }
+
+        It 'The PPU has no price row: the downgrade books nothing and prints no EUR 0.00' {
+            $original = $script:minimalSkuData.MonthlyPrices['PBI_PREMIUM_PER_USER']
+            try {
+                $script:minimalSkuData.MonthlyPrices['PBI_PREMIUM_PER_USER'] = 0
+                $t = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-pro')) `
+                                      -WorkspaceMap @{ 'ws-pro' = (New-Ppu178Ws -Name 'Sales') }
+                $r = & $script:s178.Evaluate (New-Ppu178Ctx) @{} $t
+                $r.Tag | Should -Be 'PBI_PPU_TO_PRO'
+                $r.Savings | Should -Be 0
+                ($null -eq $r.Metadata -or -not $r.Metadata.ContainsKey('FlaggedSkus')) | Should -BeTrue
+                $r.Text | Should -Match 'Power BI Premium Per User is not in the current price list'
+                $r.Text | Should -Not -Match ([regex]::Escape("$script:eur178t" + '0.00'))
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['PBI_PREMIUM_PER_USER'] = $original
+            }
+        }
+
+        It 'POWER_BI_PRO has no price row: the downgrade names the Pro gap, and shelfware drops the Pro figure' {
+            $original = $script:minimalSkuData.MonthlyPrices['POWER_BI_PRO']
+            try {
+                $script:minimalSkuData.MonthlyPrices['POWER_BI_PRO'] = 0
+                $t = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-pro')) `
+                                      -WorkspaceMap @{ 'ws-pro' = (New-Ppu178Ws -Name 'Sales') }
+                $toPro = & $script:s178.Evaluate (New-Ppu178Ctx) @{} $t
+                $toPro.Tag | Should -Be 'PBI_PPU_TO_PRO'
+                $toPro.Savings | Should -Be 0
+                $toPro.Text | Should -Match 'Power BI Pro is not in the current price list'
+                $toPro.Text | Should -Not -Match ([regex]::Escape("$script:eur178t" + '0.00'))
+                # The shelfware card still books the PPU (its own price is intact) but must not
+                # quote a EUR 0.00 monthly for the Pro alternative it names.
+                $shelf = & $script:s178.Evaluate (New-Ppu178Ctx) @{} (New-Ppu178Tenant)
+                $shelf.Savings | Should -Be $script:ppu178Annual
+                $shelf.Text | Should -Match 'a Power BI Pro license covers content on shared capacity'
+                $shelf.Text | Should -Not -Match ([regex]::Escape("$script:eur178t" + '0.00'))
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['POWER_BI_PRO'] = $original
+            }
+        }
+
+        It 'A price list where Pro is not cheaper books nothing and says so' {
+            # Reachable only by inversion, which today's list cannot produce -- so the guard
+            # has to be reached by moving the price, not by finding a SKU that inverts.
+            $original = $script:minimalSkuData.MonthlyPrices['POWER_BI_PRO']
+            try {
+                $script:minimalSkuData.MonthlyPrices['POWER_BI_PRO'] = $script:ppu178Monthly
+                $t = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-pro')) `
+                                      -WorkspaceMap @{ 'ws-pro' = (New-Ppu178Ws -Name 'Sales') }
+                $r = & $script:s178.Evaluate (New-Ppu178Ctx) @{} $t
+                $r.Tag | Should -Be 'PBI_PPU_TO_PRO'
+                $r.Savings | Should -Be 0
+                $r.Text | Should -Match 'A Power BI Pro license is not cheaper than the current license'
+                $r.Text | Should -Not -Match 'Potential annual savings'
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['POWER_BI_PRO'] = $original
+            }
+        }
+
+        It 'Every SKU this file prices has a real price row today' {
+            # If any of these ever loses its row the unpriced legs become reachable, and the
+            # money assertions above would silently start comparing zeros.
+            $script:ppu178Monthly   | Should -BeGreaterThan 0
+            $script:pro178Monthly   | Should -BeGreaterThan 0
+            $script:addon178Monthly | Should -BeGreaterThan 0
+        }
+
+        It 'The swap delta is strictly PPU minus Pro, derived from the live price list' {
+            $script:delta178Annual | Should -Be ([math]::Round(($script:ppu178Monthly - $script:pro178Monthly) * 12, 2))
+            $script:delta178Annual | Should -BeGreaterThan 0
+        }
+    }
+
+    Context 'Cross-scenario chains' {
+        It 'CHAINED: a PPU holder with no Office footprint gets 178s card and NOT 095s proxy' {
+            # The PR #152 receiver rule, proved end to end: 095 stands down for the PPU
+            # literals only because 178 accepts exactly that shape.
+            $ctx = New-Ppu178Ctx -SkuList @('PBI_PREMIUM_PER_USER')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false; $ctx.SPTotal = 0
+            $t = New-Ppu178Tenant
+            $results = @(Invoke-Scenarios -Scenarios @($script:s095b1, $script:s178) -Context $ctx -TenantContext $t)
+            @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }).Count | Should -Be 0
+            $ppu = $results | Where-Object { $_.Tag -eq 'PBI_PPU_SHELFWARE' } | Select-Object -First 1
+            $ppu | Should -Not -BeNullOrEmpty -Because 'the seat must be assessed by someone'
+            $ppu.Savings | Should -Be $script:ppu178Annual
+        }
+
+        It 'CHAINED: without the token 095 keeps the seat and 178 never runs (DependsOn)' {
+            $ctx = New-Ppu178Ctx -SkuList @('PBI_PREMIUM_PER_USER')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false; $ctx.SPTotal = 0
+            $t = New-Ppu178Tenant -OmitToken
+            $results = @(Invoke-Scenarios -Scenarios @($script:s095b1, $script:s178) -Context $ctx -TenantContext $t)
+            @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }).Count | Should -Be 1
+            @($results | Where-Object { $_.Tag -like 'PBI_PPU_*' }).Count | Should -Be 0
+        }
+
+        It 'CHAINED: PPU + standalone Pro -- 175 books the Pro, 178 books the PPU delta, no SKU claimed twice' {
+            $ctx = New-Ppu178Ctx -SkuList @('POWER_BI_PRO', 'PBI_PREMIUM_PER_USER')
+            $t = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-pro')) `
+                                  -WorkspaceMap @{ 'ws-pro' = (New-Ppu178Ws -Name 'Sales') }
+            $results = @(Invoke-Scenarios -Scenarios @($script:s175b1, $script:s178) -Context $ctx -TenantContext $t)
+            $overlap = $results | Where-Object { $_.Tag -eq 'PBI_OVERLAP' } | Select-Object -First 1
+            $toPro   = $results | Where-Object { $_.Tag -eq 'PBI_PPU_TO_PRO' } | Select-Object -First 1
+            $overlap | Should -Not -BeNullOrEmpty
+            $toPro   | Should -Not -BeNullOrEmpty
+            $overlap.Metadata.FlaggedSkus | Should -Be @('POWER_BI_PRO')
+            $toPro.Metadata.FlaggedSkus   | Should -Be @('PBI_PREMIUM_PER_USER')
+            # The whole-stack answer: drop the redundant Pro AND step the PPU down to Pro
+            # leaves one Pro seat, so the two figures sum to the PPU's own annual price.
+            ($overlap.Savings + $toPro.Savings) | Should -Be $script:ppu178Annual
+        }
+
+        It 'CHAINED: 175 Path 2 claims part of the PPU, and 178 books the RESIDUAL on a zero-event log' {
+            # B3 (Sol, HIGH). Path 2 (PPU + Pro from a suite) books full-PPU-minus-add-on and
+            # leaves the add-on's own price on the seat. On a complete zero-event log the WHOLE
+            # licence is removable, so 178 no longer defers -- it subtracts what Path 2 booked
+            # and books the rest (130's EXO_RIGHTSIZE idiom). MUTATION: restore the full defer
+            # and the seat is under-booked by exactly the add-on price.
+            $ctx = New-Ppu178Ctx -SkuList @('PBI_PREMIUM_PER_USER')
+            [void]$ctx.EffectiveSkuSet.Add('POWER_BI_PRO')
+            $results = @(Invoke-Scenarios -Scenarios @($script:s175b1, $script:s178) -Context $ctx -TenantContext (New-Ppu178Tenant))
+            $overlap = $results | Where-Object { $_.Tag -eq 'PBI_OVERLAP' } | Select-Object -First 1
+            $shelf   = $results | Where-Object { $_.Tag -eq 'PBI_PPU_SHELFWARE' } | Select-Object -First 1
+            $overlap | Should -Not -BeNullOrEmpty
+            $shelf   | Should -Not -BeNullOrEmpty
+            # The two figures partition the licence exactly: the swap Path 2 prices plus the
+            # add-on's own price IS the full PPU annual cost.
+            $shelf.Savings | Should -Be ([math]::Round($script:ppu178Annual - $overlap.Savings, 2))
+            $shelf.Savings | Should -Be $script:addon178Annual
+            ($overlap.Savings + $shelf.Savings) | Should -Be $script:ppu178Annual
+            $shelf.Text | Should -Match 'already carries the swap to the Premium Per User add-on for this license, so only the remainder is counted here'
+        }
+
+        It 'CHAINED: on a non-PPU-workspace verdict the residual is nil -- 175 already proposes more' {
+            # The same seat with shared-capacity activity: the swap to Pro is worth 104.40 and
+            # Path 2 has already claimed 147.60 of this licence, so there is nothing left. The
+            # card stays visible in the ZERO-FORK voice -- no booking voice, no stamp.
+            $ctx = New-Ppu178Ctx -SkuList @('PBI_PREMIUM_PER_USER')
+            [void]$ctx.EffectiveSkuSet.Add('POWER_BI_PRO')
+            $t = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-pro')) `
+                                  -WorkspaceMap @{ 'ws-pro' = (New-Ppu178Ws -Name 'Sales') }
+            $results = @(Invoke-Scenarios -Scenarios @($script:s175b1, $script:s178) -Context $ctx -TenantContext $t)
+            $overlap = $results | Where-Object { $_.Tag -eq 'PBI_OVERLAP' } | Select-Object -First 1
+            $toPro   = $results | Where-Object { $_.Tag -eq 'PBI_PPU_TO_PRO' } | Select-Object -First 1
+            $overlap.Savings | Should -BeGreaterThan $script:delta178Annual -Because 'that is what makes the residual nil'
+            $toPro | Should -Not -BeNullOrEmpty
+            $toPro.Savings | Should -Be 0
+            ($null -eq $toPro.Metadata -or -not $toPro.Metadata.ContainsKey('FlaggedSkus')) | Should -BeTrue
+            $toPro.Text | Should -Match 'already proposes a larger change for this seat, so no saving is counted here'
+            $toPro.Text | Should -Not -Match 'Potential annual savings' -Because 'a zero fork never speaks in the booking voice'
+        }
+
+        It 'CHAINED: the swap verdict books a POSITIVE residual when the co-held add-on lifts the delta' {
+            # The reachable middle of the residual: with the add-on co-held, the swap is worth
+            # the Pro delta PLUS the add-on's price, which exceeds what 175 Path 2 claimed --
+            # so the card books the difference and carries the residual disclosure, not the
+            # nil-residual zero fork.
+            $ctx = New-Ppu178Ctx -SkuList @('PBI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER_ADDON')
+            [void]$ctx.EffectiveSkuSet.Add('POWER_BI_PRO')
+            $t = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-pro')) `
+                                  -WorkspaceMap @{ 'ws-pro' = (New-Ppu178Ws -Name 'Sales') }
+            $results = @(Invoke-Scenarios -Scenarios @($script:s175b1, $script:s178) -Context $ctx -TenantContext $t)
+            $overlap = $results | Where-Object { $_.Tag -eq 'PBI_OVERLAP' } | Select-Object -First 1
+            $toPro   = $results | Where-Object { $_.Tag -eq 'PBI_PPU_TO_PRO' } | Select-Object -First 1
+            $overlap | Should -Not -BeNullOrEmpty
+            $toPro   | Should -Not -BeNullOrEmpty
+            $expected = [math]::Round($script:delta178Annual + $script:addon178Annual - $overlap.Savings, 2)
+            $expected | Should -BeGreaterThan 0 -Because 'this fixture exists to reach the positive-residual arm'
+            $toPro.Savings | Should -Be $expected
+            $toPro.Text | Should -Match 'already carries the swap to the Premium Per User add-on for this license, so only the remainder is counted here'
+            $toPro.Text | Should -Match 'Potential annual savings' -Because 'a positive residual IS booked, in the booking voice'
+            @($toPro.Metadata.FlaggedSkus) | Should -Contain 'PBI_PREMIUM_PER_USER'
+        }
+
+        It 'CONTROL: a standalone PPU with no 175 claim books its full figure' {
+            $shelf = & $script:s178.Evaluate (New-Ppu178Ctx) @{} (New-Ppu178Tenant)
+            $shelf.Savings | Should -Be $script:ppu178Annual
+            $shelf.Text | Should -Not -Match 'separate Power BI overlap assessment'
+            $t = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-pro')) `
+                                  -WorkspaceMap @{ 'ws-pro' = (New-Ppu178Ws -Name 'Sales') }
+            $toPro = & $script:s178.Evaluate (New-Ppu178Ctx) @{} $t
+            $toPro.Savings | Should -Be $script:delta178Annual
+            $toPro.Text | Should -Not -Match 'separate Power BI overlap assessment'
+        }
+
+        It 'CHAINED: 176 stands down on the PPU ADD-ON co-hold, and 178 prices the whole stack' {
+            # B3 (code-reviewer, HIGH, reproduced end to end): before this, a
+            # Pro + add-on holder with zero events got 176's "remove Pro" card (145.20) AND
+            # 178's add-on card, which says the Power BI Pro licence underneath stays -- two
+            # contradictory answers for one stack. MUTATION: drop the add-on spelling from
+            # 176's $ppuLiterals and two cards come back.
+            $ctx = New-Ppu178Ctx -SkuList @('POWER_BI_PRO', 'PBI_PREMIUM_PER_USER_ADDON')
+            $ctx.AnnualCost = [math]::Round(($script:pro178Monthly + $script:addon178Monthly) * 12, 2)
+            $results = @(Invoke-Scenarios -Scenarios @($script:s176b1, $script:s178) -Context $ctx -TenantContext (New-Ppu178Tenant))
+            @($results | Where-Object { $_.Tag -eq 'PBI_SHELFWARE' }).Count | Should -Be 0 -Because '176 owns the standalone Pro only where nothing PPU-shaped is held'
+            $r = $results | Where-Object { $_.Tag -eq 'PBI_PPU_SHELFWARE' } | Select-Object -First 1
+            $r | Should -Not -BeNullOrEmpty
+            $r.Savings | Should -Be $ctx.AnnualCost -Because 'the whole Power BI stack is idle, so Pro and the add-on are both removable'
+            @($r.Metadata.FlaggedSkus) | Should -Contain 'POWER_BI_PRO'
+            @($r.Metadata.FlaggedSkus) | Should -Contain 'PBI_PREMIUM_PER_USER_ADDON'
+        }
+
+        It 'DependsOn gate: skipped when PbiActivityData is not advertised, fires when it is' {
+            $ctx = New-Ppu178Ctx
+            @(Invoke-Scenarios -Scenarios @($script:s178) -Context $ctx -TenantContext (New-Ppu178Tenant -OmitToken)).Count | Should -Be 0
+            @(Invoke-Scenarios -Scenarios @($script:s178) -Context $ctx -TenantContext (New-Ppu178Tenant)).Count | Should -Be 1
+        }
+    }
+
+    Context 'Robustness and text hygiene' {
+        It 'A null tenant yields the Savings-0 shelfware card, never a throw' {
+            $r = & $script:s178.Evaluate (New-Ppu178Ctx) @{} $null
+            $r | Should -Not -BeNullOrEmpty
+            $r.Tag | Should -Be 'PBI_PPU_SHELFWARE'
+            $r.Savings | Should -Be 0
+        }
+
+        It 'A partial tenant context missing every Power BI key still returns a card' {
+            $r = & $script:s178.Evaluate (New-Ppu178Ctx) @{} @{}
+            $r.Tag | Should -Be 'PBI_PPU_SHELFWARE'
+            $r.Savings | Should -Be 0
+        }
+
+        It 'No card names a raw Power BI API operation or a raw partnumber' {
+            $texts = [System.Collections.Generic.List[string]]::new()
+            $texts.Add((& $script:s178.Evaluate (New-Ppu178Ctx) @{} (New-Ppu178Tenant)).Text)
+            $t1 = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-pro')) `
+                                   -WorkspaceMap @{ 'ws-pro' = (New-Ppu178Ws -Name 'Sales') }
+            $texts.Add((& $script:s178.Evaluate (New-Ppu178Ctx) @{} $t1).Text)
+            $t2 = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-x')) -WorkspaceMap @{}
+            $texts.Add((& $script:s178.Evaluate (New-Ppu178Ctx) @{} $t2).Text)
+            # B3's four new shapes: the co-hold on both verdicts, the whole-stack add-on leg
+            # and the personal-workspace gap. Each names a second licence, and the add-on's
+            # catalogue name is the one place a raw partnumber could have leaked.
+            $coCtx = New-Ppu178Ctx -SkuList @('PBI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER_ADDON')
+            $texts.Add((& $script:s178.Evaluate $coCtx @{} (New-Ppu178Tenant)).Text)
+            $texts.Add((& $script:s178.Evaluate $coCtx @{} $t1).Text)
+            $texts.Add((& $script:s178.Evaluate (New-Ppu178Ctx -SkuList @('POWER_BI_PRO', 'PBI_PREMIUM_PER_USER_ADDON')) @{} (New-Ppu178Tenant)).Text)
+            $t3 = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-my')) `
+                                   -WorkspaceMap @{ 'ws-my' = (New-Ppu178Ws -Name 'My workspace' -Personal) }
+            $texts.Add((& $script:s178.Evaluate (New-Ppu178Ctx) @{} $t3).Text)
+            @($texts).Count | Should -Be 7 -Because 'every shape this file can render is swept'
+            foreach ($txt in $texts) {
+                $txt | Should -Not -Match 'ViewReport|EditReport|activityevents|admin/groups'
+                $txt | Should -Not -Match 'PBI_PREMIUM_PER_USER|POWER_BI_PRO'
+                $txt | Should -Not -Match 'licence' -Because 'this codebase spells it license'
+            }
+        }
+
+        It 'Source file is pure ASCII with no BOM' {
+            $src = "$PSScriptRoot\..\scenarios\178-PowerBiPpuActivityReview.ps1"
+            Test-Path $src | Should -BeTrue
+            $bytes = [System.IO.File]::ReadAllBytes($src)
+            @($bytes | Where-Object { $_ -gt 127 }).Count | Should -Be 0
+            ($bytes[0] -eq 0xEF) | Should -BeFalse -Because 'scenario files carry no BOM'
+        }
+
+        It 'No string literal sentence exceeds the 40-token render budget' {
+            $src = "$PSScriptRoot\..\scenarios\178-PowerBiPpuActivityReview.ps1"
+            $tok = $null; $errs = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($src, [ref]$tok, [ref]$errs)
+            $errs.Count | Should -Be 0
+            $strKinds178 = @(
+                [System.Management.Automation.Language.TokenKind]::StringLiteral
+                [System.Management.Automation.Language.TokenKind]::StringExpandable
+                [System.Management.Automation.Language.TokenKind]::HereStringLiteral
+                [System.Management.Automation.Language.TokenKind]::HereStringExpandable
+            )
+            $strTokens = @($tok | Where-Object { $_.Kind -in $strKinds178 })
+            $strTokens.Count | Should -BeGreaterThan 10 -Because 'the scan must find the real string tokens'
+            foreach ($t in $strTokens) {
+                foreach ($s in @($t.Text -csplit '(?<=[.!?])\s+(?=[A-Z0-9])')) {
+                    $n = @($s -split '\s+' | Where-Object { $_ }).Count
+                    $n | Should -BeLessOrEqual 40 -Because "a sentence over 40 tokens renders as one oversized bullet: '$s'"
+                }
             }
         }
     }

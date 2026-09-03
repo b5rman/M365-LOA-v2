@@ -1,10 +1,90 @@
 # Changelog
 
-Current: **v0.9.202**
+Current: **v0.9.203**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.203 -- Premium Per User seats are right-sized from the Power BI activity log
+
+- **A new check reads what a Premium Per User seat actually did in Power BI.** Premium Per
+  User is the most expensive per-user Power BI license Microsoft sells. The audit now
+  classifies every account holding it, or its cheaper add-on, from the tenant's Power BI
+  activity log over a window of up to 27 days. There are three outcomes on the report: no
+  activity at all, activity that never touched a Premium Per User workspace, and activity
+  the audit could not place. An account with activity in a Premium Per User workspace gets
+  no card, because that is the whole test.
+- **What justifies the license is the workspace, not the role.** Content in a Premium Per
+  User workspace requires a Premium Per User license from everyone who opens it, so one
+  recorded event in such a workspace settles the question outright -- a passive view
+  included. The converse is what makes this a finding. Premium Per User features cannot run
+  in a shared-capacity workspace, and on Fabric F64 or higher and on Premium P capacity an
+  author needs only Power BI Pro while a view-only account needs only Fabric (Free). So an
+  account whose whole recorded footprint sits outside Premium Per User workspaces is offered
+  the step down to Power BI Pro, and the figure booked is that swap rather than the whole
+  license. A view-only account whose every workspace already qualifies is told Fabric (Free)
+  is a further step, once each report's semantic model is confirmed on that capacity. For
+  the add-on there is no cheaper rung below it, so the card offers removing it while the
+  Power BI Pro license underneath it stays.
+- **A seat with no recorded activity is a reclaim candidate, and names the smaller step
+  too.** Removing the license is the first option, and a Power BI Pro license the
+  alternative for content on shared capacity if Power BI is still used occasionally -- on a
+  seat that already holds Power BI Pro the card says so instead of offering to buy one. The
+  annual price of the license is booked, at Review confidence, only where the activity log
+  was read end to end. Where Microsoft's rate limit cut that read short the card stays
+  visible and books nothing: an unread page can carry the one event that justifies the seat.
+  And where the license is absent from the price list the card names that, rather than
+  printing a zero that would read as a license costing nothing.
+- **Where two Power BI licenses sit on one seat, one card prices both of them.** An account
+  can hold the full Premium Per User license and the cheaper add-on at the same time, and
+  the add-on then layers features the full license already carries -- so both verdicts name
+  it and both figures include its price. An account can also hold Power BI Pro beside the
+  add-on, and if nothing in Power BI was used at all the whole idle stack is removable: that
+  card prices Pro and the add-on together and offers keeping Pro and dropping only the
+  add-on as the smaller step. The Power BI Pro review that used to answer the Pro half of
+  that stack now stands down, so the reader gets one answer instead of two that contradict
+  each other. A license another finding already claims -- a Power BI Pro included in a
+  Microsoft 365 E5 suite, or one an earlier card already proposes removing -- is left to
+  that finding and never priced twice. Each price is read from the list on its own, and a
+  license with no list price is named as unpriced and contributes nothing to the figure.
+- **Where another Power BI finding already proposes part of the same change, only the
+  remainder is booked.** A Premium Per User license beside a Power BI Pro license supplied
+  by the account's suite already has its own finding, which prices swapping the full license
+  for the cheaper add-on. That leaves the add-on's price still on the seat. So where this
+  reading is the stronger one -- nothing in Power BI was used at all, and the whole license
+  is removable -- it books what the other card does not, and says on the card that the rest
+  is already proposed there. Where the other card already proposes the larger change, this
+  one keeps the finding visible and books nothing rather than counting the same euros twice.
+- **A personal workspace is a gap in the evidence, not a verdict.** Content in an account's
+  own My workspace never sits on shared capacity, and the activity log records which
+  workspace an operation touched but not which capability it used -- so whether Premium Per
+  User features were used there cannot be read from the log at all. An account whose whole
+  recorded footprint stayed in a personal workspace therefore books nothing and says that
+  the account holder is the one who can settle it. Where a personal workspace sits beside
+  shared ones, the step down to Power BI Pro is still offered and the card counts only the
+  shared workspaces it could actually check.
+- **Every reading says that workspace capacity mode was read as it stands today.** The log
+  records when the events happened; the workspace inventory records what each workspace is
+  now, and a workspace can have moved between the two. That is why the step down to Power BI
+  Pro is offered for confirmation rather than as a settled fact, even though the saving is
+  booked. And where a workspace the account used is missing from the tenant workspace
+  inventory, or sits on a capacity the Power BI admin API did not return, the card says so
+  and books nothing. The audit does not know that content sits outside Premium Per User; it
+  knows it could not check.
+- **Two existing Power BI reviews give way where the new one has better evidence.** The
+  generic shelfware check inferred Power BI use for a Premium Per User holder from Office
+  and SharePoint activity, which says nothing about Power BI itself. The license-only review
+  for a tenant that owns Power BI Premium capacity asked the reader to consider which
+  workspaces the account uses. Both questions are now answered from measured events, so
+  where the activity log was collected those two cards stand down in favour of the new one.
+  Where it was not collected, both stay exactly as before. The two checks that read a
+  license overlap rather than activity -- Premium Per User beside a suite-supplied Pro, and
+  beside a standalone Pro -- are unchanged, so an account holding both licenses keeps that
+  separate finding, which prices the redundant Power BI Pro, while this one prices the
+  Premium Per User license itself.
+- **Test coverage**: gated on 6729 tests across 30 Pester containers, measured
+  against the 6623 passing on the previous release.
 
 ### v0.9.202 -- Power BI evidence reaches the report, and consumers without a license are named
 

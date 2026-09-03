@@ -70,11 +70,19 @@
         $hasPbiPro = @($ctx.SkuList | Where-Object { $_ -eq 'POWER_BI_PRO' }).Count -gt 0
         if (-not $hasPbiPro) { return $null }
 
-        # PPU co-hold: 175 owns every Premium Per User question, and v1 never offers the free
-        # licence to a PPU holder (PPU workspaces require PPU for ALL their consumers, so
-        # "drop to Free" is the one answer that is certainly wrong there). PPU String ID per
-        # Learn is PBI_PREMIUM_PER_USER; the legacy repo literal is kept for compatibility.
-        $ppuLiterals = @('POWER_BI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER')
+        # PPU co-hold: 178-PowerBiPpuActivityReview owns every Premium Per User question on a
+        # measured run (175 owns the SKU-shaped ones), and v1 never offers the free licence to
+        # a PPU holder (PPU workspaces require PPU for ALL their consumers, so "drop to Free"
+        # is the one answer that is certainly wrong there). PPU String ID per Learn is
+        # PBI_PREMIUM_PER_USER; the legacy repo literal is kept for compatibility.
+        #
+        # THE ADD-ON SPELLING IS IN THE LIST (B3, reproduced end to end): a
+        # POWER_BI_PRO + PBI_PREMIUM_PER_USER_ADDON holder with zero events used to get this
+        # file's "remove Pro" card AND 178's add-on shelfware card, which says the Power BI
+        # Pro licence underneath stays -- two contradictory answers for one stack. 178's
+        # add-on leg is whole-stack aware and prices Pro alongside the add-on, so it is the
+        # one file that answers this shape.
+        $ppuLiterals = @('POWER_BI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER_ADDON')
         if (@($ctx.SkuList | Where-Object { $_ -in $ppuLiterals }).Count -gt 0) { return $null }
 
         # E5-family co-hold: 240-PowerBIProWaste (Priority 240) claims exactly these euros at

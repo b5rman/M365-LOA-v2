@@ -97,6 +97,12 @@ function Get-LoaTagDisplay {
         'PBI_VIEWER_FREE'      = 'Power BI Viewer on Capacity'
         'PBI_VIEWER_BLOCKED'   = 'Power BI Viewer Not Free-Eligible'
         'PBI_UNLICENSED_CONSUMER' = 'Power BI Unlicensed Consumer'
+        # B1 (178-PowerBiPpuActivityReview): the Premium Per User verdicts. Named apart from
+        # the Pro ones above -- a PPU seat is a different licence at a different price, and
+        # 'PBI PPU Overlap' (175) is a SKU overlap rather than an activity reading.
+        'PBI_PPU_SHELFWARE'    = 'Power BI PPU Unused'
+        'PBI_PPU_TO_PRO'       = 'Power BI PPU to Pro'
+        'PBI_PPU_UNRESOLVED'   = 'Power BI PPU Unclassified'
         'E5_VOICE'             = 'Inactive Audio Conferencing'
         'BUNDLE'               = 'Bundle Consolidation'
         'ARBITRAGE'            = 'E1 to Business Basic'
@@ -219,6 +225,9 @@ function Get-LoaTagDisplay {
         'WINDOWS_WASTE'='gold'; 'VISIO_SEEDED'='gold'; 'INTUNE_SHELFWARE'='gold'
         'SPO_PLAN_MISMATCH'='gold'; 'PBI_REVIEW'='gold'; 'E5_CONSOLIDATION'='gold'
         'PBI_SHELFWARE'='purple'; 'PBI_VIEWER_FREE'='purple'; 'PBI_VIEWER_BLOCKED'='gold'
+        # B1: the two money-bearing PPU verdicts share the Pro verdicts' right-sizing purple;
+        # the evidence-gap one shares PBI_VIEWER_BLOCKED's review gold.
+        'PBI_PPU_SHELFWARE'='purple'; 'PBI_PPU_TO_PRO'='purple'; 'PBI_PPU_UNRESOLVED'='gold'
         'USAGE_OBSERVATION'='gold'; 'NO_APP_CLIENT'='gold'; 'WEB_MOBILE_ONLY'='gold'
         'LOW_EXCHANGE'='gold'; 'LOW_TEAMS'='gold'; 'EXTERNAL_SHARING'='gold'
         'DUPLICATE_PERSON'='gold'
@@ -328,6 +337,9 @@ function Get-LoaTagDisplay {
         'PBI_PRO_WASTE'='savings'
         'PBI_SHELFWARE'='savings'
         'PBI_VIEWER_FREE'='savings'
+        # B1: both PPU money verdicts have their own RemediationActions.json savings package.
+        'PBI_PPU_SHELFWARE'='savings'
+        'PBI_PPU_TO_PRO'='savings'
         'PSTN_RIGHTSIZE'='savings'
         'REDUNDANT_ARCHIVE'='savings'
         'ROOM_EQUIPMENT'='savings'
@@ -396,6 +408,8 @@ function Get-LoaTagDisplay {
         'OVERLAPPING'='info'
         'PBI_REVIEW'='info'
         'PBI_VIEWER_BLOCKED'='info'
+        # B1: always Savings 0 -- an evidence gap, so Hygiene:true in RemediationActions.json.
+        'PBI_PPU_UNRESOLVED'='info'
         'PURVIEW_DLP_EXCLUDED'='info'
         'PURVIEW_DLP_OVERLAP'='info'
         'PURVIEW_DLP_SCOPE'='info'

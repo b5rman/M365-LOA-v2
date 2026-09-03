@@ -540,6 +540,14 @@ function Build-ExecutiveSummary {
     # whose euros booked under another primary still shows its true Power BI portion. A
     # PBI_SHELFWARE card booked at 0 (truncated log, or unpriced) contributes 0 by construction.
     & $addRow "Tier 2" "Power BI Pro Unused / Viewer on Capacity -> Fabric (Free)" (& $tagCount @('PBI_SHELFWARE','PBI_VIEWER_FREE')) (& $tagSliceSavings @('PBI_SHELFWARE','PBI_VIEWER_FREE')) ""
+    # B1 (178-PowerBiPpuActivityReview): its OWN row, not folded into the Pro row above --
+    # Premium Per User is a different licence at a different price (EUR 20.80/mo vs 12.10),
+    # and the two populations never overlap (176 exits on a PPU co-hold). Slice-based for
+    # the same reason as its neighbours, so a carrier whose euros booked under another
+    # primary still shows its true PPU portion. PBI_PPU_UNRESOLVED is deliberately absent:
+    # it is always Savings 0 (an evidence gap), and counting it here would inflate the user
+    # figure beside a money column it contributes nothing to.
+    & $addRow "Tier 2" "Power BI PPU Right-Sizing (unused, or no Premium Per User workspace used)" (& $tagCount @('PBI_PPU_SHELFWARE','PBI_PPU_TO_PRO')) (& $tagSliceSavings @('PBI_PPU_SHELFWARE','PBI_PPU_TO_PRO')) ""
     & $addRow "Tier 2" "Admin Review (admin account on paid productivity SKU)" (& $tagCount @('ADMIN_REVIEW')) (& $catSavings "Admin Review") ""
     & $addRow "Tier 2" "Forwarding Mailbox (forward-only or low-activity forwarding)" (& $tagCount @('FORWARDING_MAILBOX')) (& $catSavings "Forwarding Mailbox") ""
     & $addRow "Tier 2" "Non-Human Add-On (Copilot/Visio/PBI/Project on shared/room)" (& $tagCount @('NON_HUMAN_ADDON')) (& $catSavings "Non-Human Add-On") ""
@@ -872,6 +880,10 @@ function Build-ExecutiveSummary {
     & $addRow "Product" "Power BI Pro Unused (no activity recorded in the collected log)" (& $tagCount @('PBI_SHELFWARE')) "" ""
     & $addRow "Product" "Power BI Viewer on F64+/P capacity (Free if semantic model confirmed)" (& $tagCount @('PBI_VIEWER_FREE')) "" ""
     & $addRow "Product" "Power BI Viewer not Free-eligible (content not confirmed on F64+/P capacity)" (& $tagCount @('PBI_VIEWER_BLOCKED')) "" ""
+    # B1: count-only, like every row in this section (decision D7 above).
+    & $addRow "Product" "Power BI PPU Unused (no activity recorded in the collected log)" (& $tagCount @('PBI_PPU_SHELFWARE')) "" ""
+    & $addRow "Product" "Power BI PPU to Pro (no Premium Per User workspace used)" (& $tagCount @('PBI_PPU_TO_PRO')) "" ""
+    & $addRow "Product" "Power BI PPU unclassified (workspace capacity mode could not be read)" (& $tagCount @('PBI_PPU_UNRESOLVED')) "" ""
     & $addRow "Product" "Defender Add-On Overlap (redundant with suite)" (& $tagCount @('DEFENDER_OVERLAP')) "" ""
     & $addRow "Product" "Power BI Pro Overlap (included in E5)" (& $tagCount @('PBI_PRO_WASTE','PBI_OVERLAP')) "" ""
     & $addRow "Product" "Stale App Activation (activated, zero usage)" (& $tagCount @('STALE_ACTIVATION')) "" ""
@@ -1281,6 +1293,12 @@ function Export-OptimizationSummaryText {
     $pbiActivityUnused   = & $tagCount @('PBI_SHELFWARE')
     $pbiViewerFree       = & $tagCount @('PBI_VIEWER_FREE')
     $pbiViewerBlocked    = & $tagCount @('PBI_VIEWER_BLOCKED')
+    # B1 (178-PowerBiPpuActivityReview): the three Premium Per User verdicts, kept separate
+    # from the Pro ones above -- a different licence, a different price, and 176 exits on a
+    # PPU co-hold so the two populations never overlap.
+    $pbiPpuUnused        = & $tagCount @('PBI_PPU_SHELFWARE')
+    $pbiPpuToPro         = & $tagCount @('PBI_PPU_TO_PRO')
+    $pbiPpuUnresolved    = & $tagCount @('PBI_PPU_UNRESOLVED')
     $mailboxStorageWarn  = & $tagCount @('MAILBOX_STORAGE')
     $oneDriveStorageWarn = & $tagCount @('ONEDRIVE_STORAGE')
     $unlicensedWithData  = & $tagCount @('UNLICENSED_DATA','UNLICENSED_OD_DATA','INACTIVE_MAILBOX_FREE')
@@ -1444,6 +1462,9 @@ function Export-OptimizationSummaryText {
     $cpcReclaimCount          = & $tagCount   @('CPC_DORMANT','CPC_NEVER_SIGNED_IN','CPC_LOW_USAGE')
     # Task 6: .txt twin of the exec-CSV Tier-2 Power BI activity row above (:526-ish).
     $pbiActivitySav           = & $tagSliceSavings @('PBI_SHELFWARE','PBI_VIEWER_FREE')
+    # B1: .txt twin of the exec-CSV Tier-2 Power BI PPU row. Same two tags, same slices --
+    # PBI_PPU_UNRESOLVED is excluded on both surfaces (always Savings 0).
+    $pbiPpuSav                = & $tagSliceSavings @('PBI_PPU_SHELFWARE','PBI_PPU_TO_PRO')
     # Categories that previously had no displayed line item but DO contribute to the Tier subtotals.
     $neverSignedInSav         = & $catSavings "Never Signed In"
     $sharedMbxCandSav         = & $catSavings "Shared Mailbox Candidate"
@@ -1684,6 +1705,10 @@ function Export-OptimizationSummaryText {
     # most one rec per user so PBI_SHELFWARE/PBI_VIEWER_FREE are exclusive today and the plain
     # sum equals the union, but the two surfaces must never disagree if that ever changes.
     [void]$sb.AppendLine("    Power BI Pro unused / viewer on capacity         : $E$($pbiActivitySav.ToString('N2'))  ($(& $tagCount @('PBI_SHELFWARE','PBI_VIEWER_FREE')) users)")
+    # B1: union-safe count for the same reason as the row above -- 178 emits at most one rec
+    # per user so the two tags are exclusive today, but the two surfaces must never disagree
+    # if that ever changes.
+    [void]$sb.AppendLine("    Power BI PPU right-sizing (unused / no PPU work) : $E$($pbiPpuSav.ToString('N2'))  ($(& $tagCount @('PBI_PPU_SHELFWARE','PBI_PPU_TO_PRO')) users)")
     [void]$sb.AppendLine("    Admin review (admin on paid productivity SKU)     : $E$($adminReviewSav.ToString('N2'))  ($adminReviewCount users)")
     [void]$sb.AppendLine("    Forwarding mailbox                                : $E$($forwardingSav.ToString('N2'))  ($forwardingCount users)")
     [void]$sb.AppendLine("    Non-human add-on (Copilot/Visio/PBI/Project)      : $E$($nonHumanAddonSav.ToString('N2'))  ($nonHumanAddonCount users)")
@@ -1867,6 +1892,9 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  Power BI Pro unused (activity log) : $pbiActivityUnused <- no activity recorded in the collected log (up to 27 days)")
     [void]$sb.AppendLine("  Power BI viewer on capacity (Free) : $pbiViewerFree <- view-only, all viewed workspaces on qualifying F64+/P capacity, Free if the semantic model is confirmed")
     [void]$sb.AppendLine("  Power BI viewer not Free-eligible  : $pbiViewerBlocked <- view-only, content not confirmed on F64+/P capacity")
+    [void]$sb.AppendLine("  Power BI PPU unused (activity log) : $pbiPpuUnused <- Premium Per User assigned, no activity recorded in the collected log")
+    [void]$sb.AppendLine("  Power BI PPU to Pro                : $pbiPpuToPro <- activity recorded, but none of it in a Premium Per User workspace")
+    [void]$sb.AppendLine("  Power BI PPU unclassified          : $pbiPpuUnresolved <- a workspace it used could not be read from the inventory, so the license question stays open")
     [void]$sb.AppendLine("  Mailbox storage warnings     : $mailboxStorageWarn <- Plan 1/Plan 2 mailbox approaching storage limit")
     [void]$sb.AppendLine("  OneDrive storage warnings    : $oneDriveStorageWarn <- Business/E1 OneDrive approaching 1 TB limit")
     [void]$sb.AppendLine("  Unlicensed with data         : $unlicensedWithData <- unlicensed user with mailbox/OneDrive data at risk of deletion")
