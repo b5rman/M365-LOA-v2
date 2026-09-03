@@ -30,7 +30,11 @@ BeforeAll {
             [string]$PbiRole = 'Unmeasured',
             [string]$PbiEvents = '',
             [string]$PbiLast = '',
-            [string]$PbiClients = ''
+            [string]$PbiClients = '',
+            # Spec D item D3, CSV column 104. Defaults to 'Unknown' -- the class default and
+            # the value that changes nothing: only a determined 'No' beside a measured zero
+            # hides the activity block, so every pre-existing caller keeps the row it had.
+            [string]$PbiEntitled = 'Unknown'
         )
         [PSCustomObject][ordered]@{
             'User Principal Name'              = $Upn
@@ -71,6 +75,9 @@ BeforeAll {
             'Power BI Events'                  = $PbiEvents
             'Power BI Last Activity'           = $PbiLast
             'Power BI Clients'                 = $PbiClients
+            # Real CSV column 104 (spec D item D3), last in the shipped order. A LICENCE fact,
+            # not an activity one: 'Yes' | 'No' | 'Unknown'.
+            'Power BI Entitlement'             = $PbiEntitled
         }
     }
 
@@ -3888,11 +3895,14 @@ Describe 'M365-Heatmap.ps1 -- Power BI activity section in the user modal (PR A)
         # function, so the twin is pinned the same way. MUTATION: shorten any one read below.
         # .Contains, not -Match: nothing here needs a pattern, and a literal cannot go vacuous
         # through an unescaped metacharacter.
-        foreach ($prop in @('PbiRole', 'PbiEvents', 'PbiLast', 'PbiClients')) {
+        # PbiEntitled joined this sweep in spec D item D3 -- it is read exactly like the four
+        # above, and a shortened read would silently make the entitlement gate below always
+        # compare '' and never hide anything.
+        foreach ($prop in @('PbiRole', 'PbiEvents', 'PbiLast', 'PbiClients', 'PbiEntitled')) {
             $fn.Contains('String(u.' + $prop + ')') |
                 Should -BeTrue -Because "the section's own body must read u.$prop"
         }
-        foreach ($short in @('u.Role', 'u.Events', 'u.Last', 'u.Clients')) {
+        foreach ($short in @('u.Role', 'u.Events', 'u.Last', 'u.Clients', 'u.Entitled')) {
             $fn.Contains($short) | Should -BeFalse -Because "$short is the rename this guard exists to catch"
         }
         $html | Should -Match "if \(role === 'Viewer'\)\s*return 'view-only';"
@@ -3939,15 +3949,19 @@ Describe 'M365-Heatmap.ps1 -- Power BI activity section in the user modal (PR A)
         $html | Should -Match '"PbiClients":""'
     }
 
-    It 'Renders NO section and no error for a CSV that predates the four columns' {
+    It 'Renders NO section and no error for a CSV that predates the Power BI columns' {
         # StrictMode 2: a bare $r.'Power BI Role' read would THROW here, which is what the
         # property guard exists for. The run completing at all is half the assertion.
+        # Column 104 joined the exclusion in spec D item D3 -- a pre-PR-A CSV has none of the
+        # five, and its guard is the same property-existence test as the other four.
         $bare = @(New-HeatmapUserRow -Upn 'pbi4@c.com' -Name 'Pbi Four' -Category 'Dormant' -AllTags 'DORMANT' -Savings '100' -Cost '100' |
-            Select-Object -ExcludeProperty 'Power BI Role','Power BI Events','Power BI Last Activity','Power BI Clients')
+            Select-Object -ExcludeProperty 'Power BI Role','Power BI Events','Power BI Last Activity','Power BI Clients','Power BI Entitlement')
         @($bare[0].PSObject.Properties.Name) | Should -Not -Contain 'Power BI Role' -Because 'the fixture must really be a pre-PR-A row for this test to mean anything'
+        @($bare[0].PSObject.Properties.Name) | Should -Not -Contain 'Power BI Entitlement' -Because 'the same fixture must predate column 104 too'
         $html = Invoke-Heatmap -Rows $bare -Folder (Join-Path $TestDrive 'pbi-oldschema')
         $html | Should -Match '"PbiRole":""'
         $html | Should -Not -Match '"PbiRole":"Unmeasured"'
+        $html | Should -Match '"PbiEntitled":""'
         $html | Should -Match 'Pbi Four'
     }
 
@@ -3971,6 +3985,186 @@ Describe 'M365-Heatmap.ps1 -- Power BI activity section in the user modal (PR A)
         $iLic | Should -BeGreaterThan -1
         $iPbi | Should -BeGreaterThan $iLic
         $iRec | Should -BeGreaterThan $iPbi
+    }
+}
+
+# ============================================================
+# Spec D item D3 (owner read of a v0.9.207 card, 2026-09-03) -- the Power BI activity block
+# is gated on an ENTITLEMENT fact, not on the activity axis alone.
+#
+# The card the owner read was a shared mailbox on Business Premium. Business Premium bundles
+# no Power BI Pro, so the account holds no Power BI entitlement at all -- and the modal still
+# printed "Role: no activity recorded / Events recorded: 0" under it. That pair is what EVERY
+# non-holder in the tenant looks like; the block exists as evidence for the Power BI
+# scenarios, all of which are about Pro/PPU holders, so on a non-holder it is noise.
+#
+# WHY THE CONJUNCTION AND NOT THE ENTITLEMENT ALONE: 177-PowerBiUnlicensedConsumer accuses
+# exactly the population that holds no Power BI licence AND recorded events. Hiding on
+# 'No' alone would delete the evidence behind that card. So the hide needs BOTH a measured
+# absence and a determined 'No'.
+#
+# WHY 'Unknown' AND '' KEEP THE BLOCK: they are not determinations. 'Unknown' is the
+# catalogue's own answer for a paid SKU it has no row for (the 274 rule -- unknown never
+# lets a claim through, and here "hiding evidence" is the claim), and '' is a CSV predating
+# column 104. This mirrors the 'Unmeasured' return one line above it on the activity axis.
+#
+# RUN UNDER NODE against the SHIPPED function lifted out of the RENDERED page, because
+# "does this row paint a section" is a question only the executed early returns can answer:
+# every static-literal assertion in the Describe above would pass on a gate that was written
+# and never reached (the PR #116 class, and the reason the splice pins exist).
+# ============================================================
+Describe 'M365-Heatmap.ps1 -- Power BI block hides on a determined non-holder (spec D / D3, node)' -Skip:(-not $script:hasNode) {
+    BeforeAll {
+        $script:d3Html = Invoke-Heatmap -Rows @(
+            (New-HeatmapUserRow -Upn 'd3@c.com' -Name 'D Three' -Category 'Dormant' -AllTags 'DORMANT' -Savings '100' -Cost '100')
+        ) -Folder (Join-Path $TestDrive 'd3-pbi-gate')
+
+        # The three shipped functions the section needs, lifted by their own signatures so a
+        # rename fails here loudly rather than silently exercising a stale copy.
+        function script:Get-D3Js {
+            param([string]$Html)
+            $out = foreach ($p in @('function escHtml\(s\) \{[\s\S]*?\r?\n\}',
+                                    'function pbiRoleLabel\(role\) \{[\s\S]*?\r?\n\}',
+                                    'function pbiActivitySection\(u\) \{[\s\S]*?\r?\n\}')) {
+                $m = [regex]::Match($Html, $p)
+                if (-not $m.Success) { throw "could not lift '$p' out of the rendered HTML" }
+                $m.Value
+            }
+            return ($out -join "`n")
+        }
+
+        # Answers come back through a UTF-8 FILE, never a pipe: the section's markup carries
+        # non-ASCII in other states and a console-code-page decode would corrupt it (the A8
+        # harness's own lesson, recorded there).
+        function script:Invoke-D3Section {
+            param([hashtable]$User)
+            $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-d3-$([guid]::NewGuid().ToString('N')).js")
+            $res = "$tmp.json"
+            $lit = ($User | ConvertTo-Json -Compress)
+            $probe = @(
+                "var u = $lit;",
+                'var html = pbiActivitySection(u);',
+                ("require('fs').writeFileSync(" + ($res | ConvertTo-Json) + ", JSON.stringify(html), 'utf8');")
+            ) -join "`n"
+            $js = (Get-D3Js -Html $script:d3Html) + "`n" + $probe
+            try {
+                [System.IO.File]::WriteAllText($tmp, $js, (New-Object System.Text.UTF8Encoding $false))
+                $raw = (& node $tmp 2>&1 | Out-String)
+                if ($LASTEXITCODE -ne 0) { throw "node harness failed (exit $LASTEXITCODE):`n$raw" }
+                if (-not (Test-Path $res)) { throw "node harness wrote no result:`n$raw" }
+                return ([System.IO.File]::ReadAllText($res, [System.Text.Encoding]::UTF8) | ConvertFrom-Json)
+            } finally {
+                Remove-Item -Path $tmp -Force -ErrorAction SilentlyContinue
+                Remove-Item -Path $res -Force -ErrorAction SilentlyContinue
+            }
+        }
+        function script:New-D3User {
+            param([string]$Role, [string]$Events, [string]$Entitled)
+            return @{ PbiRole = $Role; PbiEvents = $Events; PbiLast = ''; PbiClients = ''; PbiEntitled = $Entitled }
+        }
+    }
+
+    It 'NON-VACUITY: the harness lifted a real function that really paints a section' {
+        # Without this every "returns ''" assertion below is indistinguishable from a harness
+        # that silently produced nothing at all.
+        $h = Invoke-D3Section -User (New-D3User -Role 'Viewer' -Events '12' -Entitled 'Yes')
+        $h | Should -Not -BeNullOrEmpty
+        $h | Should -BeLike '*Power BI activity*'
+        $h | Should -BeLike '*view-only*'
+    }
+
+    It 'HIDES on the owner-reported shape: measured absence AND a determined non-holder' {
+        (Invoke-D3Section -User (New-D3User -Role 'None' -Events '0' -Entitled 'No')) |
+            Should -BeExactly '' -Because 'a measured absence on an account holding no Power BI is not evidence for anything'
+    }
+
+    It 'RENDERS for a HOLDER with the same measured absence -- that pair is 176 shelfware evidence' {
+        $h = Invoke-D3Section -User (New-D3User -Role 'None' -Events '0' -Entitled 'Yes')
+        $h | Should -BeLike '*no activity recorded*'
+        $h | Should -BeLike '*Events recorded: 0*'
+    }
+
+    It 'RENDERS on an UNDETERMINED entitlement -- Unknown is not a reason to hide evidence' {
+        # An uncatalogued paid SKU. Hiding here would suppress evidence on the strength of a
+        # question nobody answered, which is the inverse of the rule this repo applies to
+        # every accusing gate.
+        (Invoke-D3Section -User (New-D3User -Role 'None' -Events '0' -Entitled 'Unknown')) |
+            Should -BeLike '*Power BI activity*'
+    }
+
+    It 'RENDERS on a CSV that predates column 104 -- back-compat, same reasoning' {
+        (Invoke-D3Section -User (New-D3User -Role 'None' -Events '0' -Entitled '')) |
+            Should -BeLike '*Power BI activity*'
+    }
+
+    It 'RENDERS whenever an event was recorded, even on a determined non-holder (177 population)' {
+        # This is the case that makes the gate a CONJUNCTION rather than an entitlement test:
+        # 177 accuses exactly the accounts with no Power BI licence and real activity, and its
+        # evidence must stay on the card.
+        $h = Invoke-D3Section -User (New-D3User -Role 'Viewer' -Events '3' -Entitled 'No')
+        $h | Should -BeLike '*view-only*'
+        $h | Should -BeLike '*Events recorded: 3*'
+    }
+
+    It 'MUTATION: without the entitlement term the owner-reported shape paints again' {
+        # Proves the added condition is load-bearing, through the same shipped chain -- and
+        # that the fix is the fix rather than a coincidence of the other two returns.
+        $js = Get-D3Js -Html $script:d3Html
+        $broken = $js.Replace("if (role === 'None' && ev === '0' && ent === 'No') return '';", '')
+        $broken | Should -Not -Be $js -Because 'the mutation must actually change the lifted source'
+        $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-d3-mut-$([guid]::NewGuid().ToString('N')).js")
+        $res = "$tmp.json"
+        try {
+            $probe = @(
+                "var u = { PbiRole: 'None', PbiEvents: '0', PbiLast: '', PbiClients: '', PbiEntitled: 'No' };",
+                'var html = pbiActivitySection(u);',
+                ("require('fs').writeFileSync(" + ($res | ConvertTo-Json) + ", JSON.stringify(html), 'utf8');")
+            ) -join "`n"
+            [System.IO.File]::WriteAllText($tmp, ($broken + "`n" + $probe), (New-Object System.Text.UTF8Encoding $false))
+            $raw = (& node $tmp 2>&1 | Out-String)
+            if ($LASTEXITCODE -ne 0) { throw "mutation harness failed (exit $LASTEXITCODE):`n$raw" }
+            $h = ([System.IO.File]::ReadAllText($res, [System.Text.Encoding]::UTF8) | ConvertFrom-Json)
+            $h | Should -BeLike '*no activity recorded*' -Because 'the pre-D3 behaviour must be reproducible, or the gate proves nothing'
+        } finally {
+            Remove-Item -Path $tmp -Force -ErrorAction SilentlyContinue
+            Remove-Item -Path $res -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'MUTATION: inverting the term to !== No hides the HOLDER instead' {
+        # The opposite error: a gate that hides exactly the population the block is for.
+        $js = Get-D3Js -Html $script:d3Html
+        $broken = $js.Replace("ent === 'No'", "ent !== 'No'")
+        $broken | Should -Not -Be $js
+        $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-d3-inv-$([guid]::NewGuid().ToString('N')).js")
+        $res = "$tmp.json"
+        try {
+            $probe = @(
+                "var u = { PbiRole: 'None', PbiEvents: '0', PbiLast: '', PbiClients: '', PbiEntitled: 'Yes' };",
+                'var html = pbiActivitySection(u);',
+                ("require('fs').writeFileSync(" + ($res | ConvertTo-Json) + ", JSON.stringify(html), 'utf8');")
+            ) -join "`n"
+            [System.IO.File]::WriteAllText($tmp, ($broken + "`n" + $probe), (New-Object System.Text.UTF8Encoding $false))
+            $raw = (& node $tmp 2>&1 | Out-String)
+            if ($LASTEXITCODE -ne 0) { throw "mutation harness failed (exit $LASTEXITCODE):`n$raw" }
+            $h = ([System.IO.File]::ReadAllText($res, [System.Text.Encoding]::UTF8) | ConvertFrom-Json)
+            $h | Should -BeExactly '' -Because 'the inverted gate must be observably wrong, which is what the Yes control above catches'
+        } finally {
+            Remove-Item -Path $tmp -Force -ErrorAction SilentlyContinue
+            Remove-Item -Path $res -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'The entitlement verdict reaches the embed, and only through the explicit field list' {
+        # SPLICE-PIN class: the gate can only work if the value is actually in the payload.
+        # $topUsers is an EXPLICIT Select-Object list, so a projection field not named there
+        # is silently dropped -- which would leave `ent` permanently '' and the gate inert.
+        $rows = @(New-HeatmapUserRow -Upn 'd3b@c.com' -Name 'D Three B' -Category 'Dormant' -AllTags 'DORMANT' `
+            -Savings '100' -Cost '100' -PbiRole 'None' -PbiEvents '0' -PbiEntitled 'No')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'd3-embed')
+        $html | Should -Match '"PbiEntitled":"No"' -Because 'the CSV value must survive the projection AND the explicit $topUsers list'
+        $src = Get-Content -LiteralPath $script:scriptPath -Raw
+        $src | Should -Match 'PbiRole, PbiEvents, PbiLast, PbiClients, PbiEntitled\)' -Because 'the field must be named in the explicit embed list or it never reaches the modal'
     }
 }
 

@@ -55308,12 +55308,31 @@ Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/
         It '025 NON_HUMAN_PREMIUM: the whole-account disclosure names its referent instead of pointing at a sentence' {
             # PR S6 moved the money sentence to the END, which put this disclosure BEFORE
             # it -- so the positional "This figure" now pointed at the wrong sentence.
+            #
+            # REBASELINED by spec D item D2 (2026-09-03). The CONTRACT is unchanged: the
+            # disclosure names its referent and starts its own rendered bullet. Only the
+            # sentence in FRONT of it moved -- this fixture is the RETAIN shape, where D2
+            # dropped the "consider switching ... instead." sentence (the sibling 020 card on
+            # the same row states that option first), so the disclosure now follows the lead.
+            # Asserting the terminal period generically, plus BOTH shapes' actual predecessor,
+            # keeps the real check (no glue) without pinning which sentence precedes it.
             $t = (Get-S6Rec025).Text
             $t | Should -Match 'The savings figure assumes'
             $t | Should -Not -Match 'This figure assumes' `
                 -Because 'a positional referent is wrong once the disclosure precedes the money sentence'
-            $t | Should -Match 'instead\.\s+The savings figure assumes' `
+            $t | Should -Match '\.\s+The savings figure assumes' `
                 -Because 'it must still start its own sentence, not glue onto the one before it'
+            $t | Should -Match 'productivity suites\.\s+The savings figure assumes' `
+                -Because 'on the retain shape the lead is what precedes it, D2 having dropped the option sentence'
+            # ... and the NON-retain shape still has "instead." in front of it, so the
+            # rebaseline above is not hiding a lost boundary on the other shape.
+            $solo = @(Invoke-Scenarios -Scenarios @($script:s6s025) `
+                -Context (& { $c = New-BaseUserContext
+                              $c.SkuList = @('SPE_E3', 'VISIOCLIENT')
+                              $c.IsSharedMailbox = $true; $c.MailboxType = 'SharedMailbox'
+                              $c.MailboxLocation = 'Cloud'; $c.MailboxSizeMB = 60000
+                              $c }) -TenantContext (New-TestTenantContext))[0]
+            $solo.Text | Should -Match 'instead\.\s+The savings figure assumes'
         }
     }
 

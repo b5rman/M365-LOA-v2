@@ -779,6 +779,15 @@ Describe 'M365-LOA-v08.ps1 stale-[UserContext]-class probe stays in step with th
         }
     }
 
+    It 'Includes the Power BI entitlement verdict (spec D item D3)' {
+        # Same failure mode, one field later: $ctx.PbiEntitlement is assigned in the per-user
+        # loop UNCONDITIONALLY -- outside the PbiActivityLoaded gate the four fields above sit
+        # in -- so a session holding the pre-D3 class throws on the FIRST user and every user
+        # after them, aborting the whole audit. That has happened twice in this repo's history
+        # (see the Classes.psm1 note), which is what this probe list exists for.
+        $script:probeList | Should -Contain 'PbiEntitlement'
+    }
+
     It 'Includes the per-SKU licensing-group map (A6)' {
         # Build-UserContext ASSIGNS ctx.LicenseGroupsBySku, so a long-lived session holding the
         # pre-A6 class throws "The property 'LicenseGroupsBySku' cannot be found on this
@@ -1378,6 +1387,15 @@ Describe 'A2/CR-244 -- only a COMPLETE Power BI activity log may assert a measur
         $body = @'
 using module '__REPO__\modules\Classes.psm1'
 $ErrorActionPreference = 'Stop'
+# Helpers + the catalogue are imported because the extracted REGION grew: spec D item D3
+# appended the entitlement fold (Test-SkuGrantsPowerBiPro) between the activity block and the
+# MDO marker below. The fold is not what THIS Describe tests -- it has its own harness in the
+# 'entitlement fold' Describe -- but a region that cannot run is a harness that reports a
+# defect it never found. The empty SkuList on a fresh [UserContext] happens to skip the
+# helper call today; leaving that as the reason the child works would make this evidence
+# depend on an accident.
+Import-Module "__REPO__\modules\Helpers.psm1" -Force -DisableNameChecking
+Initialize-SkuData -ScriptRoot '__REPO__' | Out-Null
 $src = [System.IO.File]::ReadAllText('__REPO__\M365-LOA-v08.ps1')
 $startMarker = '        # -- Power BI activity evidence (pre-computed, Stage 3f-bis) --'
 $endMarker   = '        # Shared mailbox domain validation for MDO'
@@ -1501,6 +1519,199 @@ $out['NotLoaded']        = Invoke-PbiBlock -upn 'present@c.com' -TenantContext (
         $ow = Get-Content "$PSScriptRoot\..\modules\OutputWriter.psm1" -Raw
         $ow | Should -Match "'None' with an event count of 0 means the activity log was read END TO"
         $ow | Should -Match 'PbiActivityComplete'
+    }
+}
+
+Describe 'Spec D / D3 -- the Power BI entitlement fold (row-level Yes / Unknown / No)' {
+    <#
+    Spec D item D3. The dashboards hide the Power BI activity block on the CONJUNCTION of a
+    measured absence and a DETERMINED non-holder, so the value of the third state is the
+    whole point: an 'Unknown' that folded to 'No' would silently delete evidence on an
+    uncatalogued SKU, and a 'No' that folded to 'Unknown' would leave the owner-reported
+    noise on every non-holder card.
+
+    THE FOLD IS TOP-LEVEL SCRIPT CODE in M365-LOA-v08.ps1 -- a file needing a live Graph/EXO
+    connection and a file-scope `using module` -- so it is EXTRACTED FROM THE SOURCE and run
+    in a child pwsh against a real [UserContext], the same technique (and the same reasoning)
+    as the A2/CR-244 Describe above: a retyped copy would prove nothing about what ships.
+    This way DROPPING the 'Unknown' arm reds the assertion below rather than passing on a
+    copy that still has it.
+
+    The catalogue is the REAL one. Every SKU below was chosen by first asking Helpers'
+    Test-SkuGrantsPowerBiPro what it answers for that spelling, so a catalogue change that
+    moved a spelling between states fails the non-vacuity It rather than silently making the
+    other assertions test one state three times.
+    #>
+    BeforeAll {
+        $repo = (Resolve-Path "$PSScriptRoot\..").Path
+        $child = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-d3-fold-$([guid]::NewGuid().ToString('N')).ps1")
+        $childOut = "$child.json"
+        $body = @'
+using module '__REPO__\modules\Classes.psm1'
+$ErrorActionPreference = 'Stop'
+Import-Module "__REPO__\modules\Helpers.psm1" -Force -DisableNameChecking
+$catalogue = Initialize-SkuData -ScriptRoot '__REPO__'
+$src = [System.IO.File]::ReadAllText('__REPO__\M365-LOA-v08.ps1')
+# Its OWN markers, so this harness reads the fold and not the activity block above it --
+# which is also what makes the extraction failure loud rather than silently over-broad.
+$startMarker = '        # -- Power BI ENTITLEMENT (row-level three-state verdict) --'
+$endMarker   = '        # Shared mailbox domain validation for MDO'
+$s = $src.IndexOf($startMarker)
+$e = $src.IndexOf($endMarker)
+if ($s -lt 0 -or $e -le $s) { throw "fold markers not found (s=$s e=$e)" }
+$sb = [scriptblock]::Create($src.Substring($s, $e - $s))
+
+function Invoke-PbiFold {
+    param([string[]]$Skus)
+    # Dot-sourced so $ctx / $TenantContext are the block's own variables, exactly as they are
+    # inside the orchestrator's per-user loop.
+    $ctx = [UserContext]::new()
+    $ctx.SkuList = $Skus
+    $TenantContext = @{ SkuData = $catalogue }
+    . $sb
+    return $ctx.PbiEntitlement
+}
+
+# WHAT THE HELPER ANSWERS for each spelling, recorded from the real catalogue in the same
+# child, so the parent can prove each fixture is the state it is named for.
+$verdicts = [ordered]@{}
+foreach ($s in @('POWER_BI_PRO', 'SPB', 'ENTERPRISEPREMIUM_GOV', 'ENTERPRISEPREMIUM', 'PBI_PREMIUM_PER_USER_ADDON')) {
+    $verdicts[$s] = (Test-SkuGrantsPowerBiPro -Sku $s -SkuData $catalogue)
+}
+
+$out = [ordered]@{}
+$out['Verdicts']      = $verdicts
+$out['Unlicensed']    = Invoke-PbiFold -Skus @()
+$out['NullList']      = Invoke-PbiFold -Skus $null
+$out['BlankEntry']    = Invoke-PbiFold -Skus @('', '   ')
+$out['ProOnly']       = Invoke-PbiFold -Skus @('POWER_BI_PRO')
+$out['NoOnly']        = Invoke-PbiFold -Skus @('SPB')
+$out['UnknownOnly']   = Invoke-PbiFold -Skus @('ENTERPRISEPREMIUM_GOV')
+$out['YesBeatsNo']    = Invoke-PbiFold -Skus @('SPB', 'POWER_BI_PRO')
+$out['YesBeatsUnk']   = Invoke-PbiFold -Skus @('ENTERPRISEPREMIUM_GOV', 'POWER_BI_PRO')
+$out['YesFirstThenUnk'] = Invoke-PbiFold -Skus @('POWER_BI_PRO', 'ENTERPRISEPREMIUM_GOV')
+$out['UnkBeatsNo']    = Invoke-PbiFold -Skus @('SPB', 'ENTERPRISEPREMIUM_GOV')
+$out['UnkFirstThenNo'] = Invoke-PbiFold -Skus @('ENTERPRISEPREMIUM_GOV', 'SPB')
+# The step-up add-on: 'Yes' only in the company of a real Pro-bearing licence, which is why
+# the fold threads -SkuList through. Alone it is undiagnosable, hence 'Unknown'.
+$out['AddonAlone']    = Invoke-PbiFold -Skus @('PBI_PREMIUM_PER_USER_ADDON')
+$out['AddonWithBase'] = Invoke-PbiFold -Skus @('PBI_PREMIUM_PER_USER_ADDON', 'POWER_BI_PRO')
+# LAST, and inside its own scope so the stub cannot reach the real-helper probes above: a
+# verdict outside the documented three states must land on Unknown (the harmless side),
+# never on the 'No' that makes both dashboards hide evidence. PowerShell resolves a function
+# call up the CALLER's scope chain, so a copy declared here wins inside Invoke-PbiFold.
+$out['OffContractVerdict'] = & {
+    function Test-SkuGrantsPowerBiPro { param($Sku, $SkuData, $SkuList) return 'Indeterminate' }
+    Invoke-PbiFold -Skus @('SPB')
+}
+[System.IO.File]::WriteAllText('__OUT__', ($out | ConvertTo-Json -Compress -Depth 5), (New-Object System.Text.UTF8Encoding $false))
+'@
+        $body = $body.Replace('__REPO__', $repo).Replace('__OUT__', $childOut)
+        try {
+            [System.IO.File]::WriteAllText($child, $body, (New-Object System.Text.UTF8Encoding $false))
+            $raw = (& pwsh -NoProfile -File $child 2>&1 | Out-String)
+            if ($LASTEXITCODE -ne 0) { throw "entitlement-fold child failed (exit $LASTEXITCODE):`n$raw" }
+            if (-not (Test-Path $childOut)) { throw "entitlement-fold child wrote no JSON:`n$raw" }
+            $script:d3Fold = ([System.IO.File]::ReadAllText($childOut, [System.Text.Encoding]::UTF8) | ConvertFrom-Json)
+        } finally {
+            Remove-Item -Path $child -Force -ErrorAction SilentlyContinue
+            Remove-Item -Path $childOut -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'Extracted and ran the real fold (guards the harness itself, not just its verdicts)' {
+        $script:d3Fold | Should -Not -BeNullOrEmpty
+        foreach ($k in @('Unlicensed', 'ProOnly', 'NoOnly', 'UnknownOnly', 'YesBeatsNo', 'UnkBeatsNo', 'AddonAlone')) {
+            $script:d3Fold.PSObject.Properties.Name | Should -Contain $k
+        }
+    }
+
+    It 'NON-VACUITY: each fixture SKU really is the state it is named for, per the live catalogue' {
+        # Without this the three-state assertions below could all be testing one state.
+        $script:d3Fold.Verdicts.POWER_BI_PRO          | Should -Be 'Yes'
+        $script:d3Fold.Verdicts.SPB                   | Should -Be 'No'
+        $script:d3Fold.Verdicts.ENTERPRISEPREMIUM_GOV | Should -Be 'Unknown'
+    }
+
+    It 'A single Pro-bearing licence folds to Yes' {
+        $script:d3Fold.ProOnly | Should -Be 'Yes'
+    }
+
+    It 'A stack the catalogue answers "no" for folds to No -- a determination, which the dashboards act on' {
+        $script:d3Fold.NoOnly | Should -Be 'No'
+    }
+
+    It 'An uncatalogued paid SKU folds to Unknown, never to No' {
+        # THE STATE THAT MATTERS. 'No' makes the dashboards hide the activity block, so
+        # reading a missing catalogue row as 'No' would suppress evidence on the strength of
+        # a question nobody answered -- the 274 rule, applied to a suppression instead of an
+        # accusation. MUTATION: delete the $_pbiEntUnknown arm and this reds.
+        $script:d3Fold.UnknownOnly | Should -Be 'Unknown'
+    }
+
+    It 'Any Yes wins, whatever else the account holds and in either order' {
+        # One Pro-bearing licence entitles the account; nothing co-held can take that away.
+        $script:d3Fold.YesBeatsNo      | Should -Be 'Yes'
+        $script:d3Fold.YesBeatsUnk     | Should -Be 'Yes'
+        $script:d3Fold.YesFirstThenUnk | Should -Be 'Yes' -Because 'the early break must not depend on position'
+    }
+
+    It 'Unknown outranks No, in either order' {
+        # A stack that is part-determined and part-unanswerable is unanswerable: the 'No' half
+        # says nothing about the SKU the catalogue could not read.
+        $script:d3Fold.UnkBeatsNo      | Should -Be 'Unknown'
+        $script:d3Fold.UnkFirstThenNo  | Should -Be 'Unknown' -Because 'a later No must not overwrite an earlier Unknown'
+    }
+
+    It 'An unlicensed account folds to No -- it holds nothing, which IS a determined absence' {
+        # Deliberately NOT 'Unknown': there is no unanswerable SKU here, and the block on an
+        # unlicensed row would be pure noise. Three shapes of "no usable SKU" all land there.
+        $script:d3Fold.Unlicensed | Should -Be 'No'
+        $script:d3Fold.NullList   | Should -Be 'No' -Because 'a null SkuList must not throw or read as unknown'
+        $script:d3Fold.BlankEntry | Should -Be 'No' -Because 'blank entries are filtered before the helper ever sees them'
+    }
+
+    It 'The PPU step-up add-on is answered with the rest of the stack, not alone' {
+        # This is why the fold threads -SkuList into the helper. Held alone the add-on grants
+        # nothing and is undiagnosable; beside a real Pro licence it is a Yes.
+        $script:d3Fold.AddonAlone    | Should -Be 'Unknown'
+        $script:d3Fold.AddonWithBase | Should -Be 'Yes'
+    }
+
+    It 'A verdict outside the helper''s three documented states lands on Unknown, not No' {
+        # 'No' is the one answer both dashboards ACT on (they hide the activity block), so it
+        # is the one the fold states explicitly -- hence `-ne 'No'` on the second arm rather
+        # than `-eq 'Unknown'`. Unreachable through the real helper today, which is precisely
+        # why the fold must not rely on that: a fourth state added later would otherwise be
+        # read as a determination nobody made, and would silently suppress evidence.
+        #
+        # Exercised by SHADOWING the helper inside its own scope in the child, so this is a
+        # real behavioural check rather than a source pin. MUTATION: change the fold's second
+        # arm back to `-eq 'Unknown'` and this reds while every other It here stays green.
+        $script:d3Fold.OffContractVerdict | Should -Be 'Unknown'
+    }
+
+    It 'The fold is OUTSIDE the activity-log gate -- entitlement is not an activity question' {
+        # Source-shape pin: the four activity fields are stamped inside
+        # `if ($TenantContext.PbiActivityLoaded)`, and the whole point of the entitlement
+        # verdict is that it answers on a -SkipPbiActivity run too. The harness above proves
+        # it (its tenant carries no PbiActivityLoaded key at all and the fold still answers),
+        # and this states the structural reason so a future edit cannot quietly move it in.
+        $foldIdx = $script:orchestratorSource.IndexOf('# -- Power BI ENTITLEMENT (row-level three-state verdict) --')
+        $gateIdx = $script:orchestratorSource.IndexOf('if ($TenantContext.PbiActivityLoaded) {')
+        $mdoIdx  = $script:orchestratorSource.IndexOf('# Shared mailbox domain validation for MDO')
+        $gateIdx | Should -BeGreaterThan 0
+        $foldIdx | Should -BeGreaterThan $gateIdx -Because 'the fold follows the activity block'
+        $mdoIdx  | Should -BeGreaterThan $foldIdx
+        # Nothing between the fold marker and the MDO marker may re-open the activity gate.
+        # COMMENT LINES STRIPPED (the repo's source-scan idiom): the block's own comment
+        # explains why it sits outside that gate and names it, so an unstripped scan would
+        # fail on the documentation of the very property it is asserting.
+        $region = $script:orchestratorSource.Substring($foldIdx, $mdoIdx - $foldIdx)
+        $regionCode = (($region -split '\r?\n') | Where-Object { -not $_.TrimStart().StartsWith('#') }) -join "`n"
+        $regionCode.Trim().Length | Should -BeGreaterThan 100 -Because 'non-vacuity: the comment strip must not have eaten the whole block'
+        $regionCode | Should -Not -Match 'PbiActivityLoaded' -Because 'the entitlement verdict must answer on a -SkipPbiActivity run'
+        $regionCode | Should -Match 'Test-SkuGrantsPowerBiPro' -Because '177 and the CSV column must agree on what a spelling means'
     }
 }
 

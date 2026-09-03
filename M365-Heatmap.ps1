@@ -379,6 +379,12 @@ $userData = foreach ($r in $assessableRows) {
         PbiEvents  = if ($r.PSObject.Properties['Power BI Events'] -and -not [string]::IsNullOrWhiteSpace([string]$r.'Power BI Events')) { "$($r.'Power BI Events')" } else { '' }
         PbiLast    = if ($r.PSObject.Properties['Power BI Last Activity'] -and $r.'Power BI Last Activity') { $r.'Power BI Last Activity' } else { '' }
         PbiClients = if ($r.PSObject.Properties['Power BI Clients'] -and $r.'Power BI Clients') { $r.'Power BI Clients' } else { '' }
+        # CSV column 104 (spec D item D3): does the ACCOUNT hold Power BI Pro rights --
+        # 'Yes' | 'No' | 'Unknown'. Property-guarded like the four above (a pre-D3 CSV has no
+        # such column and StrictMode 2 would throw on a bare read). This is a LICENCE fact,
+        # and it is the one that makes a measured absence mean something: 'None' with 0 events
+        # is evidence about a Pro HOLDER and noise about an account holding no Power BI.
+        PbiEntitled = if ($r.PSObject.Properties['Power BI Entitlement'] -and $r.'Power BI Entitlement') { $r.'Power BI Entitlement' } else { '' }
     }
 }
 $userData = @($userData)
@@ -1076,11 +1082,12 @@ function To-JsonString([object]$obj) {
 
 # ── Prepare JS data ───────────────────────────────────────────────────────────
 # EXPLICIT field list, so a field added to the $userData projection above does NOT reach the
-# USERS embed until it is named here as well -- which is why the four Power BI columns appear
-# in both places. The modal reads only what this Select-Object emits.
+# USERS embed until it is named here as well -- which is why the four Power BI columns, and
+# the entitlement verdict beside them, appear in both places. The modal reads only what this
+# Select-Object emits.
 $topUsers = @($userData | Sort-Object Savings -Descending |
     Select-Object Name, UPN, Dept, Cost, Savings, CompCost, Category, Tags, RawTags, Licenses, Unlicensed, Rec, AdminPriv, CpApps, Conf,
-                  PbiRole, PbiEvents, PbiLast, PbiClients)
+                  PbiRole, PbiEvents, PbiLast, PbiClients, PbiEntitled)
 
 $skuJs = @($skuData | ForEach-Object {
     $catArr = @($_.Categories.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 5 |
@@ -3642,6 +3649,19 @@ function pbiActivitySection(u) {
   const role = (u && u.PbiRole != null) ? String(u.PbiRole) : '';
   if (!role || role === 'Unmeasured') return '';
   const ev      = (u && u.PbiEvents != null) ? String(u.PbiEvents) : '';
+  // Spec D item D3. A MEASURED ABSENCE ON AN ACCOUNT THAT HOLDS NO POWER BI ENTITLEMENT IS
+  // NOT EVIDENCE FOR ANYTHING -- it is what every non-holder in the tenant looks like, and
+  // printing "Role: no activity recorded / Events recorded: 0" under a Business Premium
+  // shared mailbox is noise beside the assessment it sits next to. The block exists as
+  // evidence for the Power BI scenarios, all of which are about Pro/PPU holders.
+  //
+  // ONLY the conjunction hides: a determined 'No' AND a measured zero. 'Unknown' (an
+  // uncatalogued SKU the catalogue cannot answer for) and '' (a CSV predating column 104)
+  // KEEP the block -- never hide on something unmeasured, the same rule the 'Unmeasured'
+  // return above enforces on the activity axis. Any recorded event keeps it too, which is
+  // what leaves 177's unlicensed-consumer population visible.
+  const ent = (u && u.PbiEntitled != null) ? String(u.PbiEntitled) : '';
+  if (role === 'None' && ev === '0' && ent === 'No') return '';
   const iso     = (u && u.PbiLast != null) ? String(u.PbiLast) : '';
   const clients = (u && u.PbiClients != null) ? String(u.PbiClients) : '';
   const dm = /^(\d{4}-\d{2}-\d{2})/.exec(iso);

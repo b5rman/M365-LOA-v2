@@ -3764,6 +3764,9 @@ Describe 'M365-RemediationPlan.ps1 -- Power BI activity in the per-user detail v
                     'Assessment' = 'Account sign-in is blocked. Review whether the license can be removed.'
                     'Power BI Role' = 'Viewer'; 'Power BI Events' = '12'
                     'Power BI Last Activity' = '2026-08-20T10:00:00Z'; 'Power BI Clients' = 'Power BI Web; Teams'
+                    # CSV column 104 (spec D item D3). 'Yes' here: this row holds Power BI Pro,
+                    # which is what makes its activity evidence evidence.
+                    'Power BI Entitlement' = 'Yes'
                 }
                 [PSCustomObject]@{
                     'User Principal Name' = 'pbiunmeasured@contoso.com'; 'Display Name' = 'Pbi Unmeasured'; 'Department' = 'IT'
@@ -3773,6 +3776,10 @@ Describe 'M365-RemediationPlan.ps1 -- Power BI activity in the per-user detail v
                     'Assessment' = 'No interactive sign-in for 95 days. Review whether the license is still needed.'
                     'Power BI Role' = 'Unmeasured'; 'Power BI Events' = ''
                     'Power BI Last Activity' = ''; 'Power BI Clients' = ''
+                    # Office 365 E1 bundles no Power BI Pro, so this row is a determined
+                    # non-holder -- but its ROLE is 'Unmeasured', so the activity axis hides it
+                    # first and the entitlement gate is never what decides this one.
+                    'Power BI Entitlement' = 'No'
                 }
             ) | Export-Csv -Path (Join-Path $Folder "M365_LicenseOptimization_$Ts.csv") -NoTypeInformation -Encoding UTF8
             @(
@@ -3856,6 +3863,12 @@ Describe 'M365-RemediationPlan.ps1 -- Power BI activity in the per-user detail v
         $unmeasured[0].PbiEvents  | Should -Be ''
         $unmeasured[0].PbiLast    | Should -Be ''
         $unmeasured[0].PbiClients | Should -Be ''
+
+        # Column 104 (spec D item D3) rides the same path, and the two fixture rows carry the
+        # two determinations -- so a projection that dropped or collapsed the field would be
+        # visible here rather than only in the rendered gate.
+        $measured[0].PbiEntitled   | Should -Be 'Yes'
+        $unmeasured[0].PbiEntitled | Should -Be 'No'
     }
 
     It 'Hides the whole section unless the row is measured, and escapes every value it prints' {
@@ -3906,6 +3919,11 @@ Describe 'M365-RemediationPlan.ps1 -- Power BI activity in the per-user detail v
             @{ Prop = 'PbiEvents';  Bind = "(u && u.PbiEvents != null) ? String(u.PbiEvents) : '';";              Render = "escHtml(ev)" }
             @{ Prop = 'PbiLast';    Bind = "(u && u.PbiLast != null) ? String(u.PbiLast) : '';";                  Render = 'exec(iso)' }
             @{ Prop = 'PbiClients'; Bind = "(u && u.PbiClients != null) ? String(u.PbiClients) : '';";            Render = 'escHtml(clients)' }
+            # Spec D item D3. PbiEntitled does not PRINT anything -- it decides whether the
+            # section paints at all -- so its "Render" end is the gate expression itself. A
+            # shortened read would leave `ent` permanently '' and the gate silently inert,
+            # which is exactly the class this whole Describe was rewritten to catch.
+            @{ Prop = 'PbiEntitled'; Bind = "(u && u.PbiEntitled != null) ? String(u.PbiEntitled) : '';";        Render = "role === 'None' && ev === '0' && ent === 'No'" }
         )
         foreach ($r in $reads) {
             $script:pbiBody.Contains('u.' + $r.Prop) | Should -BeTrue -Because "the body must read u.$($r.Prop)"
@@ -3918,10 +3936,11 @@ Describe 'M365-RemediationPlan.ps1 -- Power BI activity in the per-user detail v
 
         # The rename this test exists to catch, stated as a negative too: 'u.PbiRole' does not
         # contain the substring 'u.Role', so this fails the moment the read is shortened.
-        $script:pbiBody.Contains('u.Role')    | Should -BeFalse
-        $script:pbiBody.Contains('u.Events')  | Should -BeFalse
-        $script:pbiBody.Contains('u.Last')    | Should -BeFalse
-        $script:pbiBody.Contains('u.Clients') | Should -BeFalse
+        $script:pbiBody.Contains('u.Role')     | Should -BeFalse
+        $script:pbiBody.Contains('u.Events')   | Should -BeFalse
+        $script:pbiBody.Contains('u.Last')     | Should -BeFalse
+        $script:pbiBody.Contains('u.Clients')  | Should -BeFalse
+        $script:pbiBody.Contains('u.Entitled') | Should -BeFalse
     }
 
     It 'The section is actually SPLICED into the detail view (computed-but-unused guard)' {
@@ -3955,9 +3974,11 @@ Describe 'M365-RemediationPlan.ps1 -- Power BI activity in the per-user detail v
         # named fields cannot rewrite a fifth it has never heard of. Adding a name to this
         # list is the deliberate review of exactly that question, and the four Power BI names
         # were reviewed on it: role / count / date / client-app names, never a person.
+        # PbiEntitled joined in spec D item D3 and was reviewed on the same question: it holds
+        # 'Yes' / 'No' / 'Unknown' -- a verdict about a LICENCE STACK, never about a person.
         $pkgAllowed = @(
             'AllTags','AnnualCostEUR','Category','Dept','Licenses','Name','PbiClients',
-            'PbiEvents','PbiLast','PbiRole','Rec','SavingsEUR','UPN'
+            'PbiEntitled','PbiEvents','PbiLast','PbiRole','Rec','SavingsEUR','UPN'
         )
         # UNION ACROSS EVERY RECORD, never [0] alone: the pool package's SKU pseudo-rows carry
         # a deliberately smaller shape, so a sweep that read one record could miss a field
@@ -3969,9 +3990,9 @@ Describe 'M365-RemediationPlan.ps1 -- Power BI activity in the per-user detail v
         foreach ($n in $union) {
             $pkgAllowed | Should -Contain $n -Because "Users[].$n ships into BOTH the real and the share-safe demo file; if it can carry identity the anonymizer must rewrite it, and if it cannot, add it to this allow-list"
         }
-        # Non-vacuity: the four new names really are in that union, so the sweep is reading
-        # the enriched shape and not a trimmed one.
-        foreach ($n in @('PbiRole','PbiEvents','PbiLast','PbiClients')) { $union | Should -Contain $n }
+        # Non-vacuity: the five Power BI names really are in that union, so the sweep is
+        # reading the enriched shape and not a trimmed one.
+        foreach ($n in @('PbiRole','PbiEvents','PbiLast','PbiClients','PbiEntitled')) { $union | Should -Contain $n }
     }
 
     It 'Demo mode is unaffected: the evidence survives verbatim while identity is rewritten' {
@@ -3994,5 +4015,120 @@ Describe 'M365-RemediationPlan.ps1 -- Power BI activity in the per-user detail v
         "$($demoMeasured[0].UPN)"  | Should -BeLike '*@redacted.local'
         "$($demoMeasured[0].Name)" | Should -Not -Be 'Pbi Measured'
         $r.Demo | Should -Not -BeLike '*pbimeasured@contoso.com*'
+        # Column 104 rides through the anonymizer for the same reason -- a licence verdict is
+        # not identity -- and dropping it in the demo file would leave the gate inert there.
+        $demoMeasured[0].PbiEntitled | Should -Be 'Yes'
+    }
+}
+
+# ============================================================
+# Spec D item D3 (2026-09-03) -- the plan's ES5 twin of the entitlement gate, RUN.
+#
+# The Describe above pins the gate's SOURCE (the binding, the expression, the negatives). It
+# cannot answer "does this row paint a section", because every one of its assertions reads
+# static literals out of the emitted page and would pass on a gate that was written and
+# never reached. That is the PR #116 class -- a here-string emitting broken JS while every
+# source assertion stayed green -- and it is why this Describe executes the shipped function
+# instead of reading it.
+#
+# Same five states as the heatmap's twin, because the two copies are hand-mirrored and a
+# gate that works on one dashboard and not the other is exactly the drift worth catching.
+# ============================================================
+Describe 'M365-RemediationPlan.ps1 -- Power BI block hides on a determined non-holder (spec D / D3, node)' -Skip:(-not $script:hasNode) {
+    BeforeAll {
+        # Rendered here from the FILE-LEVEL fixture helpers, not borrowed from the Describe
+        # above: a $script: variable set in a sibling Describe's BeforeAll is $null when Pester
+        # runs this Describe alone under -FullNameFilter, which is exactly how the mutation
+        # harness exercises it (this file's own recorded trap). The gate function is emitted
+        # regardless of the fixture's data, so a plain run is all this needs.
+        $script:d3PlanHtml = Invoke-Renderer -Folder (New-FixtureRun -Folder (Join-Path $TestDrive 'd3-plan-gate'))
+
+        function script:Get-D3PlanJs {
+            param([string]$Html)
+            $out = foreach ($p in @('function escHtml\(s\) \{[\s\S]*?\r?\n\}',
+                                    'function pbiRoleLabel\(role\) \{[\s\S]*?\r?\n\}',
+                                    'function pbiActivitySection\(u\) \{[\s\S]*?\r?\n\}')) {
+                $m = [regex]::Match($Html, $p)
+                if (-not $m.Success) { throw "could not lift '$p' out of the rendered plan" }
+                $m.Value
+            }
+            return ($out -join "`n")
+        }
+        function script:Invoke-D3PlanSection {
+            param([string]$Role, [string]$Events, [string]$Entitled, [string]$Js = '')
+            $src = if ($Js) { $Js } else { Get-D3PlanJs -Html $script:d3PlanHtml }
+            $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-d3p-$([guid]::NewGuid().ToString('N')).js")
+            $res = "$tmp.json"
+            $u = @{ PbiRole = $Role; PbiEvents = $Events; PbiLast = ''; PbiClients = ''; PbiEntitled = $Entitled }
+            $probe = @(
+                "var u = $($u | ConvertTo-Json -Compress);",
+                'var html = pbiActivitySection(u);',
+                ("require('fs').writeFileSync(" + ($res | ConvertTo-Json) + ", JSON.stringify(html), 'utf8');")
+            ) -join "`n"
+            try {
+                [System.IO.File]::WriteAllText($tmp, ($src + "`n" + $probe), (New-Object System.Text.UTF8Encoding $false))
+                $raw = (& node $tmp 2>&1 | Out-String)
+                if ($LASTEXITCODE -ne 0) { throw "node harness failed (exit $LASTEXITCODE):`n$raw" }
+                if (-not (Test-Path $res)) { throw "node harness wrote no result:`n$raw" }
+                return ([System.IO.File]::ReadAllText($res, [System.Text.Encoding]::UTF8) | ConvertFrom-Json)
+            } finally {
+                Remove-Item -Path $tmp -Force -ErrorAction SilentlyContinue
+                Remove-Item -Path $res -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
+    It 'NON-VACUITY: the harness lifted a real function that really paints a section' {
+        $h = Invoke-D3PlanSection -Role 'Viewer' -Events '12' -Entitled 'Yes'
+        $h | Should -Not -BeNullOrEmpty
+        $h | Should -BeLike '*Power BI activity*'
+        $h | Should -BeLike '*view-only*'
+    }
+
+    It 'HIDES on the owner-reported shape: measured absence AND a determined non-holder' {
+        (Invoke-D3PlanSection -Role 'None' -Events '0' -Entitled 'No') | Should -BeExactly ''
+    }
+
+    It 'RENDERS for a HOLDER with the same measured absence (176 shelfware evidence)' {
+        (Invoke-D3PlanSection -Role 'None' -Events '0' -Entitled 'Yes') | Should -BeLike '*Events recorded: 0*'
+    }
+
+    It 'RENDERS on an UNDETERMINED entitlement, and on a pre-column-104 export' {
+        (Invoke-D3PlanSection -Role 'None' -Events '0' -Entitled 'Unknown') | Should -BeLike '*Power BI activity*'
+        (Invoke-D3PlanSection -Role 'None' -Events '0' -Entitled '')        | Should -BeLike '*Power BI activity*'
+    }
+
+    It 'RENDERS whenever an event was recorded, even on a determined non-holder (177 population)' {
+        $h = Invoke-D3PlanSection -Role 'Viewer' -Events '3' -Entitled 'No'
+        $h | Should -BeLike '*view-only*'
+        $h | Should -BeLike '*Events recorded: 3*'
+    }
+
+    It 'MUTATION: without the entitlement term the owner-reported shape paints again' {
+        $js = Get-D3PlanJs -Html $script:d3PlanHtml
+        $broken = $js.Replace("if (role === 'None' && ev === '0' && ent === 'No') { return ''; }", '')
+        $broken | Should -Not -Be $js -Because 'the mutation must actually change the lifted source'
+        (Invoke-D3PlanSection -Role 'None' -Events '0' -Entitled 'No' -Js $broken) |
+            Should -BeLike '*no activity recorded*' -Because 'the pre-D3 behaviour must be reproducible, or the gate proves nothing'
+    }
+
+    It 'MUTATION: inverting the term to !== No hides the HOLDER instead' {
+        $js = Get-D3PlanJs -Html $script:d3PlanHtml
+        $broken = $js.Replace("ent === 'No'", "ent !== 'No'")
+        $broken | Should -Not -Be $js
+        (Invoke-D3PlanSection -Role 'None' -Events '0' -Entitled 'Yes' -Js $broken) | Should -BeExactly ''
+    }
+
+    It 'The two dashboards carry the SAME gate expression -- hand-mirrored, so pin the mirror' {
+        # These two copies are deliberately NOT byte-identical (different markup builders), so
+        # the shared contract is the GATE, and it is the half a hand-mirror gets wrong.
+        $hm = Get-Content "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $rp = Get-Content "$PSScriptRoot\..\M365-RemediationPlan.ps1" -Raw
+        $gate = "role === 'None' && ev === '0' && ent === 'No'"
+        $hm.Contains($gate) | Should -BeTrue -Because 'the heatmap must carry the gate'
+        $rp.Contains($gate) | Should -BeTrue -Because 'the remediation plan must carry the identical gate'
+        $bind = "String(u.PbiEntitled)"
+        $hm.Contains($bind) | Should -BeTrue
+        $rp.Contains($bind) | Should -BeTrue
     }
 }

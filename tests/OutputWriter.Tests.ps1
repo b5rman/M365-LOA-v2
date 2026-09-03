@@ -70,11 +70,12 @@ BeforeAll {
 
 Describe 'Build-UserRow' {
     Context 'Column contract' {
-        It 'Returns PSCustomObject with 103 properties' {
+        It 'Returns PSCustomObject with 104 properties' {
+            # 103 -> 104 in spec D item D3: column 104 'Power BI Entitlement'.
             $ctx = New-MinimalUserContext
             $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
             $propCount = ($row.PSObject.Properties | Measure-Object).Count
-            $propCount | Should -Be 103
+            $propCount | Should -Be 104
         }
 
         It 'Emits a Mailbox Location column so the hybrid population is visible in the report' {
@@ -174,8 +175,38 @@ Describe 'Build-UserRow' {
             [array]::IndexOf($names, 'Power BI Events')        | Should -Be ($base + 2)
             [array]::IndexOf($names, 'Power BI Last Activity') | Should -Be ($base + 3)
             [array]::IndexOf($names, 'Power BI Clients')       | Should -Be ($base + 4)
-            # And they are the LAST four, so this stays an append rather than an insert.
-            $names.Count | Should -Be ($base + 5)
+            # Column 104 (spec D item D3) appends after them, keeping this an append.
+            [array]::IndexOf($names, 'Power BI Entitlement')   | Should -Be ($base + 5)
+            # And they are the LAST five, so this stays an append rather than an insert.
+            $names.Count | Should -Be ($base + 6)
+        }
+
+        It 'Emits the Power BI Entitlement column unconditionally, in each of its three states' {
+            <#
+            Spec D item D3, CSV column 104. The three states are not decoration: both
+            dashboards hide the Power BI activity block on the CONJUNCTION of a measured
+            absence and a DETERMINED 'No', so 'Unknown' (an uncatalogued SKU) and 'No' (a
+            real determination) must reach the CSV as different values or the gate cannot
+            tell them apart.
+
+            UNCONDITIONAL is the other half. Export-LicenseOptimizationCsv derives the whole
+            file's header from row ZERO, and the orchestrator sorts rows before export -- so
+            a property emitted only for some rows vanishes from the entire CSV depending on
+            which row happened to sort first. That is why the column needs no Missing-Data
+            token either: the undetermined state is carried IN the value.
+            #>
+            foreach ($state in @('Yes', 'No', 'Unknown')) {
+                $ctx = New-MinimalUserContext
+                $ctx.PbiEntitlement = $state
+                $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+                $row.PSObject.Properties.Name | Should -Contain 'Power BI Entitlement'
+                $row.'Power BI Entitlement' | Should -BeExactly $state
+            }
+            # The class default is 'Unknown', NOT 'No' -- a context nobody folded has
+            # determined nothing, and 'No' is what makes a dashboard hide evidence.
+            $bare = New-MinimalUserContext
+            $bareRow = Build-UserRow -Context $bare -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $bareRow.'Power BI Entitlement' | Should -BeExactly 'Unknown'
         }
 
         It 'Archive Status and Auto-Expanding Archive appear after Compliance Coverage' {
@@ -678,13 +709,14 @@ Describe 'Export-LicenseOptimizationCsv' {
         @($bytes[0], $bytes[1], $bytes[2]) | Should -Be @(0xEF, 0xBB, 0xBF)
     }
 
-    It 'Header row has 103 columns' {
+    It 'Header row has 104 columns' {
+        # 103 -> 104 in spec D item D3: column 104 'Power BI Entitlement'.
         $outFolder = Join-Path $TestDrive 'header-test'
         $path = Export-LicenseOptimizationCsv -Rows @($script:testRow) -OutputFolder $outFolder -Timestamp '20260329_120002'
         $firstLine = [System.IO.File]::ReadAllLines($path)[0]
         # Count quoted column headers
         $columnCount = ($firstLine -split '","').Count
-        $columnCount | Should -Be 103
+        $columnCount | Should -Be 104
     }
 
     It 'Returns null for empty rows' {

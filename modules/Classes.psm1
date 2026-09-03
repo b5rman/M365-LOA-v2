@@ -245,6 +245,17 @@ class UserContext {
     # ...), '; '-joined and sorted ordinal-ignore-case. Microsoft documents no closed set,
     # so the values are carried verbatim and never parsed into a category.
     [string]$PbiClients = ''
+    # Does this ACCOUNT hold Power BI Pro (or better) rights: 'Yes' | 'No' | 'Unknown'.
+    # A LICENCE fact, not an activity one -- it sits in this block because it is read
+    # beside the four fields above, but it is folded from the held SKU list via Helpers'
+    # Test-SkuGrantsPowerBiPro and is INDEPENDENT of whether the activity log loaded.
+    #
+    # Defaults to 'Unknown' -- NOT 'No' -- for the same reason 177 never accuses on an
+    # uncatalogued SKU: 'No' is a determination, and a directly-constructed context (every
+    # fixture, and any code path that does not fold the stack) has determined nothing. The
+    # dashboards' Power BI evidence block hides itself only on the CONJUNCTION of a measured
+    # absence and a determined 'No', so 'Unknown' keeps the block rather than suppressing it.
+    [string]$PbiEntitlement = 'Unknown'
 
     # â”€â”€ Missing data â”€â”€
     [string[]]$MissingDataSources

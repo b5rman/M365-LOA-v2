@@ -314,6 +314,14 @@ function Build-RemediationPlan {
             PbiEvents     = if ($row.PSObject.Properties['Power BI Events'] -and -not [string]::IsNullOrWhiteSpace([string]$row.'Power BI Events')) { "$($row.'Power BI Events')" } else { '' }
             PbiLast       = if ($row.PSObject.Properties['Power BI Last Activity']) { "$($row.'Power BI Last Activity')" } else { '' }
             PbiClients    = if ($row.PSObject.Properties['Power BI Clients']) { "$($row.'Power BI Clients')" } else { '' }
+            # CSV column 104 (spec D item D3). A LICENCE fact, not an activity one, and it
+            # carries no identity -- 'Yes' / 'No' / 'Unknown' -- so the demo anonymizer needs
+            # no knowledge of it, like the four fields above. THREE states reach the renderer
+            # and each means something different: 'No' is a DETERMINATION (this account holds
+            # no Power BI at all), 'Unknown' is an uncatalogued SKU nobody can answer for, and
+            # '' is a pre-D3 or trimmed CSV. Only 'No', and only beside a measured absence,
+            # may hide the activity block -- see pbiActivitySection in M365-RemediationPlan.ps1.
+            PbiEntitled   = if ($row.PSObject.Properties['Power BI Entitlement']) { "$($row.'Power BI Entitlement')" } else { '' }
         }
 
         # Single-claimant savings tag. A user who actually has savings must NOT be

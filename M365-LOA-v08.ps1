@@ -198,6 +198,7 @@ $_requiredCtxProps = @(
     'PbiEventCount',
     'PbiLastActivityUtc',
     'PbiClients',
+    'PbiEntitlement',
     'LicenseGroupsBySku'
 )
 $_probe = [UserContext]::new()
@@ -897,6 +898,51 @@ foreach ($upn in $allUPNs) {
                 }
             }
         }
+
+        # -- Power BI ENTITLEMENT (row-level three-state verdict) --
+        # A LICENCE fact, folded from the held stack, and deliberately OUTSIDE the
+        # PbiActivityLoaded gate above: whether this account is entitled to Power BI Pro has
+        # nothing to do with whether the activity log was collected, and the whole point of
+        # carrying it is to tell a measured absence on a HOLDER (evidence for 176) from the
+        # same absence on an account that holds no Power BI at all (evidence for nothing).
+        #
+        # Single source of truth is Helpers' Test-SkuGrantsPowerBiPro, the same three-state
+        # helper 177 accuses on -- so the CSV column and the accusing scenario can never
+        # disagree about what a spelling means.
+        #
+        # THE FOLD, and the order is the contract: any 'Yes' wins (one Pro-bearing licence
+        # entitles the account no matter what else it holds), otherwise any 'Unknown' wins
+        # ('No' is a determination and an uncatalogued paid SKU has determined nothing --
+        # the 274 rule), otherwise 'No'. An unlicensed account (empty SkuList) never enters
+        # the loop and keeps the initialised 'No': it holds nothing, which IS a determined
+        # absence of entitlement, not an unanswerable question.
+        #
+        # -SkuList is threaded through because PBI_PREMIUM_PER_USER_ADDON is the step-up
+        # add-on -- it grants nothing alone and answers 'Yes' only in the company of a real
+        # Pro-bearing licence on the SAME account, which the helper cannot see otherwise.
+        #
+        # The `$_pbiEntUnknown = $false` on the Yes arm is LOAD-BEARING despite the break
+        # beside it: the post-loop line below would otherwise overwrite a Yes reached AFTER
+        # an Unknown (an uncatalogued SKU listed before the Pro licence) straight back to
+        # Unknown. Pinned by the 'YesBeatsUnk' fixture, which holds them in that order.
+        #
+        # The second arm tests `-ne 'No'`, NOT `-eq 'Unknown'`, and the asymmetry is the
+        # repo's own rule rather than a style choice: 'No' is the value that makes both
+        # dashboards HIDE evidence, so it is the one answer that must be stated explicitly.
+        # Any verdict the helper's documented three states do not cover therefore lands on
+        # Unknown -- the harmless side -- instead of being read as a determination nobody
+        # made. Unreachable today (every return in Test-SkuGrantsPowerBiPro is one of the
+        # three literals), which is exactly why the fold must not depend on that holding.
+        $_pbiEnt = 'No'
+        $_pbiEntUnknown = $false
+        $_pbiHeld = @($ctx.SkuList | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") })
+        foreach ($_pbiSku in $_pbiHeld) {
+            $_pbiVerdict = Test-SkuGrantsPowerBiPro -Sku $_pbiSku -SkuData $TenantContext.SkuData -SkuList $_pbiHeld
+            if ($_pbiVerdict -eq 'Yes') { $_pbiEnt = 'Yes'; $_pbiEntUnknown = $false; break }
+            if ($_pbiVerdict -ne 'No')  { $_pbiEntUnknown = $true }
+        }
+        if ($_pbiEntUnknown) { $_pbiEnt = 'Unknown' }
+        $ctx.PbiEntitlement = $_pbiEnt
 
         # Shared mailbox domain validation for MDO
         if ($ctx.IsSharedMailbox -and $ctx.MdoCoverageNonBuiltIn -and $ExoData.MdoPolicyDomains) {
