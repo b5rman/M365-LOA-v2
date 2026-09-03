@@ -43,7 +43,7 @@ Pester test count the change was gated on. The current release is summarised in
   subtitles read "Power BI Pro right-sizing" and "Premium Per User right-sizing" in place of
   "... right-sized from the activity log". Where the evidence came from is already explained
   in the Assessment Guide entry behind each tile.
-- **Test coverage**: gated on COUNT_TBD tests across 32 Pester containers, measured against the
+- **Test coverage**: gated on 7114 tests across 32 Pester containers, measured against the
   7059 passing on the previous release.
 
 ### v0.9.208 -- The Word deliverables render in the EASI document template
