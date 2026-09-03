@@ -64267,12 +64267,12 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
 
         It 'DRIFT GUARD: the workspace-name extraction matches the collector''s own blocker strings' {
             # The determined leads recover the workspace NAME from the resolver's prose by
-            # stripping a known prefix and a known suffix. That makes six (prefix, suffix)
-            # pairs in 176 a copy of six literals in PbiActivityCollection.psm1, so this reads
+            # stripping a known prefix and a known suffix. That makes eight (prefix, suffix)
+            # pairs in 176 a copy of eight literals in PbiActivityCollection.psm1, so this reads
             # the scenario's map out of its SOURCE and checks it against what the REAL
             # resolver emits. Reword a blocker in the collector and this fails, loudly, here
             # -- instead of silently rendering "The viewed content is not on capacity ..." for
-            # every blocked viewer in the tenant. PR C: the two semantic-model codes carry a
+            # every blocked viewer in the tenant. PR C: the four semantic-model codes carry a
             # DIFFERENT prefix ("the data model behind a viewed report sits in workspace "),
             # which is why the map holds a pair per code and this guard pins BOTH halves.
             $src = Get-Content "$PSScriptRoot\..\scenarios\176-PowerBiActivityRightsize.ps1" -Raw
@@ -64282,7 +64282,7 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
             foreach ($m in [regex]::Matches($mapBlock.Groups['body'].Value, "'(?<k>\w+)'\s*=\s*@\{\s*Prefix\s*=\s*'(?<p>[^']*)'\s*;\s*Suffix\s*=\s*'(?<s>[^']*)'\s*\}")) {
                 $shapes[$m.Groups['k'].Value] = @{ Prefix = $m.Groups['p'].Value; Suffix = $m.Groups['s'].Value }
             }
-            $shapes.Count | Should -Be 6 -Because 'six determined blocker codes, six (prefix, suffix) pairs'
+            $shapes.Count | Should -Be 8 -Because 'eight determined blocker codes, eight (prefix, suffix) pairs'
             # Workspace-level probes: the viewed workspace itself carries the cause.
             $probe = @(
                 @{ Code = 'Ppu';              Name = 'WS Ppu';      Ws = (New-Pbi176Ws -Name 'WS Ppu' -Ppu) }
@@ -64301,8 +64301,10 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
             # Semantic-model probes: the viewed REPORT sits on qualifying capacity and the
             # cause is the workspace hosting its MODEL, reached through a dataset map.
             $dsProbe = @(
-                @{ Code = 'DatasetPpu';           Name = 'Model Ppu';    Ws = (New-Pbi176Ws -Name 'Model Ppu' -Ppu) }
-                @{ Code = 'DatasetNotOnCapacity'; Name = 'Model Shared'; Ws = (New-Pbi176Ws -Name 'Model Shared') }
+                @{ Code = 'DatasetPpu';              Name = 'Model Ppu';      Ws = (New-Pbi176Ws -Name 'Model Ppu' -Ppu) }
+                @{ Code = 'DatasetTrial';            Name = 'Model Trial';    Ws = (New-Pbi176Ws -Name 'Model Trial' -Trial) }
+                @{ Code = 'DatasetInactiveCapacity'; Name = 'Model Inactive'; Ws = (New-Pbi176Ws -Name 'Model Inactive' -Suspended) }
+                @{ Code = 'DatasetNotOnCapacity';    Name = 'Model Shared';   Ws = (New-Pbi176Ws -Name 'Model Shared') }
             )
             foreach ($p in $dsProbe) {
                 $r = Resolve-PbiViewerEligibility -UserProfile @{ Role = 'Viewer'; ViewedWorkspaceIds = @('ws-ok'); ViewedDatasetIds = @('ds-x'); ViewerOpsWithoutDataset = 0 } `
@@ -64315,7 +64317,7 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
             }
 
             # Every code the map can extract a name for must have its OWN switch arm. The
-            # switch's default deliberately returns '' rather than a sentence, so a seventh
+            # switch's default deliberately returns '' rather than a sentence, so a ninth
             # code added to the map without one falls to the name-less wording instead of
             # silently inheriting the shared-capacity sentence -- a different licensing fact.
             # This pins the two lists equal so the omission is caught here rather than on a
@@ -64323,7 +64325,7 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
             $switchBlock = [regex]::Match($src, '\$reason\s*=\s*switch \(\$blockerCode\)\s*\{(?<body>[\s\S]*?)\n\s*\}')
             $switchBlock.Success | Should -BeTrue -Because 'the cause switch must be findable in the source'
             $armKeys = @([regex]::Matches($switchBlock.Groups['body'].Value, "(?m)^\s*'(?<k>\w+)'\s*\{") | ForEach-Object { $_.Groups['k'].Value })
-            $armKeys.Count | Should -Be 6 -Because 'six determined causes, six explicitly named arms'
+            $armKeys.Count | Should -Be 8 -Because 'eight determined causes, eight explicitly named arms'
             ($armKeys | Sort-Object) -join ',' | Should -BeExactly (($shapes.Keys | Sort-Object) -join ',') -Because 'a code the extraction handles but the switch does not would render another cause''s sentence'
             $switchBlock.Groups['body'].Value | Should -Match "default\s*\{\s*''\s*\}" -Because 'the default must return nothing, not a borrowed sentence'
         }
@@ -64665,6 +64667,53 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
             $rec.Text | Should -Not -Match 'Sales'
             $rec.Text | Should -Not -Match 'Premium Per User' -Because 'shared capacity needs Pro, not PPU -- the sentences must not cross'
             $rec.Text | Should -Not -Match 'The viewed content is not on capacity'
+            $rec.Text | Should -Match ([regex]::Escape("This account can move to Fabric (Free) once that workspace is on the tenant's F64+ or Premium capacity"))
+        }
+
+        It 'DatasetTrial: the blocked card names the MODEL workspace on a TRIAL capacity, never on shared capacity' {
+            # CodeRabbit PR #246 round 1: the resolver used to fold a model on a trial into
+            # DatasetNotOnCapacity, and this card then said "on shared capacity" about a
+            # capacity the audit measured as a trial. MUTANT c5-3: collapse DatasetTrial back
+            # into DatasetNotOnCapacity in the resolver -> the shared-capacity sentence renders
+            # and this fails; MUTANT c5-4: remove the DatasetTrial switch arm -> the drift guard
+            # AND the exact-sentence pin below fail.
+            $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176ModelBlockedTenant -ModelWs (New-Pbi176Ws -Name 'Pilot Models' -Trial))
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Tag | Should -Be 'PBI_VIEWER_BLOCKED'
+            $rec.Tier | Should -Be 2
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            $rec.Metadata['PbiBlockerCode'] | Should -Be 'DatasetTrial'
+            $rec.Text | Should -Match ([regex]::Escape('The data model behind a viewed report sits in workspace Pilot Models on a trial capacity, which does not qualify view-only users for Fabric (Free), so the Pro seat is in use.'))
+            $rec.Text | Should -Not -Match 'shared capacity' -Because 'the audit measured a trial, not shared capacity'
+            $rec.Text | Should -Not -Match 'not active'
+            $rec.Text | Should -Not -Match 'Sales' -Because 'the report workspace qualifies; the model workspace is the cause'
+            $rec.Text | Should -Not -Match 'Premium Per User'
+            $rec.Text | Should -Not -Match 'The viewed content is not on capacity'
+            $rec.Text | Should -Not -Match 'cannot be released on this evidence' -Because 'DatasetTrial is a determination, not an evidence gap'
+            $rec.Text | Should -Match ([regex]::Escape("This account can move to Fabric (Free) once that workspace is on the tenant's F64+ or Premium capacity"))
+        }
+
+        It 'DatasetInactiveCapacity: the blocked card names the MODEL workspace on a capacity that is NOT ACTIVE, never on shared capacity' {
+            # A suspended F64 behind the model: the SKU qualifies, the state does not. MUTANT
+            # c5-5: drop the CapacityState read from the resolver's model pass -> the
+            # shared-capacity sentence renders and this fails.
+            $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176ModelBlockedTenant -ModelWs (New-Pbi176Ws -Name 'Paused Models' -Suspended))
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Tag | Should -Be 'PBI_VIEWER_BLOCKED'
+            $rec.Tier | Should -Be 2
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            $rec.Metadata['PbiBlockerCode'] | Should -Be 'DatasetInactiveCapacity'
+            $rec.Text | Should -Match ([regex]::Escape('The data model behind a viewed report sits in workspace Paused Models on a capacity that is not active, so view-only users still need Power BI Pro there and the seat is in use.'))
+            $rec.Text | Should -Not -Match 'shared capacity' -Because 'the audit measured a suspended F64, not shared capacity'
+            $rec.Text | Should -Not -Match 'trial'
+            $rec.Text | Should -Not -Match 'Sales' -Because 'the report workspace qualifies; the model workspace is the cause'
+            $rec.Text | Should -Not -Match 'Premium Per User'
+            $rec.Text | Should -Not -Match 'The viewed content is not on capacity'
+            $rec.Text | Should -Not -Match 'cannot be released on this evidence' -Because 'DatasetInactiveCapacity is a determination, not an evidence gap'
             $rec.Text | Should -Match ([regex]::Escape("This account can move to Fabric (Free) once that workspace is on the tenant's F64+ or Premium capacity"))
         }
 

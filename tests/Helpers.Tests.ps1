@@ -6712,6 +6712,16 @@ Describe 'PR C (C3) -- the two Fabric F64 capacity price rows are priced, never 
     It 'the reservation price is below the pay-as-you-go price (live price list)' {
         (Get-SkuMonthlyPrice 'FABRIC_F64_RESERVED') | Should -BeLessThan (Get-SkuMonthlyPrice 'FABRIC_F64') -Because 'a one- or three-year reservation lists below pay-as-you-go; a swapped pair would invert the break-even clause'
     }
+
+    It 'the two F64 prices are pinned EXACTLY (CodeRabbit PR #246 round 1)' {
+        # The > 0 and ordering pins above would still pass a pair re-priced to 1.00 / 0.50,
+        # which would silently move the customer break-even count. Azure pricing page, West
+        # Europe, EUR, read 2026-09-03: a price change is a DELIBERATE catalogue edit that
+        # updates these two literals in the same commit. An exact -Be on a literal is
+        # mutation-sensitive by construction -- any other value in the CSV row fails it.
+        (Get-SkuMonthlyPrice 'FABRIC_F64')          | Should -Be ([decimal]8825.69)
+        (Get-SkuMonthlyPrice 'FABRIC_F64_RESERVED') | Should -Be ([decimal]5248.15)
+    }
 }
 
 Describe 'BF-111 -- Test-IdentityOnlyLicenseStack recognises Entra ID Governance P2' {

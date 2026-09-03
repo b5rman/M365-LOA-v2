@@ -21,8 +21,9 @@
 #   - unconfirmed: some viewed item could not be traced to a model on that capacity (a
 #     dashboard view records no model; a model the map cannot place) -> Medium, the card
 #     names how many and asks the reader to confirm them;
-#   - blocked: a viewed model sits in a PPU or shared-capacity workspace -> PBI_VIEWER_BLOCKED
-#     naming the MODEL's workspace (DatasetPpu / DatasetNotOnCapacity).
+#   - blocked: a viewed model sits in a PPU workspace, or on a trial, an inactive or a
+#     shared capacity -> PBI_VIEWER_BLOCKED naming the MODEL's workspace and the measured
+#     cause (DatasetPpu / DatasetTrial / DatasetInactiveCapacity / DatasetNotOnCapacity).
 # Confidence is EVIDENCE STRENGTH: High only where every viewed item resolved, and never on a
 # truncated log (the model check is one more absence claim, and cannot lift a verdict whose
 # role and workspace set were themselves read from a partial page set).
@@ -416,10 +417,11 @@
             # does the audit know the content fails the capacity rule -- it knows it could
             # not check. A settled lead asserts the determination, so the evidence-gap class
             # gets its own lead (and its own next step: confirm the workspace, rather than
-            # move content whose location is the thing in question). The six determined
-            # codes -- Ppu, Trial, InactiveCapacity, NotOnCapacity, and since PR C DatasetPpu
-            # and DatasetNotOnCapacity for a viewed report's MODEL -- state the cause, because
-            # there the answer really was measured. An unplaceable model is deliberately NOT a
+            # move content whose location is the thing in question). The eight determined
+            # codes -- Ppu, Trial, InactiveCapacity, NotOnCapacity, and since PR C their
+            # DatasetPpu / DatasetTrial / DatasetInactiveCapacity / DatasetNotOnCapacity twins
+            # for a viewed report's MODEL -- state the cause, because there the answer really
+            # was measured. An unplaceable model is deliberately NOT a
             # blocker code at all: the resolver reports it as unconfirmed on the FREE card.
             #
             # No lead MIS-prescribes a licence (CodeRabbit round 2, still binding): a Premium
@@ -433,7 +435,7 @@
             $blockerCode = "$($e.BlockerCode)"
             $isEvidenceGap = ($blockerCode -in $evidenceGapCodes)
 
-            # The six DETERMINED blockers all read "<fixed prefix><Name><fixed suffix>", so the
+            # The eight DETERMINED blockers all read "<fixed prefix><Name><fixed suffix>", so the
             # name is recoverable from the resolver's own prose. Recovered rather than looked
             # up again in PbiWorkspaceMap: a second copy of that lookup is a second thing to
             # keep in step, and the resolver already decided WHICH workspace the cause is.
@@ -441,18 +443,20 @@
             # workspace named "Sales is Great" would be cut in half by that. A shape the
             # resolver does not produce leaves the name blank and the name-less wording below
             # renders instead. The four workspace-level codes share the prefix "workspace ";
-            # the two semantic-model codes (PR C) open with the model's provenance and name
+            # the four semantic-model codes (PR C) open with the model's provenance and name
             # the MODEL's workspace, which is why each code carries its own (Prefix, Suffix)
             # pair rather than one shared prefix. A drift guard in tests/Scenarios.Tests.ps1
-            # pins all six pairs equal to the collector's own strings, so a reworded blocker
+            # pins all eight pairs equal to the collector's own strings, so a reworded blocker
             # fails loudly there.
             $blockerShapes = @{
-                'Ppu'                  = @{ Prefix = 'workspace '; Suffix = ' is a Premium Per User workspace, which requires a PPU license for every viewer' }
-                'Trial'                = @{ Prefix = 'workspace '; Suffix = ' is on trial capacity, which lapses to Pro when the trial ends' }
-                'InactiveCapacity'     = @{ Prefix = 'workspace '; Suffix = ' is on a capacity that is not active' }
-                'NotOnCapacity'        = @{ Prefix = 'workspace '; Suffix = ' is not on F64+/Premium capacity' }
-                'DatasetPpu'           = @{ Prefix = 'the data model behind a viewed report sits in workspace '; Suffix = ', which is a Premium Per User workspace' }
-                'DatasetNotOnCapacity' = @{ Prefix = 'the data model behind a viewed report sits in workspace '; Suffix = ', which is not on F64+/Premium capacity' }
+                'Ppu'                     = @{ Prefix = 'workspace '; Suffix = ' is a Premium Per User workspace, which requires a PPU license for every viewer' }
+                'Trial'                   = @{ Prefix = 'workspace '; Suffix = ' is on trial capacity, which lapses to Pro when the trial ends' }
+                'InactiveCapacity'        = @{ Prefix = 'workspace '; Suffix = ' is on a capacity that is not active' }
+                'NotOnCapacity'           = @{ Prefix = 'workspace '; Suffix = ' is not on F64+/Premium capacity' }
+                'DatasetPpu'              = @{ Prefix = 'the data model behind a viewed report sits in workspace '; Suffix = ', which is a Premium Per User workspace' }
+                'DatasetTrial'            = @{ Prefix = 'the data model behind a viewed report sits in workspace '; Suffix = ', which is on trial capacity, which lapses to Pro when the trial ends' }
+                'DatasetInactiveCapacity' = @{ Prefix = 'the data model behind a viewed report sits in workspace '; Suffix = ', which is on a capacity that is not active' }
+                'DatasetNotOnCapacity'    = @{ Prefix = 'the data model behind a viewed report sits in workspace '; Suffix = ', which is not on F64+/Premium capacity' }
             }
             $wsName = ''
             if ($blockerShapes.ContainsKey($blockerCode)) {
@@ -474,7 +478,7 @@
             # there the audit really could not check, so "cannot be released on this evidence"
             # is the honest sentence and confirming the workspace is the honest next step.
             # Every determined code is named EXPLICITLY and the default returns nothing: a
-            # fifth code added to $blockerSuffixes without its own sentence must not inherit
+            # ninth code added to $blockerShapes without its own sentence must not inherit
             # the shared-capacity one, which would state the wrong licensing fact about a
             # cause nobody wrote a sentence for. It falls through to the name-less wording
             # below instead, and $wsName is cleared so the option sentence's subject agrees
@@ -486,11 +490,16 @@
                     'Ppu'              { " Workspace $wsName is a Premium Per User workspace, which requires a Premium Per User license from every viewer, so the seat is in use." }
                     'Trial'            { " Workspace $wsName runs on a trial capacity, which does not qualify view-only users for Fabric (Free), so the Pro seat is in use." }
                     'InactiveCapacity' { " Workspace $wsName runs on a capacity that is not active, so view-only users still need Power BI Pro there and the seat is in use." }
-                    # PR C: the two semantic-model causes. $wsName is the MODEL's workspace
-                    # (the resolver names it, never the report's), so the sentence opens with
-                    # the model's provenance to keep the reader from reading it as the report's.
-                    'DatasetPpu'           { " The data model behind a viewed report sits in workspace $wsName, a Premium Per User workspace that requires a Premium Per User license from every viewer, so the seat is in use." }
-                    'DatasetNotOnCapacity' { " The data model behind a viewed report sits in workspace $wsName on shared capacity, where viewing needs Power BI Pro, so the seat is in use." }
+                    # PR C: the four semantic-model causes, one per measured cause exactly as
+                    # the four workspace-level arms above (a model on a trial or on a
+                    # suspended F64 was measured as that, never as shared capacity). $wsName
+                    # is the MODEL's workspace (the resolver names it, never the report's), so
+                    # the sentence opens with the model's provenance to keep the reader from
+                    # reading it as the report's.
+                    'DatasetPpu'              { " The data model behind a viewed report sits in workspace $wsName, a Premium Per User workspace that requires a Premium Per User license from every viewer, so the seat is in use." }
+                    'DatasetTrial'            { " The data model behind a viewed report sits in workspace $wsName on a trial capacity, which does not qualify view-only users for Fabric (Free), so the Pro seat is in use." }
+                    'DatasetInactiveCapacity' { " The data model behind a viewed report sits in workspace $wsName on a capacity that is not active, so view-only users still need Power BI Pro there and the seat is in use." }
+                    'DatasetNotOnCapacity'    { " The data model behind a viewed report sits in workspace $wsName on shared capacity, where viewing needs Power BI Pro, so the seat is in use." }
                     default            { '' }
                 }
                 if ([string]::IsNullOrWhiteSpace($reason)) { $wsName = '' }

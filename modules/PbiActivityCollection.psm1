@@ -581,9 +581,12 @@ function Resolve-PbiViewerEligibility {
           8. a viewed workspace is not on F64+/Premium capacity     NotOnCapacity
          -- the semantic-model pass, run ONLY once rules 1-8 have said CanUseFree --
           9. a viewed dataset's workspace is PPU                    DatasetPpu
-         10. a viewed dataset's workspace is on trial / not Active /
-             not F64+-or-P capacity                                DatasetNotOnCapacity
-         11. a viewed dataset is absent from the dataset map (or its
+         10. a viewed dataset's workspace is on trial capacity      DatasetTrial
+         11. a viewed dataset's workspace's capacity qualifies by
+             SKU but is not in an Active state                     DatasetInactiveCapacity
+         12. a viewed dataset's workspace is not on F64+/Premium
+             capacity                                              DatasetNotOnCapacity
+         13. a viewed dataset is absent from the dataset map (or its
              map value is blank -- the ambiguous marker), or its
              workspace is absent from the workspace map or has an
              unresolved capacity, or the profile has
@@ -606,8 +609,12 @@ function Resolve-PbiViewerEligibility {
         layered on top of a qualifying report -- Learn (end-user-license,
         service-share-dashboards) requires BOTH the report and its semantic model on
         F64+/P capacity for a free viewer, so a qualifying report only becomes a confirmed
-        free move once every model behind it is confirmed too. Rule 9 sits ahead of 10 for
-        the same reason 5 sits ahead of 8. The direction of every unknown in the pass is
+        free move once every model behind it is confirmed too. Rules 9-12 keep the order of
+        5-8 for the same reasons: a PPU model needs a different licence, and a model on an
+        F64 that is merely suspended, or on a trial that will lapse, is a different customer
+        conversation from a model that was never on qualifying capacity at all -- the card
+        names the cause the audit measured, never the shared-capacity one for all three.
+        The direction of every unknown in the pass is
         fixed: unknown never CONFIRMS and unknown never BLOCKS. A model the map cannot place
         leaves SemanticModelConfirmed false (Medium stays Medium on the card) but is not
         evidence that the seat is in use, so it never turns CanUseFree off. Without a
@@ -758,7 +765,7 @@ function Resolve-PbiViewerEligibility {
 
     $result.CanUseFree = $true
 
-    # -- semantic-model pass (rules 9-11) -- reached ONLY once rules 1-8 said CanUseFree.
+    # -- semantic-model pass (rules 9-13) -- reached ONLY once rules 1-8 said CanUseFree.
     # A workspace-level blocker above has already returned, so nothing here can change a
     # verdict rules 1-8 decided, and the two workspace counts are left as they computed
     # them. Every unknown below is an evidence gap: it neither confirms nor blocks.
@@ -772,8 +779,12 @@ function Resolve-PbiViewerEligibility {
     $dsMap = $DatasetMap
     if ($null -eq $dsMap) { $dsMap = @{} }
 
+    # One slot per blocker CLASS, first model of that class wins, the same shape as the
+    # workspace-level walk above; the ordered walk at the bottom implements rules 9-12.
     $dsUnresolved = 0
     $dsPpuBlocker = ''
+    $dsTrialBlocker = ''
+    $dsInactiveBlocker = ''
     $dsCapBlocker = ''
     foreach ($ds in $datasetIds) {
         $dsKey = "$ds".Trim()
@@ -792,28 +803,46 @@ function Resolve-PbiViewerEligibility {
         $dsAllowsFree = [bool](Get-PbiMapEntryValue -Entry $dsEntry -Name 'AllowsFreeViewers' -Default $false)
 
         if ($dsIsUnresolved) { $dsUnresolved++; continue }
+        # The decision order is the workspace-level rules 5-8 verbatim: PPU, then trial, then
+        # a qualifying SKU whose state is not Active, and only then the shared /
+        # never-on-qualifying-capacity case. The collector folds trial and state into
+        # AllowsFreeViewers, so that boolean alone cannot tell the three apart -- and a card
+        # that names a cause must name the one the audit measured. IsTrial is read ahead of
+        # the boolean so a hand-shaped entry can never confirm a model on a trial either.
         if ($dsIsPpu) {
             if ([string]::IsNullOrEmpty($dsPpuBlocker)) { $dsPpuBlocker = "the data model behind a viewed report sits in workspace $dsName, which is a Premium Per User workspace" }
+            continue
         }
-        elseif ($dsIsTrial -or -not $dsAllowsFree) {
-            # Trial, inactive and shared capacity all land here: the collector already folds
-            # trial and state into AllowsFreeViewers, and IsTrial is read as belt and braces
-            # so a hand-shaped entry can never confirm a model on a trial.
-            if ([string]::IsNullOrEmpty($dsCapBlocker)) { $dsCapBlocker = "the data model behind a viewed report sits in workspace $dsName, which is not on F64+/Premium capacity" }
+        if ($dsIsTrial) {
+            if ([string]::IsNullOrEmpty($dsTrialBlocker)) { $dsTrialBlocker = "the data model behind a viewed report sits in workspace $dsName, which is on trial capacity, which lapses to Pro when the trial ends" }
+            continue
+        }
+        if (-not $dsAllowsFree) {
+            # A BLANK state is deliberately NOT inactive, exactly as at the workspace level:
+            # the collector treats an unreported state as Active, and this read agrees with it.
+            $dsCapSku = "$(Get-PbiMapEntryValue -Entry $dsEntry -Name 'Sku' -Default '')".Trim()
+            $dsCapState = "$(Get-PbiMapEntryValue -Entry $dsEntry -Name 'CapacityState' -Default '')".Trim()
+            $dsStateInactive = (-not [string]::IsNullOrWhiteSpace($dsCapState)) -and ($dsCapState -ine 'Active')
+            if ($dsStateInactive -and (Test-PbiCapacityAllowsFreeViewers -Sku $dsCapSku)) {
+                if ([string]::IsNullOrEmpty($dsInactiveBlocker)) { $dsInactiveBlocker = "the data model behind a viewed report sits in workspace $dsName, which is on a capacity that is not active" }
+            }
+            elseif ([string]::IsNullOrEmpty($dsCapBlocker)) {
+                $dsCapBlocker = "the data model behind a viewed report sits in workspace $dsName, which is not on F64+/Premium capacity"
+            }
         }
     }
 
-    if (-not [string]::IsNullOrEmpty($dsPpuBlocker)) {
-        $result.CanUseFree = $false
-        $result.Blocker = $dsPpuBlocker
-        $result.BlockerCode = 'DatasetPpu'
-        return $result
-    }
-    if (-not [string]::IsNullOrEmpty($dsCapBlocker)) {
-        $result.CanUseFree = $false
-        $result.Blocker = $dsCapBlocker
-        $result.BlockerCode = 'DatasetNotOnCapacity'
-        return $result
+    foreach ($pair in @(
+            @('DatasetPpu',              $dsPpuBlocker),
+            @('DatasetTrial',            $dsTrialBlocker),
+            @('DatasetInactiveCapacity', $dsInactiveBlocker),
+            @('DatasetNotOnCapacity',    $dsCapBlocker))) {
+        if (-not [string]::IsNullOrEmpty($pair[1])) {
+            $result.CanUseFree = $false
+            $result.BlockerCode = $pair[0]
+            $result.Blocker = $pair[1]
+            return $result
+        }
     }
 
     $result.UnresolvedDatasetCount = $dsUnresolved + $withoutDs

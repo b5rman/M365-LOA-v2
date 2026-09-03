@@ -16,8 +16,9 @@ Pester test count the change was gated on. The current release is summarised in
   qualifying capacity, and the workspace inventory itself was read in full, the free-viewer
   finding moves from Medium to High confidence; the booked saving does not change.
 - **A model on the wrong capacity keeps the seat in use, and names which workspace.** When a
-  viewed report's data model sits in a shared-capacity or Premium Per User workspace, the
-  account cannot move to the free license, and the card names the model's own workspace as
+  viewed report's data model sits in a Premium Per User workspace, or in one on shared
+  capacity, on a trial capacity or on a capacity that is not active, the account cannot move
+  to the free license, and the card names the model's own workspace and the measured cause as
   the reason, separately from a report that fails the same test on its own workspace.
 - **What the audit cannot trace to a model stays a Medium hedge, and is counted.** A
   dashboard view records no data model at all, and a model the workspace inventory cannot
@@ -32,7 +33,7 @@ Pester test count the change was gated on. The current release is summarised in
 - **The price list gained Microsoft Fabric F64 capacity, priced two ways** -- pay-as-you-go
   and a one- or three-year reservation, both West Europe EUR list estimates read from
   Microsoft's published Fabric pricing.
-- **Test coverage**: gated on 6791 tests across 30 Pester containers, measured
+- **Test coverage**: gated on 6795 tests across 30 Pester containers, measured
   against the 6729 passing on the previous release.
 
 ### v0.9.203 -- Premium Per User seats are right-sized from the Power BI activity log

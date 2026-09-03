@@ -741,7 +741,7 @@ Describe 'Resolve-PbiViewerEligibility' {
         $r.BlockerCode | Should -Be 'NotViewer'
     }
 
-    Context 'PR C -- the semantic-model pass (rules 9-11)' {
+    Context 'PR C -- the semantic-model pass (rules 9-13)' {
         BeforeAll {
             # datasetId -> workspaceId, the shape the collector's DatasetMap takes. Every
             # workspace named here is in $script:map above.
@@ -839,24 +839,62 @@ Describe 'Resolve-PbiViewerEligibility' {
             $r.Blocker | Should -Be 'the data model behind a viewed report sits in workspace Shared, which is not on F64+/Premium capacity'
         }
 
-        It 'Blocks on a dataset in a trial-capacity workspace with DatasetNotOnCapacity (AllowsFreeViewers false)' {
+        It 'Blocks on a dataset in a trial-capacity workspace with DatasetTrial, byte-parallel to the workspace-level Trial prose' {
+            # CodeRabbit PR #246 round 1: one code for three measured causes let 176 render "on
+            # shared capacity" for a model the audit measured on a TRIAL. MUTANT c5-1: fold the
+            # trial arm back into the -not AllowsFreeViewers branch -> DatasetNotOnCapacity and
+            # the shared-capacity suffix render here.
             $r = Resolve-PbiViewerEligibility -UserProfile (New-PbiViewerProfile -Datasets @('ds-trial')) -WorkspaceMap $script:map -DatasetMap $script:dsMap
             $r.CanUseFree | Should -BeFalse
-            $r.BlockerCode | Should -Be 'DatasetNotOnCapacity'
-            $r.Blocker | Should -Match 'workspace TrialSpace'
+            $r.BlockerCode | Should -Be 'DatasetTrial'
+            $r.Blocker | Should -Be 'the data model behind a viewed report sits in workspace TrialSpace, which is on trial capacity, which lapses to Pro when the trial ends'
+            $r.Blocker | Should -Not -Match 'F64\+/Premium' -Because 'a trial is not the shared-capacity cause'
         }
 
-        It 'Blocks on a dataset in a suspended-F64 workspace with DatasetNotOnCapacity' {
+        It 'Blocks on a dataset in a suspended-F64 workspace with DatasetInactiveCapacity (qualifying SKU, state not Active)' {
+            # MUTANT c5-2: drop the CapacityState read -> the suspended F64 lands on
+            # DatasetNotOnCapacity and the card claims shared capacity for a paused F64.
             $r = Resolve-PbiViewerEligibility -UserProfile (New-PbiViewerProfile -Datasets @('ds-susp')) -WorkspaceMap $script:map -DatasetMap $script:dsMap
             $r.CanUseFree | Should -BeFalse
-            $r.BlockerCode | Should -Be 'DatasetNotOnCapacity'
+            $r.BlockerCode | Should -Be 'DatasetInactiveCapacity'
+            $r.Blocker | Should -Be 'the data model behind a viewed report sits in workspace Paused, which is on a capacity that is not active'
         }
 
-        It 'DatasetPpu wins over DatasetNotOnCapacity when both are present (rule 9 before 10)' {
-            # MUTANT r5: swap the two blocker returns -> the shared-capacity model, listed
-            # first, names the cause.
-            $r = Resolve-PbiViewerEligibility -UserProfile (New-PbiViewerProfile -Datasets @('ds-pro', 'ds-ppu')) -WorkspaceMap $script:map -DatasetMap $script:dsMap
-            $r.BlockerCode | Should -Be 'DatasetPpu'
+        It 'CONTROLS: a blank state and a non-qualifying SKU both stay DatasetNotOnCapacity (never Inactive)' {
+            # The inactive cause needs BOTH a qualifying SKU and a reported non-Active state,
+            # exactly as the workspace-level rule 7: a blank state is read as Active (the
+            # collector's own default), and a suspended F2 was never on qualifying capacity.
+            $localMap = @{
+                'ws-ok'    = @{ Name='Finance';  CapacityId='c1'; Sku='F64'; CapacityState='Active';    AllowsFreeViewers=$true;  IsPpu=$false; IsTrial=$false }
+                'ws-blank' = @{ Name='Blank';    CapacityId='c5'; Sku='F64'; CapacityState='';          AllowsFreeViewers=$false; IsPpu=$false; IsTrial=$false }
+                'ws-small' = @{ Name='SmallSusp';CapacityId='c6'; Sku='F2';  CapacityState='Suspended'; AllowsFreeViewers=$false; IsPpu=$false; IsTrial=$false }
+            }
+            $localDs = @{ 'ds-blank' = 'ws-blank'; 'ds-small' = 'ws-small' }
+            foreach ($ds in @('ds-blank', 'ds-small')) {
+                $r = Resolve-PbiViewerEligibility -UserProfile (New-PbiViewerProfile -Workspaces @('ws-ok') -Datasets @($ds)) -WorkspaceMap $localMap -DatasetMap $localDs
+                $r.CanUseFree | Should -BeFalse
+                $r.BlockerCode | Should -Be 'DatasetNotOnCapacity' -Because "$ds is not the inactive-capacity cause"
+                $r.Blocker | Should -Match ', which is not on F64\+/Premium capacity$'
+            }
+        }
+
+        It 'PRECEDENCE: DatasetPpu > DatasetTrial > DatasetInactiveCapacity > DatasetNotOnCapacity, dropped one at a time (rules 9-12)' {
+            # MUTANT r5 (extended): swap any two entries of the ordered walk -> the step whose
+            # expected code sits below the swapped one names the wrong cause. The datasets are
+            # listed shared-FIRST, so first-encountered order cannot produce the answer by
+            # accident; the fixture starts with all four and drops the winner each step.
+            $ladder = @(
+                @{ Datasets = @('ds-pro', 'ds-susp', 'ds-trial', 'ds-ppu'); Code = 'DatasetPpu';              Name = 'PpuSpace' }
+                @{ Datasets = @('ds-pro', 'ds-susp', 'ds-trial');           Code = 'DatasetTrial';            Name = 'TrialSpace' }
+                @{ Datasets = @('ds-pro', 'ds-susp');                       Code = 'DatasetInactiveCapacity'; Name = 'Paused' }
+                @{ Datasets = @('ds-pro');                                  Code = 'DatasetNotOnCapacity';    Name = 'Shared' }
+            )
+            foreach ($step in $ladder) {
+                $r = Resolve-PbiViewerEligibility -UserProfile (New-PbiViewerProfile -Datasets $step.Datasets) -WorkspaceMap $script:map -DatasetMap $script:dsMap
+                $r.CanUseFree | Should -BeFalse
+                $r.BlockerCode | Should -Be $step.Code -Because "with $($step.Datasets -join ',') present the first-of-class winner is $($step.Code)"
+                $r.Blocker | Should -Match "workspace $($step.Name)," -Because 'the blocker names the workspace of the winning cause, not the first model listed'
+            }
         }
 
         It 'PRECEDENCE CONTROL: a workspace-level blocker wins and the model pass never runs' {
@@ -932,8 +970,8 @@ Describe 'Resolve-PbiViewerEligibility' {
             $r.SemanticModelConfirmed | Should -BeTrue
         }
 
-        It 'Both new blocker strings are lower-case clauses with no trailing period (the splice contract)' {
-            foreach ($ds in @('ds-ppu', 'ds-pro')) {
+        It 'All four model blocker strings are lower-case clauses with no trailing period (the splice contract)' {
+            foreach ($ds in @('ds-ppu', 'ds-trial', 'ds-susp', 'ds-pro')) {
                 $r = Resolve-PbiViewerEligibility -UserProfile (New-PbiViewerProfile -Datasets @($ds)) -WorkspaceMap $script:map -DatasetMap $script:dsMap
                 $r.Blocker | Should -Not -BeNullOrEmpty
                 $r.Blocker | Should -Not -Match '\.$'

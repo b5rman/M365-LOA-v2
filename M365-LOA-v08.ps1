@@ -707,8 +707,9 @@ $exMdoScopedSharedCount = 0
 # PR C (C3): the MEASURED population behind the Power BI capacity-trade tenant row. Counted
 # inside the per-user loop from the 176 blocked card's Metadata facts (PbiBlockerCode /
 # PbiLogComplete): only a NotOnCapacity or DatasetNotOnCapacity blocker on a COMPLETE log is a measured reclaimable
-# Pro seat -- PPU, trial, inactive-capacity, the three evidence-gap codes and a truncated-log
-# viewer are all PBI_VIEWER_BLOCKED too, and none of them is one (Sol verdict 1). The count-only
+# Pro seat -- PPU, trial and inactive-capacity (at the workspace level or behind the model), the
+# three evidence-gap codes and a truncated-log viewer are all PBI_VIEWER_BLOCKED too, and none of
+# them is one (Sol verdict 1). The count-only
 # row keeps its wider population; the PRICED sentence uses this count alone.
 # -1 means NOT MEASURED (the activity log was not collected) and suppresses the row -- distinct
 # from a measured 0, which suppresses it too.
@@ -973,7 +974,10 @@ foreach ($upn in $allUPNs) {
                 # DatasetNotOnCapacity joins NotOnCapacity: a report on qualifying capacity whose
                 # data model sits on shared capacity is the same content-placement trade (moving
                 # the model frees the seat). It can only occur on a tenant that OWNS qualifying
-                # capacity, so it feeds the state-1 wording, never the F64 break-even.
+                # capacity, so it feeds the state-1 wording, never the F64 break-even. The
+                # resolver's DatasetTrial / DatasetInactiveCapacity codes stay OUT, exactly as
+                # the workspace-level Trial / InactiveCapacity do: neither is content on shared
+                # capacity, and neither is freed by moving content.
                 if ("$($_pbiMeta['PbiBlockerCode'])" -in @('NotOnCapacity', 'DatasetNotOnCapacity') -and $_pbiMeta['PbiLogComplete'] -eq $true) {
                     $_pbiUserIsCandidate = $true
                 }
