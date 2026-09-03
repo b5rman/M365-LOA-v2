@@ -594,7 +594,7 @@ $_autoTileDesc = @{
     # Task 6 (Power BI activity-log right-sizing, 176-PowerBiActivityRightsize): category +
     # the three tag labels for the author/viewer verdicts derived from the Power BI activity
     # log, distinct from 'Power BI Pro Review' above (175's SKU-only capacity review).
-    'Power BI Activity Review'         = 'Power BI Pro right-sized from the activity log'
+    'Power BI Activity Review'         = 'Power BI Pro right-sizing'
     'Power BI Pro Unused'              = 'Pro assigned, no activity recorded in the collected log'
     'Power BI Viewer on Capacity'      = 'View-only on F64+/P, Free if semantic model confirmed'
     'Power BI Viewer Not Free-Eligible' = 'View-only, content not confirmed on F64+/P capacity'
@@ -603,7 +603,7 @@ $_autoTileDesc = @{
     'Power BI Unlicensed Consumer'     = 'Shared-capacity Power BI use, no Pro license'
     # B1 (178-PowerBiPpuActivityReview): the Premium Per User verdicts, distinct from the
     # Pro ones above and from 175's SKU-only 'PBI PPU Overlap'.
-    'Power BI PPU Activity Review'     = 'Premium Per User right-sized from the activity log'
+    'Power BI PPU Activity Review'     = 'Premium Per User right-sizing'
     'Power BI PPU Unused'              = 'Premium Per User assigned, no activity recorded'
     'Power BI PPU to Pro'              = 'Activity recorded, no Premium Per User workspace used'
     'Power BI PPU Unclassified'        = 'Premium Per User in use, workspace capacity mode unread'
