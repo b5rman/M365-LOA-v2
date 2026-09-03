@@ -95,7 +95,15 @@ function Build-UserRow {
         # The WINNING (lowest-Priority) rec AMONG THOSE CARRYING THIS METADATA KEY wins --
         # today only 050 sets it, but a second scenario adopting the key must not silently
         # regress to last-writer-wins (same shared helper as primaryTier/recConfidence above).
-        $noActRecs = @($Recommendations | Where-Object { $_.Metadata -and $_.Metadata.ContainsKey('NoActRightsizeSave') })
+        # Tier-1 carriers ONLY (review round before the run-20260903_135829 PR): the hatch exists
+        # to force an exact figure for 050's own TIER-1 card. Since that PR, 050's released
+        # Cloud PC arm carries an exact-zero hatch at TIER 2 (kept as the right-size marker;
+        # Test-AnyFullRemovalClaimed already reads a Savings-0 card as a non-claim); if any OTHER
+        # Tier-1 rec co-fires on that seat -- 125-GuestReview on a licensed guest is the one
+        # reachable case -- an unfiltered read would let the Tier-2 hatch zero that Tier-1
+        # figure and 150's Cloud PC figure with it. Every other carrier is Tier 1 today, so
+        # this filter changes nothing else.
+        $noActRecs = @($Recommendations | Where-Object { $_.Tier -eq 1 -and $_.Metadata -and $_.Metadata.ContainsKey('NoActRightsizeSave') })
         $hasNoActRightsizeMeta = $noActRecs.Count -gt 0
         if ($hasNoActRightsizeMeta) {
             $noActWinner = Get-WinningRecommendation -Recommendations $noActRecs

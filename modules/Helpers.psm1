@@ -4704,7 +4704,8 @@ function Test-AnyFullRemovalClaimed {
 
         This one exists because the NO_ACTIVITY check is not a one-liner. 050-NoActivity
         tags BOTH its flat-removal card (050:391-397) and its E1/E3 RIGHT-SIZE card
-        (050:221-350) 'NO_ACTIVITY', and BOTH carry Tier = 1 -- so neither the tag nor the
+        (050:221-350) 'NO_ACTIVITY', and both carry Tier = 1 (except the released Cloud PC
+        right-size arm, Tier 2 since run 20260903_135829) -- so neither the tag nor the
         Tier separates them. Only the right-size branches stamp
         Metadata.NoActRightsizeSave (050:230/234/271/335/344); the flat-removal branch
         deliberately does not. That stamp is the discriminator used here.
@@ -4765,7 +4766,7 @@ function Get-LicenseGroupNote {
         assigning ANY licence to the account. On the run that surfaced this (20260902_201750)
         a Power BI Pro card printed five of them -- a Business Premium + Teams Phone group, a
         Project Plan 3 group, a Visio group, the Pro group, and one unresolved group id --
-        which reads as five groups to change for one licence. 115-OverlappingLicense and
+        which reads as five groups to change for one licence. 281-OverlappingLicense and
         165-ViralCleanup ask stack-wide questions and read the stack-wide string on purpose;
         they are not callers of this.
 

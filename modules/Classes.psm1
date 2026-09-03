@@ -49,7 +49,7 @@ class UserContext {
     [string]$LicenseGroups                    # Group names
     # Partnumber -> the group name(s) assigning THAT licence, sorted, an unresolved group id
     # kept verbatim when GroupNameCache could not name it. LicenseGroups above is the
-    # STACK-WIDE list, which 115 and 165 read deliberately (direct+group overlap, viral
+    # STACK-WIDE list, which 281 and 165 read deliberately (direct+group overlap, viral
     # cleanup): a card proposing a change to ONE licence must name only the group(s) holding
     # that one, and printing all of them -- five, one an unresolved id, on the run that
     # surfaced this -- reads as five groups to change. Empty for a direct-only account.

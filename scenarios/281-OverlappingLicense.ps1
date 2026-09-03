@@ -1,8 +1,18 @@
-# 115-OverlappingLicense.ps1 - Direct + Group overlap and license errors
+# 281-OverlappingLicense.ps1 - Direct + Group overlap and license errors
 # Source: M365-LOA.ps1 lines 4552-4562
 @{
-    Tag = 'OVERLAPPING'; Category = 'Overlapping License'; Tier = 2; Confidence = 'High'; Priority = 115
+    Tag = 'OVERLAPPING'; Category = 'Overlapping License'; Tier = 2; Confidence = 'High'; Priority = 281
     DependsOn = @()
+    # Renumbered from 115 on 2026-09-03 (run 20260903_135829). Both arms below book
+    # Savings 0 at Tier 2 -- this is a hygiene card -- yet at Priority 115 it won the
+    # PRIMARY slot over every money-bearing right-sizer numbered above it, so 568.80 of
+    # Tier-2 Cloud PC downsize money (150) read as "Quick Wins" on that run. A savings-0
+    # informational card must never outrank a money-bearing finding; 273-DuplicatePersonReview
+    # was renumbered from 072 for exactly the same reason. 281 sits above
+    # 278-BundleOpportunity, the last scenario that books money, and above 279/280 so the
+    # informational band keeps its file order. Nothing reads priorResults['OVERLAPPING'] or
+    # ['LICENSE_ERROR'], and ScenarioEngine orders by Priority rather than file name, so the
+    # move changes only which card can win the primary slot.
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }

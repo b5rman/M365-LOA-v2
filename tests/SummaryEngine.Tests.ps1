@@ -1456,7 +1456,7 @@ Describe 'Exec summary tag-based Users sweep (demoted findings must be counted)'
     }
 
     It 'LICENSE_ERROR-only users count in License Assignment Errors, deliberately NOT in Duplicate Licenses' {
-        # 115's LICENSE_ERROR shares the scenario-default 'Overlapping License' category, so
+        # 281's LICENSE_ERROR shares the scenario-default 'Overlapping License' category, so
         # the old catCount incidentally counted a failed assignment as a "Duplicate License".
         # The tag switch makes the exclusion deliberate: the finding has its own Admin row.
         $rows = @(
@@ -2125,9 +2125,13 @@ Describe 'B3 -- Duplicate / Shared Mailbox / Non-Human Premium / Teams Phone / A
 
     BeforeAll {
         # Every row below is the measured shape from run 20260903_100239 (UPNs replaced):
-        #  (a) danny  -- 'Overlapping License' primary (115 is a EUR 0 hygiene card that
-        #      outranks 150), whole row 392.40 = a CPC_LOW_USAGE slice. Used to print on the
-        #      Duplicate Licenses row.
+        #  (a) danny  -- 'Cloud PC Review' primary, whole row 392.40 = a CPC_LOW_USAGE slice,
+        #      and he ALSO carries OVERLAPPING. Used to print on the Duplicate Licenses row.
+        #      On the reference run this row's primary was 'Overlapping License', because
+        #      that scenario sat at Priority 115 and outranked 150 with a EUR 0 hygiene
+        #      card; it is now 281, so 150's CPC_LOW_USAGE rec wins the primary slot and
+        #      this is the POST-fix production shape (CPC_LOW_USAGE never overrides
+        #      rec.Category, so it inherits 150's default 'Cloud PC Review').
         #  (b) oliver -- 'Duplicate Coverage' primary, 165.96 = DUPLICATE 20.76 + PBI_SHELFWARE 145.20.
         #  (c) anna / personal -- 'Shared Mailbox' primary on 020's RETAIN card, 146.40 each =
         #      025's NON_HUMAN_PREMIUM slice. Used to print as "2 users / 292.80" under a
@@ -2138,8 +2142,8 @@ Describe 'B3 -- Duplicate / Shared Mailbox / Non-Human Premium / Teams Phone / A
         #      Mailbox row still fires when 020's SHARED_MAILBOX card books money.
         #  (g) dorm   -- Tier-1 control with no overlap, so the subtotal pin has plain rows too.
         $script:b3Rows = @(
-            (New-MockUserRow -UPN 'danny@c.com' -AnnualCost 1200 -Savings 392.40 -Category 'Overlapping License' `
-                -Tags 'OVERLAPPING; CPC_LOW_USAGE' -Breakdown 'CPC_LOW_USAGE=392.40')
+            (New-MockUserRow -UPN 'danny@c.com' -AnnualCost 1200 -Savings 392.40 -Category 'Cloud PC Review' `
+                -Tags 'CPC_LOW_USAGE; OVERLAPPING' -Breakdown 'CPC_LOW_USAGE=392.40')
             (New-MockUserRow -UPN 'oliver@c.com' -AnnualCost 600 -Savings 165.96 -Category 'Duplicate Coverage' `
                 -Tags 'DUPLICATE; PBI_SHELFWARE' -Breakdown 'DUPLICATE=20.76;PBI_SHELFWARE=145.20')
             (New-MockUserRow -UPN 'anna@c.com' -AnnualCost 195.36 -Savings 146.40 -Category 'Shared Mailbox' -MailboxType 'SharedMailbox' `
@@ -2166,12 +2170,14 @@ Describe 'B3 -- Duplicate / Shared Mailbox / Non-Human Premium / Teams Phone / A
     It '(a)+(b) Duplicate Licenses books the DUPLICATE slice only and counts the 070 tags only' {
         $row = Get-B3Row -Tier 'Tier 1' -CategoryLike 'Duplicate Licenses*'
         $row | Should -Not -BeNullOrEmpty
-        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]20.76) -Because 'the 145.20 is a Power BI slice and the 392.40 a Cloud PC slice on an Overlapping-License primary'
+        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]20.76) -Because 'the 145.20 is a Power BI slice and the 392.40 a Cloud PC slice on danny''s Cloud-PC-Review primary, where he also carries OVERLAPPING'
         [decimal]$row.'Annual Amount (EUR)' | Should -Not -Be ([decimal]558.36) -Because 'the whole-row catSavings sum over both categories is exactly the B3 defect'
         $row.Users | Should -Be 1 -Because 'OVERLAPPING carriers (danny, kim) are not duplicate licences -- they keep their own Tenant row'
     }
 
     It '(a) The Cloud PC row carries the slice the Duplicate row used to print' {
+        # Tag-based (BF-173), so danny's figures here are unchanged by the 115 -> 281
+        # renumber -- only which of his two findings wins the primary slot moved.
         $row = Get-B3Row -Tier 'Tier 2' -CategoryLike 'Cloud PC Reclaim / Downsize*'
         [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]392.40)
         $row.Users | Should -Be 1
@@ -2256,22 +2262,76 @@ Describe 'B3 -- Duplicate / Shared Mailbox / Non-Human Premium / Teams Phone / A
         # from a captured copy of the previous code (that comparison goes vacuous the moment
         # the change merges):
         #   Tier 1 = whole-row savings over rows whose Assessment Category is in the Tier-1
-        #            inclusion list: danny (Overlapping License) 392.40 + oliver (Duplicate
-        #            Coverage) 165.96 + anna 146.40 + personal 146.40 + smx 104 (Shared
-        #            Mailbox) + dorm (Dormant) 400 = 1355.16
-        #   Tier 2 = whole-row savings, Savings > 0, category not excluded: sofie (Teams
-        #            Phone Review) 145.20 + kim (Admin Review) 145.20 = 290.40
+        #            inclusion list: oliver (Duplicate Coverage) 165.96 + anna 146.40 +
+        #            personal 146.40 + smx 104 (Shared Mailbox) + dorm (Dormant) 400 = 962.76
+        #   Tier 2 = whole-row savings, Savings > 0, category not excluded: danny (Cloud PC
+        #            Review) 392.40 + sofie (Teams Phone Review) 145.20 + kim (Admin Review)
+        #            145.20 = 682.80
         #   Headline = every row's savings (no pool passed) = 1645.56
+        # danny's 392.40 moved from Tier 1 to Tier 2 with the 115 -> 281 renumber: his
+        # primary is now 150's Cloud-PC-Review card, which genuinely earns the money, instead
+        # of the EUR 0 overlap note that used to outrank it and carry the euros into Quick
+        # Wins. Nothing about the money changed -- only which subtotal describes it.
         # None of the slice figures the display rows now print (20.76 / 104 / 292.80 / 0)
         # may appear in any of the three.
         $t1 = Get-B3Row -Tier 'Tier 1' -CategoryLike 'TIER 1 SUBTOTAL'
         $t2 = Get-B3Row -Tier 'Tier 2' -CategoryLike 'TIER 2 SUBTOTAL'
         $hl = $script:b3Sum | Where-Object { $_.Category -eq 'Estimated Optimization Potential' } | Select-Object -First 1
-        [decimal]$t1.'Annual Amount (EUR)' | Should -Be ([decimal]1355.16)
-        [decimal]$t2.'Annual Amount (EUR)' | Should -Be ([decimal]290.40)
+        [decimal]$t1.'Annual Amount (EUR)' | Should -Be ([decimal]962.76)
+        [decimal]$t2.'Annual Amount (EUR)' | Should -Be ([decimal]682.80)
         [decimal]$hl.'Annual Amount (EUR)' | Should -Be ([decimal]1645.56)
         $other = Get-B3Row -Tier 'Tier 2' -CategoryLike 'OTHER SAVINGS*'
         $other | Should -BeNullOrEmpty -Because 'Tier 1 + Tier 2 already reconcile to the headline on this fixture'
+    }
+
+    It 'An Overlapping-License primary carrying another finding''s money lands in NEITHER subtotal and surfaces as OTHER SAVINGS' {
+        # This shape can no longer occur in production: 281-OverlappingLicense books Savings 0
+        # on both arms and now sits above every money-booking scenario, so a row with euros
+        # cannot have it as primary. The test pins the LOUD direction if it ever returns --
+        # 'Overlapping License' left the Tier-1 inclusion lists but stays in BOTH Tier-2
+        # exclusion lists, which is the 'Compliance Gap' / 'Copilot At Risk' treatment: the
+        # euros join no subtotal and appear explicitly in the OTHER SAVINGS reconciliation
+        # row rather than silently inflating Quick Wins (which is exactly what run
+        # 20260903_135829 showed, 568.80 of Cloud PC downsize money read as a Tier-1 figure).
+        $rows = @($script:b3Rows) + @(
+            (New-MockUserRow -UPN 'legacy@c.com' -AnnualCost 1200 -Savings 392.40 -Category 'Overlapping License' `
+                -Tags 'OVERLAPPING; CPC_LOW_USAGE' -Breakdown 'CPC_LOW_USAGE=392.40')
+        )
+        $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $t1 = $sum | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -like 'TIER 1 SUBTOTAL' } | Select-Object -First 1
+        $t2 = $sum | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'TIER 2 SUBTOTAL' } | Select-Object -First 1
+        $hl = $sum | Where-Object { $_.Category -eq 'Estimated Optimization Potential' } | Select-Object -First 1
+        [decimal]$t1.'Annual Amount (EUR)' | Should -Be ([decimal]962.76) -Because 'the synthetic row must not join Quick Wins -- 1355.16 is the pre-fix figure'
+        [decimal]$t2.'Annual Amount (EUR)' | Should -Be ([decimal]682.80) -Because 'the category is still in the Tier-2 exclusion list, so it does not silently move there either'
+        [decimal]$hl.'Annual Amount (EUR)' | Should -Be ([decimal]2037.96) -Because '1645.56 + the synthetic 392.40: the headline sums every row regardless of category'
+        $other = $sum | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'OTHER SAVINGS*' } | Select-Object -First 1
+        $other | Should -Not -BeNullOrEmpty -Because 'Tier 1 + Tier 2 no longer reconcile to the headline, so the remainder must be named'
+        [decimal]$other.'Annual Amount (EUR)' | Should -Be ([decimal]392.40)
+    }
+
+    It 'The .txt TIER 1 subtotal line keeps the same Overlapping-License exclusion as the exec CSV (twin pin)' {
+        # The .txt derives $tier2Total by EXCLUDING $tier1Cats, so dropping 'Overlapping
+        # License' from that list alone would have moved these euros into the .txt's Tier 2
+        # while the exec CSV left them in OTHER SAVINGS. The category is therefore named
+        # explicitly in the .txt's appended exclusion array, and this It is what fails if
+        # either half of that pair is undone.
+        $rows = @($script:b3Rows) + @(
+            (New-MockUserRow -UPN 'legacy@c.com' -AnnualCost 1200 -Savings 392.40 -Category 'Overlapping License' `
+                -Tags 'OVERLAPPING; CPC_LOW_USAGE' -Breakdown 'CPC_LOW_USAGE=392.40')
+        )
+        $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $txtPath = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $sum `
+            -OutputFolder $TestDrive -Timestamp 'B3OVL'
+        $lines = Get-Content $txtPath
+        $t1Line = @($lines | Where-Object { $_ -match 'Tier 1 Subtotal' }) | Select-Object -First 1
+        $t2Line = @($lines | Where-Object { $_ -match 'Tier 2 Subtotal' }) | Select-Object -First 1
+        $t1Line | Should -Not -BeNullOrEmpty
+        $t2Line | Should -Not -BeNullOrEmpty
+        # N2 rendering is culture-dependent ('962.76' or '962,76'), so pin the digits only.
+        $t1Line | Should -Match '962[.,]76'
+        $t1Line | Should -Not -Match '1[.,]?355[.,]16' -Because 'the .txt inclusion list must not have kept the category'
+        $t2Line | Should -Match '682[.,]80'
+        $t2Line | Should -Not -Match '1[.,]?075[.,]20' -Because 'dropping the category from the .txt exclusion array too would move 392.40 here instead of leaving it unattributed'
     }
 
     It 'The .txt twins print the same figures as the exec CSV rows' {
@@ -2297,8 +2357,11 @@ Describe 'B3 -- Duplicate / Shared Mailbox / Non-Human Premium / Teams Phone / A
         $adminLine | Should -Not -Match '\d[.,]\d{2}' -Because 'count-only: no currency amount may ever render on this line'
         $adminLine | Should -Match '\b1 users\b'
         $adminLine | Should -Match 'no savings booked under this finding'
-        $t1Line    | Should -Match '1[.,]?355[.,]16'
-        $t2Line    | Should -Match '290[.,]40'
+        # .txt twins of the exec-CSV subtotals: danny's 392.40 sits in Tier 2 since the
+        # 115 -> 281 renumber (see the derivation in the subtotal It above).
+        $t1Line    | Should -Match '962[.,]76'
+        $t1Line    | Should -Not -Match '1[.,]?355[.,]16' -Because 'the EUR 0 overlap note no longer carries a Cloud PC downsize into Quick Wins'
+        $t2Line    | Should -Match '682[.,]80'
         # QUICK WINS twins of the same counts
         $qwDup = @($lines | Where-Object { $_ -match 'Duplicate suite coverage\s*:\s*1\b' })
         $qwDup.Count | Should -Be 1 -Because 'OVERLAPPING carriers no longer inflate the duplicate-coverage count (they have their own line)'
@@ -3551,7 +3614,7 @@ Describe 'Licensing check flags total includes the tag it prints beneath itself'
 }
 
 Describe 'Licensing check Conditional Access line is licensed-only' {
-    # Labeau 20260901_104006: 149 CA flags, 115 unlicensed. The "no P1" line read as a
+    # the reference tenant 20260901_104006: 149 CA flags, 115 unlicensed. The "no P1" line read as a
     # buy-P1 backlog. 110 already zeroes ComplianceCost on unlicensed and tells the
     # reader not to buy P1 -- the total must not add those into the same number.
     It 'unlicensed CA does not inflate Conditional Access (no P1)' {
@@ -3596,7 +3659,7 @@ Describe 'Licensing check Conditional Access line is licensed-only' {
 
 Describe 'Executive summary CSV amounts are rounded, not binary floats' {
     It 'Duplicate Licenses amount is a 2-decimal decimal, not a binary float' {
-        # Adding two category sums as [double] is how the Labeau exec CSV printed
+        # Adding two category sums as [double] is how the the reference tenant exec CSV printed
         # 413,15999999999997. $addRow must store a rounded decimal before write.
         # B3: the row reads the DUPLICATE/DUPLICATE_REVIEW tags only, so the second summand
         # is a second DUPLICATE carrier (trimmed rows -> whole-row fallback, still [double]s).

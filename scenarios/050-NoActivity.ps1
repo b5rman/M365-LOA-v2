@@ -87,6 +87,13 @@
         # whether this seat has a Cloud PC or a recent sign-in. Both are pure ctx reads, and
         # both guards are ordered so the [int] cast only runs on a present, non-empty value.
         $hasCloudPc = ($ctx.HasCpcEnterprise -or ($ctx.CpcStatus -and $ctx.CpcStatus -ne ''))
+        # Run 20260903_135829: set ONLY by the Cloud PC arm's no-cheaper-target else branch and
+        # read at the right-size block's Tier line AND by the COLD_STORAGE sibling card at the
+        # end of the file (review round on PR #249: that sibling kept the definition's Priority
+        # 50 and, on a released seat with a large mailbox, won the primary slot over 150's card
+        # and carried the Cloud PC money into the Tier-1 'No Activity' partition). Hoisted here
+        # so every path -- flat removal included -- reads an assigned value under StrictMode.
+        $cpcSeatReleased050 = $false
         # CLASS FIX (2026-08-28): the former `-ne ''` term was DEAD for a same-day value.
         # DaysSinceSignIn is [object] holding [int] or "" (Classes.psm1:59), and PowerShell
         # coerces the empty string to 0 for that comparison, so `0 -ne ''` is FALSE.
@@ -464,7 +471,7 @@
         # HOISTED out of the right-size block (CodeRabbit #241, Major -- CONFIRMED by
         # reproduction). The suite-less determination and the card built from it were both
         # inside `if ($rightSize050Fired)`, so they only ever ran for an account that had
-        # signed in within 30 days or held a Cloud PC. The same jolien.lemahieu stack at
+        # signed in within 30 days or held a Cloud PC. The same a user stack at
         # DaysSinceSignIn = 45 -- neither "recent" nor dormant, on a tenant configured with a
         # larger -InactiveSignInDays -- walked past the guard into the flat-removal branch and
         # booked the FULL EUR 351.60/yr. Verified before and after against the real Evaluate.
@@ -727,6 +734,31 @@
                     }
                     $rec.Savings = 0
                     $rec.Metadata['NoActRightsizeSave'] = [decimal]0
+                    # Run 20260903_135829: this arm has no cheaper prerequisite-carrying suite
+                    # to offer (E3 costs more than the held suite, or the target is unpriced),
+                    # so it books nothing -- yet at Tier 1 / Priority 50 it (a) made
+                    # OutputWriter replace the row total with the exact-zero hatch and (b) held
+                    # the primary slot, while 150-CloudPcUtilization deferred on NO_ACTIVITY
+                    # presence. A Cloud PC idle for 399 days on such a seat was claimed by
+                    # nobody. Hand the Cloud PC to 150:
+                    #  - Tier 2: the hatch is read only when a Tier-1 rec exists
+                    #    (OutputWriter.psm1:130), so 150's figure now sums instead of being
+                    #    discarded; the hatch itself STAYS as the right-size marker every
+                    #    reader of the key expects (Test-AnyFullRemovalClaimed also requires
+                    #    Savings > 0, so at Savings 0 this card is a non-claim with or without
+                    #    it -- belt and braces, not load-bearing).
+                    #  - Priority 151: 150's own card (money or CPC_PREREQUISITE) leads the
+                    #    row and this review stays a secondary. 110 (109/110) can now outrank
+                    #    it -- accepted: a priced compliance gap is the bigger ask on a seat
+                    #    that books nothing.
+                    #  - CpcSeatReleased: the explicit hand-off 150 keys on, so 150's presence
+                    #    defer still holds for every OTHER NO_ACTIVITY arm (BF-051 stands there).
+                    # The Tier is applied through this flag rather than here, because the
+                    # shared `$rec.Tier = 1` at the end of this block would overwrite a direct
+                    # assignment.
+                    $cpcSeatReleased050 = $true
+                    $rec.Priority = 151
+                    $rec.Metadata['CpcSeatReleased'] = $true
                 }
             } else {
                 # RC3: Office 365 E1 (STANDARDPACK) is Exchange Online Plan 1 -- a bounded,
@@ -1087,7 +1119,11 @@
             }
             $rec.Tag = 'NO_ACTIVITY'; $rec.Category = 'No Activity'
             $rec.Confidence = if ($e1ReviewOnly -or $rsAppsUnmeasured050 -or $powerPlatNote -or $copilotDemotes) { 'Review' } else { 'Medium' }
-            $rec.Tier = 1
+            # Run 20260903_135829: Tier 2 for the released-Cloud-PC arm only -- see the block
+            # comment at its assignment site. Every other path through this block keeps Tier 1
+            # (the arms that book a delta rely on the NoActRightsizeSave hatch, which
+            # OutputWriter reads only in the presence of a Tier-1 rec).
+            $rec.Tier = if ($cpcSeatReleased050) { 2 } else { 1 }
             $results.Add($rec)
         } else {
             # No recent sign-in, no Cloud PC - flat removal recommendation
@@ -1253,6 +1289,10 @@
             # MDO-retain, PR #48 to 030's non-interactive branch and PR #80 to 040's
             # MDO-covered leg. The finding itself is unchanged.
             $rec2.Savings = 0; $rec2.Tier = 2
+            # Released Cloud PC seat (review round on PR #249): this sibling must not outrank
+            # 150's card either -- same Priority as the released NO_ACTIVITY rec, so the Cloud
+            # PC assessment leads the row whatever the mailbox size.
+            if ($cpcSeatReleased050) { $rec2.Priority = 151 }
             $results.Add($rec2)
         }
 

@@ -165,7 +165,7 @@
             # Live PSTN route (Direct Routing, or non-conference Calling Plan / Operator Connect
             # / Teams Phone Mobile rows) means "Phone without a Microsoft Calling Plan SKU" is
             # the intended design. Emitting TEAMS_PHONE here made confirmed-OK DR users the
-            # primary category on otherwise-healthy seats (Labeau: 28 DR users = 28 primary
+            # primary category on otherwise-healthy seats (the reference tenant: 28 DR users = 28 primary
             # Teams Phone Review). Conference-only rows still do not prove a phone route
             # (PR #221) -- those keep the rec. A co-fired dormancy/reclaim tag keeps the rec
             # as a safety gate so 030/040/050 do not strip Phone off a working number.

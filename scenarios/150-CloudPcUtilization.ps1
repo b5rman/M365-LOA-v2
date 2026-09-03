@@ -24,11 +24,34 @@
         # Test-FullCostRemovalClaimed above -- but OutputWriter's savings cap REPLACES the
         # summed Tier-2 total with that single right-size figure whenever it is present, so a
         # co-fired money-bearing 150 rec's euros would silently vanish from the report instead
-        # of being summed (the one genuine money loss this task closes). Defer on ANY
-        # NO_ACTIVITY/BACKGROUND_SYNC (full-removal or right-size alike), matching the flat
-        # idiom the majority of right-sizers already carry.
-        $deferMoneyToRemoval = (Test-FullCostRemovalClaimed $priorResults) -or
-            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC')
+        # of being summed (the one genuine money loss this task closes). So the NO_ACTIVITY and
+        # BACKGROUND_SYNC terms stay PRESENCE-based (full-removal or right-size alike), matching
+        # the flat idiom the majority of right-sizers already carry -- BF-051's won't-fix
+        # reasoning: on those arms the hatch really does discard whatever this scenario books.
+        #
+        # Run 20260903_135829 adds the ONE exception. 050's Cloud PC arm sometimes has no
+        # cheaper prerequisite-carrying suite to offer at all (E3 costs more than the held
+        # suite, or the target is unpriced): it books nothing, and its Tier-1 card was both
+        # zeroing the row through the hatch and holding the primary slot while this scenario
+        # deferred on it, so a Cloud PC idle for 399 days was claimed by nobody. That arm now
+        # drops to Tier 2 and stamps Metadata.CpcSeatReleased, which is the explicit hand-off
+        # this term reads. Keyed on the STAMP, not on Tier or Savings: the released seat is a
+        # deliberate hand-off from the one scenario that could otherwise claim it, and no other
+        # NO_ACTIVITY arm may opt into it by accident. Property-guarded exactly like
+        # Helpers.psm1:4729-4730 -- a prior rec from a hand-built fixture or a stand-in
+        # scenario need not carry a Metadata dictionary at all.
+        $noActUnreleased150 = $false
+        foreach ($naTag150 in 'NO_ACTIVITY', 'BACKGROUND_SYNC') {
+            if (-not $priorResults.ContainsKey($naTag150)) { continue }
+            $unreleased150 = @($priorResults[$naTag150] | Where-Object {
+                $mdProp150 = $_.PSObject.Properties['Metadata']
+                -not ($mdProp150 -and ($mdProp150.Value -is [System.Collections.IDictionary]) -and
+                      $mdProp150.Value.ContainsKey('CpcSeatReleased') -and
+                      $mdProp150.Value['CpcSeatReleased'] -eq $true)
+            })
+            if ($unreleased150.Count -gt 0) { $noActUnreleased150 = $true; break }
+        }
+        $deferMoneyToRemoval = (Test-FullCostRemovalClaimed $priorResults) -or $noActUnreleased150
         # BF-012 (2026-08-14): twin of 100-CopilotAdoption's own flag -- see its comment for
         # the full rationale. ONBOARDING_WATCH marks a 30-59-day-old account whose zero usage
         # is expected provisioning lag; without this, a new hire whose Cloud PC has simply not
@@ -141,6 +164,12 @@
             $cpcFriendlyGap = ($userCpcSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
             $rec = [Recommendation]::new()
             $rec.Tag = 'DATA_GAP'; $rec.Category = 'Data Gap'
+            # Priority in the informational band (adversarial review on PR #249): this is a
+            # Tier-3 collection notice, not a finding. At the definition's 150 it outranked
+            # 050's released Cloud PC card (151) on any run where this API failed, so every
+            # such seat was filed under 'Data Gap' instead of its zero-activity finding --
+            # the same principle that moved the overlap card to 281.
+            $rec.Priority = 282
             $rec.Text = "Cloud PC is provisioned ($cpcFriendlyGap) but the usage hours API did not return data for this tenant -- utilization cannot be assessed automatically. Check usage in the Intune admin center."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 3
             $results.Add($rec)

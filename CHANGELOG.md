@@ -1,10 +1,39 @@
 # Changelog
 
-Current: **v0.9.206**
+Current: **v0.9.207**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.207 -- Three card-ranking fixes from the second v0.9.206 run
+
+- **A booked shared-mailbox conversion no longer also gets a no-Teams swap.** A receive-only
+  mailbox whose conversion to a shared mailbox was already booked also received a card
+  recommending a switch to the no-Teams suite -- on the reference run two seats each showed
+  EUR 20.76 a year more than the conversion card itself stated, the two Tier 2 cards summed
+  past the seat's own annual cost. The Business Premium security-downgrade card summed
+  beside the same booked conversion and now stands down too. Only a conversion that is
+  genuinely blocked keeps those options open; one whose figure is merely withheld (telephony
+  evidence not collected) still counts as the booked path. The no-Teams option stays visible when the conversion
+  itself is blocked (an archive, or a mailbox too large to convert).
+- **An idle Cloud PC now gets its own assessment instead of none at all.** An account with
+  no measured activity, on a suite with no cheaper prerequisite-carrying replacement
+  (Business Premium with Cloud PC Enterprise), used to book nothing -- the no-activity check
+  found no cheaper suite to move to, and the Cloud PC's own idle-usage assessment was
+  suppressed alongside it. The Cloud PC assessment now leads the row and books the idle
+  Cloud PC (EUR 452.40 on the reference seat, idle 399 days); the no-activity finding stays
+  as a secondary review note. On a run where the Cloud PC usage report did not load, the
+  data-collection notice no longer takes the primary slot from that finding.
+- **An overlapping-assignment finding no longer outranks a money finding.** The
+  same-license-assigned-twice card books no saving, but it could still win the primary slot
+  ahead of a real finding, and it was counted in the Quick Wins subtotal alongside genuine
+  savings -- on the reference run EUR 568.80 of Cloud PC downsizing money read as Tier 1
+  because of it. It no longer wins the primary slot over a money finding and no longer
+  contributes to the Quick Wins subtotal; any money that ever lands on that finding would
+  surface in the existing Other Savings reconciliation row.
+- **Test coverage**: gated on 6974 tests across 30 Pester containers, measured against the
+  6938 passing on the previous release.
 
 ### v0.9.206 -- Six card and summary defects from the first v0.9.204 run
 
@@ -448,7 +477,7 @@ Pester test count the change was gated on. The current release is summarised in
 ### v0.9.195 -- Unlicensed Conditional Access is no longer a P1-buy backlog
 
 - **Unlicensed accounts in Conditional Access scope no longer win primary
-  Compliance Gap.** Labeau had 85 of 97 Compliance Gap primaries with no
+  Compliance Gap.** The reference tenant had 85 of 97 Compliance Gap primaries with no
   licence, so the category read as a buy-P1 list. Those rows are now
   **Unlicensed CA Scope**. Shared-mailbox unlicensed stays Shared Mailbox
   Compliance. MDO-only unlicensed stays Compliance Gap -- mail still flows.
@@ -486,7 +515,7 @@ Pester test count the change was gated on. The current release is summarised in
 ### v0.9.193 -- Customer CSV money, data-quality wording, and Excel euro signs
 
 - **The executive-summary CSV no longer prints an unrounded binary float.** The
-  `Duplicate Licenses` row on the Labeau run read `413,15999999999997` because `$addRow` wrote the
+  `Duplicate Licenses` row on the reference tenant run read `413,15999999999997` because `$addRow` wrote the
   summed `[double]` as-is. Money amounts are now rounded to two decimal places at that
   single choke point. Subscription-alert rows still pass `LockedOut` / `Enabled (Trial)`
   through as text -- those are status strings, not currency. The `.txt`, heatmap and

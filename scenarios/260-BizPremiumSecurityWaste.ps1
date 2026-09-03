@@ -86,12 +86,27 @@
         $exoOnlyClaimed260 = $priorResults.ContainsKey('EXO_ONLY_DOWNGRADE') -and
             ((@($priorResults['EXO_ONLY_DOWNGRADE'] | Where-Object { $_.Savings -gt 0 } |
                 ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })) -contains $userBizPrem)
+        # SHARED_MBX_CANDIDATE (review round on PR #249, run 20260903_135829): 040-Dormant and
+        # 030-NeverSignedIn emit this tag INSTEAD OF the DORMANT / NEVER_SIGNED_IN parents
+        # named below, so a receive-only Business Premium mailbox whose conversion was booked
+        # (Tier 2, MDO-netted 208.44) ALSO received this scenario's downgrade (55.56) -- 264.00
+        # summed against a 229.20 stack, with incompatible advice (remove vs keep-and-downgrade).
+        # STAMP-aware, the 090 idiom: a candidate is a claim unless it carries
+        # Metadata.ConversionBlocked (the archive-/oversize-BLOCKED arm keeps the licence, so
+        # this downgrade is then a live alternative; a PSTN-HEDGED candidate books 0 but still
+        # advises the conversion and must keep suppressing). Property-guarded.
+        $sharedMbxConversionClaimed260 = $priorResults.ContainsKey('SHARED_MBX_CANDIDATE') -and
+            (@($priorResults['SHARED_MBX_CANDIDATE'] | Where-Object {
+                $mdProp260 = $_.PSObject.Properties['Metadata']
+                -not ($mdProp260 -and ($mdProp260.Value -is [System.Collections.IDictionary]) -and
+                      $mdProp260.Value.ContainsKey('ConversionBlocked') -and $mdProp260.Value['ConversionBlocked'] -eq $true)
+            }).Count -gt 0)
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH') -or
             $priorResults.ContainsKey('BIZ_DOWNGRADE') -or
-            $exoOnlyClaimed260 -or
+            $exoOnlyClaimed260 -or $sharedMbxConversionClaimed260 -or
             $frontlineClaimed -or $teamsUnbundlingClaimed260) { return $null }
 
         $premPrice = Get-SkuMonthlyPrice $userBizPrem

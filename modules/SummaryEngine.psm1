@@ -520,16 +520,17 @@ function Build-ExecutiveSummary {
     # Copilot-row precedent); the euros this row shows are the ones the Shared Mailbox
     # row above no longer relabels.
     & $addRow "Tier 1" "Non-Human Premium (shared/room on premium suite)" (& $tagCount @('NON_HUMAN_PREMIUM')) (& $tagSliceSavings @('NON_HUMAN_PREMIUM')) ""
-    # LICENSE_ERROR deliberately excluded: it shares 115's default category (the old
+    # LICENSE_ERROR deliberately excluded: it shares 281's default category (the old
     # catCount incidentally counted it here) but a failed assignment is not a duplicate
     # license -- it has its own "License Assignment Errors" row in the Admin section.
-    # B3: OVERLAPPING is 115's direct+group hygiene tag (always Savings 0) with its own
+    # B3: OVERLAPPING is 281's direct+group hygiene tag (always Savings 0) with its own
     # count-only Tenant row below; it is not a duplicate licence and must not feed this
     # label. The old $catSavings sum over BOTH categories printed 734.76 on run
     # 20260903_100239, of which 20.76 was DUPLICATE money -- the rest was a PBI_SHELFWARE
     # slice and two CPC_LOW_USAGE slices riding on Overlapping-License-primary rows
-    # (Priority 115 outranks 150, so a EUR 0 hygiene card wins primary over a Cloud PC
-    # downsize). Users and Amount now describe one population: the 070 tags.
+    # (that scenario was Priority 115 until 2026-09-03, so a EUR 0 hygiene card outranked
+    # 150 and won primary over a Cloud PC downsize -- it is now 281 and cannot). Users and
+    # Amount describe one population: the 070 tags.
     & $addRow "Tier 1" "Duplicate Licenses (standalone included in suite)" (& $tagCount @('DUPLICATE','DUPLICATE_REVIEW')) (& $tagSliceSavings @('DUPLICATE','DUPLICATE_REVIEW')) ""
     & $addRow "Tier 1" "Exchange Shelfware (standalone EXO, zero email)" (& $tagCount @('EXO_SHELFWARE')) (& $catSavings "Exchange Shelfware") ""
     # Finding #14 (2026-07-20): 'Teams Standalone Shelfware' (091 -- Tier=1 in its
@@ -551,7 +552,13 @@ function Build-ExecutiveSummary {
     # the full AnnualCost, so it belongs here exactly as it did while it shared the
     # 'No Activity' category. Omitting it would ALSO have added its euros to $tier2Savings
     # below (a -notin list), double-booking them across both subtotals.
-    $tier1Savings = ($UserRows | Where-Object { $_.'Assessment Category' -in @('Dormant','Disabled Account','No Activity','Background Sync Only','Shelfware','Copilot Reclaim','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','Guest Account Review','Non-Human Account Review','Teams Standalone Shelfware') } |
+    # 'Overlapping License' REMOVED (run 20260903_135829): 281-OverlappingLicense books
+    # Savings 0 on both arms, so every euro on such a primary belongs to a co-fired finding
+    # -- 568.80 of Tier-2 Cloud PC downsize money read as Quick Wins on that run. It stays in
+    # the Tier-2 exclusion list below, which is the 'Compliance Gap' / 'Copilot At Risk'
+    # treatment: never in a subtotal, and any money that ever lands on such a primary
+    # surfaces LOUDLY in the OTHER SAVINGS reconciliation row instead of joining Quick Wins.
+    $tier1Savings = ($UserRows | Where-Object { $_.'Assessment Category' -in @('Dormant','Disabled Account','No Activity','Background Sync Only','Shelfware','Copilot Reclaim','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Never Signed In','Exchange Shelfware','Guest Account Review','Non-Human Account Review','Teams Standalone Shelfware') } |
         Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
     if (-not $tier1Savings) { $tier1Savings = 0 }
     $tier1Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier1Savings / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
@@ -685,6 +692,9 @@ function Build-ExecutiveSummary {
     # Tier1+Tier2+Other+Pool reconciliation invariant.
     # 'Background Sync Only' excluded for the same reason (BF-142) -- it joins the Tier 1
     # inclusion list above.
+    # 'Overlapping License' KEPT here after it left the Tier-1 inclusion list above (run
+    # 20260903_135829): 281 books Savings 0, so any euro on such a primary is another
+    # finding's, and it must feed NEITHER subtotal -- exactly the 'Compliance Gap' rule.
     $tier2Savings = ($UserRows | Where-Object {
         $_.'Estimated Annual Savings (EUR)' -gt 0 -and
         $_.'Assessment Category' -notin @('Dormant','Disabled Account','No Activity','Background Sync Only','Shelfware','Copilot Reclaim','Copilot At Risk','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','No Findings','Unlicensed','Copilot Active','Non-Human Account Review','Guest Account Review','Compliance Gap','Unlicensed CA Scope','Teams Standalone Shelfware')
@@ -1357,7 +1367,7 @@ function Export-OptimizationSummaryText {
     $copilotActive   = & $catCount "Copilot Active"
     $sharedMbxCat    = & $catCount "Shared Mailbox"
     $neverSignedIn   = & $catCount "Never Signed In"
-    # B3 (run 20260903_100239): the 070 tags only -- OVERLAPPING (115, always Savings 0)
+    # B3 (run 20260903_100239): the 070 tags only -- OVERLAPPING (281, always Savings 0)
     # has its own "Overlapping license assign." QUICK WINS line and is not duplicate
     # coverage. Twin of the exec-CSV Duplicate Licenses row (count AND money).
     $duplicateCov    = & $tagCount @('DUPLICATE','DUPLICATE_REVIEW')
@@ -1545,7 +1555,7 @@ function Export-OptimizationSummaryText {
     $licenseErrors       = & $tagCount @('LICENSE_ERROR')
     # Unlicensed / not-in-directory users have no Graph usage-report row. That is
     # the expected state, not a collection failure -- counting them here made a
-    # clean Labeau run read "290 users -- one or more report sources unavailable"
+    # clean the reference tenant run read "290 users -- one or more report sources unavailable"
     # when 235 of those were unlicensed. Licensed rows with a missing source still
     # count. The suffix that claimed a fetch failure is gone: a missing per-user
     # row is not the same as a report that did not download.
@@ -1594,7 +1604,13 @@ function Export-OptimizationSummaryText {
     # 'Background Sync Only' added (BF-142, twin of Build-ExecutiveSummary's $tier1Savings inclusion list): 050's
     # abandoned-device arm is Tier=1 full-cost. $tier2Total below derives from this list,
     # so the exclusion follows automatically.
-    $tier1Cats = @('Dormant','Disabled Account','No Activity','Background Sync Only','Shelfware','Copilot Reclaim','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','Guest Account Review','Non-Human Account Review','Teams Standalone Shelfware')
+    # 'Overlapping License' REMOVED (run 20260903_135829, twin of Build-ExecutiveSummary's
+    # $tier1Savings inclusion list): 281-OverlappingLicense books Savings 0 on both arms, so
+    # every euro on such a primary is a co-fired finding's. $tier2Total below derives from
+    # this list as an EXCLUSION, so the category is named EXPLICITLY in the appended array
+    # there -- dropping it from both would move the same euros into Tier 2 instead of leaving
+    # them in OTHER SAVINGS, which is the 'Compliance Gap' treatment this rule follows.
+    $tier1Cats = @('Dormant','Disabled Account','No Activity','Background Sync Only','Shelfware','Copilot Reclaim','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Never Signed In','Exchange Shelfware','Guest Account Review','Non-Human Account Review','Teams Standalone Shelfware')
     $tier1Total = ($UserRows | Where-Object { $_.'Assessment Category' -in $tier1Cats } | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
     if (-not $tier1Total) { $tier1Total = 0 }
     $tier1Total = [math]::Round($tier1Total, 2)
@@ -1604,7 +1620,7 @@ function Export-OptimizationSummaryText {
     # secondary recs and would inflate Tier 2 without a matching display line.
     $tier2Total = ($UserRows | Where-Object {
         $_.'Estimated Annual Savings (EUR)' -gt 0 -and
-        $_.'Assessment Category' -notin ($tier1Cats + @('No Findings','Unlicensed','Copilot Active','Copilot At Risk','Compliance Gap','Unlicensed CA Scope'))
+        $_.'Assessment Category' -notin ($tier1Cats + @('No Findings','Unlicensed','Copilot Active','Copilot At Risk','Compliance Gap','Unlicensed CA Scope','Overlapping License'))
     } | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
     if (-not $tier2Total) { $tier2Total = 0 }
     $tier2Total = [math]::Round($tier2Total, 2)

@@ -880,3 +880,149 @@ Describe 'Export-CopilotTrendCsv' {
         (Get-ChildItem $outFolder -Filter '*.csv' -ErrorAction SilentlyContinue) | Should -BeNullOrEmpty
     }
 }
+
+# ============================================================
+# Run 20260903_135829 finding 2, ROW LEVEL -- the released Cloud PC seat.
+#
+# 050-NoActivity's Cloud PC arm books nothing when no cheaper prerequisite-carrying suite
+# exists (Business Premium 19.10/mo is below the E3 target's 39.67), and at Tier 1 with an
+# exact-zero NoActRightsizeSave stamp it made this function replace the whole row total with
+# zero -- so 150-CloudPcUtilization's Cloud PC figure had nowhere to land even once 150 was
+# allowed to speak. The arm is now Tier 2 / Priority 151, which is what this Describe checks
+# at the row boundary.
+#
+# The two recs below are hand-built MIRRORS of what 050 and 150 emit for that seat (the
+# chain itself is asserted in tests/Scenarios.Tests.ps1 -- Invoke-Scenarios is not imported
+# into this container, and Build-UserRow is not imported into that one). A mirror can drift
+# away from the real emitters silently, so the last It in this Describe source-scans 050 for
+# the three assignments the mirror depends on.
+# ============================================================
+Describe 'Run 20260903_135829 finding 2 -- the released Cloud PC seat books 150s figure at the row level' {
+    BeforeAll {
+        # Prices for the money assertions come from the real catalogue, never literals.
+        Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." | Out-Null
+        $script:r2rSpbMonthly = Get-SkuMonthlyPrice 'SPB'
+        $script:r2rCpcMonthly = Get-SkuMonthlyPrice 'CPC_E_2C_8GB_128GB'
+        $script:r2rStackAnnual = [math]::Round(($script:r2rSpbMonthly + $script:r2rCpcMonthly) * 12, 2)
+        $script:r2rCpcAnnual = [math]::Round($script:r2rCpcMonthly * 12, 2)
+        $script:r2rSrc050 = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\050-NoActivity.ps1" -Raw
+
+        # 050's released card: NO_ACTIVITY, Tier 2, Priority 151, Savings 0, the exact-zero
+        # right-size hatch RETAINED and the CpcSeatReleased hand-off stamped.
+        function script:New-R2ReleasedRec {
+            $r = [Recommendation]::new()
+            $r.Tag = 'NO_ACTIVITY'; $r.Category = 'No Activity'
+            $r.Text = 'mirror of 050s no-cheaper-target Cloud PC card'
+            $r.Savings = 0; $r.Confidence = 'Medium'; $r.Tier = 2; $r.Priority = 151
+            $r.Metadata = @{ NoActRightsizeSave = [decimal]0; CpcSeatReleased = $true }
+            return $r
+        }
+        # 150's dormant Cloud PC card for the same seat.
+        function script:New-R2CpcRec {
+            $r = [Recommendation]::new()
+            $r.Tag = 'CPC_DORMANT'; $r.Category = 'Dormant Cloud PC'
+            $r.Text = 'mirror of 150s dormant Cloud PC card'
+            $r.Savings = $script:r2rCpcAnnual; $r.Confidence = 'Medium'; $r.Tier = 2; $r.Priority = 150
+            return $r
+        }
+        function script:New-R2Ctx {
+            return New-MinimalUserContext -AnnualCost $script:r2rStackAnnual `
+                -MonthlyCost ($script:r2rSpbMonthly + $script:r2rCpcMonthly) `
+                -AssignedSkus 'SPB' -LicenseFriendly 'Microsoft 365 Business Premium'
+        }
+    }
+
+    It 'CATALOGUE NON-VACUITY: the figures under test are real and distinct' {
+        $script:r2rCpcAnnual | Should -BeGreaterThan 0
+        $script:r2rStackAnnual | Should -BeGreaterThan $script:r2rCpcAnnual `
+            -Because 'the Cloud PC figure must be a genuine PART of the stack, or the cap could mask a wrong total'
+    }
+
+    It 'THE ROW: the Cloud PC annual cost reaches Estimated Annual Savings, and 150s card leads the row' {
+        $recs = @((New-R2ReleasedRec), (New-R2CpcRec))
+        $row = Build-UserRow -Context (New-R2Ctx) -Recommendations $recs `
+            -PrimaryCategory 'Dormant Cloud PC' -SkuInventoryData (New-MinimalSkuInventoryData)
+
+        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $script:r2rCpcAnnual `
+            -Because 'with the 050 card at Tier 2 the exact-zero hatch is never read, so 150s Tier-2 figure sums instead of being discarded'
+        $row.'Assessment Category' | Should -Be 'Dormant Cloud PC'
+        $row.'Assessment Tier' | Should -Be 2 -Because 'the winning rec is 150s at Priority 150'
+        $row.'Savings Breakdown' | Should -Be ('CPC_DORMANT={0}' -f $script:r2rCpcAnnual.ToString('0.00', [System.Globalization.CultureInfo]::InvariantCulture)) `
+            -Because 'only the Cloud PC card books money -- the suite review books nothing and must not appear'
+        # All Tags is in FIRE order, not priority order: nothing sorts the recs between
+        # Invoke-Scenarios and Build-UserRow, and 050 runs first in the per-user loop.
+        $row.'All Tags' | Should -Be 'NO_ACTIVITY; CPC_DORMANT'
+    }
+
+    It 'THE ROW, PRE-FIX CONTROL: the same pair with the 050 card back at Tier 1 books ZERO through the hatch' {
+        # This is the defect in one assertion: a Tier-1 rec carrying an exact-zero
+        # NoActRightsizeSave makes this function replace the row total, and 150s euros vanish.
+        $released = New-R2ReleasedRec
+        $released.Tier = 1; $released.Priority = 50
+        $released.Metadata.Remove('CpcSeatReleased')
+        $row = Build-UserRow -Context (New-R2Ctx) -Recommendations @($released, (New-R2CpcRec)) `
+            -PrimaryCategory 'No Activity' -SkuInventoryData (New-MinimalSkuInventoryData)
+        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be 0 `
+            -Because 'the exact-zero hatch REPLACES the row total whenever a Tier-1 rec exists -- the reason the arm had to move to Tier 2'
+        $row.'Assessment Category' | Should -Be 'No Activity' -Because 'at Priority 50 the moneyless suite review also held the primary slot'
+    }
+
+    It 'THE ROW: the released card alone still books nothing -- the hand-off adds no money of its own' {
+        $row = Build-UserRow -Context (New-R2Ctx) -Recommendations @((New-R2ReleasedRec)) `
+            -PrimaryCategory 'No Activity' -SkuInventoryData (New-MinimalSkuInventoryData)
+        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be 0 `
+            -Because 'the arm has no cheaper suite to offer; moving it to Tier 2 must not turn its silence into a claim'
+        $row.'Savings Breakdown' | Should -Be ''
+    }
+
+    It 'REVIEW ROUND: a co-fired Tier-1 rec does not let the Tier-2 released hatch zero the row (Sol HIGH)' {
+        # The one reachable co-fire: 050 has no guest gate and 125-GuestReview fires Tier 1 on
+        # a licensed guest. Without the Tier-1 filter on the hatch carriers, the released
+        # card's exact-zero hatch replaced the row total and BOTH the guest figure and 150's
+        # Cloud PC figure vanished. A Tier-1 rec with Savings 0 takes the full-AnnualCost
+        # fallback (the D5 convention), so the row books the whole stack.
+        $guest = [Recommendation]::new()
+        $guest.Tag = 'GUEST_REVIEW'; $guest.Category = 'Guest Account Review'
+        $guest.Text = 'stand-in for 125s full-cost guest reclaim'
+        $guest.Savings = 0; $guest.Confidence = 'High'; $guest.Tier = 1; $guest.Priority = 125
+        $row = Build-UserRow -Context (New-R2Ctx) -Recommendations @((New-R2ReleasedRec), (New-R2CpcRec), $guest) `
+            -PrimaryCategory 'Guest Account Review' -SkuInventoryData (New-MinimalSkuInventoryData)
+        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $script:r2rStackAnnual `
+            -Because 'the Tier-1 guest reclaim supersedes the Tier-2 deltas; a Tier-2 hatch carrier must never arm the exact-zero replacement'
+        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Not -Be 0
+    }
+
+    It 'REVIEW ROUND CONTROL: a Tier-1 hatch carrier with a positive figure still replaces the row total (the existing 050 semantic)' {
+        # 050's booked E3 arm: Tier 1, hatch = its own delta. That figure, not the summed
+        # Tier-2 Cloud PC card, must reach the row -- proves the Tier-1 filter kept the hatch
+        # alive for its intended carrier.
+        $booked = New-R2ReleasedRec
+        $booked.Tier = 1; $booked.Priority = 50
+        $booked.Metadata.Remove('CpcSeatReleased')
+        $booked.Metadata['NoActRightsizeSave'] = [decimal]123.45
+        $booked.Savings = [decimal]123.45
+        $row = Build-UserRow -Context (New-R2Ctx) -Recommendations @($booked, (New-R2CpcRec)) `
+            -PrimaryCategory 'No Activity' -SkuInventoryData (New-MinimalSkuInventoryData)
+        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]123.45) `
+            -Because 'a Tier-1 carrier arms the hatch exactly as before the review-round filter'
+    }
+
+    It 'MIRROR DRIFT GUARD: 050 really does stamp CpcSeatReleased and set Priority 151 on that arm' {
+        # The two recs above are hand-built. Without this scan the whole Describe could keep
+        # passing after 050 stopped emitting the shape it mirrors.
+        $script:r2rSrc050 | Should -Not -BeNullOrEmpty -Because 'non-vacuity: a scan that read nothing would pass while proving nothing'
+        $script:r2rSrc050 | Should -Match ([regex]::Escape("Metadata['CpcSeatReleased'] = ") + '\$true')
+        $script:r2rSrc050 | Should -Match ([regex]::Escape('$rec.Priority = 151'))
+        $script:r2rSrc050 | Should -Match ([regex]::Escape('$cpcSeatReleased050') + '\) \{ 2 \} else \{ 1 \}') `
+            -Because 'the released arm reaches Tier 2 through that flag, because the shared assignment at the end of the block would overwrite a direct one'
+    }
+
+    It 'MIRROR DRIFT GUARD: the guest stand-in still mirrors a reachable 125 shape (Sol, review round 2)' {
+        # The co-fire the Tier-1 hatch filter exists for: 050 has no guest gate, and 125's
+        # definition is Tier 1. The real chain is pinned in Scenarios.Tests (finding 2,
+        # REACHABILITY); this scan keeps the hand-built $guest rec honest against both files.
+        $src125 = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\125-GuestReview.ps1" -Raw
+        $src125 | Should -Match "Tag = 'GUEST_REVIEW'.*Tier = 1" -Because '125 reclaims at Tier 1 -- the shape the stand-in mirrors'
+        $script:r2rSrc050 | Should -Not -Match 'IsGuest' -Because '050 assesses guests too, so the co-fire is reachable; a guest gate in 050 would make this Describe mirror an impossible row'
+    }
+}
