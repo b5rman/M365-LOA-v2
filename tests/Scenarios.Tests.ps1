@@ -57792,7 +57792,7 @@ Describe 'PR-B -- coherence-logic fixes (B5 / B1 / A2 / A3)' {
             $script:prbGuideEntry | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the guide entry must be locatable'
             $script:prbGuideEntry | Should -Not -Match 'likely onboarding lag, not license waste'
             $script:prbGuideEntry | Should -Match 'held back from reclaim by its age, not by being idle'
-            $script:prbGuideEntry | Should -Match 'the per-user card states what was measured'
+            $script:prbGuideEntry | Should -Match 'the per-user card states how old the account is and whatever activity was measured'
             # The tile Desc is deliberately untouched -- "no sign-in yet" is still literally
             # true, since 030 gates on the absence of an INTERACTIVE sign-in.
             $script:prbHeatmapSrc | Should -Match "Desc='New account \(30-59d\), no sign-in yet'"
@@ -57807,24 +57807,24 @@ Describe 'PR-B -- coherence-logic fixes (B5 / B1 / A2 / A3)' {
             $script:prbGuideEntry | Should -Not -Match "''"
         }
 
-        It 'neither string prescribes UNCONDITIONAL deferral -- the card may name an option to act on now' {
+        It 'neither string names an action inside the window -- both strings defer unconditionally (B6, run 20260903_100239)' {
             # Second half of the same contradiction, and the half the first fix round left open.
-            # Rewording the IDLE claim was not enough: the copy still said the only action was to
-            # wait for the 60-day mark, while an in-band receive-only card at the time proposed a
-            # concrete conversion. Deferral is correct only for the shape where nothing was
-            # measured, so both strings must scope it. (B6, run 20260903_100239: the in-band
-            # conversion offer is gone -- see the It below -- so the "where the card does name a
-            # concrete option" clause is now conditional on a shape no in-band card produces.
-            # The copy is still literally true; its rewording is filed for the docs round.)
+            # Rewording the IDLE claim was not enough: the copy still said an option the card
+            # puts forward "can be acted on now", while an in-band receive-only card at the
+            # time actually proposed a concrete conversion. B6 removed that in-band offer (see
+            # the It below), so the copy no longer conditions deferral on what was measured --
+            # every shape defers to the 60-day reassessment, and neither string says an option
+            # can be acted on before then.
             $script:prbWatchEntry | Should -Not -BeNullOrEmpty
+            $script:prbWatchEntry | Should -Not -Match 'can be acted on now'
             $script:prbWatchEntry | Should -Match 'Read the per-user card first'
-            $script:prbWatchEntry | Should -Match 'acted on now rather than deferred'
-            $script:prbWatchEntry | Should -Match 'Where nothing was measured'
+            $script:prbWatchEntry | Should -Match 'without naming an action for either shape'
+            $script:prbWatchEntry | Should -Match 'Re-check once the account passes 60 days'
             # The VerificationQuestion must not presuppose the account is not yet in use.
             $script:prbWatchEntry | Should -Not -Match 'Has this account finished onboarding'
 
-            $script:prbGuideEntry | Should -Match 'Where nothing was measured'
-            $script:prbGuideEntry | Should -Match 'does not have to wait for the 60-day mark'
+            $script:prbGuideEntry | Should -Not -Match 'does not have to wait for the 60-day mark'
+            $script:prbGuideEntry | Should -Match 'without naming an action for either shape'
         }
 
         It 'the in-band receive-only card keeps its profile and recency facts but no longer puts the conversion forward (B6, run 20260903_100239)' {
