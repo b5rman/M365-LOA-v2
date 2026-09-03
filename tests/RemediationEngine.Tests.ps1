@@ -1958,7 +1958,11 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
         # from feat/pbi-activity-rightsize (Task 6) -- also absent from the immutable baseline.
         # PBI_UNLICENSED_CONSUMER joins them from feat/pbi-evidence-columns (A4): 177's
         # compliance-lane entry, likewise a genuine addition the immutable baseline cannot carry.
-        $sweepExpectedAdditions = @('UNATTENDED_HUMAN_USE', 'PBI_SHELFWARE', 'PBI_VIEWER_FREE', 'PBI_VIEWER_BLOCKED', 'PBI_UNLICENSED_CONSUMER')
+        # PBI_PPU_SHELFWARE / PBI_PPU_TO_PRO / PBI_PPU_UNRESOLVED join from
+        # feat/pbi-ppu-activity (B1): 178's three Premium Per User verdicts, two savings
+        # packages plus one Hygiene:true evidence-gap review. Same kind of genuine addition.
+        $sweepExpectedAdditions = @('UNATTENDED_HUMAN_USE', 'PBI_SHELFWARE', 'PBI_VIEWER_FREE', 'PBI_VIEWER_BLOCKED', 'PBI_UNLICENSED_CONSUMER',
+                                    'PBI_PPU_SHELFWARE', 'PBI_PPU_TO_PRO', 'PBI_PPU_UNRESOLVED')
         $masterKeys = @($script:sweepMasterRaw.Actions.PSObject.Properties.Name)
         $liveKeys   = @($script:sweepRaw.Actions.PSObject.Properties.Name)
         $unexpectedAdds = @($liveKeys | Where-Object { $_ -notin $masterKeys -and $_ -notin $sweepExpectedAdditions })

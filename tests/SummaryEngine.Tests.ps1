@@ -3519,3 +3519,135 @@ Describe 'A4 -- the Power BI guest tenant notice (Q2)' {
         }
     }
 }
+
+Describe 'B1 -- 178 Power BI PPU rows reach both summary surfaces' {
+    BeforeAll {
+        # One mock row per emitted tag (the A4 / Task 6 fixture idiom). The two savings-bearing
+        # verdicts carry a col-98 'Savings Breakdown' slice, because the Tier-2 row is
+        # slice-based: a carrier whose euros booked under another primary must still show its
+        # true PPU portion. PBI_PPU_UNRESOLVED is always Savings 0 -- an evidence gap -- so it
+        # feeds a Product count row and nothing else.
+        $script:ppuRows = @(
+            (New-MockUserRow -UPN 'shelf@c.com' -Category 'Power BI PPU Activity Review' -AnnualCost 249.60 -Savings 249.60 `
+                -Tags 'PBI_PPU_SHELFWARE' -Breakdown 'PBI_PPU_SHELFWARE=249.60')
+            (New-MockUserRow -UPN 'topro@c.com' -Category 'Power BI PPU Activity Review' -AnnualCost 249.60 -Savings 104.40 `
+                -Tags 'PBI_PPU_TO_PRO' -Breakdown 'PBI_PPU_TO_PRO=104.40')
+            (New-MockUserRow -UPN 'gap@c.com' -Category 'Power BI PPU Activity Review' -AnnualCost 249.60 -Savings 0 `
+                -Tags 'PBI_PPU_UNRESOLVED' -Breakdown '')
+            (New-MockUserRow -UPN 'clean@c.com' -Category 'No Findings' -AnnualCost 400 -Savings 0)
+        )
+        $script:ppuSum = Build-ExecutiveSummary -UserRows $script:ppuRows -SkuInventoryData @{}
+        $script:ppuTier2Label = 'Power BI PPU Right-Sizing (unused, or no Premium Per User workspace used)'
+    }
+
+    It 'The Tier-2 row books both savings-bearing tags from their own slices, and not the evidence gap' {
+        # MUTATION: drop either tag from the Tier-2 row's tag lists -> Users falls to 1 and the
+        # amount to that tag's slice alone, which this It fails on.
+        $row = $script:ppuSum | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -eq $script:ppuTier2Label } | Select-Object -First 1
+        $row | Should -Not -BeNullOrEmpty
+        [int]$row.Users | Should -Be 2 -Because 'shelf@c.com and topro@c.com carry the two booked tags; gap@c.com carries neither'
+        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]354.00)
+    }
+
+    It 'It is its OWN row -- the Power BI Pro activity row does not absorb it' {
+        # Premium Per User is a different licence at a different price, and 176 exits on a PPU
+        # co-hold so the two populations never overlap. Folding them would report one figure
+        # for two licences.
+        $pro = $script:ppuSum | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'Power BI Pro Unused / Viewer on Capacity*' } | Select-Object -First 1
+        $pro | Should -Not -BeNullOrEmpty
+        [int]$pro.Users | Should -Be 0 -Because 'no row here carries a Power BI Pro activity tag'
+        $script:ppuTier2Label | Should -Not -BeLike 'Power BI Pro*'
+    }
+
+    It 'The three Product rows count one tag each, count-only by decision D7' -ForEach @(
+        @{ Label = 'Power BI PPU Unused (no activity recorded in the collected log)'; Upn = 'shelf@c.com' }
+        @{ Label = 'Power BI PPU to Pro (no Premium Per User workspace used)'; Upn = 'topro@c.com' }
+        @{ Label = 'Power BI PPU unclassified (workspace capacity mode could not be read)'; Upn = 'gap@c.com' }
+    ) {
+        $row = $script:ppuSum | Where-Object { $_.Tier -eq 'Product' -and $_.Category -eq $Label } | Select-Object -First 1
+        $row | Should -Not -BeNullOrEmpty -Because "the row for $Upn's tag must exist"
+        [int]$row.Users | Should -Be 1
+        $row.'Annual Amount (EUR)' | Should -Be '' -Because 'the Product section is count-only by decision D7'
+    }
+
+    It 'Estimated Optimization Potential carries the two booked figures and not the gap' {
+        $opt = $script:ppuSum | Where-Object { $_.Category -eq 'Estimated Optimization Potential' } | Select-Object -First 1
+        $opt | Should -Not -BeNullOrEmpty
+        [decimal]$opt.'Annual Amount (EUR)' | Should -Be ([decimal]354.00) -Because 'gap@c.com books Savings=0 on its own row'
+    }
+
+    It 'The .txt twin renders the Tier-2 money line and the three count lines' {
+        $txtPath = Export-OptimizationSummaryText -UserRows $script:ppuRows -SummaryRows $script:ppuSum `
+            -OutputFolder $TestDrive -Timestamp 'B1PPUTXT'
+        $lines = Get-Content $txtPath
+        $tier2Line  = @($lines | Where-Object { $_ -match 'Power BI PPU right-sizing \(unused / no PPU work\)' }) | Select-Object -First 1
+        $unusedLine = @($lines | Where-Object { $_ -match 'Power BI PPU unused \(activity log\)' })   | Select-Object -First 1
+        $toProLine  = @($lines | Where-Object { $_ -match 'Power BI PPU to Pro' })                    | Select-Object -First 1
+        $gapLine    = @($lines | Where-Object { $_ -match 'Power BI PPU unclassified' })              | Select-Object -First 1
+        $tier2Line  | Should -Not -BeNullOrEmpty
+        $unusedLine | Should -Not -BeNullOrEmpty
+        $toProLine  | Should -Not -BeNullOrEmpty
+        $gapLine    | Should -Not -BeNullOrEmpty
+        # N2 rendering is culture-dependent ('354.00' or '354,00') -- pin the digits only.
+        $tier2Line  | Should -Match '354[.,]00'
+        $tier2Line  | Should -Match '\(2 users\)'
+        $unusedLine | Should -Match ':\s*1\b'
+        $toProLine  | Should -Match ':\s*1\b'
+        $gapLine    | Should -Match ':\s*1\b'
+    }
+
+    It 'CSV and .txt must never disagree -- the same figure and the same user count on both' {
+        # The module's own comment on this pair says exactly that. Enforced rather than
+        # trusted: the two lines are built from separate expressions, so either can move alone.
+        $row = $script:ppuSum | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -eq $script:ppuTier2Label } | Select-Object -First 1
+        $txtPath = Export-OptimizationSummaryText -UserRows $script:ppuRows -SummaryRows $script:ppuSum `
+            -OutputFolder $TestDrive -Timestamp 'B1PPUAGREE'
+        $tier2Line = @(Get-Content $txtPath | Where-Object { $_ -match 'Power BI PPU right-sizing \(unused / no PPU work\)' }) | Select-Object -First 1
+        $tier2Line | Should -Not -BeNullOrEmpty
+        $digits = ([decimal]$row.'Annual Amount (EUR)').ToString('N2') -replace '[^\d]', ''
+        (($tier2Line -replace '[^\d]', '') -match $digits) | Should -BeTrue -Because "the .txt line must carry the CSV amount $($row.'Annual Amount (EUR)')"
+        $tier2Line | Should -Match "\($([int]$row.Users) users\)"
+    }
+
+    It 'Both surfaces count the UNION of the two tags, not their sum, when one user carries both' {
+        # 178 fires at most one rec per user today, so the two tags are exclusive on every real
+        # run and a plain sum happens to equal the union -- the fixture above cannot tell the
+        # forms apart. This one carries a user with BOTH tags so they diverge: the sum counts
+        # her twice (3), the union counts her once (2).
+        $bothRows = @(
+            (New-MockUserRow -UPN 'both@c.com' -Category 'Power BI PPU Activity Review' -AnnualCost 249.60 -Savings 249.60 `
+                -Tags 'PBI_PPU_SHELFWARE;PBI_PPU_TO_PRO' -Breakdown 'PBI_PPU_SHELFWARE=249.60')
+            (New-MockUserRow -UPN 'shelfonly@c.com' -Category 'Power BI PPU Activity Review' -AnnualCost 249.60 -Savings 249.60 `
+                -Tags 'PBI_PPU_SHELFWARE' -Breakdown 'PBI_PPU_SHELFWARE=249.60')
+        )
+        $bothSum = Build-ExecutiveSummary -UserRows $bothRows -SkuInventoryData @{}
+        $row = $bothSum | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -eq $script:ppuTier2Label } | Select-Object -First 1
+        [int]$row.Users | Should -Be 2
+        $txtPath = Export-OptimizationSummaryText -UserRows $bothRows -SummaryRows $bothSum `
+            -OutputFolder $TestDrive -Timestamp 'B1PPUUNION'
+        $tier2Line = @(Get-Content $txtPath | Where-Object { $_ -match 'Power BI PPU right-sizing \(unused / no PPU work\)' }) | Select-Object -First 1
+        $tier2Line | Should -Match '\(2 users\)' -Because 'a mutation back to the plain sum renders 3'
+        $tier2Line | Should -Not -Match '\(3 users\)'
+    }
+
+    It 'CONTROL: with no such tag every row and line reads zero rather than disappearing' {
+        $noneRows = @((New-MockUserRow -UPN 'clean@c.com' -Category 'No Findings' -AnnualCost 400 -Savings 0))
+        $exec = Build-ExecutiveSummary -UserRows $noneRows -SkuInventoryData @{}
+        $row = $exec | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -eq $script:ppuTier2Label } | Select-Object -First 1
+        $row | Should -Not -BeNullOrEmpty
+        [int]$row.Users | Should -Be 0
+        foreach ($label in @(
+            'Power BI PPU Unused (no activity recorded in the collected log)'
+            'Power BI PPU to Pro (no Premium Per User workspace used)'
+            'Power BI PPU unclassified (workspace capacity mode could not be read)'
+        )) {
+            $p = $exec | Where-Object { $_.Tier -eq 'Product' -and $_.Category -eq $label } | Select-Object -First 1
+            $p | Should -Not -BeNullOrEmpty
+            [int]$p.Users | Should -Be 0
+        }
+        $txtPath = Export-OptimizationSummaryText -UserRows $noneRows -SummaryRows $exec `
+            -OutputFolder $TestDrive -Timestamp 'B1PPUNONE'
+        @(Get-Content $txtPath | Where-Object { $_ -match 'Power BI PPU unused \(activity log\)' }) |
+            Select-Object -First 1 | Should -Match ':\s*0'
+    }
+}

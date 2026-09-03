@@ -324,15 +324,23 @@
             # seat is not both "no Office activity" (095) and "viewer on capacity" (176).
             # Without the token the proxy card stays exactly as before.
             #
-            # POWER_BI_PRO ONLY, and the narrowness is the whole point: 176 right-sizes the
-            # STANDALONE Pro and returns $null on a Premium Per User co-hold (176:75-76 --
-            # 175 owns every PPU question, and v1 never offers Free to a PPU holder). Standing
-            # down for the two PPU literals as well therefore deleted this scenario's card for
-            # a PPU holder with no Office footprint and put nothing in its place. That is the
-            # PR #152 receiver-predicate rule inverted: a stand-down may never be wider than
-            # the accept predicate of the scenario it defers to.
+            # SKU-precise, and the receiver's accept predicate is what sets the width (the
+            # PR #152 rule): a stand-down may never be wider than the accept predicate of the
+            # scenario it defers to, or the seat gets no assessment at all. That is exactly
+            # what happened before B1: 176 returns $null on a Premium Per User co-hold, so
+            # standing down for the PPU literals deleted this card for a PPU holder with no
+            # Office footprint and put nothing in its place.
+            #
+            # B1 (2026-09-03) closed that hole: 178-PowerBiPpuActivityReview accepts exactly
+            # the PPU shape -- either full spelling, standalone or beside Pro -- and reads the
+            # same activity log, so the two PPU literals join POWER_BI_PRO here. Each SKU
+            # stands down only for the scenario that actually takes it: POWER_BI_PRO to 176,
+            # the PPU spellings to 178. PBI_PREMIUM_PER_USER_ADDON is deliberately NOT listed
+            # -- it is absent from SkuData.ExpensiveStandalone, so this loop never reaches it
+            # and a line for it would be a guard that can never fire.
             $pbiActivityMeasured095 = $tenant -and $tenant.ContainsKey('AvailableData') -and (@($tenant.AvailableData) -contains 'PbiActivityData')
-            if ($pbiActivityMeasured095 -and $sku -eq 'POWER_BI_PRO') { continue }
+            $pbiActivityOwned095 = @('POWER_BI_PRO', 'POWER_BI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER')
+            if ($pbiActivityMeasured095 -and $sku -in $pbiActivityOwned095) { continue }
 
             # Other expensive SKUs (Power BI Pro / Premium Per User, Project Online
             # Essentials): generic Office desktop/web/mobile + SharePoint activity check.
