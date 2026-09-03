@@ -387,6 +387,128 @@ describe('remediation-doc.js payload validator -- amount fields', () => {
     );
   });
 
+  // ---- element shape -------------------------------------------------------
+  // A non-object element used to be INVISIBLE to the amount checks and then rendered
+  // anyway: the validator normalised a primitive to [] while the renderer normalises it
+  // to [v], and a numeric 0 element passed the amount checks outright because
+  // pkg && pkg.SavingsEUR evaluates to the falsy element itself. Measured before the
+  // fix: each of these exited 0 and wrote a document, adding blank EUR-0 rows to a
+  // phase whose own total still read the right figure.
+
+  test('a non-object phase is rejected', () => {
+    assertRejected(
+      runRemediationDoc(validRemediationPayload({ Phases: ['garbage'] })),
+      '"plan.Phases[0]" must be an object (got string)'
+    );
+  });
+
+  test('a non-object phase package is rejected', () => {
+    assertRejected(
+      runRemediationDoc(validRemediationPayload({ Phases: [{ Number: 1, Packages: [0] }] })),
+      '"plan.Phases[0].Packages[0]" must be an object (got number)'
+    );
+  });
+
+  test('a PRIMITIVE Packages value is rejected, not silently skipped', () => {
+    // The asList/asArray divergence itself: the validator saw no packages here while
+    // the renderer saw one. The two normalisations must stay identical.
+    assertRejected(
+      runRemediationDoc(validRemediationPayload({ Phases: [{ Number: 1, Packages: 0 }] })),
+      '"plan.Phases[0].Packages[0]" must be an object (got number)'
+    );
+  });
+
+  test('a non-object compliance package is rejected', () => {
+    assertRejected(
+      runRemediationDoc(validRemediationPayload({ ComplianceLane: [0] })),
+      '"plan.ComplianceLane[0]" must be an object (got number)'
+    );
+  });
+
+  test('a non-object Unplanned row is rejected', () => {
+    assertRejected(
+      runRemediationDoc(validRemediationPayload({ Unplanned: [0] })),
+      '"plan.Unplanned[0]" must be an object (got number)'
+    );
+  });
+
+  test('an ARRAY element is rejected too (arrays are objects, so typeof is not enough)', () => {
+    assertRejected(
+      runRemediationDoc(validRemediationPayload({ Phases: [{ Number: 1, Packages: [[]] }] })),
+      '"plan.Phases[0].Packages[0]" must be an object (got array)'
+    );
+  });
+
+  test('a null element is rejected with its own wording', () => {
+    assertRejected(
+      runRemediationDoc(validRemediationPayload({ Unplanned: [null] })),
+      '"plan.Unplanned[0]" must be an object (got null)'
+    );
+  });
+
+  // ---- negatives -----------------------------------------------------------
+  // The audit cannot produce a negative: OutputWriter.psm1:152 clamps every per-row
+  // saving to Max(0, ...) before it reaches the CSV the engine reads. So a negative here
+  // means the hand-off is broken -- and a negative saving or head-count on a customer
+  // page is worse than a loud refusal. Zero is untouched by all of this.
+
+  test('a negative package amount is rejected', () => {
+    assertRejected(
+      runRemediationDoc(
+        validRemediationPayload({ Phases: [{ Number: 1, Packages: [{ Action: 'A', UserCount: 1, SavingsEUR: -5 }] }] })
+      ),
+      '"plan.Phases[0].Packages[0].SavingsEUR" must be a non-negative number (got -5)'
+    );
+  });
+
+  test('a negative package user count is rejected', () => {
+    assertRejected(
+      runRemediationDoc(
+        validRemediationPayload({ Phases: [{ Number: 1, Packages: [{ Action: 'A', UserCount: -1, SavingsEUR: 0 }] }] })
+      ),
+      '"plan.Phases[0].Packages[0].UserCount" must be a non-negative number (got -1)'
+    );
+  });
+
+  test('a negative compliance cost is rejected', () => {
+    assertRejected(
+      runRemediationDoc(
+        validRemediationPayload({ ComplianceLane: [{ Action: 'CA', UserCount: 1, ComplianceCostEUR: -2 }] })
+      ),
+      '"plan.ComplianceLane[0].ComplianceCostEUR" must be a non-negative number (got -2)'
+    );
+  });
+
+  test('a negative Unplanned figure is rejected', () => {
+    assertRejected(
+      runRemediationDoc(
+        validRemediationPayload({ Unplanned: [{ Tag: 'X', Users: -3, SavingsEUR: 0, ComplianceCostEUR: 0 }] })
+      ),
+      '"plan.Unplanned[0].Users" must be a non-negative number (got -3)'
+    );
+  });
+
+  test('a negative total is rejected', () => {
+    assertRejected(
+      runRemediationDoc(validRemediationPayload({ Totals: { SavingsEUR: -7, UserCount: 0, ComplianceCostEUR: 0 } })),
+      '"plan.Totals.SavingsEUR" must be a non-negative number (got -7)'
+    );
+  });
+
+  test('a collapsed single object of every list key still renders', () => {
+    // The accept side of the asList change: ConvertTo-Json collapse is legitimate and
+    // must keep working for all three list keys at once.
+    const res = runRemediationDoc(
+      validRemediationPayload({
+        Phases: { Number: 1, Packages: { Action: 'A', UserCount: 1, SavingsEUR: 1 } },
+        ComplianceLane: { Action: 'CA', UserCount: 1, ComplianceCostEUR: 1 },
+        Unplanned: { Tag: 'X', Users: 1, SavingsEUR: 1, ComplianceCostEUR: 1 }
+      })
+    );
+    assert.equal(res.status, 0, `stderr: ${res.stderr}`);
+    assert.equal(res.outputExists, true);
+  });
+
   test('a legitimate all-zero tenant still renders (the checks accept real zeros)', () => {
     // The whole point: zero is a measured figure and must pass. A guard that rejected
     // it would turn a correct audit of a tidy tenant into a failed run.

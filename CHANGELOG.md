@@ -9,7 +9,7 @@ Pester test count the change was gated on. The current release is summarised in
 ### v0.9.209 -- The Node test suite for the two Word generators runs with the rest of the gate
 
 - **The Node tests now actually run.** The two Word-document generators -- the assessment
-  report and the remediation proposal -- have a 171-test Node suite covering their payload
+  report and the remediation proposal -- have a 184-test Node suite covering their payload
   validation, their pure helpers, and the text that really lands in the .docx. It had no
   tracked entry point: its only runner lived in a file that is not distributed, so a fresh
   checkout ran none of it and the local Pester run, the only gate this repo has, never saw
@@ -56,25 +56,25 @@ Pester test count the change was gated on. The current release is summarised in
   a machine that builds the deliverables must have the full-ICU Node data the proposal's
   euro formatting depends on -- that one FAILS rather than skipping, because a
   small-ICU build ships the wrong thousands separator to the customer.
-- **A proposal built from a payload with a missing amount is now refused, not rendered
-  as EUR 0.** This is the one change in this release a customer could see. The proposal
-  generator formats every euro figure through a guard that turns anything unusable into
-  zero -- correct for the arithmetic it does over figures the audit already produced, but
-  it also meant an amount that was simply ABSENT from the payload reached the page as
-  "EUR 0", with the run reporting success. That is the reverse of the rule this tool
-  follows everywhere else: something unmeasured is not zero. The payload check now
-  refuses a plan in which ANY package or total amount is missing or not a real number --
-  every work package's savings and user count, every compliance package's cost and user
-  count, every row of the unplanned appendix, and the run totals -- naming the exact
-  field, and writes no document. A genuine zero still renders: a tenant with nothing
-  recoverable is a
-  legitimate result, and a run that reports one is not a failed run. Nothing the audit
-  itself produces can trip the new check; it catches a broken hand-off, which is what it
-  is there for.
+- **A proposal built from a payload with a missing or impossible amount is now refused,
+  not rendered as EUR 0.** This is the one change in this release a customer could see.
+  The proposal generator formats every euro figure through a guard that turns anything
+  unusable into zero -- correct for the arithmetic it does over figures the audit has
+  already produced, but it also meant an amount simply ABSENT from the payload reached
+  the page as "EUR 0", with the run reporting success. That is the reverse of the rule
+  this tool follows everywhere else: something unmeasured is not zero. The payload check
+  now refuses a plan in which any package or total amount is missing, is not a real
+  number, or is negative -- every work package's savings and user count, every compliance
+  package's cost and user count, every row of the unplanned appendix, and the run totals
+  -- and it refuses a malformed row outright instead of printing it as a blank line. It
+  names the exact field and writes no document. A genuine zero still renders: a tenant
+  with nothing recoverable is a legitimate result, and a run that reports one is not a
+  failed run. Nothing the audit itself produces can trip any of this; it catches a broken
+  hand-off, which is what it is there for.
 - **No assessment output moves**: no savings figure, tier, confidence or card text
   changes. Everything else in this release is test-side.
 - **Test coverage**: gated on 7071 tests across 33 Pester containers, measured against
-  the 7059 passing on the previous release. The Node suite is now 171 tests, up from the
+  the 7059 passing on the previous release. The Node suite is now 184 tests, up from the
   142 (of which 141 passed) it carried while it was untracked and unreviewed.
 
 ### v0.9.208 -- The Word deliverables render in the EASI document template
