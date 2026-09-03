@@ -1562,12 +1562,23 @@ if ($s -lt 0 -or $e -le $s) { throw "fold markers not found (s=$s e=$e)" }
 $sb = [scriptblock]::Create($src.Substring($s, $e - $s))
 
 function Invoke-PbiFold {
-    param([string[]]$Skus)
-    # Dot-sourced so $ctx / $TenantContext are the block's own variables, exactly as they are
-    # inside the orchestrator's per-user loop.
+    param([string[]]$Skus, [switch]$StackNeverRead, [switch]$MapAbsent, [switch]$NoInventory)
+    # Dot-sourced so $ctx / $upn / $TenantContext / $SkuInventoryData are the block's own
+    # variables, exactly as they are inside the orchestrator's per-user loop.
     $ctx = [UserContext]::new()
     $ctx.SkuList = $Skus
+    $upn = 'folduser@contoso.com'
     $TenantContext = @{ SkuData = $catalogue }
+    # UserLicenseMap is the fold's discriminator between 'read, holds nothing' and 'never
+    # read'. DEFAULT is the ordinary case -- SkuInventory read this account's stack, so the
+    # key is PRESENT. Its value is what SkuInventory would really store (the joined stack,
+    # or '[UNLICENSED]' for a read account holding nothing); the fold only tests ContainsKey,
+    # so the value is not load-bearing, but a realistic one keeps the fixture honest.
+    $mapVal = if (@($Skus | Where-Object { $_ }).Count -gt 0) { ($Skus -join '; ') } else { '[UNLICENSED]' }
+    $SkuInventoryData = if ($NoInventory) { $null }
+                        elseif ($MapAbsent) { @{ LkpSignIn = @{} } }
+                        elseif ($StackNeverRead) { @{ UserLicenseMap = @{ 'someoneelse@contoso.com' = 'SPE_E3' } } }
+                        else { @{ UserLicenseMap = @{ $upn = $mapVal } } }
     . $sb
     return $ctx.PbiEntitlement
 }
@@ -1581,9 +1592,16 @@ foreach ($s in @('POWER_BI_PRO', 'SPB', 'ENTERPRISEPREMIUM_GOV', 'ENTERPRISEPREM
 
 $out = [ordered]@{}
 $out['Verdicts']      = $verdicts
+# All three below are READ accounts holding nothing (the map carries the UPN), which is a
+# determined absence -> 'No'. The four after them are the same EMPTY SkuList with the
+# stack UNREAD, which the pre-fix seed could not tell apart from these.
 $out['Unlicensed']    = Invoke-PbiFold -Skus @()
 $out['NullList']      = Invoke-PbiFold -Skus $null
 $out['BlankEntry']    = Invoke-PbiFold -Skus @('', '   ')
+$out['StackNeverRead']    = Invoke-PbiFold -Skus @() -StackNeverRead
+$out['StackNeverReadNull'] = Invoke-PbiFold -Skus $null -StackNeverRead
+$out['MapAbsent']         = Invoke-PbiFold -Skus @() -MapAbsent
+$out['NoInventory']       = Invoke-PbiFold -Skus @() -NoInventory
 $out['ProOnly']       = Invoke-PbiFold -Skus @('POWER_BI_PRO')
 $out['NoOnly']        = Invoke-PbiFold -Skus @('SPB')
 $out['UnknownOnly']   = Invoke-PbiFold -Skus @('ENTERPRISEPREMIUM_GOV')
@@ -1621,7 +1639,8 @@ $out['OffContractVerdict'] = & {
 
     It 'Extracted and ran the real fold (guards the harness itself, not just its verdicts)' {
         $script:d3Fold | Should -Not -BeNullOrEmpty
-        foreach ($k in @('Unlicensed', 'ProOnly', 'NoOnly', 'UnknownOnly', 'YesBeatsNo', 'UnkBeatsNo', 'AddonAlone')) {
+        foreach ($k in @('Unlicensed', 'ProOnly', 'NoOnly', 'UnknownOnly', 'YesBeatsNo', 'UnkBeatsNo', 'AddonAlone',
+                         'StackNeverRead', 'StackNeverReadNull', 'MapAbsent', 'NoInventory')) {
             $script:d3Fold.PSObject.Properties.Name | Should -Contain $k
         }
     }
@@ -1663,12 +1682,33 @@ $out['OffContractVerdict'] = & {
         $script:d3Fold.UnkFirstThenNo  | Should -Be 'Unknown' -Because 'a later No must not overwrite an earlier Unknown'
     }
 
-    It 'An unlicensed account folds to No -- it holds nothing, which IS a determined absence' {
+    It 'A READ account holding nothing folds to No -- it holds nothing, which IS a determined absence' {
         # Deliberately NOT 'Unknown': there is no unanswerable SKU here, and the block on an
-        # unlicensed row would be pure noise. Three shapes of "no usable SKU" all land there.
+        # unlicensed row would be pure noise. Three shapes of "no usable SKU" all land there --
+        # and all three carry the UPN in UserLicenseMap, which is what makes them READ.
         $script:d3Fold.Unlicensed | Should -Be 'No'
         $script:d3Fold.NullList   | Should -Be 'No' -Because 'a null SkuList must not throw or read as unknown'
         $script:d3Fold.BlankEntry | Should -Be 'No' -Because 'blank entries are filtered before the helper ever sees them'
+    }
+
+    It 'An account whose licences were NEVER READ folds to Unknown, not to the hiding No' {
+        # THE MEDIUM THIS DESCRIBE COULD NOT SEE BEFORE. UserContext.psm1:108 stamps
+        # '[NOT IN DIRECTORY]' when the UPN is absent from UserLicenseMap and :486 strips it
+        # out of SkuList, so an unread account reaches the fold with an EMPTY SkuList --
+        # indistinguishable from the read-and-unlicensed rows above by SkuList alone. The old
+        # seed was an unconditional 'No', so column 104 shipped the one value that makes both
+        # dashboards HIDE the activity block, about a stack nobody had read.
+        #
+        # These four are the whole reason Invoke-PbiFold now models UserLicenseMap: the pre-fix
+        # harness set no $SkuInventoryData at all and so could not express this axis.
+        # MUTATION: seed 'No' unconditionally (drop the $_pbiStackRead ternary) and all four
+        # of these fail while every other It in this Describe stays green.
+        $script:d3Fold.StackNeverRead     | Should -Be 'Unknown' -Because 'the map does not carry this UPN, so nobody read its stack'
+        $script:d3Fold.StackNeverReadNull | Should -Be 'Unknown' -Because 'a null SkuList on an unread account is still unread'
+        # Fail-safe on the container, not just the key: an absent map and an absent
+        # SkuInventoryData both mean "read nothing", which is the same harmless side.
+        $script:d3Fold.MapAbsent   | Should -Be 'Unknown' -Because 'no UserLicenseMap at all cannot be a determination'
+        $script:d3Fold.NoInventory | Should -Be 'Unknown' -Because 'a null SkuInventoryData must fail to the harmless side, never throw'
     }
 
     It 'The PPU step-up add-on is answered with the rest of the stack, not alone' {

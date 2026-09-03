@@ -69307,4 +69307,70 @@ Describe 'Spec D / D2 -- 025 defers the cause and the option set to the 020 reta
             $r.Text.TrimEnd() | Should -Match 'Potential savings: .+/yr\.$'
         }
     }
+
+    Context 'The retain shape with an UNPRICED Exchange Online Plan 2' {
+        # The one D2 string that shipped with no fixture behind it. EXCHANGEENTERPRISE is
+        # priced (6.90) in the live catalogue, so this arm is unreachable from real data --
+        # but it is live code, reachable the moment a CSP sweep drops the row, and the whole
+        # point of the arm is that a switch sentence naming a license with no price must SAY
+        # so rather than print EUR 0,00 or stay silent about it.
+        #
+        # MECHANISM: the price is removed for the duration of the call and restored in a
+        # finally -- the PR #207 idiom this file already uses for 095's unpriced-target
+        # branch (Get-S5Rec095Unpriced). It has to be the module-scope price table rather
+        # than a CLONE of the tenant SkuData: Get-SkuMonthlyPrice (Helpers.psm1) reads
+        # $script:SkuData.MonthlyPrices, so a cloned tenant catalogue would leave the price
+        # exactly where it was and the fixture would silently exercise the PRICED arm.
+        BeforeAll {
+            $hadExo2 = $script:minimalSkuData.MonthlyPrices.ContainsKey('EXCHANGEENTERPRISE')
+            $origExo2 = if ($hadExo2) { $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE'] } else { $null }
+            try {
+                [void]$script:minimalSkuData.MonthlyPrices.Remove('EXCHANGEENTERPRISE')
+                # The ARCHIVE cause deliberately: it is the shape whose cheaper-option clause
+                # WOULD render if Plan 2 were priced, so its absence below is the price guard
+                # doing its job rather than the over-50 cause suppressing it.
+                $script:dtwoUnpriced = (Get-DtwoPair -Ctx (New-DtwoCtx -Mb 620.6 -Archive)).Nhp
+            } finally {
+                # Symmetric restore, including the absent case, so this Context cannot leave a
+                # key behind (or a stale one) for every Describe that runs after it.
+                if ($hadExo2) { $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE'] = $origExo2 }
+                else          { [void]$script:minimalSkuData.MonthlyPrices.Remove('EXCHANGEENTERPRISE') }
+            }
+        }
+
+        It 'NON-VACUITY: the price really was removed, and is restored again afterwards' {
+            # Without this the assertions below would pass just as happily on the PRICED arm
+            # (whose sentence is a prefix of this one), and a leaked removal would poison
+            # every later money test in the suite.
+            $script:dtwoUnpriced | Should -Not -BeNullOrEmpty
+            $script:dtwoUnpriced.Text | Should -Not -Match 'Plan 2 \(' -Because 'the unpriced arm must carry no Plan 2 parenthetical at all'
+            (Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') | Should -BeGreaterThan 0 -Because 'the finally must have put the real price back'
+        }
+
+        It 'States the switch and names the missing price, in two sentences' {
+            $t = $script:dtwoUnpriced.Text
+            $t | Should -Match 'The retain assessment on this row keeps a license on the mailbox, so this is a switch to Exchange Online Plan 2 rather than a reclaim\.'
+            $t | Should -Match 'No pricing data is available for EXCHANGEENTERPRISE, so verify its cost before acting\.'
+            # Never a fabricated zero -- the repo's standing rule for an unpriced target.
+            $t | Should -Not -Match '0[.,]00'
+        }
+
+        It 'Books nothing, at Review, with no money line' {
+            $script:dtwoUnpriced.Savings    | Should -Be 0
+            $script:dtwoUnpriced.Confidence | Should -Be 'Review'
+            $script:dtwoUnpriced.Tier       | Should -Be 2
+            $script:dtwoUnpriced.Text | Should -Not -Match 'Potential savings:' -Because 'there is no figure to quote, so the money line must not render at all'
+            # ... and with no trailing money sentence there is nothing for the euro badge to
+            # lift either, which is the state a zeroed card must be in.
+            (& $script:dtwoAmount $script:dtwoUnpriced.Text).Chip | Should -BeNullOrEmpty
+        }
+
+        It 'Names no cheaper option -- that claim is price-guarded and the guard cannot pass here' {
+            # $exo1 + $eoa -lt $exo2Price is 6.10 -lt 0 with Plan 2 unpriced, so the clause is
+            # absent BECAUSE the comparison fails, on the very cause that would otherwise
+            # render it. A card that cannot price Plan 2 must not claim something beats it.
+            $script:dtwoUnpriced.Text | Should -Not -Match 'Plan 1 \+ Archiving'
+            $script:dtwoUnpriced.Text | Should -Not -Match 'save slightly more'
+        }
+    }
 }

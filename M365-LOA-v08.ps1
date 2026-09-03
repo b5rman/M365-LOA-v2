@@ -913,9 +913,9 @@ foreach ($upn in $allUPNs) {
         # THE FOLD, and the order is the contract: any 'Yes' wins (one Pro-bearing licence
         # entitles the account no matter what else it holds), otherwise any 'Unknown' wins
         # ('No' is a determination and an uncatalogued paid SKU has determined nothing --
-        # the 274 rule), otherwise 'No'. An unlicensed account (empty SkuList) never enters
-        # the loop and keeps the initialised 'No': it holds nothing, which IS a determined
-        # absence of entitlement, not an unanswerable question.
+        # the 274 rule), otherwise the seed. An account with an empty SkuList never enters
+        # the loop at all, so the seed IS its answer -- which is why the seed below has to
+        # tell 'read, and holds nothing' from 'never read'.
         #
         # -SkuList is threaded through because PBI_PREMIUM_PER_USER_ADDON is the step-up
         # add-on -- it grants nothing alone and answers 'Yes' only in the company of a real
@@ -933,7 +933,26 @@ foreach ($upn in $allUPNs) {
         # Unknown -- the harmless side -- instead of being read as a determination nobody
         # made. Unreachable today (every return in Test-SkuGrantsPowerBiPro is one of the
         # three literals), which is exactly why the fold must not depend on that holding.
-        $_pbiEnt = 'No'
+        #
+        # THE SEED distinguishes two states that are NOT the same fact.
+        # UserContext.psm1:108 stamps AssignedSkus '[NOT IN DIRECTORY]' when the UPN is
+        # absent from UserLicenseMap, and :486 strips BOTH that sentinel and '[UNLICENSED]'
+        # out of SkuList -- so an account whose licences were NEVER READ arrives here with
+        # an empty SkuList, byte-identical to a genuinely unlicensed one. Seeding 'No' for
+        # both shipped the one HIDING value on a stack nobody read.
+        #
+        # The map itself is the discriminator, because '[UNLICENSED]' is a real map VALUE
+        # (SkuInventory.psm1:642 and :763) while '[NOT IN DIRECTORY]' appears nowhere in
+        # that module at all: key PRESENT means the account's stack was read, and an empty
+        # paid stack is then a determined absence of entitlement ('No'); key ABSENT means
+        # nobody read it, which is 'Unknown'. A null or missing map reads as "read
+        # nothing" -- the same safe side -- guarded in the same shape the shared-mailbox
+        # SMTP lookup below uses on LkpMailboxPrimarySmtp (no line number: this block's own
+        # insertion moved that line once already).
+        $_pbiLicMap = $null
+        if ($null -ne $SkuInventoryData) { $_pbiLicMap = $SkuInventoryData.UserLicenseMap }
+        $_pbiStackRead = ($null -ne $_pbiLicMap -and $_pbiLicMap.ContainsKey($upn))
+        $_pbiEnt = if ($_pbiStackRead) { 'No' } else { 'Unknown' }
         $_pbiEntUnknown = $false
         $_pbiHeld = @($ctx.SkuList | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") })
         foreach ($_pbiSku in $_pbiHeld) {
