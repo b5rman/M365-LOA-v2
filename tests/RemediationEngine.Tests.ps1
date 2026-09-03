@@ -1947,6 +1947,11 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
         # single worst entry in this file to let drift silently. So the exclusion covers the one
         # field the stack-mate actually touches, and Steps stay under the gate for every entry.
         $stackMatePrereqs = @('INACTIVE_HOLD')
+        # A second stack-mate, same shape but the OTHER field: this branch also carries the
+        # v0.9.206 bugfix run's B6 item, which rewords ONBOARDING_WATCH's Steps text (the card
+        # no longer names an option "that can be acted on now" -- no in-band card offers one).
+        # ONBOARDING_WATCH's Prerequisites are untouched by that fix, so only Steps is excused.
+        $stackMateSteps = @('ONBOARDING_WATCH')
         # ADDITIONS ARE INVISIBLE TO THE LOOP BELOW, which walks MASTER's keys: a brand-new
         # entry in the live JSON is never visited, so it slips past a gate whose name promises
         # "every other Actions entry". Compare the key sets first.
@@ -1980,7 +1985,9 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
             if ($touched -contains $tag) { continue }
             $liveEntry = $script:sweepRaw.Actions.$tag
             if (-not $liveEntry) { $drift.Add("$tag missing from live JSON"); continue }
-            if ($liveEntry.Steps -ne $p.Value.Steps) { $drift.Add("$tag Steps drifted") }
+            if ($stackMateSteps -notcontains $tag) {
+                if ($liveEntry.Steps -ne $p.Value.Steps) { $drift.Add("$tag Steps drifted") }
+            }
             if ($stackMatePrereqs -notcontains $tag) {
                 $masterPrereq = @($p.Value.Prerequisites) -join '|'
                 $livePrereq = @($liveEntry.Prerequisites) -join '|'
@@ -2005,6 +2012,19 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
         $liveHold | Should -Not -Be $baseHold -Because 'lane A rewrites INACTIVE_HOLD Prerequisites; if it no longer does, delete $stackMatePrereqs'
         $script:sweepRaw.Actions.INACTIVE_HOLD.Steps | Should -Be $script:sweepMasterRaw.Actions.INACTIVE_HOLD.Steps `
             -Because 'the exclusion is scoped to Prerequisites ONLY; Steps drift on this Phase 3 / High-risk hold action must still be caught'
+    }
+
+    It 'GATE NON-VACUITY: the ONBOARDING_WATCH Steps exclusion is load-bearing AND correctly scoped' {
+        # Mirror of the INACTIVE_HOLD check above, field-swapped: the v0.9.206 bugfix rewrites
+        # ONBOARDING_WATCH's Steps text ONLY.
+        $script:sweepRaw.Actions.ONBOARDING_WATCH | Should -Not -BeNullOrEmpty -Because 'the excluded entry must still exist'
+        $liveWatchSteps = $script:sweepRaw.Actions.ONBOARDING_WATCH.Steps
+        $baseWatchSteps = $script:sweepMasterRaw.Actions.ONBOARDING_WATCH.Steps
+        $liveWatchSteps | Should -Not -Be $baseWatchSteps -Because 'the v0.9.206 fix rewrites ONBOARDING_WATCH Steps; if it no longer does, delete $stackMateSteps'
+        $liveWatchPrereq = @($script:sweepRaw.Actions.ONBOARDING_WATCH.Prerequisites) -join '|'
+        $baseWatchPrereq = @($script:sweepMasterRaw.Actions.ONBOARDING_WATCH.Prerequisites) -join '|'
+        $liveWatchPrereq | Should -Be $baseWatchPrereq `
+            -Because 'the exclusion is scoped to Steps ONLY; Prerequisites drift on this entry must still be caught'
     }
 
     It 'the edited JSON keeps single-line array formatting (no whole-file reformat)' {

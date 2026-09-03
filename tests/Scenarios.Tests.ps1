@@ -19217,6 +19217,12 @@ Describe 'Batch 4a -- 010-DisabledAccount SPB hold caveat + shared-mailbox size/
         $ctx.IsSharedMailbox = $true
         $ctx.MailboxSizeMB = 10000
         $ctx.ArchiveStatus = 'Active'
+        # Run 20260903_100239 (B2): the archive arm now reads the held stack, and on the
+        # default SPE_E3 fixture this pin only held because New-BaseUserContext leaves
+        # EffectiveSkuSet EMPTY (a suite whose archive plan cannot be seen fails towards the
+        # old wording). Exchange Online Kiosk hosts a mailbox with no archive rights, so it
+        # is the honest holder of the "removing the license will disable the archive" arm.
+        $ctx.SkuList = @('EXCHANGEDESKLESS')
         $results = Invoke-Scenarios -Scenarios @($script:b4s010) -Context $ctx -TenantContext $script:b4Tenant
         $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' }
         $rec | Should -Not -BeNullOrEmpty
@@ -19235,6 +19241,12 @@ Describe 'Batch 4a -- 010-DisabledAccount SPB hold caveat + shared-mailbox size/
         $ctx.IsSharedMailbox = $true
         $ctx.MailboxSizeMB = 10000
         $ctx.ArchiveStatus = 'Active'
+        # Run 20260903_100239 (B2): the archive arm now reads the held stack, and on the
+        # default SPE_E3 fixture this pin only held because New-BaseUserContext leaves
+        # EffectiveSkuSet EMPTY (a suite whose archive plan cannot be seen fails towards the
+        # old wording). Exchange Online Kiosk hosts a mailbox with no archive rights, so it
+        # is the honest holder of the "removing the license will disable the archive" arm.
+        $ctx.SkuList = @('EXCHANGEDESKLESS')
         $results = Invoke-Scenarios -Scenarios @($script:b4s010) -Context $ctx -TenantContext $script:b4Tenant
         $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' }
         $rec | Should -Not -BeNullOrEmpty
@@ -29661,6 +29673,9 @@ Describe 'Task C4 Part 2 -- "Current annual cost:" whole-account sites dropped; 
             $ctx.MailboxSizeMB = 10000
             $ctx.ArchiveStatus = 'Active'
             $ctx.AnnualCost = 96
+            # Run 20260903_100239 (B2): Kiosk holder -- see the FIX2b fixture note in the
+            # Batch 4a 010 Describe for why the default SPE_E3 no longer pins this arm.
+            $ctx.SkuList = @('EXCHANGEDESKLESS')
             $results = Invoke-Scenarios -Scenarios @($script:c4pS010) -Context $ctx -TenantContext $script:c4pTenant
             $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
@@ -35600,21 +35615,30 @@ Describe 'BF-043 -- 040 no longer computes a note it can never render' {
         $stale.Tier | Should -Be 2
     }
 
-    It 'BF-043 source guard: 040 no longer declares $automationOverrideNote (030 keeps its LIVE copy)' {
-        # CODE lines only. The deletion left a comment in 040 explaining why the note could
-        # never render (and warning off a repo-wide sweep) -- that prose earns its place, and a
-        # guard that banned the identifier everywhere would force the explanation to talk around
-        # its own subject. Same skip-comments idiom as the BF-049 drift guard.
+    It 'BF-043 source guard, rebaselined by B5: both files build the override note through the SHARED helper, never an inline copy' {
+        # BF-043 deleted 040's inline Teams-only note as dead code. B5 (run 20260903_100239)
+        # brought the note back in 040 for a signal that is NOT in $clearlyActive -- the Power
+        # BI activity log -- so it renders now (the B5 Describe proves it with a card). What
+        # this guard pins since then is the extraction: ONE builder in Helpers
+        # (Get-AutomationOverrideNote), called from both dormancy files, and no scenario
+        # carrying its own copy of the Teams sentence -- the twin-drift class.
+        # CODE lines only, the BF-049 skip-comments idiom.
         $code040 = @(Get-Content (Join-Path $script:scenarioDir '040-Dormant.ps1') | Where-Object { $_ -notmatch '^\s*#' })
+        $code030 = @(Get-Content (Join-Path $script:scenarioDir '030-NeverSignedIn.ps1') | Where-Object { $_ -notmatch '^\s*#' })
         $code040.Count | Should -BeGreaterThan 200 -Because 'non-vacuity: a scan that read nothing would pass'
-        @($code040 | Where-Object { $_ -match '\$automationOverrideNote' }) -join ' | ' | Should -BeNullOrEmpty `
-            -Because 'the note is unreachable by construction, so any live reference to it is dead code'
-        # 030-NeverSignedIn has a variable of the SAME NAME that is genuinely live (its own
-        # branch has no $clearlyActive gate). A mechanical repo-wide sweep would delete a real
-        # customer-visible sentence, so this asserts the scope was correct.
-        $s030 = Get-Content (Join-Path $script:scenarioDir '030-NeverSignedIn.ps1') -Raw
-        $s030 | Should -Match '\$automationOverrideNote' `
-            -Because '030 uses the same name for a note that DOES render -- the deletion must not have swept it'
+        $code030.Count | Should -BeGreaterThan 200 -Because 'non-vacuity: a scan that read nothing would pass'
+        @($code040 | Where-Object { $_ -match 'Get-AutomationOverrideNote -Ctx \$ctx -Tenant \$tenant -HasHumanTeamsSignal \$hasHumanTeamsSignal -HasHumanPbiSignal \$hasHumanPbiSignal' }).Count |
+            Should -Be 1 -Because '040 builds the note through the shared helper, both signals passed'
+        @($code030 | Where-Object { $_ -match 'Get-AutomationOverrideNote -Ctx \$ctx -Tenant \$tenant -HasHumanTeamsSignal \$hasHumanTeamsSignal -HasHumanPbiSignal \$hasHumanPbiSignal' }).Count |
+            Should -Be 1 -Because '030 builds the note through the shared helper, both signals passed'
+        foreach ($code in @($code040, $code030)) {
+            @($code | Where-Object { $_ -match 'However, this account also shows real Teams calls' }).Count |
+                Should -Be 0 -Because 'the Teams sentence lives in Helpers only; an inline copy is the drift the extraction exists to prevent'
+        }
+        # The helper really carries that sentence -- otherwise the ban above would pass on a
+        # deleted feature.
+        $helpers = Get-Content (Join-Path $script:scenarioDir '..\modules\Helpers.psm1') -Raw
+        $helpers | Should -Match 'However, this account also shows real Teams calls, private chats, or organized meetings during the workload reporting period'
     }
 }
 
@@ -57431,7 +57455,13 @@ Describe 'PR-B -- coherence-logic fixes (B5 / B1 / A2 / A3)' {
             $inb = @(Invoke-Scenarios -Scenarios @($script:prb030) -Context (New-PrbLiveBandCtx) -TenantContext (New-TestTenantContext))[0]
             $out.Tag | Should -Be 'NEVER_SIGNED_IN'
             $out.Category | Should -Be 'Never Signed In'
-            $out.Text | Should -BeExactly $inb.Text -Because 'the in-band card reuses the activity branch verbatim -- no new prose'
+            # B6 (run 20260903_100239): the in-band card now LEADS with the account's age, and
+            # everything after that lead is the activity branch verbatim (this shape is not
+            # receive-only, so the conversion offer is not in play on either side). Out of
+            # band there is no lead at all.
+            $inb.Text | Should -BeExactly ("This account is 45 days old (the 30-59-day onboarding window), so no interactive sign-in is expected yet. " + $out.Text) `
+                -Because 'in band = the age lead + the activity branch verbatim; nothing else may differ'
+            $out.Text | Should -Not -Match 'days old'
             $out.Savings | Should -Be 0
         }
 
@@ -57762,7 +57792,7 @@ Describe 'PR-B -- coherence-logic fixes (B5 / B1 / A2 / A3)' {
             $script:prbGuideEntry | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the guide entry must be locatable'
             $script:prbGuideEntry | Should -Not -Match 'likely onboarding lag, not license waste'
             $script:prbGuideEntry | Should -Match 'held back from reclaim by its age, not by being idle'
-            $script:prbGuideEntry | Should -Match 'the per-user card states what was measured'
+            $script:prbGuideEntry | Should -Match 'the per-user card states how old the account is and whatever activity was measured'
             # The tile Desc is deliberately untouched -- "no sign-in yet" is still literally
             # true, since 030 gates on the absence of an INTERACTIVE sign-in.
             $script:prbHeatmapSrc | Should -Match "Desc='New account \(30-59d\), no sign-in yet'"
@@ -57777,29 +57807,34 @@ Describe 'PR-B -- coherence-logic fixes (B5 / B1 / A2 / A3)' {
             $script:prbGuideEntry | Should -Not -Match "''"
         }
 
-        It 'neither string prescribes UNCONDITIONAL deferral -- the card may name an option to act on now' {
+        It 'neither string names an action inside the window -- both strings defer unconditionally (B6, run 20260903_100239)' {
             # Second half of the same contradiction, and the half the first fix round left open.
-            # Rewording the IDLE claim was not enough: the copy still said the only action was to
-            # wait for the 60-day mark, while an in-band receive-only card proposes a concrete
-            # conversion worth roughly EUR 390/yr RIGHT NOW (pinned by the It below). Deferral is
-            # correct only for the shape where nothing was measured, so both strings must scope it.
+            # Rewording the IDLE claim was not enough: the copy still said an option the card
+            # puts forward "can be acted on now", while an in-band receive-only card at the
+            # time actually proposed a concrete conversion. B6 removed that in-band offer (see
+            # the It below), so the copy no longer conditions deferral on what was measured --
+            # every shape defers to the 60-day reassessment, and neither string says an option
+            # can be acted on before then.
             $script:prbWatchEntry | Should -Not -BeNullOrEmpty
+            $script:prbWatchEntry | Should -Not -Match 'can be acted on now'
             $script:prbWatchEntry | Should -Match 'Read the per-user card first'
-            $script:prbWatchEntry | Should -Match 'acted on now rather than deferred'
-            $script:prbWatchEntry | Should -Match 'Where nothing was measured'
+            $script:prbWatchEntry | Should -Match 'without naming an action for either shape'
+            $script:prbWatchEntry | Should -Match 'Re-check once the account passes 60 days'
             # The VerificationQuestion must not presuppose the account is not yet in use.
             $script:prbWatchEntry | Should -Not -Match 'Has this account finished onboarding'
 
-            $script:prbGuideEntry | Should -Match 'Where nothing was measured'
-            $script:prbGuideEntry | Should -Match 'does not have to wait for the 60-day mark'
+            $script:prbGuideEntry | Should -Not -Match 'does not have to wait for the 60-day mark'
+            $script:prbGuideEntry | Should -Match 'without naming an action for either shape'
         }
 
-        It 'the in-band receive-only card really does put an option forward (non-vacuity for the above)' {
-            # Without this, the copy pins above assert a scope for a shape nobody proves exists,
-            # and a later edit that silently suppressed the conversion offer in band would leave
-            # them passing while the copy became over-broad in the opposite direction.
-            # Reuses this file's own PR-B band helpers rather than hand-rolling a context --
-            # New-PrbBandCtx already produces the in-band receive-only shape the copy is about.
+        It 'the in-band receive-only card keeps its profile and recency facts but no longer puts the conversion forward (B6, run 20260903_100239)' {
+            # This It used to be the non-vacuity anchor for the copy pins above: it proved an
+            # in-band receive-only card named the conversion. B6 inverted that contract -- a
+            # 30-59-day-old mailbox is not a conversion candidate -- so the in-band card now
+            # leads with the account's age, keeps the receive-only PROFILE sentence and the
+            # recency fact, and drops the offer (with the MDO netting note and the OneDrive
+            # warning that only existed to qualify it). Pinned here, beside the copy pins,
+            # so the two surfaces cannot drift apart silently again.
             $script:prb030 | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the 030 definition must be loaded'
             $ctx = New-PrbBandCtx -Receive 2932 -MailboxMB 500
             $recs = @(Invoke-Scenarios -Scenarios @($script:prb030) -Context $ctx -TenantContext (New-TestTenantContext))
@@ -57807,12 +57842,15 @@ Describe 'PR-B -- coherence-logic fixes (B5 / B1 / A2 / A3)' {
             $recs.Count | Should -Be 1 -Because 'an in-band account emits exactly one re-stamped rec'
             $recs[0].Tag      | Should -Be 'ONBOARDING_WATCH' -Because 'the foot re-stamp still runs'
             $recs[0].Savings  | Should -Be 0
-            $recs[0].Text     | Should -Match 'shared mailbox' -Because 'this is the option the copy above must not tell the reader to defer'
+            $recs[0].Text     | Should -Match '^This account is 45 days old \(the 30-59-day onboarding window\), so no interactive sign-in is expected yet\. No interactive sign-in on record'
+            $recs[0].Text     | Should -Match 'The receive-only profile \(0 sent, 2932 received, no other workload activity\) matches a mailbox used only to receive mail\.'
+            $recs[0].Text     | Should -Not -Match 'conversion to a shared mailbox' -Because 'B6: no conversion is offered inside the onboarding band'
+            $recs[0].Text     | Should -Not -Match 'Note: the mailbox is in MDO policy scope'
         }
     }
 }
 
-Describe 'PR-B Grok round -- the in-band conversion offer keeps its OneDrive warning (G1/G2)' {
+Describe 'PR-B Grok round -- the OneDrive warning travels with the conversion offer (G1/G2)' {
     BeforeAll {
         $script:gk030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
         $script:gk100 = $script:allScenarios | Where-Object { $_.Tag -eq 'COPILOT' }
@@ -57849,31 +57887,33 @@ Describe 'PR-B Grok round -- the in-band conversion offer keeps its OneDrive war
         $script:gkOdClaim = 'back up or migrate this content before removing the license'
     }
 
-    It 'G1: the IN-BAND card that offers conversion also carries the OneDrive destruction warning' {
+    # B6 (run 20260903_100239) re-baselined G1: the in-band card no longer OFFERS the
+    # conversion, so it no longer carries the warning that existed to qualify that offer.
+    # The invariant G1 established -- the warning travels with the offer -- is unchanged;
+    # what changed is that the in-band shape is now on the no-offer side of it.
+    It 'G1 (B6): the IN-BAND card names no conversion, so it carries no OneDrive warning either -- the warning travels with the offer' {
         $rec = Get-GkRec (New-GkOdCtx -Days 45)
         $rec | Should -Not -BeNullOrEmpty
         $rec.Tag | Should -Be 'ONBOARDING_WATCH' -Because 'the re-stamp still owns the in-band tag'
-        $rec.Text | Should -Match 'Consider whether conversion to a shared mailbox' `
-            -Because 'the fixture must actually reach the conversion offer, or this pins nothing'
-        $rec.Text | Should -Match ([regex]::Escape($script:gkOdClaim))
+        $rec.Text | Should -Match 'This account is 45 days old' -Because 'the fixture must actually be in band, or this pins nothing'
+        $rec.Text | Should -Match 'The receive-only profile \(0 sent, 300 received' -Because 'the receive-only PROFILE stays; only the offer goes'
+        $rec.Text | Should -Not -Match 'Consider whether conversion to a shared mailbox'
+        $rec.Text | Should -Not -Match ([regex]::Escape($script:gkOdClaim))
     }
 
-    It 'G1: the warning renders as its own callout -- a terminal period precedes IMPORTANT' {
-        $rec = Get-GkRec (New-GkOdCtx -Days 45)
+    It 'G1 CONTROL: the >=60-day twin of the same shape offers the conversion and carries the warning as its own callout' {
+        $rec = Get-GkRec (New-GkOdCtx -Days 90)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'shared mailbox' -Because 'non-vacuity: the conversion must be on the table out of band, or the in-band absence pins nothing'
+        $rec.Text | Should -Match ([regex]::Escape($script:gkOdClaim)) `
+            -Because 'the warning travels with the offer -- and out of band the offer stands'
         $rec.Text | Should -Match '\.\s+IMPORTANT: the mailbox is preserved by conversion' `
             -Because 'a " -- IMPORTANT:" join would merge it into the previous sentence and lose the callout'
     }
 
-    It 'G1 CONTROL: the >=60-day twin of the same shape carries the identical warning' {
-        $rec = Get-GkRec (New-GkOdCtx -Days 90)
-        $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match ([regex]::Escape($script:gkOdClaim)) `
-            -Because 'parity between the two ages is the whole point of the fix'
-    }
-
-    It 'G1 NEGATIVE: no OneDrive content means no warning -- the guard can still fail' {
-        $rec = Get-GkRec (New-GkOdCtx -Days 45 -OdMB 50)
-        $rec.Text | Should -Match 'Consider whether conversion to a shared mailbox'
+    It 'G1 NEGATIVE: out of band, no OneDrive content means no warning -- the guard can still fail' {
+        $rec = Get-GkRec (New-GkOdCtx -Days 90 -OdMB 50)
+        $rec.Text | Should -Match 'shared mailbox'
         $rec.Text | Should -Not -Match ([regex]::Escape($script:gkOdClaim))
     }
 
@@ -63735,7 +63775,7 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
         # POSITIVE form. New-Pbi176Tenant sets HasQualifyingPbiCapacity = $true, so this is
         # the "the tenant already owns capacity" arm.
         $rec.Text | Should -Match ([regex]::Escape('Workspace Sales Shared runs on shared capacity, where viewing needs Power BI Pro, so the seat is in use.'))
-        $rec.Text | Should -Match ([regex]::Escape("This account can move to Fabric (Free) once that workspace is on the tenant's F64+ or Premium capacity"))
+        $rec.Text | Should -Match ([regex]::Escape("This account can move to Fabric (Free) once that workspace is moved to the tenant's F64+ or Premium capacity"))
         $rec.Text | Should -Match '28 days'
     }
 
@@ -64491,11 +64531,11 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
             # tenant to move content "to the tenant's F64+ or Premium capacity" describes a
             # step it cannot take today.
             $absent = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176BlockedTenant -HasCapacity $false)
-            $absent.Text | Should -Match ([regex]::Escape('This account can move to Fabric (Free) if that workspace is on F64+ or Premium capacity, which would free about '))
+            $absent.Text | Should -Match ([regex]::Escape('This account can move to Fabric (Free) if that workspace is placed on F64+ or Premium capacity, which would free about '))
             $absent.Text | Should -Not -Match ([regex]::Escape("the tenant's F64+"))
 
             $present = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176BlockedTenant -HasCapacity $true)
-            $present.Text | Should -Match ([regex]::Escape("This account can move to Fabric (Free) once that workspace is on the tenant's F64+ or Premium capacity, which would free about "))
+            $present.Text | Should -Match ([regex]::Escape("This account can move to Fabric (Free) once that workspace is moved to the tenant's F64+ or Premium capacity, which would free about "))
 
             # Neither arm books or stamps anything: the figure is conditional PROSE.
             foreach ($r in @($absent, $present)) {
@@ -64513,7 +64553,7 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
                 $script:minimalSkuData.MonthlyPrices['POWER_BI_PRO'] = 0
                 $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176BlockedTenant -HasCapacity $false)
                 $rec.Tag | Should -Be 'PBI_VIEWER_BLOCKED'
-                $rec.Text | Should -Match ([regex]::Escape('This account can move to Fabric (Free) if that workspace is on F64+ or Premium capacity.'))
+                $rec.Text | Should -Match ([regex]::Escape('This account can move to Fabric (Free) if that workspace is placed on F64+ or Premium capacity.'))
                 $rec.Text | Should -Not -Match 'would free about'
                 $rec.Text | Should -Not -Match ([regex]::Escape("$script:pbiEur" + '0.00'))
                 $rec.Text | Should -Match 'not in the current price list'
@@ -64800,7 +64840,7 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
             $rec.Text | Should -Not -Match 'The viewed content is not on capacity' -Because 'the name-less fallback is for a code with no sentence of its own'
             $rec.Text | Should -Not -Match 'cannot be released on this evidence' -Because 'DatasetPpu is a determination, not an evidence gap'
             # The tenant-capacity option follows unchanged (New-Pbi176Tenant owns capacity).
-            $rec.Text | Should -Match ([regex]::Escape("This account can move to Fabric (Free) once that workspace is on the tenant's F64+ or Premium capacity"))
+            $rec.Text | Should -Match ([regex]::Escape("This account can move to Fabric (Free) once that workspace is moved to the tenant's F64+ or Premium capacity"))
         }
 
         It 'DatasetNotOnCapacity: the blocked card names the MODEL workspace on shared capacity' {
@@ -64813,7 +64853,7 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
             $rec.Text | Should -Not -Match 'Sales'
             $rec.Text | Should -Not -Match 'Premium Per User' -Because 'shared capacity needs Pro, not PPU -- the sentences must not cross'
             $rec.Text | Should -Not -Match 'The viewed content is not on capacity'
-            $rec.Text | Should -Match ([regex]::Escape("This account can move to Fabric (Free) once that workspace is on the tenant's F64+ or Premium capacity"))
+            $rec.Text | Should -Match ([regex]::Escape("This account can move to Fabric (Free) once that workspace is moved to the tenant's F64+ or Premium capacity"))
         }
 
         It 'DatasetTrial: the blocked card names the MODEL workspace on a TRIAL capacity, never on shared capacity' {
@@ -64838,7 +64878,7 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
             $rec.Text | Should -Not -Match 'Premium Per User'
             $rec.Text | Should -Not -Match 'The viewed content is not on capacity'
             $rec.Text | Should -Not -Match 'cannot be released on this evidence' -Because 'DatasetTrial is a determination, not an evidence gap'
-            $rec.Text | Should -Match ([regex]::Escape("This account can move to Fabric (Free) once that workspace is on the tenant's F64+ or Premium capacity"))
+            $rec.Text | Should -Match ([regex]::Escape("This account can move to Fabric (Free) once that workspace is moved to the tenant's F64+ or Premium capacity"))
         }
 
         It 'DatasetInactiveCapacity: the blocked card names the MODEL workspace on a capacity that is NOT ACTIVE, never on shared capacity' {
@@ -64860,7 +64900,7 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
             $rec.Text | Should -Not -Match 'Premium Per User'
             $rec.Text | Should -Not -Match 'The viewed content is not on capacity'
             $rec.Text | Should -Not -Match 'cannot be released on this evidence' -Because 'DatasetInactiveCapacity is a determination, not an evidence gap'
-            $rec.Text | Should -Match ([regex]::Escape("This account can move to Fabric (Free) once that workspace is on the tenant's F64+ or Premium capacity"))
+            $rec.Text | Should -Match ([regex]::Escape("This account can move to Fabric (Free) once that workspace is moved to the tenant's F64+ or Premium capacity"))
         }
 
         It 'PRECEDENCE: a report on shared capacity outranks its model on PPU -- the workspace sentence renders, no model sentence' {
@@ -65105,11 +65145,15 @@ Describe 'Task 5 -- 095/175 stand down when Power BI activity is measured' {
             $r.Text | Should -Match 'Premium Per User'
         }
 
-        It 'B1: Paths 2 and 3 are UNTOUCHED by the token -- a SKU overlap is not an activity reading' {
+        It 'B1: Paths 2 and 3 are UNTOUCHED by the token alone -- a SKU overlap is not an activity reading' {
             # The PPU + standalone-Pro overlap (Path 3) books the Pro's cost and must survive
             # the token: 178 prices the PPU, 175 prices the redundant Pro, and the two figures
             # are different euros on one seat. This is the discriminator for the narrowing --
             # a blanket "PPU questions stand down" would have deleted it.
+            # B4 narrowed this by ONE shape, and this fixture is deliberately not it: the
+            # stand-down needs ZERO events on a COMPLETE log, and this tenant carries neither a
+            # profile nor a PbiActivityComplete key, so completeness reads unmeasured and the
+            # overlap stays (the B4 Describe pins both halves).
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER')
             $tenant = New-TestTenantContext
@@ -66124,10 +66168,17 @@ Describe 'B1 -- 178-PowerBiPpuActivityReview (Premium Per User from the activity
             # The card-quality rule: a seat that already holds Power BI Pro is offered a
             # RELEASE, not a purchase. 175 Path 3 claims the redundant Pro and NOT the PPU,
             # so this co-hold reaches 178 by design and both its cards had to be reworded.
+            # B4 (run 20260903_100239) REBASELINED the zero-event half: with no events on a
+            # complete log 175 Path 3 stands down and this file prices BOTH idle licences, so
+            # the old "already holds a Power BI Pro license, which covers content" alternative
+            # -- which asserted the Pro covered content nobody consumed, beside 175's card
+            # saying to drop that same Pro -- is gone from this shape. The B4 Describe pins
+            # the new card verbatim; here the test keeps its subject (never a purchase).
             $ctx = New-Ppu178Ctx -SkuList @('POWER_BI_PRO', 'PBI_PREMIUM_PER_USER')
             $shelf = & $script:s178.Evaluate $ctx @{} (New-Ppu178Tenant)
             $shelf.Tag | Should -Be 'PBI_PPU_SHELFWARE'
-            $shelf.Text | Should -Match 'This account already holds a Power BI Pro license, which covers content on shared capacity\.'
+            $shelf.Text | Should -Match 'Consider whether its Power BI Pro and Premium Per User licenses are still needed\.'
+            $shelf.Text | Should -Not -Match 'covers content on shared capacity' -Because 'B4: nobody consumed any content, so the Pro covers nothing this card can claim'
             $shelf.Text | Should -Not -Match 'If Power BI is still used occasionally'
             $t = New-Ppu178Tenant -Rows @((New-Ppu178Row -Activity 'ViewReport' -WorkspaceId 'ws-pro')) `
                                   -WorkspaceMap @{ 'ws-pro' = (New-Ppu178Ws -Name 'Sales') }
@@ -66135,9 +66186,10 @@ Describe 'B1 -- 178-PowerBiPpuActivityReview (Premium Per User from the activity
             $toPro.Tag | Should -Be 'PBI_PPU_TO_PRO'
             $toPro.Text | Should -Match 'the Power BI Pro license this account already holds'
             $toPro.Text | Should -Not -Match 'could move to a Power BI Pro license'
-            # Money is untouched by the rewording: still the swap delta on both surfaces.
+            # The swap delta is untouched by the rewording; the shelfware figure is the WHOLE
+            # idle Power BI stack since B4 (the sum pin lives in the B4 Describe).
             $toPro.Savings | Should -Be $script:delta178Annual
-            $shelf.Savings | Should -Be $script:ppu178Annual
+            $shelf.Savings | Should -Be ([math]::Round($script:ppu178Annual + ($script:pro178Monthly * 12), 2))
         }
 
         It 'Reads a SUITE-supplied Power BI Pro as held too -- the disabled-plan-aware set' {
@@ -66463,7 +66515,7 @@ Describe 'B1 -- 178-PowerBiPpuActivityReview (Premium Per User from the activity
             $r.Text | Should -Match 'Consider whether its Power BI Pro license and the Premium Per User add-on are still needed\.'
             # Both options: the smaller step is named, and the retired sentence that said the
             # Pro stays would now contradict the figure.
-            $r.Text | Should -Match 'Removing only the Premium Per User add-on and keeping the Power BI Pro license underneath it is the smaller step\.'
+            $r.Text | Should -Match 'Consider whether removing only the Premium Per User add-on and keeping the Power BI Pro license underneath it is the smaller step\.'
             $r.Text | Should -Not -Match 'removing it does not remove Power BI Pro'
         }
 
@@ -66999,3 +67051,1362 @@ Describe 'B1 -- 178-PowerBiPpuActivityReview (Premium Per User from the activity
         }
     }
 }
+
+# ============================================================
+# Run 20260903_100239 -- B1: 080 FRONTLINE_RESCUE, a Business-family source takes
+# Business Basic without the 250-seat gate
+# ============================================================
+Describe 'Run 20260903_100239 B1 -- 080 FRONTLINE_RESCUE: a Business-family source takes Business Basic without the seat gate' {
+    BeforeAll {
+        $script:b1s080 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $script:b1s080 | Should -Not -BeNullOrEmpty
+        # The GUARD 1 archive-rescue shape (the C2 fixture with an archive), EffectiveSkuSet
+        # derived from the catalogue so the rescue's netting legs read the real entitlement
+        # (BF-162 fixture contract). Size 500 MB stays under the 45000 MB rescue gate.
+        function script:New-B1RescueCtx {
+            param([string[]]$Skus, [double]$Mb = 500, [switch]$CaMdoScope, [string[]]$Disabled = @())
+            $c = New-BaseUserContext
+            $c.SkuList = $Skus
+            $c = Set-CtxEffectiveFromRows -Ctx $c -DisabledPlans $Disabled
+            $c.HasAnyActivity = $true
+            $c.UsesDesktop = $false; $c.UsesWeb = $true; $c.UsesMobile = $false
+            $c.TeamsUsesDesktop = $false; $c.TeamsUsesWeb = $true
+            $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active'
+            $c.MailboxSizeMB = $Mb; $c.ODStorageMB = 200
+            $c.MailboxType = 'UserMailbox'; $c.MailboxLocation = 'Cloud'
+            $c.EmailTotal = 30; $c.ODTotal = 5; $c.SPTotal = 5
+            $c.M365App = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            if ($CaMdoScope) {
+                $c.CaPolicies = 'CA02 [MFA] AllApps:AllUsers:IPv6_or_Country'
+                $c.MdoCoverageNonBuiltIn = $true
+                $c.MdoPolicyCoverage = 'BuiltInProtection; SafeAttach:Safe Attachments policy; SafeLinks:Safe Links policy'
+            }
+            return $c
+        }
+        function script:New-B1Tenant {
+            param([string]$Family, [int]$Seats)
+            $t = New-TestTenantContext
+            $t.TenantFamily = $Family; $t.CombinedArbitrageSeats = $Seats
+            $t.ExoConnected = $true; $t.ExoDataPopulated = $true; $t.CaDataLoaded = $true
+            return $t
+        }
+        # The rescue card's confident-arm TEMPLATE with no netting and no hedge, exactly as
+        # master rendered it (captured from the unmodified worktree before this change: the
+        # Enterprise-source controls below must stay byte-identical to it). Every figure is
+        # derived from the live price list and quota table, never typed.
+        function script:Get-B1ExpectedRescueText {
+            param([string]$Src, [string]$Tgt, [string]$F3 = 'SPE_F1', [double]$Mb = 500)
+            $srcName = Resolve-SkuFriendlyName $Src; $srcPrice = Get-SkuMonthlyPrice $Src
+            $tgtName = Resolve-SkuFriendlyName $Tgt; $tgtPrice = Get-SkuMonthlyPrice $Tgt
+            $f3Name = Resolve-SkuFriendlyName $F3
+            $quota = Get-MailboxQuotaGB -SkuData $script:minimalSkuData -Skus @($Tgt)
+            $net = [math]::Round(($srcPrice - $tgtPrice) * 12, 2)
+            return "Has $srcName ($([char]0x20AC)$($srcPrice.ToString('N2'))/mo) but only uses web/mobile apps. User has an active archive mailbox ($Mb MB primary) so $f3Name is not suitable, but $tgtName ($([char]0x20AC)$($tgtPrice.ToString('N2'))/mo) supports ${quota} GB mailbox + 50 GB archive. A downgrade may be worth considering. Potential savings: $([char]0x20AC)$([math]::Round($srcPrice - $tgtPrice, 2).ToString('N2'))/mo ($([char]0x20AC)$($net.ToString('N2'))/yr). Note: verify current archive size is under 50 GB before downgrading -- archive size isn't available in the collected usage reports."
+        }
+        function script:Get-B1Rescue {
+            param($Ctx, $Tenant)
+            $res = Invoke-Scenarios -Scenarios @($script:b1s080) -Context $Ctx -TenantContext $Tenant
+            $recs = @($res | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' })
+            $recs.Count | Should -Be 1 -Because 'the archive-rescue shape must produce exactly one FRONTLINE_RESCUE card'
+            return $recs[0]
+        }
+    }
+
+    It 'catalogue precondition: SPB is in BusinessFamilySkus and both no-Teams Business Premium spellings resolve to it (the fix keys on this)' {
+        @($script:minimalSkuData.BusinessFamilySkus) | Should -Contain 'SPB'
+        Resolve-SkuCanonicalBase -Sku 'Microsoft_365_Business_Premium_(no_Teams)' -SkuData $script:minimalSkuData | Should -Be 'SPB'
+        Resolve-SkuCanonicalBase -Sku 'Office_365_w/o_Teams_Bundle_Business_Premium' -SkuData $script:minimalSkuData | Should -Be 'SPB'
+        # The no-Teams spellings are NOT literal members -- the canonical hop is load-bearing.
+        @($script:minimalSkuData.BusinessFamilySkus) | Should -Not -Contain 'Microsoft_365_Business_Premium_(no_Teams)'
+    }
+
+    It 'SPB on a Mixed 263-seat tenant (the reference run) is rescued to Microsoft 365 Business Basic, not Office 365 E1' {
+        $rec = Get-B1Rescue (New-B1RescueCtx @('SPB')) (New-B1Tenant 'Mixed' 263)
+        $rec.Text | Should -BeExactly (Get-B1ExpectedRescueText -Src 'SPB' -Tgt 'O365_BUSINESS_ESSENTIALS')
+        $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'O365_BUSINESS_ESSENTIALS')))
+        $rec.Text | Should -Not -Match ([regex]::Escape((Resolve-SkuFriendlyName 'STANDARDPACK')))
+        $rec.Text | Should -Match '100 GB mailbox \+ 50 GB archive'
+        $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'O365_BUSINESS_ESSENTIALS')) * 12, 2))
+        $rec.Tier | Should -Be 2; $rec.Confidence | Should -Be 'Medium'
+        $rec.Metadata.FlaggedSkus | Should -Be @('SPB')
+    }
+
+    It 'reference-run replay: with the CA + MDO netting the four cards move from the E1 route to the Basic route (money moves UP, derived from the price list)' {
+        $t = New-B1Tenant 'Mixed' 263
+        $t.UserDisabledPlansMap = @{ 'testuser@contoso.com' = @('MCOSTANDARD') }
+        $netting = (Get-SkuMonthlyPrice 'AAD_PREMIUM') + (Get-SkuMonthlyPrice 'ATP_ENTERPRISE')
+        $basicRoute = [math]::Round(((Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'O365_BUSINESS_ESSENTIALS') - $netting) * 12, 2)
+        $e1Route    = [math]::Round(((Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'STANDARDPACK') - $netting) * 12, 2)
+        $basicRoute | Should -BeGreaterThan $e1Route -Because 'the fix must never move money down on these seats'
+        foreach ($shape in @(
+            @{ Skus = @('POWER_BI_PRO', 'POWER_BI_STANDARD', 'SPB'); Mb = 6.4 }
+            @{ Skus = @('FLOW_FREE', 'PBI_PREMIUM_PER_USER', 'POWER_BI_PRO', 'POWER_BI_STANDARD', 'POWERAPPS_DEV', 'POWERAPPS_VIRAL', 'SPB'); Mb = 1827.5 }
+            @{ Skus = @('SPB'); Mb = 564.2 }
+            @{ Skus = @('SPB'); Mb = 67.4 }
+        )) {
+            $c = New-B1RescueCtx -Skus $shape.Skus -Mb $shape.Mb -CaMdoScope -Disabled @('MCOSTANDARD')
+            $rec = Get-B1Rescue $c $t
+            $rec.Savings | Should -Be $basicRoute
+            $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'O365_BUSINESS_ESSENTIALS')))
+            $rec.Text | Should -Not -Match ([regex]::Escape((Resolve-SkuFriendlyName 'STANDARDPACK')))
+            $rec.Text | Should -Match ([regex]::Escape("compliance add-ons ($([char]0x20AC)$($netting.ToString('N2'))/mo)"))
+        }
+    }
+
+    It 'the no-Teams Business Premium spellings take the no-Teams Business Basic (the canonical hop, variant-aware target)' {
+        foreach ($src in @('Microsoft_365_Business_Premium_(no_Teams)', 'Office_365_w/o_Teams_Bundle_Business_Premium')) {
+            $rec = Get-B1Rescue (New-B1RescueCtx @($src)) (New-B1Tenant 'Mixed' 263)
+            $rec.Text | Should -BeExactly (Get-B1ExpectedRescueText -Src $src -Tgt 'Microsoft_365_Business_Basic_EEA_(no_Teams)' -F3 'Microsoft_365_F3_EEA_(no_Teams)')
+            $rec.Text | Should -Not -Match 'Office 365 E1'
+            $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice $src) - (Get-SkuMonthlyPrice 'Microsoft_365_Business_Basic_EEA_(no_Teams)')) * 12, 2))
+        }
+    }
+
+    It 'SPB on an Enterprise-family tenant far over the cap still takes Business Basic -- the seat it holds is already a Business seat' {
+        $rec = Get-B1Rescue (New-B1RescueCtx @('SPB')) (New-B1Tenant 'Enterprise' 5010)
+        $rec.Text | Should -BeExactly (Get-B1ExpectedRescueText -Src 'SPB' -Tgt 'O365_BUSINESS_ESSENTIALS')
+    }
+
+    It 'CONTROL: Enterprise-family sources on the same Mixed 263-seat tenant keep the E1 route, byte-identical to master' {
+        foreach ($src in @('SPE_E3', 'ENTERPRISEPACK')) {
+            $rec = Get-B1Rescue (New-B1RescueCtx @($src)) (New-B1Tenant 'Mixed' 263)
+            $rec.Text | Should -BeExactly (Get-B1ExpectedRescueText -Src $src -Tgt 'STANDARDPACK')
+            $rec.Text | Should -Match '50 GB mailbox \+ 50 GB archive'
+            $rec.Text | Should -Not -Match '100 GB mailbox'
+            $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice $src) - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2))
+        }
+    }
+
+    It 'CONTROL: an Enterprise source over the cap on a Mixed tenant is still gated to E1 (the gate itself is untouched)' {
+        $rec = Get-B1Rescue (New-B1RescueCtx @('SPE_E5')) (New-B1Tenant 'Mixed' 5010)
+        $rec.Text | Should -BeExactly (Get-B1ExpectedRescueText -Src 'SPE_E5' -Tgt 'STANDARDPACK')
+    }
+
+    It 'CONTROL: SPB on a small Business tenant (40 seats) takes Business Basic exactly as before -- the pre-existing path, byte-identical' {
+        $rec = Get-B1Rescue (New-B1RescueCtx @('SPB')) (New-B1Tenant 'Business' 40)
+        $rec.Text | Should -BeExactly (Get-B1ExpectedRescueText -Src 'SPB' -Tgt 'O365_BUSINESS_ESSENTIALS')
+        $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'O365_BUSINESS_ESSENTIALS')) * 12, 2))
+    }
+
+    It 'fail-closed: with BusinessFamilySkus absent from the catalogue the seat gate decides alone (the pre-fix behaviour)' {
+        $t = New-B1Tenant 'Mixed' 263
+        $t.SkuData = $script:minimalSkuData.Clone()
+        $t.SkuData.Remove('BusinessFamilySkus')
+        $rec = Get-B1Rescue (New-B1RescueCtx @('SPB')) $t
+        $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'STANDARDPACK')))
+    }
+}
+
+# ============================================================
+# Run 20260903_100239 -- B2: 010 disabled shared-mailbox archive arm reads the held stack
+# ============================================================
+Describe 'Run 20260903_100239 B2 -- 010 disabled shared-mailbox archive arm states what the held stack licenses' {
+    BeforeAll {
+        $script:b2as010 = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+        $script:b2as010 | Should -Not -BeNullOrEmpty
+        # A disabled, size-known, sub-50 GB shared mailbox with an active in-place archive
+        # -- the arm's own entry shape. EffectiveSkuSet from the catalogue (BF-162 contract);
+        # the disabled-plans map carries an entry for the user so the map reads as MEASURED
+        # (an absent UPN inside a present map is a measured "nothing disabled").
+        function script:New-B2ArchiveCtx {
+            param([string[]]$Skus, [double]$Mb = 1000, [switch]$MdoScope, [string[]]$Disabled = @())
+            $c = New-BaseUserContext
+            $c.SkuList = $Skus
+            $c = Set-CtxEffectiveFromRows -Ctx $c -DisabledPlans $Disabled
+            $c.IsAccountEnabled = $false; $c.IsLicensed = $true
+            $c.IsSharedMailbox = $true; $c.MailboxType = 'SharedMailbox'; $c.MailboxLocation = 'Cloud'
+            $c.IsLitigationHold = $false; $c.ArchiveStatus = 'Active'; $c.MailboxSizeMB = $Mb
+            $c.MdoSharedDomainOk = $true
+            if ($MdoScope) {
+                $c.MdoCoverageNonBuiltIn = $true
+                $c.MdoPolicyCoverage = 'BuiltInProtection; SafeAttach:Safe Attachments policy; SafeLinks:Safe Links policy'
+            }
+            return $c
+        }
+        function script:New-B2ArchiveTenant {
+            param([string[]]$Disabled = @())
+            $t = New-TestTenantContext
+            $t.ExoConnected = $true; $t.ExoDataPopulated = $true
+            $t.UserDisabledPlansMap = @{ 'testuser@contoso.com' = $Disabled }
+            return $t
+        }
+        function script:Get-B2ArchiveRec {
+            param($Ctx, $Tenant)
+            $res = Invoke-Scenarios -Scenarios @($script:b2as010) -Context $Ctx -TenantContext $Tenant
+            $recs = @($res | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' })
+            $recs.Count | Should -Be 1
+            # Every arm books nothing and stays on the tag's Tier 2 (pinned here once for all).
+            $recs[0].Savings | Should -Be 0
+            $recs[0].Tier | Should -Be 2
+            return $recs[0]
+        }
+        $script:b2Eur = [char]0x20AC
+        $script:b2Lead = { param([double]$Mb) "Account is disabled and converted to a shared mailbox ($Mb MB) with an active in-place archive." }
+        # Master's template for arm (c), captured from the unmodified worktree -- the Kiosk
+        # control below must render it byte-identically.
+        $script:b2MasterOptions = {
+            $p2 = Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE'; $p1 = Get-SkuMonthlyPrice 'EXCHANGESTANDARD'; $eoa = Get-SkuMonthlyPrice 'EXCHANGE_ARCHIVE'
+            "Removing the license will disable the archive. To maintain archive access, consider an Exchange Online Plan 2 ($script:b2Eur$($p2.ToString('N2'))/mo) or Exchange Online Plan 1 + Archiving add-on ($script:b2Eur$($p1.ToString('N2')) + $script:b2Eur$($eoa.ToString('N2')) = $script:b2Eur$(($p1 + $eoa).ToString('N2'))/mo combined)."
+        }
+        $script:b2P1EoaLabel = {
+            $p1 = Get-SkuMonthlyPrice 'EXCHANGESTANDARD'; $eoa = Get-SkuMonthlyPrice 'EXCHANGE_ARCHIVE'
+            "Exchange Online Plan 1 + Archiving add-on ($script:b2Eur$($p1.ToString('N2')) + $script:b2Eur$($eoa.ToString('N2')) = $script:b2Eur$(($p1 + $eoa).ToString('N2'))/mo combined)"
+        }
+    }
+
+    Context 'arm (a) -- nothing held hosts a mailbox' {
+        It 'the three reference ATP_ENTERPRISE-only mailboxes in measured MDO scope: the archive is not licensed by the stack, and the MDO P1 is named as the license the measured protection relies on' {
+            foreach ($mb in @(1407.5, 73.2, 143.6)) {
+                $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('ATP_ENTERPRISE') -Mb $mb -MdoScope) (New-B2ArchiveTenant)
+                $expected = "$(& $script:b2Lead $mb) None of its licenses hosts a mailbox, so the archive is not licensed by them and removing them does not affect it. It is protected by 2 Defender for Office 365 policies, and the standalone $(Resolve-SkuFriendlyName 'ATP_ENTERPRISE') it holds is the license that protection relies on for a shared mailbox."
+                $rec.Text | Should -BeExactly $expected
+                $rec.Confidence | Should -Be 'High'
+                $rec.Text | Should -Not -Match 'Removing the license will disable the archive'
+                $rec.Text | Should -Not -Match 'Plan 2'
+            }
+        }
+        It 'ATP_ENTERPRISE-only OUTSIDE measured MDO scope: the question is genuinely open and is asked (the spec sentence)' {
+            $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('ATP_ENTERPRISE')) (New-B2ArchiveTenant)
+            $rec.Text | Should -Match ([regex]::Escape("Consider whether the standalone $(Resolve-SkuFriendlyName 'ATP_ENTERPRISE') it holds is still needed for a shared mailbox."))
+            $rec.Text | Should -Not -Match 'It is protected by'
+            $rec.Text | Should -Match 'None of its licenses hosts a mailbox'
+        }
+        It 'a single non-BuiltIn policy renders through Get-LoaCountPhrase ("1 Defender for Office 365 policy")' {
+            $c = New-B2ArchiveCtx @('ATP_ENTERPRISE') -MdoScope
+            $c.MdoPolicyCoverage = 'BuiltInProtection; SafeLinks:Only policy'
+            $rec = Get-B2ArchiveRec $c (New-B2ArchiveTenant)
+            $rec.Text | Should -Match 'It is protected by 1 Defender for Office 365 policy,'
+        }
+        It 'a catalogued add-on that is not Defender (Power BI Pro) gets the generic closing, never the MDO sentence' {
+            $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('POWER_BI_PRO') -MdoScope) (New-B2ArchiveTenant)
+            $rec.Text | Should -Match 'None of its licenses hosts a mailbox'
+            $rec.Text | Should -Match 'Consider whether the licenses it holds are still needed for a shared mailbox\.$'
+            $rec.Text | Should -Not -Match 'Defender'
+        }
+        It 'MUTANT GUARD: the mailbox question is Test-SkuGrantsMailbox -- ATP_ENTERPRISE must read "no mailbox" for arm (a) to be reachable' {
+            Test-SkuGrantsMailbox -Sku 'ATP_ENTERPRISE' -SkuData $script:minimalSkuData | Should -BeFalse
+            Test-SkuGrantsMailbox -Sku 'EXCHANGESTANDARD' -SkuData $script:minimalSkuData | Should -BeTrue
+        }
+    }
+
+    Context 'arm (b) -- a held license already carries the archive' {
+        It 'the two reference EXCHANGESTANDARD + ATP_ENTERPRISE mailboxes: Plan 1 licenses the archive and NO option is priced (both would cost more than the 3.50 held)' {
+            $held = Get-SkuMonthlyPrice 'EXCHANGESTANDARD'
+            $held | Should -BeLessThan ((Get-SkuMonthlyPrice 'EXCHANGESTANDARD') + (Get-SkuMonthlyPrice 'EXCHANGE_ARCHIVE')) -Because 'the no-option branch is only reachable while Plan 1 alone is the cheapest archive-capable holding'
+            foreach ($mb in @(392.1, 1971.6)) {
+                $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('ATP_ENTERPRISE', 'EXCHANGESTANDARD') -Mb $mb -MdoScope) (New-B2ArchiveTenant)
+                $rec.Text | Should -BeExactly "$(& $script:b2Lead $mb) The $(Resolve-SkuFriendlyName 'EXCHANGESTANDARD') it holds licenses that archive. Keeping that license keeps the archive."
+                $rec.Confidence | Should -Be 'High'
+                $rec.Text | Should -Not -Match 'would cost about'
+                $rec.Text | Should -Not -Match 'Removing the license'
+            }
+        }
+        It 'SPB (the two remaining reference cards): Business Premium licenses the archive and the CHEAPER Plan 1 + Archiving option is named with its delta as prose' {
+            $delta = [decimal](Get-SkuMonthlyPrice 'SPB') - ((Get-SkuMonthlyPrice 'EXCHANGESTANDARD') + (Get-SkuMonthlyPrice 'EXCHANGE_ARCHIVE'))
+            $delta | Should -BeGreaterThan 0
+            foreach ($mb in @(554.8, 53.9)) {
+                $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('SPB') -Mb $mb -MdoScope -Disabled @('MCOSTANDARD')) (New-B2ArchiveTenant -Disabled @('MCOSTANDARD'))
+                $rec.Text | Should -BeExactly "$(& $script:b2Lead $mb) The $(Resolve-SkuFriendlyName 'SPB') it holds licenses that archive. Keeping that license keeps the archive. Consider $(& $script:b2P1EoaLabel), which would cost about $script:b2Eur$($delta.ToString('N2'))/mo less than the license it holds."
+                $rec.Text | Should -Not -Match 'Plan 2 \('
+                $rec.Text | Should -Not -Match 'Removing the license'
+            }
+        }
+        It 'SPE_E3: the suite row licenses the archive; the cheaper option and its delta follow the price list' {
+            # T4 (option floor): Exchange Online Plan 2 used to sit in this loop too, but its
+            # delta against Plan 1 + Archiving is EUR 0.80/mo -- under the EUR 1.00 floor the
+            # option sentence now has -- so it moved to the floor Describe at the foot of this
+            # file, where it pins the ABSENCE of the sentence.
+            foreach ($src in @('SPE_E3')) {
+                $delta = [decimal](Get-SkuMonthlyPrice $src) - ((Get-SkuMonthlyPrice 'EXCHANGESTANDARD') + (Get-SkuMonthlyPrice 'EXCHANGE_ARCHIVE'))
+                $delta | Should -BeGreaterOrEqual 1 -Because 'the option renders only at or above the EUR 1.00/mo floor'
+                $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @($src)) (New-B2ArchiveTenant)
+                $rec.Text | Should -Match ([regex]::Escape("The $(Resolve-SkuFriendlyName $src) it holds licenses that archive. Keeping that license keeps the archive."))
+                $rec.Text | Should -Match ([regex]::Escape("which would cost about $script:b2Eur$($delta.ToString('N2'))/mo less than the license it holds."))
+            }
+        }
+        It 'Plan 1 + the Archiving add-on held together: both are named, plural wording, and NO option (the held pair IS the cheapest archive-capable stack)' {
+            $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')) (New-B2ArchiveTenant)
+            $rec.Text | Should -Match ([regex]::Escape("The $(Resolve-SkuFriendlyName 'EXCHANGESTANDARD') and $(Resolve-SkuFriendlyName 'EXCHANGEARCHIVE_ADDON') it holds license that archive. Keeping those licenses keeps the archive."))
+            $rec.Text | Should -Not -Match 'would cost about'
+        }
+        It 'PRICE GUARD: an unpriced held license never gets an option sentence (no delta can be stated)' {
+            $orig = $script:minimalSkuData.MonthlyPrices['SPB']
+            try {
+                $script:minimalSkuData.MonthlyPrices['SPB'] = 0
+                $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('SPB')) (New-B2ArchiveTenant)
+                $rec.Text | Should -Match 'Keeping that license keeps the archive\.$'
+                $rec.Text | Should -Not -Match 'would cost about'
+            } finally { $script:minimalSkuData.MonthlyPrices['SPB'] = $orig }
+        }
+        It 'PRICE GUARD: a held stack that is only PARTLY priced gets no option sentence -- the summed held cost would understate the stack and the delta would be false' {
+            # Plan 2 + the standalone Archiving add-on, with the add-on's OWN price row
+            # zeroed (the option side prices the add-on off the EXCHANGE_ARCHIVE row, so the
+            # option itself stays priced). The priced half alone (6.90) still exceeds the
+            # cheapest option, so only the guard keeps the false "0.80 less" sentence off
+            # the card -- a mutation dropping it survived every other test here.
+            $orig = $script:minimalSkuData.MonthlyPrices['EXCHANGEARCHIVE_ADDON']
+            try {
+                $script:minimalSkuData.MonthlyPrices['EXCHANGEARCHIVE_ADDON'] = 0
+                (Get-SkuMonthlyPrice 'EXCHANGE_ARCHIVE') | Should -BeGreaterThan 0 -Because 'the option side must stay priced for this guard to be the only thing standing'
+                $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON')) (New-B2ArchiveTenant)
+                $rec.Text | Should -Match 'Keeping those licenses keeps the archive\.$'
+                $rec.Text | Should -Not -Match 'would cost about'
+            } finally { $script:minimalSkuData.MonthlyPrices['EXCHANGEARCHIVE_ADDON'] = $orig }
+        }
+        It 'CONTROL: the same Plan 2 + Archiving add-on stack fully priced names the cheaper Plan 1 + Archiving option with the stack delta' {
+            $delta = [decimal]((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') + (Get-SkuMonthlyPrice 'EXCHANGEARCHIVE_ADDON')) - ((Get-SkuMonthlyPrice 'EXCHANGESTANDARD') + (Get-SkuMonthlyPrice 'EXCHANGE_ARCHIVE'))
+            $delta | Should -BeGreaterThan 0
+            $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON')) (New-B2ArchiveTenant)
+            $rec.Text | Should -Match ([regex]::Escape("which would cost about $script:b2Eur$($delta.ToString('N2'))/mo less than the licenses it holds."))
+        }
+        It 'PRICE GUARD: with the archiving add-on unpriced the option falls back to the priced Plan 2; with both options unpriced there is no option at all' {
+            $origEoa = $script:minimalSkuData.MonthlyPrices['EXCHANGE_ARCHIVE']
+            $origP2  = $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE']
+            try {
+                $script:minimalSkuData.MonthlyPrices['EXCHANGE_ARCHIVE'] = 0
+                $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('SPB')) (New-B2ArchiveTenant)
+                $delta = [decimal](Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE')
+                $rec.Text | Should -Match ([regex]::Escape("Consider an Exchange Online Plan 2 ($script:b2Eur$((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE').ToString('N2'))/mo), which would cost about $script:b2Eur$($delta.ToString('N2'))/mo less"))
+                $rec.Text | Should -Not -Match 'Archiving add-on'
+                $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE'] = 0
+                $rec2 = Get-B2ArchiveRec (New-B2ArchiveCtx @('SPB')) (New-B2ArchiveTenant)
+                $rec2.Text | Should -Not -Match 'would cost about'
+                $rec2.Text | Should -Match 'Keeping that license keeps the archive\.$'
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['EXCHANGE_ARCHIVE'] = $origEoa
+                $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE'] = $origP2
+            }
+        }
+    }
+
+    Context 'arm (c) -- a mailbox with no archive-licensing holding, or an open question' {
+        It 'Exchange Online Kiosk (a mailbox, no archive rights) keeps the pre-existing wording byte-identical to master' {
+            $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('EXCHANGEDESKLESS')) (New-B2ArchiveTenant)
+            $rec.Text | Should -BeExactly "$(& $script:b2Lead 1000) $(& $script:b2MasterOptions)"
+            $rec.Confidence | Should -Be 'High'
+        }
+        It 'an uncatalogued SKU next to ATP_ENTERPRISE blocks the no-mailbox determination -- unknown never releases (arm (c), not arm (a))' {
+            Test-SkuKnown 'ZZ_UNCATALOGUED_BUNDLE' | Should -BeFalse
+            $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('ATP_ENTERPRISE', 'ZZ_UNCATALOGUED_BUNDLE') -MdoScope) (New-B2ArchiveTenant)
+            $rec.Text | Should -BeExactly "$(& $script:b2Lead 1000) $(& $script:b2MasterOptions)"
+            $rec.Text | Should -Not -Match 'None of its licenses hosts a mailbox'
+        }
+        It 'DISABLED-PLAN AWARE (suite row): SPB with its Exchange and archive plans switched off no longer reads as licensing the archive' {
+            $off = @('EXCHANGESTANDARD', 'EXCHANGE_ARCHIVE')
+            $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('SPB') -Disabled $off) (New-B2ArchiveTenant -Disabled $off)
+            $rec.Text | Should -BeExactly "$(& $script:b2Lead 1000) $(& $script:b2MasterOptions)"
+            $rec.Text | Should -Not -Match 'licenses that archive'
+        }
+        It 'DISABLED-PLAN AWARE (raw partnumber): a held Exchange Online Plan 1 whose plan is disabled in the map is not credited with the archive' {
+            $off = @('EXCHANGESTANDARD')
+            $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('EXCHANGESTANDARD', 'ATP_ENTERPRISE') -Disabled $off) (New-B2ArchiveTenant -Disabled $off)
+            $rec.Text | Should -BeExactly "$(& $script:b2Lead 1000) $(& $script:b2MasterOptions)"
+        }
+        It 'CONTROL for the disabled-plan legs: the same stacks with nothing disabled take arm (b)' {
+            (Get-B2ArchiveRec (New-B2ArchiveCtx @('SPB')) (New-B2ArchiveTenant)).Text | Should -Match 'licenses that archive'
+            (Get-B2ArchiveRec (New-B2ArchiveCtx @('EXCHANGESTANDARD', 'ATP_ENTERPRISE')) (New-B2ArchiveTenant)).Text | Should -Match 'licenses that archive'
+        }
+        It 'a hand-built context with a NULL EffectiveSkuSet fails towards arm (c) on a suite holder, never towards a release -- and says the read is missing' {
+            # A null set is UNMEASURED (the archive token was never read either way), so
+            # since CodeRabbit PR #248 the card carries the hedge sentence at Review instead of
+            # the bare (c) wording at High. Still never arm (b).
+            $c = New-B2ArchiveCtx @('SPE_E3')
+            $c.EffectiveSkuSet = $null
+            $rec = Get-B2ArchiveRec $c (New-B2ArchiveTenant)
+            $rec.Text | Should -BeExactly "$(& $script:b2Lead 1000) $(& $script:b2MasterOptions) Whether a held license already covers the archive could not be confirmed from the plan data collected."
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -Not -Match 'licenses that archive'
+        }
+    }
+
+    Context 'UNMEASURED IS NOT ZERO (CodeRabbit PR #248) -- a holding whose archive plan was never read licenses nothing and releases nothing' {
+        BeforeAll {
+            $script:b2Hedge = ' Whether a held license already covers the archive could not be confirmed from the plan data collected.'
+            $script:b2HedgedC = { param([double]$Mb) "$(& $script:b2Lead $Mb) $(& $script:b2MasterOptions)$script:b2Hedge" }
+        }
+        It 'FIXTURE PREMISE: M365_E5_SUITE_COMPONENTS is a rowless alias whose canonical row carries EXCHANGE_ARCHIVE, and it grants a mailbox' {
+            # Measured on the live catalogue, so the rowless test below cannot go vacuous if
+            # the catalogue ever gains a row for this spelling.
+            $si = $script:minimalSkuData.SuiteIncludes
+            $si.ContainsKey('M365_E5_SUITE_COMPONENTS') | Should -BeFalse
+            (Resolve-SkuCanonicalBase -Sku 'M365_E5_SUITE_COMPONENTS' -SkuData $script:minimalSkuData) | Should -Be 'SPE_E5'
+            $si['SPE_E5'] | Should -Contain 'EXCHANGE_ARCHIVE'
+            Test-SkuGrantsMailbox -Sku 'M365_E5_SUITE_COMPONENTS' -SkuData $script:minimalSkuData | Should -BeTrue
+        }
+        It 'a rowless alias whose CANONICAL row carries the archive token takes the hedged arm (c) at Review, never arm (b)' {
+            # EffectiveSkuSet is built from HELD rows only, so a canonical-only token has no
+            # measured disabled-plan state. MUTATION: restore the `(-not $arcHeldRow010) -or`
+            # bypass on $arcRowLicenses010 and this card reads "licenses that archive" again.
+            $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('M365_E5_SUITE_COMPONENTS')) (New-B2ArchiveTenant)
+            $rec.Text | Should -BeExactly (& $script:b2HedgedC 1000)
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -Not -Match 'licenses that archive'
+        }
+        It 'a raw archive partnumber with the disabled-plans map ABSENT is unmeasured: hedged arm (c) at Review' {
+            # MUTATION: drop `$arcMapPresent010 -and` from $arcRawLicenses010 and Plan 1 reads
+            # as licensing the archive on a map nobody collected.
+            $t = New-B2ArchiveTenant
+            $t.Remove('UserDisabledPlansMap')
+            $t.ContainsKey('UserDisabledPlansMap') | Should -BeFalse
+            $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('EXCHANGESTANDARD', 'ATP_ENTERPRISE')) $t
+            $rec.Text | Should -BeExactly (& $script:b2HedgedC 1000)
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -Not -Match 'licenses that archive'
+        }
+        It 'a map key set to $null is ABSENT, not empty (ContainsKey is true for a null value)' {
+            $t = New-B2ArchiveTenant
+            $t.UserDisabledPlansMap = $null
+            $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('EXCHANGESTANDARD')) $t
+            $rec.Text | Should -BeExactly (& $script:b2HedgedC 1000)
+            $rec.Confidence | Should -Be 'Review'
+        }
+        It 'CONTROL: the same Plan 1 stack with the map present and nothing disabled takes arm (b) at High, as today' {
+            $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('EXCHANGESTANDARD', 'ATP_ENTERPRISE')) (New-B2ArchiveTenant)
+            $rec.Text | Should -Match 'licenses that archive'
+            $rec.Confidence | Should -Be 'High'
+            $rec.Text | Should -Not -Match 'could not be confirmed'
+        }
+        It 'a MEASURED disabled plan is a determination, not a gap: plain arm (c) at High with no hedge' {
+            $off = @('EXCHANGESTANDARD')
+            $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('EXCHANGESTANDARD', 'ATP_ENTERPRISE') -Disabled $off) (New-B2ArchiveTenant -Disabled $off)
+            $rec.Text | Should -BeExactly "$(& $script:b2Lead 1000) $(& $script:b2MasterOptions)"
+            $rec.Confidence | Should -Be 'High'
+        }
+        It 'a measured archive-licensing holding beside an unmeasured one still takes arm (b): the measured one keeps the archive on its own' {
+            $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('SPB', 'M365_E5_SUITE_COMPONENTS')) (New-B2ArchiveTenant)
+            $rec.Text | Should -Match ([regex]::Escape("The $(Resolve-SkuFriendlyName 'SPB') it holds licenses that archive."))
+            $rec.Confidence | Should -Be 'High'
+            $rec.Text | Should -Not -Match 'could not be confirmed'
+        }
+        It 'an unmeasured archive holding that grants no mailbox blocks arm (a) too -- "the archive is not licensed by them" was never read' {
+            # A synthetic rowless alias on a CLONED catalogue (no real spelling has this
+            # shape today): no capability profile, no own row, canonical SPB carries the
+            # token. Test-SkuGrantsMailbox reads it "no mailbox", so without the guard on
+            # arm (a) the card would assert the archive is not licensed by the stack.
+            $sd = $script:minimalSkuData.Clone()
+            $sd.PlanCapabilityAliases = $script:minimalSkuData.PlanCapabilityAliases.Clone()
+            $sd.PlanCapabilityAliases['ZZ_ROWLESS_SPB_ALIAS'] = 'SPB'
+            $sd.SuiteIncludes.ContainsKey('ZZ_ROWLESS_SPB_ALIAS') | Should -BeFalse
+            Test-SkuGrantsMailbox -Sku 'ZZ_ROWLESS_SPB_ALIAS' -SkuData $sd | Should -BeFalse
+            $t = New-B2ArchiveTenant
+            $t.SkuData = $sd
+            $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('ZZ_ROWLESS_SPB_ALIAS')) $t
+            $rec.Text | Should -Not -Match 'None of its licenses hosts a mailbox'
+            $rec.Text | Should -BeExactly (& $script:b2HedgedC 1000)
+            $rec.Confidence | Should -Be 'Review'
+        }
+        It 'the hedge renders as its own bullet: capitalised, period-terminated, under budget, no chip' {
+            $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('M365_E5_SUITE_COMPONENTS')) (New-B2ArchiveTenant)
+            $sentences = @(& $script:atxSentences $rec.Text)
+            $sentences[-1] | Should -Be 'Whether a held license already covers the archive could not be confirmed from the plan data collected.'
+            foreach ($s in $sentences) {
+                $s | Should -Match '^[A-Z]'
+                $s | Should -Match '\.$'
+                (& $script:atxWordCount $s) | Should -BeLessOrEqual 40
+            }
+            (& $script:atxAmount $rec.Text).Chip | Should -BeNullOrEmpty
+        }
+    }
+
+    Context 'render contract' {
+        It 'every new sentence starts capitalised and is period-terminated, so the dashboards bullet each one on its own (the PR #107 splitter)' {
+            $shapes = @(
+                (New-B2ArchiveCtx @('ATP_ENTERPRISE') -MdoScope),
+                (New-B2ArchiveCtx @('ATP_ENTERPRISE')),
+                (New-B2ArchiveCtx @('SPB')),
+                (New-B2ArchiveCtx @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON'))
+            )
+            foreach ($c in $shapes) {
+                $rec = Get-B2ArchiveRec $c (New-B2ArchiveTenant)
+                $sentences = @(& $script:atxSentences $rec.Text)
+                $sentences.Count | Should -BeGreaterOrEqual 3
+                foreach ($s in $sentences) {
+                    $s | Should -Match '^[A-Z]'
+                    $s | Should -Match '\.$'
+                    (& $script:atxWordCount $s) | Should -BeLessOrEqual 40
+                }
+                # No euro badge on a Savings=0 card: the prose delta never matches a chip pattern.
+                (& $script:atxAmount $rec.Text).Chip | Should -BeNullOrEmpty
+            }
+        }
+    }
+}
+# ============================================================
+# B4 -- run 20260903_100239: one PPU + Pro seat, two cards with opposite advice, both booked.
+# karl.heinz.lapornik held POWER_BI_PRO + PBI_PREMIUM_PER_USER with ZERO Power BI events on
+# a complete log. 175 Path 3 booked the redundant Pro (145.20, "PPU is a superset, drop the
+# Pro") and 178 booked the PPU (249.60, "you already hold Pro, which covers content ... drop
+# the PPU"). The sum was the stack only because both licences were shelfware; the advice
+# pointed both ways, and 178's sentence asserted the Pro "covers content" nobody consumed.
+# ONE direction now: 175 Path 3 stands down BY PREDICATE (it runs first, so a claim-based
+# defer is impossible) on zero events over a complete log, and 178 prices both licences on
+# that shape. On ANY event, today's partition stands byte for byte.
+# ============================================================
+Describe 'B4 -- one PPU + Pro seat, one direction: 178 prices the idle stack and 175 Path 3 stands down' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\PbiActivityCollection.psm1" -Force -DisableNameChecking
+        $script:b4s175 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_REVIEW' }
+        $script:b4s178 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_PPU_SHELFWARE' }
+        # Every figure from the live price list -- the sum pin is "the stack's Power BI cost",
+        # never a hardcoded 394.80.
+        $script:b4ProMonthly = Get-SkuMonthlyPrice 'POWER_BI_PRO'
+        $script:b4PpuMonthly = Get-SkuMonthlyPrice 'PBI_PREMIUM_PER_USER'
+        $script:b4ProAnnual  = [math]::Round($script:b4ProMonthly * 12, 2)
+        $script:b4PpuAnnual  = [math]::Round($script:b4PpuMonthly * 12, 2)
+        $script:b4StackAnnual = [math]::Round(($script:b4ProMonthly + $script:b4PpuMonthly) * 12, 2)
+        $script:b4Delta = [math]::Round(($script:b4PpuMonthly - $script:b4ProMonthly) * 12, 2)
+        $script:b4Eur = [char]0x20AC
+        $script:b4Upn = 'karl@contoso.com'
+    }
+
+    function script:New-B4Ctx {
+        param([string[]]$SkuList = @('POWER_BI_PRO', 'PBI_PREMIUM_PER_USER'))
+        $ctx = New-BaseUserContext
+        $ctx.UPN = $script:b4Upn
+        $ctx.SkuList = $SkuList
+        $mo = [decimal]0
+        foreach ($sku in $SkuList) { $mo += (Get-SkuMonthlyPrice $sku) }
+        $ctx.MonthlyCost = $mo
+        $ctx.AnnualCost = [math]::Round($mo * 12, 2)
+        # The reference seat is enabled, signed in 9 days ago, and active on mobile: nothing
+        # upstream (010/030/040/050) claims it, so 175 and 178 are the only two voices.
+        $ctx.LastSignIn = '2026-08-25'; $ctx.DaysSinceSignIn = 9; $ctx.HasAnyActivity = $true; $ctx.UsesMobile = $true
+        $ctx.LicenseAssignmentPath = 'Direct'; $ctx.LicenseGroups = ''; $ctx.LicenseGroupsBySku = @{}
+        foreach ($sku in $SkuList) { [void]$ctx.EffectiveSkuSet.Add($sku) }
+        return $ctx
+    }
+
+    function script:New-B4Row {
+        param([string]$Activity = 'ViewReport', [string]$WorkspaceId = 'ws-pro')
+        return [PSCustomObject]@{ UserId = $script:b4Upn; Activity = $Activity; CreationTime = '2026-08-20T10:00:00Z'; WorkspaceId = $WorkspaceId }
+    }
+
+    function script:New-B4Tenant {
+        param([object[]]$Rows = @(), [bool]$Complete = $true, [switch]$OmitCompleteKey, [switch]$OmitToken)
+        $t = New-TestTenantContext
+        if (-not $OmitToken) { $t.AvailableData = @($t.AvailableData) + 'PbiActivityData' }
+        # The REAL profile builder, never a hand-shaped hashtable (176/178's own fixture rule).
+        $t.PbiActivityProfile = ConvertTo-PbiUserProfile -Rows $Rows
+        $t.PbiWorkspaceMap = @{ 'ws-pro' = @{ Name = 'Sales'; CapacityId = 'cap-1'; Sku = 'Pro'; CapacityState = 'Active'; AllowsFreeViewers = $false; IsPpu = $false; IsTrial = $false; IsUnresolvedCapacity = $false; Type = 'Workspace'; IsShared = $true } }
+        $t.PbiDatasetMap = @{}; $t.PbiWorkspaceMapComplete = $true
+        $t.PbiActivityWindowDays = 27; $t.PbiActivityLoaded = $true; $t.HasQualifyingPbiCapacity = $false
+        if (-not $OmitCompleteKey) { $t.PbiActivityComplete = $Complete }
+        $t.PbiActivityDaysRead = $(if ($Complete) { 27 } else { 12 })
+        return $t
+    }
+
+    function script:Invoke-B4Chain {
+        param([UserContext]$Ctx, [hashtable]$Tenant)
+        # Priority order 175 then 178, exactly as the engine runs them.
+        return @(Invoke-Scenarios -Scenarios @($script:b4s175, $script:b4s178) -Context $Ctx -TenantContext $Tenant)
+    }
+
+    Context 'zero events on a complete log -- the reference shape' {
+        It 'a non-numeric EventCount is UNMEASURED: 175 keeps its overlap card instead of throwing or standing down (Sol)' {
+            # A bare [int] cast on a malformed count would throw inside Evaluate and delete
+            # every 175 card for the user; TryParse failure now leaves the completeness flag
+            # false, so the zero-event stand-down cannot fire on evidence that was not read.
+            $ctx = New-B4Ctx
+            $t = New-B4Tenant
+            if ($t.PbiActivityProfile.ContainsKey($ctx.UPN)) { $t.PbiActivityProfile[$ctx.UPN]['EventCount'] = 'unknown' }
+            else { $t.PbiActivityProfile[$ctx.UPN] = @{ EventCount = 'unknown'; Role = 'Unknown' } }
+            $r = Invoke-B4Chain -Ctx $ctx -Tenant $t
+            @($r | Where-Object { $_.Tag -eq 'PBI_OVERLAP' }).Count | Should -Be 1 -Because 'an unreadable count is not a measured zero, so Path 3 keeps the SKU overlap'
+        }
+
+        It 'emits ONE card: 178 prices both idle licences, 175 Path 3 is silent' {
+            $r = Invoke-B4Chain -Ctx (New-B4Ctx) -Tenant (New-B4Tenant)
+            $r.Count | Should -Be 1 -Because '175 stands down by predicate; 178 owns the seat'
+            @($r | Where-Object { $_.Tag -eq 'PBI_OVERLAP' }).Count | Should -Be 0
+            $card = $r[0]
+            $card.Tag | Should -Be 'PBI_PPU_SHELFWARE'
+            $card.Tier | Should -Be 2
+            $card.Confidence | Should -Be 'Review' -Because 'a complete log, the shelfware verdict books at Review as today'
+        }
+
+        It 'the sum pin: 178 alone books exactly the stack''s Power BI cost, and stamps both SKUs' {
+            $r = Invoke-B4Chain -Ctx (New-B4Ctx) -Tenant (New-B4Tenant)
+            $card = $r[0]
+            $card.Savings | Should -Be $script:b4StackAnnual
+            $card.Savings | Should -Be ([math]::Round($script:b4ProAnnual + $script:b4PpuAnnual, 2))
+            $card.Savings | Should -Be (New-B4Ctx).AnnualCost -Because 'the whole stack is the two Power BI licences'
+            $card.Metadata.FlaggedSkus | Should -Contain 'POWER_BI_PRO'
+            $card.Metadata.FlaggedSkus | Should -Contain 'PBI_PREMIUM_PER_USER'
+        }
+
+        It 'the card, verbatim: short sentences, one direction, no "covers content" claim' {
+            $card = (Invoke-B4Chain -Ctx (New-B4Ctx) -Tenant (New-B4Tenant))[0]
+            # The smaller-step sentence is advisory (CodeRabbit PR #248): offered for
+            # consideration, never stated as the step to take.
+            $expected = "No Power BI activity was recorded for this account in the last 27 days. Consider whether its Power BI Pro and Premium Per User licenses are still needed. Consider whether removing only the Premium Per User license and keeping the Power BI Pro license is the smaller step. Potential annual savings: $($script:b4Eur)$($script:b4StackAnnual.ToString('N2'))."
+            $card.Text | Should -BeExactly $expected
+            $card.Text | Should -Not -Match 'covers content'
+            $card.Text | Should -Not -Match 'appears removable'
+            $card.Text | Should -Not -Match 'superset'
+        }
+
+        It 'renders through the real chain: every sentence capitalised and period-terminated, under budget, and the euro badge chips' {
+            $card = (Invoke-B4Chain -Ctx (New-B4Ctx) -Tenant (New-B4Tenant))[0]
+            $sentences = @(& $script:atxSentences $card.Text)
+            $sentences.Count | Should -Be 4
+            foreach ($s in $sentences) {
+                $s | Should -Match '^[A-Z]'
+                $s | Should -Match '\.$'
+                (& $script:atxWordCount $s) | Should -BeLessOrEqual 40
+            }
+            (& $script:atxAmount $card.Text).Chip | Should -Match '^Potential annual savings:' -Because 'a booked figure must chip'
+        }
+
+        It 'stands down on a profile with a row but zero events as well (the predicate reads EventCount, not row presence)' {
+            # A boundary probe on the predicate's own read: a hand-set EventCount 0 beside a
+            # row. The real builder never emits such a row, so this is labelled as a probe.
+            $t = New-B4Tenant
+            $t.PbiActivityProfile[$script:b4Upn] = @{ EventCount = 0; Role = 'None' }
+            $r = Invoke-B4Chain -Ctx (New-B4Ctx) -Tenant $t
+            @($r | Where-Object { $_.Tag -eq 'PBI_OVERLAP' }).Count | Should -Be 0
+            @($r | Where-Object { $_.Tag -eq 'PBI_PPU_SHELFWARE' }).Count | Should -Be 1
+        }
+    }
+
+    Context 'any event -- the partition stands byte for byte' {
+        It 'three viewer events on a Pro workspace: 175 books the redundant Pro and 178 books the swap delta, as before B4' {
+            $rows = @((New-B4Row), (New-B4Row), (New-B4Row))
+            $r = Invoke-B4Chain -Ctx (New-B4Ctx) -Tenant (New-B4Tenant -Rows $rows)
+            $r.Count | Should -Be 2
+            $overlap = $r | Where-Object { $_.Tag -eq 'PBI_OVERLAP' } | Select-Object -First 1
+            $toPro   = $r | Where-Object { $_.Tag -eq 'PBI_PPU_TO_PRO' } | Select-Object -First 1
+            $overlap | Should -Not -BeNullOrEmpty
+            $toPro | Should -Not -BeNullOrEmpty
+            # Captured from the pre-B4 tree on this exact fixture and re-derived from prices.
+            $overlap.Text | Should -BeExactly "User has both Power BI Premium Per User and Power BI Pro. Premium Per User is a superset of Pro, so the separate Pro license appears removable. Note: this account holds the full Premium Per User SKU, not the PPU Add-On -- Microsoft's sanctioned way to keep both Pro and PPU features is Pro + the cheaper PPU Add-On, not the full PPU held here; verify how this license was assigned (e.g. group-based licensing) before removing. Annual savings if independent: $($script:b4Eur)$($script:b4ProAnnual.ToString('N2'))"
+            $overlap.Savings | Should -Be $script:b4ProAnnual
+            $overlap.Metadata.FlaggedSkus | Should -Be @('POWER_BI_PRO')
+            $toPro.Text | Should -BeExactly "This account only viewed Power BI content in the last 27 days. The one workspace this account used is not a Premium Per User workspace. Premium Per User is only required to work in Premium Per User workspaces. On shared capacity a Power BI Pro license is sufficient. This reading uses each workspace's current capacity mode. Consider whether the Premium Per User license can be released, leaving the Power BI Pro license this account already holds. Potential annual savings: $($script:b4Eur)$($script:b4Delta.ToString('N2'))."
+            $toPro.Savings | Should -Be $script:b4Delta
+            $toPro.Metadata.FlaggedSkus | Should -Be @('PBI_PREMIUM_PER_USER')
+            # And the two figures are different euros that still sum to the stack minus one Pro.
+            ([math]::Round($overlap.Savings + $toPro.Savings, 2)) | Should -Be $script:b4PpuAnnual
+        }
+
+        It 'a single event is enough to keep the partition' {
+            $r = Invoke-B4Chain -Ctx (New-B4Ctx) -Tenant (New-B4Tenant -Rows @((New-B4Row)))
+            @($r | Where-Object { $_.Tag -eq 'PBI_OVERLAP' }).Count | Should -Be 1
+        }
+    }
+
+    Context 'the stand-down is completeness-gated: an unmeasured zero deletes nothing' {
+        It 'a TRUNCATED log keeps 175 Path 3 (the SKU overlap) and 178 books nothing' {
+            $r = Invoke-B4Chain -Ctx (New-B4Ctx) -Tenant (New-B4Tenant -Complete $false)
+            $overlap = $r | Where-Object { $_.Tag -eq 'PBI_OVERLAP' } | Select-Object -First 1
+            $overlap | Should -Not -BeNullOrEmpty -Because 'a truncated log is not a measured zero; the overlap is the only finding 178 cannot replace'
+            $overlap.Savings | Should -Be $script:b4ProAnnual
+            $shelf = $r | Where-Object { $_.Tag -eq 'PBI_PPU_SHELFWARE' } | Select-Object -First 1
+            $shelf | Should -Not -BeNullOrEmpty
+            $shelf.Savings | Should -Be 0 -Because '178 books nothing on a truncated log (its own contract)'
+            $shelf.Text | Should -Not -Match 'Power BI Pro and Premium Per User licenses' -Because 'the whole-stack sentence belongs to the complete-log shape only'
+        }
+
+        It 'an ABSENT completeness key reads as unmeasured: Path 3 stays' {
+            $r = Invoke-B4Chain -Ctx (New-B4Ctx) -Tenant (New-B4Tenant -OmitCompleteKey)
+            @($r | Where-Object { $_.Tag -eq 'PBI_OVERLAP' }).Count | Should -Be 1
+        }
+
+        It 'no token at all (the collection never ran): Path 3 stays and 178 is DependsOn-gated off' {
+            $r = Invoke-B4Chain -Ctx (New-B4Ctx) -Tenant (New-B4Tenant -OmitToken)
+            @($r | Where-Object { $_.Tag -eq 'PBI_OVERLAP' }).Count | Should -Be 1
+            @($r | Where-Object { $_.Tag -eq 'PBI_PPU_SHELFWARE' }).Count | Should -Be 0
+        }
+    }
+
+    Context '178''s Pro leg on the full-PPU spelling: every owner of the Pro''s euros still wins' {
+        It 'a prior claim on POWER_BI_PRO drops the leg: PPU-only figure, PPU-only stamp, no whole-stack sentence' {
+            # Synthetic: 175 Path 3 cannot fire on this shape any more, but 095's INACTIVE_ADDON
+            # can on a run without the token, and the leg must yield to any stamped claim.
+            $prior = [Recommendation]::new(); $prior.Tag = 'INACTIVE_ADDON'; $prior.Savings = 100; $prior.Tier = 2; $prior.Confidence = 'Medium'
+            $prior.Metadata = @{ FlaggedSkus = [string[]]@('POWER_BI_PRO') }
+            $list = [System.Collections.Generic.List[Recommendation]]::new(); $list.Add($prior)
+            $card = & $script:b4s178.Evaluate (New-B4Ctx) @{ INACTIVE_ADDON = $list } (New-B4Tenant)
+            $card.Savings | Should -Be $script:b4PpuAnnual
+            $card.Metadata.FlaggedSkus | Should -Not -Contain 'POWER_BI_PRO'
+            $card.Text | Should -Not -Match 'Power BI Pro and Premium Per User licenses'
+        }
+
+        It 'a co-held Pro-bearing suite leaves the Pro to 240: PPU-only figure' {
+            $ctx = New-B4Ctx -SkuList @('SPE_E5', 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER')
+            $script:minimalSkuData.PbiProBearingSuites | Should -Contain 'SPE_E5' -Because 'the control needs a real Pro-bearing suite'
+            $card = & $script:b4s178.Evaluate $ctx @{} (New-B4Tenant)
+            $card.Savings | Should -Be $script:b4PpuAnnual
+            $card.Metadata.FlaggedSkus | Should -Not -Contain 'POWER_BI_PRO'
+        }
+
+        It 'an unpriced Pro is named as a gap and never printed as a free licence' {
+            $saved = $script:minimalSkuData.MonthlyPrices['POWER_BI_PRO']
+            $script:minimalSkuData.MonthlyPrices.Remove('POWER_BI_PRO')
+            try {
+                $card = & $script:b4s178.Evaluate (New-B4Ctx) @{} (New-B4Tenant)
+                $card.Savings | Should -Be $script:b4PpuAnnual
+                $card.Metadata.FlaggedSkus | Should -Not -Contain 'POWER_BI_PRO'
+                $card.Text | Should -Match 'Power BI Pro is not in the current price list, so that cost is not included in the figure\.'
+                $card.Text | Should -Not -Match "$([regex]::Escape($script:b4Eur))0[.,]00"
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['POWER_BI_PRO'] = $saved
+            }
+        }
+
+        It 'the three-licence stack (full PPU + add-on + Pro) names all three and sums all three' {
+            $ctx = New-B4Ctx -SkuList @('POWER_BI_PRO', 'PBI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER_ADDON')
+            $card = & $script:b4s178.Evaluate $ctx @{} (New-B4Tenant)
+            $addonAnnual = [math]::Round((Get-SkuMonthlyPrice 'PBI_PREMIUM_PER_USER_ADDON') * 12, 2)
+            $card.Savings | Should -Be ([math]::Round($script:b4StackAnnual + $addonAnnual, 2))
+            $card.Text | Should -Match 'Consider whether its Power BI Pro license, its Power BI Premium Per User license and the Premium Per User add-on are still needed\.'
+            $card.Text | Should -Match 'Consider whether removing only the Premium Per User license and add-on and keeping the Power BI Pro license is the smaller step\.'
+            $card.Metadata.FlaggedSkus.Count | Should -Be 3
+        }
+
+        It 'three unpriced names join as a list, not "A and B and C"' {
+            $ctx = New-B4Ctx -SkuList @('POWER_BI_PRO', 'PBI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER_ADDON')
+            $saved = @{}
+            foreach ($k in @('POWER_BI_PRO', 'PBI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER_ADDON')) { $saved[$k] = $script:minimalSkuData.MonthlyPrices[$k]; $script:minimalSkuData.MonthlyPrices.Remove($k) }
+            try {
+                $card = & $script:b4s178.Evaluate $ctx @{} (New-B4Tenant)
+                $card.Savings | Should -Be 0
+                $card.Text | Should -Match 'Power BI Premium Per User, the Power BI Premium Per User Add-On and Power BI Pro are not in the current price list, so no saving is quoted\.'
+                $gap = @(& $script:atxSentences $card.Text | Where-Object { $_ -match 'not in the current price list' })[0]
+                ([regex]::Matches($gap, ' and ')).Count | Should -Be 1 -Because 'a three-name list joins with commas and ONE "and"'
+            } finally {
+                foreach ($k in $saved.Keys) { $script:minimalSkuData.MonthlyPrices[$k] = $saved[$k] }
+            }
+        }
+
+        It 'the truncated-log co-hold card prices the whole idle stack in its annual-cost note and says the Pro is included (CodeRabbit PR #248)' {
+            # The figure already spanned the Pro -- $shelfAnnual178 sums the same priced legs
+            # the booked arm books -- but the truncated arm names no licence (absence is
+            # unconfirmed, so it offers no "consider whether ... needed"), so a reader could
+            # not tell what the figure covered. It now says so in its own sentence, and the
+            # cost note itself is byte-identical so its "Annual cost:" badge survives.
+            $card = & $script:b4s178.Evaluate (New-B4Ctx) @{} (New-B4Tenant -Complete $false)
+            $card.Tag | Should -Be 'PBI_PPU_SHELFWARE'
+            $card.Savings | Should -Be 0 -Because 'a truncated log books nothing'
+            ($null -eq $card.Metadata -or -not $card.Metadata.ContainsKey('FlaggedSkus')) | Should -BeTrue
+            $expected = "No Power BI activity was recorded for this account in the 12 days read before the collection was cut short. The activity log for this run was truncated, so absence of use cannot be confirmed. Consider verifying in the Power BI admin usage metrics before acting. The annual cost includes its Power BI Pro license. Annual cost: $($script:b4Eur)$($script:b4StackAnnual.ToString('N2'))."
+            $card.Text | Should -BeExactly $expected
+            (& $script:atxAmount $card.Text).Chip | Should -Match 'Annual cost' -Because 'the disclosure is its own sentence, so the cost note keeps its badge'
+        }
+
+        It 'CONTROL: the PPU-only truncated card carries no Pro sentence and prices the PPU alone' {
+            $card = & $script:b4s178.Evaluate (New-B4Ctx -SkuList @('PBI_PREMIUM_PER_USER')) @{} (New-B4Tenant -Complete $false)
+            $card.Text | Should -Not -Match 'includes its Power BI Pro'
+            $card.Text | Should -Match ([regex]::Escape("Annual cost: $($script:b4Eur)$($script:b4PpuAnnual.ToString('N2')).") + '$')
+        }
+
+        It 'the add-on-only leg is byte-untouched: Pro + add-on with no events keeps its own wording' {
+            $ctx = New-B4Ctx -SkuList @('POWER_BI_PRO', 'PBI_PREMIUM_PER_USER_ADDON')
+            $card = & $script:b4s178.Evaluate $ctx @{} (New-B4Tenant)
+            $card.Text | Should -Match 'Consider whether its Power BI Pro license and the Premium Per User add-on are still needed\.'
+            $card.Text | Should -Match 'Consider whether removing only the Premium Per User add-on and keeping the Power BI Pro license underneath it is the smaller step\.'
+        }
+    }
+}
+
+# ============================================================
+# B5 -- run 20260903_100239: a Pro-only viewer read as automation.
+# klantendag@ (POWER_BI_PRO only): 040 booked AUTOMATION_ACCOUNT at full cost on the NI
+# verdict ("Microsoft Authentication Broker, Power BI Service") while the Power BI columns
+# said Viewer / 3 events on a complete log -- a person opening reports through the broker.
+# 176 then presence-deferred on the full-cost claim, so the seat was never assessed as the
+# viewer it is. Test-HasHumanPbiSignal is the third human signal beside the Teams and PSTN
+# ones, folded into 030 and 040 the same way, failing CLOSED on unmeasured data.
+# ============================================================
+Describe 'B5 -- a Pro-only viewer is not read as automation (030/040 Power BI human signal)' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\PbiActivityCollection.psm1" -Force -DisableNameChecking
+        $script:b5s040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $script:b5s030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        $script:b5s176 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_SHELFWARE' }
+        $script:b5Upn = 'klantendag@contoso.com'
+        $script:b5Ni = " Non-interactive sign-in log (last 7 days): 12 events, 2 distinct applications (Microsoft Authentication Broker, Power BI Service), 0% from a registered device. This pattern -- steady traffic, a narrow application set, and no registered device -- is consistent with unattended automation rather than a user's device."
+        $script:b5ProAnnual = [math]::Round((Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2)
+    }
+
+    # The reference seat: Pro only, dormant 310 days, NI traffic yesterday, the Automation
+    # verdict, and not one M365 workload counter above zero.
+    function script:New-B5Ctx {
+        param([string]$Role = 'Viewer', [object]$Events = 3, [switch]$NeverSignedIn)
+        $ctx = New-BaseUserContext
+        $ctx.UPN = $script:b5Upn
+        $ctx.SkuList = @('POWER_BI_PRO')
+        $ctx.MonthlyCost = Get-SkuMonthlyPrice 'POWER_BI_PRO'
+        $ctx.AnnualCost = $script:b5ProAnnual
+        [void]$ctx.EffectiveSkuSet.Add('POWER_BI_PRO')
+        if ($NeverSignedIn) {
+            $ctx.IsDormant = $false; $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''; $ctx.DaysSinceAccountCreated = 900
+        } else {
+            $ctx.IsDormant = $true; $ctx.LastSignIn = '2025-10-28'; $ctx.DaysSinceSignIn = 310
+        }
+        $ctx.HasAnyActivity = $false
+        $ctx.HasRecentNonInteractive = $true; $ctx.LastNonInteractiveSignIn = '2026-09-02'; $ctx.DaysSinceNonInteractive = 1
+        $ctx.NiSignatureVerdict = 'Automation'; $ctx.NiEvidence = $script:b5Ni
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.LicenseAssignmentPath = 'Direct'; $ctx.LicenseGroups = ''; $ctx.LicenseGroupsBySku = @{}
+        # The class defaults are 'Unmeasured' / '' -- an explicit Unmeasured leaves them.
+        if ($Role -ne 'Unmeasured') { $ctx.PbiRole = $Role; $ctx.PbiEventCount = $Events }
+        return $ctx
+    }
+
+    function script:New-B5Tenant {
+        param([int]$Views = 3, [switch]$OmitToken)
+        $t = New-TestTenantContext
+        if (-not $OmitToken) { $t.AvailableData = @($t.AvailableData) + 'PbiActivityData' }
+        $rows = @()
+        for ($i = 0; $i -lt $Views; $i++) { $rows += [PSCustomObject]@{ UserId = $script:b5Upn; Activity = 'ViewReport'; CreationTime = '2026-08-20T05:16:01Z'; WorkspaceId = 'ws-pro' } }
+        $t.PbiActivityProfile = ConvertTo-PbiUserProfile -Rows $rows
+        $t.PbiWorkspaceMap = @{ 'ws-pro' = @{ Name = 'Sales'; CapacityId = 'cap-1'; Sku = 'Pro'; CapacityState = 'Active'; AllowsFreeViewers = $false; IsPpu = $false; IsTrial = $false; IsUnresolvedCapacity = $false; Type = 'Workspace'; IsShared = $true } }
+        $t.PbiDatasetMap = @{}; $t.PbiWorkspaceMapComplete = $true
+        $t.PbiActivityWindowDays = 27; $t.PbiActivityLoaded = $true; $t.PbiActivityComplete = $true; $t.PbiActivityDaysRead = 27
+        $t.HasQualifyingPbiCapacity = $false
+        return $t
+    }
+
+    function script:Invoke-B5Chain040 { param([UserContext]$Ctx, [hashtable]$Tenant) return @(Invoke-Scenarios -Scenarios @($script:b5s040, $script:b5s176) -Context $Ctx -TenantContext $Tenant) }
+    function script:Invoke-B5Chain030 { param([UserContext]$Ctx, [hashtable]$Tenant) return @(Invoke-Scenarios -Scenarios @($script:b5s030, $script:b5s176) -Context $Ctx -TenantContext $Tenant) }
+
+    Context '040-Dormant -- the reference shape (dormant, NI Automation verdict, Viewer / 3 events)' {
+        It 'routes to STALE_SIGNIN at Savings 0 and names the Power BI evidence, and 176 then assesses the seat' {
+            $r = Invoke-B5Chain040 -Ctx (New-B5Ctx) -Tenant (New-B5Tenant)
+            @($r | Where-Object { $_.Tag -in @('AUTOMATION_ACCOUNT', 'DORMANT', 'DORMANT_ADMIN') }).Count | Should -Be 0 `
+                -Because 'a person opening reports is direct evidence the automation verdict cannot explain away'
+            $stale = $r | Where-Object { $_.Tag -eq 'STALE_SIGNIN' } | Select-Object -First 1
+            $stale | Should -Not -BeNullOrEmpty
+            $stale.Savings | Should -Be 0
+            $stale.Tier | Should -Be 2
+            $stale.Confidence | Should -Be 'Review'
+            $stale.Text | Should -Match '\(3 Power BI report views in the last 27 days\)' -Because 'the activity list names the only signal the account has'
+            $stale.Text | Should -Match 'However, the Power BI activity log records 3 Power BI report views in the last 27 days -- a person opening or building reports, which an automation or service account would not do -- so the automation pattern is treated as inconclusive here rather than confirmed\.'
+            $stale.Text | Should -Match 'consistent with unattended automation' -Because 'the NI evidence is stated, then contradicted, not hidden'
+            # 176 no longer sees a full-cost claim and assesses the seat as the viewer it is.
+            $viewer = $r | Where-Object { $_.Tag -eq 'PBI_VIEWER_BLOCKED' } | Select-Object -First 1
+            $viewer | Should -Not -BeNullOrEmpty -Because 'no qualifying capacity on the fixture, so the viewer verdict is Blocked'
+            $viewer.Savings | Should -Be 0
+            @($r | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0 -Because 'no card books money on this seat now'
+        }
+
+        It 'the STALE_SIGNIN card renders cleanly: capitalised, period-terminated sentences, no double space' {
+            $stale = (Invoke-B5Chain040 -Ctx (New-B5Ctx) -Tenant (New-B5Tenant)) | Where-Object { $_.Tag -eq 'STALE_SIGNIN' } | Select-Object -First 1
+            $stale.Text | Should -Not -Match '  '
+            foreach ($s in @(& $script:atxSentences $stale.Text)) { $s | Should -Match '^[A-Z0-9]'; $s | Should -Match '[.!?]$' }
+        }
+
+        It 'CONTROL: the same seat with a MEASURED None / 0 books AUTOMATION_ACCOUNT at full cost exactly as before, and 176 stays deferred' {
+            $r = Invoke-B5Chain040 -Ctx (New-B5Ctx -Role 'None' -Events 0) -Tenant (New-B5Tenant -Views 0)
+            $auto = $r | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $auto | Should -Not -BeNullOrEmpty
+            $auto.Tier | Should -Be 1
+            $auto.Savings | Should -Be $script:b5ProAnnual
+            # NiEvidence itself names the 'Power BI Service' app, so the ban is on the SIGNAL's
+            # words, not the product name.
+            $auto.Text | Should -Not -Match 'Power BI report view'
+            $auto.Text | Should -Not -Match 'Power BI activity log'
+            @($r | Where-Object { $_.Tag -eq 'STALE_SIGNIN' }).Count | Should -Be 0
+            @($r | Where-Object { $_.Tag -like 'PBI_*' }).Count | Should -Be 0 -Because '176 presence-defers on the full-cost claim, as today'
+        }
+
+        It 'CONTROL: UNMEASURED Power BI data (the class defaults, no token) books AUTOMATION_ACCOUNT byte-identically to the None control' {
+            $none = (Invoke-B5Chain040 -Ctx (New-B5Ctx -Role 'None' -Events 0) -Tenant (New-B5Tenant -Views 0)) | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $unm  = (Invoke-B5Chain040 -Ctx (New-B5Ctx -Role 'Unmeasured') -Tenant (New-B5Tenant -Views 0 -OmitToken)) | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $unm | Should -Not -BeNullOrEmpty
+            $unm.Text | Should -BeExactly $none.Text
+            $unm.Savings | Should -Be $none.Savings
+            $unm.Tier | Should -Be 1
+        }
+
+        It 'fails CLOSED: a Viewer role with an unmeasured count, and an Unknown role with events, both keep the automation claim' {
+            foreach ($shape in @(@{ Role = 'Viewer'; Events = '' }, @{ Role = 'Unknown'; Events = 5 })) {
+                $r = Invoke-B5Chain040 -Ctx (New-B5Ctx -Role $shape.Role -Events $shape.Events) -Tenant (New-B5Tenant)
+                @($r | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 1 -Because "$($shape.Role)/'$($shape.Events)' is not a measured human signal"
+                @($r | Where-Object { $_.Tag -eq 'STALE_SIGNIN' }).Count | Should -Be 0
+            }
+        }
+
+        It 'an Author with 2 events routes the same way and is named as authoring' {
+            $stale = (Invoke-B5Chain040 -Ctx (New-B5Ctx -Role 'Author' -Events 2) -Tenant (New-B5Tenant -Views 2)) | Where-Object { $_.Tag -eq 'STALE_SIGNIN' } | Select-Object -First 1
+            $stale | Should -Not -BeNullOrEmpty
+            $stale.Text | Should -Match '2 Power BI authoring events in the last 27 days'
+            $stale.Text | Should -Not -Match 'report views'
+        }
+
+        It 'the shape gate is closed too: a receive-only dormant mailbox whose owner views reports is not a SHARED_MBX_CANDIDATE (control fires)' {
+            # 040 folds the signal into the read-blind ExclReads flag, exactly as it does the
+            # Teams signal, so the conversion shape reads it. A control without the signal
+            # proves the shape itself still fires.
+            $make = { param($role, $events)
+                $c = New-B5Ctx -Role $role -Events $events
+                $c.NiSignatureVerdict = ''; $c.NiEvidence = ''
+                # No recent NI sign-in: with one, the NI-recency AUTOMATION_ACCOUNT sub-tag fires
+                # first and the shape gate ($sharedMbxShape needs -not $hasSubTag) never decides.
+                $c.HasRecentNonInteractive = $false; $c.LastNonInteractiveSignIn = ''; $c.DaysSinceNonInteractive = ''
+                $c.MailboxType = 'UserMailbox'; $c.EmailSend = 0; $c.EmailReceive = 1982; $c.MailboxSizeMB = 4096
+                return $c }
+            $with = @(Invoke-Scenarios -Scenarios @($script:b5s040) -Context (& $make 'Viewer' 3) -TenantContext (New-B5Tenant))
+            @($with | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 0 -Because 'a mailbox whose owner opens reports is a person''s mailbox'
+            $without = @(Invoke-Scenarios -Scenarios @($script:b5s040) -Context (& $make 'None' 0) -TenantContext (New-B5Tenant -Views 0))
+            @($without | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 1 -Because 'non-vacuity: the shape fires without the signal'
+        }
+    }
+
+    Context '030-NeverSignedIn -- the twin gate' {
+        It 'a never-signed-in Pro-only viewer takes the activity branch at Savings 0 with the views named, and 176 assesses the seat' {
+            $r = Invoke-B5Chain030 -Ctx (New-B5Ctx -NeverSignedIn) -Tenant (New-B5Tenant)
+            @($r | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 0
+            $rec = $r | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -Match '\(3 Power BI report views in the last 27 days\)'
+            $rec.Text | Should -Match 'However, the Power BI activity log records 3 Power BI report views in the last 27 days'
+            $rec.Text | Should -Not -Match 'genuinely never signed in'
+            $rec.Text | Should -Not -Match '\(\)'
+            @($r | Where-Object { $_.Tag -eq 'PBI_VIEWER_BLOCKED' }).Count | Should -Be 1
+            @($r | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0
+        }
+
+        It 'CONTROL: None / 0 books the Tier-1 AUTOMATION_ACCOUNT as before, byte-identical to the unmeasured shape' {
+            $none = (Invoke-B5Chain030 -Ctx (New-B5Ctx -NeverSignedIn -Role 'None' -Events 0) -Tenant (New-B5Tenant -Views 0)) | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $none | Should -Not -BeNullOrEmpty
+            $none.Tier | Should -Be 1
+            $none.Savings | Should -Be $script:b5ProAnnual
+            $none.Text | Should -Not -Match 'Power BI activity log'
+            $unm = (Invoke-B5Chain030 -Ctx (New-B5Ctx -NeverSignedIn -Role 'Unmeasured') -Tenant (New-B5Tenant -Views 0 -OmitToken)) | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $unm.Text | Should -BeExactly $none.Text
+        }
+
+        It 'the Teams-only override sentence is byte-identical to the pre-B5 text, and carries no Power BI clause' {
+            $ctx = New-B5Ctx -NeverSignedIn -Role 'None' -Events 0
+            $ctx.TeamsCalls = 2; $ctx.TeamsTotal = 2; $ctx.HasAnyActivity = $true
+            $rec = @(Invoke-Scenarios -Scenarios @($script:b5s030) -Context $ctx -TenantContext (New-B5Tenant -Views 0)) | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match ([regex]::Escape(" $($script:b5Ni.TrimStart()) However, this account also shows real Teams calls, private chats, or organized meetings during the workload reporting period -- a signal an automation or service account would not produce -- so the automation pattern is treated as inconclusive here rather than confirmed."))
+            $rec.Text | Should -Not -Match 'Power BI activity log'
+        }
+
+        It 'both signals: the Teams sentence first, then the Power BI record as its own sentence' {
+            $ctx = New-B5Ctx -NeverSignedIn
+            $ctx.TeamsCalls = 2; $ctx.TeamsTotal = 2; $ctx.HasAnyActivity = $true
+            $rec = @(Invoke-Scenarios -Scenarios @($script:b5s030) -Context $ctx -TenantContext (New-B5Tenant)) | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' } | Select-Object -First 1
+            $rec.Text | Should -Match 'treated as inconclusive here rather than confirmed\. The Power BI activity log also records 3 Power BI report views in the last 27 days\.'
+        }
+
+        It 'the receive-only shape excludes a report viewer (control converts)' {
+            $make = { param($role, $events)
+                $c = New-B5Ctx -NeverSignedIn -Role $role -Events $events
+                $c.NiSignatureVerdict = ''; $c.NiEvidence = ''
+                $c.MailboxType = 'UserMailbox'; $c.EmailSend = 0; $c.EmailReceive = 150; $c.MailboxSizeMB = 200
+                return $c }
+            $with = @(Invoke-Scenarios -Scenarios @($script:b5s030) -Context (& $make 'Viewer' 3) -TenantContext (New-B5Tenant))
+            @($with | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 0
+            $without = @(Invoke-Scenarios -Scenarios @($script:b5s030) -Context (& $make 'None' 0) -TenantContext (New-B5Tenant -Views 0))
+            @($without | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 1 -Because 'non-vacuity: the shape fires without the signal'
+        }
+    }
+
+    Context 'lockstep' {
+        It 'both Automation-verdict gates carry the term, and the flag is the shared helper in both files' {
+            $s030 = @(Get-Content (Join-Path $script:scenarioDir '030-NeverSignedIn.ps1') | Where-Object { $_ -notmatch '^\s*#' })
+            $s040 = @(Get-Content (Join-Path $script:scenarioDir '040-Dormant.ps1') | Where-Object { $_ -notmatch '^\s*#' })
+            @($s030 | Where-Object { $_ -match "NiSignatureVerdict -eq 'Automation' -and .*-and -not \`$hasHumanPbiSignal\) \{" }).Count | Should -Be 1
+            @($s040 | Where-Object { $_ -match "NiSignatureVerdict -eq 'Automation' -and .*-and -not \`$hasHumanPbiSignal\) \{" }).Count | Should -Be 1
+            @($s030 | Where-Object { $_ -match '\$hasHumanPbiSignal = Test-HasHumanPbiSignal -Ctx \$ctx' }).Count | Should -Be 1
+            @($s040 | Where-Object { $_ -match '\$hasHumanPbiSignal = Test-HasHumanPbiSignal -Ctx \$ctx' }).Count | Should -Be 1
+        }
+    }
+}
+
+# ============================================================
+# T4 -- run 20260903_100239: four text determinations and one option floor.
+#   B6  030's in-band ONBOARDING_WATCH card leads with the account's age and no longer
+#       offers a shared-mailbox conversion (mustafa.sevinti / ismail.seven).
+#   B7  050's add-on-only arm no longer calls Microsoft 365 F1 an add-on (flexso.support01).
+#   B8  176's blocked-arm option names the move ("placed on" / "moved to"), not a state the
+#       previous sentence just denied.
+#   B9  010's MDO arm no longer tells a standalone ATP_ENTERPRISE holder to buy the add-on
+#       it holds (einkauf@ / fustadministratie@) -- MONEY UNCHANGED, and pinned so.
+#   B2 follow-up: 010's archive arm (b) names its cheaper option only at >= EUR 1.00/mo.
+# Every fixture here is local to this Describe (the PR-B / B2 / 176 helpers live in other
+# Describes' BeforeAll blocks and are invisible under -FullNameFilter, which is how the
+# mutation harness runs a Describe on its own).
+# ============================================================
+Describe 'Run 20260903_100239 T4 -- B6/B7/B8/B9 text determinations and the B2 option floor' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\PbiActivityCollection.psm1" -Force -DisableNameChecking
+        $script:t4s030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        $script:t4s050 = $script:allScenarios | Where-Object { $_.Priority -eq 50 }
+        $script:t4s010 = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+        $script:t4s176 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_SHELFWARE' }
+        foreach ($s in @($script:t4s030, $script:t4s050, $script:t4s010, $script:t4s176)) { $s | Should -Not -BeNullOrEmpty }
+        $script:t4Eur = [char]0x20AC
+        $script:t4MdoCov = 'BuiltInProtection; SafeAttach:Cloud4Plants Safe Attachments policy; SafeLinks:Cloud4Plants Safe Links policy'
+        $script:t4BandLead = { param([int]$Days) "This account is $Days days old (the 30-59-day onboarding window), so no interactive sign-in is expected yet. " }
+
+        # -- B6: the reference in-band receive-only shape (mustafa.sevinti: ATP_ENTERPRISE +
+        # EXCHANGESTANDARD, licence 34 days old, 1 received, 1.5 MB, measured MDO scope, an
+        # ActiveUser row with a BLANK Exchange date = the recency helper's NO DATE state).
+        function script:New-T4BandCtx {
+            param([string[]]$Skus = @('ATP_ENTERPRISE', 'EXCHANGESTANDARD'), [decimal]$Monthly = 5.23, [int]$Days = 34,
+                  [int]$Send = 0, [int]$Receive = 1, [int]$Read = 0, [decimal]$Mb = 1.5, [decimal]$OdMb = 0)
+            $c = New-BaseUserContext
+            $c.SkuList = $Skus; $c = Set-CtxEffectiveFromRows -Ctx $c
+            $c.MonthlyCost = $Monthly; $c.AnnualCost = [math]::Round($Monthly * 12, 2)
+            $c.LastSignIn = ''; $c.DaysSinceSignIn = ''; $c.IsDormant = $false
+            $c.DaysSinceAccountCreated = $Days; $c.AccountCreatedDate = '2026-07-31'
+            $c.MailboxType = 'UserMailbox'; $c.MailboxLocation = 'Cloud'
+            $c.EmailSend = $Send; $c.EmailReceive = $Receive; $c.EmailRead = $Read; $c.EmailTotal = $Send + $Receive
+            $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+            $c.MailboxSizeMB = $Mb; $c.ODStorageMB = $OdMb
+            $c.IsAdmin = $false; $c.IsLitigationHold = $false; $c.HasArchiveMailbox = $false; $c.ArchiveStatus = 'None'
+            $c.MdoCoverageNonBuiltIn = $true; $c.MdoPolicyCoverage = $script:t4MdoCov
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN; 'Exchange Last Activity Date' = '' }
+            return $c
+        }
+        function script:Get-T4Band { param($Ctx, $Tenant = (New-TestTenantContext))
+            $r = @(Invoke-Scenarios -Scenarios @($script:t4s030) -Context $Ctx -TenantContext $Tenant)
+            $r.Count | Should -Be 1 -Because 'exactly one rec is reachable on this shape'
+            return $r[0]
+        }
+        # The pre-T4 text of the reference shape OUT of band, built from the live price list
+        # exactly as 030 builds it (the byte-identity control below compares against it).
+        $script:t4MasterOutOfBand = {
+            param([int]$Receive, [decimal]$Annual)
+            $mdo = [decimal](Get-SkuMonthlyPrice 'ATP_ENTERPRISE'); $mdoYr = [math]::Round($mdo * 12, 2); $net = [math]::Round($Annual - $mdoYr, 2)
+            "No interactive sign-in on record, but this mailbox received mail in the last 90 days, which needs no sign-in. The receive-only profile (0 sent, $Receive received, no other workload activity) matches a mailbox used only to receive mail. Received mail alone does not set Exchange's last-activity date; only sending or reading does, so the date of last real use is unknown. Consider whether conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved) would keep the mail flowing and free the license (approximately $script:t4Eur$($Annual.ToString('N2'))/yr). Note: the mailbox is in MDO policy scope -- a converted shared mailbox keeps that protection only with a standalone Defender for O365 P1 add-on ($script:t4Eur$($mdo.ToString('N2'))/mo, $script:t4Eur$($mdoYr.ToString('N2'))/yr), netting approximately $script:t4Eur$($net.ToString('N2'))/yr. Workload activity (last 90d): 0 emails sent, $Receive received; Teams 0; OneDrive 0; SharePoint 0."
+        }
+
+        # -- B7: 050's add-on-only arm (flexso.support01: M365_F1_COMM, signed in 8 days ago,
+        # nothing measured).
+        function script:New-T4AddonCtx {
+            param([string[]]$Skus)
+            $c = New-BaseUserContext
+            $c.SkuList = $Skus; $c = Set-CtxEffectiveFromRows -Ctx $c
+            $c.MonthlyCost = 2.73; $c.AnnualCost = 32.76
+            $c.DaysSinceSignIn = 8; $c.LastSignIn = '2026-08-26'; $c.SignInDataLoaded = $true
+            $c.MailboxType = 'UserMailbox'; $c.MailboxLocation = 'Cloud'; $c.MailboxSizeMB = 3.8
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            return $c
+        }
+        function script:Get-T4Addon { param($Ctx, $Tenant = (New-TestTenantContext))
+            $r = @(Invoke-Scenarios -Scenarios @($script:t4s050) -Context $Ctx -TenantContext $Tenant | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0; $r[0].Tier | Should -Be 2; $r[0].Confidence | Should -Be 'Review'
+            return $r[0]
+        }
+        $script:t4AddonReportNote = ' Some add-ons, Project and Visio among them, publish no per-user usage report, so an absence of workload activity does not establish that they are unused.'
+        $script:t4AddonTail = ' Review with the account''s owner whether these licenses are still needed.'
+
+        # -- B9: 010's disabled shared mailbox in measured MDO scope (einkauf@: ATP_ENTERPRISE
+        # + EXCHANGESTANDARD, 740.3 MB; fustadministratie@: ATP_ENTERPRISE alone, 285.3 MB).
+        function script:New-T4MdoCtx {
+            param([string[]]$Skus, [decimal]$Monthly, [decimal]$Mb = 740.3, [decimal]$OdMb = 0)
+            $c = New-BaseUserContext
+            $c.SkuList = $Skus; $c = Set-CtxEffectiveFromRows -Ctx $c
+            $c.MonthlyCost = $Monthly; $c.AnnualCost = [math]::Round($Monthly * 12, 2)
+            $c.IsAccountEnabled = $false; $c.IsSharedMailbox = $true; $c.MailboxType = 'SharedMailbox'; $c.MailboxLocation = 'Cloud'
+            $c.MailboxSizeMB = $Mb; $c.ODStorageMB = $OdMb; $c.ArchiveStatus = 'None'; $c.HasArchiveMailbox = $false; $c.IsLitigationHold = $false
+            $c.MdoCoverageNonBuiltIn = $true; $c.MdoSharedDomainOk = $true; $c.MdoPolicyCoverage = $script:t4MdoCov
+            return $c
+        }
+        function script:New-T4ExoTenant { $t = New-TestTenantContext; $t.ExoConnected = $true; $t.ExoDataPopulated = $true; return $t }
+        function script:Get-T4Mdo { param($Ctx)
+            $r = @(Invoke-Scenarios -Scenarios @($script:t4s010) -Context $Ctx -TenantContext (New-T4ExoTenant) | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' })
+            $r.Count | Should -Be 1
+            $r[0].Tier | Should -Be 2; $r[0].Confidence | Should -Be 'High'
+            return $r[0]
+        }
+        $script:t4MdoLead = 'Account is disabled and converted to a shared mailbox, protected by 2 Defender for Office 365 policies. A license is needed to maintain this protection.'
+        $script:t4MdoAnnual = [math]::Round(([decimal](Get-SkuMonthlyPrice 'ATP_ENTERPRISE')) * 12, 2)
+
+        # -- B8: 176's PBI_VIEWER_BLOCKED on a shared-capacity workspace (the reference rows).
+        function script:New-T4PbiCtx {
+            $c = New-BaseUserContext
+            $c.SkuList = @('POWER_BI_PRO'); $c.AnnualCost = 145.20; $c.MonthlyCost = 12.10
+            $c.LicenseAssignmentPath = 'Direct'; $c.LicenseGroups = ''; $c.LicenseGroupsBySku = @{}
+            return $c
+        }
+        function script:New-T4PbiBlockedTenant {
+            param([bool]$HasCapacity)
+            $t = New-TestTenantContext
+            $t.AvailableData = @($t.AvailableData) + 'PbiActivityData'
+            $t.PbiActivityProfile = ConvertTo-PbiUserProfile -Rows @([PSCustomObject]@{ UserId = 'testuser@contoso.com'; Activity = 'ViewReport'; CreationTime = '2026-08-20T10:00:00Z'; WorkspaceId = 'ws-pm' })
+            $t.PbiWorkspaceMap = @{ 'ws-pm' = @{ Name = 'Productmanagement'; CapacityId = 'cap-1'; Sku = 'Pro'; CapacityState = 'Active'; AllowsFreeViewers = $false; IsPpu = $false; IsTrial = $false; IsUnresolvedCapacity = $false } }
+            $t.PbiDatasetMap = @{}; $t.PbiWorkspaceMapComplete = $true; $t.PbiActivityWindowDays = 28
+            $t.PbiActivityLoaded = $true; $t.PbiActivityComplete = $true; $t.PbiActivityDaysRead = 28
+            $t.HasQualifyingPbiCapacity = $HasCapacity
+            return $t
+        }
+
+        # -- B2 follow-up: 010's archive arm (b), a disabled sub-50 GB shared mailbox with an
+        # active in-place archive and a held archive-licensing stack.
+        function script:New-T4ArchiveCtx {
+            param([string[]]$Skus)
+            $c = New-BaseUserContext
+            $c.SkuList = $Skus; $c = Set-CtxEffectiveFromRows -Ctx $c
+            $c.IsAccountEnabled = $false; $c.IsLicensed = $true; $c.IsSharedMailbox = $true; $c.MailboxType = 'SharedMailbox'; $c.MailboxLocation = 'Cloud'
+            $c.IsLitigationHold = $false; $c.ArchiveStatus = 'Active'; $c.MailboxSizeMB = 1000; $c.MdoSharedDomainOk = $true
+            return $c
+        }
+        function script:Get-T4Archive { param($Ctx)
+            $t = New-T4ExoTenant; $t.UserDisabledPlansMap = @{ 'testuser@contoso.com' = @() }
+            $r = @(Invoke-Scenarios -Scenarios @($script:t4s010) -Context $Ctx -TenantContext $t | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
+            return $r[0]
+        }
+        $script:t4OptionCost = [decimal]((Get-SkuMonthlyPrice 'EXCHANGESTANDARD') + (Get-SkuMonthlyPrice 'EXCHANGE_ARCHIVE'))
+    }
+
+    Context 'B6 -- the in-band ONBOARDING_WATCH card states the account age and offers no conversion' {
+        It 'the reference shape (34 days, 1 received, MDO scope): age lead first, profile and recency kept, offer / MDO note / OneDrive warning gone, Savings 0' {
+            $rec = Get-T4Band (New-T4BandCtx)
+            $rec.Tag | Should -Be 'ONBOARDING_WATCH'; $rec.Category | Should -Be 'Onboarding Watch'; $rec.Priority | Should -Be 9999
+            $rec.Tier | Should -Be 2; $rec.Confidence | Should -Be 'Review'; $rec.Savings | Should -Be 0
+            $expected = (& $script:t4BandLead 34) + "No interactive sign-in on record -- yet activity was detected in the last 90 days (email activity). This may reflect non-interactive access (SMTP AUTH, delegated, or app-only access) or receive-only mail flow -- none of which requires an interactive sign-in. The receive-only profile (0 sent, 1 received, no other workload activity) matches a mailbox used only to receive mail. Received mail alone does not set Exchange's last-activity date; only sending or reading does, so the date of last real use is unknown. Review account usage. Workload activity (last 90d): 0 emails sent, 1 received; Teams 0; OneDrive 0; SharePoint 0."
+            $rec.Text | Should -BeExactly $expected
+            $rec.Text | Should -Not -Match 'conversion to a shared mailbox'
+            $rec.Text | Should -Not -Match 'Note: the mailbox is in MDO policy scope'
+        }
+        It 'CONTROL: the same fixture at 400 days renders the pre-T4 card byte-identically -- offer, MDO netting note and no age lead' {
+            $rec = Get-T4Band (New-T4BandCtx -Days 400)
+            $rec.Tag | Should -Be 'NEVER_SIGNED_IN'
+            $rec.Savings | Should -Be 0
+            $rec.Text | Should -BeExactly (& $script:t4MasterOutOfBand -Receive 1 -Annual ([decimal]62.76))
+            $rec.Text | Should -Not -Match 'days old'
+        }
+        It 'the second reference shape (SPB, 40 days, 3 received) leads with its own age and drops its EUR 229.20 offer; at 400 days the offer is back, byte-identical' {
+            $inb = Get-T4Band (New-T4BandCtx -Skus @('SPB') -Monthly 19.10 -Days 40 -Receive 3 -Mb 2)
+            $inb.Text | Should -Match ('^' + [regex]::Escape((& $script:t4BandLead 40)) + 'No interactive sign-in on record')
+            $inb.Text | Should -Not -Match 'free the license'
+            $inb.Text | Should -Not -Match ([regex]::Escape("$script:t4Eur$(([decimal]229.20).ToString('N2'))"))
+            $out = Get-T4Band (New-T4BandCtx -Skus @('SPB') -Monthly 19.10 -Days 400 -Receive 3 -Mb 2)
+            $out.Text | Should -BeExactly (& $script:t4MasterOutOfBand -Receive 3 -Annual ([decimal]229.20))
+        }
+        It 'the in-band splice is a real sentence boundary -- the recency fact is followed directly by "Review account usage."' {
+            # The recency helper returns a trailing space by contract; in band nothing follows
+            # it, so the note is trimmed. A double space here would read fine on the dashboards
+            # and wrong everywhere else, and the static ratchet counts it as a token gap.
+            $rec = Get-T4Band (New-T4BandCtx)
+            $rec.Text | Should -Match 'the date of last real use is unknown\. Review account usage\.'
+            $rec.Text | Should -Not -Match '  '
+        }
+        It 'with the Teams device axis unmeasured, the caveat still follows the profile in band, on the same boundary' {
+            $t = New-TestTenantContext
+            $t.AvailableData = @($t.AvailableData | Where-Object { $_ -ne 'TeamsDeviceData' })
+            $ctx = New-T4BandCtx -Skus @('SPB') -Monthly 19.10 -Days 40 -Receive 3 -Mb 2
+            $ctx.HasTeamsEntitlement = $true
+            $rec = Get-T4Band $ctx $t
+            $rec.Text | Should -Match 'the date of last real use is unknown\. The Teams device usage report was not collected for this run, so Teams desktop, web and mobile client activity could not be corroborated -- consider confirming no Teams client is in use before acting\. Review account usage\.'
+            $rec.Text | Should -Not -Match 'conversion to a shared mailbox'
+        }
+        It 'the OneDrive destruction warning travels with the offer: absent in band, present at 400 days on the same OneDrive content' {
+            $inb = Get-T4Band (New-T4BandCtx -OdMb 5000)
+            $inb.Text | Should -Not -Match 'IMPORTANT: the mailbox is preserved by conversion'
+            $out = Get-T4Band (New-T4BandCtx -Days 400 -OdMb 5000)
+            $out.Text | Should -Match '\.\s+IMPORTANT: the mailbox is preserved by conversion' -Because 'non-vacuity: the fixture must reach the warning out of band'
+        }
+        It 'the age lead goes through Get-LoaCountPhrase and reads the context day count, not a constant' {
+            foreach ($d in @(30, 45, 59)) {
+                $rec = Get-T4Band (New-T4BandCtx -Days $d)
+                $rec.Text | Should -Match ('^' + [regex]::Escape((& $script:t4BandLead $d)))
+            }
+            # 60 is the first day OUT of the band: no lead, NEVER_SIGNED_IN tag.
+            $rec = Get-T4Band (New-T4BandCtx -Days 60)
+            $rec.Tag | Should -Be 'NEVER_SIGNED_IN'
+            $rec.Text | Should -Not -Match 'days old'
+        }
+        It 'a non-receive-only in-band shape (173 sent / 2,932 received / 3,617 read) is exactly the lead plus its own 400-day card' {
+            $inb = Get-T4Band (New-T4BandCtx -Skus @('SPE_E3') -Monthly 33.33 -Days 45 -Send 173 -Receive 2932 -Read 3617 -Mb 500)
+            $out = Get-T4Band (New-T4BandCtx -Skus @('SPE_E3') -Monthly 33.33 -Days 400 -Send 173 -Receive 2932 -Read 3617 -Mb 500)
+            $out.Tag | Should -Be 'NEVER_SIGNED_IN'
+            $inb.Text | Should -BeExactly ((& $script:t4BandLead 45) + $out.Text)
+        }
+    }
+
+    Context 'B7 -- 050 no longer calls a frontline suite an add-on' {
+        It 'the reference shape (M365_F1_COMM, the Microsoft 365 F1 spelling): "no cheaper rung", no add-on sentence, ASCII spelling' {
+            $rec = Get-T4Addon (New-T4AddonCtx @('M365_F1_COMM'))
+            $rec.Text | Should -BeExactly ("No M365 workload activity was measured for this account, and it holds no suite that a cheaper plan could replace -- the licenses here ($(Resolve-SkuFriendlyName 'M365_F1_COMM')) have no cheaper rung." + $script:t4AddonTail)
+            $rec.Text | Should -Not -Match 'add-on'
+            $rec.Text | Should -Not -Match 'licences'
+        }
+        It 'every F1 spelling the catalogue aliases to M365_F1 takes the "no cheaper rung" form' {
+            foreach ($sku in @('M365_F1', 'M365_F1_COMM', 'Microsoft_365_F1_EEA_(no_Teams)')) {
+                (Resolve-SkuCanonicalBase -Sku $sku -SkuData $script:minimalSkuData) | Should -Be 'M365_F1' -Because "non-vacuity: $sku must resolve to the F1 base for the loop to test anything"
+                $rec = Get-T4Addon (New-T4AddonCtx @($sku))
+                $rec.Text | Should -Match ([regex]::Escape("the licenses here ($(Resolve-SkuFriendlyName $sku)) have no cheaper rung.")) -Because $sku
+                $rec.Text | Should -Not -Match 'are add-ons'
+            }
+        }
+        It 'an F3 spelling (SPE_F1 / DESKLESSPACK and their EEA twins) is a frontline suite WITH a cheaper rung, so it is never told it has none' {
+            # Microsoft 365 F1 sits under F3 (265-F3ToF1Downgrade is that step, and it defers
+            # on NO_ACTIVITY), so the F3 wording names the suite and says this check does not
+            # right-size it -- the honest statement, and nothing about rungs.
+            foreach ($sku in @('SPE_F1', 'DESKLESSPACK', 'Microsoft_365_F3_EEA_(no_Teams)', 'Office_365_F3_EEA_(no_Teams)')) {
+                (Get-PlanCapabilities $sku).Tier | Should -Be 'Frontline' -Because "non-vacuity: $sku must be a catalogue frontline profile"
+                (Resolve-SkuCanonicalBase -Sku $sku -SkuData $script:minimalSkuData) | Should -Not -Be 'M365_F1'
+                $rec = Get-T4Addon (New-T4AddonCtx @($sku))
+                $rec.Text | Should -BeExactly ("No M365 workload activity was measured for this account, and the licenses here ($(Resolve-SkuFriendlyName $sku)) include a frontline suite that this check does not right-size." + $script:t4AddonTail)
+                $rec.Text | Should -Not -Match 'cheaper rung'
+                $rec.Text | Should -Not -Match 'add-on'
+            }
+        }
+        It 'a frontline suite beside a real add-on keeps the add-on usage-report sentence (it now has something to be about)' {
+            $rec = Get-T4Addon (New-T4AddonCtx @('M365_F1_COMM', 'PROJECTPROFESSIONAL'))
+            $rec.Text | Should -BeExactly ("No M365 workload activity was measured for this account, and it holds no suite that a cheaper plan could replace -- the licenses here ($(Resolve-SkuFriendlyName 'M365_F1_COMM'); $(Resolve-SkuFriendlyName 'PROJECTPROFESSIONAL')) have no cheaper rung." + $script:t4AddonReportNote + $script:t4AddonTail)
+            # F1 + F3 together: F3 has a rung, so the stack is not told it has none.
+            $rec = Get-T4Addon (New-T4AddonCtx @('M365_F1', 'SPE_F1'))
+            $rec.Text | Should -Match 'include a frontline suite that this check does not right-size'
+            $rec.Text | Should -Not -Match 'cheaper rung'
+        }
+        It 'CONTROL: a genuine add-on-only stack keeps the pre-T4 sentence, spelling apart' {
+            $rec = Get-T4Addon (New-T4AddonCtx @('POWER_BI_PRO', 'PROJECTPROFESSIONAL'))
+            $rec.Text | Should -BeExactly ("No M365 workload activity was measured for this account, and it holds no suite that a cheaper plan could replace -- the licenses here are add-ons ($(Resolve-SkuFriendlyName 'POWER_BI_PRO'); $(Resolve-SkuFriendlyName 'PROJECTPROFESSIONAL'))." + $script:t4AddonReportNote + $script:t4AddonTail)
+        }
+        It 'CONTROL: with no catalogue the third literal renders, with the ASCII spelling' {
+            $t = New-TestTenantContext; $t.SkuData = $null
+            $rec = Get-T4Addon (New-T4AddonCtx @('M365_F1_COMM')) $t
+            $rec.Text | Should -Match 'The license catalogue was not available on this run'
+            $rec.Text | Should -Match ([regex]::Escape($script:t4AddonTail.Trim()))
+            $rec.Text | Should -Not -Match 'licences'
+        }
+        It 'SOURCE: the add-on-only arm carries no "licences" spelling (the PR-A house rule)' {
+            $src = Get-Content -LiteralPath (Join-Path $script:scenarioDir '050-NoActivity.ps1') -Raw
+            $src.Length | Should -BeGreaterThan 2000 -Because 'non-vacuity'
+            $arm = ([regex]::Match($src, '\$noActAddonOnlyText050 = if[\s\S]*?\r?\n        \}')).Value
+            $arm | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the arm must be locatable'
+            $arm | Should -Match 'licenses here'
+            $arm | Should -Not -Match 'licences'
+        }
+    }
+
+    Context 'B8 -- the blocked-arm option names the move, not a state the previous sentence denied' {
+        It 'a tenant WITHOUT qualifying capacity: "if that workspace is placed on F64+ or Premium capacity" (the two reference rows)' {
+            $rec = & $script:t4s176.Evaluate (New-T4PbiCtx) @{} (New-T4PbiBlockedTenant -HasCapacity $false)
+            $rec.Tag | Should -Be 'PBI_VIEWER_BLOCKED'; $rec.Savings | Should -Be 0
+            $rec.Text | Should -Match ([regex]::Escape('Workspace Productmanagement runs on shared capacity, where viewing needs Power BI Pro, so the seat is in use. This account can move to Fabric (Free) if that workspace is placed on F64+ or Premium capacity, which would free about '))
+            $rec.Text | Should -Not -Match 'is on F64\+'
+        }
+        It 'a tenant WITH qualifying capacity: "once that workspace is moved to the tenant F64+ or Premium capacity"' {
+            $rec = & $script:t4s176.Evaluate (New-T4PbiCtx) @{} (New-T4PbiBlockedTenant -HasCapacity $true)
+            $rec.Tag | Should -Be 'PBI_VIEWER_BLOCKED'; $rec.Savings | Should -Be 0
+            $rec.Text | Should -Match ([regex]::Escape("This account can move to Fabric (Free) once that workspace is moved to the tenant's F64+ or Premium capacity, which would free about "))
+            $rec.Text | Should -Not -Match "is on the tenant's F64\+"
+        }
+    }
+
+    Context 'B9 -- 010 never tells a standalone ATP_ENTERPRISE holder to buy the add-on it holds' {
+        It 'einkauf@ (ATP_ENTERPRISE + EXCHANGESTANDARD): the held add-on keeps the protection, the OTHER licenses are the question, and the money is the same EUR 42.00' {
+            $rec = Get-T4Mdo (New-T4MdoCtx @('ATP_ENTERPRISE', 'EXCHANGESTANDARD') -Monthly 5.23)
+            $rec.Text | Should -BeExactly "$script:t4MdoLead The standalone Defender for Office 365 P1 it holds keeps that protection; consider whether the other licenses on this account are still needed."
+            $rec.Text | Should -Not -Match 'Consider replacing'
+            $rec.Savings | Should -Be ([math]::Round([decimal]62.76 - $script:t4MdoAnnual, 2))
+            $rec.Savings | Should -Be ([decimal]42.00) -Because 'the reference row booked 42.00 before T4 and the retained add-on nets to the same figure'
+        }
+        It 'fustadministratie@ (ATP_ENTERPRISE alone): the held add-on is the only license, nothing is proposed for removal, Savings 0' {
+            $rec = Get-T4Mdo (New-T4MdoCtx @('ATP_ENTERPRISE') -Monthly 1.73 -Mb 285.3)
+            $rec.Text | Should -BeExactly "$script:t4MdoLead The standalone Defender for Office 365 P1 it holds keeps that protection, and it is the only license on this account."
+            $rec.Savings | Should -Be ([decimal]0)
+        }
+        It 'MONEY: the netting is the held add-on own price -- a standalone holder never books the add-on it keeps' {
+            # The spec floated zeroing the netting on a standalone holder ("Savings rises by
+            # the MDO price"). That would book EUR 62.76 on a card telling the reader to KEEP
+            # the EUR 20.76 add-on: the retained licence cannot be a saving. The figure is
+            # identical to the replacement netting BY ARITHMETIC (same partnumber, same price
+            # row), so it is pinned as "annual minus the held add-on", never "annual".
+            $rec = Get-T4Mdo (New-T4MdoCtx @('ATP_ENTERPRISE', 'EXCHANGESTANDARD') -Monthly 5.23)
+            $rec.Savings | Should -Not -Be ([decimal]62.76)
+            $rec.Savings | Should -Be ([math]::Round([decimal]62.76 - $script:t4MdoAnnual, 2))
+            $suite = Get-T4Mdo (New-T4MdoCtx @('SPE_E3', 'ATP_ENTERPRISE') -Monthly 35.06)
+            $suite.Text | Should -Match 'The standalone Defender for Office 365 P1 it holds keeps that protection; consider whether the other licenses'
+            $suite.Savings | Should -Be ([math]::Round([decimal]420.72 - $script:t4MdoAnnual, 2))
+        }
+        It 'CONTROL: a suite-only holder (MDO via the suite) keeps the pre-T4 replacement sentence and netting byte for byte' {
+            $rec = Get-T4Mdo (New-T4MdoCtx @('SPE_E3') -Monthly 33.33 -Mb 5000)
+            $mdo = [decimal](Get-SkuMonthlyPrice 'ATP_ENTERPRISE')
+            $rec.Text | Should -BeExactly "$script:t4MdoLead Consider replacing with a standalone Defender for Office 365 P1 add-on ($script:t4Eur$($mdo.ToString('N2'))/mo, $script:t4Eur$($script:t4MdoAnnual.ToString('N2'))/yr)."
+            $rec.Savings | Should -Be ([math]::Round([decimal]399.96 - $script:t4MdoAnnual, 2))
+        }
+        It 'the OneDrive removal warning follows the removal advice: kept beside "the other licenses", dropped when nothing is removed, kept on the replacement arm' {
+            (Get-T4Mdo (New-T4MdoCtx @('ATP_ENTERPRISE', 'EXCHANGESTANDARD') -Monthly 5.23 -OdMb 5000)).Text | Should -Match 'IMPORTANT: this account has OneDrive data'
+            (Get-T4Mdo (New-T4MdoCtx @('ATP_ENTERPRISE') -Monthly 1.73 -OdMb 5000)).Text | Should -Not -Match 'IMPORTANT: this account has OneDrive data'
+            (Get-T4Mdo (New-T4MdoCtx @('SPE_E3') -Monthly 33.33 -OdMb 5000)).Text | Should -Match 'IMPORTANT: this account has OneDrive data'
+        }
+        It 'the domain-mismatch note still splices after the new sentence' {
+            $ctx = New-T4MdoCtx @('ATP_ENTERPRISE', 'EXCHANGESTANDARD') -Monthly 5.23
+            $ctx.MdoUpnNote = " Note: This mailbox's sign-in name uses the contoso.com domain, but its primary email address (@fabrikam.com) is covered by MDO policies."
+            $rec = Get-T4Mdo $ctx
+            $rec.Text | Should -Match 'are still needed\. Note: This mailbox'
+        }
+    }
+
+    Context 'B2 follow-up -- the archive arm names its cheaper option only at or above EUR 1.00/mo' {
+        It 'Business Basic (delta EUR 0.27): the archive is kept by the held license and no option is named' {
+            $delta = [decimal](Get-SkuMonthlyPrice 'O365_BUSINESS_ESSENTIALS') - $script:t4OptionCost
+            $delta | Should -BeGreaterThan 0 -Because 'non-vacuity: without the floor the option would render'
+            $delta | Should -BeLessThan 1 -Because 'non-vacuity: this delta must sit under the floor'
+            $rec = Get-T4Archive (New-T4ArchiveCtx @('O365_BUSINESS_ESSENTIALS'))
+            $rec.Text | Should -BeExactly "Account is disabled and converted to a shared mailbox (1000 MB) with an active in-place archive. The $(Resolve-SkuFriendlyName 'O365_BUSINESS_ESSENTIALS') it holds licenses that archive. Keeping that license keeps the archive."
+            $rec.Text | Should -Not -Match 'would cost about'
+        }
+        It 'Exchange Online Plan 2 (delta EUR 0.80): same -- under the floor, no option' {
+            $delta = [decimal](Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') - $script:t4OptionCost
+            $delta | Should -BeGreaterThan 0
+            $delta | Should -BeLessThan 1
+            $rec = Get-T4Archive (New-T4ArchiveCtx @('EXCHANGEENTERPRISE'))
+            $rec.Text | Should -Match 'Keeping that license keeps the archive\.$'
+            $rec.Text | Should -Not -Match 'would cost about'
+        }
+        It 'CONTROL: Business Premium (EUR 13.00) and Microsoft 365 E3 (EUR 33.57) still name the option with their delta' {
+            foreach ($src in @('SPB', 'SPE_E3')) {
+                $delta = [decimal](Get-SkuMonthlyPrice $src) - $script:t4OptionCost
+                $delta | Should -BeGreaterOrEqual 1
+                $rec = Get-T4Archive (New-T4ArchiveCtx @($src))
+                $rec.Text | Should -Match ([regex]::Escape("which would cost about $script:t4Eur$($delta.ToString('N2'))/mo less than the license it holds."))
+            }
+        }
+        It 'SOURCE: the floor is one named decimal constant, read by the option gate' {
+            $src = Get-Content -LiteralPath (Join-Path $script:scenarioDir '010-DisabledAccount.ps1') -Raw
+            $src.Length | Should -BeGreaterThan 2000
+            ([regex]::Matches($src, '\$arcOptionFloorMonthly010 = \[decimal\]1\.00')).Count | Should -Be 1
+            $src | Should -Match '\(\$arcHeldCost010 - \$arcCheapest010\.Cost\) -ge \$arcOptionFloorMonthly010'
+        }
+    }
+
+    Context 'render contract -- every new sentence bullets on its own and fits the budget' {
+        It 'B6 / B7 / B8 / B9 cards: capitalised, period-terminated sentences of at most 40 rendered words' {
+            $cards = @(
+                (Get-T4Band (New-T4BandCtx)).Text,
+                (Get-T4Addon (New-T4AddonCtx @('M365_F1_COMM'))).Text,
+                (Get-T4Addon (New-T4AddonCtx @('SPE_F1'))).Text,
+                (& $script:t4s176.Evaluate (New-T4PbiCtx) @{} (New-T4PbiBlockedTenant -HasCapacity $false)).Text,
+                (Get-T4Mdo (New-T4MdoCtx @('ATP_ENTERPRISE', 'EXCHANGESTANDARD') -Monthly 5.23)).Text,
+                (Get-T4Mdo (New-T4MdoCtx @('ATP_ENTERPRISE') -Monthly 1.73)).Text
+            )
+            $cards.Count | Should -Be 6
+            foreach ($text in $cards) {
+                $sentences = @(& $script:atxSentences $text)
+                $sentences.Count | Should -BeGreaterOrEqual 2
+                foreach ($s in $sentences) {
+                    $s | Should -Match '^[A-Z]'
+                    $s | Should -Match '\.$'
+                    (& $script:atxWordCount $s) | Should -BeLessOrEqual 40
+                }
+            }
+        }
+        It 'the four new literals are ASCII' {
+            foreach ($f in @('030-NeverSignedIn.ps1', '050-NoActivity.ps1', '176-PowerBiActivityRightsize.ps1', '010-DisabledAccount.ps1')) {
+                $bytes = [System.IO.File]::ReadAllBytes((Join-Path $script:scenarioDir $f))
+                $bytes.Length | Should -BeGreaterThan 2000
+                @($bytes | Where-Object { $_ -gt 127 }).Count | Should -Be 0 -Because "$f must stay ASCII"
+            }
+        }
+    }
+}
+

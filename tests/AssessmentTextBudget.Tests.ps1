@@ -338,7 +338,11 @@ Describe 'Assessment-text budget ratchet (PR S6)' {
             # phantom hit (the raw token's own quote characters were counted as tokens).
             '265-F3ToF1Downgrade.ps1'       = 1
             '020-SharedMailbox.ps1'         = 1
-            '030-NeverSignedIn.ps1'         = 1
+            # 030 dropped off the list in B5 (run 20260903_100239): its one residual was the
+            # Teams-signal override sentence, which now lives in Helpers'
+            # Get-AutomationOverrideNote (shared with 040) -- the sentence itself is unchanged
+            # in length; the ratchet scans scenarios/ literals only, so this is a relocation,
+            # recorded as such rather than claimed as a compaction.
             '095-Shelfware.ps1'             = 1
             # 110's single residual = the BF-030 disclosure sentence (110:241, 47 static
             # tokens) -- DELIBERATE, its shape is load-bearing (worded to fit all five
@@ -352,6 +356,16 @@ Describe 'Assessment-text budget ratchet (PR S6)' {
             '232-EntraSuiteOverlap.ps1'     = 1
             '280-UsageObservations.ps1'     = 1
         }
+        # RETIRED KEYS (CodeRabbit PR #248): a file that has LEFT the allowlist stays out.
+        # The seeded ceiling table below still carries these names (it is the immutable
+        # as-shipped state of PR S6), so without this list the retired literal and its
+        # allowlist line could be put back and satisfy both the ceiling and the stale-entry
+        # gate -- the deletion would be silently reversible. Re-admitting a retired key needs
+        # an owner decision AND a deliberate edit of this list, never the allowlist alone.
+        $script:retiredStaticAllowKeys = @(
+            # 030 left in B5 (run 20260903_100239): its residual moved to Helpers.
+            '030-NeverSignedIn.ps1'
+        )
     }
 
     Context 'Leg (a) -- the Options: ( run-on is banned outright' {
@@ -436,6 +450,17 @@ Describe 'Assessment-text budget ratchet (PR S6)' {
             foreach ($k in $script:staticAllow.Keys) {
                 $seeded.ContainsKey($k) | Should -BeTrue -Because "'$k' is not in PR S6's seeded allowlist -- new files never join it; split the literal instead"
                 $script:staticAllow[$k] | Should -BeLessOrEqual $seeded[$k] -Because "'$k' may only shrink below its seeded ceiling of $($seeded[$k])"
+            }
+        }
+
+        It 'GATE: a retired allowlist key never returns -- the seeded ceiling alone would let it back in' {
+            # MUTATION: re-add '030-NeverSignedIn.ps1' = 1 to $staticAllow together with a
+            # 41-token literal in scenarios/030 -- the ceiling gate and the stale-entry gate
+            # both pass (the seeded table still names the key at 1), and ONLY this assertion
+            # reds. Proven on a mirror copy at the time of writing.
+            @($script:retiredStaticAllowKeys).Count | Should -BeGreaterThan 0 -Because 'an empty retired list guards nothing'
+            foreach ($k in $script:retiredStaticAllowKeys) {
+                $script:staticAllow.ContainsKey($k) | Should -BeFalse -Because "'$k' was retired from the allowlist; re-admitting it needs an owner decision and an edit of `$retiredStaticAllowKeys, not a new allowlist line"
             }
         }
 

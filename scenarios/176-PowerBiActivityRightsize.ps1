@@ -526,9 +526,13 @@
             $option = if ($isEvidenceGap) {
                 " Confirming the workspace and its capacity in the Power BI admin portal would settle whether this account could move to Fabric (Free)."
             } elseif ($hasQualCap) {
-                " This account can move to Fabric (Free) once $optionSubject is on the tenant's F64+ or Premium capacity$freeFigure."
+                # B8 (run 20260903_100239): "once that workspace IS on F64+" read as
+                # contradicting the preceding "runs on shared capacity" -- the verb now names
+                # the move that has to happen ("moved to" where the tenant owns such capacity,
+                # "placed on" where it does not yet). Only the verb phrase changed.
+                " This account can move to Fabric (Free) once $optionSubject is moved to the tenant's F64+ or Premium capacity$freeFigure."
             } else {
-                " This account can move to Fabric (Free) if $optionSubject is on F64+ or Premium capacity$freeFigure."
+                " This account can move to Fabric (Free) if $optionSubject is placed on F64+ or Premium capacity$freeFigure."
             }
             # The blocker itself survives a partial read (a workspace that failed the check
             # really did fail it), but the ROLE behind the card does not, so the retraction

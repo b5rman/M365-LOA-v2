@@ -7948,3 +7948,104 @@ Describe 'A4 -- PbiProBearingSuites is derived from the catalogue (drift guard)'
         }
     }
 }
+# ============================================================
+# B5 (run 20260903_100239) -- the Power BI human signal and its two renderers.
+# ============================================================
+Describe 'B5 -- Test-HasHumanPbiSignal, Get-HumanPbiSignalPhrase, Get-AutomationOverrideNote' {
+    BeforeAll {
+        function script:New-B5hCtx {
+            param([string]$Role = 'Viewer', [object]$Events = 3, [string]$Verdict = 'Automation', [string]$Evidence = ' NI evidence sentence one. NI evidence sentence two.')
+            return [PSCustomObject]@{ PbiRole = $Role; PbiEventCount = $Events; NiSignatureVerdict = $Verdict; NiEvidence = $Evidence }
+        }
+        $script:b5hTeams = " However, this account also shows real Teams calls, private chats, or organized meetings during the workload reporting period -- a signal an automation or service account would not produce -- so the automation pattern is treated as inconclusive here rather than confirmed."
+    }
+
+    Context 'Test-HasHumanPbiSignal -- a human signal that fails CLOSED' {
+        It 'is true for a Viewer and an Author with events' {
+            Test-HasHumanPbiSignal -Ctx (New-B5hCtx -Role 'Viewer' -Events 3) | Should -BeTrue
+            Test-HasHumanPbiSignal -Ctx (New-B5hCtx -Role 'Author' -Events 1) | Should -BeTrue
+            Test-HasHumanPbiSignal -Ctx (New-B5hCtx -Role 'Viewer' -Events '3') | Should -BeTrue -Because 'a string count parses'
+        }
+
+        It 'is false on every unmeasured or non-human shape -- the automation claim stands there' {
+            Test-HasHumanPbiSignal -Ctx (New-B5hCtx -Role 'Unmeasured' -Events '') | Should -BeFalse -Because 'the class default'
+            Test-HasHumanPbiSignal -Ctx (New-B5hCtx -Role 'None' -Events 0) | Should -BeFalse -Because 'a measured absence'
+            Test-HasHumanPbiSignal -Ctx (New-B5hCtx -Role 'Unknown' -Events 5) | Should -BeFalse -Because 'events nobody classified as a person'
+            Test-HasHumanPbiSignal -Ctx (New-B5hCtx -Role 'Viewer' -Events 0) | Should -BeFalse -Because 'a role without events is not a measured view'
+            Test-HasHumanPbiSignal -Ctx (New-B5hCtx -Role 'Viewer' -Events '') | Should -BeFalse -Because 'an unmeasured count'
+            Test-HasHumanPbiSignal -Ctx (New-B5hCtx -Role 'Viewer' -Events '   ') | Should -BeFalse
+            Test-HasHumanPbiSignal -Ctx (New-B5hCtx -Role 'Viewer' -Events 'three') | Should -BeFalse -Because 'unparseable'
+            Test-HasHumanPbiSignal -Ctx (New-B5hCtx -Role 'Viewer' -Events -1) | Should -BeFalse
+            Test-HasHumanPbiSignal -Ctx (New-B5hCtx -Role 'viewer' -Events 3) | Should -BeTrue -Because 'PowerShell -in is case-insensitive; the orchestrator writes the collector''s casing'
+            Test-HasHumanPbiSignal -Ctx $null | Should -BeFalse
+            Test-HasHumanPbiSignal -Ctx ([PSCustomObject]@{ Something = 1 }) | Should -BeFalse -Because 'an object without the fields is unmeasured'
+        }
+    }
+
+    Context 'Get-HumanPbiSignalPhrase' {
+        It 'names views for a Viewer and authoring events for an Author, with the REAL collected window' {
+            Get-HumanPbiSignalPhrase -Ctx (New-B5hCtx -Role 'Viewer' -Events 3) -Tenant @{ PbiActivityWindowDays = 27 } | Should -BeExactly '3 Power BI report views in the last 27 days'
+            Get-HumanPbiSignalPhrase -Ctx (New-B5hCtx -Role 'Author' -Events 2) -Tenant @{ PbiActivityWindowDays = 27 } | Should -BeExactly '2 Power BI authoring events in the last 27 days'
+        }
+
+        It 'count phrases agree in number' {
+            Get-HumanPbiSignalPhrase -Ctx (New-B5hCtx -Role 'Viewer' -Events 1) -Tenant @{ PbiActivityWindowDays = 1 } | Should -BeExactly '1 Power BI report view in the last 1 day'
+            Get-HumanPbiSignalPhrase -Ctx (New-B5hCtx -Role 'Author' -Events 1) -Tenant @{ PbiActivityWindowDays = 7 } | Should -BeExactly '1 Power BI authoring event in the last 7 days'
+        }
+
+        It 'never invents a day count: an absent or unparseable window names the collected window instead' {
+            Get-HumanPbiSignalPhrase -Ctx (New-B5hCtx) -Tenant @{} | Should -BeExactly '3 Power BI report views in the collected Power BI activity window'
+            Get-HumanPbiSignalPhrase -Ctx (New-B5hCtx) -Tenant $null | Should -BeExactly '3 Power BI report views in the collected Power BI activity window'
+            Get-HumanPbiSignalPhrase -Ctx (New-B5hCtx) -Tenant @{ PbiActivityWindowDays = 'soon' } | Should -BeExactly '3 Power BI report views in the collected Power BI activity window'
+            Get-HumanPbiSignalPhrase -Ctx (New-B5hCtx) -Tenant @{ PbiActivityWindowDays = 0 } | Should -BeExactly '3 Power BI report views in the collected Power BI activity window'
+        }
+
+        It 'is empty when there is no signal' {
+            Get-HumanPbiSignalPhrase -Ctx (New-B5hCtx -Role 'None' -Events 0) -Tenant @{ PbiActivityWindowDays = 27 } | Should -BeExactly ''
+            Get-HumanPbiSignalPhrase -Ctx (New-B5hCtx -Role 'Unmeasured' -Events '') -Tenant @{ PbiActivityWindowDays = 27 } | Should -BeExactly ''
+        }
+    }
+
+    Context 'Get-AutomationOverrideNote' {
+        It 'renders nothing without an Automation verdict, or without any human signal' {
+            Get-AutomationOverrideNote -Ctx (New-B5hCtx -Verdict 'Inconclusive') -Tenant @{} -HasHumanTeamsSignal $true -HasHumanPbiSignal $true | Should -BeExactly ''
+            Get-AutomationOverrideNote -Ctx (New-B5hCtx -Verdict 'UserDevice') -Tenant @{} -HasHumanTeamsSignal $true | Should -BeExactly ''
+            Get-AutomationOverrideNote -Ctx (New-B5hCtx) -Tenant @{} | Should -BeExactly ''
+            Get-AutomationOverrideNote -Ctx $null -Tenant @{} -HasHumanTeamsSignal $true | Should -BeExactly ''
+        }
+
+        It 'Teams only: the pre-B5 030 sentence, byte for byte, led by the trimmed NI evidence' {
+            $note = Get-AutomationOverrideNote -Ctx (New-B5hCtx) -Tenant @{} -HasHumanTeamsSignal $true
+            $note | Should -BeExactly (" NI evidence sentence one. NI evidence sentence two." + $script:b5hTeams)
+            $note | Should -Not -Match 'Power BI'
+        }
+
+        It 'Power BI only: names the measured views and the reason they outweigh the pattern' {
+            $note = Get-AutomationOverrideNote -Ctx (New-B5hCtx) -Tenant @{ PbiActivityWindowDays = 27 } -HasHumanPbiSignal $true
+            $note | Should -BeExactly " NI evidence sentence one. NI evidence sentence two. However, the Power BI activity log records 3 Power BI report views in the last 27 days -- a person opening or building reports, which an automation or service account would not do -- so the automation pattern is treated as inconclusive here rather than confirmed."
+        }
+
+        It 'both: the Teams sentence first, then the Power BI record as its own sentence' {
+            $note = Get-AutomationOverrideNote -Ctx (New-B5hCtx) -Tenant @{ PbiActivityWindowDays = 27 } -HasHumanTeamsSignal $true -HasHumanPbiSignal $true
+            $note | Should -BeExactly (" NI evidence sentence one. NI evidence sentence two." + $script:b5hTeams + " The Power BI activity log also records 3 Power BI report views in the last 27 days.")
+        }
+
+        It 'a Power BI flag passed true against an unmeasured context is dropped, never rendered as a view it cannot count' {
+            Get-AutomationOverrideNote -Ctx (New-B5hCtx -Role 'Unmeasured' -Events '') -Tenant @{} -HasHumanPbiSignal $true | Should -BeExactly ''
+            $note = Get-AutomationOverrideNote -Ctx (New-B5hCtx -Role 'None' -Events 0) -Tenant @{} -HasHumanTeamsSignal $true -HasHumanPbiSignal $true
+            $note | Should -BeExactly (" NI evidence sentence one. NI evidence sentence two." + $script:b5hTeams)
+        }
+
+        It 'an empty NiEvidence leads straight into the contradiction with a single space' {
+            $note = Get-AutomationOverrideNote -Ctx (New-B5hCtx -Evidence '') -Tenant @{} -HasHumanTeamsSignal $true
+            $note | Should -BeExactly $script:b5hTeams
+            $note | Should -Not -Match '  '
+        }
+
+        It 'every sentence is capitalised and period-terminated for the bullet splitter' {
+            $note = Get-AutomationOverrideNote -Ctx (New-B5hCtx) -Tenant @{ PbiActivityWindowDays = 27 } -HasHumanTeamsSignal $true -HasHumanPbiSignal $true
+            foreach ($s in @($note.Trim() -csplit '(?<=[.!?])\s+(?=[A-Z0-9])')) { $s | Should -Match '^[A-Z0-9]'; $s | Should -Match '\.$' }
+        }
+    }
+}
+

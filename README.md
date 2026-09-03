@@ -383,7 +383,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 30 Pester test files, 6,800 tests
+tests/                                   # 30 Pester test files, 6,938 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -446,8 +446,61 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.205** -- latest change below; the full history (210 entries) is in
+Current: **v0.9.206** -- latest change below; the full history (211 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
+
+### v0.9.206 -- Six card and summary defects from the first v0.9.204 run
+
+- **A Business Premium archive rescue now targets Business Basic.** A Business Premium
+  account with an archived mailbox, on a tenant whose combined arbitrage seat count sits
+  above the eligibility threshold, was rescued onto Office 365 E1 -- a different product
+  family, with a 50 GB archive instead of 100, and a smaller saving. Moving a Business
+  Premium source to Business Basic adds no new Business-family seat, so it now takes Basic
+  regardless of that threshold; on four such seats the saving rose from EUR 27.12 to
+  EUR 55.08 a year.
+- **The disabled shared-mailbox archive card now reads the licenses actually held.** It used
+  to price two retention options for every disabled account with an archived shared mailbox,
+  as if each held a suite. Where nothing on the account grants a mailbox at all, the archive
+  was never licensed by it, and the card now says so instead of pricing options that change
+  nothing; where a held license already licenses the archive, the card says keeping it keeps
+  the archive; where the plan data collected could not confirm whether a held license covers
+  the archive, the card says so and asks for a review rather than assuming either way; and a
+  cheaper archive-capable option is named only when it actually costs less, and by at least
+  one euro a month. No saving moves -- this card has never booked one.
+- **Exec-summary display rows now carry only their own findings' money.** The Duplicate
+  Licenses row summed a hygiene finding that books nothing alongside genuine
+  duplicate-coverage money, so a row worth EUR 20.76 showed EUR 734.76; the Shared Mailbox
+  row counted retained mailboxes as removable and showed their unrelated Business Premium
+  downgrade money under a "no license needed" label; the Teams Phone and Admin Review rows
+  carried Power BI money that belonged to a different finding. The Duplicate, Shared
+  Mailbox, Non-Human Premium and Teams Phone rows now read only their own tagged money, the
+  Shared Mailbox count excludes retained mailboxes, and Admin Review is count-only, since
+  that check never books a saving. The text summary's cost-analysis block splits its
+  shared-mailbox line into a removal half and a premium-suite-downgrade half the same way.
+  Tier subtotals and the headline total are derived independently and do not change.
+- **One Power BI verdict per idle Premium Per User seat, not two contradicting ones.** A
+  Premium Per User holder who also held a standalone Power BI Pro license, with zero
+  recorded Power BI events on a complete activity log, used to get one card recommending the
+  Pro be dropped and another recommending the Premium Per User license be dropped instead --
+  opposite advice on the same seat. The overlap check now stands down on that exact shape,
+  and the Premium Per User check prices both licenses together and names the smaller step.
+  Any recorded Power BI activity keeps today's split unchanged.
+- **A Power BI report viewer is no longer read as an automation account.** An account whose
+  only sign-in traffic was Microsoft Authentication Broker and Power BI Service profiled
+  exactly like a service account on the sign-in log, and was reclaimed in full, while the
+  Power BI activity log showed a person opening reports through that same traffic. A viewer
+  or author with recorded events on a complete log now blocks that automation reading on
+  both the dormant and never-signed-in checks, names the Power BI evidence on the card, and
+  lets the Power BI viewer check assess the seat instead.
+- **Four cards now say what was actually measured.** The in-band onboarding-window card
+  leads with the account's age and no longer offers a shared-mailbox conversion to a
+  mailbox that young; the no-activity card no longer calls Microsoft 365 F1 an add-on; the
+  blocked Power BI free-viewer card now says a workspace would need to be placed on
+  qualifying capacity, rather than implying it already sits there; and the disabled
+  shared-mailbox card no longer tells a holder of the standalone Defender for Office 365 P1
+  to buy the license they already hold. No saving moves on any of the four.
+- **Test coverage**: gated on 6938 tests across 30 Pester containers, measured
+  against the 6800 passing on the previous release.
 
 ### v0.9.205 -- Receive-only mailboxes say what counts as activity, in fewer words
 

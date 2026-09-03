@@ -503,10 +503,37 @@
         # ONE text, TWO emission sites (right-size and flat-removal). Built here rather than
         # duplicated, because a private second copy is exactly the drift that hid BF-008.
         $naStack050 = ($ctx.SkuList | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
-        $noActAddonOnlyText050 = if ($noActSkuData) {
-            "No M365 workload activity was measured for this account, and it holds no suite that a cheaper plan could replace -- the licences here are add-ons ($naStack050). Some add-ons, Project and Visio among them, publish no per-user usage report, so an absence of workload activity does not establish that they are unused. Review with the account's owner whether these licences are still needed."
+        # B7 (run 20260903_100239): Microsoft 365 F1 is not an add-on -- it is a frontline
+        # SUITE, and this arm called it one on a live card. The catalogue answers the
+        # question: a held SKU whose capability profile (held spelling first, alias-resolved
+        # second -- Get-PlanCapabilities) carries Tier = 'Frontline' (DESKLESSPACK / M365_F1 /
+        # SPE_F1 and their EEA/COMM spellings) is a suite, never an add-on. TWO frontline
+        # wordings, because the spec's "no cheaper rung" is true of F1 ONLY: Microsoft 365 F1
+        # is the floor of the frontline ladder, but F3 (SPE_F1 / DESKLESSPACK) has F1 beneath
+        # it -- 265-F3ToF1Downgrade exists for exactly that step -- so a stack holding any F3
+        # spelling is told that its frontline suite is not right-sized HERE, and nothing
+        # about rungs. The add-on usage-report sentence renders only while the stack holds
+        # something that IS an add-on (a frontline-only stack has no Project or Visio for it
+        # to be about). Text only.
+        $naFrontline050 = @($ctx.SkuList | Where-Object {
+            if ([string]::IsNullOrWhiteSpace($_) -or -not $noActSkuData) { return $false }
+            $capsNa050 = Get-PlanCapabilities ($_ -replace '[\u200B\uFEFF]', '')
+            ($capsNa050 -is [hashtable]) -and $capsNa050.ContainsKey('Tier') -and ("$($capsNa050['Tier'])" -eq 'Frontline')
+        })
+        $naHasFrontline050 = $naFrontline050.Count -gt 0
+        $naF1Only050 = $naHasFrontline050 -and (@($naFrontline050 | Where-Object {
+            (Resolve-SkuCanonicalBase -Sku ($_ -replace '[\u200B\uFEFF]', '') -SkuData $noActSkuData) -ne 'M365_F1'
+        }).Count -eq 0)
+        $naHasAddon050 = @($ctx.SkuList | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }).Count -gt $naFrontline050.Count
+        $naAddonReportNote050 = if ($naHasAddon050) { " Some add-ons, Project and Visio among them, publish no per-user usage report, so an absence of workload activity does not establish that they are unused." } else { "" }
+        $noActAddonOnlyText050 = if ($noActSkuData -and $naF1Only050) {
+            "No M365 workload activity was measured for this account, and it holds no suite that a cheaper plan could replace -- the licenses here ($naStack050) have no cheaper rung.$naAddonReportNote050 Review with the account's owner whether these licenses are still needed."
+        } elseif ($noActSkuData -and $naHasFrontline050) {
+            "No M365 workload activity was measured for this account, and the licenses here ($naStack050) include a frontline suite that this check does not right-size.$naAddonReportNote050 Review with the account's owner whether these licenses are still needed."
+        } elseif ($noActSkuData) {
+            "No M365 workload activity was measured for this account, and it holds no suite that a cheaper plan could replace -- the licenses here are add-ons ($naStack050).$naAddonReportNote050 Review with the account's owner whether these licenses are still needed."
         } else {
-            "No M365 workload activity was measured for this account. The license catalogue was not available on this run, so whether a cheaper plan could replace what this account holds ($naStack050) could not be established. Review with the account's owner whether these licences are still needed."
+            "No M365 workload activity was measured for this account. The license catalogue was not available on this run, so whether a cheaper plan could replace what this account holds ($naStack050) could not be established. Review with the account's owner whether these licenses are still needed."
         }
 
         if ($rightSize050Fired) {

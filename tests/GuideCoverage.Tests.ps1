@@ -212,6 +212,22 @@ Describe 'M365-Heatmap.ps1 -- Assessment Guide tone guard (actionMap / $_autoTil
         $offenders | Should -BeNullOrEmpty -Because "assessment tone must be advisory, not directive: $($offenders -join ' | ')"
     }
 
+    It 'The Onboarding Watch guide entry defers any license change to the 60-day mark (CodeRabbit PR #248)' {
+        # The producer (030's in-band card) and remediation/RemediationActions.json's
+        # ONBOARDING_WATCH entry both defer reclaim until the account passes 60 days. The
+        # guide used to say a stalled batch "can often be trued down before the seats age
+        # into shelfware" -- early-reduction advice that contradicted that deferral. The
+        # entry is looked up by KEY on the raw actionMap lines (the extracted key/value
+        # lists are not parallel: keys live in a HashSet), so this cannot silently pass on
+        # some other entry's text.
+        $entryRx = "^\s*'Onboarding Watch':'((?:[^'\\]|\\.)*)'"
+        $watch = @($script:actionMapLines | ForEach-Object { [regex]::Match($_, $entryRx) } | Where-Object { $_.Success } | ForEach-Object { $_.Groups[1].Value })
+        $watch.Count | Should -Be 1 -Because 'the guide must carry exactly one Onboarding Watch entry'
+        $watch[0] | Should -Match 'provisioning owner' -Because 'the check is a provisioning-owner check'
+        $watch[0] | Should -Match 'no license change is due before the 60-day mark' -Because 'the entry must state the deferral the producer and the remediation action establish'
+        $watch[0] | Should -Not -Match '(?i)trued down|before the seats age|true(?:d|ing)? down' -Because 'a stalled batch is NOT trued down inside the 60-day window'
+    }
+
     It 'No actionMap value uses the word "recommendation"' {
         $offenders = @($script:actionMapValues | Where-Object { $_ -match '(?i)recommendation' })
         $offenders | Should -BeNullOrEmpty -Because "customer-facing copy uses 'assessment', not 'recommendation': $($offenders -join ' | ')"

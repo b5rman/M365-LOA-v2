@@ -44,6 +44,12 @@
         # an unregistered device produces -- gates the verdict-Automation branch below on
         # the absence of direct human-interaction evidence (see Test-HasHumanTeamsSignal).
         $hasHumanTeamsSignal = Test-HasHumanTeamsSignal -TeamsCalls $ctx.TeamsCalls -TeamsPrivateMsg $ctx.TeamsPrivateMsg -TeamsMeetingsOrganized $ctx.TeamsMeetingsOrganized
+        # B5 (run 20260903_100239): the Power BI activity log is the third human signal, with
+        # the same standing as a Teams call -- a person opened or built reports through the
+        # Authentication Broker traffic the NI profiler reads as automation. 040-Dormant's
+        # twin gates carry the identical term. Fails CLOSED to $false on unmeasured data, so
+        # a seat the log never measured takes exactly the arm it took before.
+        $hasHumanPbiSignal = Test-HasHumanPbiSignal -Ctx $ctx
         # BF-110: this file read no Teams CLIENT signal at all -- TeamsUsesDesktop/Web/Mobile
         # come from the teamsDeviceUsage report, a DIFFERENT report from the teamsActivity
         # counters TeamsTotal sums, so a Teams lurker (client open, reads channels, posts
@@ -158,7 +164,7 @@
             }
         }
         $hasWorkloadSignal030 = ($ctx.EmailSend -gt 0 -or $ctx.EmailReceive -gt 0 -or [int]$ctx.EmailRead -gt 0 -or $ctx.TeamsTotal -gt 0 -or $ctx.ODTotal -gt 0 -or $ctx.SPTotal -gt 0 -or
-                                 $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or $hasHumanTeamsSignal -or $hasTeamsClientUse030 -or $hasLivePstn030)
+                                 $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or $hasHumanTeamsSignal -or $hasTeamsClientUse030 -or $hasLivePstn030 -or $hasHumanPbiSignal)
 
         # A2 (PR-B): the watch is a NARRATIVE -- "provisioned, not touched yet, give it time"
         # -- and measured workload activity falsifies it outright. On the 20260825 reference
@@ -356,6 +362,7 @@
                                $ctx.TeamsTotal -eq 0 -and $ctx.ODTotal -eq 0 -and $ctx.SPTotal -eq 0 -and
                                -not $ctx.UsesDesktop -and -not $ctx.UsesWeb -and -not $ctx.UsesMobile -and
                                -not $hasTeamsClientUse030 -and
+                               -not $hasHumanPbiSignal -and
                                $ctx.MailboxType -eq 'UserMailbox' -and
                                -not $ctx.IsAdmin -and
                                -not $ctx.IsLitigationHold)
@@ -421,7 +428,11 @@
         # of $hasWorkloadSignal030, so folding PSTN into that flag alone does not reach it,
         # and its non-admin arm books full AnnualCost at Tier 1. An account with confirmed
         # call traffic is not an unused licence whatever the sign-in profiler concluded.
-        if ($ctx.NiSignatureVerdict -eq 'Automation' -and -not $hasHumanTeamsSignal -and -not $hasTeamsClientUse030 -and -not $onboardingBand030 -and -not $hasLivePstn030) {
+        # B5: -not $hasHumanPbiSignal, the twin of 040's term -- this arm books the full
+        # AnnualCost at Tier 1, and a measured report view is exactly the human evidence
+        # the verdict cannot explain away. The seat falls through to the activity branch
+        # below, which names the views and books nothing.
+        if ($ctx.NiSignatureVerdict -eq 'Automation' -and -not $hasHumanTeamsSignal -and -not $hasTeamsClientUse030 -and -not $onboardingBand030 -and -not $hasLivePstn030 -and -not $hasHumanPbiSignal) {
             # RC-F7 (cubic r1): mirror the file's existing $patternSignal idiom below -- a
             # role match (Directory Synchronization Accounts) is not a "naming pattern", so
             # the corroboration sentence must not claim one when the role is what matched.
@@ -572,6 +583,9 @@
             # card would report activity it never identifies, on an account whose every
             # other counter reads zero.
             if ($hasLivePstn030) { [void]$activityDetails.Add("PSTN call activity ($(Get-LoaCountPhrase -Count ([int]$pstn030.CallCount) -Singular 'call' -Plural 'calls') recorded)") }
+            # B5: same reasoning -- the Power BI signal can be the only reason the account is
+            # in this branch, so the list names it (shared phrase builder, 040 reads the same).
+            if ($hasHumanPbiSignal) { [void]$activityDetails.Add((Get-HumanPbiSignalPhrase -Ctx $ctx -Tenant $tenant)) }
             $activityStr = $activityDetails -join ', '
             # Full workload summary for consultant reference. Fix wave 1 (2026-07-25): the
             # identity-only override that used to sit here was REMOVED, not merely
@@ -808,7 +822,23 @@
                 # (M365-Heatmap.ps1:2868), so it floats to the end of the bullet list where
                 # an action belongs -- do not reword that lead without updating both
                 # renderer copies. Text-only -- Savings/Tier/Confidence unchanged.
-                $sharedMbxNote = " The receive-only profile (0 sent, $([int]$ctx.EmailReceive) received, no other workload activity) matches a mailbox used only to receive mail. ${mailFlowRecency030}Consider whether conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved) would keep the mail flowing and free the license (approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr).$teamsClientCaveat030"
+                #
+                # B6 (run 20260903_100239): IN BAND the profile sentence and the recency fact
+                # stay and the conversion OFFER goes -- together with the MDO netting note
+                # (it explains the offer's netting and nothing else) and the OneDrive warning
+                # (it travels with the offer, see G1 below). A 30-59-day-old mailbox that has
+                # received a handful of messages is not a conversion candidate, which is the
+                # same reason both SHARED_MBX_CANDIDATE exits above are closed in band. The
+                # OUT-OF-BAND form is byte-identical to before. TrimEnd: the recency helper's
+                # SPLICE CONTRACT returns a trailing space for a following sentence to sit on;
+                # in band the offer that sat there is gone, and the caveat (when present)
+                # brings its own leading space -- so the profile is trimmed BEFORE the caveat
+                # is appended, or the two spaces meet (the first draft's own test caught it).
+                $rcvProfile030 = " The receive-only profile (0 sent, $([int]$ctx.EmailReceive) received, no other workload activity) matches a mailbox used only to receive mail. ${mailFlowRecency030}"
+                if ($onboardingBand030) {
+                    $sharedMbxNote = $rcvProfile030.TrimEnd() + $teamsClientCaveat030
+                } else {
+                $sharedMbxNote = "${rcvProfile030}Consider whether conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved) would keep the mail flowing and free the license (approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr).$teamsClientCaveat030"
                 if ($ctx.MdoCoverageNonBuiltIn -and $mdoP1Annual -gt 0) {
                     $rawNet = [math]::Round($ctx.AnnualCost - $mdoP1Annual, 2)
                     $netProse = if ($rawNet -lt [decimal]0) { [decimal]0 } else { $rawNet }
@@ -816,25 +846,25 @@
                 }
                 # G1 (Grok cross-vendor review, 2026-08-26): the >=60-day twin of this same
                 # conversion offer (:641) carries $odConversionNote030; this fall-through is where
-                # the IN-BAND population lands instead, because :596's band guard keeps it out of
-                # that exit. Identical offer, identical OneDrive destruction risk -- the warning
-                # has to travel with the offer, or a 45-day card invites exactly the action the
-                # 90-day card warns about, while this PR's own category copy tells the reader that
-                # such an option can be acted on now. Appended LAST: both preceding forms end with
-                # a terminal period (the caveat's "before acting." / the MDO note's "/yr."), so the
-                # " IMPORTANT:" sentence renders as its own callout instead of merging into the
-                # previous one (the callout join rule). No money moves -- this branch is
-                # Savings=0 / Tier 2 / Review and stays so.
+                # a below-threshold receive-only account lands instead. Identical offer, identical
+                # OneDrive destruction risk -- the warning has to travel with the offer. (B6: the
+                # in-band population no longer receives the offer, so it no longer receives the
+                # warning either; the >=60-day fall-through keeps both.) Appended LAST: both
+                # preceding forms end with a terminal period (the caveat's "before acting." / the
+                # MDO note's "/yr."), so the " IMPORTANT:" sentence renders as its own callout
+                # instead of merging into the previous one (the callout join rule). No money
+                # moves -- this branch is Savings=0 / Tier 2 / Review and stays so.
                 $sharedMbxNote += $odConversionNote030
+                }
             }
 
             # The NI log itself read as automation (steady traffic, one app, no device), but
             # this account also shows direct evidence of live human interaction -- name both
             # so the reader sees why the automation reading is not asserted here despite the
-            # same evidence that flags it elsewhere (mirrors 040-Dormant's identical note).
-            $automationOverrideNote = if ($ctx.NiSignatureVerdict -eq 'Automation' -and $hasHumanTeamsSignal) {
-                " $($ctx.NiEvidence.TrimStart()) However, this account also shows real Teams calls, private chats, or organized meetings during the workload reporting period -- a signal an automation or service account would not produce -- so the automation pattern is treated as inconclusive here rather than confirmed."
-            } else { "" }
+            # same evidence that flags it elsewhere. B5 moved the sentence into Helpers'
+            # Get-AutomationOverrideNote (the Teams wording byte for byte) so 040-Dormant's
+            # STALE_SIGNIN card carries the same note for the Power BI signal.
+            $automationOverrideNote = Get-AutomationOverrideNote -Ctx $ctx -Tenant $tenant -HasHumanTeamsSignal $hasHumanTeamsSignal -HasHumanPbiSignal $hasHumanPbiSignal
             $rec = [Recommendation]::new()
             # RC7 ordinal 17: signInActivity does NOT age out on any retention clock (per
             # Microsoft Learn, and per this same file's own corrected comment on the flat
@@ -842,6 +872,18 @@
             # sign-in record are non-interactive access (SMTP AUTH, delegated or app-only
             # access) or receive-only mail flow, neither of which requires an interactive
             # sign-in at all.
+            #
+            # B6 (run 20260903_100239): an IN-BAND card leads with the account's age -- the
+            # reason the band exists is that a missing interactive sign-in is expected on an
+            # account this young, and the card never said so (163 words on the reference
+            # rows, no age anywhere). It says "no interactive SIGN-IN is expected", not "no
+            # activity": the very next clause states that activity WAS detected, and the two
+            # must not contradict each other on one card. Count phrase via Get-LoaCountPhrase
+            # (a 30-59-day figure is never 1, but the house rule is the helper, not a hope).
+            # Out of band the lead is empty and the text is byte-identical to before.
+            $bandLead030 = if ($onboardingBand030) {
+                "This account is $(Get-LoaCountPhrase -Count ([int]$ctx.DaysSinceAccountCreated) -Singular 'day') old (the 30-59-day onboarding window), so no interactive sign-in is expected yet. "
+            } else { "" }
             # v0.9.205 (card-wording round, owner examples from run 20260902_201750): on the
             # RECEIVE-ONLY shape the cause is already known -- mail arrived, nothing else
             # happened -- so the lead and the cause fold into one sentence, the generic
@@ -854,7 +896,11 @@
             # The fold rides on the conversion offer: a receive-only sub-shape whose offer is
             # empty (archive-blocked, over the 50 GB cap, unpriced stack) keeps the generic text,
             # or the card would shrink to the lead and the workload line alone.
-            $rec.Text = if ($isReceiveOnlyShape -and $sharedMbxNote -ne '') {
+            # In the onboarding band the card keeps its generic shape behind the age lead (T4's
+            # pins); the receive-only fold applies only out of band, when the offer is present.
+            $rec.Text = if ($onboardingBand030) {
+                "${bandLead030}No interactive sign-in on record -- yet activity was detected in the last $rpd days ($activityStr). This may reflect non-interactive access (SMTP AUTH, delegated, or app-only access) or receive-only mail flow -- none of which requires an interactive sign-in.$automationOverrideNote$sharedMbxNote Review account usage.$wlSummary"
+            } elseif ($isReceiveOnlyShape -and $sharedMbxNote -ne '') {
                 "No interactive sign-in on record, but this mailbox received mail in the last $rpd days, which needs no sign-in.$automationOverrideNote$sharedMbxNote$wlSummary"
             } else {
                 "No interactive sign-in on record -- yet activity was detected in the last $rpd days ($activityStr). This may reflect non-interactive access (SMTP AUTH, delegated, or app-only access) or receive-only mail flow -- none of which requires an interactive sign-in.$automationOverrideNote$sharedMbxNote Review account usage.$wlSummary"
