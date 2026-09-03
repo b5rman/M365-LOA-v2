@@ -383,7 +383,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 30 Pester test files, 6,973 tests
+tests/                                   # 30 Pester test files, 6,974 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -475,7 +475,7 @@ Current: **v0.9.207** -- latest change below; the full history (212 entries) is 
   because of it. It no longer wins the primary slot over a money finding and no longer
   contributes to the Quick Wins subtotal; any money that ever lands on that finding would
   surface in the existing Other Savings reconciliation row.
-- **Test coverage**: gated on 6973 tests across 30 Pester containers, measured against the
+- **Test coverage**: gated on 6974 tests across 30 Pester containers, measured against the
   6938 passing on the previous release.
 
 ### v0.9.205 -- Receive-only mailboxes say what counts as activity, in fewer words
@@ -867,7 +867,7 @@ Current: **v0.9.207** -- latest change below; the full history (212 entries) is 
 ### v0.9.195 -- Unlicensed Conditional Access is no longer a P1-buy backlog
 
 - **Unlicensed accounts in Conditional Access scope no longer win primary
-  Compliance Gap.** the reference tenant had 85 of 97 Compliance Gap primaries with no
+  Compliance Gap.** The reference tenant had 85 of 97 Compliance Gap primaries with no
   licence, so the category read as a buy-P1 list. Those rows are now
   **Unlicensed CA Scope**. Shared-mailbox unlicensed stays Shared Mailbox
   Compliance. MDO-only unlicensed stays Compliance Gap -- mail still flows.
@@ -905,7 +905,7 @@ Current: **v0.9.207** -- latest change below; the full history (212 entries) is 
 ### v0.9.193 -- Customer CSV money, data-quality wording, and Excel euro signs
 
 - **The executive-summary CSV no longer prints an unrounded binary float.** The
-  `Duplicate Licenses` row on the the reference tenant run read `413,15999999999997` because `$addRow` wrote the
+  `Duplicate Licenses` row on the reference tenant run read `413,15999999999997` because `$addRow` wrote the
   summed `[double]` as-is. Money amounts are now rounded to two decimal places at that
   single choke point. Subscription-alert rows still pass `LockedOut` / `Enabled (Trial)`
   through as text -- those are status strings, not currency. The `.txt`, heatmap and

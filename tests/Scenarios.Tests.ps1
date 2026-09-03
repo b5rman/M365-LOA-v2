@@ -68649,6 +68649,18 @@ Describe 'Run 20260903_135829 finding 1 -- 090-TeamsUnbundling defers to a BOOKE
         @($results2 | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }).Count | Should -Be 1 -Because 'a Savings-0 blocked candidate is not a claim'
     }
 
+    It 'THE CLASS, HEDGED SHAPE (local review): 260 also stands down on a Savings-0 candidate WITHOUT the ConversionBlocked stamp' {
+        # 260 carries the same stamp-aware predicate as 090; without this pin a 260-only
+        # revert to a Savings > 0 test would pass green and reopen the hedged double-book.
+        $s260 = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }
+        $t = New-TestTenantContext
+        $t.ManagedDevicesLoaded = $true
+        $prior = New-B3wTagStub -Tag 'SHARED_MBX_CANDIDATE' -Savings 0
+        $results = @(Invoke-Scenarios -Scenarios @($prior, $s260) -Context (New-T1SmbMdoCtx) -TenantContext $t)
+        @($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }) | Should -Not -BeNullOrEmpty
+        @($results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }) | Should -BeNullOrEmpty -Because 'an unstamped Savings-0 candidate is a hedged conversion, still a claim on the seat'
+    }
+
     It 'CONTROL -- 090 alone fires on this exact seat, so the chain silence is the defer and not a fixture 090 rejects' {
         $results = @(Invoke-Scenarios -Scenarios @($script:t1s090) -Context (New-T1SmbMdoCtx) -TenantContext (New-TestTenantContext))
         $tu = @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
@@ -68723,6 +68735,7 @@ Describe 'Run 20260903_135829 finding 1 -- 090-TeamsUnbundling defers to a BOOKE
         $cand = @($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' })
         $cand.Count | Should -Be 1 -Because 'non-vacuity: 030 must reach its blocked arm on this shape'
         $cand[0].Savings | Should -Be 0
+        $cand[0].Tier | Should -Be 2 -Because 'a Savings-0 card at Tier 1 is re-inflated to the full stack by OutputWriters Tier-1 MAX override (CodeRabbit)'
         $cand[0].Metadata['ConversionBlocked'] | Should -BeTrue
     }
 }
@@ -68916,6 +68929,7 @@ Describe 'Run 20260903_135829 finding 2 -- 050 releases a Cloud PC it cannot rig
         $results = @(Invoke-Scenarios -Scenarios @($script:r2s050, $script:r2s150) -Context (New-R2Ctx) -TenantContext $t)
         $dg = @($results | Where-Object { $_.Tag -eq 'DATA_GAP' })
         $dg.Count | Should -Be 1 -Because 'non-vacuity: the failed report must produce the notice'
+        $dg[0].Savings | Should -Be 0 -Because 'the usage report did not load, so nothing was measured and the notice books nothing (CodeRabbit)'
         [int]$dg[0].Priority | Should -BeGreaterThan 278 -Because 'a Tier-3 collection notice belongs in the informational band, like 281'
         (Get-PrimaryCategory -Results $results) | Should -Be 'No Activity' -Because 'the finding leads the row; the notice is a secondary'
     }
