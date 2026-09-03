@@ -59,7 +59,10 @@ describe('remediation-doc.js payload validator -- valid payloads must pass', () 
         // ComplianceCostEUR is required now that absent amounts are rejected; the
         // engine emits it on every compliance package (RemediationEngine.psm1:578).
         ComplianceLane: { Action: 'CA', UserCount: 1, ComplianceCostEUR: 0 },
-        Unplanned: { Tag: 'SOMETHING' }
+        // Users/SavingsEUR/ComplianceCostEUR are required now that absent amounts are
+        // rejected in the Unplanned appendix too; the engine seeds all three on every
+        // entry (RemediationEngine.psm1:398, :421).
+        Unplanned: { Tag: 'SOMETHING', Users: 1, SavingsEUR: 0, ComplianceCostEUR: 0 }
       })
     );
     assert.equal(res.status, 0, `stderr: ${res.stderr}`);
@@ -343,13 +346,55 @@ describe('remediation-doc.js payload validator -- amount fields', () => {
     );
   });
 
+  test('a compliance package with NO UserCount is rejected', () => {
+    assertRejected(
+      runRemediationDoc(
+        validRemediationPayload({ ComplianceLane: [{ Action: 'Conditional Access', ComplianceCostEUR: 20.76 }] })
+      ),
+      '"plan.ComplianceLane[0].UserCount" must be a finite number (got undefined)'
+    );
+  });
+
+  // The Unplanned appendix exists so money no package claimed still reaches the page.
+  // An absent figure there is the same defect, in the one section whose whole job is to
+  // stop amounts disappearing quietly.
+  test('an Unplanned row with NO Users is rejected', () => {
+    assertRejected(
+      runRemediationDoc(
+        validRemediationPayload({
+          Unplanned: [{ Tag: 'SHARED_MAILBOX', SavingsEUR: 120, ComplianceCostEUR: 0 }]
+        })
+      ),
+      '"plan.Unplanned[0].Users" must be a finite number (got undefined)'
+    );
+  });
+
+  test('an Unplanned row with NO SavingsEUR is rejected', () => {
+    assertRejected(
+      runRemediationDoc(
+        validRemediationPayload({ Unplanned: [{ Tag: 'SHARED_MAILBOX', Users: 3, ComplianceCostEUR: 0 }] })
+      ),
+      '"plan.Unplanned[0].SavingsEUR" must be a finite number (got undefined)'
+    );
+  });
+
+  test('an Unplanned row with NO ComplianceCostEUR is rejected', () => {
+    assertRejected(
+      runRemediationDoc(
+        validRemediationPayload({ Unplanned: [{ Tag: 'SHARED_MAILBOX', Users: 3, SavingsEUR: 120 }] })
+      ),
+      '"plan.Unplanned[0].ComplianceCostEUR" must be a finite number (got undefined)'
+    );
+  });
+
   test('a legitimate all-zero tenant still renders (the checks accept real zeros)', () => {
     // The whole point: zero is a measured figure and must pass. A guard that rejected
     // it would turn a correct audit of a tidy tenant into a failed run.
     const res = runRemediationDoc(
       validRemediationPayload({
         Phases: [{ Number: 1, Packages: [{ Action: 'A', UserCount: 0, SavingsEUR: 0 }] }],
-        ComplianceLane: [{ Action: 'CA', UserCount: 0, ComplianceCostEUR: 0 }]
+        ComplianceLane: [{ Action: 'CA', UserCount: 0, ComplianceCostEUR: 0 }],
+        Unplanned: [{ Tag: 'X', Users: 0, SavingsEUR: 0, ComplianceCostEUR: 0 }]
       })
     );
     assert.equal(res.status, 0, `stderr: ${res.stderr}`);
@@ -361,6 +406,7 @@ describe('remediation-doc.js payload validator -- amount fields', () => {
       validRemediationPayload({
         Phases: [{ Number: 1, Packages: [{ Action: 'A', UserCount: 4, SavingsEUR: 1234.56 }] }],
         ComplianceLane: [{ Action: 'CA', UserCount: 2, ComplianceCostEUR: 99.5 }],
+        Unplanned: [{ Tag: 'X', Users: 3, SavingsEUR: 7.4, ComplianceCostEUR: 0 }],
         Totals: { SavingsEUR: 1234.56, UserCount: 6, ComplianceCostEUR: 99.5 }
       })
     );

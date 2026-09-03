@@ -385,7 +385,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
 tests/                                   # 33 Pester test files, 7,071 tests
-  js/                                    # Node test suite for the two docx generators, 167 tests
+  js/                                    # Node test suite for the two docx generators, 171 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -465,7 +465,7 @@ Current: **v0.9.209** -- latest change below; the full history (214 entries) is 
 ### v0.9.209 -- The Node test suite for the two Word generators runs with the rest of the gate
 
 - **The Node tests now actually run.** The two Word-document generators -- the assessment
-  report and the remediation proposal -- have a 167-test Node suite covering their payload
+  report and the remediation proposal -- have a 171-test Node suite covering their payload
   validation, their pure helpers, and the text that really lands in the .docx. It had no
   tracked entry point: its only runner lived in a file that is not distributed, so a fresh
   checkout ran none of it and the local Pester run, the only gate this repo has, never saw
@@ -519,16 +519,18 @@ Current: **v0.9.209** -- latest change below; the full history (214 entries) is 
   it also meant an amount that was simply ABSENT from the payload reached the page as
   "EUR 0", with the run reporting success. That is the reverse of the rule this tool
   follows everywhere else: something unmeasured is not zero. The payload check now
-  refuses a plan whose package savings or user count, whose compliance-package cost, or
-  whose totals are missing or not a real number -- naming the exact field -- and writes
-  no document. A genuine zero still renders: a tenant with nothing recoverable is a
+  refuses a plan in which ANY package or total amount is missing or not a real number --
+  every work package's savings and user count, every compliance package's cost and user
+  count, every row of the unplanned appendix, and the run totals -- naming the exact
+  field, and writes no document. A genuine zero still renders: a tenant with nothing
+  recoverable is a
   legitimate result, and a run that reports one is not a failed run. Nothing the audit
   itself produces can trip the new check; it catches a broken hand-off, which is what it
   is there for.
 - **No assessment output moves**: no savings figure, tier, confidence or card text
   changes. Everything else in this release is test-side.
 - **Test coverage**: gated on 7071 tests across 33 Pester containers, measured against
-  the 7059 passing on the previous release. The Node suite is now 167 tests, up from the
+  the 7059 passing on the previous release. The Node suite is now 171 tests, up from the
   142 (of which 141 passed) it carried while it was untracked and unreviewed.
 
 ### v0.9.208 -- The Word deliverables render in the EASI document template

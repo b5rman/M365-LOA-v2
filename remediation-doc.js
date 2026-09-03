@@ -103,7 +103,8 @@ if (data === null || typeof data !== 'object' || Array.isArray(data)) {
       }
     }
 
-    // Amount fields must be present and finite. An ABSENT amount is a payload-shape
+    // Every package and total amount must be present and finite. An ABSENT amount is a
+    // payload-shape
     // defect, never a legitimate zero: num() below coerces anything unusable to 0 at
     // RENDER time, which is a NaN guard for arithmetic over figures the engine has
     // already produced -- it must not be the thing that decides what a missing figure
@@ -140,10 +141,23 @@ if (data === null || typeof data !== 'object' || Array.isArray(data)) {
     });
 
     asList(plan.ComplianceLane).forEach((pkg, i) => {
-      requireFinite(
-        pkg && pkg.ComplianceCostEUR,
-        `plan.ComplianceLane[${i}].ComplianceCostEUR`
-      );
+      const at = `plan.ComplianceLane[${i}]`;
+      requireFinite(pkg && pkg.ComplianceCostEUR, `${at}.ComplianceCostEUR`);
+      requireFinite(pkg && pkg.UserCount, `${at}.UserCount`);
+    });
+
+    // The Unplanned appendix exists so money that no package claimed still appears --
+    // "loud appendix, figures never vanish silently". An absent figure THERE is the
+    // same defect as anywhere else, and arguably the worst place for it: the section
+    // whose whole job is to stop amounts disappearing would have printed EUR 0.
+    // Engine: RemediationEngine.psm1:398 and :421 seed every entry with
+    // Users/SavingsEUR/ComplianceCostEUR before incrementing, so all three are always
+    // emitted (:721 projects them to PSCustomObjects).
+    asList(plan.Unplanned).forEach((row, i) => {
+      const at = `plan.Unplanned[${i}]`;
+      requireFinite(row && row.Users, `${at}.Users`);
+      requireFinite(row && row.SavingsEUR, `${at}.SavingsEUR`);
+      requireFinite(row && row.ComplianceCostEUR, `${at}.ComplianceCostEUR`);
     });
 
     // Guarded on the same shape test as above so a missing Totals reports once, not
