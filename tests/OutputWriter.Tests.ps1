@@ -975,6 +975,38 @@ Describe 'Run 20260903_135829 finding 2 -- the released Cloud PC seat books 150s
         $row.'Savings Breakdown' | Should -Be ''
     }
 
+    It 'REVIEW ROUND: a co-fired Tier-1 rec does not let the Tier-2 released hatch zero the row (Sol HIGH)' {
+        # The one reachable co-fire: 050 has no guest gate and 125-GuestReview fires Tier 1 on
+        # a licensed guest. Without the Tier-1 filter on the hatch carriers, the released
+        # card's exact-zero hatch replaced the row total and BOTH the guest figure and 150's
+        # Cloud PC figure vanished. A Tier-1 rec with Savings 0 takes the full-AnnualCost
+        # fallback (the D5 convention), so the row books the whole stack.
+        $guest = [Recommendation]::new()
+        $guest.Tag = 'GUEST_REVIEW'; $guest.Category = 'Guest Account Review'
+        $guest.Text = 'stand-in for 125s full-cost guest reclaim'
+        $guest.Savings = 0; $guest.Confidence = 'High'; $guest.Tier = 1; $guest.Priority = 125
+        $row = Build-UserRow -Context (New-R2Ctx) -Recommendations @((New-R2ReleasedRec), (New-R2CpcRec), $guest) `
+            -PrimaryCategory 'Guest Account Review' -SkuInventoryData (New-MinimalSkuInventoryData)
+        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $script:r2rStackAnnual `
+            -Because 'the Tier-1 guest reclaim supersedes the Tier-2 deltas; a Tier-2 hatch carrier must never arm the exact-zero replacement'
+        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Not -Be 0
+    }
+
+    It 'REVIEW ROUND CONTROL: a Tier-1 hatch carrier with a positive figure still replaces the row total (the existing 050 semantic)' {
+        # 050's booked E3 arm: Tier 1, hatch = its own delta. That figure, not the summed
+        # Tier-2 Cloud PC card, must reach the row -- proves the Tier-1 filter kept the hatch
+        # alive for its intended carrier.
+        $booked = New-R2ReleasedRec
+        $booked.Tier = 1; $booked.Priority = 50
+        $booked.Metadata.Remove('CpcSeatReleased')
+        $booked.Metadata['NoActRightsizeSave'] = [decimal]123.45
+        $booked.Savings = [decimal]123.45
+        $row = Build-UserRow -Context (New-R2Ctx) -Recommendations @($booked, (New-R2CpcRec)) `
+            -PrimaryCategory 'No Activity' -SkuInventoryData (New-MinimalSkuInventoryData)
+        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]123.45) `
+            -Because 'a Tier-1 carrier arms the hatch exactly as before the review-round filter'
+    }
+
     It 'MIRROR DRIFT GUARD: 050 really does stamp CpcSeatReleased and set Priority 151 on that arm' {
         # The two recs above are hand-built. Without this scan the whole Describe could keep
         # passing after 050 stopped emitting the shape it mirrors.

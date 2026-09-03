@@ -4325,6 +4325,16 @@ Describe 'Scenario evaluation -- 281-OverlappingLicense' {
         # keeps this honest instead of pinning a literal.
         $script:scenario281 | Should -Not -BeNullOrEmpty
         [int]$script:scenario281.Priority | Should -BeGreaterThan 278 -Because '278-BundleOpportunity is the last scenario that books money'
+        # Review round (Sol LOW): "above every money-booking scenario" is DERIVED, not
+        # enumerated. Every live DEFINITION numbered above this one must be on the informational
+        # allow-list; a money scenario placed above 281 would let this card carry its euros
+        # again, and a savings-0 scenario placed there must join the list deliberately.
+        # Rec-level priorities (030's 9999 ONBOARDING_WATCH) are not definitions.
+        $informationalAbove = @('PURVIEW_UNDERUTILIZED')
+        $above = @($script:allScenarios | Where-Object { [int]$_.Priority -gt [int]$script:scenario281.Priority } | ForEach-Object { $_.Tag } | Sort-Object -Unique)
+        $above.Count | Should -BeGreaterThan 0 -Because 'non-vacuity: 285-PurviewUnderutilized sits above 281 today'
+        ($above -join ',') | Should -Be (($informationalAbove | Sort-Object -Unique) -join ',') `
+            -Because 'only savings-0 informational definitions may sit above the overlap card'
         foreach ($moneyTag in @('CLOUD_PC', 'BUNDLE_OPPORTUNITY', 'ARBITRAGE', 'FRONTLINE', 'TEAMS_UNBUNDLING')) {
             $moneyScenario = @($script:allScenarios | Where-Object { $_.Tag -eq $moneyTag })
             # Non-vacuity: a renamed tag must fail here, not silently skip the comparison.
@@ -68772,6 +68782,12 @@ Describe 'Run 20260903_135829 finding 2 -- 050 releases a Cloud PC it cannot rig
         $cpc[0].Category   | Should -Be 'Dormant Cloud PC'
         $cpc[0].Tier       | Should -Be 2
         $cpc[0].Savings    | Should -Be $script:r2CpcAnnual -Because 'the figure is the Cloud PC annual cost, not the suite'
+
+        # Review round (Sol LOW): the row-level test in OutputWriter.Tests injects the primary
+        # the way the orchestrator does, so the 150-vs-151 winner is pinned HERE through the
+        # real selection the orchestrator calls (M365-LOA-v08.ps1:961), on the real chain.
+        [int]$na[0].Priority | Should -BeGreaterThan ([int]$cpc[0].Priority) -Because 'the released review must sit BELOW 150s card'
+        (Get-PrimaryCategory -Results $results) | Should -Be 'Dormant Cloud PC' -Because 'the Cloud PC card leads the row; the suite review is a secondary'
 
         # No prerequisite and no data-gap noise: the fixture supplies all three prerequisites
         # and a loaded Cloud PC usage report.
