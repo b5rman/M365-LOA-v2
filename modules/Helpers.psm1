@@ -1225,6 +1225,111 @@ function Test-HasHumanTeamsSignal {
     return ($TeamsCalls -gt 0 -or $TeamsPrivateMsg -gt 0 -or $TeamsMeetingsOrganized -gt 0)
 }
 
+function Test-HasHumanPbiSignal {
+    <#
+    .SYNOPSIS
+        True when the Power BI activity log recorded this account VIEWING or AUTHORING
+        content -- a human signal the non-interactive sign-in profiler cannot explain away.
+    .DESCRIPTION
+        Sibling of Test-HasHumanTeamsSignal for 030-NeverSignedIn.ps1 and 040-Dormant.ps1's
+        Automation-verdict arms (B5, run 20260903_100239). A Power BI Pro holder whose only
+        sign-in traffic is "Microsoft Authentication Broker, Power BI Service" profiles
+        EXACTLY like automation -- steady, a narrow app set, no registered device -- while
+        the activity log says a person opened reports through that broker (Viewer, 3 events,
+        Power BI Mobile). The verdict booked the whole licence at Tier 1 and 176 then
+        presence-deferred on the full-cost claim, so the seat was never assessed as the
+        viewer it is.
+
+        DIRECTION, stated because it is the opposite of a money gate's: this signal BLOCKS a
+        full-cost automation claim, so it FAILS CLOSED TO $false on absent data. 'Unmeasured'
+        (the class default: every -SkipPbiActivity run, and a truncated log where the
+        orchestrator leaves the defaults in place), 'None', 'Unknown' (events outside the
+        viewer/author vocabularies -- a service principal's refresh looks like that), a blank
+        or unparseable count, a zero count and a null context all read as "no human signal",
+        and the automation claim stands exactly as it does today. Absent data never blocks a
+        finding here; only a MEASURED view or authoring event does. The role is read
+        alongside the count on purpose: a row with events but an 'Unknown' role is real
+        traffic that nobody classified as a person, and a 'Viewer' role always comes with the
+        events that produced it (ConvertTo-PbiUserProfile), so the two agree by construction
+        and the count is the belt-and-braces half.
+    #>
+    param($Ctx)
+    if ($null -eq $Ctx) { return $false }
+    $role = ''
+    if ($Ctx.PSObject.Properties['PbiRole']) { $role = [string]$Ctx.PbiRole }
+    if ($role -notin @('Viewer', 'Author')) { return $false }
+    $raw = ''
+    if ($Ctx.PSObject.Properties['PbiEventCount']) { $raw = "$($Ctx.PbiEventCount)" }
+    if ([string]::IsNullOrWhiteSpace($raw)) { return $false }
+    $count = 0
+    if (-not [int]::TryParse($raw.Trim(), [ref]$count)) { return $false }
+    return ($count -gt 0)
+}
+
+function Get-HumanPbiSignalPhrase {
+    <#
+    .SYNOPSIS
+        The evidence phrase a card names when Test-HasHumanPbiSignal is true -- "3 Power BI
+        report views in the last 27 days" -- or '' when it is not.
+    .DESCRIPTION
+        One builder for both dormancy files, so the phrase cannot drift between 030 and 040
+        (the twin-drift class). Viewer and Author get different nouns because they are
+        different acts: a viewer opened reports, an author changed them. The window is the
+        REAL collected one (tenant.PbiActivityWindowDays, 178's idiom -- the log holds 28
+        days and the collector stays one day inside it, so a D90 run still read 27); when the
+        key is absent or unparseable the phrase says "in the collected Power BI activity
+        window" rather than inventing a day count. Count phrases go through
+        Get-LoaCountPhrase ("1 Power BI report view", never "1 views").
+    #>
+    param($Ctx, [hashtable]$Tenant)
+    if (-not (Test-HasHumanPbiSignal -Ctx $Ctx)) { return '' }
+    $count = [int]::Parse("$($Ctx.PbiEventCount)".Trim())
+    $window = 'in the collected Power BI activity window'
+    if ($null -ne $Tenant -and $Tenant.ContainsKey('PbiActivityWindowDays')) {
+        $days = 0
+        if ([int]::TryParse("$($Tenant.PbiActivityWindowDays)", [ref]$days) -and $days -ge 1) {
+            $window = "in the last $(Get-LoaCountPhrase -Count $days -Singular 'day' -Plural 'days')"
+        }
+    }
+    if ([string]$Ctx.PbiRole -eq 'Author') {
+        return "$(Get-LoaCountPhrase -Count $count -Singular 'Power BI authoring event' -Plural 'Power BI authoring events') $window"
+    }
+    return "$(Get-LoaCountPhrase -Count $count -Singular 'Power BI report view' -Plural 'Power BI report views') $window"
+}
+
+function Get-AutomationOverrideNote {
+    <#
+    .SYNOPSIS
+        The sentence(s) a non-automation card carries when the NI sign-in log read as
+        automation but the account also shows direct human evidence -- '' otherwise.
+    .DESCRIPTION
+        Extracted from 030-NeverSignedIn.ps1's $automationOverrideNote (B5) so 040-Dormant's
+        STALE_SIGNIN card can carry the same wording without a hand-mirrored copy. The Teams
+        sentence is that file's pre-existing text, byte for byte; the Power BI sentence is
+        new. Renders ONLY on an 'Automation' verdict with at least one human signal -- the
+        case where the card must say why the reading the evidence supports elsewhere is not
+        asserted here. Leads with the verdict's own evidence sentence (NiEvidence), then the
+        contradiction; every sentence is capitalised and period-terminated for the bullet
+        splitter. A Power BI flag passed true against a context that carries no measured
+        signal is dropped rather than rendered: the card must never name a view it cannot
+        count.
+    #>
+    param($Ctx, [hashtable]$Tenant, [bool]$HasHumanTeamsSignal = $false, [bool]$HasHumanPbiSignal = $false)
+    if ($null -eq $Ctx) { return '' }
+    if ([string]$Ctx.NiSignatureVerdict -ne 'Automation') { return '' }
+    $pbiPhrase = if ($HasHumanPbiSignal) { Get-HumanPbiSignalPhrase -Ctx $Ctx -Tenant $Tenant } else { '' }
+    $pbiLive = -not [string]::IsNullOrWhiteSpace($pbiPhrase)
+    if (-not $HasHumanTeamsSignal -and -not $pbiLive) { return '' }
+    $evidence = "$($Ctx.NiEvidence)".TrimStart()
+    $lead = if ([string]::IsNullOrWhiteSpace($evidence)) { '' } else { " $evidence" }
+    if ($HasHumanTeamsSignal) {
+        $note = "$lead However, this account also shows real Teams calls, private chats, or organized meetings during the workload reporting period -- a signal an automation or service account would not produce -- so the automation pattern is treated as inconclusive here rather than confirmed."
+        if ($pbiLive) { $note += " The Power BI activity log also records $pbiPhrase." }
+        return $note
+    }
+    return "$lead However, the Power BI activity log records $pbiPhrase -- a person opening or building reports, which an automation or service account would not do -- so the automation pattern is treated as inconclusive here rather than confirmed."
+}
+
 function Test-IdentityOnlyLicenseStack {
     <#
     .SYNOPSIS
@@ -5069,6 +5174,9 @@ Export-ModuleMember -Function @(
     'Get-TeamsContinuityForSwap',
     'Get-AppsForBusinessScaNote',
     'Test-HasHumanTeamsSignal',
+    'Test-HasHumanPbiSignal',
+    'Get-HumanPbiSignalPhrase',
+    'Get-AutomationOverrideNote',
     'Test-IdentityOnlyLicenseStack',
     'Get-CopilotActiveApps',
     'Get-TenantFamilyInfo',

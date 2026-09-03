@@ -15,9 +15,13 @@
 # Boundary with the two siblings, which own the SKU-shaped PPU questions:
 #   - 175 Path 3 (PPU + a standalone Pro -> drop the redundant Pro) is a SKU overlap, not
 #     activity, and stamps POWER_BI_PRO rather than the PPU, so a PPU + Pro co-hold reaches
-#     this file BY DESIGN: 175 says what the redundant Pro is worth, this says what the PPU
-#     itself is worth. The two figures are different euros on one seat and sum to the
-#     whole-stack answer.
+#     this file BY DESIGN. On ANY event the partition holds: 175 says what the redundant
+#     Pro is worth, this says what the PPU itself is worth, and the two figures are
+#     different euros on one seat. On ZERO events over a COMPLETE log (B4, run
+#     20260903_100239) 175 Path 3 stands down and THIS file prices the whole idle Power BI
+#     stack -- both licences are shelfware, and the two cards used to give opposite advice
+#     (drop the Pro / keep the Pro and drop the PPU), each booking half of a stack the
+#     account never used, this one asserting the Pro "covers content" nobody consumed.
 #   - 175 Path 2 (PPU + Pro from a suite -> the cheaper PPU add-on) DOES claim the PPU, but
 #     only PART of it: it books full-PPU-minus-add-on and leaves the add-on's own price on
 #     the seat. A verdict here can be the stronger answer -- on a zero-event log the WHOLE
@@ -241,14 +245,18 @@
         #     is missing -- so with the list present 240 books the Pro and this leg stands
         #     down, and without it this leg books and 240 does not. Exactly one claim either
         #     way; a test pins the catalogue really carries the list.
-        # Where any of them fails the leg drops out and the card keeps the add-on-only wording,
-        # which states that the Power BI Pro licence underneath stays. Under-commit, and true.
-        # The first term is the live one: 095's INACTIVE_ADDON stamps POWER_BI_PRO at full cost
-        # on a zero-activity Pro, which is exactly this population. The PBI_OVERLAP term is
-        # belt-and-braces in the sense 240:117 and 175:109-117 already use it -- 175 Path 3 is
-        # the only PBI_OVERLAP emitter that stamps the Pro, and it needs a FULL PPU spelling,
-        # which makes $isAddon178 false and this whole leg unreachable. Kept in case that data
-        # relationship drifts; the euros it guards are the same either way.
+        # Where any of them fails the leg drops out and the card keeps the PPU-only wording,
+        # which states that the Power BI Pro licence stays. Under-commit, and true.
+        # B4 widened the leg from the add-on spelling to EVERY standalone Pro on the
+        # shelfware verdict: a FULL PPU + standalone Pro seat with zero events on a complete
+        # log holds two idle licences, and 175 Path 3 now stands down on exactly that shape
+        # (175:53-70) so that this file can price both once, in one direction. The two claim
+        # terms below are both live on the full spelling since then: 095's INACTIVE_ADDON
+        # stamps POWER_BI_PRO at full cost on a zero-activity Pro (without the token), and
+        # the PBI_OVERLAP term catches 175 Path 3 wherever it DID fire -- a truncated log,
+        # where 175 keeps the SKU overlap and this file books nothing anyway, or a context
+        # whose completeness key is absent. Either way the Pro's euros are claimed exactly
+        # once.
         $proClaimedByPrior178 = ($ppuClaimedSkus178 -contains 'POWER_BI_PRO') -or ($partialClaimSkus178 -contains 'POWER_BI_PRO')
         $pbiProSuites178 = @()
         if ($null -ne $tenant -and $tenant.ContainsKey('SkuData') -and $tenant.SkuData -and $tenant.SkuData.ContainsKey('PbiProBearingSuites')) {
@@ -257,7 +265,7 @@
         $proSuiteCoHeld178 = $pbiProSuites178.Count -gt 0 -and @($held178 | Where-Object { $_ -in $pbiProSuites178 }).Count -gt 0
         # Shelfware only: the swap verdict leaves the Pro licence in place by construction, so
         # there is nothing there for this flag to decide.
-        $proLegBookable178 = $isAddon178 -and $proInSkuList178 -and -not $proClaimedByPrior178 -and -not $proSuiteCoHeld178
+        $proLegBookable178 = $proInSkuList178 -and -not $proClaimedByPrior178 -and -not $proSuiteCoHeld178
 
         # -- the two figures, each summed from priced legs only ----------------------------
         # A full removal of everything the shelfware card names. An unpriced leg contributes
@@ -343,11 +351,20 @@
             # "its <name> license" reads wrong for the add-on, whose catalogue name already
             # ends in "Add-On" -- an add-on is not a licence in its own right. Where a second
             # licence's euros are in the figure it is named here, once.
-            $consider178 = if ($coHold178) {
+            $consider178 = if ($coHold178 -and $proLegBookable178) {
+                " Consider whether its Power BI Pro license, its $ppuName178 license and the Premium Per User add-on are still needed."
+            }
+            elseif ($coHold178) {
                 " Consider whether its $ppuName178 license and the Premium Per User add-on are still needed."
             }
-            elseif ($proLegBookable178) {
+            elseif ($proLegBookable178 -and $isAddon178) {
                 " Consider whether its Power BI Pro license and the Premium Per User add-on are still needed."
+            }
+            elseif ($proLegBookable178) {
+                # B4: the full PPU + standalone Pro seat with no events -- both are shelfware,
+                # and the card says so in one direction instead of 175's "drop the Pro" beside
+                # this file's old "keep the Pro".
+                " Consider whether its Power BI Pro and Premium Per User licenses are still needed."
             }
             elseif ($isAddon178) {
                 " Consider whether its $ppuName178 is still needed."
@@ -359,8 +376,14 @@
             # stays either way -- so it states that instead, as a product fact rather than a
             # claim about what this account holds. Where the Pro is in the figure that fact is
             # no longer the alternative: the smaller step is to keep it and drop the add-on.
-            $alt178 = if ($proLegBookable178) {
+            $alt178 = if ($proLegBookable178 -and $isAddon178) {
                 " Removing only the Premium Per User add-on and keeping the Power BI Pro license underneath it is the smaller step."
+            }
+            elseif ($proLegBookable178 -and $coHold178) {
+                " Removing only the Premium Per User license and add-on and keeping the Power BI Pro license is the smaller step."
+            }
+            elseif ($proLegBookable178) {
+                " Removing only the Premium Per User license and keeping the Power BI Pro license is the smaller step."
             }
             elseif ($isAddon178) {
                 " The add-on only adds Premium Per User features on top of a Power BI Pro license, so removing it does not remove Power BI Pro."
@@ -380,15 +403,17 @@
             # says which one rather than printing a EUR 0.00 that reads as a free licence. The
             # sentence is capitalised: both dashboards split prose into bullets on
             # (?<=[.!?])\s+(?=[A-Z0-9]), so a lowercase-initial sentence is silently glued onto
-            # the previous bullet (the PR #107 class). At most two names can appear -- $coHold178
-            # and $proLegBookable178 are mutually exclusive by construction.
+            # the previous bullet (the PR #107 class). Up to three names can appear since B4
+            # ($coHold178 and $proLegBookable178 are no longer exclusive), joined as a list.
             $shelfGaps178 = @()
             if (-not $ppuPriced178) { $shelfGaps178 += $ppuName178 }
             if ($coHold178 -and -not $addonPriced178) { $shelfGaps178 += "the $addonName178" }
             if ($proLegBookable178 -and -not $proPriced178) { $shelfGaps178 += 'Power BI Pro' }
             $shelfGapNote178 = ''
             if ($shelfGaps178.Count -gt 0) {
-                $gapList178 = $shelfGaps178 -join ' and '
+                $gapList178 = if ($shelfGaps178.Count -le 2) { $shelfGaps178 -join ' and ' } else {
+                    (@($shelfGaps178[0..($shelfGaps178.Count - 2)]) -join ', ') + ' and ' + $shelfGaps178[-1]
+                }
                 $gapLead178 = $gapList178.Substring(0, 1).ToUpperInvariant() + $gapList178.Substring(1)
                 $gapVerb178 = if ($shelfGaps178.Count -eq 1) { 'is' } else { 'are' }
                 $gapTail178 = if ($shelfGaps178.Count -eq 1) { 'that cost is' } else { 'those costs are' }

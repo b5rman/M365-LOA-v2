@@ -338,7 +338,11 @@ Describe 'Assessment-text budget ratchet (PR S6)' {
             # phantom hit (the raw token's own quote characters were counted as tokens).
             '265-F3ToF1Downgrade.ps1'       = 1
             '020-SharedMailbox.ps1'         = 1
-            '030-NeverSignedIn.ps1'         = 1
+            # 030 dropped off the list in B5 (run 20260903_100239): its one residual was the
+            # Teams-signal override sentence, which now lives in Helpers'
+            # Get-AutomationOverrideNote (shared with 040) -- the sentence itself is unchanged
+            # in length; the ratchet scans scenarios/ literals only, so this is a relocation,
+            # recorded as such rather than claimed as a compaction.
             '095-Shelfware.ps1'             = 1
             # 110's single residual = the BF-030 disclosure sentence (110:241, 47 static
             # tokens) -- DELIBERATE, its shape is load-bearing (worded to fit all five

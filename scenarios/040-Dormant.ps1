@@ -91,6 +91,19 @@
         # -- full-cost DORMANT/pattern-matched AUTOMATION_ACCOUNT, bypassing this guard
         # entirely instead of reaching the STALE_SIGNIN path it was meant to redirect to.
         if ($hasHumanTeamsSignal) { $hasInteractiveActivityExclReads = $true }
+        # B5 (run 20260903_100239): the Power BI activity log is the third human signal. A
+        # Power BI Pro holder whose only sign-in traffic is the Authentication Broker and the
+        # Power BI service profiles exactly like automation (steady, two apps, no registered
+        # device), while the activity log says a person opened reports through that broker
+        # (Viewer, 3 events, Power BI Mobile on the reference seat). Folded into the SAME flag
+        # as the Teams and PSTN signals, for the same reason: gating only the verdict arm
+        # below would leave $noHumanInteraction true and hand the seat to the NI-recency
+        # AUTOMATION_ACCOUNT branch (:526) -- the arm that actually booked the reference
+        # seat at full AnnualCost -- or to the generic DORMANT rec. Test-HasHumanPbiSignal
+        # fails CLOSED to $false on unmeasured data ('Unmeasured'/'None'/'Unknown', a blank
+        # count), so a seat the log never measured books exactly as it did before.
+        $hasHumanPbiSignal = Test-HasHumanPbiSignal -Ctx $ctx
+        if ($hasHumanPbiSignal) { $hasInteractiveActivityExclReads = $true }
         # BF-PSTN: a desk phone or reception line places and receives real PSTN calls and
         # generates NO interactive sign-in at all, so the sign-in log reads it as dormant.
         # Run 20260831_081535 booked EUR 588.48 to convert/remove exactly such a mailbox
@@ -268,6 +281,10 @@
             # reception line can be routed into this branch by PSTN activity ALONE, so the
             # card must be able to name it rather than assert activity it never identifies.
             if ($hasLivePstn040) { [void]$activityDetails.Add("PSTN call activity ($(Get-LoaCountPhrase -Count ([int]$pstn040.CallCount) -Singular 'call' -Plural 'calls') recorded)") }
+            # B5: the Power BI signal routes an account into this branch too, and for a
+            # report-only viewer it is the ONLY signal it has, so the card names it (the
+            # shared phrase builder, so 030's list reads the same way).
+            if ($hasHumanPbiSignal) { [void]$activityDetails.Add((Get-HumanPbiSignalPhrase -Ctx $ctx -Tenant $tenant)) }
             # BF-073: same reasoning one line up -- mail reads are now one of the signals that
             # routes an account into this branch, and they can be the only one it has, so the
             # card must be able to name them rather than assert activity it never identifies.
@@ -296,7 +313,11 @@
             # reached this branch at all; the fold newly routes it here, and this arm books
             # full AnnualCost at Tier 1 for a non-admin. Without this conjunct the fix would
             # simply rebook the seat it just released, under a different tag.
-            if ($ctx.NiSignatureVerdict -eq 'Automation' -and -not $hasHumanTeamsSignal -and -not $hasMailReads040 -and -not $hasLivePstn040) {
+            # B5: -not $hasHumanPbiSignal has the same standing as the Teams term -- a person
+            # opening reports is direct evidence the automation verdict cannot explain away,
+            # and without it the fold above would route the seat here and this arm would
+            # rebook it at Tier 1 under the verdict's own wording.
+            if ($ctx.NiSignatureVerdict -eq 'Automation' -and -not $hasHumanTeamsSignal -and -not $hasMailReads040 -and -not $hasLivePstn040 -and -not $hasHumanPbiSignal) {
                 # NI sign-in log evidence says this "working" account is a machine, not a
                 # human riding background token refreshes -- the exact real-tenant case
                 # STALE_SIGNIN was built to describe (interactive-quiet but workload-active)
@@ -357,18 +378,19 @@
                 $staleNiNote = if ($ctx.LastNonInteractiveSignIn -and $ctx.LastNonInteractiveSignIn -ne '') {
                     " Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($(Get-LoaCountPhrase -Count $ctx.DaysSinceNonInteractive -Singular 'day') ago) -- background token refreshes keep this account working."
                 } else { "" }
-                # BF-043: an $automationOverrideNote used to be built here, for the case where
-                # the NI log read as automation but the account also showed a human Teams signal.
-                # It could never render. Its condition required $hasHumanTeamsSignal, which is the
-                # FIRST disjunct of $clearlyActive (:244), and :271 adds this rec only when
-                # -not $clearlyActive -- so the exact input that filled the note also guaranteed
-                # the card was discarded. (Dead twice over, in fact: :198 routes an Automation
-                # verdict WITHOUT a human Teams signal to AUTOMATION_ACCOUNT, so this branch is
-                # only reachable with that signal present.) PR #111 created the situation and
-                # flagged it for removal on the next 040 touch; deleting it changes no output.
-                # NOTE: 030-NeverSignedIn.ps1 has a LIVE variable of the same name -- its branch
-                # has no $clearlyActive gate and its text IS pinned by a test. Never sweep both.
-                $rec.Text       = "No interactive sign-in for $daysSinceSignIn days -- yet M365 workload activity was detected in the last $rpDays days$activityStr.$wlSummary$staleNiNote Review whether sign-in hygiene needs attention before considering any license changes."
+                # BF-043 removed a Teams-only $automationOverrideNote here as dead code: the Teams
+                # signal is the FIRST disjunct of $clearlyActive below, so the exact input that
+                # filled the note also discarded the card. B5 brings the note back through the
+                # shared Get-AutomationOverrideNote (030's own wording, one builder for both
+                # files), and this time it CAN render: the Power BI signal is deliberately NOT
+                # in $clearlyActive -- a handful of report views does not make a user "clearly
+                # active" on the tool's own Low bars -- so a Pro-only viewer whose NI log read as
+                # automation lands on THIS card, and the card must say why the automation
+                # reading the same evidence supports elsewhere is not asserted here. The Teams
+                # flag is passed too so the helper sees the whole picture; with it true the
+                # card is still discarded, exactly as BF-043 recorded.
+                $automationOverrideNote040 = Get-AutomationOverrideNote -Ctx $ctx -Tenant $tenant -HasHumanTeamsSignal $hasHumanTeamsSignal -HasHumanPbiSignal $hasHumanPbiSignal
+                $rec.Text       = "No interactive sign-in for $daysSinceSignIn days -- yet M365 workload activity was detected in the last $rpDays days$activityStr.$wlSummary$staleNiNote$automationOverrideNote040 Review whether sign-in hygiene needs attention before considering any license changes."
                 $rec.Savings    = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier       = 2

@@ -2,7 +2,8 @@
 # Source: M365-LOA.ps1 lines 5126-5142
 # Four paths: (1) Pro + tenant has Premium Capacity -> review creator vs consumer
 #             (2) PPU standalone + Pro via suite -> swap to cheaper PPU Add-On
-#             (3) PPU + Pro overlap -> remove redundant Pro
+#             (3) PPU + Pro overlap -> remove redundant Pro (stands down on a zero-event
+#                 complete activity log -- 178 prices both licences there, B4)
 #             (4) PPU + tenant has capacity -> review workspace types (savings=0)
 @{
     Tag = 'PBI_REVIEW'; Category = 'Power BI Review'; Tier = 2; Confidence = 'Review'; Priority = 175
@@ -49,6 +50,29 @@
         # OVERLAPS (PPU beside a suite-supplied Pro, PPU beside a standalone Pro), which
         # no activity reading answers. Path 4 stands down too since B1 (see its own note).
         $pbiActivityMeasured175 = $tenant -and $tenant.ContainsKey('AvailableData') -and (@($tenant.AvailableData) -contains 'PbiActivityData')
+        # B4 (run 20260903_100239): on a PPU + standalone-Pro seat with ZERO events on a
+        # COMPLETE log, Path 3 stands down and 178 owns the seat. Both licences are shelfware
+        # there, and the two cards were giving opposite advice -- this one "PPU is a superset,
+        # drop the Pro", 178's "you already hold Pro, drop the PPU" -- each booking half of a
+        # stack neither had any evidence the account used. 178 prices BOTH on that shape now.
+        # Stand-down BY PREDICATE, not by prior claim: 178 runs at Priority 178, AFTER this
+        # file, so a claim-based defer is impossible in this direction. The predicate is the
+        # exact zero-event test 178 applies (profile absent from the log, or EventCount 0),
+        # plus completeness: a truncated log books nothing in 178, so on that shape Path 3
+        # keeps the SKU overlap -- an unmeasured zero must not delete a finding. On ANY event
+        # today's partition stands: Path 3 books the redundant Pro, 178 books the PPU delta.
+        $pbiZeroEventsComplete175 = $false
+        if ($pbiActivityMeasured175) {
+            $pbiComplete175 = $tenant.ContainsKey('PbiActivityComplete') -and ($tenant.PbiActivityComplete -eq $true)
+            $pbiEvents175 = 0
+            if ($tenant.ContainsKey('PbiActivityProfile') -and $tenant.PbiActivityProfile -and $tenant.PbiActivityProfile.ContainsKey($ctx.UPN)) {
+                $pbiEntry175 = $tenant.PbiActivityProfile[$ctx.UPN]
+                if ($null -ne $pbiEntry175 -and $pbiEntry175.ContainsKey('EventCount') -and $null -ne $pbiEntry175['EventCount']) {
+                    $pbiEvents175 = [int]$pbiEntry175['EventCount']
+                }
+            }
+            $pbiZeroEventsComplete175 = $pbiComplete175 -and ($pbiEvents175 -le 0)
+        }
         if ($hasPbiPro -and $hasPbiPremiumCapacity -and -not $pbiActivityMeasured175) {
             $pbiProCost = [math]::Round((Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2)
             $rec = [Recommendation]::new()
@@ -115,7 +139,8 @@
         # claimed here are the Pro's, not the PPU's, so guard the Pro SKU explicitly
         # in case that data relationship ever drifts.
         $_proClaimedByDup = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'INACTIVE_ADDON', 'NON_HUMAN_ADDON', 'NON_HUMAN_PREMIUM') -Sku 'POWER_BI_PRO'
-        if ($hasPbiPPU -and $hasPbiPro -and -not $_proClaimedByDup -and -not $_ppuClaimedByShelfware) {
+        # -not $pbiZeroEventsComplete175: B4, see the predicate's own note above.
+        if ($hasPbiPPU -and $hasPbiPro -and -not $_proClaimedByDup -and -not $_ppuClaimedByShelfware -and -not $pbiZeroEventsComplete175) {
             $pbiProCost = [math]::Round((Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2)
             $rec = [Recommendation]::new()
             $rec.Tag = 'PBI_OVERLAP'
