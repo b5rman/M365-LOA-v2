@@ -8161,7 +8161,52 @@ Describe 'Test-FullCostRemovalClaimed learns the shared-mailbox conversion claim
     It 'STALE_SIGNIN stays excluded' {
         Test-FullCostRemovalClaimed @{ 'STALE_SIGNIN' = @([PSCustomObject]@{ Savings = [decimal]100 }) } | Should -BeFalse
     }
-    It 'SOURCE PIN: only 090 and 260 ask for the stamp-aware reading' {
+    It 'SOURCE PIN: no scenario tests SHARED_MBX_CANDIDATE by bare presence outside the named allow-list' {
+        # The bug this catches is the one 256-ExoOnlyDowngrade had: a bare
+        # ContainsKey('SHARED_MBX_CANDIDATE') that BOOKS money, so a hedged conversion --
+        # which claims nothing -- silenced a real finding. Any file that reasons about the
+        # candidate must go through Test-SharedMbxConversionClaimed, which forces the author
+        # to choose a reading, EXCEPT the two below.
+        #
+        # THE ALLOW-LIST, each with the reason it is safe presence-based:
+        #   130-LegacyServiceAccount -- its POP3/IMAP legacy-auth gate cannot be satisfied by
+        #     a receive-only dormant mailbox, so the two populations do not meet.
+        #   140-SecurityGap -- books no Savings at all (it prices ComplianceCost), so there
+        #     is no figure for a hedged conversion to suppress.
+        $allowed = @('130-LegacyServiceAccount.ps1', '140-SecurityGap.ps1')
+        $scenDir = Join-Path $PSScriptRoot '..\scenarios'
+        $files = @(Get-ChildItem -LiteralPath $scenDir -Filter '*.ps1')
+        $files.Count | Should -BeGreaterThan 60 -Because 'non-vacuity: a scan over an empty directory would pass while proving nothing'
+
+        $offenders = @()
+        foreach ($f in $files) {
+            if ($f.Name -in $allowed) { continue }
+            $raw = Get-Content -LiteralPath $f.FullName -Raw
+            if ($raw -notmatch 'SHARED_MBX_CANDIDATE') { continue }
+            # PRODUCERS are skipped structurally, not by name: a file that ASSIGNS the tag
+            # emits the claim rather than reasoning about someone else's, and a future
+            # producer should not need an allow-list edit. 030 and 040 are today's two.
+            if ($raw -match "Tag\s*=\s*'SHARED_MBX_CANDIDATE'") { continue }
+            # Strip full-line comments: the tag is discussed in prose all over the repo.
+            $code = ($raw -split "`n" | Where-Object { $_ -notmatch '^\s*#' }) -join "`n"
+            if ($code -match "SHARED_MBX_CANDIDATE") {
+                if ($code -notmatch 'Test-SharedMbxConversionClaimed') {
+                    $offenders += $f.Name
+                }
+            }
+        }
+        ($offenders -join ', ') | Should -BeNullOrEmpty `
+            -Because 'a scenario reasoning about the conversion claim must pick a reading through the helper, or be named in the allow-list above with its reason'
+
+        # And the allow-list itself must stay honest: both entries must really still be
+        # presence-based, or they are stale exemptions hiding a real consumer.
+        foreach ($a in $allowed) {
+            $raw = Get-Content -LiteralPath (Join-Path $scenDir $a) -Raw
+            $raw | Should -Match 'SHARED_MBX_CANDIDATE' -Because "$a is exempted for a reason that assumes it still mentions the tag"
+        }
+    }
+
+    It 'SOURCE PIN: only 090, 256 and 260 ask for the stamp-aware reading' {
         # A defer added elsewhere with -IncludeHedged would silently reopen the finding this
         # round fixed, and no behavioural test on a BOOKED seat would notice.
         $scenDir = Join-Path $PSScriptRoot '..\scenarios'
@@ -8169,6 +8214,6 @@ Describe 'Test-FullCostRemovalClaimed learns the shared-mailbox conversion claim
             (Get-Content -LiteralPath $_.FullName -Raw) -match 'Test-SharedMbxConversionClaimed[^\r\n]*-IncludeHedged'
         } | ForEach-Object { $_.Name } | Sort-Object)
         $withSwitch | Should -Not -BeNullOrEmpty -Because 'non-vacuity: a scan that matched nothing would pass while proving nothing'
-        $withSwitch | Should -Be @('090-TeamsUnbundling.ps1', '260-BizPremiumSecurityWaste.ps1')
+        $withSwitch | Should -Be @('090-TeamsUnbundling.ps1', '256-ExoOnlyDowngrade.ps1', '260-BizPremiumSecurityWaste.ps1')
     }
 }

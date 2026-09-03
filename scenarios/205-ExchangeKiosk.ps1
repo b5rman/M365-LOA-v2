@@ -50,6 +50,26 @@
         # consolidation onto the single source of truth.
         if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE','DUPLICATE_REVIEW') -Sku 'EXCHANGESTANDARD') { return $null }
 
+        # A Kiosk downgrade is for a mailbox whose owner reads mail in the BROWSER. A
+        # mailbox with no measured email at all is not "OWA-only usage", it is no usage --
+        # and 275-StandaloneExoShelfware owns that seat, recommending the plan be removed
+        # rather than shrunk.
+        #
+        # ROOT-CAUSE FIX for the pair the reworked matrix guard surfaced (2026-09-03): on a
+        # non-guest zero-email web-only EXCHANGESTANDARD holder, this card booked EUR 21.24
+        # to downgrade the very plan 275 booked EUR 42.00 to remove, so the savings
+        # breakdown carried EUR 63.24 of slices against an EUR 42.00 licence and the two
+        # cards contradicted each other. It could not be fixed with a defer in either
+        # direction: 205 runs at Priority 205 and 275 at 275, so this scenario cannot see
+        # 275's claim, and a defer inside 275 would make the STRONGER card (remove the
+        # whole plan) stand down in favour of the weaker one (shrink it). The honest fix is
+        # this gate -- the downgrade premise was never true on a zero-email mailbox.
+        #
+        # EmailRead is read as well as EmailTotal because EmailTotal is send+receive and
+        # deliberately excludes reads (275 checks both for the same reason): a mailbox that
+        # is only ever READ is exactly the OWA-only shape this scenario is for.
+        if (-not ($ctx.EmailTotal -gt 0 -or $ctx.EmailRead -gt 0)) { return $null }
+
         if ($ctx.UsesOutlookDesktop) { return $null }
         $usesEmailMobile = ($ctx.EmailClientsStr -match 'Outlook Mobile|Other Mobile')
         if ($usesEmailMobile) { return $null }

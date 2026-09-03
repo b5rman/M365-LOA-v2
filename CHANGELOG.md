@@ -11,11 +11,12 @@ Pester test count the change was gated on. The current release is summarised in
 - **A booked shared-mailbox conversion now stands down every downgrade and swap on the
   seat.** A receive-only mailbox already booked for conversion to an unlicensed shared
   mailbox -- which takes the license away entirely -- was still being offered a cheaper plan
-  for that same license by eleven other card types: the E3-to-E1 downgrade, the
-  duplicate-license reclaim, the idle add-on reclaim, the E5 voice swap, the audio
-  conferencing swap, the Entra ID P2 downgrade, the calling-plan reclaim, the bundle
-  consolidation, the cross-family arbitrage downgrades, the bundle opportunity and the
-  redundant archive add-on. On a Microsoft 365 E3 seat costing EUR 476.04 a year the
+  for that same license: the E3-to-E1 downgrade, the duplicate-license reclaim, the idle
+  add-on reclaim, the E5 voice swap, the audio conferencing swap, the Entra ID P2
+  downgrade, the calling-plan reclaim, the bundle consolidation, the cross-family arbitrage
+  downgrades, the bundle opportunity, the standalone Exchange swap and the redundant
+  archive add-on. Twelve of the checks now name that claim directly and a further 23
+  inherit it through the shared removal-claim check. On a Microsoft 365 E3 seat costing EUR 476.04 a year the
   conversion booked the whole license and the E1 downgrade added EUR 371.64 beside it. The
   previous release closed two of these cards; a sweep of every seat shape against every
   license stack found the rest. Only a conversion the report can actually cost takes those
@@ -41,8 +42,8 @@ Pester test count the change was gated on. The current release is summarised in
   right-sizing a guest's license -- proposing a cheaper plan -- while the guest review on
   the same row said the guest should not hold a paid license at all, and the right-size
   figure replaced the row total, so the weaker of the two claims won the row. Licensed
-  guests now go to the guest review, and fifteen card types that run after it stand down when
-  it books a figure: the Business Standard and Business Premium downgrades, both
+  guests now go to the guest review, and the fourteen checks that run after it stand down
+  when it books a figure: the Business Standard and Business Premium downgrades, both
   cross-family arbitrage routes, the Entra ID P2 downgrade, the redundant archive add-on,
   E3-to-E1, F3-to-F1, the E5 voice and audio conferencing swaps, the bundle opportunity, the
   idle Cloud PC assessment, the standalone Exchange reclaim, the Exchange Kiosk downgrade
@@ -64,6 +65,19 @@ Pester test count the change was gated on. The current release is summarised in
   quotes an Entra ID P1 purchase (EUR 76.92 a year on a standalone Exchange seat). The gap
   itself is still reported, with the existing sentence explaining that removing the account
   from the policy is the realistic step for a license being reclaimed.
+- **A mailbox with no email at all is no longer offered a smaller mailbox plan.** The
+  Exchange Kiosk downgrade is for someone who reads their mail in the browser, and it was
+  also firing where the reports showed no email activity whatsoever -- alongside the card
+  that recommends removing the same Exchange plan outright, so one seat carried both
+  "shrink this plan" and "remove this plan" and the savings breakdown listed both figures.
+  No email is not browser-only use, so the downgrade no longer applies there and the
+  removal card stands alone. The Kiosk figure disappears from those seats; the total for
+  the account is unchanged, because the removal already superseded it. A mailbox with any
+  send, receive or read activity is unaffected.
+- **The switch to a standalone Exchange plan is withheld on an unresolved phone line, like
+  the no-Teams switch.** That swap removes Teams, so where an account holds a phone license
+  and the call records were never collected it now stands down for the stated reason rather
+  than by accident -- the same treatment the no-Teams switch already had.
 - **What deliberately did not change.** The guest review still nets findings raised BEFORE
   it out of its own figure and names the excluded license on the card, so the frontline
   downgrade, the duplicate reclaim, the idle add-on reclaim, the no-Teams switch, the

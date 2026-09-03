@@ -72,8 +72,8 @@
         # the list above names, so a receive-only mailbox whose conversion is booked
         # (Tier 2, MDO-netted) was ALSO offered this scenario's no-Teams swap -- two Tier-2
         # cards summed on one seat (242.28 against a 229.20 stack) with incompatible advice.
-        # STAMP-aware via -IncludeHedged, not savings-aware (adversarial review): the
-        # archive-/oversize-BLOCKED
+        # STAMP-aware via -IncludeHedged, not savings-aware (adversarial review):
+        # the archive-/oversize-BLOCKED
         # candidate keeps the licence, and there this swap is the live alternative -- but a
         # HEDGED candidate (040/030's PSTN-unmeasured hedge zeroes the figure while the
         # conversion stays the advice) also books 0, and booking the swap beside it put a
