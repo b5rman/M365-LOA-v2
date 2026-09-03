@@ -417,6 +417,42 @@ Describe 'Orchestrator wiring -- Power BI activity collection (Task 3)' {
         $pbiDefaultBlock.Value | Should -Not -Match 'PbiActivityDaysRead\s*=\s*\[int\]'
         $tenantBlock.Value | Should -Not -Match 'PbiActivityDaysRead\s*=\s*0\b'
     }
+
+    It 'Threads PbiDatasetMap and PbiWorkspaceMapComplete into the TenantContext and seeds both in the default hashtable (PR C)' {
+        # Same two-block discipline as the DaysRead guard above: scoped to the block each
+        # form must live in, so moving or deleting one assignment cannot pass on the other.
+        $pbiDefaultBlock = [regex]::Match($script:orchestratorSource, '(?ms)^\$PbiData\s*=\s*@\{.*?^\}')
+        $pbiDefaultBlock.Success | Should -BeTrue
+        $tenantBlock = [regex]::Match($script:orchestratorSource, '(?ms)^\$TenantContext\s*=\s*@\{.*?^\}')
+        $tenantBlock.Success | Should -BeTrue
+
+        # The dataset map rides the same bare read as PbiWorkspaceMap (both always carry the key).
+        $tenantBlock.Value | Should -Match 'PbiDatasetMap\s*=\s*\$PbiData\.DatasetMap'
+        $tenantBlock.Value | Should -Match 'PbiWorkspaceMap\s*=\s*\$PbiData\.WorkspaceMap'
+        # The completeness flag follows the PbiActivityComplete "-ne $false" idiom exactly.
+        $tenantBlock.Value | Should -Match 'PbiWorkspaceMapComplete\s*=\s*\(\$PbiData\.WorkspaceMapComplete\s+-ne\s+\$false\)'
+        # A -SkipPbiActivity run hands the default hashtable on: an absent key there would
+        # reach 176 as unmeasured (DatasetMap) or as "not complete" (WorkspaceMapComplete).
+        $pbiDefaultBlock.Value | Should -Match 'DatasetMap\s*=\s*@\{\}'
+        $pbiDefaultBlock.Value | Should -Match 'WorkspaceMapComplete\s*=\s*\$true'
+    }
+
+    It 'PbiWorkspaceMapComplete evaluates $false on a truncated list, $true otherwise, and $true when the key is absent (property-guarded)' {
+        # The EXACT expression is lifted out of the source and evaluated, so a "-eq $true"
+        # rewrite (absent key -> false -> 176 could never lift to High on an old collector)
+        # fails here rather than in a live run.
+        $tenantBlock = [regex]::Match($script:orchestratorSource, '(?ms)^\$TenantContext\s*=\s*@\{.*?^\}')
+        $m = [regex]::Match($tenantBlock.Value, 'PbiWorkspaceMapComplete\s*=\s*(\(\$PbiData\.WorkspaceMapComplete[^\r\n]*\))')
+        $m.Success | Should -BeTrue
+        $expr = $m.Groups[1].Value
+        foreach ($case in @(
+                @{ Data = @{ WorkspaceMapComplete = $false }; Expect = $false },
+                @{ Data = @{ WorkspaceMapComplete = $true };  Expect = $true },
+                @{ Data = @{};                                Expect = $true })) {
+            $PbiData = $case.Data
+            (Invoke-Expression $expr) | Should -Be $case.Expect
+        }
+    }
 }
 
 Describe 'M365-LOA-v08.ps1 -KeepHashedUPNs CLI switch (v0.7->v0.8 regression, #7)' {
@@ -1465,5 +1501,43 @@ $out['NotLoaded']        = Invoke-PbiBlock -upn 'present@c.com' -TenantContext (
         $ow = Get-Content "$PSScriptRoot\..\modules\OutputWriter.psm1" -Raw
         $ow | Should -Match "'None' with an event count of 0 means the activity log was read END TO"
         $ow | Should -Match 'PbiActivityComplete'
+    }
+}
+
+Describe 'PR C (C3) -- the Power BI capacity-trade count and state are wired into BOTH summary surfaces' {
+    # Source-scan pin, the Purview wiring idiom above. Without the orchestrator wiring the row
+    # is dead code on every live run: 176 stamps the facts, nobody counts them, both summary
+    # functions keep their -1 defaults and the row never renders.
+    BeforeAll {
+        $script:c3OrchSrc = Get-Content -LiteralPath "$PSScriptRoot/../M365-LOA-v08.ps1" -Raw
+    }
+
+    It 'passes both into Build-ExecutiveSummary AND Export-OptimizationSummaryText' {
+        foreach ($p in @('PbiCapacityCandidateCount', 'PbiQualifyingCapacityState')) {
+            ([regex]::Matches($script:c3OrchSrc, '-' + $p + '\s')).Count |
+                Should -Be 2 -Because "-$p must feed Build-ExecutiveSummary AND Export-OptimizationSummaryText"
+        }
+        $script:c3OrchSrc | Should -Match '-PbiCapacityCandidateCount \$_pbiCapacityCandidates'
+        $script:c3OrchSrc | Should -Match '-PbiQualifyingCapacityState \$_pbiCapacityState'
+    }
+
+    It 'both start at the -1 unmeasured sentinel and move off it only under PbiActivityLoaded' {
+        $script:c3OrchSrc | Should -Match '\$_pbiCapacityCandidates\s*=\s*-1'
+        $script:c3OrchSrc | Should -Match '\$_pbiCapacityState\s*=\s*-1'
+        # The measured 0 and the tri-state read sit inside the SAME loaded gate, so an
+        # uncollected log can never read as "measured none".
+        $script:c3OrchSrc | Should -Match 'if \(\$TenantContext\.PbiActivityLoaded\)\s*\{\s*\$_pbiCapacityCandidates\s*=\s*0\s*\$_pbiCapacityState\s*=\s*if \(\$TenantContext\.HasQualifyingPbiCapacity -eq \$true\)\s*\{\s*1\s*\}\s*else\s*\{\s*0\s*\}'
+    }
+
+    It 'counts a NotOnCapacity or DatasetNotOnCapacity blocker on a COMPLETE log only, inside the per-user loop after Invoke-Scenarios' {
+        $script:c3OrchSrc | Should -Match "-in @\('NotOnCapacity', 'DatasetNotOnCapacity'\)" -Because 'a model on shared capacity behind a report on qualifying capacity is the same content-placement trade'
+        $script:c3OrchSrc | Should -Match "PbiLogComplete'\]\s*-eq\s*\`$true"
+        $script:c3OrchSrc | Should -Match '\$_pbiMeta -is \[hashtable\]' -Because 'every Metadata read is property-guarded'
+        $loopIdx  = $script:c3OrchSrc.IndexOf('$recommendations = Invoke-Scenarios')
+        $countIdx = $script:c3OrchSrc.IndexOf("-in @('NotOnCapacity', 'DatasetNotOnCapacity')")
+        $rowIdx   = $script:c3OrchSrc.IndexOf('$row = Build-UserRow')
+        $loopIdx | Should -BeGreaterThan 0
+        $countIdx | Should -BeGreaterThan $loopIdx -Because 'the recs exist only after Invoke-Scenarios'
+        $countIdx | Should -BeLessThan $rowIdx -Because 'the count runs inside the same per-user try block'
     }
 }

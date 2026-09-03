@@ -11,9 +11,22 @@
 # consume content only from a workspace backed by Premium P* or Fabric F64+ capacity. So a
 # view-only user whose entire view set sits on such capacity is a Pro reclaim candidate,
 # while an author -- or a viewer who touches one shared/Pro/PPU/trial/small-F workspace --
-# is not. Free consumption also needs the report's SEMANTIC MODEL on that capacity, which
-# the activity log does not report, so PBI_VIEWER_FREE is Confidence Medium and names the
-# condition on the card rather than claiming it was checked.
+# is not. Free consumption also needs each report's SEMANTIC MODEL on that capacity (Learn,
+# end-user-license / service-share-dashboards). Since PR C the collector resolves the model
+# behind every viewed report (admin/groups?$expand=datasets -> tenant.PbiDatasetMap) and
+# Resolve-PbiViewerEligibility answers in THREE states, which this file renders as three:
+#   - confirmed: every viewed model sits on qualifying capacity AND the workspace inventory
+#     was read in full (tenant.PbiWorkspaceMapComplete) -> Confidence High, the card states
+#     the model check as done;
+#   - unconfirmed: some viewed item could not be traced to a model on that capacity (a
+#     dashboard view records no model; a model the map cannot place) -> Medium, the card
+#     names how many and asks the reader to confirm them;
+#   - blocked: a viewed model sits in a PPU workspace, or on a trial, an inactive or a
+#     shared capacity -> PBI_VIEWER_BLOCKED naming the MODEL's workspace and the measured
+#     cause (DatasetPpu / DatasetTrial / DatasetInactiveCapacity / DatasetNotOnCapacity).
+# Confidence is EVIDENCE STRENGTH: High only where every viewed item resolved, and never on a
+# truncated log (the model check is one more absence claim, and cannot lift a verdict whose
+# role and workspace set were themselves read from a partial page set).
 #
 # Boundary with the two siblings, all three keyed on the same POWER_BI_PRO euros:
 #   - 240 (Priority 240) owns a Pro held next to an E5-family suite that already bundles it.
@@ -29,7 +42,9 @@
 # the misread the clamp exists to prevent.
 #
 # Money contract: PBI_VIEWER_FREE and PBI_SHELFWARE on a COMPLETE log book Pro's annual list
-# price. NEITHER books anything on a TRUNCATED log -- presence survives partial pages,
+# price -- the same figure whether the model check came back confirmed (High) or unconfirmed
+# (Medium); the three model states move CONFIDENCE and wording, never the amount.
+# NEITHER books anything on a TRUNCATED log -- presence survives partial pages,
 # absence does not, and BOTH verdicts are absence claims. Shelfware is the obvious one (no
 # events at all), but a viewer verdict is an absence claim twice over: zero AUTHOR operations
 # and zero workspaces outside qualifying capacity, both asserted over the pages that happened
@@ -158,6 +173,16 @@
 
         $wsMap = @{}
         if ($null -ne $tenant -and $tenant.ContainsKey('PbiWorkspaceMap') -and $tenant.PbiWorkspaceMap) { $wsMap = $tenant.PbiWorkspaceMap }
+        # datasetId -> workspaceId (PR C). EVIDENCE only, same guard as the workspace map: an
+        # absent or empty map leaves every viewed model unplaced, which the resolver reads as
+        # unconfirmed -- never as confirmed and never as blocked.
+        $dsMap = @{}
+        if ($null -ne $tenant -and $tenant.ContainsKey('PbiDatasetMap') -and $tenant.PbiDatasetMap) { $dsMap = $tenant.PbiDatasetMap }
+        # Whether the workspace inventory (and with it the dataset map) was read in full.
+        # POSITIVE test like $complete: an ABSENT key or $false means the confirmed state may
+        # not lift Confidence to High -- a model "confirmed" against a partial inventory is a
+        # confirmation over the pages that happened to be read.
+        $wsMapComplete = $null -ne $tenant -and $tenant.ContainsKey('PbiWorkspaceMapComplete') -and ($tenant.PbiWorkspaceMapComplete -eq $true)
 
         $proMonthly = Get-SkuMonthlyPrice 'POWER_BI_PRO'
         $proAnnual = [math]::Round($proMonthly * 12, 2)
@@ -245,7 +270,7 @@
         if ($role -eq 'Viewer') {
             # -UserProfile, not -Profile: the collector renamed the parameter so it cannot
             # shadow PowerShell's automatic $PROFILE inside its own body.
-            $e = Resolve-PbiViewerEligibility -UserProfile $pbiProfile -WorkspaceMap $wsMap
+            $e = Resolve-PbiViewerEligibility -UserProfile $pbiProfile -WorkspaceMap $wsMap -DatasetMap $dsMap
             # The raw operation names the lead used to carry -- "(ExportReport, PrintReport,
             # ViewReport)" -- are gone (Bruno, 2026-09-02): customer text never prints API
             # operation names. The evidence itself is not lost; A2/A3 put the per-user role,
@@ -301,20 +326,60 @@
                 } else {
                     " All $(Get-LoaCountPhrase -Count $wsCount -Singular 'viewed workspace') run on Fabric F64 or higher, or on Premium P capacity, where view-only users do not need Power BI Pro."
                 }
-                # Amendment 5: v1 checks the REPORT's workspace only. Free consumption also
-                # needs the semantic model on that capacity, so the condition is stated on the
-                # card and Confidence stays Medium -- never High.
+                # The semantic-model sentence, in THREE states (PR C). Free consumption needs
+                # each report's model on that capacity as well as the report, and the resolver
+                # now checks the models it can place (tenant.PbiDatasetMap):
+                #   - CONFIRMED: SemanticModelConfirmed AND the workspace inventory was read in
+                #     full. The card states the check as done, and on the complete-log priced
+                #     path Confidence lifts to High -- every viewed item resolved.
+                #   - UNCONFIRMED, N > 0: some viewed items could not be traced to a model on
+                #     that capacity (a dashboard view records no model; a model the map cannot
+                #     place). The card names the count and asks for them to be confirmed.
+                #   - UNCONFIRMED, N == 0: the resolver's fail-closed default (a confirmed model
+                #     over a PARTIAL inventory, which is treated as unconfirmed here). The
+                #     pre-PR-C sentence, verbatim.
+                # NO USABLE DATASET MAP (absent, null or empty) also renders the pre-PR-C
+                # sentence, whatever N the resolver reports: with nothing to place a model
+                # against, the resolver counts EVERY viewed item as untraced, and "N viewed
+                # items could not be traced" would then describe a check that never ran as a
+                # check that partly failed. The old hedge says exactly what is true there --
+                # the model condition exists and was not checked. (C2 spec deviation, recorded:
+                # the spec keyed this on N == 0, which the resolver does not produce in that
+                # shape -- its UnresolvedDatasetCount folds in every dashboard view.)
+                # Only the first state moves Confidence; the amount is the same in all three.
                 #
                 # Bruno's three-sentence shape (2026-09-02): observation, why Free applies, the
                 # semantic-model condition. The retired standalone ask "Consider whether this
                 # account could move to Fabric (Free)." is folded in here as this sentence's
                 # main clause, so the option and the condition it depends on read as one
                 # thought instead of two bullets -- every fact kept, the words cut.
-                $semantic = " This account could move to Fabric (Free) if each report's semantic model is also on that capacity, which is worth confirming before changing the license."
+                #
+                # Both new keys are property-guarded: the resolver always carries them, but a
+                # missing-key probe throws under strict mode and would render as a MISSING
+                # assessment rather than an error (the C5 class).
+                $modelConfirmed = $e.ContainsKey('SemanticModelConfirmed') -and ($e.SemanticModelConfirmed -eq $true) -and $wsMapComplete
+                $unresolved = 0
+                if ($e.ContainsKey('UnresolvedDatasetCount')) {
+                    $parsedUnresolved = 0
+                    if ([int]::TryParse("$($e.UnresolvedDatasetCount)", [ref]$parsedUnresolved) -and $parsedUnresolved -ge 0) {
+                        $unresolved = $parsedUnresolved
+                    }
+                }
+                $hasDsMap = ($dsMap.Count -gt 0)
+                $semantic = if ($modelConfirmed) {
+                    " Each viewed report's data model is on that capacity too, so this account can move to Fabric (Free)."
+                } elseif ($hasDsMap -and $unresolved -gt 0) {
+                    " $(Get-LoaCountPhrase -Count $unresolved -Singular 'viewed item' -Plural 'viewed items') could not be traced to a data model on that capacity, so consider confirming each report's model before changing the license."
+                } else {
+                    " This account could move to Fabric (Free) if each report's semantic model is also on that capacity, which is worth confirming before changing the license."
+                }
                 if (-not $complete) {
                     # A viewer verdict on a truncated log is an unproven ABSENCE claim in two
                     # places at once (no authoring, no non-qualifying workspace), so the money
                     # sentence is replaced by the retraction and the seat's own annual cost.
+                    # A confirmed model does NOT lift this arm: the model check is a third
+                    # absence claim (no model outside qualifying capacity) layered on the two
+                    # the truncated page set already could not prove, so Review/0 stands.
                     $tail = if ($priced) { $costNote } else { $unpricedNote }
                     $rec.Text = "$lead$lastActNote$capacity$semantic$truncVerdict$truncVerify$groupNote$tail"
                     $rec.Savings = 0
@@ -325,7 +390,10 @@
                 $rec.Text = "$lead$lastActNote$capacity$semantic$groupNote$tail"
                 if ($priced) {
                     $rec.Savings = $proAnnual
-                    $rec.Confidence = 'Medium'
+                    # Confidence is EVIDENCE STRENGTH: High only when every viewed item resolved
+                    # to a model on qualifying capacity over a complete inventory; the figure
+                    # itself is identical in both states.
+                    $rec.Confidence = if ($modelConfirmed) { 'High' } else { 'Medium' }
                     $rec.Metadata = @{ FlaggedSkus = [string[]]@('POWER_BI_PRO') }
                 }
                 else {
@@ -349,9 +417,12 @@
             # does the audit know the content fails the capacity rule -- it knows it could
             # not check. A settled lead asserts the determination, so the evidence-gap class
             # gets its own lead (and its own next step: confirm the workspace, rather than
-            # move content whose location is the thing in question). The four determined
-            # codes -- Ppu, Trial, InactiveCapacity, NotOnCapacity -- state the cause,
-            # because there the answer really was measured.
+            # move content whose location is the thing in question). The eight determined
+            # codes -- Ppu, Trial, InactiveCapacity, NotOnCapacity, and since PR C their
+            # DatasetPpu / DatasetTrial / DatasetInactiveCapacity / DatasetNotOnCapacity twins
+            # for a viewed report's MODEL -- state the cause, because there the answer really
+            # was measured. An unplaceable model is deliberately NOT a
+            # blocker code at all: the resolver reports it as unconfirmed on the FREE card.
             #
             # No lead MIS-prescribes a licence (CodeRabbit round 2, still binding): a Premium
             # Per User workspace requires PPU, not Pro, for every viewer, so the long-retired
@@ -364,28 +435,36 @@
             $blockerCode = "$($e.BlockerCode)"
             $isEvidenceGap = ($blockerCode -in $evidenceGapCodes)
 
-            # The four DETERMINED blockers all read "workspace <Name> <fixed suffix>", so the
+            # The eight DETERMINED blockers all read "<fixed prefix><Name><fixed suffix>", so the
             # name is recoverable from the resolver's own prose. Recovered rather than looked
             # up again in PbiWorkspaceMap: a second copy of that lookup is a second thing to
             # keep in step, and the resolver already decided WHICH workspace the cause is.
-            # SUFFIX-anchored, never a greedy "^workspace (.+?) is " match -- a workspace named
-            # "Sales is Great" would be cut in half by that. A shape the resolver does not
-            # produce leaves the name blank and the name-less wording below renders instead.
-            # A drift guard in tests/Scenarios.Tests.ps1 pins these four suffixes equal to the
-            # collector's own strings, so a reworded blocker fails loudly there.
-            $blockerSuffixes = @{
-                'Ppu'              = ' is a Premium Per User workspace, which requires a PPU license for every viewer'
-                'Trial'            = ' is on trial capacity, which lapses to Pro when the trial ends'
-                'InactiveCapacity' = ' is on a capacity that is not active'
-                'NotOnCapacity'    = ' is not on F64+/Premium capacity'
+            # PREFIX-and-SUFFIX-anchored, never a greedy "^workspace (.+?) is " match -- a
+            # workspace named "Sales is Great" would be cut in half by that. A shape the
+            # resolver does not produce leaves the name blank and the name-less wording below
+            # renders instead. The four workspace-level codes share the prefix "workspace ";
+            # the four semantic-model codes (PR C) open with the model's provenance and name
+            # the MODEL's workspace, which is why each code carries its own (Prefix, Suffix)
+            # pair rather than one shared prefix. A drift guard in tests/Scenarios.Tests.ps1
+            # pins all eight pairs equal to the collector's own strings, so a reworded blocker
+            # fails loudly there.
+            $blockerShapes = @{
+                'Ppu'                     = @{ Prefix = 'workspace '; Suffix = ' is a Premium Per User workspace, which requires a PPU license for every viewer' }
+                'Trial'                   = @{ Prefix = 'workspace '; Suffix = ' is on trial capacity, which lapses to Pro when the trial ends' }
+                'InactiveCapacity'        = @{ Prefix = 'workspace '; Suffix = ' is on a capacity that is not active' }
+                'NotOnCapacity'           = @{ Prefix = 'workspace '; Suffix = ' is not on F64+/Premium capacity' }
+                'DatasetPpu'              = @{ Prefix = 'the data model behind a viewed report sits in workspace '; Suffix = ', which is a Premium Per User workspace' }
+                'DatasetTrial'            = @{ Prefix = 'the data model behind a viewed report sits in workspace '; Suffix = ', which is on trial capacity, which lapses to Pro when the trial ends' }
+                'DatasetInactiveCapacity' = @{ Prefix = 'the data model behind a viewed report sits in workspace '; Suffix = ', which is on a capacity that is not active' }
+                'DatasetNotOnCapacity'    = @{ Prefix = 'the data model behind a viewed report sits in workspace '; Suffix = ', which is not on F64+/Premium capacity' }
             }
-            $wsPrefix = 'workspace '
             $wsName = ''
-            if ($blockerSuffixes.ContainsKey($blockerCode)) {
-                $sfx = $blockerSuffixes[$blockerCode]
-                if ($blocker.StartsWith($wsPrefix) -and $blocker.EndsWith($sfx) -and
-                    $blocker.Length -gt ($wsPrefix.Length + $sfx.Length)) {
-                    $wsName = $blocker.Substring($wsPrefix.Length, $blocker.Length - $wsPrefix.Length - $sfx.Length)
+            if ($blockerShapes.ContainsKey($blockerCode)) {
+                $pfx = "$($blockerShapes[$blockerCode].Prefix)"
+                $sfx = "$($blockerShapes[$blockerCode].Suffix)"
+                if ($blocker.StartsWith($pfx) -and $blocker.EndsWith($sfx) -and
+                    $blocker.Length -gt ($pfx.Length + $sfx.Length)) {
+                    $wsName = $blocker.Substring($pfx.Length, $blocker.Length - $pfx.Length - $sfx.Length)
                 }
             }
 
@@ -399,7 +478,7 @@
             # there the audit really could not check, so "cannot be released on this evidence"
             # is the honest sentence and confirming the workspace is the honest next step.
             # Every determined code is named EXPLICITLY and the default returns nothing: a
-            # fifth code added to $blockerSuffixes without its own sentence must not inherit
+            # ninth code added to $blockerShapes without its own sentence must not inherit
             # the shared-capacity one, which would state the wrong licensing fact about a
             # cause nobody wrote a sentence for. It falls through to the name-less wording
             # below instead, and $wsName is cleared so the option sentence's subject agrees
@@ -411,6 +490,16 @@
                     'Ppu'              { " Workspace $wsName is a Premium Per User workspace, which requires a Premium Per User license from every viewer, so the seat is in use." }
                     'Trial'            { " Workspace $wsName runs on a trial capacity, which does not qualify view-only users for Fabric (Free), so the Pro seat is in use." }
                     'InactiveCapacity' { " Workspace $wsName runs on a capacity that is not active, so view-only users still need Power BI Pro there and the seat is in use." }
+                    # PR C: the four semantic-model causes, one per measured cause exactly as
+                    # the four workspace-level arms above (a model on a trial or on a
+                    # suspended F64 was measured as that, never as shared capacity). $wsName
+                    # is the MODEL's workspace (the resolver names it, never the report's), so
+                    # the sentence opens with the model's provenance to keep the reader from
+                    # reading it as the report's.
+                    'DatasetPpu'              { " The data model behind a viewed report sits in workspace $wsName, a Premium Per User workspace that requires a Premium Per User license from every viewer, so the seat is in use." }
+                    'DatasetTrial'            { " The data model behind a viewed report sits in workspace $wsName on a trial capacity, which does not qualify view-only users for Fabric (Free), so the Pro seat is in use." }
+                    'DatasetInactiveCapacity' { " The data model behind a viewed report sits in workspace $wsName on a capacity that is not active, so view-only users still need Power BI Pro there and the seat is in use." }
+                    'DatasetNotOnCapacity'    { " The data model behind a viewed report sits in workspace $wsName on shared capacity, where viewing needs Power BI Pro, so the seat is in use." }
                     default            { '' }
                 }
                 if ([string]::IsNullOrWhiteSpace($reason)) { $wsName = '' }
@@ -450,6 +539,13 @@
             # keeps its Pro), so there is no group membership to redirect the admin to --
             # Get-LicenseGroupNote's own docstring carries the same rule.
             $rec.Text = "$lead$lastActNote$reason$option$truncNote$tail"
+            # PR C (C3): two FACTS for the orchestrator's tenant-row count, never a claim -- a
+            # zeroed card stamps no FlaggedSkus. OutputWriter reads only NoActRightsizeSave and
+            # FlaggedSkus, so these two keys are inert on every other surface. The orchestrator
+            # counts a NotOnCapacity code on a COMPLETE log as a measured reclaimable Pro seat
+            # (Sol verdict 1) and nothing else: PPU, trial, inactive-capacity, the evidence-gap
+            # codes and a truncated log all reach this same card, and none of them is one.
+            $rec.Metadata = @{ PbiBlockerCode = $blockerCode; PbiLogComplete = [bool]$complete }
             return $rec
         }
 

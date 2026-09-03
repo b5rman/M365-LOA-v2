@@ -142,6 +142,66 @@ function Join-LoaOxford {
     return (($a[0..($a.Count-2)] -join ', ') + ', and ' + $a[-1])
 }
 
+# PR C (C3): the ONE builder of the Power BI capacity-trade tenant sentence, consumed by both
+# Build-ExecutiveSummary (exec CSV row) and Export-OptimizationSummaryText (.txt twin), so the
+# two surfaces cannot disagree about the same trade. PRIVATE (not exported); the surfaces are
+# pinned through their public outputs. The euros here are PROSE -- never the booking voice --
+# because the row is count-only: the seats' savings, if any, belong to the per-user cards, and
+# a capacity purchase belongs to no subtotal. CandidateCount is the MEASURED population (a
+# NotOnCapacity blocker on a COMPLETE log); CapacityState is -1 unmeasured / 0 measured none /
+# 1 measured present, and the unmeasured state says NOTHING about capacity ownership.
+# Prices come in from the caller (Get-SkuMonthlyPrice, 0 when the row is absent) and every
+# clause is price-guarded: an unpriced Pro drops the annual parenthetical and both break-even
+# counts; an unpriced F64 names the missing row instead of inventing a zero. Money renders as
+# "EUR " + InvariantCulture N2, the same spelling the per-user cards use.
+function Get-LoaPbiCapacityTradeSentence {
+    param(
+        [Parameter(Mandatory)][int]$CandidateCount,
+        [Parameter(Mandatory)][int]$CapacityState,
+        [Parameter(Mandatory)][decimal]$ProMonthly,
+        [Parameter(Mandatory)][decimal]$F64Monthly,
+        [Parameter(Mandatory)][decimal]$F64Reserved
+    )
+    function Format-LoaTradeMoney([decimal]$Value) {
+        return ('EUR ' + $Value.ToString('N2', [System.Globalization.CultureInfo]::InvariantCulture))
+    }
+    $seatPhrase = Get-LoaCountPhrase -Count $CandidateCount -Singular 'seat'
+    # Verb agreement follows the count (the PR-A "1 add-on(s)" class): "1 seat holds", "3 seats hold".
+    $holdVerb = if ($CandidateCount -eq 1) { 'holds' } else { 'hold' }
+    $s = "Power BI view-only seats on shared capacity: $seatPhrase $holdVerb Power BI Pro only to view content that a free license could view on F64+ or Premium capacity"
+    if ($ProMonthly -gt 0) {
+        $proAnnualTotal = [math]::Round($CandidateCount * $ProMonthly * 12, 2)
+        $s += " (about $(Format-LoaTradeMoney $proAnnualTotal)/yr in Pro licenses)"
+    }
+    if ($CapacityState -eq 1) {
+        $s += '. The tenant already owns qualifying capacity, so moving that content there is the lever.'
+    }
+    elseif ($CapacityState -eq 0) {
+        if ($F64Monthly -gt 0) {
+            $s += ". Fabric F64, the smallest capacity that qualifies view-only users for Fabric (Free), lists at about $(Format-LoaTradeMoney $F64Monthly)/month pay-as-you-go"
+            # Break-even is monthly on both sides (capacity list price / Pro seat price); it
+            # needs a priced Pro, so an unpriced Pro ends the sentence after the list price.
+            if ($ProMonthly -gt 0) {
+                $breakEven = [long][math]::Ceiling($F64Monthly / $ProMonthly)
+                $s += ", so it pays for itself from $(Get-LoaCountPhrase -Count $breakEven -Singular 'such seat')"
+                if ($F64Reserved -gt 0) {
+                    $breakEvenReserved = [long][math]::Ceiling($F64Reserved / $ProMonthly)
+                    $s += " (about $(Format-LoaTradeMoney $F64Reserved)/month on a one- or three-year reservation, or $(Get-LoaCountPhrase -Count $breakEvenReserved -Singular 'seat'))"
+                }
+            }
+            $s += '.'
+        }
+        else {
+            $s += '. No qualifying capacity was found in this tenant, and the Fabric F64 capacity price is not in the current price list.'
+        }
+    }
+    else {
+        # Unmeasured capacity ownership: the seat fact alone, nothing about capacity.
+        $s += '.'
+    }
+    return $s
+}
+
 function Build-ExecutiveSummary {
     <#
     .SYNOPSIS
@@ -194,7 +254,17 @@ function Build-ExecutiveSummary {
         # count-only notice reading "0 guest accounts" is noise, not information. The
         # ORCHESTRATOR owns the computation (guest UPNs intersected with profiles whose
         # shared-workspace count is positive) -- this function only receives the result.
-        [Parameter()][int]$PbiGuestConsumerCount = -1
+        [Parameter()][int]$PbiGuestConsumerCount = -1,
+        # PR C (C3): the Power BI capacity-trade tenant row. CandidateCount is the MEASURED
+        # population -- PBI_VIEWER_BLOCKED cards whose blocker is NotOnCapacity on a COMPLETE
+        # log, counted by the orchestrator from the card's own Metadata facts (Sol verdict 1);
+        # -1 unmeasured and 0 both suppress the row. QualifyingCapacityState is an int, NOT a
+        # bool: -1 unmeasured / 0 measured none / 1 measured present -- a bool default would
+        # read an uncollected log as "no capacity" and price a purchase the tenant may already
+        # own (Sol verdict 2). Both default to the unmeasured sentinel so every pre-existing
+        # caller and fixture renders no row; the .txt twin gates on the same two values.
+        [Parameter()][int]$PbiCapacityCandidateCount = -1,
+        [Parameter()][int]$PbiQualifyingCapacityState = -1
     )
 
     $execRows = [System.Collections.Generic.List[PSCustomObject]]::new()
@@ -615,6 +685,22 @@ function Build-ExecutiveSummary {
     # Optimization Potential (contrast the per-user PBI_VIEWER_FREE reclaim above, which IS
     # booked because the capacity already exists today).
     & $addRow "Tenant" "Power BI viewers whose content is not confirmed on F64+/P capacity (Free candidates if capacity is added and workspaces moved)" (& $tagCount @('PBI_VIEWER_BLOCKED')) "" ""
+    # PR C (C3): the PRICED twin of the count-only row above, on the MEASURED population only
+    # (Sol verdict 1) -- the orchestrator counts PBI_VIEWER_BLOCKED cards whose blocker is
+    # NotOnCapacity on a COMPLETE log; PPU, trial, inactive-capacity, evidence-gap and
+    # truncated-log viewers stay in the row above and out of this one. -1 (unmeasured) and 0
+    # both suppress. The euros are PROSE inside the sentence: Amount stays "" (count-only,
+    # never a subtotal member -- a capacity purchase is a tenant decision, not a per-user
+    # saving) and the seats' own savings, if any, belong to the per-user cards. The sentence
+    # is built by the one private builder the .txt twin also calls, so the two cannot drift.
+    if ($PbiCapacityCandidateCount -gt 0) {
+        $pbiTradeSentence = Get-LoaPbiCapacityTradeSentence -CandidateCount $PbiCapacityCandidateCount `
+            -CapacityState $PbiQualifyingCapacityState `
+            -ProMonthly (Get-SkuMonthlyPrice 'POWER_BI_PRO') `
+            -F64Monthly (Get-SkuMonthlyPrice 'FABRIC_F64') `
+            -F64Reserved (Get-SkuMonthlyPrice 'FABRIC_F64_RESERVED')
+        & $addRow "Tenant" $pbiTradeSentence $PbiCapacityCandidateCount "" ""
+    }
 
     # -- Teams Rooms Basic vs Pro optimization --
     $teamsRoomsProSkus   = @('Microsoft_Teams_Rooms_Pro','MEETING_ROOM','MTR_PREM')
@@ -1064,7 +1150,13 @@ function Export-OptimizationSummaryText {
         # A4 / Q2 narrative twin of Build-ExecutiveSummary's guest tenant row. Same name,
         # same type, same -1 default, and the same two suppression states (-1 unmeasured,
         # 0 measured-and-empty) -- the parity matrix fails if either side moves alone.
-        [Parameter()][int]$PbiGuestConsumerCount = -1
+        [Parameter()][int]$PbiGuestConsumerCount = -1,
+        # PR C (C3) narrative twin of Build-ExecutiveSummary's capacity-trade tenant row. Same
+        # names, same types, same -1 defaults, same gate (CandidateCount > 0) and the SAME
+        # sentence through the one private builder -- the parity and identity pins fail if
+        # either side moves alone.
+        [Parameter()][int]$PbiCapacityCandidateCount = -1,
+        [Parameter()][int]$PbiQualifyingCapacityState = -1
     )
 
     $sb = [System.Text.StringBuilder]::new()
@@ -1973,6 +2065,22 @@ function Export-OptimizationSummaryText {
     if ($PbiGuestConsumerCount -gt 0) {
         $txtPbiGuestPhrase = Get-LoaCountPhrase -Count $PbiGuestConsumerCount -Singular 'guest account'
         [void]$sb.AppendLine("  Power BI guest consumers     : $txtPbiGuestPhrase on Power BI content in workspaces on shared capacity, with no Power BI license in this tenant <- a free license cannot consume shared-capacity content, but a guest's Power BI license can come from their home tenant, which this audit cannot see. Options: confirm licensing with the guest's home organisation, assign Power BI Pro here, move that content to F64+ or Premium capacity, or remove the guest's access to it.")
+    }
+
+    # PR C (C3) twin of Build-ExecutiveSummary's capacity-trade tenant row: the IDENTICAL
+    # sentence from the one private builder (an identity pin compares the two surfaces
+    # verbatim), at the section's own 2-space indent like the guest twin above. Same shape
+    # contract: the only colon precedes a digit (the seat count), no ':\s*EUR' anywhere --
+    # the euros sit inside "(about EUR ...)" and "lists at about EUR ...", which no money
+    # parser reads -- so the AssessmentDoc COMPLIANCE parser keeps the line and the Tier
+    # money parsers never see it.
+    if ($PbiCapacityCandidateCount -gt 0) {
+        $txtPbiTrade = Get-LoaPbiCapacityTradeSentence -CandidateCount $PbiCapacityCandidateCount `
+            -CapacityState $PbiQualifyingCapacityState `
+            -ProMonthly (Get-SkuMonthlyPrice 'POWER_BI_PRO') `
+            -F64Monthly (Get-SkuMonthlyPrice 'FABRIC_F64') `
+            -F64Reserved (Get-SkuMonthlyPrice 'FABRIC_F64_RESERVED')
+        [void]$sb.AppendLine("  $txtPbiTrade")
     }
 
     # DIGIT-LEADING BY CONTRACT: M365-AssessmentDoc.ps1:342 captures a COMPLIANCE line only

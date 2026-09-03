@@ -312,7 +312,7 @@ $PstnData = Get-PstnData -ReportPeriod $ReportPeriod -SkippedWarnings $SkippedWa
 $PbiData = @{
     PbiActivityLoaded = $false; PbiActivityComplete = $true; PbiActivityWindowDays = 0
     PbiActivityDaysRead = 0
-    PbiActivityProfile = @{}; WorkspaceMap = @{}; Capacities = @(); HasQualifyingPbiCapacity = $false
+    PbiActivityProfile = @{}; WorkspaceMap = @{}; DatasetMap = @{}; Capacities = @(); HasQualifyingPbiCapacity = $false
     WorkspaceMapComplete = $true
     ActivityRowCount = 0; DayCount = 0; SkipReason = 'SkipPbiActivity'
 }
@@ -483,6 +483,15 @@ $TenantContext = @{
     # window and retract it two sentences later.
     PbiActivityDaysRead      = [int]$PbiData.PbiActivityDaysRead
     PbiWorkspaceMap          = $PbiData.WorkspaceMap
+    # datasetId -> workspaceId from admin/groups?$expand=datasets (PR C). Evidence only:
+    # 176's semantic-model check reads a dataset absent from it as unconfirmed, never as
+    # blocked. Same bare read as PbiWorkspaceMap -- the collector and the default hashtable
+    # both always carry the key.
+    PbiDatasetMap            = $PbiData.DatasetMap
+    # Follows the PbiActivityComplete idiom (defaults true; false only when the collector's
+    # workspace-page backstop tripped with a full page pending, so the workspace AND dataset
+    # maps are partial). 176 may lift a viewer verdict to High only when this is $true.
+    PbiWorkspaceMapComplete  = ($PbiData.WorkspaceMapComplete -ne $false)
     HasQualifyingPbiCapacity = ($PbiData.HasQualifyingPbiCapacity -eq $true)
     # Tenant family & cross-family gates
     TenantFamily    = $_tenantFamily
@@ -695,6 +704,24 @@ $exSpoTokens = @('SHAREPOINTSTANDARD','SHAREPOINTENTERPRISE','SHAREPOINTDESKLESS
 $exMdoTokens = @('ATP_ENTERPRISE','THREAT_INTELLIGENCE')
 $exSpoNoMdoCount = 0
 $exMdoScopedSharedCount = 0
+# PR C (C3): the MEASURED population behind the Power BI capacity-trade tenant row. Counted
+# inside the per-user loop from the 176 blocked card's Metadata facts (PbiBlockerCode /
+# PbiLogComplete): only a NotOnCapacity or DatasetNotOnCapacity blocker on a COMPLETE log is a measured reclaimable
+# Pro seat -- PPU, trial and inactive-capacity (at the workspace level or behind the model), the
+# three evidence-gap codes and a truncated-log viewer are all PBI_VIEWER_BLOCKED too, and none of
+# them is one (Sol verdict 1). The count-only
+# row keeps its wider population; the PRICED sentence uses this count alone.
+# -1 means NOT MEASURED (the activity log was not collected) and suppresses the row -- distinct
+# from a measured 0, which suppresses it too.
+$_pbiCapacityCandidates = -1
+# -1 unmeasured / 0 measured none / 1 measured present. A bool default would read an
+# uncollected log as "no capacity" and price a purchase the tenant may already own
+# (Sol verdict 2), so the state is an int with its own unmeasured sentinel.
+$_pbiCapacityState = -1
+if ($TenantContext.PbiActivityLoaded) {
+    $_pbiCapacityCandidates = 0
+    $_pbiCapacityState = if ($TenantContext.HasQualifyingPbiCapacity -eq $true) { 1 } else { 0 }
+}
 # BF-046: scope the scenario-error accumulator to THIS run by construction rather than relying
 # on the module having just been imported (see ScenarioEngine.psm1's own note). Rolled up after
 # the loop below, alongside $userFailCount.
@@ -933,6 +960,31 @@ foreach ($upn in $allUPNs) {
         $recommendations = Invoke-Scenarios -Scenarios $LoadedScenarios -Context $ctx -TenantContext $TenantContext
         $primaryCategory = Get-PrimaryCategory -Results $recommendations
 
+        # PR C (C3): ONE increment per user (a user carries at most one 176 card; the flag
+        # guards the count regardless), every read property-guarded -- a rec whose Metadata is
+        # not a hashtable, or lacks either key, counts for nothing. -ge 0 means the log was
+        # collected; on an uncollected run the sentinel stays -1 and no rec can move it.
+        if ($_pbiCapacityCandidates -ge 0) {
+            $_pbiUserIsCandidate = $false
+            foreach ($_pbiRec in @($recommendations)) {
+                if ($null -eq $_pbiRec -or "$($_pbiRec.Tag)" -ne 'PBI_VIEWER_BLOCKED') { continue }
+                $_pbiMeta = $_pbiRec.Metadata
+                if (-not ($_pbiMeta -is [hashtable])) { continue }
+                if (-not $_pbiMeta.ContainsKey('PbiBlockerCode') -or -not $_pbiMeta.ContainsKey('PbiLogComplete')) { continue }
+                # DatasetNotOnCapacity joins NotOnCapacity: a report on qualifying capacity whose
+                # data model sits on shared capacity is the same content-placement trade (moving
+                # the model frees the seat). It can only occur on a tenant that OWNS qualifying
+                # capacity, so it feeds the state-1 wording, never the F64 break-even. The
+                # resolver's DatasetTrial / DatasetInactiveCapacity codes stay OUT, exactly as
+                # the workspace-level Trial / InactiveCapacity do: neither is content on shared
+                # capacity, and neither is freed by moving content.
+                if ("$($_pbiMeta['PbiBlockerCode'])" -in @('NotOnCapacity', 'DatasetNotOnCapacity') -and $_pbiMeta['PbiLogComplete'] -eq $true) {
+                    $_pbiUserIsCandidate = $true
+                }
+            }
+            if ($_pbiUserIsCandidate) { $_pbiCapacityCandidates++ }
+        }
+
         # Build output row
         $row = Build-UserRow -Context $ctx -Recommendations $recommendations `
             -PrimaryCategory $primaryCategory -SkuInventoryData $SkuInventoryData -ReportPeriod $ReportPeriod `
@@ -1120,7 +1172,8 @@ $summaryRows = Build-ExecutiveSummary -UserRows $userRows -SkuInventoryData $Sku
     -MdoScopedSharedCount $exMdoScopedSharedCount `
     -MdoUnassignedUnits $exMdoUnassignedUnits `
     -PurviewDlpCount $_pvDlp -PurviewLabelCount $_pvLabels -PurviewRetentionCount $_pvRetention `
-    -PbiGuestConsumerCount $_pbiGuestConsumers
+    -PbiGuestConsumerCount $_pbiGuestConsumers `
+    -PbiCapacityCandidateCount $_pbiCapacityCandidates -PbiQualifyingCapacityState $_pbiCapacityState
 Export-ExecutiveSummaryCsv -SummaryRows $summaryRows -OutputFolder $OutputFolder -Timestamp $ts
 
 # 5f. Optimization Summary Text (narrative for Assessment Doc)
@@ -1135,7 +1188,8 @@ Export-OptimizationSummaryText -UserRows $userRows -SummaryRows $summaryRows `
     -MdoScopedSharedCount $exMdoScopedSharedCount `
     -MdoUnassignedUnits $exMdoUnassignedUnits `
     -PurviewDlpCount $_pvDlp -PurviewLabelCount $_pvLabels -PurviewRetentionCount $_pvRetention `
-    -PbiGuestConsumerCount $_pbiGuestConsumers
+    -PbiGuestConsumerCount $_pbiGuestConsumers `
+    -PbiCapacityCandidateCount $_pbiCapacityCandidates -PbiQualifyingCapacityState $_pbiCapacityState
 
 # ==============================================================================
 # 5g. Delta Report (if prior report specified)
