@@ -4765,7 +4765,7 @@ function Get-LicenseGroupNote {
         assigning ANY licence to the account. On the run that surfaced this (20260902_201750)
         a Power BI Pro card printed five of them -- a Business Premium + Teams Phone group, a
         Project Plan 3 group, a Visio group, the Pro group, and one unresolved group id --
-        which reads as five groups to change for one licence. 115-OverlappingLicense and
+        which reads as five groups to change for one licence. 281-OverlappingLicense and
         165-ViralCleanup ask stack-wide questions and read the stack-wide string on purpose;
         they are not callers of this.
 

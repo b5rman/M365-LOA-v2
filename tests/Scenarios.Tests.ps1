@@ -4230,11 +4230,11 @@ Describe 'Scenario evaluation -- 028-DeviceAccount rationale wording' {
 }
 
 # ============================================================
-# 115-OverlappingLicense
+# 281-OverlappingLicense (renumbered from 115 on 2026-09-03)
 # ============================================================
-Describe 'Scenario evaluation -- 115-OverlappingLicense' {
+Describe 'Scenario evaluation -- 281-OverlappingLicense' {
     BeforeAll {
-        $script:scenario115 = $script:allScenarios | Where-Object { $_.Tag -eq 'OVERLAPPING' }
+        $script:scenario281 = $script:allScenarios | Where-Object { $_.Tag -eq 'OVERLAPPING' }
         $script:tenant = New-TestTenantContext
     }
 
@@ -4243,7 +4243,7 @@ Describe 'Scenario evaluation -- 115-OverlappingLicense' {
         $ctx.HasOverlap = $true
         $ctx.OverlappingSkus = 'Microsoft 365 E3'
         $ctx.LicenseGroups = 'All Users Group'
-        $results = Invoke-Scenarios -Scenarios @($script:scenario115) -Context $ctx -TenantContext $script:tenant
+        $results = Invoke-Scenarios -Scenarios @($script:scenario281) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -BeGreaterThan 0
         $results[0].Tag | Should -Be 'OVERLAPPING'
         $results[0].Savings | Should -Be 0
@@ -4254,7 +4254,7 @@ Describe 'Scenario evaluation -- 115-OverlappingLicense' {
         $ctx.HasOverlap = $true
         $ctx.OverlappingSkus = 'Microsoft 365 E3'
         $ctx.LicenseGroups = 'All Users Group'
-        $results = Invoke-Scenarios -Scenarios @($script:scenario115) -Context $ctx -TenantContext $script:tenant
+        $results = Invoke-Scenarios -Scenarios @($script:scenario281) -Context $ctx -TenantContext $script:tenant
         $rec = $results | Where-Object { $_.Tag -eq 'OVERLAPPING' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match "doesn't enable service plans the group assignment disables"
@@ -4263,14 +4263,14 @@ Describe 'Scenario evaluation -- 115-OverlappingLicense' {
     It 'Does not fire when no overlap' {
         $ctx = New-BaseUserContext
         $ctx.HasOverlap = $false
-        $results = Invoke-Scenarios -Scenarios @($script:scenario115) -Context $ctx -TenantContext $script:tenant
+        $results = Invoke-Scenarios -Scenarios @($script:scenario281) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 0
     }
 
     It 'Fires LICENSE_ERROR when assignment errors exist' {
         $ctx = New-BaseUserContext
         $ctx.LicenseErrors = 'CountViolation'
-        $results = Invoke-Scenarios -Scenarios @($script:scenario115) -Context $ctx -TenantContext $script:tenant
+        $results = Invoke-Scenarios -Scenarios @($script:scenario281) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 1
         $results[0].Tag | Should -Be 'LICENSE_ERROR'
     }
@@ -4279,7 +4279,7 @@ Describe 'Scenario evaluation -- 115-OverlappingLicense' {
         It 'CountViolation -> purchase additional licenses or reassign' {
             $ctx = New-BaseUserContext
             $ctx.LicenseErrors = 'CountViolation'
-            $results = Invoke-Scenarios -Scenarios @($script:scenario115) -Context $ctx -TenantContext $script:tenant
+            $results = Invoke-Scenarios -Scenarios @($script:scenario281) -Context $ctx -TenantContext $script:tenant
             $rec = $results | Where-Object { $_.Tag -eq 'LICENSE_ERROR' }
             $rec.Text | Should -Match 'purchase additional licenses or reassign'
         }
@@ -4287,7 +4287,7 @@ Describe 'Scenario evaluation -- 115-OverlappingLicense' {
         It 'ProhibitedInUsageLocationViolation -> set the user''s usage location' {
             $ctx = New-BaseUserContext
             $ctx.LicenseErrors = 'ProhibitedInUsageLocationViolation'
-            $results = Invoke-Scenarios -Scenarios @($script:scenario115) -Context $ctx -TenantContext $script:tenant
+            $results = Invoke-Scenarios -Scenarios @($script:scenario281) -Context $ctx -TenantContext $script:tenant
             $rec = $results | Where-Object { $_.Tag -eq 'LICENSE_ERROR' }
             $rec.Text | Should -Match "set the user's usage location"
         }
@@ -4295,7 +4295,7 @@ Describe 'Scenario evaluation -- 115-OverlappingLicense' {
         It 'MutuallyExclusiveViolation -> review conflicting or dependent service plans (distinct from the generic fallback)' {
             $ctx = New-BaseUserContext
             $ctx.LicenseErrors = 'MutuallyExclusiveViolation'
-            $results = Invoke-Scenarios -Scenarios @($script:scenario115) -Context $ctx -TenantContext $script:tenant
+            $results = Invoke-Scenarios -Scenarios @($script:scenario281) -Context $ctx -TenantContext $script:tenant
             $rec = $results | Where-Object { $_.Tag -eq 'LICENSE_ERROR' }
             $rec.Text | Should -Match 'review conflicting or dependent service plans in the group-based licensing configuration'
         }
@@ -4303,7 +4303,7 @@ Describe 'Scenario evaluation -- 115-OverlappingLicense' {
         It 'DependencyViolation -> same differentiated guidance as MutuallyExclusiveViolation' {
             $ctx = New-BaseUserContext
             $ctx.LicenseErrors = 'DependencyViolation'
-            $results = Invoke-Scenarios -Scenarios @($script:scenario115) -Context $ctx -TenantContext $script:tenant
+            $results = Invoke-Scenarios -Scenarios @($script:scenario281) -Context $ctx -TenantContext $script:tenant
             $rec = $results | Where-Object { $_.Tag -eq 'LICENSE_ERROR' }
             $rec.Text | Should -Match 'review conflicting or dependent service plans in the group-based licensing configuration'
         }
@@ -4311,10 +4311,46 @@ Describe 'Scenario evaluation -- 115-OverlappingLicense' {
         It 'Truly unknown error code -> falls back to the generic group-based-licensing guidance' {
             $ctx = New-BaseUserContext
             $ctx.LicenseErrors = 'SomeUnrecognizedErrorCode'
-            $results = Invoke-Scenarios -Scenarios @($script:scenario115) -Context $ctx -TenantContext $script:tenant
+            $results = Invoke-Scenarios -Scenarios @($script:scenario281) -Context $ctx -TenantContext $script:tenant
             $rec = $results | Where-Object { $_.Tag -eq 'LICENSE_ERROR' }
             $rec.Text | Should -Match 'review group-based licensing in Entra ID'
         }
+    }
+
+    It 'OVERLAPPING sits in the informational band -- above every money-booking scenario' {
+        # The renumber from 115 (run 20260903_135829). Both arms book Savings 0, so whenever
+        # this card wins the primary slot the row's euros belong to a co-fired finding -- on
+        # that run 568.80 of 150's Cloud PC downsize money read as a Tier-1 "Quick Win".
+        # Priorities are read from the LIVE definitions, so a future renumber of either side
+        # keeps this honest instead of pinning a literal.
+        $script:scenario281 | Should -Not -BeNullOrEmpty
+        [int]$script:scenario281.Priority | Should -BeGreaterThan 278 -Because '278-BundleOpportunity is the last scenario that books money'
+        foreach ($moneyTag in @('CLOUD_PC', 'BUNDLE_OPPORTUNITY', 'ARBITRAGE', 'FRONTLINE', 'TEAMS_UNBUNDLING')) {
+            $moneyScenario = @($script:allScenarios | Where-Object { $_.Tag -eq $moneyTag })
+            # Non-vacuity: a renamed tag must fail here, not silently skip the comparison.
+            $moneyScenario.Count | Should -Be 1 -Because "$moneyTag must resolve to exactly one live scenario definition"
+            [int]$script:scenario281.Priority | Should -BeGreaterThan ([int]$moneyScenario[0].Priority) `
+                -Because "a EUR 0 hygiene card must never outrank $moneyTag for the primary slot"
+        }
+    }
+
+    It 'Get-WinningRecommendation gives the primary slot to the Cloud PC downsize, not the overlap note' {
+        # The end-to-end consequence of the priorities above, through the canonical winner
+        # selection both OutputWriter and ScenarioEngine delegate to. Priorities come from
+        # the live definitions; only the two recs are synthetic.
+        $s150 = @($script:allScenarios | Where-Object { $_.Tag -eq 'CLOUD_PC' })
+        $s150.Count | Should -Be 1
+        $overlapRec = [Recommendation]::new()
+        $overlapRec.Tag = 'OVERLAPPING'; $overlapRec.Category = 'Overlapping License'
+        $overlapRec.Savings = 0; $overlapRec.Tier = 2
+        $overlapRec.Priority = [int]$script:scenario281.Priority
+        $cpcRec = [Recommendation]::new()
+        $cpcRec.Tag = 'CPC_LOW_USAGE'; $cpcRec.Category = 'Cloud PC Review'
+        $cpcRec.Savings = 392.40; $cpcRec.Tier = 2
+        $cpcRec.Priority = [int]$s150[0].Priority
+        # Both orders: the win must come from Priority, never from emission order.
+        (Get-WinningRecommendation -Recommendations @($overlapRec, $cpcRec)).Tag | Should -Be 'CPC_LOW_USAGE'
+        (Get-WinningRecommendation -Recommendations @($cpcRec, $overlapRec)).Tag | Should -Be 'CPC_LOW_USAGE'
     }
 }
 
@@ -14315,23 +14351,24 @@ Describe 'Sprint 4 T4 -- M7 disabled-account guard on right-sizers (license-remo
 
     It 'All 16 right-sizers carry the license-removal-aware guard (source check)' {
         foreach ($n in @('070-DuplicateDetection','085-SuiteInversion','095-Shelfware','100-CopilotAdoption',
-                         '115-OverlappingLicense','125-GuestReview','165-ViralCleanup','175-PowerBIReview',
+                         '125-GuestReview','165-ViralCleanup','175-PowerBIReview',
                          '185-BundleConsolidation','195-FrankensteinSuite','200-EntraP2Downgrade','210-ArchiveWaste',
-                         '220-VisioSeeded','230-DefenderOverlap','232-EntraSuiteOverlap','240-PowerBIProWaste')) {
+                         '220-VisioSeeded','230-DefenderOverlap','232-EntraSuiteOverlap','240-PowerBIProWaste',
+                         '281-OverlappingLicense')) {
             $src = Get-Content "$PSScriptRoot\..\scenarios\$n.ps1" -Raw
             $src | Should -Match 'Test-DisabledForRemoval \$priorResults' -Because "$n must defer to 010's license-removal claim, not blanket-skip disabled"
         }
     }
 
-    It '115 suppresses the overlap note when 010 claims the account for removal, keeps LICENSE_ERROR' {
+    It '281 suppresses the overlap note when 010 claims the account for removal, keeps LICENSE_ERROR' {
         $ctx = New-BaseUserContext
         $ctx.IsAccountEnabled = $false   # 010 -> DISABLED_ACCOUNT (license removal)
         $ctx.HasOverlap = $true
         $ctx.OverlappingSkus = 'SPE_E3'
         $ctx.LicenseGroups = 'LicGroup-E3'
         $ctx.LicenseErrors = 'MutuallyExclusiveViolation'
-        $s115 = $script:allScenarios | Where-Object { $_.Tag -eq 'OVERLAPPING' }
-        $results = Invoke-Scenarios -Scenarios @($script:s010, $s115) -Context $ctx -TenantContext $script:t4Tenant
+        $s281 = $script:allScenarios | Where-Object { $_.Tag -eq 'OVERLAPPING' }
+        $results = Invoke-Scenarios -Scenarios @($script:s010, $s281) -Context $ctx -TenantContext $script:t4Tenant
         @($results | Where-Object { $_.Tag -eq 'OVERLAPPING' }).Count | Should -Be 0
         @($results | Where-Object { $_.Tag -eq 'LICENSE_ERROR' }).Count | Should -Be 1
     }
