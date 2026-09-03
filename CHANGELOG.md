@@ -48,7 +48,7 @@ Pester test count the change was gated on. The current release is summarised in
   time it is opened); the Table of Contents sits on its own page, since the documents run
   to ten pages and more and the cover watermark occupies the bottom third of page one; and
   fonts are named, not embedded, exactly as in the template.
-- **Test coverage**: gated on 7051 tests across 32 Pester containers (the new
+- **Test coverage**: gated on 7057 tests across 32 Pester containers (the new
   `tests/DocxBrand.Tests.ps1` asserts on the rendered documents' own parts: styles,
   numbering, section geometry, header and footer artwork, cover, Table of Contents, document
   properties, wording; `tests/DocxFinalize.Tests.ps1` covers the Word refresh contract),

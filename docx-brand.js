@@ -90,6 +90,12 @@ const MAX_IDENTITY_TEXT = 200;
 // ── CLI ─────────────────────────────────────────────────────────────────────
 // Shared flag vocabulary. --cover keeps its historical meaning for the PowerShell
 // wrappers (-LogoPath) and now overrides the first-page watermark, the largest brand piece.
+/**
+ * Parses the generator CLI: positional input/output paths plus the shared flags.
+ * @param {string[]} argv Arguments after the script name.
+ * @param {string} scriptDir Directory holding assets/ and LOA-Engagement.json by default.
+ * @returns {{inputPath: string, outputPath: string, assetsDir: string, engagementPath: string, overrides: Object<string,string>}}
+ */
 function parseCli(argv, scriptDir) {
   const out = {
     inputPath: argv[0],
@@ -115,6 +121,11 @@ function parseCli(argv, scriptDir) {
 
 // Pixel size of a PNG or JPEG (baseline or progressive) from its header bytes; null for
 // anything else. Dependency-free on purpose (the repo ships no image library).
+/**
+ * Reads the pixel size of a PNG or JPEG (baseline or progressive) from its header bytes.
+ * @param {Buffer} buf Image bytes.
+ * @returns {{width: number, height: number}|null} null when the bytes are not a PNG/JPEG.
+ */
 function imageDimensions(buf) {
   if (buf.length >= 24 && buf.readUInt32BE(0) === 0x89504e47 && buf.toString('ascii', 12, 16) === 'IHDR') {
     return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
@@ -138,6 +149,11 @@ function imageDimensions(buf) {
 // Resolves and READS the three artwork pieces. A file that is missing or cannot be read is
 // reported on stderr with the exact path that was looked for and yields null, so the
 // document still renders -- an unreadable override must not abort the deliverable.
+/**
+ * Resolves and reads the three artwork pieces; a missing or unreadable file warns and yields null.
+ * @param {{assetsDir: string, overrides?: Object<string,string>, warn?: function(string): void}} options
+ * @returns {Object<string, {path: string, data: Buffer, dimensions: ({width: number, height: number}|null)}|null>}
+ */
 function resolveAssets({ assetsDir, overrides = {}, warn = (m) => console.warn(m) }) {
   const resolved = {};
   for (const key of Object.keys(ASSET_NAMES)) {
@@ -160,6 +176,11 @@ function resolveAssets({ assetsDir, overrides = {}, warn = (m) => console.warn(m
 // The consultant identity on the cover comes from the optional, gitignored
 // LOA-Engagement.json (ConsultantName, and ConsultantRole beneath it). No name -> null and
 // the cover names EASI alone; a role is never printed without a name above it.
+/**
+ * Reads the consultant identity (name required, role optional) from the engagement file.
+ * @param {string} engagementPath Path to LOA-Engagement.json.
+ * @returns {{name: string, role: string}|null} null when absent, unreadable, or without a name.
+ */
 function readIdentity(engagementPath) {
   try {
     if (!engagementPath || !fs.existsSync(engagementPath)) return null;
@@ -177,6 +198,11 @@ function readIdentity(engagementPath) {
 
 // Derive the docx ImageRun `type` from the actual file extension -- a .png declared as
 // image/jpeg renders broken in strict OOXML consumers.
+/**
+ * Derives the docx image type from a file's extension.
+ * @param {string} imagePath
+ * @returns {'png'|'jpg'}
+ */
 function imageType(imagePath) {
   return path.extname(imagePath).toLowerCase() === '.png' ? 'png' : 'jpg';
 }
@@ -188,6 +214,13 @@ const singleSpaced = { after: 0, line: 240, lineRule: LineRuleType.AUTO };
 // heading() below rather than to the style: a numbering reference inside a style makes
 // docx-js emit a stray <w:pStyle> element into the style definition, which is not what
 // the template carries and not something Word should have to ignore.
+/**
+ * Builds one heading style definition (font, size, keep-with-next, spacing, indent, outline level).
+ * @param {number} size Half-points.
+ * @param {number} level Outline level (0-based).
+ * @param {{left: number, hanging: number}|undefined} indent
+ * @returns {Object} docx-js paragraph style options.
+ */
 function headingStyle(size, level, indent) {
   return {
     run: { font: BRAND.FONT_HEADING, bold: true, size },
@@ -200,6 +233,10 @@ function headingStyle(size, level, indent) {
   };
 }
 
+/**
+ * The template's style set: document defaults, Title, Heading 1-3, List Paragraph, Hyperlink, TOC and Header/Footer styles.
+ * @returns {Object} docx-js styles options.
+ */
 function documentStyles() {
   return {
     default: {
@@ -232,6 +269,10 @@ function documentStyles() {
   };
 }
 
+/**
+ * The template's numbering definitions: the decimal heading ladder and the dash bullet.
+ * @returns {Object} docx-js numbering options.
+ */
 function numberingConfig() {
   return {
     config: [
@@ -250,6 +291,10 @@ function numberingConfig() {
   };
 }
 
+/**
+ * A4 page, template margins and a distinct first page.
+ * @returns {Object} docx-js section properties.
+ */
 function sectionProperties() {
   const m = BRAND.MARGIN;
   return {
@@ -264,6 +309,12 @@ function sectionProperties() {
 // ── Runs and paragraphs ─────────────────────────────────────────────────────
 // Only the properties actually given reach the run, so everything else inherits the
 // template defaults (Axiforma 10pt in the text colour).
+/**
+ * A text run carrying only the properties given, so everything else inherits the template defaults.
+ * @param {*} str Text (coerced to string).
+ * @param {{bold?: boolean, italics?: boolean, size?: number, color?: string, break?: number}} [opts]
+ * @returns {TextRun}
+ */
 function text(str, opts = {}) {
   const o = { text: String(str ?? '') };
   if (opts.bold)    o.bold = true;
@@ -274,11 +325,23 @@ function text(str, opts = {}) {
   return new TextRun(o);
 }
 
+/**
+ * Normalises content to an array of runs.
+ * @param {string|Array} content A string or an array of runs.
+ * @param {Object} [opts] Run options applied when content is a string.
+ * @returns {Array}
+ */
 function runsOf(content, opts = {}) {
   if (Array.isArray(content)) return content;
   return [text(content, opts)];
 }
 
+/**
+ * A body paragraph.
+ * @param {string|Array} content
+ * @param {{align?: string, after?: number, bold?: boolean, italics?: boolean}} [opts]
+ * @returns {Paragraph}
+ */
 function para(content, opts = {}) {
   const o = { children: runsOf(content, opts) };
   if (opts.align) o.alignment = opts.align;
@@ -297,6 +360,12 @@ const HEADING_NUMBER_LEVEL = Object.freeze({
   [HeadingLevel.HEADING_3]: 2
 });
 
+/**
+ * A heading paragraph on the template style, numbered at its outline level.
+ * @param {string} str
+ * @param {string} [level] A HeadingLevel value; defaults to Heading 1.
+ * @returns {Paragraph}
+ */
 function heading(str, level = HeadingLevel.HEADING_1) {
   const o = { heading: level, children: [text(str)] };
   const numberLevel = HEADING_NUMBER_LEVEL[level];
@@ -304,6 +373,12 @@ function heading(str, level = HeadingLevel.HEADING_1) {
   return new Paragraph(o);
 }
 
+/**
+ * A dash-bullet list paragraph.
+ * @param {string|Array} content
+ * @param {number} [level] Bullet level (0 or 1).
+ * @returns {Paragraph}
+ */
 function bullet(content, level = 0) {
   return new Paragraph({
     style: 'ListParagraph',
@@ -321,6 +396,11 @@ const CELL_MARGINS = { top: 0, bottom: 0, left: 108, right: 108 };
 
 // Column widths are given as proportions and scaled to the template's content width, so a
 // table written for another page geometry still spans the text block exactly.
+/**
+ * Scales column proportions to the template's content width; degenerate input yields equal columns.
+ * @param {number[]} widths Proportions (any unit).
+ * @returns {number[]} Twips summing exactly to the content width.
+ */
 function fitWidths(widths) {
   if (!Array.isArray(widths) || widths.length === 0) return [BRAND.CONTENT_WIDTH];
   const total = widths.reduce((a, b) => a + (Number.isFinite(b) && b > 0 ? b : 0), 0);
@@ -332,6 +412,12 @@ function fitWidths(widths) {
   return scaled;
 }
 
+/**
+ * A single-spaced cell paragraph.
+ * @param {string|Array} content
+ * @param {{bold?: boolean, align?: string}} [opts]
+ * @returns {Paragraph}
+ */
 function cellPara(content, opts = {}) {
   const o = { spacing: singleSpaced, children: runsOf(content, opts) };
   if (opts.align) o.alignment = opts.align;
@@ -340,6 +426,12 @@ function cellPara(content, opts = {}) {
 
 // Borders come from the table (the template's grid lives on the table style), so a cell
 // carries only its width, padding and content.
+/**
+ * A table cell (borders come from the table).
+ * @param {string|Array|Paragraph[]} content Text, runs, or ready paragraphs.
+ * @param {{width: number, bold?: boolean, align?: string, margins?: Object}} opts
+ * @returns {TableCell}
+ */
 function cell(content, opts = {}) {
   return new TableCell({
     width: { size: opts.width, type: WidthType.DXA },
@@ -350,6 +442,13 @@ function cell(content, opts = {}) {
   });
 }
 
+/**
+ * A header-plus-rows table in the template grid.
+ * @param {string[]} headers
+ * @param {Array<Array>} rows
+ * @param {number[]} widths Column proportions.
+ * @returns {Table}
+ */
 function gridTable(headers, rows, widths) {
   const w = fitWidths(widths);
   return new Table({
@@ -363,6 +462,13 @@ function gridTable(headers, rows, widths) {
   });
 }
 
+/**
+ * A two-column key/value table in the template grid, keys bold.
+ * @param {Array<[string, *]>} items
+ * @param {number} [labelWidth]
+ * @param {number} [valueWidth]
+ * @returns {Table}
+ */
 function kvTable(items, labelWidth = 5500, valueWidth = 3860) {
   const w = fitWidths([labelWidth, valueWidth]);
   return new Table({
@@ -377,6 +483,11 @@ function kvTable(items, labelWidth = 5500, valueWidth = 3860) {
 
 // A row of bordered boxes for headline figures (the template has no tinted tile, so a
 // figure box is a grid cell with generous padding; the figure itself is bold accent).
+/**
+ * A row of bordered boxes for headline figures.
+ * @param {Paragraph[][]} cells One array of paragraphs per box.
+ * @returns {Table}
+ */
 function calloutTable(cells) {
   const w = fitWidths(cells.map(() => 1));
   return new Table({
@@ -392,6 +503,11 @@ function calloutTable(cells) {
 // ── Cover and Table of Contents ─────────────────────────────────────────────
 // The template cover: Title, centred lines, the identity block (a borderless two-column
 // table: EASI, consultant name, consultant role), then the classification line.
+/**
+ * The cover's borderless identity block (the consultancy, then the consultant's name and role).
+ * @param {{name: string, role: string}|null} identity
+ * @returns {Table}
+ */
 function identityTable(identity) {
   const runs = [text('EASI')];
   if (identity && identity.name) runs.push(text(identity.name, { break: 1 }));
@@ -408,6 +524,11 @@ function identityTable(identity) {
   });
 }
 
+/**
+ * The template cover: Title, centred lines, identity block, classification line, page break.
+ * @param {{title: string, lines?: Array, identity?: Object|null, classification?: string}} options
+ * @returns {Array} Paragraphs and the identity table.
+ */
 function coverPage({ title, lines = [], identity = null, classification = 'Confidential' }) {
   const out = [];
   out.push(new Paragraph({ heading: HeadingLevel.TITLE, children: [text(title)] }));
@@ -426,6 +547,10 @@ function coverPage({ title, lines = [], identity = null, classification = 'Confi
 // The Table of Contents gets its own page: our documents run to ten pages and more, and
 // the first-page watermark occupies the bottom third of page one. Word fills the field on
 // first open (features.updateFields), as it does for any generated TOC.
+/**
+ * The Table of Contents page (heading, field, page break).
+ * @returns {Array}
+ */
 function tocPage() {
   return [
     new Paragraph({ style: 'TOCHeading', children: [text('Table of Contents')] }),
@@ -439,6 +564,13 @@ function tocPage() {
 // through --cover / -LogoPath) is fitted to the slot WIDTH at its own aspect ratio, with
 // its bottom edge kept where the template's picture ends, so it is never stretched; the
 // fit is reported so the caller knows the slot was not filled as designed.
+/**
+ * Fits an image to its slot: template geometry when the shape matches, else slot width at the image's own aspect ratio with the bottom edge kept.
+ * @param {{path: string, data: Buffer, dimensions: Object|null}} asset
+ * @param {Object} spec The slot spec from ARTWORK.
+ * @param {function(string): void} warn
+ * @returns {{cx: number, cy: number, verticalOffset: number}} EMU.
+ */
 function artworkGeometry(asset, spec, warn) {
   const dims = asset.dimensions;
   if (!dims || dims.width <= 0 || dims.height <= 0) return { cx: spec.cx, cy: spec.cy, verticalOffset: spec.verticalOffset };
@@ -450,6 +582,13 @@ function artworkGeometry(asset, spec, warn) {
   return { cx: spec.cx, cy, verticalOffset: spec.verticalOffset + (spec.cy - cy) };
 }
 
+/**
+ * A floating image run anchored as the template anchors it.
+ * @param {Object} asset A resolved asset.
+ * @param {Object} spec The slot spec from ARTWORK.
+ * @param {function(string): void} warn
+ * @returns {ImageRun}
+ */
 function artworkRun(asset, spec, warn) {
   const g = artworkGeometry(asset, spec, warn);
   return new ImageRun({
@@ -469,12 +608,26 @@ function artworkRun(asset, spec, warn) {
   });
 }
 
+/**
+ * A header/footer paragraph carrying the artwork, or empty when the asset is missing.
+ * @param {string} style Paragraph style id.
+ * @param {Object|null} asset
+ * @param {Object} spec
+ * @param {string} [align]
+ * @param {function(string): void} [warn]
+ * @returns {Paragraph}
+ */
 function artworkParagraph(style, asset, spec, align, warn) {
   const o = { style, children: asset ? [artworkRun(asset, spec, warn)] : [] };
   if (align) o.alignment = align;
   return new Paragraph(o);
 }
 
+/**
+ * The template's headers and footers: artwork on the first page, logo strip and page/date footer after it.
+ * @param {{assets: Object, footerDate: string, warn?: function(string): void}} options
+ * @returns {{headers: Object, footers: Object}}
+ */
 function headersAndFooters({ assets, footerDate, warn = (m) => console.warn(m) }) {
   const dateRuns = footerDate ? [new Tab(), String(footerDate)] : [new Tab()];
   return {
@@ -502,6 +655,11 @@ function headersAndFooters({ assets, footerDate, warn = (m) => console.warn(m) }
 // Document properties name the consultant (or EASI) as author and last editor -- a
 // library placeholder there would read as a generated file. Word's own refresh
 // (modules/DocxFinalize.psm1) then rewrites these as it would for any document.
+/**
+ * Assembles the document with the template styles, numbering, geometry, chrome and properties.
+ * @param {{children: Array, assets: Object, footerDate: string, title?: string, subject?: string, author?: string}} options
+ * @returns {Document}
+ */
 function createDocument({ children, assets, footerDate, title, subject, author }) {
   const person = (author && String(author).trim()) || BRAND.CREATOR;
   return new Document({

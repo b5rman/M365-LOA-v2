@@ -115,6 +115,11 @@ if (shapeErrors.length > 0) {
 // Defensive cap on cell text length: a pathological field in the input JSON
 // (corrupted export, runaway action text) must not bloat the docx or hang layout.
 const MAX_CELL_TEXT = 2000;
+/**
+ * Caps a cell/run text at MAX_CELL_TEXT characters.
+ * @param {*} v
+ * @returns {string}
+ */
 function capText(v) {
   const s = String(v ?? '');
   return s.length > MAX_CELL_TEXT ? s.slice(0, MAX_CELL_TEXT) + '…' : s;
@@ -122,18 +127,35 @@ function capText(v) {
 
 
 // Header + data rows in the template grid (text capped). Widths are proportions.
+/**
+ * Header-plus-rows table wrapper: caps every cell before the template grid.
+ * @param {string[]} headers
+ * @param {Array<Array>} rows
+ * @param {number[]} widths
+ * @returns {Table}
+ */
 function dataTable(headers, rows, widths) {
   return brand.gridTable(headers, rows.map(row => row.map(capText)), widths);
 }
 
 // PowerShell's ConvertTo-Json collapses single-element arrays to scalars --
 // every iterated payload field must pass through this guard.
+/**
+ * Normalises a payload field that PowerShell may have collapsed to a scalar.
+ * @param {*} v
+ * @returns {Array}
+ */
 function asArray(v) {
   if (v == null) return [];
   return Array.isArray(v) ? v : [v];
 }
 
 // Numbers must never render as NaN -- coerce defensively.
+/**
+ * Coerces a payload number defensively so nothing renders as NaN.
+ * @param {*} v
+ * @returns {number}
+ */
 function num(v) {
   const n = Number(v);
   return Number.isFinite(n) ? n : 0;
@@ -229,6 +251,11 @@ children.push(para([
 
 // ── PHASE SECTIONS ──────────────────────────────────────────────────────────
 // Compact per-package detail list rendered under each phase/lane table.
+/**
+ * Compact per-package detail paragraphs (action, steps, prerequisites, verification question).
+ * @param {Array<Object>} pkgs
+ * @returns {Paragraph[]}
+ */
 function packageDetails(pkgs) {
   const out = [];
   for (const pkg of pkgs) {

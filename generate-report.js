@@ -39,6 +39,11 @@ try {
 // (corrupted export, runaway rec text) must not bloat the docx or hang layout.
 // 2000 chars comfortably exceeds any legitimate recommendation text.
 const MAX_CELL_TEXT = 2000;
+/**
+ * Caps a cell/run text at MAX_CELL_TEXT characters.
+ * @param {*} v
+ * @returns {string}
+ */
 function capText(v) {
   const s = String(v ?? '');
   return s.length > MAX_CELL_TEXT ? s.slice(0, MAX_CELL_TEXT) + '…' : s;
@@ -47,6 +52,11 @@ function capText(v) {
 
 // PowerShell's ConvertTo-Json collapses single-element arrays to scalars --
 // every iterated payload field must pass through this guard.
+/**
+ * Normalises a payload field that PowerShell may have collapsed to a scalar.
+ * @param {*} v
+ * @returns {Array}
+ */
 function asArray(v) {
   if (v == null) return [];
   return Array.isArray(v) ? v : [v];
@@ -63,6 +73,11 @@ function asArray(v) {
 // it can't tell "one valid row" from "a collapsed one-row array of
 // rows". Detect that shape (length-2, both elements non-array scalars)
 // and re-wrap it as a single row before generic asArray() handling.
+/**
+ * Normalises a payload field of [key, value] tuples, re-wrapping a collapsed single row.
+ * @param {*} v
+ * @returns {Array<[string, *]>}
+ */
 function asKvRows(v) {
   if (Array.isArray(v) && v.length === 2 && !Array.isArray(v[0]) && !Array.isArray(v[1])) {
     return [v];
@@ -72,6 +87,13 @@ function asKvRows(v) {
 
 
 // Two-column key/value table in the template grid (empty values are dropped, text capped).
+/**
+ * Key/value table wrapper: drops empty values and caps text before the template grid.
+ * @param {Array<[string, *]>} items
+ * @param {number} [labelWidth]
+ * @param {number} [valueWidth]
+ * @returns {Table}
+ */
 function kvTable(items, labelWidth = 5500, valueWidth = 3860) {
   return brand.kvTable(
     items.filter(([k, v]) => v != null && v !== '').map(([k, v]) => [k, capText(v)]),
@@ -80,6 +102,13 @@ function kvTable(items, labelWidth = 5500, valueWidth = 3860) {
 }
 
 // Header + data rows in the template grid (text capped). Widths are proportions.
+/**
+ * Header-plus-rows table wrapper: caps every cell before the template grid.
+ * @param {string[]} headers
+ * @param {Array<Array>} rows
+ * @param {number[]} widths
+ * @returns {Table}
+ */
 function dataTable(headers, rows, widths) {
   return brand.gridTable(headers, rows.map(row => row.map(capText)), widths);
 }
@@ -184,6 +213,11 @@ if (d.complianceCost) {
 // An advisory row keeps its real amount (informational, e.g. Copilot At Risk) but is
 // excluded from the tier subtotal, so it's marked as such. See M365-AssessmentDoc.ps1's
 // TILES parse (countOnly/advisory, sourced from M365-Heatmap.ps1's route-gated tiles).
+/**
+ * The amount cell of a tier row: a dash for count-only rows, an advisory suffix for advisory ones.
+ * @param {{amount: *, countOnly?: boolean, advisory?: boolean}} item
+ * @returns {string}
+ */
 function tierAmountCell(item) {
   if (item.countOnly) return '—';
   if (item.advisory) return `${item.amount} (advisory — not in subtotal)`;

@@ -27,6 +27,14 @@ jobs:
         with:
           node-version: 'lts/*'
 
+      # tests/DocxBrand.Tests.ps1 renders both Word deliverables through node and asserts on
+      # the produced document parts; it self-skips when node_modules/docx is absent, so this
+      # install is what keeps that coverage running on a fresh runner (package.json is not
+      # tracked, hence the explicit package name; the pin matches the wrappers' own).
+      - name: Install docx (Word deliverable renderer)
+        shell: pwsh
+        run: npm install --no-save docx@^9.6.1
+
       # Both installs retry: the PowerShell Gallery is intermittently unreachable
       # ("Unable to resolve package source 'https://www.powershellgallery.com/api/v2'"),
       # which reds an otherwise-passing build. Retrying survives that blip, but a genuine

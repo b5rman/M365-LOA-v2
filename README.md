@@ -384,7 +384,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 32 Pester test files, 7,051 tests
+tests/                                   # 32 Pester test files, 7,057 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -503,7 +503,7 @@ Current: **v0.9.208** -- latest change below; the full history (213 entries) is 
   time it is opened); the Table of Contents sits on its own page, since the documents run
   to ten pages and more and the cover watermark occupies the bottom third of page one; and
   fonts are named, not embedded, exactly as in the template.
-- **Test coverage**: gated on 7051 tests across 32 Pester containers (the new
+- **Test coverage**: gated on 7057 tests across 32 Pester containers (the new
   `tests/DocxBrand.Tests.ps1` asserts on the rendered documents' own parts: styles,
   numbering, section geometry, header and footer artwork, cover, Table of Contents, document
   properties, wording; `tests/DocxFinalize.Tests.ps1` covers the Word refresh contract),

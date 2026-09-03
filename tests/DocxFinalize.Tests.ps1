@@ -73,6 +73,58 @@ Describe 'Complete-LoaWordDocument -- contract that never needs Word' {
     }
 }
 
+Describe 'Invoke-LoaStagedReplace -- Word only ever touches a staging copy' {
+    It 'on success the staging result replaces the original and no staging file remains' {
+        $p = Join-Path $script:work 'staged-ok.docx'
+        New-MinimalDocx -Path $p
+        $r = InModuleScope DocxFinalize -Parameters @{ p = $p } {
+            Invoke-LoaStagedReplace -Path $p -Action { param($staging) [IO.File]::WriteAllText($staging, 'REFRESHED'); 'OK' }
+        }
+        $r.Succeeded | Should -BeTrue
+        [IO.File]::ReadAllText($p) | Should -BeExactly 'REFRESHED'
+        @(Get-ChildItem -LiteralPath $script:work -Filter 'staged-ok*' | Where-Object { $_.Name -ne 'staged-ok.docx' }).Count | Should -Be 0
+    }
+
+    It 'on failure the original is byte-identical and the staging copy is removed' {
+        $p = Join-Path $script:work 'staged-fail.docx'
+        New-MinimalDocx -Path $p
+        $before = Get-FileHashHex $p
+        $r = InModuleScope DocxFinalize -Parameters @{ p = $p } {
+            Invoke-LoaStagedReplace -Path $p -Action { param($staging) [IO.File]::WriteAllText($staging, 'HALF-WRITTEN'); throw 'word died' }
+        }
+        $r.Succeeded | Should -BeFalse
+        $r.Reason | Should -Match 'word died'
+        (Get-FileHashHex $p) | Should -BeExactly $before
+        @(Get-ChildItem -LiteralPath $script:work -Filter 'staged-fail*' | Where-Object { $_.Name -ne 'staged-fail.docx' }).Count | Should -Be 0
+    }
+
+    It 'an action that returns anything but OK counts as a failure and leaves the original untouched' {
+        $p = Join-Path $script:work 'staged-notok.docx'
+        New-MinimalDocx -Path $p
+        $before = Get-FileHashHex $p
+        $r = InModuleScope DocxFinalize -Parameters @{ p = $p } {
+            Invoke-LoaStagedReplace -Path $p -Action { param($staging) [IO.File]::WriteAllText($staging, 'X'); 'not ok' }
+        }
+        $r.Succeeded | Should -BeFalse
+        (Get-FileHashHex $p) | Should -BeExactly $before
+    }
+}
+
+Describe 'Stop-LoaWordProcess -- stops only a Word process this module started' {
+    It 'never stops a process that is not WINWORD, even when handed its id' {
+        $me = $PID
+        InModuleScope DocxFinalize -Parameters @{ me = $me } {
+            Stop-LoaWordProcess -ProcessIds @($me) -NotBefore ([datetime]::UtcNow.AddDays(-1))
+        }
+        (Get-Process -Id $me -ErrorAction SilentlyContinue) | Should -Not -BeNullOrEmpty
+    }
+
+    It 'ignores ids that no longer exist and empty input' {
+        { InModuleScope DocxFinalize { Stop-LoaWordProcess -ProcessIds @() -NotBefore ([datetime]::UtcNow) } } | Should -Not -Throw
+        { InModuleScope DocxFinalize { Stop-LoaWordProcess -ProcessIds @(2147483000) -NotBefore ([datetime]::UtcNow) } } | Should -Not -Throw
+    }
+}
+
 Describe 'Complete-LoaWordDocument -- the Word refresh (LOA_TEST_WORD=1 only)' -Skip:($env:LOA_TEST_WORD -ne '1') {
     It 'fills the Table of Contents, clears the update-fields flag and the dirty marker, and stamps Word as the application' {
         $p = Join-Path $script:work 'word.docx'
@@ -103,12 +155,33 @@ Describe 'the two Word wrappers hand the document to Word after node succeeds (s
         $script:remed | Should -Match 'DocxFinalize\.psm1'
         $script:remed | Should -Match 'Complete-LoaWordDocument -Path \$docxPath'
     }
-    It 'both wrappers call it only on the success branch, after the node exit code check' {
-        foreach ($src in @($script:assess, $script:remed)) {
-            $call = $src.IndexOf('Complete-LoaWordDocument -Path $docxPath')
-            $exitCheck = $src.LastIndexOf('$LASTEXITCODE', $call)
-            $exitCheck | Should -BeGreaterThan 0
-            $call | Should -BeGreaterThan $exitCheck
-        }
+    It 'M365-AssessmentDoc.ps1 calls it INSIDE the $LASTEXITCODE -eq 0 branch (AST, not text order)' {
+        # A textual "after the exit-code check" pin passes even when the call sits after the
+        # whole if/else, i.e. also on a failed node run. The AST pins containment.
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\M365-AssessmentDoc.ps1", [ref]$null, [ref]$null)
+        $calls = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Complete-LoaWordDocument' }, $true)
+        @($calls).Count | Should -Be 1
+        $ifs = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -match 'LASTEXITCODE\s+-eq\s+0' }, $true)
+        @($ifs).Count | Should -Be 1
+        $successBlock = $ifs[0].Clauses[0].Item2.Extent
+        $callOffset = $calls[0].Extent.StartOffset
+        $callOffset | Should -BeGreaterThan $successBlock.StartOffset
+        $callOffset | Should -BeLessThan $successBlock.EndOffset
+    }
+
+    It 'M365-RemediationDoc.ps1 calls it only past the throwing $LASTEXITCODE -ne 0 guard (AST)' {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\M365-RemediationDoc.ps1", [ref]$null, [ref]$null)
+        $calls = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Complete-LoaWordDocument' }, $true)
+        @($calls).Count | Should -Be 1
+        $guards = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -match 'LASTEXITCODE\s+-ne\s+0' }, $true)
+        @($guards).Count | Should -Be 1
+        $throws = $guards[0].Clauses[0].Item2.FindAll({ param($n) $n -is [System.Management.Automation.Language.ThrowStatementAst] }, $true)
+        @($throws).Count | Should -BeGreaterThan 0
+        # The call must come AFTER the guard closes -- and must not sit inside it.
+        $calls[0].Extent.StartOffset | Should -BeGreaterThan $guards[0].Extent.EndOffset
+        # And it must not be reachable when node failed: nothing between the guard and the call
+        # may reset the exit code path (the guard throws, so control never reaches the call).
+        $between = $ast.Extent.Text.Substring($guards[0].Extent.EndOffset, $calls[0].Extent.StartOffset - $guards[0].Extent.EndOffset)
+        $between | Should -Not -Match 'LASTEXITCODE'
     }
 }
