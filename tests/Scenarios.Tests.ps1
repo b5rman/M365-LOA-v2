@@ -68410,3 +68410,181 @@ Describe 'Run 20260903_100239 T4 -- B6/B7/B8/B9 text determinations and the B2 o
     }
 }
 
+
+# ============================================================
+# Run 20260903_135829 finding 1 -- 090-TeamsUnbundling vs a BOOKED shared-mailbox conversion.
+#
+# 040-Dormant (040:797) and 030-NeverSignedIn (030:733) emit SHARED_MBX_CANDIDATE INSTEAD OF
+# the DORMANT / NEVER_SIGNED_IN parent tag for the receive-only distribution shape, and 090's
+# dormancy defer list named only the parents. On the run that surfaced this, two receive-only
+# Business Premium mailboxes collected the conversion card (Tier 2, MDO-netted 208.44) AND the
+# no-Teams swap (Tier 2, 33.84) on one seat: OutputWriter sums Tier-2 recs, so 242.28 was
+# booked against a 229.20 stack -- and the two cards give incompatible advice, one removing the
+# licence and the other keeping it and swapping it.
+#
+# SAVINGS-AWARE, not presence-based: 040/030 also emit a BLOCKED candidate (archive or
+# oversize) at Savings 0 / Tier 2 / Review whose only content is that the free conversion path
+# does not exist. On that seat the no-Teams swap is the live alternative -- the third candidate
+# on the same run was archive-blocked and correctly kept its 33.84. Class (a) same-seat rule:
+# a Savings=0 prior is not a claim.
+#
+# Fixtures are LOCAL to this Describe (this file's documented trap: a helper parked in another
+# Describe's BeforeAll is invisible under -FullNameFilter, which is exactly how the mutation
+# harness exercises these). New-B3wTagStub is the deliberate exception -- it lives at file
+# scope for that same reason.
+# ============================================================
+Describe 'Run 20260903_135829 finding 1 -- 090-TeamsUnbundling defers to a BOOKED shared-mailbox conversion (SHARED_MBX_CANDIDATE)' {
+    BeforeAll {
+        $script:t1s030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        $script:t1s040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $script:t1s090 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        # Non-vacuity: four assertions below are ABSENCE assertions, and a scenario that
+        # failed to load would satisfy every one of them for the wrong reason.
+        $script:t1s030 | Should -Not -BeNullOrEmpty
+        $script:t1s040 | Should -Not -BeNullOrEmpty
+        $script:t1s090 | Should -Not -BeNullOrEmpty
+        $script:t1s040.Priority | Should -BeLessThan $script:t1s090.Priority -Because 'the real per-user loop runs 040 first -- the chain order below has to be the production order'
+        $script:t1s030.Priority | Should -BeLessThan $script:t1s090.Priority -Because 'and 030 first too, for the never-signed-in twin of the same shape'
+
+        # The reference seat: Business Premium, dormant, receive-only distribution shape.
+        # Every counter 040's $sharedMbxShape (040:676-684) and 090's zero-Teams gate
+        # (090:33-36) read is stated here rather than inherited from the base fixture.
+        function script:New-T1SmbCtx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPB')
+            $ctx.LicenseFriendly = 'Microsoft 365 Business Premium'
+            $ctx.AnnualCost = 229.20
+            $ctx.MonthlyCost = 19.10
+            # BF-162 fixture contract: a real SPB holder's effective set carries the
+            # partnumber plus every enabled plan of its own suiteIncludes row.
+            $ctx = Set-CtxEffectiveFromRows -Ctx $ctx
+            $ctx.IsDormant = $true
+            $ctx.LastSignIn = '2025-01-01'
+            $ctx.DaysSinceSignIn = 400
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.EmailSend = 0
+            $ctx.EmailReceive = 1982
+            $ctx.MailboxSizeMB = 1500
+            # EmailRead stays 0 on purpose. It is read-BLIND for the conversion shape
+            # (BF-073 -- a delegate-read distribution mailbox is a correct candidate), but
+            # the DORMANT-vs-STALE_SIGNIN routing above it DOES read it, and a nonzero value
+            # would send this seat to STALE_SIGNIN and never reach the candidate branch.
+            $ctx.EmailRead = 0
+            # 090's zero-Teams premise is the FULL evidence set (BF-057), not TeamsTotal alone.
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.TeamsCalls = 0; $ctx.TeamsPrivateMsg = 0; $ctx.TeamsMeetingsOrganized = 0
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $false; $ctx.TeamsUsesMobile = $false
+            $ctx.TeamsPlatStr = ''
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            $ctx.HasTeamsEntitlement = $true
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            return $ctx
+        }
+        # Non-builtin MDO scope is what selects 040's Tier-2 NETTED arm (040:810-847) over
+        # its Tier-1 full-cost arm -- the arm the reference seats actually took.
+        function script:New-T1SmbMdoCtx {
+            $ctx = New-T1SmbCtx
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.MdoPolicyCoverage = 'SafeLinks:Custom policy'
+            return $ctx
+        }
+        # 030's twin shape: no interactive sign-in on record at all, and past the 60-day
+        # onboarding band ($onboardingBand030 closes BOTH of 030's candidate exits).
+        function script:New-T1NeverCtx {
+            $ctx = New-T1SmbCtx
+            $ctx.IsDormant = $false
+            $ctx.LastSignIn = ''
+            $ctx.DaysSinceSignIn = ''
+            $ctx.DaysSinceAccountCreated = 400
+            $ctx.AccountCreatedDate = '2024-01-01'
+            return $ctx
+        }
+        # Derived from the price list, never a literal 33.84: SPB minus its no-Teams twin,
+        # the same arithmetic 090 does at 090:289-303.
+        $script:t1NoTeamsAnnual = [math]::Round(
+            (([decimal](Get-SkuMonthlyPrice 'SPB')) - ([decimal](Get-SkuMonthlyPrice 'Microsoft_365_Business_Premium_(no_Teams)'))) * 12, 2)
+        $script:t1NoTeamsAnnual | Should -BeGreaterThan 0 -Because 'a zero delta would make every "090 fired with money" assertion below vacuous'
+    }
+
+    It 'THE CHAIN (MDO-netted, Tier 2): 040 books the conversion and no no-Teams swap is emitted for the same seat' {
+        $results = @(Invoke-Scenarios -Scenarios @($script:t1s040, $script:t1s090) -Context (New-T1SmbMdoCtx) -TenantContext (New-TestTenantContext))
+
+        # Half one, the non-vacuity half: the producer really did book money at Tier 2. A
+        # silent or zeroed 040 would satisfy the absence assertion below for the wrong reason.
+        $cand = @($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' })
+        $cand.Count | Should -Be 1
+        $cand[0].Savings | Should -BeGreaterThan 0 -Because 'the netted Path A figure is what makes this a claim on the seat'
+        $cand[0].Tier | Should -Be 2 -Because 'the netted arm is Tier 2, which is exactly why OutputWriter SUMMED it with the Tier-2 no-Teams swap'
+
+        # Half two: the swap stood down.
+        @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }) | Should -BeNullOrEmpty `
+            -Because 'a booked conversion removes the licence this scenario would swap, so both cards on one seat sum two mutually exclusive remedies'
+    }
+
+    It 'THE CHAIN (Tier-1 full-cost arm, no MDO scope): 040 books the whole licence and 090 still stands down' {
+        $ctx = New-T1SmbCtx
+        $results = @(Invoke-Scenarios -Scenarios @($script:t1s040, $script:t1s090) -Context $ctx -TenantContext (New-TestTenantContext))
+
+        $cand = @($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' })
+        $cand.Count | Should -Be 1
+        $cand[0].Tier | Should -Be 1
+        $cand[0].Savings | Should -Be $ctx.AnnualCost -Because 'outside MDO scope the conversion books the full stack'
+
+        @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }) | Should -BeNullOrEmpty `
+            -Because 'the defer is about the claim on the seat, not about which of 040 arms made it'
+    }
+
+    It 'THE CHAIN via 030: a never-signed-in receive-only mailbox books the conversion and 090 stands down' {
+        $ctx = New-T1NeverCtx
+        $results = @(Invoke-Scenarios -Scenarios @($script:t1s030, $script:t1s090) -Context $ctx -TenantContext (New-TestTenantContext))
+
+        $cand = @($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' })
+        $cand.Count | Should -Be 1 -Because '030 replaces its own NEVER_SIGNED_IN rec with the candidate, exactly as 040 replaces DORMANT'
+        $cand[0].Savings | Should -BeGreaterThan 0
+        @($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }) | Should -BeNullOrEmpty `
+            -Because 'this is the whole mechanism: the parent tag 090 used to defer on is never emitted for this shape'
+
+        @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }) | Should -BeNullOrEmpty
+    }
+
+    It 'CONTROL -- an archive-BLOCKED conversion books nothing, so the no-Teams swap stays live' {
+        $ctx = New-T1SmbMdoCtx
+        $ctx.HasArchiveMailbox = $true
+        $ctx.ArchiveStatus = 'Active'
+        $results = @(Invoke-Scenarios -Scenarios @($script:t1s040, $script:t1s090) -Context $ctx -TenantContext (New-TestTenantContext))
+
+        $cand = @($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' })
+        $cand.Count | Should -Be 1
+        $cand[0].Savings | Should -Be 0 -Because 'an unlicensed shared mailbox cannot keep an in-place archive, so the free path does not exist and 040 books nothing'
+        $cand[0].Confidence | Should -Be 'Review'
+
+        $tu = @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
+        $tu.Count | Should -Be 1 -Because 'the blocked card keeps the licence, and there the no-Teams swap is the live alternative -- which is why this defer is savings-aware and not presence-based'
+        $tu[0].Savings | Should -Be $script:t1NoTeamsAnnual
+    }
+
+    It 'CONTROL -- 090 alone fires on this exact seat, so the chain silence is the defer and not a fixture 090 rejects' {
+        $results = @(Invoke-Scenarios -Scenarios @($script:t1s090) -Context (New-T1SmbMdoCtx) -TenantContext (New-TestTenantContext))
+        $tu = @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
+        $tu.Count | Should -Be 1
+        $tu[0].Savings | Should -Be $script:t1NoTeamsAnnual
+        $tu[0].Tier | Should -Be 2
+    }
+
+    It 'THE COUPLING (a): a stand-in SHARED_MBX_CANDIDATE prior booking money silences 090' {
+        $prior = New-B3wTagStub -Tag 'SHARED_MBX_CANDIDATE' -Savings 100
+        $results = @(Invoke-Scenarios -Scenarios @($prior, $script:t1s090) -Context (New-T1SmbMdoCtx) -TenantContext (New-TestTenantContext))
+        @($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }) | Should -Not -BeNullOrEmpty
+        @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }) | Should -BeNullOrEmpty
+    }
+
+    It 'THE COUPLING (b): the same stand-in prior at Savings 0 does NOT silence 090' {
+        $prior = New-B3wTagStub -Tag 'SHARED_MBX_CANDIDATE' -Savings 0
+        $results = @(Invoke-Scenarios -Scenarios @($prior, $script:t1s090) -Context (New-T1SmbMdoCtx) -TenantContext (New-TestTenantContext))
+        @($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }) | Should -Not -BeNullOrEmpty `
+            -Because 'the prior has to be present for this to be the savings axis rather than the presence axis'
+        $tu = @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
+        $tu.Count | Should -Be 1
+        $tu[0].Savings | Should -Be $script:t1NoTeamsAnnual
+    }
+}

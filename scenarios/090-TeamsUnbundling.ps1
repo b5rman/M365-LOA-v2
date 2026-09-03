@@ -59,11 +59,24 @@
         # savings-aware term there would render euros the row discards. For the same reason
         # this list is NOT rewritten onto Test-FullCostRemovalClaimed / Test-AnyFullRemovalClaimed,
         # neither of which carries those three tags.
+        # SHARED_MBX_CANDIDATE is a FOURTH tag 040/030 emit INSTEAD OF a parent named here,
+        # and it is handled SAVINGS-AWARE immediately below rather than joining this list.
         if ($priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('DISABLED_ACCOUNT')) { return $null }
+
+        # SHARED_MBX_CANDIDATE (2026-09-03, run 20260903_135829): 040-Dormant and
+        # 030-NeverSignedIn emit this tag INSTEAD OF the DORMANT / NEVER_SIGNED_IN parents
+        # the list above names, so a receive-only mailbox whose conversion is booked
+        # (Tier 2, MDO-netted) was ALSO offered this scenario's no-Teams swap -- two Tier-2
+        # cards summed on one seat (242.28 against a 229.20 stack) with incompatible advice.
+        # SAVINGS-AWARE deliberately: the archive-/oversize-BLOCKED candidate books 0 and
+        # keeps the licence, and there this swap is the live alternative (class (a) rule).
+        $sharedMbxConversionClaimed090 = $priorResults.ContainsKey('SHARED_MBX_CANDIDATE') -and
+            (@($priorResults['SHARED_MBX_CANDIDATE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
+        if ($sharedMbxConversionClaimed090) { return $null }
 
         # 081-BusinessToFrontline (Priority 81) proposes an F3/F1 replacement for the SAME seat
         # this scenario would swap to a no-Teams variant. They are mutually exclusive -- and the
