@@ -67509,6 +67509,18 @@ Describe 'B4 -- one PPU + Pro seat, one direction: 178 prices the idle stack and
     }
 
     Context 'zero events on a complete log -- the reference shape' {
+        It 'a non-numeric EventCount is UNMEASURED: 175 keeps its overlap card instead of throwing or standing down (Sol)' {
+            # A bare [int] cast on a malformed count would throw inside Evaluate and delete
+            # every 175 card for the user; TryParse failure now leaves the completeness flag
+            # false, so the zero-event stand-down cannot fire on evidence that was not read.
+            $ctx = New-B4Ctx
+            $t = New-B4Tenant
+            if ($t.PbiActivityProfile.ContainsKey($ctx.UPN)) { $t.PbiActivityProfile[$ctx.UPN]['EventCount'] = 'unknown' }
+            else { $t.PbiActivityProfile[$ctx.UPN] = @{ EventCount = 'unknown'; Role = 'Unknown' } }
+            $r = Invoke-B4Chain -Ctx $ctx -Tenant $t
+            @($r | Where-Object { $_.Tag -eq 'PBI_OVERLAP' }).Count | Should -Be 1 -Because 'an unreadable count is not a measured zero, so Path 3 keeps the SKU overlap'
+        }
+
         It 'emits ONE card: 178 prices both idle licences, 175 Path 3 is silent' {
             $r = Invoke-B4Chain -Ctx (New-B4Ctx) -Tenant (New-B4Tenant)
             $r.Count | Should -Be 1 -Because '175 stands down by predicate; 178 owns the seat'

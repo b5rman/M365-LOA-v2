@@ -68,7 +68,15 @@
             if ($tenant.ContainsKey('PbiActivityProfile') -and $tenant.PbiActivityProfile -and $tenant.PbiActivityProfile.ContainsKey($ctx.UPN)) {
                 $pbiEntry175 = $tenant.PbiActivityProfile[$ctx.UPN]
                 if ($null -ne $pbiEntry175 -and $pbiEntry175.ContainsKey('EventCount') -and $null -ne $pbiEntry175['EventCount']) {
-                    $pbiEvents175 = [int]$pbiEntry175['EventCount']
+                    # Sol (PR review): a non-numeric count is UNMEASURED, never a zero -- a
+                    # TryParse failure leaves the overlap finding in place (fail closed), where
+                    # a bare [int] cast would throw and delete every 175 card for the user.
+                    $pbiParsed175 = 0
+                    if ([int]::TryParse("$($pbiEntry175['EventCount'])", [ref]$pbiParsed175) -and $pbiParsed175 -ge 0) {
+                        $pbiEvents175 = $pbiParsed175
+                    } else {
+                        $pbiComplete175 = $false
+                    }
                 }
             }
             $pbiZeroEventsComplete175 = $pbiComplete175 -and ($pbiEvents175 -le 0)

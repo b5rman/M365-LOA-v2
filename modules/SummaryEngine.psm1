@@ -1396,6 +1396,10 @@ function Export-OptimizationSummaryText {
     $sharedMbxDowngradeSav = if (-not $sharedMbxDowngradeSav) { 0 } else { [math]::Round($sharedMbxDowngradeSav, 2) }
     $sharedMbxRemoveCat    = $sharedMbxCat - $sharedMbxDowngradeCat
     $sharedMbxRemoveSav    = [math]::Round($sharedMbxSav - $sharedMbxDowngradeSav, 2)
+    # Sol (PR review): a trimmed CSV with NO 'All Tags' column carries no evidence for the
+    # split, and absence of evidence must not classify every retained mailbox as removable.
+    # When the column is absent the block renders ONE unsplit line under a neutral label.
+    $sharedMbxTagsMeasured = (@($UserRows | Where-Object { $_.PSObject.Properties['All Tags'] }).Count -gt 0)
     # B3: the TIER 1 "Shared mailbox (no license needed <50 GB)" line is the .txt twin of
     # the exec-CSV row and reads the REMOVABLE finding only (SHARED_MAILBOX carriers minus
     # RETAIN/HOLD carriers, SHARED_MAILBOX slice). $sharedMbxCat/$sharedMbxSav above stay
@@ -1968,8 +1972,12 @@ function Export-OptimizationSummaryText {
     # above). The removal line always renders (it IS the pre-B10 line for a run with no
     # NON_HUMAN_PREMIUM carrier); the downgrade line renders only when that finding exists,
     # so a run or a trimmed CSV without one reads exactly as before.
+    if (-not $sharedMbxTagsMeasured) {
+        [void]$sb.AppendLine("    Shared mailbox (removal or downgrade)  : $E$($sharedMbxSav.ToString('N2'))  ($sharedMbxCat flagged)")
+    } else {
     [void]$sb.AppendLine("    Shared mailbox (no license needed)     : $E$($sharedMbxRemoveSav.ToString('N2'))  ($sharedMbxRemoveCat flagged)")
-    if ($sharedMbxDowngradeCat -gt 0) {
+    }
+    if ($sharedMbxTagsMeasured -and $sharedMbxDowngradeCat -gt 0) {
         [void]$sb.AppendLine("    Shared mailbox on a premium suite (downgrade) : $E$($sharedMbxDowngradeSav.ToString('N2'))  ($sharedMbxDowngradeCat flagged)")
     }
     [void]$sb.AppendLine("    ----------------------------------------")

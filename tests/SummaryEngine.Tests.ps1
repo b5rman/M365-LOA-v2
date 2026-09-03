@@ -2474,17 +2474,17 @@ Describe 'B10 -- the COST ANALYSIS shared-mailbox line splits by tag, same total
         (Get-B10Amount $script:b10B.Total[0]) | Should -Not -Be ([decimal]600) -Because 'a slice-summed shared-mailbox figure (200) would move the total'
     }
 
-    It '(c) a trimmed CSV without the All Tags column keeps the single pre-B10 line and omits the downgrade line' {
+    It '(c) a trimmed CSV without the All Tags column renders ONE neutral unsplit line -- absence of tag evidence never classifies a mailbox as removable (Sol)' {
         $trimmed = @($script:b10RowsA | Select-Object -ExcludeProperty 'All Tags')
-        @($trimmed | Where-Object { $_.PSObject.Properties['All Tags'] }).Count | Should -Be 0 -Because 'the fixture must really lack the column'
-        $r = Get-B10Lines -Rows $trimmed -Stamp 'B10C'
-        $r.Remove.Count    | Should -Be 1
-        $r.Downgrade.Count | Should -Be 0 -Because 'with no tag to split on, nothing can be attributed to the downgrade label -- the line is omitted, not printed as 0'
-        $r.Remove[0] | Should -Match '266[.,]40'
-        $r.Remove[0] | Should -Match '\(2 flagged\)'
-        (Get-B10Amount $r.Total[0]) | Should -Be ([decimal]666.40)
+        ($trimmed | Where-Object { $_.PSObject.Properties['All Tags'] }).Count | Should -Be 0 -Because 'non-vacuity: the column must really be absent'
+        $sum = Build-ExecutiveSummary -UserRows $trimmed -SkuInventoryData @{}
+        $txtPath = Export-OptimizationSummaryText -UserRows $trimmed -SummaryRows $sum -OutputFolder $TestDrive -Timestamp 'B10C'
+        $txt = Get-Content $txtPath -Raw
+        $txt | Should -Match 'Shared mailbox \(removal or downgrade\)  : \S+266[.,]40  \(2 flagged\)'
+        $txt | Should -Not -Match 'Shared mailbox \(no license needed\)'
+        $txt | Should -Not -Match 'on a premium suite \(downgrade\)'
+        $txt | Should -Match 'Total identified waste    : \S+666[.,]40'
     }
-
     It 'CONTROL: with All Tags present but no NON_HUMAN_PREMIUM carrier the downgrade line is omitted and the removal line is the whole category' {
         $rows = @(
             (New-MockUserRow -UPN 'p1@c.com' -AnnualCost 120 -Savings 120 -Category 'Shared Mailbox' -MailboxType 'SharedMailbox' -Tags 'SHARED_MAILBOX' -Breakdown 'SHARED_MAILBOX=120.00')
