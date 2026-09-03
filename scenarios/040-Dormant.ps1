@@ -446,7 +446,7 @@
             } elseif ($ctx.LastWorkloadActivity) {
                 " Most recently recorded M365 workload activity ($($ctx.LastWorkloadActivitySource)): $($ctx.LastWorkloadActivity), $(Get-LoaCountPhrase -Count $ctx.DaysSinceLastWorkloadActivity -Singular 'day') ago."
             } elseif ([int]$ctx.EmailReceive -gt 0) {
-                " The usage reports record no last-activity date for any workload (Exchange, Teams, OneDrive, or SharePoint) on this account. $(Get-LoaCountPhrase -Count ([int]$ctx.EmailReceive) -Singular 'email was' -Plural 'emails were') received in the reporting period, but passive receipt does not set Exchange's last-activity date, which tracks sends and reads."
+                " The usage reports record no last-activity date for any workload (Exchange, Teams, OneDrive, or SharePoint) on this account. $(Get-LoaCountPhrase -Count ([int]$ctx.EmailReceive) -Singular 'email was' -Plural 'emails were') received in the reporting period, but receipt alone does not set Exchange's last-activity date; only sending or reading does."
             } elseif (Test-NoCloudMailbox -Ctx $ctx) {
                 " The usage reports record no last-activity date for Teams, OneDrive, or SharePoint on this account. Email activity cannot be measured because the email usage reports only cover mailboxes hosted in Exchange Online."
             } else {
