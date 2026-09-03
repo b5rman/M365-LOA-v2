@@ -104,7 +104,8 @@
         # (2026-09-03 same-seat sweep, 6 measured seats): 040/030 emit it INSTEAD OF the
         # DORMANT / NEVER_SIGNED_IN parents named here, so a mailbox already booked for
         # conversion to an unlicensed shared mailbox also received this downgrade. The
-        # helper is STAMP-aware, not savings-aware -- see its docstring.
+        # helper's SAVINGS-AWARE default applies: a hedged candidate books nothing and leaves
+        # this downgrade live -- see its docstring.
         if ($priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or

@@ -139,7 +139,8 @@
         # trio): 040/030 emit it INSTEAD OF the DORMANT / NEVER_SIGNED_IN parents named
         # here, so a receive-only mailbox already booked for conversion to an unlicensed
         # shared mailbox was also told to consolidate the three licences it is about to
-        # lose. The helper is STAMP-aware, not savings-aware -- see its docstring.
+        # lose. The helper's SAVINGS-AWARE default applies: a hedged candidate books nothing
+        # and leaves this consolidation live -- see its docstring.
         if ($priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or

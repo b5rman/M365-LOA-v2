@@ -72,7 +72,8 @@
         # the list above names, so a receive-only mailbox whose conversion is booked
         # (Tier 2, MDO-netted) was ALSO offered this scenario's no-Teams swap -- two Tier-2
         # cards summed on one seat (242.28 against a 229.20 stack) with incompatible advice.
-        # STAMP-aware, not savings-aware (adversarial review): the archive-/oversize-BLOCKED
+        # STAMP-aware via -IncludeHedged, not savings-aware (adversarial review): the
+        # archive-/oversize-BLOCKED
         # candidate keeps the licence, and there this swap is the live alternative -- but a
         # HEDGED candidate (040/030's PSTN-unmeasured hedge zeroes the figure while the
         # conversion stays the advice) also books 0, and booking the swap beside it put a
@@ -85,7 +86,7 @@
         # scenarios with the identical exposure and a private copy is the drift that hid
         # BF-008. Behaviour is unchanged -- the helper is the same block, property guard and
         # stamp check included.
-        if (Test-SharedMbxConversionClaimed $priorResults) { return $null }
+        if (Test-SharedMbxConversionClaimed $priorResults -IncludeHedged) { return $null }
 
         # 081-BusinessToFrontline (Priority 81) proposes an F3/F1 replacement for the SAME seat
         # this scenario would swap to a no-Teams variant. They are mutually exclusive -- and the

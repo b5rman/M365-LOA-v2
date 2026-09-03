@@ -4659,14 +4659,30 @@ function Test-SharedMbxConversionClaimed {
         and take the license away"; a downgrade or swap of that same license beside it is
         two mutually exclusive remedies summed on one seat.
 
-        STAMP-AWARE, NOT SAVINGS-AWARE, and the distinction is load-bearing (PR #249's
-        adversarial review). 040/030 zero the figure on their PSTN-unmeasured hedge while
-        the conversion stays the advice, so a Savings=0 candidate can still be a claim --
-        the Savings axis cannot separate a HEDGED candidate from a BLOCKED one. Only the
-        blocked arms (040:~794 / 030:~730, where an archive or an oversize mailbox means
-        the free unlicensed path does not exist and the license is KEPT) stamp
-        Metadata.ConversionBlocked, and there a downgrade or swap is the live alternative.
-        So: every candidate rec is a claim UNLESS it carries that stamp.
+        TWO READINGS, and picking the wrong one costs real money in opposite directions.
+
+        DEFAULT -- SAVINGS-AWARE: a candidate is a claim only when it books Savings -gt 0
+        (and is not blocked). This is the repo's class-(a) rule, "a blocked or hedged prior
+        is not a claim", and it is the reading every consumer wants unless it has a specific
+        conflict with the conversion. 040/030 zero the figure on their PSTN-unmeasured hedge
+        -- the seat holds a telephony licence and the call log was never collected, so the
+        card says the conversion cannot be costed yet. Treating that as a claim silenced
+        EVERY money alternative on the seat and booked 0 with an empty breakdown, across
+        every telephony-bearing receive-only dormant mailbox on every tenant without
+        CallRecords consent. The E3-to-E1 downgrade and the idle add-on reclaim are SAFE on
+        exactly that shape (they keep the phone licence), and a hedged candidate books
+        nothing, so there is no double count to prevent.
+
+        -IncludeHedged -- STAMP-AWARE: a candidate is a claim unless it carries
+        Metadata.ConversionBlocked, whatever it books. Only for a consumer whose own remedy
+        conflicts with the unresolved telephony question rather than merely coexisting with
+        it: 090-TeamsUnbundling (a no-Teams swap is the one change that cannot be offered
+        while "is there a live phone line here" is open) and 260-BizPremiumSecurityWaste.
+        That is where PR #249 decided this reading, and it stays exactly there.
+
+        BLOCKED excludes under BOTH readings (040:~794 / 030:~730, where an archive or an
+        oversize mailbox means the free unlicensed path does not exist and the licence is
+        KEPT) -- there a downgrade or swap is the live alternative, not a contradiction.
 
         Property-guarded on Metadata exactly like Test-AnyFullRemovalClaimed, so a
         PSCustomObject prior or a trimmed fixture without the property reads as "no
@@ -4677,12 +4693,14 @@ function Test-SharedMbxConversionClaimed {
         Test-SkuClaimedByPrior pattern: a private copy of a single-claimant predicate is
         the drift that hid BF-008.
     #>
-    param($priorResults)
+    param($priorResults, [switch]$IncludeHedged)
     if ($null -eq $priorResults -or -not $priorResults.ContainsKey('SHARED_MBX_CANDIDATE')) { return $false }
+    $smcHedgedCounts = [bool]$IncludeHedged
     return (@($priorResults['SHARED_MBX_CANDIDATE'] | Where-Object {
         $mdProp = $_.PSObject.Properties['Metadata']
-        -not ($mdProp -and ($mdProp.Value -is [System.Collections.IDictionary]) -and
-              $mdProp.Value.ContainsKey('ConversionBlocked') -and $mdProp.Value['ConversionBlocked'] -eq $true)
+        $smcBlocked = ($mdProp -and ($mdProp.Value -is [System.Collections.IDictionary]) -and
+                       $mdProp.Value.ContainsKey('ConversionBlocked') -and $mdProp.Value['ConversionBlocked'] -eq $true)
+        (-not $smcBlocked) -and ($smcHedgedCounts -or $_.Savings -gt 0)
     }).Count -gt 0)
 }
 
@@ -4721,16 +4739,18 @@ function Test-FullCostRemovalClaimed {
         DORMANT_ADMIN branches keep Savings at full AnnualCost with Confidence=Review and must
         still count as a claim.
 
-        ONE STAMP-AWARE EXCEPTION to the "Savings ALONE" rule above, added 2026-09-03 for
-        the same-seat sweep after run 20260903_135829: SHARED_MBX_CANDIDATE. 040/030 emit
-        that tag INSTEAD OF the four dormancy tags matched here, so this helper was blind
-        to a seat those same two scenarios had already claimed -- and the claim is exactly
-        the kind this predicate exists to catch, since converting the mailbox takes the
-        license away. It is delegated to Test-SharedMbxConversionClaimed rather than folded
-        into the loop because it must NOT be savings-aware: 040/030's PSTN-unmeasured hedge
-        zeroes the figure while still advising the conversion, so only the BLOCKED arms'
-        Metadata.ConversionBlocked stamp -- which means the license is KEPT -- disqualifies
-        a candidate as a claim. See that helper's docstring for the full reasoning.
+        ONE EXTRA TAG beyond the four above, added 2026-09-03 for the same-seat sweep:
+        SHARED_MBX_CANDIDATE. 040/030 emit it INSTEAD OF the four dormancy tags matched
+        here, so this helper was blind to a seat those same two scenarios had already
+        claimed -- and the claim is exactly the kind this predicate exists to catch, since
+        converting the mailbox takes the license away. Delegated to
+        Test-SharedMbxConversionClaimed, called with its SAVINGS-AWARE default, so the
+        "Savings ALONE" rule above holds for it too: a hedged candidate (the
+        PSTN-unmeasured arm, which cannot cost the conversion yet) books nothing and is
+        therefore not a claim, exactly like a Savings=0 DORMANT card. A blocked candidate
+        is excluded as well. Only 090 and 260 want the stamp-aware reading, and they ask
+        for it explicitly with -IncludeHedged; see that helper's docstring for why the two
+        readings exist and what each costs when it is wrong.
         Test-AnyFullRemovalClaimed inherits this, since it calls this helper first.
     #>
     param($priorResults)
@@ -4774,9 +4794,10 @@ function Test-AnyFullRemovalClaimed {
         a trimmed fixture or a PSCustomObject without the property reads as a flat removal
         -- failing OPEN to "claimed", the conservative direction for a suppression guard.
 
-        The one exception to "savings-aware throughout" is inherited, not added here:
-        Test-FullCostRemovalClaimed now also answers true for a shared-mailbox conversion
-        claim (SHARED_MBX_CANDIDATE), which is STAMP-aware. See its docstring.
+        SHARED_MBX_CANDIDATE is inherited, not added here: Test-FullCostRemovalClaimed
+        also answers true for a BOOKED shared-mailbox conversion claim. It is savings-aware
+        like everything else in these two helpers -- a hedged or blocked candidate is not a
+        claim. See its docstring.
     #>
     param($priorResults)
     if ($null -eq $priorResults) { return $false }

@@ -82,10 +82,10 @@
         # seats): 040/030 emit that tag INSTEAD OF the DORMANT / NEVER_SIGNED_IN parents
         # listed above, so a receive-only E3 mailbox already booked for conversion to an
         # unlicensed shared mailbox was ALSO offered this E1 downgrade. The helper is
-        # STAMP-aware rather than presence- or savings-aware, for the reason its docstring
-        # records: the blocked arms keep the licence (and then this downgrade is the live
-        # alternative), while the PSTN hedge zeroes the figure without withdrawing the
-        # conversion advice.
+        # The helper's SAVINGS-AWARE default, not presence-based: a BLOCKED candidate keeps
+        # the licence, and a HEDGED one (the PSTN-unmeasured arm) books nothing while this
+        # E1 downgrade stays a safe alternative -- it keeps the phone licence the hedge is
+        # about. Only a BOOKED conversion takes the licence this card would downgrade.
         if ($priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or

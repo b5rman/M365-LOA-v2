@@ -107,8 +107,9 @@
             # receive-only mailbox booked for conversion read as "no reclaim claim" and the
             # phone-line safety gate never engaged on exactly the shape it is most valuable
             # for -- a working number on an account somebody is about to unlicense.
-            # Test-SharedMbxConversionClaimed is STAMP-aware (its docstring says why). No
-            # money moves at this site: every rec in this block is Savings 0.
+            # Test-SharedMbxConversionClaimed is used with its SAVINGS-AWARE default, so a
+            # hedged candidate (the PSTN-unmeasured arm) leaves this card exactly as it was.
+            # No money moves at this site anyway: every rec in this block is Savings 0.
             $dormancyCoFired = $priorResults.ContainsKey('DORMANT') -or
                 $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
                 $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or

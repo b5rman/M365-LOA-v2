@@ -91,7 +91,7 @@
         # named below, so a receive-only Business Premium mailbox whose conversion was booked
         # (Tier 2, MDO-netted 208.44) ALSO received this scenario's downgrade (55.56) -- 264.00
         # summed against a 229.20 stack, with incompatible advice (remove vs keep-and-downgrade).
-        # STAMP-aware, the 090 idiom: a candidate is a claim unless it carries
+        # STAMP-aware via -IncludeHedged, the 090 idiom: a candidate is a claim unless it carries
         # Metadata.ConversionBlocked (the archive-/oversize-BLOCKED arm keeps the licence, so
         # this downgrade is then a live alternative; a PSTN-HEDGED candidate books 0 but still
         # advises the conversion and must keep suppressing).
@@ -100,7 +100,7 @@
         # Test-SharedMbxConversionClaimed (eight more scenarios carried the same exposure,
         # and a private copy of a single-claimant check is the BF-008 drift). Same block,
         # same property guard, same stamp check -- behaviour unchanged.
-        $sharedMbxConversionClaimed260 = Test-SharedMbxConversionClaimed $priorResults
+        $sharedMbxConversionClaimed260 = Test-SharedMbxConversionClaimed $priorResults -IncludeHedged
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or

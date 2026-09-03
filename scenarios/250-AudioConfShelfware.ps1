@@ -262,8 +262,9 @@
         # its E5_VOICE guard above stood down for it, and 180 was itself suppressed on the
         # dormancy tags -- so the moment 180 learned the candidate, 12 seats surfaced here
         # instead. The 180/250 pair is documented as individually load-bearing for exactly
-        # this reason; a defer added to one of them has to be added to both. STAMP-aware,
-        # not savings-aware -- see the helper's docstring.
+        # this reason; a defer added to one of them has to be added to both. The helper's
+        # SAVINGS-AWARE default applies: a hedged candidate books nothing and leaves this
+        # swap live -- see its docstring.
         #
         # GUEST_REVIEW (2 seats) is here for the mirror-image reason: 125-GuestReview books
         # the guest's residual whole stack but runs at Priority 125, AFTER this scenario, so

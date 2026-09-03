@@ -21,8 +21,9 @@
         # below, this became REACHABLE when a sibling withdrew its card -- 190-Arbitrage now
         # stands down on the candidate, and the APPS_ARBITRAGE defer further down is
         # savings-aware, so the seat fell straight through to a card whose whole content is
-        # "buy Business Standard" for a mailbox somebody is about to unlicense. STAMP-aware,
-        # not savings-aware -- see the helper's docstring.
+        # "buy Business Standard" for a mailbox somebody is about to unlicense. The helper's
+        # SAVINGS-AWARE default applies: a hedged candidate books nothing and leaves this
+        # card live -- see its docstring.
         #
         # GUEST_REVIEW (1 seat) for the mirror-image reason: 125-GuestReview books the
         # guest's residual whole stack but runs at Priority 125, far ahead of this

@@ -18,6 +18,19 @@
         # A full-cost Tier-1 removal (030/040) already claims the whole AnnualCost, Pro's
         # euros included (review 2026-07 S5) -- see Test-FullCostRemovalClaimed's docstring.
         if (Test-FullCostRemovalClaimed $priorResults) { return $null }
+
+        # SHARED_MAILBOX (2026-09-03 same-seat sweep, fix round): 020-SharedMailbox removes
+        # the licence outright on its safe-removal arm (Tier 1, whole stack) and on its
+        # MDO-netted arm (Tier 2, AnnualCost minus MDO P1), so the standalone Power BI Pro
+        # this card reclaims is already inside the figure 020 books -- measured at EUR 877.68
+        # beside EUR 145.20 on one shared mailbox. Same reasoning as the 050 and dormancy
+        # defers above, for a claim neither of them can see.
+        #
+        # SAVINGS-AWARE, the 070/BF-015 idiom: SHARED_MAILBOX_HOLD and SHARED_MAILBOX_RETAIN
+        # are separate always-Savings-0 keys where the licence STAYS, and a redundant Pro on a
+        # retained mailbox is still genuinely reclaimable.
+        if ($priorResults.ContainsKey('SHARED_MAILBOX') -and
+            (@($priorResults['SHARED_MAILBOX'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
         if ($ctx.SkuList.Count -lt 2) { return $null }
 
         # E5 suites that include Power BI Pro (canonical list -- verified against

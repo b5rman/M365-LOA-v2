@@ -18,6 +18,29 @@
         # the same row would be contradictory.
         if (Test-FullCostRemovalClaimed $priorResults) { return $null }
 
+        # GUEST_REVIEW and SHARED_MAILBOX (2026-09-03 same-seat sweep, fix round): two
+        # whole-account removal claims this chain cannot see. 125-GuestReview books the
+        # guest's residual stack but runs at Priority 125, ahead of this scenario's 232, so
+        # neither its Get-PriorClaimedSkus netting nor a tag above can reach here;
+        # 020-SharedMailbox removes the licence on both its safe-removal (Tier 1) and
+        # MDO-netted (Tier 2) arms. Either way the Entra or Intune Suite licence this card
+        # consolidates sits inside a stack another card removes -- measured at EUR 104.40
+        # beside a EUR 836.88 shared-mailbox removal, and EUR 58.08 beside a EUR 140.88 guest
+        # reclaim. The guest half is also a regression of the 050 hand-off: on a MEMBER the
+        # NO_ACTIVITY term above suppresses this card, and guests no longer reach 050 at all.
+        #
+        # BOTH SAVINGS-AWARE, the 070/BF-015 idiom, and each has a real Savings-0 arm that
+        # must stay live: 020's HOLD/RETAIN keys keep the licence, and 125's free-SKU and
+        # unpriced-dependency arms book nothing.
+        #
+        # Placed here, ahead of all three checks: Checks 1 and 2 are mutually exclusive on
+        # $hasEntraSuite and Check 3 appends after the loop, so an early return is safe and
+        # the later ENTRA_BUNDLE tag mutation is unaffected.
+        foreach ($claimTag232 in 'GUEST_REVIEW', 'SHARED_MAILBOX') {
+            if (-not $priorResults.ContainsKey($claimTag232)) { continue }
+            if (@($priorResults[$claimTag232] | Where-Object { $_.Savings -gt 0 }).Count -gt 0) { return $null }
+        }
+
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         # Detect Entra-related SKUs. Real Graph skuPartNumbers are the long-form

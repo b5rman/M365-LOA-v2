@@ -8065,39 +8065,63 @@ Describe 'B5 -- Test-HasHumanPbiSignal, Get-HumanPbiSignalPhrase, Get-Automation
 # Metadata.ConversionBlocked. Both readings have a test that fails under the other.
 # ============================================================
 Describe 'Test-SharedMbxConversionClaimed' {
+    # TWO READINGS, and the fix round exists because the wrong one shipped as the default.
+    #
+    # DEFAULT = SAVINGS-AWARE: only a BOOKED conversion is a claim. A HEDGED candidate --
+    # 040/030's PSTN-unmeasured arm, which cannot cost the conversion while the seat holds a
+    # telephony licence and the call log was never collected -- books nothing, so it silences
+    # nothing. Under the shipped stamp-aware default it silenced EVERY money alternative on
+    # every telephony-bearing receive-only dormant mailbox on every tenant without
+    # CallRecords consent, and the row booked 0 with an empty breakdown.
+    #
+    # -IncludeHedged = STAMP-AWARE: PR #249's reading, kept for 090 and 260 alone, whose own
+    # remedy conflicts with the unresolved telephony question rather than coexisting with it.
+    #
+    # BLOCKED excludes under BOTH readings.
     It 'is exported from Helpers.psm1' {
         (Get-Module Helpers).ExportedFunctions.ContainsKey('Test-SharedMbxConversionClaimed') | Should -BeTrue
     }
     It 'Returns false when SHARED_MBX_CANDIDATE is absent' {
         Test-SharedMbxConversionClaimed @{ 'DORMANT' = @([PSCustomObject]@{ Savings = [decimal]100 }) } | Should -BeFalse
+        Test-SharedMbxConversionClaimed @{ 'DORMANT' = @([PSCustomObject]@{ Savings = [decimal]100 }) } -IncludeHedged | Should -BeFalse
     }
-    It 'Returns true for a BOOKED candidate' {
+    It 'A BOOKED candidate is a claim under BOTH readings' {
         $prior = @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]229.20; Metadata = @{} }) }
         Test-SharedMbxConversionClaimed $prior | Should -BeTrue
+        Test-SharedMbxConversionClaimed $prior -IncludeHedged | Should -BeTrue
     }
-    It 'Returns true for a HEDGED candidate -- Savings 0 with no stamp is still a claim (NOT savings-aware)' {
-        # 040/030 zero every figure when PSTN evidence is unmeasured on a telephony-bearing
-        # licence, while the card still says to convert the mailbox. A `Savings -gt 0` reading
-        # of this predicate books a downgrade beside that advice.
+    It 'A HEDGED candidate (Savings 0, no stamp) is NOT a claim by default, and IS one under -IncludeHedged' {
+        # The whole finding in one assertion pair.
         $prior = @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0; Metadata = @{} }) }
-        Test-SharedMbxConversionClaimed $prior | Should -BeTrue
+        Test-SharedMbxConversionClaimed $prior | Should -BeFalse -Because 'a card that books nothing cannot double-count, and the alternatives on that seat are safe'
+        Test-SharedMbxConversionClaimed $prior -IncludeHedged | Should -BeTrue -Because '090 and 260 opt in: their remedy conflicts with the open telephony question'
     }
-    It 'Returns FALSE for a BLOCKED candidate (Metadata.ConversionBlocked = $true) -- the licence is kept, so a swap is the live alternative' {
+    It 'A BLOCKED candidate is NOT a claim under EITHER reading -- the licence is kept' {
         $prior = @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0; Metadata = @{ ConversionBlocked = $true } }) }
         Test-SharedMbxConversionClaimed $prior | Should -BeFalse
+        Test-SharedMbxConversionClaimed $prior -IncludeHedged | Should -BeFalse
     }
-    It 'Returns true when the stamp is present but $false' {
-        $prior = @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0; Metadata = @{ ConversionBlocked = $false } }) }
+    It 'A BOOKED candidate carrying ConversionBlocked is still excluded (the stamp wins over the figure)' {
+        # Defensive: 040/030 never book money on a blocked arm today. Pinned so the stamp
+        # cannot quietly become advisory if one ever did.
+        $prior = @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]500; Metadata = @{ ConversionBlocked = $true } }) }
+        Test-SharedMbxConversionClaimed $prior | Should -BeFalse
+        Test-SharedMbxConversionClaimed $prior -IncludeHedged | Should -BeFalse
+    }
+    It 'A stamp present but $false does not exclude -- only $true does' {
+        $prior = @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]229.20; Metadata = @{ ConversionBlocked = $false } }) }
         Test-SharedMbxConversionClaimed $prior | Should -BeTrue
+        Test-SharedMbxConversionClaimed $prior -IncludeHedged | Should -BeTrue
     }
-    It 'Treats a prior carrying NO Metadata property at all as a claim (property-guarded, fails OPEN)' {
-        $prior = @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0 }) }
-        Test-SharedMbxConversionClaimed $prior | Should -BeTrue
+    It 'A prior carrying NO Metadata property at all is property-guarded, and still reads by figure' {
+        Test-SharedMbxConversionClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]229.20 }) } | Should -BeTrue
+        Test-SharedMbxConversionClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0 }) } | Should -BeFalse
+        Test-SharedMbxConversionClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0 }) } -IncludeHedged | Should -BeTrue
     }
-    It 'Returns true when only ONE of several candidate recs is unblocked' {
+    It 'Returns true when only ONE of several candidate recs qualifies' {
         $prior = @{ 'SHARED_MBX_CANDIDATE' = @(
             [PSCustomObject]@{ Savings = [decimal]0; Metadata = @{ ConversionBlocked = $true } },
-            [PSCustomObject]@{ Savings = [decimal]0; Metadata = @{} }
+            [PSCustomObject]@{ Savings = [decimal]229.20; Metadata = @{} }
         ) }
         Test-SharedMbxConversionClaimed $prior | Should -BeTrue
     }
@@ -8105,31 +8129,46 @@ Describe 'Test-SharedMbxConversionClaimed' {
         Test-SharedMbxConversionClaimed $null | Should -BeFalse
         Test-SharedMbxConversionClaimed @{} | Should -BeFalse
         Test-SharedMbxConversionClaimed @{ 'SHARED_MBX_CANDIDATE' = @() } | Should -BeFalse
+        Test-SharedMbxConversionClaimed @{ 'SHARED_MBX_CANDIDATE' = @() } -IncludeHedged | Should -BeFalse
     }
 }
 
 Describe 'Test-FullCostRemovalClaimed learns the shared-mailbox conversion claim (same-seat sweep 2026-09-03)' {
-    # The delegation is what closes 070-DuplicateDetection, 095-Shelfware, 230-DefenderOverlap
-    # and every other consumer of the two shared predicates without touching their own code.
+    # The delegation closes 070-DuplicateDetection, 095-Shelfware, 210-ArchiveWaste,
+    # 230-DefenderOverlap, 232-EntraSuiteOverlap, 240-PowerBIProWaste and every other
+    # consumer of the two shared predicates without touching their own code -- and it
+    # delegates with the SAVINGS-AWARE default, so it keeps this helper's "Savings ALONE"
+    # rule instead of carving an exception into it.
     It 'Returns true for a BOOKED candidate' {
         Test-FullCostRemovalClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]229.20; Metadata = @{} }) } | Should -BeTrue
     }
-    It 'Returns true for a HEDGED candidate -- proves the delegated term is NOT filtered through the savings-aware loop' {
-        Test-FullCostRemovalClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0; Metadata = @{} }) } | Should -BeTrue
+    It 'Returns FALSE for a HEDGED candidate -- the delegated term obeys the savings rule like every other tag' {
+        Test-FullCostRemovalClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0; Metadata = @{} }) } | Should -BeFalse
     }
     It 'Returns FALSE for a BLOCKED candidate' {
         Test-FullCostRemovalClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0; Metadata = @{ ConversionBlocked = $true } }) } | Should -BeFalse
     }
-    It 'Test-AnyFullRemovalClaimed inherits it, both directions' {
-        Test-AnyFullRemovalClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0; Metadata = @{} }) } | Should -BeTrue
+    It 'Test-AnyFullRemovalClaimed inherits it, all three states' {
+        Test-AnyFullRemovalClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]229.20; Metadata = @{} }) } | Should -BeTrue
+        Test-AnyFullRemovalClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0; Metadata = @{} }) } | Should -BeFalse
         Test-AnyFullRemovalClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0; Metadata = @{ ConversionBlocked = $true } }) } | Should -BeFalse
     }
-    It 'The four dormancy tags keep their SAVINGS-aware reading -- the exception is scoped to the candidate' {
+    It 'The four dormancy tags keep their savings-aware reading' {
         foreach ($t in 'DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NEVER_SIGNED_IN') {
-            Test-FullCostRemovalClaimed @{ $t = @([PSCustomObject]@{ Savings = [decimal]0 }) } | Should -BeFalse -Because "$t at Savings 0 books nothing and is still not a claim"
+            Test-FullCostRemovalClaimed @{ $t = @([PSCustomObject]@{ Savings = [decimal]0 }) } | Should -BeFalse -Because "$t at Savings 0 books nothing and is not a claim"
         }
     }
     It 'STALE_SIGNIN stays excluded' {
         Test-FullCostRemovalClaimed @{ 'STALE_SIGNIN' = @([PSCustomObject]@{ Savings = [decimal]100 }) } | Should -BeFalse
+    }
+    It 'SOURCE PIN: only 090 and 260 ask for the stamp-aware reading' {
+        # A defer added elsewhere with -IncludeHedged would silently reopen the finding this
+        # round fixed, and no behavioural test on a BOOKED seat would notice.
+        $scenDir = Join-Path $PSScriptRoot '..\scenarios'
+        $withSwitch = @(Get-ChildItem -LiteralPath $scenDir -Filter '*.ps1' | Where-Object {
+            (Get-Content -LiteralPath $_.FullName -Raw) -match 'Test-SharedMbxConversionClaimed[^\r\n]*-IncludeHedged'
+        } | ForEach-Object { $_.Name } | Sort-Object)
+        $withSwitch | Should -Not -BeNullOrEmpty -Because 'non-vacuity: a scan that matched nothing would pass while proving nothing'
+        $withSwitch | Should -Be @('090-TeamsUnbundling.ps1', '260-BizPremiumSecurityWaste.ps1')
     }
 }

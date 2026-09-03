@@ -24,7 +24,9 @@
         # (2026-09-03 same-seat sweep, 12 measured seats): 040/030 emit it INSTEAD OF the
         # DORMANT / NEVER_SIGNED_IN parents named here, so an E5 mailbox already booked for
         # conversion to an unlicensed shared mailbox also collected this no-PSTN swap. The
-        # helper is STAMP-aware, not savings-aware -- see its docstring.
+        # helper's SAVINGS-AWARE default applies: a hedged candidate (the PSTN-unmeasured
+        # arm, which cannot cost the conversion yet) books nothing and leaves this swap
+        # live, since keeping the E5 for its telephony is exactly what the hedge is about.
         if ($priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
