@@ -4331,10 +4331,19 @@ Describe 'Scenario evaluation -- 281-OverlappingLicense' {
         # again, and a savings-0 scenario placed there must join the list deliberately.
         # Rec-level priorities (030's 9999 ONBOARDING_WATCH) are not definitions.
         $informationalAbove = @('PURVIEW_UNDERUTILIZED')
-        $above = @($script:allScenarios | Where-Object { [int]$_.Priority -gt [int]$script:scenario281.Priority } | ForEach-Object { $_.Tag } | Sort-Object -Unique)
-        $above.Count | Should -BeGreaterThan 0 -Because 'non-vacuity: 285-PurviewUnderutilized sits above 281 today'
-        ($above -join ',') | Should -Be (($informationalAbove | Sort-Object -Unique) -join ',') `
-            -Because 'only savings-0 informational definitions may sit above the overlap card'
+        # DEFINITIONS, not unique tags (Sol, review round 2): a second definition reusing an
+        # allowed tag must be counted, and an allowed definition must still be INFORMATIONAL --
+        # Tier 3 at the definition AND no rec-level Tier 1/2 write anywhere in its source file
+        # (OutputWriter sums Savings only for Tier <= 2, so a Tier-3-only scenario cannot book).
+        $aboveDefs = @($script:allScenarios | Where-Object { [int]$_.Priority -gt [int]$script:scenario281.Priority })
+        $aboveDefs.Count | Should -Be $informationalAbove.Count -Because 'every definition above 281 is on the allow-list, and nothing else is (285-PurviewUnderutilized today)'
+        foreach ($def in $aboveDefs) {
+            $def.Tag | Should -BeIn $informationalAbove -Because 'only savings-0 informational definitions may sit above the overlap card'
+            [int]$def.Tier | Should -Be 3 -Because "$($def.Tag) must stay a Tier-3 (compliance) definition to remain informational"
+            $def['_SourceFile'] | Should -Not -BeNullOrEmpty -Because 'Import-Scenarios records the file name; the source scan below needs it'
+            $defSrc = Get-Content -LiteralPath (Join-Path "$PSScriptRoot\..\scenarios" $def['_SourceFile']) -Raw
+            $defSrc | Should -Not -Match '\.Tier\s*=\s*[12]\b' -Because "$($def.Tag) must never emit a Tier-1/2 (money-summed) rec while it sits above the overlap card"
+        }
         foreach ($moneyTag in @('CLOUD_PC', 'BUNDLE_OPPORTUNITY', 'ARBITRAGE', 'FRONTLINE', 'TEAMS_UNBUNDLING')) {
             $moneyScenario = @($script:allScenarios | Where-Object { $_.Tag -eq $moneyTag })
             # Non-vacuity: a renamed tag must fail here, not silently skip the comparison.
@@ -68793,6 +68802,30 @@ Describe 'Run 20260903_135829 finding 2 -- 050 releases a Cloud PC it cannot rig
         # and a loaded Cloud PC usage report.
         @($results | Where-Object { $_.Tag -eq 'CPC_PREREQUISITE' }) | Should -BeNullOrEmpty
         @($results | Where-Object { $_.Tag -eq 'DATA_GAP' }) | Should -BeNullOrEmpty
+    }
+
+    It 'REACHABILITY (Sol, review round 2): on a licensed GUEST, 125 co-fires at Tier 1 beside the released card and 150s Cloud PC card' {
+        # The co-fire that made OutputWriter's Tier-1-only hatch filter necessary: 050 has no
+        # guest gate, and 125-GuestReview's no-dependency branch reclaims the whole stack at
+        # Tier 1. The row-level consequence (the Tier-1 figure books, not the Tier-2 hatch's
+        # zero) is pinned in tests/OutputWriter.Tests.ps1 against a hand-built mirror; THIS
+        # test proves the mirror describes a shape the real scenarios actually produce.
+        $s125 = $script:allScenarios | Where-Object { $_.Tag -eq 'GUEST_REVIEW' }
+        $s125 | Should -Not -BeNullOrEmpty
+        $ctx = New-R2Ctx
+        $ctx.IsGuest = $true
+        $ctx.UserType = 'Guest'
+        $ctx.MailboxType = ''   # no mailbox dependency -> 125's plain full-cost branch
+        $results = @(Invoke-Scenarios -Scenarios @($script:r2s050, $s125, $script:r2s150) -Context $ctx -TenantContext (New-R2Tenant))
+        $guest = @($results | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+        $guest.Count | Should -Be 1 -Because 'a licensed guest with zero activity is exactly 125s population'
+        $guest[0].Tier | Should -Be 1 -Because 'the co-fire is only dangerous because this card is Tier 1'
+        $guest[0].Savings | Should -Be $ctx.AnnualCost -Because '125s no-dependency branch reclaims the whole stack'
+        $na = @($results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+        $na.Count | Should -Be 1
+        $na[0].Tier | Should -Be 2
+        $na[0].Metadata['CpcSeatReleased'] | Should -BeTrue
+        @($results | Where-Object { $_.Tag -eq 'CPC_DORMANT' }).Count | Should -Be 1 -Because '150 still books the Cloud PC on this seat'
     }
 
     It 'FIXTURE CONTROL: 150 alone reaches the same card on this seat, so the pre-fix silence was the defer and not a fixture 150 rejects' {

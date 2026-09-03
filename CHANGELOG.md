@@ -28,7 +28,7 @@ Pester test count the change was gated on. The current release is summarised in
   because of it. It no longer wins the primary slot over a money finding and no longer
   contributes to the Quick Wins subtotal; any money that ever lands on that finding would
   surface in the existing Other Savings reconciliation row.
-- **Test coverage**: gated on 6964 tests across 30 Pester containers, measured against the
+- **Test coverage**: gated on 6966 tests across 30 Pester containers, measured against the
   6938 passing on the previous release.
 
 ### v0.9.206 -- Six card and summary defects from the first v0.9.204 run

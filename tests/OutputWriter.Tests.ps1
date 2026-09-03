@@ -1016,4 +1016,13 @@ Describe 'Run 20260903_135829 finding 2 -- the released Cloud PC seat books 150s
         $script:r2rSrc050 | Should -Match ([regex]::Escape('$cpcSeatReleased050') + '\) \{ 2 \} else \{ 1 \}') `
             -Because 'the released arm reaches Tier 2 through that flag, because the shared assignment at the end of the block would overwrite a direct one'
     }
+
+    It 'MIRROR DRIFT GUARD: the guest stand-in still mirrors a reachable 125 shape (Sol, review round 2)' {
+        # The co-fire the Tier-1 hatch filter exists for: 050 has no guest gate, and 125's
+        # definition is Tier 1. The real chain is pinned in Scenarios.Tests (finding 2,
+        # REACHABILITY); this scan keeps the hand-built $guest rec honest against both files.
+        $src125 = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\125-GuestReview.ps1" -Raw
+        $src125 | Should -Match "Tag = 'GUEST_REVIEW'.*Tier = 1" -Because '125 reclaims at Tier 1 -- the shape the stand-in mirrors'
+        $script:r2rSrc050 | Should -Not -Match 'IsGuest' -Because '050 assesses guests too, so the co-fire is reachable; a guest gate in 050 would make this Describe mirror an impossible row'
+    }
 }
