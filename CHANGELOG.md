@@ -24,8 +24,11 @@ Pester test count the change was gated on. The current release is summarised in
   finding. Premium Per User features cannot run in a shared-capacity workspace, and on
   Fabric F64 or higher and on Premium P capacity an author needs only Power BI Pro while a
   view-only account needs only Fabric (Free). So an account whose whole recorded footprint
-  sits outside Premium Per User workspaces is offered the step down to Power BI Pro, and
-  the figure booked is that swap rather than the whole license. A view-only account whose
+  sits outside Premium Per User workspaces is offered the step-down to Power BI Pro, and
+  the figure booked is that swap rather than the whole license. That step-down is offered
+  only when every workspace the account used is classified as a shared or capacity
+  workspace outside Premium Per User; activity confined to a personal workspace, or in
+  a workspace the audit could not classify, stays an evidence gap with no saving. A view-only account whose
   every workspace already qualifies is told Fabric (Free) is a further step, once each
   report's semantic model is confirmed on that capacity. For the add-on there is no
   cheaper rung below it, so the card offers removing it while the Power BI Pro license
@@ -65,11 +68,11 @@ Pester test count the change was gated on. The current release is summarised in
   User features were used there cannot be read from the log at all. An account whose whole
   recorded footprint stayed in a personal workspace therefore books nothing and says that
   the account holder is the one who can settle it. Where a personal workspace sits beside
-  shared ones, the step down to Power BI Pro is still offered and the card counts only the
+  shared ones, the step-down to Power BI Pro is still offered and the card counts only the
   shared workspaces it could actually check.
 - **Every reading says that workspace capacity mode was read as it stands today.** The log
   records when the events happened; the workspace inventory records what each workspace is
-  now, and a workspace can have moved between the two. That is why the step down to Power BI
+  now, and a workspace can have moved between the two. That is why the step-down to Power BI
   Pro is offered for confirmation rather than as a settled fact, even though the saving is
   booked. And where a workspace the account used is missing from the tenant workspace
   inventory, or sits on a capacity the Power BI admin API did not return, the card says so

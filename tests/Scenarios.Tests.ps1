@@ -66391,6 +66391,9 @@ Describe 'B1 -- 178-PowerBiPpuActivityReview (Premium Per User from the activity
             # is not ASCII when its real defect is a byte-order mark -- and the old
             # ($bytes[0] -eq 0xEF) form could never fail for exactly that reason. UTF-16 LE
             # and BE are named too, so each failure carries its own cause.
+            # MUTATION that fails this guard: prepend EF BB BF to
+            # scenarios/178-PowerBiPpuActivityReview.ps1 -- the UTF-8 BOM assertion below
+            # reds with "found UTF-8 BOM (EF BB BF)"; FF FE / FE FF red the UTF-16 arms.
             $boms178 = @(
                 @{ Name = 'UTF-8 BOM (EF BB BF)';     Sig = @(0xEF, 0xBB, 0xBF) }
                 @{ Name = 'UTF-16 LE BOM (FF FE)';    Sig = @(0xFF, 0xFE) }
