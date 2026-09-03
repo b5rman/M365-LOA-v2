@@ -68588,3 +68588,224 @@ Describe 'Run 20260903_135829 finding 1 -- 090-TeamsUnbundling defers to a BOOKE
         $tu[0].Savings | Should -Be $script:t1NoTeamsAnnual
     }
 }
+
+# ============================================================
+# Run 20260903_135829 finding 2 -- 050's Cloud PC arm has no cheaper prerequisite-carrying
+# suite to offer on some stacks (Microsoft 365 Business Premium at 19.10/mo is CHEAPER than
+# the E3 target at 39.67, so the delta is non-positive and the card falls into the no-figure
+# else arm). That card was Tier 1 / Priority 50 carrying an exact-zero NoActRightsizeSave
+# hatch, which made OutputWriter REPLACE the row total with zero and handed it the primary
+# slot, while 150-CloudPcUtilization deferred on NO_ACTIVITY presence -- so a Cloud PC with
+# 0 connected hours and a last connection 399 days ago was claimed by NOBODY (real seat:
+# EUR 0 booked against a EUR 681.60 stack, while 150 booked EUR 452.40 on six identical
+# Cloud PCs in the same run).
+#
+# The arm now drops to Tier 2 / Priority 151 and stamps Metadata.CpcSeatReleased, which 150
+# reads as an explicit hand-off. The hatch STAYS: Test-AnyFullRemovalClaimed reads its
+# PRESENCE as "right-size, the licence stays", and 110's ComplianceCost plus 170/210's quota
+# cards depend on that reading.
+#
+# Fixtures are LOCAL (this file's documented trap: a helper in another Describe's BeforeAll
+# is invisible under -FullNameFilter). Row-level assertions live in
+# tests/OutputWriter.Tests.ps1 -- Build-UserRow is not imported into this container.
+# ============================================================
+Describe 'Run 20260903_135829 finding 2 -- 050 releases a Cloud PC it cannot right-size, and 150 books it' {
+    BeforeAll {
+        $script:r2s050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $script:r2s150 = $script:allScenarios | Where-Object { $_.Tag -eq 'CLOUD_PC' }
+        # Non-vacuity: several assertions below are absence assertions, and a scenario that
+        # failed to load would satisfy every one of them for the wrong reason.
+        $script:r2s050 | Should -Not -BeNullOrEmpty
+        $script:r2s150 | Should -Not -BeNullOrEmpty
+        $script:r2s050.Priority | Should -BeLessThan $script:r2s150.Priority -Because 'the real per-user loop runs 050 first -- the chain order below has to be the production order'
+
+        $script:r2CpcSku = 'CPC_E_2C_8GB_128GB'
+        $script:r2CpcMonthly = Get-SkuMonthlyPrice $script:r2CpcSku
+        $script:r2CpcAnnual = [math]::Round($script:r2CpcMonthly * 12, 2)
+
+        # The live seat: Microsoft 365 Business Premium + a Cloud PC Enterprise, zero workload
+        # activity, an Entra sign-in 15 days ago (recent, so 050 reaches its right-size block)
+        # and a Cloud PC last connected 399 days ago with 0 measured connected hours.
+        function script:New-R2Ctx {
+            param([string[]]$Skus = @('SPB', 'CPC_E_2C_8GB_128GB'))
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $Skus
+            # Money derived from the catalogue, never a literal.
+            $m = [decimal]0
+            foreach ($s in $Skus) { $m += Get-SkuMonthlyPrice $s }
+            $ctx.MonthlyCost = $m
+            $ctx.AnnualCost = [math]::Round($m * 12, 2)
+            $ctx.LicenseFriendly = ($Skus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
+            $ctx.HasCpcEnterprise = $true
+            $ctx.CpcDaysSinceSignIn = 399
+            # 150's prerequisite leg reads these three; supplied so the only thing 150 has to
+            # say about this seat is the utilization assessment this Describe is about.
+            [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
+            [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
+            [void]$ctx.EffectiveSkuSet.Add('WIN10_PRO_ENT_SUB')
+            # Every counter 050's entry gate and its human-signal guards read, stated rather
+            # than inherited (EmailRead and TeamsMeetingsOrganized are NOT summands of
+            # HasAnyActivity, and each is its own separate gate in 050).
+            $ctx.HasAnyActivity = $false
+            $ctx.EmailTotal = 0; $ctx.EmailRead = 0; $ctx.TeamsTotal = 0
+            $ctx.ODTotal = 0; $ctx.ODSynced = 0; $ctx.SPTotal = 0; $ctx.SPViewed = 0
+            $ctx.TeamsCalls = 0; $ctx.TeamsPrivateMsg = 0; $ctx.TeamsMeetingsOrganized = 0
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.IsLitigationHold = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            # IsDormant stays FALSE and LastSignIn stays non-empty -- 050 early-returns on
+            # either one (050:21-22), so a fixture carrying them would satisfy the assertions
+            # below for a reason that has nothing to do with the hand-off. 15 days is inside
+            # the recent-sign-in window (< 30), which is what puts this seat in the right-size
+            # block at all.
+            $ctx.DaysSinceSignIn = [int]15
+            return $ctx
+        }
+
+        function script:New-R2Tenant {
+            $t = New-TestTenantContext
+            $t.ExoConnected = $true
+            $t.CloudPcUsageLoaded = $true
+            $t.LkpCloudPcUsageHours = @{ 'testuser@contoso.com' = [decimal]0 }
+            # >= 14 so 150's recency guard reads "not recently connected" from the Cloud PC's
+            # own report and never falls back to the Entra sign-in proxy -- which this seat
+            # WOULD trip (15 days is recent for 050, while the machine is 399 days idle).
+            $t.LkpCloudPcDaysSinceSignIn = @{ 'testuser@contoso.com' = 399 }
+            return $t
+        }
+
+        # A stand-in NO_ACTIVITY emitter for the coupling tests below. 050 can only produce
+        # one of the two shapes for a given seat, so the coupling is proven against 150's REAL
+        # deferral code by injecting each shape directly. GetNewClosure captures $md/$tier so
+        # the two shapes share one definition instead of drifting apart.
+        function script:New-R2NoActStub {
+            param([switch]$Released)
+            $md = if ($Released) {
+                @{ NoActRightsizeSave = [decimal]0; CpcSeatReleased = $true }
+            } else {
+                @{ NoActRightsizeSave = [decimal]0 }
+            }
+            $tier = if ($Released) { 2 } else { 1 }
+            $evaluate = {
+                param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+                $r = [Recommendation]::new()
+                $r.Tag = 'NO_ACTIVITY'; $r.Category = 'No Activity'
+                $r.Text = 'stand-in for 050s no-cheaper-target Cloud PC card'
+                $r.Savings = 0; $r.Confidence = 'Medium'; $r.Tier = $tier
+                $r.Metadata = $md
+                return $r
+            }.GetNewClosure()
+            return @{
+                Tag = 'NO_ACTIVITY'; Category = 'No Activity'; Tier = $tier
+                Confidence = 'Medium'; Priority = 50; DependsOn = @()
+                Evaluate = $evaluate
+            }
+        }
+    }
+
+    It 'CATALOGUE NON-VACUITY: the E3 target really is dearer than Business Premium, so this seat reaches the no-figure arm' {
+        # The whole finding turns on a non-positive delta. If a future price list made E3
+        # cheaper than SPB, the fixture below would take the BOOKED arm instead and THE CHAIN
+        # would be asserting the wrong thing while still passing on the tags.
+        (Get-SkuMonthlyPrice 'SPE_E3') | Should -BeGreaterThan (Get-SkuMonthlyPrice 'SPB') `
+            -Because 'the released arm is reached precisely because no cheaper prerequisite-carrying suite exists for this holder'
+        $script:r2CpcMonthly | Should -BeGreaterThan 0 -Because 'an unpriced Cloud PC would make 150s figure a fabricated zero and prove nothing'
+    }
+
+    It 'THE CHAIN: 050 releases the seat as a Tier-2 secondary and 150 books the Cloud PC' {
+        $ctx = New-R2Ctx
+        $results = @(Invoke-Scenarios -Scenarios @($script:r2s050, $script:r2s150) -Context $ctx -TenantContext (New-R2Tenant))
+
+        $na = @($results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+        $na.Count | Should -Be 1 -Because 'the suite review is still a real finding -- the fix hands over the Cloud PC, it does not delete the card'
+        $na[0].Savings  | Should -Be 0
+        $na[0].Tier     | Should -Be 2 -Because 'OutputWriter reads the exact-zero hatch only when a TIER-1 rec exists (OutputWriter.psm1:122), so Tier 1 here discarded 150s figure'
+        $na[0].Priority | Should -Be 151 -Because '150s own card leads the row; this review stays a secondary'
+        $na[0].Metadata.ContainsKey('CpcSeatReleased') | Should -BeTrue
+        $na[0].Metadata['CpcSeatReleased'] | Should -BeTrue -Because 'the explicit hand-off 150 keys on'
+        $na[0].Metadata.ContainsKey('NoActRightsizeSave') | Should -BeTrue `
+            -Because 'the hatch STAYS -- Test-AnyFullRemovalClaimed reads its presence as "the licence stays", which 110s ComplianceCost and 170/210s quota cards depend on'
+        [decimal]$na[0].Metadata['NoActRightsizeSave'] | Should -Be 0
+
+        $cpc = @($results | Where-Object { $_.Tag -in @('CPC_DORMANT', 'CPC_NEVER_SIGNED_IN', 'CPC_LOW_USAGE') })
+        $cpc.Count | Should -Be 1 -Because 'the Cloud PC has to be assessed by somebody -- being claimed by nobody is the defect this test exists for'
+        $cpc[0].Tag        | Should -Be 'CPC_DORMANT' -Because 'the machine measured zero connected hours and has been connected to before'
+        $cpc[0].Confidence | Should -Be 'Medium' -Because 'the machine is idle but the USER is not dormant -- one signal, not two'
+        $cpc[0].Category   | Should -Be 'Dormant Cloud PC'
+        $cpc[0].Tier       | Should -Be 2
+        $cpc[0].Savings    | Should -Be $script:r2CpcAnnual -Because 'the figure is the Cloud PC annual cost, not the suite'
+
+        # No prerequisite and no data-gap noise: the fixture supplies all three prerequisites
+        # and a loaded Cloud PC usage report.
+        @($results | Where-Object { $_.Tag -eq 'CPC_PREREQUISITE' }) | Should -BeNullOrEmpty
+        @($results | Where-Object { $_.Tag -eq 'DATA_GAP' }) | Should -BeNullOrEmpty
+    }
+
+    It 'FIXTURE CONTROL: 150 alone reaches the same card on this seat, so the pre-fix silence was the defer and not a fixture 150 rejects' {
+        $results = @(Invoke-Scenarios -Scenarios @($script:r2s150) -Context (New-R2Ctx) -TenantContext (New-R2Tenant))
+        $cpc = @($results | Where-Object { $_.Tag -eq 'CPC_DORMANT' })
+        $cpc.Count | Should -Be 1
+        $cpc[0].Savings | Should -Be $script:r2CpcAnnual
+    }
+
+    It 'CONTROL: the booked E3 arm is untouched -- an E5 holder keeps Tier 1, Priority 50, no release flag, and 150 stays silent' {
+        # E5 -> E3 is a positive delta, so this seat takes the BOOKED right-size arm. Nothing
+        # about that arm changes: it keeps the Tier-1 hatch that carries its exact figure, and
+        # 150 must still defer on it (there the hatch really would discard 150s euros).
+        $ctx = New-R2Ctx -Skus @('SPE_E5', 'CPC_E_2C_8GB_128GB')
+        $results = @(Invoke-Scenarios -Scenarios @($script:r2s050, $script:r2s150) -Context $ctx -TenantContext (New-R2Tenant))
+        $na = @($results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+        $na.Count | Should -Be 1
+        $na[0].Tier     | Should -Be 1 -Because 'the booked arm relies on OutputWriters Tier-1 exact-figure hatch'
+        $na[0].Priority | Should -Be 50 -Because 'a card that books the rows money keeps the primary slot'
+        $na[0].Metadata.ContainsKey('CpcSeatReleased') | Should -BeFalse -Because 'only the no-cheaper-target arm releases the seat'
+        [decimal]$na[0].Metadata['NoActRightsizeSave'] | Should -BeGreaterThan 0
+        # Derived, never a literal: the stack minus the retained Cloud PC minus the E3 target.
+        $expected = [math]::Round((($ctx.MonthlyCost - $script:r2CpcMonthly) - (Get-SkuMonthlyPrice 'SPE_E3')) * 12, 2)
+        $na[0].Savings | Should -Be $expected
+        @($results | Where-Object { $_.Tag -in @('CPC_DORMANT', 'CPC_NEVER_SIGNED_IN', 'CPC_LOW_USAGE') }) | Should -BeNullOrEmpty `
+            -Because 'the Tier-1 hatch replaces the row total on this arm, so a co-fired 150 figure would vanish -- the BF-051 reasoning still stands here'
+    }
+
+    It 'CONTROL: a released seat is NOT a removal claim -- the licence stays, so 110/170/210 must keep their cards' {
+        $ctx = New-R2Ctx
+        $results = @(Invoke-Scenarios -Scenarios @($script:r2s050, $script:r2s150) -Context $ctx -TenantContext (New-R2Tenant))
+        $na = @($results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+        $na.Count | Should -Be 1 -Because 'non-vacuity: the released rec must exist for the two predicates below to mean anything'
+        $prior = @{ NO_ACTIVITY = @($na[0]) }
+        Test-AnyFullRemovalClaimed $prior  | Should -BeFalse -Because 'a right-size leaves a cheaper licence on the seat -- 110s ComplianceCost and 170/210s quota warnings stay valid'
+        Test-FullCostRemovalClaimed $prior | Should -BeFalse
+    }
+
+    It 'THE COUPLING (a): a stand-in NO_ACTIVITY Tier-1 prior WITHOUT the flag still silences 150s money card' {
+        $ctx = New-R2Ctx
+        $results = @(Invoke-Scenarios -Scenarios @((New-R2NoActStub), $script:r2s150) -Context $ctx -TenantContext (New-R2Tenant))
+        $na = @($results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+        $na.Count | Should -Be 1 -Because 'non-vacuity: the stand-in must actually have fired'
+        $na[0].Metadata.ContainsKey('CpcSeatReleased') | Should -BeFalse
+        @($results | Where-Object { $_.Tag -in @('CPC_DORMANT', 'CPC_NEVER_SIGNED_IN', 'CPC_LOW_USAGE') }) | Should -BeNullOrEmpty `
+            -Because '150s NO_ACTIVITY defer stays presence-based for every arm that does not release the seat (BF-051 stands there)'
+    }
+
+    It 'THE COUPLING (b): the same stand-in WITH CpcSeatReleased at Tier 2 does NOT silence 150' {
+        $ctx = New-R2Ctx
+        $results = @(Invoke-Scenarios -Scenarios @((New-R2NoActStub -Released), $script:r2s150) -Context $ctx -TenantContext (New-R2Tenant))
+        $na = @($results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+        $na.Count | Should -Be 1 -Because 'the prior has to be present for this to be the release axis rather than the presence axis'
+        $na[0].Metadata['CpcSeatReleased'] | Should -BeTrue
+        $cpc = @($results | Where-Object { $_.Tag -eq 'CPC_DORMANT' })
+        $cpc.Count | Should -Be 1
+        $cpc[0].Savings | Should -Be $script:r2CpcAnnual
+    }
+
+    It 'THE COUPLING (c): a mixed prior -- one released rec beside one that is not -- still silences 150' {
+        # The defer reads "at least one UNRELEASED NO_ACTIVITY rec", not "no released rec".
+        # A seat that also carries an ordinary NO_ACTIVITY claim has that claim absorb the
+        # euros, so the Cloud PC card must stay suppressed there.
+        $ctx = New-R2Ctx
+        $results = @(Invoke-Scenarios -Scenarios @((New-R2NoActStub -Released), (New-R2NoActStub), $script:r2s150) -Context $ctx -TenantContext (New-R2Tenant))
+        @($results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }).Count | Should -Be 2 -Because 'non-vacuity: both stand-ins must have fired'
+        @($results | Where-Object { $_.Tag -in @('CPC_DORMANT', 'CPC_NEVER_SIGNED_IN', 'CPC_LOW_USAGE') }) | Should -BeNullOrEmpty
+    }
+}

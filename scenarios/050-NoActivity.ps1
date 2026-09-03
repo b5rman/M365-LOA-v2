@@ -594,6 +594,11 @@
             # unassigned read throw, and the Confidence ternary at the end of this block reads
             # it on EVERY path (including the arms that never touch it).
             $rsAppsUnmeasured050 = $false
+            # Run 20260903_135829: set by the Cloud PC arm's no-cheaper-target else branch
+            # below and read by the Tier assignment at the end of this block. Initialised here
+            # for the same Set-StrictMode reason as the flag above -- that Tier line runs on
+            # every path through the block, including the arms that never touch this flag.
+            $cpcSeatReleased050 = $false
             # BF-091: both right-size targets below (M365 E3 on the Cloud PC leg, Office 365 E1
             # on the other) were hardcoded WITH-Teams literals, so a customer who deliberately
             # unbundled Teams was quoted a delta against a product that re-bundles it -- and,
@@ -727,6 +732,30 @@
                     }
                     $rec.Savings = 0
                     $rec.Metadata['NoActRightsizeSave'] = [decimal]0
+                    # Run 20260903_135829: this arm has no cheaper prerequisite-carrying suite
+                    # to offer (E3 costs more than the held suite, or the target is unpriced),
+                    # so it books nothing -- yet at Tier 1 / Priority 50 it (a) made
+                    # OutputWriter replace the row total with the exact-zero hatch and (b) held
+                    # the primary slot, while 150-CloudPcUtilization deferred on NO_ACTIVITY
+                    # presence. A Cloud PC idle for 399 days on such a seat was claimed by
+                    # nobody. Hand the Cloud PC to 150:
+                    #  - Tier 2: the hatch is read only when a Tier-1 rec exists
+                    #    (OutputWriter.psm1:122), so 150's figure now sums instead of being
+                    #    discarded; the hatch itself STAYS, because Test-AnyFullRemovalClaimed
+                    #    reads its PRESENCE as "right-size, the licence stays" (110's
+                    #    ComplianceCost and 170/210's quota cards depend on that reading).
+                    #  - Priority 151: 150's own card (money or CPC_PREREQUISITE) leads the
+                    #    row and this review stays a secondary. 110 (109/110) can now outrank
+                    #    it -- accepted: a priced compliance gap is the bigger ask on a seat
+                    #    that books nothing.
+                    #  - CpcSeatReleased: the explicit hand-off 150 keys on, so 150's presence
+                    #    defer still holds for every OTHER NO_ACTIVITY arm (BF-051 stands there).
+                    # The Tier is applied through this flag rather than here, because the
+                    # shared `$rec.Tier = 1` at the end of this block would overwrite a direct
+                    # assignment.
+                    $cpcSeatReleased050 = $true
+                    $rec.Priority = 151
+                    $rec.Metadata['CpcSeatReleased'] = $true
                 }
             } else {
                 # RC3: Office 365 E1 (STANDARDPACK) is Exchange Online Plan 1 -- a bounded,
@@ -1087,7 +1116,11 @@
             }
             $rec.Tag = 'NO_ACTIVITY'; $rec.Category = 'No Activity'
             $rec.Confidence = if ($e1ReviewOnly -or $rsAppsUnmeasured050 -or $powerPlatNote -or $copilotDemotes) { 'Review' } else { 'Medium' }
-            $rec.Tier = 1
+            # Run 20260903_135829: Tier 2 for the released-Cloud-PC arm only -- see the block
+            # comment at its assignment site. Every other path through this block keeps Tier 1
+            # (the arms that book a delta rely on the NoActRightsizeSave hatch, which
+            # OutputWriter reads only in the presence of a Tier-1 rec).
+            $rec.Tier = if ($cpcSeatReleased050) { 2 } else { 1 }
             $results.Add($rec)
         } else {
             # No recent sign-in, no Cloud PC - flat removal recommendation
