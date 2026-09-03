@@ -132,9 +132,11 @@ function Complete-LoaWordDocument {
                 # hang later still leaves the owner known to the caller's cleanup.
                 $seen = @(Get-Process -Name WINWORD -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
                 $word = New-Object -ComObject Word.Application
-                $mine = @(Get-Process -Name WINWORD -ErrorAction SilentlyContinue | ForEach-Object { $_.Id } | Where-Object { $seen -notcontains $_ })
-                Set-Content -LiteralPath $pidFile -Value ($mine -join ',') -Encoding ascii
+                # From here on Word exists: everything, the id recording included, sits inside
+                # the try so Quit() runs even when the side file cannot be written.
                 try {
+                    $mine = @(Get-Process -Name WINWORD -ErrorAction SilentlyContinue | ForEach-Object { $_.Id } | Where-Object { $seen -notcontains $_ })
+                    Set-Content -LiteralPath $pidFile -Value ($mine -join ',') -Encoding ascii
                     $word.Visible = $false
                     $word.DisplayAlerts = 0   # wdAlertsNone: never block on a dialog
                     # Open(FileName, ConfirmConversions, ReadOnly)

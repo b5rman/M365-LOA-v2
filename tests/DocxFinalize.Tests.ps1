@@ -123,6 +123,24 @@ Describe 'Stop-LoaWordProcess -- stops only a Word process this module started' 
         { InModuleScope DocxFinalize { Stop-LoaWordProcess -ProcessIds @() -NotBefore ([datetime]::UtcNow) } } | Should -Not -Throw
         { InModuleScope DocxFinalize { Stop-LoaWordProcess -ProcessIds @(2147483000) -NotBefore ([datetime]::UtcNow) } } | Should -Not -Throw
     }
+
+    It 'leaves a WINWORD process alone when it started BEFORE this call began (the ownership guard, reached by a mocked Word process)' {
+        InModuleScope DocxFinalize {
+            Mock Get-Process { [pscustomobject]@{ Id = 4242; ProcessName = 'WINWORD'; StartTime = (Get-Date).AddMinutes(-30) } }
+            Mock Stop-Process { }
+            Stop-LoaWordProcess -ProcessIds @(4242) -NotBefore ([datetime]::UtcNow.AddMinutes(-1))
+            Should -Invoke Stop-Process -Times 0 -Exactly
+        }
+    }
+
+    It 'stops a WINWORD process that started after this call began (the one the job recorded)' {
+        InModuleScope DocxFinalize {
+            Mock Get-Process { [pscustomobject]@{ Id = 4242; ProcessName = 'WINWORD'; StartTime = (Get-Date).AddSeconds(-5) } }
+            Mock Stop-Process { }
+            Stop-LoaWordProcess -ProcessIds @(4242) -NotBefore ([datetime]::UtcNow.AddMinutes(-1))
+            Should -Invoke Stop-Process -Times 1 -Exactly -ParameterFilter { $Id -eq 4242 }
+        }
+    }
 }
 
 Describe 'Complete-LoaWordDocument -- the Word refresh (LOA_TEST_WORD=1 only)' -Skip:($env:LOA_TEST_WORD -ne '1') {
@@ -146,6 +164,18 @@ Describe 'the two Word wrappers hand the document to Word after node succeeds (s
     BeforeAll {
         $script:assess = Get-Content -LiteralPath "$PSScriptRoot\..\M365-AssessmentDoc.ps1" -Raw
         $script:remed  = Get-Content -LiteralPath "$PSScriptRoot\..\M365-RemediationDoc.ps1" -Raw
+        # A call placed inside a finally (or catch) clause still runs when the guard above it
+        # throws, so containment in the success branch is only half the proof.
+        function script:Test-InsideFinallyOrCatch([System.Management.Automation.Language.Ast]$Node) {
+            $n = $Node.Parent
+            while ($null -ne $n) {
+                if ($n -is [System.Management.Automation.Language.CatchClauseAst]) { return $true }
+                if ($n -is [System.Management.Automation.Language.TryStatementAst] -and $null -ne $n.Finally -and
+                    $Node.Extent.StartOffset -ge $n.Finally.Extent.StartOffset -and $Node.Extent.EndOffset -le $n.Finally.Extent.EndOffset) { return $true }
+                $n = $n.Parent
+            }
+            return $false
+        }
     }
     It 'M365-AssessmentDoc.ps1 imports the module and calls Complete-LoaWordDocument on the written docx' {
         $script:assess | Should -Match 'DocxFinalize\.psm1'
@@ -167,6 +197,7 @@ Describe 'the two Word wrappers hand the document to Word after node succeeds (s
         $callOffset = $calls[0].Extent.StartOffset
         $callOffset | Should -BeGreaterThan $successBlock.StartOffset
         $callOffset | Should -BeLessThan $successBlock.EndOffset
+        (Test-InsideFinallyOrCatch $calls[0]) | Should -BeFalse
     }
 
     It 'M365-RemediationDoc.ps1 calls it only past the throwing $LASTEXITCODE -ne 0 guard (AST)' {
@@ -180,8 +211,16 @@ Describe 'the two Word wrappers hand the document to Word after node succeeds (s
         # The call must come AFTER the guard closes -- and must not sit inside it.
         $calls[0].Extent.StartOffset | Should -BeGreaterThan $guards[0].Extent.EndOffset
         # And it must not be reachable when node failed: nothing between the guard and the call
-        # may reset the exit code path (the guard throws, so control never reaches the call).
+        # may reset the exit code path (the guard throws, so control never reaches the call),
+        # and the call must not live in a finally/catch that the throw would still execute.
         $between = $ast.Extent.Text.Substring($guards[0].Extent.EndOffset, $calls[0].Extent.StartOffset - $guards[0].Extent.EndOffset)
         $between | Should -Not -Match 'LASTEXITCODE'
+        (Test-InsideFinallyOrCatch $calls[0]) | Should -BeFalse
+        # The guard itself must not be wrapped in a try whose finally could host the call.
+        $enclosingTry = $guards[0].Parent
+        while ($null -ne $enclosingTry -and $enclosingTry -isnot [System.Management.Automation.Language.TryStatementAst]) { $enclosingTry = $enclosingTry.Parent }
+        if ($null -ne $enclosingTry -and $null -ne $enclosingTry.Finally) {
+            ($calls[0].Extent.StartOffset -ge $enclosingTry.Finally.Extent.StartOffset -and $calls[0].Extent.EndOffset -le $enclosingTry.Finally.Extent.EndOffset) | Should -BeFalse
+        }
     }
 }
