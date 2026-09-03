@@ -678,7 +678,14 @@
                     if ($exo1Price -gt 0 -and $eoaPrice -gt 0) { @{ Cost = [decimal]$exo1PlusEoa; Label = "Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($exo1Price.ToString('N2')) + $([char]0x20AC)$($eoaPrice.ToString('N2')) = $([char]0x20AC)$($exo1PlusEoa.ToString('N2'))/mo combined)" } }
                 )
                 $arcCheapest010 = $arcOptions010 | Sort-Object { $_.Cost } | Select-Object -First 1
-                $arcOption010 = if ($arcHeldPriced010 -and $arcCheapest010 -and $arcHeldCost010 -gt $arcCheapest010.Cost) {
+                # Option FLOOR (T4 follow-up to the B2 arm): the cheaper option is named only
+                # when it saves at least this much per month. On the reference shapes the
+                # delta was EUR 0.27 (Business Basic vs Plan 1 + Archiving) and EUR 0.80
+                # (Plan 2 vs the same) -- a licence swap proposed for cents is noise on a card
+                # that books nothing. The delta is prose, never a booking, so the floor moves
+                # no money.
+                $arcOptionFloorMonthly010 = [decimal]1.00
+                $arcOption010 = if ($arcHeldPriced010 -and $arcCheapest010 -and ($arcHeldCost010 - $arcCheapest010.Cost) -ge $arcOptionFloorMonthly010) {
                     $arcHeldWord010 = if ($arcNames010.Count -eq 1) { 'license' } else { 'licenses' }
                     " Consider $($arcCheapest010.Label), which would cost about $([char]0x20AC)$(([decimal]($arcHeldCost010 - $arcCheapest010.Cost)).ToString('N2'))/mo less than the $arcHeldWord010 it holds."
                 } else { "" }
@@ -738,7 +745,29 @@
             # traded an overstated figure for a missing data-loss warning. OneDrive-only
             # variant here -- see $odOnlyBackupNote's own comment for why the mailbox half
             # does not apply to a licence-replacement on a sub-50 GB shared mailbox.
-            $rec.Text       = "Account is disabled and converted to a shared mailbox, protected by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }). A license is needed to maintain this protection. Consider replacing with a standalone Defender for Office 365 P1 add-on ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr).$($ctx.MdoUpnNote)$odOnlyBackupNote"
+            # B9 (run 20260903_100239): two live cards told a mailbox holding ATP_ENTERPRISE
+            # as its own partnumber to "replace with a standalone Defender for Office 365 P1
+            # add-on" -- the add-on it already holds. When the standalone add-on is held, the
+            # protection rides on it and the question is the OTHER licenses on the account;
+            # when it is the ONLY license, nothing is being proposed for removal (so the
+            # OneDrive removal warning is not appended either). The MONEY is unchanged in
+            # both shapes and that is arithmetic, not policy: the netting below subtracts the
+            # ATP_ENTERPRISE price, which on a standalone holder is exactly the held add-on's
+            # own cost -- "keep the held MDO P1, review the rest" nets the same figure as
+            # "buy a replacement" (EUR 62.76 - 20.76 = 42.00 on the reference row either way;
+            # an ATP-only holder books 0 either way). Zeroing the netting would have booked
+            # the retained add-on's price as a saving.
+            $mdoHeldStandalone010 = @($ctx.SkuList | Where-Object { ($_ -replace '[\u200B\uFEFF]', '') -eq 'ATP_ENTERPRISE' }).Count -gt 0
+            $mdoOtherSkus010 = @($ctx.SkuList | Where-Object { -not [string]::IsNullOrWhiteSpace($_) -and ($_ -replace '[\u200B\uFEFF]', '') -ne 'ATP_ENTERPRISE' })
+            $mdoSwap010 = if ($mdoHeldStandalone010 -and $mdoOtherSkus010.Count -gt 0) {
+                " The standalone Defender for Office 365 P1 it holds keeps that protection; consider whether the other licenses on this account are still needed."
+            } elseif ($mdoHeldStandalone010) {
+                " The standalone Defender for Office 365 P1 it holds keeps that protection, and it is the only license on this account."
+            } else {
+                " Consider replacing with a standalone Defender for Office 365 P1 add-on ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr)."
+            }
+            $mdoOdNote010 = if ($mdoHeldStandalone010 -and $mdoOtherSkus010.Count -eq 0) { "" } else { $odOnlyBackupNote }
+            $rec.Text       = "Account is disabled and converted to a shared mailbox, protected by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }). A license is needed to maintain this protection.$mdoSwap010$($ctx.MdoUpnNote)$mdoOdNote010"
             # NOTE: zero MUST be [decimal] -- a bare int 0 lets the .NET binder pick
             # Math.Max(int, int) and silently truncate the decimal result to a whole euro.
             $rec.Savings    = [math]::Max([decimal]0, $userAnnualCost - $mdoP1Annual)
