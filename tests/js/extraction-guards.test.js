@@ -22,14 +22,18 @@ const {
   compile,
   REPO_ROOT
 } = require('./helpers/extract.js');
-const { docxText, readZipEntry, zipEntryNames } = require('./helpers/docx.js');
+const { docxText, readZipEntry, zipEntryNames, partText } = require('./helpers/docx.js');
 const { runReport, makeTempDir, cleanupTempDirs } = require('./helpers/cli.js');
 
 after(cleanupTempDirs);
 
+// v0.9.208 moved imageType out of both generators into docx-brand.js, the shared
+// house-template module. This map follows the code: each file is listed with the
+// functions it actually declares.
 const REQUIRED = {
-  'generate-report.js': ['capText', 'imageType', 'asArray', 'asKvRows', 'tierAmountCell'],
-  'remediation-doc.js': ['capText', 'imageType', 'asArray', 'num']
+  'generate-report.js': ['capText', 'asArray', 'asKvRows', 'tierAmountCell'],
+  'remediation-doc.js': ['capText', 'asArray', 'num'],
+  'docx-brand.js': ['imageType']
 };
 
 describe('the source files under test are present and non-trivial', () => {
@@ -56,6 +60,23 @@ describe('every function the suites rely on is still extractable and callable', 
       });
     }
   }
+
+  test('imageType lives in the shared template module, not duplicated per generator', () => {
+    // v0.9.208 consolidated it. Pinned positively so the identity guard that used to
+    // compare the two copies could be dropped without losing what it defended: the two
+    // customer documents cannot disagree about image type any more.
+    const brand = readSource('docx-brand.js');
+    assert.ok(
+      brand.includes('\nfunction imageType('),
+      'docx-brand.js must declare imageType'
+    );
+    for (const file of ['generate-report.js', 'remediation-doc.js']) {
+      assert.ok(
+        !readSource(file).includes('\nfunction imageType('),
+        `${file} must NOT re-declare imageType -- the shared template module owns it`
+      );
+    }
+  });
 
   test('remediation-doc.js: fmtEur is still a callable const binding', () => {
     const src = readSource('remediation-doc.js');
@@ -160,14 +181,11 @@ describe('the docx reader really reads documents', () => {
     const whole = docxText(res.outputPath);
     // Each fragment is derived FROM its part rather than hardcoded, so a change to
     // the footer wording cannot make this test lie: it pins the COVERAGE, not the copy.
+    // Built with docxText's OWN partText rather than a local tag-strip: partText also
+    // decodes entities, so a header carrying "&amp;" would otherwise yield a fragment
+    // that could never appear in the output, failing for the wrong reason.
     const fragments = parts
-      .map((p) =>
-        readZipEntry(res.outputPath, p)
-          .toString('utf8')
-          .replace(/<[^>]+>/g, ' ')
-          .replace(/\s+/g, ' ')
-          .trim()
-      )
+      .map((q) => partText(readZipEntry(res.outputPath, q).toString('utf8')))
       .filter((s) => s.length > 0);
     assert.ok(fragments.length > 0, 'at least one header/footer part carries visible text');
     for (const f of fragments) {
@@ -212,6 +230,75 @@ describe('the docx reader really reads documents', () => {
     assert.throws(() => docxText(bad), /local file header/i);
   });
 
+  test('a corrupted entry is rejected by its CRC, not returned as real bytes', () => {
+    // The length check cannot see corruption that preserves the length, so without a
+    // CRC check altered bytes reach every assertion as if the writer had produced them.
+    const res = runReport({});
+    const buf = fs.readFileSync(res.outputPath);
+
+    // Walk the central directory to word/document.xml and flip its CRC field.
+    let eocd = -1;
+    for (let i = buf.length - 22; i >= 0; i--) {
+      if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+    }
+    assert.ok(eocd !== -1, 'the fixture must have an end-of-central-directory record');
+    const count = buf.readUInt16LE(eocd + 10);
+    let cd = buf.readUInt32LE(eocd + 16);
+    let flipped = false;
+    for (let n = 0; n < count; n++) {
+      const nlen = buf.readUInt16LE(cd + 28);
+      const elen = buf.readUInt16LE(cd + 30);
+      const clen = buf.readUInt16LE(cd + 32);
+      if (buf.subarray(cd + 46, cd + 46 + nlen).toString('utf8') === 'word/document.xml') {
+        buf.writeUInt32LE((buf.readUInt32LE(cd + 16) ^ 0xffffffff) >>> 0, cd + 16);
+        flipped = true;
+        break;
+      }
+      cd += 46 + nlen + elen + clen;
+    }
+    assert.ok(flipped, 'word/document.xml must be present for its CRC to be corrupted');
+
+    const bad = path.join(makeTempDir(), 'bad-crc.docx');
+    fs.writeFileSync(bad, buf);
+    assert.throws(() => docxText(bad), /CRC-32 mismatch/);
+  });
+
+  test('a real generated document still passes the CRC check', () => {
+    // The other half of that guard: it must not reject documents the generators really
+    // produce.
+    const res = runReport({ accountFlags: ['Admin Accounts', '3'] });
+    const text = docxText(res.outputPath);
+    assert.ok(text.includes('Admin Accounts'), 'an untouched document must read normally');
+  });
+
+  test('a ZIP comment containing the EOCD signature does not fool the reader', () => {
+    // Those four bytes can legitimately appear inside a ZIP comment. Scanning backwards
+    // and taking the FIRST match would then read the entry count and central-directory
+    // offset out of comment bytes. The comment below puts the decoy exactly where the
+    // backward scan starts.
+    const res = runReport({});
+    const orig = fs.readFileSync(res.outputPath);
+    let eocd = -1;
+    for (let i = orig.length - 22; i >= 0; i--) {
+      if (orig.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+    }
+    assert.ok(eocd !== -1, 'the fixture must have an end-of-central-directory record');
+    assert.equal(orig.readUInt16LE(eocd + 20), 0, 'the fixture should carry no comment yet');
+
+    const comment = Buffer.alloc(22);
+    comment.writeUInt32LE(0x06054b50, 0);   // the decoy signature
+    comment.writeUInt16LE(0xffff, 20);      // a comment length that cannot validate
+    const withComment = Buffer.concat([orig, comment]);
+    withComment.writeUInt16LE(comment.length, eocd + 20);
+
+    const decoy = path.join(makeTempDir(), 'eocd-decoy.docx');
+    fs.writeFileSync(decoy, withComment);
+    assert.ok(
+      docxText(decoy).includes('Licensing Compliance'),
+      'the real record must be found past the decoy'
+    );
+  });
+
   test('a ZIP64 sentinel is rejected rather than read as a real offset', () => {
     // This reader implements only the classic 32-bit central directory, so a ZIP64
     // sentinel must be an explicit error -- reading 0xFFFFFFFF as an offset would
@@ -231,7 +318,7 @@ describe('the docx reader really reads documents', () => {
   });
 });
 
-describe('the CLI harness targets the real scripts', () => {
+describe('the CLI harness targets the real repo sources', () => {
   for (const file of Object.keys(REQUIRED)) {
     test(`${file} resolves inside the repo root`, () => {
       assert.ok(fs.existsSync(path.join(REPO_ROOT, file)), `${file} should exist at REPO_ROOT`);

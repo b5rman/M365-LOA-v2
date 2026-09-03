@@ -9,7 +9,7 @@ Pester test count the change was gated on. The current release is summarised in
 ### v0.9.209 -- The Node test suite for the two Word generators runs with the rest of the gate
 
 - **The Node tests now actually run.** The two Word-document generators -- the assessment
-  report and the remediation proposal -- have a 149-test Node suite covering their payload
+  report and the remediation proposal -- have a 153-test Node suite covering their payload
   validation, their pure helpers, and the text that really lands in the .docx. It had no
   tracked entry point: its only runner lived in a file that is not distributed, so a fresh
   checkout ran none of it and the local Pester run, the only gate this repo has, never saw
@@ -22,7 +22,7 @@ Pester test count the change was gated on. The current release is summarised in
   the repo, so on a fresh checkout it failed with "file not found" instead of testing the
   reader at all. It now writes its own fixture.
 - **A missing docx install now reads as a missing install.** Without that package neither
-  generator can start, and 65 tests failed with an opaque module-resolution dump that looked
+  generator can start, and 71 tests failed with an opaque module-resolution dump that looked
   exactly like a regression in the generators themselves. The harness checks once, up front,
   and names the package to install.
 - **The reader the tests assert on reads the whole document.** It read the document body
@@ -38,11 +38,29 @@ Pester test count the change was gated on. The current release is summarised in
   Purview row is asserted to reach the page, not merely to avoid the gap note; and the
   "never write into the repository" check compares Windows paths case-insensitively, so it
   can fail as intended.
+- **The suite follows v0.9.208 where that release moved code.** v0.9.208 lifted the
+  image-type helper out of both generators into the shared house-template module, so
+  three of the five Node test files could no longer find it. They now read it from its
+  new home, and the guard that used to compare the two copies for drift is replaced by
+  one that pins the consolidation itself -- the two customer documents can no longer
+  disagree about image type, so the old guard had nothing left to defend. Every other
+  extracted helper was checked against the v0.9.208 sources and is byte-identical.
+- **The archive reader now verifies the CRC of what it read**, so corruption that keeps
+  the original length is caught instead of reaching the assertions as though the writer
+  had produced it, and it no longer mistakes those four signature bytes appearing inside
+  a ZIP comment for the archive's own end record.
+- **The wrapper is honest about its own prerequisites.** A machine without Node now
+  skips the probe guard instead of failing it, matching the rest of the file; the guard
+  that checked the docx probe against itself now checks it against a real require(); a
+  run that times out reports whatever the child printed instead of nothing at all; and
+  a machine that builds the deliverables must have the full-ICU Node data the proposal's
+  euro formatting depends on -- that one FAILS rather than skipping, because a
+  small-ICU build ships the wrong thousands separator to the customer.
 - **Nothing customer-facing changes**: no savings figure, tier, confidence or card text
   moves. This release is test-side only.
-- **Test coverage**: gated on 6985 tests across 31 Pester containers, measured against the
-  6974 passing on the previous release. The Node suite is now 149 tests, up from 142 of
-  which 141 passed.
+- **Test coverage**: gated on 7071 tests across 33 Pester containers, measured against
+  the 7059 passing on the previous release. The Node suite is now 153 tests, up from the
+  142 (of which 141 passed) it carried while it was untracked and unreviewed.
 
 ### v0.9.208 -- The Word deliverables render in the EASI document template
 

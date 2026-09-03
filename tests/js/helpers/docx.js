@@ -15,6 +15,26 @@ const SIG_EOCD = 0x06054b50;
 const SIG_CDIR = 0x02014b50;
 const SIG_LOCAL = 0x04034b50;
 
+// zlib.crc32 landed in Node 22.2, and this suite supports Node 18+, so fall back to
+// the standard table-driven CRC-32 (polynomial 0xEDB88320) rather than skipping the
+// integrity check on an older runtime.
+const CRC_TABLE = (() => {
+  const t = new Int32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c;
+  }
+  return t;
+})();
+
+function crc32(buf) {
+  if (typeof zlib.crc32 === 'function') return zlib.crc32(buf) >>> 0;
+  let c = -1;
+  for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ -1) >>> 0;
+}
+
 // ZIP64 puts these "everything above me is in the ZIP64 extra field" sentinels in the
 // classic records. This reader only understands the 32-bit layout, so it must REJECT a
 // sentinel rather than read it as a real offset/size and return silent garbage.
@@ -22,10 +42,19 @@ const SENTINEL_32 = 0xffffffff;
 const SENTINEL_16 = 0xffff;
 
 function findEocd(buf) {
-  // EOCD is 22 bytes + up to 65535 of comment; scan backwards for the signature.
+  // EOCD is 22 bytes + up to 65535 of comment. Scan backwards for the signature, but
+  // accept a candidate ONLY when its own comment-length field accounts for exactly the
+  // bytes that follow it. Those four bytes can legitimately appear inside a ZIP comment
+  // (or in compressed data), and taking the first match seen would then read the entry
+  // count and central-directory offset out of unrelated bytes.
+  if (buf.length < 22) {
+    throw new Error('not a ZIP archive: file is shorter than an end-of-central-directory record');
+  }
   const min = Math.max(0, buf.length - (22 + 0xffff));
   for (let i = buf.length - 22; i >= min; i--) {
-    if (buf.readUInt32LE(i) === SIG_EOCD) return i;
+    if (buf.readUInt32LE(i) !== SIG_EOCD) continue;
+    const commentLen = buf.readUInt16LE(i + 20);
+    if (i + 22 + commentLen === buf.length) return i;
   }
   throw new Error('not a ZIP archive: end-of-central-directory record not found');
 }
@@ -54,6 +83,7 @@ function walkCentralDirectory(zipPath, visit) {
       throw new Error(`corrupt central directory at entry ${n}`);
     }
     const method = buf.readUInt16LE(p + 10);
+    const crc = buf.readUInt32LE(p + 16);
     const csize = buf.readUInt32LE(p + 20);
     const usize = buf.readUInt32LE(p + 24);
     const nlen = buf.readUInt16LE(p + 28);
@@ -62,7 +92,7 @@ function walkCentralDirectory(zipPath, visit) {
     const lho = buf.readUInt32LE(p + 42);
     const name = buf.subarray(p + 46, p + 46 + nlen).toString('utf8');
 
-    const out = visit({ buf, name, method, csize, usize, lho, index: n });
+    const out = visit({ buf, name, method, crc, csize, usize, lho, index: n });
     if (out !== undefined) return out;
 
     p += 46 + nlen + elen + clen;
@@ -126,6 +156,18 @@ function readZipEntry(zipPath, entryName) {
         `declares ${e.usize}`
       );
     }
+
+    // The length check above catches truncation; only the CRC catches corruption that
+    // happens to preserve the length. Without it, altered bytes reach the assertions as
+    // though they were what the writer produced.
+    const actualCrc = crc32(out);
+    if (actualCrc !== e.crc) {
+      throw new Error(
+        `CRC-32 mismatch for "${entryName}": the bytes decompress to ` +
+        `0x${actualCrc.toString(16)} but the central directory declares ` +
+        `0x${e.crc.toString(16)}`
+      );
+    }
     return out;
   });
 
@@ -175,4 +217,4 @@ function docxText(docxPath) {
     .join(' ');
 }
 
-module.exports = { readZipEntry, zipEntryNames, docxText };
+module.exports = { readZipEntry, zipEntryNames, partText, docxText };

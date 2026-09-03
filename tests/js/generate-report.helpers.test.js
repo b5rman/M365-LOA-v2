@@ -14,11 +14,16 @@ const { readSource, extractFunction, extractConst, compile } = require('./helper
 
 const LABEL = 'generate-report.js';
 const src = readSource('generate-report.js');
+// v0.9.208 moved imageType out of both generators into the shared house-template
+// module, so it is extracted from THERE. Its body is unchanged; what changed is that
+// there is now one implementation instead of two copies.
+const BRAND_LABEL = 'docx-brand.js';
+const brandSrc = readSource('docx-brand.js');
 
 const code = [
   extractConst(src, 'MAX_CELL_TEXT', LABEL),
   extractFunction(src, 'capText', LABEL),
-  extractFunction(src, 'imageType', LABEL),
+  extractFunction(brandSrc, 'imageType', BRAND_LABEL),
   extractFunction(src, 'asArray', LABEL),
   extractFunction(src, 'asKvRows', LABEL),
   extractFunction(src, 'tierAmountCell', LABEL)
@@ -144,19 +149,22 @@ describe('capText -- defensive cell-length cap', () => {
   });
 });
 
-describe('imageType -- OOXML image type must follow the real extension', () => {
+describe('imageType -- OOXML image type must follow the real extension (shared template helper)', () => {
+  // The .jpg paths are the template artwork the generators actually load (docx-brand.js
+  // ASSET_NAMES); the .png ones are the per-key overrides resolveAssets accepts, which
+  // is the only way a png reaches this function today.
   test('.png is declared png (case-insensitively)', () => {
-    assert.equal(imageType('assets/easi-cover.png'), 'png');
-    assert.equal(imageType('assets/easi-cover.PNG'), 'png');
+    assert.equal(imageType('assets/header-allpages.png'), 'png');
+    assert.equal(imageType('assets/header-allpages.PNG'), 'png');
   });
 
   test('.jpg and .jpeg are declared jpg', () => {
-    assert.equal(imageType('assets/easi-cover.jpg'), 'jpg');
-    assert.equal(imageType('assets/easi-cover.jpeg'), 'jpg');
+    assert.equal(imageType('assets/header-allpages.jpg'), 'jpg');
+    assert.equal(imageType('assets/header-frontpage.jpeg'), 'jpg');
   });
 
   test('a png elsewhere in the path does not fool the extension check', () => {
-    assert.equal(imageType('C:/png-assets/cover.jpg'), 'jpg');
+    assert.equal(imageType('C:/png-assets/header-frontpage.jpg'), 'jpg');
   });
 });
 

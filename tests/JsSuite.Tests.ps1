@@ -69,8 +69,10 @@ function script:Get-LoaJsSuiteContext {
         CanRun    = ($nodeOk -and $hasDocx)
         # A hung child must fail this container, never hang the whole Pester run.
         TimeoutMs = 120000
-        # The suite measures 149 passing tests today. The floor tolerates a deliberate
-        # deletion while still failing if the suite collapses to a fragment of itself.
+        # A FLOOR, deliberately well under the current count: it must not need editing
+        # every time a test is added, and it must not read as a measured total (the
+        # measured numbers live in the release notes, which are regenerated per release).
+        # What it catches is the suite collapsing to a fragment of itself.
         MinTotalPass = 140
         MinFiles  = 5
         Helpers   = @('cli.js', 'docx.js', 'extract.js')
@@ -111,7 +113,20 @@ function script:Invoke-LoaNodeTestFile {
 
         if (-not $p.WaitForExit($TimeoutMs)) {
             try { $p.Kill($true) } catch { }
-            return @{ TimedOut = $true; ExitCode = -1; Pass = -1; Fail = -1; Output = '' }
+            # Read whatever the child managed to emit before it was killed. Returning an
+            # empty Output here left a hang with no diagnostic at all -- the partial TAP
+            # stream is usually the only clue as to which test wedged.
+            $partial = @(
+                (Get-Content -LiteralPath $outFile -Raw -ErrorAction SilentlyContinue)
+                (Get-Content -LiteralPath $errFile -Raw -ErrorAction SilentlyContinue)
+            ) -join "`n"
+            return @{
+                TimedOut = $true
+                ExitCode = -1
+                Pass     = -1
+                Fail     = -1
+                Output   = [string]$partial
+            }
         }
 
         $text = @(
@@ -177,13 +192,26 @@ Describe 'tests/js -- the Node test suite for the two docx generators' -Skip:(-n
         $r.Pass | Should -BeGreaterThan 0 -Because "a file reporting 0 passes tested nothing. TAP output:`n$($r.Output)"
     }
 
+    It 'this machine has the full-ICU Node build the proposal generator needs' {
+        # remediation-doc.js formats every euro figure with
+        # toLocaleString('de-DE'). On a small-icu build that silently falls back to
+        # en-US and the customer proposal ships the wrong thousands separator. The Node
+        # suite SKIPS its grouping assertions there (it cannot fix the runtime it is
+        # given); this It FAILS instead, because a machine that builds the deliverables
+        # must have the locale data those deliverables depend on. It sits inside the
+        # CanRun-gated Describe, so a machine with no node at all still skips.
+        $probe = & node -e "process.stdout.write(new Intl.NumberFormat('de-DE').resolvedOptions().locale)" 2>$null
+        $LASTEXITCODE | Should -Be 0 -Because "the ICU probe itself must run"
+        ([string]$probe).Trim() | Should -Be 'de-DE' -Because 'remediation-doc.js formats euros with toLocaleString(''de-DE''); a build whose ICU data lacks that locale renders the wrong thousands separator in the customer proposal. Install a full-icu Node build (or set NODE_ICU_DATA).'
+    }
+
     It 'runs the whole suite rather than a fragment of it' {
         # Non-vacuity. Without this, deleting four of the five files -- or every test
         # inside them -- would still leave this container green.
         @($script:ctx.Files).Count | Should -BeGreaterOrEqual $script:ctx.MinFiles -Because 'tests/js holds five *.test.js files'
         $script:jsResults.Count | Should -Be @($script:ctx.Files).Count -Because 'every discovered file must have been invoked'
         $total = ($script:ctx.Files | ForEach-Object { $script:jsResults[$_.Name].Pass } | Measure-Object -Sum).Sum
-        $total | Should -BeGreaterOrEqual $script:ctx.MinTotalPass -Because 'the Node suite measures 149 passing tests; a large drop means tests stopped running, not that they were deleted on purpose'
+        $total | Should -BeGreaterOrEqual $script:ctx.MinTotalPass -Because 'this is a floor, not the current count: falling under it means tests stopped running rather than that some were deliberately removed'
     }
 }
 
@@ -199,15 +227,34 @@ Describe "tests/js -- the wrapper's own prerequisite and tracking guards" {
         Test-LoaNodePackageResolvable -HasNode $false -FromPath $script:ctx.Root | Should -BeFalse
     }
 
-    It 'the docx probe resolves a real module rather than returning a constant' {
+    It 'the docx probe resolves a real module rather than returning a constant' -Skip:(-not $script:jsDiscovery.HasNode) {
+        # Skipped, not failed, without node: this file must never turn a missing optional
+        # dependency into a red gate -- that is the whole contract in the header. The
+        # flag is the DISCOVERY-time one, because -Skip is evaluated then.
+        #
         # Asked for a package that cannot exist, the same code path must answer false.
         # Keyed on the package NAME rather than on a directory, so this assumes nothing
         # about what happens to be installed above the host's temp folder.
-        $script:ctx.HasNode | Should -BeTrue -Because 'this guard needs node; the Node suite itself is what skips without it'
         Test-LoaNodePackageResolvable -HasNode $true -FromPath $script:ctx.Root `
             -Package 'loa-no-such-package-guard' | Should -BeFalse
+
+        # And its positive answer is checked against an INDEPENDENT probe -- a real
+        # require() by node itself. Comparing the helper's output to $ctx.HasDocx, which
+        # the same helper computed, only asserted that a function agrees with itself.
+        #
+        # require() walks up from the PROCESS working directory, which Pester does not
+        # guarantee, so the probe is run from the repo root explicitly. (Measured: without
+        # this the container fails when Pester is invoked from another directory.)
+        Push-Location -LiteralPath $script:ctx.Root
+        try {
+            & node -e "require('docx')" 2>$null | Out-Null
+            $requireWorks = ($LASTEXITCODE -eq 0)
+        } finally {
+            Pop-Location
+        }
         Test-LoaNodePackageResolvable -HasNode $true -FromPath $script:ctx.Root `
-            -Package 'docx' | Should -Be $script:ctx.HasDocx
+            -Package 'docx' | Should -Be $requireWorks `
+            -Because "the resolve-based probe must agree with an actual require() of the package"
     }
 
     It 'the node major version is read from node itself, not assumed' {

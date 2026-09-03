@@ -12,11 +12,15 @@ const { readSource, extractFunction, extractConst, compile } = require('./helper
 
 const LABEL = 'remediation-doc.js';
 const src = readSource('remediation-doc.js');
+// v0.9.208 moved imageType into the shared house-template module (the consolidation is
+// pinned in extraction-guards.test.js), so it is extracted from there.
+const BRAND_LABEL = 'docx-brand.js';
+const brandSrc = readSource('docx-brand.js');
 
 const code = [
   extractConst(src, 'MAX_CELL_TEXT', LABEL),
   extractFunction(src, 'capText', LABEL),
-  extractFunction(src, 'imageType', LABEL),
+  extractFunction(brandSrc, 'imageType', BRAND_LABEL),
   extractFunction(src, 'asArray', LABEL),
   extractFunction(src, 'num', LABEL),
   extractConst(src, 'fmtEur', LABEL)
@@ -78,44 +82,44 @@ describe('fmtEur -- euro formatting for the proposal', () => {
       new Intl.NumberFormat('de-DE').resolvedOptions().locale;
 
   test('formats with the euro sign and de-DE thousands separators', { skip: NO_ICU_REASON }, () => {
-    assert.equal(fmtEur(1000000), '€1.000.000');
-    assert.equal(fmtEur(1234), '€1.234');
+    assert.equal(fmtEur(1000000), '\u20ac1.000.000');
+    assert.equal(fmtEur(1234), '\u20ac1.234');
   });
 
   test('the euro sign is always present, whatever the locale data', () => {
     // Locale-independent twin of the case above: the sign is concatenated by
     // fmtEur itself, so it cannot depend on ICU.
-    assert.ok(fmtEur(1000000).startsWith('€'));
-    assert.ok(fmtEur(0).startsWith('€'));
+    assert.ok(fmtEur(1000000).startsWith('\u20ac'));
+    assert.ok(fmtEur(0).startsWith('\u20ac'));
   });
 
   test('rounds to whole euros (docx convention), half up', { skip: NO_ICU_REASON }, () => {
-    assert.equal(fmtEur(1234.56), '€1.235');
-    assert.equal(fmtEur(1234.49), '€1.234');
-    assert.equal(fmtEur(0.5), '€1');
+    assert.equal(fmtEur(1234.56), '\u20ac1.235');
+    assert.equal(fmtEur(1234.49), '\u20ac1.234');
+    assert.equal(fmtEur(0.5), '\u20ac1');
   });
 
   test('rounds half up below the grouping threshold (no ICU dependency)', () => {
     // Same rounding rule, at a magnitude with no thousands separator, so it holds
     // on a small-icu build too.
-    assert.equal(fmtEur(0.5), '€1');
-    assert.equal(fmtEur(99.56), '€100');
-    assert.equal(fmtEur(99.49), '€99');
+    assert.equal(fmtEur(0.5), '\u20ac1');
+    assert.equal(fmtEur(99.56), '\u20ac100');
+    assert.equal(fmtEur(99.49), '\u20ac99');
   });
 
   test('a small value under one euro rounds to zero, not to a blank', () => {
-    assert.equal(fmtEur(0.4), '€0');
+    assert.equal(fmtEur(0.4), '\u20ac0');
   });
 
   test('zero renders as a real zero figure', () => {
-    assert.equal(fmtEur(0), '€0');
+    assert.equal(fmtEur(0), '\u20ac0');
   });
 
   test('junk input renders as a euro zero, never "NaN"', () => {
     // This is the whole reason num() sits inside fmtEur().
     for (const bad of ['abc', undefined, null, {}, NaN, Infinity]) {
       const out = fmtEur(bad);
-      assert.equal(out, '€0', `fmtEur(${String(bad)}) should be a euro zero, got ${out}`);
+      assert.equal(out, '\u20ac0', `fmtEur(${String(bad)}) should be a euro zero, got ${out}`);
       assert.ok(!/NaN/.test(out), 'a euro figure must never render as NaN');
     }
   });
@@ -126,7 +130,7 @@ describe('fmtEur -- euro formatting for the proposal', () => {
 
   test('no decimal component is ever shown', { skip: NO_ICU_REASON }, () => {
     // de-DE uses "," as the decimal separator; a whole-euro figure must not carry one.
-    // Grouping-dependent: under en-US fallback the same figure is "€1,235", where the
+    // Grouping-dependent: under en-US fallback the same figure is "\u20ac1,235", where the
     // comma is a THOUSANDS separator and this assertion would misfire.
     assert.ok(!fmtEur(1234.56).includes(','), 'whole-euro display must have no decimal part');
   });
@@ -186,7 +190,7 @@ describe('capText -- defensive cell-length cap (remediation-doc copy)', () => {
   test('over-long text is truncated with an ellipsis', () => {
     const out = capText('x'.repeat(3000));
     assert.equal(out.length, 2001);
-    assert.ok(out.endsWith('…'));
+    assert.ok(out.endsWith('\u2026'));
   });
 
   test('text at exactly the cap is not truncated', () => {
@@ -195,24 +199,32 @@ describe('capText -- defensive cell-length cap (remediation-doc copy)', () => {
   });
 });
 
-describe('imageType -- OOXML image type (remediation-doc copy)', () => {
+describe('imageType -- OOXML image type (shared template helper)', () => {
+  // Same artwork the proposal generator loads (docx-brand.js ASSET_NAMES); the .png
+  // spellings are the per-key overrides resolveAssets accepts.
   test('.png is declared png, case-insensitively', () => {
-    assert.equal(imageType('assets/easi-cover.png'), 'png');
-    assert.equal(imageType('assets/EASI-COVER.PNG'), 'png');
+    assert.equal(imageType('assets/footer-frontpage.png'), 'png');
+    assert.equal(imageType('assets/FOOTER-FRONTPAGE.PNG'), 'png');
   });
 
   test('.jpg is declared jpg', () => {
-    assert.equal(imageType('assets/easi-cover.jpg'), 'jpg');
+    assert.equal(imageType('assets/footer-frontpage.jpg'), 'jpg');
   });
 });
 
 describe('the two generators keep their duplicated helpers in step', () => {
-  // capText/imageType/asArray are copied verbatim between generate-report.js and
+  // capText/asArray are still copied verbatim between generate-report.js and
   // remediation-doc.js. If one is fixed and the other is not, the two customer
   // documents disagree. Compare the extracted source text directly.
+  //
+  // imageType is deliberately NOT in this loop any more: v0.9.208 consolidated it into
+  // the shared house-template module, so the drift this guard exists to catch is now
+  // structurally impossible for it. The consolidation is pinned positively in
+  // extraction-guards.test.js instead -- dropping the case without pinning the new
+  // shape would just be deleting a failing test.
   const reportSrc = readSource('generate-report.js');
 
-  for (const name of ['capText', 'imageType', 'asArray']) {
+  for (const name of ['capText', 'asArray']) {
     test(`${name}() is identical in both generators`, () => {
       const a = extractFunction(reportSrc, name, 'generate-report.js').trim();
       const b = extractFunction(src, name, LABEL).trim();
