@@ -486,9 +486,10 @@ Current: **v0.9.211** -- latest change below; the full history (214 entries) is 
   is shown only where it is evidence: a Power BI Pro holder with no recorded activity (the
   finding behind an unused-license assessment), any account with recorded activity
   (including one with no license, which is its own compliance finding), and any account
-  whose entitlement could not be determined from the license catalogue. An undetermined
-  entitlement, and a report produced before this release, both keep the block -- nothing is
-  hidden on the strength of a question the audit could not answer.
+  whose entitlement -- or whose role in the activity log -- could not be determined. An
+  undetermined entitlement, a role the log did not classify, and a report produced before
+  this release all keep the block -- nothing is hidden on the strength of a question the
+  audit could not answer.
 - **A new report column: Power BI Entitlement.** The per-user CSV gains a 104th column
   reading Yes, No or Unknown for whether the account holds Power BI Pro rights, derived from
   the assigned licenses through the same catalogue check the unlicensed-consumer assessment

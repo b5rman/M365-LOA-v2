@@ -54939,6 +54939,15 @@ Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/
             $t = (Get-S6Rec025).Text
             $t | Should -Match 'The retain assessment on this row keeps a license on the mailbox'
             $t | Should -Match 'rather than a reclaim'
+            # PINNED ON THE SHIPPED PRICED SENTENCE, not on substrings the OLD prescriptive
+            # wording also satisfied. "so this is a switch to Exchange Online Plan 2 (EUR x/mo)
+            # rather than a reclaim" matches both needles above just as well, so the advisory
+            # rewording was pinned ONLY on the unpriced arm -- which is unreachable while
+            # EXCHANGEENTERPRISE carries a price. MUTATION: revert the priced sentence to the
+            # old wording and the three assertions below fail.
+            $t | Should -Match 'so consider Exchange Online Plan 2 \('
+            $t | Should -Match 'as a switch rather than a reclaim'
+            $t | Should -Not -Match 'this is a switch to' -Because 'the prescriptive form must not come back'
             $t | Should -Match "assumes the account's other priced license"
             $t | Should -Match 'Litigation hold status could not be verified'
         }
@@ -69187,6 +69196,15 @@ Describe 'Spec D / D2 -- 025 defers the cause and the option set to the 020 reta
             $t = $script:dtwoArch.Nhp.Text
             $t | Should -Match 'The retain assessment on this row keeps a license on the mailbox'
             $t | Should -Match 'rather than a reclaim'
+            # PINNED ON THE SHIPPED PRICED SENTENCE, not on substrings the OLD prescriptive
+            # wording also satisfied. "so this is a switch to Exchange Online Plan 2 (EUR x/mo)
+            # rather than a reclaim" matches both needles above just as well, so the advisory
+            # rewording was pinned ONLY on the unpriced arm -- which is unreachable while
+            # EXCHANGEENTERPRISE carries a price. MUTATION: revert the priced sentence to the
+            # old wording and the three assertions below fail.
+            $t | Should -Match 'so consider Exchange Online Plan 2 \('
+            $t | Should -Match 'as a switch rather than a reclaim'
+            $t | Should -Not -Match 'this is a switch to' -Because 'the prescriptive form must not come back'
             $t | Should -Match 'The Plan 1 \+ Archiving combination that assessment names would save slightly more\.'
             # ONE clause, NO second price: 020 carries both figures already, and a second
             # figure here is the restatement this fix removes.
@@ -69359,11 +69377,14 @@ Describe 'Spec D / D2 -- 025 defers the cause and the option set to the 020 reta
             # assertion, so a check sharing an It with the sentence pins above could only
             # ever be reached while those passed.
             #
-            # ANCHORED TO THE MONEY SPELLING (euro sign, optional space, then the amount),
-            # never the bare digits: '0[.,]00' on its own is a substring of every legitimate
-            # figure ending in ,00, so an 'EUR 120,00' line would false-fail it. The euro
-            # comes from its char code because this file is ASCII-only.
-            $script:dtwoUnpriced.Text | Should -Not -Match "$([char]0x20AC)\s?0[.,]00" -Because 'an unpriced target must never render as a zero AMOUNT'
+            # ANCHORED ON WHAT PRECEDES THE ZERO, not on the euro sign. A bare '0[.,]00' is
+            # a substring of every legitimate figure ending in ,00, so it would false-fail
+            # on an 'EUR 120,00' line -- but requiring the euro let a bare '0.00/mo' with no
+            # currency prefix through, which is the same fabricated zero. The lookbehind
+            # rejects a zero AMOUNT either way: it fires only where no digit, dot or comma
+            # runs into the zero, so '120,00' and '10,00' are untouched while 'EUR0,00',
+            # 'EUR 0.00' and a naked '0,00' all match. Measured on all five renderings.
+            $script:dtwoUnpriced.Text | Should -Not -Match '(?<![\d.,])0[.,]00' -Because 'an unpriced target must never render as a zero AMOUNT, with or without a currency prefix'
         }
 
         It 'Books nothing, at Review, with no money line' {

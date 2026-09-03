@@ -321,7 +321,7 @@ function Build-RemediationPlan {
             # no Power BI at all), 'Unknown' is an uncatalogued SKU nobody can answer for, and
             # '' is a pre-D3 or trimmed CSV. Only 'No', and only beside a measured absence,
             # may hide the activity block -- see pbiActivitySection in M365-RemediationPlan.ps1.
-            PbiEntitlement   = if ($row.PSObject.Properties['Power BI Entitlement']) { "$($row.'Power BI Entitlement')" } else { '' }
+            PbiEntitlement = if ($row.PSObject.Properties['Power BI Entitlement']) { "$($row.'Power BI Entitlement')" } else { '' }
         }
 
         # Single-claimant savings tag. A user who actually has savings must NOT be
