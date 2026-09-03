@@ -464,7 +464,7 @@
         # HOISTED out of the right-size block (CodeRabbit #241, Major -- CONFIRMED by
         # reproduction). The suite-less determination and the card built from it were both
         # inside `if ($rightSize050Fired)`, so they only ever ran for an account that had
-        # signed in within 30 days or held a Cloud PC. The same jolien.lemahieu stack at
+        # signed in within 30 days or held a Cloud PC. The same a user stack at
         # DaysSinceSignIn = 45 -- neither "recent" nor dormant, on a tenant configured with a
         # larger -InactiveSignInDays -- walked past the guard into the flat-removal branch and
         # booked the FULL EUR 351.60/yr. Verified before and after against the real Evaluate.

@@ -38,7 +38,7 @@
         # needs to know if an unlicensed user is in CA/MDO/PIM scope (informational, savings=0)
         # Unlicensed shared mailboxes get a distinct category so customers see the mailbox context
         # Unlicensed CA on a regular account must not win primary 'Compliance Gap' --
-        # Labeau 20260901_104006 had 85 of 97 Compliance Gap primaries with no licence,
+        # the reference tenant 20260901_104006 had 85 of 97 Compliance Gap primaries with no licence,
         # so the category read as a P1-buy backlog. Shared-mailbox unlicensed stays on
         # its own category. MDO-only unlicensed stays Compliance Gap (mail still flows).
         # RISK_CA is the same buy-P2-for-a-license-less-account trap as CA/P1.
@@ -206,7 +206,7 @@
         if ($results.Count -eq 0) { return $null }
 
         # AN UNENTITLED MAILBOX IS THE BIGGER FINDING, and buying MDO for it is not the
-        # action. Live case (Labeau 20260901_172423): two M365_F1_COMM accounts hold a real
+        # action. Live case (the reference tenant 20260901_172423): two M365_F1_COMM accounts hold a real
         # cloud mailbox -- Exchange reports UserMailbox / Cloud / 3.8 MB and 14.2 MB, and
         # they are genuinely in MDO policy scope, so the MDO sentence is NOT false and is
         # deliberately left standing. But M365_F1_COMM carries ExchangeTier 'None' and no

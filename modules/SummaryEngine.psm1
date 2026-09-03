@@ -1555,7 +1555,7 @@ function Export-OptimizationSummaryText {
     $licenseErrors       = & $tagCount @('LICENSE_ERROR')
     # Unlicensed / not-in-directory users have no Graph usage-report row. That is
     # the expected state, not a collection failure -- counting them here made a
-    # clean Labeau run read "290 users -- one or more report sources unavailable"
+    # clean the reference tenant run read "290 users -- one or more report sources unavailable"
     # when 235 of those were unlicensed. Licensed rows with a missing source still
     # count. The suffix that claimed a fetch failure is gone: a missing per-user
     # row is not the same as a report that did not download.

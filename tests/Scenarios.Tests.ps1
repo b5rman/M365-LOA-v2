@@ -3902,7 +3902,7 @@ Describe 'Scenario evaluation -- 110-ComplianceGaps' {
         foreach ($r in $results) { $r.ComplianceCost | Should -Be 0 }
     }
 
-    It 'Unlicensed CA-only rec is Unlicensed CA Scope, not Compliance Gap (Labeau 85/97 primary)' {
+    It 'Unlicensed CA-only rec is Unlicensed CA Scope, not Compliance Gap (the reference tenant 85/97 primary)' {
         $ctx = New-BaseUserContext
         $ctx.IsLicensed = $false
         $ctx.SkuList = @()
@@ -63033,7 +63033,7 @@ Describe 'BF-PSTN-UNMEASURED: a hedged card renders no savings BADGE, whatever a
 }
 
 Describe 'A mailbox the licence does not entitle is named, and not priced as an add-on buy' {
-    # LIVE, Labeau 20260901_172423: two M365_F1_COMM accounts hold a REAL cloud mailbox
+    # LIVE, the reference tenant 20260901_172423: two M365_F1_COMM accounts hold a REAL cloud mailbox
     # (Exchange: UserMailbox / Cloud / 3.8 MB and 14.2 MB) and are genuinely in MDO policy
     # scope -- so the MDO sentence is NOT false and must keep standing. But M365_F1_COMM
     # carries ExchangeTier 'None' and no EXCHANGE* token: it entitles NO mailbox. The card
@@ -63100,7 +63100,7 @@ Describe 'A mailbox the licence does not entitle is named, and not priced as an 
 }
 
 Describe 'A suite swap needs a suite to swap -- add-on-only stacks are not offered one' {
-    # LIVE DEFECT, Labeau 20260901_172423: jolien.lemahieu held POWER_BI_STANDARD +
+    # LIVE DEFECT, the reference tenant 20260901_172423: a user held POWER_BI_STANDARD +
     # PROJECTPROFESSIONAL, no mailbox, and 050 offered Office 365 E1 at EUR 170.28/yr.
     # E1 contains no Project, so the swap would have removed the entitlement and
     # substituted an unrelated product -- and the same card's next sentence said the
@@ -68101,7 +68101,7 @@ Describe 'Run 20260903_100239 T4 -- B6/B7/B8/B9 text determinations and the B2 o
         $script:t4s176 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_SHELFWARE' }
         foreach ($s in @($script:t4s030, $script:t4s050, $script:t4s010, $script:t4s176)) { $s | Should -Not -BeNullOrEmpty }
         $script:t4Eur = [char]0x20AC
-        $script:t4MdoCov = 'BuiltInProtection; SafeAttach:Cloud4Plants Safe Attachments policy; SafeLinks:Cloud4Plants Safe Links policy'
+        $script:t4MdoCov = 'BuiltInProtection; SafeAttach:Contoso Safe Attachments policy; SafeLinks:Contoso Safe Links policy'
         $script:t4BandLead = { param([int]$Days) "This account is $Days days old (the 30-59-day onboarding window), so no interactive sign-in is expected yet. " }
 
         # -- B6: the reference in-band receive-only shape (mustafa.sevinti: ATP_ENTERPRISE +

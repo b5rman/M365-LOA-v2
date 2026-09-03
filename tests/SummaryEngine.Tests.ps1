@@ -3614,7 +3614,7 @@ Describe 'Licensing check flags total includes the tag it prints beneath itself'
 }
 
 Describe 'Licensing check Conditional Access line is licensed-only' {
-    # Labeau 20260901_104006: 149 CA flags, 115 unlicensed. The "no P1" line read as a
+    # the reference tenant 20260901_104006: 149 CA flags, 115 unlicensed. The "no P1" line read as a
     # buy-P1 backlog. 110 already zeroes ComplianceCost on unlicensed and tells the
     # reader not to buy P1 -- the total must not add those into the same number.
     It 'unlicensed CA does not inflate Conditional Access (no P1)' {
@@ -3659,7 +3659,7 @@ Describe 'Licensing check Conditional Access line is licensed-only' {
 
 Describe 'Executive summary CSV amounts are rounded, not binary floats' {
     It 'Duplicate Licenses amount is a 2-decimal decimal, not a binary float' {
-        # Adding two category sums as [double] is how the Labeau exec CSV printed
+        # Adding two category sums as [double] is how the the reference tenant exec CSV printed
         # 413,15999999999997. $addRow must store a rounded decimal before write.
         # B3: the row reads the DUPLICATE/DUPLICATE_REVIEW tags only, so the second summand
         # is a second DUPLICATE carrier (trimmed rows -> whole-row fallback, still [double]s).

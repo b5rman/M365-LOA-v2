@@ -1900,7 +1900,7 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $tile.countOnly | Should -Be $true
     }
 
-    It 'Licensing Compliance tile does not count unlicensed CA primaries (Labeau 149 split)' {
+    It 'Licensing Compliance tile does not count unlicensed CA primaries (the reference tenant 149 split)' {
         $rows = @(
             (New-HeatmapUserRow -Upn 'lic@c.com' -Name 'Lic' -Category 'Compliance Gap' -AllTags 'CA_COMPLIANCE' -Savings '0' -Tier '3' -Licenses 'SPE_E3')
             (New-HeatmapUserRow -Upn 'u@c.com' -Name 'Unlic' -Category 'Unlicensed CA Scope' -AllTags 'CA_COMPLIANCE' -Savings '0' -Tier '3' -Licenses '[UNLICENSED]')

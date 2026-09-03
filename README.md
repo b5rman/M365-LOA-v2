@@ -863,7 +863,7 @@ Current: **v0.9.207** -- latest change below; the full history (212 entries) is 
 ### v0.9.195 -- Unlicensed Conditional Access is no longer a P1-buy backlog
 
 - **Unlicensed accounts in Conditional Access scope no longer win primary
-  Compliance Gap.** Labeau had 85 of 97 Compliance Gap primaries with no
+  Compliance Gap.** the reference tenant had 85 of 97 Compliance Gap primaries with no
   licence, so the category read as a buy-P1 list. Those rows are now
   **Unlicensed CA Scope**. Shared-mailbox unlicensed stays Shared Mailbox
   Compliance. MDO-only unlicensed stays Compliance Gap -- mail still flows.
@@ -901,7 +901,7 @@ Current: **v0.9.207** -- latest change below; the full history (212 entries) is 
 ### v0.9.193 -- Customer CSV money, data-quality wording, and Excel euro signs
 
 - **The executive-summary CSV no longer prints an unrounded binary float.** The
-  `Duplicate Licenses` row on the Labeau run read `413,15999999999997` because `$addRow` wrote the
+  `Duplicate Licenses` row on the the reference tenant run read `413,15999999999997` because `$addRow` wrote the
   summed `[double]` as-is. Money amounts are now rounded to two decimal places at that
   single choke point. Subscription-alert rows still pass `LockedOut` / `Enabled (Trial)`
   through as text -- those are status strings, not currency. The `.txt`, heatmap and
