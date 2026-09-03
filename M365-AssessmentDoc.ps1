@@ -13,7 +13,7 @@
 .PARAMETER SummaryFile
     Specific summary file path. Defaults to the latest in OutputFolder.
 .EXAMPLE
-    .\M365-AssessmentDoc.ps1 -OutputFolder .\output -CustomerName "Xerius"
+    .\M365-AssessmentDoc.ps1 -OutputFolder .\output -CustomerName "Contoso"
 #>
 [CmdletBinding()]
 param(
@@ -27,7 +27,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 # ── Validate cover image path ────────────────────────────────────────────────
-# $LogoPath is passed verbatim to node as --cover and embedded in the docx --
+# $LogoPath is passed verbatim to node as --cover and embedded in the docx as the cover
+# watermark (the first-page footer artwork, replacing assets\footer-frontpage.jpg) --
 # without validation a path like ..\LOA-Connection.json would embed the tenant
 # connection config (client ID, cert thumbprint) in a customer-facing document.
 if ($LogoPath) {
@@ -41,6 +42,10 @@ if ($LogoPath) {
         return
     }
 }
+
+# After node writes the document, Word refreshes and re-saves it (Table of Contents filled,
+# Word's own application/author properties) -- optional, watchdog-guarded, never fatal.
+Import-Module "$PSScriptRoot\modules\DocxFinalize.psm1" -Force -DisableNameChecking
 
 # ── Resolve summary file ─────────────────────────────────────────────────────
 if (-not $SummaryFile) {
@@ -681,6 +686,12 @@ if ($LASTEXITCODE -eq 0) {
     Write-Host "Report saved to: $docxPath" -ForegroundColor Green
     # Clean up temp JSON
     Remove-Item -Path $jsonPath -Force -ErrorAction SilentlyContinue
+    $wordRefresh = Complete-LoaWordDocument -Path $docxPath
+    if ($wordRefresh.Finalized) {
+        Write-Host "  Word refresh: table of contents filled, document properties set" -ForegroundColor DarkGreen
+    } else {
+        Write-Host "  Word refresh skipped ($($wordRefresh.Reason)) -- Word fills the table of contents when the document is first opened" -ForegroundColor DarkYellow
+    }
 } else {
     Write-Host "Report generation failed. JSON data preserved at: $jsonPath" -ForegroundColor Red
 }

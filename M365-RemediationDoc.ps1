@@ -12,7 +12,8 @@
 .PARAMETER CustomerName
     Customer name for the cover page. Falls back to ExecutiveSummary CSV derivation.
 .PARAMETER LogoPath
-    Optional cover image path (jpg/jpeg/png). Validated before use.
+    Optional cover watermark image (jpg/jpeg/png): the first-page footer artwork, replacing
+    assets\footer-frontpage.jpg. Validated before use.
 .PARAMETER PayloadOnly
     Write the JSON payload and exit -- skips node entirely. Used by Pester tests.
 #>
@@ -119,6 +120,9 @@ if (-not $CustomerName) {
 # repo-module import so the rule needs no per-module list.
 Import-Module "$PSScriptRoot\modules\Helpers.psm1" -Force -DisableNameChecking
 Import-Module "$PSScriptRoot\modules\RemediationEngine.psm1" -Force -DisableNameChecking
+# After node writes the document, Word refreshes and re-saves it (Table of Contents filled,
+# Word's own application/author properties) -- optional, watchdog-guarded, never fatal.
+Import-Module "$PSScriptRoot\modules\DocxFinalize.psm1" -Force -DisableNameChecking
 
 $actionsPath = Join-Path $PSScriptRoot 'remediation\RemediationActions.json'
 $actionData  = Import-RemediationActions -Path $actionsPath
@@ -254,3 +258,9 @@ if ($LASTEXITCODE -ne 0) {
 Write-Host "  Remediation proposal written: $docxPath" -ForegroundColor Green
 # Clean up payload JSON after successful docx generation
 Remove-Item -Path $payloadPath -Force -ErrorAction SilentlyContinue
+$wordRefresh = Complete-LoaWordDocument -Path $docxPath
+if ($wordRefresh.Finalized) {
+    Write-Host "  Word refresh: table of contents filled, document properties set" -ForegroundColor DarkGreen
+} else {
+    Write-Host "  Word refresh skipped ($($wordRefresh.Reason)) -- Word fills the table of contents when the document is first opened" -ForegroundColor DarkYellow
+}
