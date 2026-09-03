@@ -53074,16 +53074,116 @@ Describe 'Task S3 -- dormancy-family compaction (010/030/040/050, text-only)' {
             }
         }
 
-        It 'Keeps every fact the 46-word run-on carried' {
+        It 'Keeps every fact the 46-word run-on carried, in the v0.9.205 five-bullet shape' {
+            # v0.9.205 (card-wording round, owner examples from run 20260902_201750): on the
+            # RECEIVE-ONLY shape the lead and the cause are ONE sentence, and the generic
+            # non-interactive-access hedge plus the "Review account usage." closer are gone.
+            # The CONTROL It below proves every other shape still carries them byte-identically.
             $rec = Get-S3Rec030Receive
-            $rec.Text | Should -Match 'No interactive sign-in on record -- yet activity was detected in the last 90 days'
-            $rec.Text | Should -Match 'SMTP AUTH, delegated, or app-only access'
-            $rec.Text | Should -Match 'receive-only mail flow'
-            $rec.Text | Should -Match 'The receive-only profile \(0 sent, 11 received, no other workload activity\)'
+            $rec.Text | Should -Match ([regex]::Escape('No interactive sign-in on record, but this mailbox received mail in the last 90 days, which needs no sign-in. The receive-only profile (0 sent, 11 received, no other workload activity) matches a mailbox used only to receive mail.'))
+            $rec.Text | Should -Not -Match 'yet activity was detected'
+            $rec.Text | Should -Not -Match 'SMTP AUTH'
+            $rec.Text | Should -Not -Match 'receive-only mail flow'
+            $rec.Text | Should -Not -Match 'Review account usage'
             $rec.Text | Should -Match 'free under 50 GB, primary SMTP and aliases preserved'
             $rec.Text | Should -Match '104[.,]40'
-            $rec.Text | Should -Match 'Review account usage'
+            $rec.Text | Should -Match 'Workload activity \(last 90d\): 0 emails sent, 11 received'
             $rec.Text | Should -Not -CMatch '[.!?]\s+[a-z]'
+        }
+
+        It 'CONTROL (v0.9.205): a shape that is NOT receive-only (9 sent / 248 received) keeps the pre-existing lead, hedge and closer byte-identically' {
+            # Same fixture as Get-S3Rec030Receive except EmailSend > 0, which is exactly the
+            # term that breaks $isReceiveOnlyShape. The whole string is pinned, not fragments:
+            # a fold that leaked onto this shape would fail here, not silently narrow the card.
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $true
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 104.40
+            $ctx.EmailSend = 9; $ctx.EmailReceive = 248
+            $ctx.MailboxSizeMB = 400
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.HasTeamsEntitlement = $false
+            $ctx.DaysSinceAccountCreated = 400
+            $results = Invoke-Scenarios -Scenarios @($script:s3s030) -Context $ctx -TenantContext (New-TestTenantContext)
+            $rec = $results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -BeExactly 'No interactive sign-in on record -- yet activity was detected in the last 90 days (email activity). This may reflect non-interactive access (SMTP AUTH, delegated, or app-only access) or receive-only mail flow -- none of which requires an interactive sign-in. Review account usage. Workload activity (last 90d): 9 emails sent, 248 received; Teams 0; OneDrive 0; SharePoint 0.'
+            $rec.Text | Should -Not -Match 'which needs no sign-in'
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'Review'
+        }
+
+        It 'CONTROL (v0.9.205): a receive-only shape whose conversion offer is EMPTY (archive-blocked, under the 100-received bar) keeps the pre-existing lead, hedge and closer' {
+            # The fold rides on $sharedMbxNote: with the offer suppressed (an active archive
+            # blocks the free conversion) the generic text must stay, or the card would shrink
+            # to the lead and the workload line. EmailReceive stays under the 100 bar so the
+            # blocked SHARED_MBX_CANDIDATE variant does not fire instead. Mutation: drop the
+            # `$sharedMbxNote -ne ''` term from the 030 fork -> this fails.
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $true
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 104.40
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 11
+            $ctx.MailboxSizeMB = 400
+            $ctx.ArchiveStatus = 'Active'
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.HasTeamsEntitlement = $false
+            $ctx.DaysSinceAccountCreated = 400
+            $results = Invoke-Scenarios -Scenarios @($script:s3s030) -Context $ctx -TenantContext (New-TestTenantContext)
+            $rec = $results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'SMTP AUTH, delegated, or app-only access'
+            $rec.Text | Should -Match 'Review account usage'
+            $rec.Text | Should -Not -Match 'which needs no sign-in'
+            $rec.Text | Should -Not -Match 'matches a mailbox used only to receive mail'
+            $rec.Savings | Should -Be 0
+        }
+
+        It 'RENDERED (v0.9.205): the reference-shape receive-only card is FIVE bullets plus ONE MDO callout, nothing starts lowercase, the recency bullet is the shared helper''s state 3, and no badge renders' {
+            # Real Evaluate + the canonical renderer mirror ($script:atx*). The fixture is the
+            # 20260902_201750 reference shape: an ActiveUserDetail row WITH a blank Exchange
+            # date (helper state 3 -- the reworded sentence) and MDO scope (the Note callout).
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $true
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 104.40
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 11
+            $ctx.MailboxSizeMB = 400
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.HasTeamsEntitlement = $false
+            $ctx.DaysSinceAccountCreated = 400
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN; 'Exchange Last Activity Date' = '' }
+            $ctx.MdoCoverageNonBuiltIn = $true; $ctx.MdoPolicyCoverage = 'SafeLinks:Policy1'
+            $results = Invoke-Scenarios -Scenarios @($script:s3s030) -Context $ctx -TenantContext (New-TestTenantContext)
+            $rec = $results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match ([regex]::Escape('receive mail. Received mail alone does not count as activity in the usage reports; only sending or reading does, so the date of last real use is unknown. Consider whether conversion')) `
+                -Because 'the recency sentence is the shared helper state 3, spliced after a terminal period'
+            $sentences = @(& $script:atxSentences $rec.Text)
+            $callouts  = @($sentences | Where-Object { $_ -match $script:atxCalloutLead })
+            $bullets   = @($sentences | Where-Object { $_ -notmatch $script:atxCalloutLead })
+            $bullets.Count | Should -Be 5 -Because 'finding, profile, recency, offer, workload line -- the plan''s "5 sentences + note" target'
+            $callouts.Count | Should -Be 1
+            $callouts[0] | Should -Match '^Note: the mailbox is in MDO policy scope' -Because 'the MDO Note must still eject as its own callout'
+            @($sentences | Where-Object { $_ -cmatch '^[a-z]' }).Count | Should -Be 0 -Because 'a lowercase-initial sentence would glue onto the previous bullet'
+            $bullets[0] | Should -BeExactly 'No interactive sign-in on record, but this mailbox received mail in the last 90 days, which needs no sign-in.'
+            $bullets[1] | Should -Match '^The receive-only profile \(0 sent, 11 received, no other workload activity\)'
+            $bullets[2] | Should -BeExactly 'Received mail alone does not count as activity in the usage reports, only sending or reading does, so the date of last real use is unknown.' `
+                -Because 'cleanBody turns the semicolon into a comma; the sentence must survive as ONE bullet'
+            $bullets[3] | Should -Match '^Consider whether conversion to a shared mailbox'
+            $bullets[4] | Should -Match '^Workload activity \(last 90d\):'
+            foreach ($b in $bullets) { (& $script:atxWordCount $b) | Should -BeLessOrEqual 40 -Because "over-budget bullet: '$b'" }
+            (& $script:atxAmount $rec.Text).Chip | Should -BeNullOrEmpty -Because 'a Savings=0 card: the approximately-figure is prose, never a badge'
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'Review'
         }
 
         It 'The conversion option leads with an isAdvisory form so the renderer floats it last' {
@@ -58130,7 +58230,8 @@ Describe 'FU-R2 -- workload-history note: receive-only counters + no-cloud-mailb
 
         # The three FU-R2 literals, byte-exact as both scenario files must carry them.
         $script:fur2FlatSentence = ' The usage reports record no last-activity date for any workload (Exchange, Teams, OneDrive, or SharePoint) on this account.'
-        $script:fur2RecvTail     = " received in the reporting period, but passive receipt does not set Exchange's last-activity date, which tracks sends and reads."
+        # v0.9.205 (card-wording round): the receive tail is the owner's shorter wording.
+        $script:fur2RecvTail     = " received in the reporting period, but received mail alone does not count as activity; only sending or reading does."
         $script:fur2RescopeArm   = ' The usage reports record no last-activity date for Teams, OneDrive, or SharePoint on this account. Email activity cannot be measured because the email usage reports only cover mailboxes hosted in Exchange Online.'
 
         function script:New-Fur2DormantCtx {
@@ -58190,6 +58291,24 @@ Describe 'FU-R2 -- workload-history note: receive-only counters + no-cloud-mailb
             $rec.Savings | Should -Be 400
             $rec.Tier | Should -Be 1
         }
+
+        It 'RENDERED (v0.9.205): the receive arm is its own bullet on both cards, the semicolon renders as a comma inside it, and nothing starts lowercase' {
+            # Real Evaluate + the canonical renderer mirror ($script:atx*), both twins.
+            $c040 = New-Fur2DormantCtx; $c040.MailboxLocation = 'Cloud'; $c040.EmailReceive = 13; $c040.EmailTotal = 13; $c040.HasAnyActivity = $true
+            $c010 = New-Fur2DisabledCtx; $c010.MailboxLocation = 'Cloud'; $c010.EmailReceive = 42; $c010.EmailTotal = 42
+            $cases = @(
+                @{ rec = (Get-Fur2Rec $script:fur2s040 $c040 'DORMANT');          n = 13 }
+                @{ rec = (Get-Fur2Rec $script:fur2s010 $c010 'DISABLED_ACCOUNT'); n = 42 }
+            )
+            foreach ($k in $cases) {
+                $k.rec | Should -Not -BeNullOrEmpty
+                $sentences = @(& $script:atxSentences $k.rec.Text)
+                $hits = @($sentences | Where-Object { $_ -ceq "$($k.n) emails were received in the reporting period, but received mail alone does not count as activity, only sending or reading does." })
+                $hits.Count | Should -Be 1 -Because "the receive clause must render as exactly one bullet on the $($k.n)-received card"
+                @($sentences | Where-Object { $_ -cmatch '^[a-z]' }).Count | Should -Be 0
+                $k.rec.Text | Should -Not -Match 'passive receipt|tracks sends and reads'
+            }
+        }
     }
 
     Context '(b) no cloud mailbox' {
@@ -58241,7 +58360,7 @@ Describe 'FU-R2 -- workload-history note: receive-only counters + no-cloud-mailb
             $rec = Get-Fur2Rec $script:fur2s040 $ctx 'DORMANT'
             $rec.Text | Should -Match ([regex]::Escape($script:fur2FlatSentence))
             $rec.Text | Should -Not -Match 'cannot be measured'
-            $rec.Text | Should -Not -Match 'passive receipt'
+            $rec.Text | Should -Not -Match 'received mail alone'
         }
 
         It '010 CONTROL: default disabled fixture keeps the flat sentence (fail-closed)' {
@@ -59177,7 +59296,7 @@ Describe 'Task L -- distribution-shape cards state mail-flow recency' {
             # drift that would let the twins diverge silently.
             foreach ($src in @($s030, $s040)) {
                 $src | Should -Not -Match 'most recent send or read recorded'
-                $src | Should -Not -Match 'passive receipt does not set that date'
+                $src | Should -Not -Match 'only sending or reading does, so the date of last real use'
             }
         }
 

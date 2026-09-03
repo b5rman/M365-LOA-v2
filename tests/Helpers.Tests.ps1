@@ -7319,17 +7319,21 @@ Describe 'Task L -- Get-MailboxFlowRecencyNote (mail-flow recency on conversion 
             $n | Should -Not -Match '\d{4}-\d{2}-\d{2}'
         }
 
-        It 'State 2 (row present, blank date) states the MEASURED absence and the passive-receipt mechanism' {
+        It 'State 2 (row present, blank date) states the MEASURED absence and why received mail leaves the date blank' {
             $n = Get-MailboxFlowRecencyNote -Ctx (New-MfrCtx -Date '') -Tenant $script:mfrTenant -Now $script:mfrNow
-            $n | Should -BeExactly 'The usage reports record no send or read for this mailbox, and passive receipt does not set that date -- how recently anyone worked the mailbox cannot be determined. '
-            $n | Should -Match 'passive receipt does not set that date' -Because 'without it a blank date reads as "no mail arrived", contradicting the receive counter in the card''s own headline'
+            # v0.9.205 (card-wording round): the owner's wording -- same fact, fewer words,
+            # still FACT-ONLY (no preference clause), still a trailing space (SPLICE CONTRACT).
+            $n | Should -BeExactly 'Received mail alone does not count as activity in the usage reports; only sending or reading does, so the date of last real use is unknown. '
+            $n | Should -Match 'only sending or reading does' -Because 'without it a blank date reads as "no mail arrived", contradicting the receive counter in the card''s own headline'
             $n | Should -Not -Match '\d{4}-\d{2}-\d{2}'
+            $n | Should -Match ' $' -Because 'the SPLICE CONTRACT: a trailing space and no leading one'
+            $n | Should -Not -Match '(?i)consider|retire|convert' -Because 'FACT-ONLY: the note carries no preference clause'
         }
 
         It 'State 2 also covers a row that has no Exchange column at all, and does not throw' {
             { Get-MailboxFlowRecencyNote -Ctx (New-MfrCtx -NoColumn) -Tenant $script:mfrTenant -Now $script:mfrNow } | Should -Not -Throw
             (Get-MailboxFlowRecencyNote -Ctx (New-MfrCtx -NoColumn) -Tenant $script:mfrTenant -Now $script:mfrNow) |
-                Should -Match 'record no send or read'
+                Should -Match 'only sending or reading does'
         }
 
         It 'State 4 (LIVE) dates the activity and STOPS -- no preference, like every dated state' {
@@ -7354,7 +7358,7 @@ Describe 'Task L -- Get-MailboxFlowRecencyNote (mail-flow recency on conversion 
                 $n = Get-MailboxFlowRecencyNote -Ctx (New-MfrCtx -Date $garbage) -Tenant $script:mfrTenant -Now $script:mfrNow
                 $n | Should -BeExactly "The usage reports carry a last send or read date for this mailbox that could not be read, so how recently anyone worked it could not be determined. " `
                     -Because "'$garbage' is an unreadable value, not an absent one"
-                $n | Should -Not -Match 'record no send or read' -Because "'$garbage' must not read as a MEASURED absence"
+                $n | Should -Not -Match 'Received mail alone does not count' -Because "'$garbage' must not read as a MEASURED absence (the state-3 sentence)"
                 $n | Should -Not -Match ([regex]::Escape($garbage)) -Because 'the raw report value must not reach two HTML dashboards unescaped'
                 $n | Should -Not -Match '\d{4}-\d{2}-\d{2}'
             }

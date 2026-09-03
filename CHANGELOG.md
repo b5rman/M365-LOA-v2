@@ -1,10 +1,31 @@
 # Changelog
 
-Current: **v0.9.204**
+Current: **v0.9.205**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.205 -- Receive-only mailboxes say what counts as activity, in fewer words
+
+- **The recency fact on a receive-only card says what counts, not how the reports work.**
+  Where the usage reports carry a row for the mailbox but no last-activity date, the card now
+  reads "Received mail alone does not count as activity in the usage reports; only sending or
+  reading does, so the date of last real use is unknown." -- the same fact as before, in
+  half the words, and still without a recommendation of its own.
+- **Dormant and disabled-account cards word the received-mail note the same way.** The
+  workload-history note on those cards now ends "N emails were received in the reporting
+  period, but received mail alone does not count as activity; only sending or reading does."
+  in place of the sentence about how Exchange sets its last-activity date.
+- **The never-signed-in receive-only card is five sentences plus the note, not eight.** The
+  lead and its cause are one sentence -- "No interactive sign-in on record, but this mailbox
+  received mail in the last 90 days, which needs no sign-in." -- the generic
+  non-interactive-access explanation and the "Review account usage." closer are dropped, and
+  the profile line, the recency fact, the conversion option, the Defender for Office 365 note
+  and the workload line are unchanged. Every other never-signed-in card keeps its existing
+  text. No savings figure, tier or confidence moves -- text only.
+- **Test coverage**: gated on 6798 tests across 30 Pester containers, measured
+  against the 6795 passing on the previous release.
 
 ### v0.9.204 -- Free-viewer candidates are checked down to the data model, and the tenant row prices the capacity trade
 

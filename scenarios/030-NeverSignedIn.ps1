@@ -838,7 +838,23 @@
             # sign-in record are non-interactive access (SMTP AUTH, delegated or app-only
             # access) or receive-only mail flow, neither of which requires an interactive
             # sign-in at all.
-            $rec.Text = "No interactive sign-in on record -- yet activity was detected in the last $rpd days ($activityStr). This may reflect non-interactive access (SMTP AUTH, delegated, or app-only access) or receive-only mail flow -- none of which requires an interactive sign-in.$automationOverrideNote$sharedMbxNote Review account usage.$wlSummary"
+            # v0.9.205 (card-wording round, owner examples from run 20260902_201750): on the
+            # RECEIVE-ONLY shape the cause is already known -- mail arrived, nothing else
+            # happened -- so the lead and the cause fold into one sentence, the generic
+            # non-interactive-access hedge and the "Review account usage." closer are
+            # dropped, and the card reads finding -> profile -> recency -> offer -> workload
+            # line (five bullets plus the MDO callout). $automationOverrideNote and
+            # $sharedMbxNote splice in the same order on both shapes. Every OTHER shape keeps
+            # the pre-existing text byte-identically. Text-only: Savings/Tier/Confidence
+            # are set below, outside this fork.
+            # The fold rides on the conversion offer: a receive-only sub-shape whose offer is
+            # empty (archive-blocked, over the 50 GB cap, unpriced stack) keeps the generic text,
+            # or the card would shrink to the lead and the workload line alone.
+            $rec.Text = if ($isReceiveOnlyShape -and $sharedMbxNote -ne '') {
+                "No interactive sign-in on record, but this mailbox received mail in the last $rpd days, which needs no sign-in.$automationOverrideNote$sharedMbxNote$wlSummary"
+            } else {
+                "No interactive sign-in on record -- yet activity was detected in the last $rpd days ($activityStr). This may reflect non-interactive access (SMTP AUTH, delegated, or app-only access) or receive-only mail flow -- none of which requires an interactive sign-in.$automationOverrideNote$sharedMbxNote Review account usage.$wlSummary"
+            }
             $rec.Savings    = 0
             $rec.Confidence = 'Review'
             # Real-tenant audit finding (2026-07-12): this branch deliberately books
