@@ -24,7 +24,7 @@ Pester test count the change was gated on. The current release is summarised in
   the profile line, the recency fact, the conversion option, the Defender for Office 365 note
   and the workload line are unchanged. Every other never-signed-in card keeps its existing
   text. No savings figure, tier or confidence moves -- text only.
-- **Test coverage**: gated on 6798 tests across 30 Pester containers, measured
+- **Test coverage**: gated on 6799 tests across 30 Pester containers, measured
   against the 6795 passing on the previous release.
 
 ### v0.9.204 -- Free-viewer candidates are checked down to the data model, and the tenant row prices the capacity trade
