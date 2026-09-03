@@ -242,6 +242,16 @@ Describe "tests/js -- the wrapper's own prerequisite and tracking guards" {
         Test-LoaNodePackageResolvable -HasNode $true -FromPath $script:ctx.Root `
             -Package 'docx' | Should -Be $requireWorks `
             -Because "the resolve-based probe must agree with an actual require() of the package"
+
+        # The agreement above is only meaningful alongside a POSITIVE case: with docx
+        # absent both sides are $false and the comparison holds trivially. A built-in
+        # module is always resolvable wherever node runs, so this is the half that shows
+        # the probe can answer $true at all rather than merely matching a failing
+        # require(). Kept to a builtin deliberately -- it needs no install, so it cannot
+        # become the reason this guard goes red on a clean checkout.
+        Test-LoaNodePackageResolvable -HasNode $true -FromPath $script:ctx.Root `
+            -Package 'node:fs' | Should -BeTrue `
+            -Because "a built-in module must resolve, or the probe cannot report \$true at all"
     }
 
     It 'this machine has the full-ICU Node build the proposal generator needs' -Skip:(-not $script:jsDiscovery.HasNode) {

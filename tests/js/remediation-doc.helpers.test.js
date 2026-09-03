@@ -57,19 +57,17 @@ describe('num -- numbers must never render as NaN', () => {
     assert.equal(num(NaN), 0);
   });
 
-  test("an ABSENT amount is a payload-shape defect, not a zero (num only records today's behaviour)", () => {
-    // Documented deliberately, because the bare assertion reads like the opposite of
-    // this repo's rule that unmeasured is never zero.
+  test("num itself still coerces undefined, but the VALIDATOR now rejects it first", () => {
+    // Kept separate from the NaN cases above because the bare assertion reads like the
+    // opposite of this repo's rule that unmeasured is never zero.
     //
-    // Absence cannot arrive through the pipeline: RemediationEngine.psm1 always emits
-    // SavingsEUR as a decimal (:275 from ConvertTo-RemDecimal, :372 an explicit
-    // [decimal]0), so only a hand-made payload can carry an undefined amount. The
-    // right place to stop one is the shape validator in remediation-doc.js (the
-    // shapeErrors block), which today checks the plan keys and Totals.UserCount but
-    // not the amount fields -- so the value falls through to num() and renders as a
-    // euro zero. That validator change is a FOLLOW-UP to the generator and is out of
-    // scope here; this test records the current behaviour so the change is visible
-    // when it lands, and does not endorse it.
+    // It no longer is: the shape validator in remediation-doc.js rejects a payload whose
+    // phase-package SavingsEUR/UserCount, compliance-package ComplianceCostEUR or
+    // Totals.SavingsEUR/ComplianceCostEUR is absent or non-finite, so an absent amount
+    // exits 1 and writes no document instead of rendering a euro zero (see the
+    // "amount fields" suite in remediation-doc.validator.test.js). num() keeps its own
+    // coercion as the render-time NaN guard behind that gate -- this pins the guard,
+    // not a claim that absence is a legitimate zero.
     assert.equal(num(undefined), 0);
   });
 

@@ -102,6 +102,56 @@ if (data === null || typeof data !== 'object' || Array.isArray(data)) {
         shapeErrors.push(`"plan.Totals.UserCount" must be a non-negative number, got ${JSON.stringify(totals.UserCount)}`);
       }
     }
+
+    // Amount fields must be present and finite. An ABSENT amount is a payload-shape
+    // defect, never a legitimate zero: num() below coerces anything unusable to 0 at
+    // RENDER time, which is a NaN guard for arithmetic over figures the engine has
+    // already produced -- it must not be the thing that decides what a missing figure
+    // means. Without this check an absent SavingsEUR reached the customer as "EUR 0",
+    // i.e. this repo's "unmeasured is not zero" rule inverted, and with exit code 0.
+    //
+    // RemediationEngine.psm1 always emits these as decimals (:470-472 for the pool
+    // package, :576-578 per package, :723-726 for Totals), and M365-RemediationDoc.ps1
+    // only strips Users[] -- so no payload built by the pipeline can trip this. What it
+    // catches is a hand-made or upstream-broken payload, which must fail loudly.
+    const asList = (v) => (Array.isArray(v) ? v : (v === null || typeof v !== 'object' ? [] : [v]));
+    const requireFinite = (val, label) => {
+      if (val === undefined) {
+        shapeErrors.push(`"${label}" must be a finite number (got undefined)`);
+      } else if (val === null) {
+        shapeErrors.push(`"${label}" must be a finite number (got null)`);
+      } else if (typeof val !== 'number') {
+        shapeErrors.push(`"${label}" must be a finite number (got ${typeof val} ${JSON.stringify(val)})`);
+      } else if (!Number.isFinite(val)) {
+        // JSON has no Infinity/NaN literal, but 1e999 parses to Infinity.
+        shapeErrors.push(`"${label}" must be a finite number (got ${String(val)})`);
+      }
+    };
+
+    // Phases collapse to a bare object under ConvertTo-Json, and so do their Packages;
+    // asList mirrors what asArray does at render time, so the [i][j] path in the message
+    // is the same one the renderer would have walked.
+    asList(plan.Phases).forEach((ph, i) => {
+      asList(ph && ph.Packages).forEach((pkg, j) => {
+        const at = `plan.Phases[${i}].Packages[${j}]`;
+        requireFinite(pkg && pkg.SavingsEUR, `${at}.SavingsEUR`);
+        requireFinite(pkg && pkg.UserCount, `${at}.UserCount`);
+      });
+    });
+
+    asList(plan.ComplianceLane).forEach((pkg, i) => {
+      requireFinite(
+        pkg && pkg.ComplianceCostEUR,
+        `plan.ComplianceLane[${i}].ComplianceCostEUR`
+      );
+    });
+
+    // Guarded on the same shape test as above so a missing Totals reports once, not
+    // three times.
+    if (totals !== undefined && totals !== null && typeof totals === 'object' && !Array.isArray(totals)) {
+      requireFinite(totals.SavingsEUR, 'plan.Totals.SavingsEUR');
+      requireFinite(totals.ComplianceCostEUR, 'plan.Totals.ComplianceCostEUR');
+    }
   }
 }
 

@@ -56,7 +56,9 @@ describe('remediation-doc.js payload validator -- valid payloads must pass', () 
     const res = runRemediationDoc(
       validRemediationPayload({
         Phases: { PhaseNumber: 1, Packages: [] },
-        ComplianceLane: { Action: 'CA', UserCount: 1 },
+        // ComplianceCostEUR is required now that absent amounts are rejected; the
+        // engine emits it on every compliance package (RemediationEngine.psm1:578).
+        ComplianceLane: { Action: 'CA', UserCount: 1, ComplianceCostEUR: 0 },
         Unplanned: { Tag: 'SOMETHING' }
       })
     );
@@ -248,6 +250,121 @@ describe('remediation-doc.js payload validator -- Totals.UserCount', () => {
     // JSON has no Infinity/NaN literal, so this arrives via a raw payload string.
     const raw = '{"plan":{"Phases":[],"ComplianceLane":[],"Unplanned":[],"TargetLicense":{},"Totals":{"UserCount":1e999}}}';
     assertRejected(runRemediationDoc(raw), '"plan.Totals.UserCount" must be a non-negative number');
+  });
+});
+
+describe('remediation-doc.js payload validator -- amount fields', () => {
+  // An ABSENT amount used to reach the customer as "EUR 0" with exit code 0, because
+  // num() coerces anything unusable to zero at render time. num() is a NaN guard for
+  // arithmetic over figures the engine already produced -- it was never meant to decide
+  // what a MISSING figure means, and letting it do so inverts the rule that unmeasured
+  // is not zero. The validator now refuses the payload instead.
+  //
+  // Nothing the pipeline builds can trip these: RemediationEngine.psm1 emits
+  // SavingsEUR/UserCount/ComplianceCostEUR as decimals on every package (:470-472,
+  // :576-578) and on Totals (:723-726), and M365-RemediationDoc.ps1 strips only Users[].
+
+  const withPhasePackage = (pkg) =>
+    validRemediationPayload({ Phases: [{ Number: 1, Packages: [pkg] }] });
+
+  test('a phase package with NO SavingsEUR is rejected', () => {
+    assertRejected(
+      runRemediationDoc(withPhasePackage({ Action: 'Downgrade E3 to E1', UserCount: 4 })),
+      '"plan.Phases[0].Packages[0].SavingsEUR" must be a finite number (got undefined)'
+    );
+  });
+
+  test('a phase package with NO UserCount is rejected', () => {
+    assertRejected(
+      runRemediationDoc(withPhasePackage({ Action: 'Downgrade E3 to E1', SavingsEUR: 120 })),
+      '"plan.Phases[0].Packages[0].UserCount" must be a finite number (got undefined)'
+    );
+  });
+
+  test('a STRING SavingsEUR is rejected (Number("12") would silently coerce)', () => {
+    assertRejected(
+      runRemediationDoc(withPhasePackage({ Action: 'A', UserCount: 1, SavingsEUR: '12' })),
+      '"plan.Phases[0].Packages[0].SavingsEUR" must be a finite number (got string "12")'
+    );
+  });
+
+  test('a null SavingsEUR is rejected with its own wording', () => {
+    assertRejected(
+      runRemediationDoc(withPhasePackage({ Action: 'A', UserCount: 1, SavingsEUR: null })),
+      '"plan.Phases[0].Packages[0].SavingsEUR" must be a finite number (got null)'
+    );
+  });
+
+  test('a non-finite SavingsEUR is rejected', () => {
+    // JSON has no Infinity literal, so this arrives through a raw payload string.
+    const raw =
+      '{"plan":{"Phases":[{"Number":1,"Packages":[{"Action":"A","UserCount":1,"SavingsEUR":1e999}]}],' +
+      '"ComplianceLane":[],"Unplanned":[],"TargetLicense":{},' +
+      '"Totals":{"SavingsEUR":0,"UserCount":0,"ComplianceCostEUR":0}}}';
+    assertRejected(
+      runRemediationDoc(raw),
+      '"plan.Phases[0].Packages[0].SavingsEUR" must be a finite number (got Infinity)'
+    );
+  });
+
+  test('a collapsed single phase object is still walked (path stays [0][0])', () => {
+    // ConvertTo-Json collapses a one-element array to a bare object; the amount check
+    // must follow it the same way the renderer does, or the whole phase escapes.
+    assertRejected(
+      runRemediationDoc(
+        validRemediationPayload({
+          Phases: { Number: 1, Packages: { Action: 'A', UserCount: 1 } }
+        })
+      ),
+      '"plan.Phases[0].Packages[0].SavingsEUR" must be a finite number (got undefined)'
+    );
+  });
+
+  test('a compliance package with NO ComplianceCostEUR is rejected', () => {
+    assertRejected(
+      runRemediationDoc(
+        validRemediationPayload({ ComplianceLane: [{ Action: 'Conditional Access', UserCount: 3 }] })
+      ),
+      '"plan.ComplianceLane[0].ComplianceCostEUR" must be a finite number (got undefined)'
+    );
+  });
+
+  test('Totals without SavingsEUR is rejected', () => {
+    assertRejected(
+      runRemediationDoc(validRemediationPayload({ Totals: { UserCount: 0, ComplianceCostEUR: 0 } })),
+      '"plan.Totals.SavingsEUR" must be a finite number (got undefined)'
+    );
+  });
+
+  test('Totals without ComplianceCostEUR is rejected', () => {
+    assertRejected(
+      runRemediationDoc(validRemediationPayload({ Totals: { SavingsEUR: 0, UserCount: 0 } })),
+      '"plan.Totals.ComplianceCostEUR" must be a finite number (got undefined)'
+    );
+  });
+
+  test('a legitimate all-zero tenant still renders (the checks accept real zeros)', () => {
+    // The whole point: zero is a measured figure and must pass. A guard that rejected
+    // it would turn a correct audit of a tidy tenant into a failed run.
+    const res = runRemediationDoc(
+      validRemediationPayload({
+        Phases: [{ Number: 1, Packages: [{ Action: 'A', UserCount: 0, SavingsEUR: 0 }] }],
+        ComplianceLane: [{ Action: 'CA', UserCount: 0, ComplianceCostEUR: 0 }]
+      })
+    );
+    assert.equal(res.status, 0, `stderr: ${res.stderr}`);
+    assert.equal(res.outputExists, true, 'a valid all-zero payload must produce the .docx');
+  });
+
+  test('real non-zero amounts render too (the checks are not simply rejecting everything)', () => {
+    const res = runRemediationDoc(
+      validRemediationPayload({
+        Phases: [{ Number: 1, Packages: [{ Action: 'A', UserCount: 4, SavingsEUR: 1234.56 }] }],
+        ComplianceLane: [{ Action: 'CA', UserCount: 2, ComplianceCostEUR: 99.5 }],
+        Totals: { SavingsEUR: 1234.56, UserCount: 6, ComplianceCostEUR: 99.5 }
+      })
+    );
+    assert.equal(res.status, 0, `stderr: ${res.stderr}`);
   });
 });
 
