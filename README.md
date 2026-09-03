@@ -383,7 +383,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 30 Pester test files, 6,966 tests
+tests/                                   # 30 Pester test files, 6,969 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -455,7 +455,8 @@ Current: **v0.9.207** -- latest change below; the full history (212 entries) is 
   mailbox whose conversion to a shared mailbox was already booked also received a card
   recommending a switch to the no-Teams suite -- on the reference run two seats each showed
   EUR 20.76 a year more than the conversion card itself stated, the two Tier 2 cards summed
-  past the seat's own annual cost. The no-Teams option stays visible when the conversion
+  past the seat's own annual cost. The Business Premium security-downgrade card summed
+  beside the same booked conversion and now stands down too. The no-Teams option stays visible when the conversion
   itself is blocked (an archive, or a mailbox too large to convert).
 - **An idle Cloud PC now gets its own assessment instead of none at all.** An account with
   no measured activity, on a suite with no cheaper prerequisite-carrying replacement
@@ -471,7 +472,7 @@ Current: **v0.9.207** -- latest change below; the full history (212 entries) is 
   because of it. It no longer wins the primary slot over a money finding and no longer
   contributes to the Quick Wins subtotal; any money that ever lands on that finding would
   surface in the existing Other Savings reconciliation row.
-- **Test coverage**: gated on 6966 tests across 30 Pester containers, measured against the
+- **Test coverage**: gated on 6969 tests across 30 Pester containers, measured against the
   6938 passing on the previous release.
 
 ### v0.9.205 -- Receive-only mailboxes say what counts as activity, in fewer words

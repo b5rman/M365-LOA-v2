@@ -4704,7 +4704,8 @@ function Test-AnyFullRemovalClaimed {
 
         This one exists because the NO_ACTIVITY check is not a one-liner. 050-NoActivity
         tags BOTH its flat-removal card (050:391-397) and its E1/E3 RIGHT-SIZE card
-        (050:221-350) 'NO_ACTIVITY', and BOTH carry Tier = 1 -- so neither the tag nor the
+        (050:221-350) 'NO_ACTIVITY', and both carry Tier = 1 (except the released Cloud PC
+        right-size arm, Tier 2 since run 20260903_135829) -- so neither the tag nor the
         Tier separates them. Only the right-size branches stamp
         Metadata.NoActRightsizeSave (050:230/234/271/335/344); the flat-removal branch
         deliberately does not. That stamp is the discriminator used here.

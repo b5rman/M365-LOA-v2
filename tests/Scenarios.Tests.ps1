@@ -4342,7 +4342,9 @@ Describe 'Scenario evaluation -- 281-OverlappingLicense' {
             [int]$def.Tier | Should -Be 3 -Because "$($def.Tag) must stay a Tier-3 (compliance) definition to remain informational"
             $def['_SourceFile'] | Should -Not -BeNullOrEmpty -Because 'Import-Scenarios records the file name; the source scan below needs it'
             $defSrc = Get-Content -LiteralPath (Join-Path "$PSScriptRoot\..\scenarios" $def['_SourceFile']) -Raw
-            $defSrc | Should -Not -Match '\.Tier\s*=\s*[12]\b' -Because "$($def.Tag) must never emit a Tier-1/2 (money-summed) rec while it sits above the overlap card"
+            # Both assignment forms (CodeRabbit): the property write `$rec.Tier = 1` AND the
+            # definition literal `Tier = 1` inside the returned hashtable.
+            $defSrc | Should -Not -Match '(^|[^\w.])Tier\s*=\s*[12]\b|\.Tier\s*=\s*[12]\b' -Because "$($def.Tag) must never emit a Tier-1/2 (money-summed) rec while it sits above the overlap card"
         }
         foreach ($moneyTag in @('CLOUD_PC', 'BUNDLE_OPPORTUNITY', 'ARBITRAGE', 'FRONTLINE', 'TEAMS_UNBUNDLING')) {
             $moneyScenario = @($script:allScenarios | Where-Object { $_.Tag -eq $moneyTag })
@@ -68613,10 +68615,36 @@ Describe 'Run 20260903_135829 finding 1 -- 090-TeamsUnbundling defers to a BOOKE
         $cand.Count | Should -Be 1
         $cand[0].Savings | Should -Be 0 -Because 'an unlicensed shared mailbox cannot keep an in-place archive, so the free path does not exist and 040 books nothing'
         $cand[0].Confidence | Should -Be 'Review'
+        $cand[0].Tier | Should -Be 2 -Because 'a Savings-0 card at Tier 1 would be re-inflated to the full stack by OutputWriter (CodeRabbit) -- the blocked arm must stay Tier 2'
 
         $tu = @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
         $tu.Count | Should -Be 1 -Because 'the blocked card keeps the licence, and there the no-Teams swap is the live alternative -- which is why this defer is savings-aware and not presence-based'
         $tu[0].Savings | Should -Be $script:t1NoTeamsAnnual
+    }
+
+    It 'THE CLASS (local review): 260-BizPremiumSecurityWaste also stands down beside a BOOKED conversion on the same seat' {
+        # Same seat, different neighbour: 260 proposes Business Premium -> Business Standard
+        # while 040 books the conversion; both Tier 2, so they summed to 264.00 against a
+        # 229.20 stack on the reference shape. Same savings-aware idiom as 090.
+        $s260 = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }
+        $s260 | Should -Not -BeNullOrEmpty
+        $t = New-TestTenantContext
+        $t.ManagedDevicesLoaded = $true   # 260 suppresses itself entirely when the device inventory is unmeasured
+        $ctx = New-T1SmbMdoCtx
+        # WITHOUT the prior: 260 fires on this seat (non-vacuity for the chain assertion below).
+        $alone = @(Invoke-Scenarios -Scenarios @($s260) -Context (New-T1SmbMdoCtx) -TenantContext $t)
+        $alone.Count | Should -BeGreaterThan 0 -Because '260 must actually fire on the shape, or its silence in the chain proves nothing'
+        ($alone | Where-Object { $_.Savings -gt 0 }).Count | Should -BeGreaterThan 0
+        # WITH the prior: 040 books the conversion, 260 stands down.
+        $results = @(Invoke-Scenarios -Scenarios @($script:t1s040, $s260) -Context $ctx -TenantContext $t)
+        @($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' -and $_.Savings -gt 0 }).Count | Should -Be 1
+        @($results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }) | Should -BeNullOrEmpty -Because 'a booked conversion removes the licence 260 would downgrade'
+        # BLOCKED prior: the downgrade is the live alternative and stays.
+        $blocked = New-T1SmbMdoCtx
+        $blocked.HasArchiveMailbox = $true; $blocked.ArchiveStatus = 'Active'
+        $results2 = @(Invoke-Scenarios -Scenarios @($script:t1s040, $s260) -Context $blocked -TenantContext $t)
+        @($results2 | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' -and $_.Savings -eq 0 }).Count | Should -Be 1
+        @($results2 | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }).Count | Should -Be 1 -Because 'a Savings-0 blocked candidate is not a claim'
     }
 
     It 'CONTROL -- 090 alone fires on this exact seat, so the chain silence is the defer and not a fixture 090 rejects' {
@@ -68776,7 +68804,7 @@ Describe 'Run 20260903_135829 finding 2 -- 050 releases a Cloud PC it cannot rig
         $na = @($results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
         $na.Count | Should -Be 1 -Because 'the suite review is still a real finding -- the fix hands over the Cloud PC, it does not delete the card'
         $na[0].Savings  | Should -Be 0
-        $na[0].Tier     | Should -Be 2 -Because 'OutputWriter reads the exact-zero hatch only when a TIER-1 rec exists (OutputWriter.psm1:122), so Tier 1 here discarded 150s figure'
+        $na[0].Tier     | Should -Be 2 -Because 'OutputWriter reads the exact-zero hatch only when a TIER-1 rec exists (OutputWriter.psm1:130), so Tier 1 here discarded 150s figure'
         $na[0].Priority | Should -Be 151 -Because '150s own card leads the row; this review stays a secondary'
         $na[0].Metadata.ContainsKey('CpcSeatReleased') | Should -BeTrue
         $na[0].Metadata['CpcSeatReleased'] | Should -BeTrue -Because 'the explicit hand-off 150 keys on'
@@ -68826,6 +68854,31 @@ Describe 'Run 20260903_135829 finding 2 -- 050 releases a Cloud PC it cannot rig
         $na[0].Tier | Should -Be 2
         $na[0].Metadata['CpcSeatReleased'] | Should -BeTrue
         @($results | Where-Object { $_.Tag -eq 'CPC_DORMANT' }).Count | Should -Be 1 -Because '150 still books the Cloud PC on this seat'
+    }
+
+    It 'THE SIBLING (local review): on a released seat with a large mailbox, COLD_STORAGE also sits below 150s card' {
+        # 050 emits a second card, COLD_STORAGE (Category No Activity, Savings 0), for a
+        # >10 GB mailbox. It kept the definition Priority 50, so on a released seat it won
+        # the primary slot over 150 and the Cloud PC money landed under No Activity, which
+        # SummaryEngine partitions into Tier 1 -- the exact defect class this PR fixes.
+        $ctx = New-R2Ctx
+        $ctx.MailboxSizeMB = 20480
+        $results = @(Invoke-Scenarios -Scenarios @($script:r2s050, $script:r2s150) -Context $ctx -TenantContext (New-R2Tenant))
+        $cs = @($results | Where-Object { $_.Tag -eq 'COLD_STORAGE' })
+        $cs.Count | Should -Be 1 -Because 'non-vacuity: the large mailbox must actually produce the sibling card'
+        $cs[0].Savings | Should -Be 0
+        [int]$cs[0].Priority | Should -Be 151 -Because 'the sibling follows the released arm below 150s card'
+        @($results | Where-Object { $_.Tag -eq 'CPC_DORMANT' }).Count | Should -Be 1
+        (Get-PrimaryCategory -Results $results) | Should -Be 'Dormant Cloud PC' -Because 'the Cloud PC assessment leads the row whatever the mailbox size'
+    }
+
+    It 'THE SIBLING CONTROL: on the BOOKED E3 arm the COLD_STORAGE card keeps the definition priority' {
+        $ctx = New-R2Ctx -Skus @('SPE_E5', 'CPC_E_2C_8GB_128GB')
+        $ctx.MailboxSizeMB = 20480
+        $results = @(Invoke-Scenarios -Scenarios @($script:r2s050, $script:r2s150) -Context $ctx -TenantContext (New-R2Tenant))
+        $cs = @($results | Where-Object { $_.Tag -eq 'COLD_STORAGE' })
+        $cs.Count | Should -Be 1
+        [int]$cs[0].Priority | Should -Be ([int]$script:r2s050.Priority) -Because 'only the released arm re-ranks the sibling; a booked arm leaves the definition priority'
     }
 
     It 'FIXTURE CONTROL: 150 alone reaches the same card on this seat, so the pre-fix silence was the defer and not a fixture 150 rejects' {

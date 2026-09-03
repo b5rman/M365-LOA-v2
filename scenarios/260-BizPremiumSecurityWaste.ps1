@@ -86,12 +86,21 @@
         $exoOnlyClaimed260 = $priorResults.ContainsKey('EXO_ONLY_DOWNGRADE') -and
             ((@($priorResults['EXO_ONLY_DOWNGRADE'] | Where-Object { $_.Savings -gt 0 } |
                 ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })) -contains $userBizPrem)
+        # SHARED_MBX_CANDIDATE (review round on PR #249, run 20260903_135829): 040-Dormant and
+        # 030-NeverSignedIn emit this tag INSTEAD OF the DORMANT / NEVER_SIGNED_IN parents
+        # named below, so a receive-only Business Premium mailbox whose conversion was booked
+        # (Tier 2, MDO-netted 208.44) ALSO received this scenario's downgrade (55.56) -- 264.00
+        # summed against a 229.20 stack, with incompatible advice (remove vs keep-and-downgrade).
+        # SAVINGS-AWARE, the 090 idiom: the archive-/oversize-BLOCKED candidate books 0 and keeps
+        # the licence, and there this downgrade is a live alternative.
+        $sharedMbxConversionClaimed260 = $priorResults.ContainsKey('SHARED_MBX_CANDIDATE') -and
+            (@($priorResults['SHARED_MBX_CANDIDATE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH') -or
             $priorResults.ContainsKey('BIZ_DOWNGRADE') -or
-            $exoOnlyClaimed260 -or
+            $exoOnlyClaimed260 -or $sharedMbxConversionClaimed260 -or
             $frontlineClaimed -or $teamsUnbundlingClaimed260) { return $null }
 
         $premPrice = Get-SkuMonthlyPrice $userBizPrem

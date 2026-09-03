@@ -87,6 +87,13 @@
         # whether this seat has a Cloud PC or a recent sign-in. Both are pure ctx reads, and
         # both guards are ordered so the [int] cast only runs on a present, non-empty value.
         $hasCloudPc = ($ctx.HasCpcEnterprise -or ($ctx.CpcStatus -and $ctx.CpcStatus -ne ''))
+        # Run 20260903_135829: set ONLY by the Cloud PC arm's no-cheaper-target else branch and
+        # read at the right-size block's Tier line AND by the COLD_STORAGE sibling card at the
+        # end of the file (review round on PR #249: that sibling kept the definition's Priority
+        # 50 and, on a released seat with a large mailbox, won the primary slot over 150's card
+        # and carried the Cloud PC money into the Tier-1 'No Activity' partition). Hoisted here
+        # so every path -- flat removal included -- reads an assigned value under StrictMode.
+        $cpcSeatReleased050 = $false
         # CLASS FIX (2026-08-28): the former `-ne ''` term was DEAD for a same-day value.
         # DaysSinceSignIn is [object] holding [int] or "" (Classes.psm1:59), and PowerShell
         # coerces the empty string to 0 for that comparison, so `0 -ne ''` is FALSE.
@@ -594,11 +601,6 @@
             # unassigned read throw, and the Confidence ternary at the end of this block reads
             # it on EVERY path (including the arms that never touch it).
             $rsAppsUnmeasured050 = $false
-            # Run 20260903_135829: set by the Cloud PC arm's no-cheaper-target else branch
-            # below and read by the Tier assignment at the end of this block. Initialised here
-            # for the same Set-StrictMode reason as the flag above -- that Tier line runs on
-            # every path through the block, including the arms that never touch this flag.
-            $cpcSeatReleased050 = $false
             # BF-091: both right-size targets below (M365 E3 on the Cloud PC leg, Office 365 E1
             # on the other) were hardcoded WITH-Teams literals, so a customer who deliberately
             # unbundled Teams was quoted a delta against a product that re-bundles it -- and,
@@ -740,7 +742,7 @@
                     # presence. A Cloud PC idle for 399 days on such a seat was claimed by
                     # nobody. Hand the Cloud PC to 150:
                     #  - Tier 2: the hatch is read only when a Tier-1 rec exists
-                    #    (OutputWriter.psm1:122), so 150's figure now sums instead of being
+                    #    (OutputWriter.psm1:130), so 150's figure now sums instead of being
                     #    discarded; the hatch itself STAYS, because Test-AnyFullRemovalClaimed
                     #    reads its PRESENCE as "right-size, the licence stays" (110's
                     #    ComplianceCost and 170/210's quota cards depend on that reading).
@@ -1286,6 +1288,10 @@
             # MDO-retain, PR #48 to 030's non-interactive branch and PR #80 to 040's
             # MDO-covered leg. The finding itself is unchanged.
             $rec2.Savings = 0; $rec2.Tier = 2
+            # Released Cloud PC seat (review round on PR #249): this sibling must not outrank
+            # 150's card either -- same Priority as the released NO_ACTIVITY rec, so the Cloud
+            # PC assessment leads the row whatever the mailbox size.
+            if ($cpcSeatReleased050) { $rec2.Priority = 151 }
             $results.Add($rec2)
         }
 
