@@ -7323,7 +7323,7 @@ Describe 'Task L -- Get-MailboxFlowRecencyNote (mail-flow recency on conversion 
             $n = Get-MailboxFlowRecencyNote -Ctx (New-MfrCtx -Date '') -Tenant $script:mfrTenant -Now $script:mfrNow
             # v0.9.205 (card-wording round): the owner's wording -- same fact, fewer words,
             # still FACT-ONLY (no preference clause), still a trailing space (SPLICE CONTRACT).
-            $n | Should -BeExactly 'Received mail alone does not count as activity in the usage reports; only sending or reading does, so the date of last real use is unknown. '
+            $n | Should -BeExactly 'Received mail alone does not set Exchange''s last-activity date; only sending or reading does, so the date of last real use is unknown. '
             $n | Should -Match 'only sending or reading does' -Because 'without it a blank date reads as "no mail arrived", contradicting the receive counter in the card''s own headline'
             $n | Should -Not -Match '\d{4}-\d{2}-\d{2}'
             $n | Should -Match ' $' -Because 'the SPLICE CONTRACT: a trailing space and no leading one'
@@ -7358,7 +7358,7 @@ Describe 'Task L -- Get-MailboxFlowRecencyNote (mail-flow recency on conversion 
                 $n = Get-MailboxFlowRecencyNote -Ctx (New-MfrCtx -Date $garbage) -Tenant $script:mfrTenant -Now $script:mfrNow
                 $n | Should -BeExactly "The usage reports carry a last send or read date for this mailbox that could not be read, so how recently anyone worked it could not be determined. " `
                     -Because "'$garbage' is an unreadable value, not an absent one"
-                $n | Should -Not -Match 'Received mail alone does not count' -Because "'$garbage' must not read as a MEASURED absence (the state-3 sentence)"
+                $n | Should -Not -Match 'Received mail alone does not set' -Because "'$garbage' must not read as a MEASURED absence (the state-3 sentence)"
                 $n | Should -Not -Match ([regex]::Escape($garbage)) -Because 'the raw report value must not reach two HTML dashboards unescaped'
                 $n | Should -Not -Match '\d{4}-\d{2}-\d{2}'
             }

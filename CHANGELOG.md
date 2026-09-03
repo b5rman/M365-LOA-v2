@@ -10,13 +10,13 @@ Pester test count the change was gated on. The current release is summarised in
 
 - **The recency fact on a receive-only card says what counts, not how the reports work.**
   Where the usage reports carry a row for the mailbox but no last-activity date, the card now
-  reads "Received mail alone does not count as activity in the usage reports; only sending or
+  reads "Received mail alone does not set Exchange's last-activity date; only sending or
   reading does, so the date of last real use is unknown." -- the same fact as before, in
   half the words, and still without a recommendation of its own.
 - **Dormant and disabled-account cards word the received-mail note the same way.** The
   workload-history note on those cards now ends "N emails were received in the reporting
-  period, but received mail alone does not count as activity; only sending or reading does."
-  in place of the sentence about how Exchange sets its last-activity date.
+  period, but receipt alone does not set Exchange's last-activity date; only sending or
+  reading does." in place of the longer sentence that said the same.
 - **The never-signed-in receive-only card is five sentences plus the note, not eight.** The
   lead and its cause are one sentence -- "No interactive sign-in on record, but this mailbox
   received mail in the last 90 days, which needs no sign-in." -- the generic

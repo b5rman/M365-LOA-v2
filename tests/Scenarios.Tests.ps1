@@ -53164,7 +53164,7 @@ Describe 'Task S3 -- dormancy-family compaction (010/030/040/050, text-only)' {
             $results = Invoke-Scenarios -Scenarios @($script:s3s030) -Context $ctx -TenantContext (New-TestTenantContext)
             $rec = $results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
-            $rec.Text | Should -Match ([regex]::Escape('receive mail. Received mail alone does not count as activity in the usage reports; only sending or reading does, so the date of last real use is unknown. Consider whether conversion')) `
+            $rec.Text | Should -Match ([regex]::Escape('receive mail. Received mail alone does not set Exchange''s last-activity date; only sending or reading does, so the date of last real use is unknown. Consider whether conversion')) `
                 -Because 'the recency sentence is the shared helper state 3, spliced after a terminal period'
             $sentences = @(& $script:atxSentences $rec.Text)
             $callouts  = @($sentences | Where-Object { $_ -match $script:atxCalloutLead })
@@ -53175,7 +53175,7 @@ Describe 'Task S3 -- dormancy-family compaction (010/030/040/050, text-only)' {
             @($sentences | Where-Object { $_ -cmatch '^[a-z]' }).Count | Should -Be 0 -Because 'a lowercase-initial sentence would glue onto the previous bullet'
             $bullets[0] | Should -BeExactly 'No interactive sign-in on record, but this mailbox received mail in the last 90 days, which needs no sign-in.'
             $bullets[1] | Should -Match '^The receive-only profile \(0 sent, 11 received, no other workload activity\)'
-            $bullets[2] | Should -BeExactly 'Received mail alone does not count as activity in the usage reports, only sending or reading does, so the date of last real use is unknown.' `
+            $bullets[2] | Should -BeExactly 'Received mail alone does not set Exchange''s last-activity date, only sending or reading does, so the date of last real use is unknown.' `
                 -Because 'cleanBody turns the semicolon into a comma; the sentence must survive as ONE bullet'
             $bullets[3] | Should -Match '^Consider whether conversion to a shared mailbox'
             $bullets[4] | Should -Match '^Workload activity \(last 90d\):'
@@ -58231,7 +58231,7 @@ Describe 'FU-R2 -- workload-history note: receive-only counters + no-cloud-mailb
         # The three FU-R2 literals, byte-exact as both scenario files must carry them.
         $script:fur2FlatSentence = ' The usage reports record no last-activity date for any workload (Exchange, Teams, OneDrive, or SharePoint) on this account.'
         # v0.9.205 (card-wording round): the receive tail is the owner's shorter wording.
-        $script:fur2RecvTail     = " received in the reporting period, but received mail alone does not count as activity; only sending or reading does."
+        $script:fur2RecvTail     = " received in the reporting period, but receipt alone does not set Exchange's last-activity date; only sending or reading does."
         $script:fur2RescopeArm   = ' The usage reports record no last-activity date for Teams, OneDrive, or SharePoint on this account. Email activity cannot be measured because the email usage reports only cover mailboxes hosted in Exchange Online.'
 
         function script:New-Fur2DormantCtx {
@@ -58303,7 +58303,7 @@ Describe 'FU-R2 -- workload-history note: receive-only counters + no-cloud-mailb
             foreach ($k in $cases) {
                 $k.rec | Should -Not -BeNullOrEmpty
                 $sentences = @(& $script:atxSentences $k.rec.Text)
-                $hits = @($sentences | Where-Object { $_ -ceq "$($k.n) emails were received in the reporting period, but received mail alone does not count as activity, only sending or reading does." })
+                $hits = @($sentences | Where-Object { $_ -ceq "$($k.n) emails were received in the reporting period, but receipt alone does not set Exchange's last-activity date, only sending or reading does." })
                 $hits.Count | Should -Be 1 -Because "the receive clause must render as exactly one bullet on the $($k.n)-received card"
                 @($sentences | Where-Object { $_ -cmatch '^[a-z]' }).Count | Should -Be 0
                 $k.rec.Text | Should -Not -Match 'passive receipt|tracks sends and reads'
@@ -58360,7 +58360,7 @@ Describe 'FU-R2 -- workload-history note: receive-only counters + no-cloud-mailb
             $rec = Get-Fur2Rec $script:fur2s040 $ctx 'DORMANT'
             $rec.Text | Should -Match ([regex]::Escape($script:fur2FlatSentence))
             $rec.Text | Should -Not -Match 'cannot be measured'
-            $rec.Text | Should -Not -Match 'received mail alone'
+            $rec.Text | Should -Not -Match 'receipt alone'
         }
 
         It '010 CONTROL: default disabled fixture keeps the flat sentence (fail-closed)' {

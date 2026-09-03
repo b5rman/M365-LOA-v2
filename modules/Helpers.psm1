@@ -4840,8 +4840,8 @@ function Get-MailboxFlowRecencyNote {
             Exchange activity report says the same ("The last time the user performed a read
             or send email activity"). RECEIVE is a separate metric and does NOT set it.
             This repo already states that fact on the card (FU-R2 / PR #206, the byte-twinned
-            $workloadHistoryNote / $daWorkloadNote receive-only arm in 040 and 010): "received
-            mail alone does not count as activity; only sending or reading does."
+            $workloadHistoryNote / $daWorkloadNote receive-only arm in 040 and 010): "receipt
+            alone does not set Exchange's last-activity date; only sending or reading does."
 
         So the honest question this note answers is not "is mail still arriving" -- the
         header's own receive counter is the only evidence of that -- but "is anyone still
@@ -4865,8 +4865,8 @@ function Get-MailboxFlowRecencyNote {
                            leaves DaysAgo $null rather than collapsing into a real value.
           3. NO DATE    -- row present, the Exchange date genuinely blank. A MEASURED absence,
                            not a gap -- but it must never read as "no mail arrived", so the
-                           sentence says that received mail alone does not count as activity
-                           (only a send or a read sets the date). Draws NO conclusion, matching
+                           sentence says that received mail alone does not set that date
+                           (only a send or a read does). Draws NO conclusion, matching
                            the FU-R2 precedent for this identical state.
           4. LIVE       -- within $RecentDays: the mailbox is in live use.
           5. PLAIN      -- between the two bars: the date, with no characterization.
@@ -4992,11 +4992,11 @@ function Get-MailboxFlowRecencyNote {
 
     # State 3 -- NO DATE. A MEASURED absence: state the fact and the mechanism, and draw no
     # conclusion (the FU-R2 precedent for this exact state). The "received mail alone does
-    # not count" clause is load-bearing: without it a blank date reads as "no mail arrived",
+    # not set" clause is load-bearing: without it a blank date reads as "no mail arrived",
     # contradicting the receive counter in the card's own headline. Reworded v0.9.205
     # (owner wording, card-wording round): same fact, fewer words, still no preference.
     if (-not $parsed) {
-        return "Received mail alone does not count as activity in the usage reports; only sending or reading does, so the date of last real use is unknown. "
+        return "Received mail alone does not set Exchange's last-activity date; only sending or reading does, so the date of last real use is unknown. "
     }
 
     # Negative clamp: the usage reports lag 24-48h and carry their own refresh date, so a
