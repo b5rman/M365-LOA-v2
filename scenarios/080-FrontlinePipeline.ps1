@@ -346,12 +346,31 @@
                 # always-available Enterprise-family E1 target instead (seat-cap protection
                 # sweep, 2026-07-12).
                 $combinedArbitrageSeats = Get-CombinedArbitrageSeats -Tenant $tenant
+                # Run 20260903_100239 (B1): the seat gate exists to keep an ENTERPRISE-family
+                # seat (E3/E5 -> Business Basic) from ADDING a Business-family seat. A source
+                # that is itself Business-family -- Business Premium and its no-Teams
+                # spellings, the only Business sources left in this branch since BF-026 handed
+                # Business Standard to 145 -- already occupies the Business quota, so Basic is
+                # a WITHIN-family swap and the gate protects nothing there. On the run that
+                # surfaced this (family Mixed, 263 combined seats) four Business Premium
+                # holders were steered to Office 365 E1 at EUR 27.12/yr: the wrong family, a
+                # 50 GB mailbox instead of 100 GB, and an under-commit against the Basic route
+                # (EUR 55.08/yr on the same netting). Membership is held-OR-canonical against
+                # SkuData.BusinessFamilySkus (100-CopilotAdoption:157-162's idiom) so the EEA
+                # / no-Teams spellings resolve through the alias map. The family reading
+                # itself (Mixed) is correct and untouched; Enterprise-family sources keep the
+                # gate exactly as before, and the money path below is the SAME code either
+                # way -- only the target selection moves.
+                $bizFamilySkus080 = if ($tenant.SkuData -and $tenant.SkuData.ContainsKey('BusinessFamilySkus')) { @($tenant.SkuData.BusinessFamilySkus) } else { @() }
+                $srcIsBusinessFamily080 = [bool]($bizFamilySkus080.Count -gt 0 -and (
+                    ($userPremiumSku -in $bizFamilySkus080) -or
+                    ((Resolve-SkuCanonicalBase -Sku $userPremiumSku -SkuData $tenant.SkuData) -in $bizFamilySkus080)))
                 # BF-091: the rescue target follows the source's Teams position (see
                 # $srcNoTeams080 above). Both no-Teams spellings are priced -- Business Basic
                 # EEA (no Teams) 4.90 vs 6.37, Office 365 E1 (no Teams) 5.88 vs 8.70 -- so the
                 # old literals understated the rescue delta by EUR 17.64/yr and EUR 33.84/yr
                 # respectively while naming a product that re-bundles Teams.
-                if ($tenantFamily -ne 'Enterprise' -and $combinedArbitrageSeats -le 250) {
+                if ($srcIsBusinessFamily080 -or ($tenantFamily -ne 'Enterprise' -and $combinedArbitrageSeats -le 250)) {
                     $rescueSku = if ($srcNoTeams080) { "Microsoft_365_Business_Basic_EEA_(no_Teams)" } else { "O365_BUSINESS_ESSENTIALS" }
                 } else {
                     $rescueSku = if ($srcNoTeams080) { "Office_365_E1_(no_Teams)" } else { "STANDARDPACK" }

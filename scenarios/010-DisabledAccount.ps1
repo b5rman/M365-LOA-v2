@@ -565,9 +565,130 @@
             # quoting the add-on price alone as the "Plan 1 + Archiving" total (see
             # 020-SharedMailbox.ps1's own RC7 comment for the full rationale).
             $exo1PlusEoa = $exo1Price + $eoaPrice
+            # Run 20260903_100239 (B2): this arm used to state "removing the license will
+            # disable the archive" and price two retention options for EVERY holder, as if
+            # each held a suite. On that run three of its seven cards sat on a stack that
+            # hosts no mailbox at all (Defender for Office 365 P1 alone -- the archive is not
+            # licensed by it, so removing it changes nothing), two on Exchange Online Plan 1
+            # (which already licenses the archive, so BOTH "retain" options cost more than
+            # what is held -- the PR #241 class), and two on Business Premium (which carries
+            # the archive plan, where only a CHEAPER option is worth naming). The arm now
+            # reads the held stack and branches three ways. Savings stays 0, the tag and the
+            # tier are unchanged on every arm.
+            #   MAILBOX: Helpers' Test-SkuGrantsMailbox per held SKU (capability profile
+            #     first, Exchange-token evidence second; an evidence-less SKU reads "no
+            #     mailbox" by that helper's owner-decided default).
+            #   ARCHIVE: a held SKU licenses the archive when its own suiteIncludes row
+            #     (held-first, canonical fallback ONLY when the held spelling has no row --
+            #     the PR #153 rule) carries EXCHANGESTANDARD / EXCHANGEENTERPRISE /
+            #     EXCHANGE_ARCHIVE, or the partnumber is itself one of the Exchange plans or
+            #     archiving add-ons. Exchange Online Plan 1 includes a 50 GB archive; Plan 2
+            #     and the EOA add-on make it auto-expanding -- the same reading 080's rescue
+            #     ("E1/Business Basic ... 50 GB archive") and 130's Plan 1 target rely on.
+            #     EXCHANGE_S_ARCHIVE is deliberately NOT in the token list: no catalogue row
+            #     carries it (measured 2026-09-03 -- EXCHANGE_ARCHIVE is the only archive
+            #     token any suiteIncludes row uses).
+            #   DISABLED-PLAN AWARE where the repo's idiom allows: a held row's archive token
+            #     must also survive in the disabled-filtered EffectiveSkuSet (080's held-row
+            #     conjunct), and a raw partnumber's own plan must not sit in the user's
+            #     disabled-plans map (this file's own :139-158 idiom). A hand-built context
+            #     with a null set fails towards (c), never towards a release.
+            #   UNKNOWN: a SKU the catalogue does not know at all (no name, no price -- so
+            #     paid by the SkuInventory rule -- no row held-or-canonical, no capability
+            #     profile) blocks the no-mailbox determination: unknown never accuses and
+            #     never releases, so such a stack lands on (c), today's wording.
+            $arcSuiteMap010  = if ($tenant -and $tenant.SkuData -and $tenant.SkuData.SuiteIncludes) { $tenant.SkuData.SuiteIncludes } else { $null }
+            $arcRowTokens010 = @('EXCHANGESTANDARD', 'EXCHANGEENTERPRISE', 'EXCHANGE_ARCHIVE')
+            # Archive-licensing PARTNUMBERS -> the service plan the disabled-plans map names
+            # for each (the map speaks suiteIncludes vocabulary, UserContext.psm1:591).
+            $arcPartnumbers010 = @{
+                'EXCHANGESTANDARD'      = 'EXCHANGESTANDARD'
+                'EXCHANGEENTERPRISE'    = 'EXCHANGEENTERPRISE'
+                'EXCHANGEARCHIVE'       = 'EXCHANGE_ARCHIVE'
+                'EXCHANGEARCHIVE_ADDON' = 'EXCHANGE_ARCHIVE'
+                'EXCHANGE_ARCHIVE'      = 'EXCHANGE_ARCHIVE'
+            }
+            $arcDisabled010 = if ($tenant -and $tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap -and
+                                  $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { @($tenant.UserDisabledPlansMap[$ctx.UPN]) } else { @() }
+            $arcMailboxSkus010   = [System.Collections.Generic.List[string]]::new()
+            $arcLicensingSkus010 = [System.Collections.Generic.List[string]]::new()
+            $arcUnknownSkus010   = [System.Collections.Generic.List[string]]::new()
+            foreach ($arcHeld010 in @($ctx.SkuList | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })) {
+                if (Test-SkuGrantsMailbox -Sku $arcHeld010 -SkuData $tenant.SkuData) { $arcMailboxSkus010.Add($arcHeld010) }
+                $arcHeldRow010  = [bool]($arcSuiteMap010 -and $arcSuiteMap010.ContainsKey($arcHeld010))
+                $arcCanon010    = Resolve-SkuCanonicalBase -Sku $arcHeld010 -SkuData $tenant.SkuData
+                $arcCanonRow010 = [bool]($arcSuiteMap010 -and $arcCanon010 -ne $arcHeld010 -and $arcSuiteMap010.ContainsKey($arcCanon010))
+                $arcRow010 = @(
+                    if ($arcHeldRow010) { $arcSuiteMap010[$arcHeld010] }
+                    elseif ($arcCanonRow010) { $arcSuiteMap010[$arcCanon010] }
+                )
+                $arcRowArc010 = @($arcRow010 | Where-Object { $_ -in $arcRowTokens010 })
+                $arcRowLicenses010 = ($arcRowArc010.Count -gt 0) -and (
+                    (-not $arcHeldRow010) -or
+                    ($null -ne $ctx.EffectiveSkuSet -and @($arcRowArc010 | Where-Object { $ctx.EffectiveSkuSet.Contains($_) }).Count -gt 0))
+                $arcRawLicenses010 = $arcPartnumbers010.ContainsKey($arcHeld010) -and ($arcDisabled010 -notcontains $arcPartnumbers010[$arcHeld010])
+                if ($arcRowLicenses010 -or $arcRawLicenses010) { $arcLicensingSkus010.Add($arcHeld010) }
+                if (-not $arcHeldRow010 -and -not $arcCanonRow010 -and $null -eq (Get-PlanCapabilities $arcHeld010) -and -not (Test-SkuKnown $arcHeld010)) {
+                    $arcUnknownSkus010.Add($arcHeld010)
+                }
+            }
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_SHARED_MAILBOX'
-            $rec.Text       = "Account is disabled and converted to a shared mailbox ($mbDisplay) with an active in-place archive. Removing the license will disable the archive. To maintain archive access, consider an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) or Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($exo1Price.ToString('N2')) + $([char]0x20AC)$($eoaPrice.ToString('N2')) = $([char]0x20AC)$($exo1PlusEoa.ToString('N2'))/mo combined)."
+            $arcLead010 = "Account is disabled and converted to a shared mailbox ($mbDisplay) with an active in-place archive."
+            if ($arcMailboxSkus010.Count -eq 0 -and $arcUnknownSkus010.Count -eq 0) {
+                # (a) nothing held hosts a mailbox: the archive is already unlicensed by this
+                # stack, and removing the stack changes nothing about it. The closing follows
+                # the MDO MEASUREMENT instead of asking the reader to establish it (the
+                # maximize-usable-signals rule): a mailbox in measured Defender policy scope is
+                # told that the standalone MDO P1 it holds is the license that protection
+                # rides on (this file's own MDO branch prices exactly that replacement for a
+                # suite holder); otherwise the question is genuinely open and is asked. The
+                # add-on is named from the catalogue, never hand-typed.
+                $arcMdoName010   = Resolve-SkuFriendlyName 'ATP_ENTERPRISE'
+                $arcHoldsMdo010  = @($ctx.SkuList | Where-Object { $_ -eq 'ATP_ENTERPRISE' }).Count -gt 0
+                $arcMdoScoped010 = [bool]($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoSharedDomainOk)
+                $arcClose010 = if ($arcHoldsMdo010 -and $arcMdoScoped010) {
+                    $arcMdoCount010 = @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_.Trim() -and $_.Trim() -ne 'BuiltInProtection' }).Count
+                    " It is protected by $(Get-LoaCountPhrase -Count $arcMdoCount010 -Singular 'Defender for Office 365 policy' -Plural 'Defender for Office 365 policies'), and the standalone $arcMdoName010 it holds is the license that protection relies on for a shared mailbox."
+                } elseif ($arcHoldsMdo010) {
+                    " Consider whether the standalone $arcMdoName010 it holds is still needed for a shared mailbox."
+                } else {
+                    " Consider whether the licenses it holds are still needed for a shared mailbox."
+                }
+                $rec.Text = "$arcLead010 None of its licenses hosts a mailbox, so the archive is not licensed by them and removing them does not affect it.$arcClose010"
+            } elseif ($arcLicensingSkus010.Count -gt 0) {
+                # (b) a held license already carries the archive: keeping it keeps the
+                # archive. A cheaper archive-capable option is named ONLY when the held
+                # archive-licensing stack is fully priced, the option is priced, and the
+                # option costs less (PR #241: never propose what costs more than what is
+                # held); the delta is prose, never a booking -- Savings is 0 on this card.
+                $arcNames010 = @($arcLicensingSkus010 | ForEach-Object { Resolve-SkuFriendlyName $_ })
+                $arcNameList010 = if ($arcNames010.Count -eq 1) { $arcNames010[0] } else { ($arcNames010[0..($arcNames010.Count - 2)] -join ', ') + ' and ' + $arcNames010[-1] }
+                $arcKeep010 = if ($arcNames010.Count -eq 1) {
+                    "The $arcNameList010 it holds licenses that archive. Keeping that license keeps the archive."
+                } else {
+                    "The $arcNameList010 it holds license that archive. Keeping those licenses keeps the archive."
+                }
+                $arcHeldPrices010 = @($arcLicensingSkus010 | ForEach-Object { Get-SkuMonthlyPrice $_ })
+                $arcHeldPriced010 = (@($arcHeldPrices010 | Where-Object { $_ -le 0 }).Count -eq 0)
+                [decimal]$arcHeldCost010 = 0
+                foreach ($arcPrice010 in $arcHeldPrices010) { $arcHeldCost010 += [decimal]$arcPrice010 }
+                $arcOptions010 = @(
+                    if ($exo2Price -gt 0) { @{ Cost = [decimal]$exo2Price; Label = "an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo)" } }
+                    if ($exo1Price -gt 0 -and $eoaPrice -gt 0) { @{ Cost = [decimal]$exo1PlusEoa; Label = "Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($exo1Price.ToString('N2')) + $([char]0x20AC)$($eoaPrice.ToString('N2')) = $([char]0x20AC)$($exo1PlusEoa.ToString('N2'))/mo combined)" } }
+                )
+                $arcCheapest010 = $arcOptions010 | Sort-Object { $_.Cost } | Select-Object -First 1
+                $arcOption010 = if ($arcHeldPriced010 -and $arcCheapest010 -and $arcHeldCost010 -gt $arcCheapest010.Cost) {
+                    $arcHeldWord010 = if ($arcNames010.Count -eq 1) { 'license' } else { 'licenses' }
+                    " Consider $($arcCheapest010.Label), which would cost about $([char]0x20AC)$(([decimal]($arcHeldCost010 - $arcCheapest010.Cost)).ToString('N2'))/mo less than the $arcHeldWord010 it holds."
+                } else { "" }
+                $rec.Text = "$arcLead010 $arcKeep010$arcOption010"
+            } else {
+                # (c) the stack hosts a mailbox but nothing on it licenses the archive
+                # (Exchange Online Kiosk, an F-series mailbox), or an uncatalogued SKU keeps
+                # the question open: the pre-existing wording, byte-identical.
+                $rec.Text   = "Account is disabled and converted to a shared mailbox ($mbDisplay) with an active in-place archive. Removing the license will disable the archive. To maintain archive access, consider an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) or Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($exo1Price.ToString('N2')) + $([char]0x20AC)$($eoaPrice.ToString('N2')) = $([char]0x20AC)$($exo1PlusEoa.ToString('N2'))/mo combined)."
+            }
             $rec.Savings    = 0
             $rec.Confidence = 'High'
             $rec.Tier       = 2

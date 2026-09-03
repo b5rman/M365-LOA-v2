@@ -19217,6 +19217,12 @@ Describe 'Batch 4a -- 010-DisabledAccount SPB hold caveat + shared-mailbox size/
         $ctx.IsSharedMailbox = $true
         $ctx.MailboxSizeMB = 10000
         $ctx.ArchiveStatus = 'Active'
+        # Run 20260903_100239 (B2): the archive arm now reads the held stack, and on the
+        # default SPE_E3 fixture this pin only held because New-BaseUserContext leaves
+        # EffectiveSkuSet EMPTY (a suite whose archive plan cannot be seen fails towards the
+        # old wording). Exchange Online Kiosk hosts a mailbox with no archive rights, so it
+        # is the honest holder of the "removing the license will disable the archive" arm.
+        $ctx.SkuList = @('EXCHANGEDESKLESS')
         $results = Invoke-Scenarios -Scenarios @($script:b4s010) -Context $ctx -TenantContext $script:b4Tenant
         $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' }
         $rec | Should -Not -BeNullOrEmpty
@@ -19235,6 +19241,12 @@ Describe 'Batch 4a -- 010-DisabledAccount SPB hold caveat + shared-mailbox size/
         $ctx.IsSharedMailbox = $true
         $ctx.MailboxSizeMB = 10000
         $ctx.ArchiveStatus = 'Active'
+        # Run 20260903_100239 (B2): the archive arm now reads the held stack, and on the
+        # default SPE_E3 fixture this pin only held because New-BaseUserContext leaves
+        # EffectiveSkuSet EMPTY (a suite whose archive plan cannot be seen fails towards the
+        # old wording). Exchange Online Kiosk hosts a mailbox with no archive rights, so it
+        # is the honest holder of the "removing the license will disable the archive" arm.
+        $ctx.SkuList = @('EXCHANGEDESKLESS')
         $results = Invoke-Scenarios -Scenarios @($script:b4s010) -Context $ctx -TenantContext $script:b4Tenant
         $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' }
         $rec | Should -Not -BeNullOrEmpty
@@ -29661,6 +29673,9 @@ Describe 'Task C4 Part 2 -- "Current annual cost:" whole-account sites dropped; 
             $ctx.MailboxSizeMB = 10000
             $ctx.ArchiveStatus = 'Active'
             $ctx.AnnualCost = 96
+            # Run 20260903_100239 (B2): Kiosk holder -- see the FIX2b fixture note in the
+            # Batch 4a 010 Describe for why the default SPE_E3 no longer pins this arm.
+            $ctx.SkuList = @('EXCHANGEDESKLESS')
             $results = Invoke-Scenarios -Scenarios @($script:c4pS010) -Context $ctx -TenantContext $script:c4pTenant
             $rec = $results | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
@@ -66995,6 +67010,389 @@ Describe 'B1 -- 178-PowerBiPpuActivityReview (Premium Per User from the activity
                     $n = @($s -split '\s+' | Where-Object { $_ }).Count
                     $n | Should -BeLessOrEqual 40 -Because "a sentence over 40 tokens renders as one oversized bullet: '$s'"
                 }
+            }
+        }
+    }
+}
+
+# ============================================================
+# Run 20260903_100239 -- B1: 080 FRONTLINE_RESCUE, a Business-family source takes
+# Business Basic without the 250-seat gate
+# ============================================================
+Describe 'Run 20260903_100239 B1 -- 080 FRONTLINE_RESCUE: a Business-family source takes Business Basic without the seat gate' {
+    BeforeAll {
+        $script:b1s080 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $script:b1s080 | Should -Not -BeNullOrEmpty
+        # The GUARD 1 archive-rescue shape (the C2 fixture with an archive), EffectiveSkuSet
+        # derived from the catalogue so the rescue's netting legs read the real entitlement
+        # (BF-162 fixture contract). Size 500 MB stays under the 45000 MB rescue gate.
+        function script:New-B1RescueCtx {
+            param([string[]]$Skus, [double]$Mb = 500, [switch]$CaMdoScope, [string[]]$Disabled = @())
+            $c = New-BaseUserContext
+            $c.SkuList = $Skus
+            $c = Set-CtxEffectiveFromRows -Ctx $c -DisabledPlans $Disabled
+            $c.HasAnyActivity = $true
+            $c.UsesDesktop = $false; $c.UsesWeb = $true; $c.UsesMobile = $false
+            $c.TeamsUsesDesktop = $false; $c.TeamsUsesWeb = $true
+            $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active'
+            $c.MailboxSizeMB = $Mb; $c.ODStorageMB = 200
+            $c.MailboxType = 'UserMailbox'; $c.MailboxLocation = 'Cloud'
+            $c.EmailTotal = 30; $c.ODTotal = 5; $c.SPTotal = 5
+            $c.M365App = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            if ($CaMdoScope) {
+                $c.CaPolicies = 'CA02 [MFA] AllApps:AllUsers:IPv6_or_Country'
+                $c.MdoCoverageNonBuiltIn = $true
+                $c.MdoPolicyCoverage = 'BuiltInProtection; SafeAttach:Safe Attachments policy; SafeLinks:Safe Links policy'
+            }
+            return $c
+        }
+        function script:New-B1Tenant {
+            param([string]$Family, [int]$Seats)
+            $t = New-TestTenantContext
+            $t.TenantFamily = $Family; $t.CombinedArbitrageSeats = $Seats
+            $t.ExoConnected = $true; $t.ExoDataPopulated = $true; $t.CaDataLoaded = $true
+            return $t
+        }
+        # The rescue card's confident-arm TEMPLATE with no netting and no hedge, exactly as
+        # master rendered it (captured from the unmodified worktree before this change: the
+        # Enterprise-source controls below must stay byte-identical to it). Every figure is
+        # derived from the live price list and quota table, never typed.
+        function script:Get-B1ExpectedRescueText {
+            param([string]$Src, [string]$Tgt, [string]$F3 = 'SPE_F1', [double]$Mb = 500)
+            $srcName = Resolve-SkuFriendlyName $Src; $srcPrice = Get-SkuMonthlyPrice $Src
+            $tgtName = Resolve-SkuFriendlyName $Tgt; $tgtPrice = Get-SkuMonthlyPrice $Tgt
+            $f3Name = Resolve-SkuFriendlyName $F3
+            $quota = Get-MailboxQuotaGB -SkuData $script:minimalSkuData -Skus @($Tgt)
+            $net = [math]::Round(($srcPrice - $tgtPrice) * 12, 2)
+            return "Has $srcName ($([char]0x20AC)$($srcPrice.ToString('N2'))/mo) but only uses web/mobile apps. User has an active archive mailbox ($Mb MB primary) so $f3Name is not suitable, but $tgtName ($([char]0x20AC)$($tgtPrice.ToString('N2'))/mo) supports ${quota} GB mailbox + 50 GB archive. A downgrade may be worth considering. Potential savings: $([char]0x20AC)$([math]::Round($srcPrice - $tgtPrice, 2).ToString('N2'))/mo ($([char]0x20AC)$($net.ToString('N2'))/yr). Note: verify current archive size is under 50 GB before downgrading -- archive size isn't available in the collected usage reports."
+        }
+        function script:Get-B1Rescue {
+            param($Ctx, $Tenant)
+            $res = Invoke-Scenarios -Scenarios @($script:b1s080) -Context $Ctx -TenantContext $Tenant
+            $recs = @($res | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' })
+            $recs.Count | Should -Be 1 -Because 'the archive-rescue shape must produce exactly one FRONTLINE_RESCUE card'
+            return $recs[0]
+        }
+    }
+
+    It 'catalogue precondition: SPB is in BusinessFamilySkus and both no-Teams Business Premium spellings resolve to it (the fix keys on this)' {
+        @($script:minimalSkuData.BusinessFamilySkus) | Should -Contain 'SPB'
+        Resolve-SkuCanonicalBase -Sku 'Microsoft_365_Business_Premium_(no_Teams)' -SkuData $script:minimalSkuData | Should -Be 'SPB'
+        Resolve-SkuCanonicalBase -Sku 'Office_365_w/o_Teams_Bundle_Business_Premium' -SkuData $script:minimalSkuData | Should -Be 'SPB'
+        # The no-Teams spellings are NOT literal members -- the canonical hop is load-bearing.
+        @($script:minimalSkuData.BusinessFamilySkus) | Should -Not -Contain 'Microsoft_365_Business_Premium_(no_Teams)'
+    }
+
+    It 'SPB on a Mixed 263-seat tenant (the reference run) is rescued to Microsoft 365 Business Basic, not Office 365 E1' {
+        $rec = Get-B1Rescue (New-B1RescueCtx @('SPB')) (New-B1Tenant 'Mixed' 263)
+        $rec.Text | Should -BeExactly (Get-B1ExpectedRescueText -Src 'SPB' -Tgt 'O365_BUSINESS_ESSENTIALS')
+        $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'O365_BUSINESS_ESSENTIALS')))
+        $rec.Text | Should -Not -Match ([regex]::Escape((Resolve-SkuFriendlyName 'STANDARDPACK')))
+        $rec.Text | Should -Match '100 GB mailbox \+ 50 GB archive'
+        $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'O365_BUSINESS_ESSENTIALS')) * 12, 2))
+        $rec.Tier | Should -Be 2; $rec.Confidence | Should -Be 'Medium'
+        $rec.Metadata.FlaggedSkus | Should -Be @('SPB')
+    }
+
+    It 'reference-run replay: with the CA + MDO netting the four cards move from the E1 route to the Basic route (money moves UP, derived from the price list)' {
+        $t = New-B1Tenant 'Mixed' 263
+        $t.UserDisabledPlansMap = @{ 'testuser@contoso.com' = @('MCOSTANDARD') }
+        $netting = (Get-SkuMonthlyPrice 'AAD_PREMIUM') + (Get-SkuMonthlyPrice 'ATP_ENTERPRISE')
+        $basicRoute = [math]::Round(((Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'O365_BUSINESS_ESSENTIALS') - $netting) * 12, 2)
+        $e1Route    = [math]::Round(((Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'STANDARDPACK') - $netting) * 12, 2)
+        $basicRoute | Should -BeGreaterThan $e1Route -Because 'the fix must never move money down on these seats'
+        foreach ($shape in @(
+            @{ Skus = @('POWER_BI_PRO', 'POWER_BI_STANDARD', 'SPB'); Mb = 6.4 }
+            @{ Skus = @('FLOW_FREE', 'PBI_PREMIUM_PER_USER', 'POWER_BI_PRO', 'POWER_BI_STANDARD', 'POWERAPPS_DEV', 'POWERAPPS_VIRAL', 'SPB'); Mb = 1827.5 }
+            @{ Skus = @('SPB'); Mb = 564.2 }
+            @{ Skus = @('SPB'); Mb = 67.4 }
+        )) {
+            $c = New-B1RescueCtx -Skus $shape.Skus -Mb $shape.Mb -CaMdoScope -Disabled @('MCOSTANDARD')
+            $rec = Get-B1Rescue $c $t
+            $rec.Savings | Should -Be $basicRoute
+            $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'O365_BUSINESS_ESSENTIALS')))
+            $rec.Text | Should -Not -Match ([regex]::Escape((Resolve-SkuFriendlyName 'STANDARDPACK')))
+            $rec.Text | Should -Match ([regex]::Escape("compliance add-ons ($([char]0x20AC)$($netting.ToString('N2'))/mo)"))
+        }
+    }
+
+    It 'the no-Teams Business Premium spellings take the no-Teams Business Basic (the canonical hop, variant-aware target)' {
+        foreach ($src in @('Microsoft_365_Business_Premium_(no_Teams)', 'Office_365_w/o_Teams_Bundle_Business_Premium')) {
+            $rec = Get-B1Rescue (New-B1RescueCtx @($src)) (New-B1Tenant 'Mixed' 263)
+            $rec.Text | Should -BeExactly (Get-B1ExpectedRescueText -Src $src -Tgt 'Microsoft_365_Business_Basic_EEA_(no_Teams)' -F3 'Microsoft_365_F3_EEA_(no_Teams)')
+            $rec.Text | Should -Not -Match 'Office 365 E1'
+            $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice $src) - (Get-SkuMonthlyPrice 'Microsoft_365_Business_Basic_EEA_(no_Teams)')) * 12, 2))
+        }
+    }
+
+    It 'SPB on an Enterprise-family tenant far over the cap still takes Business Basic -- the seat it holds is already a Business seat' {
+        $rec = Get-B1Rescue (New-B1RescueCtx @('SPB')) (New-B1Tenant 'Enterprise' 5010)
+        $rec.Text | Should -BeExactly (Get-B1ExpectedRescueText -Src 'SPB' -Tgt 'O365_BUSINESS_ESSENTIALS')
+    }
+
+    It 'CONTROL: Enterprise-family sources on the same Mixed 263-seat tenant keep the E1 route, byte-identical to master' {
+        foreach ($src in @('SPE_E3', 'ENTERPRISEPACK')) {
+            $rec = Get-B1Rescue (New-B1RescueCtx @($src)) (New-B1Tenant 'Mixed' 263)
+            $rec.Text | Should -BeExactly (Get-B1ExpectedRescueText -Src $src -Tgt 'STANDARDPACK')
+            $rec.Text | Should -Match '50 GB mailbox \+ 50 GB archive'
+            $rec.Text | Should -Not -Match '100 GB mailbox'
+            $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice $src) - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2))
+        }
+    }
+
+    It 'CONTROL: an Enterprise source over the cap on a Mixed tenant is still gated to E1 (the gate itself is untouched)' {
+        $rec = Get-B1Rescue (New-B1RescueCtx @('SPE_E5')) (New-B1Tenant 'Mixed' 5010)
+        $rec.Text | Should -BeExactly (Get-B1ExpectedRescueText -Src 'SPE_E5' -Tgt 'STANDARDPACK')
+    }
+
+    It 'CONTROL: SPB on a small Business tenant (40 seats) takes Business Basic exactly as before -- the pre-existing path, byte-identical' {
+        $rec = Get-B1Rescue (New-B1RescueCtx @('SPB')) (New-B1Tenant 'Business' 40)
+        $rec.Text | Should -BeExactly (Get-B1ExpectedRescueText -Src 'SPB' -Tgt 'O365_BUSINESS_ESSENTIALS')
+        $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'O365_BUSINESS_ESSENTIALS')) * 12, 2))
+    }
+
+    It 'fail-closed: with BusinessFamilySkus absent from the catalogue the seat gate decides alone (the pre-fix behaviour)' {
+        $t = New-B1Tenant 'Mixed' 263
+        $t.SkuData = $script:minimalSkuData.Clone()
+        $t.SkuData.Remove('BusinessFamilySkus')
+        $rec = Get-B1Rescue (New-B1RescueCtx @('SPB')) $t
+        $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'STANDARDPACK')))
+    }
+}
+
+# ============================================================
+# Run 20260903_100239 -- B2: 010 disabled shared-mailbox archive arm reads the held stack
+# ============================================================
+Describe 'Run 20260903_100239 B2 -- 010 disabled shared-mailbox archive arm states what the held stack licenses' {
+    BeforeAll {
+        $script:b2as010 = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+        $script:b2as010 | Should -Not -BeNullOrEmpty
+        # A disabled, size-known, sub-50 GB shared mailbox with an active in-place archive
+        # -- the arm's own entry shape. EffectiveSkuSet from the catalogue (BF-162 contract);
+        # the disabled-plans map carries an entry for the user so the map reads as MEASURED
+        # (an absent UPN inside a present map is a measured "nothing disabled").
+        function script:New-B2ArchiveCtx {
+            param([string[]]$Skus, [double]$Mb = 1000, [switch]$MdoScope, [string[]]$Disabled = @())
+            $c = New-BaseUserContext
+            $c.SkuList = $Skus
+            $c = Set-CtxEffectiveFromRows -Ctx $c -DisabledPlans $Disabled
+            $c.IsAccountEnabled = $false; $c.IsLicensed = $true
+            $c.IsSharedMailbox = $true; $c.MailboxType = 'SharedMailbox'; $c.MailboxLocation = 'Cloud'
+            $c.IsLitigationHold = $false; $c.ArchiveStatus = 'Active'; $c.MailboxSizeMB = $Mb
+            $c.MdoSharedDomainOk = $true
+            if ($MdoScope) {
+                $c.MdoCoverageNonBuiltIn = $true
+                $c.MdoPolicyCoverage = 'BuiltInProtection; SafeAttach:Safe Attachments policy; SafeLinks:Safe Links policy'
+            }
+            return $c
+        }
+        function script:New-B2ArchiveTenant {
+            param([string[]]$Disabled = @())
+            $t = New-TestTenantContext
+            $t.ExoConnected = $true; $t.ExoDataPopulated = $true
+            $t.UserDisabledPlansMap = @{ 'testuser@contoso.com' = $Disabled }
+            return $t
+        }
+        function script:Get-B2ArchiveRec {
+            param($Ctx, $Tenant)
+            $res = Invoke-Scenarios -Scenarios @($script:b2as010) -Context $Ctx -TenantContext $Tenant
+            $recs = @($res | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' })
+            $recs.Count | Should -Be 1
+            # Every arm books nothing and stays on the tag's Tier 2 (pinned here once for all).
+            $recs[0].Savings | Should -Be 0
+            $recs[0].Tier | Should -Be 2
+            return $recs[0]
+        }
+        $script:b2Eur = [char]0x20AC
+        $script:b2Lead = { param([double]$Mb) "Account is disabled and converted to a shared mailbox ($Mb MB) with an active in-place archive." }
+        # Master's template for arm (c), captured from the unmodified worktree -- the Kiosk
+        # control below must render it byte-identically.
+        $script:b2MasterOptions = {
+            $p2 = Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE'; $p1 = Get-SkuMonthlyPrice 'EXCHANGESTANDARD'; $eoa = Get-SkuMonthlyPrice 'EXCHANGE_ARCHIVE'
+            "Removing the license will disable the archive. To maintain archive access, consider an Exchange Online Plan 2 ($script:b2Eur$($p2.ToString('N2'))/mo) or Exchange Online Plan 1 + Archiving add-on ($script:b2Eur$($p1.ToString('N2')) + $script:b2Eur$($eoa.ToString('N2')) = $script:b2Eur$(($p1 + $eoa).ToString('N2'))/mo combined)."
+        }
+        $script:b2P1EoaLabel = {
+            $p1 = Get-SkuMonthlyPrice 'EXCHANGESTANDARD'; $eoa = Get-SkuMonthlyPrice 'EXCHANGE_ARCHIVE'
+            "Exchange Online Plan 1 + Archiving add-on ($script:b2Eur$($p1.ToString('N2')) + $script:b2Eur$($eoa.ToString('N2')) = $script:b2Eur$(($p1 + $eoa).ToString('N2'))/mo combined)"
+        }
+    }
+
+    Context 'arm (a) -- nothing held hosts a mailbox' {
+        It 'the three reference ATP_ENTERPRISE-only mailboxes in measured MDO scope: the archive is not licensed by the stack, and the MDO P1 is named as the license the measured protection relies on' {
+            foreach ($mb in @(1407.5, 73.2, 143.6)) {
+                $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('ATP_ENTERPRISE') -Mb $mb -MdoScope) (New-B2ArchiveTenant)
+                $expected = "$(& $script:b2Lead $mb) None of its licenses hosts a mailbox, so the archive is not licensed by them and removing them does not affect it. It is protected by 2 Defender for Office 365 policies, and the standalone $(Resolve-SkuFriendlyName 'ATP_ENTERPRISE') it holds is the license that protection relies on for a shared mailbox."
+                $rec.Text | Should -BeExactly $expected
+                $rec.Confidence | Should -Be 'High'
+                $rec.Text | Should -Not -Match 'Removing the license will disable the archive'
+                $rec.Text | Should -Not -Match 'Plan 2'
+            }
+        }
+        It 'ATP_ENTERPRISE-only OUTSIDE measured MDO scope: the question is genuinely open and is asked (the spec sentence)' {
+            $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('ATP_ENTERPRISE')) (New-B2ArchiveTenant)
+            $rec.Text | Should -Match ([regex]::Escape("Consider whether the standalone $(Resolve-SkuFriendlyName 'ATP_ENTERPRISE') it holds is still needed for a shared mailbox."))
+            $rec.Text | Should -Not -Match 'It is protected by'
+            $rec.Text | Should -Match 'None of its licenses hosts a mailbox'
+        }
+        It 'a single non-BuiltIn policy renders through Get-LoaCountPhrase ("1 Defender for Office 365 policy")' {
+            $c = New-B2ArchiveCtx @('ATP_ENTERPRISE') -MdoScope
+            $c.MdoPolicyCoverage = 'BuiltInProtection; SafeLinks:Only policy'
+            $rec = Get-B2ArchiveRec $c (New-B2ArchiveTenant)
+            $rec.Text | Should -Match 'It is protected by 1 Defender for Office 365 policy,'
+        }
+        It 'a catalogued add-on that is not Defender (Power BI Pro) gets the generic closing, never the MDO sentence' {
+            $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('POWER_BI_PRO') -MdoScope) (New-B2ArchiveTenant)
+            $rec.Text | Should -Match 'None of its licenses hosts a mailbox'
+            $rec.Text | Should -Match 'Consider whether the licenses it holds are still needed for a shared mailbox\.$'
+            $rec.Text | Should -Not -Match 'Defender'
+        }
+        It 'MUTANT GUARD: the mailbox question is Test-SkuGrantsMailbox -- ATP_ENTERPRISE must read "no mailbox" for arm (a) to be reachable' {
+            Test-SkuGrantsMailbox -Sku 'ATP_ENTERPRISE' -SkuData $script:minimalSkuData | Should -BeFalse
+            Test-SkuGrantsMailbox -Sku 'EXCHANGESTANDARD' -SkuData $script:minimalSkuData | Should -BeTrue
+        }
+    }
+
+    Context 'arm (b) -- a held license already carries the archive' {
+        It 'the two reference EXCHANGESTANDARD + ATP_ENTERPRISE mailboxes: Plan 1 licenses the archive and NO option is priced (both would cost more than the 3.50 held)' {
+            $held = Get-SkuMonthlyPrice 'EXCHANGESTANDARD'
+            $held | Should -BeLessThan ((Get-SkuMonthlyPrice 'EXCHANGESTANDARD') + (Get-SkuMonthlyPrice 'EXCHANGE_ARCHIVE')) -Because 'the no-option branch is only reachable while Plan 1 alone is the cheapest archive-capable holding'
+            foreach ($mb in @(392.1, 1971.6)) {
+                $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('ATP_ENTERPRISE', 'EXCHANGESTANDARD') -Mb $mb -MdoScope) (New-B2ArchiveTenant)
+                $rec.Text | Should -BeExactly "$(& $script:b2Lead $mb) The $(Resolve-SkuFriendlyName 'EXCHANGESTANDARD') it holds licenses that archive. Keeping that license keeps the archive."
+                $rec.Confidence | Should -Be 'High'
+                $rec.Text | Should -Not -Match 'would cost about'
+                $rec.Text | Should -Not -Match 'Removing the license'
+            }
+        }
+        It 'SPB (the two remaining reference cards): Business Premium licenses the archive and the CHEAPER Plan 1 + Archiving option is named with its delta as prose' {
+            $delta = [decimal](Get-SkuMonthlyPrice 'SPB') - ((Get-SkuMonthlyPrice 'EXCHANGESTANDARD') + (Get-SkuMonthlyPrice 'EXCHANGE_ARCHIVE'))
+            $delta | Should -BeGreaterThan 0
+            foreach ($mb in @(554.8, 53.9)) {
+                $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('SPB') -Mb $mb -MdoScope -Disabled @('MCOSTANDARD')) (New-B2ArchiveTenant -Disabled @('MCOSTANDARD'))
+                $rec.Text | Should -BeExactly "$(& $script:b2Lead $mb) The $(Resolve-SkuFriendlyName 'SPB') it holds licenses that archive. Keeping that license keeps the archive. Consider $(& $script:b2P1EoaLabel), which would cost about $script:b2Eur$($delta.ToString('N2'))/mo less than the license it holds."
+                $rec.Text | Should -Not -Match 'Plan 2 \('
+                $rec.Text | Should -Not -Match 'Removing the license'
+            }
+        }
+        It 'SPE_E3 and Exchange Online Plan 2: the suite row / the plan itself license the archive; the cheaper option and its delta follow the price list' {
+            foreach ($src in @('SPE_E3', 'EXCHANGEENTERPRISE')) {
+                $delta = [decimal](Get-SkuMonthlyPrice $src) - ((Get-SkuMonthlyPrice 'EXCHANGESTANDARD') + (Get-SkuMonthlyPrice 'EXCHANGE_ARCHIVE'))
+                $delta | Should -BeGreaterThan 0
+                $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @($src)) (New-B2ArchiveTenant)
+                $rec.Text | Should -Match ([regex]::Escape("The $(Resolve-SkuFriendlyName $src) it holds licenses that archive. Keeping that license keeps the archive."))
+                $rec.Text | Should -Match ([regex]::Escape("which would cost about $script:b2Eur$($delta.ToString('N2'))/mo less than the license it holds."))
+            }
+        }
+        It 'Plan 1 + the Archiving add-on held together: both are named, plural wording, and NO option (the held pair IS the cheapest archive-capable stack)' {
+            $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')) (New-B2ArchiveTenant)
+            $rec.Text | Should -Match ([regex]::Escape("The $(Resolve-SkuFriendlyName 'EXCHANGESTANDARD') and $(Resolve-SkuFriendlyName 'EXCHANGEARCHIVE_ADDON') it holds license that archive. Keeping those licenses keeps the archive."))
+            $rec.Text | Should -Not -Match 'would cost about'
+        }
+        It 'PRICE GUARD: an unpriced held license never gets an option sentence (no delta can be stated)' {
+            $orig = $script:minimalSkuData.MonthlyPrices['SPB']
+            try {
+                $script:minimalSkuData.MonthlyPrices['SPB'] = 0
+                $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('SPB')) (New-B2ArchiveTenant)
+                $rec.Text | Should -Match 'Keeping that license keeps the archive\.$'
+                $rec.Text | Should -Not -Match 'would cost about'
+            } finally { $script:minimalSkuData.MonthlyPrices['SPB'] = $orig }
+        }
+        It 'PRICE GUARD: a held stack that is only PARTLY priced gets no option sentence -- the summed held cost would understate the stack and the delta would be false' {
+            # Plan 2 + the standalone Archiving add-on, with the add-on's OWN price row
+            # zeroed (the option side prices the add-on off the EXCHANGE_ARCHIVE row, so the
+            # option itself stays priced). The priced half alone (6.90) still exceeds the
+            # cheapest option, so only the guard keeps the false "0.80 less" sentence off
+            # the card -- a mutation dropping it survived every other test here.
+            $orig = $script:minimalSkuData.MonthlyPrices['EXCHANGEARCHIVE_ADDON']
+            try {
+                $script:minimalSkuData.MonthlyPrices['EXCHANGEARCHIVE_ADDON'] = 0
+                (Get-SkuMonthlyPrice 'EXCHANGE_ARCHIVE') | Should -BeGreaterThan 0 -Because 'the option side must stay priced for this guard to be the only thing standing'
+                $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON')) (New-B2ArchiveTenant)
+                $rec.Text | Should -Match 'Keeping those licenses keeps the archive\.$'
+                $rec.Text | Should -Not -Match 'would cost about'
+            } finally { $script:minimalSkuData.MonthlyPrices['EXCHANGEARCHIVE_ADDON'] = $orig }
+        }
+        It 'CONTROL: the same Plan 2 + Archiving add-on stack fully priced names the cheaper Plan 1 + Archiving option with the stack delta' {
+            $delta = [decimal]((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') + (Get-SkuMonthlyPrice 'EXCHANGEARCHIVE_ADDON')) - ((Get-SkuMonthlyPrice 'EXCHANGESTANDARD') + (Get-SkuMonthlyPrice 'EXCHANGE_ARCHIVE'))
+            $delta | Should -BeGreaterThan 0
+            $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON')) (New-B2ArchiveTenant)
+            $rec.Text | Should -Match ([regex]::Escape("which would cost about $script:b2Eur$($delta.ToString('N2'))/mo less than the licenses it holds."))
+        }
+        It 'PRICE GUARD: with the archiving add-on unpriced the option falls back to the priced Plan 2; with both options unpriced there is no option at all' {
+            $origEoa = $script:minimalSkuData.MonthlyPrices['EXCHANGE_ARCHIVE']
+            $origP2  = $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE']
+            try {
+                $script:minimalSkuData.MonthlyPrices['EXCHANGE_ARCHIVE'] = 0
+                $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('SPB')) (New-B2ArchiveTenant)
+                $delta = [decimal](Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE')
+                $rec.Text | Should -Match ([regex]::Escape("Consider an Exchange Online Plan 2 ($script:b2Eur$((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE').ToString('N2'))/mo), which would cost about $script:b2Eur$($delta.ToString('N2'))/mo less"))
+                $rec.Text | Should -Not -Match 'Archiving add-on'
+                $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE'] = 0
+                $rec2 = Get-B2ArchiveRec (New-B2ArchiveCtx @('SPB')) (New-B2ArchiveTenant)
+                $rec2.Text | Should -Not -Match 'would cost about'
+                $rec2.Text | Should -Match 'Keeping that license keeps the archive\.$'
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['EXCHANGE_ARCHIVE'] = $origEoa
+                $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE'] = $origP2
+            }
+        }
+    }
+
+    Context 'arm (c) -- a mailbox with no archive-licensing holding, or an open question' {
+        It 'Exchange Online Kiosk (a mailbox, no archive rights) keeps the pre-existing wording byte-identical to master' {
+            $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('EXCHANGEDESKLESS')) (New-B2ArchiveTenant)
+            $rec.Text | Should -BeExactly "$(& $script:b2Lead 1000) $(& $script:b2MasterOptions)"
+            $rec.Confidence | Should -Be 'High'
+        }
+        It 'an uncatalogued SKU next to ATP_ENTERPRISE blocks the no-mailbox determination -- unknown never releases (arm (c), not arm (a))' {
+            Test-SkuKnown 'ZZ_UNCATALOGUED_BUNDLE' | Should -BeFalse
+            $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('ATP_ENTERPRISE', 'ZZ_UNCATALOGUED_BUNDLE') -MdoScope) (New-B2ArchiveTenant)
+            $rec.Text | Should -BeExactly "$(& $script:b2Lead 1000) $(& $script:b2MasterOptions)"
+            $rec.Text | Should -Not -Match 'None of its licenses hosts a mailbox'
+        }
+        It 'DISABLED-PLAN AWARE (suite row): SPB with its Exchange and archive plans switched off no longer reads as licensing the archive' {
+            $off = @('EXCHANGESTANDARD', 'EXCHANGE_ARCHIVE')
+            $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('SPB') -Disabled $off) (New-B2ArchiveTenant -Disabled $off)
+            $rec.Text | Should -BeExactly "$(& $script:b2Lead 1000) $(& $script:b2MasterOptions)"
+            $rec.Text | Should -Not -Match 'licenses that archive'
+        }
+        It 'DISABLED-PLAN AWARE (raw partnumber): a held Exchange Online Plan 1 whose plan is disabled in the map is not credited with the archive' {
+            $off = @('EXCHANGESTANDARD')
+            $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('EXCHANGESTANDARD', 'ATP_ENTERPRISE') -Disabled $off) (New-B2ArchiveTenant -Disabled $off)
+            $rec.Text | Should -BeExactly "$(& $script:b2Lead 1000) $(& $script:b2MasterOptions)"
+        }
+        It 'CONTROL for the disabled-plan legs: the same stacks with nothing disabled take arm (b)' {
+            (Get-B2ArchiveRec (New-B2ArchiveCtx @('SPB')) (New-B2ArchiveTenant)).Text | Should -Match 'licenses that archive'
+            (Get-B2ArchiveRec (New-B2ArchiveCtx @('EXCHANGESTANDARD', 'ATP_ENTERPRISE')) (New-B2ArchiveTenant)).Text | Should -Match 'licenses that archive'
+        }
+        It 'a hand-built context with a NULL EffectiveSkuSet fails towards arm (c) on a suite holder, never towards a release' {
+            $c = New-B2ArchiveCtx @('SPE_E3')
+            $c.EffectiveSkuSet = $null
+            $rec = Get-B2ArchiveRec $c (New-B2ArchiveTenant)
+            $rec.Text | Should -BeExactly "$(& $script:b2Lead 1000) $(& $script:b2MasterOptions)"
+        }
+    }
+
+    Context 'render contract' {
+        It 'every new sentence starts capitalised and is period-terminated, so the dashboards bullet each one on its own (the PR #107 splitter)' {
+            $shapes = @(
+                (New-B2ArchiveCtx @('ATP_ENTERPRISE') -MdoScope),
+                (New-B2ArchiveCtx @('ATP_ENTERPRISE')),
+                (New-B2ArchiveCtx @('SPB')),
+                (New-B2ArchiveCtx @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON'))
+            )
+            foreach ($c in $shapes) {
+                $rec = Get-B2ArchiveRec $c (New-B2ArchiveTenant)
+                $sentences = @(& $script:atxSentences $rec.Text)
+                $sentences.Count | Should -BeGreaterOrEqual 3
+                foreach ($s in $sentences) {
+                    $s | Should -Match '^[A-Z]'
+                    $s | Should -Match '\.$'
+                    (& $script:atxWordCount $s) | Should -BeLessOrEqual 40
+                }
+                # No euro badge on a Savings=0 card: the prose delta never matches a chip pattern.
+                (& $script:atxAmount $rec.Text).Chip | Should -BeNullOrEmpty
             }
         }
     }
