@@ -588,11 +588,13 @@
             #     EXCHANGE_S_ARCHIVE is deliberately NOT in the token list: no catalogue row
             #     carries it (measured 2026-09-03 -- EXCHANGE_ARCHIVE is the only archive
             #     token any suiteIncludes row uses).
-            #   DISABLED-PLAN AWARE where the repo's idiom allows: a held row's archive token
-            #     must also survive in the disabled-filtered EffectiveSkuSet (080's held-row
-            #     conjunct), and a raw partnumber's own plan must not sit in the user's
-            #     disabled-plans map (this file's own :139-158 idiom). A hand-built context
-            #     with a null set fails towards (c), never towards a release.
+            #   DISABLED-PLAN AWARE, and MEASURED or nothing: a held row's archive token must
+            #     survive in the disabled-filtered EffectiveSkuSet (080's held-row conjunct),
+            #     and a raw partnumber's own plan must be absent from a PRESENT disabled-plans
+            #     map (this file's own :139-158 idiom). A canonical-only token, an absent map,
+            #     or a hand-built context with a null set is UNMEASURED: such a holding never
+            #     reads as licensing the archive, and when nothing measured does, the card
+            #     takes (c) with a hedge sentence at Review (see $arcHedged010 below).
             #   UNKNOWN: a SKU the catalogue does not know at all (no name, no price -- so
             #     paid by the SkuInventory rule -- no row held-or-canonical, no capability
             #     profile) blocks the no-mailbox determination: unknown never accuses and
@@ -608,11 +610,23 @@
                 'EXCHANGEARCHIVE_ADDON' = 'EXCHANGE_ARCHIVE'
                 'EXCHANGE_ARCHIVE'      = 'EXCHANGE_ARCHIVE'
             }
-            $arcDisabled010 = if ($tenant -and $tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap -and
-                                  $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { @($tenant.UserDisabledPlansMap[$ctx.UPN]) } else { @() }
-            $arcMailboxSkus010   = [System.Collections.Generic.List[string]]::new()
-            $arcLicensingSkus010 = [System.Collections.Generic.List[string]]::new()
-            $arcUnknownSkus010   = [System.Collections.Generic.List[string]]::new()
+            # UNMEASURED IS NOT ZERO (PR #248 review round 1): a held SKU counts as
+            # archive-licensing ONLY when its archive plan is MEASURED enabled. A held row is
+            # measured through the disabled-filtered EffectiveSkuSet. A rowless alias whose
+            # CANONICAL row carries the token is NOT measured -- EffectiveSkuSet is built from
+            # held rows only (UserContext.psm1:588-596), so the disabled-plan state of a
+            # canonical-only token was never read. A raw archive partnumber is measured only
+            # while the disabled-plans map is PRESENT (an absent map is not an empty one; an
+            # absent UPN inside a present map is a measured "nothing disabled"). Unmeasured
+            # holdings are collected apart: they never place the stack on arm (b), and when
+            # they are the ONLY archive-capable holdings the card takes arm (c) with a hedge
+            # sentence at Review -- no assertion either way about what the held license covers.
+            $arcMapPresent010 = [bool]($tenant -and $tenant.ContainsKey('UserDisabledPlansMap') -and $null -ne $tenant.UserDisabledPlansMap)
+            $arcDisabled010 = if ($arcMapPresent010 -and $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { @($tenant.UserDisabledPlansMap[$ctx.UPN]) } else { @() }
+            $arcMailboxSkus010    = [System.Collections.Generic.List[string]]::new()
+            $arcLicensingSkus010  = [System.Collections.Generic.List[string]]::new()
+            $arcUnmeasuredSkus010 = [System.Collections.Generic.List[string]]::new()
+            $arcUnknownSkus010    = [System.Collections.Generic.List[string]]::new()
             foreach ($arcHeld010 in @($ctx.SkuList | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })) {
                 if (Test-SkuGrantsMailbox -Sku $arcHeld010 -SkuData $tenant.SkuData) { $arcMailboxSkus010.Add($arcHeld010) }
                 $arcHeldRow010  = [bool]($arcSuiteMap010 -and $arcSuiteMap010.ContainsKey($arcHeld010))
@@ -623,21 +637,32 @@
                     elseif ($arcCanonRow010) { $arcSuiteMap010[$arcCanon010] }
                 )
                 $arcRowArc010 = @($arcRow010 | Where-Object { $_ -in $arcRowTokens010 })
-                $arcRowLicenses010 = ($arcRowArc010.Count -gt 0) -and (
-                    (-not $arcHeldRow010) -or
-                    ($null -ne $ctx.EffectiveSkuSet -and @($arcRowArc010 | Where-Object { $ctx.EffectiveSkuSet.Contains($_) }).Count -gt 0))
-                $arcRawLicenses010 = $arcPartnumbers010.ContainsKey($arcHeld010) -and ($arcDisabled010 -notcontains $arcPartnumbers010[$arcHeld010])
+                # Held row + a real EffectiveSkuSet = measured; a canonical-only row, or a
+                # hand-built context with a null set, is not.
+                $arcRowMeasured010   = $arcHeldRow010 -and ($null -ne $ctx.EffectiveSkuSet)
+                $arcRowLicenses010   = $arcRowMeasured010 -and (@($arcRowArc010 | Where-Object { $ctx.EffectiveSkuSet.Contains($_) }).Count -gt 0)
+                $arcRowUnmeasured010 = ($arcRowArc010.Count -gt 0) -and -not $arcRowMeasured010
+                $arcRawKnown010      = $arcPartnumbers010.ContainsKey($arcHeld010)
+                $arcRawLicenses010   = $arcRawKnown010 -and $arcMapPresent010 -and ($arcDisabled010 -notcontains $arcPartnumbers010[$arcHeld010])
+                $arcRawUnmeasured010 = $arcRawKnown010 -and -not $arcMapPresent010
                 if ($arcRowLicenses010 -or $arcRawLicenses010) { $arcLicensingSkus010.Add($arcHeld010) }
+                elseif ($arcRowUnmeasured010 -or $arcRawUnmeasured010) { $arcUnmeasuredSkus010.Add($arcHeld010) }
                 if (-not $arcHeldRow010 -and -not $arcCanonRow010 -and $null -eq (Get-PlanCapabilities $arcHeld010) -and -not (Test-SkuKnown $arcHeld010)) {
                     $arcUnknownSkus010.Add($arcHeld010)
                 }
             }
+            # The hedge fires only when NOTHING measured licenses the archive and at least one
+            # holding could not be read either way: a measured (b) holding beside an
+            # unmeasured one still keeps the archive on its own.
+            $arcHedged010 = ($arcLicensingSkus010.Count -eq 0) -and ($arcUnmeasuredSkus010.Count -gt 0)
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_SHARED_MAILBOX'
             $arcLead010 = "Account is disabled and converted to a shared mailbox ($mbDisplay) with an active in-place archive."
-            if ($arcMailboxSkus010.Count -eq 0 -and $arcUnknownSkus010.Count -eq 0) {
+            if ($arcMailboxSkus010.Count -eq 0 -and $arcUnknownSkus010.Count -eq 0 -and $arcUnmeasuredSkus010.Count -eq 0) {
                 # (a) nothing held hosts a mailbox: the archive is already unlicensed by this
-                # stack, and removing the stack changes nothing about it. The closing follows
+                # stack, and removing the stack changes nothing about it. An UNMEASURED
+                # archive holding blocks this arm too -- "the archive is not licensed by them"
+                # is exactly the claim that was not read. The closing follows
                 # the MDO MEASUREMENT instead of asking the reader to establish it (the
                 # maximize-usable-signals rule): a mailbox in measured Defender policy scope is
                 # told that the standalone MDO P1 it holds is the license that protection
@@ -693,11 +718,17 @@
             } else {
                 # (c) the stack hosts a mailbox but nothing on it licenses the archive
                 # (Exchange Online Kiosk, an F-series mailbox), or an uncatalogued SKU keeps
-                # the question open: the pre-existing wording, byte-identical.
+                # the question open: the pre-existing wording, byte-identical. When the only
+                # archive-capable holdings could not be read either way, ONE hedge sentence
+                # follows and the card drops to Review -- it neither claims the held license
+                # covers the archive nor that it does not.
                 $rec.Text   = "Account is disabled and converted to a shared mailbox ($mbDisplay) with an active in-place archive. Removing the license will disable the archive. To maintain archive access, consider an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) or Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($exo1Price.ToString('N2')) + $([char]0x20AC)$($eoaPrice.ToString('N2')) = $([char]0x20AC)$($exo1PlusEoa.ToString('N2'))/mo combined)."
+                if ($arcHedged010) {
+                    $rec.Text += " Whether a held license already covers the archive could not be confirmed from the plan data collected."
+                }
             }
             $rec.Savings    = 0
-            $rec.Confidence = 'High'
+            $rec.Confidence = if ($arcHedged010) { 'Review' } else { 'High' }
             $rec.Tier       = 2
             $results.Add($rec)
             return $results.ToArray()

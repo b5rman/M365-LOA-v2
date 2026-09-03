@@ -383,7 +383,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 30 Pester test files, 6,925 tests
+tests/                                   # 30 Pester test files, 6,938 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -463,8 +463,10 @@ Current: **v0.9.206** -- latest change below; the full history (211 entries) is 
   as if each held a suite. Where nothing on the account grants a mailbox at all, the archive
   was never licensed by it, and the card now says so instead of pricing options that change
   nothing; where a held license already licenses the archive, the card says keeping it keeps
-  the archive; and a cheaper archive-capable option is named only when it actually costs
-  less, and by at least one euro a month. No saving moves -- this card has never booked one.
+  the archive; where the plan data collected could not confirm whether a held license covers
+  the archive, the card says so and asks for a review rather than assuming either way; and a
+  cheaper archive-capable option is named only when it actually costs less, and by at least
+  one euro a month. No saving moves -- this card has never booked one.
 - **Exec-summary display rows now carry only their own findings' money.** The Duplicate
   Licenses row summed a hygiene finding that books nothing alongside genuine
   duplicate-coverage money, so a row worth EUR 20.76 showed EUR 734.76; the Shared Mailbox
@@ -497,7 +499,7 @@ Current: **v0.9.206** -- latest change below; the full history (211 entries) is 
   qualifying capacity, rather than implying it already sits there; and the disabled
   shared-mailbox card no longer tells a holder of the standalone Defender for Office 365 P1
   to buy the license they already hold. No saving moves on any of the four.
-- **Test coverage**: gated on 6925 tests across 30 Pester containers, measured
+- **Test coverage**: gated on 6938 tests across 30 Pester containers, measured
   against the 6800 passing on the previous release.
 
 ### v0.9.205 -- Receive-only mailboxes say what counts as activity, in fewer words

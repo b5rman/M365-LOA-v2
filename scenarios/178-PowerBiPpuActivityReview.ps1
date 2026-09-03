@@ -376,14 +376,16 @@
             # stays either way -- so it states that instead, as a product fact rather than a
             # claim about what this account holds. Where the Pro is in the figure that fact is
             # no longer the alternative: the smaller step is to keep it and drop the add-on.
+            # Advisory by contract (PR #248 review round 1): the smaller step is offered for
+            # consideration, never stated as the step to take.
             $alt178 = if ($proLegBookable178 -and $isAddon178) {
-                " Removing only the Premium Per User add-on and keeping the Power BI Pro license underneath it is the smaller step."
+                " Consider whether removing only the Premium Per User add-on and keeping the Power BI Pro license underneath it is the smaller step."
             }
             elseif ($proLegBookable178 -and $coHold178) {
-                " Removing only the Premium Per User license and add-on and keeping the Power BI Pro license is the smaller step."
+                " Consider whether removing only the Premium Per User license and add-on and keeping the Power BI Pro license is the smaller step."
             }
             elseif ($proLegBookable178) {
-                " Removing only the Premium Per User license and keeping the Power BI Pro license is the smaller step."
+                " Consider whether removing only the Premium Per User license and keeping the Power BI Pro license is the smaller step."
             }
             elseif ($isAddon178) {
                 " The add-on only adds Premium Per User features on top of a Power BI Pro license, so removing it does not remove Power BI Pro."
@@ -430,6 +432,12 @@
             if ($coHold178 -and $addonPriced178) { $shelfStamp178 += $addonSku178 }
             if ($proLegBookable178 -and $proPriced178) { $shelfStamp178 += 'POWER_BI_PRO' }
             $shelfCostNote178 = " Annual cost: $eur178$($shelfAnnual178.ToString('N2'))."
+            # The truncated card names no licence (absence is unconfirmed, so it offers no
+            # "consider whether ... needed"), yet its figure spans the Pro too whenever the
+            # Pro leg is priced and bookable -- so the card says what the figure covers, in
+            # its own sentence, so the chip pattern on "Annual cost:" stays intact
+            # (PR #248 review round 1).
+            $shelfProInCost178 = if ($proLegBookable178 -and $proPriced178) { " The annual cost includes its Power BI Pro license." } else { '' }
             $shelfBook178 = [math]::Round([math]::Max([decimal]0, [decimal]$shelfAnnual178 - $ppuPartialClaimed178), 2)
             if ($complete178 -and $shelfPriced178 -and $shelfBook178 -gt 0) {
                 $rec.Text = "$lead178$consider178$alt178$groupNote178$shelfGapNote178$residualNote178 Potential annual savings: $eur178$($shelfBook178.ToString('N2'))."
@@ -449,7 +457,7 @@
             else {
                 # Truncated log: presence would still be trustworthy, absence is not. The card
                 # stays visible (the seat is a real candidate) but books nothing and says why.
-                $tail178 = if ($shelfPriced178) { "$shelfGapNote178$shelfCostNote178" } else { $shelfGapNote178 }
+                $tail178 = if ($shelfPriced178) { "$shelfGapNote178$shelfProInCost178$shelfCostNote178" } else { $shelfGapNote178 }
                 $rec.Text = "$lead178$truncAbsence178$truncVerify178$groupNote178$tail178"
                 $rec.Savings = 0
             }

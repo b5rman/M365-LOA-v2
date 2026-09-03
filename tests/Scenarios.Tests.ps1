@@ -66515,7 +66515,7 @@ Describe 'B1 -- 178-PowerBiPpuActivityReview (Premium Per User from the activity
             $r.Text | Should -Match 'Consider whether its Power BI Pro license and the Premium Per User add-on are still needed\.'
             # Both options: the smaller step is named, and the retired sentence that said the
             # Pro stays would now contradict the figure.
-            $r.Text | Should -Match 'Removing only the Premium Per User add-on and keeping the Power BI Pro license underneath it is the smaller step\.'
+            $r.Text | Should -Match 'Consider whether removing only the Premium Per User add-on and keeping the Power BI Pro license underneath it is the smaller step\.'
             $r.Text | Should -Not -Match 'removing it does not remove Power BI Pro'
         }
 
@@ -67407,11 +67407,105 @@ Describe 'Run 20260903_100239 B2 -- 010 disabled shared-mailbox archive arm stat
             (Get-B2ArchiveRec (New-B2ArchiveCtx @('SPB')) (New-B2ArchiveTenant)).Text | Should -Match 'licenses that archive'
             (Get-B2ArchiveRec (New-B2ArchiveCtx @('EXCHANGESTANDARD', 'ATP_ENTERPRISE')) (New-B2ArchiveTenant)).Text | Should -Match 'licenses that archive'
         }
-        It 'a hand-built context with a NULL EffectiveSkuSet fails towards arm (c) on a suite holder, never towards a release' {
+        It 'a hand-built context with a NULL EffectiveSkuSet fails towards arm (c) on a suite holder, never towards a release -- and says the read is missing' {
+            # A null set is UNMEASURED (the archive token was never read either way), so
+            # since CodeRabbit PR #248 the card carries the hedge sentence at Review instead of
+            # the bare (c) wording at High. Still never arm (b).
             $c = New-B2ArchiveCtx @('SPE_E3')
             $c.EffectiveSkuSet = $null
             $rec = Get-B2ArchiveRec $c (New-B2ArchiveTenant)
+            $rec.Text | Should -BeExactly "$(& $script:b2Lead 1000) $(& $script:b2MasterOptions) Whether a held license already covers the archive could not be confirmed from the plan data collected."
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -Not -Match 'licenses that archive'
+        }
+    }
+
+    Context 'UNMEASURED IS NOT ZERO (CodeRabbit PR #248) -- a holding whose archive plan was never read licenses nothing and releases nothing' {
+        BeforeAll {
+            $script:b2Hedge = ' Whether a held license already covers the archive could not be confirmed from the plan data collected.'
+            $script:b2HedgedC = { param([double]$Mb) "$(& $script:b2Lead $Mb) $(& $script:b2MasterOptions)$script:b2Hedge" }
+        }
+        It 'FIXTURE PREMISE: M365_E5_SUITE_COMPONENTS is a rowless alias whose canonical row carries EXCHANGE_ARCHIVE, and it grants a mailbox' {
+            # Measured on the live catalogue, so the rowless test below cannot go vacuous if
+            # the catalogue ever gains a row for this spelling.
+            $si = $script:minimalSkuData.SuiteIncludes
+            $si.ContainsKey('M365_E5_SUITE_COMPONENTS') | Should -BeFalse
+            (Resolve-SkuCanonicalBase -Sku 'M365_E5_SUITE_COMPONENTS' -SkuData $script:minimalSkuData) | Should -Be 'SPE_E5'
+            $si['SPE_E5'] | Should -Contain 'EXCHANGE_ARCHIVE'
+            Test-SkuGrantsMailbox -Sku 'M365_E5_SUITE_COMPONENTS' -SkuData $script:minimalSkuData | Should -BeTrue
+        }
+        It 'a rowless alias whose CANONICAL row carries the archive token takes the hedged arm (c) at Review, never arm (b)' {
+            # EffectiveSkuSet is built from HELD rows only, so a canonical-only token has no
+            # measured disabled-plan state. MUTATION: restore the `(-not $arcHeldRow010) -or`
+            # bypass on $arcRowLicenses010 and this card reads "licenses that archive" again.
+            $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('M365_E5_SUITE_COMPONENTS')) (New-B2ArchiveTenant)
+            $rec.Text | Should -BeExactly (& $script:b2HedgedC 1000)
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -Not -Match 'licenses that archive'
+        }
+        It 'a raw archive partnumber with the disabled-plans map ABSENT is unmeasured: hedged arm (c) at Review' {
+            # MUTATION: drop `$arcMapPresent010 -and` from $arcRawLicenses010 and Plan 1 reads
+            # as licensing the archive on a map nobody collected.
+            $t = New-B2ArchiveTenant
+            $t.Remove('UserDisabledPlansMap')
+            $t.ContainsKey('UserDisabledPlansMap') | Should -BeFalse
+            $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('EXCHANGESTANDARD', 'ATP_ENTERPRISE')) $t
+            $rec.Text | Should -BeExactly (& $script:b2HedgedC 1000)
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -Not -Match 'licenses that archive'
+        }
+        It 'a map key set to $null is ABSENT, not empty (ContainsKey is true for a null value)' {
+            $t = New-B2ArchiveTenant
+            $t.UserDisabledPlansMap = $null
+            $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('EXCHANGESTANDARD')) $t
+            $rec.Text | Should -BeExactly (& $script:b2HedgedC 1000)
+            $rec.Confidence | Should -Be 'Review'
+        }
+        It 'CONTROL: the same Plan 1 stack with the map present and nothing disabled takes arm (b) at High, as today' {
+            $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('EXCHANGESTANDARD', 'ATP_ENTERPRISE')) (New-B2ArchiveTenant)
+            $rec.Text | Should -Match 'licenses that archive'
+            $rec.Confidence | Should -Be 'High'
+            $rec.Text | Should -Not -Match 'could not be confirmed'
+        }
+        It 'a MEASURED disabled plan is a determination, not a gap: plain arm (c) at High with no hedge' {
+            $off = @('EXCHANGESTANDARD')
+            $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('EXCHANGESTANDARD', 'ATP_ENTERPRISE') -Disabled $off) (New-B2ArchiveTenant -Disabled $off)
             $rec.Text | Should -BeExactly "$(& $script:b2Lead 1000) $(& $script:b2MasterOptions)"
+            $rec.Confidence | Should -Be 'High'
+        }
+        It 'a measured archive-licensing holding beside an unmeasured one still takes arm (b): the measured one keeps the archive on its own' {
+            $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('SPB', 'M365_E5_SUITE_COMPONENTS')) (New-B2ArchiveTenant)
+            $rec.Text | Should -Match ([regex]::Escape("The $(Resolve-SkuFriendlyName 'SPB') it holds licenses that archive."))
+            $rec.Confidence | Should -Be 'High'
+            $rec.Text | Should -Not -Match 'could not be confirmed'
+        }
+        It 'an unmeasured archive holding that grants no mailbox blocks arm (a) too -- "the archive is not licensed by them" was never read' {
+            # A synthetic rowless alias on a CLONED catalogue (no real spelling has this
+            # shape today): no capability profile, no own row, canonical SPB carries the
+            # token. Test-SkuGrantsMailbox reads it "no mailbox", so without the guard on
+            # arm (a) the card would assert the archive is not licensed by the stack.
+            $sd = $script:minimalSkuData.Clone()
+            $sd.PlanCapabilityAliases = $script:minimalSkuData.PlanCapabilityAliases.Clone()
+            $sd.PlanCapabilityAliases['ZZ_ROWLESS_SPB_ALIAS'] = 'SPB'
+            $sd.SuiteIncludes.ContainsKey('ZZ_ROWLESS_SPB_ALIAS') | Should -BeFalse
+            Test-SkuGrantsMailbox -Sku 'ZZ_ROWLESS_SPB_ALIAS' -SkuData $sd | Should -BeFalse
+            $t = New-B2ArchiveTenant
+            $t.SkuData = $sd
+            $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('ZZ_ROWLESS_SPB_ALIAS')) $t
+            $rec.Text | Should -Not -Match 'None of its licenses hosts a mailbox'
+            $rec.Text | Should -BeExactly (& $script:b2HedgedC 1000)
+            $rec.Confidence | Should -Be 'Review'
+        }
+        It 'the hedge renders as its own bullet: capitalised, period-terminated, under budget, no chip' {
+            $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('M365_E5_SUITE_COMPONENTS')) (New-B2ArchiveTenant)
+            $sentences = @(& $script:atxSentences $rec.Text)
+            $sentences[-1] | Should -Be 'Whether a held license already covers the archive could not be confirmed from the plan data collected.'
+            foreach ($s in $sentences) {
+                $s | Should -Match '^[A-Z]'
+                $s | Should -Match '\.$'
+                (& $script:atxWordCount $s) | Should -BeLessOrEqual 40
+            }
+            (& $script:atxAmount $rec.Text).Chip | Should -BeNullOrEmpty
         }
     }
 
@@ -67543,7 +67637,9 @@ Describe 'B4 -- one PPU + Pro seat, one direction: 178 prices the idle stack and
 
         It 'the card, verbatim: short sentences, one direction, no "covers content" claim' {
             $card = (Invoke-B4Chain -Ctx (New-B4Ctx) -Tenant (New-B4Tenant))[0]
-            $expected = "No Power BI activity was recorded for this account in the last 27 days. Consider whether its Power BI Pro and Premium Per User licenses are still needed. Removing only the Premium Per User license and keeping the Power BI Pro license is the smaller step. Potential annual savings: $($script:b4Eur)$($script:b4StackAnnual.ToString('N2'))."
+            # The smaller-step sentence is advisory (CodeRabbit PR #248): offered for
+            # consideration, never stated as the step to take.
+            $expected = "No Power BI activity was recorded for this account in the last 27 days. Consider whether its Power BI Pro and Premium Per User licenses are still needed. Consider whether removing only the Premium Per User license and keeping the Power BI Pro license is the smaller step. Potential annual savings: $($script:b4Eur)$($script:b4StackAnnual.ToString('N2'))."
             $card.Text | Should -BeExactly $expected
             $card.Text | Should -Not -Match 'covers content'
             $card.Text | Should -Not -Match 'appears removable'
@@ -67664,7 +67760,7 @@ Describe 'B4 -- one PPU + Pro seat, one direction: 178 prices the idle stack and
             $addonAnnual = [math]::Round((Get-SkuMonthlyPrice 'PBI_PREMIUM_PER_USER_ADDON') * 12, 2)
             $card.Savings | Should -Be ([math]::Round($script:b4StackAnnual + $addonAnnual, 2))
             $card.Text | Should -Match 'Consider whether its Power BI Pro license, its Power BI Premium Per User license and the Premium Per User add-on are still needed\.'
-            $card.Text | Should -Match 'Removing only the Premium Per User license and add-on and keeping the Power BI Pro license is the smaller step\.'
+            $card.Text | Should -Match 'Consider whether removing only the Premium Per User license and add-on and keeping the Power BI Pro license is the smaller step\.'
             $card.Metadata.FlaggedSkus.Count | Should -Be 3
         }
 
@@ -67683,11 +67779,32 @@ Describe 'B4 -- one PPU + Pro seat, one direction: 178 prices the idle stack and
             }
         }
 
+        It 'the truncated-log co-hold card prices the whole idle stack in its annual-cost note and says the Pro is included (CodeRabbit PR #248)' {
+            # The figure already spanned the Pro -- $shelfAnnual178 sums the same priced legs
+            # the booked arm books -- but the truncated arm names no licence (absence is
+            # unconfirmed, so it offers no "consider whether ... needed"), so a reader could
+            # not tell what the figure covered. It now says so in its own sentence, and the
+            # cost note itself is byte-identical so its "Annual cost:" badge survives.
+            $card = & $script:b4s178.Evaluate (New-B4Ctx) @{} (New-B4Tenant -Complete $false)
+            $card.Tag | Should -Be 'PBI_PPU_SHELFWARE'
+            $card.Savings | Should -Be 0 -Because 'a truncated log books nothing'
+            ($null -eq $card.Metadata -or -not $card.Metadata.ContainsKey('FlaggedSkus')) | Should -BeTrue
+            $expected = "No Power BI activity was recorded for this account in the 12 days read before the collection was cut short. The activity log for this run was truncated, so absence of use cannot be confirmed. Consider verifying in the Power BI admin usage metrics before acting. The annual cost includes its Power BI Pro license. Annual cost: $($script:b4Eur)$($script:b4StackAnnual.ToString('N2'))."
+            $card.Text | Should -BeExactly $expected
+            (& $script:atxAmount $card.Text).Chip | Should -Match 'Annual cost' -Because 'the disclosure is its own sentence, so the cost note keeps its badge'
+        }
+
+        It 'CONTROL: the PPU-only truncated card carries no Pro sentence and prices the PPU alone' {
+            $card = & $script:b4s178.Evaluate (New-B4Ctx -SkuList @('PBI_PREMIUM_PER_USER')) @{} (New-B4Tenant -Complete $false)
+            $card.Text | Should -Not -Match 'includes its Power BI Pro'
+            $card.Text | Should -Match ([regex]::Escape("Annual cost: $($script:b4Eur)$($script:b4PpuAnnual.ToString('N2')).") + '$')
+        }
+
         It 'the add-on-only leg is byte-untouched: Pro + add-on with no events keeps its own wording' {
             $ctx = New-B4Ctx -SkuList @('POWER_BI_PRO', 'PBI_PREMIUM_PER_USER_ADDON')
             $card = & $script:b4s178.Evaluate $ctx @{} (New-B4Tenant)
             $card.Text | Should -Match 'Consider whether its Power BI Pro license and the Premium Per User add-on are still needed\.'
-            $card.Text | Should -Match 'Removing only the Premium Per User add-on and keeping the Power BI Pro license underneath it is the smaller step\.'
+            $card.Text | Should -Match 'Consider whether removing only the Premium Per User add-on and keeping the Power BI Pro license underneath it is the smaller step\.'
         }
     }
 }
