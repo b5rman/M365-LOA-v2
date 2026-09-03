@@ -257,7 +257,7 @@ BeforeAll {
 }
 
 Describe 'Scenario contract compliance' {
-    It 'All 68 scenario files load successfully' {
+    It 'All 69 scenario files load successfully' {
         # 116-CloudLicensingHealth retired (RC2): its per-user TRIAL_LICENSE claim was
         # structurally unverifiable (Graph does not attribute individual seat assignments
         # to specific subscriptions, so a mixed trial+paid SKU cannot say WHICH user is on
@@ -266,7 +266,9 @@ Describe 'Scenario contract compliance' {
         # 274-UnattendedRpaReview added 2026-08-29 (EX-10): 66 -> 67.
         # 176-PowerBiActivityRightsize added 2026-09-01 (Power BI activity-log
         # right-sizing from the Power BI Admin activity events): 67 -> 68.
-        $script:allScenarios.Count | Should -Be 68
+        # 177-PowerBiUnlicensedConsumer added 2026-09-02 (A4: shared-capacity Power BI use
+        # with no Power BI licence -- the compliance mirror of 176): 68 -> 69.
+        $script:allScenarios.Count | Should -Be 69
     }
 
     It 'All scenarios have required keys' {
@@ -23162,7 +23164,13 @@ Describe 'Review 2026-07 -- category uniqueness drift guard (S6)' {
         # devices") was false for every 226 row. 226 now has its own category, so this entry
         # would go DEAD rather than red: leaving it would silently re-permit a future
         # 225/226 collision.
-        $allowShared = @('Compliance Gap')
+        #  - 'Licensing Compliance Gap' (082/177, A4): the same deliberate bucket, one level
+        #    up. Both are Tier-3 breaches of a licensing TERM rather than missing-entitlement
+        #    hygiene -- F-series desktop activations and shared-capacity Power BI consumption
+        #    -- and 150's CPC_PREREQUISITE already overrides its rec Category to this same
+        #    string, so the rollup, the exec summary's own total and the heatmap's
+        #    'Licensing Compliance' tile are all built to hold the family, not one scenario.
+        $allowShared = @('Compliance Gap', 'Licensing Compliance Gap')
         $dupes = @($script:allScenarios | Group-Object Category |
             Where-Object { $_.Count -gt 1 -and $_.Name -notin $allowShared })
         $dupes | Should -BeNullOrEmpty -Because ("shared scenario categories conflate rollups: " +
@@ -63316,6 +63324,10 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
         $ctx.MonthlyCost = 12.10
         $ctx.LicenseAssignmentPath = 'Direct'
         $ctx.LicenseGroups = ''
+        # A6: the per-SKU group map the cards now read. Empty by default so the direct-only
+        # fixture really is direct-only -- the class default is @{} too, but an explicit
+        # assignment keeps the fixture honest against a future class default change.
+        $ctx.LicenseGroupsBySku = @{}
         return $ctx
     }
 
@@ -63518,10 +63530,14 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
         $rec.Text | Should -Not -Match '90 days' -Because 'the activity log holds ~28 days -- printing the audit period would overstate the evidence'
         $rec.Text | Should -Match ([regex]::Escape('Fabric (Free)'))
         $rec.Text | Should -Match 'semantic model'
-        $rec.Text | Should -Match 'ViewDashboard, ViewReport' -Because 'the card names the viewer operations actually seen'
+        # A6 (Bruno, 2026-09-02): customer text never prints API operation names. The retired
+        # lead carried "(ExportReport, PrintReport, ViewReport)"; the evidence itself lives on
+        # in the A2/A3 CSV and dashboard fields, which is where a raw operation name belongs.
+        $rec.Text | Should -Not -Match 'ViewDashboard' -Because 'a raw activity-log operation name must not reach a customer card'
+        $rec.Text | Should -Not -Match 'ViewReport'
         # Count-aware (Get-LoaCountPhrase, PR-A): at one workspace the number carries nothing
         # and "All 1 viewed workspace(s)" was the "1 add-on(s)" class in customer prose.
-        $rec.Text | Should -Match 'The viewed workspace is on Fabric F64 or higher'
+        $rec.Text | Should -Match 'The viewed workspace runs on Fabric F64 or higher'
         $rec.Text | Should -Not -Match 'All 1 viewed workspace'
         $rec.Text | Should -Not -Match 'workspace\(s\)'
         $rec.Text | Should -Match ([regex]::Escape("Potential annual savings: $script:pbiEur$($script:pbiProAnnual.ToString('N2'))."))
@@ -63544,7 +63560,11 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
         # A zero card must never stamp a claim -- it would suppress a later scenario's real one.
         $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
         $rec.Text | Should -Match 'Sales Shared' -Because 'the card names the workspace that blocks the downgrade'
-        $rec.Text | Should -Match 'F64\+ or Premium P capacity'
+        # A6: the determined cause is STATED, and the free-licence option follows in the
+        # POSITIVE form. New-Pbi176Tenant sets HasQualifyingPbiCapacity = $true, so this is
+        # the "the tenant already owns capacity" arm.
+        $rec.Text | Should -Match ([regex]::Escape('Workspace Sales Shared runs on shared capacity, where viewing needs Power BI Pro, so the seat is in use.'))
+        $rec.Text | Should -Match ([regex]::Escape("This account can move to Fabric (Free) once that workspace is on the tenant's F64+ or Premium capacity"))
         $rec.Text | Should -Match '28 days'
     }
 
@@ -63557,8 +63577,11 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
         $rec.Savings | Should -Be 0
         # Customer prose, not the internal token: "PPU workspace Exec Analytics" reached the
         # card verbatim before, which reads as a product name rather than a reason.
-        $rec.Text | Should -Match ([regex]::Escape('This account cannot move to Fabric (Free) -- workspace Exec Analytics is a Premium Per User workspace, which requires a PPU license for every viewer.'))
+        $rec.Text | Should -Match ([regex]::Escape('Workspace Exec Analytics is a Premium Per User workspace, which requires a Premium Per User license from every viewer, so the seat is in use.'))
         $rec.Text | Should -Not -Match 'PPU workspace'
+        # A6: the abbreviation itself is gone from the customer sentence -- "PPU" reads as a
+        # product code, and the card has room for the product's real name.
+        $rec.Text | Should -Not -Match 'PPU'
         # The lead must not PRESCRIBE a licence: this very blocker needs PPU, not Pro, so the
         # retired "still needs Power BI Pro" lead contradicted the cause it introduced
         # (CodeRabbit round 2, D3).
@@ -63574,7 +63597,7 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
         $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} $tenant
         $rec.Tag | Should -Be 'PBI_VIEWER_BLOCKED'
         $rec.Savings | Should -Be 0
-        $rec.Text | Should -Match ([regex]::Escape('This account cannot move to Fabric (Free) -- workspace Pilot Space is on trial capacity, which lapses to Pro when the trial ends.'))
+        $rec.Text | Should -Match ([regex]::Escape('Workspace Pilot Space runs on a trial capacity, which does not qualify view-only users for Fabric (Free), so the Pro seat is in use.'))
         $rec.Text | Should -Not -Match 'trial capacity workspace'
     }
 
@@ -63604,8 +63627,8 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
         # the whole 28-day window was read while also saying the collection was cut short is
         # a shape the collector cannot emit, and the card then quotes a full window it never
         # had. Mutation: default -Complete $false back to $Days -> this It fails.
-        $rec.Text | Should -Match 'of the Power BI activity log read before the collection was cut short'
-        $rec.Text | Should -Not -Match '28 days of the Power BI activity log'
+        $rec.Text | Should -Match 'read before the collection was cut short'
+        $rec.Text | Should -Not -Match 'last 28 days'
     }
 
     It 'Books NOTHING when the completeness key is ABSENT -- unmeasured is not measured-complete' {
@@ -63621,6 +63644,7 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
         $ctx = New-Pbi176Ctx
         $ctx.LicenseAssignmentPath = 'Group'
         $ctx.LicenseGroups = 'LICP_PowerBI_Pro'
+        $ctx.LicenseGroupsBySku = @{ 'POWER_BI_PRO' = [string[]]@('LICP_PowerBI_Pro') }
         $rec = & $script:s176.Evaluate $ctx @{} (New-Pbi176Tenant)
         $rec.Text | Should -Match 'LICP_PowerBI_Pro'
         $rec.Text | Should -Match 'change the group membership, not the user'
@@ -63812,14 +63836,20 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
         }
     }
 
-    It 'DETERMINED: the four measured blocker causes keep the settled "cannot move to Fabric (Free)" lead' {
+    It 'DETERMINED: the four measured blocker causes state the cause and the seat being in use' {
         # Mutation: route a determined code through the evidence-gap lead (or an evidence-gap
         # code through this one) and one of these two Its fails.
         #
-        # The settled lead states the measured CONSEQUENCE, never the licence to keep: the Ppu
-        # case below needs PPU rather than Pro, so the retired "still needs Power BI Pro"
-        # wording was wrong for it (CodeRabbit round 2, D3). Both leads are pinned against
-        # that phrase returning.
+        # A6 (Bruno, 2026-09-02): the determined class no longer leads with "This account
+        # cannot move to Fabric (Free)". On a shared-capacity-only tenant every viewer got
+        # that sentence, and it read as a failed action rather than as the finding, which is
+        # "the Pro seat is in use, and here is why". Each cause now names itself and closes on
+        # the seat being in use, and the free-licence option follows in the POSITIVE form.
+        #
+        # No lead MIS-prescribes a licence (CodeRabbit round 2, D3, still binding): the Ppu
+        # case needs a Premium Per User license rather than Pro, so the long-retired blanket
+        # "still needs Power BI Pro" was wrong for it. Pro is named only where the measured
+        # cause really makes Pro the licence in use.
         $cases = @(
             @{ Name = 'Ppu'
                Tenant = (New-Pbi176Tenant -Rows @((New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-ppu')) `
@@ -63838,10 +63868,14 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
             $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} $c.Tenant
             $rec.Tag | Should -Be 'PBI_VIEWER_BLOCKED'
             $rec.Savings | Should -Be 0
-            $rec.Text | Should -Match ([regex]::Escape('This account cannot move to Fabric (Free) -- ')) -Because "$($c.Name) really was measured"
+            # A6: the determined class STATES the cause and its consequence ("so the seat is
+            # in use") instead of leading with the failed action. The negative lead is gone
+            # from this class entirely, and the option is the positive form.
+            $rec.Text | Should -Match '(?:so|and) the (?:Pro )?seat is in use\.' -Because "$($c.Name) really was measured"
+            $rec.Text | Should -Not -Match ([regex]::Escape('cannot move to Fabric (Free)')) -Because "$($c.Name) must read as a finding, not as a failed action"
             $rec.Text | Should -Not -Match 'cannot be released on this evidence' -Because "$($c.Name) is a determination, not a gap"
-            $rec.Text | Should -Not -Match '(?i)still needs Power BI Pro' -Because "$($c.Name) must not be told which paid licence to keep"
-            $rec.Text | Should -Match 'Consider whether moving that content to F64\+ or Premium P capacity'
+            $rec.Text | Should -Match ([regex]::Escape('This account can move to Fabric (Free) '))
+            $rec.Text | Should -Not -Match 'Consider whether moving that content'
         }
     }
 
@@ -63867,7 +63901,7 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
         ) -WorkspaceMap @{ 'ws-susp' = (New-Pbi176Ws -Name 'Paused Space' -Suspended) }
         $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} $tenant
         $rec.Tag | Should -Be 'PBI_VIEWER_BLOCKED'
-        $rec.Text | Should -Match ([regex]::Escape('workspace Paused Space is on a capacity that is not active'))
+        $rec.Text | Should -Match ([regex]::Escape('Workspace Paused Space runs on a capacity that is not active'))
         $rec.Text | Should -Not -Match 'is not on F64\+/Premium capacity'
     }
 
@@ -63884,7 +63918,7 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
     It 'Uses the plural capacity sentence for more than one qualifying workspace' {
         $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176FreeViewerTenantMulti)
         $rec.Tag | Should -Be 'PBI_VIEWER_FREE'
-        $rec.Text | Should -Match 'All 2 viewed workspaces are on Fabric F64 or higher'
+        $rec.Text | Should -Match 'All 2 viewed workspaces run on Fabric F64 or higher'
         $rec.Text | Should -Not -Match 'workspace\(s\)'
     }
 
@@ -63893,12 +63927,12 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
         # asserts a full window and retracts it two sentences later.
         $shelf = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176Tenant -Complete $false -DaysRead 9)
         $shelf.Text | Should -Match 'cut short'
-        $shelf.Text | Should -Match '9 days of the Power BI activity log read before the collection was cut short'
+        $shelf.Text | Should -Match '9 days read before the collection was cut short'
         $shelf.Text | Should -Not -Match 'last 28 days'
 
         $viewer = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176FreeViewerTenant -Complete $false -DaysRead 3)
         $viewer.Text | Should -Match 'cut short'
-        $viewer.Text | Should -Match '3 days of the Power BI activity log read before the collection was cut short'
+        $viewer.Text | Should -Match '3 days read before the collection was cut short'
         $viewer.Text | Should -Not -Match 'last 28 days'
 
         # Control: a complete log keeps the full-window wording and makes no cut-short claim.
@@ -63909,7 +63943,7 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
 
     It 'Says a single day as "1 day", never "1 days"' {
         $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176Tenant -Complete $false -DaysRead 1)
-        $rec.Text | Should -Match 'the 1 day of the Power BI activity log read before'
+        $rec.Text | Should -Match 'the 1 day read before'
         $rec.Text | Should -Not -Match '1 days'
     }
 
@@ -63922,7 +63956,7 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
         $shelf.Text | Should -Not -Match '0 days'
 
         $viewer = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176FreeViewerTenant -Complete $false -DaysRead 0)
-        $viewer.Text | Should -Match ([regex]::Escape('cut short before a full day was read. In what was read, this account only viewed content'))
+        $viewer.Text | Should -Match ([regex]::Escape('cut short before a full day was read. In what was read, this account only viewed Power BI content'))
         $viewer.Text | Should -Not -Match '0 days'
         $viewer.Text | Should -Not -Match 'no events had been recorded' -Because 'this branch only runs when events DO exist'
 
@@ -63959,6 +63993,375 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
             # The euro badge is lifted only from a TRAILING money sentence.
             $sentences[-1] | Should -BeLike 'Potential annual savings:*'
             (& $script:atxChip $rec.Text) | Should -Not -BeNullOrEmpty -Because "$($rec.Tag) books money, so the figure must chip"
+        }
+    }
+
+    Context 'A2 -- the viewer cards name the last recorded Power BI activity' {
+        # ctx.PbiLastActivityUtc is stamped by the orchestrator's per-user loop out of the
+        # same profile this scenario reads. A viewer card asks the reader to change a working
+        # person's licence, so "only viewed content" needs its recency: yesterday and three
+        # weeks ago are very different decisions. The SHELFWARE card is deliberately excluded
+        # -- its premise is that there is no activity, so it has no date to name.
+        It 'Renders the date and age on the PBI_VIEWER_FREE card, without moving the money' {
+            $ctx = New-Pbi176Ctx
+            $ctx.PbiLastActivityUtc = '2026-08-20T10:00:00Z'
+            $rec = & $script:s176.Evaluate $ctx @{} (New-Pbi176FreeViewerTenant)
+            $rec.Tag | Should -Be 'PBI_VIEWER_FREE'
+            # Format-pinned, not count-pinned: the age is measured against the run clock, so
+            # only the SHAPE can be asserted (the date itself is fixed by the fixture).
+            $rec.Text | Should -Match 'Last Power BI activity: 2026-08-20 \(\d+ days ago\)\.'
+            # Text-only change: every money-bearing field is exactly what the control asserts.
+            $rec.Savings | Should -Be $script:pbiProAnnual
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'Medium'
+            ([string[]]$rec.Metadata['FlaggedSkus']) | Should -Contain 'POWER_BI_PRO'
+        }
+
+        It 'Renders it on the PBI_VIEWER_BLOCKED card too, and still books nothing' {
+            $tenant = New-Pbi176Tenant -Rows @(
+                (New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-pro')
+            ) -WorkspaceMap @{ 'ws-pro' = (New-Pbi176Ws -Name 'Sales Shared') }
+            $ctx = New-Pbi176Ctx
+            $ctx.PbiLastActivityUtc = '2026-08-20T10:00:00Z'
+            $rec = & $script:s176.Evaluate $ctx @{} $tenant
+            $rec.Tag | Should -Be 'PBI_VIEWER_BLOCKED'
+            $rec.Text | Should -Match 'Last Power BI activity: 2026-08-20 \(\d+ days ago\)\.'
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        }
+
+        It 'Omits the sentence entirely when PbiLastActivityUtc is blank -- never a placeholder' {
+            # The field is blank on any run where the Power BI collection did not load, and an
+            # invented date (or a "no activity recorded" line the viewer branch has just
+            # contradicted) would be worse than saying nothing.
+            $free = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176FreeViewerTenant)
+            $free.Tag | Should -Be 'PBI_VIEWER_FREE'
+            $free.Text | Should -Not -Match 'Last Power BI activity'
+            $free.Savings | Should -Be $script:pbiProAnnual
+
+            $blockedTenant = New-Pbi176Tenant -Rows @(
+                (New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-pro')
+            ) -WorkspaceMap @{ 'ws-pro' = (New-Pbi176Ws -Name 'Sales Shared') }
+            $blocked = & $script:s176.Evaluate (New-Pbi176Ctx) @{} $blockedTenant
+            $blocked.Tag | Should -Be 'PBI_VIEWER_BLOCKED'
+            $blocked.Text | Should -Not -Match 'Last Power BI activity'
+        }
+
+        It 'Never reaches the SHELFWARE card, even when a date somehow survives on the context' {
+            # Mutation guard: splice $lastActNote into branch 1 and this fails. A card whose
+            # lead is "no Power BI activity was recorded" must not then name the last one.
+            $ctx = New-Pbi176Ctx
+            $ctx.PbiLastActivityUtc = '2026-08-20T10:00:00Z'
+            $rec = & $script:s176.Evaluate $ctx @{} (New-Pbi176Tenant)
+            $rec.Tag | Should -Be 'PBI_SHELFWARE'
+            $rec.Text | Should -Not -Match 'Last Power BI activity'
+            $rec.Savings | Should -Be $script:pbiProAnnual
+        }
+
+        It 'Ignores an unparseable timestamp rather than printing it raw' {
+            $ctx = New-Pbi176Ctx
+            $ctx.PbiLastActivityUtc = 'not-a-date'
+            $rec = & $script:s176.Evaluate $ctx @{} (New-Pbi176FreeViewerTenant)
+            $rec.Text | Should -Not -Match 'Last Power BI activity'
+            $rec.Text | Should -Not -Match 'not-a-date'
+            $rec.Savings | Should -Be $script:pbiProAnnual
+        }
+
+        It 'Says "1 day ago", never "1 days ago"' {
+            # The count/verb-agreement class (PR-A, Get-LoaCountPhrase). Relative to the run
+            # clock on purpose: a hardcoded date cannot stay one day old.
+            $ctx = New-Pbi176Ctx
+            $ctx.PbiLastActivityUtc = ([datetime]::UtcNow.AddDays(-1)).ToString('yyyy-MM-ddTHH:mm:ssZ', [System.Globalization.CultureInfo]::InvariantCulture)
+            $rec = & $script:s176.Evaluate $ctx @{} (New-Pbi176FreeViewerTenant)
+            $rec.Text | Should -Match '\(1 day ago\)\.'
+            $rec.Text | Should -Not -Match '1 days ago'
+        }
+
+        It 'Clamps a future timestamp to zero instead of printing a negative age' {
+            # Clock skew between the tenant's log and this machine must not produce
+            # "(-2 days ago)", which reads as a bug rather than as evidence.
+            $ctx = New-Pbi176Ctx
+            $ctx.PbiLastActivityUtc = ([datetime]::UtcNow.AddDays(2)).ToString('yyyy-MM-ddTHH:mm:ssZ', [System.Globalization.CultureInfo]::InvariantCulture)
+            $rec = & $script:s176.Evaluate $ctx @{} (New-Pbi176FreeViewerTenant)
+            $rec.Text | Should -Match '\(0 days ago\)\.'
+            $rec.Text | Should -Not -Match '\(-'
+        }
+
+        It 'Renders as its own bullet, ahead of the money sentence, inside the word budget' {
+            # The renderers bullet a body ONE BULLET PER SENTENCE on a case-sensitive
+            # boundary, and lift the euro badge only from a TRAILING money sentence -- so the
+            # new sentence has to start with a capital, end with a period, and sit before the
+            # figure. All three are checked through the real renderer mirror.
+            $ctx = New-Pbi176Ctx
+            $ctx.PbiLastActivityUtc = '2026-08-20T10:00:00Z'
+            $rec = & $script:s176.Evaluate $ctx @{} (New-Pbi176FreeViewerTenant)
+            $sentences = @(& $script:atxSentences $rec.Text)
+            @($sentences | Where-Object { $_ -like 'Last Power BI activity:*' }).Count |
+                Should -Be 1 -Because 'it must be its own bullet, not glued onto the lead'
+            foreach ($s in $sentences) {
+                if ($s -match $script:atxCalloutLead) { continue }
+                (& $script:atxWordCount $s) | Should -BeLessOrEqual 40 -Because "renders as one bullet: $s"
+            }
+            $sentences[-1] | Should -BeLike 'Potential annual savings:*'
+            (& $script:atxChip $rec.Text) | Should -Not -BeNullOrEmpty -Because 'the euro badge must survive the insert'
+        }
+    }
+
+    Context 'A6 -- the blocked card reads as a finding, and the group note names one licence' {
+        # Bruno's card review of run 20260902_201750 found two defects on a real Business
+        # Premium + Power BI Pro user:
+        #   (a) the lead "This account cannot move to Fabric (Free) -- workspace X is not on
+        #       F64+/Premium capacity" answered a question nobody asked. On a tenant with no
+        #       qualifying capacity EVERY viewer got it (30 of 65 cards), and it read as a
+        #       failed action instead of the finding: the Pro seat is in USE, and here is why.
+        #   (b) the group note printed ctx.LicenseGroups -- every group assigning ANY licence
+        #       to the account (five of them, one an unresolved id) -- on a card that books
+        #       nothing and proposes no licence change at all.
+
+        # Three groups, exactly the run's shape: only the Pro one may reach a Power BI card.
+        function script:New-Pbi176GroupCtx {
+            $c = New-Pbi176Ctx
+            $c.LicenseAssignmentPath = 'Group'
+            $c.LicenseGroups = 'LICP_O365_Business_Premium_And_Teams_Phone_Std; LICP_PowerBI_Pro; LICP_Visio_Plan_2'
+            $c.LicenseGroupsBySku = @{
+                'SPB'          = [string[]]@('LICP_O365_Business_Premium_And_Teams_Phone_Std')
+                'POWER_BI_PRO' = [string[]]@('LICP_PowerBI_Pro')
+                'VISIOCLIENT'  = [string[]]@('LICP_Visio_Plan_2')
+            }
+            return $c
+        }
+
+        function script:New-Pbi176BlockedTenant {
+            param([bool]$HasCapacity = $true, [bool]$Complete = $true)
+            $t = New-Pbi176Tenant -Rows @(
+                (New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-pm')
+            ) -WorkspaceMap @{ 'ws-pm' = (New-Pbi176Ws -Name 'Productmanagement') } -Complete $Complete
+            $t.HasQualifyingPbiCapacity = $HasCapacity
+            return $t
+        }
+
+        It 'The group note names ONLY the group that assigns Power BI Pro, on both cards that propose a change' {
+            # Mutation: swap Get-LicenseGroupNote back for a read of $ctx.LicenseGroups and
+            # the two -Not -Match assertions below fail -- the Business Premium and Visio
+            # groups reappear on a Power BI card.
+            foreach ($tenant in @((New-Pbi176Tenant), (New-Pbi176FreeViewerTenant))) {
+                $rec = & $script:s176.Evaluate (New-Pbi176GroupCtx) @{} $tenant
+                $rec.Tag | Should -BeIn @('PBI_SHELFWARE', 'PBI_VIEWER_FREE')
+                $rec.Text | Should -Match ([regex]::Escape('The Power BI Pro license is assigned through the group LICP_PowerBI_Pro; change the group membership, not the user.'))
+                $rec.Text | Should -Not -Match 'LICP_O365_Business_Premium_And_Teams_Phone_Std' -Because "$($rec.Tag) proposes changing the Power BI licence, not the Business Premium one"
+                $rec.Text | Should -Not -Match 'LICP_Visio_Plan_2'
+                $rec.Text | Should -Not -Match ([regex]::Escape('the group(s)')) -Because 'the retired "group(s)" spelling is the "1 add-on(s)" class'
+            }
+        }
+
+        It 'The BLOCKED card carries NO group note at all, even for a group-licensed account' {
+            # Mutation: splice $groupNote back into the blocked rec.Text and this fails. The
+            # seat KEEPS its Pro on this card, so there is no group membership to redirect.
+            $rec = & $script:s176.Evaluate (New-Pbi176GroupCtx) @{} (New-Pbi176BlockedTenant)
+            $rec.Tag | Should -Be 'PBI_VIEWER_BLOCKED'
+            $rec.Text | Should -Not -Match 'change the group membership'
+            $rec.Text | Should -Not -Match 'LICP_PowerBI_Pro'
+            $rec.Text | Should -Not -Match 'assigned through the group'
+            # And the money is untouched by the removal.
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        }
+
+        It 'The determined lead for each blocker code is pinned in full' {
+            # One full-sentence pin per code: the four causes are four different licensing
+            # facts, and a regex loose enough to cover all four would not catch a code
+            # rendering another code's sentence.
+            $cases = @(
+                @{ Code = 'NotOnCapacity'
+                   Ws = (New-Pbi176Ws -Name 'Productmanagement')
+                   Sentence = 'Workspace Productmanagement runs on shared capacity, where viewing needs Power BI Pro, so the seat is in use.' }
+                @{ Code = 'Ppu'
+                   Ws = (New-Pbi176Ws -Name 'Exec Analytics' -Ppu)
+                   Sentence = 'Workspace Exec Analytics is a Premium Per User workspace, which requires a Premium Per User license from every viewer, so the seat is in use.' }
+                @{ Code = 'Trial'
+                   Ws = (New-Pbi176Ws -Name 'Pilot Space' -Trial)
+                   Sentence = 'Workspace Pilot Space runs on a trial capacity, which does not qualify view-only users for Fabric (Free), so the Pro seat is in use.' }
+                @{ Code = 'InactiveCapacity'
+                   Ws = (New-Pbi176Ws -Name 'Paused Space' -Suspended)
+                   Sentence = 'Workspace Paused Space runs on a capacity that is not active, so view-only users still need Power BI Pro there and the seat is in use.' }
+            )
+            foreach ($c in $cases) {
+                $t = New-Pbi176Tenant -Rows @((New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-x')) -WorkspaceMap @{ 'ws-x' = $c.Ws }
+                $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} $t
+                $rec.Tag | Should -Be 'PBI_VIEWER_BLOCKED' -Because "$($c.Code) must reach the blocked branch"
+                $rec.Text | Should -Match ([regex]::Escape($c.Sentence)) -Because "$($c.Code) renders its own cause sentence"
+            }
+        }
+
+        It 'DRIFT GUARD: the workspace-name extraction matches the collector''s own blocker strings' {
+            # The determined leads recover the workspace NAME from the resolver's prose by
+            # stripping a known prefix and a known suffix. That makes four literals in
+            # 176 a copy of four literals in PbiActivityCollection.psm1, so this reads the
+            # scenario's map out of its SOURCE and checks it against what the REAL resolver
+            # emits. Reword a blocker in the collector and this fails, loudly, here --
+            # instead of silently rendering "The viewed content is not on capacity ..." for
+            # every blocked viewer in the tenant.
+            $src = Get-Content "$PSScriptRoot\..\scenarios\176-PowerBiActivityRightsize.ps1" -Raw
+            $mapBlock = [regex]::Match($src, '\$blockerSuffixes\s*=\s*@\{(?<body>[\s\S]*?)\n\s*\}')
+            $mapBlock.Success | Should -BeTrue -Because 'the extraction map must be findable in the source'
+            $suffixes = @{}
+            foreach ($m in [regex]::Matches($mapBlock.Groups['body'].Value, "'(?<k>\w+)'\s*=\s*'(?<v>[^']*)'")) {
+                $suffixes[$m.Groups['k'].Value] = $m.Groups['v'].Value
+            }
+            $suffixes.Count | Should -Be 4 -Because 'four determined blocker codes, four suffixes'
+            $probe = @(
+                @{ Code = 'Ppu';              Name = 'WS Ppu';      Ws = (New-Pbi176Ws -Name 'WS Ppu' -Ppu) }
+                @{ Code = 'Trial';            Name = 'WS Trial';    Ws = (New-Pbi176Ws -Name 'WS Trial' -Trial) }
+                @{ Code = 'InactiveCapacity'; Name = 'WS Inactive'; Ws = (New-Pbi176Ws -Name 'WS Inactive' -Suspended) }
+                @{ Code = 'NotOnCapacity';    Name = 'WS Shared';   Ws = (New-Pbi176Ws -Name 'WS Shared') }
+            )
+            foreach ($p in $probe) {
+                $r = Resolve-PbiViewerEligibility -UserProfile @{ Role = 'Viewer'; ViewedWorkspaceIds = @('ws-x') } `
+                        -WorkspaceMap @{ 'ws-x' = $p.Ws }
+                $r.BlockerCode | Should -Be $p.Code -Because 'the probe must really reach that code'
+                $suffixes.ContainsKey($p.Code) | Should -BeTrue
+                $r.Blocker | Should -BeExactly ("workspace " + $p.Name + $suffixes[$p.Code]) -Because "176 strips exactly this shape to recover the workspace name for $($p.Code)"
+            }
+
+            # Every code the map can extract a name for must have its OWN switch arm. The
+            # switch's default deliberately returns '' rather than a sentence, so a fifth code
+            # added to the map without one falls to the name-less wording instead of silently
+            # inheriting the shared-capacity sentence -- a different licensing fact. This pins
+            # the two lists equal so the omission is caught here rather than on a card.
+            $switchBlock = [regex]::Match($src, '\$reason\s*=\s*switch \(\$blockerCode\)\s*\{(?<body>[\s\S]*?)\n\s*\}')
+            $switchBlock.Success | Should -BeTrue -Because 'the cause switch must be findable in the source'
+            $armKeys = @([regex]::Matches($switchBlock.Groups['body'].Value, "(?m)^\s*'(?<k>\w+)'\s*\{") | ForEach-Object { $_.Groups['k'].Value })
+            $armKeys.Count | Should -Be 4 -Because 'four determined causes, four explicitly named arms'
+            ($armKeys | Sort-Object) -join ',' | Should -BeExactly (($suffixes.Keys | Sort-Object) -join ',') -Because 'a code the extraction handles but the switch does not would render another cause''s sentence'
+            $switchBlock.Groups['body'].Value | Should -Match "default\s*\{\s*''\s*\}" -Because 'the default must return nothing, not a borrowed sentence'
+        }
+
+        It 'A workspace name containing " is " survives the extraction whole' {
+            # Why the extraction is SUFFIX-anchored rather than a greedy "^workspace (.+?) is "
+            # match: that regex cuts this name in half and renders "Workspace Sales runs on
+            # shared capacity" for a workspace called "Sales is Great".
+            $t = New-Pbi176Tenant -Rows @((New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-x')) `
+                    -WorkspaceMap @{ 'ws-x' = (New-Pbi176Ws -Name 'Sales is Great') }
+            $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} $t
+            $rec.Text | Should -Match ([regex]::Escape('Workspace Sales is Great runs on shared capacity'))
+        }
+
+        It 'The capacity option flips on HasQualifyingPbiCapacity, and both arms are pinned' {
+            # A tenant-level fact, so the option is keyed on it: telling a shared-capacity-only
+            # tenant to move content "to the tenant's F64+ or Premium capacity" describes a
+            # step it cannot take today.
+            $absent = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176BlockedTenant -HasCapacity $false)
+            $absent.Text | Should -Match ([regex]::Escape('This account can move to Fabric (Free) if that workspace is on F64+ or Premium capacity, which would free about '))
+            $absent.Text | Should -Not -Match ([regex]::Escape("the tenant's F64+"))
+
+            $present = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176BlockedTenant -HasCapacity $true)
+            $present.Text | Should -Match ([regex]::Escape("This account can move to Fabric (Free) once that workspace is on the tenant's F64+ or Premium capacity, which would free about "))
+
+            # Neither arm books or stamps anything: the figure is conditional PROSE.
+            foreach ($r in @($absent, $present)) {
+                $r.Savings | Should -Be 0
+                $r.Tier | Should -Be 2
+                $r.Confidence | Should -Be 'Review'
+                $r.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+                $r.Text | Should -Not -Match 'Potential annual savings'
+            }
+        }
+
+        It 'The conditional figure is price-guarded -- an unpriced Pro quotes no euros' {
+            $originalPrice = $script:minimalSkuData.MonthlyPrices['POWER_BI_PRO']
+            try {
+                $script:minimalSkuData.MonthlyPrices['POWER_BI_PRO'] = 0
+                $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176BlockedTenant -HasCapacity $false)
+                $rec.Tag | Should -Be 'PBI_VIEWER_BLOCKED'
+                $rec.Text | Should -Match ([regex]::Escape('This account can move to Fabric (Free) if that workspace is on F64+ or Premium capacity.'))
+                $rec.Text | Should -Not -Match 'would free about'
+                $rec.Text | Should -Not -Match ([regex]::Escape("$script:pbiEur" + '0.00'))
+                $rec.Text | Should -Match 'not in the current price list'
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['POWER_BI_PRO'] = $originalPrice
+            }
+        }
+
+        It 'The EVIDENCE-GAP arm is unchanged -- lead and option byte-identical' {
+            # Only the determined class was reworded. Where the audit could not CHECK, "cannot
+            # be released on this evidence" is still the honest sentence and confirming the
+            # workspace is still the honest next step -- pinned both in the source and on the
+            # rendered card, so neither can drift with the determined rewrite.
+            $src = Get-Content "$PSScriptRoot\..\scenarios\176-PowerBiActivityRightsize.ps1" -Raw
+            $src | Should -BeLike '*" The Pro license cannot be released on this evidence -- $blocker."*'
+            $src | Should -BeLike '*" Confirming the workspace and its capacity in the Power BI admin portal would settle whether this account could move to Fabric (Free)."*'
+            $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176Tenant -Rows @((New-Pbi176Row -Activity 'ViewReport')) -WorkspaceMap @{})
+            $rec.Tag | Should -Be 'PBI_VIEWER_BLOCKED'
+            $rec.Text | Should -Match ([regex]::Escape('The Pro license cannot be released on this evidence -- the activity log did not record which workspace the viewed content came from, so its capacity could not be checked.'))
+            $rec.Text | Should -Match ([regex]::Escape('Confirming the workspace and its capacity in the Power BI admin portal would settle whether this account could move to Fabric (Free).'))
+            # The positive option belongs to the determined class only -- an evidence gap has
+            # no measured workspace whose capacity could be moved.
+            $rec.Text | Should -Not -Match ([regex]::Escape('This account can move to Fabric (Free)'))
+        }
+
+        It 'No card names the activity log in its observation sentence any more' {
+            # Bruno, verbatim: "of the Power BI activity log" is dropped from every card this
+            # file emits, all three tags, truncated and complete arms alike. The log is still
+            # named where it EXPLAINS a partial read, which is the sentence that earns it.
+            $cards = @(
+                (& $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176Tenant))
+                (& $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176Tenant -Complete $false -DaysRead 9))
+                (& $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176FreeViewerTenant))
+                (& $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176FreeViewerTenant -Complete $false -DaysRead 9))
+                (& $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176BlockedTenant))
+                (& $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176BlockedTenant -Complete $false))
+            )
+            @($cards | Where-Object { $null -ne $_ }).Count | Should -Be 6 -Because 'all six arms must produce a card, or this loop proves nothing'
+            foreach ($c in $cards) {
+                $c.Text | Should -Not -Match 'of the Power BI activity log' -Because "$($c.Tag) must not pay the word tax on every card"
+            }
+            # And the truncated arms still say WHICH log was cut short.
+            $cards[1].Text | Should -Match 'The activity log for this run was truncated'
+            $cards[5].Text | Should -Match 'The activity log for this run was truncated'
+        }
+
+        It 'RENDERER: the reshaped cards bullet cleanly, the FREE card chips, the BLOCKED card books nothing' {
+            # Through the real cleanBody -> case-sensitive split -> extractAmount chain.
+            $blocked = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176BlockedTenant -HasCapacity $false)
+            $bSent = @(& $script:atxSentences $blocked.Text)
+            $bSent.Count | Should -Be 4 -Because 'observation, cause, option, money -- Bruno''s three sentences plus the figure'
+            $bSent[0] | Should -BeExactly 'This account only viewed Power BI content in the last 28 days.'
+            $bSent[-1] | Should -BeLike 'Annual cost:*'
+            foreach ($s in $bSent) {
+                if ($s -match $script:atxCalloutLead) { continue }
+                (& $script:atxWordCount $s) | Should -BeLessOrEqual 40 -Because "renders as one bullet: $s"
+            }
+            # The euro badge on a BLOCKED card may only ever be the seat's own COST. The
+            # conditional "would free about" figure must stay buried in its bullet, where it
+            # reads as the condition it is -- a savings badge beside Savings=0 is the
+            # contradiction the zero-fork rule exists to prevent.
+            $bChip = & $script:atxChip (& $script:atxRendered $blocked.Text)
+            $bChip | Should -Not -BeNullOrEmpty
+            $bChip | Should -Match '(?i)^Annual cost:'
+            $bChip | Should -Not -Match '(?i)savings'
+            @($bSent | Where-Object { $_ -match 'would free about' }).Count |
+                Should -Be 1 -Because 'the conditional figure renders as prose inside the option bullet, never as a badge'
+
+            # The SHELFWARE and FREE cards do book, so their figure must chip.
+            foreach ($rec in @(
+                    (& $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176Tenant)),
+                    (& $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176FreeViewerTenant))
+                )) {
+                $sent = @(& $script:atxSentences $rec.Text)
+                $sent[-1] | Should -BeLike 'Potential annual savings:*'
+                (& $script:atxChip (& $script:atxRendered $rec.Text)) | Should -Match '(?i)^Potential annual savings:'
+                $rec.Savings | Should -Be $script:pbiProAnnual
+            }
+            # And the two-sentences-plus-note-plus-money shape Bruno asked for on SHELFWARE.
+            $shelf = & $script:s176.Evaluate (New-Pbi176GroupCtx) @{} (New-Pbi176Tenant)
+            $sSent = @(& $script:atxSentences $shelf.Text)
+            $sSent.Count | Should -Be 4
+            $sSent[0] | Should -BeExactly 'No Power BI activity was recorded for this account in the last 28 days.'
+            $sSent[1] | Should -BeExactly 'Consider whether its standalone Power BI Pro license is still needed.'
+            # The retired third sentence stated what the Assigned Licenses column already shows.
+            $shelf.Text | Should -Not -Match 'The account holds a standalone Power BI Pro license'
         }
     }
 }
@@ -64094,6 +64497,776 @@ Describe 'Task 5 -- 095/175 stand down when Power BI activity is measured' {
             $r | Should -Not -BeNullOrEmpty
             $r.Savings | Should -Be 0
             $r.Text | Should -Match 'Premium Per User'
+        }
+    }
+}
+
+# ============================================================
+# A4 -- 177-PowerBiUnlicensedConsumer (shared-capacity Power BI use, no Power BI licence)
+# ============================================================
+Describe 'A4 -- 177-PowerBiUnlicensedConsumer (Power BI consumed without a Power BI license)' {
+    BeforeAll {
+        # The scenario calls Get-PbiSharedConsumptionFacts, and the fixtures below build their
+        # profiles with the REAL ConvertTo-PbiUserProfile rather than hand-shaping a hashtable
+        # -- a hand-built profile keeps passing after the collector's shape moves (176's rule).
+        Import-Module "$PSScriptRoot\..\modules\PbiActivityCollection.psm1" -Force -DisableNameChecking
+        $script:s177 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_UNLICENSED_CONSUMER' }
+        # Read the figure from the live price list, never a hardcoded 145.20.
+        $script:p177Monthly = Get-SkuMonthlyPrice 'POWER_BI_PRO'
+        $script:p177Annual = [math]::Round($script:p177Monthly * 12, 2)
+        $script:p177Eur = [char]0x20AC
+    }
+
+    function script:New-P177Ctx {
+        param([string[]]$SkuList = @('SPE_E3'), [bool]$Licensed = $true, [string]$LastLicenseChange = '')
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = $SkuList
+        $ctx.IsLicensed = $Licensed
+        $ctx.AnnualCost = 400
+        $ctx.LastLicenseChange = $LastLicenseChange
+        return $ctx
+    }
+
+    # -IsSuccess is only STAMPED when supplied, so the default row keeps the shape most
+    # activity-log operations really return: no IsSuccess property at all.
+    function script:New-P177Row {
+        param([string]$Activity, [string]$WorkspaceId, [string]$Upn = 'testuser@contoso.com', [object]$IsSuccess)
+        $row = [PSCustomObject]@{ UserId = $Upn; Activity = $Activity; WorkspaceId = $WorkspaceId; CreationTime = '2026-08-20T10:00:00Z' }
+        if ($PSBoundParameters.ContainsKey('IsSuccess')) {
+            $row | Add-Member -NotePropertyName 'IsSuccess' -NotePropertyValue $IsSuccess -Force
+        }
+        return $row
+    }
+
+    # Workspace-map entries carry the A1 Type/IsShared pair, which is what
+    # Get-PbiSharedConsumptionFacts keys on -- a fixture without it reads every workspace as
+    # personal and the scenario would silently never fire.
+    function script:New-P177Ws {
+        param([string]$Name, [switch]$Free, [switch]$Personal, [switch]$Unresolved, [switch]$Ppu)
+        return @{
+            Name                 = $Name
+            CapacityId           = 'cap-1'
+            Sku                  = $(if ($Free) { 'F64' } elseif ($Ppu) { 'PPU' } else { 'Pro' })
+            CapacityState        = 'Active'
+            AllowsFreeViewers    = [bool]$Free
+            IsPpu                = [bool]$Ppu
+            IsTrial              = $false
+            IsUnresolvedCapacity = [bool]$Unresolved
+            Type                 = $(if ($Personal) { 'PersonalGroup' } else { 'Workspace' })
+            IsShared             = (-not $Personal)
+        }
+    }
+
+    function script:New-P177Tenant {
+        param([object[]]$Rows = @(), [hashtable]$WorkspaceMap = @{}, [bool]$Complete = $true,
+              [int]$Days = 27, [bool]$Capacity = $false, [switch]$OmitToken,
+              # A8 finding 3. Only STAMPED when supplied, and -OmitDisabledMap removes the
+              # key entirely, so the three states the scenario distinguishes -- plan off,
+              # plan on, no map at all -- are all reachable from this one fixture.
+              [string[]]$DisabledPlans, [switch]$OmitDisabledMap)
+        $t = New-TestTenantContext
+        if (-not $OmitToken) { $t.AvailableData = @($t.AvailableData) + 'PbiActivityData' }
+        if ($OmitDisabledMap) { $t.Remove('UserDisabledPlansMap') }
+        elseif ($PSBoundParameters.ContainsKey('DisabledPlans')) { $t.UserDisabledPlansMap = @{ 'testuser@contoso.com' = $DisabledPlans } }
+        $t.PbiActivityProfile = ConvertTo-PbiUserProfile -Rows $Rows
+        $t.PbiWorkspaceMap = $WorkspaceMap
+        $t.PbiActivityWindowDays = $Days
+        $t.PbiActivityLoaded = $true
+        $t.PbiActivityComplete = $Complete
+        $t.HasQualifyingPbiCapacity = $Capacity
+        return $t
+    }
+
+    # The one shape that books the money: an E3 holder viewing content on a shared,
+    # non-free-viewable, resolved workspace.
+    function script:New-P177SharedTenant {
+        param([bool]$Complete = $true, [bool]$Capacity = $false)
+        return New-P177Tenant -Rows @(
+            (New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-shared')
+            (New-P177Row -Activity 'ViewDashboard' -WorkspaceId 'ws-shared')
+        ) -WorkspaceMap @{ 'ws-shared' = (New-P177Ws -Name 'Finance Reporting') } -Complete $Complete -Capacity $Capacity
+    }
+
+    # Invoke-Scenarios builds priorResults itself from the scenarios it is given, so a prior
+    # claim is expressed by putting a real stub producer ahead of 177 in the list (the
+    # New-B2wClaim idiom), never by hand-shaping a priorResults hashtable.
+    function script:Invoke-P177 {
+        param([UserContext]$Ctx, [hashtable]$Tenant)
+        return @(Invoke-Scenarios -Scenarios @($script:s177) -Context $Ctx -TenantContext $Tenant)
+    }
+
+    It 'Scenario is registered with the expected contract' {
+        $script:s177 | Should -Not -BeNullOrEmpty
+        $script:s177.Priority | Should -Be 177
+        $script:s177.Tier | Should -Be 3
+        $script:s177.Category | Should -Be 'Licensing Compliance Gap'
+        $script:s177.Confidence | Should -Be 'High'
+        $script:s177.DependsOn | Should -Contain 'PbiActivityData'
+    }
+
+    It 'fires High on an E3 holder viewing shared-capacity content, booking Pro annual as compliance cost' {
+        $r = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177SharedTenant)
+        $r.Count | Should -Be 1
+        $r[0].Tag | Should -Be 'PBI_UNLICENSED_CONSUMER'
+        $r[0].Category | Should -Be 'Licensing Compliance Gap'
+        $r[0].Tier | Should -Be 3
+        $r[0].Confidence | Should -Be 'High'
+        $r[0].Savings | Should -Be 0
+        $r[0].ComplianceCost | Should -Be $script:p177Annual
+        $r[0].Text | Should -Match 'recorded 2 Power BI events in the last 27 days'
+        $r[0].Text | Should -Match '1 workspace on shared capacity: Finance Reporting'
+        $r[0].Text | Should -Match 'requires a Power BI Pro or Premium Per User license, and this account holds none'
+        $r[0].Text | Should -Match 'Consider assigning a Power BI Pro license'
+    }
+
+    It 'stamps no FlaggedSkus (a card with no savings must never suppress another claim)' {
+        # Asserted UNCONDITIONALLY, never inside an `if (Metadata.ContainsKey(...))` guard:
+        # such a guard passes by SKIPPING on exactly the shape it was written to catch (the
+        # repo's vacuous-guard class). [Recommendation]::Metadata defaults to an empty
+        # hashtable, so the count below is 0 for an unstamped card and non-zero the moment
+        # one is stamped.
+        $r = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177SharedTenant)
+        $r.Count | Should -Be 1
+        $stamped = @()
+        if ($null -ne $r[0].Metadata -and $r[0].Metadata.ContainsKey('FlaggedSkus')) { $stamped = @($r[0].Metadata['FlaggedSkus']) }
+        $stamped.Count | Should -Be 0 -Because '160:209 rule: a zero-savings card must not be able to claim a SKU'
+        # And Test-SkuClaimedByPrior -- the real consumer -- must read nothing from it.
+        $prior = @{ 'PBI_UNLICENSED_CONSUMER' = @($r[0]) }
+        Test-SkuClaimedByPrior -PriorResults $prior -Tags @('PBI_UNLICENSED_CONSUMER') -Sku 'POWER_BI_PRO' |
+            Should -BeFalse -Because 'the canonical claimed-SKU check must see no claim here'
+    }
+
+    It 'names the capacity alternative ONLY when the tenant has qualifying capacity' {
+        $with = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177SharedTenant -Capacity $true)
+        $with[0].Text | Should -Match "moving that content to the tenant's F64\+ or Premium capacity"
+        $without = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177SharedTenant -Capacity $false)
+        $without[0].Text | Should -Not -Match 'Alternatively, moving that content'
+    }
+
+    It 'words the licence rule by role: Working in for an author, Viewing for a viewer' {
+        # ONE rule sentence in either case. The author form carries "on any capacity", which
+        # is the whole point -- moving content to F64+ capacity buys a free VIEWER rights it
+        # never buys an author -- and it replaced a separate authoring sentence that restated
+        # the licence requirement a second time.
+        $author = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177Tenant -Rows @(
+            (New-P177Row -Activity 'CreateReport' -WorkspaceId 'ws-shared')
+            (New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-shared')
+        ) -WorkspaceMap @{ 'ws-shared' = (New-P177Ws -Name 'Finance Reporting') })
+        $author[0].Text | Should -Match 'Working in that content requires a Power BI Pro or Premium Per User license on any capacity, and this account holds none\.'
+        $author[0].Text | Should -Not -Match 'Viewing that content requires'
+        $author[0].Text | Should -Not -Match 'includes authoring' -Because 'the separate authoring sentence is gone, folded into the rule sentence'
+
+        $viewer = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177SharedTenant)
+        $viewer[0].Text | Should -Match 'Viewing that content requires a Power BI Pro or Premium Per User license, and this account holds none\.'
+        $viewer[0].Text | Should -Not -Match 'Working in that content'
+        $viewer[0].Text | Should -Not -Match 'on any capacity'
+    }
+
+    It 'words it Viewing when the authoring happened somewhere the licence does not cover' {
+        # The rule sentence follows the helper's SHARED-bucket flag, never the profile Role:
+        # this account is Role=Author, but it authored in its own personal workspace and only
+        # VIEWED the shared content, so telling it authoring needs a paid licence on any
+        # capacity would name a breach that is not the one found.
+        $r = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177Tenant -Rows @(
+            (New-P177Row -Activity 'CreateReport' -WorkspaceId 'ws-mine')
+            (New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-shared')
+        ) -WorkspaceMap @{
+            'ws-mine'   = (New-P177Ws -Name 'My workspace' -Personal)
+            'ws-shared' = (New-P177Ws -Name 'Finance Reporting')
+        })
+        $r.Count | Should -Be 1
+        $r[0].Text | Should -Match 'Viewing that content requires'
+        $r[0].Text | Should -Not -Match 'Working in that content'
+        # CONTROL: the SAME two ops with the authoring inside the SHARED workspace flip it.
+        $shared = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177Tenant -Rows @(
+            (New-P177Row -Activity 'CreateReport' -WorkspaceId 'ws-shared')
+            (New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-shared')
+        ) -WorkspaceMap @{ 'ws-shared' = (New-P177Ws -Name 'Finance Reporting') })
+        $shared[0].Text | Should -Match 'Working in that content'
+    }
+
+    It 'is silent when the only shared-workspace evidence is an admin or unrecognised op' {
+        # Defect (b): a single workspace-administration event in a shared workspace used to
+        # stand up the whole licensing breach, because the rule ran over every operation class.
+        $r = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177Tenant -Rows @(
+            (New-P177Row -Activity 'UpdateWorkspaceAccess' -WorkspaceId 'ws-shared')
+            (New-P177Row -Activity 'SomeOpThisModuleHasNotLearned' -WorkspaceId 'ws-shared')
+        ) -WorkspaceMap @{ 'ws-shared' = (New-P177Ws -Name 'Finance Reporting') })
+        $r.Count | Should -Be 0 -Because 'administering a workspace is not consuming its content'
+        # CONTROL: one VIEW of the same workspace is the finding it always was.
+        (Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177Tenant -Rows @(
+            (New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-shared')
+        ) -WorkspaceMap @{ 'ws-shared' = (New-P177Ws -Name 'Finance Reporting') })).Count | Should -Be 1
+    }
+
+    It 'prints the CONSUMPTION event count, not every row attributed to the account' {
+        # 3 views plus 10 unrecognised ops in the same shared workspace: the card must say 3.
+        # Saying 13 describes activity that was never consumption, under a sentence that
+        # introduces the licence requirement for consuming it.
+        $rows = @(1..3 | ForEach-Object { New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-shared' })
+        $rows += @(1..10 | ForEach-Object { New-P177Row -Activity 'SomeOpThisModuleHasNotLearned' -WorkspaceId 'ws-shared' })
+        $r = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177Tenant -Rows $rows `
+            -WorkspaceMap @{ 'ws-shared' = (New-P177Ws -Name 'Finance Reporting') })
+        $r.Count | Should -Be 1
+        $r[0].Text | Should -Match 'recorded 3 Power BI events in the last 27 days'
+        $r[0].Text | Should -Not -Match 'recorded 13 Power BI events'
+    }
+
+    It 'is silent for an account whose every recorded attempt FAILED' {
+        # Defect (a): IsSuccess was never read, so a denied view accused the account of
+        # consuming content it never saw.
+        $r = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177Tenant -Rows @(
+            (New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-shared' -IsSuccess $false)
+            (New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-shared' -IsSuccess 'False')
+        ) -WorkspaceMap @{ 'ws-shared' = (New-P177Ws -Name 'Finance Reporting') })
+        $r.Count | Should -Be 0
+        # CONTROL: the SAME two rows marked successful fire and count both.
+        $ok = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177Tenant -Rows @(
+            (New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-shared' -IsSuccess $true)
+            (New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-shared' -IsSuccess 'true')
+        ) -WorkspaceMap @{ 'ws-shared' = (New-P177Ws -Name 'Finance Reporting') })
+        $ok.Count | Should -Be 1
+        $ok[0].Text | Should -Match 'recorded 2 Power BI events'
+        # And a failed row does not inflate a real finding's count.
+        $mixed = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177Tenant -Rows @(
+            (New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-shared')
+            (New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-shared' -IsSuccess $false)
+        ) -WorkspaceMap @{ 'ws-shared' = (New-P177Ws -Name 'Finance Reporting') })
+        $mixed[0].Text | Should -Match 'recorded 1 Power BI event in the last 27 days'
+    }
+
+    It 'is silent for a holder of a Power BI licence (Pro, PPU, individual trial) or an E5 bundle' {
+        foreach ($sku in @('POWER_BI_PRO', 'PBI_PREMIUM_PER_USER', 'POWER_BI_INDIVIDUAL_USER', 'SPE_E5', 'MICROSOFT365_E5', 'DEVELOPERPACK_E5')) {
+            $r = Invoke-P177 -Ctx (New-P177Ctx -SkuList @($sku)) -Tenant (New-P177SharedTenant)
+            $r.Count | Should -Be 0 -Because "$sku carries Power BI Pro rights"
+        }
+    }
+
+    It 'is silent when ANY held SKU is an Unknown bundle -- with an E3-only CONTROL that fires' {
+        # The fail-closed leg: a paid SKU the catalogue cannot answer for must never be read
+        # as "no Power BI", because Bruno says the G5/A5 families DO carry Pro.
+        $unknown = Invoke-P177 -Ctx (New-P177Ctx -SkuList @('SPE_E3', 'ENTERPRISEPREMIUM_GOV')) -Tenant (New-P177SharedTenant)
+        $unknown.Count | Should -Be 0 -Because 'ENTERPRISEPREMIUM_GOV has no suiteIncludes row held-or-canonical'
+        $control = Invoke-P177 -Ctx (New-P177Ctx -SkuList @('SPE_E3')) -Tenant (New-P177SharedTenant)
+        $control.Count | Should -Be 1 -Because 'the same fixture minus the unknown bundle must fire, or the assertion above proves nothing'
+    }
+
+    It 'is silent for a guest (Q2: the licence can come from the home tenant)' {
+        $ctx = New-P177Ctx
+        $ctx.IsGuest = $true
+        (Invoke-P177 -Ctx $ctx -Tenant (New-P177SharedTenant)).Count | Should -Be 0
+    }
+
+    It 'is silent for a disabled account (a reclaimed leaver must not become a named breach)' {
+        $ctx = New-P177Ctx
+        $ctx.IsAccountEnabled = $false
+        (Invoke-P177 -Ctx $ctx -Tenant (New-P177SharedTenant)).Count | Should -Be 0
+    }
+
+    It 'is silent for a shared mailbox, a room/equipment account and a phone resource' {
+        foreach ($field in @('IsSharedMailbox', 'IsRoomOrEquipment', 'IsPhoneResource')) {
+            $ctx = New-P177Ctx
+            $ctx.$field = $true
+            (Invoke-P177 -Ctx $ctx -Tenant (New-P177SharedTenant)).Count | Should -Be 0 -Because "$field is not a human consumer"
+        }
+    }
+
+    It 'is silent on personal-workspace-only, F64-only, unmapped-only and PPU-workspace evidence is NOT silent' {
+        $personal = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177Tenant -Rows @((New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-p')) `
+            -WorkspaceMap @{ 'ws-p' = (New-P177Ws -Name 'My workspace' -Personal) })
+        $personal.Count | Should -Be 0 -Because 'a personal workspace is not a licensing question'
+        $free = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177Tenant -Rows @((New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-f')) `
+            -WorkspaceMap @{ 'ws-f' = (New-P177Ws -Name 'Free WS' -Free) })
+        $free.Count | Should -Be 0 -Because 'F64+/Premium content is exactly what a free licence may consume'
+        $unmapped = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177Tenant -Rows @((New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-gone')) -WorkspaceMap @{})
+        $unmapped.Count | Should -Be 0 -Because 'a workspace absent from the inventory is an evidence gap, never an accusation'
+        $unresolved = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177Tenant -Rows @((New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-u')) `
+            -WorkspaceMap @{ 'ws-u' = (New-P177Ws -Name 'Unresolved WS' -Unresolved) })
+        $unresolved.Count | Should -Be 0 -Because 'a capacity the admin API did not return is the same class of ignorance'
+        # A PPU workspace DOES count: it is free-viewable by nobody, which is the whole point
+        # of the licence (the collector's own rule, pinned here so a later "tidy" cannot drop it).
+        $ppu = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177Tenant -Rows @((New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-ppu')) `
+            -WorkspaceMap @{ 'ws-ppu' = (New-P177Ws -Name 'PPU WS' -Ppu) })
+        $ppu.Count | Should -Be 1 -Because 'PPU content requires a PPU licence from every consumer'
+    }
+
+    It 'is silent on zero events and on an absent profile row' {
+        $noRows = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177Tenant -Rows @() -WorkspaceMap @{ 'ws-shared' = (New-P177Ws -Name 'Finance Reporting') })
+        $noRows.Count | Should -Be 0
+        $otherUser = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177Tenant -Rows @(
+            (New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-shared' -Upn 'someoneelse@contoso.com')
+        ) -WorkspaceMap @{ 'ws-shared' = (New-P177Ws -Name 'Finance Reporting') })
+        $otherUser.Count | Should -Be 0
+    }
+
+    It 'is skipped entirely when the PbiActivityData token is absent (DependsOn gate)' {
+        (Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177SharedTenant)).Count |
+            Should -Be 1 -Because 'the same fixture WITH the token must fire, or the assertion below proves nothing'
+        $t = New-P177Tenant -Rows @(
+            (New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-shared')
+        ) -WorkspaceMap @{ 'ws-shared' = (New-P177Ws -Name 'Finance Reporting') } -OmitToken
+        (Invoke-P177 -Ctx (New-P177Ctx) -Tenant $t).Count | Should -Be 0
+    }
+
+    It 'B1: an unlicensed account books no compliance cost and says why' {
+        $r = Invoke-P177 -Ctx (New-P177Ctx -SkuList @() -Licensed $false) -Tenant (New-P177SharedTenant)
+        $r.Count | Should -Be 1
+        $r[0].ComplianceCost | Should -Be 0
+        $r[0].Savings | Should -Be 0
+        $r[0].Text | Should -Match 'holds no license at all, so no compliance cost is booked here'
+        $r[0].Text | Should -Not -Match 'Estimated compliance cost'
+    }
+
+    It 'BF-070: a seat already claimed for full licence removal books no compliance cost and discloses it' {
+        # The prior is built the way the engine does -- through a real stub producer -- so the
+        # savings-aware shape Test-AnyFullRemovalClaimed reads is the real one.
+        $stub = New-B2wClaim 'DORMANT' 'SPE_E3' 400
+        $r = @(Invoke-Scenarios -Scenarios @($stub, $script:s177) -Context (New-P177Ctx) -TenantContext (New-P177SharedTenant))
+        $card = $r | Where-Object { $_.Tag -eq 'PBI_UNLICENSED_CONSUMER' } | Select-Object -First 1
+        $card | Should -Not -BeNullOrEmpty
+        $card.ComplianceCost | Should -Be 0
+        $card.Text | Should -Match 'also flagged for license removal elsewhere in this assessment'
+        $card.Text | Should -Not -Match 'Estimated compliance cost'
+        # CONTROL: without the prior claim the same fixture books the figure.
+        $solo = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177SharedTenant)
+        $solo[0].ComplianceCost | Should -Be $script:p177Annual
+    }
+
+    It 'a truncated activity log keeps the card and the cost, demotes to Review and says the count may be low' {
+        $r = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177SharedTenant -Complete $false)
+        $r.Count | Should -Be 1
+        $r[0].Confidence | Should -Be 'Review'
+        $r[0].ComplianceCost | Should -Be $script:p177Annual -Because 'presence survives a partial read -- this finding is a presence claim'
+        $r[0].Text | Should -Match 'only partly read'
+        $r[0].Text | Should -Match 'the count may be low'
+    }
+
+    It 'a licence change INSIDE the evidence window demotes to Review and stops asserting the past' {
+        $inWindow = ([datetime]::UtcNow.AddDays(-3)).ToString('yyyy-MM-dd')
+        $r = Invoke-P177 -Ctx (New-P177Ctx -LastLicenseChange $inWindow) -Tenant (New-P177SharedTenant)
+        $r.Count | Should -Be 1
+        $r[0].Confidence | Should -Be 'Review'
+        $r[0].ComplianceCost | Should -Be $script:p177Annual -Because 'the current state is what the customer pays for going forward'
+        $r[0].Text | Should -Match 'currently holds no Power BI Pro or Premium Per User license, and its licenses changed during the period'
+        $r[0].Text | Should -Not -Match 'requires a Power BI Pro or Premium Per User license, and this account holds none'
+    }
+
+    It 'a licence change OUTSIDE the window, and a blank or unparseable date, keep the High path' {
+        $old = Invoke-P177 -Ctx (New-P177Ctx -LastLicenseChange '2024-01-15') -Tenant (New-P177SharedTenant)
+        $old[0].Confidence | Should -Be 'High'
+        $old[0].Text | Should -Match 'requires a Power BI Pro or Premium Per User license, and this account holds none'
+        $blank = Invoke-P177 -Ctx (New-P177Ctx -LastLicenseChange '') -Tenant (New-P177SharedTenant)
+        $blank[0].Confidence | Should -Be 'High'
+        $junk = Invoke-P177 -Ctx (New-P177Ctx -LastLicenseChange 'not-a-date') -Tenant (New-P177SharedTenant)
+        $junk[0].Confidence | Should -Be 'High' -Because 'an unparseable date is the normal path, not a hedge'
+    }
+
+    It 'the licence-change window is pinned on both sides, at every wall-clock time' {
+        # A8 finding 4. The FIRST version of this test derived both dates from UtcNow and a
+        # constant window, which made the verdict depend on the time of day: the scenario
+        # parsed the yyyy-MM-dd date to Kind=Unspecified and then called .ToUniversalTime()
+        # on it, which re-read midnight UTC as midnight LOCAL and shifted it by the host
+        # offset. On UTC+2 after 22:00 the "inside" case fell outside and this test failed.
+        # It now derives the WINDOW from the date instead of the other way round, so the
+        # ordering is exact whatever the clock says.
+        #
+        # licDay is midnight UTC of a day exactly $back calendar days ago, so the true age of
+        # that instant is $back days plus today's UTC time-of-day -- somewhere in [back,
+        # back+1). A window of back+1 therefore always contains it and a window of back-1
+        # never does, at any hour.
+        $back = 20
+        $licDay = [datetime]::UtcNow.Date.AddDays(-$back)
+        $licStr = $licDay.ToString('yyyy-MM-dd')
+        $ws177 = @{ 'ws-shared' = (New-P177Ws -Name 'Finance Reporting') }
+        $mk = { param([int]$Days) New-P177Tenant -Rows @(
+            (New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-shared')
+        ) -WorkspaceMap $ws177 -Days $Days }
+        (Invoke-P177 -Ctx (New-P177Ctx -LastLicenseChange $licStr) -Tenant (& $mk ($back + 1)))[0].Confidence |
+            Should -Be 'Review' -Because "a change $back days back is inside a $($back + 1)-day window at every hour"
+        (Invoke-P177 -Ctx (New-P177Ctx -LastLicenseChange $licStr) -Tenant (& $mk ($back - 1)))[0].Confidence |
+            Should -Be 'High' -Because "the same change is outside a $($back - 1)-day window at every hour"
+        # And the window that decides it is the COLLECTOR's, not a constant.
+        (Invoke-P177 -Ctx (New-P177Ctx -LastLicenseChange $licStr) -Tenant (& $mk 3))[0].Confidence |
+            Should -Be 'High' -Because 'the same change is well outside a 3-day collected window'
+    }
+
+    It 'reads the licence-change date as UTC, not as the operator local time' {
+        # The A8 finding 4 defect itself, killed on both sides. A timestamped value straddles
+        # the boundary by two minutes, so:
+        #   * two minutes INSIDE must read Review. A .ToUniversalTime() on an Unspecified
+        #     value subtracts an EAST offset (UTC+X) and pushes it outside -> High.
+        #   * two minutes OUTSIDE must read High. The same call ADDS a WEST offset (UTC-X)
+        #     and pulls it inside -> Review.
+        # Together they fail for any host offset over two minutes, in either direction, at
+        # any time of day -- which is what a mutation test for a time-zone bug has to do. On
+        # a genuinely UTC host the buggy call is a no-op and nothing can detect it, so this
+        # is as discriminating as a behavioural test here can be; the parse styles
+        # themselves are pinned in the source guard below.
+        $days = 27
+        $ws177 = @{ 'ws-shared' = (New-P177Ws -Name 'Finance Reporting') }
+        $tenant = New-P177Tenant -Rows @(
+            (New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-shared')
+        ) -WorkspaceMap $ws177 -Days $days
+        # 'yyyy-MM-ddTHH:mm:ss' with NO trailing Z: the styles under test are what make this
+        # UTC. A Z would give the same answer through RoundtripKind and prove nothing.
+        $boundary = [datetime]::UtcNow.AddDays(-$days)
+        $inside = $boundary.AddMinutes(2).ToString('yyyy-MM-ddTHH:mm:ss')
+        $outside = $boundary.AddMinutes(-2).ToString('yyyy-MM-ddTHH:mm:ss')
+        (Invoke-P177 -Ctx (New-P177Ctx -LastLicenseChange $inside) -Tenant $tenant)[0].Confidence |
+            Should -Be 'Review' -Because 'two minutes inside the window is inside it, in every time zone'
+        (Invoke-P177 -Ctx (New-P177Ctx -LastLicenseChange $outside) -Tenant $tenant)[0].Confidence |
+            Should -Be 'High' -Because 'two minutes outside the window is outside it, in every time zone'
+    }
+
+    It 'parses the licence-change date with the UTC styles and never converts it again' {
+        # The source half of the pair above, because the behavioural half cannot fire on a
+        # UTC host: AssumeUniversal + AdjustToUniversal read a bare yyyy-MM-dd as the UTC
+        # calendar date it is, and the comparison then needs no conversion at all. A
+        # .ToUniversalTime() on that value is the bug, whatever the host.
+        # Tokenised, never a raw -Match: the file's own comments NAME both RoundtripKind and
+        # .ToUniversalTime() to explain why neither is used, and a raw scan would read the
+        # explanation as the defect.
+        $srcPath = "$PSScriptRoot\..\scenarios\177-PowerBiUnlicensedConsumer.ps1"
+        Test-Path $srcPath | Should -BeTrue
+        $tok177 = $null; $errs177 = $null
+        [void][System.Management.Automation.Language.Parser]::ParseFile($srcPath, [ref]$tok177, [ref]$errs177)
+        $errs177.Count | Should -Be 0
+        $code177 = (@($tok177 |
+            Where-Object { $_.Kind -ne [System.Management.Automation.Language.TokenKind]::Comment } |
+            ForEach-Object { $_.Text }) -join ' ')
+        $code177 | Should -Match 'AssumeUniversal'
+        $code177 | Should -Match 'AdjustToUniversal'
+        $code177 | Should -Not -Match 'ToUniversalTime' -Because 'the parsed value is already UTC -- converting it again re-reads it as local time'
+        $code177 | Should -Not -Match 'RoundtripKind' -Because 'RoundtripKind leaves a bare date Kind=Unspecified, which is what started this'
+    }
+
+    # -- A8 finding 1: PPU content is costed and worded at PPU -------------------------
+    It 'a PPU workspace is worded and COSTED at Premium Per User, with no capacity option' {
+        # Learn (service-premium-per-user-faq): every consumer of a Premium Per User
+        # workspace needs a PPU licence. The card used to prescribe Pro and book Pro for
+        # them, which names the wrong product and understates the bill.
+        # MUTANT: cost it at Pro (drop the $hasPpu177 leg from $targetSku177) -> the
+        # ComplianceCost assertion below fails, and it fails LOUDLY because the two prices
+        # are asserted to differ.
+        $ppuAnnual = [math]::Round((Get-SkuMonthlyPrice 'PBI_PREMIUM_PER_USER') * 12, 2)
+        $ppuAnnual | Should -BeGreaterThan $script:p177Annual -Because 'PPU costs more than Pro, or this test cannot tell the two figures apart'
+        $r = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177Tenant -Rows @(
+            (New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-ppu')
+        ) -WorkspaceMap @{ 'ws-ppu' = (New-P177Ws -Name 'Sales PPU' -Ppu) } -Capacity $true)
+        $r.Count | Should -Be 1
+        $r[0].ComplianceCost | Should -Be $ppuAnnual
+        $r[0].Text | Should -Match 'Consuming content in a Premium Per User workspace requires a Premium Per User license, and this account holds none\.'
+        $r[0].Text | Should -Match 'Consider assigning a Premium Per User license to this account\.'
+        $r[0].Text | Should -Not -Match 'Consider assigning a Power BI Pro license'
+        # The capacity alternative is withheld: moving a PPU workspace onto shared capacity
+        # changes who may open it and what the tenant pays, which is not this card's call.
+        # The fixture DOES declare qualifying capacity, so this is a real suppression.
+        $r[0].Text | Should -Not -Match 'moving that content to the tenant'
+    }
+
+    It 'PPU wins over plain shared consumption when the account did both' {
+        # PPU covers plain shared consumption too, so the dearer, wider licence is the one
+        # the card asks for -- never two prescriptions on one seat.
+        $ppuAnnual = [math]::Round((Get-SkuMonthlyPrice 'PBI_PREMIUM_PER_USER') * 12, 2)
+        $r = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177Tenant -Rows @(
+            (New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-ppu')
+            (New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-shared')
+        ) -WorkspaceMap @{
+            'ws-ppu'    = (New-P177Ws -Name 'Sales PPU' -Ppu)
+            'ws-shared' = (New-P177Ws -Name 'Finance Reporting')
+        } -Capacity $true)
+        $r.Count | Should -Be 1
+        $r[0].ComplianceCost | Should -Be $ppuAnnual
+        $r[0].Text | Should -Match '2 workspaces on shared capacity'
+        $r[0].Text | Should -Match 'Premium Per User workspace requires a Premium Per User license'
+    }
+
+    It 'an unpriced Premium Per User books nothing and names the gap as PPU, not as Pro' {
+        # Price-guarded on its OWN row (the PR #207 rule): the row is removed from the live
+        # catalogue for the duration of the call and restored in a finally.
+        $saved = $script:minimalSkuData.MonthlyPrices['PBI_PREMIUM_PER_USER']
+        $script:minimalSkuData.MonthlyPrices.Remove('PBI_PREMIUM_PER_USER')
+        try {
+            $r = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177Tenant -Rows @(
+                (New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-ppu')
+            ) -WorkspaceMap @{ 'ws-ppu' = (New-P177Ws -Name 'Sales PPU' -Ppu) })
+            $r.Count | Should -Be 1
+            $r[0].ComplianceCost | Should -Be 0
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Text | Should -Match 'Premium Per User is not in the current price list, so no compliance cost is quoted\.'
+            $r[0].Text | Should -Not -Match 'Estimated compliance cost'
+        } finally {
+            $script:minimalSkuData.MonthlyPrices['PBI_PREMIUM_PER_USER'] = $saved
+        }
+    }
+
+    It 'B1 and BF-070 zero the PPU cost exactly as they zero the Pro cost' {
+        $ppuTenant = { New-P177Tenant -Rows @(
+            (New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-ppu')
+        ) -WorkspaceMap @{ 'ws-ppu' = (New-P177Ws -Name 'Sales PPU' -Ppu) } }
+        # B1: no licence at all -> no figure, and the card says why.
+        $b1 = Invoke-P177 -Ctx (New-P177Ctx -SkuList @() -Licensed $false) -Tenant (& $ppuTenant)
+        $b1.Count | Should -Be 1
+        $b1[0].ComplianceCost | Should -Be 0
+        $b1[0].Text | Should -Not -Match 'Estimated compliance cost'
+        # BF-070: the seat is already claimed for full licence removal.
+        $stub = New-B2wClaim 'DORMANT' 'SPE_E3' 400
+        $claimed = @(Invoke-Scenarios -Scenarios @($stub, $script:s177) -Context (New-P177Ctx) -TenantContext (& $ppuTenant))
+        $card = $claimed | Where-Object { $_.Tag -eq 'PBI_UNLICENSED_CONSUMER' } | Select-Object -First 1
+        $card.ComplianceCost | Should -Be 0
+        $card.Text | Should -Match 'more realistic than buying Premium Per User\.'
+        # CONTROL: unclaimed, the same PPU fixture books the PPU figure.
+        (Invoke-P177 -Ctx (New-P177Ctx) -Tenant (& $ppuTenant))[0].ComplianceCost |
+            Should -Be ([math]::Round((Get-SkuMonthlyPrice 'PBI_PREMIUM_PER_USER') * 12, 2))
+    }
+
+    # -- A8 finding 2: an unlicensed AUTHOR on qualifying capacity is not compliant -----
+    It 'an author on F64+/Premium capacity is named, and the same account as a VIEWER is not' {
+        # Learn (service-features-license-type): Fabric (Free) has no create, publish, share
+        # or edit right in a shared workspace on ANY capacity -- F64+ and Premium P buy free
+        # CONSUMPTION for the readers, never authoring for the writer. This population was
+        # silently compliant before A8.
+        $author = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177Tenant -Rows @(
+            (New-P177Row -Activity 'CreateReport' -WorkspaceId 'ws-f64')
+        ) -WorkspaceMap @{ 'ws-f64' = (New-P177Ws -Name 'Big Cap' -Free) } -Capacity $true)
+        $author.Count | Should -Be 1
+        $author[0].ComplianceCost | Should -Be $script:p177Annual -Because 'authoring needs Pro at minimum, and there is no PPU workspace here'
+        $author[0].Text | Should -Match 'Publishing or editing content requires a Power BI Pro or Premium Per User license even on F64\+ or Premium capacity, and this account holds none\.'
+        $author[0].Text | Should -Match 'Consider assigning a Power BI Pro license to this account\.'
+        # No capacity alternative: the content is already on qualifying capacity. The
+        # fixture declares capacity, so this is a real suppression and not an absent input.
+        $author[0].Text | Should -Not -Match 'moving that content to the tenant'
+
+        # CONTROL, and the whole point of the split: the SAME workspace merely VIEWED is
+        # exactly what free capacity is for.
+        (Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177Tenant -Rows @(
+            (New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-f64')
+        ) -WorkspaceMap @{ 'ws-f64' = (New-P177Ws -Name 'Big Cap' -Free) } -Capacity $true)).Count |
+            Should -Be 0 -Because 'a free licence may view shared content on F64+/Premium capacity'
+    }
+
+    It 'a MIXED author keeps the general wording and keeps the capacity option' {
+        # Some content on capacity, some not: the capacity-independent sentence would tell
+        # this reader that moving content there is pointless, when for half of it it is the
+        # answer. So the general author form stays and the alternative stays with it.
+        $r = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177Tenant -Rows @(
+            (New-P177Row -Activity 'CreateReport' -WorkspaceId 'ws-f64')
+            (New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-shared')
+        ) -WorkspaceMap @{
+            'ws-f64'    = (New-P177Ws -Name 'Big Cap' -Free)
+            'ws-shared' = (New-P177Ws -Name 'Finance Reporting')
+        } -Capacity $true)
+        $r.Count | Should -Be 1
+        $r[0].Text | Should -Match 'Working in that content requires a Power BI Pro or Premium Per User license on any capacity, and this account holds none\.'
+        $r[0].Text | Should -Not -Match 'even on F64\+ or Premium capacity'
+        $r[0].Text | Should -Match 'moving that content to the tenant'
+        $r[0].ComplianceCost | Should -Be $script:p177Annual
+    }
+
+    It 'a TRUNCATED log keeps the general author wording -- "all of it is on capacity" is an absence claim' {
+        # "Every workspace this account touched is already on qualifying capacity" cannot be
+        # asserted from a log the collector could not finish reading: an unread workspace
+        # could be an off-capacity one, and the narrower wording withholds exactly the option
+        # that would answer it. Presence claims survive a partial read; this one does not.
+        $rows = @((New-P177Row -Activity 'CreateReport' -WorkspaceId 'ws-f64'))
+        $ws = @{ 'ws-f64' = (New-P177Ws -Name 'Big Cap' -Free) }
+        $partial = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177Tenant -Rows $rows -WorkspaceMap $ws -Capacity $true -Complete $false)
+        $partial.Count | Should -Be 1 -Because 'the finding itself IS a presence claim and survives truncation'
+        $partial[0].Text | Should -Not -Match 'even on F64\+ or Premium capacity'
+        $partial[0].Text | Should -Match 'Working in that content requires a Power BI Pro or Premium Per User license on any capacity'
+        $partial[0].Text | Should -Match 'moving that content to the tenant'
+        # CONTROL: the SAME fixture on a complete log takes the capacity-independent form, so
+        # the assertions above are about completeness and not about the shape never firing.
+        $whole = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177Tenant -Rows $rows -WorkspaceMap $ws -Capacity $true -Complete $true)
+        $whole[0].Text | Should -Match 'even on F64\+ or Premium capacity'
+        $whole[0].Text | Should -Not -Match 'moving that content to the tenant'
+    }
+
+    # -- A8 finding 3: a suite whose Power BI Pro plan is switched off licenses nothing --
+    It 'a suite with its Power BI Pro plan turned off does not clear the account' {
+        # tenant.UserDisabledPlansMap is 240-PowerBIProWaste's signal (240:65-67): a flat
+        # per-user set holding the Graph plan name BI_AZURE_P2 and/or the suiteIncludes token
+        # POWER_BI_PRO. An E5 whose Power BI plan is off grants no Power BI rights, so the
+        # catalogue's "E5 includes Pro" answer is not the whole answer.
+        $ws = @{ 'ws-shared' = (New-P177Ws -Name 'Finance Reporting') }
+        $rows = @((New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-shared'))
+        foreach ($plan in @('BI_AZURE_P2', 'POWER_BI_PRO')) {
+            $r = Invoke-P177 -Ctx (New-P177Ctx -SkuList @('SPE_E5')) `
+                -Tenant (New-P177Tenant -Rows $rows -WorkspaceMap $ws -DisabledPlans @($plan))
+            $r.Count | Should -Be 1 -Because "$plan is the disabled-plan spelling that must be recognised"
+            $r[0].Text | Should -Match 'Its Microsoft 365 E5 suite includes Power BI Pro, but that service plan is turned off for this account\.'
+            # The suite name comes from the catalogue, so the raw partnumber never leaks out.
+            $r[0].Text | Should -Not -Match 'SPE_E5'
+            # NOTHING is booked: the entitlement is already bought, so the remedy is a free
+            # admin toggle and the card must not quote a price for a second copy of it. The
+            # finding still stands, which is B1's shape (card kept, figure dropped).
+            $r[0].ComplianceCost | Should -Be 0
+            $r[0].Text | Should -Not -Match 'Estimated compliance cost'
+            $r[0].Text | Should -Match 'The suite already covers this license, so no compliance cost is booked here\.'
+            $r[0].Text | Should -Match 'Consider turning that service plan back on for this account, or removing its access to that content\.'
+            $r[0].Text | Should -Not -Match 'Consider assigning a Power BI Pro license' -Because 'never tell a holder to buy what they already hold'
+            $r[0].Text | Should -Not -Match 'not in the current price list' -Because 'the price list is not why no figure appears here'
+        }
+        # CONTROL for the money: the same account and the same workspace, with the plan ON and
+        # a standalone-Pro-less stack that genuinely owes a licence, DOES book the Pro figure.
+        # Without it the zero above would also pass on a card that had stopped costing anything.
+        (Invoke-P177 -Ctx (New-P177Ctx -SkuList @('SPE_E3')) -Tenant (New-P177Tenant -Rows $rows -WorkspaceMap $ws))[0].ComplianceCost |
+            Should -Be $script:p177Annual
+
+        # CONTROL 1: the same fixture with the plan ENABLED is silent. Without this the
+        # assertions above would also pass on a scenario that had stopped reading the
+        # licence at all.
+        (Invoke-P177 -Ctx (New-P177Ctx -SkuList @('SPE_E5')) `
+            -Tenant (New-P177Tenant -Rows $rows -WorkspaceMap $ws -DisabledPlans @())).Count |
+            Should -Be 0 -Because 'an empty disabled set means every plan is on'
+        # CONTROL 2: an unrelated disabled plan is not this plan.
+        (Invoke-P177 -Ctx (New-P177Ctx -SkuList @('SPE_E5')) `
+            -Tenant (New-P177Tenant -Rows $rows -WorkspaceMap $ws -DisabledPlans @('EXCHANGESTANDARD'))).Count |
+            Should -Be 0
+        # CONTROL 3: no map at all reads as "nothing disabled" -- the direction that does not
+        # accuse. A missing collector output must never manufacture a breach.
+        (Invoke-P177 -Ctx (New-P177Ctx -SkuList @('SPE_E5')) `
+            -Tenant (New-P177Tenant -Rows $rows -WorkspaceMap $ws -OmitDisabledMap)).Count |
+            Should -Be 0
+    }
+
+    It 'a standalone Power BI licence is never voided by the disabled-plan set' {
+        # There is no suite service plan to switch off inside a Power BI SKU held in its own
+        # right, so a Yes from one of those spellings clears the account outright. The map
+        # entry belongs to some other assignment on the same seat.
+        $ws = @{ 'ws-shared' = (New-P177Ws -Name 'Finance Reporting') }
+        $rows = @((New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-shared'))
+        foreach ($sku in @('POWER_BI_PRO', 'PBI_PREMIUM_PER_USER', 'POWER_BI_INDIVIDUAL_USER')) {
+            (Invoke-P177 -Ctx (New-P177Ctx -SkuList @($sku)) `
+                -Tenant (New-P177Tenant -Rows $rows -WorkspaceMap $ws -DisabledPlans @('BI_AZURE_P2'))).Count |
+                Should -Be 0 -Because "$sku IS the licence, not a bundled plan"
+        }
+        # NON-VACUITY: the same map entry DOES void a suite, so the three passes above are
+        # about the SKU class and not about a dead code path.
+        (Invoke-P177 -Ctx (New-P177Ctx -SkuList @('SPE_E5')) `
+            -Tenant (New-P177Tenant -Rows $rows -WorkspaceMap $ws -DisabledPlans @('BI_AZURE_P2'))).Count |
+            Should -Be 1
+    }
+
+    It 'two Pro-bearing suites with the plan off stay silent -- the set cannot say which one' {
+        # The flat set carries no per-SKU attribution, and this card accuses. With two
+        # Pro-bearing suites held it cannot tell which one has the plan off, and the other
+        # may still license the account -- so the card is silent (fail-closed place 5).
+        $ws = @{ 'ws-shared' = (New-P177Ws -Name 'Finance Reporting') }
+        $rows = @((New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-shared'))
+        (Invoke-P177 -Ctx (New-P177Ctx -SkuList @('SPE_E5', 'ENTERPRISEPREMIUM')) `
+            -Tenant (New-P177Tenant -Rows $rows -WorkspaceMap $ws -DisabledPlans @('BI_AZURE_P2'))).Count |
+            Should -Be 0
+        # NON-VACUITY: both spellings really do answer 'Yes' on their own, so the silence
+        # above is the attribution rule and not two SKUs the catalogue cannot answer for
+        # (which would silence the card for an entirely different reason).
+        foreach ($sku in @('SPE_E5', 'ENTERPRISEPREMIUM')) {
+            Test-SkuGrantsPowerBiPro -Sku $sku -SkuData $null -SkuList @($sku) |
+                Should -Be 'Yes' -Because "$sku must be Pro-bearing for this test to be about attribution"
+        }
+    }
+
+    It 'an unpriced Power BI Pro books nothing, names the price gap and demotes to Review' {
+        # The price list is real, so the unpriced state is produced by cloning the catalogue
+        # and removing the row -- never by asserting the CSV lacks it.
+        $tenant = New-P177SharedTenant
+        # Get-SkuMonthlyPrice reads the MODULE-scope catalogue, so the row is removed from
+        # there for the duration of the call and restored in a finally (the PR #207 rule --
+        # a scenario that used an unpriced SKU as its fixture goes blind the day it is priced).
+        $saved = $script:minimalSkuData.MonthlyPrices['POWER_BI_PRO']
+        $script:minimalSkuData.MonthlyPrices.Remove('POWER_BI_PRO')
+        try {
+            $r = Invoke-P177 -Ctx (New-P177Ctx) -Tenant $tenant
+            $r.Count | Should -Be 1
+            $r[0].ComplianceCost | Should -Be 0
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Text | Should -Match 'not in the current price list'
+            $r[0].Text | Should -Not -Match 'Estimated compliance cost'
+        } finally {
+            $script:minimalSkuData.MonthlyPrices['POWER_BI_PRO'] = $saved
+        }
+    }
+
+    It 'names up to three workspaces and counts the rest' {
+        $rows = @(); $map = @{}
+        foreach ($n in 1..5) { $map["w$n"] = (New-P177Ws -Name "Zone $n"); $rows += (New-P177Row -Activity 'ViewReport' -WorkspaceId "w$n") }
+        $r = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177Tenant -Rows $rows -WorkspaceMap $map)
+        $r[0].Text | Should -Match '5 workspaces on shared capacity: Zone 1, Zone 2, Zone 3 and 2 more'
+    }
+
+    It 'the window comes from the collector, never the -ReportPeriod token' {
+        $t = New-P177Tenant -Rows @((New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-shared')) `
+            -WorkspaceMap @{ 'ws-shared' = (New-P177Ws -Name 'Finance Reporting') } -Days 12
+        $t.ReportPeriod = 'D180'
+        $r = Invoke-P177 -Ctx (New-P177Ctx) -Tenant $t
+        $r[0].Text | Should -Match 'in the last 12 days'
+        $r[0].Text | Should -Not -Match '180 days'
+    }
+
+    It 'text contracts: every sentence ends with a period and starts with a capital, and the money sentence is LAST' {
+        # Every shape the card has, not just the plain one: a new branch that renders a
+        # lowercase lead or an unterminated sentence is glued onto the bullet before it, and
+        # the sweep only catches that if the branch is in this list. The plan-off shape needs
+        # its own context (an E5 with the service plan switched off), so it is a pair.
+        $cases177 = @(
+            @{ Ctx = (New-P177Ctx); Tenant = (New-P177SharedTenant) }
+            @{ Ctx = (New-P177Ctx); Tenant = (New-P177SharedTenant -Capacity $true) }
+            @{ Ctx = (New-P177Ctx); Tenant = (New-P177SharedTenant -Complete $false) }
+            # PPU consumption -- Premium Per User wording and cost.
+            @{ Ctx = (New-P177Ctx); Tenant = (New-P177Tenant -Rows @(
+                (New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-ppu')
+            ) -WorkspaceMap @{ 'ws-ppu' = (New-P177Ws -Name 'Sales PPU' -Ppu) } -Capacity $true) }
+            # Author on qualifying capacity -- the capacity-independent wording.
+            @{ Ctx = (New-P177Ctx); Tenant = (New-P177Tenant -Rows @(
+                (New-P177Row -Activity 'CreateReport' -WorkspaceId 'ws-f64')
+            ) -WorkspaceMap @{ 'ws-f64' = (New-P177Ws -Name 'Big Cap' -Free) } -Capacity $true) }
+            # Suite carrying Power BI Pro with the service plan switched off -- books nothing.
+            @{ Ctx = (New-P177Ctx -SkuList @('SPE_E5')); Tenant = (New-P177Tenant -Rows @(
+                (New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-shared')
+            ) -WorkspaceMap @{ 'ws-shared' = (New-P177Ws -Name 'Finance Reporting') } -DisabledPlans @('BI_AZURE_P2')) }
+        )
+        foreach ($case in $cases177) {
+            $r = Invoke-P177 -Ctx $case.Ctx -Tenant $case.Tenant
+            $r.Count | Should -Be 1
+            $txt = $r[0].Text
+            $txt | Should -Not -Match ' -- NOTE:' -Because 'the callout join rule: a dashed NOTE merges into the previous sentence'
+            $txt.Trim() | Should -Match '\.$' -Because 'the body must end on a terminal period'
+            foreach ($s in @($txt -csplit '(?<=[.!?])\s+(?=[A-Z0-9])')) {
+                $s.Trim() | Should -Match '^[A-Z]' -Because "a lowercase-initial sentence glues onto the previous bullet: '$s'"
+                $s.Trim() | Should -Match '[.!?]$' -Because "an unterminated sentence swallows the next one: '$s'"
+            }
+        }
+        $money = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177SharedTenant)
+        # A8 finding 5: the sentence ends on the AMOUNT. Both dashboards' extractAmount
+        # pattern 4 anchors there, and the trailing " (Power BI Pro)" this card shipped with
+        # broke the match, so the figure rendered as an ordinary bullet instead of a chip.
+        # The licence name lives in the remedy sentence. Proven through the real JS chain in
+        # tests/HeatmapHtml.Tests.ps1 -- this is the string half of that pair.
+        $money[0].Text.Trim() | Should -Match 'Estimated compliance cost: .+/yr\.$' -Because 'the money sentence must be last'
+        $money[0].Text | Should -Not -Match 'compliance cost: [^.]*\(' -Because 'a parenthetical after the amount is exactly what stops the chip'
+    }
+
+    It 'no literal sentence in the scenario source exceeds the 40-static-token ratchet' {
+        # 177 is a NEW file, and the AssessmentTextBudget allowlist can never admit one --
+        # this is that gate applied locally so the failure names this file directly.
+        $src = "$PSScriptRoot\..\scenarios\177-PowerBiUnlicensedConsumer.ps1"
+        Test-Path $src | Should -BeTrue
+        $tok = $null; $errs = $null
+        [void][System.Management.Automation.Language.Parser]::ParseFile($src, [ref]$tok, [ref]$errs)
+        $errs.Count | Should -Be 0
+        $strKinds177 = @(
+            [System.Management.Automation.Language.TokenKind]::StringLiteral
+            [System.Management.Automation.Language.TokenKind]::StringExpandable
+            [System.Management.Automation.Language.TokenKind]::HereStringLiteral
+            [System.Management.Automation.Language.TokenKind]::HereStringExpandable
+        )
+        $strTokens = @($tok | Where-Object { $_.Kind -in $strKinds177 })
+        $strTokens.Count | Should -BeGreaterThan 10 -Because 'the scan must find the real string tokens'
+        foreach ($t in $strTokens) {
+            foreach ($s in @($t.Text -csplit '(?<=[.!?])\s+(?=[A-Z0-9])')) {
+                $n = @($s -split '\s+' | Where-Object { $_ }).Count
+                $n | Should -BeLessOrEqual 40 -Because "a sentence over 40 tokens renders as one oversized bullet: '$s'"
+            }
         }
     }
 }

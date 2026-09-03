@@ -2368,6 +2368,37 @@ function formatRec(raw, tags, onlyTags, category) {
   return '<ul style="list-style:none;padding:0;margin:0">' + items.join('') + '</ul>';
 }
 
+// ---- Power BI activity evidence (engine Users[] fields, CSV cols 100-103) --------
+// Mirrors the heatmap's pbiRoleLabel/pbiActivitySection pair. Deliberately NOT part of the
+// byte-identity KEEP-IN-SYNC set: this file builds markup by concatenation with its own
+// modal-section/m-label classes, where the heatmap uses template literals and modal-field.
+// The rule the two DO share is the visibility one: '' (a pre-PR-A or trimmed CSV) and
+// 'Unmeasured' (the activity log was never collected) both hide the section, because
+// neither is the measured 'None'/0 the section states as a finding. The date is sliced out
+// of the ISO string the export already carries -- no day arithmetic against a browser clock.
+function pbiRoleLabel(role) {
+  if (role === 'None')    return 'no activity recorded';
+  if (role === 'Viewer')  return 'view-only';
+  if (role === 'Author')  return 'author';
+  if (role === 'Unknown') return 'activity recorded (role not classified)';
+  return role;
+}
+
+function pbiActivitySection(u) {
+  var role = (u && u.PbiRole != null) ? String(u.PbiRole) : '';
+  if (!role || role === 'Unmeasured') return '';
+  var ev      = (u && u.PbiEvents != null) ? String(u.PbiEvents) : '';
+  var iso     = (u && u.PbiLast != null) ? String(u.PbiLast) : '';
+  var clients = (u && u.PbiClients != null) ? String(u.PbiClients) : '';
+  var dm = /^(\d{4}-\d{2}-\d{2})/.exec(iso);
+  var items = '<li>Role: ' + escHtml(pbiRoleLabel(role)) + '</li>';
+  if (ev !== '') { items += '<li>Events recorded: ' + escHtml(ev) + '</li>'; }
+  if (dm)        { items += '<li>Last activity: ' + escHtml(dm[1]) + '</li>'; }
+  if (clients)   { items += '<li>Clients: ' + escHtml(clients) + '</li>'; }
+  return '<div class="modal-section"><div class="m-label">Power BI activity</div>'
+    + '<ul class="lic-list">' + items + '</ul></div>';
+}
+
 // ---- Per-user detail view (second level inside the modal) -----------------------
 // Mirrors the heatmap's user modal: licenses, costs, and the full assessment text.
 function renderUserModal(u) {
@@ -2384,6 +2415,9 @@ function renderUserModal(u) {
   if (!_modalIsComp && Number(u.SavingsEUR) > 0) {
     h += '<div class="modal-section"><div class="m-label">Savings attributed to this package</div><p>' + fmtEur(u.SavingsEUR) + ' &#8364;/yr</p></div>';
   }
+  // Rendered in demo mode too: role / count / date / client names carry no identity, which
+  // is why the anonymizer needs no knowledge of the four fields either.
+  h += pbiActivitySection(u);
   if (DEMO_applied) {
     // Recommendation text can embed real UPNs/names the demo rewrite cannot reach.
     h += '<div class="modal-section"><div class="m-label">Assessment</div><p class="text-muted">Hidden in demo mode -- the assessment text may contain real identifiers.</p></div>';

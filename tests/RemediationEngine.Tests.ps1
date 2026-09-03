@@ -69,6 +69,35 @@ Describe 'RemediationActions.json schema' {
         $cps.Prerequisites[0] | Should -Match 'unverified fallback proxy'
         $cps.Prerequisites[0] | Should -Not -Match '^Zero Teams calls confirmed'
     }
+
+    It 'PBI_UNLICENSED_CONSUMER names Premium Per User too, not Power BI Pro alone' {
+        # CodeRabbit PR #244. 177-PowerBiUnlicensedConsumer selects the target licence from the
+        # CONTENT: a Premium Per User workspace sets $targetSku177 = 'PBI_PREMIUM_PER_USER',
+        # the card asks for a PPU licence, and the booked compliance cost is priced at the PPU
+        # rate. The package text said "assign Power BI Pro" in all three of Prerequisites,
+        # VerificationQuestion and Steps, so an administrator working the PPU population out of
+        # the package modal alone would buy Pro and stay out of compliance for that content.
+        # The euros were already right; only the instruction was narrower than its population.
+        #
+        # MUTATION: put "assign Power BI Pro," back into the decision prerequisite (or drop
+        # "Premium Per User" from Steps / the VerificationQuestion) and the matching assertion
+        # below reds.
+        $pbi = ($script:raw.Actions.PSObject.Properties | Where-Object { $_.Name -eq 'PBI_UNLICENSED_CONSUMER' }).Value
+        $pbi | Should -Not -BeNullOrEmpty -Because 'the entry must exist, or every assertion here is vacuous'
+        foreach ($field in @('VerificationQuestion', 'Steps')) {
+            $pbi.$field | Should -Match 'Premium Per User' -Because "$field must name the second qualifying licence"
+            $pbi.$field | Should -Match 'Power BI Pro'     -Because "$field must still name the first one"
+        }
+        # The decision prerequisite is the one an admin acts on, so it carries both as well.
+        $decision = @($pbi.Prerequisites | Where-Object { $_ -match '(?i)^Decision per account' })
+        $decision.Count | Should -Be 1
+        $decision[0] | Should -Match 'Premium Per User'
+        $decision[0] | Should -Not -Match 'assign Power BI Pro,' -Because 'the Pro-only instruction is what the finding removed'
+        # And the entry states WHY the distinction matters, rather than only listing both --
+        # a reader who does not know PPU content needs PPU can still pick the cheaper one.
+        @($pbi.Prerequisites | Where-Object { $_ -match 'cannot be covered by Power BI Pro' }).Count |
+            Should -Be 1 -Because 'the non-substitutability is the fact that makes the choice non-arbitrary'
+    }
 }
 
 Describe 'Import-RemediationActions' {
@@ -392,6 +421,66 @@ Describe 'Build-RemediationPlan -- grouping and single-claimant rule' {
         $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:actionData -Config $script:cfg
         $u = ($plan.Phases | Where-Object Number -eq 1).Packages[0].Users[0]
         $u.Category | Should -Be ''
+    }
+
+    It 'Carries the four Power BI activity fields onto the user entry (CSV cols 100-103)' {
+        $row = [PSCustomObject]@{
+            'User Principal Name' = 'a@c.com'; 'Display Name' = 'A'; 'Department' = 'IT'
+            'All Tags' = 'DISABLED_ACCOUNT'
+            'Estimated Annual Savings (EUR)' = '500'
+            'Estimated Compliance Cost (EUR)' = '0'
+            'Power BI Role' = 'Viewer'
+            'Power BI Events' = '12'
+            'Power BI Last Activity' = '2026-08-20T10:00:00Z'
+            'Power BI Clients' = 'Power BI Web; Teams'
+        }
+        $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:actionData -Config $script:cfg
+        $u = ($plan.Phases | Where-Object Number -eq 1).Packages[0].Users[0]
+        $u.PbiRole    | Should -Be 'Viewer'
+        $u.PbiEvents  | Should -Be '12'
+        $u.PbiLast    | Should -Be '2026-08-20T10:00:00Z'
+        $u.PbiClients | Should -Be 'Power BI Web; Teams'
+    }
+
+    It 'Keeps a MEASURED ZERO event count rather than reading it as unmeasured' {
+        # '0' beside role 'None' is the whole finding: the activity log WAS read and this
+        # account has no row in it. MUTATION: cast the cell to [int] before the guard (or guard
+        # on the numeric value, e.g. `if ([int]$row.'Power BI Events')`) and this reds -- the
+        # detail view is then left stating a role with no count behind it.
+        #
+        # NOT a bare truthiness or `-ne ''` guard, which both KEEP this cell and so cannot fail
+        # this test (CodeRabbit PR #244 corrected the earlier claim): Import-Csv hands over the
+        # STRING '0', and in PowerShell [bool]'0' and ('0' -ne '') are both $true. PR #208's
+        # class is the sibling one and needs an [int]-or-'' field to bite -- there `0 -ne ''`
+        # is $false because the empty string is coerced to the left operand's type.
+        $row = [PSCustomObject]@{
+            'User Principal Name' = 'a@c.com'; 'Display Name' = 'A'; 'Department' = 'IT'
+            'All Tags' = 'DISABLED_ACCOUNT'
+            'Estimated Annual Savings (EUR)' = '500'
+            'Estimated Compliance Cost (EUR)' = '0'
+            'Power BI Role' = 'None'
+            'Power BI Events' = '0'
+            'Power BI Last Activity' = ''
+            'Power BI Clients' = ''
+        }
+        $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:actionData -Config $script:cfg
+        $u = ($plan.Phases | Where-Object Number -eq 1).Packages[0].Users[0]
+        $u.PbiRole   | Should -Be 'None'
+        $u.PbiEvents | Should -Be '0'
+    }
+
+    It 'Defaults the four Power BI fields to empty on a CSV that predates the columns' {
+        # The engine runs on trimmed and pre-PR-A exports, so the property guard is what keeps
+        # the fields present-but-empty (the renderer hides the section on '') instead of
+        # throwing or inventing an 'Unmeasured'/'None' verdict of its own.
+        $row = New-Row 'a@c.com' 'DISABLED_ACCOUNT' '500'
+        @($row.PSObject.Properties.Name) | Should -Not -Contain 'Power BI Role' -Because 'the fixture must really be a pre-PR-A row for this test to mean anything'
+        $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:actionData -Config $script:cfg
+        $u = ($plan.Phases | Where-Object Number -eq 1).Packages[0].Users[0]
+        $u.PbiRole    | Should -Be ''
+        $u.PbiEvents  | Should -Be ''
+        $u.PbiLast    | Should -Be ''
+        $u.PbiClients | Should -Be ''
     }
 
     It 'reads the legacy Recommendation column from a pre-rename CSV (dual-key)' {
@@ -1867,7 +1956,9 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
         # strict for everything NOT named, which is the point.
         # PBI_SHELFWARE/PBI_VIEWER_FREE/PBI_VIEWER_BLOCKED are the same kind of genuine addition,
         # from feat/pbi-activity-rightsize (Task 6) -- also absent from the immutable baseline.
-        $sweepExpectedAdditions = @('UNATTENDED_HUMAN_USE', 'PBI_SHELFWARE', 'PBI_VIEWER_FREE', 'PBI_VIEWER_BLOCKED')
+        # PBI_UNLICENSED_CONSUMER joins them from feat/pbi-evidence-columns (A4): 177's
+        # compliance-lane entry, likewise a genuine addition the immutable baseline cannot carry.
+        $sweepExpectedAdditions = @('UNATTENDED_HUMAN_USE', 'PBI_SHELFWARE', 'PBI_VIEWER_FREE', 'PBI_VIEWER_BLOCKED', 'PBI_UNLICENSED_CONSUMER')
         $masterKeys = @($script:sweepMasterRaw.Actions.PSObject.Properties.Name)
         $liveKeys   = @($script:sweepRaw.Actions.PSObject.Properties.Name)
         $unexpectedAdds = @($liveKeys | Where-Object { $_ -notin $masterKeys -and $_ -notin $sweepExpectedAdditions })

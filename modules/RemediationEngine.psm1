@@ -296,6 +296,24 @@ function Build-RemediationPlan {
             # Raw semicolon-joined tags, 1:1 with the ' | ' segments of Rec --
             # the renderer's formatRec() maps each segment to its tag bubble.
             AllTags       = "$($row.'All Tags')"
+            # Power BI activity evidence, CSV columns 100-103. Property-guarded like the
+            # fields above, and carrying NO identity -- role/count/date/client names only --
+            # so the demo anonymizer needs no knowledge of them (it mutates the records in
+            # place, rewriting Name/UPN/Dept, and passes everything else through).
+            # THREE states reach the renderer and only one may render: '' (a pre-PR-A or
+            # trimmed CSV) and 'Unmeasured' (the activity log was never collected) are NOT
+            # the measured 'None'/0 verdict, and the detail view hides the whole section on
+            # both rather than printing a zero nobody measured.
+            PbiRole       = if ($row.PSObject.Properties['Power BI Role']) { "$($row.'Power BI Role')" } else { '' }
+            # IsNullOrWhiteSpace, never a NUMERIC guard: '0' here is a MEASURED zero on an
+            # account the log was read for, and it is the evidence. An [int] cast, or
+            # `if ([int]$row.'Power BI Events')`, silently drops it. A bare truthiness or
+            # `-ne ''` check would NOT -- Import-Csv hands over the string '0', and [bool]'0'
+            # and ('0' -ne '') are both $true (CodeRabbit PR #244 corrected the earlier note
+            # here; PR #208's class needs an [int]-or-'' field, where `0 -ne ''` is $false).
+            PbiEvents     = if ($row.PSObject.Properties['Power BI Events'] -and -not [string]::IsNullOrWhiteSpace([string]$row.'Power BI Events')) { "$($row.'Power BI Events')" } else { '' }
+            PbiLast       = if ($row.PSObject.Properties['Power BI Last Activity']) { "$($row.'Power BI Last Activity')" } else { '' }
+            PbiClients    = if ($row.PSObject.Properties['Power BI Clients']) { "$($row.'Power BI Clients')" } else { '' }
         }
 
         # Single-claimant savings tag. A user who actually has savings must NOT be

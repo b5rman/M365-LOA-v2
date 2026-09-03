@@ -732,6 +732,23 @@ Describe 'M365-LOA-v08.ps1 stale-[UserContext]-class probe stays in step with th
         $script:probeList | Should -Contain 'MailboxLocation'
         $script:probeList | Should -Contain 'HasCrossPremisesArchive'
     }
+
+    It 'Includes the four Power BI activity-evidence fields' {
+        # PR A/A2. These four are stamped in the per-user loop rather than by
+        # Build-UserContext, but the staleness failure mode is identical: the assignment
+        # itself throws "The property 'PbiRole' cannot be found on this object" for every
+        # user in the tenant when a long-lived session still holds the older class.
+        foreach ($p in @('PbiRole', 'PbiEventCount', 'PbiLastActivityUtc', 'PbiClients')) {
+            $script:probeList | Should -Contain $p
+        }
+    }
+
+    It 'Includes the per-SKU licensing-group map (A6)' {
+        # Build-UserContext ASSIGNS ctx.LicenseGroupsBySku, so a long-lived session holding the
+        # pre-A6 class throws "The property 'LicenseGroupsBySku' cannot be found on this
+        # object" for every user in the tenant -- the same abort the probe exists to pre-empt.
+        $script:probeList | Should -Contain 'LicenseGroupsBySku'
+    }
 }
 
 Describe 'BF-046 -- run-level scenario-error rollup (orchestrator wiring, source-shape assertions)' {
@@ -1294,5 +1311,159 @@ Describe 'Purview deployment counts are wired into BOTH summary surfaces' {
         $script:pvOrchSrc | Should -Match '-PurviewDlpCount \$_pvDlp'
         $script:pvOrchSrc | Should -Match '-PurviewLabelCount \$_pvLabels'
         $script:pvOrchSrc | Should -Match '-PurviewRetentionCount \$_pvRetention'
+    }
+}
+
+Describe 'A2/CR-244 -- only a COMPLETE Power BI activity log may assert a measured absence' {
+    <#
+    CodeRabbit PR #244, Major. The per-user stamping block gated on PbiActivityLoaded ALONE,
+    and Get-PbiData returns PbiActivityLoaded=$true beside PbiActivityComplete=$false on two
+    paths (the rate-limit truncation and the per-day page backstop -- PbiActivityCollection.psm1,
+    pinned by PbiActivityCollection.Tests.ps1 :1751/:1776). On such a run an account whose
+    events sit in pages that were never read has no profile row, so the block stamped
+    'None'/0 -- which OutputWriter's columns-100-103 contract states means "the log WAS read
+    and this account did nothing in it". That claim is unprovable from a partial log, and the
+    CSV plus both dashboards present it as confirmed evidence.
+
+    Presence, by contrast, IS provable on a truncated run, so a row that exists keeps its
+    measured facts on either completeness state.
+
+    The block is top-level script code in M365-LOA-v08.ps1 -- which needs a live Graph/EXO
+    connection and a file-scope `using module` -- so it is EXTRACTED FROM THE SOURCE and run
+    in a child pwsh against a real [UserContext]. A retyped copy would prove nothing about
+    what ships: this way DROPPING the PbiActivityComplete term reds the truncated+absent
+    assertion below (mutation-verified). A child session also cannot suffer the stale-class
+    problem the probe Describe above exists for.
+    #>
+    BeforeAll {
+        $repo = (Resolve-Path "$PSScriptRoot\..").Path
+        $child = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-cr244-pbi-$([guid]::NewGuid().ToString('N')).ps1")
+        $childOut = "$child.json"
+        $body = @'
+using module '__REPO__\modules\Classes.psm1'
+$ErrorActionPreference = 'Stop'
+$src = [System.IO.File]::ReadAllText('__REPO__\M365-LOA-v08.ps1')
+$startMarker = '        # -- Power BI activity evidence (pre-computed, Stage 3f-bis) --'
+$endMarker   = '        # Shared mailbox domain validation for MDO'
+$s = $src.IndexOf($startMarker)
+$e = $src.IndexOf($endMarker)
+if ($s -lt 0 -or $e -le $s) { throw "block markers not found (s=$s e=$e)" }
+$sb = [scriptblock]::Create($src.Substring($s, $e - $s))
+
+function Invoke-PbiBlock {
+    param([hashtable]$TenantContext, [string]$upn)
+    # Dot-sourced so $ctx / $upn / $TenantContext are the block's own variables, exactly as
+    # they are inside the orchestrator's per-user loop.
+    $ctx = [UserContext]::new()
+    . $sb
+    # [ordered], not @{}: a plain hashtable serialises in an unspecified key order, which the
+    # parent's raw-text date assertion would then depend on.
+    return [ordered]@{ Role = $ctx.PbiRole; Events = "$($ctx.PbiEventCount)"
+                       Last = $ctx.PbiLastActivityUtc; Clients = $ctx.PbiClients }
+}
+
+$entry = @{ Role = 'Viewer'; EventCount = 12; LastActivityUtc = '2026-08-20T10:00:00Z'
+            ConsumptionMethods = @('Power BI Web', 'Teams') }
+function New-PbiTenant { param([bool]$Loaded, [bool]$Complete)
+    @{ PbiActivityLoaded = $Loaded; PbiActivityComplete = $Complete
+       PbiActivityProfile = @{ 'present@c.com' = $entry } } }
+
+$out = [ordered]@{}
+$out['CompleteAbsent']   = Invoke-PbiBlock -upn 'absent@c.com'  -TenantContext (New-PbiTenant $true  $true)
+$out['TruncatedAbsent']  = Invoke-PbiBlock -upn 'absent@c.com'  -TenantContext (New-PbiTenant $true  $false)
+$out['CompletePresent']  = Invoke-PbiBlock -upn 'present@c.com' -TenantContext (New-PbiTenant $true  $true)
+$out['TruncatedPresent'] = Invoke-PbiBlock -upn 'present@c.com' -TenantContext (New-PbiTenant $true  $false)
+$out['NotLoaded']        = Invoke-PbiBlock -upn 'present@c.com' -TenantContext (New-PbiTenant $false $true)
+[System.IO.File]::WriteAllText('__OUT__', ($out | ConvertTo-Json -Compress -Depth 5), (New-Object System.Text.UTF8Encoding $false))
+'@
+        $body = $body.Replace('__REPO__', $repo).Replace('__OUT__', $childOut)
+        try {
+            [System.IO.File]::WriteAllText($child, $body, (New-Object System.Text.UTF8Encoding $false))
+            $raw = (& pwsh -NoProfile -File $child 2>&1 | Out-String)
+            if ($LASTEXITCODE -ne 0) { throw "Power BI stamping child failed (exit $LASTEXITCODE):`n$raw" }
+            if (-not (Test-Path $childOut)) { throw "Power BI stamping child wrote no JSON:`n$raw" }
+            # The raw text is kept alongside the parsed object because of the ConvertFrom-Json
+            # TRAP this suite already documents in RemediationPlanHtml.Tests.ps1: PowerShell
+            # re-types an ISO-8601-looking JSON *string* into a [datetime], whose ToString()
+            # then prints the roundtrip form -- so the date is asserted on the RAW text, which
+            # is the actual contract, and only its calendar date is read off the parsed value.
+            $script:pbiStatesRaw = [System.IO.File]::ReadAllText($childOut, [System.Text.Encoding]::UTF8)
+            $script:pbiStates = $script:pbiStatesRaw | ConvertFrom-Json
+        } finally {
+            Remove-Item -Path $child -Force -ErrorAction SilentlyContinue
+            Remove-Item -Path $childOut -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'Extracted and ran the real block (guards the harness itself, not just its verdicts)' {
+        # Without this, a silent extraction failure would leave every assertion below reading
+        # $null and passing vacuously.
+        $script:pbiStates | Should -Not -BeNullOrEmpty
+        foreach ($k in @('CompleteAbsent', 'TruncatedAbsent', 'CompletePresent', 'TruncatedPresent', 'NotLoaded')) {
+            $script:pbiStates.PSObject.Properties.Name | Should -Contain $k
+        }
+    }
+
+    It 'COMPLETE log + no profile row -> the MEASURED zero None/0' {
+        # The finding 176's shelfware card books on. Unchanged by this fix.
+        $script:pbiStates.CompleteAbsent.Role    | Should -Be 'None'
+        $script:pbiStates.CompleteAbsent.Events  | Should -Be '0'
+        $script:pbiStates.CompleteAbsent.Last    | Should -Be ''
+        $script:pbiStates.CompleteAbsent.Clients | Should -Be ''
+    }
+
+    It 'TRUNCATED log + no profile row -> the UNMEASURED sentinel, never None/0' {
+        # THE FIX. MUTATION: drop the `if ($TenantContext.PbiActivityComplete)` term around the
+        # four assignments and this reds -- the account reads 'None'/0, i.e. a confirmed
+        # absence, off pages the run never read.
+        $script:pbiStates.TruncatedAbsent.Role    | Should -Be 'Unmeasured'
+        $script:pbiStates.TruncatedAbsent.Events  | Should -Be ''
+        $script:pbiStates.TruncatedAbsent.Last    | Should -Be ''
+        $script:pbiStates.TruncatedAbsent.Clients | Should -Be ''
+        $script:pbiStates.TruncatedAbsent.Role    | Should -Not -Be 'None'
+    }
+
+    It 'TRUNCATED log + a profile row -> the measured facts survive (presence outlives truncation)' {
+        # The other half of the contract, and the reason the gate wraps ONLY the absent branch.
+        # MUTATION: move the completeness gate up to the `if ($TenantContext.PbiActivityLoaded)`
+        # line and this reds -- a real, recorded viewer would be blanked to 'Unmeasured'.
+        $script:pbiStates.TruncatedPresent.Role    | Should -Be 'Viewer'
+        $script:pbiStates.TruncatedPresent.Events  | Should -Be '12'
+        $script:pbiStates.TruncatedPresent.Clients | Should -Be 'Power BI Web; Teams'
+        ([datetime]$script:pbiStates.TruncatedPresent.Last).ToUniversalTime().ToString('yyyy-MM-dd') |
+            Should -Be '2026-08-20'
+        # And the exact string the block formats, off the raw text (see the BeforeAll note).
+        $script:pbiStatesRaw.Contains('"TruncatedPresent":{"Role":"Viewer","Events":"12","Last":"2026-08-20T10:00:00Z"') |
+            Should -BeTrue -Because 'the block writes the InvariantCulture round-trip form, not a host-culture date'
+    }
+
+    It 'CONTROL: a complete log reads a present row identically, so completeness only gates ABSENCE' {
+        $script:pbiStates.CompletePresent.Role    | Should -Be $script:pbiStates.TruncatedPresent.Role
+        $script:pbiStates.CompletePresent.Events  | Should -Be $script:pbiStates.TruncatedPresent.Events
+        $script:pbiStates.CompletePresent.Last    | Should -Be $script:pbiStates.TruncatedPresent.Last
+        $script:pbiStates.CompletePresent.Clients | Should -Be $script:pbiStates.TruncatedPresent.Clients
+    }
+
+    It 'CONTROL: a run that never collected stays fully unmeasured (the pre-existing third state)' {
+        $script:pbiStates.NotLoaded.Role    | Should -Be 'Unmeasured'
+        $script:pbiStates.NotLoaded.Events  | Should -Be ''
+        $script:pbiStates.NotLoaded.Last    | Should -Be ''
+        $script:pbiStates.NotLoaded.Clients | Should -Be ''
+    }
+
+    It 'Source shape: the four measured-absence assignments sit INSIDE a PbiActivityComplete gate' {
+        # Cheap redundancy for the behavioural pins above, and it names the term by hand so a
+        # refactor that keeps the behaviour but drops the flag is still visible.
+        $rx = '\$_pbiEntry\)\s*\{[^}]*if \(\$TenantContext\.PbiActivityComplete\)\s*\{' +
+              '[^}]*\$ctx\.PbiRole\s*=\s*''None''[^}]*\$ctx\.PbiEventCount\s*=\s*0'
+        $script:orchestratorSource | Should -Match $rx
+    }
+
+    It 'OutputWriter columns-100-103 contract says COMPLETE, so the CSV comment cannot outrun the data' {
+        # The comment is the only place the None/0 pair is defined for a reader. Left claiming
+        # a bare "the log WAS read", it would still describe the withdrawn behaviour.
+        $ow = Get-Content "$PSScriptRoot\..\modules\OutputWriter.psm1" -Raw
+        $ow | Should -Match "'None' with an event count of 0 means the activity log was read END TO"
+        $ow | Should -Match 'PbiActivityComplete'
     }
 }

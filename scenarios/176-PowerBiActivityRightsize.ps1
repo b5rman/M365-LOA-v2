@@ -131,7 +131,13 @@
         # "read before ..." rather than "that were read before ...": Get-LoaCountPhrase
         # returns "1 day" for a count of one, and a relative clause would then have to agree
         # with it ("that WAS read"). The participle sidesteps the agreement entirely.
-        $readPhrase = "the $(Get-LoaCountPhrase -Count $daysRead -Singular 'day' -Plural 'days') of the Power BI activity log read before the collection was cut short"
+        #
+        # Bruno's card review 2026-09-02: the phrase "of the Power BI activity log" is dropped
+        # from every card this file emits -- the reader is looking at a Power BI assessment, so
+        # naming the source in the observation sentence is a word tax paid on every card. The
+        # log is still named where it EXPLAINS the partial read ($truncAbsence / $truncVerdict
+        # below, and the no-whole-day leads), which is the one place it earns its space.
+        $readPhrase = "the $(Get-LoaCountPhrase -Count $daysRead -Singular 'day' -Plural 'days') read before the collection was cut short"
 
         # Profile keyed by UPN. The collector builds an OrdinalIgnoreCase hashtable, so no
         # case folding here. Named $pbiProfile, never $profile: $PROFILE is an automatic
@@ -156,11 +162,13 @@
         $costNote = " Annual cost: $eur$($proAnnual.ToString('N2'))."
 
         # Group-based licensing: removing the licence from the USER is undone at the next
-        # group sync, so the card names the group that actually holds the assignment.
-        $groupNote = ''
-        if ($ctx.LicenseAssignmentPath -in @('Group', 'Both') -and -not [string]::IsNullOrWhiteSpace($ctx.LicenseGroups)) {
-            $groupNote = " The license is assigned through the group(s) $($ctx.LicenseGroups); change the group membership, not the user."
-        }
+        # group sync, so a card that proposes a licence change names the group holding THAT
+        # licence. SKU-PRECISE via Get-LicenseGroupNote (ctx.LicenseGroupsBySku): the old read
+        # of ctx.LicenseGroups printed every group assigning ANY licence to the account -- five
+        # of them, one an unresolved id, on run 20260902_201750 -- which reads as five groups to
+        # change for one Power BI licence. It rides SHELFWARE and VIEWER_FREE, the two cards
+        # that propose a change; PBI_VIEWER_BLOCKED keeps the licence, so it carries no note.
+        $groupNote = Get-LicenseGroupNote -Ctx $ctx -Sku 'POWER_BI_PRO'
 
         # A truncated log is an evidence gap in BOTH the directions this scenario reads, and
         # the two need different words. For the no-events branch it is absence of use that
@@ -181,25 +189,29 @@
         if ($null -eq $pbiProfile -or $eventCount -le 0) {
             $rec = [Recommendation]::new()
             $rec.Tag = 'PBI_SHELFWARE'; $rec.Tier = 2; $rec.Confidence = 'Review'
-            $holdsNote = " The account holds a standalone Power BI Pro license."
             if ($complete) {
-                $lead = "No Power BI activity was recorded for this account in the last $days days of the Power BI activity log.$holdsNote"
+                $lead = "No Power BI activity was recorded for this account in the last $days days."
             }
             elseif ($daysRead -gt 0) {
-                $lead = "No Power BI activity was recorded for this account in $readPhrase.$holdsNote"
+                $lead = "No Power BI activity was recorded for this account in $readPhrase."
             }
             else {
                 # Not one whole date drained its pages, so there is no day count that would be
                 # true -- the card says what happened instead of quoting a zero.
-                $lead = "The Power BI activity log collection was cut short before a full day was read, and no events had been recorded for this account in what was read.$holdsNote"
+                $lead = "The Power BI activity log collection was cut short before a full day was read, and no events had been recorded for this account in what was read."
             }
+            # The retired standalone sentence "The account holds a standalone Power BI Pro
+            # license." folded into this one (Bruno, 2026-09-02): it was a third sentence
+            # asserting what the reader can see in the Assigned Licenses column, and the ask
+            # needs to name the licence anyway.
+            $consider = " Consider whether its standalone Power BI Pro license is still needed."
             if ($complete -and $priced) {
-                $rec.Text = "$lead Consider whether the license is still needed.$groupNote$bookNote"
+                $rec.Text = "$lead$consider$groupNote$bookNote"
                 $rec.Savings = $proAnnual
                 $rec.Metadata = @{ FlaggedSkus = [string[]]@('POWER_BI_PRO') }
             }
             elseif ($complete) {
-                $rec.Text = "$lead Consider whether the license is still needed.$groupNote$unpricedNote"
+                $rec.Text = "$lead$consider$groupNote$unpricedNote"
                 $rec.Savings = 0
             }
             else {
@@ -226,21 +238,44 @@
             # -UserProfile, not -Profile: the collector renamed the parameter so it cannot
             # shadow PowerShell's automatic $PROFILE inside its own body.
             $e = Resolve-PbiViewerEligibility -UserProfile $pbiProfile -WorkspaceMap $wsMap
-            $viewerOps = @()
-            if ($pbiProfile.ContainsKey('ViewerOps') -and $null -ne $pbiProfile['ViewerOps']) {
-                $viewerOps = @($pbiProfile['ViewerOps']) | Sort-Object
-            }
-            $opsText = if ($viewerOps.Count -gt 0) { " ($($viewerOps -join ', '))" } else { '' }
+            # The raw operation names the lead used to carry -- "(ExportReport, PrintReport,
+            # ViewReport)" -- are gone (Bruno, 2026-09-02): customer text never prints API
+            # operation names. The evidence itself is not lost; A2/A3 put the per-user role,
+            # event count, last-activity date and client list in the CSV and on the dashboard.
             if ($complete) {
-                $lead = "In the last $days days of the Power BI activity log this account only viewed content$opsText."
+                $lead = "This account only viewed Power BI content in the last $days days."
             }
             elseif ($daysRead -gt 0) {
-                $lead = "In $readPhrase this account only viewed content$opsText."
+                $lead = "This account only viewed Power BI content in $readPhrase."
             }
             else {
                 # Events exist (this branch requires them) but no whole date completed, so the
                 # honest scope is "what was read", never a day count.
-                $lead = "The Power BI activity log collection was cut short before a full day was read. In what was read, this account only viewed content$opsText."
+                $lead = "The Power BI activity log collection was cut short before a full day was read. In what was read, this account only viewed Power BI content."
+            }
+
+            # Recency, from the context field the orchestrator stamps out of the same profile
+            # (ctx.PbiLastActivityUtc, ISO-8601 UTC). A viewer card asks the reader to change
+            # a working person's licence, and "only viewed content" reads very differently for
+            # someone who was in a report yesterday than for someone last seen three weeks
+            # ago. It rides ONLY the two viewer cards: the shelfware card's whole premise is
+            # that there is no activity, so it has no date to name.
+            #
+            # Blank (unmeasured, or an account with no events) omits the sentence entirely --
+            # never a placeholder date and never "no activity recorded", which the viewer
+            # branch has just contradicted. InvariantCulture/RoundtripKind (271's idiom): a
+            # culture-sensitive parse can read an ISO date day-for-month. Get-LoaCountPhrase
+            # keeps the agreement ("1 day ago", never "1 days ago"), and the count is floored
+            # and clamped at zero so a clock skew cannot print a negative age.
+            $lastActNote = ''
+            if (-not [string]::IsNullOrWhiteSpace($ctx.PbiLastActivityUtc)) {
+                $lastActParsed = [datetime]::MinValue
+                if ([datetime]::TryParse([string]$ctx.PbiLastActivityUtc, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$lastActParsed)) {
+                    $lastActUtc = $lastActParsed.ToUniversalTime()
+                    $lastActAge = [int][math]::Max(0, [math]::Floor(([datetime]::UtcNow - $lastActUtc).TotalDays))
+                    $lastActDate = $lastActUtc.ToString('yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture)
+                    $lastActNote = " Last Power BI activity: $lastActDate ($(Get-LoaCountPhrase -Count $lastActAge -Singular 'day' -Plural 'days') ago)."
+                }
             }
 
             $rec = [Recommendation]::new()
@@ -254,27 +289,32 @@
                 # workspace(s)" (Get-LoaCountPhrase, PR-A) -- and at one workspace the number
                 # itself carries nothing, so the sentence names it instead of counting it.
                 $capacity = if ($wsCount -eq 1) {
-                    " The viewed workspace is on Fabric F64 or higher, or on Premium P capacity, where view-only users do not need Power BI Pro."
+                    " The viewed workspace runs on Fabric F64 or higher, or on Premium P capacity, where view-only users do not need Power BI Pro."
                 } else {
-                    " All $(Get-LoaCountPhrase -Count $wsCount -Singular 'viewed workspace') are on Fabric F64 or higher, or on Premium P capacity, where view-only users do not need Power BI Pro."
+                    " All $(Get-LoaCountPhrase -Count $wsCount -Singular 'viewed workspace') run on Fabric F64 or higher, or on Premium P capacity, where view-only users do not need Power BI Pro."
                 }
-                $action = " Consider whether this account could move to Fabric (Free)."
                 # Amendment 5: v1 checks the REPORT's workspace only. Free consumption also
                 # needs the semantic model on that capacity, so the condition is stated on the
                 # card and Confidence stays Medium -- never High.
-                $semantic = " This holds only if each report's semantic model is also hosted on that capacity -- confirm before changing the license."
+                #
+                # Bruno's three-sentence shape (2026-09-02): observation, why Free applies, the
+                # semantic-model condition. The retired standalone ask "Consider whether this
+                # account could move to Fabric (Free)." is folded in here as this sentence's
+                # main clause, so the option and the condition it depends on read as one
+                # thought instead of two bullets -- every fact kept, the words cut.
+                $semantic = " This account could move to Fabric (Free) if each report's semantic model is also on that capacity, which is worth confirming before changing the license."
                 if (-not $complete) {
                     # A viewer verdict on a truncated log is an unproven ABSENCE claim in two
                     # places at once (no authoring, no non-qualifying workspace), so the money
                     # sentence is replaced by the retraction and the seat's own annual cost.
                     $tail = if ($priced) { $costNote } else { $unpricedNote }
-                    $rec.Text = "$lead$capacity$action$semantic$truncVerdict$truncVerify$groupNote$tail"
+                    $rec.Text = "$lead$lastActNote$capacity$semantic$truncVerdict$truncVerify$groupNote$tail"
                     $rec.Savings = 0
                     $rec.Confidence = 'Review'
                     return $rec
                 }
                 $tail = if ($priced) { $bookNote } else { $unpricedNote }
-                $rec.Text = "$lead$capacity$action$semantic$groupNote$tail"
+                $rec.Text = "$lead$lastActNote$capacity$semantic$groupNote$tail"
                 if ($priced) {
                     $rec.Savings = $proAnnual
                     $rec.Confidence = 'Medium'
@@ -302,34 +342,106 @@
             # not check. A settled lead asserts the determination, so the evidence-gap class
             # gets its own lead (and its own next step: confirm the workspace, rather than
             # move content whose location is the thing in question). The four determined
-            # codes -- Ppu, Trial, InactiveCapacity, NotOnCapacity -- keep the settled
-            # wording, because there the answer really was measured.
+            # codes -- Ppu, Trial, InactiveCapacity, NotOnCapacity -- state the cause,
+            # because there the answer really was measured.
             #
-            # Neither lead PRESCRIBES a licence (CodeRabbit round 2): a Premium Per User
-            # workspace requires PPU, not Pro, for every viewer, so "still needs Power BI
-            # Pro" was wrong for exactly the blocker the card names most often. The
-            # determined lead states the measured consequence -- the seat cannot move to
-            # Fabric (Free) -- and leaves which paid licence it keeps to the reader.
+            # No lead MIS-prescribes a licence (CodeRabbit round 2, still binding): a Premium
+            # Per User workspace requires PPU, not Pro, for every viewer, so the long-retired
+            # blanket "still needs Power BI Pro" was wrong for exactly the blocker the card
+            # names most often. The determined leads below name Power BI Pro ONLY where the
+            # measured cause really makes Pro the licence in use (shared or inactive
+            # capacity); the PPU cause names a Premium Per User license instead, and the
+            # trial cause names neither.
             $evidenceGapCodes = @('NoWorkspaceId', 'UnknownWorkspace', 'UnresolvedCapacity')
-            $isEvidenceGap = ("$($e.BlockerCode)" -in $evidenceGapCodes)
-            $reason = if ([string]::IsNullOrWhiteSpace($blocker)) {
-                " This account cannot move to Fabric (Free) -- the viewed content is not on qualifying capacity."
-            } elseif ($isEvidenceGap) {
-                " The Pro license cannot be released on this evidence -- $blocker."
-            } else {
-                " This account cannot move to Fabric (Free) -- $blocker."
+            $blockerCode = "$($e.BlockerCode)"
+            $isEvidenceGap = ($blockerCode -in $evidenceGapCodes)
+
+            # The four DETERMINED blockers all read "workspace <Name> <fixed suffix>", so the
+            # name is recoverable from the resolver's own prose. Recovered rather than looked
+            # up again in PbiWorkspaceMap: a second copy of that lookup is a second thing to
+            # keep in step, and the resolver already decided WHICH workspace the cause is.
+            # SUFFIX-anchored, never a greedy "^workspace (.+?) is " match -- a workspace named
+            # "Sales is Great" would be cut in half by that. A shape the resolver does not
+            # produce leaves the name blank and the name-less wording below renders instead.
+            # A drift guard in tests/Scenarios.Tests.ps1 pins these four suffixes equal to the
+            # collector's own strings, so a reworded blocker fails loudly there.
+            $blockerSuffixes = @{
+                'Ppu'              = ' is a Premium Per User workspace, which requires a PPU license for every viewer'
+                'Trial'            = ' is on trial capacity, which lapses to Pro when the trial ends'
+                'InactiveCapacity' = ' is on a capacity that is not active'
+                'NotOnCapacity'    = ' is not on F64+/Premium capacity'
             }
+            $wsPrefix = 'workspace '
+            $wsName = ''
+            if ($blockerSuffixes.ContainsKey($blockerCode)) {
+                $sfx = $blockerSuffixes[$blockerCode]
+                if ($blocker.StartsWith($wsPrefix) -and $blocker.EndsWith($sfx) -and
+                    $blocker.Length -gt ($wsPrefix.Length + $sfx.Length)) {
+                    $wsName = $blocker.Substring($wsPrefix.Length, $blocker.Length - $wsPrefix.Length - $sfx.Length)
+                }
+            }
+
+            # Bruno's card review 2026-09-02, defect (a): the retired lead "This account cannot
+            # move to Fabric (Free) -- <blocker>" answered a question nobody asked. On a tenant
+            # with no qualifying capacity EVERY viewer gets that sentence (30 of 65 cards on run
+            # 20260902_201750), and it reads as a failed action rather than as the finding, which
+            # is "the Pro seat is in use, and here is why". The determined lead now STATES the
+            # cause and its consequence in Bruno's approved words, and the free-licence option
+            # follows in the POSITIVE form. The evidence-gap lead and its option are unchanged --
+            # there the audit really could not check, so "cannot be released on this evidence"
+            # is the honest sentence and confirming the workspace is the honest next step.
+            # Every determined code is named EXPLICITLY and the default returns nothing: a
+            # fifth code added to $blockerSuffixes without its own sentence must not inherit
+            # the shared-capacity one, which would state the wrong licensing fact about a
+            # cause nobody wrote a sentence for. It falls through to the name-less wording
+            # below instead, and $wsName is cleared so the option sentence's subject agrees
+            # with the reason sentence that precedes it.
+            $reason = ''
+            if (-not $isEvidenceGap -and -not [string]::IsNullOrWhiteSpace($wsName)) {
+                $reason = switch ($blockerCode) {
+                    'NotOnCapacity'    { " Workspace $wsName runs on shared capacity, where viewing needs Power BI Pro, so the seat is in use." }
+                    'Ppu'              { " Workspace $wsName is a Premium Per User workspace, which requires a Premium Per User license from every viewer, so the seat is in use." }
+                    'Trial'            { " Workspace $wsName runs on a trial capacity, which does not qualify view-only users for Fabric (Free), so the Pro seat is in use." }
+                    'InactiveCapacity' { " Workspace $wsName runs on a capacity that is not active, so view-only users still need Power BI Pro there and the seat is in use." }
+                    default            { '' }
+                }
+                if ([string]::IsNullOrWhiteSpace($reason)) { $wsName = '' }
+            }
+            if ($isEvidenceGap) {
+                $reason = " The Pro license cannot be released on this evidence -- $blocker."
+            }
+            elseif ([string]::IsNullOrWhiteSpace($reason)) {
+                # A blank blocker, a resolver shape this file could not parse, or a determined
+                # code with no sentence of its own. State the measured consequence without
+                # inventing a workspace to blame for it.
+                $reason = " The viewed content is not on capacity that qualifies view-only users for Fabric (Free), so the Pro seat is in use."
+            }
+
+            # The capacity option is a TENANT-level fact, so it is keyed on whether the tenant
+            # owns qualifying capacity at all: on a shared-capacity-only tenant, "move that
+            # content to the tenant's capacity" describes a step the tenant cannot take today.
+            # The figure is CONDITIONAL PROSE, never the booking voice -- this card books 0 and
+            # stamps nothing -- and it is price-guarded, so an unpriced Pro quotes no euros
+            # rather than an invented zero.
+            $hasQualCap = $null -ne $tenant -and $tenant.ContainsKey('HasQualifyingPbiCapacity') -and ($tenant.HasQualifyingPbiCapacity -eq $true)
+            $freeFigure = if ($priced) { ", which would free about $eur$($proAnnual.ToString('N2'))/yr" } else { '' }
+            $optionSubject = if ([string]::IsNullOrWhiteSpace($wsName)) { 'that content' } else { 'that workspace' }
             $option = if ($isEvidenceGap) {
                 " Confirming the workspace and its capacity in the Power BI admin portal would settle whether this account could move to Fabric (Free)."
+            } elseif ($hasQualCap) {
+                " This account can move to Fabric (Free) once $optionSubject is on the tenant's F64+ or Premium capacity$freeFigure."
             } else {
-                " Consider whether moving that content to F64+ or Premium P capacity would let view-only users work on Fabric (Free)."
+                " This account can move to Fabric (Free) if $optionSubject is on F64+ or Premium capacity$freeFigure."
             }
             # The blocker itself survives a partial read (a workspace that failed the check
             # really did fail it), but the ROLE behind the card does not, so the retraction
             # travels with this card too rather than letting it read as a settled verdict.
             $truncNote = if ($complete) { '' } else { "$truncVerdict$truncVerify" }
             $tail = if ($priced) { $costNote } else { $unpricedNote }
-            $rec.Text = "$lead$reason$option$truncNote$groupNote$tail"
+            # No $groupNote here, by contract: this card proposes NO licence change (the seat
+            # keeps its Pro), so there is no group membership to redirect the admin to --
+            # Get-LicenseGroupNote's own docstring carries the same rule.
+            $rec.Text = "$lead$lastActNote$reason$option$truncNote$tail"
             return $rec
         }
 

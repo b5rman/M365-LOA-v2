@@ -1,10 +1,79 @@
 # Changelog
 
-Current: **v0.9.201**
+Current: **v0.9.202**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.202 -- Power BI evidence reaches the report, and consumers without a license are named
+
+- **What each account actually did in Power BI is now on the report.** The per-user CSV
+  gains four columns: the account's Power BI role (viewer, author or none), how many
+  activity events were recorded for it, the date of the most recent one, and which clients
+  it used -- Power BI on the web, on mobile, inside Teams. The heatmap and the remediation
+  plan show the same four facts as a "Power BI activity" block on the account's detail
+  view. Where the activity log was never collected the columns say "Unmeasured" and the
+  block is hidden, because nothing collected is not the same fact as nothing done. The same
+  answer is given where the log was collected only in part -- Microsoft's rate limit can cut
+  a read short -- for the accounts that did not appear in the pages that were read: a partial
+  log proves what an account did, never that it did nothing. Accounts that DO appear keep
+  their facts either way, and "no activity recorded" is stated only off a log read end to end.
+- **A new check names accounts using Power BI content without a Power BI license.** An
+  enabled account with no Power BI Pro, no Premium Per User and no individual trial
+  license, recorded acting on content in a workspace on shared capacity, is a licensing
+  compliance gap. A suite that includes Power BI Pro clears the account -- unless that
+  service plan has been switched off for it, which the card states as the reason the
+  account holds no Power BI license. Microsoft's rule is that a free license may consume
+  shared content only from a workspace on Fabric F64 or higher, or on Premium P capacity,
+  and that publishing, sharing or editing needs a paid license on any capacity. The card
+  names the workspaces, says which of the two applies to that account, and offers either
+  assigning a license or moving the content to qualifying capacity. The compliance cost is
+  the annual price of the license actually owed, and nothing on an account holding no
+  license at all, or one already flagged for license removal elsewhere in the assessment:
+  buying a license for an account nobody licensed is not a realistic remediation, so the
+  finding is stated without a figure.
+- **Which license that check asks for depends on the content, not on a default.** Content
+  in a Premium Per User workspace needs a Premium Per User license from every person who
+  opens it, so that card asks for Premium Per User and prices it there rather than quoting
+  the cheaper Power BI Pro. Free capacity buys free viewing but never free authoring, so an
+  account with no Power BI license that publishes or edits in a workspace on Fabric F64 or
+  higher is named too. Neither of those two cards offers moving the content to qualifying
+  capacity: for one that is a different decision entirely, and for the other it has already
+  happened. And where the account's own suite carries Power BI Pro with only the service
+  plan switched off, the card offers turning it back on, or removing the access, and books
+  nothing -- the license is already paid for, so quoting a price would ask the customer to
+  buy a second copy of it.
+- **That check never accuses on data the audit could not read.** Personal workspaces,
+  content on qualifying capacity the account only viewed, and workspaces the tenant
+  inventory could not answer for are all left out of the count, so the number on the card
+  is a floor rather than an estimate. A paid suite the license catalogue cannot answer for
+  clears the account instead of flagging it, and so does a switched-off Power BI plan on an
+  account holding two suites that carry it -- the audit can see that the plan is off
+  somewhere on the account but not which of the two it belongs to, and the other may still
+  license it. Only successful operations count, so a refused view accuses
+  nobody, and activity recorded against an application rather than a person is no longer
+  attributed to any account. Guests are absent from the per-user cards and reported as a
+  tenant-level count instead, because a guest's Power BI license can be assigned by their
+  home organisation, which this audit cannot see. A partly read activity log keeps the
+  finding and says the count may be low; a license change inside the evidence window drops
+  the card to Review confidence and stops it asserting what the account held when the
+  events happened.
+- **Three more suites are recognised as already including Power BI Pro.** The set of suites
+  that bundle Pro is now read from the license catalogue instead of a hand-kept list, which
+  adds Developer E5 and the two Education A5 suites. A Power BI Pro sitting next to one of
+  those used to read as a standalone license; the Power BI overlap and right-sizing checks
+  now both see it as bundled.
+- **The Power BI right-sizing cards are shorter, and say when the account was last in
+  Power BI.** Each fact is one short sentence, so both dashboards break them into readable
+  lines, and the two view-only cards now print the date of the last recorded Power BI
+  activity and how long ago that was. Internal API operation names no longer appear in
+  customer text. Where a card proposes a license change and that license comes from a
+  group, the note names only the group that assigns the Power BI license -- it used to list
+  every group assigning anything to the account, which reads as five changes for one
+  license.
+- **Test coverage**: gated on 6623 tests across 30 Pester containers, measured
+  against the 6449 passing on the previous release.
 
 ### v0.9.201 -- The Power BI activity window stays inside Microsoft's 28-day retention
 

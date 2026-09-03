@@ -1,6 +1,6 @@
 # Optimization Checks
 
-161 checks across 68 scenario files (including two tenant-level findings), plus compliance cost tracking
+162 checks across 69 scenario files (including two tenant-level findings), plus compliance cost tracking
 
 This is the full catalogue of checks the assessment runs, grouped by area: one row per distinct
 finding a customer can see on an assessment card. The README's [What It Does](README.md#what-it-does)
@@ -163,50 +163,51 @@ section carries the per-area summary. Re-verified row by row against the scenari
 | 132 | **Intune enrollment without license** | User has Intune-enrolled devices but no license entitling Intune management — a licensing compliance gap; unassigned device licenses in the tenant pool only cover userless devices, so a device tied to this user still needs its own entitlement |
 | 133 | **Unattended/RPA license assignment** | Account holding an unattended/RPA license (for example Microsoft 365 E3 Unattended) — Microsoft's terms permit the license on a regular user account, so this is an assignment-hygiene review rather than a compliance gap; each unattended license covers Microsoft 365 in a single device or virtual machine, for robotic process automation only. The card states what else is on the account: a standard user license beside it, other paid licensing the audit does not classify as a user base, an automation reading from the run's own non-interactive sign-in profiling, a record too old or too ambiguous to separate a person from the bot, or nothing on record at all |
 | 134 | **Unattended license in a person's use** | Account whose only substantive license is an unattended/RPA license, with evidence of a person's own use — an interactive sign-in inside the run's dormancy window, or Teams activity that needs a live participant (a call, a private chat, an organized meeting). That license does not cover a person's own use, so a standard user subscription is reviewed for it; mail counters are deliberately not read as evidence of a person, since a bot driving Outlook produces them. Each evidence route discloses its own limit: a robot can sign in with the account's own credentials, and an automated flow can post Teams messages as the account |
+| 135 | **Power BI use without a Power BI license** | Account with no Power BI Pro or Premium Per User license, recorded acting on Power BI content, over a window of up to 27 days, in one or more workspaces on shared capacity — a free license may only consume shared content from a Fabric F64+ or Premium P capacity workspace, and may never publish or edit in a shared workspace on any capacity, so this is a licensing compliance gap; the compliance cost is the annual price of the license owed, Premium Per User where the content sits in a Premium Per User workspace and Power BI Pro otherwise, dropped for an account holding no license at all, for one already flagged for license removal, and for one whose suite carries Power BI Pro with only the service plan switched off (where the card offers turning it back on instead). Workspaces the tenant inventory could not answer for, personal workspaces and workspaces on qualifying capacity the account only viewed never count; an account holding a paid suite the catalogue cannot answer for is never flagged, and a suite whose Power BI Pro plan is switched off no longer clears the account unless it is one of two such suites, where the audit cannot tell which one the plan belongs to. A truncated activity log, or a license change inside the evidence window, keeps the finding a review |
 
 ## Dormancy & Automation Detection
 | # | Check | Description |
 |---|-------|-------------|
-| 135 | **Automation account (dormant admin)** | Admin with no interactive sign-in but recent non-interactive (API/service) sign-ins — a service/automation account rather than a dormant user; a profiled sign-in signature is cited where available |
-| 136 | **Automation account (non-admin)** | Non-admin user with no interactive sign-in but recent non-interactive sign-ins — likely a service or automation account; a human Teams signal reroutes it to the stale sign-in review |
-| 137 | **Automation account (UPN/role pattern)** | Account identified as infrastructure/sync by the Directory Synchronization role or a UPN pattern (e.g. svc_, sync_, admin_, noreply@, room_, conf_) — consider converting to a Workload Identity |
-| 138 | **Dormant admin risk** | Admin account with no interactive sign-in beyond the threshold and no recent non-interactive sign-in — security risk and license waste |
-| 139 | **Automation account (never signed in)** | Service-account pattern (Directory Sync role or UPN) with no sign-in on record — verify whether the license is still needed; a profiled automation signature is cited where available |
-| 140 | **Never signed in** | Licensed user who has never signed in — the license may have been assigned but never used; accounts under 60 days old are treated as onboarding |
-| 141 | **Onboarding watch** | Licensed account 30-59 days old with no sign-in yet — expected provisioning lag, no saving claimed; re-check once the account passes 60 days |
-| 142 | **Stale sign-in review** | No interactive sign-in beyond the threshold but measurable workload activity (background token refreshes keep the account working) — a sign-in hygiene review, not a reclaim; suppressed for clearly active users |
-| 143 | **Shared-mailbox conversion candidate** | Dormant or never-signed-in user mailbox that only receives mail — conversion to a free shared mailbox may free the license; hold, archive and size blockers keep it a review item; a confirmed record of PSTN or Direct Routing calls stands the offer down entirely, since a desk phone or reception line produces no interactive sign-in; the most recent date anyone sent or read from the mailbox is stated, or the absence of one is named |
+| 136 | **Automation account (dormant admin)** | Admin with no interactive sign-in but recent non-interactive (API/service) sign-ins — a service/automation account rather than a dormant user; a profiled sign-in signature is cited where available |
+| 137 | **Automation account (non-admin)** | Non-admin user with no interactive sign-in but recent non-interactive sign-ins — likely a service or automation account; a human Teams signal reroutes it to the stale sign-in review |
+| 138 | **Automation account (UPN/role pattern)** | Account identified as infrastructure/sync by the Directory Synchronization role or a UPN pattern (e.g. svc_, sync_, admin_, noreply@, room_, conf_) — consider converting to a Workload Identity |
+| 139 | **Dormant admin risk** | Admin account with no interactive sign-in beyond the threshold and no recent non-interactive sign-in — security risk and license waste |
+| 140 | **Automation account (never signed in)** | Service-account pattern (Directory Sync role or UPN) with no sign-in on record — verify whether the license is still needed; a profiled automation signature is cited where available |
+| 141 | **Never signed in** | Licensed user who has never signed in — the license may have been assigned but never used; accounts under 60 days old are treated as onboarding |
+| 142 | **Onboarding watch** | Licensed account 30-59 days old with no sign-in yet — expected provisioning lag, no saving claimed; re-check once the account passes 60 days |
+| 143 | **Stale sign-in review** | No interactive sign-in beyond the threshold but measurable workload activity (background token refreshes keep the account working) — a sign-in hygiene review, not a reclaim; suppressed for clearly active users |
+| 144 | **Shared-mailbox conversion candidate** | Dormant or never-signed-in user mailbox that only receives mail — conversion to a free shared mailbox may free the license; hold, archive and size blockers keep it a review item; a confirmed record of PSTN or Direct Routing calls stands the offer down entirely, since a desk phone or reception line produces no interactive sign-in; the most recent date anyone sent or read from the mailbox is stated, or the absence of one is named |
 
 ## Usage Observations (standalone licenses only)
 | # | Check | Description |
 |---|-------|-------------|
-| 144 | **No desktop apps** | User on a standalone license who only uses web/mobile apps — no desktop Office installations detected, a web-only license may be sufficient |
-| 145 | **No M365 app client** | User on a standalone license with workload activity but no desktop, web or mobile app client activity — delegated, forwarding or background access; review the license fit |
-| 146 | **Low Exchange usage** | User has Exchange entitlement but email send/receive volume is below the configured low threshold — informational |
-| 147 | **Low Teams usage** | User has Teams entitlement but chat/call/meeting activity is below the configured low threshold — informational |
+| 145 | **No desktop apps** | User on a standalone license who only uses web/mobile apps — no desktop Office installations detected, a web-only license may be sufficient |
+| 146 | **No M365 app client** | User on a standalone license with workload activity but no desktop, web or mobile app client activity — delegated, forwarding or background access; review the license fit |
+| 147 | **Low Exchange usage** | User has Exchange entitlement but email send/receive volume is below the configured low threshold — informational |
+| 148 | **Low Teams usage** | User has Teams entitlement but chat/call/meeting activity is below the configured low threshold — informational |
 
 ## Operational Review
 | # | Check | Description |
 |---|-------|-------------|
-| 148 | **Mailbox storage warning (Plan 1)** | Mailbox approaching its Exchange Plan 1 quota (50 GB; 100 GB for Business suites since 2026) — mail flow stops at the limit |
-| 149 | **Mailbox storage warning (Plan 2)** | Mailbox approaching the 100 GB Exchange Plan 2 limit — moving older mail to the archive may be worth considering |
-| 150 | **Mailbox storage warning (Kiosk)** | Exchange Kiosk mailbox approaching its 2 GB limit — mail flow stops at the cap; Exchange Plan 1 may be needed |
-| 151 | **OneDrive storage warning** | OneDrive approaching the tenant's default 1 TB limit (may be raised to 5 TB) — sync stops at the configured limit |
-| 152 | **OneDrive Kiosk storage warning** | Frontline (F1/F3) user approaching or over the 2 GB OneDrive Kiosk ceiling — sync stops at the cap; a plan with OneDrive Plan 1 (1 TB) may be worth considering |
-| 153 | **Large data on a barely-used account** | Mailbox over 10 GB or OneDrive over 50 GB on an account whose activity is measurable but low — a data-hygiene observation, no saving claimed |
-| 154 | **Stale Intune per-device license** | Per-device Intune license where ALL enrolled devices have not synced in 90+ days — likely retired hardware, the license is paying for a dead device |
-| 155 | **Never-synced Intune per-device license** | Per-device Intune license where ALL enrolled devices were provisioned but never synced — typically a failed provisioning or undelivered device |
+| 149 | **Mailbox storage warning (Plan 1)** | Mailbox approaching its Exchange Plan 1 quota (50 GB; 100 GB for Business suites since 2026) — mail flow stops at the limit |
+| 150 | **Mailbox storage warning (Plan 2)** | Mailbox approaching the 100 GB Exchange Plan 2 limit — moving older mail to the archive may be worth considering |
+| 151 | **Mailbox storage warning (Kiosk)** | Exchange Kiosk mailbox approaching its 2 GB limit — mail flow stops at the cap; Exchange Plan 1 may be needed |
+| 152 | **OneDrive storage warning** | OneDrive approaching the tenant's default 1 TB limit (may be raised to 5 TB) — sync stops at the configured limit |
+| 153 | **OneDrive Kiosk storage warning** | Frontline (F1/F3) user approaching or over the 2 GB OneDrive Kiosk ceiling — sync stops at the cap; a plan with OneDrive Plan 1 (1 TB) may be worth considering |
+| 154 | **Large data on a barely-used account** | Mailbox over 10 GB or OneDrive over 50 GB on an account whose activity is measurable but low — a data-hygiene observation, no saving claimed |
+| 155 | **Stale Intune per-device license** | Per-device Intune license where ALL enrolled devices have not synced in 90+ days — likely retired hardware, the license is paying for a dead device |
+| 156 | **Never-synced Intune per-device license** | Per-device Intune license where ALL enrolled devices were provisioned but never synced — typically a failed provisioning or undelivered device |
 
 ## Cloud PC Optimization
 | # | Check | Description |
 |---|-------|-------------|
-| 156 | **Dormant Cloud PC** | Windows 365 Cloud PC provisioned but never signed in, or 0 hours connected in the recent usage window — license waste |
-| 157 | **Cloud PC low usage** | Windows 365 Cloud PC with under 10 hours connected recently — downsizing within the same family or reclaim may be worth considering |
-| 158 | **Cloud PC prerequisites missing** | Windows 365 Enterprise assigned without its prerequisite Intune, Entra ID P1 or Windows Enterprise entitlement — a licensing compliance gap; a qualifying suite covers all three |
-| 159 | **Cloud PC data gap** | Cloud PC provisioned but the usage-hours report returned no data for this tenant — utilisation cannot be assessed automatically this run |
+| 157 | **Dormant Cloud PC** | Windows 365 Cloud PC provisioned but never signed in, or 0 hours connected in the recent usage window — license waste |
+| 158 | **Cloud PC low usage** | Windows 365 Cloud PC with under 10 hours connected recently — downsizing within the same family or reclaim may be worth considering |
+| 159 | **Cloud PC prerequisites missing** | Windows 365 Enterprise assigned without its prerequisite Intune, Entra ID P1 or Windows Enterprise entitlement — a licensing compliance gap; a qualifying suite covers all three |
+| 160 | **Cloud PC data gap** | Cloud PC provisioned but the usage-hours report returned no data for this tenant — utilisation cannot be assessed automatically this run |
 
 ## Tenant-Level Optimization
 | # | Check | Description |
 |---|-------|-------------|
-| 160 | **Unassigned license pool waste** | Purchased license seats sitting unassigned in tenant inventory — every paid, enabled SKU with unassigned seats is surfaced and valued at list price |
-| 161 | **Teams Rooms Basic vs Pro** | Paying for Teams Rooms Pro licenses while the tenant's 25 free Basic slots are not full — those Pro rooms may qualify for the free tier |
+| 161 | **Unassigned license pool waste** | Purchased license seats sitting unassigned in tenant inventory — every paid, enabled SKU with unassigned seats is surfaced and valued at list price |
+| 162 | **Teams Rooms Basic vs Pro** | Paying for Teams Rooms Pro licenses while the tenant's 25 free Basic slots are not full — those Pro rooms may qualify for the free tier |

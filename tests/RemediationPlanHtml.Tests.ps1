@@ -3740,3 +3740,259 @@ console.log(JSON.stringify({
         $r.eurosReverses | Should -BeTrue -Because 'the second click reverses the column'
     }
 }
+
+# Power BI activity evidence in the per-user detail view (PR A task 3). Same three-state
+# contract as the heatmap's user modal, and it is the whole point of these tests: '' (a
+# pre-PR-A or trimmed CSV) and 'Unmeasured' (the activity log was never collected) must
+# render NOTHING, because the only other reading -- "no activity recorded", or an events
+# count of 0 -- states a measured absence on data nobody collected, and that verdict is
+# exactly what 176 books a real card on.
+Describe 'M365-RemediationPlan.ps1 -- Power BI activity in the per-user detail view (PR A)' {
+    BeforeAll {
+        # Both rows keep a MAPPED savings tag (DISABLED_ACCOUNT / DORMANT) so each lands in a
+        # real package with a drill-down behind it; the Power BI columns are evidence carried
+        # alongside, independent of which action claims the seat.
+        function script:New-PbiFixtureRun {
+            param([string]$Folder, [string]$Ts = '20990101_000000')
+            New-Item -ItemType Directory -Path $Folder -Force | Out-Null
+            @(
+                [PSCustomObject]@{
+                    'User Principal Name' = 'pbimeasured@contoso.com'; 'Display Name' = 'Pbi Measured'; 'Department' = 'Finance'
+                    'All Tags' = 'DISABLED_ACCOUNT'
+                    'Estimated Annual Savings (EUR)' = '500'; 'Estimated Compliance Cost (EUR)' = '0'
+                    'Assigned Licenses' = 'Power BI Pro'; 'Annual License Cost (EUR)' = '500'
+                    'Assessment' = 'Account sign-in is blocked. Review whether the license can be removed.'
+                    'Power BI Role' = 'Viewer'; 'Power BI Events' = '12'
+                    'Power BI Last Activity' = '2026-08-20T10:00:00Z'; 'Power BI Clients' = 'Power BI Web; Teams'
+                }
+                [PSCustomObject]@{
+                    'User Principal Name' = 'pbiunmeasured@contoso.com'; 'Display Name' = 'Pbi Unmeasured'; 'Department' = 'IT'
+                    'All Tags' = 'DORMANT'
+                    'Estimated Annual Savings (EUR)' = '300'; 'Estimated Compliance Cost (EUR)' = '0'
+                    'Assigned Licenses' = 'Office 365 E1'; 'Annual License Cost (EUR)' = '300'
+                    'Assessment' = 'No interactive sign-in for 95 days. Review whether the license is still needed.'
+                    'Power BI Role' = 'Unmeasured'; 'Power BI Events' = ''
+                    'Power BI Last Activity' = ''; 'Power BI Clients' = ''
+                }
+            ) | Export-Csv -Path (Join-Path $Folder "M365_LicenseOptimization_$Ts.csv") -NoTypeInformation -Encoding UTF8
+            @(
+                [PSCustomObject]@{
+                    'SkuPartNumber' = 'SPE_E3'; 'Friendly Name' = 'Microsoft 365 E3'; 'AppliesTo' = 'User'
+                    'Total' = 100; 'ConsumedUnits' = 95; 'Available' = 5
+                    'Monthly Unit Price (EUR)' = '33.10'
+                    'Next Lifecycle Date' = '27/06/2099'; 'Subscription Status' = 'Enabled'; 'Is Trial' = 'False'
+                }
+            ) | Export-Csv -Path (Join-Path $Folder "M365_SkuInventory_$Ts.csv") -NoTypeInformation -Encoding UTF8
+            return $Folder
+        }
+
+        # REMPLAN is emitted as ONE line, so the outermost braces on that line are the whole
+        # payload -- and reading it this way keeps these tests free of the escaped-regex class
+        # that silently turns a guard vacuous.
+        function script:Get-RemplanPayload {
+            param([string]$Html)
+            $line = @($Html -split "`n" | Where-Object { $_ -like 'const REMPLAN =*' })[0]
+            if (-not $line) { throw 'no const REMPLAN line in the rendered file' }
+            $i = $line.IndexOf('{'); $j = $line.LastIndexOf('}')
+            return ($line.Substring($i, $j - $i + 1) | ConvertFrom-Json)
+        }
+
+        function script:Get-PbiPkgUsers {
+            param($Payload)
+            return @($Payload.Phases | ForEach-Object { $_.Packages } |
+                Where-Object { @($_.Tags) -notcontains 'UNASSIGNED_POOL' } |
+                ForEach-Object { $_.Users })
+        }
+
+        # CodeRabbit PR #244: the assertions in this Describe read literals out of the WHOLE
+        # emitted page, so they cannot tell whether a literal sits inside pbiActivitySection or
+        # anywhere else in ~4,000 lines of JS. If the renderer read `u.Role` instead of
+        # `u.PbiRole`, every one of them still passed while the measured fixture rendered no
+        # Power BI section at all. Slicing the function body out first scopes the reads to the
+        # function that has to perform them.
+        #
+        # The body ends at the first newline-then-closing-brace after the declaration: the
+        # emitted JS indents every body line by two and puts the function's own `}` at column
+        # zero. The `\n}` form matches CRLF too (the emitted text carries the here-string's
+        # own \r\n), so this does not depend on the checkout's line endings.
+        function script:Get-PbiSectionBody {
+            param([string]$Html)
+            $marker = 'function pbiActivitySection(u) {'
+            $s = $Html.IndexOf($marker)
+            if ($s -lt 0) { throw 'pbiActivitySection is not in the rendered page' }
+            $e = $Html.IndexOf("`n}", $s)
+            if ($e -le $s) { throw 'pbiActivitySection has no closing brace at column zero' }
+            return $Html.Substring($s, $e - $s)
+        }
+
+        $script:pbiHtml    = Invoke-Renderer -Folder (New-PbiFixtureRun -Folder (Join-Path $TestDrive 'pbi-detail'))
+        $script:pbiPayload = Get-RemplanPayload -Html $script:pbiHtml
+        $script:pbiUsers   = Get-PbiPkgUsers -Payload $script:pbiPayload
+        $script:pbiBody    = Get-PbiSectionBody -Html $script:pbiHtml
+    }
+
+    It 'Ships the four engine fields onto the package user entries in the payload' {
+        @($script:pbiUsers).Count | Should -BeGreaterThan 1 -Because 'both fixture users must reach a package, or the two states below are not both exercised'
+        $measured = @($script:pbiUsers | Where-Object { "$($_.UPN)" -eq 'pbimeasured@contoso.com' })
+        @($measured).Count | Should -Be 1
+        $measured[0].PbiRole    | Should -Be 'Viewer'
+        $measured[0].PbiEvents  | Should -Be '12'
+        $measured[0].PbiClients | Should -Be 'Power BI Web; Teams'
+        # ConvertFrom-Json TRAP: PowerShell re-types an ISO-8601-looking JSON *string* into a
+        # [datetime], whose own ToString() then follows the HOST CULTURE ('08/20/2026 ...' on
+        # this box) even though the file carries the CSV's own text. Hence the explicit cast +
+        # format, and hence the date is asserted twice: the parsed value on its calendar date
+        # (all the renderer ever slices out), and the raw file on the exact string, which is
+        # the actual engine contract.
+        ([datetime]$measured[0].PbiLast).ToUniversalTime().ToString('yyyy-MM-dd') | Should -Be '2026-08-20'
+        $script:pbiHtml.Contains('"PbiLast":"2026-08-20T10:00:00Z"') | Should -BeTrue -Because 'the engine passes the export string through verbatim -- no re-formatting, no re-typing'
+
+        # The sentinel travels VERBATIM: the measured/unmeasured decision lives in ONE place
+        # (the renderer's early return), so the payload stays an honest copy of the export
+        # rather than a second, silently diverging interpretation of it.
+        $unmeasured = @($script:pbiUsers | Where-Object { "$($_.UPN)" -eq 'pbiunmeasured@contoso.com' })
+        @($unmeasured).Count | Should -Be 1
+        $unmeasured[0].PbiRole    | Should -Be 'Unmeasured'
+        $unmeasured[0].PbiEvents  | Should -Be ''
+        $unmeasured[0].PbiLast    | Should -Be ''
+        $unmeasured[0].PbiClients | Should -Be ''
+    }
+
+    It 'Hides the whole section unless the row is measured, and escapes every value it prints' {
+        $script:pbiHtml | Should -BeLike '*function pbiActivitySection(u)*'
+        $script:pbiHtml | Should -BeLike '*Power BI activity*'
+        # The early return IS the guard, so it is pinned positively: with it deleted, an
+        # 'Unmeasured' row would print "Role: Unmeasured" beside an empty count.
+        $script:pbiHtml | Should -BeLike "*if (!role || role === 'Unmeasured') return '';*"
+        # Role prose (customer wording), and an unrecognised value falling through verbatim.
+        $script:pbiHtml | Should -BeLike "*if (role === 'None')    return 'no activity recorded';*"
+        $script:pbiHtml | Should -BeLike "*if (role === 'Viewer')  return 'view-only';*"
+        $script:pbiHtml | Should -BeLike "*if (role === 'Author')  return 'author';*"
+        $script:pbiHtml | Should -BeLike "*if (role === 'Unknown') return 'activity recorded (role not classified)';*"
+        # XSS posture (PR #51): all four values are CSV data, so all four go through escHtml
+        # -- including the role, which falls through unmapped.
+        $script:pbiHtml | Should -BeLike '*escHtml(pbiRoleLabel(role))*'
+        $script:pbiHtml | Should -BeLike "*'<li>Events recorded: ' + escHtml(ev)*"
+        $script:pbiHtml | Should -BeLike "*'<li>Clients: ' + escHtml(clients)*"
+        # .Contains, not -BeLike: '[1]' is a WILDCARD character class to -BeLike, so the
+        # pattern would quietly require 'dm1)' and pass on markup that never existed.
+        $script:pbiHtml.Contains("'<li>Last activity: ' + escHtml(dm[1])") | Should -BeTrue -Because 'the sliced date must be escaped like every other CSV-sourced value'
+        # No day arithmetic: the date is sliced out of the ISO string the export already
+        # carries, so the page can never re-derive an age from the reader's own clock.
+        $script:pbiHtml.Contains('/^(\d{4}-\d{2}-\d{2})/.exec(iso)') | Should -BeTrue
+    }
+
+    It 'pbiActivitySection reads all four Pbi* payload properties, inside its own body' {
+        <#
+        CodeRabbit PR #244. The whole-page literal assertions above prove the section's SHAPE;
+        this proves it is wired to the four fields the engine actually ships. Renaming any one
+        read (u.PbiRole -> u.Role) reds exactly this test and nothing else in the file, which
+        is the gap the finding named: that rename leaves the measured fixture rendering no
+        Power BI section while every other assertion here stays green.
+
+        Scoped to the extracted body, so a read that happens to appear elsewhere in the page
+        (the heatmap's own mirrored section, another modal, a comment) cannot satisfy it.
+        .Contains throughout, never -BeLike: '[1]' is a WILDCARD character class to -BeLike, so
+        a pattern containing it would quietly assert something else and pass.
+        #>
+        $script:pbiBody | Should -Not -BeNullOrEmpty -Because 'the extraction must have produced a body, or every assertion here is vacuous'
+        $script:pbiBody.Length | Should -BeLessThan 2000 -Because 'a runaway slice would re-admit the whole page this test exists to exclude'
+
+        # Each row: the payload property, the local it binds to, and the expression that puts
+        # that local on the page. Both ends are pinned, so neither an unbound read nor an
+        # unrendered binding passes.
+        $reads = @(
+            @{ Prop = 'PbiRole';    Bind = "var role = (u && u.PbiRole != null) ? String(u.PbiRole) : '';";       Render = 'escHtml(pbiRoleLabel(role))' }
+            @{ Prop = 'PbiEvents';  Bind = "(u && u.PbiEvents != null) ? String(u.PbiEvents) : '';";              Render = "escHtml(ev)" }
+            @{ Prop = 'PbiLast';    Bind = "(u && u.PbiLast != null) ? String(u.PbiLast) : '';";                  Render = 'exec(iso)' }
+            @{ Prop = 'PbiClients'; Bind = "(u && u.PbiClients != null) ? String(u.PbiClients) : '';";            Render = 'escHtml(clients)' }
+        )
+        foreach ($r in $reads) {
+            $script:pbiBody.Contains('u.' + $r.Prop) | Should -BeTrue -Because "the body must read u.$($r.Prop)"
+            $script:pbiBody.Contains($r.Bind)        | Should -BeTrue -Because "u.$($r.Prop) must be bound with the null-guarded String() form"
+            $script:pbiBody.Contains($r.Render)      | Should -BeTrue -Because "u.$($r.Prop)'s local must reach the rendered markup"
+        }
+        # PbiLast's chain has one more hop than the others -- iso -> dm -> dm[1] -- so the
+        # printed end of it is pinned separately rather than assumed from the binding.
+        $script:pbiBody.Contains("escHtml(dm[1])") | Should -BeTrue -Because 'the sliced date is what actually prints'
+
+        # The rename this test exists to catch, stated as a negative too: 'u.PbiRole' does not
+        # contain the substring 'u.Role', so this fails the moment the read is shortened.
+        $script:pbiBody.Contains('u.Role')    | Should -BeFalse
+        $script:pbiBody.Contains('u.Events')  | Should -BeFalse
+        $script:pbiBody.Contains('u.Last')    | Should -BeFalse
+        $script:pbiBody.Contains('u.Clients') | Should -BeFalse
+    }
+
+    It 'The section is actually SPLICED into the detail view (computed-but-unused guard)' {
+        # Every assertion above reads static literals out of the emitted source, so all of
+        # them would still pass if pbiActivitySection were declared and never called -- the
+        # function would sit in the page as dead code and nothing would render. This is the
+        # only assertion that the section reaches the DOM. Mutation-verified: replacing the
+        # concatenation with a bare local reds exactly this test.
+        $script:pbiHtml | Should -BeLike '*h += pbiActivitySection(u);*'
+        # Position: after the licence/cost/savings facts and before the assessment prose, so
+        # it reads as evidence about the licence rather than as part of the assessment.
+        $fnStart = $script:pbiHtml.IndexOf('function renderUserModal(u)')
+        $fnStart | Should -BeGreaterThan -1
+        $fnEnd   = $script:pbiHtml.IndexOf('function showUserModal(ui)', $fnStart)
+        $fnEnd   | Should -BeGreaterThan $fnStart
+        $fn = $script:pbiHtml.Substring($fnStart, $fnEnd - $fnStart)
+        $iCost = $fn.IndexOf('Annual license cost')
+        $iPbi  = $fn.IndexOf('h += pbiActivitySection(u);')
+        $iRec  = $fn.IndexOf('m-label">Assessment<')
+        $iCost | Should -BeGreaterThan -1
+        $iPbi  | Should -BeGreaterThan $iCost
+        $iRec  | Should -BeGreaterThan $iPbi
+    }
+
+    It 'ALLOW-LIST: every field on a package user entry is a name someone reviewed for identity' {
+        # The package Users[] records are the identity-bearing half of this payload, and the
+        # demo anonymizer rewrites exactly four of their fields (Name / UPN / Dept / Rec).
+        # Every OTHER name here must be identity-free BY AUTHORSHIP -- a new field carrying a
+        # person (a manager, a mailbox owner, an interpolated sentence naming the user) would
+        # ship into the share-safe demo file untouched, because a walk that rewrites four
+        # named fields cannot rewrite a fifth it has never heard of. Adding a name to this
+        # list is the deliberate review of exactly that question, and the four Power BI names
+        # were reviewed on it: role / count / date / client-app names, never a person.
+        $pkgAllowed = @(
+            'AllTags','AnnualCostEUR','Category','Dept','Licenses','Name','PbiClients',
+            'PbiEvents','PbiLast','PbiRole','Rec','SavingsEUR','UPN'
+        )
+        # UNION ACROSS EVERY RECORD, never [0] alone: the pool package's SKU pseudo-rows carry
+        # a deliberately smaller shape, so a sweep that read one record could miss a field
+        # that only exists on the other kind.
+        $allUsers = @(@($script:pbiPayload.Phases | ForEach-Object { $_.Packages } | ForEach-Object { $_.Users }) +
+                      @($script:pbiPayload.ComplianceLane | ForEach-Object { $_.Users }) | Where-Object { $_ })
+        @($allUsers).Count | Should -BeGreaterThan 1 -Because 'an empty or single-record cohort would make this sweep vacuous'
+        $union = @($allUsers | ForEach-Object { $_.PSObject.Properties.Name } | Sort-Object -Unique)
+        foreach ($n in $union) {
+            $pkgAllowed | Should -Contain $n -Because "Users[].$n ships into BOTH the real and the share-safe demo file; if it can carry identity the anonymizer must rewrite it, and if it cannot, add it to this allow-list"
+        }
+        # Non-vacuity: the four new names really are in that union, so the sweep is reading
+        # the enriched shape and not a trimmed one.
+        foreach ($n in @('PbiRole','PbiEvents','PbiLast','PbiClients')) { $union | Should -Contain $n }
+    }
+
+    It 'Demo mode is unaffected: the evidence survives verbatim while identity is rewritten' {
+        # Role / count / date / client names carry no identity, which is why the anonymizer
+        # needs no knowledge of them -- it mutates the records in place and passes everything
+        # it does not name straight through. Dropping them in the demo file would silently
+        # gut the section in the one file a consultant actually shows people.
+        $r = Invoke-RendererDemo -Folder (New-PbiFixtureRun -Folder (Join-Path $TestDrive 'pbi-demo'))
+        $demoUsers = Get-PbiPkgUsers -Payload (Get-RemplanPayload -Html $r.Demo)
+        $demoMeasured = @($demoUsers | Where-Object { "$($_.PbiRole)" -eq 'Viewer' })
+        @($demoMeasured).Count | Should -Be 1
+        $demoMeasured[0].PbiEvents  | Should -Be '12'
+        $demoMeasured[0].PbiClients | Should -Be 'Power BI Web; Teams'
+        # Same ConvertFrom-Json re-typing as above, plus a raw-file pin: the anonymizer's own
+        # JSON round-trip (its deep-clone step) must not re-format the date either.
+        ([datetime]$demoMeasured[0].PbiLast).ToUniversalTime().ToString('yyyy-MM-dd') | Should -Be '2026-08-20'
+        $r.Demo.Contains('"PbiLast":"2026-08-20T10:00:00Z"') | Should -BeTrue -Because 'the demo clone must carry the same date text as the real file, not a re-serialized [datetime]'
+        # ... and that same record's identity IS rewritten, so the pass-through above is not
+        # just a demo file that failed to anonymize anything.
+        "$($demoMeasured[0].UPN)"  | Should -BeLike '*@redacted.local'
+        "$($demoMeasured[0].Name)" | Should -Not -Be 'Pbi Measured'
+        $r.Demo | Should -Not -BeLike '*pbimeasured@contoso.com*'
+    }
+}

@@ -276,6 +276,82 @@ Describe 'Build-UserContext' {
             $ctx.LicenseAssignmentPath | Should -Be 'Both'
         }
 
+        It 'Maps each SKU to the group(s) that assign IT, leaving a direct-only SKU absent' {
+            # A6: ctx.LicenseGroups is the STACK-WIDE list, which 115 and 165 read on purpose.
+            # A card proposing a change to ONE licence needs the group(s) holding that one, or
+            # it tells the admin to touch five groups for one licence (run 20260902_201750).
+            $ski = New-MockSkuInventoryData
+            $ski.SkuIdToPartNumber = @{ 'sku-1' = 'SPB'; 'sku-2' = 'POWER_BI_PRO'; 'sku-3' = 'VISIOCLIENT' }
+            $ski.GroupNameCache = @{ 'grp-spb' = 'LICP_Business_Premium'; 'grp-pbi' = 'LICP_PowerBI_Pro' }
+            $ski.UserLicenseMap['user@contoso.com'] = 'SPB; POWER_BI_PRO; VISIOCLIENT'
+            $ski.LkpLicAssignment['user@contoso.com'] = @(
+                @{ skuId = 'sku-1'; assignedByGroup = 'grp-spb'; state = 'Active'; error = 'None' }
+                @{ skuId = 'sku-2'; assignedByGroup = 'grp-pbi'; state = 'Active'; error = 'None' }
+                @{ skuId = 'sku-3'; assignedByGroup = $null;     state = 'Active'; error = 'None' }
+            )
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData $ski -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+            $ctx.LicenseGroupsBySku | Should -Not -BeNullOrEmpty
+            ([string[]]$ctx.LicenseGroupsBySku['POWER_BI_PRO']) | Should -Be @('LICP_PowerBI_Pro')
+            ([string[]]$ctx.LicenseGroupsBySku['SPB']) | Should -Be @('LICP_Business_Premium')
+            # The directly assigned SKU has no group to name, so it is ABSENT rather than
+            # present-and-empty: Get-LicenseGroupNote returns '' on a missing key, and a
+            # present-but-empty entry would be a second way to say the same thing.
+            $ctx.LicenseGroupsBySku.ContainsKey('VISIOCLIENT') | Should -BeFalse
+            # And the stack-wide string is untouched by the new map -- byte-identical to the
+            # value this same fixture produced before A6 (sorted, '; '-joined).
+            $ctx.LicenseGroups | Should -BeExactly 'LICP_Business_Premium; LICP_PowerBI_Pro'
+            $ctx.LicenseAssignmentPath | Should -Be 'Both'
+        }
+
+        It 'Keeps two group names for one SKU, sorted, matching the stack-wide order' {
+            $ski = New-MockSkuInventoryData
+            $ski.SkuIdToPartNumber = @{ 'sku-1' = 'POWER_BI_PRO' }
+            $ski.GroupNameCache = @{ 'g-b' = 'Zeta_Group'; 'g-a' = 'Alpha_Group' }
+            $ski.UserLicenseMap['user@contoso.com'] = 'POWER_BI_PRO'
+            $ski.LkpLicAssignment['user@contoso.com'] = @(
+                @{ skuId = 'sku-1'; assignedByGroup = 'g-b'; state = 'Active'; error = 'None' }
+                @{ skuId = 'sku-1'; assignedByGroup = 'g-a'; state = 'Active'; error = 'None' }
+            )
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData $ski -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+            ([string[]]$ctx.LicenseGroupsBySku['POWER_BI_PRO']) | Should -Be @('Alpha_Group', 'Zeta_Group')
+            $ctx.LicenseGroups | Should -BeExactly 'Alpha_Group; Zeta_Group'
+        }
+
+        It 'Keeps an unresolved group id RAW, exactly as the stack-wide string does' {
+            # GroupNameCache had no name for it, so both surfaces carry the object id and the
+            # rendering layer (Get-LicenseGroupNote) decides how to say "the lookup failed" --
+            # this layer must not invent a name or drop the group.
+            $ski = New-MockSkuInventoryData
+            $ski.SkuIdToPartNumber = @{ 'sku-1' = 'POWER_BI_PRO' }
+            $ski.GroupNameCache = @{}
+            $ski.UserLicenseMap['user@contoso.com'] = 'POWER_BI_PRO'
+            $ski.LkpLicAssignment['user@contoso.com'] = @(
+                @{ skuId = 'sku-1'; assignedByGroup = 'efc62fa7-a028-4819-b519-73dbd720ee84'; state = 'Active'; error = 'None' }
+            )
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData $ski -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+            ([string[]]$ctx.LicenseGroupsBySku['POWER_BI_PRO']) | Should -Be @('efc62fa7-a028-4819-b519-73dbd720ee84')
+            $ctx.LicenseGroups | Should -BeExactly 'efc62fa7-a028-4819-b519-73dbd720ee84'
+        }
+
+        It 'Leaves the map EMPTY when the account has no assignment states at all' {
+            # The no-licAssignment branch, where LicenseGroups is set to '': the map has to be
+            # an empty hashtable there, not $null, or every reader needs its own guard.
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData (New-MockSkuInventoryData) -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+            # Tested as an OBJECT, never through the pipeline: an empty hashtable pipes as
+            # nothing, so `Should -Not -BeNull` on the pipeline would fail on a correct value.
+            ($null -eq $ctx.LicenseGroupsBySku) | Should -BeFalse
+            $ctx.LicenseGroupsBySku.Count | Should -Be 0
+            $ctx.LicenseGroups | Should -BeExactly ''
+        }
+
         It 'Captures license assignment errors' {
             $ski = New-MockSkuInventoryData
             $ski.SkuIdToPartNumber = @{ 'sku-1' = 'SPE_E3' }

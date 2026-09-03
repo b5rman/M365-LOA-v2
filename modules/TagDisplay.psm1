@@ -96,6 +96,7 @@ function Get-LoaTagDisplay {
         'PBI_SHELFWARE'        = 'Power BI Pro Unused'
         'PBI_VIEWER_FREE'      = 'Power BI Viewer on Capacity'
         'PBI_VIEWER_BLOCKED'   = 'Power BI Viewer Not Free-Eligible'
+        'PBI_UNLICENSED_CONSUMER' = 'Power BI Unlicensed Consumer'
         'E5_VOICE'             = 'Inactive Audio Conferencing'
         'BUNDLE'               = 'Bundle Consolidation'
         'ARBITRAGE'            = 'E1 to Business Basic'
@@ -232,6 +233,8 @@ function Get-LoaTagDisplay {
         'MDO_COMPLIANCE'='peach'; 'CA_MDO_COMBINED'='peach'; 'RISK_CA_COMPLIANCE'='peach'
         'SECURITY_GAP'='peach'; 'DEFENDER_REVIEW'='peach'; 'COMPLIANCE_COVERAGE'='peach'
         'INTUNE_ENROLLMENT_GAP'='peach'
+        # A4: 177's Power BI licensing breach is the same Tier-3 compliance family
+        'PBI_UNLICENSED_CONSUMER'='peach'
         # EX-10: state 2 = compliance family
         'UNATTENDED_HUMAN_USE'='peach'
         'PURVIEW_UNDERUTILIZED'='peach'; 'PURVIEW_DLP_OVERLAP'='peach'
@@ -348,6 +351,7 @@ function Get-LoaTagDisplay {
         'FRONTLINE_COMPLIANCE'='compliance'
         'INTUNE_ENROLLMENT_GAP'='compliance'
         'MDO_COMPLIANCE'='compliance'
+        'PBI_UNLICENSED_CONSUMER'='compliance'
         'PIM_COMPLIANCE'='compliance'
         'RISK_CA_COMPLIANCE'='compliance'
         'SECURITY_GAP'='compliance'

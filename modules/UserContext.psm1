@@ -511,6 +511,10 @@ function Build-UserContext {
         $directSkus = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         $groupSkus  = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         $groupNames = [System.Collections.Generic.List[string]]::new()
+        # Per-SKU group attribution, feeding ctx.LicenseGroupsBySku. A PowerShell @{} keys
+        # case-insensitively, matching the two HashSets above, so a lookup by 'POWER_BI_PRO'
+        # answers whatever spelling the assignment state carried.
+        $skuGroupNames = @{}
         $errorStates = [System.Collections.Generic.List[string]]::new()
         $overlapPartNums = [System.Collections.Generic.List[string]]::new()
         $mostRecentLicChange = [datetime]::MinValue   # max lastUpdatedDateTime across states
@@ -547,6 +551,11 @@ function Build-UserContext {
                 [void]$groupSkus.Add($partNum)
                 $gName = if ($SkuInventoryData.GroupNameCache.ContainsKey($assignedBy)) { $SkuInventoryData.GroupNameCache[$assignedBy] } else { $assignedBy }
                 if (-not $groupNames.Contains($gName)) { $groupNames.Add($gName) }
+                # Same $gName, so a name the cache could not resolve is carried as the raw id
+                # here too -- Get-LicenseGroupNote renders that state as an unnamed group
+                # rather than printing a bare GUID as if it were a name.
+                if (-not $skuGroupNames.ContainsKey($partNum)) { $skuGroupNames[$partNum] = [System.Collections.Generic.List[string]]::new() }
+                if (-not $skuGroupNames[$partNum].Contains($gName)) { $skuGroupNames[$partNum].Add($gName) }
             } else {
                 [void]$directSkus.Add($partNum)
             }
@@ -569,6 +578,11 @@ function Build-UserContext {
             ($overlapPartNums | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
         } else { "" }
         $ctx.LicenseGroups = ($groupNames | Sort-Object) -join "; "
+        # Sort-Object, deliberately the same sort as LicenseGroups above: the two must not
+        # disagree about the order of the same names on the same card.
+        $bySku = @{}
+        foreach ($gk in $skuGroupNames.Keys) { $bySku[$gk] = [string[]]@($skuGroupNames[$gk] | Sort-Object) }
+        $ctx.LicenseGroupsBySku = $bySku
         $ctx.LicenseErrors = ($errorStates | Sort-Object) -join "; "
         if ($mostRecentLicChange -gt [datetime]::MinValue) {
             $ctx.LastLicenseChange = $mostRecentLicChange.ToString('yyyy-MM-dd')
@@ -579,6 +593,7 @@ function Build-UserContext {
         $ctx.OverlappingPartNums = [System.Collections.Generic.List[string]]::new()
         $ctx.OverlappingSkus = ""
         $ctx.LicenseGroups = ""
+        $ctx.LicenseGroupsBySku = @{}
         $ctx.LicenseErrors = ""
     }
 
