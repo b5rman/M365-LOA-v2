@@ -69351,8 +69351,19 @@ Describe 'Spec D / D2 -- 025 defers the cause and the option set to the 020 reta
             $t = $script:dtwoUnpriced.Text
             $t | Should -Match 'The retain assessment on this row keeps a license on the mailbox, so this is a switch to Exchange Online Plan 2 rather than a reclaim\.'
             $t | Should -Match 'No pricing data is available for EXCHANGEENTERPRISE, so verify its cost before acting\.'
-            # Never a fabricated zero -- the repo's standing rule for an unpriced target.
-            $t | Should -Not -Match '0[.,]00'
+        }
+
+        It 'Renders no zero AMOUNT -- an unpriced target is never priced at nothing' {
+            # The repo's standing rule for an unpriced target, and its OWN It for the reason
+            # the four fold fixtures were split: `Should` throws on the first failing
+            # assertion, so a check sharing an It with the sentence pins above could only
+            # ever be reached while those passed.
+            #
+            # ANCHORED TO THE MONEY SPELLING (euro sign, optional space, then the amount),
+            # never the bare digits: '0[.,]00' on its own is a substring of every legitimate
+            # figure ending in ,00, so an 'EUR 120,00' line would false-fail it. The euro
+            # comes from its char code because this file is ASCII-only.
+            $script:dtwoUnpriced.Text | Should -Not -Match "$([char]0x20AC)\s?0[.,]00" -Because 'an unpriced target must never render as a zero AMOUNT'
         }
 
         It 'Books nothing, at Review, with no money line' {

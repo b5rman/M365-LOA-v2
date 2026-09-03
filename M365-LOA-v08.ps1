@@ -935,20 +935,20 @@ foreach ($upn in $allUPNs) {
         # three literals), which is exactly why the fold must not depend on that holding.
         #
         # THE SEED distinguishes two states that are NOT the same fact.
-        # UserContext.psm1:108 stamps AssignedSkus '[NOT IN DIRECTORY]' when the UPN is
-        # absent from UserLicenseMap, and :486 strips BOTH that sentinel and '[UNLICENSED]'
-        # out of SkuList -- so an account whose licences were NEVER READ arrives here with
-        # an empty SkuList, byte-identical to a genuinely unlicensed one. Seeding 'No' for
-        # both shipped the one HIDING value on a stack nobody read.
+        # Build-UserContext's '[NOT IN DIRECTORY]' stamp fires when the UPN is absent from
+        # UserLicenseMap, and the sentinel strip that builds SkuList removes BOTH that
+        # sentinel and '[UNLICENSED]' -- so an account whose licences were NEVER READ
+        # arrives here with an empty SkuList, byte-identical to a genuinely unlicensed one.
+        # Seeding 'No' for both shipped the one HIDING value on a stack nobody read.
         #
-        # The map itself is the discriminator, because '[UNLICENSED]' is a real map VALUE
-        # (SkuInventory.psm1:642 and :763) while '[NOT IN DIRECTORY]' appears nowhere in
-        # that module at all: key PRESENT means the account's stack was read, and an empty
-        # paid stack is then a determined absence of entitlement ('No'); key ABSENT means
-        # nobody read it, which is 'Unknown'. A null or missing map reads as "read
-        # nothing" -- the same safe side -- guarded in the same shape the shared-mailbox
-        # SMTP lookup below uses on LkpMailboxPrimarySmtp (no line number: this block's own
-        # insertion moved that line once already).
+        # The map itself is the discriminator, because '[UNLICENSED]' is what the two
+        # UserLicenseMap writers in Get-TenantSkuInventory actually STORE, while
+        # '[NOT IN DIRECTORY]' appears nowhere in that module at all: key PRESENT means the
+        # account's stack was read, and an empty paid stack is then a determined absence of
+        # entitlement ('No'); key ABSENT means nobody read it, which is 'Unknown'. A null
+        # or missing map reads as "read nothing" -- the same safe side -- guarded in the
+        # same shape the shared-mailbox SMTP lookup below uses on LkpMailboxPrimarySmtp
+        # (named rather than numbered: this block's own insertion moved that line once).
         $_pbiLicMap = $null
         if ($null -ne $SkuInventoryData) { $_pbiLicMap = $SkuInventoryData.UserLicenseMap }
         $_pbiStackRead = ($null -ne $_pbiLicMap -and $_pbiLicMap.ContainsKey($upn))

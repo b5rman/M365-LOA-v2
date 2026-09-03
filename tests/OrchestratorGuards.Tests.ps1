@@ -1691,23 +1691,43 @@ $out['OffContractVerdict'] = & {
         $script:d3Fold.BlankEntry | Should -Be 'No' -Because 'blank entries are filtered before the helper ever sees them'
     }
 
-    It 'An account whose licences were NEVER READ folds to Unknown, not to the hiding No' {
-        # THE MEDIUM THIS DESCRIBE COULD NOT SEE BEFORE. UserContext.psm1:108 stamps
-        # '[NOT IN DIRECTORY]' when the UPN is absent from UserLicenseMap and :486 strips it
-        # out of SkuList, so an unread account reaches the fold with an EMPTY SkuList --
-        # indistinguishable from the read-and-unlicensed rows above by SkuList alone. The old
-        # seed was an unconditional 'No', so column 104 shipped the one value that makes both
-        # dashboards HIDE the activity block, about a stack nobody had read.
-        #
-        # These four are the whole reason Invoke-PbiFold now models UserLicenseMap: the pre-fix
-        # harness set no $SkuInventoryData at all and so could not express this axis.
-        # MUTATION: seed 'No' unconditionally (drop the $_pbiStackRead ternary) and all four
-        # of these fail while every other It in this Describe stays green.
-        $script:d3Fold.StackNeverRead     | Should -Be 'Unknown' -Because 'the map does not carry this UPN, so nobody read its stack'
+    # THE MEDIUM THIS DESCRIBE COULD NOT SEE BEFORE. Build-UserContext stamps AssignedSkus
+    # '[NOT IN DIRECTORY]' when the UPN is absent from UserLicenseMap, and the sentinel strip
+    # that builds SkuList removes it again -- so an unread account reaches the fold with an
+    # EMPTY SkuList, indistinguishable from the read-and-unlicensed rows above by SkuList
+    # alone. The old seed was an unconditional 'No', so column 104 shipped the one value that
+    # makes both dashboards HIDE the activity block, about a stack nobody had read.
+    #
+    # These four fixtures are the whole reason Invoke-PbiFold now models UserLicenseMap: the
+    # pre-fix harness set no $SkuInventoryData at all and so could not express this axis.
+    #
+    # SPLIT ACROSS FOUR Its ON PURPOSE, two per axis. `Should` throws on the first failing
+    # assertion, so four assertions in ONE It meant a mutation could only ever prove the
+    # FIRST of them -- the other three were carried by a passing test rather than checked by
+    # it. Each path now reports on its own. MUTATION: seed 'No' unconditionally (drop the
+    # $_pbiStackRead ternary) and ALL FOUR go red, while every other It here stays green.
+    It 'KEY AXIS: a UserLicenseMap that does not carry this UPN folds to Unknown, not to the hiding No' {
+        # The map exists and was populated -- it just has no row for this account, which is
+        # exactly what SkuInventory leaves behind for a user whose stack it never read.
+        $script:d3Fold.StackNeverRead | Should -Be 'Unknown' -Because 'the map does not carry this UPN, so nobody read its stack'
+    }
+
+    It 'KEY AXIS: a null SkuList on an unread account is still unread' {
+        # The same absent key with SkuList null rather than empty -- the two shapes
+        # UserContext can hand over for an unread stack must not diverge.
         $script:d3Fold.StackNeverReadNull | Should -Be 'Unknown' -Because 'a null SkuList on an unread account is still unread'
-        # Fail-safe on the container, not just the key: an absent map and an absent
-        # SkuInventoryData both mean "read nothing", which is the same harmless side.
-        $script:d3Fold.MapAbsent   | Should -Be 'Unknown' -Because 'no UserLicenseMap at all cannot be a determination'
+    }
+
+    It 'CONTAINER AXIS: no UserLicenseMap at all folds to Unknown' {
+        # Fail-safe on the CONTAINER, not just the key: a SkuInventoryData carrying no
+        # UserLicenseMap has read nothing about anybody, which cannot be a determination.
+        $script:d3Fold.MapAbsent | Should -Be 'Unknown' -Because 'no UserLicenseMap at all cannot be a determination'
+    }
+
+    It 'CONTAINER AXIS: a null SkuInventoryData folds to Unknown without throwing' {
+        # The outermost guard, reported separately from the absent-map case: the two fail
+        # through different terms of the same expression, and a throw here would look
+        # identical to a wrong verdict if they shared an It.
         $script:d3Fold.NoInventory | Should -Be 'Unknown' -Because 'a null SkuInventoryData must fail to the harmless side, never throw'
     }
 
