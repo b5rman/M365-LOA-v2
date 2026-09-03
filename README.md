@@ -65,7 +65,7 @@ by UPN and generates per-user assessments.
 | Mailbox Types + Holds | Exchange Online | User/Shared/Room/Equipment, Litigation Hold, Archive Status, Auto-Expanding Archive, Forwarding rules |
 | Copilot Usage Detail | Graph Beta | Per-user Copilot activity across M365 apps |
 | PSTN Call Records | Graph v1.0 (`getPstnCalls`) | Per-user domestic vs. international PSTN call volume for calling-plan right-sizing |
-| Power BI activity log | Power BI Admin REST (`activityevents`, `capacities`, `groups`) | Author vs viewer classification of Power BI Pro holders over the configured reporting period, capped at 27 days (one day inside Microsoft's 28-day retention), plus workspace-to-capacity mapping for the Free-viewer rule, the per-user role, event count, last-activity date and client list carried on the report, shared-capacity activity by accounts holding no Power BI license, and whether a Premium Per User holder's recorded activity touched a Premium Per User workspace, for Premium Per User right-sizing |
+| Power BI activity log | Power BI Admin REST (`activityevents`, `capacities`, `groups`) | Author vs viewer classification of Power BI Pro holders over the configured reporting period, capped at 27 days (one day inside Microsoft's 28-day retention), plus workspace-to-capacity mapping and each viewed report's semantic-model placement for the Free-viewer rule, the per-user role, event count, last-activity date and client list carried on the report, shared-capacity activity by accounts holding no Power BI license, and whether a Premium Per User holder's recorded activity touched a Premium Per User workspace, for Premium Per User right-sizing |
 | Cloud PC Provisioning | Graph v1.0 | Provisioned Windows 365 Cloud PCs per user |
 | Cloud PC Usage Reports | Graph Beta | Remote connection hours over the report's own recent window (aggregated; not scoped by -ReportPeriod) |
 | Assigned Licenses | Graph v1.0 | SKU IDs and disabled plans per user |
@@ -383,7 +383,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 30 Pester test files, 6,729 tests
+tests/                                   # 30 Pester test files, 6,791 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -446,8 +446,37 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.203** -- latest change below; the full history (208 entries) is in
+Current: **v0.9.204** -- latest change below; the full history (209 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
+
+### v0.9.204 -- Free-viewer candidates are checked down to the data model, and the tenant row prices the capacity trade
+
+- **A viewed report's own data model is now checked, not just the report.** Microsoft
+  requires both a report and its data model to sit on Fabric F64+ or Premium P capacity
+  before a view-only account can move to the free license. The Power BI activity log now
+  resolves the data model behind each viewed report, and the workspace inventory says where
+  each model lives. Where every model behind an account's viewed reports is confirmed on
+  qualifying capacity, and the workspace inventory itself was read in full, the free-viewer
+  finding moves from Medium to High confidence; the booked saving does not change.
+- **A model on the wrong capacity keeps the seat in use, and names which workspace.** When a
+  viewed report's data model sits in a shared-capacity or Premium Per User workspace, the
+  account cannot move to the free license, and the card names the model's own workspace as
+  the reason, separately from a report that fails the same test on its own workspace.
+- **What the audit cannot trace to a model stays a Medium hedge, and is counted.** A
+  dashboard view records no data model at all, and a model the workspace inventory cannot
+  place is the same kind of gap; both keep the finding at Medium confidence, and the card
+  states how many such items it found.
+- **The tenant-level row for seats stuck on shared capacity now prices the trade.** Alongside
+  the seat count, it states the Power BI Pro spend those seats represent and, on a tenant
+  that owns no qualifying capacity of its own, the smallest capacity that would qualify them
+  for the free license and the seat count at which that capacity would pay for itself; a
+  tenant that already owns qualifying capacity is told to move the content there instead.
+  This row stays count-only -- no per-user saving moves.
+- **The price list gained Microsoft Fabric F64 capacity, priced two ways** -- pay-as-you-go
+  and a one- or three-year reservation, both West Europe EUR list estimates read from
+  Microsoft's published Fabric pricing.
+- **Test coverage**: gated on 6791 tests across 30 Pester containers, measured
+  against the 6729 passing on the previous release.
 
 ### v0.9.203 -- Premium Per User seats are right-sized from the Power BI activity log
 

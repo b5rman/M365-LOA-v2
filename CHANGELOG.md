@@ -1,10 +1,39 @@
 # Changelog
 
-Current: **v0.9.203**
+Current: **v0.9.204**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.204 -- Free-viewer candidates are checked down to the data model, and the tenant row prices the capacity trade
+
+- **A viewed report's own data model is now checked, not just the report.** Microsoft
+  requires both a report and its data model to sit on Fabric F64+ or Premium P capacity
+  before a view-only account can move to the free license. The Power BI activity log now
+  resolves the data model behind each viewed report, and the workspace inventory says where
+  each model lives. Where every model behind an account's viewed reports is confirmed on
+  qualifying capacity, and the workspace inventory itself was read in full, the free-viewer
+  finding moves from Medium to High confidence; the booked saving does not change.
+- **A model on the wrong capacity keeps the seat in use, and names which workspace.** When a
+  viewed report's data model sits in a shared-capacity or Premium Per User workspace, the
+  account cannot move to the free license, and the card names the model's own workspace as
+  the reason, separately from a report that fails the same test on its own workspace.
+- **What the audit cannot trace to a model stays a Medium hedge, and is counted.** A
+  dashboard view records no data model at all, and a model the workspace inventory cannot
+  place is the same kind of gap; both keep the finding at Medium confidence, and the card
+  states how many such items it found.
+- **The tenant-level row for seats stuck on shared capacity now prices the trade.** Alongside
+  the seat count, it states the Power BI Pro spend those seats represent and, on a tenant
+  that owns no qualifying capacity of its own, the smallest capacity that would qualify them
+  for the free license and the seat count at which that capacity would pay for itself; a
+  tenant that already owns qualifying capacity is told to move the content there instead.
+  This row stays count-only -- no per-user saving moves.
+- **The price list gained Microsoft Fabric F64 capacity, priced two ways** -- pay-as-you-go
+  and a one- or three-year reservation, both West Europe EUR list estimates read from
+  Microsoft's published Fabric pricing.
+- **Test coverage**: gated on 6791 tests across 30 Pester containers, measured
+  against the 6729 passing on the previous release.
 
 ### v0.9.203 -- Premium Per User seats are right-sized from the Power BI activity log
 
