@@ -2308,16 +2308,23 @@ Describe 'B3 -- Duplicate / Shared Mailbox / Non-Human Premium / Teams Phone / A
         $qwNh.Count | Should -Be 1
     }
 
-    It 'The COST ANALYSIS Shared-mailbox line and its Total identified waste stay primary-partition (a slice is never read into a total)' {
+    It 'The COST ANALYSIS Shared-mailbox lines and their Total identified waste stay primary-partition (a slice is never read into a total)' {
         $txtPath = Export-OptimizationSummaryText -UserRows $script:b3Rows -SummaryRows $script:b3Sum `
             -OutputFolder $TestDrive -Timestamp 'B3COST'
         $lines = Get-Content $txtPath
         $costLine = @($lines | Where-Object { $_ -match 'Shared mailbox \(no license needed\)\s*:' }) | Select-Object -First 1
+        $dgLine   = @($lines | Where-Object { $_ -match 'Shared mailbox on a premium suite \(downgrade\)\s*:' }) | Select-Object -First 1
         $totalLine = @($lines | Where-Object { $_ -match 'Total identified waste' }) | Select-Object -First 1
         $costLine | Should -Not -BeNullOrEmpty
-        # anna 146.40 + personal 146.40 + smx 104 = 396.80 whole-row over the 'Shared Mailbox' primary
-        $costLine  | Should -Match '396[.,]80'
-        $costLine  | Should -Match '\(3 flagged\)'
+        $dgLine   | Should -Not -BeNullOrEmpty
+        # B10: the one 'Shared Mailbox' primary partition (anna 146.40 + personal 146.40 +
+        # smx 104 = 396.80 whole-row) now renders as two labels -- smx on the removal line,
+        # the two NON_HUMAN_PREMIUM carriers on the downgrade line -- each still whole-row.
+        $costLine  | Should -Match '104[.,]00'
+        $costLine  | Should -Match '\(1 flagged\)'
+        $costLine  | Should -Not -Match '396[.,]80' -Because 'the pre-B10 line put the two downgrades under a no-license-needed label'
+        $dgLine    | Should -Match '292[.,]80'
+        $dgLine    | Should -Match '\(2 flagged\)'
         # dorm 400 + shared-mailbox category 396.80 = 796.80 (no dormant/disabled/no-activity/shelfware/copilot rows)
         $totalLine | Should -Match '796[.,]80'
     }
@@ -2363,6 +2370,168 @@ Describe 'B3 -- Duplicate / Shared Mailbox / Non-Human Premium / Teams Phone / A
             [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]0) -Because "$like -- an empty column 98 is a measured answer"
             $row.Users | Should -Be 1 -Because "$like -- the user still carries the tag"
         }
+    }
+}
+
+# ================================================================
+# B10 (run 20260903_100239) -- the COST ANALYSIS shared-mailbox line splits by tag
+# ================================================================
+# "Shared mailbox (no license needed): EUR X (N flagged)" summed whole-row savings over the
+# PRIMARY category 'Shared Mailbox'. On the reference run that read 292,80 (2) for two
+# RETAINED mailboxes whose money is 025's Business Premium -> Exchange Online Plan 2
+# downgrade (SHARED_MAILBOX_RETAIN; NON_HUMAN_PREMIUM), while the B3-fixed TIER 1 row read
+# 0,00. The money is real and feeds "Total identified waste", so the fix splits the LABEL
+# over the same partition: rows without NON_HUMAN_PREMIUM stay on the removal line, rows with
+# it move to "Shared mailbox on a premium suite (downgrade)"; both halves are whole-row money
+# (never a column-98 slice -- this block feeds a summed total) and add back to the category
+# sum by construction. Every fixture below carries a column-98 slice that DIFFERS from the
+# whole-row figure, so a slice-reading mutant prints a different number on the line AND
+# moves the total.
+
+Describe 'B10 -- the COST ANALYSIS shared-mailbox line splits by tag, same total' {
+
+    BeforeAll {
+        function script:Get-B10Lines {
+            param([array]$Rows, [string]$Stamp)
+            $sum = Build-ExecutiveSummary -UserRows $Rows -SkuInventoryData @{}
+            $txtPath = Export-OptimizationSummaryText -UserRows $Rows -SummaryRows $sum -OutputFolder $TestDrive -Timestamp $Stamp
+            $lines = Get-Content $txtPath
+            @{
+                Remove    = @($lines | Where-Object { $_ -match 'Shared mailbox \(no license needed\)\s*:' })
+                Downgrade = @($lines | Where-Object { $_ -match 'Shared mailbox on a premium suite \(downgrade\)\s*:' })
+                Total     = @($lines | Where-Object { $_ -match 'Total identified waste' })
+                # Only the COST ANALYSIS 'Identified waste' block: TIER 1 and the ACCOUNT flags
+                # carry their own 'Shared mailbox' lines (different labels, different bases).
+                Cost      = @($lines | Where-Object { $_ -match 'Shared mailbox' } |
+                    Where-Object { $i = [array]::IndexOf($lines, $_); $i -gt [array]::IndexOf($lines, ($lines | Where-Object { $_ -match 'Identified waste \(annual\):' } | Select-Object -First 1)) -and $i -lt [array]::IndexOf($lines, ($lines | Where-Object { $_ -match 'Total identified waste' } | Select-Object -First 1)) })
+            }
+        }
+        # First money token on a line as a decimal, culture-proof for figures under 1000
+        # (N2 renders '146.40' or '146,40'; every fixture stays under the thousands separator).
+        function script:Get-B10Amount {
+            param([string]$Line)
+            $m = [regex]::Match($Line, '(\d+)[.,](\d{2})')
+            $m.Success | Should -BeTrue -Because "a money line must carry an amount: '$Line'"
+            [decimal]$m.Groups[1].Value + ([decimal]$m.Groups[2].Value / 100)
+        }
+        # (a) one plain removable shared mailbox + one RETAIN/NON_HUMAN_PREMIUM downgrade + a
+        # Dormant control so the total has a non-shared-mailbox member. The downgrade row's
+        # slices (100.00 + 46.40) deliberately do NOT equal its whole-row 146.40 on any single tag.
+        $script:b10RowsA = @(
+            (New-MockUserRow -UPN 'plain@c.com' -AnnualCost 120 -Savings 120 -Category 'Shared Mailbox' -MailboxType 'SharedMailbox' `
+                -Tags 'SHARED_MAILBOX' -Breakdown 'SHARED_MAILBOX=120.00')
+            (New-MockUserRow -UPN 'retain@c.com' -AnnualCost 195.36 -Savings 146.40 -Category 'Shared Mailbox' -MailboxType 'SharedMailbox' `
+                -Tags 'SHARED_MAILBOX_RETAIN; NON_HUMAN_PREMIUM' -Breakdown 'NON_HUMAN_PREMIUM=100.00;PBI_SHELFWARE=46.40')
+            (New-MockUserRow -UPN 'dorm@c.com' -AnnualCost 400 -Savings 400 -Category 'Dormant' -Tags 'DORMANT' -Breakdown 'DORMANT=400.00')
+        )
+        # (b) the reference-run shape: two RETAIN + NON_HUMAN_PREMIUM rows, no removable one.
+        $script:b10RowsB = @(
+            (New-MockUserRow -UPN 'anna@c.com' -AnnualCost 195.36 -Savings 146.40 -Category 'Shared Mailbox' -MailboxType 'SharedMailbox' `
+                -Tags 'SHARED_MAILBOX_RETAIN; NON_HUMAN_PREMIUM' -Breakdown 'NON_HUMAN_PREMIUM=100.00;PBI_SHELFWARE=46.40')
+            (New-MockUserRow -UPN 'personal@c.com' -AnnualCost 195.36 -Savings 146.40 -Category 'Shared Mailbox' -MailboxType 'SharedMailbox' `
+                -Tags 'SHARED_MAILBOX_RETAIN; NON_HUMAN_PREMIUM' -Breakdown 'NON_HUMAN_PREMIUM=100.00;PBI_SHELFWARE=46.40')
+            (New-MockUserRow -UPN 'dorm@c.com' -AnnualCost 400 -Savings 400 -Category 'Dormant' -Tags 'DORMANT' -Breakdown 'DORMANT=400.00')
+        )
+        $script:b10A = Get-B10Lines -Rows $script:b10RowsA -Stamp 'B10A'
+        $script:b10B = Get-B10Lines -Rows $script:b10RowsB -Stamp 'B10B'
+    }
+
+    It '(a) a plain SHARED_MAILBOX row stays on the removal line and a NON_HUMAN_PREMIUM carrier moves to the downgrade line, both whole-row' {
+        $script:b10A.Remove.Count    | Should -Be 1
+        $script:b10A.Downgrade.Count | Should -Be 1
+        $script:b10A.Remove[0]    | Should -Match '120[.,]00'
+        $script:b10A.Remove[0]    | Should -Match '\(1 flagged\)'
+        $script:b10A.Downgrade[0] | Should -Match '146[.,]40' -Because 'whole-row money, not the 100.00 NON_HUMAN_PREMIUM slice'
+        $script:b10A.Downgrade[0] | Should -Match '\(1 flagged\)'
+        $script:b10A.Downgrade[0] | Should -Not -Match '100[.,]00'
+    }
+
+    It '(a) the two lines add back to the category sum, and Total identified waste is the pre-split figure derived from the fixture' {
+        # Derived by hand from the fixture, never captured from the previous code:
+        #   category 'Shared Mailbox' whole-row = 120 + 146.40 = 266.40
+        #   total = 266.40 + Dormant 400 = 666.40 (no disabled/no-activity/shelfware/copilot rows)
+        $remove    = Get-B10Amount $script:b10A.Remove[0]
+        $downgrade = Get-B10Amount $script:b10A.Downgrade[0]
+        ($remove + $downgrade) | Should -Be ([decimal]266.40)
+        $script:b10A.Total.Count | Should -Be 1
+        (Get-B10Amount $script:b10A.Total[0]) | Should -Be ([decimal]666.40)
+        (Get-B10Amount $script:b10A.Total[0]) | Should -Be ($remove + $downgrade + 400) -Because 'the split moved the label, not the money'
+    }
+
+    It '(b) the reference-run shape prints a measured 0 (0 flagged) on the removal line and 292.80 (2 flagged) on the downgrade line' {
+        $script:b10B.Remove.Count    | Should -Be 1
+        $script:b10B.Downgrade.Count | Should -Be 1
+        $script:b10B.Remove[0]    | Should -Match '\b0[.,]00'
+        $script:b10B.Remove[0]    | Should -Match '\(0 flagged\)'
+        $script:b10B.Remove[0]    | Should -Not -Match '292[.,]80' -Because 'the pre-B10 line put both downgrades under "no license needed"'
+        $script:b10B.Downgrade[0] | Should -Match '292[.,]80'
+        $script:b10B.Downgrade[0] | Should -Match '\(2 flagged\)'
+        $script:b10B.Downgrade[0] | Should -Not -Match '200[.,]00' -Because 'a column-98 slice read (2 x 100.00) must never enter this block'
+    }
+
+    It '(b) Total identified waste is unchanged by the split (whole-row 292.80 + Dormant 400)' {
+        (Get-B10Amount $script:b10B.Total[0]) | Should -Be ([decimal]692.80)
+        (Get-B10Amount $script:b10B.Total[0]) | Should -Not -Be ([decimal]600) -Because 'a slice-summed shared-mailbox figure (200) would move the total'
+    }
+
+    It '(c) a trimmed CSV without the All Tags column keeps the single pre-B10 line and omits the downgrade line' {
+        $trimmed = @($script:b10RowsA | Select-Object -ExcludeProperty 'All Tags')
+        @($trimmed | Where-Object { $_.PSObject.Properties['All Tags'] }).Count | Should -Be 0 -Because 'the fixture must really lack the column'
+        $r = Get-B10Lines -Rows $trimmed -Stamp 'B10C'
+        $r.Remove.Count    | Should -Be 1
+        $r.Downgrade.Count | Should -Be 0 -Because 'with no tag to split on, nothing can be attributed to the downgrade label -- the line is omitted, not printed as 0'
+        $r.Remove[0] | Should -Match '266[.,]40'
+        $r.Remove[0] | Should -Match '\(2 flagged\)'
+        (Get-B10Amount $r.Total[0]) | Should -Be ([decimal]666.40)
+    }
+
+    It 'CONTROL: with All Tags present but no NON_HUMAN_PREMIUM carrier the downgrade line is omitted and the removal line is the whole category' {
+        $rows = @(
+            (New-MockUserRow -UPN 'p1@c.com' -AnnualCost 120 -Savings 120 -Category 'Shared Mailbox' -MailboxType 'SharedMailbox' -Tags 'SHARED_MAILBOX' -Breakdown 'SHARED_MAILBOX=120.00')
+            (New-MockUserRow -UPN 'p2@c.com' -AnnualCost 104 -Savings 0 -Category 'Shared Mailbox' -MailboxType 'SharedMailbox' -Tags 'SHARED_MAILBOX_HOLD' -Breakdown '')
+        )
+        $r = Get-B10Lines -Rows $rows -Stamp 'B10CTRL'
+        $r.Downgrade.Count | Should -Be 0
+        $r.Remove.Count    | Should -Be 1
+        $r.Remove[0] | Should -Match '120[.,]00'
+        $r.Remove[0] | Should -Match '\(2 flagged\)' -Because 'the removal line keeps the pre-B10 primary-category count, a HOLD carrier included'
+    }
+
+    It 'the split is over the PRIMARY partition only: a NON_HUMAN_PREMIUM carrier on another primary enters neither line nor the total' {
+        # 025 can win primary on its own (no 020 card) -- that row belongs to the Non-Human
+        # Premium exec row, not to this block, exactly as before the split.
+        $rows = $script:b10RowsA + @(
+            (New-MockUserRow -UPN 'room@c.com' -AnnualCost 195.36 -Savings 146.40 -Category 'Non-Human Account Review' -MailboxType 'RoomMailbox' `
+                -Tags 'NON_HUMAN_PREMIUM' -Breakdown 'NON_HUMAN_PREMIUM=146.40')
+        )
+        $r = Get-B10Lines -Rows $rows -Stamp 'B10PART'
+        $r.Downgrade[0] | Should -Match '\(1 flagged\)'
+        (Get-B10Amount $r.Downgrade[0]) | Should -Be ([decimal]146.40)
+        (Get-B10Amount $r.Total[0]) | Should -Be ([decimal]666.40) -Because 'the room row was never in the Shared Mailbox category sum'
+    }
+
+    It 'the tag read uses the file''s split idiom: separator spacing and a mid-list position do not change the attribution' {
+        $rows = @(
+            (New-MockUserRow -UPN 'sp@c.com' -AnnualCost 195.36 -Savings 146.40 -Category 'Shared Mailbox' -MailboxType 'SharedMailbox' `
+                -Tags 'SHARED_MAILBOX_RETAIN;NON_HUMAN_PREMIUM ;STORAGE_WARNING' -Breakdown 'NON_HUMAN_PREMIUM=100.00;PBI_SHELFWARE=46.40')
+            (New-MockUserRow -UPN 'near@c.com' -AnnualCost 120 -Savings 120 -Category 'Shared Mailbox' -MailboxType 'SharedMailbox' `
+                -Tags 'SHARED_MAILBOX; NON_HUMAN_PREMIUM_X' -Breakdown 'SHARED_MAILBOX=120.00')
+        )
+        $r = Get-B10Lines -Rows $rows -Stamp 'B10SPLIT'
+        $r.Downgrade.Count | Should -Be 1
+        $r.Downgrade[0] | Should -Match '\(1 flagged\)' -Because 'a whole-token match: NON_HUMAN_PREMIUM_X is not the tag'
+        (Get-B10Amount $r.Downgrade[0]) | Should -Be ([decimal]146.40)
+        $r.Remove[0] | Should -Match '\(1 flagged\)'
+        (Get-B10Amount $r.Remove[0]) | Should -Be ([decimal]120)
+    }
+
+    It 'the removal line renders before the downgrade line inside the Identified waste block, and keeps its pre-B10 padding' {
+        $cost = $script:b10A.Cost
+        $cost.Count | Should -Be 2
+        $cost[0] | Should -Match 'no license needed'
+        $cost[1] | Should -Match 'premium suite \(downgrade\)'
+        # The removal line keeps its pre-B10 padding (colon at the block's shared column).
+        $cost[0] | Should -Match '^    Shared mailbox \(no license needed\)     : '
     }
 }
 

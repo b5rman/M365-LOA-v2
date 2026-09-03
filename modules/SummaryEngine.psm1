@@ -1370,6 +1370,32 @@ function Export-OptimizationSummaryText {
     $copilotAtRiskSav = & $catSavings "Copilot At Risk"
     $sharedMbxSav    = & $catSavings "Shared Mailbox"
     $duplicateSav    = & $tagSliceSavings @('DUPLICATE','DUPLICATE_REVIEW')
+    # B10 (run 20260903_100239): the COST ANALYSIS shared-mailbox line splits by tag over the
+    # SAME primary partition $sharedMbxSav/$sharedMbxCat already sum. A 'Shared Mailbox'
+    # primary whose 'All Tags' carries NON_HUMAN_PREMIUM is a RETAINED mailbox (020 keeps the
+    # licence) whose money is 025's premium-suite -> Exchange Online Plan 2 downgrade -- on
+    # that run two such rows printed 292,80 under a "no license needed" label while the
+    # (B3-fixed) TIER 1 row read 0,00. Whole-row money on BOTH halves, never a column-98
+    # slice (this block feeds the summed "Total identified waste"). $sharedMbxSav stays the
+    # category sum BY CONSTRUCTION: the downgrade half is measured over the partition and the
+    # removal half is the remainder, so the two halves always add back to it. A trimmed CSV
+    # without 'All Tags' has no tag to split on, so every row stays on the removal line.
+    $hasNonHumanPremiumTag = {
+        param($row)
+        if (-not $row.PSObject.Properties['All Tags']) { return $false }
+        foreach ($t in ("$($row.'All Tags')" -split ';\s*')) {
+            if ($t.Trim() -eq 'NON_HUMAN_PREMIUM') { return $true }
+        }
+        $false
+    }
+    $sharedMbxDowngradeRows = @($UserRows | Where-Object {
+        $_.'Assessment Category' -eq 'Shared Mailbox' -and (& $hasNonHumanPremiumTag $_)
+    })
+    $sharedMbxDowngradeCat = $sharedMbxDowngradeRows.Count
+    $sharedMbxDowngradeSav = ($sharedMbxDowngradeRows | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
+    $sharedMbxDowngradeSav = if (-not $sharedMbxDowngradeSav) { 0 } else { [math]::Round($sharedMbxDowngradeSav, 2) }
+    $sharedMbxRemoveCat    = $sharedMbxCat - $sharedMbxDowngradeCat
+    $sharedMbxRemoveSav    = [math]::Round($sharedMbxSav - $sharedMbxDowngradeSav, 2)
     # B3: the TIER 1 "Shared mailbox (no license needed <50 GB)" line is the .txt twin of
     # the exec-CSV row and reads the REMOVABLE finding only (SHARED_MAILBOX carriers minus
     # RETAIN/HOLD carriers, SHARED_MAILBOX slice). $sharedMbxCat/$sharedMbxSav above stay
@@ -1938,8 +1964,16 @@ function Export-OptimizationSummaryText {
     }
     [void]$sb.AppendLine("    Copilot reclaim (zero usage/readiness) : $E$($copilotReclaimSav.ToString('N2'))  ($copilotReclaim users)")
     [void]$sb.AppendLine("    Copilot at risk (zero usage, active)   : $E$($copilotAtRiskSav.ToString('N2'))  ($copilotAtRisk users)  [advisory -- not in subtotal]")
-    [void]$sb.AppendLine("    Shared mailbox (no license needed)     : $E$($sharedMbxSav.ToString('N2'))  ($sharedMbxCat flagged)")
+    # B10: two lines over the one 'Shared Mailbox' primary partition (see the derivation
+    # above). The removal line always renders (it IS the pre-B10 line for a run with no
+    # NON_HUMAN_PREMIUM carrier); the downgrade line renders only when that finding exists,
+    # so a run or a trimmed CSV without one reads exactly as before.
+    [void]$sb.AppendLine("    Shared mailbox (no license needed)     : $E$($sharedMbxRemoveSav.ToString('N2'))  ($sharedMbxRemoveCat flagged)")
+    if ($sharedMbxDowngradeCat -gt 0) {
+        [void]$sb.AppendLine("    Shared mailbox on a premium suite (downgrade) : $E$($sharedMbxDowngradeSav.ToString('N2'))  ($sharedMbxDowngradeCat flagged)")
+    }
     [void]$sb.AppendLine("    ----------------------------------------")
+    # $sharedMbxSav (the whole category) stays in the total -- B10 split the LABEL, not the money.
     $totalIdentifiedWaste = [math]::Round($dormantSav + $disabledSav + $noActivitySav + $shelfwareSav + $copilotReclaimSav + $sharedMbxSav, 2)
     [void]$sb.AppendLine("    Total identified waste    : $E$($totalIdentifiedWaste.ToString('N2'))/yr (excl. duplicate coverage)")
     [void]$sb.AppendLine("")
