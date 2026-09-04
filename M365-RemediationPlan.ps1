@@ -2388,6 +2388,18 @@ function pbiActivitySection(u) {
   var role = (u && u.PbiRole != null) ? String(u.PbiRole) : '';
   if (!role || role === 'Unmeasured') return '';
   var ev      = (u && u.PbiEvents != null) ? String(u.PbiEvents) : '';
+  // Spec D item D3, hand-mirrored from the heatmap's copy (this pair is deliberately NOT in
+  // the byte-identity KEEP-IN-SYNC set -- see the block comment above). A MEASURED ABSENCE
+  // ON AN ACCOUNT THAT HOLDS NO POWER BI ENTITLEMENT IS NOT EVIDENCE FOR ANYTHING: it is
+  // what every non-holder in the tenant looks like, and the block exists as evidence for
+  // the Power BI scenarios, all of which are about Pro/PPU holders.
+  //
+  // ONLY the conjunction hides: a determined 'No' AND a measured zero. 'Unknown' (an
+  // uncatalogued SKU) and '' (an export predating CSV column 104) KEEP the block -- never
+  // hide on something unmeasured, the same rule the 'Unmeasured' return above enforces on
+  // the activity axis. Any recorded event keeps it too.
+  var ent = (u && u.PbiEntitlement != null) ? String(u.PbiEntitlement) : '';
+  if (role === 'None' && ev === '0' && ent === 'No') { return ''; }
   var iso     = (u && u.PbiLast != null) ? String(u.PbiLast) : '';
   var clients = (u && u.PbiClients != null) ? String(u.PbiClients) : '';
   var dm = /^(\d{4}-\d{2}-\d{2})/.exec(iso);

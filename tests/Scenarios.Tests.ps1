@@ -44572,7 +44572,13 @@ Describe 'Wave 4 / BF-096 -- 025 downgrades a RETAINED shared mailbox to the pla
         $script:w4s020 = $script:allScenarios | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
         $script:w4s025 = $script:allScenarios | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
         $script:w4Tenant = New-TestTenantContext
-        $script:w4RetainSentence = 'a license stays on the account'
+        # REBASELINED by spec D item D2 (2026-09-03). BF-096's contract is unchanged -- the
+        # card must still say plainly that a license stays rather than reading as a reclaim.
+        # Only the wording moved: the sentence that carried it ("... rather than a reclaim --
+        # a license stays on the account") also restated the cause and the Plan 2 option that
+        # the sibling 020 card on the same row states first, so D2 collapsed it to one
+        # pointer sentence. This needle is the surviving half of the same claim.
+        $script:w4RetainSentence = 'keeps a license on the mailbox'
 
         function script:New-W4SharedCtx {
             param([string[]]$SkuList = @('SPE_E3'), $SizeMB = 60000)
@@ -55031,11 +55037,15 @@ Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/
             $rec | Should -Not -BeNullOrEmpty
             $m = & $script:s6Measure $rec.Text
             $m.MaxBodyWords | Should -BeLessOrEqual 40 -Because "longest was $($m.MaxBodyWords) words: $($m.Longest)"
-            # SEEDED CEILING: the three-sentence core plus four INDEPENDENT disclosures (the
-            # whole-account assumption, the retained-licence finding, which licence that
-            # assessment names, and the unverified-hold hedge) and the money line. Nothing
-            # here restates anything else, so the reduction this PR owns is money-LAST.
-            $m.BodySentences | Should -BeLessOrEqual 8 -Because "body bullets were $($m.BodySentences): $($m.Longest)"
+            # SEEDED CEILING, LOWERED 8 -> 6 by spec D item D2 (2026-09-03). The claim above
+            # it -- "nothing here restates anything else" -- was wrong on the RETAIN shape,
+            # which this fixture is: two of the disclosures (the retained-licence finding and
+            # which licence that assessment names) restated the sibling 020 card on the same
+            # row. D2 collapsed them into one pointer sentence, so the shape is now the
+            # two-sentence lead plus the whole-account assumption, the pointer, the
+            # unverified-hold hedge and the money line. SHRINK-ONLY, like the ratchet's own
+            # allowlist: this number may go down again, never up.
+            $m.BodySentences | Should -BeLessOrEqual 6 -Because "body bullets were $($m.BodySentences): $($m.Longest)"
             $m.Callouts | Should -BeLessOrEqual 2 -Because 'the plan budgets callouts separately, at most two'
         }
         It 'MONEY LAST: 025 puts its figure at the end of the string, after every note' {
@@ -55048,9 +55058,24 @@ Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/
             $t.TrimEnd() | Should -Match 'Potential savings: .+/yr\.$' -Because 'the money sentence must be last for the chip to be reachable at all'
         }
         It 'FACTS: 025 keeps the retained-licence disclosure, the whole-account assumption and the hold hedge' {
+            # REBASELINED by spec D item D2 (2026-09-03). The retained-licence FACT is still
+            # pinned; its two old needles ('cannot be removed' / 'a license stays on the
+            # account') came from a pair of sentences that also restated the cause and the
+            # Plan 2 option already stated by the sibling 020 card on this same row. D2
+            # collapsed them into one pointer sentence, so the needle follows the wording.
+            # The other two facts are untouched and are pinned verbatim as before.
             $t = (Get-S6Rec025).Text
-            $t | Should -Match 'cannot be removed'
-            $t | Should -Match 'a license stays on the account'
+            $t | Should -Match 'The retain assessment on this row keeps a license on the mailbox'
+            $t | Should -Match 'rather than a reclaim'
+            # PINNED ON THE SHIPPED PRICED SENTENCE, not on substrings the OLD prescriptive
+            # wording also satisfied. "so this is a switch to Exchange Online Plan 2 (EUR x/mo)
+            # rather than a reclaim" matches both needles above just as well, so the advisory
+            # rewording was pinned ONLY on the unpriced arm -- which is unreachable while
+            # EXCHANGEENTERPRISE carries a price. MUTATION: revert the priced sentence to the
+            # old wording and the three assertions below fail.
+            $t | Should -Match 'so consider Exchange Online Plan 2 \('
+            $t | Should -Match 'as a switch rather than a reclaim'
+            $t | Should -Not -Match 'this is a switch to' -Because 'the prescriptive form must not come back'
             $t | Should -Match "assumes the account's other priced license"
             $t | Should -Match 'Litigation hold status could not be verified'
         }
@@ -55420,12 +55445,31 @@ Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/
         It '025 NON_HUMAN_PREMIUM: the whole-account disclosure names its referent instead of pointing at a sentence' {
             # PR S6 moved the money sentence to the END, which put this disclosure BEFORE
             # it -- so the positional "This figure" now pointed at the wrong sentence.
+            #
+            # REBASELINED by spec D item D2 (2026-09-03). The CONTRACT is unchanged: the
+            # disclosure names its referent and starts its own rendered bullet. Only the
+            # sentence in FRONT of it moved -- this fixture is the RETAIN shape, where D2
+            # dropped the "consider switching ... instead." sentence (the sibling 020 card on
+            # the same row states that option first), so the disclosure now follows the lead.
+            # Asserting the terminal period generically, plus BOTH shapes' actual predecessor,
+            # keeps the real check (no glue) without pinning which sentence precedes it.
             $t = (Get-S6Rec025).Text
             $t | Should -Match 'The savings figure assumes'
             $t | Should -Not -Match 'This figure assumes' `
                 -Because 'a positional referent is wrong once the disclosure precedes the money sentence'
-            $t | Should -Match 'instead\.\s+The savings figure assumes' `
+            $t | Should -Match '\.\s+The savings figure assumes' `
                 -Because 'it must still start its own sentence, not glue onto the one before it'
+            $t | Should -Match 'productivity suites\.\s+The savings figure assumes' `
+                -Because 'on the retain shape the lead is what precedes it, D2 having dropped the option sentence'
+            # ... and the NON-retain shape still has "instead." in front of it, so the
+            # rebaseline above is not hiding a lost boundary on the other shape.
+            $solo = @(Invoke-Scenarios -Scenarios @($script:s6s025) `
+                -Context (& { $c = New-BaseUserContext
+                              $c.SkuList = @('SPE_E3', 'VISIOCLIENT')
+                              $c.IsSharedMailbox = $true; $c.MailboxType = 'SharedMailbox'
+                              $c.MailboxLocation = 'Cloud'; $c.MailboxSizeMB = 60000
+                              $c }) -TenantContext (New-TestTenantContext))[0]
+            $solo.Text | Should -Match 'instead\.\s+The savings figure assumes'
         }
     }
 
@@ -59935,21 +59979,41 @@ Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
             $r = $results | Select-Object -First 1
             $r.Text | Should -Match 'If a license is needed \(>50 GB or archive\),'
         }
-        It 'Retain note names the exact cause, not the or-disjunction (archive shape)' {
+        # REBASELINED by spec D item D2 (owner read of a v0.9.207 card, 2026-09-03). SIG-66's
+        # subject was "name the exact cause, not the or-disjunction" -- and it did. D2's owner
+        # finding is that naming the cause AT ALL on the retain shape restates the sibling 020
+        # card on the same row, which states it first and in full. So the cause phrase is gone
+        # from this shape entirely; the -Not pins below now cover BOTH the or-disjunction
+        # SIG-66 removed and the exact-cause wording it introduced. SIG-66's derivation
+        # survives in the scenario for the one thing still keyed on the cause (whether 020's
+        # arm names a cheaper second license), which the archive/over-50 split below pins.
+        It 'Retain shape does not restate the cause 020 already states (archive shape)' {
             $ctx = New-Sw1025Ctx; $ctx.MailboxSizeMB = 620.6; $ctx.ArchiveStatus = 'Active'
             $stub = New-B2wClaim -Tag 'SHARED_MAILBOX_RETAIN' -Sku 'SPE_E3' -Savings 0
             $results = Invoke-Scenarios -Scenarios (@($stub) + $script:sw1s025) -Context $ctx -TenantContext (New-TestTenantContext)
             $r = $results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' } | Select-Object -First 1
             $r | Should -Not -BeNullOrEmpty
-            $r.Text | Should -Match 'cannot be removed \(it has an active in-place archive\)'
+            $r.Text | Should -Not -Match 'cannot be removed'
+            $r.Text | Should -Not -Match 'active in-place archive'
             $r.Text | Should -Not -Match 'mailbox size, or an active in-place archive'
+            # ... and the pointer that replaces it, plus the cheaper option 020's ARCHIVE arm
+            # names (which is why this shape and the over-50 one below must differ).
+            $r.Text | Should -Match 'The retain assessment on this row keeps a license on the mailbox'
+            $r.Text | Should -Match 'Plan 1 \+ Archiving combination that assessment names would save slightly more'
         }
-        It 'Retain note names the size cause with 020''s precedence when the mailbox is over 50 GB' {
+        It 'Retain shape does not restate the size cause either, and names no cheaper option (over 50 GB)' {
+            # 020's over-50 arm names Exchange Online Plan 2 or an E3/E5 suite -- both at or
+            # above Plan 2 -- so there is nothing cheaper to point at. 020's own precedence
+            # (it returns on -ge 51200 before it reads the archive) is what this shape mirrors,
+            # which is why ArchiveStatus is Active here and the Plan 1 sentence must still be absent.
             $ctx = New-Sw1025Ctx; $ctx.MailboxSizeMB = 60000; $ctx.ArchiveStatus = 'Active'
             $stub = New-B2wClaim -Tag 'SHARED_MAILBOX_RETAIN' -Sku 'SPE_E3' -Savings 0
             $results = Invoke-Scenarios -Scenarios (@($stub) + $script:sw1s025) -Context $ctx -TenantContext (New-TestTenantContext)
             $r = $results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' } | Select-Object -First 1
-            $r.Text | Should -Match 'cannot be removed \(it is over 50 GB\)'
+            $r.Text | Should -Not -Match 'cannot be removed'
+            $r.Text | Should -Not -Match 'over 50 GB'
+            $r.Text | Should -Match 'The retain assessment on this row keeps a license on the mailbox'
+            $r.Text | Should -Not -Match 'Plan 1 \+ Archiving'
         }
     }
 
@@ -69181,6 +69245,368 @@ Describe 'Run 20260903_135829 finding 2 -- 050 releases a Cloud PC it cannot rig
 }
 
 # ============================================================
+# Spec D item D2 (owner read of a v0.9.207 card, 2026-09-03) -- 025 stops restating the
+# 020 retain card that sits beside it on the same row.
+#
+# The card the owner read was a shared mailbox on Business Premium with an active in-place
+# archive. Two assessments landed on the row: 020's SHARED_MAILBOX_RETAIN (under 50 GB,
+# active archive, removing the license disables it, consider Plan 2 or Plan 1 + Archiving
+# with both prices) and 025's NON_HUMAN_PREMIUM, which then said the archive fact a SECOND
+# and a THIRD time and named Plan 2 a SECOND time. Three statements of one fact and two of
+# one option, on one row.
+#
+# What 025 keeps is only what 020 cannot know: WHICH of 020's two options this card's figure
+# is priced on, and that a license therefore stays (a switch, not a reclaim). Everything
+# else defers to the card that states it first.
+#
+# CHAINED AGAINST THE REAL 020, not a stub, for both retain causes: the archive arm and the
+# over-50 arm name DIFFERENT option sets, and which of them fired is what decides whether
+# 025 may point at a cheaper alternative. A stub prior cannot express that difference, so it
+# could not tell a correct split from a coin flip.
+#
+# Rendered through the file-level renderer mirror ($script:atxRendered / $script:atxAmount /
+# $script:atxSentences), because the defect and the fix both live in what the dashboards
+# actually paint -- bullet boundaries, callout integrity and whether the figure reaches the
+# euro badge -- none of which is inferable from the source string.
+# ============================================================
+Describe 'Spec D / D2 -- 025 defers the cause and the option set to the 020 retain card' {
+    BeforeAll {
+        $script:dtwo020 = $script:allScenarios | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+        $script:dtwo025 = $script:allScenarios | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+        $script:dtwoAmount    = $script:atxAmount
+        $script:dtwoSentences = $script:atxSentences
+        $script:dtwoCallout   = $script:atxCalloutLead
+
+        # A real archive-retain / over-50-retain seat: shared mailbox, enabled, licensed with
+        # Business Premium (an Exchange-bearing premium suite, so BOTH scenarios accept it),
+        # size measured. ArchiveStatus 'Active' is what 020's archive arm gates on;
+        # HasArchiveMailbox is what 025's own cause derivation reads, so both are set.
+        function script:New-DtwoCtx {
+            param([double]$Mb = 620.6, [switch]$Archive, [string[]]$Skus = @('SPB'))
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'sharedbox@contoso.com'
+            $ctx.IsSharedMailbox = $true; $ctx.MailboxType = 'SharedMailbox'
+            $ctx.SkuList = $Skus
+            [decimal]$m = 0; foreach ($s in $Skus) { $m += Get-SkuMonthlyPrice $s }
+            $ctx.MonthlyCost = $m
+            $ctx.AnnualCost  = [math]::Round($m * 12, 2)
+            $ctx.MailboxSizeMB = $Mb
+            if ($Archive) { $ctx.ArchiveStatus = 'Active'; $ctx.HasArchiveMailbox = $true }
+            return $ctx
+        }
+        function script:Get-DtwoPair {
+            param([UserContext]$Ctx)
+            $res = @(Invoke-Scenarios -Scenarios @($script:dtwo020, $script:dtwo025) -Context $Ctx -TenantContext (New-TestTenantContext))
+            return @{
+                Retain = ($res | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_RETAIN' } | Select-Object -First 1)
+                Nhp    = ($res | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }    | Select-Object -First 1)
+            }
+        }
+        # The figure this card books, derived from the price list rather than typed in: it must
+        # not move, and a hardcoded number would go stale on the next CSP price change and be
+        # "fixed" by editing the test instead of investigating the move.
+        $script:dtwoExpectedSavings = [math]::Round(((Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE')) * 12, 2)
+        # Master's text for the three NON-retain shapes, captured before the D2 edit (the
+        # measured expected strings the spec asks for). Byte-identical is the contract: D2
+        # touches ONLY the shape where a 020 retain card is present.
+        $script:dtwoEuro  = [char]0x20AC
+        $script:dtwoLead  = 'Shared Mailbox is holding a premium user suite (Microsoft 365 Business Premium). Non-human accounts typically do not require productivity suites.'
+        $script:dtwoMoney = " Potential savings: $($script:dtwoEuro)$($script:dtwoExpectedSavings.ToString('N2'))/yr."
+        $script:dtwoExo2  = "$($script:dtwoEuro)$((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE').ToString('N2'))"
+    }
+
+    Context 'The archive cause -- 020 names a cheaper second license, so 025 may point at it' {
+        BeforeAll { $script:dtwoArch = Get-DtwoPair -Ctx (New-DtwoCtx -Mb 620.6 -Archive) }
+
+        It 'NON-VACUITY: the real 020 reached its active-archive retain arm and still carries BOTH options' {
+            $script:dtwoArch.Retain | Should -Not -BeNullOrEmpty
+            $script:dtwoArch.Retain.Savings | Should -Be 0
+            # 020 is the card that owns the cause and the option set -- unchanged by D2.
+            $script:dtwoArch.Retain.Text | Should -Match 'active in-place archive'
+            $script:dtwoArch.Retain.Text | Should -Match 'Exchange Online Plan 2'
+            $script:dtwoArch.Retain.Text | Should -Match 'Exchange Online Plan 1 \+ Archiving add-on'
+        }
+
+        It 'The 025 card restates neither the archive fact nor the "already established" preamble' {
+            $t = $script:dtwoArch.Nhp
+            $t | Should -Not -BeNullOrEmpty
+            $t.Text | Should -Not -Match 'active in-place archive' -Because '020 states the cause on the same row, first and in full'
+            $t.Text | Should -Not -Match 'already established'
+            $t.Text | Should -Not -Match 'cannot be removed'
+            $t.Text | Should -Not -Match 'assessment names as sufficient'
+        }
+
+        It 'Exactly ONE Plan 2 price reaches the 025 card' {
+            # The pre-D2 card priced Exchange Online Plan 2 in the option sentence and then
+            # described it again as "the license that assessment names as sufficient". One
+            # price, one naming of the switch target.
+            $t = $script:dtwoArch.Nhp.Text
+            ([regex]::Matches($t, [regex]::Escape($script:dtwoExo2))).Count |
+                Should -Be 1 -Because "the Plan 2 monthly price must appear once, got: $t"
+        }
+
+        It 'It says which option the figure assumes, and that a license stays -- with the cheaper option named once, unpriced' {
+            $t = $script:dtwoArch.Nhp.Text
+            $t | Should -Match 'The retain assessment on this row keeps a license on the mailbox'
+            $t | Should -Match 'rather than a reclaim'
+            # PINNED ON THE SHIPPED PRICED SENTENCE, not on substrings the OLD prescriptive
+            # wording also satisfied. "so this is a switch to Exchange Online Plan 2 (EUR x/mo)
+            # rather than a reclaim" matches both needles above just as well, so the advisory
+            # rewording was pinned ONLY on the unpriced arm -- which is unreachable while
+            # EXCHANGEENTERPRISE carries a price. MUTATION: revert the priced sentence to the
+            # old wording and the three assertions below fail.
+            $t | Should -Match 'so consider Exchange Online Plan 2 \('
+            $t | Should -Match 'as a switch rather than a reclaim'
+            $t | Should -Not -Match 'this is a switch to' -Because 'the prescriptive form must not come back'
+            $t | Should -Match 'The Plan 1 \+ Archiving combination that assessment names would save slightly more\.'
+            # ONE clause, NO second price: 020 carries both figures already, and a second
+            # figure here is the restatement this fix removes.
+            ([regex]::Matches($t, 'Plan 1 \+ Archiving')).Count | Should -Be 1
+            $t | Should -Not -Match ([regex]::Escape("$($script:dtwoEuro)$((Get-SkuMonthlyPrice 'EXCHANGESTANDARD').ToString('N2'))"))
+        }
+
+        It 'PRICE-GUARDED: the cheaper-option claim is a real price comparison, not an assertion' {
+            # "would save slightly more" is a price claim. It is made only because the list
+            # actually supports it -- so state the arithmetic the scenario relies on here,
+            # where a CSP price change that inverted it would red this test rather than ship
+            # a false claim on a customer card.
+            $exo1 = Get-SkuMonthlyPrice 'EXCHANGESTANDARD'
+            $eoa  = Get-SkuMonthlyPrice 'EXCHANGE_ARCHIVE'
+            $exo2 = Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE'
+            $exo1 | Should -BeGreaterThan 0
+            $eoa  | Should -BeGreaterThan 0
+            $exo2 | Should -BeGreaterThan 0
+            ($exo1 + $eoa) | Should -BeLessThan $exo2 -Because 'the card says the combination saves slightly more, so it must actually cost less'
+        }
+
+        It 'MONEY: the figure is unchanged, and the label still does not chip' {
+            $t = $script:dtwoArch.Nhp
+            $t.Savings | Should -Be $script:dtwoExpectedSavings
+            $t.Tier | Should -Be 2
+            $t.Confidence | Should -Be 'High'
+            # "Potential savings: EUR<n>/yr" matches none of extractAmount's six patterns --
+            # an owner decision filed at 255:766-773 and deliberately NOT changed here. If a
+            # later PR teaches the renderers this label, THIS is the assertion to revisit.
+            $a = & $script:dtwoAmount $t.Text
+            $a.Chip | Should -BeNullOrEmpty -Because 'the label convention is unchanged by D2; do not "fix" it here'
+            $t.Text.TrimEnd() | Should -Match 'Potential savings: .+/yr\.$' -Because 'money sentence LAST survives the reshape'
+        }
+
+        It 'RENDERED: five bullets, none over budget, no callout torn' {
+            $a = & $script:dtwoAmount $script:dtwoArch.Nhp.Text
+            $bullets = @(& $script:dtwoSentences $a.Body)
+            # Lead, non-human, pointer, cheaper option, money. Pre-D2 this shape rendered SIX.
+            $bullets.Count | Should -Be 5 -Because "rendered bullets were: $($bullets -join ' || ')"
+            $bullets[0] | Should -BeExactly 'Shared Mailbox is holding a premium user suite (Microsoft 365 Business Premium).'
+            $bullets[1] | Should -BeExactly 'Non-human accounts typically do not require productivity suites.'
+            $bullets[3] | Should -BeExactly 'The Plan 1 + Archiving combination that assessment names would save slightly more.'
+            $bullets[4] | Should -BeExactly ($script:dtwoMoney.Trim())
+            foreach ($b in $bullets) {
+                if ($b -imatch $script:dtwoCallout) { continue }
+                @($b -split '\s+' | Where-Object { $_ }).Count |
+                    Should -BeLessOrEqual 30 -Because "a body bullet must stay readable, got: $b"
+            }
+            # No callout in this card at all, so none can have been torn in half -- pinned
+            # rather than assumed, because a ' -- NOTE:' lead is what tears one (cleanBody
+            # turns the dash into a comma and destroys the sentence boundary).
+            $script:dtwoArch.Nhp.Text | Should -Not -Match ' -- (NOTE|CAUTION|IMPORTANT|SECURITY):'
+        }
+    }
+
+    Context 'The over-50 cause -- 020 names nothing cheaper, so 025 points at nothing' {
+        BeforeAll { $script:dtwoBig = Get-DtwoPair -Ctx (New-DtwoCtx -Mb 60000 -Archive) }
+
+        It 'NON-VACUITY: the real 020 reached its over-50 retain arm (which wins over the archive arm)' {
+            $script:dtwoBig.Retain | Should -Not -BeNullOrEmpty
+            $script:dtwoBig.Retain.Text | Should -Match 'over 50 GB'
+            $script:dtwoBig.Retain.Text | Should -Match 'Exchange Online Plan 2'
+            $script:dtwoBig.Retain.Text | Should -Not -Match 'Plan 1 \+ Archiving' -Because 'this arm names Plan 2 or an E3/E5 suite, and the split below mirrors that'
+        }
+
+        It 'The 025 card restates neither the size cause nor the preamble, and names no cheaper option' {
+            $t = $script:dtwoBig.Nhp
+            $t | Should -Not -BeNullOrEmpty
+            $t.Text | Should -Not -Match 'over 50 GB'
+            $t.Text | Should -Not -Match 'already established'
+            $t.Text | Should -Not -Match 'cannot be removed'
+            $t.Text | Should -Match 'The retain assessment on this row keeps a license on the mailbox'
+            # THE SPLIT: nothing on 020's over-50 option list prices below Plan 2, so there is
+            # nothing to point at. Mutation: drop the -not $retainOverFifty025 guard in the
+            # scenario and this reds while the archive Context above stays green.
+            $t.Text | Should -Not -Match 'Plan 1 \+ Archiving'
+        }
+
+        It 'MONEY and RENDERING: four bullets, same figure, same unchipped label' {
+            $t = $script:dtwoBig.Nhp
+            $t.Savings | Should -Be $script:dtwoExpectedSavings
+            $t.Tier | Should -Be 2
+            $a = & $script:dtwoAmount $t.Text
+            $a.Chip | Should -BeNullOrEmpty
+            $bullets = @(& $script:dtwoSentences $a.Body)
+            $bullets.Count | Should -Be 4 -Because "rendered bullets were: $($bullets -join ' || ')"
+            $bullets[3] | Should -BeExactly ($script:dtwoMoney.Trim())
+        }
+    }
+
+    Context 'The NON-retain shape is byte-identical to master -- D2 touches one shape only' {
+        # The expected strings below were MEASURED off master (db23b83) before the edit, by
+        # running the same real 025 against the same three contexts. They are the whole point
+        # of this Context: a standalone 025 card has no sibling assessment to defer to, so
+        # every word of it -- including the cause clause D2 removes from the retain shape --
+        # must survive untouched.
+        It 'archive cause, no 020 prior: unchanged' {
+            $r = @(Invoke-Scenarios -Scenarios @($script:dtwo025) -Context (New-DtwoCtx -Mb 620.6 -Archive) -TenantContext (New-TestTenantContext))[0]
+            $r.Text | Should -BeExactly "$($script:dtwoLead) This mailbox has an active in-place archive, so a license is needed -- consider switching to Exchange Online Plan 2 ($($script:dtwoExo2)/mo) instead.$($script:dtwoMoney)"
+            $r.Savings | Should -Be $script:dtwoExpectedSavings
+        }
+        It 'over-50 cause, no 020 prior: unchanged' {
+            $r = @(Invoke-Scenarios -Scenarios @($script:dtwo025) -Context (New-DtwoCtx -Mb 60000) -TenantContext (New-TestTenantContext))[0]
+            $r.Text | Should -BeExactly "$($script:dtwoLead) This mailbox is over 50 GB, so a license is needed -- consider switching to Exchange Online Plan 2 ($($script:dtwoExo2)/mo) instead.$($script:dtwoMoney)"
+            $r.Savings | Should -Be $script:dtwoExpectedSavings
+        }
+        It 'neither cause established, no 020 prior: the open conditional survives verbatim' {
+            $r = @(Invoke-Scenarios -Scenarios @($script:dtwo025) -Context (New-DtwoCtx -Mb 620.6) -TenantContext (New-TestTenantContext))[0]
+            $r.Text | Should -BeExactly "$($script:dtwoLead) If a license is needed (>50 GB or archive), consider switching to Exchange Online Plan 2 ($($script:dtwoExo2)/mo) instead.$($script:dtwoMoney)"
+            $r.Savings | Should -Be $script:dtwoExpectedSavings
+        }
+        It 'and the whole-account disclosure still splices in the same position, before the money line' {
+            # $otherSkuNote's splice point is unchanged by D2 -- it follows the option
+            # sentence on the non-retain shape and the lead on the retain shape, and the money
+            # line stays last in both. A second priced SKU is what makes it render at all.
+            $r = @(Invoke-Scenarios -Scenarios @($script:dtwo025) -Context (New-DtwoCtx -Mb 60000 -Skus @('SPB', 'VISIOCLIENT')) -TenantContext (New-TestTenantContext))[0]
+            $r.Text | Should -Match "instead\. The savings figure assumes the account's other priced license"
+            $r.Text.TrimEnd() | Should -Match 'Potential savings: .+/yr\.$'
+        }
+    }
+
+    Context 'The retain shape with an UNPRICED Exchange Online Plan 2' {
+        # The one D2 string that shipped with no fixture behind it. EXCHANGEENTERPRISE is
+        # priced (6.90) in the live catalogue, so this arm is unreachable from real data --
+        # but it is live code, reachable the moment a CSP sweep drops the row, and the whole
+        # point of the arm is that a switch sentence naming a license with no price must SAY
+        # so rather than print EUR 0,00 or stay silent about it.
+        #
+        # MECHANISM: the price is removed for the duration of the call and restored in a
+        # finally -- the PR #207 idiom this file already uses for 095's unpriced-target
+        # branch (Get-S5Rec095Unpriced). It has to be the module-scope price table rather
+        # than a CLONE of the tenant SkuData: Get-SkuMonthlyPrice (Helpers.psm1) reads
+        # $script:SkuData.MonthlyPrices, so a cloned tenant catalogue would leave the price
+        # exactly where it was and the fixture would silently exercise the PRICED arm.
+        BeforeAll {
+            $hadExo2 = $script:minimalSkuData.MonthlyPrices.ContainsKey('EXCHANGEENTERPRISE')
+            $origExo2 = if ($hadExo2) { $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE'] } else { $null }
+            try {
+                [void]$script:minimalSkuData.MonthlyPrices.Remove('EXCHANGEENTERPRISE')
+                # The ARCHIVE cause deliberately: it is the shape whose cheaper-option clause
+                # WOULD render if Plan 2 were priced, so its absence below is the price guard
+                # doing its job rather than the over-50 cause suppressing it.
+                $script:dtwoUnpriced = (Get-DtwoPair -Ctx (New-DtwoCtx -Mb 620.6 -Archive)).Nhp
+            } finally {
+                # Symmetric restore, including the absent case, so this Context cannot leave a
+                # key behind (or a stale one) for every Describe that runs after it.
+                if ($hadExo2) { $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE'] = $origExo2 }
+                else          { [void]$script:minimalSkuData.MonthlyPrices.Remove('EXCHANGEENTERPRISE') }
+            }
+        }
+
+        It 'NON-VACUITY: the price really was removed, and is restored again afterwards' {
+            # Without this the assertions below would pass just as happily on the PRICED arm
+            # (whose sentence is a prefix of this one), and a leaked removal would poison
+            # every later money test in the suite.
+            $script:dtwoUnpriced | Should -Not -BeNullOrEmpty
+            $script:dtwoUnpriced.Text | Should -Not -Match 'Plan 2 \(' -Because 'the unpriced arm must carry no Plan 2 parenthetical at all'
+            (Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') | Should -BeGreaterThan 0 -Because 'the finally must have put the real price back'
+        }
+
+        It 'States the switch and names the missing price, in two sentences' {
+            $t = $script:dtwoUnpriced.Text
+            $t | Should -Match 'The retain assessment on this row keeps a license on the mailbox, so consider Exchange Online Plan 2 as a switch rather than a reclaim\.'
+            $t | Should -Match 'No pricing data is available for EXCHANGEENTERPRISE, so verify its cost before acting\.'
+        }
+
+        It 'Renders no zero AMOUNT -- an unpriced target is never priced at nothing' {
+            # The repo's standing rule for an unpriced target, and its OWN It for the reason
+            # the four fold fixtures were split: `Should` throws on the first failing
+            # assertion, so a check sharing an It with the sentence pins above could only
+            # ever be reached while those passed.
+            #
+            # ANCHORED ON WHAT PRECEDES THE ZERO, not on the euro sign. A bare '0[.,]00' is
+            # a substring of every legitimate figure ending in ,00, so it would false-fail
+            # on an 'EUR 120,00' line -- but requiring the euro let a bare '0.00/mo' with no
+            # currency prefix through, which is the same fabricated zero. The lookbehind
+            # rejects a zero AMOUNT either way: it fires only where no digit, dot or comma
+            # runs into the zero, so '120,00' and '10,00' are untouched while 'EUR0,00',
+            # 'EUR 0.00' and a naked '0,00' all match. Measured on all five renderings.
+            $script:dtwoUnpriced.Text | Should -Not -Match '(?<![\d.,])0[.,]00' -Because 'an unpriced target must never render as a zero AMOUNT, with or without a currency prefix'
+        }
+
+        It 'Books nothing, at Review, with no money line' {
+            $script:dtwoUnpriced.Savings    | Should -Be 0
+            $script:dtwoUnpriced.Confidence | Should -Be 'Review'
+            $script:dtwoUnpriced.Tier       | Should -Be 2
+            $script:dtwoUnpriced.Text | Should -Not -Match 'Potential savings:' -Because 'there is no figure to quote, so the money line must not render at all'
+            # ... and with no trailing money sentence there is nothing for the euro badge to
+            # lift either, which is the state a zeroed card must be in.
+            (& $script:dtwoAmount $script:dtwoUnpriced.Text).Chip | Should -BeNullOrEmpty
+        }
+
+        It 'Names no cheaper option -- that claim is price-guarded and the guard cannot pass here' {
+            # $exo1 + $eoa -lt $exo2Price is 6.10 -lt 0 with Plan 2 unpriced, so the clause is
+            # absent BECAUSE the comparison fails, on the very cause that would otherwise
+            # render it. A card that cannot price Plan 2 must not claim something beats it.
+            $script:dtwoUnpriced.Text | Should -Not -Match 'Plan 1 \+ Archiving'
+            $script:dtwoUnpriced.Text | Should -Not -Match 'save slightly more'
+        }
+    }
+
+    Context 'The retain shape on a ZERO-savings card -- the cheaper-option clause is booking voice and stays off' {
+        # CodeRabbit (PR #252, outside-diff Major): with the held SUITE unpriced, MonthlyCost
+        # sits below the Plan 2 price, the card books 0, and "would save slightly more" would
+        # then claim a saving on a switch that saves nothing. Same PR #207 price-removal idiom
+        # as the Context above, on the suite this time: New-DtwoCtx derives MonthlyCost from
+        # the price list, so an absent SPB row is exactly the live shape (an EEA/HUB spelling
+        # with no CSV row) that reaches 025's zero arm. A small PRICED add-on rides along
+        # because 025:27 exits on AnnualCost -le 0 -- the zero arm needs a stack that costs
+        # something, just less than Plan 2. Plan 2 stays PRICED, so the price guard passes
+        # and the clause's absence is the booking gate alone.
+        BeforeAll {
+            $hadSpb = $script:minimalSkuData.MonthlyPrices.ContainsKey('SPB')
+            $origSpb = if ($hadSpb) { $script:minimalSkuData.MonthlyPrices['SPB'] } else { $null }
+            try {
+                [void]$script:minimalSkuData.MonthlyPrices.Remove('SPB')
+                $script:dtwoZero = Get-DtwoPair -Ctx (New-DtwoCtx -Mb 620.6 -Archive -Skus @('SPB', 'VISIOONLINE_PLAN1'))
+            } finally {
+                if ($hadSpb) { $script:minimalSkuData.MonthlyPrices['SPB'] = $origSpb }
+                else { [void]$script:minimalSkuData.MonthlyPrices.Remove('SPB') }
+            }
+        }
+
+        It 'NON-VACUITY: the real 020 still retains on the archive cause and 025 reached its zero arm' {
+            $script:dtwoZero.Retain | Should -Not -BeNullOrEmpty
+            $script:dtwoZero.Retain.Text | Should -Match 'Exchange Online Plan 1 \+ Archiving add-on'
+            $script:dtwoZero.Nhp | Should -Not -BeNullOrEmpty
+            $script:dtwoZero.Nhp.Savings | Should -Be 0
+            # The shape is the one the arm exists for: a stack that costs something (025:27)
+            # but less than the Plan 2 target it would switch to.
+            (Get-SkuMonthlyPrice 'VISIOONLINE_PLAN1') | Should -BeGreaterThan 0
+            (Get-SkuMonthlyPrice 'VISIOONLINE_PLAN1') | Should -BeLessThan (Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE')
+            $script:dtwoZero.Nhp.Text | Should -Not -Match 'Potential savings:'
+            # The guard that would otherwise render the clause is satisfied on this shape.
+            ((Get-SkuMonthlyPrice 'EXCHANGESTANDARD') + (Get-SkuMonthlyPrice 'EXCHANGE_ARCHIVE')) | Should -BeLessThan (Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE')
+        }
+
+        It 'Keeps the switch pointer and drops the "would save slightly more" clause' {
+            $t = $script:dtwoZero.Nhp.Text
+            $t | Should -Match 'so consider Exchange Online Plan 2 \('
+            $t | Should -Match 'as a switch rather than a reclaim'
+            # MUTATION: drop `$rec.Savings -gt 0` at 025's splice and these two fail while
+            # every priced-shape pin above still holds.
+            $t | Should -Not -Match 'save slightly more' -Because 'a card that books nothing must not say a switch would save more'
+            $t | Should -Not -Match 'Plan 1 \+ Archiving'
+        }
+    }
+}
+
 # Same-seat sweep, 2026-09-03. Three removal claims were co-firing with money on the same
 # seat, because each is emitted under a tag the downstream defer lists do not name:
 #

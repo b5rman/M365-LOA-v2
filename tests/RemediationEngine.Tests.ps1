@@ -442,6 +442,29 @@ Describe 'Build-RemediationPlan -- grouping and single-claimant rule' {
         $u.PbiClients | Should -Be 'Power BI Web; Teams'
     }
 
+    It 'Carries the Power BI ENTITLEMENT verdict too, in each of its three states (CSV col 104)' {
+        # Spec D item D3. The renderer hides the activity block on the CONJUNCTION of a
+        # measured absence and a DETERMINED 'No', so the three values must arrive as three
+        # distinct strings -- collapsing 'Unknown' into 'No' anywhere on this path would
+        # suppress evidence on an uncatalogued SKU.
+        foreach ($state in @('Yes', 'No', 'Unknown')) {
+            $row = [PSCustomObject]@{
+                'User Principal Name' = 'a@c.com'; 'Display Name' = 'A'; 'Department' = 'IT'
+                'All Tags' = 'DISABLED_ACCOUNT'
+                'Estimated Annual Savings (EUR)' = '500'
+                'Estimated Compliance Cost (EUR)' = '0'
+                'Power BI Role' = 'None'
+                'Power BI Events' = '0'
+                'Power BI Last Activity' = ''
+                'Power BI Clients' = ''
+                'Power BI Entitlement' = $state
+            }
+            $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:actionData -Config $script:cfg
+            $u = ($plan.Phases | Where-Object Number -eq 1).Packages[0].Users[0]
+            $u.PbiEntitlement | Should -BeExactly $state
+        }
+    }
+
     It 'Keeps a MEASURED ZERO event count rather than reading it as unmeasured' {
         # '0' beside role 'None' is the whole finding: the activity log WAS read and this
         # account has no row in it. MUTATION: cast the cell to [int] before the guard (or guard
@@ -469,7 +492,7 @@ Describe 'Build-RemediationPlan -- grouping and single-claimant rule' {
         $u.PbiEvents | Should -Be '0'
     }
 
-    It 'Defaults the four Power BI fields to empty on a CSV that predates the columns' {
+    It 'Defaults the Power BI fields to empty on a CSV that predates the columns' {
         # The engine runs on trimmed and pre-PR-A exports, so the property guard is what keeps
         # the fields present-but-empty (the renderer hides the section on '') instead of
         # throwing or inventing an 'Unmeasured'/'None' verdict of its own.
@@ -481,6 +504,10 @@ Describe 'Build-RemediationPlan -- grouping and single-claimant rule' {
         $u.PbiEvents  | Should -Be ''
         $u.PbiLast    | Should -Be ''
         $u.PbiClients | Should -Be ''
+        # Column 104 (spec D item D3) defaults the same way, and '' is deliberately NOT 'No':
+        # only a determined 'No' may hide the activity block, so a pre-D3 export must leave
+        # the block exactly as visible as it was before the column existed.
+        $u.PbiEntitlement | Should -Be ''
     }
 
     It 'reads the legacy Recommendation column from a pre-rename CSV (dual-key)' {
