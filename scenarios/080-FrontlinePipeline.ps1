@@ -212,7 +212,7 @@
         # rationale for the predicate choice lives with GUARD 3's own comment block).
         $cpcPrereqSkus080 = @($ctx.SkuList | Where-Object { Test-CpcRequiresSuitePrereq -Sku $_ })
 
-        # -- GUARD 1: Archive mailbox -> F3 Kiosk has zero archive rights --
+        # -- GUARD 1: Archive mailbox -> F3 includes no archive natively (EOA add-on exists) --
         # BF-062: the two-field house check (canonical spelling at 255:51, live at nine other
         # sites incl. 030/040/050/130/170/190/205/256). HasArchiveMailbox is derived from the
         # Graph MailboxUsage string while ArchiveStatus is the independent EXO-sourced field --
@@ -567,6 +567,12 @@
                     # add-ons at EUR 0.00/mo would be misleading.
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
+                    # F3's missing archive is add-on-able: the EOA service description lists Microsoft 365 F3
+                    # (and Exchange Online Kiosk) among the plans "Exchange Online Archiving for Exchange
+                    # Online" attaches to as an add-on. Advisory only -- never priced into any figure here.
+                    $eoaPrice080 = Get-SkuMonthlyPrice 'EXCHANGEARCHIVE_ADDON'
+                    $eoaPriceClause080 = if ($eoaPrice080 -gt 0) { " ($([char]0x20AC)$($eoaPrice080.ToString('N2'))/mo)" } else { "" }
+                    $f3ArchiveAddonNote080 = " An alternative worth verifying: $f3FriendlyName includes no archive natively, but the Exchange Online Archiving add-on$eoaPriceClause080 can be added to it -- not priced or netted into any figure here."
                     if (-not $rescueBundleKnown) {
                         # Checked FIRST: with no bundle detail, $compAddon is 0 because no leg
                         # could fire, so the pricing-blame text below would name the wrong cause
@@ -580,7 +586,7 @@
                         # blames the compliance add-ons for negating the benefit, so it must say
                         # when one of them was netted as a precaution rather than on measured
                         # coverage, or when CA could not be checked at all.
-                        $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) and only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so $f3FriendlyName is not suitable. Downgrading to $rescueTarget would also require compliance add-ons ($([char]0x20AC)$($compAddon.ToString('N2'))/mo for CA/MDO coverage), negating the cost benefit.$mdoBasisNote080$caUnknownNote080"
+                        $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) and only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so $f3FriendlyName is not suitable. Downgrading to $rescueTarget would also require compliance add-ons ($([char]0x20AC)$($compAddon.ToString('N2'))/mo for CA/MDO coverage), negating the cost benefit.$f3ArchiveAddonNote080$mdoBasisNote080$caUnknownNote080"
                     } else {
                         $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so $f3FriendlyName is not suitable. A downgrade to $rescueTarget shows no cost benefit at current pricing data -- verify the current SKU's price before acting."
                     }
@@ -591,7 +597,7 @@
             # No rescue path (mailbox too large) - emit BLOCKED
             $rec = [Recommendation]::new()
             $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
-            $rec.Text = "Has $currentSuiteName and only uses web/mobile apps, but user has an active archive mailbox and a $mbDisp mailbox. $f3FriendlyName Exchange Kiosk caps the primary mailbox at 2 GB and has zero archive rights -- at this mailbox size, F3 is not a viable target on storage grounds alone, independent of the archive. Migrating or removing the archive would not by itself resolve the primary mailbox size gap; this account does not appear to be an F-series candidate on storage grounds."
+            $rec.Text = "Has $currentSuiteName and only uses web/mobile apps, but user has an active archive mailbox and a $mbDisp mailbox. $f3FriendlyName Exchange Kiosk caps the primary mailbox at 2 GB and includes no archive natively -- at this mailbox size, F3 is not a viable target on storage grounds alone, independent of the archive. Migrating or removing the archive would not by itself resolve the primary mailbox size gap; this account does not appear to be an F-series candidate on storage grounds."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             return $rec
         }

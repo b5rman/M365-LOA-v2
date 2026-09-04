@@ -390,7 +390,7 @@ tools/
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
   Measure-AssessmentText.ps1             # Read-only measurement of assessment card length against the dashboards' sentence budget
-tests/                                   # 34 Pester test files, 7,487 tests
+tests/                                   # 34 Pester test files, 7,490 tests
   js/                                    # Node test suite for the two docx generators, 184 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
@@ -465,8 +465,21 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.215** -- latest change below; the full history (220 entries) is in
+Current: **v0.9.216** -- latest change below; the full history (221 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
+
+### v0.9.216 -- Frontline archive wording names the Exchange Online Archiving route
+
+- **The Frontline right-sizing cards no longer call Microsoft 365 F3's archive position
+  "zero archive rights."** F3 includes no archive natively, and the one card whose only
+  blocker is the archive plus compliance add-on cost now names the Exchange Online
+  Archiving add-on as an alternative to verify. Wording only; no figure, tier or
+  confidence changes anywhere.
+- **Test coverage**: gated on 7489 passing tests, 0 failures and 1 skipped (the opt-in
+  Word path) across 34 Pester containers, measured against the 7486 on v0.9.215. The
+  three new tests: one confirms the netting-negated card names the add-on route together
+  with its price, one confirms the same card with the add-on unpriced renders no euro
+  figure, and one confirms the storage-blocked card never names the add-on route.
 
 ### v0.9.215 -- No personal identifiers in tracked comments
 
@@ -1549,24 +1562,3 @@ fixture value. No behaviour change; test behaviour and assertions are unchanged.
   unrecognised product is never treated as proof that no mailbox is included.
 - **Test coverage**: gated on 6,228 passing Pester tests (11 added, measured against
   the 6,217 on the previous release).
-
-### v0.9.198 -- Tile subtitles read the same way
-
-- **The tile subtitles had drifted into four different grammars.** The one most of
-  them use is a contrast -- what the account has, then what is missing ("Phone
-  license, no calling activity") -- and 32 subtitles follow it. Seventeen did not:
-  some joined two fragments with a semicolon, one used an ampersand, nine used a
-  slash where the word "or" belonged, and three ended with an instruction that only
-  repeated the tile's own name. Those now read like the rest.
-- **One subtitle was also inconsistent about spelling.** "No licence" was the only
-  British spelling in a report that says "license" everywhere else, including its
-  column headings.
-- **One was quietly wrong.** The Business Review tile said "needs review", which is
-  accurate but says nothing; the obvious replacement, naming an unpriced downgrade
-  target, would have been wrong, because that tile also covers the case where app
-  usage data was missing. It now says the amount is unconfirmed, which is true of
-  both.
-- **A guard keeps the form from drifting again.** It covers both subtitle maps --
-  the predefined tiles and the larger auto-generated one that actually grows.
-- **Test coverage**: gated on 6,217 passing Pester tests (1 added, measured against
-  the 6,216 on the previous release).
