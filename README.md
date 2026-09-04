@@ -384,7 +384,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 32 Pester test files, COUNT_TBD tests
+tests/                                   # 32 Pester test files, 7,130 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -547,7 +547,7 @@ Current: **v0.9.210** -- latest change below; the full history (214 entries) is 
   Two reclaims naming different licenses on one account are also left alone -- a standalone
   Exchange plan and an unused Visio add-on are two separate products, and reporting both is
   correct.
-- **Test coverage**: gated on COUNT_TBD tests across 32 Pester containers, measured against the
+- **Test coverage**: gated on 7130 tests across 32 Pester containers, measured against the
   7059 passing on the previous release.
 
 ### v0.9.208 -- The Word deliverables render in the EASI document template
