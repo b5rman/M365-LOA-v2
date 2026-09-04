@@ -102,6 +102,105 @@ if (data === null || typeof data !== 'object' || Array.isArray(data)) {
         shapeErrors.push(`"plan.Totals.UserCount" must be a non-negative number, got ${JSON.stringify(totals.UserCount)}`);
       }
     }
+
+    // Every package and total amount must be present, finite and non-negative. An
+    // ABSENT amount is a payload-shape defect, never a legitimate zero: num() below
+    // coerces anything unusable to 0 at RENDER time, which is a NaN guard for the
+    // arithmetic done over figures the engine has already produced -- it must not be
+    // the thing that decides what a missing figure means. Without this check an absent
+    // SavingsEUR reached the customer as "EUR 0", i.e. this repo's "unmeasured is not
+    // zero" rule inverted, and with exit code 0.
+    //
+    // RemediationEngine.psm1 always emits these as decimals (:470-472 for the pool
+    // package, :576-578 per package, :723-726 for Totals), and M365-RemediationDoc.ps1
+    // only strips Users[] -- so no payload built by the pipeline can trip any of this.
+    // What it catches is a hand-made or upstream-broken payload, which must fail loudly.
+
+    // Mirrors asArray (the render-time helper) EXACTLY. It used to return [] for a
+    // primitive where asArray returns [v], and that gap was not cosmetic: a primitive
+    // Packages value was skipped by every check here and then rendered as a row, so a
+    // payload could add blank EUR-0 rows to a phase whose total still read the right
+    // figure, at exit 0. Any divergence between these two reintroduces that.
+    const asList = (v) => (v == null ? [] : Array.isArray(v) ? v : [v]);
+
+    // Elements must be objects before their fields mean anything. Without this a
+    // numeric 0 element passed the amount checks outright, because pkg && pkg.X
+    // evaluates to the falsy pkg itself (0), and 0 is a perfectly finite number.
+    const requireObject = (val, label) => {
+      if (val === null || typeof val !== 'object' || Array.isArray(val)) {
+        const got = val === null
+          ? 'null'
+          : Array.isArray(val)
+            ? 'array'
+            : typeof val;
+        shapeErrors.push(`"${label}" must be an object (got ${got})`);
+        return false;
+      }
+      return true;
+    };
+
+    // Negatives are rejected too. The audit cannot produce one -- OutputWriter.psm1:152
+    // clamps every per-row saving to Max(0, ...) before it reaches the CSV the engine
+    // reads, and every compliance figure is a sum of price-derived amounts -- so a
+    // negative here means the hand-off is broken, and a negative saving or user count on
+    // a customer page is worse than a loud refusal. Zero stays valid throughout: a
+    // tenant with nothing recoverable is a legitimate result, not a failed run.
+    const requireAmount = (val, label) => {
+      if (val === undefined) {
+        shapeErrors.push(`"${label}" must be a finite number (got undefined)`);
+      } else if (val === null) {
+        shapeErrors.push(`"${label}" must be a finite number (got null)`);
+      } else if (typeof val !== 'number') {
+        shapeErrors.push(`"${label}" must be a finite number (got ${typeof val} ${JSON.stringify(val)})`);
+      } else if (!Number.isFinite(val)) {
+        // JSON has no Infinity/NaN literal, but 1e999 parses to Infinity.
+        shapeErrors.push(`"${label}" must be a finite number (got ${String(val)})`);
+      } else if (val < 0) {
+        shapeErrors.push(`"${label}" must be a non-negative number (got ${val})`);
+      }
+    };
+
+    // Phases collapse to a bare object under ConvertTo-Json, and so do their Packages;
+    // asList handles that the same way the renderer does, so the [i][j] path in a
+    // message is the one the renderer would have walked.
+    asList(plan.Phases).forEach((ph, i) => {
+      if (!requireObject(ph, `plan.Phases[${i}]`)) return;
+      asList(ph.Packages).forEach((pkg, j) => {
+        const at = `plan.Phases[${i}].Packages[${j}]`;
+        if (!requireObject(pkg, at)) return;
+        requireAmount(pkg.SavingsEUR, `${at}.SavingsEUR`);
+        requireAmount(pkg.UserCount, `${at}.UserCount`);
+      });
+    });
+
+    asList(plan.ComplianceLane).forEach((pkg, i) => {
+      const at = `plan.ComplianceLane[${i}]`;
+      if (!requireObject(pkg, at)) return;
+      requireAmount(pkg.ComplianceCostEUR, `${at}.ComplianceCostEUR`);
+      requireAmount(pkg.UserCount, `${at}.UserCount`);
+    });
+
+    // The Unplanned appendix exists so money that no package claimed still appears --
+    // "loud appendix, figures never vanish silently". An absent figure THERE is the
+    // same defect as anywhere else, and arguably the worst place for it: the section
+    // whose whole job is to stop amounts disappearing would have printed EUR 0.
+    // Engine: RemediationEngine.psm1:398 and :421 seed every entry with
+    // Users/SavingsEUR/ComplianceCostEUR before incrementing, so all three are always
+    // emitted (:721 projects them to PSCustomObjects).
+    asList(plan.Unplanned).forEach((row, i) => {
+      const at = `plan.Unplanned[${i}]`;
+      if (!requireObject(row, at)) return;
+      requireAmount(row.Users, `${at}.Users`);
+      requireAmount(row.SavingsEUR, `${at}.SavingsEUR`);
+      requireAmount(row.ComplianceCostEUR, `${at}.ComplianceCostEUR`);
+    });
+
+    // Guarded on the same shape test as above so a missing Totals reports once, not
+    // three times.
+    if (totals !== undefined && totals !== null && typeof totals === 'object' && !Array.isArray(totals)) {
+      requireAmount(totals.SavingsEUR, 'plan.Totals.SavingsEUR');
+      requireAmount(totals.ComplianceCostEUR, 'plan.Totals.ComplianceCostEUR');
+    }
   }
 }
 
