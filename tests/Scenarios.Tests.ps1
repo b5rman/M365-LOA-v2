@@ -69405,4 +69405,51 @@ Describe 'Spec D / D2 -- 025 defers the cause and the option set to the 020 reta
             $script:dtwoUnpriced.Text | Should -Not -Match 'save slightly more'
         }
     }
+
+    Context 'The retain shape on a ZERO-savings card -- the cheaper-option clause is booking voice and stays off' {
+        # CodeRabbit (PR #252, outside-diff Major): with the held SUITE unpriced, MonthlyCost
+        # sits below the Plan 2 price, the card books 0, and "would save slightly more" would
+        # then claim a saving on a switch that saves nothing. Same PR #207 price-removal idiom
+        # as the Context above, on the suite this time: New-DtwoCtx derives MonthlyCost from
+        # the price list, so an absent SPB row is exactly the live shape (an EEA/HUB spelling
+        # with no CSV row) that reaches 025's zero arm. A small PRICED add-on rides along
+        # because 025:27 exits on AnnualCost -le 0 -- the zero arm needs a stack that costs
+        # something, just less than Plan 2. Plan 2 stays PRICED, so the price guard passes
+        # and the clause's absence is the booking gate alone.
+        BeforeAll {
+            $hadSpb = $script:minimalSkuData.MonthlyPrices.ContainsKey('SPB')
+            $origSpb = if ($hadSpb) { $script:minimalSkuData.MonthlyPrices['SPB'] } else { $null }
+            try {
+                [void]$script:minimalSkuData.MonthlyPrices.Remove('SPB')
+                $script:dtwoZero = Get-DtwoPair -Ctx (New-DtwoCtx -Mb 620.6 -Archive -Skus @('SPB', 'VISIOONLINE_PLAN1'))
+            } finally {
+                if ($hadSpb) { $script:minimalSkuData.MonthlyPrices['SPB'] = $origSpb }
+                else { [void]$script:minimalSkuData.MonthlyPrices.Remove('SPB') }
+            }
+        }
+
+        It 'NON-VACUITY: the real 020 still retains on the archive cause and 025 reached its zero arm' {
+            $script:dtwoZero.Retain | Should -Not -BeNullOrEmpty
+            $script:dtwoZero.Retain.Text | Should -Match 'Exchange Online Plan 1 \+ Archiving add-on'
+            $script:dtwoZero.Nhp | Should -Not -BeNullOrEmpty
+            $script:dtwoZero.Nhp.Savings | Should -Be 0
+            # The shape is the one the arm exists for: a stack that costs something (025:27)
+            # but less than the Plan 2 target it would switch to.
+            (Get-SkuMonthlyPrice 'VISIOONLINE_PLAN1') | Should -BeGreaterThan 0
+            (Get-SkuMonthlyPrice 'VISIOONLINE_PLAN1') | Should -BeLessThan (Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE')
+            $script:dtwoZero.Nhp.Text | Should -Not -Match 'Potential savings:'
+            # The guard that would otherwise render the clause is satisfied on this shape.
+            ((Get-SkuMonthlyPrice 'EXCHANGESTANDARD') + (Get-SkuMonthlyPrice 'EXCHANGE_ARCHIVE')) | Should -BeLessThan (Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE')
+        }
+
+        It 'Keeps the switch pointer and drops the "would save slightly more" clause' {
+            $t = $script:dtwoZero.Nhp.Text
+            $t | Should -Match 'so consider Exchange Online Plan 2 \('
+            $t | Should -Match 'as a switch rather than a reclaim'
+            # MUTATION: drop `$rec.Savings -gt 0` at 025's splice and these two fail while
+            # every priced-shape pin above still holds.
+            $t | Should -Not -Match 'save slightly more' -Because 'a card that books nothing must not say a switch would save more'
+            $t | Should -Not -Match 'Plan 1 \+ Archiving'
+        }
+    }
 }

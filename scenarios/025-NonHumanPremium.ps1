@@ -159,6 +159,7 @@
         # not a guess.
         $isRetain025 = $priorResults.ContainsKey('SHARED_MAILBOX_RETAIN')
         $retainNote025 = ""
+        $retainCheaperClause025 = ""
         if ($isRetain025) {
             $retainOverFifty025 = ($ctx.MailboxSizeMB -ge 51200)
             if ($exo2Price -gt 0) {
@@ -182,11 +183,14 @@
             # it is made only when the price list actually supports it. 020's OVER-50 arm
             # names Plan 2 or an E3/E5 suite, both at or above Plan 2, so there is nothing
             # cheaper to name and the sentence is deliberately absent on that cause.
+            #
+            # BOOKING-GATED as well: the clause is held here and spliced only beside a
+            # booked figure (see the splice after the Savings decision below).
             if (-not $retainOverFifty025) {
                 $exo1Price025 = Get-SkuMonthlyPrice "EXCHANGESTANDARD"
                 $eoaPrice025  = Get-SkuMonthlyPrice "EXCHANGE_ARCHIVE"
                 if ($exo1Price025 -gt 0 -and $eoaPrice025 -gt 0 -and ($exo1Price025 + $eoaPrice025) -lt $exo2Price) {
-                    $retainNote025 += " The Plan 1 + Archiving combination that assessment names would save slightly more."
+                    $retainCheaperClause025 = " The Plan 1 + Archiving combination that assessment names would save slightly more."
                 }
             }
         }
@@ -255,6 +259,11 @@
             $rec.Confidence = 'High'
         }
         $rec.Text += $retainNote025
+        # "would save slightly more" is booking voice, so it renders ONLY beside a booked
+        # figure. On the zero arm above (an UNPRICED held suite leaves MonthlyCost under the
+        # Plan 2 price) the switch itself saves nothing, and a cheaper second license cannot
+        # "save more" than nothing -- the clause stays off that card (CodeRabbit, PR #252).
+        if ($rec.Savings -gt 0) { $rec.Text += $retainCheaperClause025 }
         # BF-014 (code-review follow-up: the comment previously here overclaimed parity
         # with 081/255/190's hedge, which ZEROES Savings -- that shape fits an F1/F3/E1
         # target with no hold rights at all. This scenario's target, Exchange Online
