@@ -1063,7 +1063,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
     }
 
     It 'Fires DORMANT (not STALE_SIGNIN) when only passive EmailReceive activity exists' {
-        # Repro: a.tricha@ (1680d), abatan@ (1779d) -- long-dormant accounts whose
+        # Repro: two reference-run seats (1680d, 1779d) -- long-dormant accounts whose
         # only "activity" was receiving email (likely spam / automated mail). They
         # were trapped on STALE_SIGNIN (Tier 2, savings=0) when DORMANT (Tier 1,
         # full reclaim) is the right rec. Passive EmailReceive must not count as
@@ -2436,7 +2436,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
     }
 
     It 'Does NOT fire DEVICE_ACCOUNT for user with only MDATP_XPLAT (regression: kiosk anchor must be INTUNE_A_D)' {
-        # Repro: c.suarez@protectionunit.com had only MDATP_XPLAT and got classified
+        # Repro: a reference-run seat had only MDATP_XPLAT and got classified
         # as DEVICE_ACCOUNT, suppressing real CA/MDO compliance gaps. MDATP_XPLAT alone
         # is per-user Defender for Endpoint, not a kiosk signal -- the kiosk anchor
         # is INTUNE_A_D (per-device Intune).
@@ -2669,7 +2669,7 @@ Describe 'Scenario evaluation -- 070-DuplicateDetection' {
     }
 
     It 'Attributes a redundant standalone SKU to the biggest held suite, not an intermediate suite that is itself flagged for removal (real-tenant audit finding, 2026-07-12)' {
-        # frlen@soapeople.com held SPE_E3 + standalone EMS + standalone AAD_PREMIUM. Both
+        # A reference-run seat held SPE_E3 + standalone EMS + standalone AAD_PREMIUM. Both
         # EMS and AAD_PREMIUM are redundant, but AAD_PREMIUM is ALSO directly bundled by
         # SPE_E3 (not just transitively via EMS) -- iterating ctx.SkuList in its native
         # order could attribute "AAD_PREMIUM included in EMS" when EMS is ALSO being
@@ -14032,8 +14032,8 @@ Describe 'Scenario evaluation -- 142 + 280 suppression on Tier-1 removal recs' {
         $script:tenantPileOn = New-TestTenantContext
     }
 
-    It 'Suppresses NO_APP_CLIENT and LOW_EXCHANGE when NEVER_SIGNED_IN already fires (ewbi1 repro)' {
-        # ewbi1@protectionunit.com profile: never signed in, EmailRecv=6, no other activity.
+    It 'Suppresses NO_APP_CLIENT and LOW_EXCHANGE when NEVER_SIGNED_IN already fires (reference-run repro)' {
+        # Reference-run profile: never signed in, EmailRecv=6, no other activity.
         # Old behavior: 6 tags including NEVER_SIGNED_IN, NO_APP_CLIENT, LOW_EXCHANGE,
         # COMPLIANCE_COVERAGE -- redundant pile-on for the consultant.
         # New: only NEVER_SIGNED_IN fires from this set; the workload-observation and
@@ -53137,7 +53137,7 @@ Describe 'Task S3 -- dormancy-family compaction (010/030/040/050, text-only)' {
         # run (the three AUTOMATION_ACCOUNT segments tools/Measure-AssessmentText.ps1
         # flagged at 8 rendered sentences against a 7-sentence budget).
         function script:Get-S3Rec040NiRecency {
-            # Live shape: extulalt@ / mestr@ -- truly dormant, recent non-interactive
+            # Live shape: two reference-run seats -- truly dormant, recent non-interactive
             # sign-in, profiled Automation verdict, a dated workload history and OneDrive
             # content. Renders through 040's NI-recency AUTOMATION_ACCOUNT sub-tag.
             param([string]$NiEvidence = $script:s3NiEvidence)
@@ -53159,7 +53159,7 @@ Describe 'Task S3 -- dormancy-family compaction (010/030/040/050, text-only)' {
         }
 
         function script:Get-S3Rec040Verdict {
-            # Live shape: mailout@ -- workload-active but interactively silent, profiled
+            # Live shape: a reference-run seat -- workload-active but interactively silent, profiled
             # Automation verdict, mailbox content. Renders through 040's verdict-Automation
             # branch inside the interactive-activity arm.
             param([string]$NiEvidence = $script:s3NiEvidence, [switch]$Admin)
@@ -53179,7 +53179,7 @@ Describe 'Task S3 -- dormancy-family compaction (010/030/040/050, text-only)' {
         }
 
         function script:Get-S3Rec030Receive {
-            # Live shape: appleid@ / marketing@ -- no sign-in record, receive-only mail
+            # Live shape: two reference-run seats -- no sign-in record, receive-only mail
             # flow below the conversion thresholds, so the conversion is named in prose.
             $ctx = New-BaseUserContext
             $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
@@ -53265,14 +53265,14 @@ Describe 'Task S3 -- dormancy-family compaction (010/030/040/050, text-only)' {
     }
 
     Context 'A -- 040 AUTOMATION_ACCOUNT cards fit the 7-sentence budget' {
-        It 'NI-recency card (live extulalt/mestr shape) renders at most 7 sentences' {
+        It 'NI-recency card (the live reference-run shape) renders at most 7 sentences' {
             $rec = Get-S3Rec040NiRecency
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'unattended automation' -Because 'non-vacuity: the profiled evidence must actually render'
             (& $script:s3Sentences $rec.Text).Count | Should -BeLessOrEqual 7
         }
 
-        It 'Verdict-Automation card (live mailout shape) renders at most 7 sentences and drops the restatement' {
+        It 'Verdict-Automation card (the live reference-run shape) renders at most 7 sentences and drops the restatement' {
             $rec = Get-S3Rec040Verdict
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'yet M365 workload activity continues' -Because 'non-vacuity: this is the verdict-Automation branch'
@@ -68130,7 +68130,7 @@ Describe 'B4 -- one PPU + Pro seat, one direction: 178 prices the idle stack and
 
 # ============================================================
 # B5 -- run 20260903_100239: a Pro-only viewer read as automation.
-# klantendag@ (POWER_BI_PRO only): 040 booked AUTOMATION_ACCOUNT at full cost on the NI
+# A reference-run seat (POWER_BI_PRO only): 040 booked AUTOMATION_ACCOUNT at full cost on the NI
 # verdict ("Microsoft Authentication Broker, Power BI Service") while the Power BI columns
 # said Viewer / 3 events on a complete log -- a person opening reports through the broker.
 # 176 then presence-deferred on the full-cost claim, so the seat was never assessed as the
@@ -68143,7 +68143,7 @@ Describe 'B5 -- a Pro-only viewer is not read as automation (030/040 Power BI hu
         $script:b5s040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
         $script:b5s030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
         $script:b5s176 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_SHELFWARE' }
-        $script:b5Upn = 'klantendag@contoso.com'
+        $script:b5Upn = 'pbiviewer@contoso.com'
         $script:b5Ni = " Non-interactive sign-in log (last 7 days): 12 events, 2 distinct applications (Microsoft Authentication Broker, Power BI Service), 0% from a registered device. This pattern -- steady traffic, a narrow application set, and no registered device -- is consistent with unattended automation rather than a user's device."
         $script:b5ProAnnual = [math]::Round((Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2)
     }
@@ -68349,7 +68349,7 @@ Describe 'B5 -- a Pro-only viewer is not read as automation (030/040 Power BI hu
 #   B8  176's blocked-arm option names the move ("placed on" / "moved to"), not a state the
 #       previous sentence just denied.
 #   B9  010's MDO arm no longer tells a standalone ATP_ENTERPRISE holder to buy the add-on
-#       it holds (einkauf@ / fustadministratie@) -- MONEY UNCHANGED, and pinned so.
+#       it holds (the two reference MDO-scope seats) -- MONEY UNCHANGED, and pinned so.
 #   B2 follow-up: 010's archive arm (b) names its cheaper option only at >= EUR 1.00/mo.
 # Every fixture here is local to this Describe (the PR-B / B2 / 176 helpers live in other
 # Describes' BeforeAll blocks and are invisible under -FullNameFilter, which is how the
@@ -68421,8 +68421,8 @@ Describe 'Run 20260903_100239 T4 -- B6/B7/B8/B9 text determinations and the B2 o
         $script:t4AddonReportNote = ' Some add-ons, Project and Visio among them, publish no per-user usage report, so an absence of workload activity does not establish that they are unused.'
         $script:t4AddonTail = ' Review with the account''s owner whether these licenses are still needed.'
 
-        # -- B9: 010's disabled shared mailbox in measured MDO scope (einkauf@: ATP_ENTERPRISE
-        # + EXCHANGESTANDARD, 740.3 MB; fustadministratie@: ATP_ENTERPRISE alone, 285.3 MB).
+        # -- B9: 010's disabled shared mailbox in measured MDO scope (one seat: ATP_ENTERPRISE
+        # + EXCHANGESTANDARD, 740.3 MB; another: ATP_ENTERPRISE alone, 285.3 MB).
         function script:New-T4MdoCtx {
             param([string[]]$Skus, [decimal]$Monthly, [decimal]$Mb = 740.3, [decimal]$OdMb = 0)
             $c = New-BaseUserContext
@@ -68621,14 +68621,14 @@ Describe 'Run 20260903_100239 T4 -- B6/B7/B8/B9 text determinations and the B2 o
     }
 
     Context 'B9 -- 010 never tells a standalone ATP_ENTERPRISE holder to buy the add-on it holds' {
-        It 'einkauf@ (ATP_ENTERPRISE + EXCHANGESTANDARD): the held add-on keeps the protection, the OTHER licenses are the question, and the money is the same EUR 42.00' {
+        It 'ATP_ENTERPRISE + EXCHANGESTANDARD: the held add-on keeps the protection, the OTHER licenses are the question, and the money is the same EUR 42.00' {
             $rec = Get-T4Mdo (New-T4MdoCtx @('ATP_ENTERPRISE', 'EXCHANGESTANDARD') -Monthly 5.23)
             $rec.Text | Should -BeExactly "$script:t4MdoLead The standalone Defender for Office 365 P1 it holds keeps that protection; consider whether the other licenses on this account are still needed."
             $rec.Text | Should -Not -Match 'Consider replacing'
             $rec.Savings | Should -Be ([math]::Round([decimal]62.76 - $script:t4MdoAnnual, 2))
             $rec.Savings | Should -Be ([decimal]42.00) -Because 'the reference row booked 42.00 before T4 and the retained add-on nets to the same figure'
         }
-        It 'fustadministratie@ (ATP_ENTERPRISE alone): the held add-on is the only license, nothing is proposed for removal, Savings 0' {
+        It 'ATP_ENTERPRISE alone: the held add-on is the only license, nothing is proposed for removal, Savings 0' {
             $rec = Get-T4Mdo (New-T4MdoCtx @('ATP_ENTERPRISE') -Monthly 1.73 -Mb 285.3)
             $rec.Text | Should -BeExactly "$script:t4MdoLead The standalone Defender for Office 365 P1 it holds keeps that protection, and it is the only license on this account."
             $rec.Savings | Should -Be ([decimal]0)
