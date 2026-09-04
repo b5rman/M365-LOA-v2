@@ -438,6 +438,22 @@
                 # same no-reclaim-path facts. Savings stays full annual cost per the design
                 # note's forward-looking treatment -- EX-03 moves ONLY Confidence and text.
                 if (-not $hasInactiveMailboxEntitlement) { $rec.Confidence = 'Review' }
+                # Tier-1 stamping convention (tracker
+                # 2026-09-01-tier1-supersede-vs-partial-claim, written down at OutputWriter's
+                # Tier-1 override): Savings is the account's whole AnnualCost, so the claim is
+                # the whole PAID stack. ONE stamp covers BOTH text arms of this rec, because
+                # Tier is written ABOVE the fork (:331) and Savings AFTER it (:428) -- the
+                # qualifying and non-qualifying arms differ in prose and Confidence only,
+                # never in what the figure takes away.
+                #
+                # THE `-gt 0` GATE IS THE INVARIANT, not a branch condition, and it is on
+                # every stamp site in this PR for the same reason: a stamp on a card that
+                # books nothing is not a claim (Get-PriorClaimedSkus filters exactly that
+                # out), so "FlaggedSkus present implies Savings > 0" must hold on every rec
+                # these files emit. It is reachable here and in the DISABLED_ACCOUNT arm
+                # below: an account whose only licence is UNPRICED has AnnualCost 0 while
+                # Get-PaidSkuStack still returns that licence, since unpriced means paid.
+                if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
                 $results.Add($rec)
             }
             return $results.ToArray()
@@ -476,6 +492,8 @@
             $rec.Confidence = 'Review'
             $rec.Tier       = 1
             $rec.Savings    = $userAnnualCost
+            # Tier-1 stamping convention: whole AnnualCost, so the whole PAID stack.
+            if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
             $results.Add($rec)
             return $results.ToArray()
         }
@@ -840,6 +858,10 @@
             $rec.Savings    = $userAnnualCost
             $rec.Confidence = 'High'
             $rec.Tier       = 1
+            # Tier-1 stamping convention: whole AnnualCost, so the whole PAID stack. The
+            # sibling DISABLED_SHARED_MAILBOX arms are all Tier 2 and stay unstamped -- the
+            # retain arms book 0, and the MDO-netted arm (:804) keeps a licence on the seat.
+            if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
             $results.Add($rec)
             return $results.ToArray()
         }
@@ -945,6 +967,10 @@
             $rec.Savings    = $userAnnualCost
             $rec.Confidence = 'High'
             $rec.Tier       = 1
+            # Tier-1 stamping convention: whole AnnualCost, so the whole PAID stack. The
+            # free-SKU twin in the else below books 0 and claims nothing, so it stays
+            # unstamped -- and Get-PaidSkuStack would return an empty array there anyway.
+            if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
             $results.Add($rec)
         } else {
             # Free SKU only

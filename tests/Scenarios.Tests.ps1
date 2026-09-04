@@ -191,6 +191,66 @@ BeforeAll {
         return $Ctx
     }
 
+    # ========================================================================
+    # TIER-1 STAMPING (tracker 2026-09-01-tier1-supersede-vs-partial-claim) -- the shared
+    # seat every stamped-arm Describe below runs on.
+    #
+    # FILE-LEVEL on purpose, for the reason this file's own consolidation note gives above:
+    # eight Describes use it, and a per-Describe copy is exactly the drift that made the
+    # five renderer mirrors diverge. It cannot live in one Describe's BeforeAll either --
+    # that is invisible when Pester runs another Describe alone under -FullNameFilter,
+    # which is how the mutation harness exercises these.
+    #
+    # THE SEAT IS THE CONTRACT. Beyond the arm's own trigger SKUs it always carries:
+    #   WINDOWS_STORE                     a REAL FreeSkuSet member -- the stamp must EXCLUDE it
+    #   Cross_tenant_user_data_migration  UNPRICED but PAID -- the stamp must INCLUDE it
+    # Both are grounded on the live catalogue rather than asserted: a non-vacuity It checks
+    # free-set membership for the first and non-membership for the second, so a catalogue
+    # change that priced either one fails loudly instead of quietly turning these tests
+    # vacuous. Both are inert in every scenario used here (WINDOWS_STORE is named only by
+    # 060's admin path and 274's unattended regex; Cross_tenant_user_data_migration is
+    # named by no scenario or module at all), and neither carries a price, so AnnualCost is
+    # the trigger stack's price alone.
+    $script:t1stFreeSku     = 'WINDOWS_STORE'
+    $script:t1stUnpricedSku = 'Cross_tenant_user_data_migration'
+    function script:New-T1StampCtx {
+        param([string[]]$Trigger = @('SPE_E3'), [string]$Upn = 'testuser@contoso.com')
+        $ctx = New-BaseUserContext
+        $ctx.UPN = $Upn
+        $ctx.SkuList = [string[]](@($Trigger) + @($script:t1stFreeSku, $script:t1stUnpricedSku))
+        $m = [decimal]0
+        foreach ($s in $ctx.SkuList) { $m += [decimal](Get-SkuMonthlyPrice -Sku $s) }
+        $ctx.MonthlyCost = $m
+        $ctx.AnnualCost = [math]::Round($m * 12, 2)
+        $ctx.LicenseFriendly = ($Trigger -join '+')
+        $ctx = Set-CtxEffectiveFromRows -Ctx $ctx
+        $ctx.EmailSend = 0; $ctx.EmailReceive = 0; $ctx.EmailRead = 0; $ctx.EmailTotal = 0
+        $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0; $ctx.ODSynced = 0
+        $ctx.HasAnyActivity = $false
+        $ctx.MailboxSizeMB = 2000; $ctx.MailboxType = 'UserMailbox'; $ctx.MailboxLocation = 'Cloud'
+        $ctx.IsLitigationHold = $false; $ctx.HasArchiveMailbox = $false; $ctx.ArchiveStatus = 'None'
+        # Fixture contract: the class default is $null and `$null -ne ''` is true, so an
+        # unset ForwardingTarget makes 135 fire on every one of these seats.
+        $ctx.ForwardingTarget = ''
+        $ctx.HasExchangeEntitlement = $true
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $Upn }
+        return $ctx
+    }
+    # The paid stack the stamp must name, derived on the TEST side the same way
+    # Get-PaidSkuStack derives it -- so the assertion states the expected SET instead of
+    # re-calling the function under test.
+    function script:Get-T1ExpectedStack {
+        param([UserContext]$Ctx)
+        return , [string[]]@($Ctx.SkuList | Where-Object { -not $script:minimalSkuData.FreeSkuSet.Contains($_) })
+    }
+    # One rec's stamp as a comparable string ('<none>' when absent).
+    function script:Get-T1Stamp {
+        param($Rec)
+        if ($null -eq $Rec) { return '<null rec>' }
+        if (-not ($Rec.Metadata -and $Rec.Metadata.ContainsKey('FlaggedSkus'))) { return '<none>' }
+        return (@([string[]]$Rec.Metadata['FlaggedSkus']) -join ',')
+    }
+
     # Batch B wave 2 -- a stub producer emitting ONE rec under $Tag, stamping $Sku, with the
     # given Savings. Used by the same-seat deference tests for the Savings=0 and cross-SKU
     # halves, where the real producer cannot be steered into the exact shape without also
@@ -70471,5 +70531,132 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         $notListed = New-SsmPairRec -Tag 'E3_TO_E1' -Priority 255 -Flagged $null
         ("GUEST_REVIEW -> E3_TO_E1" -in $script:ssmAllow) | Should -BeFalse -Because 'non-vacuity: the key really must be off the list'
         (& $script:ssmIsAllowedPair $guest $notListed $true) | Should -BeFalse
+    }
+}
+
+Describe 'Tier-1 stamping -- 010-DisabledAccount names the paid stack its removal takes away' {
+    <#
+    Tracker 2026-09-01-tier1-supersede-vs-partial-claim, step 2. OutputWriter resolves a row
+    by REPLACING the summed Tier-2 deltas with the largest Tier-1 figure, which is only sound
+    while a Tier-1 card takes the WHOLE stack away. The stamp is the fact that makes that
+    readable; the convention itself is written down at OutputWriter's Tier-1 override.
+
+    Savings/Tier/Confidence on every It below were MEASURED on master (c54b3c2) with this
+    exact seat BEFORE the stamp was written, and re-measured after: identical on all four
+    arms. SPE_E3 is 39.67/mo, hence 476.04/yr, and both co-held extras are unpriced.
+    #>
+    BeforeAll {
+        $script:t1st010 = $script:allScenarios | Where-Object { $_._SourceFile -like '*010-DisabledAccount.ps1' }
+        $script:t1st010 | Should -Not -BeNullOrEmpty -Because 'non-vacuity: several assertions here are ABSENCE assertions'
+        function script:New-T1st010Ctx {
+            $ctx = New-T1StampCtx
+            $ctx.IsAccountEnabled = $false
+            $ctx.LastSignIn = '2025-01-01'
+            $ctx.DaysSinceSignIn = 200
+            return $ctx
+        }
+        function script:Invoke-T1st010 {
+            param([UserContext]$Ctx, [hashtable]$Tenant)
+            if (-not $Tenant) { $Tenant = New-TestTenantContext }
+            return @(Invoke-Scenarios -Scenarios @($script:t1st010) -Context $Ctx -TenantContext $Tenant)
+        }
+    }
+
+    It 'INACTIVE_HOLD (both text arms) stamps the paid stack and books the same 476.04 as before' {
+        $ctx = New-T1st010Ctx
+        $ctx.IsLitigationHold = $true
+        $rec = @(Invoke-T1st010 -Ctx $ctx | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' })
+        $rec.Count | Should -Be 1
+        $rec[0].Tier | Should -Be 1
+        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Savings | Should -Be $ctx.AnnualCost
+        $rec[0].Confidence | Should -Be 'High'
+        (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
+        ([string[]]$rec[0].Metadata['FlaggedSkus']) | Should -Be (Get-T1ExpectedStack -Ctx $ctx)
+        ([string[]]$rec[0].Metadata['FlaggedSkus']) | Should -Not -Contain $script:t1stFreeSku `
+            -Because 'a free co-held entitlement is no part of the figure, so claiming it would take euros the seat never paid'
+        ([string[]]$rec[0].Metadata['FlaggedSkus']) | Should -Contain $script:t1stUnpricedSku `
+            -Because 'unpriced means the price is unknown, not zero -- the removal still takes that licence away'
+    }
+
+    It 'DISABLED_ACCOUNT_REVIEW (hold unverifiable) stamps the paid stack, 476.04 at Review' {
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $false
+        $rec = @(Invoke-T1st010 -Ctx (New-T1st010Ctx) -Tenant $tenant | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT_REVIEW' })
+        $rec.Count | Should -Be 1
+        $rec[0].Tier | Should -Be 1
+        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Confidence | Should -Be 'Review'
+        (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
+    }
+
+    It 'DISABLED_SHARED_MAILBOX full-cost arm stamps the paid stack, 476.04 at High' {
+        $ctx = New-T1st010Ctx
+        $ctx.IsSharedMailbox = $true
+        $ctx.MailboxType = 'SharedMailbox'
+        $rec = @(Invoke-T1st010 -Ctx $ctx | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' })
+        $rec.Count | Should -Be 1
+        $rec[0].Tier | Should -Be 1
+        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Confidence | Should -Be 'High'
+        (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
+    }
+
+    It 'DISABLED_ACCOUNT stamps the paid stack, 476.04 at High' {
+        $rec = @(Invoke-T1st010 -Ctx (New-T1st010Ctx) | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' })
+        $rec.Count | Should -Be 1
+        $rec[0].Tier | Should -Be 1
+        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Confidence | Should -Be 'High'
+        (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
+    }
+
+    It 'NOT STAMPED -- the Tier-2 MDO-netted DISABLED_SHARED_MAILBOX arm keeps a licence on the seat' {
+        $ctx = New-T1st010Ctx
+        $ctx.IsSharedMailbox = $true
+        $ctx.MailboxType = 'SharedMailbox'
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MdoPolicyCoverage = 'SafeLinks:Custom policy'
+        $ctx.MdoSharedDomainOk = $true
+        $rec = @(Invoke-T1st010 -Ctx $ctx | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' })
+        $rec.Count | Should -Be 1
+        $rec[0].Tier | Should -Be 2 -Because 'non-vacuity: this must really be the netted arm, not the full-cost one'
+        $rec[0].Savings | Should -BeGreaterThan 0
+        $rec[0].Savings | Should -BeLessThan $ctx.AnnualCost -Because 'the netted arm subtracts the retained MDO P1'
+        (Get-T1Stamp $rec[0]) | Should -Be '<none>'
+    }
+
+    It 'NOT STAMPED -- SHARED_MAILBOX_HOLD books nothing and claims nothing' {
+        $ctx = New-T1st010Ctx
+        $ctx.IsSharedMailbox = $true
+        $ctx.MailboxType = 'SharedMailbox'
+        $ctx.IsLitigationHold = $true
+        $rec = @(Invoke-T1st010 -Ctx $ctx | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_HOLD' })
+        $rec.Count | Should -Be 1
+        $rec[0].Savings | Should -Be 0
+        (Get-T1Stamp $rec[0]) | Should -Be '<none>'
+    }
+
+    It 'NOT STAMPED -- an UNPRICED-only stack books 0 while its paid stack is non-empty' {
+        <#
+        The `-gt 0` gate on every stamp site is the invariant "a stamp implies a booked
+        figure", not a branch condition, and THIS is the shape that makes it bite: an
+        account whose only licence is unpriced has AnnualCost 0 while Get-PaidSkuStack
+        still returns that licence, because unpriced means paid. Without the gate a card
+        booking EUR 0 would carry a claim, and Get-PriorClaimedSkus filters exactly such
+        stamps out as non-claims.
+        #>
+        $ctx = New-T1st010Ctx
+        $ctx.SkuList = [string[]]@($script:t1stUnpricedSku)
+        $ctx.MonthlyCost = 0
+        $ctx.AnnualCost = 0
+        $ctx.HasUnknownSku = $true
+        $ctx = Set-CtxEffectiveFromRows -Ctx $ctx
+        (Get-T1ExpectedStack -Ctx $ctx).Count | Should -Be 1 -Because 'non-vacuity: the paid stack really is non-empty on this seat'
+        $rec = @(Invoke-T1st010 -Ctx $ctx | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' })
+        $rec.Count | Should -Be 1
+        $rec[0].Tier | Should -Be 1 -Because 'non-vacuity: it really is a Tier-1 card, just one that books nothing'
+        $rec[0].Savings | Should -Be 0
+        (Get-T1Stamp $rec[0]) | Should -Be '<none>'
     }
 }
