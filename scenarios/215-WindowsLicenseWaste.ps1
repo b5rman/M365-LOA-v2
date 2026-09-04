@@ -15,6 +15,25 @@
         # already removes the whole license stack.
         if (Test-DisabledForRemoval $priorResults) { return $null }
         if (Test-FullCostRemovalClaimed $priorResults) { return $null }
+        # Same-seat class (a) (2026-09-04, surfaced when 185-BundleConsolidation's stand-down
+        # on these two tags released this scenario on the very seats it targeted): 020's
+        # MDO-netted SHARED_MAILBOX arm and 125's netted GUEST_REVIEW arm each replace the
+        # WHOLE license stack (Tier 2, so OutputWriter SUMS them with this reclaim: 607.56 /
+        # 586.32 summed on a 545.16 a-la-carte trio, the row clamped to 545.16), and both
+        # producers' Tier-1 arms remove it outright. Every one of those arms takes the Windows
+        # license with it, so this partial reclaim is void beside them.
+        #
+        # TAG-LEVEL, not SKU-precise like the BUNDLE guard below, and that is measured rather
+        # than assumed: both netted arms are deliberately UNSTAMPED (they keep a license on the
+        # seat), so no stamp exists to compare against -- and a booked GUEST_REVIEW residual
+        # always still carries this license, because only 150/185/215 name a standalone Windows
+        # partnumber at all and every one of them runs AFTER 125, while no suite bundles one
+        # (checked against the whole catalogue), so nothing 125 could net out ever names it.
+        # SAVINGS-AWARE: 020's retain arms and 125's zero arms book 0 and leave this finding live.
+        foreach ($wholeTag215 in @('SHARED_MAILBOX', 'GUEST_REVIEW')) {
+            if ($priorResults.ContainsKey($wholeTag215) -and
+                (@($priorResults[$wholeTag215] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
+        }
 
         # (185-BundleConsolidation's BUNDLE claim is deferred to further down, once this
         # scenario has resolved WHICH Windows licence it is talking about -- see BF-143 at
@@ -127,6 +146,16 @@
                 ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
         } else { @() }
         if ($bundleClaimedSkus215 -contains $winSku) { return $null }
+        # Same-seat class (a) again, and PRE-EXISTING on master rather than caused by 185's
+        # stand-down (measured on both trees, 2026-09-04): 025-NonHumanPremium fires on 020's
+        # determinate SHARED_MAILBOX_RETAIN arms (hold / over 50 GB / active archive), books
+        # (whole-account MonthlyCost minus Exchange Online Plan 2) x 12, and stamps EVERY
+        # priced held licence (025:303, gated on its own booked figure) -- this Windows one
+        # among them, since its figure assumes the whole account is replaced. Measured on the
+        # a-la-carte trio: NON_HUMAN_PREMIUM 462.36 beside WINDOWS_WASTE 83.16, summed to
+        # 545.52 on a 545.16 stack. SKU-PRECISE for the BF-143 reason above -- a seat carrying
+        # an EXTRA Windows licence 025 never priced keeps its finding.
+        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('NON_HUMAN_PREMIUM') -Sku $winSku) { return $null }
         $winCost = [math]::Round((Get-SkuMonthlyPrice $winSku) * 12, 2)
         # Price guard for every arm below, including BOTH booked arms (the no-CPC arm and
         # E2's Business-only arm): an unpriced Windows pick never renders a zero-priced

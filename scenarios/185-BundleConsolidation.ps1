@@ -149,11 +149,29 @@
         # Same-seat class (a), found by the matrix guard's E3-trio stack (2026-09-04): 020's
         # MDO-netted SHARED_MAILBOX arm and 125's netted GUEST_REVIEW arm each price the WHOLE
         # stack this scenario would consolidate (Tier 2, so OutputWriter SUMS them with the
-        # bundle delta: 593.52 / 572.28 booked on a 545.16 trio). Both arms are deliberately
-        # unstamped -- they keep a licence on the seat -- so the Get-PriorClaimedSkus netting
-        # below cannot see them. SAVINGS-AWARE: 020's retain arms and 125's zero arms book 0
-        # and leave this consolidation live. 025 needs no term: it stamps every priced SKU and
-        # the netting below absorbs it.
+        # bundle delta: 593.52 / 572.28 summed on a 545.16 trio, the row itself clamped to
+        # 545.16 by the per-user savings cap -- which is what hid the size of it). Both arms
+        # are deliberately unstamped -- they keep a licence on the seat -- so the
+        # Get-PriorClaimedSkus netting below cannot see them. SAVINGS-AWARE: 020's retain arms
+        # and 125's zero arms book 0 and leave this consolidation live. 025 needs no term: it
+        # stamps every priced SKU and the netting below absorbs it.
+        #
+        # THE TERM SITS ABOVE THE E3/E5 SPLIT, so it covers EITHER EDITION of the trio. The
+        # E5 one (Office 365 E5 + EMS E5 + Windows Enterprise E5, 881.04/yr) moved the same
+        # way and by more: 1008.84 summed on 881.04, now 860.28 on the shared-mailbox seat and
+        # 839.04 on the guest one. Co-held stacks (a trio plus Visio, or both trios at once)
+        # move with them. An ordering pin in the tests holds the term above both branches.
+        #
+        # IT ALSO REMOVES THE BF-116 VISIBLE-AT-ZERO CARD on 020's Tier-1 safe-removal arm and
+        # 125's Tier-1 covered-outright / no-dependency arms, where the netting used to drive
+        # the delta non-positive and leave a Review card behind. That card's closing sentence
+        # pointed the reader at a duplicate-licence assessment -- which on a whole-stack
+        # removal does not exist, and whose premise ("if those licenses stay on the account")
+        # is false, because they do not stay. BF-116 governs the 070-DUPLICATE netting path,
+        # where the trace is what the reader needs; it does not govern a defer. This scenario
+        # already vanishes silently for 010/030/040/050, so this is that ruling's scope stated
+        # explicitly, not an override -- and the retain-arm path it DOES govern keeps its card
+        # (a full-set test pins it at Savings 0 / Review beside 025's claim).
         foreach ($wholeTag185 in @('SHARED_MAILBOX', 'GUEST_REVIEW')) {
             if ($priorResults.ContainsKey($wholeTag185) -and
                 (@($priorResults[$wholeTag185] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }

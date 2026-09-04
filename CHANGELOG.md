@@ -11,8 +11,10 @@ Pester test count the change was gated on. The current release is summarised in
 - **The bundle-consolidation assessment no longer appears beside an assessment that
   already replaces or removes the whole license stack.** An account licensed a la carte --
   Office 365 E3 plus Enterprise Mobility + Security plus Windows Enterprise -- is offered a
-  consolidation into a single Microsoft 365 E3, and that offer is only meaningful while
-  those three licenses stay on the seat. Two other assessments propose replacing the whole
+  consolidation into a single Microsoft 365 E3 -- and the same is true in either edition,
+  since the E5 version of those three licenses is offered a Microsoft 365 E5 and behaves
+  identically. That offer is only meaningful while those three licenses stay on the seat.
+  Two other assessments propose replacing the whole
   stack instead: an active shared mailbox inside Defender for Office 365 scope, which is
   offered a standalone Defender add-on in place of its license, and a licensed guest, who is
   offered a cheaper replacement stack. Both keep a license on the account, so neither reads
@@ -24,6 +26,25 @@ Pester test count the change was gated on. The current release is summarised in
   92. The per-assessment breakdown printed beside that total showed both figures, so it
   summed to more than the row it belonged to. The consolidation now stands down where
   either of those figures is booked, and the whole-stack route is the one that stays.
+  The same holds where the removal is complete -- a shared mailbox that is safe to
+  unlicense, or a guest whose whole license goes: the consolidation used to leave a review
+  card there pointing at a duplicate-license assessment the seat did not have; it now says
+  nothing, because nothing is left to consolidate.
+- **The standalone Windows license assessment stands down on the same two assessments, and
+  on a shared mailbox being moved to Exchange Online Plan 2.** A Windows Enterprise license
+  on an account that activated Office only on Mac or mobile devices is put forward for
+  removal on its own. That figure was being counted beside a figure that already covered
+  the same license: the shared mailbox offered the Defender add-on, the guest offered a
+  cheaper stack, and -- a separate case, and true of the previous release as well -- a
+  shared mailbox held over its 50 GB limit, which is offered a move to Exchange Online
+  Plan 2 priced against everything on the account. All three price the whole account, this
+  Windows license among them. On the a la carte stack the two figures summed to more than the
+  licenses cost, the row was clamped to the account's full cost, and the breakdown beside
+  it printed the sum. The Windows assessment now stands down wherever one of those three
+  has booked a figure, and still fires where they keep the license and book nothing. Where
+  the Windows license is a virtual-desktop-access edition the assessment booked nothing to
+  begin with and only asked for the dependency to be checked; that ask goes too, because
+  the license it is about is leaving the account either way.
 - **An assessment that keeps the license and books nothing still leaves the consolidation
   on the table.** A shared mailbox that is on hold, over its 50 GB limit, has an active
   archive, or whose size this run could not measure is told to keep its license and books
@@ -31,18 +52,25 @@ Pester test count the change was gated on. The current release is summarised in
   Those accounts still get the consolidation assessed, because nothing has been taken away
   from the seat.
 - **No figure on the reference run moves.** That run contains no bundle-consolidation
-  finding at all, so the change is a guard against a shape the run does not hold rather
-  than a correction to a number already reported.
-- **Test coverage**: gated on 7291 tests across 33 Pester containers, measured against the
-  7281 passing on the previous release. The 10 new tests: the two account shapes measured
-  end to end, from the assessments through to the row total and its per-assessment
-  breakdown; four controls proving the consolidation is still assessed when the other
-  assessment keeps the license, books nothing, or is absent altogether; the four figures
-  derived from the live price list with their arithmetic stated; and a source guard that
-  the stand-down keeps covering the Office 365 E5 version of the same stack. The
-  cross-check that looks for two incompatible actions on one account also gained this
-  stack and a desktop-active seat shape, which is what reaches the consolidation at all --
-  it was held back one release with these two pairs recorded as its reason.
+  finding and no standalone-Windows finding at all, so both changes are guards against a
+  shape the run does not hold rather than corrections to a number already reported.
+- **Test coverage**: gated on 7307 tests across 33 Pester containers, measured against the
+  7281 passing on the previous release. The 26 new tests cover both stand-downs. For the
+  consolidation: the two account shapes measured end to end, from the assessments through
+  to the row total and its per-assessment breakdown, plus the same two run through every
+  check the product has -- which is what proves the shape occurs in practice and not only
+  in a two-check chain; controls proving the consolidation is still assessed when the other
+  assessment keeps the license, books nothing, or is absent altogether, including one on a
+  mailbox held over its limit where the review card is expected to stay; the figures derived
+  from the live price list with their arithmetic stated; and a source guard that the
+  stand-down keeps covering the E5 version of the same stack. For the Windows license: all
+  four account shapes it must stand down on, both row totals, a control showing it still
+  books on its own, a control showing a claim on a different license leaves it alone, and a
+  source guard on where each of the two checks has to sit. The cross-check that looks for
+  two incompatible actions on one account gained this stack, a second stack on which the
+  Windows figure actually books, and three seat shapes carrying app activations -- it had
+  none before, so no check that reads activation data could fire inside it at all, which is
+  how the Windows pairs walked past it.
 
 ### v0.9.212 -- Each license-removal assessment now records which licenses it claims
 
