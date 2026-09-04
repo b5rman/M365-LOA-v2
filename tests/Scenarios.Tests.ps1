@@ -71166,3 +71166,95 @@ Describe 'Tier-1 stamping -- 050-NoActivity names the paid stack, and a right-si
         (Get-T1Stamp $rec[0]) | Should -Be '<none>'
     }
 }
+
+Describe 'Tier-1 stamping -- 125-GuestReview names the paid stack its removal takes away' {
+    <#
+    Two arms here take the whole stack: the covered-outright card (every detected
+    dependency is already covered without extra cost, so $altParts is empty, $altAnnual is
+    0, and $savings IS the whole AnnualCost) and the no-dependency card. Both measured
+    476.04/yr on master (c54b3c2) with this seat before the stamp was written.
+
+    The covered-outright arm is stamped even though it deliberately does NOT net prior
+    claims: at Tier 1 the resolver REPLACES the row's Tier-2 sum rather than adding to it,
+    so a prior claim is already absorbed by that replace and subtracting it here too would
+    remove the same euros twice. The record names what the figure covers, not what is left
+    after a netting -- and the netted Tier-2 arm beside it stays unstamped.
+    #>
+    BeforeAll {
+        $script:t1st125 = $script:allScenarios | Where-Object { $_._SourceFile -like '*125-GuestReview.ps1' }
+        $script:t1st125 | Should -Not -BeNullOrEmpty -Because 'non-vacuity: three assertions here are ABSENCE assertions'
+        function script:New-T1st125Ctx {
+            param([string[]]$Trigger = @('SPE_E3'))
+            $ctx = New-T1StampCtx -Trigger $Trigger
+            $ctx.IsGuest = $true
+            $ctx.UserType = 'Guest'
+            $ctx.IsGuestWithLicense = $true
+            # A guest with no mailbox is the shape both Tier-1 arms need: MailboxType is one
+            # of the three dependency axes, and a mailbox forces the netted arm instead.
+            $ctx.MailboxType = 'None'
+            $ctx.MailboxSizeMB = 0
+            return $ctx
+        }
+        function script:Invoke-T1st125 {
+            param([UserContext]$Ctx, [hashtable]$Tenant)
+            if (-not $Tenant) { $Tenant = New-TestTenantContext }
+            return @(Invoke-Scenarios -Scenarios @($script:t1st125) -Context $Ctx -TenantContext $Tenant)
+        }
+    }
+
+    It 'The covered-outright arm stamps the paid stack, 476.04 at Review' {
+        # Conditional Access IS in scope, but the tenant's B2B guest entitlement covers it
+        # at no extra per-guest cost -- so the dependency is detected and yet the
+        # replacement stack is empty, which is exactly what selects this arm.
+        $ctx = New-T1st125Ctx
+        $ctx.CaPolicies = 'Require MFA'
+        $ctx.MatchedScopedCaPolicy = $true
+        $tenant = New-TestTenantContext
+        $tenant.B2bGuestsCovered = $true
+        $rec = @(Invoke-T1st125 -Ctx $ctx -Tenant $tenant | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+        $rec.Count | Should -Be 1
+        $rec[0].Tier | Should -Be 1
+        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Savings | Should -Be $ctx.AnnualCost
+        $rec[0].Confidence | Should -Be 'Review'
+        (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
+        ([string[]]$rec[0].Metadata['FlaggedSkus']) | Should -Be (Get-T1ExpectedStack -Ctx $ctx)
+        ([string[]]$rec[0].Metadata['FlaggedSkus']) | Should -Not -Contain $script:t1stFreeSku
+        ([string[]]$rec[0].Metadata['FlaggedSkus']) | Should -Contain $script:t1stUnpricedSku
+    }
+
+    It 'The no-dependency arm stamps the paid stack, 476.04 at High' {
+        $ctx = New-T1st125Ctx
+        $rec = @(Invoke-T1st125 -Ctx $ctx | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+        $rec.Count | Should -Be 1
+        $rec[0].Tier | Should -Be 1
+        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Confidence | Should -Be 'High'
+        (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
+    }
+
+    It 'NOT STAMPED -- the Tier-2 netted swap keeps a replacement licence on the seat' {
+        $ctx = New-T1st125Ctx
+        $ctx.CaPolicies = 'Require MFA'
+        $ctx.MatchedScopedCaPolicy = $true
+        $rec = @(Invoke-T1st125 -Ctx $ctx | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+        $rec.Count | Should -Be 1
+        $rec[0].Tier | Should -Be 2 -Because 'non-vacuity: an uncovered CA dependency must really select the netted arm'
+        $rec[0].Savings | Should -BeGreaterThan 0
+        $rec[0].Savings | Should -BeLessThan $ctx.AnnualCost
+        (Get-T1Stamp $rec[0]) | Should -Be '<none>'
+    }
+
+    It 'NOT STAMPED -- a free-SKU-only guest books nothing, so the card claims nothing' {
+        $ctx = New-T1st125Ctx
+        $ctx.SkuList = [string[]]@($script:t1stFreeSku)
+        $ctx.MonthlyCost = 0
+        $ctx.AnnualCost = 0
+        $ctx = Set-CtxEffectiveFromRows -Ctx $ctx
+        $rec = @(Invoke-T1st125 -Ctx $ctx | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+        $rec.Count | Should -Be 1
+        $rec[0].Tier | Should -Be 1 -Because 'non-vacuity: the free-SKU exit is Tier 1 too, it just books nothing'
+        $rec[0].Savings | Should -Be 0
+        (Get-T1Stamp $rec[0]) | Should -Be '<none>'
+    }
+}

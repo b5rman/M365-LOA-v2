@@ -271,6 +271,14 @@
                 $rec.Savings = $savings
                 $rec.Confidence = 'Review'
                 $rec.Tier = 1
+                # Tier-1 stamping convention (tracker
+                # 2026-09-01-tier1-supersede-vs-partial-claim, written down at OutputWriter's
+                # Tier-1 override). $altParts is empty on this branch, so $altAnnual is 0 and
+                # $savings IS the account's whole AnnualCost -- the claim is the whole PAID
+                # stack. Stamped even though the branch deliberately does not NET prior claims:
+                # the note above explains why (the D5 replace already absorbs them), and the
+                # stamp names what the figure covers, not what is left after a netting.
+                if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
             } else {
                 # Alternative stack is not cheaper (unlikely but handle gracefully).
                 #
@@ -362,6 +370,10 @@
             # strength, and "no dependencies" is only partially evidenced there.
             $rec.Confidence = if ($guestUnmeasuredAxes.Count -gt 0 -or $ctx.HasAnyActivity -or $guestHumanTeams) { 'Review' } else { 'High' }
             $rec.Tier = 1
+            # Tier-1 stamping convention (see the covered-outright arm above): Savings is the
+            # account's whole AnnualCost, so this claims the whole PAID stack. The free-SKU
+            # early exit at :21 stays unstamped -- it books 0 and claims nothing.
+            if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
         }
         return $rec
     }
