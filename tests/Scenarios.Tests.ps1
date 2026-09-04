@@ -69693,8 +69693,9 @@ Describe 'Same-seat sweep 2026-09-03 -- 125-GuestReview owns the licensed guest,
         $alone.Count | Should -Be 1 -Because "$Name has to fire on this guest seat, or its silence proves nothing"
         $alone[0].Savings | Should -BeGreaterThan 0
 
-        # (b) the closure. 125 runs at Priority 125, AFTER every consumer in this table, so it
-        # can neither net them via Get-PriorClaimedSkus nor be deferred to by a tag they see.
+        # (b) the closure. 125 runs at Priority 125, BEFORE every consumer in this table, so
+        # it can neither net their claims via Get-PriorClaimedSkus (they do not exist yet when
+        # it runs) nor defer to a tag of theirs -- the defer has to sit on the consumer.
         $chain = @(Invoke-Scenarios -Scenarios @($script:ssg125, $consumer) -Context (& $mkCtx) -TenantContext $tenant)
         $claim = @($chain | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
         $claim.Count | Should -Be 1 -Because 'non-vacuity on the producer half'

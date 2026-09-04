@@ -46,8 +46,8 @@
         # genuinely swappable -- so they must not suppress (026's PR #105 rule).
         #
         # GUEST_REVIEW joins it (4 measured seats, same sweep): 125-GuestReview books the
-        # guest's residual whole stack but runs at Priority 125, AFTER this scenario, so its
-        # Get-PriorClaimedSkus netting cannot reach this card and it emits no tag the
+        # guest's residual whole stack but runs at Priority 125, BEFORE this scenario, so its
+        # Get-PriorClaimedSkus netting cannot see this card's claim and it emits no tag the
         # dormancy chain above sees. The pair only became visible in this sweep, because
         # 050-NoActivity used to fire NO_ACTIVITY on an inactive licensed guest and suppress
         # this file through that chain; 125 owns those seats now. Also SAVINGS-AWARE: 125's

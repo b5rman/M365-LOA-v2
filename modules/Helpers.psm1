@@ -4677,8 +4677,10 @@ function Test-SharedMbxConversionClaimed {
         Metadata.ConversionBlocked, whatever it books. Only for a consumer whose own remedy
         conflicts with the unresolved telephony question rather than merely coexisting with
         it: 090-TeamsUnbundling (a no-Teams swap is the one change that cannot be offered
-        while "is there a live phone line here" is open) and 260-BizPremiumSecurityWaste.
-        That is where PR #249 decided this reading, and it stays exactly there.
+        while "is there a live phone line here" is open), 260-BizPremiumSecurityWaste, and
+        256-ExoOnlyDowngrade (a standalone-Exchange swap strips Teams the same way; it joined
+        in the 2026-09-03 sweep). PR #249 decided this reading for the first two; those three
+        are its only consumers and it stays exactly there.
 
         BLOCKED excludes under BOTH readings (040:~794 / 030:~730, where an archive or an
         oversize mailbox means the free unlicensed path does not exist and the licence is

@@ -8188,10 +8188,6 @@ Describe 'Test-FullCostRemovalClaimed learns the shared-mailbox conversion claim
             if ($f.Name -in $allowed) { continue }
             $raw = Get-Content -LiteralPath $f.FullName -Raw
             if ($raw -notmatch 'SHARED_MBX_CANDIDATE') { continue }
-            # PRODUCERS are skipped structurally, not by name: a file that ASSIGNS the tag
-            # emits the claim rather than reasoning about someone else's, and a future
-            # producer should not need an allow-list edit. 030 and 040 are today's two.
-            if ($raw -match "Tag\s*=\s*'SHARED_MBX_CANDIDATE'") { continue }
             $lineNo = 0
             foreach ($line in ($raw -split "`r?`n")) {
                 $lineNo++
@@ -8225,7 +8221,17 @@ Describe 'Test-FullCostRemovalClaimed learns the shared-mailbox conversion claim
                 # reference ('SHARED_MBX' + '_CANDIDATE', a variable, a format string) cannot
                 # be caught by a source scan at all. This pin raises the cost of the
                 # accidental form; it is not a security boundary against a determined one.
-                $hits = [regex]::Matches($codePart, '[''"]SHARED_MBX_CANDIDATE[''"]').Count
+                # PRODUCERS are exempt structurally, not by name, and PER ASSIGNMENT: the
+                # text that ASSIGNS the tag emits the claim rather than reasoning about
+                # someone else's (030 and 040 today), and a future producer needs no
+                # allow-list edit. Only the assignment itself is removed before counting --
+                # a bare presence check elsewhere in the same file, or even on the SAME LINE
+                # after a semicolon, is still an offender, and a COMMENT quoting the
+                # assignment exempts nothing because it was cut off with the rest of the
+                # comment above. (A whole-file exemption keyed on the raw text let the first
+                # two through; a per-line `continue` let the same-line form through.)
+                $codeSansAssign = [regex]::Replace($codePart, 'Tag\s*=\s*[''"]SHARED_MBX_CANDIDATE[''"]', '')
+                $hits = [regex]::Matches($codeSansAssign, '[''"]SHARED_MBX_CANDIDATE[''"]').Count
                 if ($hits -gt 0) { $offenders += "$($f.Name):$lineNo" }
             }
         }

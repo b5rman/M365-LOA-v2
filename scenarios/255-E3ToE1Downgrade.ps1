@@ -96,8 +96,8 @@
 
         # GUEST_REVIEW (2026-09-03 same-seat sweep, 28 measured seats -- the widest guest
         # pair): 125-GuestReview books the guest's residual whole stack, and at Priority 125
-        # it runs AFTER this scenario, so its Get-PriorClaimedSkus netting cannot reach this
-        # card and it emits no tag the chain above sees. This pair only became visible in
+        # it runs BEFORE this scenario, so its Get-PriorClaimedSkus netting cannot see this
+        # card's claim and it emits no tag the chain above sees. This pair only became visible in
         # the same sweep, because 050-NoActivity used to fire NO_ACTIVITY on an inactive
         # licensed guest and suppress this file through the chain above; 125 owns those
         # seats now, so the defer has to be explicit.

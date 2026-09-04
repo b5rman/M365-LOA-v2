@@ -30,8 +30,8 @@
             $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
 
         # GUEST_REVIEW (2026-09-03 same-seat sweep, 2 + 1 measured seats): 125-GuestReview
-        # books the guest's residual whole stack, but at Priority 125 it runs AFTER this
-        # scenario -- so its Get-PriorClaimedSkus netting cannot reach these legs and it
+        # books the guest's residual whole stack, but at Priority 125 it runs BEFORE this
+        # scenario -- so its Get-PriorClaimedSkus netting cannot see these legs' claims and it
         # emits no tag this chain was keying on. An arbitrage downgrade of a licence 125
         # says the guest should not hold at all is void advice, and both cards being Tier 2
         # means OutputWriter sums them.

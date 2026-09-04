@@ -116,7 +116,7 @@
         # (2 seats): two more whole-account removal claims on this seat that the dormancy
         # keys above cannot see. 020-SharedMailbox removes the licence on both its
         # safe-removal (Tier 1) and MDO-netted (Tier 2) arms; 125-GuestReview books the
-        # guest's residual stack but runs AFTER this scenario, so it can neither net this
+        # guest's residual stack but runs BEFORE this scenario, so it can neither net this
         # figure out of its own nor defer to it. Either way the standalone Entra ID P2 this
         # card would downgrade is inside a stack another card removes.
         #

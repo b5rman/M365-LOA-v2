@@ -53,8 +53,8 @@
         }
         # GUEST_REVIEW (2026-09-03 same-seat sweep): 125-GuestReview books the guest's
         # residual whole stack, and the Cloud PC licence is part of it -- but 125 runs at
-        # Priority 125, AFTER this scenario, so its Get-PriorClaimedSkus netting cannot
-        # reach this card and it emits no tag the terms above see. It matters more here
+        # Priority 125, BEFORE this scenario, so its Get-PriorClaimedSkus netting cannot
+        # see this card's claim and it emits no tag the terms above see. It matters more here
         # since the same sweep stopped 050 assessing guests at all: the released-seat hatch
         # this file hands off to no longer exists on a guest seat, so without this term a
         # Cloud PC figure would sit beside 125's whole-stack reclaim with nothing netting it.

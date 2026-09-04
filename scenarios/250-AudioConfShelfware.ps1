@@ -267,8 +267,8 @@
         # swap live -- see its docstring.
         #
         # GUEST_REVIEW (2 seats) is here for the mirror-image reason: 125-GuestReview books
-        # the guest's residual whole stack but runs at Priority 125, AFTER this scenario, so
-        # its Get-PriorClaimedSkus netting cannot reach this card and it emits no tag this
+        # the guest's residual whole stack but runs at Priority 125, BEFORE this scenario, so
+        # its Get-PriorClaimedSkus netting cannot see this card's claim and it emits no tag this
         # chain sees. SAVINGS-AWARE (class-(a) rule): 125's free-SKU and
         # unpriced-dependency arms book 0, and there this swap still stands.
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or

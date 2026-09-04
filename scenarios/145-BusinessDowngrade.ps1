@@ -30,8 +30,8 @@
             $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
 
         # GUEST_REVIEW (2026-09-03 same-seat sweep, 2 measured seats): 125-GuestReview books
-        # the guest's residual whole stack, and at Priority 125 it runs AFTER this scenario
-        # -- so its Get-PriorClaimedSkus netting cannot reach this card and it emits no tag
+        # the guest's residual whole stack, and at Priority 125 it runs BEFORE this scenario
+        # -- so its Get-PriorClaimedSkus netting cannot see this card's claim and it emits no tag
         # the chain above was keying on. A Business Standard -> Business Basic downgrade of a
         # licence 125 says the guest should not hold at all is void advice, and both cards
         # being Tier 2 means OutputWriter sums them (the matrix measured 110.88 + 76.44 on a
