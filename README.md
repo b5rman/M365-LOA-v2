@@ -515,7 +515,7 @@ Current: **v0.9.209** -- latest change below; the full history (214 entries) is 
 - **A proposal built from a payload with a missing or impossible amount is now refused,
   not rendered as EUR 0.** This is the one change in this release a customer could see.
   The proposal generator formats every euro figure through a guard that turns anything
-  unusable into zero -- correct for the arithmetic it does over figures the audit has
+  unusable into zero -- correct for the arithmetic it performs on figures that the audit has
   already produced, but it also meant an amount simply ABSENT from the payload reached
   the page as "EUR 0", with the run reporting success. That is the reverse of the rule
   this tool follows everywhere else: something unmeasured is not zero. The payload check
