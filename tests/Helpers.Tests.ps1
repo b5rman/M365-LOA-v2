@@ -4771,6 +4771,42 @@ Describe 'Get-ExoRetentionLicenseNote' {
         }
     }
 
+    It 'A STRING Enabled of "False" is a disabled policy, not a truthy one' {
+        # REVIEW ROUND 1 (HIGH). The guard used to read `-not $v`, which is TRUTHINESS: any
+        # non-empty string is true, so a policy whose Enabled deserialized as the STRING
+        # 'False' -- the shape EXO's REST-backed cmdlets can return -- was COUNTED, printing
+        # the measured-Positive sentence and demoting Confidence for a policy that is off.
+        # BF-170's class; modules/ExoCollection.psm1:104 carries the same guard.
+        #
+        # The policy object is built HERE rather than through $script:mkRetPolicy on purpose:
+        # that builder types $Enabled as [bool], so it structurally cannot express this shape,
+        # and loosening it would weaken every other test in the block.
+        #
+        # MUTANT M4: revert the guard to `-not (& $readField $p 'Enabled')` -> this It fails.
+        $t = @{ ComplianceData = @{ Loaded = $true; RetentionPoliciesLoaded = $true
+                                    RetentionPolicies = @([PSCustomObject]@{ Name = 'Off policy'; Mode = 'Enforce'
+                                                                             Enabled = 'False'; Workload = 'Exchange' }) } }
+        $t.ComplianceData.RetentionPolicies[0].Enabled | Should -BeOfType [string] -Because 'this test is vacuous if the fixture hands over a real [bool]'
+        $r = Get-ExoRetentionLicenseNote -Tenant $t
+        $r.State  | Should -Be 'Clear'
+        $r.Note   | Should -BeExactly ''
+        $r.Demote | Should -BeFalse
+    }
+
+    It 'A STRING Enabled of "True" still counts -- the guard is by value, not a blanket reject' {
+        # The other direction of the same pin. `'True' -eq $true` is true (the boolean
+        # coerces to its string form for the comparison), so hardening against 'False' must
+        # not have silenced a genuinely enabled policy that arrived as a string.
+        $t = @{ ComplianceData = @{ Loaded = $true; RetentionPoliciesLoaded = $true
+                                    RetentionPolicies = @([PSCustomObject]@{ Name = 'On policy'; Mode = 'Enforce'
+                                                                             Enabled = 'True'; Workload = 'Exchange' }) } }
+        $t.ComplianceData.RetentionPolicies[0].Enabled | Should -BeOfType [string]
+        $r = Get-ExoRetentionLicenseNote -Tenant $t
+        $r.State  | Should -Be 'Positive'
+        $r.Demote | Should -BeTrue
+        $r.Note   | Should -Match '1 enabled Purview retention policy covering Exchange'
+    }
+
     It 'Back-compat: a ComplianceData lacking the RetentionPoliciesLoaded key reads as loaded' {
         # The documented PR #47 fixture idiom, shared with 260/285 and
         # Get-AipDependencyFinding: an absent per-collection flag reads as loaded, so

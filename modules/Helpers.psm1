@@ -755,6 +755,14 @@ function Get-ExoRetentionLicenseNote {
         lacks the RetentionPoliciesLoaded key reads as loaded -- the documented PR #47
         fixture idiom already shared with 260/285 and Get-AipDependencyFinding.
 
+        SHAPE CAVEAT, stated because it is an assumption and not an observation: the
+        Enabled and Workload shapes are derived from ComplianceCollection's
+        `Select-Object Name, Mode, Enabled, Workload` contract and have NEVER been seen
+        from a live tenant here -- the retention fetch is not exposed to the app's S&C
+        session on the reference tenant, which is why Unmeasured is the expected live
+        state. Both reads are therefore written to fail toward Clear (silence) on any
+        shape they do not recognise, never toward the accusation.
+
     .OUTPUTS
         Hashtable @{ State = 'Positive'|'Clear'|'Unmeasured'; Note = [string]; Demote = [bool] }.
         Note carries its own leading space and is '' on Clear, so a caller may splice it
@@ -808,7 +816,16 @@ function Get-ExoRetentionLicenseNote {
 
     $matchCount = 0
     foreach ($p in $policies) {
-        if (-not (& $readField $p 'Enabled')) { continue }
+        # `-eq $true` semantics (expressed as -ne for the skip), NEVER truthiness. A
+        # bare `-not $v` reads ANY non-empty string as true, so a property deserialized
+        # as the STRING 'False' -- the shape EXO's REST-backed cmdlets can return --
+        # would count a DISABLED policy, print the measured-Positive sentence and demote
+        # Confidence. That is BF-170's class exactly; see modules/ExoCollection.psm1:104
+        # for the same guard on EnableATPForSPOTeamsODB. The comparison is total: native
+        # $true/$false pass through, 'True'/'False' compare as strings and land
+        # correctly, and every other shape ($null, '', '0', an absent property) fails
+        # toward Clear -- silence, which is the safe direction for an accusing caveat.
+        if ((& $readField $p 'Enabled') -ne $true) { continue }
         # Mode is DELIBERATELY ignored. The value set Get-RetentionCompliancePolicy returns
         # for it is not established here, and for a hedged verify-first caveat that carries
         # no money OVER-inclusion is the safe direction: a test-mode policy wrongly counted
