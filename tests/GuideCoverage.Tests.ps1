@@ -257,6 +257,33 @@ Describe 'M365-Heatmap.ps1 -- Assessment Guide tone guard (actionMap / $_autoTil
         $offenders = @($script:autoTileDescValues | Where-Object { $_ -match 'getPstnCalls' })
         $offenders | Should -BeNullOrEmpty -Because "customer-facing guide copy must describe Microsoft's PSTN call log in plain English, never the raw Graph function name 'getPstnCalls': $($offenders -join ' | ')"
     }
+
+    It 'The two Power BI activity-review subtitles name the finding, not the data source it came from (spec D, item D1)' {
+        # Owner read of a v0.9.207 card: 'Power BI Pro right-sized from the activity log'
+        # describes the METHOD. A tile subtitle says what the tile is about; where the
+        # evidence came from belongs in the Assessment Guide entry, which already says it.
+        # Looked up by KEY on the raw $_autoTileDesc lines -- the extracted keys/values
+        # lists are not parallel (keys live in a HashSet), so a value pin taken off
+        # $autoTileDescValues could silently pass on some other entry's text.
+        $lookup = {
+            param([string]$Key)
+            $rx = "^\s*'" + [regex]::Escape($Key) + "'\s*=\s*'([^']*)'"
+            @($script:autoTileDescLines | ForEach-Object { [regex]::Match($_, $rx) } |
+                Where-Object { $_.Success } | ForEach-Object { $_.Groups[1].Value })
+        }
+        # @()-wrapped at the CALL SITE too: a scriptblock's pipeline output unrolls a
+        # one-element array to a scalar, and $scalar[0] is its first CHARACTER.
+        $pro = @(& $lookup 'Power BI Activity Review')
+        $ppu = @(& $lookup 'Power BI PPU Activity Review')
+        $pro.Count | Should -Be 1 -Because 'exactly one subtitle entry may exist per category label'
+        $ppu.Count | Should -Be 1 -Because 'exactly one subtitle entry may exist per category label'
+        $pro[0] | Should -BeExactly 'Power BI Pro right-sizing'
+        $ppu[0] | Should -BeExactly 'Premium Per User right-sizing'
+        # The wording these replace, banned across BOTH subtitle maps so the phrase cannot
+        # come back on a sibling entry either.
+        $offenders = @($script:autoTileDescValues | Where-Object { $_ -match 'right-sized from the activity log' })
+        $offenders | Should -BeNullOrEmpty -Because "a subtitle names the finding, not the collection method: $($offenders -join ' | ')"
+    }
 }
 
 # EX-39 (2026-08-30). The guide is the ONLY customer-facing surface that explains what a

@@ -140,23 +140,72 @@
         # removed, the downgrade is still live but the card must not read as a reclaim -- say
         # plainly that a license stays on the account. Gated on the tag (not on size/archive
         # fields directly) so the sentence can only appear beside a card 020 actually produced.
-        # SIG-66 (signal sweep 2026-08-28): the "(mailbox size, or an active in-place
-        # archive)" disjunction named both candidate causes while the sibling 020 segment
-        # on the SAME row states the exact one. The cause is re-derived from the same ctx
-        # fields 020's own retain branches gate on, in 020's own precedence (over-50 first:
-        # 020 returns on -ge 51200 before it ever reads the archive) -- and the size-unknown
-        # retain shape cannot reach here (the $null carve-out above returns $null for it),
-        # so the else arm IS the archive cause, not a guess.
-        $retainNote025 = if ($priorResults.ContainsKey('SHARED_MAILBOX_RETAIN')) {
-            $retainCause025 = if ($ctx.MailboxSizeMB -ge 51200) { "it is over 50 GB" } else { "it has an active in-place archive" }
-            " A separate assessment of this mailbox has already established that its license cannot be removed ($retainCause025). Exchange Online Plan 2 is the license that assessment names as sufficient, so this is a switch to Exchange Online Plan 2 rather than a reclaim -- a license stays on the account."
-        } else { "" }
+        #
+        # D2 (owner read of a v0.9.207 card, 2026-09-03): the two cards on one row said the
+        # same thing three times. 020's retain card ALREADY states the cause (under 50 GB
+        # with an active in-place archive, or over 50 GB) and every license that satisfies
+        # it, so restating either here was noise -- three statements of the archive fact and
+        # two of the Plan 2 option across one row. What survives is ONLY what 020 cannot
+        # know: WHICH option this card's figure is priced on, and that a license therefore
+        # stays. The cause restatement goes with it -- $nhLicNeedClause025 below is dropped
+        # on this shape (see $nhOption025), which is why the sentence here opens by pointing
+        # at the retain assessment rather than re-deriving what it found.
+        #
+        # SIG-66's derivation survives for the ONE thing still keyed on the cause: 020's
+        # archive arm names a cheaper second license and its over-50 arm does not. Read in
+        # 020's own precedence (over-50 first: 020 returns on -ge 51200 before it ever reads
+        # the archive), and the size-unknown retain shape cannot reach here at all -- the
+        # $null carve-out above returns $null for it -- so the else arm IS the archive cause,
+        # not a guess.
+        $isRetain025 = $priorResults.ContainsKey('SHARED_MAILBOX_RETAIN')
+        $retainNote025 = ""
+        $retainCheaperClause025 = ""
+        if ($isRetain025) {
+            $retainOverFifty025 = ($ctx.MailboxSizeMB -ge 51200)
+            if ($exo2Price -gt 0) {
+                $retainNote025 = " The retain assessment on this row keeps a license on the mailbox, so consider Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) as a switch rather than a reclaim."
+            } else {
+                # Structurally unreachable while EXCHANGEENTERPRISE is priced, but the
+                # unpriced arm below still renders this note, and a switch sentence naming a
+                # license with no price must say so rather than stay silent about it.
+                $retainNote025 = " The retain assessment on this row keeps a license on the mailbox, so consider Exchange Online Plan 2 as a switch rather than a reclaim. No pricing data is available for EXCHANGEENTERPRISE, so verify its cost before acting."
+            }
+            # 020's ARCHIVE arm names a SECOND sufficient license -- Exchange Online Plan 1
+            # plus the Archiving add-on -- which prices below Plan 2, so the figure booked
+            # here is the conservative one and the card must not read as though Plan 2 were
+            # the only or the cheapest option. ONE clause with NO second price: the retain
+            # card on the same row already carries both figures, and a second one here is
+            # the restatement this fix removes. Its 020 twin worked the arithmetic out in
+            # full (020:181-182, RC7 ordinal 10) -- the two together price at ~12% below
+            # Plan 2, hence "slightly".
+            #
+            # PRICE-GUARDED, never asserted: "would save slightly more" is a price claim, so
+            # it is made only when the price list actually supports it. 020's OVER-50 arm
+            # names Plan 2 or an E3/E5 suite, both at or above Plan 2, so there is nothing
+            # cheaper to name and the sentence is deliberately absent on that cause.
+            #
+            # BOOKING-GATED as well: the clause is held here and spliced only beside a
+            # booked figure (see the splice after the Savings decision below).
+            if (-not $retainOverFifty025) {
+                $exo1Price025 = Get-SkuMonthlyPrice "EXCHANGESTANDARD"
+                $eoaPrice025  = Get-SkuMonthlyPrice "EXCHANGE_ARCHIVE"
+                if ($exo1Price025 -gt 0 -and $eoaPrice025 -gt 0 -and ($exo1Price025 + $eoaPrice025) -lt $exo2Price) {
+                    $retainCheaperClause025 = " The Plan 1 + Archiving combination that assessment names would save slightly more."
+                }
+            }
+        }
 
         # SIG-66, main-arm half: "If a license is needed (>50 GB or archive)" is a
         # conditional the run can usually answer -- MailboxSizeMB against 020's own
         # -ge 51200 gate, and the two-field archive check (130's idiom). When neither
         # cause is established (measured clear, or size unmeasured), the conditional
         # stays verbatim: it is then a genuinely open question, not an answered one.
+        #
+        # D2: this clause is for the STANDALONE card only. On the retain shape it is the
+        # restatement of a fact the sibling 020 card on the same row already states, so the
+        # whole sentence it leads is dropped there ($nhOption025 below) and $retainNote025
+        # carries the single Plan 2 price instead. Still computed unconditionally: it is a
+        # cheap ternary chain and keeping one definition beats two branches of the same one.
         $nhSizeCause025    = ($ctx.MailboxSizeMB -ge 51200)
         $nhArchiveCause025 = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active')
         $nhLicNeedClause025 = if ($nhSizeCause025 -and $nhArchiveCause025) {
@@ -180,27 +229,41 @@
         # since pattern 1 needs the EUR<a>/mo (EUR<b>/yr) pair. Ordering was the half PR S6
         # owned; whether this label should join the sixth pattern is a separate call.)
         $moneyLine025 = ""
+        # D2: the lead is shape-independent; the option sentence is not. The LEADING SPACE
+        # lives inside each option fragment rather than after the lead, so dropping the
+        # sentence on the retain shape cannot leave a double space in front of
+        # $otherSkuNote (which carries its own leading space). Both non-retain fragments are
+        # byte-identical to the strings that shipped before D2 -- the non-retain card is
+        # unchanged, and a test pins it against the pre-D2 text verbatim.
+        $nhLead025 = "$nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites."
+        $nhOptionUnpriced025 = if ($isRetain025) { "" } else { " $nhLicNeedClause025 consider switching to Exchange Online Plan 2 instead (no pricing data available for EXCHANGEENTERPRISE -- verify cost before acting)." }
+        $nhOptionPriced025   = if ($isRetain025) { "" } else { " $nhLicNeedClause025 consider switching to Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) instead." }
         $rec = [Recommendation]::new()
         if ($exo2Price -le 0) {
             # Get-SkuMonthlyPrice returns 0.00 for a SKU missing from M365SkuPricing.csv --
             # without this guard, the savings calc below would treat the target as free and
             # inflate savings to the full annual cost (matches 160-RoomEquipment's pattern).
-            $rec.Text = "$nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites. $nhLicNeedClause025 consider switching to Exchange Online Plan 2 instead (no pricing data available for EXCHANGEENTERPRISE -- verify cost before acting)."
+            $rec.Text = "$nhLead025$nhOptionUnpriced025"
             $rec.Savings = 0
             $rec.Confidence = 'Review'
         } else {
             $nhSavingsAnnual = [math]::Round(($ctx.MonthlyCost - $exo2Price) * 12, 2)
             if ($nhSavingsAnnual -gt 0) {
-                $rec.Text = "$nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites. $nhLicNeedClause025 consider switching to Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) instead.$otherSkuNote"
+                $rec.Text = "$nhLead025$nhOptionPriced025$otherSkuNote"
                 $moneyLine025 = " Potential savings: $([char]0x20AC)$($nhSavingsAnnual.ToString('N2'))/yr."
                 $rec.Savings = $nhSavingsAnnual
             } else {
-                $rec.Text = "$nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites. $nhLicNeedClause025 consider switching to Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) instead."
+                $rec.Text = "$nhLead025$nhOptionPriced025"
                 $rec.Savings = 0
             }
             $rec.Confidence = 'High'
         }
         $rec.Text += $retainNote025
+        # "would save slightly more" is booking voice, so it renders ONLY beside a booked
+        # figure. On the zero arm above (an UNPRICED held suite leaves MonthlyCost under the
+        # Plan 2 price) the switch itself saves nothing, and a cheaper second license cannot
+        # "save more" than nothing -- the clause stays off that card (CodeRabbit, PR #252).
+        if ($rec.Savings -gt 0) { $rec.Text += $retainCheaperClause025 }
         # BF-014 (code-review follow-up: the comment previously here overclaimed parity
         # with 081/255/190's hedge, which ZEROES Savings -- that shape fits an F1/F3/E1
         # target with no hold rights at all. This scenario's target, Exchange Online

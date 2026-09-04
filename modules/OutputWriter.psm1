@@ -40,7 +40,7 @@ function Build-UserRow {
         nor any window this tool chooses, and a period-derived label asserted otherwise.
         Optional -- defaults to 'D90'.
     .OUTPUTS
-        PSCustomObject with all 103 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier', columns 96-97 are 'CA Policy Scope' / 'DLP User Scope', column 98 is 'Savings Breakdown', column 99 is 'Mailbox Location', columns 100-103 are 'Power BI Role' / 'Power BI Events' / 'Power BI Last Activity' / 'Power BI Clients').
+        PSCustomObject with all 104 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier', columns 96-97 are 'CA Policy Scope' / 'DLP User Scope', column 98 is 'Savings Breakdown', column 99 is 'Mailbox Location', columns 100-103 are 'Power BI Role' / 'Power BI Events' / 'Power BI Last Activity' / 'Power BI Clients', column 104 is 'Power BI Entitlement').
     #>
     [CmdletBinding()]
     param(
@@ -375,6 +375,19 @@ function Build-UserRow {
         'Power BI Events'                  = $ctx.PbiEventCount
         'Power BI Last Activity'           = $ctx.PbiLastActivityUtc
         'Power BI Clients'                 = $ctx.PbiClients
+        # Column 104: does the ACCOUNT hold Power BI Pro (or better) rights -- 'Yes' | 'No' |
+        # 'Unknown', folded from the held stack by the orchestrator through Helpers'
+        # Test-SkuGrantsPowerBiPro (the same three-state helper 177 accuses on). A LICENCE
+        # fact, INDEPENDENT of the four activity columns above: it is what tells a measured
+        # 'None'/0 on a Pro HOLDER (evidence 176 books a card on) from the same pair on an
+        # account that holds no Power BI at all (evidence for nothing, and noise on the card).
+        # Emitted UNCONDITIONALLY for the same reason as every column since 99 -- the CSV
+        # header is derived from row ZERO only, so a conditional property vanishes from the
+        # whole file depending on which row sorted first. Needs no Missing-Data token: the
+        # undetermined state is carried IN the value ('Unknown'), and the difference from
+        # 'No' is load-bearing -- 'No' is a determination the dashboards act on by hiding the
+        # activity block, so an uncatalogued paid SKU must never read as one.
+        'Power BI Entitlement'             = $ctx.PbiEntitlement
     }
 }
 
