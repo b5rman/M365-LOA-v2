@@ -36,8 +36,9 @@
         # WIN10_PRO_ENT_SUB / WIN10_VDA_E5 / WIN10_VDA_E3 / E3_VDA_only / WIN_ENT_E5 score
         # zero hits across all 80 rows, and the only 'WIN' token in ANY suiteIncludes row is
         # WIN_DEF_ATP (Defender for Endpoint, not the OS). That is a claim about the BUNDLE
-        # rows only: the catalogue itself carries 23 WIN-matching friendly names, these five
-        # among them. And no pre-125 partial stamper names one either -- 070's claims come
+        # rows only: the catalogue itself carries 23 WIN-matching friendly names, four of these
+        # five among them (E3_VDA_only carries no 'WIN'). And no pre-125 partial stamper names
+        # one either -- 070's claims come
         # from suiteIncludes and skuCoverageAliases, neither of which holds a Windows
         # spelling, and 085's shared $e5AddOns list carries WIN_DEF_ATP and no Windows OS SKU.
         # (b) A WHOLE-ACCOUNT pre-125 stamp does name it, and cannot leave a claim behind
@@ -56,14 +57,19 @@
         # convention): where 125's residual arm has already booked a smaller figure for the
         # same license, the smaller of the two alternative savings is what remains booked.
         # Measured across 6,864 seats on both trees: on 52 of them this scenario now stands
-        # down behind a SMALLER 125 figure. They sit on <suite>+Windows stacks where 090 stamps
-        # the suite (090:309) and 125's residual arm (125:198-224) then prices the Windows
-        # residual minus an Exchange Plan 1 leg the seat does not need (090's own swap target
-        # still bundles Exchange), so it books 41.16 against this scenario's 83.16 on 44 of
-        # them, and differs by 35.28 or 63.24 on the other eight. Master booked BOTH figures;
+        # down behind a SMALLER 125 figure, in three shapes. 28 sit on <suite>+Windows stacks
+        # where 090 stamps the suite (090:309) and 125's residual arm (125:198-224) prices the
+        # Windows residual minus an Exchange Plan 1 leg the seat does not need (090's own swap
+        # target still bundles Exchange): 41.16 against this scenario's 83.16. 16 sit on a
+        # Windows-only stack (WINDOWS_STORE + this licence, 83.16/yr, no mailbox plan held),
+        # where 125 nets the same Exchange Plan 1 leg off an account that holds no Exchange:
+        # again 41.16 against 83.16. The other 8 are 125's ordinary whole-account netted swap
+        # on Office 365 E1 / Business Basic + Windows (47.88 / 19.92, gaps 35.28 / 63.24),
+        # where pricing a mailbox plan is legitimate. Master booked BOTH figures on all 52;
         # the branch keeps only the smaller, which is the conservative direction. The root
-        # cause is 125's, not this file's -- a whole-account alt stack priced against a
-        # residual -- and is tracked separately.
+        # cause of the first two shapes is 125's, not this file's -- an alt stack priced
+        # without checking what the residual or the account actually carries -- and is
+        # tracked separately.
         #
         # SAVINGS-AWARE, and genuinely LIVE here -- unlike 185's copy of the same term, which
         # is landmine-only. 125's not-cheaper arm books 0 under this very tag whenever the

@@ -68,11 +68,12 @@ Pester test count the change was gated on. The current release is summarised in
   cheaper Exchange plan on a seat whose licenses are all being handed back. Nothing a
   customer would have acted on changes value; one card stops appearing.
 - **On a small number of accounts the smaller of two alternative figures is what stays.**
-  Where another assessment already proposes swapping an account's suite, the guest
-  assessment values only the licenses left over -- and it still prices a replacement
-  mailbox plan that the swap beside it already provides. On an account whose remainder is
-  a Windows license, that puts its figure about 42.00 a year below what the standalone
-  Windows assessment had put forward, and the smaller figure is the one now kept where
+  On a guest account that also holds a standalone Windows license, the guest assessment
+  can value that license below what the standalone Windows assessment had put forward:
+  most often because another assessment already proposes swapping the account's suite
+  and the guest figure still prices a replacement mailbox plan the swap provides, or
+  because the account holds no mailbox plan for that leg to replace. The gap is about
+  42.00 a year on most such accounts, and the smaller figure is the one now kept where
   before both were counted. The shape is rare: in the sweep of synthetic accounts that
   gates this release it appears on 52 of several thousand, and no retained run contains
   one. The direction is deliberately conservative: the report understates rather than

@@ -73177,8 +73177,10 @@ Describe '215 stands down on a booked whole-account replacement (2026-09-04 same
         # A hand-built prior, for two controls. The NON_HUMAN_PREMIUM one -- a claim naming a
         # licence this seat's Windows pick is NOT -- is genuinely unproducible today, since
         # 025 stamps every priced held licence. The EXACTLY-ZERO-under-the-booking-tag one is
-        # unproducible on THIS stack only: 020's and 125's zero arms on the trio both carry
-        # different tags. A REAL chain does produce it on a cheaper stack, where 125's
+        # unproducible on THIS stack only: 020's zero arms carry other tags
+        # (SHARED_MAILBOX_RETAIN / _HOLD), and 125 -- which never overrides its tag -- has no
+        # REACHABLE zero arm on a 545.16 trio, since its replacement stack tops out at
+        # 139.68/yr. A REAL chain does produce it on a cheaper stack, where 125's
         # not-cheaper arm books 0 under GUEST_REVIEW itself -- that seat has its own It below,
         # and this synthetic prior is kept beside it because it drives the same filter from a
         # hand-built shape and covers SHARED_MAILBOX too.

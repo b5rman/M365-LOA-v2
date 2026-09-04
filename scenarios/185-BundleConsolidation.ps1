@@ -157,13 +157,15 @@
         #
         # THE `-gt 0` FILTER IS LANDMINE-ONLY HERE, said plainly rather than dressed up as a
         # live discriminator (the same convention as the gross-delta term at :413-418, and as
-        # 215's 025 defer). Measured, not argued: the `-gt 0` -> `-ge 0` mutant moves ZERO
-        # seats in production. 020's retain arms are not what it protects -- they emit
+        # 215's 025 defer). Measured, not argued: the `-gt 0` -> `-ge 0` mutant moves zero
+        # seats across the 6,864-seat synthetic sweep, and no retained run fires this scenario
+        # at all. 020's retain arms are not what it protects -- they emit
         # SHARED_MAILBOX_RETAIN / SHARED_MAILBOX_HOLD, which the tag list above never names,
         # so the TAG LIST is their protection, not the filter. And neither producer has a zero
         # arm that can reach a stack this scenario fires on: 125's alternative stack tops out
         # at 139.68/yr (Entra ID P1 76.92 + Exchange Plan 1 42.00 + MDO P1 20.76) against a
-        # trio costing at least 545.16, so its netted figure is never non-positive here, and
+        # trio costing at least 451.68 (the 19.79 no-Teams Office 365 E3 spelling makes the
+        # cheapest qualifying trio 37.64/mo), so its netted figure is never non-positive here, and
         # both of 020's SHARED_MAILBOX arms need an account costing no more than a standalone
         # MDO P1 (20.76/yr) to book zero -- an EXCHANGEDESKLESS-only seat, which holds no trio
         # at all. The term is kept for symmetry with 215's copy, where it IS live on 125's
