@@ -1,10 +1,41 @@
 # Changelog
 
-Current: **v0.9.216**
+Current: **v0.9.217**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.217 -- Plan 2 downgrade assessments disclose the org-wide retention licensing gap
+
+- **The Exchange Online Plan 2 right-sizing assessment now discloses the org-wide
+  retention licensing gap.** When the tenant has an enabled Purview retention policy
+  covering Exchange, the card notes that Exchange Online Plan 1 is not on Microsoft's
+  license list for organization-wide retention policies -- Plan 2 and the Exchange Online
+  Archiving add-on are -- and the assessment drops to Review. When retention policies could
+  not be collected, the card says so and asks for a manual check rather than staying quiet,
+  because on many tenants that collection is not available to the audit at all and silence
+  there would drop the disclosure on exactly the runs that need it. **Teams-only or
+  SharePoint-only retention never triggers the note, and no savings figure changes
+  anywhere.**
+- **Why this is a licensing disclosure and not a data-loss warning.** Downgrading a
+  retention-covered mailbox to Plan 1 keeps the mailbox, its contents and its hold; what it
+  does not keep is a license for the retention service the mailbox still benefits from.
+  Microsoft's list for organization-wide retention names Exchange Plan 2 and Exchange Online
+  Archiving but not Plan 1, so the remedy is to leave the seat on Plan 2 or to plan the
+  Archiving add-on alongside Plan 1 -- which is what the card now says. The earlier theory
+  that the risk lay in the Recoverable Items quota does not hold: that quota is raised by
+  the hold or the retention policy itself, with no license plan in the rule.
+- **Retention scoped only to Teams or SharePoint stays silent, deliberately.** Microsoft
+  licenses those locations on Plan-1-class seats, so raising the caveat there would accuse
+  every tenant whose retention never touches a mailbox. The check reads enabled policies
+  whose workload includes Exchange, never the mere existence of a policy.
+- The same gap exists on other downgrade routes -- E3 to E1, a suite to a standalone Plan 1,
+  a premium suite to Frontline. Those are recorded as follow-ups rather than changed here:
+  whether one tenant-wide fact should print the same sentence across five assessments is a
+  deliberate choice still to be made.
+- **Test coverage**: gated on 7,501 passing Pester tests (14 added, measured against the
+  7,490 on v0.9.216).
 
 ### v0.9.216 -- Frontline archive wording names the Exchange Online Archiving route
 
