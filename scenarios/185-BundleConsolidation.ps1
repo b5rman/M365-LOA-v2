@@ -146,6 +146,18 @@
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             (Test-SharedMbxConversionClaimed $priorResults) -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
+        # Same-seat class (a), found by the matrix guard's E3-trio stack (2026-09-04): 020's
+        # MDO-netted SHARED_MAILBOX arm and 125's netted GUEST_REVIEW arm each price the WHOLE
+        # stack this scenario would consolidate (Tier 2, so OutputWriter SUMS them with the
+        # bundle delta: 593.52 / 572.28 booked on a 545.16 trio). Both arms are deliberately
+        # unstamped -- they keep a licence on the seat -- so the Get-PriorClaimedSkus netting
+        # below cannot see them. SAVINGS-AWARE: 020's retain arms and 125's zero arms book 0
+        # and leave this consolidation live. 025 needs no term: it stamps every priced SKU and
+        # the netting below absorbs it.
+        foreach ($wholeTag185 in @('SHARED_MAILBOX', 'GUEST_REVIEW')) {
+            if ($priorResults.ContainsKey($wholeTag185) -and
+                (@($priorResults[$wholeTag185] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
+        }
         # Skip if already has unified M365 suite or suite inversion already fired.
         # BF-115: MICROSOFT365_E5 -- the modern Microsoft 365 E5 partnumber -- was missing
         # while its E3 sibling MICROSOFT365_E3 was already listed, so an M365 E5 holder who

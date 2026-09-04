@@ -70407,8 +70407,10 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
     # exact contradiction this guard exists to catch -- a whole-stack removal booked beside
     # 125-GuestReview's own whole-stack reclaim on one seat -- and they were invisible because
     # no shape held both axes at once. The Tier-1 stamps this branch adds close them by making
-    # 125 net the recorded claim out of its own residual. A fourth intended input, the
-    # WIN10_PRO_ENT_SUB a-la-carte trio, is HELD BACK with its evidence at $stacks below.
+    # 125 net the recorded claim out of its own residual. The fourth intended input, the
+    # WIN10_PRO_ENT_SUB a-la-carte trio, LANDED in the round that gave 185-BundleConsolidation
+    # its own stand-down on a booked whole-account replacement -- the two pairs that held it
+    # back (020s MDO-netted arm and 125s netted swap arm, each beside BUNDLE) are fixed there.
     BeforeAll {
         $script:ssmAllow = @(
             'NO_ACTIVITY -> REDUNDANT_ARCHIVE'          # BF-051, won't-fix: the licence stays
@@ -70697,6 +70699,22 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                 # what 205 now requires.
                 'owaquiet'       { $ctx.TeamsTotal = 50; $ctx.HasAnyActivity = $true; $ctx.UsesWeb = $true }
                 'owaread'        { $ctx.TeamsTotal = 50; $ctx.HasAnyActivity = $true; $ctx.UsesWeb = $true; $ctx.EmailRead = 5 }
+                # A DESKTOP-ACTIVE seat, added with the a-la-carte trio. Every other shape
+                # above is either web/mobile-only -- where 080-FrontlinePipeline claims the
+                # Office 365 suite (measured: FRONTLINE 221.88 stamping ENTERPRISEPACK) and
+                # 185-BundleConsolidation's SKU-precise BF-104 defer stands its own card down,
+                # correctly, since the two are competing replacements for the same suite -- or
+                # disabled/dormant, where 185 stands down on its own guards. Measured with the
+                # trio and the full scenario set: without this shape the trio produces ZERO
+                # booked BUNDLE cards anywhere in the sweep, so it would reach 185 on no seat
+                # at all and the BUNDLE entry in the downgrade classification below would be
+                # dead. Fully active on every workload, which is also the seat a bundle
+                # consolidation is actually about.
+                'desktop'        {
+                    $ctx.UsesDesktop = $true; $ctx.UsesWeb = $true; $ctx.TeamsUsesDesktop = $true
+                    $ctx.EmailSend = 100; $ctx.EmailReceive = 400; $ctx.EmailRead = 200; $ctx.EmailTotal = 500
+                    $ctx.TeamsTotal = 80; $ctx.ODTotal = 50; $ctx.SPTotal = 50; $ctx.HasAnyActivity = $true
+                }
             }
             return $ctx
         }
@@ -70716,35 +70734,27 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             # R8: bare standalone Exchange reaches 275/205; the standalone Teams SKU reaches
             # 091; the three-way stack gives 275 a per-SKU neighbour on a different licence.
             @('EXCHANGESTANDARD'), @('Microsoft_Teams_EEA_New'),
-            @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON', 'VISIOCLIENT')
-            # LANE B round 1 -- HELD BACK, and the reason is a MEASURED pre-existing defect,
-            # not a judgement call. The stack this guard is missing is
-            #   @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB')
-            # -- the WIN10_PRO_ENT_SUB spelling of the E3 a-la-carte trio. 185's Windows
-            # allow-list holds THAT spelling only, so the WIN10_VDA_E3 trio above produces no
-            # bundle card at all and the 185 half of the same-seat class has never been an
-            # input here. Adding it makes this It fail on EIGHT offenders that reduce to TWO
-            # pairs, both crossed with PRE-EXISTING shapes rather than with anything added in
-            # this round, and both reproduced BYTE-IDENTICALLY on master (bacfad6) with the
-            # full scenario set:
-            #   sharedmbxMdo: SHARED_MAILBOX 524.40 (020's MDO-netted arm, Tier 2, unstamped
-            #     BY DESIGN -- it keeps an MDO P1 add-on on the seat, so it is not a
-            #     whole-stack claim) beside BUNDLE 69.12, summed to 593.52 on a 545.16 stack.
-            #   guestNoTeams: GUEST_REVIEW 503.16 (125's netted swap arm, Tier 2, unstamped
-            #     for the same reason) beside BUNDLE 69.12, summed to 572.28 on 545.16.
-            # Neither is caused by the Tier-1 stamping this branch adds -- stamps land only on
-            # whole-stack Tier-1 arms, and these are the netted Tier-2 siblings -- and fixing
-            # them means changing 020/125/185, which is outside this round. So the stack stays
-            # out, on the SAME precedent the clause-(b) note below already records for the
-            # 275-vs-205 pair: including a shape that fails this guard for a reason the round
-            # did not cause would be misleading, and allow-listing the pair would launder it.
-            # The 185 half is instead pinned directly, by the two SHAPE 1 / SHAPE 2 chains in
-            # the 'six other consumer-figure changes' Describe at the end of this file.
-            # Uncomment the stack once the two pairs above have an owner decision.
+            @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON', 'VISIOCLIENT'),
+            # The WIN10_PRO_ENT_SUB spelling of the E3 a-la-carte trio -- the ONLY spelling
+            # 185-BundleConsolidation's Windows allow-list holds, so the WIN10_VDA_E3 trio above
+            # produces no bundle card at all and the 185 half of the same-seat class was invisible
+            # here until this stack landed. It was HELD BACK for one round with its evidence: it
+            # failed this It on eight offenders reducing to TWO pairs, both reproduced
+            # byte-identically on master --
+            #   sharedmbxMdo: SHARED_MAILBOX 524.40 (020's MDO-netted arm, Tier 2, unstamped BY
+            #     DESIGN -- it keeps an MDO P1 add-on on the seat, so it is not a whole-stack
+            #     claim) beside BUNDLE 69.12, summed to 593.52 on a 545.16 stack;
+            #   guestNoTeams: GUEST_REVIEW 503.16 (125's netted swap arm, Tier 2, unstamped for
+            #     the same reason) beside BUNDLE 69.12, summed to 572.28 on 545.16.
+            # Both are now closed at the consumer: 185 stands down on a booked SHARED_MAILBOX or
+            # GUEST_REVIEW, because the whole-account route already prices the very stack it would
+            # consolidate. Neither pair needs an allow-list entry, and this stack is the input
+            # that keeps them closed.
+            @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB')
         )
         $shapes = @('candD', 'candDmdo', 'candN', 'sharedmbx', 'sharedmbxMdo', 'guest', 'guestA', 'guestNoTeams',
             'disabled', 'disabledHold', 'disabledShared', 'disabledNoExo', 'dormant', 'dormantAdmin',
-            'never', 'automation', 'noact', 'noactArchive', 'bgsync', 'owaquiet', 'owaread',
+            'never', 'automation', 'noact', 'noactArchive', 'bgsync', 'owaquiet', 'owaread', 'desktop',
             # LANE B round 1: the guest axis CROSSED with a dormancy or shared-mailbox one. On
             # master these three pairs were the exact contradiction this guard exists to catch
             # -- a whole-stack removal booked beside 125-GuestReview's own whole-stack reclaim
@@ -70759,6 +70769,14 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         # or it is guarding a seat the scenarios never assess.
         $newShapeBooked = @{}
         foreach ($ns in @('guestDormant', 'guestNever', 'guestSharedmbx')) { $newShapeBooked[$ns] = 0 }
+        # And the same, per STACK, for the a-la-carte trio this round admitted: a stack that
+        # books nothing anywhere would extend the sweep's reach by nothing, and the BUNDLE
+        # entry in $ssmKnownDowngradeTags below would then be dead classification. The BUNDLE
+        # column is counted separately, because the trio also books cards 185 has nothing to do
+        # with -- a bare booked-rec floor would pass on those alone.
+        $script:ssmNewStackKey = 'ENTERPRISEPACK+EMS+WIN10_PRO_ENT_SUB'
+        $newStackBooked = 0
+        $newStackBundle = 0
         # R8: COVERAGE, not volume. The old non-vacuity check was a REC COUNT, which a
         # sweep can satisfy while never once exercising most of the classes it claims to
         # guard -- on the previous shape set only 3 of the 15 removal tags ever appeared as
@@ -70810,6 +70828,10 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                         # claim still has to prove the new shape reaches real assessments.
                         $bookedHere = @($recs | Where-Object { $_.Savings -gt 0 }).Count
                         if ($newShapeBooked.ContainsKey($shape)) { $newShapeBooked[$shape] += $bookedHere }
+                        if (($st -join '+') -eq $script:ssmNewStackKey) {
+                            $newStackBooked += $bookedHere
+                            $newStackBundle += @($recs | Where-Object { $_.Tag -eq 'BUNDLE' -and $_.Savings -gt 0 }).Count
+                        }
                         # BEFORE the early exit below, deliberately: this census exists to
                         # find Tier-1 removal tags that are NOT in the typed list, and such a
                         # seat frequently has no typed claim at all -- collecting it after the
@@ -70884,17 +70906,20 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         # Tier-2 booking tag cannot slip in unclassified: it either joins $ssmRemovalTags or
         # it joins the downgrade set, and either way somebody had to decide which.
         $script:ssmKnownDowngradeTags = @(
-            'APPS_ARBITRAGE', 'CALLING_PLAN_SHELFWARE', 'COPILOT_RECLAIM', 'DUPLICATE',
-            'E3_TO_E1', 'ENTRA_P2_DOWNGRADE', 'EXO_KIOSK', 'F3_TO_F1', 'FRONTLINE',
-            'FRONTLINE_DOWNGRADE', 'INACTIVE_ADDON', 'INTUNE_SUITE_OVERLAP',
-            'REDUNDANT_ARCHIVE', 'TEAMS_UNBUNDLING'
+            'APPS_ARBITRAGE', 'BIZ_PREMIUM_WASTE', 'BUNDLE', 'CALLING_PLAN_SHELFWARE',
+            'COPILOT_RECLAIM', 'DUPLICATE', 'E1_TO_BASIC', 'E3_TO_BP', 'E3_TO_E1', 'E5_VOICE',
+            'ENTRA_P2_DOWNGRADE', 'EXO_KIOSK', 'F3_TO_F1', 'FRONTLINE', 'FRONTLINE_DOWNGRADE',
+            'INACTIVE_ADDON', 'INTUNE_SUITE_OVERLAP', 'REDUNDANT_ARCHIVE', 'TEAMS_UNBUNDLING'
         )
-        # LANE B round 1: BUNDLE is NOT on either list, because with the held-back stack out of
-        # $stacks above nothing in this sweep reaches 185-BundleConsolidation and the pins here
-        # are set-equality on what was OBSERVED. It belongs on the DOWNGRADE half when the
-        # stack lands (185 replaces three separate licences with one cheaper unified bundle, so
-        # the seat keeps a licence afterwards and it is not a removal claim) -- measured, by
-        # adding it and watching this pin name it.
+        # BUNDLE is on the DOWNGRADE half, and it took the a-la-carte trio landing in $stacks
+        # above to get here: 185-BundleConsolidation replaces three separate licences with one
+        # cheaper unified bundle, so the seat keeps a licence afterwards and it is not a removal
+        # claim. Measured, not argued -- these pins are set-equality on what was OBSERVED, so a
+        # tag added without the sweep reaching it fails here rather than passing silently.
+        # BIZ_PREMIUM_WASTE / E1_TO_BASIC / E3_TO_BP / E5_VOICE arrived with the same round, from
+        # the 'desktop' shape rather than the new stack: every earlier shape is web/mobile-only,
+        # so 080-FrontlinePipeline claimed the suite first and these four right-sizers never got
+        # a turn. All four leave a cheaper licence on the seat, so they belong on this half too.
         # The removal tags that book at Tier 2: 020's MDO-netted arm, 040/030's netted
         # conversion, 125's whole-stack guest reclaim, and 275 on a co-held stack.
         $script:ssmTier2RemovalTags = @('EXO_SHELFWARE', 'GUEST_REVIEW', 'SHARED_MAILBOX', 'SHARED_MBX_CANDIDATE')
@@ -70907,6 +70932,11 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         Write-Host ("    Tier-2 booking, downgrade set: " + (($observedT2Downgrade) -join ' '))
         Write-Host ("    hatch-admitted (Savings 0 + hatch): " + (($hatchAdmitted.Keys | Sort-Object) -join ' '))
         Write-Host ("    LANE B new-shape booked recs: " + (($newShapeBooked.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ' '))
+        Write-Host ("    a-la-carte trio stack: booked=$newStackBooked BUNDLE-booked=$newStackBundle")
+        $newStackBooked | Should -BeGreaterThan 0 `
+            -Because 'a stack added to this guard that books nothing anywhere in the sweep extends its coverage by nothing at all'
+        $newStackBundle | Should -BeGreaterThan 0 `
+            -Because 'and it has to reach 185-BundleConsolidation specifically, or the BUNDLE entry in the downgrade classification below is dead permission'
         $newShapeSilent = @($newShapeBooked.GetEnumerator() | Where-Object { $_.Value -eq 0 } | ForEach-Object { $_.Key } | Sort-Object)
         ($newShapeSilent -join ', ') | Should -BeNullOrEmpty `
             -Because 'a shape added to this guard that books nothing anywhere in the sweep extends its coverage by nothing at all'
@@ -72261,29 +72291,45 @@ Describe 'Tier-1 stamping -- the six other consumer-figure changes the local rev
     }
 
     # -------------------------------------------------------------- 185 (shapes 1 and 2)
+    #
+    # SUPERSEDED, and deliberately kept rather than deleted. PR #254 measured these two
+    # shapes as a FIGURE change: a stamped whole-stack removal was netted out of 185's
+    # a-la-carte baseline, which drove the delta non-positive and left the visible-at-zero
+    # card behind. The round that followed found the same seat class ALSO summing 020's
+    # MDO-netted arm and 125's netted swap arm -- both Tier 2, both deliberately
+    # UNSTAMPED, so the netting could never see them -- beside a full 69.12 bundle card,
+    # and closed it where it happens: 185 now stands down outright on a booked
+    # SHARED_MAILBOX or GUEST_REVIEW, because the whole-account route already prices the
+    # very stack the consolidation would replace.
+    #
+    # So on these two shapes the stand-down runs FIRST and the stamp never gets a turn.
+    # The tests below pin that, and they still pin the producers themselves (arm, figure,
+    # stamp) -- which is what made them worth keeping. The STAMP mechanism inside 185 is
+    # unchanged and still guarded, by the 070-DuplicateDetection chain in the
+    # 'Wave 4 / BF-116' Describe, which reaches the netting through a producer this
+    # stand-down does not name.
     It 'NON-VACUITY (185): the bundle delta really is the measured 69.12 on a 545.16 a-la-carte trio' {
-        $script:t1cTrioAnnual  | Should -Be ([decimal]545.16)
+        $script:t1cTrioAnnual | Should -Be ([decimal]545.16)
         $script:t1cBundleDelta | Should -Be ([decimal]69.12)
     }
 
-    It 'CONTROL (185): a bare licensed guest leaves the bundle card alone -- 125s netted arm books euros but stamps nothing' {
-        # The finding is narrower than "a guest moves the bundle card". Without a dependency
-        # whose replacement the held stack already supplies, 125 lands on its netted Tier-2
-        # arm, which carries no stamp by design, and 185 is untouched at its priced figure.
+    It 'SHAPE 1 (superseded): 125s netted swap arm books euros and stamps nothing -- and 185 now stands down on it anyway' {
+        # PR #254 read this seat as the CONTROL, because the netted arm carries no stamp
+        # and 185 was therefore untouched at 69.12. That was the defect: 503.16 + 69.12 =
+        # 572.28 booked against a 545.16 stack. The producer half of the old assertion is
+        # kept verbatim; the bundle half is inverted.
         $ctx = New-T1cCtx -Skus $script:t1cTrio -Guest -MailboxType 'UserMailbox'
         $recs = @(Invoke-Scenarios -Scenarios @($script:t1c125, $script:t1c185) -Context $ctx -TenantContext (New-TestTenantContext))
         $g = @($recs | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
         $g.Count | Should -Be 1
         $g[0].Tier | Should -Be 2 -Because 'the netted swap arm, not the covered-outright removal arm'
         $g[0].Savings | Should -BeGreaterThan 0
-        (Get-T1Stamp $g[0]) | Should -BeExactly '<none>' -Because 'only the Tier-1 covered-outright arm stamps'
-        $b = @($recs | Where-Object { $_.Tag -eq 'BUNDLE' })
-        $b.Count | Should -Be 1
-        $b[0].Savings | Should -Be $script:t1cBundleDelta
-        $b[0].Confidence | Should -BeExactly 'High'
+        (Get-T1Stamp $g[0]) | Should -BeExactly '<none>' -Because 'only the Tier-1 covered-outright arm stamps -- which is why the netting could not close this pair'
+        @($recs | Where-Object { $_.Tag -eq 'BUNDLE' }).Count | Should -Be 0 `
+            -Because '185 stands down on a booked GUEST_REVIEW: the guest review already prices the whole stack the consolidation would replace'
     }
 
-    It 'SHAPE 1 -- THE CHAIN: 125s stamped covered-outright guest reclaim takes the bundle card from 69.12/High to 0/Review' {
+    It 'SHAPE 1 -- THE CHAIN: 125s stamped covered-outright guest reclaim stands the bundle card down entirely' {
         $ctx = New-T1cCtx -Skus $script:t1cTrio -Guest -Ca -Caps
         $recs = @(Invoke-Scenarios -Scenarios @($script:t1c125, $script:t1c185) -Context $ctx -TenantContext (New-TestTenantContext))
         $g = @($recs | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
@@ -72291,28 +72337,34 @@ Describe 'Tier-1 stamping -- the six other consumer-figure changes the local rev
         $g[0].Tier | Should -Be 1
         $g[0].Savings | Should -Be $script:t1cTrioAnnual
         (Get-T1Stamp $g[0]) | Should -BeExactly ($script:t1cTrio -join ',')
-        $b = @($recs | Where-Object { $_.Tag -eq 'BUNDLE' })
-        $b.Count | Should -Be 1 -Because '185 still assesses the consolidation; it is the FIGURE that changes, not the card'
-        $b[0].Savings | Should -Be 0
-        $b[0].Confidence | Should -BeExactly 'Review'
-        $b[0].Text | Should -Match 'no saving is claimed here'
-        $b[0].Text | Should -Not -Match 'Potential savings:' -Because 'the zero card must not keep the booking voice'
+        @($recs | Where-Object { $_.Tag -eq 'BUNDLE' }).Count | Should -Be 0 `
+            -Because 'the stand-down reaches this arm too, and it is the stronger claim of the two: the licence goes away entirely'
     }
 
-    It 'SHAPE 1 -- THE MECHANISM: the same GUEST_REVIEW prior WITHOUT the stamp leaves 185 at 69.12 (mutation: drop 125s covered-outright stamp and THE CHAIN fails)' {
+    It 'SHAPE 1 -- THE MECHANISM: the stand-down is what decides it now, stamped or not (mutation: delete 185s whole-account defer and the unstamped call books 69.12 again)' {
+        # PR #254's version of this It discriminated on the STAMP: unstamped -> 69.12,
+        # stamped -> 0. The stand-down runs before the netting, so both calls now return
+        # nothing at all, and the assertion that bites is the absence. Killing mutant:
+        # remove the foreach over SHARED_MAILBOX / GUEST_REVIEW and the unstamped call
+        # books the full delta again.
         $ctx = New-T1cCtx -Skus $script:t1cTrio -Guest -Ca -Caps
         $tenant = New-TestTenantContext
-        # Raw output taken whole -- the engine is what stamps a scenario's Tag onto a rec that
-        # leaves it unset, and calling Evaluate directly bypasses that, so nothing is filtered
-        # by Tag here. Exactly one rec per call is asserted instead.
-        $unstamped = @(& $script:t1c185.Evaluate $ctx (New-T1cPrior -Tag 'GUEST_REVIEW' -Savings $script:t1cTrioAnnual) $tenant)
-        $stamped   = @(& $script:t1c185.Evaluate $ctx (New-T1cPrior -Tag 'GUEST_REVIEW' -Savings $script:t1cTrioAnnual -Flagged $script:t1cTrio) $tenant)
-        $unstamped.Count | Should -Be 1; $stamped.Count | Should -Be 1
-        $unstamped[0].Savings | Should -Be $script:t1cBundleDelta -Because 'masters behaviour: an unstamped removal claimed nothing in the claim helpers eyes'
-        $stamped[0].Savings | Should -Be 0
+        # NULLS FILTERED, and that is load-bearing rather than tidiness: a `return $null`
+        # inside a scriptblock EMITS the null, so @(& $eval ...) around a stand-down has
+        # Count 1 with a $null element and a bare count assertion reads it as a card.
+        # (The engine's own loop guards with `$null -ne $rec`, which is why this only ever
+        # shows up when Evaluate is invoked directly.)
+        $unstamped = @(& $script:t1c185.Evaluate $ctx (New-T1cPrior -Tag 'GUEST_REVIEW' -Savings $script:t1cTrioAnnual) $tenant | Where-Object { $_ })
+        $stamped = @(& $script:t1c185.Evaluate $ctx (New-T1cPrior -Tag 'GUEST_REVIEW' -Savings $script:t1cTrioAnnual -Flagged $script:t1cTrio) $tenant | Where-Object { $_ })
+        $unstamped.Count | Should -Be 0 -Because 'the stand-down does not need a stamp: a booked GUEST_REVIEW is enough'
+        $stamped.Count | Should -Be 0
+        # And the control that keeps this from passing by accident: with no prior at all,
+        # the same seat books the full delta.
+        @(& $script:t1c185.Evaluate $ctx @{} $tenant)[0].Savings | Should -Be $script:t1cBundleDelta `
+            -Because 'non-vacuity: the seat must have a real consolidation for its absence above to mean anything'
     }
 
-    It 'SHAPE 2 -- THE CHAIN: 020s stamped safe-removal takes the bundle card from 69.12/High to 0/Review' {
+    It 'SHAPE 2 -- THE CHAIN: 020s stamped safe-removal stands the bundle card down entirely' {
         $ctx = New-T1cCtx -Skus $script:t1cTrio -Shared
         $recs = @(Invoke-Scenarios -Scenarios @($script:t1c020, $script:t1c185) -Context $ctx -TenantContext (New-TestTenantContext))
         $s = @($recs | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' })
@@ -72320,21 +72372,18 @@ Describe 'Tier-1 stamping -- the six other consumer-figure changes the local rev
         $s[0].Tier | Should -Be 1
         $s[0].Savings | Should -Be $script:t1cTrioAnnual
         (Get-T1Stamp $s[0]) | Should -BeExactly ($script:t1cTrio -join ',')
-        $b = @($recs | Where-Object { $_.Tag -eq 'BUNDLE' })
-        $b.Count | Should -Be 1
-        $b[0].Savings | Should -Be 0
-        $b[0].Confidence | Should -BeExactly 'Review'
-        $b[0].Text | Should -Not -Match 'Potential savings:'
+        @($recs | Where-Object { $_.Tag -eq 'BUNDLE' }).Count | Should -Be 0
     }
 
-    It 'SHAPE 2 -- THE MECHANISM: the same SHARED_MAILBOX prior WITHOUT the stamp leaves 185 at 69.12 (mutation: drop 020s safe-removal stamp and THE CHAIN fails)' {
+    It 'SHAPE 2 -- THE MECHANISM: the stand-down decides it stamped or not, and no prior still books 69.12' {
         $ctx = New-T1cCtx -Skus $script:t1cTrio -Shared
         $tenant = New-TestTenantContext
-        $unstamped = @(& $script:t1c185.Evaluate $ctx (New-T1cPrior -Tag 'SHARED_MAILBOX' -Savings $script:t1cTrioAnnual) $tenant)
-        $stamped   = @(& $script:t1c185.Evaluate $ctx (New-T1cPrior -Tag 'SHARED_MAILBOX' -Savings $script:t1cTrioAnnual -Flagged $script:t1cTrio) $tenant)
-        $unstamped.Count | Should -Be 1; $stamped.Count | Should -Be 1
-        $unstamped[0].Savings | Should -Be $script:t1cBundleDelta
-        $stamped[0].Savings | Should -Be 0
+        # See the null-filtering note on SHAPE 1's mechanism It above.
+        $unstamped = @(& $script:t1c185.Evaluate $ctx (New-T1cPrior -Tag 'SHARED_MAILBOX' -Savings $script:t1cTrioAnnual) $tenant | Where-Object { $_ })
+        $stamped = @(& $script:t1c185.Evaluate $ctx (New-T1cPrior -Tag 'SHARED_MAILBOX' -Savings $script:t1cTrioAnnual -Flagged $script:t1cTrio) $tenant | Where-Object { $_ })
+        $unstamped.Count | Should -Be 0
+        $stamped.Count | Should -Be 0
+        @(& $script:t1c185.Evaluate $ctx @{} $tenant)[0].Savings | Should -Be $script:t1cBundleDelta
     }
 
     # -------------------------------------------------------------- 256 (shapes 3 and 4)
@@ -72484,5 +72533,254 @@ Describe 'Tier-1 stamping -- the six other consumer-figure changes the local rev
         $unstamped.Count | Should -Be 1; $stamped.Count | Should -Be 1
         $unstamped[0].Savings | Should -Be $script:t1cGuestCaMbx
         $stamped[0].Savings | Should -Be 0
+    }
+}
+# ============================================================
+# 185-BundleConsolidation stands down when a booked whole-account replacement already
+# prices the same stack (2026-09-04).
+#
+# THE FINDING. On the Office 365 E3 a-la-carte trio -- ENTERPRISEPACK + EMS +
+# WIN10_PRO_ENT_SUB, the only Windows spelling 185's allow-list holds -- two earlier
+# scenarios price the WHOLE stack and still left the bundle delta standing beside their
+# own figure, because both arms are Tier 2 and OutputWriter SUMS Tier<=2:
+#   020-SharedMailbox's MDO-netted arm (020:149-171)  524.40 + BUNDLE 69.12 = 593.52
+#   125-GuestReview's netted swap arm  (125:241-253)  503.16 + BUNDLE 69.12 = 572.28
+# both against a stack that costs 545.16/yr. Same-seat class (a): two routes proposing
+# different replacements for one seat. The whole-account route wins; the consolidation is
+# void advice beside it.
+#
+# WHY THE EXISTING MACHINERY DID NOT CATCH IT. 185 already nets prior-claimed stack
+# members out of its baseline (Get-BundleStackNetting -> Get-PriorClaimedSkus), and it
+# already defers SKU-precisely to 080/090/085. But both arms above are deliberately
+# UNSTAMPED -- each keeps a licence on the seat, so neither is a whole-stack claim in the
+# stamping convention's terms -- so there was nothing for the netting to see. The fix is a
+# SAVINGS-AWARE defer on the two tags, which is why the retain and zero arms below still
+# leave the consolidation live.
+# ============================================================
+Describe '185 stands down on a booked whole-account replacement (2026-09-04 same-seat class a)' {
+    BeforeAll {
+        $script:e185s185 = $script:allScenarios | Where-Object { $_._SourceFile -like '*185-BundleConsolidation.ps1' }
+        $script:e185s020 = $script:allScenarios | Where-Object { $_._SourceFile -like '*020-SharedMailbox.ps1' }
+        $script:e185s125 = $script:allScenarios | Where-Object { $_._SourceFile -like '*125-GuestReview.ps1' }
+        foreach ($d in @($script:e185s185, $script:e185s020, $script:e185s125)) {
+            $d | Should -Not -BeNullOrEmpty -Because 'non-vacuity: every definition under test must have been imported'
+        }
+        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+
+        $script:e185Trio = [string[]]@('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB')
+
+        # THE SEAT. One builder, a switch per fact the producer under test turns on. The
+        # MDO arm's gate is 020:149 -- MdoCoverageNonBuiltIn AND MdoSharedDomainOk (class
+        # default $true) AND ArchiveStatus not Active -- and it also needs a MEASURED
+        # mailbox size under 50 GB, or 020's size-unknown / over-50-GB retain arms
+        # intercept first.
+        function script:New-E185Ctx {
+            param([switch]$Shared, [switch]$Mdo, [switch]$Guest, [int]$MailboxSizeMB = 1500)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $script:e185Trio
+            [decimal]$m = 0
+            foreach ($s in $ctx.SkuList) { $m += [decimal](Get-SkuMonthlyPrice -Sku $s) }
+            $ctx.MonthlyCost = $m; $ctx.AnnualCost = [math]::Round($m * 12, 2)
+            $ctx.LicenseFriendly = ($ctx.SkuList -join '+')
+            $ctx = Set-CtxEffectiveFromRows -Ctx $ctx
+            # DERIVED from the catalogue, never hand-seeded (the BF-162 fixture rule): 125
+            # reads ctx.Capabilities for its Entra-P1-or-better check, and the trio's EMS
+            # is what supplies P1 -- a hand-typed 'P1' would keep passing after that row
+            # had gone away.
+            $ctx.Capabilities = Merge-UserCapabilities -SkuList $ctx.SkuList
+            $ctx.MailboxType = 'UserMailbox'; $ctx.MailboxLocation = 'Cloud'; $ctx.MailboxSizeMB = $MailboxSizeMB
+            $ctx.IsLitigationHold = $false; $ctx.HasArchiveMailbox = $false; $ctx.ArchiveStatus = 'None'
+            $ctx.ForwardingTarget = ''
+            $ctx.HasExchangeEntitlement = $true; $ctx.HasTeamsEntitlement = $true
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            if ($Shared) {
+                $ctx.IsSharedMailbox = $true; $ctx.MailboxType = 'SharedMailbox'
+                $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+                $ctx.EmailReceive = 300; $ctx.EmailTotal = 300; $ctx.HasAnyActivity = $true
+            }
+            if ($Mdo) { $ctx.MdoCoverageNonBuiltIn = $true; $ctx.MdoPolicyCoverage = 'Preset:Standard' }
+            if ($Guest) { $ctx.IsGuest = $true; $ctx.UserType = 'Guest'; $ctx.IsGuestWithLicense = $true }
+            return $ctx
+        }
+
+        # A stand-in prior booking EXACTLY ZERO under a producer's own tag. Needed because
+        # neither producer has a reachable zero arm ON THIS STACK: every dependency leg
+        # 125 can price is priced (Entra ID P1 6.41 / MDO P1 1.73 / Exchange Plan 1 3.50),
+        # so its unpriced-legs and not-cheaper arms are both out of reach here, and 020's
+        # SHARED_MAILBOX tag only reaches 0 on a stack costing less than the MDO P1
+        # add-on. The retain arms ARE reachable and get their own real chain below -- but
+        # they carry a DIFFERENT tag, so they cannot exercise the -gt 0 filter itself.
+        function script:New-E185ZeroPrior {
+            param([string]$Tag)
+            $r = [Recommendation]::new()
+            $r.Tag = $Tag; $r.Category = 'Stand-in'; $r.Tier = 2; $r.Priority = 1
+            $r.Confidence = 'Review'; $r.Savings = 0
+            $r.Text = 'stand-in for a retain / not-cheaper arm that books nothing'
+            return @{ $Tag = @($r) }
+        }
+
+        $script:e185Inv = @{ LkpCloudPcType = @{}; LkpCloudPcLastActive = @{}; LkpCloudPcDeviceName = @{}
+            CloudLicensingData = $null; UserDisabledPlansMap = @{} }
+
+        # THE FIGURES, every one derived from the live price list with its arithmetic here.
+        $script:e185Packed = [decimal](Get-SkuMonthlyPrice -Sku 'ENTERPRISEPACK')
+        $script:e185Ems = [decimal](Get-SkuMonthlyPrice -Sku 'EMS')
+        $script:e185Win = [decimal](Get-SkuMonthlyPrice -Sku 'WIN10_PRO_ENT_SUB')
+        $script:e185Spe3 = [decimal](Get-SkuMonthlyPrice -Sku 'SPE_E3')
+        $script:e185MdoP1 = [decimal](Get-SkuMonthlyPrice -Sku 'ATP_ENTERPRISE')
+        $script:e185Exo1 = [decimal](Get-SkuMonthlyPrice -Sku 'EXCHANGESTANDARD')
+        # The stack: 27.58 + 10.92 + 6.93 = 45.43/mo = 545.16/yr.
+        $script:e185Stack = [math]::Round(($script:e185Packed + $script:e185Ems + $script:e185Win) * 12, 2)
+        # 185: the same sum minus Microsoft 365 E3 (39.67), annualised -> 5.76/mo = 69.12/yr.
+        $script:e185Delta = [math]::Round((($script:e185Packed + $script:e185Ems + $script:e185Win) - $script:e185Spe3) * 12, 2)
+        # 020's MDO-netted arm: the whole account minus a standalone MDO P1 (1.73/mo,
+        # 20.76/yr) -> 545.16 - 20.76 = 524.40.
+        $script:e185SharedNetted = [math]::Round($script:e185Stack - [math]::Round($script:e185MdoP1 * 12, 2), 2)
+        # 125's netted swap arm: the whole account minus the replacement stack its
+        # dependencies imply. This guest's only dependency is the mailbox, so the stack is
+        # Exchange Online Plan 1 alone (3.50/mo, 42.00/yr) -> 545.16 - 42.00 = 503.16.
+        # 125 annualises its alternative before subtracting, so the arithmetic does too.
+        $script:e185GuestNetted = [math]::Round($script:e185Stack - [math]::Round($script:e185Exo1 * 12, 2), 2)
+    }
+
+    It 'NON-VACUITY: the four figures are the price lists own arithmetic (545.16 stack / 69.12 bundle / 524.40 shared / 503.16 guest)' {
+        $script:e185Stack | Should -Be ([decimal]545.16)
+        $script:e185Delta | Should -Be ([decimal]69.12)
+        $script:e185SharedNetted | Should -Be ([decimal]524.40)
+        $script:e185GuestNetted | Should -Be ([decimal]503.16)
+        # And the two figures really did sum past the stack before the stand-down, which is
+        # the whole reason this Describe exists: 524.40 + 69.12 and 503.16 + 69.12 both
+        # exceed 545.16. What the customer saw was the CAPPED consequence -- OutputWriter
+        # clamps a user's savings at their AnnualCost, so the row read 545.16, the entire
+        # account, while the per-assessment breakdown beside it printed the uncapped
+        # slices. Both facts are pinned on the row tests below.
+        ($script:e185SharedNetted + $script:e185Delta) | Should -BeGreaterThan $script:e185Stack
+        ($script:e185GuestNetted + $script:e185Delta) | Should -BeGreaterThan $script:e185Stack
+    }
+
+    It 'THE PAIR, shared mailbox: 020s MDO-netted arm books 524.40 and the bundle card is ABSENT' {
+        $ctx = New-E185Ctx -Shared -Mdo
+        $recs = @(Invoke-Scenarios -Scenarios @($script:e185s020, $script:e185s185) -Context $ctx -TenantContext (New-TestTenantContext))
+        $s = @($recs | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' })
+        $s.Count | Should -Be 1 -Because 'non-vacuity: the MDO-netted arm must really fire on this seat'
+        $s[0].Tier | Should -Be 2 -Because 'the netted swap arm, not the Tier-1 safe-removal arm'
+        $s[0].Savings | Should -Be $script:e185SharedNetted
+        (Get-T1Stamp $s[0]) | Should -BeExactly '<none>' -Because 'this arm keeps an MDO P1 add-on on the seat, so it is not a whole-stack claim and stamps nothing -- which is why the netting could not close this pair'
+        @($recs | Where-Object { $_.Tag -eq 'BUNDLE' }).Count | Should -Be 0 `
+            -Because 'the shared-mailbox assessment already prices the whole stack the consolidation would replace'
+    }
+
+    It 'THE ROW, shared mailbox: the total is 020s figure alone and the breakdown carries no BUNDLE slice' {
+        $ctx = New-E185Ctx -Shared -Mdo
+        $recs = @(Invoke-Scenarios -Scenarios @($script:e185s020, $script:e185s185) -Context $ctx -TenantContext (New-TestTenantContext))
+        $row = Build-UserRow -Context $ctx -Recommendations $recs -PrimaryCategory 'Shared Mailbox' -SkuInventoryData $script:e185Inv
+        # THE MEASURED DEFECT, stated exactly rather than as "a total above the stack".
+        # OutputWriter caps a user's savings at their AnnualCost, so on master the doubled
+        # sum did not print as 593.52 -- it was CLAMPED to 545.16, the whole cost of the
+        # stack, which reads as the entire account being recoverable when the best this
+        # route achieves is 524.40. The uncapped slices printed beside it in column 98
+        # summed to 593.52, above the row they belonged to. The -Be below is the
+        # discriminating assertion (545.16 on master, 524.40 now).
+        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $script:e185SharedNetted
+        # The range statement, kept explicit and MEASURED NON-DISCRIMINATING: the cap
+        # already enforces it, so it cannot fail on its own. It is here because the cap is
+        # what hid the overstatement's size, and a future change that books past the stack
+        # should trip something that says so.
+        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -BeLessOrEqual $script:e185Stack `
+            -Because 'no row may book more than the licences on it cost'
+        $row.'Savings Breakdown' | Should -Match 'SHARED_MAILBOX=524\.40'
+        $row.'Savings Breakdown' | Should -Not -Match 'BUNDLE'
+        $row.'All Tags' | Should -Not -Match 'BUNDLE'
+    }
+
+    It 'CONTROL, shared mailbox: 020s over-50-GB RETAIN arm books 0 under its own tag, and the bundle card still fires at 69.12' {
+        # The tag list is precise, not a family match: the three retain arms emit
+        # SHARED_MAILBOX_RETAIN (DR-016/D3) and the hold arm SHARED_MAILBOX_HOLD, so a
+        # mailbox whose licence must be kept still gets the consolidation assessed.
+        $ctx = New-E185Ctx -Shared -Mdo -MailboxSizeMB 60000
+        $recs = @(Invoke-Scenarios -Scenarios @($script:e185s020, $script:e185s185) -Context $ctx -TenantContext (New-TestTenantContext))
+        $s = @($recs | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_RETAIN' })
+        $s.Count | Should -Be 1 -Because 'non-vacuity: the retain arm must really be the one that fired'
+        $s[0].Savings | Should -Be 0
+        @($recs | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }).Count | Should -Be 0 -Because 'and the booking tag must be absent, or this control proves nothing'
+        $b = @($recs | Where-Object { $_.Tag -eq 'BUNDLE' })
+        $b.Count | Should -Be 1
+        $b[0].Savings | Should -Be $script:e185Delta
+        $b[0].Confidence | Should -BeExactly 'High'
+    }
+
+    It 'CONTROL, shared mailbox: the same seat with 185 ALONE books 69.12 -- the absence above is the defer, not the seat' {
+        $b = @(Invoke-Scenarios -Scenarios @($script:e185s185) -Context (New-E185Ctx -Shared -Mdo) -TenantContext (New-TestTenantContext))
+        $b.Count | Should -Be 1
+        $b[0].Tag | Should -BeExactly 'BUNDLE'
+        $b[0].Savings | Should -Be $script:e185Delta
+    }
+
+    It 'THE PAIR, guest: 125s netted swap arm books 503.16 and the bundle card is ABSENT' {
+        $ctx = New-E185Ctx -Guest
+        $recs = @(Invoke-Scenarios -Scenarios @($script:e185s125, $script:e185s185) -Context $ctx -TenantContext (New-TestTenantContext))
+        $g = @($recs | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+        $g.Count | Should -Be 1 -Because 'non-vacuity: the netted swap arm must really fire on this seat'
+        $g[0].Tier | Should -Be 2
+        $g[0].Savings | Should -Be $script:e185GuestNetted
+        (Get-T1Stamp $g[0]) | Should -BeExactly '<none>' -Because 'the netted arm keeps a cheaper licence on the seat, so it stamps nothing'
+        @($recs | Where-Object { $_.Tag -eq 'BUNDLE' }).Count | Should -Be 0 `
+            -Because 'the guest review already prices the whole stack the consolidation would replace'
+    }
+
+    It 'THE ROW, guest: the total is 125s figure alone and the breakdown carries no BUNDLE slice' {
+        $ctx = New-E185Ctx -Guest
+        $recs = @(Invoke-Scenarios -Scenarios @($script:e185s125, $script:e185s185) -Context $ctx -TenantContext (New-TestTenantContext))
+        $row = Build-UserRow -Context $ctx -Recommendations $recs -PrimaryCategory 'Guest Account Review' -SkuInventoryData $script:e185Inv
+        # Same shape as the shared-mailbox row above: on master the cap clamped the total
+        # to 545.16 -- the whole stack -- against a route that achieves 503.16, while the
+        # column-98 slices summed to 572.28. See the note there.
+        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $script:e185GuestNetted
+        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -BeLessOrEqual $script:e185Stack `
+            -Because 'no row may book more than the licences on it cost'
+        $row.'Savings Breakdown' | Should -Match 'GUEST_REVIEW=503\.16'
+        $row.'Savings Breakdown' | Should -Not -Match 'BUNDLE'
+        $row.'All Tags' | Should -Not -Match 'BUNDLE'
+    }
+
+    It 'CONTROL, guest: the same seat with 185 ALONE books 69.12' {
+        $b = @(Invoke-Scenarios -Scenarios @($script:e185s185) -Context (New-E185Ctx -Guest) -TenantContext (New-TestTenantContext))
+        $b.Count | Should -Be 1
+        $b[0].Tag | Should -BeExactly 'BUNDLE'
+        $b[0].Savings | Should -Be $script:e185Delta
+    }
+
+    It 'SAVINGS-AWARE: a prior under either tag that books EXACTLY ZERO leaves the consolidation live (mutation: -gt 0 to -ge 0 and both calls go silent)' {
+        # The killing mutant for the filter itself. A retain or not-cheaper arm books
+        # nothing and takes nothing away from the seat, so the consolidation is still the
+        # cheaper shape and must still be assessed.
+        #
+        # Nulls filtered: a return $null inside a scriptblock EMITS the null, so an
+        # @()-wrapped direct Evaluate call has Count 1 with a $null element and a bare
+        # count assertion reads a stand-down as a card.
+        $ctx = New-E185Ctx
+        $tenant = New-TestTenantContext
+        foreach ($tag in @('SHARED_MAILBOX', 'GUEST_REVIEW')) {
+            $out = @(& $script:e185s185.Evaluate $ctx (New-E185ZeroPrior -Tag $tag) $tenant | Where-Object { $_ })
+            $out.Count | Should -Be 1 -Because "a Savings-0 $tag prior is a retain, not a claim, and must not stand the bundle card down"
+            $out[0].Savings | Should -Be $script:e185Delta
+        }
+    }
+
+    It 'STRUCTURE: the stand-down precedes the E3/E5 branch split, so the E5 a-la-carte trio is covered by the same term' {
+        # The E5 trio (Office 365 E5 + EMS E5 + Windows E5) has no chain test of its own
+        # here, and does not need one: the defer sits above both branches. Pinned at the
+        # source so a future edit cannot move it below the split -- which would silently
+        # leave the E5 population double-booked while every test above stayed green.
+        $src = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\185-BundleConsolidation.ps1" -Raw
+        $src.Length | Should -BeGreaterThan 10000 -Because 'non-vacuity: 185 must actually have been read'
+        $defer = $src.IndexOf("foreach (" + '$' + "wholeTag185 in @('SHARED_MAILBOX', 'GUEST_REVIEW'))")
+        $e3Branch = $src.IndexOf('if ($hasO365E3 -and $hasEmsE3 -and $hasWinE3)')
+        $e5Branch = $src.IndexOf('if ($hasO365E5 -and $hasEmsE5 -and $hasWinE5)')
+        $defer | Should -BeGreaterThan 0 -Because 'the stand-down must be present, spelled as the tests above assume'
+        $e3Branch | Should -BeGreaterThan 0
+        $e5Branch | Should -BeGreaterThan 0
+        $defer | Should -BeLessThan $e3Branch
+        $defer | Should -BeLessThan $e5Branch
     }
 }
