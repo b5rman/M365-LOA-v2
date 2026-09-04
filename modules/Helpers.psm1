@@ -3334,6 +3334,64 @@ function Get-PriorClaimedSkus {
     return , [string[]]$claimed.ToArray()
 }
 
+function Get-PaidSkuStack {
+    <#
+    .SYNOPSIS
+        The PAID SKUs on a seat: the user's SkuList minus the tenant's free ones. This is
+        what a whole-stack removal assessment actually claims, and the value its
+        Metadata.FlaggedSkus stamp carries.
+    .DESCRIPTION
+        Written for the Tier-1 stamping convention (tracker
+        2026-09-01-tier1-supersede-vs-partial-claim, documented at OutputWriter.psm1's
+        Tier-1 override). A Tier-1 arm that removes the whole licence stack books the
+        account's AnnualCost, and AnnualCost is priced over the paid SKUs -- so the SKUs
+        the figure covers, and therefore the SKUs the stamp must name, are exactly the paid
+        ones. Naming a free co-held SKU (a viral Flow/Teams Exploratory entitlement) would
+        claim euros the seat never paid and could shrink a downstream consumer's residual.
+
+        AN UNPRICED SKU IS PAID, NOT FREE. FreeSkuSet is built at SkuInventory.psm1:135-138
+        exclusively from pricing rows that read EXACTLY 0.00, so a SKU with no pricing row
+        at all is absent from the set and stays in the result here. That is the repo's
+        settled reading (PR #207): an unpriced SKU is one whose price is unknown, and
+        excluding it would silently drop a licence the removal genuinely takes away.
+
+        PROPERTY-GUARDED, failing OPEN to the whole SkuList: a tenant hashtable with no
+        SkuData, or SkuData with no FreeSkuSet, means "the free set could not be read", and
+        the conservative answer for a CLAIM is the wider one -- a claim that names one SKU
+        too many can only make a downstream consumer defer, while a claim that names one too
+        few lets a second card re-book the same licence. The guard also matters because this
+        runs inside a scenario Evaluate block, where ScenarioEngine SWALLOWS exceptions: a
+        throw here would delete the user's whole assessment, not just the stamp.
+    .PARAMETER Ctx
+        The [UserContext] (untyped -- Helpers.psm1 carries no 'using module Classes.psm1';
+        only .SkuList is read).
+    .PARAMETER Tenant
+        The tenant context hashtable; only .SkuData.FreeSkuSet is read.
+    .OUTPUTS
+        System.String[] -- the paid SkuList entries in SkuList order. Empty array (never
+        $null) when the seat holds nothing, or nothing paid. The leading-comma return keeps
+        a 1-element result an array instead of unwrapping to a bare string, so callers must
+        ASSIGN and then use the variable -- piping nests it and -contains silently fails
+        (the PR #165 contract Get-PriorClaimedSkus carries too).
+    #>
+    param(
+        [Parameter(Mandatory)] [AllowNull()] $Ctx,
+        [Parameter(Mandatory)] [AllowNull()] $Tenant
+    )
+    if ($null -eq $Ctx) { return , [string[]]@() }
+    $skus = @($Ctx.SkuList | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($skus.Count -eq 0) { return , [string[]]@() }
+    # -is [IDictionary] before ContainsKey, the orchestrator's own idiom: ContainsKey THROWS
+    # on a PSCustomObject, and a throw here costs the user their whole assessment.
+    $free = $null
+    if ($Tenant -is [System.Collections.IDictionary] -and $Tenant.Contains('SkuData')) {
+        $sd = $Tenant['SkuData']
+        if ($sd -is [System.Collections.IDictionary] -and $sd.Contains('FreeSkuSet')) { $free = $sd['FreeSkuSet'] }
+    }
+    if ($null -eq $free) { return , [string[]]$skus }
+    return , [string[]]@($skus | Where-Object { -not $free.Contains($_) })
+}
+
 function Test-SkuIsNoTeams {
     <#
     .SYNOPSIS
@@ -5295,6 +5353,7 @@ Export-ModuleMember -Function @(
     'Test-SkuClaimedByPrior',
     'Get-WinningRecommendation',
     'Get-PriorClaimedSkus',
+    'Get-PaidSkuStack',
     'Test-SkuBundlesEntraP2',
     'Test-SkuIsNoTeams',
     'Test-SkuBundlesCpcPrereq',
