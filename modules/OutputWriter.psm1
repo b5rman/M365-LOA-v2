@@ -127,6 +127,21 @@ function Build-UserRow {
         # The supersede semantic is correct while every Tier-1 branch is a full removal; a future
         # PARTIAL Tier-1 figure meant to coexist additively with unrelated Tier-2 recs would need
         # this revisited.
+        #
+        # CONVENTION (2026-09, tracker 2026-09-01-tier1-supersede-vs-partial-claim): a Tier-1 rec
+        # with Savings > 0 and NO Metadata.FlaggedSkus claims the WHOLE paid stack, never nothing.
+        # That is what makes the supersede above safe to read as "this row's other deltas are
+        # already inside this figure". A Tier-1 rec carrying Metadata.NoActRightsizeSave is an
+        # exact PARTIAL figure and sits OUTSIDE the convention: it names a delta, not a SKU, and
+        # the hatch above is how it says so. The Tier-2 whole-stack netted arms (020:166, 010:804,
+        # 030:777, 040:839, 125:251 -- each AnnualCost minus a retained add-on) are deliberately
+        # unstamped and not covered by the convention either; being Tier 2 they never reach this
+        # override at all.
+        # Nothing READS the convention here yet -- the resolver still asks only about Tier and
+        # Savings. It exists so that the producers which now stamp their whole-stack arms
+        # (010/020/030/040/050/091/125/275) carry the fact a partial-claim-aware resolver would
+        # need, and so a future arm booking a partial Tier-1 figure has a written rule telling it
+        # to name its SKUs rather than inherit "the whole stack" by silence.
         if ($userTier1Savings) {
             if ($userNoActRightsizeSave -gt 0) {
                 $userEstimatedSavings = $userNoActRightsizeSave

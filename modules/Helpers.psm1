@@ -3208,6 +3208,11 @@ function Test-SkuClaimedByPrior {
         ($_tpClaimedByShelfware), 175-PowerBIReview.ps1 ($_ppuClaimedByShelfware
         and $_proClaimedByDup), and 240-PowerBIProWaste.ps1 (the DUPLICATE
         FlaggedSkus loop).
+
+        See the Tier-1 stamping CONVENTION at OutputWriter.psm1's Tier-1 override
+        (tracker 2026-09-01-tier1-supersede-vs-partial-claim): an UNSTAMPED Tier-1
+        rec with Savings > 0 claims the whole paid stack, so absence of a stamp is
+        never absence of a claim -- this helper answers only "was this SKU NAMED".
     #>
     param(
         [Parameter(Mandatory)] $PriorResults,
@@ -3289,6 +3294,14 @@ function Get-PriorClaimedSkus {
         before pricing it: a prior claim naming a SKU outside this account's stack
         says nothing about this account's cost, and pricing it would shrink the
         residual by euros the seat never paid.
+
+        See the Tier-1 stamping CONVENTION at OutputWriter.psm1's Tier-1 override
+        (tracker 2026-09-01-tier1-supersede-vs-partial-claim): a Tier-1 rec with
+        Savings > 0 and no stamp claims the WHOLE paid stack, so a caller netting
+        against this set must not read an empty result as "nothing was claimed" on
+        a seat where a Tier-1 removal card fired. The nine Tier-1-capable producers
+        (010/020/030/040/050/091/125/155/275) now name their whole-stack arms with
+        Get-PaidSkuStack, so this set is complete for them.
     .OUTPUTS
         System.String[] -- distinct (case-insensitive), in first-seen order. Empty
         array when nothing is claimed; the leading-comma return keeps a 1-element
