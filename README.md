@@ -529,10 +529,11 @@ Current: **v0.9.213** -- latest change below; the full history (218 entries) is 
   mailbox plan that the swap beside it already provides. On an account whose remainder is
   a Windows license, that puts its figure about 42.00 a year below what the standalone
   Windows assessment had put forward, and the smaller figure is the one now kept where
-  before both were counted. It affects 52 accounts across the retained runs, well under
-  one percent of the accounts those runs cover, and the direction is deliberately
-  conservative: the report understates rather than counting the same license twice. The
-  pricing behind the smaller figure is being looked at separately.
+  before both were counted. The shape is rare: in the sweep of synthetic accounts that
+  gates this release it appears on 52 of several thousand, and no retained run contains
+  one. The direction is deliberately conservative: the report understates rather than
+  counting the same license twice. The pricing behind the smaller figure is being looked
+  at separately.
 - **An assessment that keeps the license and books nothing still leaves the consolidation
   on the table.** A shared mailbox that is on hold, over its 50 GB limit, has an active
   archive, or whose size this run could not measure is told to keep its license and books
