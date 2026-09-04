@@ -160,6 +160,14 @@
                     # ("conversion would free approximately"), and [\d.,]+ can eat a
                     # sentence period, merging two bullets (the PR #107 class).
                     $hr.Text += " NOTE: this account holds a telephony license and $pstnCause030, so whether the line is in active use could not be checked. No saving is claimed until that is confirmed, and any amounts above are shown for comparison only -- review the account's call history before acting."
+                    # Tier-1 stamping convention (tracker
+                    # 2026-09-01-tier1-supersede-vs-partial-claim, written down at
+                    # OutputWriter's Tier-1 override): a card that has just been zeroed
+                    # claims nothing, so it must not leave a claim behind. This hedge runs
+                    # AFTER the arms below have stamped, so stripping HERE is the only place
+                    # that can keep "FlaggedSkus present implies Savings > 0" true for this
+                    # file -- an arm-side gate cannot see a hedge that fires later.
+                    if ($hr.Metadata -and $hr.Metadata.ContainsKey('FlaggedSkus')) { [void]$hr.Metadata.Remove('FlaggedSkus') }
                 }
             }
         }
@@ -477,6 +485,12 @@
             $rec.Savings    = $ctx.AnnualCost
             $rec.Confidence = if ($hold030Verdict.Demote) { 'Review' } elseif ($isServiceAccountByPattern) { 'High' } else { 'Medium' }
             $rec.Tier       = 1
+            # Tier-1 stamping convention (tracker 2026-09-01-tier1-supersede-vs-partial-claim,
+            # written down at OutputWriter's Tier-1 override): Savings is the whole AnnualCost,
+            # so the claim is the whole PAID stack. The `-gt 0` gate is the invariant that a
+            # stamp implies a booked figure -- see 010:441-455 for why it is reachable. The
+            # PSTN hedge above strips the stamp again when it zeroes this card.
+            if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
             $results.Add($rec)
             & $applyPstnHedge030 $results; return $results.ToArray()
         }
@@ -504,6 +518,8 @@
             $rec.Savings    = $ctx.AnnualCost
             $rec.Confidence = if ($hold030Pattern.Demote) { 'Review' } else { 'Medium' }
             $rec.Tier       = 1
+            # Tier-1 stamping convention -- whole AnnualCost, so the whole PAID stack.
+            if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
             $results.Add($rec)
         } elseif ($hasWorkloadSignal030) {
             # BF-073: EmailRead is added on the same reasoning, and ONLY here. It is a separate
@@ -803,6 +819,10 @@
                     $rec.Confidence = 'High'
                     # Tier 1: Savings == full AnnualCost, so the override is numerically neutral.
                     $rec.Tier       = 1
+                    # Tier-1 stamping convention -- whole AnnualCost, so the whole PAID stack.
+                    # The MDO fork above stays unstamped: it is Tier 2, keeps a standalone MDO
+                    # P1 add-on on the seat, and its figure is netted rather than whole-stack.
+                    if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
                 }
                 $results.Add($rec)
                 & $applyPstnHedge030 $results; return $results.ToArray()
@@ -1011,6 +1031,10 @@
             }
             $rec.Confidence = if ($hold030.Demote) { 'Review' } else { $_signInConfidence }
             $rec.Tier       = 1
+            # Tier-1 stamping convention -- whole AnnualCost, so the whole PAID stack. Only
+            # the priced leg above books, and the `-gt 0` gate is what keeps the free-stack
+            # leg (Savings 0, "no financial impact") from carrying a claim it does not make.
+            if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
             $results.Add($rec)
         }
 

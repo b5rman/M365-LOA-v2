@@ -8257,3 +8257,129 @@ Describe 'Test-FullCostRemovalClaimed learns the shared-mailbox conversion claim
         $withSwitch | Should -Be @('090-TeamsUnbundling.ps1', '256-ExoOnlyDowngrade.ps1', '260-BizPremiumSecurityWaste.ps1')
     }
 }
+
+Describe 'Get-PaidSkuStack (Tier-1 stamping convention) -- what a whole-stack removal claims' {
+    BeforeAll {
+        function script:New-StackTenant {
+            # The HashSet is built INSIDE this function and never crosses a function return
+            # boundary on its own -- a helper that returned the bare set would have it
+            # ENUMERATED into the output stream, so a 1-element set arrives as a plain
+            # System.String and .Contains() silently becomes a substring test. That is the
+            # trap Helpers.psm1:1410-1417 documents, and it produced a fail-open-looking
+            # result here on the first draft of these tests. Built with New-Object + .Add()
+            # so it mirrors SkuInventory.psm1:135-138, which is where the real set comes from.
+            param([string[]]$Free)
+            $set = New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase)
+            foreach ($s in $Free) { [void]$set.Add($s) }
+            @{ SkuData = @{ FreeSkuSet = $set } }
+        }
+        function script:New-StackCtx {
+            # PSCustomObject on purpose: this file does not import Classes.psm1 and the helper
+            # reads only .SkuList (its param is untyped for exactly that reason).
+            param([string[]]$SkuList)
+            [PSCustomObject]@{ SkuList = $SkuList }
+        }
+    }
+
+    It 'Drops the free co-held SKUs and keeps the paid ones, in SkuList order' {
+        $stack = Get-PaidSkuStack -Ctx (New-StackCtx -SkuList @('SPE_E3', 'FLOW_FREE', 'VISIOCLIENT', 'TEAMS_EXPLORATORY')) `
+                                  -Tenant (New-StackTenant -Free @('FLOW_FREE', 'TEAMS_EXPLORATORY'))
+        $stack | Should -Be @('SPE_E3', 'VISIOCLIENT')
+    }
+
+    It 'Returns an EMPTY ARRAY, never $null, for a seat with no SKUs at all' {
+        # A $null here would flow into [string[]] on the caller side and stamp a null element.
+        $stack = Get-PaidSkuStack -Ctx (New-StackCtx -SkuList @()) -Tenant (New-StackTenant -Free @('FLOW_FREE'))
+        $null -eq $stack | Should -BeFalse
+        @($stack).Count | Should -Be 0
+    }
+
+    It 'Returns an empty array for a stack whose every SKU is free' {
+        $stack = Get-PaidSkuStack -Ctx (New-StackCtx -SkuList @('FLOW_FREE', 'TEAMS_EXPLORATORY')) `
+                                  -Tenant (New-StackTenant -Free @('FLOW_FREE', 'TEAMS_EXPLORATORY'))
+        $null -eq $stack | Should -BeFalse
+        @($stack).Count | Should -Be 0
+    }
+
+    It 'A 1-element result stays an array (the leading-comma contract) so -contains works' {
+        # PR #165: piping this helper nests the leading-comma array and -contains silently
+        # fails. ASSIGN, then use the variable -- which is what every stamp site does.
+        $stack = Get-PaidSkuStack -Ctx (New-StackCtx -SkuList @('SPE_E3', 'FLOW_FREE')) `
+                                  -Tenant (New-StackTenant -Free @('FLOW_FREE'))
+        $stack -is [array] | Should -BeTrue
+        $stack.Count | Should -Be 1
+        $stack -contains 'SPE_E3' | Should -BeTrue
+    }
+
+    It 'An UNPRICED SKU is PAID: it is absent from FreeSkuSet and stays in the stack' {
+        # SkuInventory.psm1:135-138 and Helpers.psm1 both build FreeSkuSet from pricing rows
+        # reading EXACTLY 0.00 -- so no pricing row means no FreeSkuSet membership, which is
+        # the repo's settled reading (PR #207). Grounded on the REAL catalogue rather than a
+        # fixture: Teams_Premium_(for_Departments) is the live deliberately-unpriced SKU.
+        $real = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue
+        $real.FreeSkuSet.Contains('Teams_Premium_(for_Departments)') | Should -BeFalse -Because 'non-vacuity: the fixture SKU must really be unpriced-not-free'
+        $stack = Get-PaidSkuStack -Ctx (New-StackCtx -SkuList @('SPE_E3', 'Teams_Premium_(for_Departments)')) `
+                                  -Tenant @{ SkuData = $real }
+        $stack | Should -Be @('SPE_E3', 'Teams_Premium_(for_Departments)')
+    }
+
+    It 'Fails OPEN to the whole SkuList when the tenant carries no SkuData' {
+        # A claim that names one SKU too many can only make a downstream consumer defer; a
+        # claim that names one too few lets a second card re-book the same licence.
+        $stack = Get-PaidSkuStack -Ctx (New-StackCtx -SkuList @('SPE_E3', 'FLOW_FREE')) -Tenant @{}
+        $stack | Should -Be @('SPE_E3', 'FLOW_FREE')
+    }
+
+    It 'Fails OPEN to the whole SkuList when SkuData carries no FreeSkuSet' {
+        $stack = Get-PaidSkuStack -Ctx (New-StackCtx -SkuList @('SPE_E3', 'FLOW_FREE')) -Tenant @{ SkuData = @{} }
+        $stack | Should -Be @('SPE_E3', 'FLOW_FREE')
+    }
+
+    It 'Does not throw on a null Ctx, a null Tenant, or a PSCustomObject tenant' {
+        # It runs inside a scenario Evaluate block and ScenarioEngine SWALLOWS exceptions:
+        # a throw here would delete the user's whole assessment, not merely the stamp.
+        { Get-PaidSkuStack -Ctx $null -Tenant (New-StackTenant -Free @()) } | Should -Not -Throw
+        # ASSIGN, then count. @(direct call) reports 1 here and that is the leading-comma
+        # contract working as designed, not a defect: the comma keeps the empty array from
+        # unwrapping to nothing, so the call emits exactly one object -- the empty array.
+        # Get-PriorClaimedSkus's own tests count the same way for the same reason.
+        $nullCtxStack = Get-PaidSkuStack -Ctx $null -Tenant (New-StackTenant -Free @())
+        @($nullCtxStack).Count | Should -Be 0
+        { Get-PaidSkuStack -Ctx (New-StackCtx -SkuList @('SPE_E3')) -Tenant $null } | Should -Not -Throw
+        (Get-PaidSkuStack -Ctx (New-StackCtx -SkuList @('SPE_E3')) -Tenant $null) | Should -Be @('SPE_E3')
+        $objTenant = [PSCustomObject]@{ SkuData = [PSCustomObject]@{ FreeSkuSet = 'nonsense' } }
+        { Get-PaidSkuStack -Ctx (New-StackCtx -SkuList @('SPE_E3')) -Tenant $objTenant } | Should -Not -Throw
+        (Get-PaidSkuStack -Ctx (New-StackCtx -SkuList @('SPE_E3')) -Tenant $objTenant) | Should -Be @('SPE_E3')
+    }
+
+    It 'Skips blank SkuList entries rather than stamping an empty string' {
+        $stack = Get-PaidSkuStack -Ctx (New-StackCtx -SkuList @('SPE_E3', '', '   ', $null)) `
+                                  -Tenant (New-StackTenant -Free @())
+        $stack | Should -Be @('SPE_E3')
+    }
+
+    It 'The stamp expression the scenarios use survives a cast, empty stack included' {
+        # Every stamp site writes exactly [string[]](Get-PaidSkuStack -Ctx .. -Tenant ..).
+        # Without the leading-comma return the empty case would emit nothing, the
+        # parenthesised call would be $null, and the cast would stamp $null rather than an
+        # empty array. Pin the shape that actually ships, not just the helper in isolation.
+        $mixed = [string[]](Get-PaidSkuStack -Ctx (New-StackCtx -SkuList @('SPE_E3', 'FLOW_FREE', 'VISIOCLIENT')) `
+                                             -Tenant (New-StackTenant -Free @('FLOW_FREE')))
+        $mixed -is [string[]] | Should -BeTrue
+        $mixed | Should -Be @('SPE_E3', 'VISIOCLIENT')
+        $one = [string[]](Get-PaidSkuStack -Ctx (New-StackCtx -SkuList @('SPE_E3', 'FLOW_FREE')) `
+                                           -Tenant (New-StackTenant -Free @('FLOW_FREE')))
+        $one -is [string[]] | Should -BeTrue
+        $one.Count | Should -Be 1
+        $none = [string[]](Get-PaidSkuStack -Ctx (New-StackCtx -SkuList @('FLOW_FREE')) `
+                                            -Tenant (New-StackTenant -Free @('FLOW_FREE')))
+        $null -eq $none | Should -BeFalse -Because 'an empty stack must stamp an empty array, never $null'
+        $none.Count | Should -Be 0
+    }
+
+    It 'Matches FreeSkuSet case-insensitively (the set is built OrdinalIgnoreCase)' {
+        $stack = Get-PaidSkuStack -Ctx (New-StackCtx -SkuList @('SPE_E3', 'flow_free')) `
+                                  -Tenant (New-StackTenant -Free @('FLOW_FREE'))
+        $stack | Should -Be @('SPE_E3')
+    }
+}

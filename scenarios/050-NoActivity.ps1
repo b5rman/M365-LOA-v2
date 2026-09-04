@@ -268,6 +268,14 @@
                 $rec.Tag = 'BACKGROUND_SYNC'; $rec.Category = 'Background Sync Only'
                 $rec.Text = "User shows 0 interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced $(Get-LoaCountPhrase -Count $ctx.ODSynced -Singular 'file') in the background. This usually indicates an abandoned, powered-on device. Review device status and whether the account is actively used before considering license removal.$($hold050bg.Suffix)"
                 $rec.Savings = $ctx.AnnualCost; $rec.Confidence = if ($hold050bg.Demote) { 'Review' } else { 'Medium' }; $rec.Tier = 1
+                # Tier-1 stamping convention (tracker
+                # 2026-09-01-tier1-supersede-vs-partial-claim, written down at OutputWriter's
+                # Tier-1 override): whole AnnualCost, so the whole PAID stack. The two sibling
+                # BACKGROUND_SYNC arms above are Tier 2 / Savings 0 and stay unstamped. NO
+                # RIGHT-SIZE ARM IN THIS FILE MAY EVER BE STAMPED: those carry
+                # Metadata.NoActRightsizeSave, an exact PARTIAL figure that names a delta and
+                # not a licence, and the convention puts them outside itself for that reason.
+                if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
                 return $rec
             }
             return $null
@@ -1218,6 +1226,12 @@
                 $rec.Savings = $ctx.AnnualCost
                 $rec.Confidence = if ($hold050.Demote) { 'Review' } elseif ($powerPlatNote -or $copilotDemotes) { 'Review' } else { 'High' }
                 $rec.Tier = 1
+                # Tier-1 stamping convention -- this is the FLAT REMOVAL arm: it takes the
+                # whole stack away and books the whole AnnualCost, so it claims the whole
+                # PAID stack. Its two siblings in this if/elseif book 0 at Tier 2 and stay
+                # unstamped, and the right-size arms of the :623 rec are outside the
+                # convention entirely (they carry the NoActRightsizeSave delta hatch).
+                if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
             }
             $results.Add($rec)
         }

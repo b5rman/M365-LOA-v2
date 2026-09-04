@@ -384,7 +384,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 33 Pester test files, 7,199 tests
+tests/                                   # 33 Pester test files, 7,281 tests
   js/                                    # Node test suite for the two docx generators, 184 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
@@ -459,8 +459,59 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.211** -- latest change below; the full history (216 entries) is in
+Current: **v0.9.212** -- latest change below; the full history (217 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
+
+### v0.9.212 -- Each license-removal assessment now records which licenses it claims
+
+- **Every assessment that recommends taking a license away records the licenses that
+  figure covers.** Nineteen such assessments across six checks -- disabled accounts,
+  active and disabled shared mailboxes, never-signed-in and dormant accounts, automation
+  and dormant-admin accounts, zero-activity and abandoned-device accounts, and licensed
+  guests -- now name the paid licenses their figure would release. Free co-held
+  entitlements are excluded, because the figure never priced them; unpriced licenses are
+  included, because unpriced means the price is unknown rather than nothing, and the
+  removal still takes the license away. **No row total, tier or confidence value changes
+  anywhere.** Three assessments do change a figure of their own, and the reference run
+  contains none of the accounts they change it on. Where a licensed guest or an active
+  shared mailbox already has its license booked for removal, the bundle-consolidation and
+  standalone-Exchange assessments no longer book a second figure for licenses that removal
+  already takes away; and where the guest's account is also dormant, has never signed in,
+  or is a shared mailbox, the guest review now books nothing of its own. Each of those
+  cards says so in its own words. Before this release they carried a second figure the row
+  total had been discarding anyway: the report resolves a user's savings by replacing the
+  sum of the right-sizing figures with the largest full-removal figure, so only the removal
+  figure ever reached the total, while the per-assessment breakdown printed beside it could
+  add up to more than the row it belonged to. That replacement rule is only sound while a
+  removal takes the whole stack; recording the claim is what will let a future
+  partial-removal figure coexist with unrelated right-sizing figures instead of
+  discarding them.
+- **A withheld figure no longer leaves a claim behind.** When an account holds a
+  telephony license whose use this run could not measure, the dormant and
+  never-signed-in assessments withdraw their savings figure and say why. That withdrawal
+  now takes the license record with it, so a card that books nothing is never read as
+  having spoken for the seat. The same account with a real call log keeps both.
+- Right-sizing assessments record nothing, deliberately. The zero-activity check reports
+  a difference between two licenses rather than a license to release, and naming licenses
+  there would restate that difference as a claim on the whole seat.
+- Three checks needed no change: the standalone Teams and standalone Exchange assessments
+  already recorded the single license they price, and the unlicensed-data check has no
+  license to claim. All three are now pinned so they cannot drift out.
+- One other wording was watched for and did not shift: the Intune shelfware assessment
+  describes which co-held license still supplies a capability, and it reads these same
+  claim records. Measured over 728 reference seats it does not shift -- it requires the
+  record to sit under a duplicate-license or downgrade heading, which none of these
+  produce.
+- **Test coverage**: gated on 7281 tests across 33 Pester containers, measured against the
+  7199 passing on the previous release. The 82 new tests: eleven for the new paid-stack helper, nineteen
+  per-assessment tests carrying figures measured before and after the change, twenty-one
+  controls covering every arm that keeps a license on the seat, books nothing, or has its
+  figure withdrawn, a sweep over every shape these checks fire on asserting that none
+  records a claim without a figure, a guard that every finding in a full-removal
+  check writes its own tier rather than inheriting it, and twenty-three covering the seven
+  accounts where a second figure is now withdrawn -- each measured both with and without
+  the record, so the change is pinned in both directions -- plus three seat shapes added to
+  the cross-check that looks for two incompatible actions on one account.
 
 ### v0.9.211 -- Three presentation fixes from a read of one v0.9.207 card
 
@@ -1127,32 +1178,3 @@ Current: **v0.9.211** -- latest change below; the full history (216 entries) is 
   rule.**
 - **Test coverage**: gated on 6,213 passing Pester tests (6 added, measured
   against the 6,207 on v0.9.195).
-
-### v0.9.195 -- Unlicensed Conditional Access is no longer a P1-buy backlog
-
-- **Unlicensed accounts in Conditional Access scope no longer win primary
-  Compliance Gap.** The reference tenant had 85 of 97 Compliance Gap primaries with no
-  licence, so the category read as a buy-P1 list. Those rows are now
-  **Unlicensed CA Scope**. Shared-mailbox unlicensed stays Shared Mailbox
-  Compliance. MDO-only unlicensed stays Compliance Gap -- mail still flows.
-  Risk-based CA on an unlicensed account follows the same Unlicensed CA Scope
-  split (buying P2 for a license-less account is the same trap). An unlicensed
-  account that also has a PIM gap still gets Unlicensed CA Scope as primary --
-  PIM was emitted first at the same priority and would otherwise keep
-  Compliance Gap. The unlicensed risk-CA card no longer prices a P2 add-on.
-- **The licensing-check "Conditional Access (no P1)" line is licensed users
-  only.** A new "Unlicensed in CA scope" line carries the rest, with a suffix
-  when the count is not zero: exclude from policy or license the account. The
-  exec-CSV Admin rows match: `Conditional Access without P1 (licensed)` and
-  `Unlicensed in CA scope`. The licensing-check total still unions every
-  CA-family tag.
-- **Heatmap, Excel, and the customer XLSX keep Unlicensed CA Scope off the
-  P1-buy views.** Licensing Compliance's licensed filter applies only to
-  CA-family tags, so unlicensed PIM and MDO secondaries still surface.
-  Unlicensed CA primaries land on their own tile. Unlicensed MDO primaries
-  still land on Licensing Compliance. CA-family tags on an unlicensed row
-  cannot join the Compliance Gap workbook tab, including when a higher-priority
-  finding (Dormant) won primary, or when Assigned Licenses is unmeasured; PIM
-  and other non-CA tags on that row still can.
-- **Test coverage**: gated on 6,207 passing Pester tests (24 added, measured
-  against the 6,183 on the previous release).

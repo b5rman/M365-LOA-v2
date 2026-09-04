@@ -127,6 +127,32 @@ function Build-UserRow {
         # The supersede semantic is correct while every Tier-1 branch is a full removal; a future
         # PARTIAL Tier-1 figure meant to coexist additively with unrelated Tier-2 recs would need
         # this revisited.
+        #
+        # CONVENTION (2026-09, tracker 2026-09-01-tier1-supersede-vs-partial-claim): a Tier-1 rec
+        # with Savings > 0 and NO Metadata.FlaggedSkus claims the WHOLE paid stack, never nothing.
+        # That is what makes the supersede above safe to read as "this row's other deltas are
+        # already inside this figure". A Tier-1 rec carrying Metadata.NoActRightsizeSave is an
+        # exact PARTIAL figure and sits OUTSIDE the convention: it names a delta, not a SKU, and
+        # the hatch above is how it says so. The Tier-2 whole-stack netted arms (020:166, 010:822,
+        # 030:793, 040:860, 125:251 -- each AnnualCost minus a retained add-on) are deliberately
+        # unstamped and not covered by the convention either; being Tier 2 they never reach this
+        # override at all.
+        # Nothing READS the convention here yet -- the resolver still asks only about Tier and
+        # Savings. It exists so that the producers which now stamp their whole-stack arms
+        # (010/020/030/040/050/091/125/275) carry the fact a partial-claim-aware resolver would
+        # need, and so a future arm booking a partial Tier-1 figure has a written rule telling it
+        # to name its SKUs rather than inherit "the whole stack" by silence.
+        #
+        # THE ROW TOTAL IS IMMUNE TO A STAMP, BY CONSTRUCTION, and that is worth stating plainly
+        # because adding stamps is otherwise easy to read as a money change. A stamp exists only
+        # where a Tier-1 rec booked more than 0, and the MAX below then REPLACES the Tier<=2 sum,
+        # so a row carrying a stamped producer is always resolved FROM that producer -- whatever
+        # a downstream consumer did with its own figure never reaches this total. What a stamp
+        # DOES change is the CONSUMER's own card figure and its 'Savings Breakdown' slice, always
+        # downward: a Get-PriorClaimedSkus consumer that nets against the recorded claim books
+        # less than it would have, so the breakdown stops summing past the row it belongs to.
+        # Seven such shapes are measured and pinned in tests/Scenarios.Tests.ps1 (the two
+        # Tier-1 stamping Describes at the end of that file) and disclosed in the release note.
         if ($userTier1Savings) {
             if ($userNoActRightsizeSave -gt 0) {
                 $userEstimatedSavings = $userNoActRightsizeSave

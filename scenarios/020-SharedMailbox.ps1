@@ -227,6 +227,12 @@
         $rec.Savings    = $userAnnualCost
         $rec.Confidence = 'High'
         $rec.Tier       = 1
+        # Tier-1 stamping convention (tracker 2026-09-01-tier1-supersede-vs-partial-claim,
+        # written down at OutputWriter's Tier-1 override): this arm books the account's whole
+        # AnnualCost, so it claims the whole PAID stack -- name it. The netted MDO arm above
+        # (:166) deliberately stays unstamped: it is Tier 2, so it never reaches that
+        # override, and it keeps a licence on the seat rather than taking the stack away.
+        if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
         $results.Add($rec)
         return $results.ToArray()
     }
