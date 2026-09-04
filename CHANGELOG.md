@@ -44,8 +44,8 @@ Pester test count the change was gated on. The current release is summarised in
   the same row said the guest should not hold a paid license at all, and the right-size
   figure replaced the row total, so the weaker of the two claims won the row. Licensed
   guests now go to the guest review, and the 14 checks that run after it stand down when it
-  books a figure, covering 16 routes: the Business Standard and Business Premium
-  downgrades, both cross-family arbitrage routes, the Entra ID P2 downgrade, the redundant
+  books a figure: the Business Standard and Business Premium downgrades, the three
+  cross-family arbitrage routes, the Entra ID P2 downgrade, the redundant
   archive add-on, E3-to-E1, F3-to-F1, the E5 voice and audio conferencing swaps, the bundle
   opportunity, the idle Cloud PC assessment, the standalone Exchange reclaim, the Exchange
   Kiosk downgrade, and the Entra and Intune Suite consolidations. On a Business Standard

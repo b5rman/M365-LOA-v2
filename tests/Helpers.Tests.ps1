@@ -8195,16 +8195,38 @@ Describe 'Test-FullCostRemovalClaimed learns the shared-mailbox conversion claim
             $lineNo = 0
             foreach ($line in ($raw -split "`r?`n")) {
                 $lineNo++
-                # The tag is referenced in code as a quoted literal; prose mentions are
-                # everywhere and are not the subject.
-                $hit = $line.IndexOf("'SHARED_MBX_CANDIDATE'")
-                if ($hit -lt 0) { continue }
-                # A '#' before the literal makes this a comment (whole-line or trailing).
-                $hash = $line.IndexOf('#')
-                if ($hash -ge 0 -and $hash -lt $hit) { continue }
-                # A line that IS the helper call is the sanctioned form.
-                if ($line -match 'Test-SharedMbxConversionClaimed') { continue }
-                $offenders += "$($f.Name):$lineNo"
+                # COMMENT BOUNDARY, quote-aware. A '#' inside a string is not a comment, so
+                # a naive IndexOf('#') could hide a real check behind an earlier literal
+                # such as 'a#b'. Walk the line tracking quote state and cut at the first
+                # '#' that is genuinely outside quotes.
+                $codePart = $line
+                $inSingle = $false
+                $inDouble = $false
+                for ($i = 0; $i -lt $line.Length; $i++) {
+                    $ch = $line[$i]
+                    if ($ch -eq "'" -and -not $inDouble) { $inSingle = -not $inSingle; continue }
+                    if ($ch -eq '"' -and -not $inSingle) { $inDouble = -not $inDouble; continue }
+                    if ($ch -eq '#' -and -not $inSingle -and -not $inDouble) {
+                        $codePart = $line.Substring(0, $i)
+                        break
+                    }
+                }
+                # COUNT occurrences rather than exempting the line. A sanctioned line names
+                # the tag ZERO times: Test-SharedMbxConversionClaimed takes $priorResults and
+                # never the tag itself, so there is no legitimate reason for a code line
+                # outside the allow-list to carry it. Exempting any line that merely MENTIONS
+                # the helper let a hybrid pass --
+                # `(Test-SharedMbxConversionClaimed $p) -or $p.ContainsKey('SHARED_MBX_CANDIDATE')`
+                # is half sanctioned and half the very defect this pin exists for.
+                #
+                # Quote-agnostic: PowerShell accepts both '...' and "..." for the literal.
+                #
+                # OUT OF REACH, stated rather than pretended: a concatenated or computed
+                # reference ('SHARED_MBX' + '_CANDIDATE', a variable, a format string) cannot
+                # be caught by a source scan at all. This pin raises the cost of the
+                # accidental form; it is not a security boundary against a determined one.
+                $hits = [regex]::Matches($codePart, '[''"]SHARED_MBX_CANDIDATE[''"]').Count
+                if ($hits -gt 0) { $offenders += "$($f.Name):$lineNo" }
             }
         }
         ($offenders -join ', ') | Should -BeNullOrEmpty `

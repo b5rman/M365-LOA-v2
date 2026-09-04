@@ -69865,6 +69865,11 @@ Describe 'Same-seat sweep 2026-09-03 -- 125-GuestReview owns the licensed guest,
         $m125 = [regex]::Match((& $norm $src125), $rx)
         $m040.Success | Should -BeTrue -Because 'the 040 block must be found, or this guard is vacuous'
         $m125.Success | Should -BeTrue -Because 'and so must 125s'
+        # LENGTH FLOOR on both sides. The pattern is lazy, so a future edit that moved a
+        # closing brace could truncate BOTH matches to the same short prefix and the
+        # equality below would still pass while comparing almost nothing.
+        $m040.Length | Should -BeGreaterThan 900 -Because 'a truncated match would make the comparison below vacuous'
+        $m125.Length | Should -BeGreaterThan 900 -Because 'same on the 125 side, independently'
         # Whitespace-collapsed comparison: 125s copy is indented differently.
         $flat = { param([string]$T) ($T -replace '\s+', ' ').Trim() }
         (& $flat $m125.Value) | Should -BeExactly (& $flat $m040.Value) `
@@ -70157,6 +70162,12 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                     $ctx.HasRecentNonInteractive = $true
                 }
                 'noact'          { }
+                # A right-size seat whose downgrade is BLOCKED (active archive): 050 books
+                # nothing and stamps the exact-zero hatch. That is the only shape in which
+                # the claims filter's `-or carries the hatch` disjunct actually DECIDES
+                # membership -- the plain 'noact' seat above already books a right-size
+                # delta AND stamps, so it would be admitted by Savings alone.
+                'noactArchive'   { $ctx.HasArchiveMailbox = $true; $ctx.ArchiveStatus = 'Active' }
                 # 050's passive-sync arm sits INSIDE `if ($ctx.HasAnyActivity ...)` -- the seat
                 # has to LOOK active while every real counter is zero. Without HasAnyActivity
                 # the seat takes the flat NO_ACTIVITY arm and BACKGROUND_SYNC never appears.
@@ -70189,7 +70200,7 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         )
         $shapes = @('candD', 'candDmdo', 'candN', 'sharedmbx', 'sharedmbxMdo', 'guest', 'guestA', 'guestNoTeams',
             'disabled', 'disabledHold', 'disabledShared', 'disabledNoExo', 'dormant', 'dormantAdmin',
-            'never', 'automation', 'noact', 'bgsync', 'owaquiet', 'owaread')
+            'never', 'automation', 'noact', 'noactArchive', 'bgsync', 'owaquiet', 'owaread')
         $recTotal = 0
         $offenders = [System.Collections.Generic.List[string]]::new()
         # R8: COVERAGE, not volume. The old non-vacuity check was a REC COUNT, which a
@@ -70205,10 +70216,14 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         $claimBooked = @{}
         $claimHatch = @{}
         foreach ($t in $script:ssmRemovalTags) { $claimSeen[$t] = 0; $claimBooked[$t] = 0; $claimHatch[$t] = 0 }
-        # Item 5: $ssmRemovalTags is typed by hand, so a NEW Tier-1 removal tag would join
-        # nothing and be silently unguarded. Every tag seen booking at Tier 1 is collected
-        # and checked against the list below.
+        # $ssmRemovalTags is typed by hand, so a NEW removal tag would join nothing and be
+        # silently unguarded. Every tag seen BOOKING is collected per TIER and classified
+        # below -- Tier 1 alone was not enough, because a netted or co-held removal books at
+        # Tier 2 by design (GUEST_REVIEW books ONLY at Tier 2 and so never appeared in the
+        # Tier-1 census at all).
         $tier1Booked = @{}
+        $tier2Booked = @{}
+        $hatchAdmitted = @{}
         $keySeen = @{}
         foreach ($k in $script:ssmAllow) { $keySeen[$k] = 0 }
         # BOTH PstnData states: without the token 040/030 hedge, which is the shape the fix
@@ -70240,8 +70255,14 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                         # `continue` made the check blind to exactly the case it is for
                         # (measured: the item-5 mutant survived until this moved).
                         foreach ($r in $recs) {
-                            if ([int]$r.Tier -eq 1 -and ($r.Savings -gt 0 -or ($r.Metadata -and $r.Metadata.ContainsKey('NoActRightsizeSave')))) {
-                                $tier1Booked[$r.Tag] = 1
+                            $rHasHatch = ($r.Metadata -and $r.Metadata.ContainsKey('NoActRightsizeSave'))
+                            if ($r.Savings -gt 0) {
+                                if ([int]$r.Tier -eq 1) { $tier1Booked[$r.Tag] = 1 }
+                                elseif ([int]$r.Tier -eq 2) { $tier2Booked[$r.Tag] = 1 }
+                            } elseif ($rHasHatch) {
+                                # Admitted as a claim by the hatch disjunct ALONE.
+                                $hatchAdmitted[$r.Tag] = 1
+                                if ([int]$r.Tier -eq 1) { $tier1Booked[$r.Tag] = 1 }
                             }
                         }
                         $claims = @($recs | Where-Object {
@@ -70255,7 +70276,12 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                         # guest reclaim -- 123.60 of slices on an 82.80 licence).
                         foreach ($a in $claims) {
                             $claimSeen[$a.Tag]++
-                            if ($a.Savings -gt 0) { $claimBooked[$a.Tag]++ } else { $claimHatch[$a.Tag]++ }
+                            if ($a.Savings -gt 0) { $claimBooked[$a.Tag]++ }
+                            # Counted INDEPENDENTLY, not in an else: 050's right-size arm
+                            # books a delta AND stamps the hatch, so an else-branch tally
+                            # reported the hatch column as flat zero and hid whether the
+                            # disjunct was ever exercised at all.
+                            if ($a.Metadata -and $a.Metadata.ContainsKey('NoActRightsizeSave')) { $claimHatch[$a.Tag]++ }
                         }
                         $money = @($recs | Where-Object { $_.Savings -gt 0 })
                         $gr = @($recs | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
@@ -70286,12 +70312,33 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         $noMoney = @($claimBooked.GetEnumerator() | Where-Object {
             $_.Value -eq 0 -and $_.Key -notin $script:ssmExcusedTags -and $_.Key -notin $script:ssmHatchOnlyTags -and $claimSeen[$_.Key] -gt 0
         } | ForEach-Object { $_.Key } | Sort-Object)
-        # Item 5: a Tier-1 booked tag outside the typed list is an unguarded removal class.
+        # A Tier-1 booked tag outside the typed list is an unguarded removal class.
         $script:ssmTier1Excused = @()
         $untypedTier1 = @($tier1Booked.Keys | Where-Object { $_ -notin $script:ssmRemovalTags -and $_ -notin $script:ssmTier1Excused } | Sort-Object)
+
+        # TIER 2 is where the classification has to be explicit, because both kinds live
+        # there: a netted or co-held REMOVAL (the licence still goes away, the figure is
+        # just smaller) and an ordinary DOWNGRADE (the licence stays, cheaper). Splitting
+        # the observed Tier-2 bookers by the typed list and pinning BOTH halves means a new
+        # Tier-2 booking tag cannot slip in unclassified: it either joins $ssmRemovalTags or
+        # it joins the downgrade set, and either way somebody had to decide which.
+        $script:ssmKnownDowngradeTags = @(
+            'APPS_ARBITRAGE', 'CALLING_PLAN_SHELFWARE', 'COPILOT_RECLAIM', 'DUPLICATE',
+            'E3_TO_E1', 'ENTRA_P2_DOWNGRADE', 'EXO_KIOSK', 'F3_TO_F1', 'FRONTLINE',
+            'FRONTLINE_DOWNGRADE', 'INACTIVE_ADDON', 'INTUNE_SUITE_OVERLAP',
+            'REDUNDANT_ARCHIVE', 'TEAMS_UNBUNDLING'
+        )
+        # The removal tags that book at Tier 2: 020's MDO-netted arm, 040/030's netted
+        # conversion, 125's whole-stack guest reclaim, and 275 on a co-held stack.
+        $script:ssmTier2RemovalTags = @('EXO_SHELFWARE', 'GUEST_REVIEW', 'SHARED_MAILBOX', 'SHARED_MBX_CANDIDATE')
+        $observedT2Removal = @($tier2Booked.Keys | Where-Object { $_ -in $script:ssmRemovalTags } | Sort-Object)
+        $observedT2Downgrade = @($tier2Booked.Keys | Where-Object { $_ -notin $script:ssmRemovalTags } | Sort-Object)
         Write-Host ("    guard coverage (booked/hatch): " + (($claimSeen.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name)=$($claimBooked[$_.Name])/$($claimHatch[$_.Name])" }) -join ' '))
         Write-Host ("    allow-key coverage: " + (($keySeen.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ' '))
-        Write-Host ("    Tier-1 booked tags seen: " + (($tier1Booked.Keys | Sort-Object) -join ' '))
+        Write-Host ("    Tier-1 booking tags: " + (($tier1Booked.Keys | Sort-Object) -join ' '))
+        Write-Host ("    Tier-2 booking, removal-class: " + (($observedT2Removal) -join ' '))
+        Write-Host ("    Tier-2 booking, downgrade set: " + (($observedT2Downgrade) -join ' '))
+        Write-Host ("    hatch-admitted (Savings 0 + hatch): " + (($hatchAdmitted.Keys | Sort-Object) -join ' '))
         ($unseenClaims -join ', ') | Should -BeNullOrEmpty `
             -Because 'a removal-class tag this sweep never produces as a booked claim is a class the guard does not actually cover -- add a shape or excuse it in $ssmExcusedTags with the reason'
         ($unseenKeys -join ', ') | Should -BeNullOrEmpty `
@@ -70300,6 +70347,16 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             -Because 'a class seen only through the right-size hatch is not evidence that its MONEY path is guarded -- add a shape that books, or name it in $ssmHatchOnlyTags'
         ($untypedTier1 -join ', ') | Should -BeNullOrEmpty `
             -Because 'a tag that books at Tier 1 but is missing from $ssmRemovalTags is a removal class this guard silently does not cover -- add it to the list, or name it in $ssmTier1Excused with the reason'
+        ($observedT2Removal -join ' ') | Should -Be (($script:ssmTier2RemovalTags | Sort-Object) -join ' ') `
+            -Because 'these are the removal claims that book at Tier 2 by design; a change here means a removal class gained or lost its netted arm and the guard must be told which'
+        ($observedT2Downgrade -join ' ') | Should -Be (($script:ssmKnownDowngradeTags | Sort-Object) -join ' ') `
+            -Because 'a NEW Tier-2 booking tag must be classified as a removal claim or a downgrade -- silently joining neither is how a removal class ends up unguarded'
+        $tier2Booked.Count | Should -BeGreaterThan 10 -Because 'non-vacuity: the Tier-2 census must actually be populated'
+        # Item 3: the claims filter admits a rec on Savings OR the hatch. Without a seat that
+        # books NOTHING while stamping, the second operand never decides anything.
+        ($hatchAdmitted.Keys -contains 'NO_ACTIVITY') | Should -BeTrue `
+            -Because 'the noactArchive shape must produce a Savings-0 hatch-carrying card, or the hatch disjunct in the claims filter is never exercised'
+        $claimHatch['NO_ACTIVITY'] | Should -BeGreaterThan 0 -Because 'and the hatch column must show it'
         $recTotal | Should -BeGreaterThan 100 -Because 'a floor on volume as well, so a sweep that somehow produced the tags but almost nothing else still fails'
         ($offenders -join "`n") | Should -BeNullOrEmpty -Because 'a removal claim beside any other booked card on one seat is two incompatible actions for one licence, unless the two name disjoint licences'
     }
