@@ -1,10 +1,20 @@
 # Changelog
 
-Current: **v0.9.214**
+Current: **v0.9.215**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.215 -- No personal identifiers in tracked comments
+
+Chore: run-analysis comments across two scenario files and the scenario test suite now
+describe their reference-run seats neutrally, including two test descriptions and one
+fixture value. No behaviour change; test behaviour and assertions are unchanged.
+
+- **Test coverage**: gated on 7486 passing tests, 0 failures and 1 skipped (the opt-in
+  Word path) across 34 Pester containers, unchanged from the 7486 on v0.9.214
+  (comment-only change).
 
 ### v0.9.214 -- Every change to a savings figure is measured across 16,168 synthetic seats before it ships
 

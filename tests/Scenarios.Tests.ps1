@@ -58850,8 +58850,8 @@ Describe 'Cloud PC usage collection -- scenario-side consequences (2026-08-28)' 
         # THE DEAD GUARD. DaysSinceSignIn is [object] holding [int] or "" (Classes.psm1:59), and
         # PowerShell evaluates `0 -ne ''` as FALSE, so the old `-ne ''` term short-circuited the
         # whole proxy for anyone who signed in today -- those seats fell through to the money
-        # block. Live money: this is why niek.smid (0 days) booked a full-cost reclaim on the
-        # 20260828 run while brandon.van.gijn (1 day) was correctly silent.
+        # block. Live money: this is why a same-day seat (0 days) booked a full-cost reclaim on the
+        # 20260828 run while a 1-day seat was correctly silent.
         $ctx = New-Cpc28Ctx -DaysSinceSignIn 0
         $tenant = New-TestTenantContext
         $tenant.CloudPcUsageLoaded = $true          # collection "succeeded"...
@@ -67853,7 +67853,7 @@ Describe 'Run 20260903_100239 B2 -- 010 disabled shared-mailbox archive arm stat
 }
 # ============================================================
 # B4 -- run 20260903_100239: one PPU + Pro seat, two cards with opposite advice, both booked.
-# karl.heinz.lapornik held POWER_BI_PRO + PBI_PREMIUM_PER_USER with ZERO Power BI events on
+# A reference-run seat held POWER_BI_PRO + PBI_PREMIUM_PER_USER with ZERO Power BI events on
 # a complete log. 175 Path 3 booked the redundant Pro (145.20, "PPU is a superset, drop the
 # Pro") and 178 booked the PPU (249.60, "you already hold Pro, which covers content ... drop
 # the PPU"). The sum was the stack only because both licences were shelfware; the advice
@@ -68344,8 +68344,8 @@ Describe 'B5 -- a Pro-only viewer is not read as automation (030/040 Power BI hu
 # ============================================================
 # T4 -- run 20260903_100239: four text determinations and one option floor.
 #   B6  030's in-band ONBOARDING_WATCH card leads with the account's age and no longer
-#       offers a shared-mailbox conversion (mustafa.sevinti / ismail.seven).
-#   B7  050's add-on-only arm no longer calls Microsoft 365 F1 an add-on (flexso.support01).
+#       offers a shared-mailbox conversion (the two reference receive-only seats).
+#   B7  050's add-on-only arm no longer calls Microsoft 365 F1 an add-on (a support-account seat).
 #   B8  176's blocked-arm option names the move ("placed on" / "moved to"), not a state the
 #       previous sentence just denied.
 #   B9  010's MDO arm no longer tells a standalone ATP_ENTERPRISE holder to buy the add-on
@@ -68367,7 +68367,7 @@ Describe 'Run 20260903_100239 T4 -- B6/B7/B8/B9 text determinations and the B2 o
         $script:t4MdoCov = 'BuiltInProtection; SafeAttach:Contoso Safe Attachments policy; SafeLinks:Contoso Safe Links policy'
         $script:t4BandLead = { param([int]$Days) "This account is $Days days old (the 30-59-day onboarding window), so no interactive sign-in is expected yet. " }
 
-        # -- B6: the reference in-band receive-only shape (mustafa.sevinti: ATP_ENTERPRISE +
+        # -- B6: the reference in-band receive-only shape (this seat: ATP_ENTERPRISE +
         # EXCHANGESTANDARD, licence 34 days old, 1 received, 1.5 MB, measured MDO scope, an
         # ActiveUser row with a BLANK Exchange date = the recency helper's NO DATE state).
         function script:New-T4BandCtx {
@@ -68400,7 +68400,7 @@ Describe 'Run 20260903_100239 T4 -- B6/B7/B8/B9 text determinations and the B2 o
             "No interactive sign-in on record, but this mailbox received mail in the last 90 days, which needs no sign-in. The receive-only profile (0 sent, $Receive received, no other workload activity) matches a mailbox used only to receive mail. Received mail alone does not set Exchange's last-activity date; only sending or reading does, so the date of last real use is unknown. Consider whether conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved) would keep the mail flowing and free the license (approximately $script:t4Eur$($Annual.ToString('N2'))/yr). Note: the mailbox is in MDO policy scope -- a converted shared mailbox keeps that protection only with a standalone Defender for O365 P1 add-on ($script:t4Eur$($mdo.ToString('N2'))/mo, $script:t4Eur$($mdoYr.ToString('N2'))/yr), netting approximately $script:t4Eur$($net.ToString('N2'))/yr. Workload activity (last 90d): 0 emails sent, $Receive received; Teams 0; OneDrive 0; SharePoint 0."
         }
 
-        # -- B7: 050's add-on-only arm (flexso.support01: M365_F1_COMM, signed in 8 days ago,
+        # -- B7: 050's add-on-only arm (a support-account seat: M365_F1_COMM, signed in 8 days ago,
         # nothing measured).
         function script:New-T4AddonCtx {
             param([string[]]$Skus)
