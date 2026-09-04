@@ -71258,3 +71258,266 @@ Describe 'Tier-1 stamping -- 125-GuestReview names the paid stack its removal ta
         (Get-T1Stamp $rec[0]) | Should -Be '<none>'
     }
 }
+
+Describe 'Tier-1 stamping -- the three files that needed no code change, and the file-wide invariant' {
+    <#
+    091 and 275 already recorded their claim before this work: both price ONE standalone
+    licence rather than the whole stack, and both stamped that licence on their single rec
+    exit. 155 has nothing to record -- it fires only on an UNLICENSED account and books 0 on
+    every exit. These Its pin all three so a later edit cannot quietly drop them out of the
+    convention, and the last It states the invariant the whole change rests on.
+    #>
+    BeforeAll {
+        $script:t1stv091 = $script:allScenarios | Where-Object { $_._SourceFile -like '*091-TeamsStandaloneShelfware.ps1' }
+        $script:t1stv155 = $script:allScenarios | Where-Object { $_._SourceFile -like '*155-UnlicensedData.ps1' }
+        $script:t1stv275 = $script:allScenarios | Where-Object { $_._SourceFile -like '*275-StandaloneExoShelfware.ps1' }
+        $script:t1stv091 | Should -Not -BeNullOrEmpty
+        $script:t1stv155 | Should -Not -BeNullOrEmpty
+        $script:t1stv275 | Should -Not -BeNullOrEmpty
+        # Every producer this change touches, plus the three above -- the set the invariant
+        # It below sweeps.
+        $script:t1stAllNine = @($script:allScenarios | Where-Object {
+            $_._SourceFile -match '(010-DisabledAccount|020-SharedMailbox|030-NeverSignedIn|040-Dormant|050-NoActivity|091-TeamsStandaloneShelfware|125-GuestReview|155-UnlicensedData|275-StandaloneExoShelfware)\.ps1$'
+        })
+        $script:t1stAllNine.Count | Should -Be 9 -Because 'non-vacuity: the invariant sweep must really cover all nine producers'
+    }
+
+    It 'THE FIXTURE SKUs ARE REAL -- the free one is in FreeSkuSet and the unpriced one is not' {
+        <#
+        Non-vacuity for every stamped-arm Describe above. If the catalogue ever priced
+        WINDOWS_STORE at something other than exactly 0.00 it would leave FreeSkuSet and
+        the exclusion assertions would pass while proving nothing; if it gained an explicit
+        0.00 row for Cross_tenant_user_data_migration it would JOIN FreeSkuSet and the
+        inclusion assertions would go the same way.
+        #>
+        $script:minimalSkuData.FreeSkuSet.Contains($script:t1stFreeSku) | Should -BeTrue `
+            -Because 'the exclusion assertions above rest on this SKU really being free'
+        $script:minimalSkuData.FreeSkuSet.Contains($script:t1stUnpricedSku) | Should -BeFalse `
+            -Because 'an unpriced SKU is PAID -- the free set is built only from rows reading exactly 0.00'
+        (Get-SkuMonthlyPrice -Sku $script:t1stUnpricedSku) | Should -Be 0 `
+            -Because 'and it really is unpriced, so it contributes nothing to AnnualCost'
+    }
+
+    It '091 already records the ONE standalone licence its figure prices' {
+        $ctx = New-T1StampCtx -Trigger @('Microsoft_Teams_Enterprise_New')
+        $rec = @(Invoke-Scenarios -Scenarios @($script:t1stv091) -Context $ctx -TenantContext (New-TestTenantContext) |
+                 Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' })
+        $rec.Count | Should -Be 1
+        $rec[0].Savings | Should -BeGreaterThan 0 -Because 'non-vacuity: the reclaim arm is the stamped one'
+        ([string[]]$rec[0].Metadata['FlaggedSkus']) | Should -Be @('Microsoft_Teams_Enterprise_New') `
+            -Because 'this scenario prices one standalone licence, not the whole stack -- so it names that one, and the whole-stack convention does not apply to it'
+    }
+
+    It '275 already records the ONE standalone Exchange plan its figure prices' {
+        $ctx = New-T1StampCtx -Trigger @('EXCHANGESTANDARD')
+        $rec = @(Invoke-Scenarios -Scenarios @($script:t1stv275) -Context $ctx -TenantContext (New-TestTenantContext) |
+                 Where-Object { $_.Tag -eq 'EXO_SHELFWARE' })
+        $rec.Count | Should -Be 1
+        $rec[0].Savings | Should -BeGreaterThan 0
+        ([string[]]$rec[0].Metadata['FlaggedSkus']) | Should -Be @('EXCHANGESTANDARD')
+    }
+
+    It '155 records nothing and books 0 on every exit -- it has no claim to name' {
+        # It fires only on an UNLICENSED account, so there is no paid stack to take away and
+        # nothing for the convention to describe. Both exits are exercised: the hold exit
+        # (which also emits the OneDrive companion) and the generic one.
+        foreach ($hold in @($true, $false)) {
+            $ctx = New-T1StampCtx
+            $ctx.IsLicensed = $false
+            $ctx.SkuList = [string[]]@()
+            $ctx.MonthlyCost = 0
+            $ctx.AnnualCost = 0
+            $ctx.IsLitigationHold = $hold
+            $ctx.MailboxSizeMB = 5000
+            $ctx.ODStorageMB = 5000
+            $ctx = Set-CtxEffectiveFromRows -Ctx $ctx
+            $recs = @(Invoke-Scenarios -Scenarios @($script:t1stv155) -Context $ctx -TenantContext (New-TestTenantContext))
+            $recs.Count | Should -BeGreaterThan 0 -Because "non-vacuity: 155 must really fire with hold=$hold"
+            foreach ($r in $recs) {
+                $r.Savings | Should -Be 0 -Because 'every 155 exit is informational'
+                (Get-T1Stamp $r) | Should -Be '<none>'
+            }
+        }
+    }
+
+    It 'THE INVARIANT -- across every shape these nine files fire on, a recorded claim always has a booked figure' {
+        <#
+        The one assertion that covers the whole change rather than an arm of it. It sweeps
+        the nine producers over a matrix of seats and licence stacks and checks a single
+        thing: no rec anywhere carries FlaggedSkus while booking nothing. That is what
+        makes the record readable as a claim -- Get-PriorClaimedSkus filters a Savings-0
+        stamp out as a non-claim, so a stamp on a zeroed card is at best noise and at worst
+        a downstream card shrinking its own figure for no reason.
+
+        275's own price-guarded arm is the documented exception and is EXCLUDED by tag: it
+        stamps at Savings 0 on purpose (documented at 275:220-222), predates this work, and
+        every consumer filters on Savings before trusting a stamp.
+        #>
+        $stacks = @(
+            @('SPE_E3'), @('SPE_E5'), @('SPB'), @('STANDARDPACK'), @('ENTERPRISEPACK'),
+            @('EXCHANGEENTERPRISE'), @('EXCHANGESTANDARD'), @('SPE_F1'),
+            @('SPE_E3', 'AAD_PREMIUM_P2'), @('SPE_E3', 'MCOEV'), @('SPE_E3', 'EXCHANGEARCHIVE_ADDON'),
+            @('Microsoft_Teams_Enterprise_New'),
+            # No PRICED licence at all: the seat still carries the free and the unpriced
+            # co-held SKUs the shared builder always adds, so its PAID stack is non-empty
+            # while AnnualCost is 0. That is the only shape where the figure gate is the
+            # single thing keeping a claim off a card, and it needs the
+            # disabledUnknownSku shape below to reach 010's priced branch at all.
+            @()
+        )
+        $shapes = @{
+            disabled     = { param($c) $c.IsAccountEnabled = $false; $c.LastSignIn = '2025-01-01'; $c.DaysSinceSignIn = 200 }
+            disabledHold = { param($c) $c.IsAccountEnabled = $false; $c.DaysSinceSignIn = 200; $c.IsLitigationHold = $true }
+            sharedMbx    = { param($c) $c.IsSharedMailbox = $true; $c.MailboxType = 'SharedMailbox'; $c.LastSignIn = ''; $c.DaysSinceSignIn = ''; $c.EmailReceive = 300; $c.EmailTotal = 300; $c.HasAnyActivity = $true }
+            sharedMbxMdo = { param($c) $c.IsSharedMailbox = $true; $c.MailboxType = 'SharedMailbox'; $c.EmailReceive = 300; $c.EmailTotal = 300; $c.HasAnyActivity = $true; $c.MdoCoverageNonBuiltIn = $true; $c.MdoPolicyCoverage = 'SafeLinks:Custom policy'; $c.MdoSharedDomainOk = $true }
+            never        = { param($c) $c.LastSignIn = ''; $c.DaysSinceSignIn = ''; $c.DaysSinceAccountCreated = 400 }
+            neverCand    = { param($c) $c.LastSignIn = ''; $c.DaysSinceSignIn = ''; $c.DaysSinceAccountCreated = 400; $c.EmailReceive = 500; $c.EmailTotal = 500; $c.HasAnyActivity = $true }
+            dormant      = { param($c) $c.IsDormant = $true; $c.LastSignIn = '2025-01-01'; $c.DaysSinceSignIn = 200 }
+            dormantAdmin = { param($c) $c.IsDormant = $true; $c.DaysSinceSignIn = 200; $c.IsAdmin = $true; $c.AdminRoles = 'Global Administrator'; $c.AdminRolesDisplay = 'Global Administrator' }
+            dormantCand  = { param($c) $c.IsDormant = $true; $c.DaysSinceSignIn = 200; $c.EmailReceive = 500; $c.EmailTotal = 500; $c.HasAnyActivity = $true }
+            noAct        = { param($c) $c.LastSignIn = '2025-01-01'; $c.DaysSinceSignIn = 60 }
+            noActRecent  = { param($c) $c.LastSignIn = '2025-03-01'; $c.DaysSinceSignIn = 5 }
+            passiveSync  = { param($c) $c.LastSignIn = '2025-01-01'; $c.DaysSinceSignIn = 60; $c.ODSynced = 40; $c.HasAnyActivity = $true }
+            guest        = { param($c) $c.IsGuest = $true; $c.UserType = 'Guest'; $c.IsGuestWithLicense = $true; $c.MailboxType = 'None'; $c.MailboxSizeMB = 0 }
+            guestCa      = { param($c) $c.IsGuest = $true; $c.UserType = 'Guest'; $c.IsGuestWithLicense = $true; $c.MailboxType = 'None'; $c.MailboxSizeMB = 0; $c.CaPolicies = 'Require MFA'; $c.MatchedScopedCaPolicy = $true }
+            unlicensed   = { param($c) $c.IsLicensed = $false; $c.SkuList = [string[]]@(); $c.MonthlyCost = 0; $c.AnnualCost = 0; $c.MailboxSizeMB = 5000; $c.ODStorageMB = 5000 }
+            # 010's priced branch opens on `AnnualCost -gt 0 -OR HasUnknownSku`, so on a
+            # zero-cost stack only this flag reaches the arm that books 0 at Tier 1 -- the
+            # one place the figure gate is load-bearing. Without this shape the sweep took
+            # 010's free-SKU twin instead and could not see a dropped gate at all
+            # (measured: mutating the gate away left this It green).
+            disabledUnknownSku = { param($c) $c.IsAccountEnabled = $false; $c.DaysSinceSignIn = 200; $c.HasUnknownSku = $true }
+        }
+        $violations = [System.Collections.Generic.List[string]]::new()
+        $recCount = 0
+        foreach ($stack in $stacks) {
+            foreach ($shapeName in $shapes.Keys) {
+                $ctx = New-T1StampCtx -Trigger $stack
+                & $shapes[$shapeName] $ctx
+                $ctx = Set-CtxEffectiveFromRows -Ctx $ctx
+                foreach ($tenant in @((New-TestTenantContext), (New-AuthoritativePstnTenant))) {
+                    $recs = @(Invoke-Scenarios -Scenarios $script:t1stAllNine -Context $ctx -TenantContext $tenant)
+                    foreach ($r in $recs) {
+                        $recCount++
+                        if ($r.Tag -eq 'EXO_SHELFWARE') { continue }   # the documented 275 exception
+                        if (-not ($r.Metadata -and $r.Metadata.ContainsKey('FlaggedSkus'))) { continue }
+                        if ($r.Savings -gt 0) { continue }
+                        $violations.Add("$shapeName / $($stack -join '+') / $($r.Tag) T$($r.Tier) S$($r.Savings) FS=$(Get-T1Stamp $r)")
+                    }
+                }
+            }
+        }
+        $recCount | Should -BeGreaterThan 200 -Because 'non-vacuity: an empty sweep would satisfy the invariant for the wrong reason'
+        $violations -join '; ' | Should -BeNullOrEmpty -Because 'a recorded claim on a card that books nothing is not a claim at all'
+    }
+}
+
+Describe 'Tier-1 header default -- every rec site in a Tier-1 scenario writes its own Tier' {
+    <#
+    ScenarioEngine applies a scenario's HEADER Tier only when the rec left it at 0
+    (Classes.psm1 defaults [int]$Tier to 0). In the eight scenarios whose header says
+    Tier = 1 that default is a loaded gun: a future rec site that forgets its own Tier
+    write inherits Tier 1 silently, and at Tier 1 OutputWriter treats a Savings of 0 as
+    "unset" and books the account's FULL AnnualCost. Today no path in any of them relies
+    on the default -- every site writes Tier explicitly -- and these assertions are what
+    keep it that way.
+
+    IMPLEMENTED ON THE AST, not a regex, and that is a deliberate strengthening of the
+    plan this came from. A textual scan for `\$\w+\.Tier\s*=` also matches the same text
+    inside a COMMENT -- 050:775 carries exactly such a line, explaining why the released
+    Cloud PC arm sets a flag instead of writing Tier directly -- and inside a string. The
+    AST sees assignments only, so a comment cannot make this guard pass and a comment
+    cannot make it fail either.
+
+    THREE independent checks, because they kill different mutants:
+      (a) the header-Tier=1 SET is pinned, so a scenario joining or leaving it is a
+          conscious edit rather than a silent widening of the blast radius;
+      (b) the per-file COUNT of rec sites and of Tier-write assignments is pinned -- this
+          is what catches a DELETED shared Tier write (050 writes Tier once, at :1152,
+          for all eight arms of its :623 rec, and the per-site check below cannot see that
+          deletion because later unrelated writes on the same variable still follow it);
+      (c) every rec site must be followed, at a LATER line, by a Tier write on the SAME
+          variable -- which catches a new site appended with no Tier write at all.
+    #>
+    BeforeAll {
+        $script:t1hdFiles = @('010-DisabledAccount', '030-NeverSignedIn', '040-Dormant', '050-NoActivity',
+                              '091-TeamsStandaloneShelfware', '125-GuestReview', '155-UnlicensedData',
+                              '275-StandaloneExoShelfware')
+        # Per file: rec-creation sites, and Tier-write assignments. Derived once.
+        function script:Get-T1HdFacts {
+            param([string]$FileStem)
+            $path = Join-Path $script:scenarioDir "$FileStem.ps1"
+            $errs = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$null, [ref]$errs)
+            @($errs).Count | Should -Be 0 -Because "$FileStem must parse, or every scan below is vacuous"
+            $assigns = $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true)
+            $newSites = [System.Collections.Generic.List[object]]::new()
+            $tierWrites = [System.Collections.Generic.List[object]]::new()
+            foreach ($a in $assigns) {
+                if ($a.Right.Extent.Text -match '\[\s*Recommendation\s*\]\s*::\s*new\s*\(') {
+                    $lhs = $a.Left
+                    $varName = if ($lhs -is [System.Management.Automation.Language.VariableExpressionAst]) {
+                        $lhs.VariablePath.UserPath
+                    } else { "<not-a-plain-variable: $($lhs.Extent.Text)>" }
+                    $newSites.Add([PSCustomObject]@{ Var = $varName; Line = $a.Extent.StartLineNumber })
+                }
+                $l = $a.Left
+                if ($l -is [System.Management.Automation.Language.MemberExpressionAst] -and
+                    $l.Member -is [System.Management.Automation.Language.StringConstantExpressionAst] -and
+                    $l.Member.Value -eq 'Tier' -and
+                    $l.Expression -is [System.Management.Automation.Language.VariableExpressionAst]) {
+                    $tierWrites.Add([PSCustomObject]@{ Var = $l.Expression.VariablePath.UserPath; Line = $a.Extent.StartLineNumber })
+                }
+            }
+            return @{ NewSites = $newSites; TierWrites = $tierWrites }
+        }
+    }
+
+    It '(a) EXACTLY these eight scenario definitions carry a header Tier of 1' {
+        $live = @($script:allScenarios | Where-Object { $_.Tier -eq 1 } |
+                  ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_._SourceFile) } | Sort-Object)
+        $live | Should -Be ($script:t1hdFiles | Sort-Object) `
+            -Because 'a scenario joining this set inherits the Tier-1 full-cost fallback for any rec site that forgets its own Tier write'
+    }
+
+    It '(b) the per-file rec-site and Tier-write counts are what they were when this guard was written' {
+        # Rec sites: a NEW one is a conscious edit. Tier writes: a DELETED one is too --
+        # 050's single shared write is the mutant this half exists to kill.
+        $expectedNew  = @{ '010-DisabledAccount' = 10; '030-NeverSignedIn' = 7; '040-Dormant' = 8
+                           '050-NoActivity' = 7; '091-TeamsStandaloneShelfware' = 2; '125-GuestReview' = 2
+                           '155-UnlicensedData' = 2; '275-StandaloneExoShelfware' = 1 }
+        $expectedTier = @{ '010-DisabledAccount' = 10; '030-NeverSignedIn' = 9; '040-Dormant' = 12
+                           '050-NoActivity' = 9; '091-TeamsStandaloneShelfware' = 4; '125-GuestReview' = 6
+                           '155-UnlicensedData' = 2; '275-StandaloneExoShelfware' = 1 }
+        $totalNew = 0
+        foreach ($f in $script:t1hdFiles) {
+            $facts = Get-T1HdFacts -FileStem $f
+            $facts.NewSites.Count | Should -Be $expectedNew[$f] -Because "$f gained or lost a [Recommendation]::new() site"
+            $facts.TierWrites.Count | Should -Be $expectedTier[$f] -Because "$f gained or lost a .Tier assignment"
+            $totalNew += $facts.NewSites.Count
+        }
+        # Non-vacuity: a scan that resolved no files, or matched nothing, would satisfy
+        # every per-file assertion above by comparing 0 against 0 only if the expectation
+        # were 0 -- it is not, but the total is the cheap belt-and-braces on the loop
+        # actually having run over all eight.
+        $totalNew | Should -Be 39 -Because 'the eight files hold 39 rec-creation sites between them'
+    }
+
+    It '(c) every rec-creation site is followed by a Tier write on the same variable' {
+        $offenders = [System.Collections.Generic.List[string]]::new()
+        $checked = 0
+        foreach ($f in $script:t1hdFiles) {
+            $facts = Get-T1HdFacts -FileStem $f
+            foreach ($site in $facts.NewSites) {
+                $checked++
+                $later = @($facts.TierWrites | Where-Object { $_.Var -eq $site.Var -and $_.Line -gt $site.Line })
+                if ($later.Count -eq 0) {
+                    $offenders.Add("$f : `$$($site.Var) created at line $($site.Line) with no later .Tier write")
+                }
+            }
+        }
+        $checked | Should -Be 39 -Because 'non-vacuity: an empty scan would report no offenders for the wrong reason'
+        $offenders -join '; ' | Should -BeNullOrEmpty `
+            -Because 'a rec left at Tier 0 in a header-Tier-1 scenario silently becomes a full-cost removal claim'
+    }
+}
