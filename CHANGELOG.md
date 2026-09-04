@@ -1,10 +1,48 @@
 # Changelog
 
-Current: **v0.9.210**
+Current: **v0.9.211**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.211 -- Each license-removal assessment now records which licenses it claims
+
+- **Every assessment that recommends taking a license away records the licenses that
+  figure covers.** Nineteen such assessments across six checks -- disabled accounts,
+  active and disabled shared mailboxes, never-signed-in and dormant accounts, automation
+  and dormant-admin accounts, zero-activity and abandoned-device accounts, and licensed
+  guests -- now name the paid licenses their figure would release. Free co-held
+  entitlements are excluded, because the figure never priced them; unpriced licenses are
+  included, because unpriced means the price is unknown rather than nothing, and the
+  removal still takes the license away. **No figure, tier or confidence value changes
+  anywhere.** The report resolves a user's savings by replacing the sum of the
+  right-sizing figures with the largest full-removal figure, which is only sound while a
+  removal takes the whole stack; recording the claim is what will let a future
+  partial-removal figure coexist with unrelated right-sizing figures instead of
+  discarding them.
+- **A withheld figure no longer leaves a claim behind.** When an account holds a
+  telephony license whose use this run could not measure, the dormant and
+  never-signed-in assessments withdraw their savings figure and say why. That withdrawal
+  now takes the license record with it, so a card that books nothing is never read as
+  having spoken for the seat. The same account with a real call log keeps both.
+- Right-sizing assessments record nothing, deliberately. The zero-activity check reports
+  a difference between two licenses rather than a license to release, and naming licenses
+  there would restate that difference as a claim on the whole seat.
+- Three checks needed no change: the standalone Teams and standalone Exchange assessments
+  already recorded the single license they price, and the unlicensed-data check has no
+  license to claim. All three are now pinned so they cannot drift out.
+- Only one customer-visible wording could have shifted: the Intune shelfware assessment
+  describes which co-held license still supplies a capability, and it reads these same
+  claim records. Measured over 728 reference seats it does not shift -- it requires the
+  record to sit under a duplicate-license or downgrade heading, which none of these
+  produce.
+- 7,201 tests across 33 files (+59): eleven for the new paid-stack helper, nineteen
+  per-assessment tests carrying figures measured before and after the change, twenty-one
+  controls covering every arm that keeps a license on the seat, books nothing, or has its
+  figure withdrawn, a sweep over every shape these checks fire on asserting that none
+  records a claim without a figure, and a guard that every finding in a full-removal
+  check writes its own tier rather than inheriting it.
 
 ### v0.9.210 -- A license the report says to take away is no longer also downgraded
 
