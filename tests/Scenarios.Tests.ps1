@@ -70660,3 +70660,78 @@ Describe 'Tier-1 stamping -- 010-DisabledAccount names the paid stack its remova
         (Get-T1Stamp $rec[0]) | Should -Be '<none>'
     }
 }
+
+Describe 'Tier-1 stamping -- 020-SharedMailbox names the paid stack its removal takes away' {
+    <#
+    One arm in this file is Tier 1: the safe-removal card, which books the account's whole
+    AnnualCost. Measured on master (c54b3c2) with this exact seat before the stamp was
+    written: 82.80/yr at High (Exchange Online Plan 2 is 6.90/mo; both co-held extras are
+    unpriced). The netted MDO arm and the three RETAIN arms are Tier 2 and claim nothing.
+    #>
+    BeforeAll {
+        $script:t1st020 = $script:allScenarios | Where-Object { $_._SourceFile -like '*020-SharedMailbox.ps1' }
+        $script:t1st020 | Should -Not -BeNullOrEmpty -Because 'non-vacuity: three assertions here are ABSENCE assertions'
+        function script:New-T1st020Ctx {
+            $ctx = New-T1StampCtx -Trigger @('EXCHANGEENTERPRISE')
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxType = 'SharedMailbox'
+            $ctx.LastSignIn = ''
+            $ctx.DaysSinceSignIn = ''
+            $ctx.EmailReceive = 300
+            $ctx.EmailTotal = 300
+            $ctx.HasAnyActivity = $true
+            $ctx.MailboxSizeMB = 2000
+            $ctx.ArchiveStatus = 'None'
+            return $ctx
+        }
+        function script:Invoke-T1st020 {
+            param([UserContext]$Ctx)
+            return @(Invoke-Scenarios -Scenarios @($script:t1st020) -Context $Ctx -TenantContext (New-TestTenantContext))
+        }
+    }
+
+    It 'The safe-removal arm stamps the paid stack and books the same 82.80 as before' {
+        $ctx = New-T1st020Ctx
+        $rec = @(Invoke-T1st020 -Ctx $ctx | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' })
+        $rec.Count | Should -Be 1
+        $rec[0].Tier | Should -Be 1
+        $rec[0].Savings | Should -Be 82.80
+        $rec[0].Savings | Should -Be $ctx.AnnualCost
+        $rec[0].Confidence | Should -Be 'High'
+        (Get-T1Stamp $rec[0]) | Should -Be 'EXCHANGEENTERPRISE,Cross_tenant_user_data_migration'
+        ([string[]]$rec[0].Metadata['FlaggedSkus']) | Should -Be (Get-T1ExpectedStack -Ctx $ctx)
+        ([string[]]$rec[0].Metadata['FlaggedSkus']) | Should -Not -Contain $script:t1stFreeSku
+        ([string[]]$rec[0].Metadata['FlaggedSkus']) | Should -Contain $script:t1stUnpricedSku
+    }
+
+    It 'NOT STAMPED -- the Tier-2 MDO-netted arm keeps a Defender add-on on the seat' {
+        $ctx = New-T1st020Ctx
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MdoPolicyCoverage = 'SafeLinks:Custom policy'
+        $ctx.MdoSharedDomainOk = $true
+        $rec = @(Invoke-T1st020 -Ctx $ctx | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' })
+        $rec.Count | Should -Be 1
+        $rec[0].Tier | Should -Be 2 -Because 'non-vacuity: this must really be the netted arm'
+        $rec[0].Savings | Should -BeGreaterThan 0
+        $rec[0].Savings | Should -BeLessThan $ctx.AnnualCost
+        (Get-T1Stamp $rec[0]) | Should -Be '<none>'
+    }
+
+    It 'NOT STAMPED -- an oversize mailbox RETAINS its licence and claims nothing' {
+        $ctx = New-T1st020Ctx
+        $ctx.MailboxSizeMB = 60000
+        $rec = @(Invoke-T1st020 -Ctx $ctx | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_RETAIN' })
+        $rec.Count | Should -Be 1
+        $rec[0].Savings | Should -Be 0
+        (Get-T1Stamp $rec[0]) | Should -Be '<none>'
+    }
+
+    It 'NOT STAMPED -- a hold-bound shared mailbox must keep its licence, so it claims nothing' {
+        $ctx = New-T1st020Ctx
+        $ctx.IsLitigationHold = $true
+        $rec = @(Invoke-T1st020 -Ctx $ctx | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_HOLD' })
+        $rec.Count | Should -Be 1
+        $rec[0].Savings | Should -Be 0
+        (Get-T1Stamp $rec[0]) | Should -Be '<none>'
+    }
+}
