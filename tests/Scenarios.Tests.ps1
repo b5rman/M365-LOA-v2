@@ -71062,3 +71062,107 @@ Describe 'Tier-1 stamping -- 040-Dormant names the paid stack, and the telephony
         (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,MCOEV,Cross_tenant_user_data_migration'
     }
 }
+
+Describe 'Tier-1 stamping -- 050-NoActivity names the paid stack, and a right-size arm never claims one' {
+    <#
+    Two arms here take the whole stack: the abandoned-device BACKGROUND_SYNC card and the
+    flat-removal NO_ACTIVITY card. Both measured 476.04/yr on master (c54b3c2) with this
+    seat before the stamp was written.
+
+    NO RIGHT-SIZE ARM MAY EVER BE STAMPED, and that is the load-bearing control in this
+    Describe. Those arms carry Metadata.NoActRightsizeSave, an EXACT PARTIAL figure that
+    names a euro delta and not a licence, and OutputWriter's hatch reads it to replace the
+    row total. The convention puts them outside itself for exactly that reason: a SKU
+    record on such a card would misstate a delta as a licence claim.
+    #>
+    BeforeAll {
+        $script:t1st050 = $script:allScenarios | Where-Object { $_._SourceFile -like '*050-NoActivity.ps1' }
+        $script:t1st050 | Should -Not -BeNullOrEmpty -Because 'non-vacuity: several assertions here are ABSENCE assertions'
+        function script:New-T1st050Ctx {
+            param([string[]]$Trigger = @('SPE_E3'))
+            $ctx = New-T1StampCtx -Trigger $Trigger
+            # A sign-in on record (050 hands a never-signed-in account to 030) but outside
+            # the 30-day window, which is what separates the abandoned-device arm from the
+            # recent-sign-in one.
+            $ctx.LastSignIn = '2025-01-01'
+            $ctx.DaysSinceSignIn = 60
+            $ctx.IsDormant = $false
+            return $ctx
+        }
+        function script:Invoke-T1st050 {
+            param([UserContext]$Ctx)
+            return @(Invoke-Scenarios -Scenarios @($script:t1st050) -Context $Ctx -TenantContext (New-TestTenantContext))
+        }
+    }
+
+    It 'BACKGROUND_SYNC (abandoned device) stamps the paid stack, 476.04 at Medium' {
+        <#
+        The passive-sync block sits INSIDE 050:161's `if (HasAnyActivity -or ...)` gate, and
+        in production HasAnyActivity counts ODSynced -- a fixture that leaves it false never
+        reaches this arm at all and lands on the flat NO_ACTIVITY card instead.
+        #>
+        $ctx = New-T1st050Ctx
+        $ctx.ODSynced = 40
+        $ctx.HasAnyActivity = $true
+        $rec = @(Invoke-T1st050 -Ctx $ctx | Where-Object { $_.Tag -eq 'BACKGROUND_SYNC' })
+        $rec.Count | Should -Be 1
+        $rec[0].Tier | Should -Be 1
+        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Confidence | Should -Be 'Medium'
+        (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
+        ([string[]]$rec[0].Metadata['FlaggedSkus']) | Should -Be (Get-T1ExpectedStack -Ctx $ctx)
+        ([string[]]$rec[0].Metadata['FlaggedSkus']) | Should -Not -Contain $script:t1stFreeSku
+        ([string[]]$rec[0].Metadata['FlaggedSkus']) | Should -Contain $script:t1stUnpricedSku
+    }
+
+    It 'NO_ACTIVITY (flat removal) stamps the paid stack, 476.04 at High' {
+        $ctx = New-T1st050Ctx
+        $rec = @(Invoke-T1st050 -Ctx $ctx | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+        $rec.Count | Should -Be 1
+        $rec[0].Tier | Should -Be 1
+        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Confidence | Should -Be 'High'
+        (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
+        $rec[0].Metadata.ContainsKey('NoActRightsizeSave') | Should -BeFalse `
+            -Because 'the flat-removal arm takes the whole stack: it names licences, not a delta'
+    }
+
+    It 'NOT STAMPED -- a RIGHT-SIZE arm carries the delta hatch and must never name a licence' {
+        <#
+        A recent sign-in routes the account to the right-size assessment instead of a
+        removal: it keeps a cheaper licence on the seat and books the difference through
+        Metadata.NoActRightsizeSave. Both halves are asserted -- the hatch is present (so
+        this really is a right-size arm) and no licence record accompanies it.
+        #>
+        $ctx = New-T1st050Ctx
+        $ctx.DaysSinceSignIn = 5
+        $ctx.LastSignIn = '2025-03-01'
+        $rec = @(Invoke-T1st050 -Ctx $ctx | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+        $rec.Count | Should -Be 1
+        $rec[0].Metadata.ContainsKey('NoActRightsizeSave') | Should -BeTrue `
+            -Because 'non-vacuity: this must really be a right-size arm, not another flat removal'
+        (Get-T1Stamp $rec[0]) | Should -Be '<none>'
+    }
+
+    It 'NOT STAMPED -- a passive-sync account with a RECENT sign-in books nothing' {
+        $ctx = New-T1st050Ctx
+        $ctx.ODSynced = 40
+        $ctx.HasAnyActivity = $true
+        $ctx.DaysSinceSignIn = 5
+        $ctx.LastSignIn = '2025-03-01'
+        $rec = @(Invoke-T1st050 -Ctx $ctx | Where-Object { $_.Tag -eq 'BACKGROUND_SYNC' })
+        $rec.Count | Should -Be 1
+        $rec[0].Tier | Should -Be 2 -Because 'non-vacuity: the recent-sign-in arm is the one that must have fired'
+        $rec[0].Savings | Should -Be 0
+        (Get-T1Stamp $rec[0]) | Should -Be '<none>'
+    }
+
+    It 'NOT STAMPED -- COLD_STORAGE is an advisory sibling that books nothing' {
+        $ctx = New-T1st050Ctx
+        $ctx.MailboxSizeMB = 20000
+        $rec = @(Invoke-T1st050 -Ctx $ctx | Where-Object { $_.Tag -eq 'COLD_STORAGE' })
+        $rec.Count | Should -Be 1
+        $rec[0].Savings | Should -Be 0
+        (Get-T1Stamp $rec[0]) | Should -Be '<none>'
+    }
+}
