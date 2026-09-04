@@ -384,7 +384,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 33 Pester test files, 7,307 tests
+tests/                                   # 33 Pester test files, 7,321 tests
   js/                                    # Node test suite for the two docx generators, 184 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
@@ -492,7 +492,8 @@ Current: **v0.9.213** -- latest change below; the full history (218 entries) is 
   removal on its own. That figure was being counted beside a figure that already covered
   the same license: the shared mailbox offered the Defender add-on, the guest offered a
   cheaper stack, and -- a separate case, and true of the previous release as well -- a
-  shared mailbox held over its 50 GB limit, which is offered a move to Exchange Online
+  shared mailbox held over its 50 GB limit or with an active archive, which is offered a
+  move to Exchange Online
   Plan 2 priced against everything on the account. All three price the whole account, this
   Windows license among them. On the a la carte stack the two figures summed to more than the
   licenses cost, the row was clamped to the account's full cost, and the breakdown beside
@@ -501,6 +502,27 @@ Current: **v0.9.213** -- latest change below; the full history (218 entries) is 
   the Windows license is a virtual-desktop-access edition the assessment booked nothing to
   begin with and only asked for the dependency to be checked; that ask goes too, because
   the license it is about is leaving the account either way.
+- **The Exchange-only downgrade stands down on a licensed guest as well, and that overlap
+  is older than this release.** A licensed guest who uses nothing but email was being
+  offered two destinations for one seat: a cheaper replacement stack, and a standalone
+  Exchange Online plan in place of the suite. On the a la carte stack that pairing is new
+  here, for the same reason as the Windows one -- the consolidation used to claim the suite
+  and the Exchange-only assessment stood down behind it, and with the consolidation now
+  standing aside it took its place. **On an account holding a single suite the same pair
+  existed BEFORE this release**, because the consolidation never applied there and nothing
+  was standing the Exchange-only assessment down at all. On a Microsoft 365 E3 account
+  costing 476.04 a year both assessments booked the identical 434.04 -- the suite minus a
+  standalone Plan 1 either way -- so the breakdown printed 868.08 against a row clamped to
+  476.04, the account's whole cost. The Exchange-only assessment now stands down wherever
+  the guest replacement is booked, and the row reads that route's own figure.
+- **One consequence reaches accounts where no figure was ever double-counted.** Where the
+  guest assessment removes the whole stack outright rather than replacing it, the previous
+  release had kept the Exchange-only card and reduced its figure instead -- and on those
+  accounts the report total was never wrong, because a full removal already supersedes the
+  smaller figures rather than adding to them. The card goes there too, because it was
+  advice that contradicted the other assessment on the same account: it proposed keeping a
+  cheaper Exchange plan on a seat whose licenses are all being handed back. Nothing a
+  customer would have acted on changes value; one card stops appearing.
 - **An assessment that keeps the license and books nothing still leaves the consolidation
   on the table.** A shared mailbox that is on hold, over its 50 GB limit, has an active
   archive, or whose size this run could not measure is told to keep its license and books
@@ -508,10 +530,13 @@ Current: **v0.9.213** -- latest change below; the full history (218 entries) is 
   Those accounts still get the consolidation assessed, because nothing has been taken away
   from the seat.
 - **No figure on the reference run moves.** That run contains no bundle-consolidation
-  finding and no standalone-Windows finding at all, so both changes are guards against a
-  shape the run does not hold rather than corrections to a number already reported.
-- **Test coverage**: gated on 7307 tests across 33 Pester containers, measured against the
-  7281 passing on the previous release. The 26 new tests cover both stand-downs. For the
+  finding, no standalone-Windows finding and no Exchange-only downgrade at all -- none of
+  the three appears on any of the 31 retained runs, re-checked for this release -- so all
+  three changes are guards against a shape the run does not hold rather than corrections
+  to a number already reported. The guest assessment they defer to does occur on retained
+  runs, which is what makes the pairing reachable rather than hypothetical.
+- **Test coverage**: gated on 7321 tests across 33 Pester containers, measured against the
+  7281 passing on the previous release. The 40 new tests cover all three stand-downs. For the
   consolidation: the two account shapes measured end to end, from the assessments through
   to the row total and its per-assessment breakdown, plus the same two run through every
   check the product has -- which is what proves the shape occurs in practice and not only
@@ -526,7 +551,19 @@ Current: **v0.9.213** -- latest change below; the full history (218 entries) is 
   two incompatible actions on one account gained this stack, a second stack on which the
   Windows figure actually books, and three seat shapes carrying app activations -- it had
   none before, so no check that reads activation data could fire inside it at all, which is
-  how the Windows pairs walked past it.
+  how the Windows pairs walked past it. For the Exchange-only downgrade: both account
+  shapes -- the a la carte stack and the single suite -- through to their row totals and
+  breakdowns, a third shape where a Conditional Access policy makes the guest figure
+  smaller and the stand-down still holds, the same seat run through every check the product
+  has, a control on an Office 365 E1 account where the replacement stack costs more than
+  the license it replaces so the guest assessment books nothing and the downgrade correctly
+  stays, a control showing a booked claim of another kind leaves it alone, and a recorded
+  fact about why the pair stayed hidden: on an account whose Teams plan is entitled, the
+  Teams-unbundling assessment claims the suite first and the downgrade was already standing
+  down behind it. The cross-check gained that email-only guest shape in both its plain and
+  Conditional-Access forms, and its non-vacuity floor -- which fails a shape that books
+  nothing anywhere -- now names every shape either of these two releases added, rather than
+  only the earlier batch's three.
 
 ### v0.9.212 -- Each license-removal assessment now records which licenses it claims
 

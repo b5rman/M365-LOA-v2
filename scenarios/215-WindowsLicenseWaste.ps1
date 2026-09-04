@@ -23,12 +23,30 @@
         # producers' Tier-1 arms remove it outright. Every one of those arms takes the Windows
         # license with it, so this partial reclaim is void beside them.
         #
-        # TAG-LEVEL, not SKU-precise like the BUNDLE guard below, and that is measured rather
-        # than assumed: both netted arms are deliberately UNSTAMPED (they keep a license on the
-        # seat), so no stamp exists to compare against -- and a booked GUEST_REVIEW residual
-        # always still carries this license, because only 150/185/215 name a standalone Windows
-        # partnumber at all and every one of them runs AFTER 125, while no suite bundles one
-        # (checked against the whole catalogue), so nothing 125 could net out ever names it.
+        # TAG-LEVEL, not SKU-precise like the BUNDLE guard below, for two measured reasons.
+        # First, both netted arms are deliberately UNSTAMPED (they keep a license on the seat),
+        # so there is no stamp to compare a SKU against in the first place.
+        #
+        # Second -- and this is the half that needs stating, because 125 DOES net stamped
+        # claims out of its own residual and Get-PaidSkuStack (Helpers.psm1:3347) makes a
+        # whole-stack stamp name every priced licence a seat holds, this Windows one
+        # included: a NETTED 125 arm is still never a claim that leaves this reclaim live.
+        # (a) A PARTIAL pre-125 stamp can never take this licence out of 125's residual.
+        # No suite's suiteIncludes carries a standalone Windows partnumber at all --
+        # WIN10_PRO_ENT_SUB / WIN10_VDA_E5 / WIN10_VDA_E3 / E3_VDA_only / WIN_ENT_E5 score
+        # zero hits across all 80 rows, and the only 'WIN' token in the whole catalogue is
+        # WIN_DEF_ATP (Defender for Endpoint, not the OS) -- and no pre-125 partial stamper
+        # names one either: 070's claims come from suiteIncludes and skuCoverageAliases,
+        # neither of which holds a Windows spelling, and 085's shared $e5AddOns list carries
+        # WIN_DEF_ATP and no Windows OS SKU.
+        # (b) A WHOLE-ACCOUNT pre-125 stamp does name it, and cannot leave a claim behind
+        # either. Two mechanisms produce one: the Tier-1 removal arms of 010/020/030/040/050
+        # stamp Get-PaidSkuStack, and 025-NonHumanPremium stamps every priced held licence
+        # by its own filter (025:303). Both name the whole stack, so 125:216's
+        # Max(0, AnnualCost - priorClaimedCost) residual is 0, its netted figure goes
+        # non-positive and the `-gt 0` filter below reads it as no claim. This scenario's
+        # finding survives such a seat on the earlier Test-FullCostRemovalClaimed guard's
+        # terms, or on the 025 term further down, not on this one's.
         # SAVINGS-AWARE: 020's retain arms and 125's zero arms book 0 and leave this finding live.
         foreach ($wholeTag215 in @('SHARED_MAILBOX', 'GUEST_REVIEW')) {
             if ($priorResults.ContainsKey($wholeTag215) -and
@@ -148,13 +166,22 @@
         if ($bundleClaimedSkus215 -contains $winSku) { return $null }
         # Same-seat class (a) again, and PRE-EXISTING on master rather than caused by 185's
         # stand-down (measured on both trees, 2026-09-04): 025-NonHumanPremium fires on 020's
-        # determinate SHARED_MAILBOX_RETAIN arms (hold / over 50 GB / active archive), books
+        # determinate SHARED_MAILBOX_RETAIN arms (over 50 GB / active archive), books
         # (whole-account MonthlyCost minus Exchange Online Plan 2) x 12, and stamps EVERY
         # priced held licence (025:303, gated on its own booked figure) -- this Windows one
         # among them, since its figure assumes the whole account is replaced. Measured on the
         # a-la-carte trio: NON_HUMAN_PREMIUM 462.36 beside WINDOWS_WASTE 83.16, summed to
-        # 545.52 on a 545.16 stack. SKU-PRECISE for the BF-143 reason above -- a seat carrying
-        # an EXTRA Windows licence 025 never priced keeps its finding.
+        # 545.52 on a 545.16 stack.
+        #
+        # SKU-PRECISE, and LANDMINE-ONLY on this path -- said plainly rather than dressed up
+        # as a live discriminator (185:399-404's convention). 025 stamps EVERY priced held
+        # licence (025:303) and this scenario picks the DEAREST PRICED Windows spelling
+        # behind the $winCost -le 0 guard below, so whenever 025 books, its stamp NECESSARILY
+        # contains the pick: the SKU-precise form can never diverge from a tag-level one
+        # here, and its test reaches the divergence only with a synthetic VISIOCLIENT prior.
+        # It is kept for consistency with the BUNDLE guard directly above -- which IS live,
+        # because 185 prices three named licences rather than the account (BF-143) -- and as
+        # a landmine should 025's stamp ever narrow to the suite it actually names.
         if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('NON_HUMAN_PREMIUM') -Sku $winSku) { return $null }
         $winCost = [math]::Round((Get-SkuMonthlyPrice $winSku) * 12, 2)
         # Price guard for every arm below, including BOTH booked arms (the no-CPC arm and

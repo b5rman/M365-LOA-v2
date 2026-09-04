@@ -52,6 +52,32 @@
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('STALE_SIGNIN') -or $priorResults.ContainsKey('DEVICE_ACCOUNT') -or
             (Test-SharedMbxConversionClaimed $priorResults -IncludeHedged)) { return $null }
+        # GUEST_REVIEW (2026-09-04, same-seat class a). Surfaced when 185-BundleConsolidation's
+        # own stand-down on a booked whole-account replacement released THIS scenario on the
+        # same seat -- 185 had been claiming the suite and this file's SKU-precise BUNDLE
+        # defer (below, at the suite pick) read that stamp and stood down. It is ALSO
+        # pre-existing on single-suite stacks, where 185 never fired at all.
+        #
+        # 125-GuestReview's netted arm replaces the WHOLE stack with a cheaper one and its
+        # Tier-1 arms remove it outright, so a standalone-Exchange swap for the suite is a
+        # second destination for one seat. Measured on an email-only licensed guest whose
+        # Teams plan is not entitled (so 090-TeamsUnbundling does not claim the suite first,
+        # which is what kept this invisible): GUEST_REVIEW 503.16 beside EXO_ONLY_DOWNGRADE
+        # 288.96 on a 545.16 a-la-carte trio, and 434.04 beside 434.04 on a 476.04 SPE_E3 --
+        # the row clamped to the stack in both cases, which is what hid the size of it.
+        #
+        # SAVINGS-AWARE, matching 260:121's term on the same tag: 125's free-SKU and
+        # unpriced-dependency arms book 0, and there this downgrade is still a live option.
+        #
+        # TAG-LEVEL, and it SUPERSEDES v0.9.212's treatment of 125's Tier-1 arms, where this
+        # card was kept and its figure netted down through the survivor pool below instead.
+        # No row ever double-booked there (a Tier-1 figure REPLACES the summed Tier-2 total
+        # rather than joining it), but the card was advice that contradicted a removal of the
+        # whole stack, and 185/215 stand down on that same arm. The netting itself is
+        # untouched and still reached by every other stamped claim -- see the rebaselined
+        # SHAPE 3/4 Its in tests/Scenarios.Tests.ps1 for the mechanism and its figures.
+        if ($priorResults.ContainsKey('GUEST_REVIEW') -and
+            (@($priorResults['GUEST_REVIEW'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
 
         # Defer to every other suite right-sizer already claiming this user's savings --
         # verified 2026-07-05 by reading each scenario's actual fire conditions/tags/Savings
