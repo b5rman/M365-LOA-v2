@@ -142,6 +142,17 @@ function Build-UserRow {
         # (010/020/030/040/050/091/125/275) carry the fact a partial-claim-aware resolver would
         # need, and so a future arm booking a partial Tier-1 figure has a written rule telling it
         # to name its SKUs rather than inherit "the whole stack" by silence.
+        #
+        # THE ROW TOTAL IS IMMUNE TO A STAMP, BY CONSTRUCTION, and that is worth stating plainly
+        # because adding stamps is otherwise easy to read as a money change. A stamp exists only
+        # where a Tier-1 rec booked more than 0, and the MAX below then REPLACES the Tier<=2 sum,
+        # so a row carrying a stamped producer is always resolved FROM that producer -- whatever
+        # a downstream consumer did with its own figure never reaches this total. What a stamp
+        # DOES change is the CONSUMER's own card figure and its 'Savings Breakdown' slice, always
+        # downward: a Get-PriorClaimedSkus consumer that nets against the recorded claim books
+        # less than it would have, so the breakdown stops summing past the row it belongs to.
+        # Seven such shapes are measured and pinned in tests/Scenarios.Tests.ps1 (the two
+        # Tier-1 stamping Describes at the end of that file) and disclosed in the release note.
         if ($userTier1Savings) {
             if ($userNoActRightsizeSave -gt 0) {
                 $userEstimatedSavings = $userNoActRightsizeSave

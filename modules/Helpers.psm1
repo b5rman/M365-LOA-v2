@@ -3301,7 +3301,17 @@ function Get-PriorClaimedSkus {
         against this set must not read an empty result as "nothing was claimed" on
         a seat where a Tier-1 removal card fired. The nine Tier-1-capable producers
         (010/020/030/040/050/091/125/155/275) now name their whole-stack arms with
-        Get-PaidSkuStack, so this set is complete for them.
+        Get-PaidSkuStack, so this set is complete for THIS helper's callers.
+
+        NOT for every consumer of a stamp, though, and the distinction matters:
+        225-IntuneShelfware's survivor filter is a two-axis AND -- this helper
+        INTERSECTED with a Test-SkuClaimedByPrior over DUPLICATE / DUPLICATE_REVIEW
+        only -- because its question is "was this licence booked for REMOVAL", not
+        "were its euros booked at all" (a netted claim leaves the licence on the
+        seat, still supplying the capability). None of the whole-stack removal tags
+        above is in that tag list, so 225 does not read these stamps today. Widening
+        it is a consumer-side decision about which tags invalidate a survival claim,
+        and is deliberately not part of the stamping change.
     .OUTPUTS
         System.String[] -- distinct (case-insensitive), in first-seen order. Empty
         array when nothing is claimed; the leading-comma return keeps a 1-element

@@ -1229,7 +1229,7 @@
                 # Tier-1 stamping convention -- this is the FLAT REMOVAL arm: it takes the
                 # whole stack away and books the whole AnnualCost, so it claims the whole
                 # PAID stack. Its two siblings in this if/elseif book 0 at Tier 2 and stay
-                # unstamped, and the right-size arms of the :615 rec are outside the
+                # unstamped, and the right-size arms of the :623 rec are outside the
                 # convention entirely (they carry the NoActRightsizeSave delta hatch).
                 if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
             }
