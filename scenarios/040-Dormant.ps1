@@ -352,7 +352,7 @@
                     # OutputWriter's Tier-1 override): whole AnnualCost, so the whole PAID
                     # stack. The admin fork above stays unstamped -- Tier 2, Savings 0, and
                     # the admin's money path is DORMANT_ADMIN, not this card. The `-gt 0`
-                    # gate is the invariant (see 010:441-456); the PSTN hedge at the end of
+                    # gate is the invariant (see 010:441-455); the PSTN hedge at the end of
                     # this file strips the stamp again when it zeroes a card.
                     if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
                 }

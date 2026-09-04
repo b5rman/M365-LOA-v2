@@ -71350,7 +71350,7 @@ Describe 'Tier-1 stamping -- the three files that needed no code change, and the
         a downstream card shrinking its own figure for no reason.
 
         275's own price-guarded arm is the documented exception and is EXCLUDED by tag: it
-        stamps at Savings 0 on purpose (documented at 275:220-222), predates this work, and
+        stamps at Savings 0 on purpose (documented at 275:230-235), predates this work, and
         every consumer filters on Savings before trusting a stamp.
         #>
         $stacks = @(
@@ -71424,7 +71424,7 @@ Describe 'Tier-1 header default -- every rec site in a Tier-1 scenario writes it
 
     IMPLEMENTED ON THE AST, not a regex, and that is a deliberate strengthening of the
     plan this came from. A textual scan for `\$\w+\.Tier\s*=` also matches the same text
-    inside a COMMENT -- 050:775 carries exactly such a line, explaining why the released
+    inside a COMMENT -- 050:783 carries exactly such a line, explaining why the released
     Cloud PC arm sets a flag instead of writing Tier directly -- and inside a string. The
     AST sees assignments only, so a comment cannot make this guard pass and a comment
     cannot make it fail either.

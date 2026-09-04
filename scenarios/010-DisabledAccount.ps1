@@ -442,7 +442,7 @@
                 # 2026-09-01-tier1-supersede-vs-partial-claim, written down at OutputWriter's
                 # Tier-1 override): Savings is the account's whole AnnualCost, so the claim is
                 # the whole PAID stack. ONE stamp covers BOTH text arms of this rec, because
-                # Tier is written ABOVE the fork (:331) and Savings AFTER it (:428) -- the
+                # Tier is written ABOVE the fork (:332) and Savings AFTER it (:428) -- the
                 # qualifying and non-qualifying arms differ in prose and Confidence only,
                 # never in what the figure takes away.
                 #
@@ -860,7 +860,7 @@
             $rec.Tier       = 1
             # Tier-1 stamping convention: whole AnnualCost, so the whole PAID stack. The
             # sibling DISABLED_SHARED_MAILBOX arms are all Tier 2 and stay unstamped -- the
-            # retain arms book 0, and the MDO-netted arm (:804) keeps a licence on the seat.
+            # retain arms book 0, and the MDO-netted arm (:822) keeps a licence on the seat.
             if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
             $results.Add($rec)
             return $results.ToArray()

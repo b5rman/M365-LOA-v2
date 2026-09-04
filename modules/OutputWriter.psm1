@@ -133,8 +133,8 @@ function Build-UserRow {
         # That is what makes the supersede above safe to read as "this row's other deltas are
         # already inside this figure". A Tier-1 rec carrying Metadata.NoActRightsizeSave is an
         # exact PARTIAL figure and sits OUTSIDE the convention: it names a delta, not a SKU, and
-        # the hatch above is how it says so. The Tier-2 whole-stack netted arms (020:166, 010:804,
-        # 030:777, 040:839, 125:251 -- each AnnualCost minus a retained add-on) are deliberately
+        # the hatch above is how it says so. The Tier-2 whole-stack netted arms (020:166, 010:822,
+        # 030:793, 040:860, 125:251 -- each AnnualCost minus a retained add-on) are deliberately
         # unstamped and not covered by the convention either; being Tier 2 they never reach this
         # override at all.
         # Nothing READS the convention here yet -- the resolver still asks only about Tier and

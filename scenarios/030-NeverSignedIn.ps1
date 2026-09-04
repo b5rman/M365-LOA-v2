@@ -488,7 +488,7 @@
             # Tier-1 stamping convention (tracker 2026-09-01-tier1-supersede-vs-partial-claim,
             # written down at OutputWriter's Tier-1 override): Savings is the whole AnnualCost,
             # so the claim is the whole PAID stack. The `-gt 0` gate is the invariant that a
-            # stamp implies a booked figure -- see 010:441-456 for why it is reachable. The
+            # stamp implies a booked figure -- see 010:441-455 for why it is reachable. The
             # PSTN hedge above strips the stamp again when it zeroes this card.
             if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
             $results.Add($rec)
