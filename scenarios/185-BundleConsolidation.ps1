@@ -152,9 +152,23 @@
         # bundle delta: 593.52 / 572.28 summed on a 545.16 trio, the row itself clamped to
         # 545.16 by the per-user savings cap -- which is what hid the size of it). Both arms
         # are deliberately unstamped -- they keep a licence on the seat -- so the
-        # Get-PriorClaimedSkus netting below cannot see them. SAVINGS-AWARE: 020's retain arms
-        # and 125's zero arms book 0 and leave this consolidation live. 025 needs no term: it
-        # stamps every priced SKU and the netting below absorbs it.
+        # Get-PriorClaimedSkus netting below cannot see them. 025 needs no term: it stamps
+        # every priced SKU and the netting below absorbs it.
+        #
+        # THE `-gt 0` FILTER IS LANDMINE-ONLY HERE, said plainly rather than dressed up as a
+        # live discriminator (the same convention as the gross-delta term at :413-418, and as
+        # 215's 025 defer). Measured, not argued: the `-gt 0` -> `-ge 0` mutant moves ZERO
+        # seats in production. 020's retain arms are not what it protects -- they emit
+        # SHARED_MAILBOX_RETAIN / SHARED_MAILBOX_HOLD, which the tag list above never names,
+        # so the TAG LIST is their protection, not the filter. And neither producer has a zero
+        # arm that can reach a stack this scenario fires on: 125's alternative stack tops out
+        # at 139.68/yr (Entra ID P1 76.92 + Exchange Plan 1 42.00 + MDO P1 20.76) against a
+        # trio costing at least 545.16, so its netted figure is never non-positive here, and
+        # both of 020's SHARED_MAILBOX arms need an account costing no more than a standalone
+        # MDO P1 (20.76/yr) to book zero -- an EXCHANGEDESKLESS-only seat, which holds no trio
+        # at all. The term is kept for symmetry with 215's copy, where it IS live on 125's
+        # not-cheaper arm, and as a landmine should either producer gain a reachable zero arm
+        # under these tags; its own It therefore drives it with a hand-built prior.
         #
         # THE TERM SITS ABOVE THE E3/E5 SPLIT, so it covers EITHER EDITION of the trio. The
         # E5 one (Office 365 E5 + EMS E5 + Windows Enterprise E5, 881.04/yr) moved the same
@@ -350,7 +364,7 @@
             # trigger above guarantees at least one held candidate, so $winE3Sku can never be
             # $null here (a $null would silently put $null into $stackMembers185 and the
             # FlaggedSkus stamp). If BF-084b ever widens the list, revisit whether an unpriced
-            # spelling should instead skip the branch -- see the 185:320-328 lesson.
+            # spelling should instead skip the branch -- see the 185:334-342 lesson.
             $winE3Sku = @($ctx.SkuList |
                 Where-Object { $_ -in $winE3Skus -and (Get-SkuMonthlyPrice $_) -gt 0 } |
                 Sort-Object @{ Expression = { [decimal](Get-SkuMonthlyPrice $_) } }, @{ Expression = { $_ } }) |

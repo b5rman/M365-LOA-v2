@@ -34,20 +34,43 @@
         # (a) A PARTIAL pre-125 stamp can never take this licence out of 125's residual.
         # No suite's suiteIncludes carries a standalone Windows partnumber at all --
         # WIN10_PRO_ENT_SUB / WIN10_VDA_E5 / WIN10_VDA_E3 / E3_VDA_only / WIN_ENT_E5 score
-        # zero hits across all 80 rows, and the only 'WIN' token in the whole catalogue is
-        # WIN_DEF_ATP (Defender for Endpoint, not the OS) -- and no pre-125 partial stamper
-        # names one either: 070's claims come from suiteIncludes and skuCoverageAliases,
-        # neither of which holds a Windows spelling, and 085's shared $e5AddOns list carries
-        # WIN_DEF_ATP and no Windows OS SKU.
+        # zero hits across all 80 rows, and the only 'WIN' token in ANY suiteIncludes row is
+        # WIN_DEF_ATP (Defender for Endpoint, not the OS). That is a claim about the BUNDLE
+        # rows only: the catalogue itself carries 23 WIN-matching friendly names, these five
+        # among them. And no pre-125 partial stamper names one either -- 070's claims come
+        # from suiteIncludes and skuCoverageAliases, neither of which holds a Windows
+        # spelling, and 085's shared $e5AddOns list carries WIN_DEF_ATP and no Windows OS SKU.
         # (b) A WHOLE-ACCOUNT pre-125 stamp does name it, and cannot leave a claim behind
-        # either. Two mechanisms produce one: the Tier-1 removal arms of 010/020/030/040/050
-        # stamp Get-PaidSkuStack, and 025-NonHumanPremium stamps every priced held licence
-        # by its own filter (025:303). Both name the whole stack, so 125:216's
+        # either. Two mechanisms produce one beside 125: the Tier-1 removal arms of
+        # 020/030/040 stamp Get-PaidSkuStack, and 025-NonHumanPremium stamps every priced held
+        # licence by its own filter (025:303) -- 010's and 050's Tier-1 arms stamp the same
+        # stack but neither can reach a guest 125 assesses, since every 010 arm implies a
+        # disabled account and 125 returns on Test-DisabledForRemoval (125:13) while 050
+        # returns outright on IsGuest (050:38). Both name the whole stack, so 125:216's
         # Max(0, AnnualCost - priorClaimedCost) residual is 0, its netted figure goes
         # non-positive and the `-gt 0` filter below reads it as no claim. This scenario's
         # finding survives such a seat on the earlier Test-FullCostRemovalClaimed guard's
         # terms, or on the 025 term further down, not on this one's.
-        # SAVINGS-AWARE: 020's retain arms and 125's zero arms book 0 and leave this finding live.
+        #
+        # ACCEPTED CONSEQUENCE, stated plainly rather than left implicit (232's Step-Up
+        # convention): where 125's residual arm has already booked a smaller figure for the
+        # same license, the smaller of the two alternative savings is what remains booked.
+        # Measured across 6,864 seats on both trees: on 52 of them this scenario now stands
+        # down behind a SMALLER 125 figure. They sit on <suite>+Windows stacks where 090 stamps
+        # the suite (090:309) and 125's residual arm (125:198-224) then prices the Windows
+        # residual minus an Exchange Plan 1 leg the seat does not need (090's own swap target
+        # still bundles Exchange), so it books 41.16 against this scenario's 83.16 on 44 of
+        # them, and differs by 35.28 or 63.24 on the other eight. Master booked BOTH figures;
+        # the branch keeps only the smaller, which is the conservative direction. The root
+        # cause is 125's, not this file's -- a whole-account alt stack priced against a
+        # residual -- and is tracked separately.
+        #
+        # SAVINGS-AWARE, and genuinely LIVE here -- unlike 185's copy of the same term, which
+        # is landmine-only. 125's not-cheaper arm books 0 under this very tag whenever the
+        # replacement stack costs more than the licence it replaces, so the `-gt 0` has a real
+        # discriminator and a real-chain control It runs one. 020's retain arms are NOT what
+        # makes it live: they emit SHARED_MAILBOX_RETAIN / SHARED_MAILBOX_HOLD, which this tag
+        # list never names, so the filter is not what protects them.
         foreach ($wholeTag215 in @('SHARED_MAILBOX', 'GUEST_REVIEW')) {
             if ($priorResults.ContainsKey($wholeTag215) -and
                 (@($priorResults[$wholeTag215] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
@@ -174,7 +197,7 @@
         # 545.52 on a 545.16 stack.
         #
         # SKU-PRECISE, and LANDMINE-ONLY on this path -- said plainly rather than dressed up
-        # as a live discriminator (185:399-404's convention). 025 stamps EVERY priced held
+        # as a live discriminator (185:413-418's convention). 025 stamps EVERY priced held
         # licence (025:303) and this scenario picks the DEAREST PRICED Windows spelling
         # behind the $winCost -le 0 guard below, so whenever 025 books, its stamp NECESSARILY
         # contains the pick: the SKU-precise form can never diverge from a tag-level one

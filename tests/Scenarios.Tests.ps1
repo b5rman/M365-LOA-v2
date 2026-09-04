@@ -70758,7 +70758,7 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                     $ctx.ActivatedPlatforms = 'Mac, iOS'
                 }
                 # ---- LANE E round 2: the EMAIL-ONLY guest. 256-ExoOnlyDowngrade's gate
-                # (256:429-434) is the narrowest in the repo -- some email, and zero of
+                # (256:455-460) is the narrowest in the repo -- some email, and zero of
                 # everything else: no Teams counters, none of the three TeamsUses* device
                 # flags, an EMPTY TeamsPlatStr (the structural guard for a future platform
                 # column), no organized meetings, no desktop/web/mobile Office, no
@@ -70770,7 +70770,7 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                 # BUILT ON 'guestNoTeams', NOT 'guest', and that is measured rather than
                 # stylistic: with the Teams plan entitled, 090-TeamsUnbundling books first and
                 # STAMPS the suite, and 256's own SKU-precise TEAMS_UNBUNDLING defer
-                # (256:98-100) then stands its card down. On the a-la-carte trio the seat read
+                # (256:394) then stands its card down. On the a-la-carte trio the seat read
                 # TEAMS_UNBUNDLING 93.48 + GUEST_REVIEW 172.20 and no 256 card at all, so a
                 # 'guest'-based shape would have guarded the class by silence.
                 'guestEmailOnly' {
@@ -72334,7 +72334,7 @@ Describe 'Tier-1 stamping -- a licensed guest that is also dormant: the stamped 
 #      and the consumer's figure does not move; a CONTROL It below pins that, so these tests
 #      cannot be read as "any licensed guest moves the bundle card".
 # ============================================================
-Describe 'Tier-1 stamping -- the six other consumer-figure changes the local reviews measured (disclosed)' {
+Describe 'Tier-1 stamping -- the six other consumer-figure changes and card stand-downs the local reviews measured (disclosed)' {
     BeforeAll {
         $script:t1c020 = $script:allScenarios | Where-Object { $_._SourceFile -like '*020-SharedMailbox.ps1' }
         $script:t1c030 = $script:allScenarios | Where-Object { $_._SourceFile -like '*030-NeverSignedIn.ps1' }
@@ -72561,7 +72561,7 @@ Describe 'Tier-1 stamping -- the six other consumer-figure changes the local rev
     # money change -- which is exactly why it is disclosed here.
     #
     # THE NETTING MECHANISM v0.9.212 pinned is NOT lost. 256's survivor pool is built from
-    # Get-PriorClaimedSkus, which is STAMP-WIDE across every tag (256:662), so the two
+    # Get-PriorClaimedSkus, which is STAMP-WIDE across every tag (256:670), so the two
     # MECHANISM Its below now drive it through 070-DuplicateDetection's claim on the
     # co-held EMS E5 -- the case 256's own comment at :653-656 documents -- and reproduce
     # the identical four figures (187.20 -> 110.28 and 166.44 -> 89.52, measured). Only
@@ -73111,11 +73111,18 @@ Describe '215 stands down on a booked whole-account replacement (2026-09-04 same
         #   -Shared -Mdo -MailboxSizeMB 60000 -> 020's over-50-GB SHARED_MAILBOX_RETAIN arm
         #   -Guest                     -> 125's netted GUEST_REVIEW swap arm (Tier 2)
         #   -Guest -NoMailbox          -> 125's Tier-1 no-dependency arm
+        #   -Guest -Mdo -Ca -Skus <cheap stack>
+        #                              -> 125's NOT-CHEAPER arm, which books EXACTLY ZERO
+        #                                 under GUEST_REVIEW (the real-chain control for the
+        #                                 savings-aware filter -- see its own It)
         # no switch at all              -> nothing claims the seat and the reclaim books
+        #
+        # -Skus defaults to the trio, so every caller written before it is byte-unaffected.
         function script:New-E215Ctx {
-            param([switch]$Shared, [switch]$Mdo, [switch]$Guest, [switch]$NoMailbox, [int]$MailboxSizeMB = 1500)
+            param([switch]$Shared, [switch]$Mdo, [switch]$Guest, [switch]$NoMailbox, [switch]$Ca,
+                  [int]$MailboxSizeMB = 1500, [string[]]$Skus = $script:e215Trio)
             $ctx = New-BaseUserContext
-            $ctx.SkuList = $script:e215Trio
+            $ctx.SkuList = [string[]]$Skus
             [decimal]$m = 0
             foreach ($s in $ctx.SkuList) { $m += [decimal](Get-SkuMonthlyPrice -Sku $s) }
             $ctx.MonthlyCost = $m; $ctx.AnnualCost = [math]::Round($m * 12, 2)
@@ -73147,6 +73154,9 @@ Describe '215 stands down on a booked whole-account replacement (2026-09-04 same
             }
             if ($Mdo) { $ctx.MdoCoverageNonBuiltIn = $true; $ctx.MdoPolicyCoverage = 'Preset:Standard' }
             if ($Guest) { $ctx.IsGuest = $true; $ctx.UserType = 'Guest'; $ctx.IsGuestWithLicense = $true }
+            # 125:26 reads ctx.CaPolicies, so a policy in scope adds an Entra ID P1 leg to its
+            # replacement stack -- which is what can push that stack past the licence's own cost.
+            if ($Ca) { $ctx.CaPolicies = 'Baseline MFA policy' }
             # 125 reads ctx.MailboxType for its mailbox dependency (125:28). With no
             # mailbox, no CA and no MDO it has nothing to replace, so it takes the Tier-1
             # no-dependency arm and books the account's whole cost.
@@ -73164,10 +73174,14 @@ Describe '215 stands down on a booked whole-account replacement (2026-09-04 same
             return $t
         }
 
-        # A hand-built prior, for the two controls no real chain can produce: a producer
-        # booking EXACTLY ZERO under its own booking tag (neither 020 nor 125 has a
-        # reachable zero arm on this stack -- their zero arms carry different tags), and a
-        # NON_HUMAN_PREMIUM claim naming a licence this seat's Windows pick is NOT.
+        # A hand-built prior, for two controls. The NON_HUMAN_PREMIUM one -- a claim naming a
+        # licence this seat's Windows pick is NOT -- is genuinely unproducible today, since
+        # 025 stamps every priced held licence. The EXACTLY-ZERO-under-the-booking-tag one is
+        # unproducible on THIS stack only: 020's and 125's zero arms on the trio both carry
+        # different tags. A REAL chain does produce it on a cheaper stack, where 125's
+        # not-cheaper arm books 0 under GUEST_REVIEW itself -- that seat has its own It below,
+        # and this synthetic prior is kept beside it because it drives the same filter from a
+        # hand-built shape and covers SHARED_MAILBOX too.
         function script:New-E215Prior {
             param([string]$Tag, [decimal]$Savings = 0, [string[]]$Flagged)
             $r = [Recommendation]::new()
@@ -73333,6 +73347,38 @@ Describe '215 stands down on a booked whole-account replacement (2026-09-04 same
         }
     }
 
+    It 'SAVINGS-AWARE, THE REAL ARM: on a cheap stack 125s not-cheaper arm books EXACTLY ZERO under GUEST_REVIEW and the Windows reclaim still books 83.16' {
+        # The same filter driven by the REAL chain rather than a stand-in, because the
+        # adversarial pass measured 28 seats where exactly this happens: a guest holding
+        # little more than the Windows licence, with Conditional Access, Defender for Office
+        # 365 and a mailbox all in scope, so 125's replacement stack (Entra ID P1 76.92 +
+        # Defender for Office 365 P1 20.76 + Exchange Online Plan 1 42.00 = 139.68/yr) costs
+        # MORE than the 83.16/yr account it would replace. Its netted delta goes non-positive,
+        # it takes its not-cheaper arm, and it books 0 under GUEST_REVIEW -- the very tag this
+        # scenario's filter reads. The `-gt 0` -> `-ge 0` mutant makes 215 silent on this seat.
+        #
+        # Windows Store for Business is on the stack because it is priced 0.00 (a free SKU) and
+        # so is one of the real shapes measured; it changes no figure here.
+        $ctx = New-E215Ctx -Guest -Mdo -Ca -Skus ([string[]]@('WINDOWS_STORE', 'WIN10_PRO_ENT_SUB'))
+        $ctx.AnnualCost | Should -Be $script:e215WinCost -Because 'non-vacuity: the free SKU adds nothing, so the account really does cost only the Windows licence'
+        $e215AltAnnual = [math]::Round(([decimal](Get-SkuMonthlyPrice -Sku 'AAD_PREMIUM') +
+                                        [decimal](Get-SkuMonthlyPrice -Sku 'ATP_ENTERPRISE') +
+                                        [decimal](Get-SkuMonthlyPrice -Sku 'EXCHANGESTANDARD')) * 12, 2)
+        $e215AltAnnual | Should -Be ([decimal]139.68)
+        $e215AltAnnual | Should -BeGreaterThan $ctx.AnnualCost -Because 'this inequality IS the arm being reached -- derived from the price list, not asserted'
+        $recs = @(Invoke-Scenarios -Scenarios @($script:e215s125, $script:e215s215) -Context $ctx -TenantContext (New-E215Tenant))
+        $g = @($recs | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+        $g.Count | Should -Be 1 -Because 'non-vacuity: 125 must still emit a card, just not a claim'
+        $g[0].Savings | Should -Be 0
+        $g[0].Tier | Should -Be 2 -Because 'a Savings-0 Tier-1 rec would be booked at full cost by OutputWriters D5 rule'
+        $w = @($recs | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' })
+        $w.Count | Should -Be 1 -Because 'a zero-booking guest review takes nothing off the seat, so the Windows licence is still there and still unused'
+        $w[0].Savings | Should -Be $script:e215WinCost
+        $w[0].Confidence | Should -BeExactly 'Medium'
+        $row = Build-UserRow -Context $ctx -Recommendations $recs -PrimaryCategory 'Guest Account Review' -SkuInventoryData $script:e215Inv
+        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $script:e215WinCost -Because 'and the row keeps the only figure either card booked'
+    }
+
     It 'THE PAIR, non-human premium: 025s whole-account downgrade already prices this licence and the Windows card is ABSENT' {
         # PRE-EXISTING on master, not caused by 185's stand-down: 215 never had a
         # NON_HUMAN_PREMIUM defer, and on master 185's own card on this seat books 0 (its
@@ -73437,7 +73483,7 @@ Describe '256 stands down on a booked whole-account replacement (2026-09-04 same
 
         $script:e256Trio = [string[]]@('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB')
 
-        # THE SEAT: an EMAIL-ONLY licensed guest. 256's gate (256:429-434) is the narrowest
+        # THE SEAT: an EMAIL-ONLY licensed guest. 256's gate (256:455-460) is the narrowest
         # in the repo -- some email, and zero of everything else: no Teams counters, none of
         # the three TeamsUses* device flags, an empty TeamsPlatStr, no organized meetings, no
         # desktop/web/mobile Office, no SharePoint or OneDrive. New-BaseUserContext already
@@ -73445,10 +73491,13 @@ Describe '256 stands down on a booked whole-account replacement (2026-09-04 same
         #
         # HasTeamsEntitlement = $false is LOAD-BEARING, and measured rather than stylistic:
         # with the Teams plan entitled, 090-TeamsUnbundling books first and STAMPS the suite,
-        # and 256's own SKU-precise TEAMS_UNBUNDLING defer (256:98-100) then stands its card
+        # and 256's own SKU-precise TEAMS_UNBUNDLING defer (256:394) then stands its card
         # down before this stand-down is ever reached. Its own It below proves that.
         #   -Teams  -> the Teams plan entitled, i.e. the seat 090 claims
-        #   -Ca     -> a Conditional Access policy in scope, which changes 125's OWN figure
+        #   -Ca     -> a Conditional Access policy in scope, which changes 125's OWN figure --
+        #              but ONLY on a suite that does not already carry Entra ID P1 in
+        #              planCapabilities (the trio's EMS does, so -Ca leaves its figure alone;
+        #              both halves of that pair have their own It)
         #   -NoGuest-> the same seat as an ordinary member, where 125 never fires
         function script:New-E256Ctx {
             param([string[]]$Skus, [switch]$Teams, [switch]$Ca, [switch]$NoGuest)
@@ -73519,8 +73568,10 @@ Describe '256 stands down on a booked whole-account replacement (2026-09-04 same
         # The a-la-carte trio, 545.16/yr.
         $script:e256Stack  = [math]::Round(($script:e256Packed + $script:e256Ems + $script:e256Win) * 12, 2)
         # 125's netted swap arm on it: the whole account minus Exchange Online Plan 1, this
-        # guest's only priced dependency (no CA in scope, and the trio's EMS already supplies
-        # Entra P1 so that leg would not be added even with a policy -- see its own It).
+        # guest's only priced dependency. No CA is in scope here -- and a policy would not add
+        # an Entra ID P1 leg either, because planCapabilities['EMS'].EntraIdTier is 'P1' and
+        # 125's $_hasEntraP1Plus (125:34) reads that through ctx.Capabilities, so the leg at
+        # 125:143 is skipped. The trio-with-CA It below proves it on the real chain.
         $script:e256GuestNetted = [math]::Round($script:e256Stack - $script:e256Exo1Yr, 2)
         # 256's own figure on the trio: Office 365 E3 swapped for a standalone Plan 1.
         $script:e256TrioSwap = [math]::Round(($script:e256Packed - $script:e256Exo1) * 12, 2)
@@ -73619,9 +73670,11 @@ Describe '256 stands down on a booked whole-account replacement (2026-09-04 same
     }
 
     It 'THE PAIR, CA in scope: 125 books LESS (212.04, an Entra P1 leg added) and the Exchange-only card is still ABSENT' {
-        # A different claim SIZE reaching the same stand-down. Office 365 E3 bundles no Entra
-        # ID P1 (EntraIdTier 'Free'), so unlike the trio -- whose EMS supplies it -- the CA
-        # dependency really is priced into 125's replacement stack.
+        # A different claim SIZE reaching the same stand-down. planCapabilities for
+        # ENTERPRISEPACK carries EntraIdTier 'Free', so -- unlike the trio, whose EMS carries
+        # 'P1' -- 125's $_hasEntraP1Plus (125:34) is false here and the CA dependency really
+        # is priced into its replacement stack. The trio-with-CA It below is the other half
+        # of that pair.
         $ctx = New-E256Ctx -Skus ([string[]]@('ENTERPRISEPACK')) -Ca
         $recs = @(Invoke-Scenarios -Scenarios @($script:e256s125, $script:e256s256) -Context $ctx -TenantContext (New-E256Tenant))
         $g = @($recs | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
@@ -73631,6 +73684,38 @@ Describe '256 stands down on a booked whole-account replacement (2026-09-04 same
         @($recs | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 0
         $row = Build-UserRow -Context $ctx -Recommendations $recs -PrimaryCategory 'Guest Account Review' -SkuInventoryData $script:e256Inv
         [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $script:e256PackNetted
+    }
+
+    It 'THE PAIR, trio WITH CA in scope: 125 still books 503.16 -- the trios EMS carries Entra ID P1 in planCapabilities, so no P1 leg is added -- and the Exchange-only card is still ABSENT' {
+        # THE MECHANISM, named precisely because the round-2 comments named the wrong one.
+        # 125's $_hasEntraP1Plus (125:34) reads ctx.Capabilities['EntraIdTier'], which
+        # Merge-UserCapabilities (Helpers.psm1:2319, called for real at UserContext.psm1:637)
+        # folds from planCapabilities over the HELD partnumbers through Get-PlanCapabilities'
+        # alias hop -- NOT from the expanded EffectiveSkuSet. So a per-user DISABLED
+        # AAD_PREMIUM plan would not restore the leg either, and "EMS supplies P1" is a
+        # planCapabilities fact rather than a bundle-expansion one.
+        #
+        # This is also the measured refutation of the adversarial harness's 426.24 for this
+        # seat: the CA leg is 76.92/yr, and it is NOT added here.
+        $counterfactual = [math]::Round($script:e256GuestNetted - $script:e256P1Yr, 2)
+        $counterfactual | Should -Be ([decimal]426.24) -Because 'non-vacuity: the two candidate figures really are 76.92 apart, so the assertion below can fail'
+        (Merge-UserCapabilities -SkuList $script:e256Trio)['EntraIdTier'] | Should -BeExactly 'P1' -Because 'the trio carries P1 through EMS'
+        (Merge-UserCapabilities -SkuList ([string[]]@('ENTERPRISEPACK')))['EntraIdTier'] | Should -BeExactly 'Free' `
+            -Because 'and the suite alone does not -- which is exactly why the sibling CA It above books less'
+        $ctx = New-E256Ctx -Skus $script:e256Trio -Ca
+        $ctx.Capabilities['EntraIdTier'] | Should -BeExactly 'P1' -Because 'the fixture derives Capabilities from the catalogue rather than hand-seeding them'
+        $recs = @(Invoke-Scenarios -Scenarios @($script:e256s125, $script:e256s256) -Context $ctx -TenantContext (New-E256Tenant))
+        $g = @($recs | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+        $g.Count | Should -Be 1
+        $g[0].Tier | Should -Be 2
+        $g[0].Savings | Should -Be $script:e256GuestNetted -Because 'the CA policy changes nothing: the replacement stack is still Exchange Online Plan 1 alone'
+        $g[0].Savings | Should -Not -Be $counterfactual -Because 'an Entra ID P1 leg here would price a replacement for something the seat already holds'
+        # The RENDERED proof of the same mechanism: 125:44 drops the "(requires Entra ID P1)"
+        # qualifier from its CA context note exactly when $_hasEntraP1Plus is true.
+        $g[0].Text | Should -Match 'targeted by 1 Conditional Access policy' -Because 'non-vacuity: the policy must really be in scope'
+        $g[0].Text | Should -Not -Match 'requires Entra ID P1'
+        @($recs | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 0 `
+            -Because 'and the stand-down holds at this claim size too'
     }
 
     It 'CONTROL, the REAL zero arm: on Office 365 E1 with CA in scope 125s replacement costs MORE than the licence, so it books 0 and the Exchange-only swap stays live at 62.40' {
