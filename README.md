@@ -384,7 +384,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 33 Pester test files, 7,281 tests
+tests/                                   # 33 Pester test files, 7,291 tests
   js/                                    # Node test suite for the two docx generators, 184 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
@@ -459,8 +459,46 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.212** -- latest change below; the full history (217 entries) is in
+Current: **v0.9.213** -- latest change below; the full history (218 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
+
+### v0.9.213 -- Bundle consolidation is not offered beside an assessment that replaces the whole stack
+
+- **The bundle-consolidation assessment no longer appears beside an assessment that
+  already replaces or removes the whole license stack.** An account licensed a la carte --
+  Office 365 E3 plus Enterprise Mobility + Security plus Windows Enterprise -- is offered a
+  consolidation into a single Microsoft 365 E3, and that offer is only meaningful while
+  those three licenses stay on the seat. Two other assessments propose replacing the whole
+  stack instead: an active shared mailbox inside Defender for Office 365 scope, which is
+  offered a standalone Defender add-on in place of its license, and a licensed guest, who is
+  offered a cheaper replacement stack. Both keep a license on the account, so neither reads
+  as a full removal, and the consolidation figure was being counted on top of theirs -- one
+  seat, two different destinations. The report caps a user's savings at what their licenses
+  cost, so what the customer saw was the two figures adding up past that cap and being
+  clamped to it: the account's whole cost, reading as though every euro on the seat were
+  recoverable, when the better of the two routes recovers 96 per cent of it and the other
+  92. The per-assessment breakdown printed beside that total showed both figures, so it
+  summed to more than the row it belonged to. The consolidation now stands down where
+  either of those figures is booked, and the whole-stack route is the one that stays.
+- **An assessment that keeps the license and books nothing still leaves the consolidation
+  on the table.** A shared mailbox that is on hold, over its 50 GB limit, has an active
+  archive, or whose size this run could not measure is told to keep its license and books
+  no saving; a guest whose replacement stack is not actually cheaper books none either.
+  Those accounts still get the consolidation assessed, because nothing has been taken away
+  from the seat.
+- **No figure on the reference run moves.** That run contains no bundle-consolidation
+  finding at all, so the change is a guard against a shape the run does not hold rather
+  than a correction to a number already reported.
+- **Test coverage**: gated on 7291 tests across 33 Pester containers, measured against the
+  7281 passing on the previous release. The 10 new tests: the two account shapes measured
+  end to end, from the assessments through to the row total and its per-assessment
+  breakdown; four controls proving the consolidation is still assessed when the other
+  assessment keeps the license, books nothing, or is absent altogether; the four figures
+  derived from the live price list with their arithmetic stated; and a source guard that
+  the stand-down keeps covering the Office 365 E5 version of the same stack. The
+  cross-check that looks for two incompatible actions on one account also gained this
+  stack and a desktop-active seat shape, which is what reaches the consolidation at all --
+  it was held back one release with these two pairs recorded as its reason.
 
 ### v0.9.212 -- Each license-removal assessment now records which licenses it claims
 
@@ -1164,17 +1202,3 @@ Current: **v0.9.212** -- latest change below; the full history (217 entries) is 
 - **Test coverage**: gated on 6,216 passing Pester tests (3 added, measured against
   the 6,213 on the previous release). The light theme carries darker values of the
   same two hues for the renewal badge, because at that size the badge is body text.
-
-### v0.9.196 -- Unlicensed CA and shared-mailbox rows no longer chip as a P1-buy
-
-- **Heatmap and remediation-plan chips no longer restated Unlicensed CA Scope
-  or Shared Mailbox Compliance as Licensing Compliance Gap.** DisplayMap still
-  maps CA/PIM/MDO/risk-CA tags to that P1-buy label; those chips are withheld
-  on those two primaries. Rec headings use the primary category instead.
-  Licensed CA as a secondary on another primary still chips. RawTags stay 1:1
-  with the rec.
-- **The remediation engine reads Assessment Category (and the pre-rename
-  Recommendation Category column) so formatRec can apply the same heading
-  rule.**
-- **Test coverage**: gated on 6,213 passing Pester tests (6 added, measured
-  against the 6,207 on v0.9.195).
