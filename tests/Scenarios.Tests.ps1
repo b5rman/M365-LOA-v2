@@ -70884,3 +70884,181 @@ Describe 'Tier-1 stamping -- 030-NeverSignedIn names the paid stack, and the tel
             -Because 'the strip is the hedge, not the arm -- measured evidence leaves the claim in place'
     }
 }
+
+Describe 'Tier-1 stamping -- 040-Dormant names the paid stack, and the telephony hedge takes the claim back' {
+    <#
+    Six arms here take the whole stack: the non-admin AUTOMATION_ACCOUNT fork reached from
+    the workload-active branch, the base DORMANT card on a non-admin, the non-admin
+    AUTOMATION_ACCOUNT fork reached from the silent branch, the UPN-pattern
+    AUTOMATION_ACCOUNT card, DORMANT_ADMIN, and the non-Defender conversion fork. All six
+    measured 476.04/yr on master (c54b3c2) with this seat before the stamp was written.
+
+    The ADMIN forks are the interesting controls: an admin's base DORMANT card books 0 by
+    its own ternary (its money path is DORMANT_ADMIN), so the figure gate keeps the claim
+    off it without a second admin test in the stamp itself. The telephony hedge behaves
+    exactly as 030's twin -- see that Describe for why the strip lives in the hedge.
+    #>
+    BeforeAll {
+        $script:t1st040 = $script:allScenarios | Where-Object { $_._SourceFile -like '*040-Dormant.ps1' }
+        $script:t1st040 | Should -Not -BeNullOrEmpty -Because 'non-vacuity: several assertions here are ABSENCE assertions'
+        function script:New-T1st040Ctx {
+            param([string[]]$Trigger = @('SPE_E3'), [string]$Upn = 'testuser@contoso.com')
+            $ctx = New-T1StampCtx -Trigger $Trigger -Upn $Upn
+            $ctx.IsDormant = $true
+            $ctx.LastSignIn = '2025-01-01'
+            $ctx.DaysSinceSignIn = 200
+            return $ctx
+        }
+        function script:Invoke-T1st040 {
+            param([UserContext]$Ctx, [hashtable]$Tenant)
+            if (-not $Tenant) { $Tenant = New-TestTenantContext }
+            return @(Invoke-Scenarios -Scenarios @($script:t1st040) -Context $Ctx -TenantContext $Tenant)
+        }
+    }
+
+    It 'AUTOMATION_ACCOUNT (workload-active branch, non-admin) stamps the paid stack, 476.04 at Medium' {
+        $ctx = New-T1st040Ctx
+        $ctx.EmailSend = 5
+        $ctx.EmailTotal = 5
+        $ctx.HasAnyActivity = $true
+        $ctx.NiSignatureVerdict = 'Automation'
+        $ctx.NiEvidence = ' 12 non-interactive events, 0% device-bound, 1 app.'
+        $ctx.HasRecentNonInteractive = $true
+        $rec = @(Invoke-T1st040 -Ctx $ctx | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' })
+        $rec.Count | Should -Be 1
+        $rec[0].Tier | Should -Be 1
+        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Confidence | Should -Be 'Medium'
+        (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
+        ([string[]]$rec[0].Metadata['FlaggedSkus']) | Should -Be (Get-T1ExpectedStack -Ctx $ctx)
+        ([string[]]$rec[0].Metadata['FlaggedSkus']) | Should -Not -Contain $script:t1stFreeSku
+        ([string[]]$rec[0].Metadata['FlaggedSkus']) | Should -Contain $script:t1stUnpricedSku
+    }
+
+    It 'DORMANT (base card, non-admin) stamps the paid stack, 476.04 at High' {
+        $rec = @(Invoke-T1st040 -Ctx (New-T1st040Ctx) | Where-Object { $_.Tag -eq 'DORMANT' })
+        $rec.Count | Should -Be 1
+        $rec[0].Tier | Should -Be 1
+        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Confidence | Should -Be 'High'
+        (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
+    }
+
+    It 'AUTOMATION_ACCOUNT (silent branch, non-interactive recency) stamps the paid stack, 476.04 at High' {
+        $ctx = New-T1st040Ctx
+        $ctx.HasRecentNonInteractive = $true
+        $ctx.NiSignatureVerdict = 'Automation'
+        $ctx.NiEvidence = ' 12 non-interactive events, 0% device-bound, 1 app.'
+        $rec = @(Invoke-T1st040 -Ctx $ctx | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' })
+        $rec.Count | Should -Be 1
+        $rec[0].Tier | Should -Be 1
+        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Confidence | Should -Be 'High'
+        (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
+    }
+
+    It 'AUTOMATION_ACCOUNT (service-account UPN pattern) stamps the paid stack, 476.04 at Medium' {
+        $ctx = New-T1st040Ctx -Upn 'svc_batch@contoso.com'
+        $rec = @(Invoke-T1st040 -Ctx $ctx | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' })
+        $rec.Count | Should -Be 1
+        $rec[0].Tier | Should -Be 1
+        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Confidence | Should -Be 'Medium'
+        (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
+    }
+
+    It 'DORMANT_ADMIN stamps the paid stack, 476.04 at High' {
+        $ctx = New-T1st040Ctx
+        $ctx.IsAdmin = $true
+        $ctx.AdminRoles = 'Global Administrator'
+        $ctx.AdminRolesDisplay = 'Global Administrator'
+        $rec = @(Invoke-T1st040 -Ctx $ctx | Where-Object { $_.Tag -eq 'DORMANT_ADMIN' })
+        $rec.Count | Should -Be 1
+        $rec[0].Tier | Should -Be 1
+        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Confidence | Should -Be 'High'
+        (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
+    }
+
+    It 'SHARED_MBX_CANDIDATE (no Defender scope) stamps the paid stack, 476.04 at High' {
+        $ctx = New-T1st040Ctx
+        $ctx.EmailReceive = 500
+        $ctx.EmailTotal = 500
+        $ctx.HasAnyActivity = $true
+        $rec = @(Invoke-T1st040 -Ctx $ctx | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' })
+        $rec.Count | Should -Be 1
+        $rec[0].Tier | Should -Be 1
+        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Confidence | Should -Be 'High'
+        (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
+    }
+
+    It 'NOT STAMPED -- an admin base DORMANT card books 0 by its own ternary, so it claims nothing' {
+        <#
+        Reaching the BASE card on an admin needs care, and the route is the reason the
+        figure gate is enough on its own. Every sub-tag requires $noHumanInteraction
+        (040:540 -- no HasAnyActivity AND no interactive activity), so a low volume of
+        RECEIVED mail switches all of them off: EmailTotal feeds HasAnyActivity while
+        $hasInteractiveActivityExclReads (040:76) reads EmailSend, so the base card is
+        built and no sub-tag replaces it. Kept UNDER the 100-mail conversion bar so the
+        SHARED_MBX_CANDIDATE sub-tag does not claim the seat instead.
+        #>
+        $ctx = New-T1st040Ctx
+        $ctx.IsAdmin = $true
+        $ctx.AdminRoles = 'Global Administrator'
+        $ctx.AdminRolesDisplay = 'Global Administrator'
+        $ctx.EmailReceive = 50
+        $ctx.EmailTotal = 50
+        $ctx.HasAnyActivity = $true
+        $rec = @(Invoke-T1st040 -Ctx $ctx | Where-Object { $_.Tag -eq 'DORMANT' })
+        $rec.Count | Should -Be 1
+        $rec[0].Tier | Should -Be 2 -Because 'non-vacuity: the admin leg of the ternary must really have been taken'
+        $rec[0].Savings | Should -Be 0
+        (Get-T1Stamp $rec[0]) | Should -Be '<none>'
+    }
+
+    It 'NOT STAMPED -- STALE_SIGNIN is a hygiene review that books nothing' {
+        $ctx = New-T1st040Ctx
+        $ctx.EmailSend = 5
+        $ctx.EmailTotal = 5
+        $ctx.HasAnyActivity = $true
+        $ctx.HasRecentNonInteractive = $true
+        $rec = @(Invoke-T1st040 -Ctx $ctx | Where-Object { $_.Tag -eq 'STALE_SIGNIN' })
+        $rec.Count | Should -Be 1
+        $rec[0].Savings | Should -Be 0
+        (Get-T1Stamp $rec[0]) | Should -Be '<none>'
+    }
+
+    It 'NOT STAMPED -- the Tier-2 Defender-netted conversion fork keeps an add-on on the seat' {
+        $ctx = New-T1st040Ctx
+        $ctx.EmailReceive = 500
+        $ctx.EmailTotal = 500
+        $ctx.HasAnyActivity = $true
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MdoPolicyCoverage = 'SafeLinks:Custom policy'
+        $rec = @(Invoke-T1st040 -Ctx $ctx | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' })
+        $rec.Count | Should -Be 1
+        $rec[0].Tier | Should -Be 2 -Because 'non-vacuity: this must really be the netted fork'
+        (Get-T1Stamp $rec[0]) | Should -Be '<none>'
+    }
+
+    It 'THE HEDGE STRIPS THE CLAIM -- a telephony licence with unmeasured PSTN use zeroes the card and takes the record with it' {
+        $ctx = New-T1st040Ctx -Trigger @('SPE_E3', 'MCOEV')
+        $rec = @(Invoke-T1st040 -Ctx $ctx | Where-Object { $_.Tag -eq 'DORMANT' })
+        $rec.Count | Should -Be 1
+        $rec[0].Savings | Should -Be 0 -Because 'non-vacuity: the hedge must really have fired'
+        $rec[0].Tier | Should -Be 2
+        $rec[0].Confidence | Should -Be 'Review'
+        (Get-T1Stamp $rec[0]) | Should -Be '<none>'
+    }
+
+    It 'CONTROL -- the SAME telephony seat with an authoritative PSTN log keeps its record' {
+        $ctx = New-T1st040Ctx -Trigger @('SPE_E3', 'MCOEV')
+        $rec = @(Invoke-T1st040 -Ctx $ctx -Tenant (New-AuthoritativePstnTenant) | Where-Object { $_.Tag -eq 'DORMANT' })
+        $rec.Count | Should -Be 1
+        $rec[0].Savings | Should -Be $ctx.AnnualCost
+        $rec[0].Savings | Should -BeGreaterThan 0 -Because 'non-vacuity: the control must really book something'
+        $rec[0].Tier | Should -Be 1
+        (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,MCOEV,Cross_tenant_user_data_migration'
+    }
+}

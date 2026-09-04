@@ -347,6 +347,14 @@
                     # unqualified full-confidence advice.
                     $rec.Confidence = if ($hold.Demote) { 'Review' } else { 'Medium' }
                     $rec.Tier       = 1
+                    # Tier-1 stamping convention (tracker
+                    # 2026-09-01-tier1-supersede-vs-partial-claim, written down at
+                    # OutputWriter's Tier-1 override): whole AnnualCost, so the whole PAID
+                    # stack. The admin fork above stays unstamped -- Tier 2, Savings 0, and
+                    # the admin's money path is DORMANT_ADMIN, not this card. The `-gt 0`
+                    # gate is the invariant (see 010:441-456); the PSTN hedge at the end of
+                    # this file strips the stamp again when it zeroes a card.
+                    if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
                 }
                 $results.Add($rec)
             } else {
@@ -498,6 +506,11 @@
             # override so the money column matches the card (admins book 0 here). Non-admin is
             # unchanged: Tier 1, Savings = AnnualCost (a genuine full-removal reclaim).
             $baseRec.Tier       = if ($ctx.IsAdmin) { 2 } else { 1 }
+            # Tier-1 stamping convention -- and the `-gt 0` gate does the admin split for
+            # free here: Savings is already 0 for an admin (the ternary above), so only the
+            # non-admin Tier-1 leg carries a claim, which is exactly the leg that books the
+            # whole AnnualCost.
+            if ($baseRec.Savings -gt 0) { $baseRec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
         }
 
         # Sub-tag detection -- more specific finding replaces the generic DORMANT base.
@@ -587,6 +600,9 @@
                     if ($hold.Demote) { 'Review' } else { 'Medium' }
                 }
                 $rec2.Tier       = 1
+                # Tier-1 stamping convention -- whole AnnualCost, so the whole PAID stack.
+                # The admin fork above stays unstamped (Tier 2, Savings 0).
+                if ($rec2.Savings -gt 0) { $rec2.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
             }
             $results.Add($rec2)
         # BF-103: the UPN pattern at :46 matches 'admin_' / '_admin@', so an administrator
@@ -614,6 +630,8 @@
             $rec2.Confidence = if ($hold.Demote) { 'Review' } else { 'Medium' }
             $rec2.Tier       = 1
             $rec2.Priority   = 38
+            # Tier-1 stamping convention -- whole AnnualCost, so the whole PAID stack.
+            if ($rec2.Savings -gt 0) { $rec2.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
             $results.Add($rec2)
         } elseif (-not $hasSubTag -and $ctx.IsAdmin -and $noHumanInteraction -and -not $ctx.HasRecentNonInteractive) {
             $hasSubTag = $true
@@ -639,6 +657,9 @@
             $rec2.Confidence = if ($hold.Demote) { 'Review' } else { 'High' }
             $rec2.Tier       = 1
             $rec2.Priority   = 39
+            # Tier-1 stamping convention -- whole AnnualCost, so the whole PAID stack. This
+            # is the admin's money path (the base DORMANT card books 0 for an admin).
+            if ($rec2.Savings -gt 0) { $rec2.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
             $results.Add($rec2)
         }
 
@@ -861,6 +882,10 @@
                 $rec2.Confidence = 'High'
                 # Tier 1: Savings == full AnnualCost here, so the override is numerically neutral.
                 $rec2.Tier       = 1
+                # Tier-1 stamping convention -- whole AnnualCost, so the whole PAID stack. The
+                # MDO fork above stays unstamped: Tier 2, a netted figure, and it keeps a
+                # standalone MDO P1 add-on on the seat rather than taking the stack away.
+                if ($rec2.Savings -gt 0) { $rec2.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
             }
             $results.Add($rec2)
         }
@@ -925,6 +950,15 @@
                     # ("conversion would free approximately"), and [\d.,]+ can eat a
                     # sentence period, merging two bullets (the PR #107 class).
                     $hr.Text += " NOTE: this account holds a telephony license and $pstnCause040, so whether the line is in active use could not be checked. No saving is claimed until that is confirmed, and any amounts above are shown for comparison only -- review the account's call history before acting."
+                    # Tier-1 stamping convention (tracker
+                    # 2026-09-01-tier1-supersede-vs-partial-claim, written down at
+                    # OutputWriter's Tier-1 override): a card that has just been zeroed claims
+                    # nothing, so it must not leave a claim behind. This hedge runs AFTER the
+                    # arms have stamped, so stripping HERE is the only place that can keep
+                    # "FlaggedSkus present implies Savings > 0" true for this file -- an
+                    # arm-side gate cannot see a hedge that fires later. KEEP IN LOCKSTEP with
+                    # 030-NeverSignedIn.ps1's twin of this loop.
+                    if ($hr.Metadata -and $hr.Metadata.ContainsKey('FlaggedSkus')) { [void]$hr.Metadata.Remove('FlaggedSkus') }
                 }
             }
         }
