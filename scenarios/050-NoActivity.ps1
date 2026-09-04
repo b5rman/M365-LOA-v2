@@ -18,6 +18,24 @@
         if (-not $ctx.IsAccountEnabled) { return $null }
         if ($ctx.IsSharedMailbox) { return $null }
         if ($ctx.IsRoomOrEquipment) { return $null }
+        # 125-GuestReview owns licensed guests (2026-09-03 same-seat sweep, 40 measured
+        # seats on the first matrix). This scenario was booking a RIGHT-SIZE on a guest --
+        # E3 down to E1, carried through the Metadata.NoActRightsizeSave hatch -- while 125
+        # was saying the guest should not hold a paid licence at all. The hatch REPLACES the
+        # row total in OutputWriter, so the weaker of the two claims won the row: the real
+        # 20260903_135829 run had exactly this 050 + 125 + 150 chain on one licensed guest.
+        #
+        # The hand-off is never wider than the receiver (the PR #152 rule): 125 accepts on
+        # IsGuest AND IsLicensed AND NOT Test-DisabledForRemoval, and this scenario already
+        # requires IsLicensed, returns on -not IsAccountEnabled, and returns on 010's
+        # disabled-claim keys below -- so every guest dropped here is picked up there.
+        #
+        # MONEY DIRECTION, disclosed both ways: on a guest where 125 books, the row moves
+        # UP from this scenario's right-size delta to 125's whole-stack figure; on a guest
+        # where 125 is Review/0 (its free-SKU or unpriced-dependency arms) the row moves
+        # DOWN to 0 -- and there the right-size delta was a figure on a seat the report
+        # separately says should not be licensed at all.
+        if ($ctx.IsGuest) { return $null }
         if ($ctx.IsDormant) { return $null }
         if ($ctx.LastSignIn -eq "" -and $ctx.SignInDataLoaded) { return $null }  # NeverSignedIn handles this
         # Kiosk-shape accounts (covered by 028-DeviceAccount) have no productivity

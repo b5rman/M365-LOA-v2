@@ -95,6 +95,38 @@
             " Note: $($guestUnmeasuredAxes -join ' and ') coverage was not measured on this run -- a dependency there would not appear in this assessment and could require an additional license; verify before acting."
         } else { "" }
 
+        # F7 (2026-09-03 same-seat sweep, fix round): the data-at-purge-risk warning for a
+        # guest whose licence this card proposes to remove outright.
+        #
+        # It has to live HERE rather than in 050-NoActivity because that scenario now hands
+        # licensed guests to this one, and its COLD_STORAGE sibling -- a Savings-0 card whose
+        # whole job is "this account holds data that dies with the licence" -- went with it.
+        # Dropping a data-loss warning is not an acceptable side effect of moving a money
+        # finding, so the warning follows the seat to its new owner.
+        #
+        # Byte-for-byte the 040-Dormant $dataBackupNote idiom (040:165-176): the same >100 MB
+        # threshold on either store, the same GB rounding, the same shared OneDrive retention
+        # fact, and "IMPORTANT:" as the lead-in rather than "Note:" so it can never collide
+        # with a hold disclosure's own NOTE/CAUTION keyword. ONE sentence, capitalised and
+        # period-terminated, appended after a terminal period so the dashboards' splitter
+        # ejects it as its own callout instead of gluing it onto the previous bullet.
+        #
+        # Appended ONLY to the two arms that take the whole stack away. The netted arm keeps a
+        # cheaper licence on the seat, so the mailbox and OneDrive are not at purge risk there
+        # and the warning would be false.
+        $guestHasMbData = ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 100)
+        $guestHasOdData = ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 100)
+        $guestDataAtRiskNote = ""
+        if ($guestHasMbData -or $guestHasOdData) {
+            $guestDataParts = @()
+            if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 0) { $guestDataParts += "mailbox: $([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB" }
+            if ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 0) { $guestDataParts += "OneDrive: $([math]::Round($ctx.ODStorageMB / 1024, 1)) GB" }
+            if ($guestDataParts.Count -gt 0) {
+                $guestOdSuffix = if ($guestHasOdData) { "; $(Get-UnlicensedOneDriveRetentionFact)." } else { "." }
+                $guestDataAtRiskNote = " IMPORTANT: this account has data ($($guestDataParts -join ', ')) -- back up or migrate this content before removing the license$guestOdSuffix"
+            }
+        }
+
         $rec = [Recommendation]::new()
 
         if ($hasCA -or $hasMDO -or $hasMailbox) {
@@ -235,7 +267,7 @@
                     "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
                     "The detected policy dependencies appear to be covered without this license (B2B coverage or existing entitlements) -- review whether the license can be removed. " +
                     "Potential savings: $E$($savings.ToString('N2'))/yr. " +
-                    "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and may require the current license." + $guestDepUnmeasuredNote
+                    "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and may require the current license." + $guestDepUnmeasuredNote + $guestDataAtRiskNote
                 $rec.Savings = $savings
                 $rec.Confidence = 'Review'
                 $rec.Tier = 1
@@ -315,7 +347,7 @@
             $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                 "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
                 "$guestDepSentence The license may be a candidate for removal. $activityClause" +
-                "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and require a license."
+                "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and require a license." + $guestDataAtRiskNote
             $rec.Savings = $ctx.AnnualCost
             # BF-048 (scope extension, disclosed in the PR): this renders no false SENTENCE, so
             # it sits outside the tracker item's "rendered claim" wording -- but it promotes a

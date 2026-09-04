@@ -10,6 +10,19 @@
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
         if ($ctx.IsLitigationHold) { return $null }
 
+        # GUEST_REVIEW (2026-09-03 same-seat sweep, fix round): 125-GuestReview books the
+        # guest's residual whole stack and runs at Priority 125, BEFORE this scenario, so
+        # its Get-PriorClaimedSkus netting cannot reach this card and it emits no tag the
+        # chain above sees. On a guest the standalone Exchange plan this card reclaims is
+        # inside the stack 125 already books -- measured at EUR 82.80 booked here beside
+        # EUR 40.80 there on an EUR 82.80 licence, and on a co-held stack 125's own card
+        # nets out the very Exchange plan it tells the customer to keep paying for.
+        #
+        # SAVINGS-AWARE (class-(a) rule): 125's free-SKU and unpriced-dependency arms book
+        # 0, and there this card's own finding stands.
+        if ($priorResults.ContainsKey('GUEST_REVIEW') -and
+            (@($priorResults['GUEST_REVIEW'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
+
         # Only standalone Exchange Online (not part of a suite)
         $exoStandalone = @('EXCHANGESTANDARD','EXCHANGEENTERPRISE')
         $userExo = $ctx.SkuList | Where-Object { $_ -in $exoStandalone } | Select-Object -First 1

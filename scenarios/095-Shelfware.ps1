@@ -24,9 +24,29 @@
         # BACKGROUND_SYNC/ONBOARDING_WATCH stay blanket ContainsKey checks -- a separate,
         # deliberate convention (050-NoActivity's own removal claim and the never-signed-in
         # grace-band watch), untouched by this fix.
+        #
+        # SHARED_MBX_CANDIDATE is covered by Test-FullCostRemovalClaimed since the
+        # 2026-09-03 same-seat sweep -- 040/030 emit that tag instead of the four dormancy
+        # tags, and the helper now delegates it to Test-SharedMbxConversionClaimed.
         if ((Test-FullCostRemovalClaimed $priorResults) -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
+
+        # SHARED_MAILBOX (2026-09-03 same-seat sweep, 12 measured seats): 020-SharedMailbox
+        # removes the licence outright on its safe-removal arm (Tier 1, whole stack) and on
+        # its MDO-netted arm (Tier 2, AnnualCost minus MDO P1). An idle Visio / Project /
+        # Power BI / Audio Conferencing add-on on that seat is inside the stack 020 removes,
+        # so booking it again is a same-seat double-claim -- and both arms leaving a Tier-2
+        # rec means OutputWriter sums them. 026-NonHumanAddon (PR #105) and
+        # 070-DuplicateDetection (PR #151) already honour these claims; this file did not.
+        #
+        # SAVINGS-AWARE, the 070/BF-015 idiom, and the asymmetry is deliberate:
+        # SHARED_MAILBOX_HOLD and SHARED_MAILBOX_RETAIN are separate always-Savings-0 keys
+        # where the licence STAYS, and 026's own rule is that retaining a mailbox's licence
+        # does not require its add-ons -- an idle add-on there is independently reclaimable
+        # and this scenario must stay live.
+        if ($priorResults.ContainsKey('SHARED_MAILBOX') -and
+            (@($priorResults['SHARED_MAILBOX'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
 
         $expensiveStandalone = $tenant.SkuData.ExpensiveStandalone
         $results = [System.Collections.Generic.List[Recommendation]]::new()

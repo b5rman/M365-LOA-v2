@@ -76,12 +76,37 @@
         # These terms stay PRESENCE-based deliberately: a Tier-1 removal claims the whole
         # seat at any savings level, and 190's two legs are contradictory-advice cases whose
         # producers stamp nothing this scenario could match on.
+        #
+        # SHARED_MBX_CANDIDATE joins the chain via Test-SharedMbxConversionClaimed
+        # (2026-09-03 same-seat sweep, the widest pair the matrix found -- 84 synthetic
+        # seats): 040/030 emit that tag INSTEAD OF the DORMANT / NEVER_SIGNED_IN parents
+        # listed above, so a receive-only E3 mailbox already booked for conversion to an
+        # unlicensed shared mailbox was ALSO offered this E1 downgrade. The helper is
+        # The helper is used with its SAVINGS-AWARE default, not presence-based: a BLOCKED candidate keeps
+        # the licence, and a HEDGED one (the PSTN-unmeasured arm) books nothing while this
+        # E1 downgrade stays a safe alternative -- it keeps the phone licence the hedge is
+        # about. Only a BOOKED conversion takes the licence this card would downgrade.
         if ($priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH') -or
+            (Test-SharedMbxConversionClaimed $priorResults) -or
             $priorResults.ContainsKey('E3_TO_BP') -or
             $priorResults.ContainsKey('E3_TO_E1')) { return $null }
+
+        # GUEST_REVIEW (2026-09-03 same-seat sweep, 28 measured seats -- the widest guest
+        # pair): 125-GuestReview books the guest's residual whole stack, and at Priority 125
+        # it runs BEFORE this scenario, so its Get-PriorClaimedSkus netting cannot see this
+        # card's claim and it emits no tag the chain above sees. This pair only became visible in
+        # the same sweep, because 050-NoActivity used to fire NO_ACTIVITY on an inactive
+        # licensed guest and suppress this file through the chain above; 125 owns those
+        # seats now, so the defer has to be explicit.
+        #
+        # SAVINGS-AWARE (class-(a) rule): 125's free-SKU and unpriced-dependency arms book
+        # Savings 0 -- the second because it could not quantify the alternative stack -- and
+        # there this measured E1 downgrade is a real, live option.
+        if ($priorResults.ContainsKey('GUEST_REVIEW') -and
+            (@($priorResults['GUEST_REVIEW'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
 
         # BF-156 -- the frontline defer, lifted out of the presence chain above. It carried
         # both of the defects this batch exists for.
