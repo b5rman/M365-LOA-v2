@@ -384,7 +384,8 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 32 Pester test files, 7,114 tests
+tests/                                   # 33 Pester test files, 7,128 tests
+  js/                                    # Node test suite for the two docx generators, 184 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -458,7 +459,7 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.211** -- latest change below; the full history (214 entries) is in
+Current: **v0.9.211** -- latest change below; the full history (215 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
 ### v0.9.211 -- Three presentation fixes from a read of one v0.9.207 card
@@ -499,8 +500,79 @@ Current: **v0.9.211** -- latest change below; the full history (214 entries) is 
   subtitles read "Power BI Pro right-sizing" and "Premium Per User right-sizing" in place of
   "... right-sized from the activity log". Where the evidence came from is already explained
   in the Assessment Guide entry behind each tile.
-- **Test coverage**: gated on 7114 tests across 32 Pester containers, measured against the
-  7059 passing on the previous release.
+- **Test coverage**: gated on 7128 tests across 33 Pester containers, measured against the
+  7071 passing on the previous release.
+
+### v0.9.209 -- The Node test suite for the two Word generators runs with the rest of the gate
+
+- **The Node tests now actually run.** The two Word-document generators -- the assessment
+  report and the remediation proposal -- have a 184-test Node suite covering their payload
+  validation, their pure helpers, and the text that really lands in the .docx. It had no
+  tracked entry point: its only runner lived in a file that is not distributed, so a fresh
+  checkout ran none of it and the local Pester run, the only gate this repo has, never saw
+  it. A new Pester container runs each of the five Node test files, reads the pass/fail
+  summary back, and fails if a file reports a failure, reports no passes at all, or hangs.
+  Where Node or the docx package is absent the suite is skipped with one warning naming
+  what to install -- never silently passed.
+- **A test that could only pass by accident now passes on purpose.** The check that the
+  .docx reader rejects a file that is not a .docx read a file which is not distributed with
+  the repo, so on a fresh checkout it failed with "file not found" instead of testing the
+  reader at all. It now writes its own fixture.
+- **A missing docx install now reads as a missing install.** Without that package neither
+  generator can start, so every test that runs one failed with an opaque
+  module-resolution dump that looked exactly like a regression in the generators
+  themselves. The harness checks once, up front, and names the package to install.
+- **The reader the tests assert on reads the whole document.** It read the document body
+  only, so a test asserting an amount is absent "from the whole document" never covered the
+  header and footer, which both generators do emit. It now reads those too, rejects a
+  corrupt or ZIP64 archive instead of returning arbitrary bytes, checks the decompressed
+  size against the archive's own record, and no longer decodes an escaped ampersand twice
+  (text containing "&lt;" was being reported as markup).
+- **Four guards were narrowed or given a positive twin.** The euro-formatting tests that
+  need a full-ICU build of Node are skipped with a stated reason on a build without one,
+  rather than failing, and locale-independent twins run everywhere; a guard that accepted
+  any of three error messages now pins the one it actually throws; the whitespace-padded
+  Purview row is asserted to reach the page, not merely to avoid the gap note; and the
+  "never write into the repository" check compares Windows paths case-insensitively, so it
+  can fail as intended.
+- **The suite follows v0.9.208 where that release moved code.** v0.9.208 lifted the
+  image-type helper out of both generators into the shared house-template module, so
+  three of the five Node test files could no longer find it. They now read it from its
+  new home, and the guard that used to compare the two copies for drift is replaced by
+  one that pins the consolidation itself -- the two customer documents can no longer
+  disagree about image type, so the old guard had nothing left to defend. Every other
+  extracted helper was checked against the v0.9.208 sources and is byte-identical.
+- **The archive reader now verifies the CRC of what it read**, so corruption that keeps
+  the original length is caught instead of reaching the assertions as though the writer
+  had produced it, and it no longer mistakes those four signature bytes appearing inside
+  a ZIP comment for the archive's own end record.
+- **The wrapper is honest about its own prerequisites.** A machine without Node now
+  skips the probe guard instead of failing it, matching the rest of the file; the guard
+  that checked the docx probe against itself now checks it against a real require(); a
+  run that times out reports whatever the child printed instead of nothing at all; and
+  a machine that builds the deliverables must have the full-ICU Node data the proposal's
+  euro formatting depends on -- that one FAILS rather than skipping, because a
+  small-ICU build ships the wrong thousands separator to the customer.
+- **A proposal built from a payload with a missing or impossible amount is now refused,
+  not rendered as EUR 0.** This is the one change in this release a customer could see.
+  The proposal generator formats every euro figure through a guard that turns anything
+  unusable into zero -- correct for the arithmetic it performs on figures that the audit has
+  already produced, but it also meant an amount simply ABSENT from the payload reached
+  the page as "EUR 0", with the run reporting success. That is the reverse of the rule
+  this tool follows everywhere else: something unmeasured is not zero. The payload check
+  now refuses a plan in which any package or total amount is missing, is not a real
+  number, or is negative -- every work package's savings and user count, every compliance
+  package's cost and user count, every row of the unplanned appendix, and the run totals
+  -- and it refuses a malformed row outright instead of printing it as a blank line. It
+  names the exact field and writes no document. A genuine zero still renders: a tenant
+  with nothing recoverable is a legitimate result, and a run that reports one is not a
+  failed run. Nothing the audit itself produces can trip any of this; it catches a broken
+  hand-off, which is what it is there for.
+- **No assessment output moves**: no savings figure, tier, confidence or card text
+  changes. Everything else in this release is test-side.
+- **Test coverage**: gated on 7071 tests across 33 Pester containers, measured against
+  the 7059 passing on the previous release. The Node suite is now 184 tests, up from the
+  142 (of which 141 passed) it carried while it was untracked and unreviewed.
 
 ### v0.9.208 -- The Word deliverables render in the EASI document template
 
@@ -1002,37 +1074,3 @@ Current: **v0.9.211** -- latest change below; the full history (214 entries) is 
   number, matching the other DATA QUALITY lines.
 - **Test coverage**: gated on 6,183 passing Pester tests (same count as the
   previous release; assertions updated).
-
-### v0.9.193 -- Customer CSV money, data-quality wording, and Excel euro signs
-
-- **The executive-summary CSV no longer prints an unrounded binary float.** The
-  `Duplicate Licenses` row on the reference tenant run read `413,15999999999997` because `$addRow` wrote the
-  summed `[double]` as-is. Money amounts are now rounded to two decimal places at that
-  single choke point. Subscription-alert rows still pass `LockedOut` / `Enabled (Trial)`
-  through as text -- those are status strings, not currency. The `.txt`, heatmap and
-  remediation plan already formatted correctly; only this CSV was wrong.
-- **DATA QUALITY no longer reports a collection failure that did not happen.** Unlicensed
-  and not-in-directory accounts have no Graph usage-report row; that is the expected
-  state. Counting them produced "290 users -- one or more report sources unavailable"
-  on a clean run (235 of those 290 were unlicensed). The count now covers licensed
-  users only, and the "report sources unavailable" suffix is gone. A licensed user
-  whose usage-report row is actually missing is still counted.
-- **Customer CSVs now start with a UTF-8 BOM.** Excel on a Windows/Belgian locale was
-  rendering the euro sign as `â‚¬` because the files were UTF-8 without a BOM. The
-  XLSX was unaffected. The `.txt` summary is unchanged (no BOM).
-- **Test coverage**: gated on 6,183 passing Pester tests (9 added, measured against the
-  6,174 on the previous release).
-
-### v0.9.192 -- Live phone routes and blocked sign-in stand Conditional Access down
-
-- **Teams Phone Review no longer lists people whose Direct Routing or non-conference
-  PSTN call log already proves a live route.** Those seats were confirmed-keep and were
-  becoming the primary category. Phone with no route evidence is still listed, including
-  conference-only PSTN rows. A dormant or never-signed-in account that still shows
-  call-log use still gets the card so Phone is not reclaimed with the rest of the licence.
-- **Conditional Access (and risk-based CA) findings are no longer raised on accounts
-  with sign-in blocked.** CA does not evaluate if nobody can sign in. Defender for
-  Office 365 on those mailboxes is still reported, because mail still flows.
-- **Test coverage**: gated on 6,174 passing Pester tests (7 added, measured against the
-  6,167 on the previous release).
-
