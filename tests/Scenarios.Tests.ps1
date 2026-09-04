@@ -40230,10 +40230,32 @@ Describe 'Batch B wave 3 (BF-101) -- a guest''s alt-stack figure nets out licenc
         $guest.Text | Should -Not -Match 'already covered by separate assessments of their own'
     }
 
-    It 'TIER-1 UNTOUCHED: the no-alt-stack removal branch keeps its full-cost figure' {
-        # This branch is Tier 1, where OutputWriter's largest-Tier-1-figure REPLACES the row
-        # sum rather than adding to it, so a prior claim is already absorbed -- netting here
-        # too would remove the same euros twice.
+    It 'TIER-1 IS RESERVED FOR AN UNCLAIMED SEAT: no prior claim, no alt stack -> full cost, un-netted' {
+        # The original half of this pin, and still the reason the Tier-1 arm does not net:
+        # Tier 1 is where OutputWriter's largest figure REPLACES the row sum rather than
+        # adding to it. With nothing claimed there is nothing to subtract anyway, so the arm
+        # books the account's whole cost.
+        $c = New-B3wGuestCtx
+        $c.MailboxType = 'None'
+        $c.MatchedScopedCaPolicy = $true; $c.CaPolicies = 'Policy A'
+        $t = New-TestTenantContext; $t.B2bGuestsCovered = $true
+        $guest = @(Invoke-Scenarios -Scenarios @($script:b3w101S125) -Context $c -TenantContext $t |
+                   Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+        $guest.Count | Should -Be 1
+        $guest[0].Tier | Should -Be 1 -Because 'fixture guard: an unclaimed seat with no replacement stack is the covered-outright arm'
+        $guest[0].Savings | Should -Be $script:b3wGuestAnnual
+    }
+
+    It 'ROUTING: a CLAIMED seat with no alt stack takes the NETTED arm, never the Tier-1 supersede' {
+        # The same fixture with a prior claim on it. Before the review round on PR #255 this
+        # landed on the covered-outright arm above and booked the UN-NETTED 632.04 at Tier 1,
+        # where the largest Tier-1 figure REPLACES the row's Tier-2 sum -- so on a seat whose
+        # suite another card had already claimed, that overstatement became the row's whole
+        # figure. Measured on the real chain it was 414.12 against a 090 swap that had booked
+        # 330.96 of the same stack and left a cheaper twin on the seat.
+        #
+        # The arm is now gated on $priorClaimedCost -eq 0, so a claimed seat routes here
+        # instead: Tier 2, the residual, and the claim disclosed.
         $c = New-B3wGuestCtx
         $c.MailboxType = 'None'
         $c.MatchedScopedCaPolicy = $true; $c.CaPolicies = 'Policy A'
@@ -40241,8 +40263,17 @@ Describe 'Batch B wave 3 (BF-101) -- a guest''s alt-stack figure nets out licenc
         $results = Invoke-Scenarios -Scenarios @((New-B2wClaim 'INACTIVE_ADDON' 'VISIOCLIENT'), $script:b3w101S125) -Context $c -TenantContext $t
         $guest = @($results | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
         $guest.Count | Should -Be 1
-        $guest[0].Tier | Should -Be 1 -Because 'fixture guard: this test is meaningless unless the Tier-1 branch is the one taken'
-        $guest[0].Savings | Should -Be $script:b3wGuestAnnual
+        $guest[0].Tier | Should -Be 2 -Because 'a netted figure at Tier 1 would supersede the very card it netted'
+        $guest[0].Savings | Should -Be ([math]::Round($script:b3wGuestAnnual - $script:b3wVisioAnnual, 2))
+        $guest[0].Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'VISIOCLIENT')))
+        $guest[0].Text | Should -Match 'book the same euros twice'
+        # No replacement stack, so the card names the residual licence rather than a swap.
+        $guest[0].Text | Should -Match 'can be removed outright rather than replaced'
+        $guest[0].Text | Should -Not -Match 'review whether replacing with'
+        # UNSTAMPED: the netted arm leaves a licence on the seat, and 185/215/256 stand down
+        # on this tag rather than on a SKU stamp.
+        ($null -ne $guest[0].Metadata -and $guest[0].Metadata.ContainsKey('FlaggedSkus')) |
+            Should -BeFalse -Because 'only the whole-stack arms stamp'
     }
 }
 
@@ -73353,20 +73384,28 @@ Describe '215 stands down on a booked whole-account replacement (2026-09-04 same
         # The same filter driven by the REAL chain rather than a stand-in, because the
         # adversarial pass measured 28 seats where exactly this happens: a guest holding
         # little more than the Windows licence, with Conditional Access, Defender for Office
-        # 365 and a mailbox all in scope, so 125's replacement stack (Entra ID P1 76.92 +
-        # Defender for Office 365 P1 20.76 + Exchange Online Plan 1 42.00 = 139.68/yr) costs
-        # MORE than the 83.16/yr account it would replace. Its netted delta goes non-positive,
-        # it takes its not-cheaper arm, and it books 0 under GUEST_REVIEW -- the very tag this
-        # scenario's filter reads. The `-gt 0` -> `-ge 0` mutant makes 215 silent on this seat.
+        # 365 and a mailbox all in scope, so 125's replacement stack costs MORE than the
+        # 83.16/yr account it would replace. Its netted delta goes non-positive, it takes its
+        # not-cheaper arm, and it books 0 under GUEST_REVIEW -- the very tag this scenario's
+        # filter reads. The `-gt 0` -> `-ge 0` mutant makes 215 silent on this seat.
+        #
+        # THE STACK IS NOW TWO LEGS, NOT THREE (review round on PR #255). 125 no longer prices
+        # an Exchange Online Plan 1 leg here: nothing on this seat grants a mailbox, so the
+        # removal cannot be what leaves one unlicensed. Entra ID P1 76.92 + Defender for
+        # Office 365 P1 20.76 = 97.68/yr, and 97.68 is still greater than 83.16, so the arm
+        # this It exists to drive is reached exactly as before. The inequality is derived from
+        # the price list below rather than asserted, so a price move cannot silently void it.
         #
         # Windows Store for Business is on the stack because it is priced 0.00 (a free SKU) and
         # so is one of the real shapes measured; it changes no figure here.
         $ctx = New-E215Ctx -Guest -Mdo -Ca -Skus ([string[]]@('WINDOWS_STORE', 'WIN10_PRO_ENT_SUB'))
         $ctx.AnnualCost | Should -Be $script:e215WinCost -Because 'non-vacuity: the free SKU adds nothing, so the account really does cost only the Windows licence'
         $e215AltAnnual = [math]::Round(([decimal](Get-SkuMonthlyPrice -Sku 'AAD_PREMIUM') +
-                                        [decimal](Get-SkuMonthlyPrice -Sku 'ATP_ENTERPRISE') +
-                                        [decimal](Get-SkuMonthlyPrice -Sku 'EXCHANGESTANDARD')) * 12, 2)
-        $e215AltAnnual | Should -Be ([decimal]139.68)
+                                        [decimal](Get-SkuMonthlyPrice -Sku 'ATP_ENTERPRISE')) * 12, 2)
+        $e215AltAnnual | Should -Be ([decimal]97.68)
+        # And the leg that is NOT there: pricing it would have made the stack 139.68.
+        [math]::Round($e215AltAnnual + [decimal](Get-SkuMonthlyPrice -Sku 'EXCHANGESTANDARD') * 12, 2) |
+            Should -Be ([decimal]139.68) -Because 'the dropped Exchange leg is 42.00 -- named so its absence is measured, not assumed'
         $e215AltAnnual | Should -BeGreaterThan $ctx.AnnualCost -Because 'this inequality IS the arm being reached -- derived from the price list, not asserted'
         $recs = @(Invoke-Scenarios -Scenarios @($script:e215s125, $script:e215s215) -Context $ctx -TenantContext (New-E215Tenant))
         $g = @($recs | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
@@ -73814,5 +73853,255 @@ Describe '256 stands down on a booked whole-account replacement (2026-09-04 same
         $guestDefer | Should -BeGreaterThan $sharedMbx -Because 'it belongs beside the other whole-account conversion term'
         $guestDefer | Should -BeLessThan $pick
         $bundleDefer | Should -BeGreaterThan $pick -Because 'and the SKU-precise terms stay below the pick, unchanged'
+    }
+}
+
+# ---------------------------------------------------------------------------
+# 125's Exchange replacement leg is priced only when the REPLACED licences grant a mailbox
+#
+# The review round on PR #255 blocked the 215 stand-down above rather than accepting it,
+# and it was right to: the smaller figure 215 was standing down behind came from a DEFECT
+# in 125, not from a cheaper alternative. 125 priced an Exchange Online Plan 1 leg
+# (42.00/yr) off the bare existence of a mailbox, without asking whether the licences it
+# proposed to remove were the ones supplying it.
+#
+# Measured on the 6,864-seat sweep, 44 seats in two shapes:
+#   <suite>+Windows, suite claimed by 090   before  GUEST_REVIEW=41.16   after  83.16
+#   WINDOWS_STORE+Windows, nothing claimed  before  GUEST_REVIEW=41.16   after  83.16
+# 090's claim is a SWAP to the no-Teams twin, which still bundles Exchange, so on the first
+# shape the mailbox never loses its licence at all; on the second nothing on the seat
+# supplies it in the first place. Both booked 41.16 against an 83.16 licence, and because
+# 215 stands down on any booked GUEST_REVIEW the row ended there too.
+#
+# The other 8 of the 52 are 125's ordinary whole-account netted swap on Office 365 E1 /
+# Business Basic + Windows, where the suite really does grant the mailbox -- those are
+# CONTROLS here and must not move.
+# ---------------------------------------------------------------------------
+Describe '125 prices a replacement mailbox plan only when the replaced licences grant one (2026-09-05 review round)' {
+    BeforeAll {
+        $script:g255s125 = $script:allScenarios | Where-Object { $_._SourceFile -like '*125-GuestReview.ps1' }
+        $script:g255s090 = $script:allScenarios | Where-Object { $_._SourceFile -like '*090-TeamsUnbundling.ps1' }
+        foreach ($d in @($script:g255s125, $script:g255s090)) {
+            $d | Should -Not -BeNullOrEmpty -Because 'non-vacuity: every definition under test must have been imported'
+        }
+        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+
+        # A licensed guest with a mailbox, Mac/iOS activations only (215's premise) and no
+        # Teams evidence at all (090's). One switch per dependency axis, so each It states
+        # the facts its own arm depends on.
+        function script:New-G255Ctx {
+            param([string[]]$Skus, [switch]$Ca, [switch]$Mdo)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = [string[]]$Skus
+            [decimal]$m = 0
+            foreach ($s in $ctx.SkuList) { $m += [decimal](Get-SkuMonthlyPrice -Sku $s) }
+            $ctx.MonthlyCost = $m; $ctx.AnnualCost = [math]::Round($m * 12, 2)
+            $ctx.LicenseFriendly = ($ctx.SkuList -join '+')
+            $ctx = Set-CtxEffectiveFromRows -Ctx $ctx
+            # DERIVED from the catalogue, never hand-seeded (the BF-162 fixture rule).
+            $ctx.Capabilities = Merge-UserCapabilities -SkuList $ctx.SkuList
+            $ctx.IsGuest = $true; $ctx.UserType = 'Guest'; $ctx.IsGuestWithLicense = $true
+            $ctx.MailboxType = 'UserMailbox'; $ctx.MailboxLocation = 'Cloud'; $ctx.MailboxSizeMB = 1500
+            $ctx.IsLitigationHold = $false; $ctx.HasArchiveMailbox = $false; $ctx.ArchiveStatus = 'None'
+            $ctx.ForwardingTarget = ''
+            $ctx.HasExchangeEntitlement = $true; $ctx.HasTeamsEntitlement = $true
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.ActivatedPlatforms = 'Mac, iOS'
+            $ctx.EmailSend = 100; $ctx.EmailReceive = 400; $ctx.EmailRead = 200; $ctx.EmailTotal = 500
+            $ctx.ODTotal = 50; $ctx.SPTotal = 50; $ctx.HasAnyActivity = $true
+            if ($Ca)  { $ctx.CaPolicies = 'Baseline MFA policy' }
+            if ($Mdo) { $ctx.MdoCoverageNonBuiltIn = $true; $ctx.MdoPolicyCoverage = 'Preset:Standard' }
+            return $ctx
+        }
+
+        function script:New-G255Tenant {
+            $t = New-TestTenantContext
+            $t.Lookups = @{ Activations = @{ 'testuser@contoso.com' = @([PSCustomObject]@{
+                'Product Type' = 'Microsoft 365 Apps for enterprise'
+                Windows = 0; Mac = 1; iOS = 1; Android = 0 }) } }
+            return $t
+        }
+
+        $script:g255Inv = @{ LkpCloudPcType = @{}; LkpCloudPcLastActive = @{}; LkpCloudPcDeviceName = @{}
+            CloudLicensingData = $null; UserDisabledPlansMap = @{} }
+
+        # Every figure below is the live price list's own arithmetic.
+        $script:g255Win     = [math]::Round([decimal](Get-SkuMonthlyPrice -Sku 'WIN10_PRO_ENT_SUB') * 12, 2)
+        $script:g255Exo     = [math]::Round([decimal](Get-SkuMonthlyPrice -Sku 'EXCHANGESTANDARD') * 12, 2)
+        $script:g255Packed  = [math]::Round([decimal](Get-SkuMonthlyPrice -Sku 'ENTERPRISEPACK') * 12, 2)
+        $script:g255NoTeams = [math]::Round([decimal](Get-SkuMonthlyPrice -Sku 'O365_w/o_Teams_Bundle_E3') * 12, 2)
+        $script:g255TuDelta = [math]::Round($script:g255Packed - $script:g255NoTeams, 2)
+        $script:g255Synth   = 'LOA_R4_SYNTHETIC_UNKNOWN_SKU'
+    }
+
+    It 'NON-VACUITY: the figures are the price lists own arithmetic (83.16 Windows / 42.00 Exchange / 93.48 swap / 330.96 claimed)' {
+        $script:g255Win     | Should -Be ([decimal]83.16)
+        $script:g255Exo     | Should -Be ([decimal]42.00)
+        $script:g255TuDelta | Should -Be ([decimal]93.48)
+        $script:g255Packed  | Should -Be ([decimal]330.96)
+        # The defect figure the fix removes, and the correct single-claimant row beside it.
+        [math]::Round($script:g255Win - $script:g255Exo, 2) | Should -Be ([decimal]41.16)
+        [math]::Round($script:g255TuDelta + $script:g255Win, 2) | Should -Be ([decimal]176.64)
+    }
+
+    It 'RESIDUAL ARM: with 090 holding the suite, the guest residual is the WHOLE Windows licence' {
+        $ctx = New-G255Ctx -Skus ([string[]]@('ENTERPRISEPACK', 'WIN10_PRO_ENT_SUB'))
+        $ctx.AnnualCost | Should -Be ([decimal]414.12) -Because 'non-vacuity: the seat really is the suite plus the Windows licence'
+        $recs = @(Invoke-Scenarios -Scenarios @($script:g255s090, $script:g255s125) -Context $ctx -TenantContext (New-G255Tenant))
+        $tu = @($recs | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
+        $tu.Count | Should -Be 1 -Because 'non-vacuity: the chain only bites when 090 really claims the suite'
+        $tu[0].Savings | Should -Be $script:g255TuDelta
+        ([string[]]$tu[0].Metadata['FlaggedSkus']) | Should -Contain 'ENTERPRISEPACK'
+        $g = @($recs | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+        $g.Count | Should -Be 1 -Because 'the guest finding is independent and must never be deleted'
+        $g[0].Savings | Should -Be $script:g255Win `
+            -Because '090 swaps the suite for a twin that still bundles Exchange, so the mailbox never loses its licence and the residual needs no replacement'
+        $g[0].Tier | Should -Be 2 -Because 'a netted figure at Tier 1 would supersede the very swap it netted'
+        $g[0].Text | Should -Not -Match 'Exchange Online Plan 1'
+        $g[0].Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'WIN10_PRO_ENT_SUB')))
+        $g[0].Text | Should -Match 'can be removed outright rather than replaced'
+        $g[0].Text | Should -Match 'book the same euros twice' -Because 'the netting is still disclosed'
+    }
+
+    It 'WHOLE ACCOUNT: nothing on the seat grants a mailbox, so nothing needs replacing' {
+        $ctx = New-G255Ctx -Skus ([string[]]@('WINDOWS_STORE', 'WIN10_PRO_ENT_SUB'))
+        $ctx.AnnualCost | Should -Be $script:g255Win `
+            -Because 'non-vacuity: Windows Store for Business is priced 0.00, so the seat costs only the Windows licence'
+        (Test-SkuGrantsMailbox -Sku 'WINDOWS_STORE' -SkuData $script:minimalSkuData) | Should -BeFalse
+        (Test-SkuGrantsMailbox -Sku 'WIN10_PRO_ENT_SUB' -SkuData $script:minimalSkuData) | Should -BeFalse `
+            -Because 'the premise of this arm: an OS subscription supplies no mailbox'
+        $g = @(Invoke-Scenarios -Scenarios @($script:g255s125) -Context $ctx -TenantContext (New-G255Tenant) |
+               Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+        $g.Count | Should -Be 1
+        $g[0].Savings | Should -Be $script:g255Win
+        $g[0].Tier | Should -Be 1 -Because 'the covered-outright arm: no replacement stack and no prior claim'
+        $g[0].Text | Should -Not -Match 'Exchange Online Plan 1'
+        ([string[]]$g[0].Metadata['FlaggedSkus']) | Should -Contain 'WIN10_PRO_ENT_SUB' `
+            -Because 'a Tier-1 whole-stack removal names the paid stack it takes away'
+    }
+
+    It 'CONTROL, the leg is legitimate: an Office 365 E1 seat DOES grant the mailbox, so the leg is priced' {
+        $ctx = New-G255Ctx -Skus ([string[]]@('STANDARDPACK', 'WIN10_PRO_ENT_SUB'))
+        (Test-SkuGrantsMailbox -Sku 'STANDARDPACK' -SkuData $script:minimalSkuData) | Should -BeTrue `
+            -Because 'the control only controls if the suite really grants a mailbox'
+        $expected = [math]::Round($ctx.AnnualCost - $script:g255Exo, 2)
+        $expected | Should -Be ([decimal]145.56) -Because 'derived: the 187.56 stack minus the 42.00 replacement'
+        $g = @(Invoke-Scenarios -Scenarios @($script:g255s125) -Context $ctx -TenantContext (New-G255Tenant) |
+               Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+        $g[0].Savings | Should -Be $expected
+        $g[0].Tier | Should -Be 2
+        $g[0].Text | Should -Match 'Exchange Online Plan 1'
+        $g[0].Text | Should -Match 'review whether replacing with'
+    }
+
+    It 'CONTROL, the legitimate leg with Conditional Access and Defender in scope too: 47.88 is unchanged' {
+        # One of the 8 seats the 215 stand-down note keeps as an accepted consequence: the
+        # smaller figure there is a real alternative, not a defect.
+        $ctx = New-G255Ctx -Skus ([string[]]@('STANDARDPACK', 'WIN10_PRO_ENT_SUB')) -Ca -Mdo
+        $g = @(Invoke-Scenarios -Scenarios @($script:g255s125) -Context $ctx -TenantContext (New-G255Tenant) |
+               Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+        $g[0].Savings | Should -Be ([decimal]47.88)
+        $g[0].Text | Should -Match 'Exchange Online Plan 1'
+        $g[0].Text | Should -Match 'Entra ID P1'
+        $g[0].Text | Should -Match 'MDO P1'
+    }
+
+    It 'CONTROL, the a-la-carte trio: 503.16 is unchanged -- Office 365 E3 grants the mailbox the leg replaces' {
+        $ctx = New-G255Ctx -Skus ([string[]]@('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB'))
+        $expected = [math]::Round($ctx.AnnualCost - $script:g255Exo, 2)
+        $expected | Should -Be ([decimal]503.16) -Because 'derived: the 545.16 trio minus the 42.00 replacement'
+        $g = @(Invoke-Scenarios -Scenarios @($script:g255s125) -Context $ctx -TenantContext (New-G255Tenant) |
+               Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+        $g[0].Savings | Should -Be $expected
+        $g[0].Text | Should -Match 'Exchange Online Plan 1'
+    }
+
+    It 'UNKNOWN REPLACED SKU KEEPS THE LEG: unknown is never what raises a saving' {
+        # The fail direction, and the only reason the gate needs a knownness probe at all: a
+        # spelling the catalogue has never seen could be an Exchange-bearing suite, and
+        # dropping the leg for it would raise the booked figure on a guess.
+        (Test-SkuKnown $script:g255Synth) | Should -BeFalse `
+            -Because 'non-vacuity: the catalogue must really not know this spelling'
+        (Test-SkuKnown 'WIN10_PRO_ENT_SUB') | Should -BeTrue `
+            -Because 'and must really know the other one, or the probe is not discriminating at all'
+        $ctx = New-G255Ctx -Skus ([string[]]@($script:g255Synth, 'WIN10_PRO_ENT_SUB'))
+        $ctx.AnnualCost | Should -Be $script:g255Win `
+            -Because 'the synthetic spelling is unpriced, so it adds nothing to the account cost'
+        $g = @(Invoke-Scenarios -Scenarios @($script:g255s125) -Context $ctx -TenantContext (New-G255Tenant) |
+               Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+        $g[0].Savings | Should -Be ([math]::Round($script:g255Win - $script:g255Exo, 2))
+        $g[0].Text | Should -Match 'Exchange Online Plan 1' -Because 'the leg is kept, and the card says so'
+    }
+
+    It 'FULL SET AND ROW: the suite-plus-Windows row is the correct single-claimant total and carries no Windows slice' {
+        $ctx = New-G255Ctx -Skus ([string[]]@('ENTERPRISEPACK', 'WIN10_PRO_ENT_SUB'))
+        $recs = @(Invoke-Scenarios -Scenarios $script:allScenarios -Context $ctx -TenantContext (New-G255Tenant))
+        @($recs | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }).Count | Should -Be 0 `
+            -Because '215 stands down on a booked guest review, and after the fix that costs the report nothing'
+        $row = Build-UserRow -Context $ctx -Recommendations $recs `
+                    -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $script:g255Inv
+        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]176.64)
+        $row.'Savings Breakdown' | Should -Match 'TEAMS_UNBUNDLING=93.48'
+        $row.'Savings Breakdown' | Should -Match 'GUEST_REVIEW=83.16'
+        $row.'Savings Breakdown' | Should -Not -Match 'WINDOWS_WASTE'
+    }
+
+    It 'FULL SET AND ROW: the Windows-only seat books its whole licence' {
+        $ctx = New-G255Ctx -Skus ([string[]]@('WINDOWS_STORE', 'WIN10_PRO_ENT_SUB'))
+        $recs = @(Invoke-Scenarios -Scenarios $script:allScenarios -Context $ctx -TenantContext (New-G255Tenant))
+        $row = Build-UserRow -Context $ctx -Recommendations $recs `
+                    -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $script:g255Inv
+        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $script:g255Win
+        $row.'Savings Breakdown' | Should -Match 'GUEST_REVIEW=83.16'
+        $row.'Savings Breakdown' | Should -Not -Match 'WINDOWS_WASTE'
+    }
+
+    It 'THE REGRESSION SEAT: a Conditional Access replacement is not charged against a residual' {
+        # The seat the compliance-leg gate exists for, measured on the sweep: a guest on
+        # Office 365 E3 + Windows with a CA policy in scope and Mac-only activations. E3
+        # bundles MDO P1 but no Entra ID P1, so the CA leg fires -- and against the 83.16
+        # Windows residual it produced 6.24, which then displaced 215's correct 83.16 reclaim
+        # and dropped the row from 176.64 to 99.72. Two products with nothing to do with each
+        # other: a Windows OS subscription and Entra ID P1.
+        $ctx = New-G255Ctx -Skus ([string[]]@('ENTERPRISEPACK', 'WIN10_PRO_ENT_SUB')) -Ca
+        $ctx.Capabilities['MdoP1'] | Should -BeTrue -Because 'non-vacuity: E3 really does bundle MDO P1, so only the CA leg is in play here'
+        ($ctx.Capabilities['EntraIdTier'] -in @('P1','P2')) | Should -BeFalse -Because 'and really does not bundle Entra ID P1, or the leg would never fire'
+        $recs = @(Invoke-Scenarios -Scenarios @($script:g255s090, $script:g255s125) -Context $ctx -TenantContext (New-G255Tenant))
+        $g = @($recs | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+        $g.Count | Should -Be 1
+        $g[0].Savings | Should -Be $script:g255Win -Because 'the residual is the Windows licence, whole'
+        # The figure the ungated leg produced, derived rather than quoted.
+        [math]::Round($script:g255Win - [decimal](Get-SkuMonthlyPrice -Sku 'AAD_PREMIUM') * 12, 2) |
+            Should -Be ([decimal]6.24) -Because 'that is what charging Entra ID P1 against the residual used to book'
+        $g[0].Text | Should -Not -Match 'review whether replacing with' -Because 'no replacement stack is left to propose'
+        $g[0].Text | Should -Not -Match 'Entra ID P1 \(' -Because 'the PRICED leg is what goes'
+        $g[0].Text | Should -Match 'requires Entra ID P1' -Because 'and the compliance FACT survives -- stated once by the dependency note instead of twice'
+        $g[0].Text | Should -Match 'can be removed outright rather than replaced'
+    }
+
+    It 'THE REGRESSION SEAT, both legs: neither a Conditional Access nor a Defender replacement is charged against a residual' {
+        # Office 365 E1 bundles neither, so both legs are live on one seat -- which is what
+        # makes each of them separately falsifiable here.
+        $ctx = New-G255Ctx -Skus ([string[]]@('STANDARDPACK', 'WIN10_PRO_ENT_SUB')) -Ca -Mdo
+        $ctx.Capabilities['MdoP1'] | Should -BeFalse -Because 'non-vacuity: E1 bundles no MDO P1, so that leg really is reachable'
+        ($ctx.Capabilities['EntraIdTier'] -in @('P1','P2')) | Should -BeFalse -Because 'nor Entra ID P1'
+        $recs = @(Invoke-Scenarios -Scenarios @($script:g255s090, $script:g255s125) -Context $ctx -TenantContext (New-G255Tenant))
+        $tu = @($recs | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
+        $tu.Count | Should -Be 1 -Because 'non-vacuity: 090 must really claim the suite for a residual to exist'
+        ([string[]]$tu[0].Metadata['FlaggedSkus']) | Should -Contain 'STANDARDPACK'
+        $g = @($recs | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+        $g[0].Savings | Should -Be $script:g255Win
+        # Each leg's own effect on the residual, derived -- the two killing figures.
+        [math]::Round($script:g255Win - [decimal](Get-SkuMonthlyPrice -Sku 'AAD_PREMIUM') * 12, 2) | Should -Be ([decimal]6.24)
+        [math]::Round($script:g255Win - [decimal](Get-SkuMonthlyPrice -Sku 'ATP_ENTERPRISE') * 12, 2) | Should -Be ([decimal]62.40)
+        $g[0].Text | Should -Not -Match 'review whether replacing with' -Because 'no replacement stack is left to propose'
+        $g[0].Text | Should -Not -Match 'Entra ID P1 \(' -Because 'the PRICED leg is what goes'
+        $g[0].Text | Should -Match 'requires Entra ID P1' -Because 'and the compliance FACT survives -- stated once by the dependency note instead of twice'
+        $g[0].Text | Should -Not -Match 'MDO P1 \(' -Because 'the PRICED leg is what goes'
+        $g[0].Text | Should -Match 'requires MDO P1' -Because 'and this dependency is disclosed too'
+        $row = Build-UserRow -Context $ctx -Recommendations $recs `
+                    -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $script:g255Inv
+        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]117.00) `
+            -Because 'the swap delta plus the whole residual, and nothing subtracted for coverage the residual never supplied'
     }
 }

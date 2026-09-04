@@ -53,23 +53,27 @@
         # finding survives such a seat on the earlier Test-FullCostRemovalClaimed guard's
         # terms, or on the 025 term further down, not on this one's.
         #
+        # WHERE THE SMALLER FIGURE CAME FROM, and why it is no longer the smaller one.
+        # Measured across 6,864 seats on both trees: on 52 of them this scenario stands down
+        # behind a 125 figure that was smaller than its own 83.16, and 44 of those 52 were a
+        # DEFECT IN 125, not a cheaper alternative. Its replacement stack priced an Exchange
+        # Online Plan 1 leg (42.00/yr) off the mere existence of a mailbox, without asking
+        # whether the licences it proposed to remove were the ones supplying it: 28 seats on
+        # <suite>+Windows stacks where 090 SWAPS the suite for its no-Teams twin (which still
+        # bundles Exchange, so the mailbox never loses its licence) and 16 on Windows-only
+        # stacks that hold no mailbox plan at all. Both booked 41.16 against an 83.16 licence.
+        #
+        # THAT IS FIXED IN THIS SAME RELEASE (125:195-276 gates the leg on the replaced stack
+        # actually granting a mailbox, or on its being unknown to the catalogue). After the fix
+        # every measured row lands on the correct single-claimant total: the 16 book 83.16 from
+        # 125's covered-outright arm, the 28 book 93.48 + 83.16 = 176.64 with 090's swap
+        # beside them, and this scenario's stand-down costs the report nothing on either.
+        #
         # ACCEPTED CONSEQUENCE, stated plainly rather than left implicit (232's Step-Up
-        # convention): where 125's residual arm has already booked a smaller figure for the
-        # same license, the smaller of the two alternative savings is what remains booked.
-        # Measured across 6,864 seats on both trees: on 52 of them this scenario now stands
-        # down behind a SMALLER 125 figure, in three shapes. 28 sit on <suite>+Windows stacks
-        # where 090 stamps the suite (090:309) and 125's residual arm (125:198-224) prices the
-        # Windows residual minus an Exchange Plan 1 leg the seat does not need (090's own swap
-        # target still bundles Exchange): 41.16 against this scenario's 83.16. 16 sit on a
-        # Windows-only stack (WINDOWS_STORE + this licence, 83.16/yr, no mailbox plan held),
-        # where 125 nets the same Exchange Plan 1 leg off an account that holds no Exchange:
-        # again 41.16 against 83.16. The other 8 are 125's ordinary whole-account netted swap
-        # on Office 365 E1 / Business Basic + Windows (47.88 / 19.92, gaps 35.28 / 63.24),
-        # where pricing a mailbox plan is legitimate. Master booked BOTH figures on all 52;
-        # the branch keeps only the smaller, which is the conservative direction. The root
-        # cause of the first two shapes is 125's, not this file's -- an alt stack priced
-        # without checking what the residual or the account actually carries -- and is
-        # tracked separately.
+        # convention), and now confined to the 8 seats where the smaller figure is genuine:
+        # 125's ordinary whole-account netted swap on Office 365 E1 / Business Basic + Windows
+        # (47.88 / 19.92), where the suite really does supply the mailbox the replacement stack
+        # prices, so the smaller of two real alternatives is what remains booked.
         #
         # SAVINGS-AWARE, and genuinely LIVE here -- unlike 185's copy of the same term, which
         # is landmine-only. 125's not-cheaper arm books 0 under this very tag whenever the

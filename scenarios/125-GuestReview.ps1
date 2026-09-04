@@ -140,29 +140,6 @@
             # and demote instead of inventing a figure (never-invent-prices house rule).
             $unpricedLegs = [System.Collections.Generic.List[string]]::new()
 
-            if ($hasCA -and -not $b2bGuestsCovered -and -not $_hasEntraP1Plus) {
-                $p1Price = Get-SkuMonthlyPrice "AAD_PREMIUM"
-                $altMonthly += $p1Price
-                [void]$altParts.Add("Entra ID P1 ($E$($p1Price.ToString('N2'))/mo)")
-                if ($p1Price -le 0) { [void]$unpricedLegs.Add('Entra ID P1') }
-            }
-            if ($hasMDO -and -not $_hasMdoP1Plus) {
-                $mdoPrice = Get-SkuMonthlyPrice "ATP_ENTERPRISE"
-                $altMonthly += $mdoPrice
-                [void]$altParts.Add("MDO P1 ($E$($mdoPrice.ToString('N2'))/mo)")
-                if ($mdoPrice -le 0) { [void]$unpricedLegs.Add('MDO P1') }
-            }
-            if ($hasMailbox) {
-                $exoPrice = Get-SkuMonthlyPrice "EXCHANGESTANDARD"
-                $altMonthly += $exoPrice
-                [void]$altParts.Add("Exchange Online Plan 1 ($E$($exoPrice.ToString('N2'))/mo)")
-                if ($exoPrice -le 0) { [void]$unpricedLegs.Add('Exchange Online Plan 1') }
-            }
-
-            $altAnnual = [math]::Round($altMonthly * 12, 2)
-            $currentMonthly = [math]::Round($ctx.AnnualCost / 12, 2)
-            $savings = [math]::Round($ctx.AnnualCost - $altAnnual, 2)
-
             # BF-101 (same-seat class a, SUBTRACTION -- not deference): this branch's figure is
             # the WHOLE account (ctx.AnnualCost) minus the replacement stack, so any earlier
             # scenario that already booked one of the guest's individual licences is inside
@@ -214,6 +191,149 @@
             # would become customer-visible. Same posture as this repo's other landmine-only
             # arithmetic pins (232's Step-Up gate).
             $guestResidual = [math]::Max([decimal]0, $ctx.AnnualCost - $priorClaimedCost)
+
+            # THE REPLACED STACK -- the licences this card actually proposes to take away,
+            # and why the Exchange leg below has to know them (review round on PR #255).
+            #
+            # The mailbox leg used to be priced on $hasMailbox alone -- the bare fact that a
+            # mailbox EXISTS -- without asking whether the licences being removed are the ones
+            # supplying it. Where the residual is a Windows OS subscription, which supplies no
+            # mailbox at all, the card quoted an Exchange Online Plan 1 replacement (42.00/yr)
+            # against an 83.16/yr licence and booked 41.16: a remedy priced for a gap the
+            # removal does not open. Same class as 028's issue #44, where a device-only kiosk
+            # was credited an MDO P1 remedy for a mailbox it never had.
+            #
+            # Measured on the 6,864-seat sweep: 44 seats, in two shapes. 28 are <suite>+Windows
+            # stacks where an earlier scenario has already claimed the suite -- 090 SWAPS it for
+            # its no-Teams twin, which still bundles Exchange, so the mailbox never loses its
+            # licence -- and 16 are Windows-only stacks where nothing on the seat supplies the
+            # mailbox in the first place. Both booked 41.16 against an 83.16 licence.
+            #
+            # It is not merely a smaller figure. 215-WindowsLicenseWaste stands down on any
+            # booked GUEST_REVIEW, so the understated figure SUPPRESSED the correct 83.16
+            # Windows reclaim and the row ended at 41.16. That is why the stand-down was
+            # blocked in review rather than accepted under 232's smaller-of-two-alternatives
+            # convention: the convention covers a genuinely cheaper alternative, never a defect.
+            #
+            # SCOPE: the mailbox leg only. The Entra ID P1 and MDO P1 legs are deliberately
+            # UNTOUCHED. Those are compliance purchases the account needs because a policy
+            # targets the ACCOUNT, not because some particular licence supplied a capability,
+            # so "did the replaced stack provide it" is not the question for them.
+            $guestSkuData125 = if ($tenant -is [System.Collections.IDictionary] -and $tenant.Contains('SkuData')) { $tenant['SkuData'] } else { $null }
+            $replacedSkus125 = @($ctx.SkuList | Where-Object { $_ -notin $guestClaimedSkus })
+            # Read over the WHOLE replaced stack, free SKUs included: a free co-held SKU that
+            # grants a mailbox supplies it just the same, and removing it still costs a
+            # replacement. Only the UNKNOWN probe below is paid-only.
+            $replacedGrantsMailbox125 = @($replacedSkus125 | Where-Object { Test-SkuGrantsMailbox -Sku $_ -SkuData $guestSkuData125 }).Count -gt 0
+            # FAIL DIRECTION, said plainly because it reads backwards: the leg LOWERS the
+            # booked figure, so an UNKNOWN replaced SKU must KEEP it. Unknown is never what
+            # raises a saving (the repo rule).
+            #
+            # "Unknown" means a spelling THE CATALOGUE HAS NEVER SEEN -- Test-SkuKnown, the
+            # repo's own predicate for exactly that -- restricted to the PAID replaced SKUs,
+            # since only those sit inside the AnnualCost this figure is drawn from. A
+            # partnumber with no friendly name and no price row could be an Exchange-bearing
+            # suite, and dropping the leg for it would raise a saving on a guess.
+            #
+            # DELIBERATELY NOT 110's knownness probe (110:245-258), and the reason is measured,
+            # not stylistic. That probe demands a planCapabilities ExchangeTier or a
+            # suiteIncludes row, because 110 makes an ACCUSATION -- "this mailbox is
+            # unlicensed" -- and so needs a determined negative from every held licence. 556 of
+            # the 658 catalogue partnumbers satisfy neither test, because an add-on or an OS
+            # subscription has no M365 service plans to list: Entra ID P1, Defender for
+            # Office 365 P1, Visio Plan 2 and Windows 10/11 Enterprise E3 all read "unknown"
+            # to it. Transplanted here it would read all 44 defect seats as unknown and keep
+            # the leg -- changing nothing whatsoever.
+            #
+            # No alias hop, and that is measured too: all 47 planCapabilityAliases keys are
+            # themselves Test-SkuKnown, so resolving one before the probe cannot change an
+            # answer. Should the catalogue ever gain an alias key with no name and no price
+            # row, the probe reads it unknown and keeps the leg, which is the safe direction.
+            #
+            # KNOWN RESIDUAL, named rather than left for the next reader to find: three
+            # catalogued, priced SKUs do bundle a mailbox while carrying neither an
+            # ExchangeTier nor a suiteIncludes row -- Office 365 E2 (STANDARDWOFFPACK),
+            # Office 365 E4 (ENTERPRISEWITHSCAL) and the Microsoft 365 E3 Unattended License
+            # (SPE_E3_RPA1, whose row is pinned ABSENT by owner decision FU-24). A guest
+            # holding one of those as its entire unclaimed residual, with a mailbox, would
+            # lose a leg it deserves. That is a catalogue data gap of exactly the class
+            # PR #181 closed for ten spellings, not a gap in this logic.
+            # THE PAID RESTRICTION IS DEFENSIVE ONLY, said plainly rather than left as an
+            # unfalsifiable guard (this file's own Max-floor precedent a few lines above).
+            # Measured non-discriminating, and structurally so: FreeSkuSet is built
+            # exclusively from pricing rows that read EXACTLY 0.00 (SkuInventory.psm1:135-138,
+            # the PR #207 rule), so every free SKU has a price row, so Test-SkuKnown is true
+            # for all 20 of them and a free SKU can never be what sets this flag. Removing the
+            # filter fails no test (mutation-probed). It is kept because it states the intended
+            # range -- only licences inside the AnnualCost this figure is drawn from -- and
+            # because $guestPaidStack125 is separately LIVE below, where the netted arm names
+            # the residual licence and a free co-held entitlement must not appear.
+            $guestPaidStack125 = Get-PaidSkuStack -Ctx $ctx -Tenant $tenant
+            $replacedUnknown125 = $false
+            foreach ($_rSku in $replacedSkus125) {
+                if ($_rSku -notin $guestPaidStack125) { continue }
+                if (-not (Test-SkuKnown $_rSku)) { $replacedUnknown125 = $true; break }
+            }
+
+            # THE COMPLIANCE LEGS BELONG TO A WHOLE-ACCOUNT SWAP, NOT TO A RESIDUAL.
+            #
+            # $priorClaimedCost -le 0 was NOT in the plan for this round -- the plan scoped the
+            # Entra ID P1 and MDO P1 legs out as "compliance purchases the account needs
+            # regardless". Measured on the sweep, leaving them alone regressed 4 seats of the
+            # exact class this round exists to repair, so it is here with its evidence.
+            #
+            # The seat: a guest on Office 365 E3 + Windows 10/11 Enterprise E3 with a
+            # Conditional Access policy in scope and Mac-only activations. 090 claims the suite
+            # (330.96), leaving an 83.16 Windows residual. E3 bundles MDO P1 but no Entra P1,
+            # so the CA leg fires at 76.92 and the card came out at 83.16 - 76.92 = 6.24 -- and
+            # because 215-WindowsLicenseWaste stands down on any booked GUEST_REVIEW, that
+            # 6.24 replaced its correct 83.16 reclaim and the row fell from 176.64 to 99.72.
+            #
+            # The card was also nonsense on its face: it proposed replacing a Windows OS
+            # subscription with Entra ID P1, two unrelated products. Two separate reasons the
+            # leg does not belong on a residual card:
+            #   1. ATTRIBUTION. The netted figure is the part of the stack no other card
+            #      claimed. An alternative stack priced for the WHOLE account's dependencies
+            #      is not a replacement for that part -- exactly the argument that gates the
+            #      mailbox leg above, and the CA/MDO legs are reached only when NO held
+            #      licence supplies the capability ($_hasEntraP1Plus / $_hasMdoP1Plus), so
+            #      the removal provably cannot be what takes it away.
+            #   2. DOUBLE-COUNTING. 110-ComplianceGaps already prices the same P1 on the same
+            #      seat as a ComplianceCost (measured: cc=76.92 beside this very card). The
+            #      compliance FACT is not lost by dropping the leg; it is stated once instead
+            #      of twice.
+            #
+            # UNCLAIMED SEATS ARE UNTOUCHED, deliberately. There the card is a coherent
+            # whole-account proposal -- replace this stack with a cheaper compliant one -- and
+            # its figures (an Office 365 E1 + Windows seat books 47.88 against a 139.68 stack)
+            # are the controls this round must not move.
+            $guestWholeAccountSwap125 = ($priorClaimedCost -le 0)
+
+            if ($hasCA -and -not $b2bGuestsCovered -and -not $_hasEntraP1Plus -and $guestWholeAccountSwap125) {
+                $p1Price = Get-SkuMonthlyPrice "AAD_PREMIUM"
+                $altMonthly += $p1Price
+                [void]$altParts.Add("Entra ID P1 ($E$($p1Price.ToString('N2'))/mo)")
+                if ($p1Price -le 0) { [void]$unpricedLegs.Add('Entra ID P1') }
+            }
+            if ($hasMDO -and -not $_hasMdoP1Plus -and $guestWholeAccountSwap125) {
+                $mdoPrice = Get-SkuMonthlyPrice "ATP_ENTERPRISE"
+                $altMonthly += $mdoPrice
+                [void]$altParts.Add("MDO P1 ($E$($mdoPrice.ToString('N2'))/mo)")
+                if ($mdoPrice -le 0) { [void]$unpricedLegs.Add('MDO P1') }
+            }
+            # THE GATE. $hasMailbox says a mailbox exists; these two say whether THIS removal
+            # is what would leave it unlicensed.
+            if ($hasMailbox -and ($replacedGrantsMailbox125 -or $replacedUnknown125)) {
+                $exoPrice = Get-SkuMonthlyPrice "EXCHANGESTANDARD"
+                $altMonthly += $exoPrice
+                [void]$altParts.Add("Exchange Online Plan 1 ($E$($exoPrice.ToString('N2'))/mo)")
+                if ($exoPrice -le 0) { [void]$unpricedLegs.Add('Exchange Online Plan 1') }
+            }
+
+            $altAnnual = [math]::Round($altMonthly * 12, 2)
+            $currentMonthly = [math]::Round($ctx.AnnualCost / 12, 2)
+            $savings = [math]::Round($ctx.AnnualCost - $altAnnual, 2)
+
             $nettedSavings = [math]::Round($guestResidual - $altAnnual, 2)
             # Disclosure fires on the netting having actually bitten, not on the mere presence
             # of a claim -- an unpriced claimed SKU changes no figure and warrants no sentence.
@@ -238,31 +358,79 @@
                 $rec.Savings = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier = 2
-            } elseif ($nettedSavings -gt 0 -and $altParts.Count -gt 0) {
+            } elseif ($nettedSavings -gt 0 -and ($altParts.Count -gt 0 -or $priorClaimedCost -gt 0)) {
                 # BF-101: the discriminator and the booked figure both read $nettedSavings.
                 # The Tier-1 branch below deliberately keeps the un-netted $savings -- see the
                 # note there.
-                $altStack = $altParts -join ' + '
-                $rec.Text = "External/guest user holding a paid license ($E$($currentMonthly.ToString('N2'))/mo, $E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
-                    "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
-                    "To maintain policy compliance at lower cost, review whether replacing with: $altStack = $E$($altMonthly.ToString('N2'))/mo ($E$($altAnnual.ToString('N2'))/yr) is appropriate. " +
-                    "Potential savings: $E$($nettedSavings.ToString('N2'))/yr.$guestNettedNote " +
-                    "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and may require the current license." + $guestDepUnmeasuredNote
+                #
+                # ROUTING (review round on PR #255). `$altParts.Count -gt 0` used to be
+                # REQUIRED here, and with the Exchange leg now gated a claimed seat can reach
+                # this point with an EMPTY replacement stack: nothing left to buy, only a
+                # residual licence to remove. Without the `-or $priorClaimedCost -gt 0` such a
+                # seat fell through to the covered-outright arm below, which books the
+                # UN-NETTED $savings at Tier 1 -- EUR 414.12 on a seat where 090 had already
+                # claimed EUR 330.96 of it. Tier 1 REPLACES the row's Tier-2 sum rather than
+                # adding to it, so that overstatement would have become the row's whole
+                # figure. The covered-outright arm now stays reserved for
+                # `$priorClaimedCost -eq 0`, where $savings and the residual are the same
+                # number and the Tier-1 semantics are honest.
+                #
+                # UNSTAMPED, like its swap sibling: a netted arm leaves a licence on the seat,
+                # and 185/215/256 already stand down on this tag rather than on a SKU stamp.
+                if ($altParts.Count -gt 0) {
+                    $altStack = $altParts -join ' + '
+                    $rec.Text = "External/guest user holding a paid license ($E$($currentMonthly.ToString('N2'))/mo, $E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
+                        "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
+                        "To maintain policy compliance at lower cost, review whether replacing with: $altStack = $E$($altMonthly.ToString('N2'))/mo ($E$($altAnnual.ToString('N2'))/yr) is appropriate. " +
+                        "Potential savings: $E$($nettedSavings.ToString('N2'))/yr.$guestNettedNote " +
+                        "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and may require the current license." + $guestDepUnmeasuredNote
+                } else {
+                    # NO REPLACEMENT STACK. Every dependency this guest has is already covered
+                    # by something that stays on the seat, so what is left is removable
+                    # outright rather than swapped -- and naming it matters, because the reader
+                    # is being asked about a DIFFERENT licence from the one the separate
+                    # assessment named.
+                    #
+                    # The PAID residual is what gets named: a free co-held entitlement costs
+                    # nothing, so calling it removable would be noise. Falls back to the whole
+                    # replaced stack if the free set could not be read (Get-PaidSkuStack fails
+                    # OPEN to the full SkuList, so this is landmine-only) and the sentence
+                    # never renders an empty list.
+                    #
+                    # Sentence ORDER mirrors the swap sibling above -- money, then the netting
+                    # disclosure, then the Power Platform caveat -- deliberately, and NOT the
+                    # money-last chip form. $guestNettedNote says "The figure above excludes
+                    # ...", and the dashboards render an extracted amount as a badge BELOW the
+                    # whole body (M365-Heatmap.ps1:3260-3272), so a chipping money sentence
+                    # would leave that disclosure pointing the wrong way. Neither dependency
+                    # arm in this file chips today, for the same reason.
+                    $guestResidualSkus125 = @($replacedSkus125 | Where-Object { $_ -in $guestPaidStack125 })
+                    if ($guestResidualSkus125.Count -eq 0) { $guestResidualSkus125 = @($replacedSkus125) }
+                    $guestResidualNames125 = ($guestResidualSkus125 | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
+                    $guestResidualPlural125 = if ($guestResidualSkus125.Count -eq 1) { "that license" } else { "those licenses" }
+                    $rec.Text = "External/guest user holding a paid license ($E$($currentMonthly.ToString('N2'))/mo, $E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
+                        "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
+                        "None of the dependencies detected on this account are supplied by $guestResidualNames125, so review whether $guestResidualPlural125 can be removed outright rather than replaced. " +
+                        "Potential savings: $E$($nettedSavings.ToString('N2'))/yr.$guestNettedNote " +
+                        "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and may require the current license." + $guestDepUnmeasuredNote
+                }
                 $rec.Savings = $nettedSavings
                 $rec.Confidence = 'Review'
                 $rec.Tier = 2
-            } elseif ($altParts.Count -eq 0 -and $savings -gt 0) {
+            } elseif ($altParts.Count -eq 0 -and $savings -gt 0 -and $priorClaimedCost -eq 0) {
                 # All detected dependencies are already covered at no extra per-guest cost
                 # (B2B tenant coverage / entitlements already in place, no mailbox) -- the
                 # paid license may be removable outright rather than swapped.
                 #
-                # BF-101 deliberately does NOT net this branch. It is Tier 1, where
-                # OutputWriter's D5 rule makes the largest Tier-1 figure REPLACE the row's
-                # Tier<=2 sum rather than add to it -- so a prior claim on one of these
-                # licences is already absorbed by the replace, and subtracting it here as well
-                # would remove the same euros twice. Its reachability is also unaffected by
-                # the netting: it requires $altParts.Count -eq 0, which the netted branch
-                # above excludes outright, so the two can never contend for the same guest.
+                # BF-101 does not net this branch, and since the routing change above it no
+                # longer has to: the arm is reachable only when $priorClaimedCost is 0, so
+                # $savings and the residual are the same number and there is nothing left to
+                # subtract. That gate is also what keeps the Tier-1 semantics honest. Tier 1
+                # makes the largest figure REPLACE the row's Tier<=2 sum rather than add to
+                # it, so booking the un-netted $savings on a seat where an earlier scenario
+                # had already claimed part of the stack would have turned the overstatement
+                # into the row's whole figure. A claimed seat with no replacement stack takes
+                # the netted arm above instead.
                 $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                     "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
                     "The detected policy dependencies appear to be covered without this license (B2B coverage or existing entitlements) -- review whether the license can be removed. " +
@@ -290,11 +458,24 @@
                 # nothing is booked (the euros belong to another card). $savings distinguishes
                 # the two cases exactly -- it is the un-netted figure, so it stays positive
                 # precisely when the netting, not the pricing, is what closed this branch.
-                $guestSwapOutclaimed = ($savings -gt 0 -and $altParts.Count -gt 0)
+                #
+                # The discriminator reads $priorClaimedCost, NOT $altParts (review round on
+                # PR #255). It used to require a non-empty replacement stack, which was a
+                # correct proxy only while the Exchange leg was priced off the bare existence
+                # of a mailbox: a guest whose ENTIRE stack is claimed now has nothing left to
+                # replace, so $altParts is empty and the old form fell back to the
+                # price-inversion prose -- hiding both what was found and why nothing is
+                # booked, which is the exact defect BF-101 added this fork to remove. Reaching
+                # this branch with $savings positive and a claim present can only mean the
+                # netting closed it, so the claim is the honest discriminator and the stack is
+                # merely what the sentence can NAME.
+                $guestSwapOutclaimed = ($savings -gt 0 -and $priorClaimedCost -gt 0)
                 $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                     "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
-                    $(if ($guestSwapOutclaimed) {
+                    $(if ($guestSwapOutclaimed -and $altParts.Count -gt 0) {
                         "A lower-cost replacement stack ($($altParts -join ' + ') = $E$($altMonthly.ToString('N2'))/mo) would cover the required policy coverage, but this account's licenses are already covered by separate assessments of their own, so no additional savings are counted here -- review those alongside this one before deciding."
+                    } elseif ($guestSwapOutclaimed) {
+                        "This account's licenses are already covered by separate assessments of their own, so no additional savings are counted here -- review those alongside this one before deciding."
                     } else {
                         "A lower-cost alternative may exist for the required policy coverage."
                     }) + $guestDepUnmeasuredNote
