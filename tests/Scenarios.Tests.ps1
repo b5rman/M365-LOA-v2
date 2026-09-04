@@ -70735,3 +70735,152 @@ Describe 'Tier-1 stamping -- 020-SharedMailbox names the paid stack its removal 
         (Get-T1Stamp $rec[0]) | Should -Be '<none>'
     }
 }
+
+Describe 'Tier-1 stamping -- 030-NeverSignedIn names the paid stack, and the telephony hedge takes the claim back' {
+    <#
+    Four arms here take the whole stack: the two AUTOMATION_ACCOUNT cards (sign-in-log
+    verdict, and UPN pattern), the non-Defender conversion fork, and the priced
+    NEVER_SIGNED_IN card. All four measured 476.04/yr on master (c54b3c2) with this seat
+    before the stamp was written.
+
+    THE HEDGE IS THE INTERESTING HALF. $applyPstnHedge030 runs AFTER an arm has stamped and
+    rewrites Savings to 0 (Tier 1 -> 2) when the account holds a telephony licence whose use
+    could not be measured. A card that has just been zeroed claims nothing, so the hedge
+    strips the record again -- an arm-side gate cannot see a hedge that fires later. The
+    control below gives the same seat an authoritative PSTN log and the record survives.
+    #>
+    BeforeAll {
+        $script:t1st030 = $script:allScenarios | Where-Object { $_._SourceFile -like '*030-NeverSignedIn.ps1' }
+        $script:t1st030 | Should -Not -BeNullOrEmpty -Because 'non-vacuity: several assertions here are ABSENCE assertions'
+        function script:New-T1st030Ctx {
+            param([string[]]$Trigger = @('SPE_E3'), [string]$Upn = 'testuser@contoso.com')
+            $ctx = New-T1StampCtx -Trigger $Trigger -Upn $Upn
+            # 030 fires only on an account with NO sign-in record that is NOT flagged dormant
+            # (030:16 returns null on IsDormant -- 040 owns that population), and past the
+            # 60-day onboarding band.
+            $ctx.LastSignIn = ''
+            $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false
+            $ctx.DaysSinceAccountCreated = 400
+            return $ctx
+        }
+        function script:Invoke-T1st030 {
+            param([UserContext]$Ctx, [hashtable]$Tenant)
+            if (-not $Tenant) { $Tenant = New-TestTenantContext }
+            return @(Invoke-Scenarios -Scenarios @($script:t1st030) -Context $Ctx -TenantContext $Tenant)
+        }
+        # The sign-in-log verdict arm's evidence.
+        function script:New-T1st030VerdictCtx {
+            $ctx = New-T1st030Ctx
+            $ctx.NiSignatureVerdict = 'Automation'
+            $ctx.NiEvidence = ' 12 non-interactive events, 0% device-bound, 1 app.'
+            $ctx.HasRecentNonInteractive = $true
+            return $ctx
+        }
+    }
+
+    It 'AUTOMATION_ACCOUNT (sign-in-log verdict) stamps the paid stack, 476.04 at Medium' {
+        $ctx = New-T1st030VerdictCtx
+        $rec = @(Invoke-T1st030 -Ctx $ctx | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' })
+        $rec.Count | Should -Be 1
+        $rec[0].Tier | Should -Be 1
+        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Confidence | Should -Be 'Medium'
+        (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
+        ([string[]]$rec[0].Metadata['FlaggedSkus']) | Should -Be (Get-T1ExpectedStack -Ctx $ctx)
+        ([string[]]$rec[0].Metadata['FlaggedSkus']) | Should -Not -Contain $script:t1stFreeSku
+        ([string[]]$rec[0].Metadata['FlaggedSkus']) | Should -Contain $script:t1stUnpricedSku
+    }
+
+    It 'AUTOMATION_ACCOUNT (service-account UPN pattern) stamps the paid stack, 476.04 at Medium' {
+        $ctx = New-T1st030Ctx -Upn 'svc_batch@contoso.com'
+        $rec = @(Invoke-T1st030 -Ctx $ctx | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' })
+        $rec.Count | Should -Be 1
+        $rec[0].Tier | Should -Be 1
+        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Confidence | Should -Be 'Medium'
+        (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
+    }
+
+    It 'SHARED_MBX_CANDIDATE (no Defender scope) stamps the paid stack, 476.04 at High' {
+        $ctx = New-T1st030Ctx
+        $ctx.EmailReceive = 500
+        $ctx.EmailTotal = 500
+        $ctx.HasAnyActivity = $true
+        $rec = @(Invoke-T1st030 -Ctx $ctx | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' })
+        $rec.Count | Should -Be 1
+        $rec[0].Tier | Should -Be 1
+        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Confidence | Should -Be 'High'
+        (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
+    }
+
+    It 'NEVER_SIGNED_IN (priced leg) stamps the paid stack, 476.04 at High' {
+        $ctx = New-T1st030Ctx
+        $rec = @(Invoke-T1st030 -Ctx $ctx | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' })
+        $rec.Count | Should -Be 1
+        $rec[0].Tier | Should -Be 1
+        $rec[0].Savings | Should -Be 476.04
+        $rec[0].Confidence | Should -Be 'High'
+        (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,Cross_tenant_user_data_migration'
+    }
+
+    It 'NOT STAMPED -- the Tier-2 Defender-netted conversion fork keeps an add-on on the seat' {
+        $ctx = New-T1st030Ctx
+        $ctx.EmailReceive = 500
+        $ctx.EmailTotal = 500
+        $ctx.HasAnyActivity = $true
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MdoPolicyCoverage = 'SafeLinks:Custom policy'
+        $rec = @(Invoke-T1st030 -Ctx $ctx | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' })
+        $rec.Count | Should -Be 1
+        $rec[0].Tier | Should -Be 2 -Because 'non-vacuity: this must really be the netted fork'
+        (Get-T1Stamp $rec[0]) | Should -Be '<none>'
+    }
+
+    It 'NOT STAMPED -- an archive-BLOCKED conversion books nothing, so it claims nothing' {
+        $ctx = New-T1st030Ctx
+        $ctx.EmailReceive = 500
+        $ctx.EmailTotal = 500
+        $ctx.HasAnyActivity = $true
+        $ctx.HasArchiveMailbox = $true
+        $ctx.ArchiveStatus = 'Active'
+        $rec = @(Invoke-T1st030 -Ctx $ctx | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' })
+        $rec.Count | Should -Be 1
+        $rec[0].Savings | Should -Be 0
+        (Get-T1Stamp $rec[0]) | Should -Be '<none>'
+    }
+
+    It 'NOT STAMPED -- an account inside the 30-59 day onboarding band books nothing' {
+        $ctx = New-T1st030Ctx
+        $ctx.DaysSinceAccountCreated = 45
+        $rec = @(Invoke-T1st030 -Ctx $ctx | Where-Object { $_.Tag -eq 'ONBOARDING_WATCH' })
+        $rec.Count | Should -Be 1
+        $rec[0].Savings | Should -Be 0
+        (Get-T1Stamp $rec[0]) | Should -Be '<none>'
+    }
+
+    It 'THE HEDGE STRIPS THE CLAIM -- a telephony licence with unmeasured PSTN use zeroes the card and takes the record with it' {
+        # The hedge fires on a telephony-bearing stack when Test-HasPstnEvidence is not
+        # authoritative, which is the default fixture's state (no PstnData token).
+        $ctx = New-T1st030Ctx -Trigger @('SPE_E3', 'MCOEV')
+        $rec = @(Invoke-T1st030 -Ctx $ctx | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' })
+        $rec.Count | Should -Be 1
+        $rec[0].Savings | Should -Be 0 -Because 'non-vacuity: the hedge must really have fired'
+        $rec[0].Tier | Should -Be 2 -Because 'the hedge demotes Tier 1 so OutputWriter cannot re-inflate a zeroed card to full cost'
+        $rec[0].Confidence | Should -Be 'Review'
+        (Get-T1Stamp $rec[0]) | Should -Be '<none>' `
+            -Because 'a card that has just been zeroed claims nothing, and Get-PriorClaimedSkus would otherwise read a withheld figure as a claim'
+    }
+
+    It 'CONTROL -- the SAME telephony seat with an authoritative PSTN log keeps its record' {
+        $ctx = New-T1st030Ctx -Trigger @('SPE_E3', 'MCOEV')
+        $rec = @(Invoke-T1st030 -Ctx $ctx -Tenant (New-AuthoritativePstnTenant) | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' })
+        $rec.Count | Should -Be 1
+        $rec[0].Savings | Should -Be $ctx.AnnualCost
+        $rec[0].Savings | Should -BeGreaterThan 0 -Because 'non-vacuity: the control must really book something'
+        $rec[0].Tier | Should -Be 1
+        (Get-T1Stamp $rec[0]) | Should -Be 'SPE_E3,MCOEV,Cross_tenant_user_data_migration' `
+            -Because 'the strip is the hedge, not the arm -- measured evidence leaves the claim in place'
+    }
+}
