@@ -35,11 +35,23 @@
         # mailbox (EmailReceive>100 drives EmailTotal>0/HasAnyActivity=true) passed every gate
         # below and got a suite-to-Exchange delta booked on top of 040's full-cost
         # shared-mailbox-conversion claim.
+        #
+        # That term is STAMP-aware (-IncludeHedged), joining 090-TeamsUnbundling and
+        # 260-BizPremiumSecurityWaste as the third and last opt-in, and it was a bare
+        # ContainsKey until this round -- which happened to behave correctly and for the
+        # wrong reason. The rationale is 090's exactly: this scenario's swap moves the seat
+        # to a STANDALONE EXCHANGE plan, which strips Teams. On a telephony-hedged seat --
+        # the account holds a phone licence and the call log was never collected, so
+        # 040/030 withhold the conversion figure -- recommending a change that removes
+        # Teams while "is there a live phone line here" is unanswered is exactly the advice
+        # 090 must not give either. Standing down there is RIGHT, so it is now explicit
+        # rather than incidental. Contrast the savings-aware default used by every other
+        # consumer, whose remedies keep the phone licence.
         if ($priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH') -or $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('STALE_SIGNIN') -or $priorResults.ContainsKey('DEVICE_ACCOUNT') -or
-            $priorResults.ContainsKey('SHARED_MBX_CANDIDATE')) { return $null }
+            (Test-SharedMbxConversionClaimed $priorResults -IncludeHedged)) { return $null }
 
         # Defer to every other suite right-sizer already claiming this user's savings --
         # verified 2026-07-05 by reading each scenario's actual fire conditions/tags/Savings

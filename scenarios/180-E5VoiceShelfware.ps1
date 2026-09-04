@@ -19,10 +19,43 @@
         # for SHARED_MAILBOX_HOLD (base license stays licensed for the hold).
         if (Test-DisabledForRemoval $priorResults) { return $null }
         # Suppress when Tier-1 removal already recommended (voice shelfware is inherent)
+        #
+        # SHARED_MBX_CANDIDATE joins the chain via Test-SharedMbxConversionClaimed
+        # (2026-09-03 same-seat sweep, 12 measured seats): 040/030 emit it INSTEAD OF the
+        # DORMANT / NEVER_SIGNED_IN parents named here, so an E5 mailbox already booked for
+        # conversion to an unlicensed shared mailbox also collected this no-PSTN swap. The
+        # helper's SAVINGS-AWARE default applies: a hedged candidate (the PSTN-unmeasured
+        # arm, which cannot cost the conversion yet) books nothing and leaves this swap
+        # live, since keeping the E5 for its telephony is exactly what the hedge is about.
         if ($priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
+            (Test-SharedMbxConversionClaimed $priorResults) -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
+
+        # SHARED_MAILBOX (2026-09-03 same-seat sweep, 8 measured seats): 020-SharedMailbox
+        # removes the licence outright on its safe-removal arm (Tier 1, whole stack) and on
+        # its MDO-netted arm (Tier 2, AnnualCost minus MDO P1), so the E5 this scenario
+        # would swap for its no-PSTN twin is already gone in both. 026 and 070 already
+        # honour those claims; this file did not, and both being Tier 2 means OutputWriter
+        # sums them.
+        #
+        # SAVINGS-AWARE, the 070/BF-015 idiom. SHARED_MAILBOX_HOLD and
+        # SHARED_MAILBOX_RETAIN are separate always-Savings-0 keys where the licence STAYS,
+        # and on a retained mailbox an unused Audio Conferencing entitlement is still
+        # genuinely swappable -- so they must not suppress (026's PR #105 rule).
+        #
+        # GUEST_REVIEW joins it (4 measured seats, same sweep): 125-GuestReview books the
+        # guest's residual whole stack but runs at Priority 125, BEFORE this scenario, so its
+        # Get-PriorClaimedSkus netting cannot see this card's claim and it emits no tag the
+        # dormancy chain above sees. The pair only became visible in this sweep, because
+        # 050-NoActivity used to fire NO_ACTIVITY on an inactive licensed guest and suppress
+        # this file through that chain; 125 owns those seats now. Also SAVINGS-AWARE: 125's
+        # free-SKU and unpriced-dependency arms book 0, and there this swap still stands.
+        foreach ($claimTag180 in 'SHARED_MAILBOX', 'GUEST_REVIEW') {
+            if (-not $priorResults.ContainsKey($claimTag180)) { continue }
+            if (@($priorResults[$claimTag180] | Where-Object { $_.Savings -gt 0 }).Count -gt 0) { return $null }
+        }
 
         # DR-010 (PR-2 Task 18): the three no-Teams/EEA E5 spellings that still bundle
         # MCOMEETADV join the trigger list.

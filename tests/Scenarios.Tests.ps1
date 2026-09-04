@@ -15491,6 +15491,13 @@ Describe 'Scenario evaluation -- 205-ExchangeKiosk (audit-fix regressions)' {
             $ctx.IsLitigationHold = $false
             $ctx.UsesOutlookDesktop = $false
             $ctx.EmailClientsStr = 'OWA'
+            # Real browser reads. Every one of these fixtures always DECLARED an OWA
+            # user via EmailClientsStr while recording no mail at all, which 205 did not
+            # check until the zero-email gate landed (a mailbox with no measured email is
+            # not OWA-only use, it is no use, and 275 owns that seat). Stating the
+            # activity the fixture already claimed keeps these Its testing what they were
+            # written for -- the hold, IMAP, size, deference and EXO-unverified guards.
+            $ctx.EmailRead = 12
             $ctx.MailboxSizeMB = 500
             $ctx.EmailApp = $null
             return $ctx
@@ -15671,6 +15678,13 @@ Describe 'Scenario evaluation -- 205-ExchangeKiosk EXO-unverified honesty (deep-
             $ctx.IsLitigationHold = $false
             $ctx.UsesOutlookDesktop = $false
             $ctx.EmailClientsStr = 'OWA'
+            # Real browser reads. Every one of these fixtures always DECLARED an OWA
+            # user via EmailClientsStr while recording no mail at all, which 205 did not
+            # check until the zero-email gate landed (a mailbox with no measured email is
+            # not OWA-only use, it is no use, and 275 owns that seat). Stating the
+            # activity the fixture already claimed keeps these Its testing what they were
+            # written for -- the hold, IMAP, size, deference and EXO-unverified guards.
+            $ctx.EmailRead = 12
             $ctx.MailboxSizeMB = 500
             $ctx.EmailApp = $null
             return $ctx
@@ -23884,6 +23898,13 @@ Describe 'Review 2026-07 -- 205-ExchangeKiosk additional coverage' {
             $ctx.IsLitigationHold = $false
             $ctx.UsesOutlookDesktop = $false
             $ctx.EmailClientsStr = 'OWA'
+            # Real browser reads. Every one of these fixtures always DECLARED an OWA
+            # user via EmailClientsStr while recording no mail at all, which 205 did not
+            # check until the zero-email gate landed (a mailbox with no measured email is
+            # not OWA-only use, it is no use, and 275 owns that seat). Stating the
+            # activity the fixture already claimed keeps these Its testing what they were
+            # written for -- the hold, IMAP, size, deference and EXO-unverified guards.
+            $ctx.EmailRead = 12
             $ctx.MailboxSizeMB = 500
             $ctx.EmailApp = $null
             return $ctx
@@ -27000,6 +27021,13 @@ Describe 'Sign-in evidence follow-ups -- AUTOMATION_ACCOUNT deference + 030 patt
             $ctx.IsLitigationHold = $false
             $ctx.UsesOutlookDesktop = $false
             $ctx.EmailClientsStr = 'OWA'
+            # Real browser reads. Every one of these fixtures always DECLARED an OWA
+            # user via EmailClientsStr while recording no mail at all, which 205 did not
+            # check until the zero-email gate landed (a mailbox with no measured email is
+            # not OWA-only use, it is no use, and 275 owns that seat). Stating the
+            # activity the fixture already claimed keeps these Its testing what they were
+            # written for -- the hold, IMAP, size, deference and EXO-unverified guards.
+            $ctx.EmailRead = 12
             $ctx.MailboxSizeMB = 500
             $ctx.EmailApp = $null
             return $ctx
@@ -32697,6 +32725,9 @@ Describe 'Single-claimant SKU double-claim -- BF-041: 205 / 275 / 279 deference 
             $c.HasArchiveMailbox = $false; $c.ArchiveStatus = 'None'
             $c.IsLitigationHold = $false
             $c.UsesOutlookDesktop = $false; $c.EmailClientsStr = 'OWA'
+            # Real browser reads: the fixture DECLARED an OWA user via EmailClientsStr while
+            # recording no mail, which 205 did not check until the zero-email gate landed.
+            $c.EmailRead = 12
             $c.MailboxSizeMB = 500; $c.EmailApp = $null
             return $c
         }
@@ -39925,13 +39956,30 @@ Describe 'Batch B wave 3 (BF-100) -- one standalone Exchange licence, one claim'
         $rec[0].Savings | Should -Be $expected
     }
 
-    It 'PREMISE CORRECTION: 205 and 275 are NOT mutually exclusive -- both fire on one seat' {
-        # Planning assumed the two producers could not co-occur. Measured false: 205 has no
-        # email-activity gate, so a zero-email OWA-only Plan 1 holder under 1843 MB trips both.
-        # This is why 278's guard checks both tags rather than either one alone.
-        $results = Invoke-Scenarios -Scenarios @($script:b3w100S205, $script:b3w100S275) -Context (New-B3wPlan1AppsCtx) -TenantContext (New-B3wBizTenant)
-        @($results | Where-Object { $_.Tag -eq 'EXO_KIOSK' }).Count | Should -Be 1
-        @($results | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }).Count | Should -Be 1
+    It 'REBASELINED: 205 and 275 are now mutually exclusive BY CONSTRUCTION -- 205 needs email, 275 needs none' {
+        # WAS 'PREMISE CORRECTION: 205 and 275 are NOT mutually exclusive -- both fire on one
+        # seat', whose stated reason was "205 has no email-activity gate, so a zero-email
+        # OWA-only Plan 1 holder under 1843 MB trips both". That was true and it was the
+        # defect: the two cards then priced the SAME Exchange plan, one to remove it (42.00,
+        # Tier 1) and one to shrink it (21.24), so the savings breakdown carried 63.24 of
+        # slices against a 42.00 licence. 205 now requires real email use, which makes the
+        # two populations disjoint -- a mailbox with no measured email is not OWA-only use.
+        #
+        # 278's guard still checks BOTH tags, and still must: each producer can claim the
+        # licence on its own seat, so the guard is belt-and-braces about WHICH one claimed
+        # it rather than about the two co-occurring. The two Its below prove each half
+        # independently and are unchanged.
+        $zeroEmail = New-B3wPlan1AppsCtx      # EmailTotal 0, EmailRead 0
+        $results = Invoke-Scenarios -Scenarios @($script:b3w100S205, $script:b3w100S275) -Context $zeroEmail -TenantContext (New-B3wBizTenant)
+        @($results | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }).Count | Should -Be 1 -Because 'the removal card owns a mailbox with no email at all'
+        @($results | Where-Object { $_.Tag -eq 'EXO_KIOSK' }).Count | Should -Be 0 -Because 'no email is not browser-only usage, so the downgrade premise is false here'
+
+        # And the mirror: with real reads, 205 fires and 275 stands down on its own gate.
+        $withReads = New-B3wPlan1AppsCtx
+        $withReads.EmailRead = 12
+        $mirror = Invoke-Scenarios -Scenarios @($script:b3w100S205, $script:b3w100S275) -Context $withReads -TenantContext (New-B3wBizTenant)
+        @($mirror | Where-Object { $_.Tag -eq 'EXO_KIOSK' }).Count | Should -Be 1
+        @($mirror | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }).Count | Should -Be 0 -Because '275 requires zero email activity, so the two can no longer meet'
     }
 
     It '278 Path 2 defers when 275 claimed the Exchange Plan 1 licence' {
@@ -39967,14 +40015,24 @@ Describe 'Batch B wave 3 (BF-100) -- one standalone Exchange licence, one claim'
         @($results | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }).Count | Should -Be 1
     }
 
-    It 'PRODUCER STAMPS: the real 275 and 205 both name EXCHANGESTANDARD on the seat 278 prices' {
+    It 'PRODUCER STAMPS: the real 275 and 205 each name EXCHANGESTANDARD on the seat that reaches them' {
         # Without these stamps the SKU-precise guard above would silently never fire.
-        $results = Invoke-Scenarios -Scenarios @($script:b3w100S205, $script:b3w100S275) `
-                        -Context (New-B3wPlan1AppsCtx) -TenantContext (New-B3wBizTenant)
-        foreach ($tag in @('EXO_SHELFWARE', 'EXO_KIOSK')) {
-            $rec = @($results | Where-Object { $_.Tag -eq $tag })[0]
-            $rec | Should -Not -BeNullOrEmpty -Because "vacuity guard: $tag must actually fire on this fixture"
-            $rec.Metadata.ContainsKey('FlaggedSkus') | Should -Be $true -Because "$tag must name the licence it priced"
+        #
+        # REBASELINED with the 205 email gate: the two producers are now mutually exclusive
+        # (205 needs real email use, 275 needs none), so each stamp is measured on its OWN
+        # seat instead of one shared fixture. What 278's guard depends on is unchanged --
+        # whichever producer claimed the licence must name it.
+        $zeroEmail = New-B3wPlan1AppsCtx          # EmailTotal 0, EmailRead 0 -> 275
+        $withReads = New-B3wPlan1AppsCtx
+        $withReads.EmailRead = 12                 # real browser use -> 205
+        foreach ($case in @(
+            @{ Tag = 'EXO_SHELFWARE'; Scen = $script:b3w100S275; Ctx = $zeroEmail },
+            @{ Tag = 'EXO_KIOSK';     Scen = $script:b3w100S205; Ctx = $withReads }
+        )) {
+            $results = Invoke-Scenarios -Scenarios @($case.Scen) -Context $case.Ctx -TenantContext (New-B3wBizTenant)
+            $rec = @($results | Where-Object { $_.Tag -eq $case.Tag })[0]
+            $rec | Should -Not -BeNullOrEmpty -Because "vacuity guard: $($case.Tag) must actually fire on its own seat"
+            $rec.Metadata.ContainsKey('FlaggedSkus') | Should -Be $true -Because "$($case.Tag) must name the licence it priced"
             @($rec.Metadata['FlaggedSkus']) | Should -Contain 'EXCHANGESTANDARD'
         }
     }
@@ -41804,6 +41862,13 @@ Describe 'BF-086 -- 205 Option-A pin (a determined on-premises mailbox still boo
             $ctx.IsLitigationHold = $false
             $ctx.UsesOutlookDesktop = $false
             $ctx.EmailClientsStr = 'OWA'
+            # Real browser reads. Every one of these fixtures always DECLARED an OWA
+            # user via EmailClientsStr while recording no mail at all, which 205 did not
+            # check until the zero-email gate landed (a mailbox with no measured email is
+            # not OWA-only use, it is no use, and 275 owns that seat). Stating the
+            # activity the fixture already claimed keeps these Its testing what they were
+            # written for -- the hold, IMAP, size, deference and EXO-unverified guards.
+            $ctx.EmailRead = 12
             $ctx.MailboxSizeMB = 500
             $ctx.EmailApp = $null
             return $ctx
@@ -54594,6 +54659,9 @@ Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/
             $ctx.IsAdmin = $false
             $ctx.HasArchiveMailbox = $false; $ctx.ArchiveStatus = 'None'; $ctx.IsLitigationHold = $false
             $ctx.UsesOutlookDesktop = $false; $ctx.EmailClientsStr = 'OWA'
+            # Real browser reads -- see the 205 fixtures above; the card under test is the
+            # CA+MDO note, which needs the scenario to fire at all.
+            $ctx.EmailRead = 12
             $ctx.MailboxSizeMB = 500; $ctx.EmailApp = $null
             $ctx.CaPolicies = 'All users CA'
             $ctx.MdoCoverageNonBuiltIn = $true; $ctx.MdoPolicyCoverage = 'Strict Preset'
@@ -68899,12 +68967,19 @@ Describe 'Run 20260903_135829 finding 2 -- 050 releases a Cloud PC it cannot rig
         @($results | Where-Object { $_.Tag -eq 'DATA_GAP' }) | Should -BeNullOrEmpty
     }
 
-    It 'REACHABILITY (Sol, review round 2): on a licensed GUEST, 125 co-fires at Tier 1 beside the released card and 150s Cloud PC card' {
-        # The co-fire that made OutputWriter's Tier-1-only hatch filter necessary: 050 has no
-        # guest gate, and 125-GuestReview's no-dependency branch reclaims the whole stack at
-        # Tier 1. The row-level consequence (the Tier-1 figure books, not the Tier-2 hatch's
-        # zero) is pinned in tests/OutputWriter.Tests.ps1 against a hand-built mirror; THIS
-        # test proves the mirror describes a shape the real scenarios actually produce.
+    It 'REBASELINED by the same-seat sweep (2026-09-03): on a licensed GUEST, 125 owns the seat ALONE -- 050 and 150 both stand down' {
+        # WAS: 'REACHABILITY (Sol, review round 2): on a licensed GUEST, 125 co-fires at
+        # Tier 1 beside the released card and 150s Cloud PC card'. That test pinned the
+        # co-fire itself -- 050 had no guest gate, so a licensed guest collected 050's
+        # right-size review, 150's Cloud PC figure AND 125's whole-stack reclaim, three
+        # cards for one seat. The same-seat sweep closed it from both ends: 050 now returns
+        # on IsGuest (125 owns licensed guests), and 150's money block defers to a booked
+        # GUEST_REVIEW. The row-level Tier-1-hatch rule in OutputWriter that this shape
+        # motivated is UNCHANGED and still correct -- it is now landmine-only, which
+        # tests/OutputWriter.Tests.ps1 says in as many words.
+        #
+        # Kept rather than deleted because it is the guest half of the sweep's own
+        # requirement, measured on the REAL chain: exactly one claim on the seat.
         $s125 = $script:allScenarios | Where-Object { $_.Tag -eq 'GUEST_REVIEW' }
         $s125 | Should -Not -BeNullOrEmpty
         $ctx = New-R2Ctx
@@ -68912,15 +68987,33 @@ Describe 'Run 20260903_135829 finding 2 -- 050 releases a Cloud PC it cannot rig
         $ctx.UserType = 'Guest'
         $ctx.MailboxType = ''   # no mailbox dependency -> 125's plain full-cost branch
         $results = @(Invoke-Scenarios -Scenarios @($script:r2s050, $s125, $script:r2s150) -Context $ctx -TenantContext (New-R2Tenant))
+
         $guest = @($results | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
         $guest.Count | Should -Be 1 -Because 'a licensed guest with zero activity is exactly 125s population'
-        $guest[0].Tier | Should -Be 1 -Because 'the co-fire is only dangerous because this card is Tier 1'
-        $guest[0].Savings | Should -Be $ctx.AnnualCost -Because '125s no-dependency branch reclaims the whole stack'
+        $guest[0].Tier | Should -Be 1
+        $guest[0].Savings | Should -Be $ctx.AnnualCost -Because '125s no-dependency branch reclaims the whole stack, Cloud PC licence included'
+
+        @($results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }) | Should -BeNullOrEmpty `
+            -Because '050 hands licensed guests to 125 rather than right-sizing a licence the same report says the guest should not hold'
+        @($results | Where-Object { $_.Tag -in @('CPC_DORMANT', 'CPC_NEVER_SIGNED_IN', 'CPC_LOW_USAGE') }) | Should -BeNullOrEmpty `
+            -Because 'the Cloud PC licence is inside 125s figure, and 150 cannot be netted by a scenario that runs after it'
+        (Get-PrimaryCategory -Results $results) | Should -Be 'Guest Account Review'
+    }
+
+    It 'REBASELINE CONTROL: the identical seat as a MEMBER keeps the released card and 150s Cloud PC figure' {
+        # The discriminator for the It above: only IsGuest changes, and the pre-sweep shape
+        # comes straight back. Without this the guest assertions would pass for any reason
+        # that silenced 050 and 150 on this fixture.
+        $ctx = New-R2Ctx
+        $ctx.MailboxType = ''
+        $results = @(Invoke-Scenarios -Scenarios @($script:r2s050, $script:r2s150) -Context $ctx -TenantContext (New-R2Tenant))
         $na = @($results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
         $na.Count | Should -Be 1
         $na[0].Tier | Should -Be 2
         $na[0].Metadata['CpcSeatReleased'] | Should -BeTrue
-        @($results | Where-Object { $_.Tag -eq 'CPC_DORMANT' }).Count | Should -Be 1 -Because '150 still books the Cloud PC on this seat'
+        $cpc = @($results | Where-Object { $_.Tag -in @('CPC_DORMANT', 'CPC_NEVER_SIGNED_IN', 'CPC_LOW_USAGE') })
+        $cpc.Count | Should -Be 1
+        $cpc[0].Savings | Should -Be $script:r2CpcAnnual
     }
 
     It 'THE DATA GAP (adversarial review): when the Cloud PC usage report did not load, the data-gap notice sits in the informational band and the released card keeps primary' {
@@ -69024,5 +69117,1359 @@ Describe 'Run 20260903_135829 finding 2 -- 050 releases a Cloud PC it cannot rig
         $results = @(Invoke-Scenarios -Scenarios @((New-R2NoActStub -Released), (New-R2NoActStub), $script:r2s150) -Context $ctx -TenantContext (New-R2Tenant))
         @($results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }).Count | Should -Be 2 -Because 'non-vacuity: both stand-ins must have fired'
         @($results | Where-Object { $_.Tag -in @('CPC_DORMANT', 'CPC_NEVER_SIGNED_IN', 'CPC_LOW_USAGE') }) | Should -BeNullOrEmpty
+    }
+}
+
+# ============================================================
+# Same-seat sweep, 2026-09-03. Three removal claims were co-firing with money on the same
+# seat, because each is emitted under a tag the downstream defer lists do not name:
+#
+#   SHARED_MBX_CANDIDATE -- 040-Dormant / 030-NeverSignedIn emit it INSTEAD OF the DORMANT
+#     and NEVER_SIGNED_IN parents every dormancy chain keys on. Its advice is "convert the
+#     mailbox and take the licence away", so a downgrade or swap of that licence beside it
+#     is two mutually exclusive remedies summed on one row. PR #249 closed 090 and 260; the
+#     matrix found eight more.
+#   SHARED_MAILBOX -- 020's safe-removal arm (Tier 1, whole stack) and its MDO-netted arm
+#     (Tier 2, AnnualCost minus MDO P1) both remove the licence. 026 and 070 already
+#     deferred savings-aware; 095/180/200/230 did not.
+#   GUEST_REVIEW -- 125 books the guest's residual whole stack and nets PRIOR claims via
+#     Get-PriorClaimedSkus, so every scenario that runs BEFORE it composes correctly (the
+#     080 pin below). Scenarios that run AFTER it can be netted by nobody.
+#
+# Fixtures are LOCAL to each Describe (this file's documented trap: a helper parked in
+# another Describe's BeforeAll is invisible when Pester runs one Describe under
+# -FullNameFilter, which is how the mutation harness exercises these).
+#
+# Every "consumer stands down" assertion is paired in the SAME It with (a) the consumer
+# firing ALONE on the identical seat, so the silence cannot be a fixture the consumer
+# rejects, and (b) a discriminating control -- the same seat where the claim is NOT a claim
+# -- so the defer can fail. Money figures are read from the run, never typed as literals.
+# ============================================================
+Describe 'Same-seat sweep 2026-09-03 -- a shared-mailbox conversion claim silences every downgrade and swap on the seat' {
+    BeforeAll {
+        function script:Get-SsScen {
+            param([Parameter(Mandatory)][string]$DefTag)
+            $s = $script:allScenarios | Where-Object { $_.Tag -eq $DefTag }
+            $s | Should -Not -BeNullOrEmpty -Because "non-vacuity: the $DefTag scenario has to load, or every absence assertion below passes for the wrong reason"
+            return $s
+        }
+        $script:ss040 = Get-SsScen 'DORMANT'
+        $script:ss030 = Get-SsScen 'NEVER_SIGNED_IN'
+        $script:ss040.Priority | Should -BeLessThan 70 -Because 'the producer must run before every consumer in the table below'
+
+        function script:New-SsTenant {
+            param([switch]$Pstn, [switch]$Business)
+            # Two arms so a telephony case states its evidence: 105/180/250 book only on an
+            # authoritative, complete, confirmed-zero getPstnCalls profile, and 040's own PSTN
+            # hedge zeroes the candidate card without one.
+            $t = if ($Pstn) { New-AuthoritativePstnTenant } else { New-TestTenantContext }
+            $t.ExoConnected = $true
+            $t.CaDataLoaded = $true
+            $t.ManagedDevicesLoaded = $true
+            $t.ComplianceData = @{}
+            $t.TenantFamily = if ($Business) { 'Business' } else { 'Enterprise' }
+            $t.E1ToBasicEligible = $true
+            $t.E3ToBpEligible = $true
+            $t.AppsEntToBizEligible = $true
+            $t.BusinessFamilyConsumed = 0
+            return $t
+        }
+
+        # The reference seat: dormant, receive-only distribution shape. Every counter 040's
+        # $sharedMbxShape and the consumers' own gates read is stated here rather than
+        # inherited from the base fixture.
+        function script:New-SsCandCtx {
+            param([string[]]$Skus, [switch]$Mdo, [switch]$Never)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $Skus
+            $m = [decimal]0
+            foreach ($s in $Skus) { $m += [decimal](Get-SkuMonthlyPrice $s) }
+            $ctx.MonthlyCost = $m
+            $ctx.AnnualCost = [math]::Round($m * 12, 2)
+            $ctx.LicenseFriendly = ($Skus -join '+')
+            $ctx = Set-CtxEffectiveFromRows -Ctx $ctx
+            $ctx.IsDormant = $true
+            $ctx.LastSignIn = '2025-01-01'
+            $ctx.DaysSinceSignIn = 400
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.MailboxLocation = 'Cloud'
+            $ctx.EmailSend = 0
+            $ctx.EmailReceive = 1982
+            # EmailRead stays 0: it is read-BLIND for the conversion shape (BF-073) but the
+            # DORMANT-vs-STALE_SIGNIN routing above it DOES read it, and a nonzero value sends
+            # this seat to STALE_SIGNIN and never reaches the candidate branch.
+            $ctx.EmailRead = 0
+            $ctx.EmailTotal = 1982
+            $ctx.MailboxSizeMB = 1500
+            $ctx.HasAnyActivity = $true
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.TeamsCalls = 0; $ctx.TeamsPrivateMsg = 0; $ctx.TeamsMeetingsOrganized = 0
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $false; $ctx.TeamsUsesMobile = $false
+            $ctx.TeamsPlatStr = ''
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            $ctx.HasTeamsEntitlement = $true
+            $ctx.ForwardingTarget = ''   # class default is $null, and `$null -ne ''` fires 135
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            if ($Mdo) { $ctx.MdoCoverageNonBuiltIn = $true; $ctx.MdoPolicyCoverage = 'SafeLinks:Custom policy' }
+            if ($Never) {
+                $ctx.IsDormant = $false; $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+                $ctx.DaysSinceAccountCreated = 400; $ctx.AccountCreatedDate = '2024-01-01'
+            }
+            return $ctx
+        }
+
+        # The discriminating control. 040/030's BLOCKED arms stamp Metadata.ConversionBlocked
+        # and KEEP the licence, so a downgrade is genuinely the live alternative there. A
+        # stand-in is used rather than the real blocked arm because both of 040's blockers --
+        # an archive mailbox and a >50 GB mailbox -- ALSO block several consumers in the table
+        # (255 returns on either), so the real blocked arm would make the control vacuous. The
+        # real 040 blocked arm and its stamp are pinned by the PR #249 Describe above.
+        function script:New-SsBlockedStub {
+            @{
+                Tag = 'SHARED_MBX_CANDIDATE'; Category = 'Stub'; Tier = 2; Confidence = 'Review'; Priority = 41; DependsOn = @()
+                Evaluate = {
+                    param($ctx, $pr, $tenant)
+                    $r = [Recommendation]::new()
+                    $r.Tag = 'SHARED_MBX_CANDIDATE'; $r.Text = 'blocked stand-in'; $r.Savings = 0; $r.Tier = 2; $r.Confidence = 'Review'
+                    $r.Metadata['ConversionBlocked'] = $true
+                    return $r
+                }
+            }
+        }
+    }
+
+    It 'THE CLASS: <Name> stands down beside a booked conversion, fires alone on the same seat, and fires again when the conversion is BLOCKED' -ForEach @(
+        @{ Name = '255 E3 to E1';                        Def = 'E3_TO_E1';             Rec = 'E3_TO_E1';               Skus = @('SPE_E3'); Pstn = $true;  Biz = $false; Mdo = $false; Never = $false }
+        @{ Name = '255 E3 to E1, MDO-netted Tier-2 claim'; Def = 'E3_TO_E1';           Rec = 'E3_TO_E1';               Skus = @('SPE_E3'); Pstn = $true;  Biz = $false; Mdo = $true;  Never = $false }
+        @{ Name = '255 E3 to E1, claim raised by 030';   Def = 'E3_TO_E1';             Rec = 'E3_TO_E1';               Skus = @('SPE_E3'); Pstn = $true;  Biz = $false; Mdo = $false; Never = $true }
+        @{ Name = '070 duplicate standalone Exchange';   Def = 'DUPLICATE';            Rec = 'DUPLICATE';              Skus = @('SPE_E3', 'EXCHANGESTANDARD'); Pstn = $true; Biz = $false; Mdo = $false; Never = $false }
+        @{ Name = '095 idle Visio add-on';               Def = 'INACTIVE_ADDON';       Rec = 'INACTIVE_ADDON';         Skus = @('SPE_E3', 'VISIOCLIENT'); Pstn = $true; Biz = $false; Mdo = $false; Never = $false }
+        @{ Name = '180 E5 voice swap';                   Def = 'E5_VOICE';             Rec = 'E5_VOICE';               Skus = @('SPE_E5'); Pstn = $true;  Biz = $false; Mdo = $false; Never = $false }
+        @{ Name = '105 calling-plan shelfware';          Def = 'TEAMS_PHONE';          Rec = 'CALLING_PLAN_SHELFWARE'; Skus = @('SPE_E3', 'MCOEV', 'MCOPSTN2'); Pstn = $true; Biz = $false; Mdo = $false; Never = $false }
+        @{ Name = '200 Entra ID P2 downgrade';           Def = 'ENTRA_P2_DOWNGRADE';   Rec = 'ENTRA_P2_DOWNGRADE';     Skus = @('SPE_E3', 'AAD_PREMIUM_P2'); Pstn = $true; Biz = $false; Mdo = $false; Never = $false }
+        @{ Name = '185 bundle consolidation';            Def = 'BUNDLE';               Rec = 'BUNDLE';                 Skus = @('ENTERPRISEPREMIUM', 'EMSPREMIUM', 'WIN10_VDA_E5'); Pstn = $true; Biz = $false; Mdo = $false; Never = $false }
+        @{ Name = '190 E1 to Business Basic';            Def = 'ARBITRAGE';            Rec = 'E1_TO_BASIC';            Skus = @('STANDARDPACK'); Pstn = $true; Biz = $true;  Mdo = $false; Never = $false }
+        @{ Name = '250 audio-conferencing swap';         Def = 'AUDIO_CONF_SHELFWARE'; Rec = 'AUDIO_CONF_SHELFWARE';   Skus = @('SPE_E5'); Pstn = $true;  Biz = $false; Mdo = $false; Never = $false }
+        @{ Name = '278 bundle opportunity';              Def = 'BUNDLE_OPPORTUNITY';   Rec = 'BUNDLE_OPPORTUNITY';     Skus = @('OFFICESUBSCRIPTION', 'EXCHANGESTANDARD'); Pstn = $true; Biz = $true; Mdo = $false; Never = $false }
+    ) {
+        $consumer = Get-SsScen $Def
+        $producer = if ($Never) { $script:ss030 } else { $script:ss040 }
+        $tenant = New-SsTenant -Pstn:$Pstn -Business:$Biz
+        $mkCtx = { New-SsCandCtx -Skus $Skus -Mdo:$Mdo -Never:$Never }
+
+        # (a) non-vacuity: the consumer really does fire on this seat, with money.
+        $alone = @(@(Invoke-Scenarios -Scenarios @($consumer) -Context (& $mkCtx) -TenantContext $tenant) | Where-Object { $_.Tag -eq $Rec })
+        $alone.Count | Should -Be 1 -Because "$Name has to fire on this seat, or its silence in the chain proves nothing"
+        $alone[0].Savings | Should -BeGreaterThan 0 -Because 'a Savings-0 card would make the withdrawal below a no-op'
+
+        # (b) the closure: the real producer claims the seat and the consumer stands down.
+        $chain = @(Invoke-Scenarios -Scenarios @($producer, $consumer) -Context (& $mkCtx) -TenantContext $tenant)
+        $cand = @($chain | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' })
+        $cand.Count | Should -Be 1 -Because 'non-vacuity on the producer half: the conversion claim must actually be raised'
+        $cand[0].Savings | Should -BeGreaterThan 0 -Because 'this seat takes a BOOKED conversion arm, so the claim carries euros of its own'
+        ($cand[0].Metadata -and $cand[0].Metadata.ContainsKey('ConversionBlocked')) | Should -BeFalse -Because 'a booked conversion is not a blocked one'
+        @($chain | Where-Object { $_.Tag -eq $Rec }) | Should -BeNullOrEmpty `
+            -Because 'converting the mailbox removes the licence this card would downgrade or swap -- both being Tier 2, OutputWriter sums them'
+
+        # (c) the discriminating control: a BLOCKED conversion keeps the licence, so the card
+        # comes back with the identical figure.
+        $ctl = @(@(Invoke-Scenarios -Scenarios @((New-SsBlockedStub), $consumer) -Context (& $mkCtx) -TenantContext $tenant) | Where-Object { $_.Tag -eq $Rec })
+        $ctl.Count | Should -Be 1 -Because 'the defer is stamp-aware, not blanket presence: a blocked conversion keeps the licence and this card is then the live alternative'
+        $ctl[0].Savings | Should -Be $alone[0].Savings -Because 'the control path must be untouched, figure included'
+    }
+
+    It 'THE HEDGED SHAPE (fix round): a conversion whose figure was WITHHELD keeps <Name> LIVE; a BOOKED one silences it; a BLOCKED one leaves it live' -ForEach @(
+        # One INLINE-term consumer, one SHARED-HELPER consumer, one more inline for breadth.
+        # MCOEV is what makes each seat telephony-bearing, which is what arms 040's hedge.
+        #
+        # NOT 105-TeamsPhone, though the brief named it: its CALLING_PLAN_SHELFWARE arm books
+        # only on authoritative getPstnCalls evidence, so on the very tenant that produces a
+        # hedge it emits no figure at all (measured: silent alone, silent chained, both
+        # states). There is no money there to protect, so the triple is unprovable for it and
+        # a test asserting it would be a guard that cannot fail. 105's inline term is pinned
+        # behaviourally by the BOOKED case in the main table above instead.
+        @{ Name = '255 E3 to E1 (inline term)';       Def = 'E3_TO_E1';           Rec = 'E3_TO_E1';           Skus = @('SPE_E3', 'MCOEV', 'MCOPSTN2') }
+        @{ Name = '095 idle add-on (shared helper)';  Def = 'INACTIVE_ADDON';     Rec = 'INACTIVE_ADDON';     Skus = @('SPE_E3', 'MCOEV', 'VISIOCLIENT') }
+        @{ Name = '200 Entra P2 downgrade (inline)';  Def = 'ENTRA_P2_DOWNGRADE'; Rec = 'ENTRA_P2_DOWNGRADE'; Skus = @('SPE_E3', 'MCOEV', 'AAD_PREMIUM_P2') }
+    ) {
+        # THE FINDING THIS ROUND EXISTS FOR, inverted from what shipped.
+        #
+        # 040 zeroes every card on a telephony-bearing licence when the PSTN log was never
+        # collected (no PstnData token, i.e. no CallRecords consent): the conversion cannot be
+        # costed, so the card books nothing and says so. Treating that as a claim silenced
+        # every money alternative on the seat and left the row at 0.00 with an empty savings
+        # breakdown -- across every telephony-bearing receive-only dormant mailbox on every
+        # such tenant.
+        #
+        # The E1 downgrade and the idle add-on reclaim are SAFE on exactly that shape: both
+        # keep the phone licence the hedge is about. And a hedged candidate books nothing, so
+        # there is nothing to double-count. Hence the class-(a) rule: a hedged prior is not a
+        # claim. The stamp-aware reading survives only where PR #249 decided it, 090 and 260,
+        # which ask for it with -IncludeHedged (pinned in tests/Helpers.Tests.ps1 and by
+        # their own PR #249 Describe above).
+        $consumer = Get-SsScen $Def
+        $tenantNoPstn = New-SsTenant          # NOT -Pstn: the hedge needs the evidence missing
+        $tenantPstn   = New-SsTenant -Pstn    # authoritative zero: 040 books the conversion
+        $rowSkus = $Skus
+        $mkCtx = { New-SsCandCtx -Skus $rowSkus }
+
+        # (a) non-vacuity: the consumer fires on this seat with money when nothing claims it.
+        $alone = @(@(Invoke-Scenarios -Scenarios @($consumer) -Context (& $mkCtx) -TenantContext $tenantNoPstn) | Where-Object { $_.Tag -eq $Rec })
+        $alone.Count | Should -Be 1 -Because "$Name has to fire on this seat, or the assertions below prove nothing"
+        $alone[0].Savings | Should -BeGreaterThan 0
+
+        # (b) HEDGED: the producer really is hedged -- and the consumer STAYS, with its figure.
+        $hedgedChain = @(Invoke-Scenarios -Scenarios @($script:ss040, $consumer) -Context (& $mkCtx) -TenantContext $tenantNoPstn)
+        $hcand = @($hedgedChain | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' })
+        $hcand.Count | Should -Be 1
+        $hcand[0].Savings | Should -Be 0 -Because 'the hedge withholds the figure'
+        $hcand[0].Tier | Should -Be 2 -Because 'a Savings-0 card at Tier 1 would be re-inflated to the full stack by OutputWriter'
+        ($hcand[0].Metadata -and $hcand[0].Metadata.ContainsKey('ConversionBlocked')) | Should -BeFalse -Because 'hedged is not blocked'
+        $hkept = @($hedgedChain | Where-Object { $_.Tag -eq $Rec })
+        $hkept.Count | Should -Be 1 -Because 'a conversion that books nothing claims nothing, and this remedy keeps the phone licence the hedge is about'
+        $hkept[0].Savings | Should -Be $alone[0].Savings -Because 'the figure must survive untouched, not merely the card'
+
+        # (c) BOOKED: the same seat with the call log collected -- now it IS a claim.
+        $bookedChain = @(Invoke-Scenarios -Scenarios @($script:ss040, $consumer) -Context (& $mkCtx) -TenantContext $tenantPstn)
+        $bcand = @($bookedChain | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' })
+        $bcand.Count | Should -Be 1
+        $bcand[0].Savings | Should -BeGreaterThan 0 -Because 'non-vacuity: the booked arm is what makes this half a claim'
+        @($bookedChain | Where-Object { $_.Tag -eq $Rec }) | Should -BeNullOrEmpty `
+            -Because 'a booked conversion removes the licence this card would downgrade or swap'
+
+        # (d) BLOCKED: the licence is kept, so the card is the live alternative.
+        $ctl = @(@(Invoke-Scenarios -Scenarios @((New-SsBlockedStub), $consumer) -Context (& $mkCtx) -TenantContext $tenantPstn) | Where-Object { $_.Tag -eq $Rec })
+        $ctl.Count | Should -Be 1
+        $ctl[0].Savings | Should -Be $alone[0].Savings
+    }
+
+    It 'R5: 256-ExoOnlyDowngrade takes the STAMP-aware reading too -- silent on a hedged conversion, live on a blocked one' {
+        # 256 was a bare ContainsKey until this round: presence-based, and it BOOKS money, so
+        # a hedged conversion silenced it. That happened to be the right OUTCOME for the
+        # wrong REASON, and the reason matters -- this scenario's swap moves the seat to a
+        # standalone Exchange plan, which STRIPS TEAMS. On a telephony-hedged seat (the
+        # account holds a phone licence and the call log was never collected) recommending a
+        # change that removes Teams while "is there a live phone line here" is unanswered is
+        # exactly the advice 090 must not give either. So it now asks for -IncludeHedged
+        # explicitly, joining 090 and 260 as the third and last opt-in.
+        $s256 = Get-SsScen 'EXO_ONLY_DOWNGRADE'
+        # Email-only is 256's own gate: UsesWeb/UsesMobile must be false or it stands down
+        # for a reason that has nothing to do with the conversion.
+        $mkCtx = {
+            $c = New-SsCandCtx -Skus @('SPE_E5', 'MCOEV')
+            $c.UsesWeb = $false; $c.UsesMobile = $false; $c.TeamsTotal = 0
+            $c
+        }
+
+        # (a) non-vacuity: 256 books on this seat when nothing has claimed it.
+        $alone = @(@(Invoke-Scenarios -Scenarios @($s256) -Context (& $mkCtx) -TenantContext (New-SsTenant)) | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+        $alone.Count | Should -Be 1
+        $alone[0].Savings | Should -BeGreaterThan 0
+
+        # (b) HEDGED -- and here, unlike 255/095/200, standing down is CORRECT.
+        $hedged = @(Invoke-Scenarios -Scenarios @($script:ss040, $s256) -Context (& $mkCtx) -TenantContext (New-SsTenant))
+        $hc = @($hedged | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' })
+        $hc.Count | Should -Be 1
+        $hc[0].Savings | Should -Be 0 -Because 'non-vacuity: the producer must really be hedged'
+        ($hc[0].Metadata -and $hc[0].Metadata.ContainsKey('ConversionBlocked')) | Should -BeFalse
+        @($hedged | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }) | Should -BeNullOrEmpty `
+            -Because 'the swap strips Teams, and the open telephony question is exactly what makes that unsafe'
+
+        # (c) BOOKED: silent for the ordinary same-seat reason.
+        $booked = @(Invoke-Scenarios -Scenarios @($script:ss040, $s256) -Context (& $mkCtx) -TenantContext (New-SsTenant -Pstn))
+        @($booked | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' -and $_.Savings -gt 0 }).Count | Should -Be 1
+        @($booked | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }) | Should -BeNullOrEmpty
+
+        # (d) BLOCKED: the licence is kept, so the swap is the live alternative again.
+        $ctl = @(@(Invoke-Scenarios -Scenarios @((New-SsBlockedStub), $s256) -Context (& $mkCtx) -TenantContext (New-SsTenant -Pstn)) | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+        $ctl.Count | Should -Be 1 -Because 'a blocked conversion keeps the licence, and the defer must still be able to fail'
+        $ctl[0].Savings | Should -Be $alone[0].Savings
+    }
+
+    It 'THE STAMP-AWARE PAIR keep PR #249s reading: 090 stands down on a HEDGED conversion where 255 does not' {
+        # 090's no-Teams swap is the one remedy that genuinely conflicts with an open
+        # telephony question, so it opts in with -IncludeHedged. This It is the behavioural
+        # counterpart to the source pin in tests/Helpers.Tests.ps1: same seat, same hedged
+        # producer, opposite outcomes for the two readings.
+        $tenantNoPstn = New-SsTenant
+        $mkCtx = { New-SsCandCtx -Skus @('SPE_E3', 'MCOEV', 'MCOPSTN2') }
+        $s090 = Get-SsScen 'TEAMS_UNBUNDLING'
+
+        $alone = @(@(Invoke-Scenarios -Scenarios @($s090) -Context (& $mkCtx) -TenantContext $tenantNoPstn) | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
+        $alone.Count | Should -Be 1 -Because 'non-vacuity: 090 fires on this seat unclaimed'
+
+        $chain = @(Invoke-Scenarios -Scenarios @($script:ss040, $s090) -Context (& $mkCtx) -TenantContext $tenantNoPstn)
+        @($chain | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' -and $_.Savings -eq 0 }).Count | Should -Be 1
+        @($chain | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }) | Should -BeNullOrEmpty `
+            -Because '090 keeps the stamp-aware reading: a no-Teams swap cannot be offered while "is there a live phone line here" is open'
+
+        # And the contrast, on the identical seat: 255 stays live under the default reading.
+        $chain255 = @(Invoke-Scenarios -Scenarios @($script:ss040, (Get-SsScen 'E3_TO_E1')) -Context (& $mkCtx) -TenantContext $tenantNoPstn)
+        @($chain255 | Where-Object { $_.Tag -eq 'E3_TO_E1' }).Count | Should -Be 1 `
+            -Because 'the two readings must diverge here, or -IncludeHedged is decoration'
+    }
+
+    It 'F2: a HEDGED conversion leaves 110s compliance figure alone; a BOOKED one zeroes it with the disclosure' {
+        # 110-ComplianceGaps reads Test-AnyFullRemovalClaimed, so it inherited the defect: a
+        # hedged candidate zeroed a real Conditional Access gap cost (EUR 76.92/yr on a
+        # standalone Exchange seat) and appended a disclosure about a reclaim that books
+        # nothing. Fixed by the savings-aware default, pinned here in both directions.
+        $s110 = Get-SsScen 'COMPLIANCE_GAP'
+        # Standalone Exchange carries no Entra ID P1, so the CA gap is real; MCOEV arms the hedge.
+        $mkCtx = {
+            $c = New-SsCandCtx -Skus @('EXCHANGESTANDARD', 'MCOEV')
+            $c.CaPolicies = 'Require MFA for all users'
+            $c.MatchedScopedCaPolicy = $true
+            $c
+        }
+        $alone = @(@(Invoke-Scenarios -Scenarios @($s110) -Context (& $mkCtx) -TenantContext (New-SsTenant) ) | Where-Object { $_.Tag -eq 'CA_COMPLIANCE' })
+        $alone.Count | Should -Be 1 -Because 'non-vacuity: the CA gap must be real on this seat'
+        $alone[0].ComplianceCost | Should -BeGreaterThan 0
+
+        $hedged = @(@(Invoke-Scenarios -Scenarios @($script:ss040, $s110) -Context (& $mkCtx) -TenantContext (New-SsTenant)) | Where-Object { $_.Tag -eq 'CA_COMPLIANCE' })
+        $hedged.Count | Should -Be 1
+        $hedged[0].ComplianceCost | Should -Be $alone[0].ComplianceCost -Because 'nothing was reclaimed, so the entitlement this seat needs is still a real cost'
+        $hedged[0].Text | Should -Not -Match 'no compliance cost is booked here'
+
+        $booked = @(@(Invoke-Scenarios -Scenarios @($script:ss040, $s110) -Context (& $mkCtx) -TenantContext (New-SsTenant -Pstn)) | Where-Object { $_.Tag -eq 'CA_COMPLIANCE' })
+        $booked.Count | Should -Be 1
+        $booked[0].ComplianceCost | Should -Be 0 -Because 'the seat is being unlicensed, and 110s own rule is that pricing a purchase for it is not realistic'
+        $booked[0].Text | Should -Match 'no compliance cost is booked here'
+    }
+}
+
+Describe 'Same-seat sweep 2026-09-03 -- 020s shared-mailbox removal silences the add-on and swap cards on the same seat' {
+    BeforeAll {
+        function script:Get-SsbScen {
+            param([Parameter(Mandatory)][string]$DefTag)
+            $s = $script:allScenarios | Where-Object { $_.Tag -eq $DefTag }
+            $s | Should -Not -BeNullOrEmpty -Because "non-vacuity: the $DefTag scenario has to load"
+            return $s
+        }
+        $script:ssb020 = Get-SsbScen 'SHARED_MAILBOX'
+
+        function script:New-SsbTenant {
+            $t = New-AuthoritativePstnTenant
+            $t.ExoConnected = $true
+            $t.CaDataLoaded = $true
+            $t.ManagedDevicesLoaded = $true
+            $t.ComplianceData = @{}
+            $t.TenantFamily = 'Enterprise'
+            return $t
+        }
+
+        # An enabled shared mailbox with no hold, no archive and a mailbox under the 50 GB
+        # unlicensed cap -- 020's safe-removal arm. -Mdo selects its MDO-netted Tier-2 arm,
+        # -Oversize (60 GB, above 020:114's -ge 51200 retain gate) selects SHARED_MAILBOX_RETAIN,
+        # which books 0 and KEEPS the licence: the discriminating control.
+        function script:New-SsbCtx {
+            param([string[]]$Skus, [switch]$Mdo, [switch]$Oversize)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $Skus
+            $m = [decimal]0
+            foreach ($s in $Skus) { $m += [decimal](Get-SkuMonthlyPrice $s) }
+            $ctx.MonthlyCost = $m
+            $ctx.AnnualCost = [math]::Round($m * 12, 2)
+            $ctx.LicenseFriendly = ($Skus -join '+')
+            $ctx = Set-CtxEffectiveFromRows -Ctx $ctx
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxType = 'SharedMailbox'
+            $ctx.MailboxLocation = 'Cloud'
+            $ctx.LastSignIn = ''
+            $ctx.DaysSinceSignIn = ''
+            $ctx.EmailReceive = 300
+            $ctx.EmailTotal = 300
+            $ctx.HasAnyActivity = $true
+            $ctx.MailboxSizeMB = if ($Oversize) { 60000 } else { 1500 }
+            $ctx.IsLitigationHold = $false
+            $ctx.HasArchiveMailbox = $false
+            $ctx.ArchiveStatus = 'None'
+            $ctx.ForwardingTarget = ''
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            if ($Mdo) { $ctx.MdoCoverageNonBuiltIn = $true; $ctx.MdoPolicyCoverage = 'Standard Preset' }
+            return $ctx
+        }
+    }
+
+    It 'THE CLASS: <Name> stands down beside a booked shared-mailbox removal, and comes back on a RETAINED mailbox' -ForEach @(
+        @{ Name = '095 idle Visio add-on';       Def = 'INACTIVE_ADDON';     Rec = 'INACTIVE_ADDON';     Skus = @('SPE_E3', 'VISIOCLIENT'); Mdo = $false }
+        @{ Name = '095 idle add-on, MDO-netted'; Def = 'INACTIVE_ADDON';     Rec = 'INACTIVE_ADDON';     Skus = @('SPE_E3', 'VISIOCLIENT'); Mdo = $true }
+        @{ Name = '180 E5 voice swap';           Def = 'E5_VOICE';           Rec = 'E5_VOICE';           Skus = @('SPE_E5'); Mdo = $false }
+        @{ Name = '200 Entra ID P2 downgrade';   Def = 'ENTRA_P2_DOWNGRADE'; Rec = 'ENTRA_P2_DOWNGRADE'; Skus = @('SPE_E3', 'AAD_PREMIUM_P2'); Mdo = $false }
+        @{ Name = '230 redundant Defender add-on'; Def = 'DEFENDER_OVERLAP'; Rec = 'DEFENDER_OVERLAP';   Skus = @('SPE_E5', 'MDATP_XPLAT'); Mdo = $false }
+        @{ Name = '232 Intune Suite overlap';      Def = 'ENTRA_SUITE_OVERLAP'; Rec = 'INTUNE_SUITE_OVERLAP'; Skus = @('SPE_E5', 'INTUNE_SUITE'); Mdo = $false }
+        @{ Name = '232 Entra bundle consolidation';Def = 'ENTRA_SUITE_OVERLAP'; Rec = 'ENTRA_BUNDLE';      Skus = @('SPE_E3', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE'); Mdo = $false }
+        @{ Name = '240 redundant Power BI Pro';    Def = 'PBI_PRO_WASTE';   Rec = 'PBI_PRO_WASTE';     Skus = @('SPE_E5', 'POWER_BI_PRO'); Mdo = $false }
+    ) {
+        $consumer = Get-SsbScen $Def
+        $tenant = New-SsbTenant
+
+        # (a) non-vacuity.
+        $alone = @(@(Invoke-Scenarios -Scenarios @($consumer) -Context (New-SsbCtx -Skus $Skus -Mdo:$Mdo) -TenantContext $tenant) | Where-Object { $_.Tag -eq $Rec })
+        $alone.Count | Should -Be 1 -Because "$Name has to fire on this shared mailbox, or its silence proves nothing"
+        $alone[0].Savings | Should -BeGreaterThan 0
+
+        # (b) the closure.
+        $chain = @(Invoke-Scenarios -Scenarios @($script:ssb020, $consumer) -Context (New-SsbCtx -Skus $Skus -Mdo:$Mdo) -TenantContext $tenant)
+        $claim = @($chain | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' })
+        $claim.Count | Should -Be 1 -Because 'non-vacuity on the producer half'
+        $claim[0].Savings | Should -BeGreaterThan 0 -Because 'both of 020s removal arms book euros -- Tier 1 on the whole stack, Tier 2 netted of MDO P1'
+        @($chain | Where-Object { $_.Tag -eq $Rec }) | Should -BeNullOrEmpty `
+            -Because 'the licence carrying this add-on or entitlement is inside the figure 020 already books'
+
+        # (c) the discriminating control: an oversize mailbox takes 020's RETAIN arm, which
+        # books 0 and keeps the licence -- and an idle add-on on a retained mailbox is still
+        # independently reclaimable (026's PR #105 rule).
+        $ctlChain = @(Invoke-Scenarios -Scenarios @($script:ssb020, $consumer) -Context (New-SsbCtx -Skus $Skus -Mdo:$Mdo -Oversize) -TenantContext $tenant)
+        $retain = @($ctlChain | Where-Object { $_.Tag -like 'SHARED_MAILBOX*' })
+        $retain.Count | Should -Be 1
+        $retain[0].Tag | Should -Be 'SHARED_MAILBOX_RETAIN' -Because 'the control has to be a RETAIN, not a differently-priced removal'
+        $retain[0].Savings | Should -Be 0 -Because 'a retained licence books nothing, which is exactly why it is not a claim'
+        $ctl = @($ctlChain | Where-Object { $_.Tag -eq $Rec })
+        $ctl.Count | Should -Be 1 -Because 'the defer is savings-aware: SHARED_MAILBOX_RETAIN keeps the licence and this card stays live'
+        $ctl[0].Savings | Should -Be $alone[0].Savings
+    }
+}
+
+Describe 'Same-seat sweep 2026-09-03 -- 125-GuestReview owns the licensed guest, and the scenarios after it defer to a booked reclaim' {
+    BeforeAll {
+        function script:Get-SsgScen {
+            param([Parameter(Mandatory)][string]$DefTag)
+            $s = $script:allScenarios | Where-Object { $_.Tag -eq $DefTag }
+            $s | Should -Not -BeNullOrEmpty -Because "non-vacuity: the $DefTag scenario has to load"
+            return $s
+        }
+        $script:ssg125 = Get-SsgScen 'GUEST_REVIEW'
+        $script:ssg050 = Get-SsgScen 'NO_ACTIVITY'
+        $script:ssg080 = Get-SsgScen 'FRONTLINE'
+        $script:ssg080.Priority | Should -BeLessThan $script:ssg125.Priority -Because '080 runs BEFORE 125, which is why 125 can net it -- the composition this sweep must not touch'
+
+        function script:New-SsgTenant {
+            param([switch]$Business)
+            $t = New-AuthoritativePstnTenant
+            $t.ExoConnected = $true
+            $t.CaDataLoaded = $true
+            $t.ManagedDevicesLoaded = $true
+            $t.ComplianceData = @{}
+            $t.TenantFamily = if ($Business) { 'Business' } else { 'Enterprise' }
+            $t.E1ToBasicEligible = $true
+            $t.E3ToBpEligible = $true
+            $t.AppsEntToBizEligible = $true
+            $t.BusinessFamilyConsumed = 0
+            return $t
+        }
+
+        function script:New-SsgCtx {
+            param([string[]]$Skus, [switch]$Active)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $Skus
+            $m = [decimal]0
+            foreach ($s in $Skus) { $m += [decimal](Get-SkuMonthlyPrice $s) }
+            $ctx.MonthlyCost = $m
+            $ctx.AnnualCost = [math]::Round($m * 12, 2)
+            $ctx.LicenseFriendly = ($Skus -join '+')
+            $ctx = Set-CtxEffectiveFromRows -Ctx $ctx
+            $ctx.IsGuest = $true
+            $ctx.UserType = 'Guest'
+            $ctx.IsGuestWithLicense = $true
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.MailboxLocation = 'Cloud'
+            $ctx.MailboxSizeMB = 1500
+            $ctx.ForwardingTarget = ''
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            if ($Active) {
+                $ctx.EmailSend = 20; $ctx.EmailReceive = 200; $ctx.EmailTotal = 220
+                $ctx.SPTotal = 40; $ctx.HasAnyActivity = $true; $ctx.UsesWeb = $true
+            }
+            return $ctx
+        }
+
+        # 125's own Savings-0 arms (free SKU, unpriced dependency) are what make these defers
+        # savings-aware rather than presence-based. A stand-in produces that shape without
+        # also changing the seat under test -- 125's unpriced-dependency arm needs a cloned
+        # price table to reach.
+        function script:New-SsgReviewStub {
+            @{
+                Tag = 'GUEST_REVIEW'; Category = 'Stub'; Tier = 2; Confidence = 'Review'; Priority = 125; DependsOn = @()
+                Evaluate = {
+                    param($ctx, $pr, $tenant)
+                    $r = [Recommendation]::new()
+                    $r.Tag = 'GUEST_REVIEW'; $r.Text = 'review-only stand-in'; $r.Savings = 0; $r.Tier = 2; $r.Confidence = 'Review'
+                    return $r
+                }
+            }
+        }
+    }
+
+    It 'THE HAND-OFF: on a licensed inactive guest 050 stands down and 125 books the seat; the identical MEMBER seat keeps 050s card' {
+        $tenant = New-SsgTenant
+        $guest = New-SsgCtx -Skus @('SPE_E3')
+        $results = @(Invoke-Scenarios -Scenarios @($script:ssg050, $script:ssg125) -Context $guest -TenantContext $tenant)
+        @($results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }) | Should -BeNullOrEmpty `
+            -Because '050 right-sized a licence 125 says the guest should not hold at all, and its hatch REPLACES the row total, so the weaker claim won the row'
+        $g = @($results | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+        $g.Count | Should -Be 1
+        $g[0].Savings | Should -BeGreaterThan 0 -Because 'the seat is claimed by 125 instead -- the money moves, it does not vanish'
+
+        # The control: only IsGuest changes.
+        $member = New-SsgCtx -Skus @('SPE_E3')
+        $member.IsGuest = $false
+        $member.UserType = 'Member'
+        $member.IsGuestWithLicense = $false
+        $memberResults = @(Invoke-Scenarios -Scenarios @($script:ssg050, $script:ssg125) -Context $member -TenantContext $tenant)
+        $na = @($memberResults | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+        $na.Count | Should -Be 1 -Because 'the gate is about guests only -- a member with the same zero activity keeps this assessment'
+        @($memberResults | Where-Object { $_.Tag -eq 'GUEST_REVIEW' }) | Should -BeNullOrEmpty
+    }
+
+    It 'THE CLOUD PC ON A GUEST: 150 stands down beside a booked reclaim, and comes back beside a Review/0 one' {
+        # 150 needs a Cloud PC on the seat and a usage report to read, so it has its own
+        # fixture rather than joining the table below. It matters MORE than the others here:
+        # the sweep also stopped 050 assessing guests, so the released-seat hand-off 150 reads
+        # no longer exists on a guest -- without a defer of its own the Cloud PC figure would
+        # sit beside 125's whole-stack reclaim with nothing netting it.
+        $s150 = Get-SsgScen 'CLOUD_PC'
+        $script:ssg125.Priority | Should -BeLessThan $s150.Priority -Because '125 runs first, which is why 150 has to honour the claim rather than be netted by it'
+        $cpcTags = @('CPC_DORMANT', 'CPC_NEVER_SIGNED_IN', 'CPC_LOW_USAGE')
+
+        $t = New-SsgTenant
+        $t.CloudPcUsageLoaded = $true
+        $t.LkpCloudPcUsageHours = @{ 'testuser@contoso.com' = [decimal]0 }
+        $t.LkpCloudPcDaysSinceSignIn = @{ 'testuser@contoso.com' = 399 }
+
+        $mkCtx = {
+            $c = New-SsgCtx -Skus @('SPB', 'CPC_E_2C_8GB_128GB')
+            # 150's prerequisite leg reads these three; supplied so the only thing 150 has to
+            # say about this seat is the utilization assessment.
+            [void]$c.EffectiveSkuSet.Add('INTUNE_A')
+            [void]$c.EffectiveSkuSet.Add('AAD_PREMIUM')
+            [void]$c.EffectiveSkuSet.Add('WIN10_PRO_ENT_SUB')
+            $c.HasCpcEnterprise = $true
+            $c.CpcDaysSinceSignIn = 399
+            $c.DaysSinceSignIn = [int]15
+            $c
+        }
+
+        $alone = @(@(Invoke-Scenarios -Scenarios @($s150) -Context (& $mkCtx) -TenantContext $t) | Where-Object { $_.Tag -in $cpcTags })
+        $alone.Count | Should -Be 1 -Because 'non-vacuity: the idle Cloud PC must actually produce a card'
+        $alone[0].Savings | Should -BeGreaterThan 0
+
+        $chain = @(Invoke-Scenarios -Scenarios @($script:ssg125, $s150) -Context (& $mkCtx) -TenantContext $t)
+        $claim = @($chain | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+        $claim.Count | Should -Be 1
+        $claim[0].Savings | Should -BeGreaterThan $alone[0].Savings -Because 'the whole stack 125 books already contains the Cloud PC licence'
+        @($chain | Where-Object { $_.Tag -in $cpcTags }) | Should -BeNullOrEmpty
+
+        $ctl = @(@(Invoke-Scenarios -Scenarios @((New-SsgReviewStub), $s150) -Context (& $mkCtx) -TenantContext $t) | Where-Object { $_.Tag -in $cpcTags })
+        $ctl.Count | Should -Be 1 -Because 'savings-aware: a Review/0 guest card claims nothing, so the Cloud PC assessment stands'
+        $ctl[0].Savings | Should -Be $alone[0].Savings
+    }
+
+    It 'THE CLASS: <Name> stands down beside a BOOKED guest reclaim, fires alone on the same seat, and fires again beside a Review/0 one' -ForEach @(
+        @{ Name = '145 Business Standard downgrade'; Def = 'BIZ_DOWNGRADE';        Rec = 'BIZ_DOWNGRADE';        Skus = @('O365_BUSINESS_PREMIUM'); Biz = $false; Active = $true }
+        @{ Name = '190 Apps arbitrage';              Def = 'ARBITRAGE';            Rec = 'APPS_ARBITRAGE';       Skus = @('OFFICESUBSCRIPTION'); Biz = $true;  Active = $true }
+        @{ Name = '190 E1 to Business Basic';        Def = 'ARBITRAGE';            Rec = 'E1_TO_BASIC';          Skus = @('STANDARDPACK'); Biz = $true;  Active = $true }
+        @{ Name = '200 Entra ID P2 downgrade';       Def = 'ENTRA_P2_DOWNGRADE';   Rec = 'ENTRA_P2_DOWNGRADE';   Skus = @('SPE_E3', 'AAD_PREMIUM_P2'); Biz = $false; Active = $true }
+        @{ Name = '210 redundant archive add-on';    Def = 'ARCHIVE_WASTE';        Rec = 'REDUNDANT_ARCHIVE';    Skus = @('SPE_E3', 'EXCHANGEARCHIVE_ADDON'); Biz = $false; Active = $false }
+        @{ Name = '255 E3 to E1';                    Def = 'E3_TO_E1';             Rec = 'E3_TO_E1';             Skus = @('SPE_E3'); Biz = $false; Active = $false }
+        @{ Name = '260 Business Premium downgrade';  Def = 'BIZ_PREMIUM_WASTE';    Rec = 'BIZ_PREMIUM_WASTE';    Skus = @('SPB'); Biz = $false; Active = $false }
+        @{ Name = '265 F3 to F1';                    Def = 'F3_TO_F1';             Rec = 'F3_TO_F1';             Skus = @('SPE_F1'); Biz = $false; Active = $false }
+        @{ Name = '180 E5 voice swap';               Def = 'E5_VOICE';             Rec = 'E5_VOICE';             Skus = @('SPE_E5'); Biz = $false; Active = $false }
+        @{ Name = '250 audio-conferencing swap';     Def = 'AUDIO_CONF_SHELFWARE'; Rec = 'AUDIO_CONF_SHELFWARE'; Skus = @('SPE_E5'); Biz = $false; Active = $false }
+        @{ Name = '278 bundle opportunity';          Def = 'BUNDLE_OPPORTUNITY';   Rec = 'BUNDLE_OPPORTUNITY';   Skus = @('OFFICESUBSCRIPTION', 'EXCHANGESTANDARD'); Biz = $true; Active = $false }
+        @{ Name = '275 standalone Exchange shelfware'; Def = 'EXO_SHELFWARE';       Rec = 'EXO_SHELFWARE';        Skus = @('EXCHANGEENTERPRISE'); Biz = $false; Active = $false }
+        # Active = $true is load-bearing since the R9 gate: 205 now requires real email
+        # use, and a zero-email seat belongs to 275 instead.
+        @{ Name = '205 Exchange Kiosk downgrade';     Def = 'EXO_KIOSK';            Rec = 'EXO_KIOSK';            Skus = @('OFFICESUBSCRIPTION', 'EXCHANGESTANDARD'); Biz = $false; Active = $true }
+        @{ Name = '232 Intune Suite overlap';         Def = 'ENTRA_SUITE_OVERLAP';  Rec = 'INTUNE_SUITE_OVERLAP'; Skus = @('SPE_E5', 'INTUNE_SUITE'); Biz = $false; Active = $false }
+        @{ Name = '232 Entra bundle consolidation';   Def = 'ENTRA_SUITE_OVERLAP';  Rec = 'ENTRA_BUNDLE';         Skus = @('SPE_E3', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE'); Biz = $false; Active = $true }
+    ) {
+        $consumer = Get-SsgScen $Def
+        $tenant = New-SsgTenant -Business:$Biz
+        $mkCtx = { New-SsgCtx -Skus $Skus -Active:$Active }
+
+        # (a) non-vacuity.
+        $alone = @(@(Invoke-Scenarios -Scenarios @($consumer) -Context (& $mkCtx) -TenantContext $tenant) | Where-Object { $_.Tag -eq $Rec })
+        $alone.Count | Should -Be 1 -Because "$Name has to fire on this guest seat, or its silence proves nothing"
+        $alone[0].Savings | Should -BeGreaterThan 0
+
+        # (b) the closure. 125 runs at Priority 125, BEFORE every consumer in this table, so
+        # it can neither net their claims via Get-PriorClaimedSkus (they do not exist yet when
+        # it runs) nor defer to a tag of theirs -- the defer has to sit on the consumer.
+        $chain = @(Invoke-Scenarios -Scenarios @($script:ssg125, $consumer) -Context (& $mkCtx) -TenantContext $tenant)
+        $claim = @($chain | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+        $claim.Count | Should -Be 1 -Because 'non-vacuity on the producer half'
+        $claim[0].Savings | Should -BeGreaterThan 0
+        $script:ssg125.Priority | Should -BeLessThan (Get-SsgScen $Def).Priority -Because 'a defer whose producer runs LATER can never fire -- this table is the after-125 set'
+        @($chain | Where-Object { $_.Tag -eq $Rec }) | Should -BeNullOrEmpty `
+            -Because 'a downgrade of a licence 125 says the guest should not hold is void advice, and both cards being Tier 2 means OutputWriter sums them'
+
+        # (c) the discriminating control: 125 at Savings 0 is a review, not a claim.
+        $ctl = @(@(Invoke-Scenarios -Scenarios @((New-SsgReviewStub), $consumer) -Context (& $mkCtx) -TenantContext $tenant) | Where-Object { $_.Tag -eq $Rec })
+        $ctl.Count | Should -Be 1 -Because 'the defer is savings-aware: 125s free-SKU and unpriced-dependency arms book nothing, and there this card stands'
+        $ctl[0].Savings | Should -Be $alone[0].Savings
+    }
+
+    It 'F7: 125s whole-stack arms warn about data at purge risk -- the warning 050 used to carry for guests' {
+        # 050-NoActivity emits a Savings-0 COLD_STORAGE sibling whose whole job is "this
+        # account holds data that dies with the licence". Handing licensed guests to 125 took
+        # that warning away with it, and losing a data-loss warning is not an acceptable side
+        # effect of moving a money finding. 125's two WHOLE-STACK arms now carry it.
+        #
+        # The netted arm deliberately does NOT: it keeps a cheaper licence on the seat, so the
+        # mailbox and OneDrive are not at purge risk there and the warning would be false.
+        $tenant = New-SsgTenant
+
+        # The no-dependency arm: no mailbox, no CA, no MDO -> 125 reclaims the whole stack.
+        $mkNoDep = {
+            $c = New-SsgCtx -Skus @('SPE_E3')
+            $c.MailboxType = ''
+            $c.ODStorageMB = 60000
+            $c
+        }
+        $r = @(@(Invoke-Scenarios -Scenarios @($script:ssg125) -Context (& $mkNoDep) -TenantContext $tenant) | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+        $r.Count | Should -Be 1
+        $r[0].Tier | Should -Be 1 -Because 'non-vacuity: this has to be a whole-stack arm, not the netted one'
+        $r[0].Savings | Should -BeGreaterThan 0
+        $r[0].Text | Should -Match 'IMPORTANT: this account has data' -Because 'the OneDrive dies with the licence and the card has to say so'
+        $r[0].Text | Should -Match 'OneDrive: 58\.6 GB'
+        $r[0].Text | Should -Match ([regex]::Escape((Get-UnlicensedOneDriveRetentionFact))) -Because 'the retention deadlines come from the shared fact, not a private copy'
+
+        # It renders as its OWN callout, not glued onto the previous bullet (the PR #107 class).
+        $sentences = @(& $script:atxSentences $r[0].Text)
+        $note = @($sentences | Where-Object { $_ -match 'IMPORTANT: this account has data' })
+        $note.Count | Should -Be 1 -Because 'one sentence, its own rendered block'
+        $note[0] | Should -Match $script:atxCalloutLead -Because 'IMPORTANT: makes the renderer eject it as a callout'
+        $note[0] | Should -Match '^[A-Z0-9]' -Because 'a lowercase initial is silently glued onto the previous bullet'
+        $note[0].TrimEnd() | Should -Match '\.$'
+
+        # A mailbox as well as OneDrive: both stores named.
+        $mkBoth = {
+            $c = & $mkNoDep
+            $c.MailboxSizeMB = 8000
+            $c
+        }
+        $rBoth = @(@(Invoke-Scenarios -Scenarios @($script:ssg125) -Context (& $mkBoth) -TenantContext $tenant) | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+        $rBoth[0].Text | Should -Match 'mailbox: 7\.8 GB, OneDrive: 58\.6 GB'
+
+        # The covered-outright arm: a dependency exists but is already held, so the whole
+        # stack still goes. Same warning.
+        $mkCovered = {
+            $c = New-SsgCtx -Skus @('SPE_E3')
+            $c.MailboxType = ''
+            $c.ODStorageMB = 60000
+            $c.CaPolicies = 'Require MFA for all users'
+            $c.MatchedScopedCaPolicy = $true
+            $c.Capabilities = @{ EntraIdTier = 'P1'; MdoP1 = $true }
+            $c
+        }
+        $rCov = @(@(Invoke-Scenarios -Scenarios @($script:ssg125) -Context (& $mkCovered) -TenantContext $tenant) | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+        $rCov.Count | Should -Be 1
+        $rCov[0].Tier | Should -Be 1 -Because 'non-vacuity: the covered-outright arm is the second whole-stack arm'
+        $rCov[0].Text | Should -Match 'IMPORTANT: this account has data'
+
+        # THE CONTROL: no data on the seat, no warning -- so the note cannot be unconditional.
+        $mkNoData = {
+            $c = New-SsgCtx -Skus @('SPE_E3')
+            $c.MailboxType = ''
+            $c.ODStorageMB = 0
+            $c.MailboxSizeMB = 0
+            $c
+        }
+        $rNone = @(@(Invoke-Scenarios -Scenarios @($script:ssg125) -Context (& $mkNoData) -TenantContext $tenant) | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+        $rNone.Count | Should -Be 1
+        $rNone[0].Tier | Should -Be 1
+        $rNone[0].Text | Should -Not -Match 'IMPORTANT: this account has data'
+
+        # And the netted arm keeps a licence, so it must NOT carry the warning.
+        $mkNetted = {
+            $c = New-SsgCtx -Skus @('SPE_E3')
+            $c.MailboxType = 'UserMailbox'
+            $c.MailboxSizeMB = 8000
+            $c.ODStorageMB = 60000
+            $c
+        }
+        $rNet = @(@(Invoke-Scenarios -Scenarios @($script:ssg125) -Context (& $mkNetted) -TenantContext $tenant) | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+        $rNet.Count | Should -Be 1
+        $rNet[0].Tier | Should -Be 2 -Because 'non-vacuity: this is the netted arm, which keeps a cheaper licence'
+        $rNet[0].Text | Should -Not -Match 'IMPORTANT: this account has data' `
+            -Because 'the seat keeps a licence there, so the data is not at purge risk and the warning would be false'
+    }
+
+    It 'R9: a zero-email standalone Exchange seat is 275s, not 205s -- the two no longer price the same plan' {
+        # THE ESCALATED PAIR, fixed at the root. 275 removes the plan (42.00, Tier 1) and 205
+        # downgrades the same plan to Kiosk (21.24): 63.24 of slices against a 42.00 licence,
+        # with the two cards contradicting each other. Neither a defer in 205 (it runs FIRST,
+        # so it cannot see 275's claim) nor one in 275 (it would retire the STRONGER card)
+        # was available. 205's premise was simply false on a zero-email mailbox: that is not
+        # OWA-only usage, it is no usage.
+        #
+        # The seat needs some NON-email activity, or 050-NoActivity claims it first and both
+        # cards stand down for an unrelated reason.
+        $s205 = Get-SsgScen 'EXO_KIOSK'
+        $s275 = Get-SsgScen 'EXO_SHELFWARE'
+        $tenant = New-SsgTenant
+        $mkZero = {
+            $c = New-SsgCtx -Skus @('EXCHANGESTANDARD')
+            $c.IsGuest = $false; $c.UserType = 'Member'; $c.IsGuestWithLicense = $false
+            $c.HasExchangeEntitlement = $true
+            $c.TeamsTotal = 50; $c.HasAnyActivity = $true; $c.UsesWeb = $true
+            $c.EmailTotal = 0; $c.EmailSend = 0; $c.EmailReceive = 0; $c.EmailRead = 0
+            $c
+        }
+        $results = @(Invoke-Scenarios -Scenarios @($s205, $s275) -Context (& $mkZero) -TenantContext $tenant)
+        @($results | Where-Object { $_.Tag -eq 'EXO_KIOSK' }) | Should -BeNullOrEmpty `
+            -Because 'a mailbox with no measured email at all is not an OWA-only user, and 275 owns that seat'
+        $shelf = @($results | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' })
+        $shelf.Count | Should -Be 1 -Because 'non-vacuity: the stronger card must still be there'
+        $shelf[0].Tier | Should -Be 1
+        $shelf[0].Savings | Should -Be ([math]::Round(([decimal](Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2)) `
+            -Because 'the whole plan is reclaimed, and the row total is unchanged by this fix (Tier-1 supersede)'
+
+        # THE CONTROL: one mail read is real OWA usage, and 205 fires exactly as before.
+        $mkRead = { $c = & $mkZero; $c.EmailRead = 5; $c }
+        $ctl = @(Invoke-Scenarios -Scenarios @($s205) -Context (& $mkRead) -TenantContext $tenant)
+        $kiosk = @($ctl | Where-Object { $_.Tag -eq 'EXO_KIOSK' })
+        $kiosk.Count | Should -Be 1 -Because 'the gate is about zero email, not about this scenario'
+        $kiosk[0].Savings | Should -Be ([math]::Round((([decimal](Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) - ([decimal](Get-SkuMonthlyPrice 'EXCHANGEDESKLESS'))) * 12, 2))
+
+        # EmailTotal alone is enough too -- the gate reads sends/receives OR reads, because
+        # EmailTotal deliberately excludes reads.
+        $mkSend = { $c = & $mkZero; $c.EmailTotal = 10; $c.EmailSend = 10; $c }
+        @(@(Invoke-Scenarios -Scenarios @($s205) -Context (& $mkSend) -TenantContext $tenant) | Where-Object { $_.Tag -eq 'EXO_KIOSK' }).Count | Should -Be 1
+    }
+
+    It 'R6: 125s data-at-risk builder is byte-identical to 040s, so the third copy cannot drift' {
+        # 040:165-176, 050 and now 125 each build this note. No extraction (the three sit in
+        # different scenario scopes with different surrounding state), so the S2/FU-R2 twin
+        # guard applies instead: the arithmetic, thresholds and shared retention fact must
+        # stay literally equal to 040's, variable names aside.
+        $src040 = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\040-Dormant.ps1" -Raw
+        $src125 = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\125-GuestReview.ps1" -Raw
+        $src040 | Should -Not -BeNullOrEmpty -Because 'non-vacuity: a scan that read nothing would pass while proving nothing'
+
+        # Normalise only the variable names the two copies differ in, then compare the block.
+        $norm = {
+            param([string]$Text)
+            ($Text -replace 'guestHasMbData', 'hasMbBackupData' `
+                   -replace 'guestHasOdData', 'hasOdBackupData' `
+                   -replace 'guestDataParts', 'backupParts' `
+                   -replace 'guestOdSuffix', 'odSuffix' `
+                   -replace 'guestDataAtRiskNote', 'dataBackupNote')
+        }
+        # The tail is anchored on the builder's CLOSING braces, not on the end of the
+        # IMPORTANT line: a `[^\r\n]*` tail stopped at that line's end, so drift appended
+        # after it -- another clause, a second sentence, a changed suffix variable -- sat
+        # outside the compared region entirely.
+        $rx = '(?s)\$hasMbBackupData = .*?\$dataBackupNote = " IMPORTANT: this account has data.*?\n\s*\}\s*\n\s*\}'
+        $m040 = [regex]::Match((& $norm $src040), $rx)
+        $m125 = [regex]::Match((& $norm $src125), $rx)
+        $m040.Success | Should -BeTrue -Because 'the 040 block must be found, or this guard is vacuous'
+        $m125.Success | Should -BeTrue -Because 'and so must 125s'
+        # LENGTH FLOOR on both sides. The pattern is lazy, so a future edit that moved a
+        # closing brace could truncate BOTH matches to the same short prefix and the
+        # equality below would still pass while comparing almost nothing.
+        $m040.Length | Should -BeGreaterThan 900 -Because 'a truncated match would make the comparison below vacuous'
+        $m125.Length | Should -BeGreaterThan 900 -Because 'same on the 125 side, independently'
+        # Whitespace-collapsed comparison: 125s copy is indented differently.
+        $flat = { param([string]$T) ($T -replace '\s+', ' ').Trim() }
+        (& $flat $m125.Value) | Should -BeExactly (& $flat $m040.Value) `
+            -Because 'a third copy that drifts from 040 is how a data-loss warning goes wrong quietly'
+    }
+
+    It 'THE COMPOSITION THAT MUST NOT CHANGE: 080 runs before 125, so both fire and 125 nets 080s claim out of its own figure' {
+        # PR #165 designed this: 080-FrontlinePipeline stamps the suite it claims, and 125
+        # excludes every prior-claimed SKU the guest actually holds from its residual. This is
+        # why 080 is deliberately NOT given a GUEST_REVIEW defer, and why the pair is on the
+        # matrix guard's allow-list below.
+        $tenant = New-SsgTenant
+        $ctx = New-SsgCtx -Skus @('SPE_E3', 'AAD_PREMIUM_P2') -Active
+        $results = @(Invoke-Scenarios -Scenarios @($script:ssg080, $script:ssg125) -Context $ctx -TenantContext $tenant)
+        $front = @($results | Where-Object { $_.Tag -eq 'FRONTLINE' })
+        $guest = @($results | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+        $front.Count | Should -Be 1
+        $guest.Count | Should -Be 1
+        $front[0].Savings | Should -BeGreaterThan 0
+        $guest[0].Savings | Should -BeGreaterThan 0
+
+        # The netting, proven by arithmetic rather than by the sentence alone: 125's figure is
+        # the stack MINUS the suite 080 claimed, minus its own alternative stack.
+        $e3Annual = [math]::Round(([decimal](Get-SkuMonthlyPrice 'SPE_E3')) * 12, 2)
+        $e3Annual | Should -BeGreaterThan 0 -Because 'a zero would make the comparison below vacuous'
+        $guest[0].Savings | Should -BeLessThan ($ctx.AnnualCost - $e3Annual + [decimal]0.01) `
+            -Because '125 excluded the claimed suite from its own residual, so the two figures cannot double-book it'
+        $guest[0].Text | Should -Match 'The figure above excludes' -Because 'and it says so on the card'
+    }
+}
+
+Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fires with money outside the allow-list' {
+    # The reduced form of the sweep that found this class: every seat shape a removal claim
+    # can occupy, crossed with the stacks the pairs were measured on, run through the REAL
+    # scenario set. A future scenario that books euros beside a removal claim fails here even
+    # if nobody thought to write a chain test for it.
+    #
+    # THE ALLOW-LIST IS NOT A HOLE. Every GUEST_REVIEW entry names a pre-125 producer that stamps
+    # Metadata.FlaggedSkus, which 125-GuestReview excludes from its own residual
+    # (Get-PriorClaimedSkus, PR #165) -- so the two figures cannot double-book the same
+    # licence. That is asserted, not assumed: each allowed GUEST_REVIEW pair must ALSO carry
+    # 125's netting-disclosure sentence, so the allow-list fails the moment the netting stops
+    # biting. The one non-guest entry is BF-051, a recorded won't-fix: 050's right-size arm
+    # leaves a cheaper licence in place and its mailbox archive add-on stays reclaimable.
+    BeforeAll {
+        $script:ssmAllow = @(
+            'NO_ACTIVITY -> REDUNDANT_ARCHIVE'          # BF-051, won't-fix: the licence stays
+            'GUEST_REVIEW -> FRONTLINE'                 # PR #165 netting (080, Priority 80)
+            'GUEST_REVIEW -> DUPLICATE'                 # PR #165 netting (070, Priority 70)
+            'GUEST_REVIEW -> INACTIVE_ADDON'            # PR #165 netting (095, Priority 95)
+            'GUEST_REVIEW -> TEAMS_UNBUNDLING'          # PR #165 netting (090, Priority 90)
+            'GUEST_REVIEW -> COPILOT_RECLAIM'           # PR #165 netting (100, Priority 100)
+            'GUEST_REVIEW -> CALLING_PLAN_SHELFWARE'    # PR #165 netting (105, Priority 105)
+        )
+        # R4: clause (a) asks "did the co-fired producer run BEFORE 125", and the REC's own
+        # Priority is the wrong place to read that -- this repo mutates it for display
+        # (110 re-ranks its unlicensed-CA card to 109, 150's DATA_GAP to 282, 050's released
+        # arm to 151), so a card could claim an ordering its scenario never had. The
+        # SCENARIO DEFINITION's Priority is what Invoke-Scenarios actually sorts on.
+        #
+        # Sub-tags need an owner: a rec's Tag is often not its definition's Tag (105 emits
+        # CALLING_PLAN_SHELFWARE, 100 emits COPILOT_RECLAIM), so those two map to the owning
+        # definition explicitly. A tag with no resolvable definition returns $null and is
+        # NEVER treated as pre-125 -- unknown must not be what lets a pair through.
+        # The MINIMUM per Tag is the permissive direction, so rather than rely on that
+        # choice the uniqueness of the mapping is asserted in the R4 policy It -- if two
+        # definitions ever share a Tag it names them, and the choice stops being silent.
+        $script:ssmDefPriority = @{}
+        $script:ssmDefOwners = @{}
+        foreach ($s in $script:allScenarios) {
+            if (-not $s.Tag) { continue }
+            if (-not $script:ssmDefOwners.ContainsKey($s.Tag)) { $script:ssmDefOwners[$s.Tag] = @() }
+            $script:ssmDefOwners[$s.Tag] += [int]$s.Priority
+            if ((-not $script:ssmDefPriority.ContainsKey($s.Tag)) -or ([int]$s.Priority -lt $script:ssmDefPriority[$s.Tag])) {
+                $script:ssmDefPriority[$s.Tag] = [int]$s.Priority
+            }
+        }
+        $script:ssmTagOwner = @{ 'CALLING_PLAN_SHELFWARE' = 'TEAMS_PHONE'; 'COPILOT_RECLAIM' = 'COPILOT' }
+        $script:ssmDefPriorityOf = {
+            param([string]$Tag)
+            $owner = if ($script:ssmTagOwner.ContainsKey($Tag)) { $script:ssmTagOwner[$Tag] } else { $Tag }
+            if ($script:ssmDefPriority.ContainsKey($owner)) { return $script:ssmDefPriority[$owner] }
+            return $null
+        }
+
+        # R3: stamps are PARTNUMBERS, and a suite contains the plans inside it -- so a
+        # suite stamp (SPE_E3) beside a stamp for a plan that suite bundles
+        # (ATP_ENTERPRISE) is NOT two separate licences, though a string comparison reads
+        # them as disjoint. Expand each side through SuiteIncludes, held-OR-canonical (the
+        # Resolve-SkuCanonicalBase idiom), before intersecting.
+        $script:ssmExpandStamp = {
+            param([string[]]$Skus)
+            $out = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            $si = $script:minimalSkuData.SuiteIncludes
+            foreach ($s in $Skus) {
+                if (-not $s) { continue }
+                [void]$out.Add($s)
+                $canon = Resolve-SkuCanonicalBase -Sku $s -SkuData $script:minimalSkuData
+                if ($canon) { [void]$out.Add($canon) }
+                foreach ($k in @($s, $canon)) {
+                    if ($k -and $si.ContainsKey($k)) { foreach ($i in $si[$k]) { [void]$out.Add($i) } }
+                }
+            }
+            return $out
+        }
+
+        # THE ALLOW DECISION, hoisted so it can be tested directly rather than only through
+        # the sweep. Both clauses below are PERMISSIVE, so a seat that never reaches them
+        # leaves them unfalsifiable -- and clause (b) is in exactly that position today:
+        # 275-StandaloneExoShelfware is the only producer that pairs per-SKU with 070/095 on
+        # one seat, and every shape that reaches it also exposes a PRE-EXISTING 275-vs-205
+        # double claim (both price the same Exchange plan, one removing it and one downgrading
+        # it) that is escalated rather than fixed in this round. Including such a shape would
+        # make this guard fail for a reason this round did not cause, and allow-listing that
+        # pair would launder it. So the clause is proven by the policy tests below instead.
+        $script:ssmIsAllowedPair = {
+            param($ClaimRec, $MoneyRec, [bool]$GuestDisclosed)
+            $key = "$($ClaimRec.Tag) -> $($MoneyRec.Tag)"
+            if ($key -in $script:ssmAllow) {
+                if ($ClaimRec.Tag -eq 'GUEST_REVIEW') {
+                    # PER PAIR, not per card: 125 can only net what ran BEFORE it, and one
+                    # pre-125 producer's disclosure would otherwise cover a post-125 pair on
+                    # the same seat. Ordering comes from the DEFINITION, never the rec (R4).
+                    $defPri = & $script:ssmDefPriorityOf $MoneyRec.Tag
+                    if (($null -ne $defPri) -and ([int]$defPri -lt 125) -and $GuestDisclosed) { return $true }
+                } else {
+                    return $true
+                }
+            }
+            # Per-SKU claims on DIFFERENT licences are legitimate: 275's EXO_SHELFWARE on the
+            # Exchange plan beside 070's DUPLICATE on the archive add-on, or beside 095's
+            # INACTIVE_ADDON on Visio, are two separate products on one seat. An ABSENT
+            # FlaggedSkus on a removal-class rec means the WHOLE STACK, never "nothing" -- 125
+            # and 020 price the entire account and stamp nothing, so they overlap everything.
+            # R10: an EMPTY FlaggedSkus array must read as ABSENT (the whole stack), never
+            # as "claims nothing" -- otherwise an unstamped card is disjoint from
+            # everything and launders any pair it appears in.
+            #
+            # MEASURED NON-DISCRIMINATING, and said plainly rather than left implying it
+            # carries weight: a PowerShell scriptblock cannot RETURN an empty array --
+            # `return @()` emits nothing and the caller sees $null -- so an empty stamp
+            # collapses to absent before the intersection either way. Two mutants confirm
+            # it: removing this filter changes no outcome, and removing it together with a
+            # rewritten null guard below still changes none. Kept as the explicit
+            # statement of intent, the same posture the repo takes with 125's Max floor
+            # and 232's Step-Up gate, so a future rewrite that returns a List or a
+            # HashSet (neither of which collapses) does not silently reopen it.
+            # NOT the reason: `$null -ne @()` is True, not falsy.
+            $flaggedOf = {
+                param($rec)
+                $prop = $rec.PSObject.Properties['Metadata']
+                if ($prop -and ($prop.Value -is [System.Collections.IDictionary]) -and $prop.Value.ContainsKey('FlaggedSkus')) {
+                    $v = @($prop.Value['FlaggedSkus'] | Where-Object { $_ })
+                    if ($v.Count -gt 0) { return $v }
+                }
+                return $null
+            }
+            $fa = & $flaggedOf $ClaimRec
+            $fb = & $flaggedOf $MoneyRec
+            if ($null -ne $fa -and $null -ne $fb) {
+                $ea = & $script:ssmExpandStamp $fa
+                $eb = & $script:ssmExpandStamp $fb
+                return (-not (@($ea | Where-Object { $eb.Contains($_) }).Count -gt 0))
+            }
+            return $false
+        }
+
+        # A minimal stand-in rec for the policy tests: the decision reads Tag, Priority and
+        # Metadata.FlaggedSkus only.
+        function script:New-SsmPairRec {
+            param([string]$Tag, [int]$Priority, [string[]]$Flagged)
+            $r = [Recommendation]::new()
+            $r.Tag = $Tag; $r.Priority = $Priority; $r.Savings = 100; $r.Tier = 2
+            # ContainsKey states the intent: 'not passed at all' stores no key, while an
+            # explicitly passed @() DOES store an empty stamp, so the empty-stamp policy
+            # case below exercises the path it names.
+            #
+            # An earlier comment here claimed `$null -ne @()` is falsy and that an [object]
+            # cast was needed to work around it. Both were wrong -- measured: `$null -ne @()`
+            # and `$null -ne ([object]@())` are BOTH True, and a plain null test stores the
+            # empty array just as this does. The cast was inert and is gone. The real reason
+            # an empty stamp behaves as absent is in $flaggedOf below: a PowerShell
+            # scriptblock cannot RETURN an empty array.
+            if ($PSBoundParameters.ContainsKey('Flagged') -and $null -ne $Flagged) {
+                $r.Metadata['FlaggedSkus'] = [string[]]$Flagged
+            }
+            return $r
+        }
+
+        # The harness's own removal-class list: every tag whose card takes the licence away.
+        $script:ssmRemovalTags = @('GUEST_REVIEW', 'SHARED_MAILBOX', 'SHARED_MBX_CANDIDATE', 'DISABLED_ACCOUNT',
+            'INACTIVE_HOLD', 'DISABLED_ACCOUNT_REVIEW', 'DISABLED_SHARED_MAILBOX', 'NEVER_SIGNED_IN', 'DORMANT',
+            'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NO_ACTIVITY', 'BACKGROUND_SYNC', 'EXO_SHELFWARE',
+            'TEAMS_STANDALONE_SHELFWARE')
+
+        function script:New-SsmTenant {
+            param([string]$Family)
+            $t = New-AuthoritativePstnTenant
+            $t.ExoConnected = $true
+            $t.CaDataLoaded = $true
+            $t.ManagedDevicesLoaded = $true
+            $t.ComplianceData = @{}
+            $t.TenantFamily = $Family
+            $t.E1ToBasicEligible = $true
+            $t.E3ToBpEligible = $true
+            $t.AppsEntToBizEligible = $true
+            $t.BusinessFamilyConsumed = 0
+            return $t
+        }
+
+        function script:New-SsmCtx {
+            param([string[]]$Skus, [string]$Shape)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $Skus
+            $m = [decimal]0
+            foreach ($s in $Skus) { $m += [decimal](Get-SkuMonthlyPrice $s) }
+            $ctx.MonthlyCost = $m
+            $ctx.AnnualCost = [math]::Round($m * 12, 2)
+            $ctx.LicenseFriendly = ($Skus -join '+')
+            $ctx = Set-CtxEffectiveFromRows -Ctx $ctx
+            $ctx.LastSignIn = '2025-03-01'; $ctx.DaysSinceSignIn = 10
+            # 1500 MB, not 2000: 205-ExchangeKiosk gates on the 2 GB Kiosk ceiling, and at
+            # 2000 MB it never fired -- which is exactly why its co-fire with a booked guest
+            # reclaim went unseen until this round. A guard's fixture has to reach the
+            # scenarios it claims to cover.
+            $ctx.MailboxType = 'UserMailbox'; $ctx.MailboxLocation = 'Cloud'; $ctx.MailboxSizeMB = 1500
+            # Stated rather than inherited: 090 reads HasTeamsEntitlement and 275/205 read
+            # HasExchangeEntitlement, and on the empty defaults neither fired, hiding two more
+            # pair kinds.
+            $ctx.HasExchangeEntitlement = $true
+            $ctx.HasTeamsEntitlement = $true
+            $ctx.ForwardingTarget = ''
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            switch ($Shape) {
+                'candD' {
+                    $ctx.LastSignIn = '2025-01-01'; $ctx.DaysSinceSignIn = 400; $ctx.IsDormant = $true
+                    $ctx.EmailReceive = 500; $ctx.EmailTotal = 500; $ctx.HasAnyActivity = $true
+                }
+                'candDmdo' {
+                    $ctx.LastSignIn = '2025-01-01'; $ctx.DaysSinceSignIn = 400; $ctx.IsDormant = $true
+                    $ctx.EmailReceive = 500; $ctx.EmailTotal = 500; $ctx.HasAnyActivity = $true
+                    $ctx.MdoCoverageNonBuiltIn = $true; $ctx.MdoPolicyCoverage = 'Standard Preset'
+                }
+                'candN' {
+                    $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''; $ctx.IsDormant = $true
+                    $ctx.DaysSinceAccountCreated = 400
+                    $ctx.EmailReceive = 500; $ctx.EmailTotal = 500; $ctx.HasAnyActivity = $true
+                }
+                'sharedmbx' {
+                    $ctx.IsSharedMailbox = $true; $ctx.MailboxType = 'SharedMailbox'
+                    $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+                    $ctx.EmailReceive = 300; $ctx.EmailTotal = 300; $ctx.HasAnyActivity = $true
+                }
+                'sharedmbxMdo' {
+                    $ctx.IsSharedMailbox = $true; $ctx.MailboxType = 'SharedMailbox'
+                    $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+                    $ctx.EmailReceive = 300; $ctx.EmailTotal = 300; $ctx.HasAnyActivity = $true
+                    $ctx.MdoCoverageNonBuiltIn = $true; $ctx.MdoPolicyCoverage = 'Standard Preset'
+                }
+                'guest' {
+                    $ctx.IsGuest = $true; $ctx.UserType = 'Guest'; $ctx.IsGuestWithLicense = $true
+                }
+                'guestA' {
+                    $ctx.IsGuest = $true; $ctx.UserType = 'Guest'; $ctx.IsGuestWithLicense = $true
+                    $ctx.EmailSend = 20; $ctx.EmailReceive = 200; $ctx.EmailTotal = 220
+                    $ctx.SPTotal = 40; $ctx.HasAnyActivity = $true; $ctx.UsesWeb = $true
+                }
+                # ---- R8: the shapes that reach the removal classes the first guard never saw.
+                # A guest whose suite 090 cannot claim, so 125's residual survives and the
+                # Copilot reclaim pair is reachable at all.
+                'guestNoTeams' {
+                    $ctx.IsGuest = $true; $ctx.UserType = 'Guest'; $ctx.IsGuestWithLicense = $true
+                    $ctx.HasTeamsEntitlement = $false
+                }
+                'disabled'       { $ctx.IsAccountEnabled = $false; $ctx.LastSignIn = '2025-01-01'; $ctx.DaysSinceSignIn = 200 }
+                'disabledHold'   { $ctx.IsAccountEnabled = $false; $ctx.LastSignIn = '2025-01-01'; $ctx.DaysSinceSignIn = 200; $ctx.IsLitigationHold = $true }
+                'disabledShared' { $ctx.IsAccountEnabled = $false; $ctx.IsSharedMailbox = $true; $ctx.MailboxType = 'SharedMailbox'; $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = '' }
+                # 010's DISABLED_ACCOUNT_REVIEW arm is the EXO-unverified early return, so this
+                # shape is paired with a tenant that never connected to Exchange (below).
+                'disabledNoExo'  { $ctx.IsAccountEnabled = $false; $ctx.LastSignIn = '2025-01-01'; $ctx.DaysSinceSignIn = 200 }
+                'dormant'        { $ctx.IsDormant = $true; $ctx.LastSignIn = '2025-01-01'; $ctx.DaysSinceSignIn = 200 }
+                'dormantAdmin'   { $ctx.IsDormant = $true; $ctx.IsAdmin = $true; $ctx.LastSignIn = '2025-01-01'; $ctx.DaysSinceSignIn = 200; $ctx.AdminRoles = 'Global Administrator' }
+                # IsDormant stays FALSE here on purpose: with it set, 040 emits DORMANT and
+                # 030's NEVER_SIGNED_IN is never reached, which is how that class stayed
+                # invisible to the first version of this guard.
+                'never'          { $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''; $ctx.DaysSinceAccountCreated = 400 }
+                'automation'     {
+                    $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''; $ctx.IsDormant = $true; $ctx.DaysSinceAccountCreated = 400
+                    $ctx.NiSignatureVerdict = 'Automation'; $ctx.NiEvidence = '5 events, 0 device-bound, 1 app.'
+                    $ctx.HasRecentNonInteractive = $true
+                }
+                'noact'          { }
+                # A right-size seat whose downgrade is BLOCKED (active archive): 050 books
+                # nothing and stamps the exact-zero hatch. That is the only shape in which
+                # the claims filter's `-or carries the hatch` disjunct actually DECIDES
+                # membership -- the plain 'noact' seat above already books a right-size
+                # delta AND stamps, so it would be admitted by Savings alone.
+                'noactArchive'   { $ctx.HasArchiveMailbox = $true; $ctx.ArchiveStatus = 'Active' }
+                # 050's passive-sync arm sits INSIDE `if ($ctx.HasAnyActivity ...)` -- the seat
+                # has to LOOK active while every real counter is zero. Without HasAnyActivity
+                # the seat takes the flat NO_ACTIVITY arm and BACKGROUND_SYNC never appears.
+                'bgsync'         { $ctx.ODSynced = 5; $ctx.HasAnyActivity = $true; $ctx.LastSignIn = '2025-01-01'; $ctx.DaysSinceSignIn = 60 }
+                # Zero EMAIL with other activity: 050 stands down (HasAnyActivity), so 275 is
+                # reachable on a non-guest seat. The -owaread twin adds a mail read, which is
+                # what 205 now requires.
+                'owaquiet'       { $ctx.TeamsTotal = 50; $ctx.HasAnyActivity = $true; $ctx.UsesWeb = $true }
+                'owaread'        { $ctx.TeamsTotal = 50; $ctx.HasAnyActivity = $true; $ctx.UsesWeb = $true; $ctx.EmailRead = 5 }
+            }
+            return $ctx
+        }
+    }
+
+    It 'ZERO unexplained pairs across the reduced matrix' {
+        $stacks = @(
+            @('SPE_E3'), @('SPE_E5'), @('SPB'), @('STANDARDPACK'), @('ENTERPRISEPACK'), @('SPE_F1'),
+            @('SPE_E3', 'AAD_PREMIUM_P2'), @('SPE_E3', 'VISIOCLIENT'), @('SPE_E3', 'EXCHANGESTANDARD'),
+            @('SPE_E5', 'MDATP_XPLAT'), @('SPE_E3', 'MCOEV', 'MCOPSTN2'),
+            @('ENTERPRISEPACK', 'EMS', 'WIN10_VDA_E3'), @('OFFICESUBSCRIPTION', 'EXCHANGESTANDARD'),
+            @('SPE_E3', 'Microsoft_365_Copilot'), @('SPE_E3', 'EXCHANGEARCHIVE_ADDON'), @('SPE_E3', 'PBI_PREMIUM_PER_USER'),
+            # Fix round: the stacks the first version of this guard could not see.
+            @('SPE_E5', 'INTUNE_SUITE'), @('SPE_E3', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE'),
+            @('SPE_E5', 'POWER_BI_PRO'), @('EXCHANGEENTERPRISE', 'VISIOCLIENT'),
+            @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON'), @('EXCHANGEENTERPRISE'),
+            # R8: bare standalone Exchange reaches 275/205; the standalone Teams SKU reaches
+            # 091; the three-way stack gives 275 a per-SKU neighbour on a different licence.
+            @('EXCHANGESTANDARD'), @('Microsoft_Teams_EEA_New'),
+            @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON', 'VISIOCLIENT')
+        )
+        $shapes = @('candD', 'candDmdo', 'candN', 'sharedmbx', 'sharedmbxMdo', 'guest', 'guestA', 'guestNoTeams',
+            'disabled', 'disabledHold', 'disabledShared', 'disabledNoExo', 'dormant', 'dormantAdmin',
+            'never', 'automation', 'noact', 'noactArchive', 'bgsync', 'owaquiet', 'owaread')
+        $recTotal = 0
+        $offenders = [System.Collections.Generic.List[string]]::new()
+        # R8: COVERAGE, not volume. The old non-vacuity check was a REC COUNT, which a
+        # sweep can satisfy while never once exercising most of the classes it claims to
+        # guard -- on the previous shape set only 3 of the 15 removal tags ever appeared as
+        # a booked claim, and one allow-list entry was for a pair the sweep could not
+        # produce at all. Every removal tag must be observed as a Savings>0 (or hatch)
+        # claim, and every allow key observed as a real pair, or the guard is not guarding.
+        # Item 8: a booked claim and a hatch-carrying Savings-0 card are different
+        # evidence, and merging them let a class look covered on the hatch alone. Counted
+        # apart, with a money floor for every tag whose class actually books.
+        $claimSeen = @{}
+        $claimBooked = @{}
+        $claimHatch = @{}
+        foreach ($t in $script:ssmRemovalTags) { $claimSeen[$t] = 0; $claimBooked[$t] = 0; $claimHatch[$t] = 0 }
+        # $ssmRemovalTags is typed by hand, so a NEW removal tag would join nothing and be
+        # silently unguarded. Every tag seen BOOKING is collected per TIER and classified
+        # below -- Tier 1 alone was not enough, because a netted or co-held removal books at
+        # Tier 2 by design (GUEST_REVIEW books ONLY at Tier 2 and so never appeared in the
+        # Tier-1 census at all).
+        $tier1Booked = @{}
+        $tier2Booked = @{}
+        $hatchAdmitted = @{}
+        $keySeen = @{}
+        foreach ($k in $script:ssmAllow) { $keySeen[$k] = 0 }
+        # BOTH PstnData states: without the token 040/030 hedge, which is the shape the fix
+        # round is about, and several telephony scenarios book only on authoritative evidence.
+        foreach ($fam in @('Enterprise', 'Business')) {
+            foreach ($withPstn in @($true, $false)) {
+                $tenant = New-SsmTenant -Family $fam
+                if (-not $withPstn) {
+                    $tenant.AvailableData = @($tenant.AvailableData | Where-Object { $_ -ne 'PstnData' })
+                    $tenant.Remove('PstnCallProfile')
+                }
+                foreach ($shape in $shapes) {
+                    foreach ($st in $stacks) {
+                        $ctx = New-SsmCtx -Skus ([string[]]$st) -Shape $shape
+                        $seatTenant = $tenant
+                        if ($shape -eq 'disabledNoExo') {
+                            $seatTenant = New-SsmTenant -Family $fam
+                            if (-not $withPstn) {
+                                $seatTenant.AvailableData = @($seatTenant.AvailableData | Where-Object { $_ -ne 'PstnData' })
+                                $seatTenant.Remove('PstnCallProfile')
+                            }
+                            $seatTenant.ExoConnected = $false
+                        }
+                        $recs = @(Invoke-Scenarios -Scenarios $script:allScenarios -Context $ctx -TenantContext $seatTenant)
+                        $recTotal += $recs.Count
+                        # BEFORE the early exit below, deliberately: this census exists to
+                        # find Tier-1 removal tags that are NOT in the typed list, and such a
+                        # seat frequently has no typed claim at all -- collecting it after the
+                        # `continue` made the check blind to exactly the case it is for
+                        # (measured: the item-5 mutant survived until this moved).
+                        foreach ($r in $recs) {
+                            $rHasHatch = ($r.Metadata -and $r.Metadata.ContainsKey('NoActRightsizeSave'))
+                            if ($r.Savings -gt 0) {
+                                if ([int]$r.Tier -eq 1) { $tier1Booked[$r.Tag] = 1 }
+                                elseif ([int]$r.Tier -eq 2) { $tier2Booked[$r.Tag] = 1 }
+                            } elseif ($rHasHatch) {
+                                # Admitted as a claim by the hatch disjunct ALONE.
+                                $hatchAdmitted[$r.Tag] = 1
+                                if ([int]$r.Tier -eq 1) { $tier1Booked[$r.Tag] = 1 }
+                            }
+                        }
+                        $claims = @($recs | Where-Object {
+                            $_.Tag -in $script:ssmRemovalTags -and
+                            ($_.Savings -gt 0 -or ($_.Metadata -and $_.Metadata.ContainsKey('NoActRightsizeSave')))
+                        })
+                        if ($claims.Count -eq 0) { continue }
+                        # EVERY other savings-bearing rec, removal-class included: the first
+                        # version excluded removal tags from the money side, so it was blind to
+                        # a removal-vs-removal double claim (275's EXO_SHELFWARE beside 125's
+                        # guest reclaim -- 123.60 of slices on an 82.80 licence).
+                        foreach ($a in $claims) {
+                            $claimSeen[$a.Tag]++
+                            if ($a.Savings -gt 0) { $claimBooked[$a.Tag]++ }
+                            # Counted INDEPENDENTLY, not in an else: 050's right-size arm
+                            # books a delta AND stamps the hatch, so an else-branch tally
+                            # reported the hatch column as flat zero and hid whether the
+                            # disjunct was ever exercised at all.
+                            if ($a.Metadata -and $a.Metadata.ContainsKey('NoActRightsizeSave')) { $claimHatch[$a.Tag]++ }
+                        }
+                        $money = @($recs | Where-Object { $_.Savings -gt 0 })
+                        $gr = @($recs | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+                        $grDisclosed = ($gr.Count -gt 0 -and $gr[0].Text -match 'The figure above excludes')
+                        foreach ($a in $claims) {
+                            foreach ($b in $money) {
+                                if ([object]::ReferenceEquals($a, $b)) { continue }
+                                $key = "$($a.Tag) -> $($b.Tag)"
+                                if ($keySeen.ContainsKey($key)) { $keySeen[$key]++ }
+                                $allowed = [bool](& $script:ssmIsAllowedPair $a $b $grDisclosed)
+                                if (-not $allowed) {
+                                    $offenders.Add("$fam/pstn=$withPstn/$shape/$($st -join '+'): $key ($($a.Savings) beside $($b.Savings) P$($b.Priority))")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        # No tag is excused today: all 15 are reachable with the shapes above. An excusal
+        # would go here as an explicit entry with its reason, never as a silent zero.
+        $script:ssmExcusedTags = @()
+        # Hatch-only would mean: seen, but never once with money behind it. Nothing is on
+        # this list either -- every class that books, books somewhere in the sweep.
+        $script:ssmHatchOnlyTags = @()
+        $unseenClaims = @($claimSeen.GetEnumerator() | Where-Object { $_.Value -eq 0 -and $_.Key -notin $script:ssmExcusedTags } | ForEach-Object { $_.Key } | Sort-Object)
+        $unseenKeys = @($keySeen.GetEnumerator() | Where-Object { $_.Value -eq 0 } | ForEach-Object { $_.Key } | Sort-Object)
+        $noMoney = @($claimBooked.GetEnumerator() | Where-Object {
+            $_.Value -eq 0 -and $_.Key -notin $script:ssmExcusedTags -and $_.Key -notin $script:ssmHatchOnlyTags -and $claimSeen[$_.Key] -gt 0
+        } | ForEach-Object { $_.Key } | Sort-Object)
+        # A Tier-1 booked tag outside the typed list is an unguarded removal class.
+        $script:ssmTier1Excused = @()
+        $untypedTier1 = @($tier1Booked.Keys | Where-Object { $_ -notin $script:ssmRemovalTags -and $_ -notin $script:ssmTier1Excused } | Sort-Object)
+
+        # TIER 2 is where the classification has to be explicit, because both kinds live
+        # there: a netted or co-held REMOVAL (the licence still goes away, the figure is
+        # just smaller) and an ordinary DOWNGRADE (the licence stays, cheaper). Splitting
+        # the observed Tier-2 bookers by the typed list and pinning BOTH halves means a new
+        # Tier-2 booking tag cannot slip in unclassified: it either joins $ssmRemovalTags or
+        # it joins the downgrade set, and either way somebody had to decide which.
+        $script:ssmKnownDowngradeTags = @(
+            'APPS_ARBITRAGE', 'CALLING_PLAN_SHELFWARE', 'COPILOT_RECLAIM', 'DUPLICATE',
+            'E3_TO_E1', 'ENTRA_P2_DOWNGRADE', 'EXO_KIOSK', 'F3_TO_F1', 'FRONTLINE',
+            'FRONTLINE_DOWNGRADE', 'INACTIVE_ADDON', 'INTUNE_SUITE_OVERLAP',
+            'REDUNDANT_ARCHIVE', 'TEAMS_UNBUNDLING'
+        )
+        # The removal tags that book at Tier 2: 020's MDO-netted arm, 040/030's netted
+        # conversion, 125's whole-stack guest reclaim, and 275 on a co-held stack.
+        $script:ssmTier2RemovalTags = @('EXO_SHELFWARE', 'GUEST_REVIEW', 'SHARED_MAILBOX', 'SHARED_MBX_CANDIDATE')
+        $observedT2Removal = @($tier2Booked.Keys | Where-Object { $_ -in $script:ssmRemovalTags } | Sort-Object)
+        $observedT2Downgrade = @($tier2Booked.Keys | Where-Object { $_ -notin $script:ssmRemovalTags } | Sort-Object)
+        Write-Host ("    guard coverage (booked/hatch): " + (($claimSeen.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name)=$($claimBooked[$_.Name])/$($claimHatch[$_.Name])" }) -join ' '))
+        Write-Host ("    allow-key coverage: " + (($keySeen.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ' '))
+        Write-Host ("    Tier-1 booking tags: " + (($tier1Booked.Keys | Sort-Object) -join ' '))
+        Write-Host ("    Tier-2 booking, removal-class: " + (($observedT2Removal) -join ' '))
+        Write-Host ("    Tier-2 booking, downgrade set: " + (($observedT2Downgrade) -join ' '))
+        Write-Host ("    hatch-admitted (Savings 0 + hatch): " + (($hatchAdmitted.Keys | Sort-Object) -join ' '))
+        ($unseenClaims -join ', ') | Should -BeNullOrEmpty `
+            -Because 'a removal-class tag this sweep never produces as a booked claim is a class the guard does not actually cover -- add a shape or excuse it in $ssmExcusedTags with the reason'
+        ($unseenKeys -join ', ') | Should -BeNullOrEmpty `
+            -Because 'an allow-list entry for a pair the sweep cannot produce is dead permission -- the ENTRA_BUNDLE entry deleted in the previous round was exactly that'
+        ($noMoney -join ', ') | Should -BeNullOrEmpty `
+            -Because 'a class seen only through the right-size hatch is not evidence that its MONEY path is guarded -- add a shape that books, or name it in $ssmHatchOnlyTags'
+        ($untypedTier1 -join ', ') | Should -BeNullOrEmpty `
+            -Because 'a tag that books at Tier 1 but is missing from $ssmRemovalTags is a removal class this guard silently does not cover -- add it to the list, or name it in $ssmTier1Excused with the reason'
+        ($observedT2Removal -join ' ') | Should -Be (($script:ssmTier2RemovalTags | Sort-Object) -join ' ') `
+            -Because 'these are the removal claims that book at Tier 2 by design; a change here means a removal class gained or lost its netted arm and the guard must be told which'
+        ($observedT2Downgrade -join ' ') | Should -Be (($script:ssmKnownDowngradeTags | Sort-Object) -join ' ') `
+            -Because 'a NEW Tier-2 booking tag must be classified as a removal claim or a downgrade -- silently joining neither is how a removal class ends up unguarded'
+        $tier2Booked.Count | Should -BeGreaterThan 10 -Because 'non-vacuity: the Tier-2 census must actually be populated'
+        # Item 3: the claims filter admits a rec on Savings OR the hatch. Without a seat that
+        # books NOTHING while stamping, the second operand never decides anything.
+        ($hatchAdmitted.Keys -contains 'NO_ACTIVITY') | Should -BeTrue `
+            -Because 'the noactArchive shape must produce a Savings-0 hatch-carrying card, or the hatch disjunct in the claims filter is never exercised'
+        $claimHatch['NO_ACTIVITY'] | Should -BeGreaterThan 0 -Because 'and the hatch column must show it'
+        $recTotal | Should -BeGreaterThan 100 -Because 'a floor on volume as well, so a sweep that somehow produced the tags but almost nothing else still fails'
+        ($offenders -join "`n") | Should -BeNullOrEmpty -Because 'a removal claim beside any other booked card on one seat is two incompatible actions for one licence, unless the two name disjoint licences'
+    }
+
+    It 'POLICY, clause (b): disjoint per-SKU claims are allowed, overlapping ones are not' {
+        # 275 stamps the Exchange plan; 070 stamps the archive add-on; 095 stamps Visio. Two
+        # cards naming different licences on one seat are both correct and must not be
+        # reported. The same two cards naming the SAME licence are a double claim.
+        $exoShelf = New-SsmPairRec -Tag 'EXO_SHELFWARE' -Priority 275 -Flagged @('EXCHANGEENTERPRISE')
+        $dupAddon = New-SsmPairRec -Tag 'DUPLICATE'     -Priority 70  -Flagged @('EXCHANGEARCHIVE_ADDON')
+        $visio    = New-SsmPairRec -Tag 'INACTIVE_ADDON' -Priority 95 -Flagged @('VISIOCLIENT')
+        (& $script:ssmIsAllowedPair $exoShelf $dupAddon $false) | Should -BeTrue -Because 'the Exchange plan and the archive add-on are two separate licences'
+        (& $script:ssmIsAllowedPair $exoShelf $visio    $false) | Should -BeTrue -Because 'the Exchange plan and Visio are two separate licences'
+
+        $dupSamePlan = New-SsmPairRec -Tag 'DUPLICATE' -Priority 70 -Flagged @('EXCHANGEENTERPRISE')
+        (& $script:ssmIsAllowedPair $exoShelf $dupSamePlan $false) | Should -BeFalse -Because 'both name the SAME licence, which is the double claim this guard exists for'
+
+        # An absent stamp means the WHOLE STACK, so it overlaps everything -- never "nothing".
+        $wholeStack = New-SsmPairRec -Tag 'SHARED_MAILBOX' -Priority 20 -Flagged $null
+        (& $script:ssmIsAllowedPair $wholeStack $visio $false) | Should -BeFalse -Because 'a whole-account claim contains the add-on, so clause (b) must not rescue it'
+        (& $script:ssmIsAllowedPair $exoShelf $wholeStack $false) | Should -BeFalse
+
+        # R10: an EMPTY stamp must behave as ABSENT. This pins the OUTCOME, which is what
+        # matters; it is not killable by mutating the Count filter alone, because
+        # PowerShell collapses an empty-array return to $null before the intersection is
+        # reached (see the note on $flaggedOf above).
+        $emptyStamp = New-SsmPairRec -Tag 'SHARED_MAILBOX' -Priority 20 -Flagged @()
+        (& $script:ssmIsAllowedPair $emptyStamp $visio $false) | Should -BeFalse -Because 'an empty stamp is no claim narrowing at all, i.e. the whole stack'
+        (& $script:ssmIsAllowedPair $exoShelf $emptyStamp $false) | Should -BeFalse
+    }
+
+    It 'POLICY, clause (b) R3: a suite stamp overlaps a stamp for a plan that suite contains' {
+        # Stamps are PARTNUMBERS. SPE_E3 contains ATP_ENTERPRISE, so a card claiming the
+        # suite and a card claiming that plan are the SAME licence -- but a string
+        # comparison reads them as disjoint and would allow the pair.
+        $si = $script:minimalSkuData.SuiteIncludes
+        $si.ContainsKey('SPE_E3') | Should -BeTrue -Because 'non-vacuity: the catalogue must carry the suite row this case rests on'
+        @($si['SPE_E3']) | Should -Contain 'ATP_ENTERPRISE' -Because 'and it must contain the plan, or the case proves nothing'
+
+        $suiteClaim = New-SsmPairRec -Tag 'SHARED_MAILBOX' -Priority 20 -Flagged @('SPE_E3')
+        $planMoney  = New-SsmPairRec -Tag 'DEFENDER_OVERLAP' -Priority 230 -Flagged @('ATP_ENTERPRISE')
+        (& $script:ssmIsAllowedPair $suiteClaim $planMoney $false) | Should -BeFalse `
+            -Because 'the plan is inside the suite, so both cards price the same licence'
+
+        # Two genuinely standalone plans stay allowed.
+        $standaloneA = New-SsmPairRec -Tag 'EXO_SHELFWARE' -Priority 275 -Flagged @('EXCHANGEENTERPRISE')
+        $standaloneB = New-SsmPairRec -Tag 'INACTIVE_ADDON' -Priority 95 -Flagged @('VISIOCLIENT')
+        (& $script:ssmIsAllowedPair $standaloneA $standaloneB $false) | Should -BeTrue
+    }
+
+    It 'POLICY R4: ordering comes from the scenario DEFINITION, not the rec Priority the repo mutates' {
+        # 110 re-ranks its unlicensed-CA card to 109 and 150's DATA_GAP to 282; a rec-level
+        # read would let a mutated Priority speak for its scenario's real position.
+        $script:ssmDefPriority['FRONTLINE'] | Should -Be 80 -Because 'non-vacuity: the map must be populated from the real definitions'
+        # The map takes the MINIMUM priority per Tag, which is the permissive direction. It
+        # only stays safe while no Tag has two owners, so that is asserted rather than
+        # assumed -- a duplicate would be named here instead of silently resolved.
+        $dupOwners = @($script:ssmDefOwners.GetEnumerator() | Where-Object { $_.Value.Count -gt 1 } |
+            ForEach-Object { "$($_.Key) owned by priorities $(($_.Value | Sort-Object) -join '/')" } | Sort-Object)
+        ($dupOwners -join '; ') | Should -BeNullOrEmpty `
+            -Because 'two definitions sharing a Tag would make the minimum-priority pick load-bearing and unexamined'
+        $script:ssmDefOwners.Count | Should -BeGreaterThan 60 -Because 'non-vacuity: the owner map must actually be populated'
+        (& $script:ssmDefPriorityOf 'CALLING_PLAN_SHELFWARE') | Should -Be 105 -Because 'a sub-tag resolves through its owning definition'
+        (& $script:ssmDefPriorityOf 'COPILOT_RECLAIM') | Should -Be 100
+        (& $script:ssmDefPriorityOf 'NOT_A_REAL_TAG_ANYWHERE') | Should -BeNullOrEmpty -Because 'unknown must never be treated as pre-125'
+
+        $guest = New-SsmPairRec -Tag 'GUEST_REVIEW' -Priority 125 -Flagged $null
+        # A FRONTLINE rec carrying a LIE about its own priority is still judged by 080's.
+        $lying = New-SsmPairRec -Tag 'FRONTLINE' -Priority 999 -Flagged $null
+        (& $script:ssmIsAllowedPair $guest $lying $true) | Should -BeTrue `
+            -Because 'the definition ran at 80, whatever the rec says'
+
+        # EVERY allow-listed guest key must resolve to a pre-125 definition, or it is dead
+        # permission -- the structural check that makes the deleted ENTRA_BUNDLE entry
+        # impossible to reintroduce.
+        foreach ($k in $script:ssmAllow) {
+            if (-not $k.StartsWith('GUEST_REVIEW -> ')) { continue }
+            $moneyTag = $k.Substring('GUEST_REVIEW -> '.Length)
+            $pri = & $script:ssmDefPriorityOf $moneyTag
+            $pri | Should -Not -BeNullOrEmpty -Because "$moneyTag must resolve to a scenario definition"
+            [int]$pri | Should -BeLessThan 125 -Because "$k can only ever be allowed if its producer runs before 125"
+        }
+    }
+
+    It 'POLICY, clause (a): an allow-listed guest pair needs BOTH a pre-125 producer AND the disclosure' {
+        # The local reviewer's case: a per-CARD disclosure check would let a post-125 pair
+        # through whenever some OTHER pre-125 producer had put the sentence on 125's card.
+        $guest = New-SsmPairRec -Tag 'GUEST_REVIEW' -Priority 125 -Flagged $null
+        $pre125 = New-SsmPairRec -Tag 'FRONTLINE'   -Priority 80  -Flagged $null
+
+        (& $script:ssmIsAllowedPair $guest $pre125 $true)  | Should -BeTrue  -Because 'pre-125 and disclosed is the designed composition'
+        (& $script:ssmIsAllowedPair $guest $pre125 $false) | Should -BeFalse -Because 'without the disclosure the netting did not bite'
+
+        # The Priority half needs an allow-listed key whose producer runs AFTER 125, and the
+        # R4 pin below makes such an entry impossible to ship -- so it is injected here for
+        # the length of this assertion. ENTRA_BUNDLE (232) is the shape the local reviewer
+        # named, and the entry deleted this round.
+        $savedAllow = $script:ssmAllow
+        try {
+            $script:ssmAllow = @($savedAllow) + 'GUEST_REVIEW -> ENTRA_BUNDLE'
+            $post125 = New-SsmPairRec -Tag 'ENTRA_BUNDLE' -Priority 232 -Flagged $null
+            (& $script:ssmIsAllowedPair $guest $post125 $true) | Should -BeFalse `
+                -Because '125 cannot net what ran after it, so even an allow-listed key must be refused there'
+        } finally {
+            $script:ssmAllow = $savedAllow
+        }
+
+        # And a key that is not on the allow-list is never allowed by clause (a). E3_TO_E1
+        # is a real money tag from a pre-125-ineligible scenario (255) and is genuinely
+        # absent from the list, so this cannot pass for the wrong reason.
+        $notListed = New-SsmPairRec -Tag 'E3_TO_E1' -Priority 255 -Flagged $null
+        ("GUEST_REVIEW -> E3_TO_E1" -in $script:ssmAllow) | Should -BeFalse -Because 'non-vacuity: the key really must be off the list'
+        (& $script:ssmIsAllowedPair $guest $notListed $true) | Should -BeFalse
     }
 }

@@ -19,6 +19,22 @@
             if ($callingPlanSkus.Contains($sku)) { $hasCallingPlan = $true }
         }
 
+        # NO GUEST_REVIEW TERM HERE, DELIBERATELY, and the reason is worth recording because
+        # this scenario DOES co-fire with 125-GuestReview on a licensed guest holding a
+        # calling plan (the same-seat matrix, 2026-09-03, measured it on both tenant
+        # families). Two independent reasons a defer would be wrong:
+        #
+        #  1. It could never fire. Invoke-Scenarios runs scenarios in Priority order, and
+        #     this file is Priority 105 against 125's 125 -- $priorResults cannot contain
+        #     GUEST_REVIEW when this Evaluate runs. A guard that cannot fail is banned here.
+        #  2. It is not a double-claim anyway. CALLING_PLAN_SHELFWARE stamps
+        #     Metadata.FlaggedSkus with the held calling-plan partnumber (below), and 125
+        #     nets every prior-claimed SKU the guest actually holds out of its own residual
+        #     via Get-PriorClaimedSkus. Measured on the matrix: an 830.04 stack with a
+        #     249.60 calling plan books 249.60 here and 62.40 there, and 125's own
+        #     disclosure sentence names the excluded licence. That is PR #165's designed
+        #     composition, the same one 080-FrontlinePipeline relies on.
+
         # Teams Phone on non-human accounts
         $hasStandaloneMcoev = @($ctx.SkuList | Where-Object { $_ -eq "MCOEV" }).Count -gt 0
         # 020-SharedMailbox (Priority 20) and 025-NonHumanPremium (Priority 25) both run
@@ -85,10 +101,20 @@
             # the reclaim, most valuable precisely on a dormant account (the resource-line
             # pattern: a working number nobody signs into). Reuses the exact dormancy key set
             # this file's own CALLING_PLAN_SHELFWARE suppression already keys on below.
+            #
+            # SHARED_MBX_CANDIDATE joins that set (2026-09-03 same-seat sweep): 040/030 emit
+            # it INSTEAD OF the DORMANT / NEVER_SIGNED_IN parents named here, so a
+            # receive-only mailbox booked for conversion read as "no reclaim claim" and the
+            # phone-line safety gate never engaged on exactly the shape it is most valuable
+            # for -- a working number on an account somebody is about to unlicense.
+            # Test-SharedMbxConversionClaimed is used with its SAVINGS-AWARE default, so a
+            # hedged candidate (the PSTN-unmeasured arm) leaves this card exactly as it was.
+            # No money moves at this site anyway: every rec in this block is Savings 0.
             $dormancyCoFired = $priorResults.ContainsKey('DORMANT') -or
                 $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
                 $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
-                $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')
+                $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH') -or
+                (Test-SharedMbxConversionClaimed $priorResults)
             # SIG-59 (signal sweep 2026-08-28): $dormancyNote is now built AFTER the route
             # block below -- on the authoritative arms the route note has just made a call-log
             # determination, and re-asking "confirm whether a Teams Phone number is assigned"
@@ -227,10 +253,15 @@
         # Suppress when Tier-1 removal already recommended (calling-plan shelfware is inherent --
         # a dormant/no-activity/never-signed-in user's calling plan cost is already claimed by
         # that scenario's full-license-removal savings; flagging it again here double-claims it).
+        # SHARED_MBX_CANDIDATE joins the same set here, and at THIS site the euros matter:
+        # the calling plan sits inside the stack the conversion removes, so booking its cost
+        # again is the same double-claim this list already exists to prevent -- 6 measured
+        # seats. (No GUEST_REVIEW term: see the note beside $hasTeamsPhone above.)
         $suppressCallingPlanShelfware = $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
-            $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')
+            $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH') -or
+            (Test-SharedMbxConversionClaimed $priorResults)
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
         $userCallingPlanSkus = @($ctx.SkuList | Where-Object { $callingPlanSkus.Contains($_) -and $_ -ne "MCOPSTNC" })
 

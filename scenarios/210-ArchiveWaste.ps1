@@ -30,6 +30,19 @@
         # moves in the one case the two forms disagree.
         if (Test-AnyFullRemovalClaimed $priorResults) { return $null }
 
+        # GUEST_REVIEW (2026-09-03 same-seat sweep, 2 measured seats): 125-GuestReview books
+        # the guest's residual whole stack, which contains the standalone Archiving add-on
+        # this card reclaims -- so both being Tier 2, OutputWriter sums them. Deliberately
+        # NOT folded into Test-AnyFullRemovalClaimed above: that helper is also consumed by
+        # 110 and 170, and its documented contract is dormancy plus 050's flat removal, not
+        # every whole-account claim (the same three reasons the shared-mailbox foreach below
+        # records for its own tags).
+        #
+        # SAVINGS-AWARE (class-(a) rule), like that foreach: 125's free-SKU and
+        # unpriced-dependency arms book 0, and there this scenario's finding stands.
+        if ($priorResults.ContainsKey('GUEST_REVIEW') -and
+            (@($priorResults['GUEST_REVIEW'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
+
         # BF-080 (same-seat class a): 020-SharedMailbox and 025-NonHumanPremium both price
         # the WHOLE account -- 020's netted branch books (AnnualCost - MDO P1), 025's books
         # (MonthlyCost - EXO Plan 2) * 12 and names the other priced SKUs it assumes go with

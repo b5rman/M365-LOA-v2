@@ -14,11 +14,29 @@
         # Suppress when a stronger Tier-1 removal recommendation already covers this user.
         # Right-sizing/consolidation is moot if the customer is being told to remove the
         # licenses entirely.
+        #
+        # SHARED_MBX_CANDIDATE joins the chain via Test-SharedMbxConversionClaimed
+        # (2026-09-03 same-seat sweep, 3 measured seats): 040/030 emit it INSTEAD OF the
+        # DORMANT / NEVER_SIGNED_IN parents named here. Like the provisioned-seat gate
+        # below, this became REACHABLE when a sibling withdrew its card -- 190-Arbitrage now
+        # stands down on the candidate, and the APPS_ARBITRAGE defer further down is
+        # savings-aware, so the seat fell straight through to a card whose whole content is
+        # "buy Business Standard" for a mailbox somebody is about to unlicense. The helper's
+        # SAVINGS-AWARE default applies: a hedged candidate books nothing and leaves this
+        # card live -- see its docstring.
+        #
+        # GUEST_REVIEW (1 seat) for the mirror-image reason: 125-GuestReview books the
+        # guest's residual whole stack but runs at Priority 125, far ahead of this
+        # scenario's 278, so neither its netting nor a tag in this chain can reach here.
+        # SAVINGS-AWARE (class-(a) rule): 125's free-SKU and unpriced-dependency arms book 0.
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('DORMANT') -or $priorResults.ContainsKey('DORMANT_ADMIN') -or
+            (Test-SharedMbxConversionClaimed $priorResults) -or
             $priorResults.ContainsKey('STALE_SIGNIN') -or $priorResults.ContainsKey('DEVICE_ACCOUNT') -or
             $priorResults.ContainsKey('AUTOMATION_ACCOUNT')) { return $null }
+        if ($priorResults.ContainsKey('GUEST_REVIEW') -and
+            (@($priorResults['GUEST_REVIEW'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
 
         $tenantFamily = if ($tenant.ContainsKey('TenantFamily')) { $tenant.TenantFamily } else { 'Enterprise' }
         if ($tenantFamily -eq 'Enterprise') { return $null }

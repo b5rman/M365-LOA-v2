@@ -8049,3 +8049,211 @@ Describe 'B5 -- Test-HasHumanPbiSignal, Get-HumanPbiSignalPhrase, Get-Automation
     }
 }
 
+
+# ============================================================
+# Same-seat sweep (2026-09-03) -- the shared-mailbox-conversion claim predicate.
+#
+# 040-Dormant and 030-NeverSignedIn emit SHARED_MBX_CANDIDATE *instead of* the DORMANT /
+# NEVER_SIGNED_IN parents that every dormancy defer list names, so nine downgrade and swap
+# scenarios were pricing a licence the same report proposes to take away. This predicate is
+# what they defer on, and it was previously inlined byte-identically in 090 and 260.
+#
+# The distinction the tests below pin is the whole point: STAMP-aware, NOT savings-aware.
+# 040/030's PSTN-unmeasured hedge zeroes the figure while still advising the conversion, so
+# Savings cannot separate a hedged candidate from a blocked one; only the BLOCKED arms --
+# where the licence is KEPT and a downgrade is genuinely the live alternative -- stamp
+# Metadata.ConversionBlocked. Both readings have a test that fails under the other.
+# ============================================================
+Describe 'Test-SharedMbxConversionClaimed' {
+    # TWO READINGS, and the fix round exists because the wrong one shipped as the default.
+    #
+    # DEFAULT = SAVINGS-AWARE: only a BOOKED conversion is a claim. A HEDGED candidate --
+    # 040/030's PSTN-unmeasured arm, which cannot cost the conversion while the seat holds a
+    # telephony licence and the call log was never collected -- books nothing, so it silences
+    # nothing. Under the shipped stamp-aware default it silenced EVERY money alternative on
+    # every telephony-bearing receive-only dormant mailbox on every tenant without
+    # CallRecords consent, and the row booked 0 with an empty breakdown.
+    #
+    # -IncludeHedged = STAMP-AWARE: PR #249's reading, kept for 090 and 260 alone, whose own
+    # remedy conflicts with the unresolved telephony question rather than coexisting with it.
+    #
+    # BLOCKED excludes under BOTH readings.
+    It 'is exported from Helpers.psm1' {
+        (Get-Module Helpers).ExportedFunctions.ContainsKey('Test-SharedMbxConversionClaimed') | Should -BeTrue
+    }
+    It 'Returns false when SHARED_MBX_CANDIDATE is absent' {
+        Test-SharedMbxConversionClaimed @{ 'DORMANT' = @([PSCustomObject]@{ Savings = [decimal]100 }) } | Should -BeFalse
+        Test-SharedMbxConversionClaimed @{ 'DORMANT' = @([PSCustomObject]@{ Savings = [decimal]100 }) } -IncludeHedged | Should -BeFalse
+    }
+    It 'A BOOKED candidate is a claim under BOTH readings' {
+        $prior = @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]229.20; Metadata = @{} }) }
+        Test-SharedMbxConversionClaimed $prior | Should -BeTrue
+        Test-SharedMbxConversionClaimed $prior -IncludeHedged | Should -BeTrue
+    }
+    It 'A HEDGED candidate (Savings 0, no stamp) is NOT a claim by default, and IS one under -IncludeHedged' {
+        # The whole finding in one assertion pair.
+        $prior = @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0; Metadata = @{} }) }
+        Test-SharedMbxConversionClaimed $prior | Should -BeFalse -Because 'a card that books nothing cannot double-count, and the alternatives on that seat are safe'
+        Test-SharedMbxConversionClaimed $prior -IncludeHedged | Should -BeTrue -Because '090 and 260 opt in: their remedy conflicts with the open telephony question'
+    }
+    It 'A BLOCKED candidate is NOT a claim under EITHER reading -- the licence is kept' {
+        $prior = @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0; Metadata = @{ ConversionBlocked = $true } }) }
+        Test-SharedMbxConversionClaimed $prior | Should -BeFalse
+        Test-SharedMbxConversionClaimed $prior -IncludeHedged | Should -BeFalse
+    }
+    It 'A BOOKED candidate carrying ConversionBlocked is still excluded (the stamp wins over the figure)' {
+        # Defensive: 040/030 never book money on a blocked arm today. Pinned so the stamp
+        # cannot quietly become advisory if one ever did.
+        $prior = @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]500; Metadata = @{ ConversionBlocked = $true } }) }
+        Test-SharedMbxConversionClaimed $prior | Should -BeFalse
+        Test-SharedMbxConversionClaimed $prior -IncludeHedged | Should -BeFalse
+    }
+    It 'A stamp present but $false does not exclude -- only $true does' {
+        $prior = @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]229.20; Metadata = @{ ConversionBlocked = $false } }) }
+        Test-SharedMbxConversionClaimed $prior | Should -BeTrue
+        Test-SharedMbxConversionClaimed $prior -IncludeHedged | Should -BeTrue
+    }
+    It 'A prior carrying NO Metadata property at all is property-guarded, and still reads by figure' {
+        Test-SharedMbxConversionClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]229.20 }) } | Should -BeTrue
+        Test-SharedMbxConversionClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0 }) } | Should -BeFalse
+        Test-SharedMbxConversionClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0 }) } -IncludeHedged | Should -BeTrue
+    }
+    It 'Returns true when only ONE of several candidate recs qualifies' {
+        $prior = @{ 'SHARED_MBX_CANDIDATE' = @(
+            [PSCustomObject]@{ Savings = [decimal]0; Metadata = @{ ConversionBlocked = $true } },
+            [PSCustomObject]@{ Savings = [decimal]229.20; Metadata = @{} }
+        ) }
+        Test-SharedMbxConversionClaimed $prior | Should -BeTrue
+    }
+    It 'Returns false for null, empty, or an empty list under the key' {
+        Test-SharedMbxConversionClaimed $null | Should -BeFalse
+        Test-SharedMbxConversionClaimed @{} | Should -BeFalse
+        Test-SharedMbxConversionClaimed @{ 'SHARED_MBX_CANDIDATE' = @() } | Should -BeFalse
+        Test-SharedMbxConversionClaimed @{ 'SHARED_MBX_CANDIDATE' = @() } -IncludeHedged | Should -BeFalse
+    }
+}
+
+Describe 'Test-FullCostRemovalClaimed learns the shared-mailbox conversion claim (same-seat sweep 2026-09-03)' {
+    # The delegation closes 070-DuplicateDetection, 095-Shelfware, 210-ArchiveWaste,
+    # 230-DefenderOverlap, 232-EntraSuiteOverlap, 240-PowerBIProWaste and every other
+    # consumer of the two shared predicates without touching their own code -- and it
+    # delegates with the SAVINGS-AWARE default, so it keeps this helper's "Savings ALONE"
+    # rule instead of carving an exception into it.
+    It 'Returns true for a BOOKED candidate' {
+        Test-FullCostRemovalClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]229.20; Metadata = @{} }) } | Should -BeTrue
+    }
+    It 'Returns FALSE for a HEDGED candidate -- the delegated term obeys the savings rule like every other tag' {
+        Test-FullCostRemovalClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0; Metadata = @{} }) } | Should -BeFalse
+    }
+    It 'Returns FALSE for a BLOCKED candidate' {
+        Test-FullCostRemovalClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0; Metadata = @{ ConversionBlocked = $true } }) } | Should -BeFalse
+    }
+    It 'Test-AnyFullRemovalClaimed inherits it, all three states' {
+        Test-AnyFullRemovalClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]229.20; Metadata = @{} }) } | Should -BeTrue
+        Test-AnyFullRemovalClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0; Metadata = @{} }) } | Should -BeFalse
+        Test-AnyFullRemovalClaimed @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0; Metadata = @{ ConversionBlocked = $true } }) } | Should -BeFalse
+    }
+    It 'The four dormancy tags keep their savings-aware reading' {
+        foreach ($t in 'DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NEVER_SIGNED_IN') {
+            Test-FullCostRemovalClaimed @{ $t = @([PSCustomObject]@{ Savings = [decimal]0 }) } | Should -BeFalse -Because "$t at Savings 0 books nothing and is not a claim"
+        }
+    }
+    It 'STALE_SIGNIN stays excluded' {
+        Test-FullCostRemovalClaimed @{ 'STALE_SIGNIN' = @([PSCustomObject]@{ Savings = [decimal]100 }) } | Should -BeFalse
+    }
+    It 'SOURCE PIN: no scenario tests SHARED_MBX_CANDIDATE by bare presence outside the named allow-list' {
+        # The bug this catches is the one 256-ExoOnlyDowngrade had: a bare
+        # ContainsKey('SHARED_MBX_CANDIDATE') that BOOKS money, so a hedged conversion --
+        # which claims nothing -- silenced a real finding. Any file that reasons about the
+        # candidate must go through Test-SharedMbxConversionClaimed, which forces the author
+        # to choose a reading, EXCEPT the two below.
+        #
+        # THE ALLOW-LIST, each with the reason it is safe presence-based:
+        #   130-LegacyServiceAccount -- its POP3/IMAP legacy-auth gate cannot be satisfied by
+        #     a receive-only dormant mailbox, so the two populations do not meet.
+        #   140-SecurityGap -- books no Savings at all (it prices ComplianceCost), so there
+        #     is no figure for a hedged conversion to suppress.
+        $allowed = @('130-LegacyServiceAccount.ps1', '140-SecurityGap.ps1')
+        $scenDir = Join-Path $PSScriptRoot '..\scenarios'
+        $files = @(Get-ChildItem -LiteralPath $scenDir -Filter '*.ps1')
+        $files.Count | Should -BeGreaterThan 60 -Because 'non-vacuity: a scan over an empty directory would pass while proving nothing'
+
+        # PER CODE LINE, not per file. A file-scoped check ("does this file mention the
+        # helper anywhere?") let a bare presence test hide inside a file that already had a
+        # legitimate helper call elsewhere -- measured: inserting
+        # ContainsKey('SHARED_MBX_CANDIDATE') into 090, itself a helper caller, produced no
+        # offender at all. The mutation for this pin is exactly that insertion.
+        $offenders = @()
+        foreach ($f in $files) {
+            if ($f.Name -in $allowed) { continue }
+            $raw = Get-Content -LiteralPath $f.FullName -Raw
+            if ($raw -notmatch 'SHARED_MBX_CANDIDATE') { continue }
+            $lineNo = 0
+            foreach ($line in ($raw -split "`r?`n")) {
+                $lineNo++
+                # COMMENT BOUNDARY, quote-aware. A '#' inside a string is not a comment, so
+                # a naive IndexOf('#') could hide a real check behind an earlier literal
+                # such as 'a#b'. Walk the line tracking quote state and cut at the first
+                # '#' that is genuinely outside quotes.
+                $codePart = $line
+                $inSingle = $false
+                $inDouble = $false
+                for ($i = 0; $i -lt $line.Length; $i++) {
+                    $ch = $line[$i]
+                    if ($ch -eq "'" -and -not $inDouble) { $inSingle = -not $inSingle; continue }
+                    if ($ch -eq '"' -and -not $inSingle) { $inDouble = -not $inDouble; continue }
+                    if ($ch -eq '#' -and -not $inSingle -and -not $inDouble) {
+                        $codePart = $line.Substring(0, $i)
+                        break
+                    }
+                }
+                # COUNT occurrences rather than exempting the line. A sanctioned line names
+                # the tag ZERO times: Test-SharedMbxConversionClaimed takes $priorResults and
+                # never the tag itself, so there is no legitimate reason for a code line
+                # outside the allow-list to carry it. Exempting any line that merely MENTIONS
+                # the helper let a hybrid pass --
+                # `(Test-SharedMbxConversionClaimed $p) -or $p.ContainsKey('SHARED_MBX_CANDIDATE')`
+                # is half sanctioned and half the very defect this pin exists for.
+                #
+                # Quote-agnostic: PowerShell accepts both '...' and "..." for the literal.
+                #
+                # OUT OF REACH, stated rather than pretended: a concatenated or computed
+                # reference ('SHARED_MBX' + '_CANDIDATE', a variable, a format string) cannot
+                # be caught by a source scan at all. This pin raises the cost of the
+                # accidental form; it is not a security boundary against a determined one.
+                # PRODUCERS are exempt structurally, not by name, and PER ASSIGNMENT: the
+                # text that ASSIGNS the tag emits the claim rather than reasoning about
+                # someone else's (030 and 040 today), and a future producer needs no
+                # allow-list edit. Only the assignment itself is removed before counting --
+                # a bare presence check elsewhere in the same file, or even on the SAME LINE
+                # after a semicolon, is still an offender, and a COMMENT quoting the
+                # assignment exempts nothing because it was cut off with the rest of the
+                # comment above. (A whole-file exemption keyed on the raw text let the first
+                # two through; a per-line `continue` let the same-line form through.)
+                $codeSansAssign = [regex]::Replace($codePart, 'Tag\s*=\s*[''"]SHARED_MBX_CANDIDATE[''"]', '')
+                $hits = [regex]::Matches($codeSansAssign, '[''"]SHARED_MBX_CANDIDATE[''"]').Count
+                if ($hits -gt 0) { $offenders += "$($f.Name):$lineNo" }
+            }
+        }
+        ($offenders -join ', ') | Should -BeNullOrEmpty `
+            -Because 'a scenario reasoning about the conversion claim must pick a reading through the helper, or be named in the allow-list above with its reason'
+
+        # And the allow-list itself must stay honest: both entries must really still be
+        # presence-based, or they are stale exemptions hiding a real consumer.
+        foreach ($a in $allowed) {
+            $raw = Get-Content -LiteralPath (Join-Path $scenDir $a) -Raw
+            $raw | Should -Match 'SHARED_MBX_CANDIDATE' -Because "$a is exempted for a reason that assumes it still mentions the tag"
+        }
+    }
+
+    It 'SOURCE PIN: only 090, 256 and 260 ask for the stamp-aware reading' {
+        # A defer added elsewhere with -IncludeHedged would silently reopen the finding this
+        # round fixed, and no behavioural test on a BOOKED seat would notice.
+        $scenDir = Join-Path $PSScriptRoot '..\scenarios'
+        $withSwitch = @(Get-ChildItem -LiteralPath $scenDir -Filter '*.ps1' | Where-Object {
+            (Get-Content -LiteralPath $_.FullName -Raw) -match 'Test-SharedMbxConversionClaimed[^\r\n]*-IncludeHedged'
+        } | ForEach-Object { $_.Name } | Sort-Object)
+        $withSwitch | Should -Not -BeNullOrEmpty -Because 'non-vacuity: a scan that matched nothing would pass while proving nothing'
+        $withSwitch | Should -Be @('090-TeamsUnbundling.ps1', '256-ExoOnlyDowngrade.ps1', '260-BizPremiumSecurityWaste.ps1')
+    }
+}

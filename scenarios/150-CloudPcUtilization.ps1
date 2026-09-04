@@ -51,7 +51,21 @@
             })
             if ($unreleased150.Count -gt 0) { $noActUnreleased150 = $true; break }
         }
-        $deferMoneyToRemoval = (Test-FullCostRemovalClaimed $priorResults) -or $noActUnreleased150
+        # GUEST_REVIEW (2026-09-03 same-seat sweep): 125-GuestReview books the guest's
+        # residual whole stack, and the Cloud PC licence is part of it -- but 125 runs at
+        # Priority 125, BEFORE this scenario, so its Get-PriorClaimedSkus netting cannot
+        # see this card's claim and it emits no tag the terms above see. It matters more here
+        # since the same sweep stopped 050 assessing guests at all: the released-seat hatch
+        # this file hands off to no longer exists on a guest seat, so without this term a
+        # Cloud PC figure would sit beside 125's whole-stack reclaim with nothing netting it.
+        #
+        # SAVINGS-AWARE (class-(a) rule), unlike the NO_ACTIVITY term above -- that one is
+        # presence-based because OutputWriter's hatch discards whatever this scenario books,
+        # which is not true of 125's Savings-0 arms: there this card's euros survive and the
+        # finding stands.
+        $guestReviewClaimed150 = $priorResults.ContainsKey('GUEST_REVIEW') -and
+            (@($priorResults['GUEST_REVIEW'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
+        $deferMoneyToRemoval = (Test-FullCostRemovalClaimed $priorResults) -or $noActUnreleased150 -or $guestReviewClaimed150
         # BF-012 (2026-08-14): twin of 100-CopilotAdoption's own flag -- see its comment for
         # the full rationale. ONBOARDING_WATCH marks a 30-59-day-old account whose zero usage
         # is expected provisioning lag; without this, a new hire whose Cloud PC has simply not

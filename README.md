@@ -384,7 +384,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 33 Pester test files, 7,071 tests
+tests/                                   # 33 Pester test files, 7,142 tests
   js/                                    # Node test suite for the two docx generators, 184 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
@@ -459,8 +459,97 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.209** -- latest change below; the full history (214 entries) is in
+Current: **v0.9.210** -- latest change below; the full history (215 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
+
+### v0.9.210 -- A license the report says to take away is no longer also downgraded
+
+- **A booked shared-mailbox conversion now stands down every downgrade and swap on the
+  seat.** A receive-only mailbox already booked for conversion to an unlicensed shared
+  mailbox -- which takes the license away entirely -- was still being offered a cheaper plan
+  for that same license: the E3-to-E1 downgrade, the duplicate-license reclaim, the idle
+  add-on reclaim, the E5 voice swap, the audio conferencing swap, the Entra ID P2
+  downgrade, the calling-plan reclaim, the bundle consolidation, the cross-family arbitrage
+  downgrades, the bundle opportunity, the standalone Exchange swap and the redundant
+  archive add-on. 12 checks now name that claim directly and a further 23 inherit it
+  through the shared removal-claim check. On a Microsoft 365 E3 seat costing EUR 476.04 a
+  year the conversion booked the whole license and the E1 downgrade added EUR 371.64
+  beside it. The
+  previous release closed two of these cards; a sweep of every seat shape against every
+  license stack found the rest. Only a conversion the report can actually cost takes those
+  options away. A conversion that is genuinely blocked -- an archive to preserve, or a
+  mailbox too large to convert free of charge -- keeps them open, and so does one whose
+  figure had to be withheld: where an account holds a phone license and the call records
+  were never collected, the conversion cannot be costed, so it books nothing and the
+  alternatives stay on the report with their own figures. Those alternatives are safe on
+  exactly that shape, because each keeps the phone license the open question is about. The
+  one exception is the switch to a no-Teams suite, which is withheld either way -- that is
+  the single change that cannot be recommended while "is there a live phone line here" is
+  unanswered.
+- **A shared mailbox whose license is being removed no longer also collects add-on and swap
+  cards.** Where the report already recommends removing a shared mailbox's license outright,
+  an idle Visio, Project or Power BI add-on on the same account was booked again on top --
+  EUR 104.40 a year for the Visio add-on on a EUR 632.04 stack already recommended for
+  removal. The E5 voice swap, the Entra ID P2 downgrade and the redundant Defender add-on
+  reclaim did the same, as did the Entra and Intune Suite consolidations and the redundant
+  Power BI Pro reclaim. A mailbox whose license must be RETAINED (a hold, an active archive,
+  or a mailbox over the free 50 GB conversion ceiling) keeps every one of those cards: the
+  license stays, so an unused add-on on it is still genuinely reclaimable.
+- **A licensed guest is assessed once, by the guest review.** The no-activity check was
+  right-sizing a guest's license -- proposing a cheaper plan -- while the guest review on
+  the same row said the guest should not hold a paid license at all, and the right-size
+  figure replaced the row total, so the weaker of the two claims won the row. Licensed
+  guests now go to the guest review, and the 14 checks that run after it stand down when it
+  books a figure: the Business Standard and Business Premium downgrades, the three
+  cross-family arbitrage routes, the Entra ID P2 downgrade, the redundant
+  archive add-on, E3-to-E1, F3-to-F1, the E5 voice and audio conferencing swaps, the bundle
+  opportunity, the idle Cloud PC assessment, the standalone Exchange reclaim, the Exchange
+  Kiosk downgrade, and the Entra and Intune Suite consolidations. On a Business Standard
+  guest that pairing was EUR 110.88 plus EUR 76.44 against a EUR 152.88 license; on a
+  guest holding a
+  standalone Exchange plan the reclaim alone showed EUR 82.80 against an EUR 82.80 license
+  while the guest review showed EUR 40.80 beside it. Where the guest review books nothing --
+  a free license, or a dependency it could not price -- every one of those cards stays.
+- **A guest whose license is being removed is warned about the data that goes with it.** The
+  no-activity check carries a data-at-risk warning for accounts holding a mailbox or
+  OneDrive, and handing licensed guests to the guest review took that warning away with
+  them. The guest review's own removal cards now carry it: the content and its size, the
+  instruction to back up or migrate first, and the unlicensed-OneDrive deadlines (read-only
+  after 60 days, archived at 93). It appears only where the account actually holds data, and
+  only on the cards that remove the license outright -- a card that moves the guest to a
+  cheaper license leaves the data in place and says nothing about it.
+- **A compliance purchase is no longer priced for a seat being unlicensed.** On a seat whose
+  license a shared-mailbox conversion already claims, the Conditional Access gap no longer
+  quotes an Entra ID P1 purchase (EUR 76.92 a year on a standalone Exchange seat). The gap
+  itself is still reported, with the existing sentence explaining that removing the account
+  from the policy is the realistic step for a license being reclaimed.
+- **A mailbox with no email at all is no longer offered a smaller mailbox plan.** The
+  Exchange Kiosk downgrade is for someone who reads their mail in the browser, and it was
+  also firing where the reports showed no email activity whatsoever -- alongside the card
+  that recommends removing the same Exchange plan outright, so one seat carried both
+  "shrink this plan" and "remove this plan" and the savings breakdown listed both figures.
+  No email is not browser-only use, so the downgrade no longer applies there and the
+  removal card stands alone. The Kiosk figure disappears from those seats. Where the
+  Exchange plan is the account's only paid license the account total is unchanged, because
+  the removal card supersedes the smaller figure anyway; where the plan is held beside
+  another license the removal is one of several figures that add up, so the Kiosk amount
+  leaves the total as well (EUR 118.68 to EUR 97.44 on an Exchange plan held with the
+  desktop apps). A mailbox with any send, receive or read activity is unaffected.
+- **The switch to a standalone Exchange plan is withheld on an unresolved phone line, like
+  the no-Teams switch.** That swap removes Teams, so where an account holds a phone license
+  and the call records were never collected it now stands down for the stated reason rather
+  than by accident -- the same treatment the no-Teams switch already had.
+- **What deliberately did not change.** The guest review still nets findings raised BEFORE
+  it out of its own figure and names the excluded license on the card, so the frontline
+  downgrade, the duplicate reclaim, the idle add-on reclaim, the no-Teams switch, the
+  Copilot reclaim and the calling-plan reclaim all keep firing alongside it without
+  double-counting. The archive add-on beside a right-sized license also keeps its card: that
+  account keeps a cheaper license, and its mailbox archive is still separately reclaimable.
+  Two reclaims naming different licenses on one account are also left alone -- a standalone
+  Exchange plan and an unused Visio add-on are two separate products, and reporting both is
+  correct.
+- **Test coverage**: gated on 7142 tests across 33 Pester containers, measured against the
+  7071 passing on the previous release.
 
 ### v0.9.209 -- The Node test suite for the two Word generators runs with the rest of the gate
 
@@ -1033,37 +1122,3 @@ Current: **v0.9.209** -- latest change below; the full history (214 entries) is 
   number, matching the other DATA QUALITY lines.
 - **Test coverage**: gated on 6,183 passing Pester tests (same count as the
   previous release; assertions updated).
-
-### v0.9.193 -- Customer CSV money, data-quality wording, and Excel euro signs
-
-- **The executive-summary CSV no longer prints an unrounded binary float.** The
-  `Duplicate Licenses` row on the reference tenant run read `413,15999999999997` because `$addRow` wrote the
-  summed `[double]` as-is. Money amounts are now rounded to two decimal places at that
-  single choke point. Subscription-alert rows still pass `LockedOut` / `Enabled (Trial)`
-  through as text -- those are status strings, not currency. The `.txt`, heatmap and
-  remediation plan already formatted correctly; only this CSV was wrong.
-- **DATA QUALITY no longer reports a collection failure that did not happen.** Unlicensed
-  and not-in-directory accounts have no Graph usage-report row; that is the expected
-  state. Counting them produced "290 users -- one or more report sources unavailable"
-  on a clean run (235 of those 290 were unlicensed). The count now covers licensed
-  users only, and the "report sources unavailable" suffix is gone. A licensed user
-  whose usage-report row is actually missing is still counted.
-- **Customer CSVs now start with a UTF-8 BOM.** Excel on a Windows/Belgian locale was
-  rendering the euro sign as `â‚¬` because the files were UTF-8 without a BOM. The
-  XLSX was unaffected. The `.txt` summary is unchanged (no BOM).
-- **Test coverage**: gated on 6,183 passing Pester tests (9 added, measured against the
-  6,174 on the previous release).
-
-### v0.9.192 -- Live phone routes and blocked sign-in stand Conditional Access down
-
-- **Teams Phone Review no longer lists people whose Direct Routing or non-conference
-  PSTN call log already proves a live route.** Those seats were confirmed-keep and were
-  becoming the primary category. Phone with no route evidence is still listed, including
-  conference-only PSTN rows. A dormant or never-signed-in account that still shows
-  call-log use still gets the card so Phone is not reclaimed with the rest of the licence.
-- **Conditional Access (and risk-based CA) findings are no longer raised on accounts
-  with sign-in blocked.** CA does not evaluate if nobody can sign in. Defender for
-  Office 365 on those mailboxes is still reported, because mail still flows.
-- **Test coverage**: gated on 6,174 passing Pester tests (7 added, measured against the
-  6,167 on the previous release).
-

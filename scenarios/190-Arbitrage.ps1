@@ -15,10 +15,33 @@
         # 195-FrankensteinSuite's guard.
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
         # Suppress if already flagged for removal by Tier 1
+        #
+        # SHARED_MBX_CANDIDATE joins the chain via Test-SharedMbxConversionClaimed
+        # (2026-09-03 same-seat sweep, 3 + 3 measured seats across the E1->Business Basic
+        # and Apps arbitrage legs): 040/030 emit it INSTEAD OF the DORMANT /
+        # NEVER_SIGNED_IN parents named here, so a mailbox already booked for conversion to
+        # an unlicensed shared mailbox also received a cross-family downgrade of the licence
+        # it is about to lose. The helper's SAVINGS-AWARE default applies: a hedged candidate
+        # books nothing and leaves these downgrades live -- see its docstring.
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
+            (Test-SharedMbxConversionClaimed $priorResults) -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
+
+        # GUEST_REVIEW (2026-09-03 same-seat sweep, 2 + 1 measured seats): 125-GuestReview
+        # books the guest's residual whole stack, but at Priority 125 it runs BEFORE this
+        # scenario -- so its Get-PriorClaimedSkus netting cannot see these legs' claims and it
+        # emits no tag this chain was keying on. An arbitrage downgrade of a licence 125
+        # says the guest should not hold at all is void advice, and both cards being Tier 2
+        # means OutputWriter sums them.
+        #
+        # SAVINGS-AWARE (class-(a) rule): 125's unpriced-dependency arm books Savings 0 at
+        # Review because it could not quantify the alternative stack, and there this
+        # scenario's own finding stands. 080-FrontlinePipeline is deliberately NOT given
+        # this term -- it runs BEFORE 125 and PR #165 designed 125 to net it.
+        if ($priorResults.ContainsKey('GUEST_REVIEW') -and
+            (@($priorResults['GUEST_REVIEW'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         $tenantFamily = if ($tenant.ContainsKey('TenantFamily')) { $tenant.TenantFamily } else { 'Enterprise' }
