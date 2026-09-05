@@ -54,7 +54,7 @@
         # terms, or on the 025 term further down, not on this one's.
         #
         # WHERE THE SMALLER FIGURE CAME FROM, and why it is no longer the smaller one.
-        # Measured across 6,864 seats on both trees: on 52 of them this scenario stands down
+        # Measured across the round-3 grid (6,864 seats; the round-8 grid is 16,168) on both trees: on 52 of them this scenario stands down
         # behind a 125 figure that was smaller than its own 83.16, and 44 of those 52 were a
         # DEFECT IN 125, not a cheaper alternative. Its replacement stack priced an Exchange
         # Online Plan 1 leg (42.00/yr) off the mere existence of a mailbox, without asking
@@ -71,6 +71,8 @@
         # whole-account arm -- with or without a policy in scope -- and the 28 book
         # 93.48 + 83.16 = 176.64 with 090's swap beside them.
         #
+        # ("round N" here = the PR #255 review rounds; the branch was squash-merged, the per-round
+        # history is in docs/CLAUDE-history.md under PR #255.)
         # WHAT THE STAND-DOWN STILL COSTS, re-measured on the round-7 head over the 11,352-seat
         # adversarial sweep. THE COUNT IS OF SWEEP SEATS, not of tenant users, and its rule is:
         # the stack holds a standalone Windows licence, this scenario books nothing, and a booked
@@ -78,8 +80,8 @@
         # whether or not this scenario's other gates would have let it book, which is the
         # conservative direction. That grid is wider than the 6,864 above, so the counts are not
         # comparable to it -- only to the same sweep on other heads: 612 seats / 153 combos on
-        # the round-5 head (80a8e79), 544 / 136 on the round-6 head (9525bf6), 1,328 / 332 on
-        # aefff74, and 996 / 249 on master.
+        # the round-5 head, 544 / 136 on the round-6 head, 1,328 / 332 on the head the PR
+        # review bot first reviewed, and 996 / 249 on master.
         #
         # It is now 464 seats across 116 stack/shape combinations, and they are ONE population
         # rather than two: every one of them holds a co-held licence that supplies the mailbox

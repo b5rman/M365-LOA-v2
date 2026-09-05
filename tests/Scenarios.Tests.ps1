@@ -40246,13 +40246,16 @@ Describe 'Batch B wave 3 (BF-101) -- a guest''s alt-stack figure nets out licenc
 
     It 'The price-inversion prose is still reachable for its own, different reason' {
         # Non-vacuity for the branch above: with NO prior claims but an alt stack that is not
-        # cheaper, the original wording must still be what renders.
+        # cheaper, the inversion wording must be what renders -- since PR #255 round 9 it names
+        # the replacement and its price (here Exchange Online Plan 1 at exactly the licence's own
+        # 42.00, and equal counts as inverted: a swap that saves nothing is not put forward).
         $c = New-B3wGuestCtx
         $c.SkuList = @('EXCHANGESTANDARD'); $c.MonthlyCost = 3.50; $c.AnnualCost = 42.00
         $guest = @(Invoke-Scenarios -Scenarios @($script:b3w101S125) -Context $c -TenantContext (New-TestTenantContext) |
                    Where-Object { $_.Tag -eq 'GUEST_REVIEW' })[0]
         $guest.Savings | Should -Be 0
-        $guest.Text | Should -Match 'A lower-cost alternative may exist'
+        $guest.Text | Should -Match 'The only replacement this assessment can price -- Exchange Online Plan 1 \(.3[,.]50/mo\) at .3[,.]50/mo \(.42[,.]00/yr\) -- costs more than the license itself, so no saving is put forward\.'
+        $guest.Text | Should -Not -Match 'A lower-cost alternative may exist' -Because 'the vague hint is the fallback for an unnameable stack only'
         $guest.Text | Should -Not -Match 'already covered by separate assessments of their own'
     }
 
@@ -70339,7 +70342,9 @@ Describe 'Same-seat sweep 2026-09-03 -- 125-GuestReview owns the licensed guest,
         $rNone[0].Tier | Should -Be 1
         $rNone[0].Text | Should -Not -Match 'IMPORTANT: this account has data'
 
-        # And the netted arm keeps a licence, so it must NOT carry the warning.
+        # And the netted arm swaps the whole E3 for an Exchange plan: the mailbox stays, the 60 GB of
+        # OneDrive does not (no replacement plan hosts files), so the card carries the OneDrive-only
+        # variant of the warning and NOT the removal note's mailbox line (PR #255, review round 9).
         $mkNetted = {
             $c = New-SsgCtx -Skus @('SPE_E3')
             $c.MailboxType = 'UserMailbox'
@@ -70351,7 +70356,9 @@ Describe 'Same-seat sweep 2026-09-03 -- 125-GuestReview owns the licensed guest,
         $rNet.Count | Should -Be 1
         $rNet[0].Tier | Should -Be 2 -Because 'non-vacuity: this is the netted arm, which keeps a cheaper licence'
         $rNet[0].Text | Should -Not -Match 'IMPORTANT: this account has data' `
-            -Because 'the seat keeps a licence there, so the data is not at purge risk and the warning would be false'
+            -Because 'the mailbox stays on the replacement plan, so the removal-shaped note (mailbox + OneDrive) would be false'
+        $rNet[0].Text | Should -Match 'IMPORTANT: this account holds OneDrive data \(58\.6 GB\) that none of the replacement plans would host' `
+            -Because 'the Exchange plan hosts no files, so the OneDrive content is at purge risk after the swap'
     }
 
     It 'R9: a zero-email standalone Exchange seat is 275s, not 205s -- the two no longer price the same plan' {
@@ -74788,6 +74795,52 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
         }
     }
 
+    Context 'R9-1 -- a fully-claimed seat whose whole-account route is price-inverted books nothing (review round 9)' {
+        It 'R9-1: Microsoft 365 F1 guest in CA scope, suite claimed by a swap -> Savings 0, the inversion named (mutant: drop the fourth supersede gate)' {
+            # The supersede used to book the whole 32.76 at Tier 1 under a card saying a
+            # replacement would still have to carry Entra ID P1 (76.92/yr): the whole-account
+            # route is worth less than nothing, claimed or not.
+            $ctx = New-R5Ctx -Skus ([string[]]@('M365_F1')) -Ca
+            $ctx.AnnualCost | Should -Be ([decimal]32.76) -Because 'non-vacuity: the inversion needs the F1 price below the P1 price'
+            $recs = @(Invoke-Scenarios -Scenarios @($script:r5s090, $script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
+            $tu = @($recs | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' -and $_.Savings -gt 0 })
+            $tu.Count | Should -Be 1 -Because 'non-vacuity: the suite must really be claimed, or the seat never reaches the supersede'
+            $g = Get-R5Guest $recs
+            $g.Count | Should -Be 1
+            $g[0].Savings | Should -Be ([decimal]0)
+            $g[0].Tier | Should -Be 2
+            $g[0].Confidence | Should -Be 'Review'
+            $g[0].Text | Should -Match 'The only replacement this assessment can price -- Entra ID P1 \(.6[,.]41/mo\) at .6[,.]41/mo \(.76[,.]92/yr\) -- costs more than the license itself, so no saving is put forward\.'
+            $g[0].Text | Should -Not -Match 'Potential savings' -Because 'a zeroed card carries no booking voice'
+            $g[0].Text | Should -Not -Match 'replacement would still have to carry' -Because 'the supersede reading must not render on a seat the supersede refused'
+            $g[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'a zero card stamps nothing'
+        }
+
+        It 'R9-1 TWIN: the same seat unclaimed books the same 0, so the claim changed nothing but the wording' {
+            $ctx = New-R5Ctx -Skus ([string[]]@('M365_F1')) -Ca
+            $ctx.HasTeamsEntitlement = $false
+            $recs = @(Invoke-Scenarios -Scenarios @($script:r5s090, $script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
+            @($recs | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }).Count | Should -Be 0 -Because 'fixture guard: no claim on this twin'
+            $g = Get-R5Guest $recs
+            $g[0].Savings | Should -Be ([decimal]0)
+            $g[0].Text | Should -Match 'costs more than the license itself, so no saving is put forward'
+        }
+
+        It 'R9-1 CONTROL: a fully-claimed seat whose whole-account route IS worth taking still supersedes at the account cost (the disclosed residue)' {
+            # Microsoft 365 F3 (SPE_F1, 109.08) guest, no mailbox, CA in scope, suite claimed: the
+            # whole-view leg is P1 at 76.92 < 109.08, so the supersede stands and books 109.08 at
+            # Tier 1 -- above the honest 32.16 by the leg, which is the residue the release note
+            # discloses. Pinned so that removing it is a deliberate model change, not drift.
+            $ctx = New-R5Ctx -Skus ([string[]]@('SPE_F1')) -Ca -NoMailbox
+            $recs = @(Invoke-Scenarios -Scenarios @($script:r5s090, $script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
+            @($recs | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' -and $_.Savings -gt 0 }).Count | Should -Be 1 -Because 'non-vacuity: the suite must be claimed'
+            $g = Get-R5Guest $recs
+            $g[0].Tier | Should -Be 1
+            $g[0].Savings | Should -Be $ctx.AnnualCost
+            $g[0].Text | Should -Match 'replacement would still have to carry'
+        }
+    }
+
     Context 'R5-2 / R5-5 / R5-10 -- the no-replacement fork names the right licence and warns about the right data' {
         It 'R5-2: a residual that HOSTS the files carries the data-at-purge-risk warning' {
             # Microsoft 365 F1 is a determined No on the mailbox (CalendarOnly) yet carries
@@ -74821,6 +74874,45 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g = Get-R5Guest $recs
             $g[0].Text | Should -Match 'can be removed outright rather than replaced'
             $g[0].Text | Should -Not -Match 'IMPORTANT: this account has data'
+        }
+
+        It 'R9-2: the SWAP fork warns about OneDrive when nothing that stays on the seat hosts files' {
+            # Unclaimed Office 365 E3 with a mailbox: the residual grants the mailbox, so the
+            # Exchange leg is priced and the seat takes the swap fork; nothing stays on the seat,
+            # and the replacement plan hosts no OneDrive. Text only -- the figure is the E3's
+            # annual cost minus the Exchange plan, exactly as before the warning.
+            $ctx = New-R5Ctx -Skus ([string[]]@('ENTERPRISEPACK')) -OdMB 5000
+            $recs = @(Invoke-Scenarios -Scenarios @($script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
+            $g = Get-R5Guest $recs
+            $g.Count | Should -Be 1
+            $g[0].Text | Should -Match 'review whether replacing with' -Because 'fixture guard: this IS the swap fork'
+            $g[0].Text | Should -Match 'IMPORTANT: this account holds OneDrive data \(4\.9 GB\) that none of the replacement plans would host'
+            $g[0].Text | Should -Not -Match 'IMPORTANT: this account has data' -Because 'the mailbox stays on the replacement plan, so the removal-shaped note would be false'
+            # Renderer contract: the note follows a terminal period, leads with IMPORTANT and ends the card with its own period.
+            $g[0].Text | Should -Match '\. IMPORTANT: this account holds OneDrive data .* before replacing the license; .*\.$'
+            $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:r5Exo, 2)) -Because 'text only: the warning moves no money'
+        }
+
+        It 'R9-2 CONTROL: a licence that STAYS on the seat and hosts files silences the swap warning' {
+            # Office 365 E3 + EMS, 090 claims the E3 (its swap keeps a no-Teams E3, which hosts
+            # OneDrive); EMS supplies the P1 the CA policy needs, so the residual prices a P1 leg
+            # and the seat is still the swap fork -- but the files stay hosted.
+            $ctx = New-R5Ctx -Skus ([string[]]@('ENTERPRISEPACK', 'EMS')) -Ca -OdMB 5000
+            $recs = @(Invoke-Scenarios -Scenarios @($script:r5s090, $script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
+            @($recs | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }).Count | Should -Be 1 -Because 'non-vacuity: the E3 must really be claimed for something to stay'
+            $g = Get-R5Guest $recs
+            $g[0].Text | Should -Match 'review whether replacing with' -Because 'fixture guard: the swap fork'
+            $g[0].Text | Should -Not -Match 'IMPORTANT: this account holds OneDrive data'
+            $g[0].Savings | Should -Be ([decimal]54.12) -Because 'the round-7 figure: EMS 131.04 minus the P1 leg 76.92, untouched by the warning'
+        }
+
+        It 'R9-2 CONTROL: no OneDrive content, no warning on the swap fork' {
+            $ctx = New-R5Ctx -Skus ([string[]]@('ENTERPRISEPACK'))
+            ($null -eq $ctx.ODStorageMB -or $ctx.ODStorageMB -le 100) | Should -BeTrue -Because 'non-vacuity: the OneDrive term is what this control drives'
+            $recs = @(Invoke-Scenarios -Scenarios @($script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
+            $g = Get-R5Guest $recs
+            $g[0].Text | Should -Match 'review whether replacing with'
+            $g[0].Text | Should -Not -Match 'IMPORTANT: this account holds OneDrive data'
         }
 
         It 'R5-5: the fork names only the PAID residual (mutant: name the whole replaced stack and the free SKU appears)' {
@@ -75132,22 +75224,25 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
         }
 
         It 'R6-5 HIGH-1: and when the stack answers one of two, the supplied half is named beside the unsupplied one' {
-            # The both-halves render. The mailbox is unsupplied (Microsoft 365 F1 is
-            # CalendarOnly) while the Conditional Access policy IS answered from inside the
+            # The both-halves render. The mailbox is unsupplied (EMS bundles no Exchange
+            # plan) while the Conditional Access policy IS answered from inside the
             # licence being handed back, so the card states each fact in its own sentence.
             #
             # THE VEHICLE GAINED A CLAIM IN ROUND 8, because this arm is now reached in exactly
-            # one situation: the fully-claimed supersede. On an unclaimed Microsoft 365 F1 seat
-            # the supplied half raises a leg (76.92 against a 32.76 licence), the delta goes
-            # negative and the card books nothing -- so the coverage sentence this It exists for
-            # is not rendered there at all. A Tier-2 claim on the only paid licence puts the seat
-            # on the supersede, where BOTH halves are true and both render.
-            $ctx = New-R5Ctx -Skus ([string[]]@('M365_F1')) -Ca
-            (Merge-UserCapabilities -SkuList ([string[]]@('M365_F1')))['EntraIdTier'] | Should -BeExactly 'P1' `
+            # one situation: the fully-claimed supersede. On an unclaimed seat the supplied half
+            # raises a leg, the delta shrinks and the seat is a swap -- so the coverage sentence
+            # this It exists for is not rendered there at all. A Tier-2 claim on the only paid
+            # licence puts the seat on the supersede, where BOTH halves are true and both render.
+            # THE VEHICLE CHANGED AGAIN IN ROUND 9: Microsoft 365 F1 (32.76) is price-inverted
+            # against the P1 it would force (76.92), and the supersede now refuses such a seat
+            # (R9-1), so the vehicle is EMS -- a determined 'No' on the mailbox, a P1 supplier,
+            # and 131.04/yr against the 76.92 leg, so the whole-account route is worth taking.
+            $ctx = New-R5Ctx -Skus ([string[]]@('EMS')) -Ca
+            (Merge-UserCapabilities -SkuList ([string[]]@('EMS')))['EntraIdTier'] | Should -BeExactly 'P1' `
                 -Because 'non-vacuity: the CA need really is answered by the licence being removed'
-            (Get-SkuMailboxGrant -Sku 'M365_F1' -SkuData $script:minimalSkuData) | Should -BeExactly 'No' `
+            (Get-SkuMailboxGrant -Sku 'EMS' -SkuData $script:minimalSkuData) | Should -BeExactly 'No' `
                 -Because 'and the mailbox really is unsupplied, so the other half is true too'
-            $recs = @(Invoke-Scenarios -Scenarios @((New-B2wClaim 'DUPLICATE' 'M365_F1' 5), $script:r5s125) `
+            $recs = @(Invoke-Scenarios -Scenarios @((New-B2wClaim 'DUPLICATE' 'EMS' 5), $script:r5s125) `
                             -Context $ctx -TenantContext (New-R5Tenant))
             $g = Get-R5Guest $recs
             $g.Count | Should -Be 1

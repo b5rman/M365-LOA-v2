@@ -9,11 +9,15 @@
 #
 # WHO READS WHICH, re-measured 2026-09-05 (the 2026-07-19 note said "the only 3 real
 # consumers" and there are nine now, so the count is stated as a measurement rather than
-# left to age). Nine scenarios outside this file test ContainsKey('SHARED_MAILBOX'):
-# 025-NonHumanPremium, 095-Shelfware, 105-TeamsPhone, 110-ComplianceGaps,
-# 120-ExoRightSizing, 125-GuestReview, 230-DefenderOverlap, 240-PowerBIProWaste and
-# 250-AudioConfShelfware. TWO of them also stand down on SHARED_MAILBOX_RETAIN -- 025 and
-# 110, the two whose advice is void while the licence stays. The rest are savings-aware on
+# left to age). Nineteen scenarios outside this file read SHARED_MAILBOX on a code line
+# (010 only writes it). Nine test ContainsKey('SHARED_MAILBOX') directly -- 025-NonHumanPremium,
+# 095-Shelfware, 105-TeamsPhone, 110-ComplianceGaps, 120-ExoRightSizing, 125-GuestReview,
+# 230-DefenderOverlap, 240-PowerBIProWaste and 250-AudioConfShelfware -- and ten more read it
+# inside a savings-aware foreach over the shared-mailbox tag family: 026, 070, 106, 170, 180,
+# 185, 200, 210, 215 and 232. THREE read SHARED_MAILBOX_RETAIN live: 025 and 110 stand down
+# on it outright (their advice is void while the licence stays) and 026 keys a disclosure
+# sentence on a retain-only prior; 070 and 170 name it only inside their savings-aware loop,
+# where a retain arm (Savings 0) can never trip it. The rest are savings-aware on
 # SHARED_MAILBOX alone, which reaches the same place from the other side: a retain arm
 # books 0, so a savings-aware filter never fires on it.
 #

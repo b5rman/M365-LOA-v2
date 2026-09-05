@@ -4307,7 +4307,7 @@ function Get-SkuMailboxGrant {
         # ScenarioEngine SWALLOWS a throw inside an Evaluate block, so one blank entry must
         # not silently delete a whole user's assessment.
         [AllowEmptyString()] [AllowNull()] [string]$Sku,
-        # Optional: falls back to the module-scope catalogue, as the boolean twin does.
+        # Optional: falls back to the module-scope catalogue, as the boolean twin does. The capability leg (Get-PlanCapabilities) always reads the module-scope catalogue; -SkuData governs the bundle-row leg only, exactly as in the twin.
         $SkuData
     )
     if ([string]::IsNullOrWhiteSpace($Sku)) { return 'Unknown' }

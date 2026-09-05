@@ -384,7 +384,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 33 Pester test files, 7,403 tests
+tests/                                   # 33 Pester test files, 7,409 tests
   js/                                    # Node test suite for the two docx generators, 184 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
@@ -603,7 +603,10 @@ Current: **v0.9.213** -- latest change below; the full history (218 entries) is 
   is nothing left for this assessment to value against -- the licenses are priced at their
   own full cost by the assessment that claimed them -- so removing the account's licenses
   outright is still a separate, larger finding but cannot be netted. It is therefore put
-  forward at the account's own cost, without the replacement deducted. An Office 365 E3
+  forward at the account's own cost, without the replacement deducted -- unless that replacement would cost as much as the
+  license or more, where nothing is put forward and the card names the price gap instead (a
+  Microsoft 365 F1 guest in Conditional Access scope, 32.76 a year against an Entra ID P1 at
+  76.92, read 32.76 at full cost before this correction). An Office 365 E3
   guest in Conditional Access scope whose suite is being swapped for its no-Teams edition
   reads 330.96, and a Microsoft 365 E3 one reads 476.04 -- the previous release booked
   nothing on both. On the Microsoft 365 E3 account the card states plainly that a
@@ -657,7 +660,7 @@ Current: **v0.9.213** -- latest change below; the full history (218 entries) is 
   shared-mailbox assessment books a saving. Where that assessment keeps the license and
   books nothing -- an account on hold, one over its 50 GB limit, one with an active archive,
   or one whose whole cost the Defender add-on it is offered would consume -- the guest
-  question is still open and the guest assessment still runs. Three other assessments
+  question is still open and the guest assessment still runs. Several other assessments
   already stand down on the same signal for the same reason.
 - **Three classes of account now read LESS than the previous release, and each is the
   intended answer rather than a side effect.** First, a guest whose own license provides the
@@ -691,8 +694,8 @@ Current: **v0.9.213** -- latest change below; the full history (218 entries) is 
   Conditional Access policy and no Defender policy in scope. Eighteen of those 36 carry a
   dormant-account finding as well, and both assessments were putting the same 104.40 license
   forward at its full cost: the row was right, because a full removal supersedes rather than
-  adds, but the per-assessment breakdown beside it printed 104.40 twice, 208.80 against a
-  104.40 account. The guest assessment now stands down where another assessment already
+  adds, but the per-assessment breakdown beside it printed 104.40 twice on the fourteen runs
+  that carry that column, 208.80 against a 104.40 account. The guest assessment now stands down where another assessment already
   proposes removing the same licenses and says so on its card. All 36 row totals are
   unchanged at 104.40. The other corrections in this release are measured on the sweep of
   synthetic accounts that gates it -- 16,168 of them -- built to hold the license
@@ -709,9 +712,16 @@ Current: **v0.9.213** -- latest change below; the full history (218 entries) is 
   three changes are guards against a shape the run does not hold rather than corrections
   to a number already reported. The guest assessment they defer to does occur on retained
   runs, which is what makes the pairing reachable rather than hypothetical.
-- **Test coverage**: gated on 7403 passing tests, 0 failures and 1 skipped (the opt-in Word
+- **A replacement card now warns about OneDrive content that no replacement plan would host.**
+  Where the guest card proposes swapping the license for a mailbox plan or a policy add-on,
+  none of those plans licenses OneDrive, so the card carries the same data-at-risk warning
+  the removal cards carry, naming the OneDrive size, whenever the account holds OneDrive
+  content and no license that stays on the seat hosts it. The swap card had assumed the seat
+  kept a license that hosts the data; the mailbox does stay, on the replacement plan, so the
+  warning names OneDrive only. No figure moves.
+- **Test coverage**: gated on 7409 passing tests, 0 failures and 1 skipped (the opt-in Word
   refresh path) across 33 Pester containers, measured against the 7281 passing on the
-  previous release. The 122 new tests cover all three stand-downs and the pricing
+  previous release. The 128 new tests cover all three stand-downs and the pricing
   corrections. For the
   consolidation: the two account shapes measured end to end, from the assessments through
   to the row total and its per-assessment breakdown, plus the same two run through every
