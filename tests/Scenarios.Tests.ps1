@@ -40570,12 +40570,18 @@ Describe 'Batch B wave 3 (BF-101) -- a guest''s alt-stack figure nets out licenc
         $guest[0].Savings | Should -Be $script:b3wGuestAnnual
         $guest[0].Savings | Should -Not -Be ([math]::Round($script:b3wGuestAnnual - $script:b3wVisioAnnual, 2)) `
             -Because 'the residual figure is what the round-4 rule booked here, and it is not this arm'
-        # The whole-account arm does not NET, so no netting disclosure renders -- the Tier-1
-        # replace has already absorbed the prior claim -- and there is no residual licence to
-        # name, only the account.
-        $guest[0].Text | Should -Not -Match 'book the same euros twice'
-        $guest[0].Text | Should -Not -Match 'can be removed outright rather than replaced'
+        # The whole-account arm does not NET, so the netting disclosure does not render -- the
+        # Tier-1 replace has already absorbed the prior claim. Pinned on the LIVE literal (the
+        # matrix guard's clause (a) reads the same one); the two sentences this used to name were
+        # deleted with the no-replacement fork, so asserting their absence proved nothing.
+        $guest[0].Text | Should -Not -Match 'The figure above excludes'
         $guest[0].Text | Should -Not -Match 'review whether replacing with'
+        # POSITIVE CONTROL for that literal, on the same seat with a claim that DOES net: the
+        # absence above is the arm's own property, not a sentence that never renders anywhere.
+        $netted = @(Invoke-Scenarios -Scenarios @((New-B2wClaim 'DUPLICATE' 'VISIOCLIENT' 100), $script:b3w101S125) `
+                        -Context (New-B3wGuestCtx) -TenantContext (New-TestTenantContext) |
+                    Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+        $netted[0].Text | Should -Match 'The figure above excludes'
         # STAMPED: the whole-account arm claims the whole paid stack (the Tier-1 stamping
         # convention at OutputWriter's override).
         ([string[]]$guest[0].Metadata['FlaggedSkus']) | Should -Contain 'SPE_E3'
@@ -70715,9 +70721,13 @@ Describe 'Same-seat sweep 2026-09-03 -- 125-GuestReview owns the licensed guest,
         # what the row already carries out of its own figure. This is why 080 is deliberately NOT
         # given a GUEST_REVIEW defer, and why the pair is on the matrix guard's allow-list below.
         #
-        # THE PROPERTY IS THE SUM, not a ceiling on 125's own figure (the increment model). The two
-        # cards describe one route between them: 080's downgrade plus the rest of the account. What
-        # must never happen is the two together exceeding what the account costs.
+        # THE PROPERTY IS AN EQUALITY, not a ceiling (the increment model, and a ceiling cannot see a
+        # double count that stays under it). The two cards describe ONE route between them: 080's
+        # downgrade plus what this card books on top of it, and the sum must be exactly the route the
+        # guest card selected -- which the test computes from the seat's own legs rather than reading
+        # it back off the card. This seat has a mailbox and NO policy in scope, so the only leg the
+        # whole-account route buys is the Exchange plan; the residual route is 080's figure plus the
+        # unclaimed Entra ID P2, and the card takes the larger of the two.
         $tenant = New-SsgTenant
         $ctx = New-SsgCtx -Skus @('SPE_E3', 'AAD_PREMIUM_P2') -Active
         $results = @(Invoke-Scenarios -Scenarios @($script:ssg080, $script:ssg125) -Context $ctx -TenantContext $tenant)
@@ -70728,8 +70738,23 @@ Describe 'Same-seat sweep 2026-09-03 -- 125-GuestReview owns the licensed guest,
         $front[0].Savings | Should -BeGreaterThan 0
         $guest[0].Savings | Should -BeGreaterThan 0
 
-        [math]::Round($front[0].Savings + $guest[0].Savings, 2) | Should -BeLessOrEqual $ctx.AnnualCost `
-            -Because '125 books only what 080s figure has not already put forward, so the two cannot double-book the seat'
+        $ctx.CaPolicies | Should -BeNullOrEmpty -Because 'the derivation below prices no policy leg, so the seat must have none'
+        $exoAnnual = [math]::Round([decimal](Get-SkuMonthlyPrice -Sku 'EXCHANGESTANDARD') * 12, 2)
+        $exoAnnual | Should -BeGreaterThan 0 -Because 'non-vacuity: the leg the whole route buys must be priced'
+        $p2Annual = [math]::Round([decimal](Get-SkuMonthlyPrice -Sku 'AAD_PREMIUM_P2') * 12, 2)
+        $wholeRoute = [math]::Round($ctx.AnnualCost - $exoAnnual, 2)
+        $residualRoute = [math]::Round($front[0].Savings + $p2Annual, 2)
+        $selected = [math]::Max($wholeRoute, $residualRoute)
+        $selected | Should -Be ([decimal]543.72) -Because 'derived: the 585.72 stack less the 42.00 mailbox plan, which beats 476.64'
+        [math]::Round($front[0].Savings + $guest[0].Savings, 2) | Should -Be $selected `
+            -Because '125 books exactly what 080s figure has not already put forward, so the two sum to one route'
+        $ssgInv = @{ LkpCloudPcType = @{}; LkpCloudPcLastActive = @{}; LkpCloudPcDeviceName = @{}
+            CloudLicensingData = $null; UserDisabledPlansMap = @{} }
+        $row = Build-UserRow -Context $ctx -Recommendations $results `
+                    -PrimaryCategory (Get-PrimaryCategory -Results $results) -SkuInventoryData $ssgInv
+        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $selected `
+            -Because 'and the row is that route, not a sum of two'
+        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -BeLessOrEqual $ctx.AnnualCost
         $guest[0].Text | Should -Match 'The figure above excludes' -Because 'and it says so on the card'
     }
 }
@@ -75170,6 +75195,17 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g[0].Savings | Should -Be ([decimal]360.24) -Because 'the honest whole-account route, less what the swap puts forward'
             $g[0].Text | Should -Not -Match 'existing entitlements' -Because 'that is the claim R5-11 found false on this shape'
             $g[0].Text | Should -Not -Match 'covered by the current license itself'
+            # AND THE SENTENCE IS GONE FROM THE FILE, not merely off this card. It could only ever be
+            # true where a leg is priced, and a priced leg makes $wholeViewLegs125 non-zero, which is
+            # what the covered-outright arm requires to be zero -- so the list it was built from was
+            # dead code wearing a load-bearing comment. A source scan, because the point is that it
+            # cannot come back looking live.
+            $src125 = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\125-GuestReview.ps1" -Raw
+            $src125 | Should -Not -Match ([regex]::Escape('guestFromStackNeeds125'))
+            $src125 | Should -Not -Match ([regex]::Escape('guestBothHalves125'))
+            $src125 | Should -Not -Match ([regex]::Escape('The rest of the detected coverage comes from'))
+            $src125 | Should -Match ([regex]::Escape('are not supplied by the licenses held on it')) `
+                -Because 'non-vacuity: reading (1) is still there, so this is not scanning the wrong file'
         }
 
         It 'CONTROL: a genuine tenant B2B entitlement still reads as covered without this license' {
@@ -75251,6 +75287,44 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
                 $g[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
                 $g[0].Text | Should -Match 'could not be priced from the current price list, so no figure is quoted\.'
                 $g[0].Text | Should -Not -Match 'replacement would still have to carry' -Because 'the supersede reading must not render on a refused seat'
+            } finally {
+                if ($hadPrice) { $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM'] = $origPrice } else { $script:minimalSkuData.MonthlyPrices.Remove('AAD_PREMIUM') }
+            }
+        }
+
+        It 'R9-1 RESIDUAL SURVIVES: an unpriceable whole route does not withdraw the residual one (mutant: gate the arm on the inversion and this books 0)' {
+            # THE ALTERNATIVE THIS FILE REJECTED, pinned so the rejection is a decision rather than an
+            # accident. The obvious reading of the round-9 arm is to gate the whole INCREMENT ARM on the
+            # inversion -- if the replacement cannot be priced, book nothing -- and on a seat whose only
+            # licence is the unpriceable one that is the same answer. It is not the same answer here.
+            #
+            # Microsoft 365 E3 plus a Windows OS subscription, no mailbox, Conditional Access in scope,
+            # the suite claimed by a swap, and Entra ID P1 off the price list for the duration. The
+            # whole-account route is unpriceable, so its value is zero -- but handing back the Windows
+            # licence forces no replacement at all and is worth its whole 83.16 beside the swap. Gating
+            # the arm would delete that finding; zeroing the ROUTE keeps it.
+            #
+            # The residual leg list stays EMPTY here (the Windows licence supplies neither capability),
+            # which is why the unpriced arm above does not claim this seat: that arm reads the residual
+            # legs, and this seat has none. Price restored in finally (the :756 idiom).
+            $hadPrice = $script:minimalSkuData.MonthlyPrices.ContainsKey('AAD_PREMIUM')
+            $origPrice = if ($hadPrice) { $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM'] } else { $null }
+            try {
+                $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM'] = 0
+                (Get-SkuMonthlyPrice -Sku 'AAD_PREMIUM') | Should -Be 0 -Because 'non-vacuity: the whole route must really be unpriceable'
+                $ctx = New-R5Ctx -Skus ([string[]]@('SPE_E3', 'WIN10_PRO_ENT_SUB')) -Ca -NoMailbox
+                $ctx.AnnualCost | Should -Be ([decimal]559.20)
+                $recs = @(Invoke-Scenarios -Scenarios @($script:r5s090, $script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
+                $tu = @($recs | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' -and $_.Savings -gt 0 })
+                $tu.Count | Should -Be 1 -Because 'non-vacuity: the suite must really be claimed'
+                $g = Get-R5Guest $recs
+                $g.Count | Should -Be 1
+                $g[0].Tier | Should -Be 2
+                $g[0].Savings | Should -Be $script:r5Win -Because 'the residual route: the Windows licence, handed back with no replacement to buy'
+                $g[0].Savings | Should -Be ([decimal]83.16)
+                $g[0].Text | Should -Match 'Handing back ' -Because 'and the card names that route'
+                $g[0].Text | Should -Match 'could not be priced from the current price list' -Because 'while saying why the other one is not put forward'
+                $g[0].Text | Should -Not -Match 'would free .0[,.]00' -Because 'a route worth nothing is never quoted as a figure'
             } finally {
                 if ($hadPrice) { $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM'] = $origPrice } else { $script:minimalSkuData.MonthlyPrices.Remove('AAD_PREMIUM') }
             }
@@ -75867,36 +75941,36 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g[0].Text | Should -Not -Match 'Entra ID P1 \('
         }
 
-            It 'R7-5: the replacement leg is priced where the licences handed back supply the capability' {
-                # THE SEAT. A guest on Office 365 E3 plus Enterprise Mobility + Security E3 with a
-                # Conditional Access policy in scope. 090 claims the suite, so the residual is EMS -- and
-                # EMS is the Entra ID P1 supplier on that seat, because Office 365 E3 bundles none.
-                #
-                # UNDER THE INCREMENT MODEL the whole-account route wins here (343.08 against the residual
-                # route's 147.60), so the figure is the route less the swap. The residual leg still
-                # decides money wherever the residual route wins -- pinned in its own It below.
-                (Merge-UserCapabilities -SkuList @('EMS'))['EntraIdTier'] | Should -BeExactly 'P1' `
-                    -Because 'non-vacuity: the residual really is the supplier'
-                (Merge-UserCapabilities -SkuList @('ENTERPRISEPACK'))['EntraIdTier'] | Should -Not -BeIn @('P1', 'P2') `
-                    -Because 'and the claimed suite really is not'
-                $ctx = New-R5Ctx -Skus ([string[]]@('ENTERPRISEPACK', 'EMS')) -Ca
-                $ctx.AnnualCost | Should -Be ([decimal]462.00)
-                $recs = @(Invoke-Scenarios -Scenarios @($script:r5s090, $script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
-                $tu = @($recs | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
-                $tu.Count | Should -Be 1 -Because 'non-vacuity: the claim must really exist'
-                ([string[]]$tu[0].Metadata['FlaggedSkus']) | Should -Contain 'ENTERPRISEPACK'
-                $g = Get-R5Guest $recs
-                $g.Count | Should -Be 1
-                $g[0].Tier | Should -Be 2
-                $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:r5Exo - $script:r5P1 - $tu[0].Savings, 2))
-                $g[0].Savings | Should -Be ([decimal]249.60)
-                $g[0].Text | Should -Match 'Entra ID P1 \('
-                $g[0].Text | Should -Not -Match 'None of the dependencies detected on this account are supplied by' `
-                    -Because 'that sentence was the false claim'
-                $row = Build-UserRow -Context $ctx -Recommendations $recs `
-                            -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $script:r5Inv
-                [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]343.08)
-            }
+        It 'R7-5: the replacement leg is priced where the licences handed back supply the capability' {
+            # THE SEAT. A guest on Office 365 E3 plus Enterprise Mobility + Security E3 with a
+            # Conditional Access policy in scope. 090 claims the suite, so the residual is EMS -- and
+            # EMS is the Entra ID P1 supplier on that seat, because Office 365 E3 bundles none.
+            #
+            # UNDER THE INCREMENT MODEL the whole-account route wins here (343.08 against the residual
+            # route's 147.60), so the figure is the route less the swap. The residual leg still
+            # decides money wherever the residual route wins -- pinned in its own It below.
+            (Merge-UserCapabilities -SkuList @('EMS'))['EntraIdTier'] | Should -BeExactly 'P1' `
+                -Because 'non-vacuity: the residual really is the supplier'
+            (Merge-UserCapabilities -SkuList @('ENTERPRISEPACK'))['EntraIdTier'] | Should -Not -BeIn @('P1', 'P2') `
+                -Because 'and the claimed suite really is not'
+            $ctx = New-R5Ctx -Skus ([string[]]@('ENTERPRISEPACK', 'EMS')) -Ca
+            $ctx.AnnualCost | Should -Be ([decimal]462.00)
+            $recs = @(Invoke-Scenarios -Scenarios @($script:r5s090, $script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
+            $tu = @($recs | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
+            $tu.Count | Should -Be 1 -Because 'non-vacuity: the claim must really exist'
+            ([string[]]$tu[0].Metadata['FlaggedSkus']) | Should -Contain 'ENTERPRISEPACK'
+            $g = Get-R5Guest $recs
+            $g.Count | Should -Be 1
+            $g[0].Tier | Should -Be 2
+            $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:r5Exo - $script:r5P1 - $tu[0].Savings, 2))
+            $g[0].Savings | Should -Be ([decimal]249.60)
+            $g[0].Text | Should -Match 'Entra ID P1 \('
+            $g[0].Text | Should -Not -Match 'None of the dependencies detected on this account are supplied by' `
+                -Because 'that sentence was the false claim'
+            $row = Build-UserRow -Context $ctx -Recommendations $recs `
+                        -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $script:r5Inv
+            [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]343.08)
+        }
 
         It 'R7-5 CONTROL: a residual that supplies nothing still gets no leg, so the round-6 Windows seat is unchanged' {
             # The same claim on Office 365 E3 plus a Windows OS subscription. The residual
@@ -75912,50 +75986,50 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g[0].Text | Should -Not -Match 'Entra ID P1 \('
         }
 
-            It 'R7-5: the Defender half is live on the catalogue too, not only the Conditional Access one' {
-                # Microsoft 365 F1 claimed by an earlier card, leaving the Defender Suite for Frontline
-                # Workers as the residual -- a real spelling whose profile carries MdoP1. Its removal is
-                # what would cost the account its Defender coverage, so the leg is priced.
-                #
-                # MUTANT: drop the MDO leg from the whole-account route and this books 94.76.
-                (Get-PlanCapabilities 'DEFENDER_SUITE_FLW')['MdoP1'] | Should -BeTrue
-                $ctx = New-R5Ctx -Skus ([string[]]@('M365_F1', 'DEFENDER_SUITE_FLW')) -NoMailbox -Mdo
-                $ctx.AnnualCost | Should -Be ([decimal]104.76) -Because 'non-vacuity: 32.76 of F1 plus 72.00 of the add-on'
-                $recs = @(Invoke-Scenarios -Scenarios @((New-B2wClaim 'DUPLICATE' 'M365_F1' 10), $script:r5s125) `
-                                -Context $ctx -TenantContext (New-R5Tenant))
-                $g = Get-R5Guest $recs
-                $g.Count | Should -Be 1
-                $g[0].Tier | Should -Be 2
-                $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:r5Mdo - 10, 2))
-                $g[0].Savings | Should -Be ([decimal]74.00)
-                $g[0].Text | Should -Match 'MDO P1 \('
-            }
+        It 'R7-5: the Defender half is live on the catalogue too, not only the Conditional Access one' {
+            # Microsoft 365 F1 claimed by an earlier card, leaving the Defender Suite for Frontline
+            # Workers as the residual -- a real spelling whose profile carries MdoP1. Its removal is
+            # what would cost the account its Defender coverage, so the leg is priced.
+            #
+            # MUTANT: drop the MDO leg from the whole-account route and this books 94.76.
+            (Get-PlanCapabilities 'DEFENDER_SUITE_FLW')['MdoP1'] | Should -BeTrue
+            $ctx = New-R5Ctx -Skus ([string[]]@('M365_F1', 'DEFENDER_SUITE_FLW')) -NoMailbox -Mdo
+            $ctx.AnnualCost | Should -Be ([decimal]104.76) -Because 'non-vacuity: 32.76 of F1 plus 72.00 of the add-on'
+            $recs = @(Invoke-Scenarios -Scenarios @((New-B2wClaim 'DUPLICATE' 'M365_F1' 10), $script:r5s125) `
+                            -Context $ctx -TenantContext (New-R5Tenant))
+            $g = Get-R5Guest $recs
+            $g.Count | Should -Be 1
+            $g[0].Tier | Should -Be 2
+            $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:r5Mdo - 10, 2))
+            $g[0].Savings | Should -Be ([decimal]74.00)
+            $g[0].Text | Should -Match 'MDO P1 \('
+        }
 
-            It 'R7-5: a Tier-1 guest figure is always the whole account, so a partial figure books at Tier 2' {
-                # The seam the residual legs opened. The ARM is chosen from the whole view, where a
-                # capability the stack supplies raises a leg; a seat that prices anything is a swap and
-                # books at Tier 2. On a mailbox-less claimed EMS seat the round-7 code booked 385.08 at
-                # Tier 1 on a 462.00 account -- a partial figure on the arm whose whole premise, and
-                # OutputWriter's D5 rule, is that a Tier-1 card is the whole account.
-                #
-                # UNDER THE INCREMENT MODEL 385.08 is exactly the route's own total, and the card books
-                # what the swap has not: 291.60 at Tier 2, with the row landing on 385.08. The matrix
-                # guard's $grWholeCostBad census catches a partial Tier-1 figure independently.
-                $ctx = New-R5Ctx -Skus ([string[]]@('ENTERPRISEPACK', 'EMS')) -NoMailbox -Ca
-                ($ctx.Capabilities['EntraIdTier'] -in @('P1', 'P2')) | Should -BeTrue `
-                    -Because 'non-vacuity: the whole view finds the supplier, which is what prices the leg'
-                $recs = @(Invoke-Scenarios -Scenarios @($script:r5s090, $script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
-                $tu = @($recs | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
-                $g = Get-R5Guest $recs
-                $g.Count | Should -Be 1
-                $g[0].Tier | Should -Be 2 -Because 'something was priced, so the seat is a swap'
-                $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:r5P1 - $tu[0].Savings, 2))
-                $g[0].Savings | Should -Be ([decimal]291.60)
-                $row = Build-UserRow -Context $ctx -Recommendations $recs `
-                            -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $script:r5Inv
-                [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]385.08) `
-                    -Because 'that is the whole-account route, expressed as the swap plus the increment'
-            }
+        It 'R7-5: a Tier-1 guest figure is always the whole account, so a partial figure books at Tier 2' {
+            # The seam the residual legs opened. The ARM is chosen from the whole view, where a
+            # capability the stack supplies raises a leg; a seat that prices anything is a swap and
+            # books at Tier 2. On a mailbox-less claimed EMS seat the round-7 code booked 385.08 at
+            # Tier 1 on a 462.00 account -- a partial figure on the arm whose whole premise, and
+            # OutputWriter's D5 rule, is that a Tier-1 card is the whole account.
+            #
+            # UNDER THE INCREMENT MODEL 385.08 is exactly the route's own total, and the card books
+            # what the swap has not: 291.60 at Tier 2, with the row landing on 385.08. The matrix
+            # guard's $grWholeCostBad census catches a partial Tier-1 figure independently.
+            $ctx = New-R5Ctx -Skus ([string[]]@('ENTERPRISEPACK', 'EMS')) -NoMailbox -Ca
+            ($ctx.Capabilities['EntraIdTier'] -in @('P1', 'P2')) | Should -BeTrue `
+                -Because 'non-vacuity: the whole view finds the supplier, which is what prices the leg'
+            $recs = @(Invoke-Scenarios -Scenarios @($script:r5s090, $script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
+            $tu = @($recs | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
+            $g = Get-R5Guest $recs
+            $g.Count | Should -Be 1
+            $g[0].Tier | Should -Be 2 -Because 'something was priced, so the seat is a swap'
+            $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:r5P1 - $tu[0].Savings, 2))
+            $g[0].Savings | Should -Be ([decimal]291.60)
+            $row = Build-UserRow -Context $ctx -Recommendations $recs `
+                        -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $script:r5Inv
+            [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]385.08) `
+                -Because 'that is the whole-account route, expressed as the swap plus the increment'
+        }
 
         It 'R7-6: a Tier-1 removal already claiming the stack takes the guest card to 0 on a determined-No stack' {
             # The guest-shape gap the matrix sweep could not reach: its dormancy, never-signed-in
@@ -76187,7 +76261,9 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
     # better of its two routes and that figure -- the 130-ExoRightSizing idiom -- so the row
     # lands on the route's own total instead of on the account's cost (the supersede, above the
     # honest figure by the replacement leg) or on the residual alone (below it by the claimed
-    # licence). Every It below names the mutant that kills it.
+    # licence). Every It that drives a GATE names the mutant that kills it; the last two are
+    # contract pins over several seats at once -- the row property and the unclaimed seats --
+    # and say so in their own titles.
     # ============================================================
     Context 'THE INCREMENT: the figure is the better route less what the row already carries' {
         It 'THE PRIORS OWN FIGURE, not the claimed licences list price (mutant: price the claimed SKU instead and this books 0)' {
@@ -76257,7 +76333,6 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g = Get-R5Guest $recs
             $g.Count | Should -Be 1
             $g[0].Savings | Should -Be 0
-            $g[0].Savings | Should -BeGreaterOrEqual 0 -Because 'a booked figure on the wrong side of zero must never reach a card'
             $g[0].Tier | Should -Be 2 -Because 'Tier 1 with Savings 0 reads as unset to the row builder and books the whole account'
             $g[0].Confidence | Should -Be 'Review'
             $g[0].Text | Should -Match 'would free .399[,.]12/yr in total, and the separate assessment of '
@@ -76311,7 +76386,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             ([math]::Round($ctx.AnnualCost - $script:r5P1 - $tu[0].Savings, 2)) | Should -Be ([decimal]33.48) `
                 -Because 'that is the whole-account route as an increment, derived: the route itself is 39.00'
             $g[0].Text | Should -Match 'Handing back ' -Because 'the card names the route it books'
-            $g[0].Text | Should -Match 'less than that route' -Because 'and says the whole-account route is worth less'
+            $g[0].Text | Should -Match 'less than that' -Because 'and says the whole-account route is worth less'
             $g[0].Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'WIN10_PRO_ENT_SUB')))
         }
 
@@ -76333,7 +76408,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g[0].Text | Should -Match 'Handing back '
         }
 
-        It 'THE ROW PROPERTY: on every claimed seat the row is the winning routes own total' {
+        It 'THE ROW PROPERTY (contract pin, four seats): on every claimed seat the row is the winning routes own total' {
             # prior + increment = the route, capped by the account's cost. Four seats, each a
             # different leg set: no mailbox with a Conditional Access leg; the same beside a Windows
             # licence; a mailbox leg alone; both legs on one seat.
@@ -76344,10 +76419,10 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
                 @{ Skus = [string[]]@('SPE_E3');                          NoMbx = $false; Ca = $true;  Row = [decimal]357.12 }
             )
             foreach ($c in $cases) {
-                $args = @{ Skus = $c.Skus }
-                if ($c.NoMbx) { $args.NoMailbox = $true }
-                if ($c.Ca) { $args.Ca = $true }
-                $ctx = New-R5Ctx @args
+                $ctxArgs = @{ Skus = $c.Skus }
+                if ($c.NoMbx) { $ctxArgs.NoMailbox = $true }
+                if ($c.Ca) { $ctxArgs.Ca = $true }
+                $ctx = New-R5Ctx @ctxArgs
                 $recs = @(Invoke-Scenarios -Scenarios @($script:r5s090, $script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
                 $tu = @($recs | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' -and $_.Savings -gt 0 })
                 $tu.Count | Should -Be 1 -Because "non-vacuity: the claim must exist on $($c.Skus -join '+')"
@@ -76364,7 +76439,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             }
         }
 
-        It 'UNCLAIMED SEATS ARE BYTE-IDENTICAL: with nothing else booked the two routes are the same route' {
+        It 'UNCLAIMED SEATS ARE BYTE-IDENTICAL (contract pin, three seats): with nothing else booked the two routes are the same route' {
             # The contract the increment rests on: where no earlier card has booked anything on this
             # stack the residual view and the whole view are the same view, so every figure this file
             # quoted before the model is unchanged.
@@ -76374,10 +76449,10 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
                 @{ Skus = [string[]]@('SPE_E3');        NoMbx = $false; Ca = $false; Sav = [decimal]434.04 }
             )
             foreach ($c in $cases) {
-                $args = @{ Skus = $c.Skus }
-                if ($c.NoMbx) { $args.NoMailbox = $true }
-                if ($c.Ca) { $args.Ca = $true }
-                $ctx = New-R5Ctx @args
+                $ctxArgs = @{ Skus = $c.Skus }
+                if ($c.NoMbx) { $ctxArgs.NoMailbox = $true }
+                if ($c.Ca) { $ctxArgs.Ca = $true }
+                $ctx = New-R5Ctx @ctxArgs
                 $recs = @(Invoke-Scenarios -Scenarios @($script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
                 $g = Get-R5Guest $recs
                 $g.Count | Should -Be 1
@@ -76387,6 +76462,163 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
                 $g[0].Text | Should -Not -Match 'The figure above excludes'
                 $g[0].Text | Should -Not -Match 'already put forward'
             }
+        }
+
+        It 'BOTH ROUTES ARE PRICED ON THE CARD when the residual one wins (mutant: print the whole routes total against the residual routes increment)' {
+            # THE SENTENCE COMPARED TWO DIFFERENT KINDS OF FIGURE. The residual route's own total is
+            # what stands against the whole route's total; the increment is what this card books out of
+            # it. Quoting the increment beside the other route's total invited the reader to compare
+            # 83.16 with 440.28 and conclude the wrong route had been chosen.
+            #
+            # THE SEAT THE REVIEWERS MEASURED (48 of the 16,168 sweep seats take this shape):
+            # Microsoft 365 E3 plus a Windows OS subscription, a mailbox and Conditional Access in
+            # scope, with the suite claimed by a FRONTLINE downgrade -- a claim big enough that keeping
+            # it and handing back the Windows licence beats removing everything. The whole route is
+            # worth 440.28 (559.20 less the mailbox plan and the Entra ID P1 it forces); the residual
+            # route is 450.12 (the downgrade plus the Windows licence); the card books 83.16. Under the
+            # old sentence the reader saw 83.16 set against 440.28 and told that 440.28 was the smaller
+            # of the two -- an increment measured against a total.
+            #
+            # The claim is a stub at 080-FrontlinePipeline's own figure (the E3 less the F3 it downgrades
+            # to, from the price list) rather than the scenario itself: the real chain is pinned in the
+            # same-seat Describe's composition It, and here the point is the sentence.
+            $frontlineDelta = [math]::Round(([decimal](Get-SkuMonthlyPrice -Sku 'SPE_E3') - [decimal](Get-SkuMonthlyPrice -Sku 'SPE_F1')) * 12, 2)
+            $frontlineDelta | Should -Be ([decimal]366.96) -Because 'derived: the downgrade 080 books on this stack'
+            $ctx = New-R5Ctx -Skus ([string[]]@('SPE_E3', 'WIN10_PRO_ENT_SUB')) -Ca
+            $ctx.AnnualCost | Should -Be ([decimal]559.20)
+            $recs = @(Invoke-Scenarios -Scenarios @((New-B2wClaim 'FRONTLINE' 'SPE_E3' $frontlineDelta), $script:r5s125) `
+                            -Context $ctx -TenantContext (New-R5Tenant))
+            $g = Get-R5Guest $recs
+            $g.Count | Should -Be 1
+            $g[0].Savings | Should -Be $script:r5Win
+            $whole = [math]::Round($ctx.AnnualCost - $script:r5Exo - $script:r5P1, 2)
+            $whole | Should -Be ([decimal]440.28) -Because 'derived: the stack less the two legs the route forces'
+            $residualTotal = [math]::Round($frontlineDelta + $script:r5Win, 2)
+            $residualTotal | Should -Be ([decimal]450.12) -Because 'derived: the downgrade plus the licence this card hands back'
+            $residualTotal | Should -BeGreaterThan $whole -Because 'non-vacuity: the residual route must really be the winner here'
+            $whole | Should -BeGreaterThan $g[0].Savings -Because 'and the whole routes TOTAL must exceed the increment, or the old sentence read correctly by luck'
+            # BOTH totals, and the increment, each printed once.
+            $g[0].Text | Should -Match 'would free a further .83[,.]16/yr, taking this account to .450[,.]12/yr in total'
+            $g[0].Text | Should -Match 'would free .440[,.]28/yr, less than that'
+            # ORDER: the route this card books comes first, the one it rejects second.
+            ($g[0].Text.IndexOf('taking this account to')) | Should -BeLessThan ($g[0].Text.IndexOf('less than that')) `
+                -Because 'the card names what it books before what it does not'
+            ($g[0].Text.IndexOf('taking this account to')) | Should -BeGreaterThan 0 -Because 'non-vacuity: both markers are present'
+        }
+
+        It 'THE DISCLOSURE FOLLOWS WHICHEVER TERM BIT: a claim on a paid licence the price list does not price still discloses (mutant: gate on the claimed price alone and the sentence vanishes)' {
+            # The two terms can disagree. $priorClaimedCost is the claimed licences' own price, which is
+            # 0 when the catalogue prices none of them; $guestPriorBooked125 is what the row already
+            # shows, and the increment nets THAT. So a prior stamping a paid-but-unpriced spelling moves
+            # the figure with no price to show for it -- and the matrix guard's clause (a) requires this
+            # literal on every allow-listed pair, so the sentence has to follow the term that bit.
+            #
+            # Teams Premium (for Departments) is the repo's live unpriced-but-paid spelling: named by the
+            # catalogue, absent from the price list, and not in the free set.
+            (Get-SkuMonthlyPrice -Sku 'Teams_Premium_(for_Departments)') | Should -Be 0 `
+                -Because 'non-vacuity: the claimed licence must really be unpriced, or both terms agree'
+            $script:minimalSkuData.FreeSkuSet.Contains('Teams_Premium_(for_Departments)') | Should -BeFalse `
+                -Because 'and it must really be PAID, or the prior sum would not see it at all'
+            $ctx = New-R5Ctx -Skus ([string[]]@('SPE_E3', 'Teams_Premium_(for_Departments)'))
+            $ctx.AnnualCost | Should -Be ([decimal]476.04) -Because 'the unpriced licence adds nothing to the account cost'
+            $recs = @(Invoke-Scenarios -Scenarios @((New-B2wClaim 'INACTIVE_ADDON' 'Teams_Premium_(for_Departments)' 100), $script:r5s125) `
+                            -Context $ctx -TenantContext (New-R5Tenant))
+            $g = Get-R5Guest $recs
+            $g.Count | Should -Be 1
+            $g[0].Tier | Should -Be 2
+            $g[0].Savings | Should -BeGreaterThan 0 -Because 'non-vacuity: the card must reach an arm that renders the disclosure at all'
+            $g[0].Text | Should -Match 'The figure above excludes the .100[,.]00/yr already put forward for ' `
+                -Because 'the netting bit on the priors FIGURE, so the card says so'
+            $g[0].Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Teams_Premium_(for_Departments)')))
+        }
+        It 'A ZERO-WIDTH SPACE IN A STAMP IS STRIPPED ON BOTH SIDES (mutant: compare the raw stamp and this books 434.04 on a 476.04 stack)' {
+            # PRE-EXISTING ASYMMETRY, closed because the increment reads both terms. The claimed-SKU
+            # list compared the stamp RAW against the SkuList while the prior sum stripped it, so a
+            # stamp carrying a zero-width space was absent from one term and present in the other: the
+            # claimed licence stayed in the baseline AND its figure was netted. The seat then booked
+            # the whole-account route (434.04) with a 100.00 claim netted out of the row on top of it.
+            #
+            # With both sides stripped the dirty stamp behaves exactly like the clean one, which is the
+            # assertion: the same 334.04 the clean-stamp It above books.
+            # AND THE MECHANISM IS THE PRICE LOOKUP, not the membership test, which is worth stating
+            # because PowerShell's own string comparison hides half of it: `-in` and `-eq` are
+            # culture-sensitive and treat a zero-width space as weightless, so the claim WAS recognised
+            # as held -- the licence left the replaced set -- while the ordinal hashtable lookup that
+            # prices it returned 0. The claimed licence was therefore in the claim list and priced at
+            # nothing, which is what let the baseline keep it and the netting take its figure too.
+            $dirty = 'SPE_E3' + [char]0x200B
+            [string]::Equals($dirty, 'SPE_E3', [System.StringComparison]::Ordinal) | Should -BeFalse `
+                -Because 'non-vacuity: the two spellings really do differ, byte for byte'
+            (Get-SkuMonthlyPrice -Sku $dirty) | Should -Be 0 -Because 'the price lookup is ordinal, which is the half that bit'
+            (Get-SkuMonthlyPrice -Sku 'SPE_E3') | Should -BeGreaterThan 0 -Because 'while the clean spelling prices normally'
+            $ctx = New-R5Ctx -Skus ([string[]]@('SPE_E3'))
+            $recs = @(Invoke-Scenarios -Scenarios @((New-B2wClaim 'DUPLICATE' $dirty 100), $script:r5s125) `
+                            -Context $ctx -TenantContext (New-R5Tenant))
+            $g = Get-R5Guest $recs
+            $g.Count | Should -Be 1
+            $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:r5Exo - 100, 2))
+            $g[0].Savings | Should -Be ([decimal]334.04)
+            $g[0].Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'SPE_E3'))) -Because 'and the stripped spelling is what gets named'
+            $g[0].Text | Should -Match 'The figure above excludes'
+        }
+
+        It 'AN UNPRICEABLE RESIDUAL LEG BOOKS NOTHING, and the arithmetic says so on its own (contract pin: the unpriced arm renders first)' {
+            # The residual route reads $altAnnual, and an unpriced leg is MISSING from it -- so the
+            # route would read as worth more than it is. The unpriced arm books 0 and renders before
+            # the increment can, so this is a contract pin rather than a mutant killer: the guard beside
+            # the arithmetic exists so the two are not seventy lines apart, and the card's own answer is
+            # what this It holds still.
+            $hadPrice = $script:minimalSkuData.MonthlyPrices.ContainsKey('AAD_PREMIUM')
+            $origPrice = if ($hadPrice) { $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM'] } else { $null }
+            try {
+                $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM'] = 0
+                (Get-SkuMonthlyPrice -Sku 'AAD_PREMIUM') | Should -Be 0 -Because 'non-vacuity: the residual leg must really be unpriced'
+                $ctx = New-R5Ctx -Skus ([string[]]@('M365_F1', 'EMS')) -Ca
+                (Merge-UserCapabilities -SkuList ([string[]]@('EMS')))['EntraIdTier'] | Should -BeExactly 'P1' `
+                    -Because 'non-vacuity: the residual really does supply the capability, so its leg is priced at all'
+                $g = Get-R5Guest (Invoke-Scenarios -Scenarios @($script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
+                $g.Count | Should -Be 1
+                $g[0].Savings | Should -Be 0
+                $g[0].Tier | Should -Be 2
+                $g[0].Confidence | Should -Be 'Review'
+                $g[0].Text | Should -Match 'no pricing data is available for: Entra ID P1'
+                $g[0].Text | Should -Not -Match 'Potential savings' -Because 'a card that books nothing carries no booking voice'
+            } finally {
+                if ($hadPrice) { $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM'] = $origPrice } else { $script:minimalSkuData.MonthlyPrices.Remove('AAD_PREMIUM') }
+            }
+        }
+
+        It 'THE ONEDRIVE WARNING FOLLOWS THE ROUTE: a claimed licence that STAYS and hosts files silences it (mutant: gate on the content alone and the F1 seat warns falsely)' {
+            # The whole-account route removes everything, so content alone decides there (pinned on the
+            # Office 365 E3 + Windows seat in the R5-2 Context above). The RESIDUAL route leaves the
+            # claimed licences on the seat in the swapped or downgraded form their own card proposes --
+            # so a claimed suite that hosts OneDrive keeps the files, and warning that none of the
+            # replacement plans would host them is simply false.
+            #
+            # CASE 1, the seat the reviewer measured: Microsoft 365 F1 beside a Windows licence, 5 GB of
+            # OneDrive, the F1 swapped by 090. The residual route wins, the F1's twin stays, and its
+            # bundle row carries SharePoint -- no warning.
+            (Get-SkuMailboxGrant -Sku 'M365_F1' -SkuData $script:minimalSkuData) | Should -BeExactly 'No'
+            $ctx = New-R5Ctx -Skus ([string[]]@('M365_F1', 'WIN10_PRO_ENT_SUB')) -Ca -OdMB 5000
+            $recs = @(Invoke-Scenarios -Scenarios @($script:r5s090, $script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
+            @($recs | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' -and $_.Savings -gt 0 }).Count | Should -Be 1 `
+                -Because 'non-vacuity: the F1 must really be claimed for anything to stay'
+            $g = Get-R5Guest $recs
+            $g[0].Text | Should -Match 'Handing back ' -Because 'fixture guard: the residual route is the winner here'
+            $g[0].Savings | Should -Be $script:r5Win
+            $g[0].Text | Should -Not -Match 'IMPORTANT: this account holds OneDrive data' `
+                -Because 'the claimed licence stays and hosts the files, so the warning would be false'
+            # CASE 2, the same route with a staying licence that hosts nothing: an Entra ID P1 claimed
+            # beside the Windows licence. Nothing on the seat would keep the files, so the warning
+            # renders -- which is what makes case 1 a gate rather than a blanket suppression.
+            $ctx2 = New-R5Ctx -Skus ([string[]]@('AAD_PREMIUM', 'WIN10_PRO_ENT_SUB')) -Ca -OdMB 5000
+            $recs2 = @(Invoke-Scenarios -Scenarios @((New-B2wClaim 'DUPLICATE' 'AAD_PREMIUM' 76.92), $script:r5s125) `
+                            -Context $ctx2 -TenantContext (New-R5Tenant))
+            $g2 = Get-R5Guest $recs2
+            $g2.Count | Should -Be 1
+            $g2[0].Text | Should -Match 'Handing back ' -Because 'fixture guard: the residual route again'
+            $g2[0].Savings | Should -Be $script:r5Win
+            $g2[0].Text | Should -Match 'IMPORTANT: this account holds OneDrive data \(4\.9 GB\)'
         }
     }
     }
