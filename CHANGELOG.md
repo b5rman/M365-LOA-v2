@@ -60,9 +60,6 @@ fixture value. No behaviour change; test behaviour and assertions are unchanged.
   classification and its markdown summary, ten on the grid data file, and twenty-one end
   to end across ten real sweeps.
 
-- **Test coverage**: gated on 7411 tests across 33 Pester containers, unchanged from the
-  7411 on v0.9.213 (comment-only change).
-
 ### v0.9.213 -- Bundle consolidation is not offered beside an assessment that replaces the whole stack
 
 - **The bundle-consolidation assessment no longer appears beside an assessment that
