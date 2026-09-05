@@ -150,7 +150,9 @@ Pester test count the change was gated on. The current release is summarised in
   forward at the account's own cost, without the replacement deducted -- unless that replacement would cost as much as the
   license or more, where nothing is put forward and the card names the price gap instead (a
   Microsoft 365 F1 guest in Conditional Access scope, 32.76 a year against an Entra ID P1 at
-  76.92, read 32.76 at full cost before this correction). An Office 365 E3
+  76.92, read 32.76 at full cost before this correction). Just under that threshold the
+  figure put forward is still the account's cost, above the honest figure by the replacement's
+  price; that residue is named in the code and is the subject of a filed follow-up. An Office 365 E3
   guest in Conditional Access scope whose suite is being swapped for its no-Teams edition
   reads 330.96, and a Microsoft 365 E3 one reads 476.04 -- the previous release booked
   nothing on both. On the Microsoft 365 E3 account the card states plainly that a
@@ -261,11 +263,12 @@ Pester test count the change was gated on. The current release is summarised in
   none of those plans licenses OneDrive, so the card carries the same data-at-risk warning
   the removal cards carry, naming the OneDrive size, whenever the account holds OneDrive
   content and no license that stays on the seat hosts it. The swap card had assumed the seat
-  kept a license that hosts the data; the mailbox does stay, on the replacement plan, so the
+  kept a license that hosts the data; the mailbox stays, on the replacement plan or on a
+  license another assessment keeps on the account, so the
   warning names OneDrive only. No figure moves.
-- **Test coverage**: gated on 7409 passing tests, 0 failures and 1 skipped (the opt-in Word
+- **Test coverage**: gated on 7411 passing tests, 0 failures and 1 skipped (the opt-in Word
   refresh path) across 33 Pester containers, measured against the 7281 passing on the
-  previous release. The 128 new tests cover all three stand-downs and the pricing
+  previous release. The 130 new tests cover all three stand-downs and the pricing
   corrections. For the
   consolidation: the two account shapes measured end to end, from the assessments through
   to the row total and its per-assessment breakdown, plus the same two run through every
@@ -351,7 +354,7 @@ Pester test count the change was gated on. The current release is summarised in
   new stand-down changed nothing inside that cross-check and the pair was guarded by
   silence. Every figure is derived from the live price list with its arithmetic stated, and
   each guard was checked by breaking it: reverting any one of them turns a named subset of
-  these tests red, forty-one such reversals run for this release.
+  these tests red, forty-four such reversals run for this release.
   For the one replacement model: the account whose own license supplies the coverage, with
   its figure and the sentence it no longer prints; the two spellings whose replacement costs
   more than they do, which must book nothing rather than their full value; the two
@@ -368,7 +371,12 @@ Pester test count the change was gated on. The current release is summarised in
   this round's: forcing the supply answer to always-yes turns 30 tests red, to always-no 20,
   restoring the old "buy what is missing" leg 25, dropping the fully-claimed supersede 3,
   dropping the new guard 1, and reverting the swap-or-removal decision to the previous
-  release's form 13.
+  release's form 13. Eight more cover the ninth round: the price-inverted
+  replacement that must book nothing whether or not another assessment has claimed the
+  license (five: the refused seat, its unclaimed twin, the control that pins the residue
+  described above, the equal-price boundary and an unpriceable replacement) and the
+  OneDrive warning on a replacement (three, two of them controls), with three reversals
+  of their own.
 
 ### v0.9.212 -- Each license-removal assessment now records which licenses it claims
 

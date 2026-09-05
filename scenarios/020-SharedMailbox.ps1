@@ -13,7 +13,7 @@
 # (010 only writes it). Nine test ContainsKey('SHARED_MAILBOX') directly -- 025-NonHumanPremium,
 # 095-Shelfware, 105-TeamsPhone, 110-ComplianceGaps, 120-ExoRightSizing, 125-GuestReview,
 # 230-DefenderOverlap, 240-PowerBIProWaste and 250-AudioConfShelfware -- and ten more read it
-# inside a savings-aware foreach over the shared-mailbox tag family: 026, 070, 106, 170, 180,
+# inside a savings-aware foreach over a whole-account claim tag set: 026, 070, 106, 170, 180,
 # 185, 200, 210, 215 and 232. THREE read SHARED_MAILBOX_RETAIN live: 025 and 110 stand down
 # on it outright (their advice is void while the licence stays) and 026 keys a disclosure
 # sentence on a retain-only prior; 070 and 170 name it only inside their savings-aware loop,

@@ -3,7 +3,7 @@
 # and shows potential savings from downgrading to minimum required licenses.
 # Guest users rarely have mailboxes -- the main dependency is CA/MDO policy scope.
 # The "round N" references in the comments below are the PR #255 review rounds; the branch was
-# squash-merged, so the per-round history lives in docs/CLAUDE-history.md under PR #255.
+# squash-merged, so the per-round history is the PR #255 thread and CHANGELOG.md's v0.9.213 entry.
 @{
     Tag = 'GUEST_REVIEW'; Category = 'Guest Account Review'; Tier = 1; Confidence = 'High'; Priority = 125
     DependsOn = @()
@@ -488,23 +488,27 @@
             # cannot be judged and fails the same way (the smaller figure, never the larger).
             [decimal]$guestWholeLegMonthly125 = 0
             $guestWholeLegParts125 = [System.Collections.Generic.List[string]]::new()
+            $guestWholeLegNames125 = [System.Collections.Generic.List[string]]::new()
             $guestWholeLegsPriced125 = $true
             if ($wholeViewCaLeg125) {
                 $_wlP1 = Get-SkuMonthlyPrice 'AAD_PREMIUM'
                 $guestWholeLegMonthly125 += $_wlP1
                 [void]$guestWholeLegParts125.Add("Entra ID P1 ($E$($_wlP1.ToString('N2'))/mo)")
+                [void]$guestWholeLegNames125.Add('Entra ID P1')
                 if ($_wlP1 -le 0) { $guestWholeLegsPriced125 = $false }
             }
             if ($wholeViewMdoLeg125) {
                 $_wlMdo = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
                 $guestWholeLegMonthly125 += $_wlMdo
                 [void]$guestWholeLegParts125.Add("MDO P1 ($E$($_wlMdo.ToString('N2'))/mo)")
+                [void]$guestWholeLegNames125.Add('MDO P1')
                 if ($_wlMdo -le 0) { $guestWholeLegsPriced125 = $false }
             }
             if ($wholeViewExchangeLeg125) {
                 $_wlExo = Get-SkuMonthlyPrice 'EXCHANGESTANDARD'
                 $guestWholeLegMonthly125 += $_wlExo
                 [void]$guestWholeLegParts125.Add("Exchange Online Plan 1 ($E$($_wlExo.ToString('N2'))/mo)")
+                [void]$guestWholeLegNames125.Add('Exchange Online Plan 1')
                 if ($_wlExo -le 0) { $guestWholeLegsPriced125 = $false }
             }
             $guestWholeLegAnnual125 = [math]::Round($guestWholeLegMonthly125 * 12, 2)
@@ -637,7 +641,8 @@
             #
             # THE FULLY-CLAIMED SUPERSEDE, and it is the ONE place the old "buy what is missing"
             # figure survives -- disclosed as such in the release note and the PR body rather than
-            # left to be discovered. MEASURED (review round 9, 2,860-seat grid): where a whole-view
+            # left to be discovered. MEASURED (review round 9, on that pass's own 2,860-seat grid --
+            # 26 shapes x 55 stacks x 2 activation states, run on both trees): where a whole-view
             # leg is priced, the supersede books ABOVE the honest whole-account figure by that
             # leg's cost (20.76 for a Defender leg on an E3/E5 stack, 76.92 for an Entra ID P1 leg on
             # a Microsoft 365 F3 stack); the increment idiom 130-ExoRightSizing uses (book
@@ -722,7 +727,10 @@
                 # DOES A SET OF LICENCES HOST USER FILES (SharePoint / OneDrive)? One reader for both
                 # forks: the no-replacement fork asks it of the residual (the licences being handed
                 # back); the swap fork asks it of what STAYS -- the SKUs a prior claim keeps on the
-                # seat in swapped or downgraded form. A standalone SharePoint/OneDrive spelling
+                # seat in swapped or downgraded form. ASSUMED, not derived: a Tier-2 claim can also be
+                # a REMOVAL (070's redundant standalone, 095's idle add-on), and a removed file-hosting
+                # standalone would then be counted as staying -- a MISSING warning, never a false
+                # one, on a shape no sweep seat produces. A standalone SharePoint/OneDrive spelling
                 # answers by name, everything else by its own bundle row with the canonical row as
                 # the fallback; a SKU with no row answers nothing, so an empty set hosts nothing.
                 $guestHostsFiles125 = {
@@ -1023,15 +1031,25 @@
                 # that is the reason nothing is booked, claimed seat or not, and the sentence names
                 # the whole-view legs (on an unclaimed seat they are the residual legs, verbatim).
                 $guestNamesInversion125 = ($guestWholeRouteInverted125 -and $guestWholeLegsPriced125 -and $guestWholeLegParts125.Count -gt 0)
+                # An UNPRICEABLE replacement refused the supersede for a reason the outclaimed
+                # sentence alone does not give; the unclaimed twin of the same seat says it, so
+                # this card says it too (review round 9). Its own sentence, after the terminal period.
+                $guestUnpricedClause125 = if ($wholeViewLegs125 -gt 0 -and -not $guestWholeLegsPriced125) {
+                    " The replacement this account would need could not be priced from the current price list, so no figure is quoted."
+                } else { "" }
                 $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                     "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
                     $(if ($guestNamesInversion125) {
-                        "The only replacement this assessment can price -- $($guestWholeLegParts125 -join ' + ') at $E$($guestWholeLegMonthly125.ToString('N2'))/mo ($E$($guestWholeLegAnnual125.ToString('N2'))/yr) -- costs more than the license itself, so no saving is put forward."
+                        "The only replacement this assessment can price -- $($guestWholeLegNames125 -join ' + ') at $E$($guestWholeLegMonthly125.ToString('N2'))/mo ($E$($guestWholeLegAnnual125.ToString('N2'))/yr) -- costs more than the license itself, so no saving is put forward."
                     } elseif ($guestSwapOutclaimed -and $altParts.Count -gt 0) {
-                        "A lower-cost replacement stack ($($altParts -join ' + ') = $E$($altMonthly.ToString('N2'))/mo) would cover the required policy coverage, but this account's licenses are already covered by separate assessments of their own, so no additional savings are counted here -- review those alongside this one before deciding."
+                        "A lower-cost replacement stack ($($altParts -join ' + ') = $E$($altMonthly.ToString('N2'))/mo) would cover the required policy coverage, but this account's licenses are already covered by separate assessments of their own, so no additional savings are counted here -- review those alongside this one before deciding." + $guestUnpricedClause125
                     } elseif ($guestSwapOutclaimed) {
-                        "This account's licenses are already covered by separate assessments of their own, so no additional savings are counted here -- review those alongside this one before deciding."
+                        "This account's licenses are already covered by separate assessments of their own, so no additional savings are counted here -- review those alongside this one before deciding." + $guestUnpricedClause125
                     } elseif ($altParts.Count -gt 0) {
+                        # DEFENSIVE ONLY -- measured non-discriminating (review round 9): the whole-view
+                        # legs are a superset of the residual legs and all three are priced, so an
+                        # inverted residual stack is always an inverted whole route and the branch
+                        # above takes it first. Kept so an unpriced leg can never fall to the vague hint.
                         "The only replacement this assessment can price -- $($altParts -join ' + ') at $E$($altMonthly.ToString('N2'))/mo ($E$($altAnnual.ToString('N2'))/yr) -- costs more than the license itself, so no saving is put forward."
                     } else {
                         "A lower-cost alternative may exist for the required policy coverage."

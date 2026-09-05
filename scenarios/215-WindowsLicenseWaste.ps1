@@ -71,8 +71,9 @@
         # whole-account arm -- with or without a policy in scope -- and the 28 book
         # 93.48 + 83.16 = 176.64 with 090's swap beside them.
         #
-        # ("round N" here = the PR #255 review rounds; the branch was squash-merged, the per-round
-        # history is in docs/CLAUDE-history.md under PR #255.)
+        # ("round N" here = the PR #255 review rounds; the branch was squash-merged, so the per-round
+        # history is the PR #255 thread and CHANGELOG.md's v0.9.213 entry.)
+        #
         # WHAT THE STAND-DOWN STILL COSTS, re-measured on the round-7 head over the 11,352-seat
         # adversarial sweep. THE COUNT IS OF SWEEP SEATS, not of tenant users, and its rule is:
         # the stack holds a standalone Windows licence, this scenario books nothing, and a booked

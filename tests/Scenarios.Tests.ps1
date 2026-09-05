@@ -40254,7 +40254,7 @@ Describe 'Batch B wave 3 (BF-101) -- a guest''s alt-stack figure nets out licenc
         $guest = @(Invoke-Scenarios -Scenarios @($script:b3w101S125) -Context $c -TenantContext (New-TestTenantContext) |
                    Where-Object { $_.Tag -eq 'GUEST_REVIEW' })[0]
         $guest.Savings | Should -Be 0
-        $guest.Text | Should -Match 'The only replacement this assessment can price -- Exchange Online Plan 1 \(.3[,.]50/mo\) at .3[,.]50/mo \(.42[,.]00/yr\) -- costs more than the license itself, so no saving is put forward\.'
+        $guest.Text | Should -Match 'The only replacement this assessment can price -- Exchange Online Plan 1 at .3[,.]50/mo \(.42[,.]00/yr\) -- costs more than the license itself, so no saving is put forward\.'
         $guest.Text | Should -Not -Match 'A lower-cost alternative may exist' -Because 'the vague hint is the fallback for an unnameable stack only'
         $guest.Text | Should -Not -Match 'already covered by separate assessments of their own'
     }
@@ -74810,7 +74810,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g[0].Savings | Should -Be ([decimal]0)
             $g[0].Tier | Should -Be 2
             $g[0].Confidence | Should -Be 'Review'
-            $g[0].Text | Should -Match 'The only replacement this assessment can price -- Entra ID P1 \(.6[,.]41/mo\) at .6[,.]41/mo \(.76[,.]92/yr\) -- costs more than the license itself, so no saving is put forward\.'
+            $g[0].Text | Should -Match 'The only replacement this assessment can price -- Entra ID P1 at .6[,.]41/mo \(.76[,.]92/yr\) -- costs more than the license itself, so no saving is put forward\.'
             $g[0].Text | Should -Not -Match 'Potential savings' -Because 'a zeroed card carries no booking voice'
             $g[0].Text | Should -Not -Match 'replacement would still have to carry' -Because 'the supersede reading must not render on a seat the supersede refused'
             $g[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'a zero card stamps nothing'
@@ -74824,6 +74824,48 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g = Get-R5Guest $recs
             $g[0].Savings | Should -Be ([decimal]0)
             $g[0].Text | Should -Match 'costs more than the license itself, so no saving is put forward'
+        }
+
+        It 'R9-1 BOUNDARY: a replacement that costs EXACTLY the licence is inverted (mutant: -ge to -gt books 76.92 at Tier 1)' {
+            # A lone Entra ID P1 guest in CA scope, no mailbox, fully claimed by a Tier-2 prior:
+            # the whole-view leg IS the licence's own price, 76.92 against 76.92. Equal counts as
+            # inverted -- a swap that saves nothing is not put forward -- and this is the only
+            # shape on which the boundary discriminates (an unclaimed seat renders the same 0
+            # through the residual branch under either operator).
+            $ctx = New-R5Ctx -Skus ([string[]]@('AAD_PREMIUM')) -Ca -NoMailbox
+            $ctx.AnnualCost | Should -Be ([decimal]76.92) -Because 'non-vacuity: the leg and the licence must be the same price'
+            $recs = @(Invoke-Scenarios -Scenarios @((New-B2wClaim 'DUPLICATE' 'AAD_PREMIUM' 5), $script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
+            $g = Get-R5Guest $recs
+            $g.Count | Should -Be 1
+            $g[0].Savings | Should -Be ([decimal]0)
+            $g[0].Tier | Should -Be 2
+            $g[0].Text | Should -Match 'Entra ID P1 at .6[,.]41/mo \(.76[,.]92/yr\) -- costs more than the license itself'
+            $g[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        }
+
+        It 'R9-1 UNPRICED: a replacement the price list cannot price refuses the supersede and says so (mutant: priced = always true books 476.04 at Tier 1)' {
+            # Microsoft 365 E3 guest, no mailbox, CA in scope, suite claimed -- the round-8 R5-7
+            # supersede seat -- with Entra ID P1 taken OFF the price list for the duration: the
+            # replacement cannot be judged, so the smaller figure wins and the card names the
+            # gap. Price restored in finally (the :756 idiom).
+            $hadPrice = $script:minimalSkuData.MonthlyPrices.ContainsKey('AAD_PREMIUM')
+            $origPrice = if ($hadPrice) { $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM'] } else { $null }
+            try {
+                $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM'] = 0
+                (Get-SkuMonthlyPrice -Sku 'AAD_PREMIUM') | Should -Be 0 -Because 'non-vacuity: the leg must really be unpriced for the duration'
+                $ctx = New-R5Ctx -Skus ([string[]]@('SPE_E3')) -Ca -NoMailbox
+                $recs = @(Invoke-Scenarios -Scenarios @($script:r5s090, $script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
+                @($recs | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' -and $_.Savings -gt 0 }).Count | Should -Be 1 -Because 'non-vacuity: the suite must be claimed in full'
+                $g = Get-R5Guest $recs
+                $g.Count | Should -Be 1
+                $g[0].Savings | Should -Be ([decimal]0)
+                $g[0].Tier | Should -Be 2
+                $g[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+                $g[0].Text | Should -Match 'could not be priced from the current price list, so no figure is quoted\.'
+                $g[0].Text | Should -Not -Match 'replacement would still have to carry' -Because 'the supersede reading must not render on a refused seat'
+            } finally {
+                if ($hadPrice) { $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM'] = $origPrice } else { $script:minimalSkuData.MonthlyPrices.Remove('AAD_PREMIUM') }
+            }
         }
 
         It 'R9-1 CONTROL: a fully-claimed seat whose whole-account route IS worth taking still supersedes at the account cost (the disclosed residue)' {
