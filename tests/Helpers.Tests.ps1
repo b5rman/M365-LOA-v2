@@ -2038,10 +2038,13 @@ Describe 'Get-SkuMailboxGrant (round-5 review -- the three-state twin the guest 
     fails toward $true for exactly that reason. 125-GuestReview asks the opposite one -- "would
     removing THESE licences leave the mailbox unlicensed" -- where the answer LOWERS a booked
     figure, so an undetermined spelling must keep the replacement leg. The boolean cannot carry
-    that: 558 of the 659 spellings the catalogue names or prices have neither an ExchangeTier
-    nor a bundle row of their own (557 of the 658 it names -- the extra spelling is priced but
-    unnamed), and real mailbox-bearing products sit among them, so its $false conflates a
-    determined "no mailbox" with "the catalogue does not say". Every It below is one rule.
+    that: 558 of the 659 spellings the catalogue names or prices read 'Unknown' here -- no
+    ExchangeTier, no bundle row of their own, no EXCHANGE partnumber prefix and not a standalone
+    Windows spelling (557 of the 658 it names -- the extra spelling is priced but unnamed; 576
+    lack a tier and a row, and the 18 of those that still resolve are the 13 EXCHANGE-prefixed
+    partnumbers and the 5 Windows spellings), and real mailbox-bearing products sit among them,
+    so its $false conflates a determined "no mailbox" with "the catalogue does not say". Every
+    It below is one rule.
     #>
     BeforeAll {
         Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue | Out-Null

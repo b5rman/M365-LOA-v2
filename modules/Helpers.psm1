@@ -4251,9 +4251,12 @@ function Get-SkuMailboxGrant {
         back were supplying. There the boolean is not enough, because the leg LOWERS a booked
         figure -- so a determined "no mailbox" must drop it while an UNDETERMINED answer must
         keep it. Test-SkuGrantsMailbox's $false conflates the two: 558 of the 659 spellings the
-        catalogue names or prices carry neither an ExchangeTier nor a suiteIncludes row of their
-        own -- 557 of the 658 it names, the one spelling in the wider basis being priced but
-        unnamed -- and real mailbox-bearing products sit among them (Office 365 E2/E4,
+        catalogue names or prices read 'Unknown' here -- no ExchangeTier, no suiteIncludes row of
+        their own, no EXCHANGE partnumber prefix and not a standalone Windows spelling (557 of
+        the 658 it names; the one spelling in the wider basis is priced but unnamed. 576 lack a
+        tier and a row; the 18 of those that still resolve are the 13 EXCHANGE-prefixed
+        partnumbers, which read 'Yes', and the 5 Windows spellings, which read 'No') -- and real
+        mailbox-bearing products sit among them (Office 365 E2/E4,
         Microsoft 365 E3 Unattended, the two standalone Teams SKUs that each bundle an
         Exchange Online Kiosk mailbox, and every GOV/GCC/DoD/EDU/HUB suite spelling).
         Reading those as a determined negative raised a saving on an ABSENCE of evidence.

@@ -5,10 +5,21 @@
 # DR-016 (decision D3, 2026-07-19): the 3 retain-only branches (mailbox size unknown,
 # over 50 GB, active archive -- all Savings=0) emit SHARED_MAILBOX_RETAIN, a dedicated
 # Hygiene:true tag distinct from SHARED_MAILBOX (which now means "books real euros" --
-# safe-remove and the MDO-netted swap only). Every scenario that deferred on SHARED_MAILBOX
-# also checks SHARED_MAILBOX_RETAIN: 025-NonHumanPremium, 026-NonHumanAddon,
-# 110-ComplianceGaps (the only 3 real ContainsKey('SHARED_MAILBOX') consumers as of this
-# change -- confirmed by grep, not assumed).
+# safe-remove and the MDO-netted swap only).
+#
+# WHO READS WHICH, re-measured 2026-09-05 (the 2026-07-19 note said "the only 3 real
+# consumers" and there are nine now, so the count is stated as a measurement rather than
+# left to age). Nine scenarios outside this file test ContainsKey('SHARED_MAILBOX'):
+# 025-NonHumanPremium, 095-Shelfware, 105-TeamsPhone, 110-ComplianceGaps,
+# 120-ExoRightSizing, 125-GuestReview, 230-DefenderOverlap, 240-PowerBIProWaste and
+# 250-AudioConfShelfware. TWO of them also stand down on SHARED_MAILBOX_RETAIN -- 025 and
+# 110, the two whose advice is void while the licence stays. The rest are savings-aware on
+# SHARED_MAILBOX alone, which reaches the same place from the other side: a retain arm
+# books 0, so a savings-aware filter never fires on it.
+#
+# 125-GuestReview is the deliberate exception and says so at its own filter: a retained
+# mailbox keeps its licence, so the guest question about that licence is still open and
+# the card must NOT stand down.
 
 @{
     Tag        = 'SHARED_MAILBOX'
