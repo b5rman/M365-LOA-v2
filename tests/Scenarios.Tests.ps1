@@ -10555,6 +10555,144 @@ Describe 'Scenario evaluation -- 120-ExoRightSizing' {
 }
 
 # ============================================================
+# 120-ExoRightSizing -- org-wide Purview retention licensing gap (FU-CR1)
+# ============================================================
+Describe '120-ExoRightSizing: org-wide retention licensing disclosure' {
+    <#
+    Exchange Online Plan 1 is absent from Microsoft's license list for ORGANIZATION-WIDE
+    Purview retention policies; Plan 2 and the Exchange Online Archiving add-on are on it. So
+    a retention-covered mailbox downgraded to Plan 1 keeps its data and its hold, but the seat
+    is left unlicensed for a service it still benefits from.
+
+    THIS IS A LICENSING DISCLOSURE, NOT A DATA-LOSS RISK -- which is why NO arm's Savings
+    moves in ANY state. Every It below re-derives the expected figure from the live price list
+    rather than hardcoding it, so a price-list edit cannot quietly turn a money regression into
+    a green test.
+    #>
+    BeforeAll {
+        $script:rl120 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' }
+
+        # The money pin, re-derived exactly as the scenario derives it (120:88-91).
+        $script:rl120Expected = [math]::Round([math]::Round((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD'), 2) * 12, 2)
+
+        function script:New-Rl120Ctx {
+            $c = New-BaseUserContext
+            $c.IsAccountEnabled = $true
+            $c.SkuList          = @('EXCHANGEENTERPRISE')
+            $c.MailboxSizeMB    = 5120
+            $c.Mailbox          = $true; $c.Email = $true
+            $c.EmailIntensity   = 'Low'
+            $c.HasArchiveMailbox = $false
+            # Per-user EXO depth gate: a swept account always carries a MailboxType, which is
+            # what "verified" means per user (the :10425 idiom). Without it this fixture takes
+            # the EXO-unverified arm and every Confidence/Savings assertion below flips.
+            $c.MailboxType      = 'UserMailbox'
+            return $c
+        }
+
+        # FULL-shaped ComplianceData mirroring ComplianceCollection.psm1's contract -- a short
+        # hashtable can route silently to Unmeasured and make the Positive/Clear cases vacuous.
+        function script:New-Rl120Tenant {
+            param($Policies = @(), $RetentionLoaded = $true, $ComplianceLoaded = $true, [switch]$NoComplianceData)
+            $t = New-TestTenantContext
+            $t.ExoConnected = $true
+            if (-not $NoComplianceData) {
+                $t.ComplianceData = @{
+                    Loaded                  = $ComplianceLoaded
+                    DlpPoliciesLoaded       = $true
+                    SensitivityLabelsLoaded = $true
+                    RetentionPoliciesLoaded = $RetentionLoaded
+                    DlpUserScope            = @{}
+                    RetentionPolicies       = @($Policies)
+                    RetentionPolicyCount    = @($Policies).Count
+                }
+            }
+            return $t
+        }
+        function script:New-Rl120Policy {
+            param([string]$Name, [bool]$Enabled, $Workload)
+            [PSCustomObject]@{ Name = $Name; Mode = 'Enforce'; Enabled = $Enabled; Workload = $Workload }
+        }
+        function script:Get-Rl120Rec {
+            param($Ctx, $Tenant)
+            @(Invoke-Scenarios -Scenarios @($script:rl120) -Context $Ctx -TenantContext $Tenant |
+                Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' })
+        }
+    }
+
+    It 'Positive: the card discloses the gap without demoting or moving the savings figure' {
+        $t = New-Rl120Tenant @(New-Rl120Policy 'Org-wide Exchange' $true 'Exchange')
+        $rec = Get-Rl120Rec -Ctx (New-Rl120Ctx) -Tenant $t
+        $rec.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually reach the priced downgrade branch'
+        # Both sentences reach the card: the NOTE callout and its capitalised follow-on.
+        $rec[0].Text | Should -Match '1 enabled Purview retention policy covering Exchange'
+        $rec[0].Text | Should -Match 'Exchange Online Plan 2 and the Exchange Online Archiving add-on are'
+        $rec[0].Text | Should -Match 'Verify this mailbox does not rely on Purview retention coverage'
+        $rec[0].Confidence | Should -Be 'Medium' -Because 'a licensing disclosure does not weaken the evidence for the saving (the PR #129 rule)'
+        # THE MONEY PIN: a licensing disclosure must not reprice the seat.
+        $rec[0].Savings | Should -Be $script:rl120Expected
+        $script:rl120Expected | Should -BeGreaterThan 0 -Because 'a zero expectation would make the pin above vacuous'
+    }
+
+    It 'Clear: a Teams-only retention policy says nothing and leaves the card exactly as it was' {
+        # MUTANT M3: render the note on Clear and this It must fail. Microsoft licenses a
+        # Teams-location retention policy on Plan-1-class seats, so there is no gap to
+        # disclose -- and 120 has no pre-existing retention ask for a determined negative to
+        # replace, so silence is the correct output, not a "we checked and it is fine"
+        # sentence on every card of every tenant.
+        $t = New-Rl120Tenant @(New-Rl120Policy 'Teams chats' $true 'Teams')
+        $rec = Get-Rl120Rec -Ctx (New-Rl120Ctx) -Tenant $t
+        $rec.Count | Should -BeGreaterThan 0
+        $rec[0].Text | Should -Not -Match 'Purview retention'
+        $rec[0].Text | Should -Not -Match 'organization-wide retention policies'
+        $rec[0].Confidence | Should -Be 'Medium' -Because 'a measured-clear retention posture is not a reason to hedge'
+        $rec[0].Savings | Should -Be $script:rl120Expected
+    }
+
+    It 'Unmeasured: the card keeps the ask and names the cause, without demoting or repricing' {
+        # The live state on the reference tenant (the retention fetch is not exposed to the
+        # app's S&C session). hedge-in-text/keep-the-money: a TENANT-LEVEL unmeasured fact
+        # must not silently reprice or downgrade the confidence of every seat.
+        $t = New-Rl120Tenant @() $false
+        $rec = Get-Rl120Rec -Ctx (New-Rl120Ctx) -Tenant $t
+        $rec.Count | Should -BeGreaterThan 0
+        $rec[0].Text | Should -Match 'could not be checked this run'
+        $rec[0].Text | Should -Match "Plan 1 is not on Microsoft's license list for organization-wide retention policies"
+        $rec[0].Text | Should -Not -Match 'this tenant has'
+        $rec[0].Confidence | Should -Be 'Medium'
+        $rec[0].Savings | Should -Be $script:rl120Expected
+
+        # An absent ComplianceData key entirely (-SkipCompliance, and the default fixture
+        # shape) lands on the same arm.
+        $rec2 = Get-Rl120Rec -Ctx (New-Rl120Ctx) -Tenant (New-Rl120Tenant -NoComplianceData)
+        $rec2[0].Text | Should -Match 'could not be checked this run'
+        $rec2[0].Confidence | Should -Be 'Medium'
+        $rec2[0].Savings | Should -Be $script:rl120Expected
+    }
+
+    It 'The EXO-unverified arm carries the note too, and still books nothing' {
+        # The second priced arm (Test-ExoDataVerified false): its Savings is 0 by the RC2 rule
+        # and must stay 0 -- the retention note neither creates nor destroys money.
+        $ctx = New-Rl120Ctx
+        $ctx.MailboxType = ''            # no per-user EXO depth -> unverified arm
+        $t = New-Rl120Tenant @(New-Rl120Policy 'Org-wide Exchange' $true 'Exchange')
+        $t.ExoConnected = $false
+        $rec = Get-Rl120Rec -Ctx $ctx -Tenant $t
+        $rec.Count | Should -BeGreaterThan 0
+        $rec[0].Text | Should -Match 'could not be verified this run'   # the pre-existing hedge survives
+        $rec[0].Text | Should -Match '1 enabled Purview retention policy covering Exchange'
+        $rec[0].Text | Should -Match 'Verify this mailbox does not rely on Purview retention coverage'
+        $rec[0].Savings | Should -Be 0
+        $rec[0].Confidence | Should -Be 'Review'
+
+        # And the same arm under the Unmeasured state.
+        $rec2 = Get-Rl120Rec -Ctx $ctx -Tenant (New-Rl120Tenant @() $false)
+        $rec2[0].Text | Should -Match 'could not be checked this run'
+        $rec2[0].Savings | Should -Be 0
+    }
+}
+
+# ============================================================
 # 170-StorageWarnings
 # ============================================================
 Describe 'Scenario evaluation -- 170-StorageWarnings' {

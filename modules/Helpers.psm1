@@ -682,6 +682,187 @@ function Get-IntuneDependencyFinding {
     return " No Intune-enrolled devices were found for this account, so no device-management dependency was detected."
 }
 
+function Get-ExoRetentionLicenseNote {
+    <#
+    .SYNOPSIS
+        Three-state disclosure of the ORG-WIDE PURVIEW RETENTION licensing gap that an
+        Exchange Online Plan 2 -> Plan 1 downgrade opens on a covered mailbox. Consumed by
+        120-ExoRightSizing.
+
+    .DESCRIPTION
+        THE FINDING (FU-CR1), and what it is NOT. The question originally raised was whether
+        an org-wide retention policy makes the Plan 2 -> Plan 1 downgrade unsafe because of
+        the Recoverable Items quota. That premise is DEAD: Microsoft Learn ("Recoverable
+        Items folder in Exchange Online") raises the quota "when you place a mailbox on
+        Litigation Hold or In-Place Hold or if a Microsoft 365 or Office 365 retention policy
+        is applied to the mailbox" -- the trigger is the hold or the retention policy itself,
+        and no licence plan appears anywhere in that rule. 120 already hard-gates on
+        IsLitigationHold and AutoExpandingArchive, so nothing further is owed on that axis.
+
+        The REAL exposure is LICENSING. Microsoft Purview service description
+        (learn.microsoft.com/office365/servicedescriptions/microsoft-365-service-descriptions/
+        microsoft-365-tenantlevel-services-licensing-guidance/microsoft-purview-service-description),
+        verbatim:
+
+          "For organization-wide, location-wide, or include/exclude retention policies, the
+           following licenses provide user rights: 1. Microsoft 365 E5/A5/G5/E3/A3/G3,
+           Business Premium ... 4. Office 365 E5/A5/G5/E3/A3/G3. If the retention policy
+           location is an Exchange mailbox, then the following licenses also provide user
+           rights: 1. Exchange Plan 2 2. Exchange Online Archiving"
+
+        Exchange Online Plan 1 is ABSENT from every one of those lists, and the same page
+        adds: "Any user benefiting from the service requires a license... For user mailboxes,
+        the user must have the required license assigned." So a retention-covered mailbox
+        moved from Plan 2 to Plan 1 keeps its hold and keeps its data, but the seat is left
+        UNLICENSED for a retention service it still benefits from -- unless the Exchange
+        Online Archiving add-on is bought alongside Plan 1.
+
+        That is a LICENSING-COMPLIANCE disclosure, not a data-loss risk, which is precisely
+        why this helper moves NO money: the caller keeps its savings figure on every arm in
+        every state, and only the wording (plus, on the measured-positive arm, the
+        confidence) changes.
+
+        *** THE GATE IS LOCATION-SCOPED. THIS IS THE CORRECTNESS CONSTRAINT. ***
+        The same Learn page, verbatim: "If the retention policy location is Microsoft Teams
+        chats, channels, or private channels, then the following licenses also provide user
+        rights...: Microsoft 365 E5/G5/A5/E3/G3/A3/F3/F1, Business Basic, Business Standard,
+        and Business Premium; Office 365 E5/G5/A5/E3/G3/A3/F3/E1/G1". A Teams-location (or
+        SharePoint-only) retention policy is therefore licensed perfectly well on
+        Plan-1-class seats and MUST NOT raise this caveat. The gate keys on ENABLED policies
+        whose Workload includes Exchange -- NEVER on mere policy existence. Dropping the
+        Workload filter converts a correct silence into a false accusation on every
+        Teams-only tenant; the Teams-only control in tests/Helpers.Tests.ps1 is the pin that
+        stops exactly that, and it is mutation-verified.
+
+        WHY THE UNMEASURED ARM SPEAKS AT ALL. Per the pinned owner decision on the retention
+        fetch (Get-RetentionCompliancePolicy is not exposed to the app's S&C session on the
+        reference tenant), Unmeasured is the EXPECTED live state here, not a rare edge case.
+        Staying silent there would quietly drop the entire disclosure on precisely the runs
+        that matter, so this arm keeps the ask and names its cause -- the repo's
+        maximize-usable-signals rule (keep the ask + name the cause), the same shape as the
+        three dependency-finding helpers above. It deliberately does NOT demote confidence
+        and does NOT zero anything: hedge-in-text/keep-the-money is the house convention for
+        a TENANT-LEVEL unmeasured fact (the 255/256/260 CA precedent), because the fact is
+        not about this user and one failed tenant fetch must not silently reprice every seat.
+
+    .PARAMETER Tenant
+        TenantContext. Reads ComplianceData only -- ComplianceCollection.psm1's contract:
+        Loaded, RetentionPoliciesLoaded, and RetentionPolicies (rows carrying
+        Name/Mode/Enabled/Workload, produced by `Select-Object Name, Mode, Enabled,
+        Workload`). A null Tenant, an absent ComplianceData, Loaded false or
+        RetentionPoliciesLoaded false ALL read as Unmeasured: a failed fetch must never read
+        as a confirmed clear. Back-compat: a ComplianceData that carries policy data but
+        lacks the RetentionPoliciesLoaded key reads as loaded -- the documented PR #47
+        fixture idiom already shared with 260/285 and Get-AipDependencyFinding.
+
+        SHAPE CAVEAT, stated because it is an assumption and not an observation: the
+        Enabled and Workload shapes are derived from ComplianceCollection's
+        `Select-Object Name, Mode, Enabled, Workload` contract and have NEVER been seen
+        from a live tenant here -- the retention fetch is not exposed to the app's S&C
+        session on the reference tenant, which is why Unmeasured is the expected live
+        state. Both reads are therefore written to fail toward Clear (silence) on any
+        shape they do not recognise, never toward the accusation.
+
+    .OUTPUTS
+        Hashtable @{ State = 'Positive'|'Clear'|'Unmeasured'; Note = [string]; Demote = [bool] }.
+        Note carries its own leading space and is '' on Clear, so a caller may splice it
+        unconditionally. Demote is advisory only -- the caller owns Confidence.
+    #>
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [hashtable]$Tenant
+    )
+
+    $unmeasuredNote = " NOTE: whether a Purview retention policy covers Exchange mailboxes could not be checked this run, and Exchange Online Plan 1 is not on Microsoft's license list for organization-wide retention policies -- verify before downgrading."
+
+    $comp = $null
+    if ($null -ne $Tenant -and $Tenant.ContainsKey('ComplianceData')) { $comp = $Tenant.ComplianceData }
+
+    # Every read below is Contains-guarded rather than a bare dot-read: the orchestrator runs
+    # under Set-StrictMode -Version Latest, where a missing key read as a property THROWS
+    # instead of returning $null, and a throw inside Evaluate is swallowed by ScenarioEngine's
+    # own try/catch -- it would delete 120's whole assessment silently.
+    $measured = $false
+    if ($comp -is [System.Collections.IDictionary]) {
+        $loaded = $comp.Contains('Loaded') -and $comp['Loaded']
+        if ($loaded) {
+            $measured = (-not $comp.Contains('RetentionPoliciesLoaded')) -or $comp['RetentionPoliciesLoaded']
+        }
+    }
+    if (-not $measured) {
+        return @{ State = 'Unmeasured'; Note = $unmeasuredNote; Demote = $false }
+    }
+
+    $policies = @()
+    if ($comp.Contains('RetentionPolicies') -and $null -ne $comp['RetentionPolicies']) {
+        $policies = @($comp['RetentionPolicies'])
+    }
+
+    # Reads one field off a policy row whether it arrived as a PSCustomObject (the production
+    # shape, from Select-Object) or as a hashtable (a hand-built fixture), and without
+    # throwing under StrictMode when the field is absent.
+    $readField = {
+        param($Row, [string]$Name)
+        if ($null -eq $Row) { return $null }
+        if ($Row -is [System.Collections.IDictionary]) {
+            if ($Row.Contains($Name)) { return $Row[$Name] }
+            return $null
+        }
+        $prop = $Row.PSObject.Properties[$Name]
+        if ($null -eq $prop) { return $null }
+        return $prop.Value
+    }
+
+    $matchCount = 0
+    foreach ($p in $policies) {
+        # `-eq $true` semantics (expressed as -ne for the skip), NEVER truthiness. A
+        # bare `-not $v` reads ANY non-empty string as true, so a property deserialized
+        # as the STRING 'False' -- the shape EXO's REST-backed cmdlets can return --
+        # would count a DISABLED policy, print the measured-Positive sentence and demote
+        # Confidence. That is BF-170's class exactly; see modules/ExoCollection.psm1:104
+        # for the same guard on EnableATPForSPOTeamsODB. The comparison is total: native
+        # $true/$false pass through, 'True'/'False' compare as strings and land
+        # correctly, and every other shape ($null, '', '0', an absent property) fails
+        # toward Clear -- silence, which is the safe direction for an accusing caveat.
+        if ((& $readField $p 'Enabled') -ne $true) { continue }
+        # Mode is DELIBERATELY ignored. The value set Get-RetentionCompliancePolicy returns
+        # for it is not established here, and for a hedged verify-first caveat that carries
+        # no money OVER-inclusion is the safe direction: a test-mode policy wrongly counted
+        # adds a caveat the reader can dismiss in a moment, while a wrongly excluded
+        # enforcing policy hides a real licensing gap for good.
+        $workload = & $readField $p 'Workload'
+        # Workload may arrive as a bare string, a comma-joined string, or an array --
+        # normalize all three shapes to one string before matching.
+        if ((@($workload) -join ',') -match '(?i)exchange') { $matchCount++ }
+    }
+
+    if ($matchCount -le 0) {
+        # MEASURED NEGATIVE -> SILENCE, by design, and this is the one place this helper
+        # differs in shape from the three dependency-finding helpers above. Those replace a
+        # pre-existing ask on the card; 120 has no retention ask for a determined negative to
+        # replace, so a sentence here would be pure noise on every card of every tenant
+        # without Exchange-workload retention -- the anti-upsell rule. Reached when no
+        # policies exist, when none of them is Enabled, and -- the load-bearing case -- when
+        # every enabled one is scoped to Teams or SharePoint only.
+        return @{ State = 'Clear'; Note = ''; Demote = $false }
+    }
+
+    $countPhrase = Get-LoaCountPhrase -Count $matchCount -Singular 'enabled Purview retention policy' -Plural 'enabled Purview retention policies'
+    # TWO sentences, deliberately. The callout renderer ejects exactly ONE sentence into its
+    # own styled block, so the action half must be a sentence of its own or it would be
+    # stranded inside the callout; and it must open with a CAPITAL ("Verify"), because both
+    # dashboards split on (?<=[.!?])\s+(?=[A-Z0-9]) with no /i, so a lowercase follow-on
+    # silently GLUES onto the previous bullet (the PR #107 class).
+    # It also NAMES ITS OWN SUBJECT rather than pointing back at the NOTE. formatRecBody
+    # renders plain bullets BEFORE callouts, so this sentence appears ABOVE the NOTE that
+    # would have introduced it: a back-reference dangled, the reader meeting "that retention
+    # coverage" a line before it was defined.
+    $note = " NOTE: this tenant has $countPhrase covering Exchange, and Exchange Online Plan 1 is not on Microsoft's license list for organization-wide retention policies -- Exchange Online Plan 2 and the Exchange Online Archiving add-on are." +
+            " Verify this mailbox does not rely on Purview retention coverage before downgrading, or plan the Archiving add-on alongside Plan 1."
+    return @{ State = 'Positive'; Note = $note; Demote = $true }
+}
+
 function Get-StandaloneEntraP1Note {
     <#
     .SYNOPSIS
@@ -5480,6 +5661,7 @@ Export-ModuleMember -Function @(
     'Get-NoCloudMailboxHoldNote',
     'Get-HoldDisclosure',
     'Get-UnlicensedOneDriveRetentionFact',
+    'Get-ExoRetentionLicenseNote',
     'Test-HasMailboxEvidence',
     'Get-DuplicateNameLookup',
     'Get-LoaCountPhrase',

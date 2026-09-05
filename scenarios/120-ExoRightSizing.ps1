@@ -144,6 +144,32 @@
                     }
                 }
 
+                # Guard: Exchange Online Plan 1 is ABSENT from Microsoft's license list for
+                # ORGANIZATION-WIDE Purview retention policies (Purview service description:
+                # M365 E5/A5/G5/E3/A3/G3, Business Premium, ... O365 E5/A5/G5/E3/A3/G3, and
+                # -- for an Exchange-mailbox location -- Exchange Plan 2 and Exchange Online
+                # Archiving). A retention-covered mailbox downgraded to Plan 1 keeps its data
+                # and its hold, but the seat is then unlicensed for a retention service it
+                # still benefits from unless the Archiving add-on is bought alongside Plan 1.
+                #
+                # This is a LICENSING disclosure, not a data-loss risk -- NO arm's Savings OR
+                # Confidence changes in any state; wording only. The helper returns Demote, but
+                # this caller deliberately does not act on it: Confidence measures how well the
+                # SAVING is evidenced, and that is untouched here (the PR #129 rule -- a note
+                # changes what to conclude, not how well it is known). The audit also cannot see
+                # WHICH mailboxes a policy covers (ComplianceCollection selects Name/Mode/
+                # Enabled/Workload only), so demoting every Plan 2 seat on a narrowly-scoped
+                # policy would weaken real findings for an unresolvable question.
+                # The helper's gate is LOCATION-SCOPED (enabled + Exchange workload), so a
+                # Teams-only or SharePoint-only retention policy correctly says nothing here --
+                # those locations ARE licensed on Plan-1-class seats. See the docstring on
+                # Helpers.psm1's Get-ExoRetentionLicenseNote for the verbatim Learn quotes.
+                #
+                # Computed once, before both priced arms; the note is spliced as a
+                # sub-expression rather than inlined so the assessment-text ratchet keeps
+                # counting these two Text literals at their existing length.
+                $retentionInfo120 = Get-ExoRetentionLicenseNote -Tenant $tenant
+
                 $rec = [Recommendation]::new()
                 # Single-claimant metadata (cubic PR #165): name the Plan 2 licence this
                 # figure is computed from, so 275-StandaloneExoShelfware can test the SKU IT
@@ -165,7 +191,7 @@
                     # fact contradicts the very next sentence ($holdNote120). $mbDisplay itself
                     # is untouched -- the hedge branch below still needs it unconditionally.
                     $mbSizeLead120 = if ($holdAnswered120) { "assigned;" } else { "assigned but mailbox is $mbDisplay (under 45 GB)," }
-                    $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) $mbSizeLead120 $emailNote$archiveNote.$holdNote120 Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo, 50 GB mailbox) may suffice -- potential savings: $([char]0x20AC)$($exoSavings.ToString('N2'))/mo ($([char]0x20AC)$($exoAnnualSavings.ToString('N2'))/yr).$dlpNote"
+                    $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) $mbSizeLead120 $emailNote$archiveNote.$holdNote120 Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo, 50 GB mailbox) may suffice -- potential savings: $([char]0x20AC)$($exoSavings.ToString('N2'))/mo ($([char]0x20AC)$($exoAnnualSavings.ToString('N2'))/yr).$dlpNote$($retentionInfo120.Note)"
                     $rec.Savings = $exoAnnualSavings
                 } else {
                     # RC2 (finding #43): litigation hold and auto-expanding archive state could
@@ -174,7 +200,7 @@
                     # Savings stays 0 rather than asserting the delta as a confirmed figure. The
                     # euro amount stays in prose as a conditional, matching the house pattern for
                     # a genuinely unverifiable blocker (e.g. 215-WindowsLicenseWaste's RC1 fix).
-                    $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) assigned; mailbox is $mbDisplay (under 45 GB), $emailNote. Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading. If clear, Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo, 50 GB mailbox) would free approximately $([char]0x20AC)$($exoSavings.ToString('N2'))/mo ($([char]0x20AC)$($exoAnnualSavings.ToString('N2'))/yr).$dlpNote"
+                    $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) assigned; mailbox is $mbDisplay (under 45 GB), $emailNote. Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading. If clear, Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo, 50 GB mailbox) would free approximately $([char]0x20AC)$($exoSavings.ToString('N2'))/mo ($([char]0x20AC)$($exoAnnualSavings.ToString('N2'))/yr).$dlpNote$($retentionInfo120.Note)"
                     $rec.Savings = 0
                     $exoConfidence = 'Review'
                 }

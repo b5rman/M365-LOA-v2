@@ -390,7 +390,7 @@ tools/
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
   Measure-AssessmentText.ps1             # Read-only measurement of assessment card length against the dashboards' sentence budget
-tests/                                   # 34 Pester test files, 7,490 tests
+tests/                                   # 34 Pester test files, 7,504 tests
   js/                                    # Node test suite for the two docx generators, 184 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
@@ -465,8 +465,41 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.216** -- latest change below; the full history (221 entries) is in
+Current: **v0.9.217** -- latest change below; the full history (222 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
+
+### v0.9.217 -- Plan 2 downgrade assessments disclose the org-wide retention licensing gap
+
+- **The Exchange Online Plan 2 right-sizing assessment now discloses the org-wide
+  retention licensing gap.** When the tenant has an enabled Purview retention policy
+  covering Exchange, the card notes that Exchange Online Plan 1 is not on Microsoft's
+  license list for organization-wide retention policies -- Plan 2 and the Exchange Online
+  Archiving add-on are. The disclosure does not change the finding's confidence: the
+  evidence for the saving is unchanged, and the audit cannot see which mailboxes a
+  policy covers. When retention policies could not be collected, the card says so and
+  asks for a manual check rather than staying quiet, because on many tenants that
+  collection is not available to the audit at all and silence there would drop the
+  disclosure on exactly the runs that need it. **Teams-only or SharePoint-only
+  retention never triggers the note, and no savings figure or confidence value changes
+  anywhere.**
+- **Why this is a licensing disclosure and not a data-loss warning.** Downgrading a
+  retention-covered mailbox to Plan 1 keeps the mailbox, its contents and its hold; what it
+  does not keep is a license for the retention service the mailbox still benefits from.
+  Microsoft's list for organization-wide retention names Exchange Plan 2 and Exchange Online
+  Archiving but not Plan 1, so the remedy is to leave the seat on Plan 2 or to plan the
+  Archiving add-on alongside Plan 1 -- which is what the card now says. The earlier theory
+  that the risk lay in the Recoverable Items quota does not hold: that quota is raised by
+  the hold or the retention policy itself, with no license plan in the rule.
+- **Retention scoped only to Teams or SharePoint stays silent, deliberately.** Microsoft
+  licenses those locations on Plan-1-class seats, so raising the caveat there would accuse
+  every tenant whose retention never touches a mailbox. The check reads enabled policies
+  whose workload includes Exchange, never the mere existence of a policy.
+- The same gap exists on other downgrade routes -- E3 to E1, a suite to a standalone Plan 1,
+  a premium suite to Frontline. Those are recorded as follow-ups rather than changed here:
+  whether one tenant-wide fact should print the same sentence across five assessments is a
+  deliberate choice still to be made.
+- **Test coverage**: gated on 7,504 passing Pester tests (14 added, measured against the
+  7,490 on v0.9.216).
 
 ### v0.9.216 -- Frontline archive wording names the Exchange Online Archiving route
 
@@ -1525,41 +1558,3 @@ fixture value. No behaviour change; test behaviour and assertions are unchanged.
   stronger evidence for that exact seat.
 - **Test coverage**: gated on 6443 tests across 30 Pester containers, measured
   against the 6,228 passing on the previous release.
-
-### v0.9.199 -- A licence swap is only offered when there is a licence to swap
-
-- **An account holding no suite is no longer offered one.** A user holding only
-  Power BI and Project Plan 3 was told to replace her licences with Office 365 E1,
-  at a stated saving of EUR 170.28/yr. Office 365 E1 contains no Project, so acting
-  on it would have taken away the product she actually uses and replaced it with an
-  unrelated one -- and the same card said, two sentences later, that the account has
-  no mailbox, while proposing a mailbox suite. The finding behind it was sound
-  (nothing measured on a paid licence); only the proposed remedy was not. Such an
-  account now gets a review card with no figure attached, which says plainly that
-  Project and Visio publish no per-user usage report, so silence in the activity
-  data is the expected reading for them rather than evidence that nobody is using
-  them.
-- **A swap is now priced against the licence it actually replaces.** Where an
-  account held a suite *and* a separate add-on, the saving quoted for moving to a
-  cheaper suite included the add-on's price -- even though the cheaper suite does
-  not contain it and the add-on stays on the account. The figure now covers the
-  suite alone, and the card names the licence that is being kept and left out of the
-  total.
-- **One version of that could have recommended spending more.** On an account with a
-  Cloud PC and an unrelated add-on, the same arithmetic quoted a saving of EUR 157.56
-  a year for moving to Microsoft 365 E3 -- but E3 does not contain the add-on, so the
-  licences left after the move would have cost more per month than the ones before
-  it. That card no longer quotes a figure, and says instead that the usage pattern
-  should be reviewed against the current stack. On the two tenants on file none of
-  this changes a published figure; it removes ways for one to be wrong.
-- **A mailbox its licence does not cover is now named as such.** Two accounts on
-  Microsoft 365 F1 have a real mailbox that is protected by Defender for Office 365
-  policies, and the report's only comment was that they lacked the Defender licence
-  those policies need -- at EUR 20.76 a year. That was true but beside the point:
-  Microsoft 365 F1 grants no mailbox at all, so buying Defender would have paid to
-  protect something the licence does not cover. The report now says so, drops the
-  cost, and asks for the mailbox to be licensed or removed. It makes this claim only
-  where every licence on the account is one the catalogue actually knows, so an
-  unrecognised product is never treated as proof that no mailbox is included.
-- **Test coverage**: gated on 6,228 passing Pester tests (11 added, measured against
-  the 6,217 on the previous release).

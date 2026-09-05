@@ -4655,6 +4655,170 @@ Describe 'Get-AipDependencyFinding' {
     }
 }
 
+Describe 'Get-ExoRetentionLicenseNote' {
+    <#
+    FU-CR1. Exchange Online Plan 1 is absent from Microsoft's license list for ORG-WIDE
+    Purview retention policies (Plan 2 and the Exchange Online Archiving add-on are on it),
+    so a retention-covered mailbox downgraded from Plan 2 to Plan 1 keeps its data but leaves
+    the seat unlicensed for a service it still benefits from. That is a LICENSING disclosure,
+    not a data-loss risk, which is why the caller's savings figure never moves in any state.
+
+    THE LOAD-BEARING TEST IN THIS BLOCK IS THE TEAMS-ONLY CONTROL. The same Learn page
+    licenses a Teams-location retention policy on Plan-1-class seats, so a Teams-only (or
+    SharePoint-only) policy MUST read Clear. The gate is therefore ENABLED + Exchange
+    workload, never mere policy existence.
+    #>
+    BeforeAll {
+        # Rows are [PSCustomObject] because that is the production shape --
+        # ComplianceCollection.psm1 builds them with `Select-Object Name, Mode, Enabled,
+        # Workload`. A hashtable fixture would exercise a different read path in the helper.
+        $script:mkRetPolicy = {
+            param([string]$Name, [bool]$Enabled, $Workload, [string]$Mode = 'Enforce')
+            [PSCustomObject]@{ Name = $Name; Mode = $Mode; Enabled = $Enabled; Workload = $Workload }
+        }
+        # FULL-shaped ComplianceData: the helper reads only three keys, but a short fixture is
+        # how a Positive test goes vacuous (a missing Loaded routes silently to Unmeasured),
+        # so the shape mirrors ComplianceCollection's real contract.
+        $script:mkRetTenant = {
+            param($Policies, $RetentionLoaded = $true, $Loaded = $true, [switch]$OmitLoadedFlag)
+            $comp = @{
+                Loaded                  = $Loaded
+                DlpPoliciesLoaded       = $true
+                SensitivityLabelsLoaded = $true
+                RetentionPolicies       = @($Policies)
+                RetentionPolicyCount    = @($Policies).Count
+                HasAnyPurviewConfig     = (@($Policies).Count -gt 0)
+            }
+            if (-not $OmitLoadedFlag) { $comp['RetentionPoliciesLoaded'] = $RetentionLoaded }
+            return @{ ComplianceData = $comp }
+        }
+    }
+
+    It 'Positive: an enabled Exchange-workload retention policy names the gap, the add-on route and the count' {
+        $t = & $script:mkRetTenant @(& $script:mkRetPolicy 'Org-wide Exchange' $true 'Exchange')
+        $r = Get-ExoRetentionLicenseNote -Tenant $t
+        $r.State  | Should -Be 'Positive'
+        $r.Demote | Should -BeTrue
+        # Count phrase agrees in number (Get-LoaCountPhrase, the "1 policy(s)" class).
+        $r.Note | Should -Match '1 enabled Purview retention policy covering Exchange'
+        $r.Note | Should -Not -Match '1 enabled Purview retention policies'
+        # Sentence 1 -- the finding, as a NOTE callout, naming BOTH licensed routes.
+        $r.Note | Should -Match 'NOTE: this tenant has'
+        $r.Note | Should -Match "Plan 1 is not on Microsoft's license list for organization-wide retention policies"
+        $r.Note | Should -Match 'Exchange Online Plan 2 and the Exchange Online Archiving add-on are'
+        # Sentence 2 -- the action. It MUST be its own capitalised sentence: the callout
+        # renderer ejects exactly one sentence, and both dashboards split on
+        # (?<=[.!?])\s+(?=[A-Z0-9]) with no /i, so a lowercase follow-on would silently glue
+        # onto the previous bullet (the PR #107 class).
+        $r.Note | Should -Match 'are\. Verify this mailbox does not rely on Purview retention coverage'
+        $r.Note | Should -Match 'plan the Archiving add-on alongside Plan 1\.$'
+    }
+
+    It 'Positive: a Workload ARRAY is normalized, not stringified into a miss' {
+        # Get-RetentionCompliancePolicy can hand back Workload as a bare string, a
+        # comma-joined string, or an array; only the array shape exercises the @()-join.
+        $t = & $script:mkRetTenant @(& $script:mkRetPolicy 'Multi' $true @('Exchange', 'SharePoint'))
+        $r = Get-ExoRetentionLicenseNote -Tenant $t
+        $r.State  | Should -Be 'Positive'
+        $r.Demote | Should -BeTrue
+    }
+
+    It 'THE LOCATION-SCOPED GATE: a Teams-only retention policy reads Clear and says nothing' {
+        # MUTANT M1: delete the Workload filter (count every enabled policy) and this It must
+        # fail. Microsoft licenses a Teams-location retention policy on M365/O365 E3/E1/F3/F1,
+        # Business Basic/Standard/Premium -- i.e. on Plan-1-class seats -- so raising the
+        # caveat here would be a false accusation on every Teams-only tenant. This is the
+        # single most important assertion in the block.
+        $t = & $script:mkRetTenant @(& $script:mkRetPolicy 'Teams chats' $true 'Teams')
+        $r = Get-ExoRetentionLicenseNote -Tenant $t
+        $r.State  | Should -Be 'Clear'
+        $r.Note   | Should -BeExactly ''
+        $r.Demote | Should -BeFalse
+    }
+
+    It 'Clear: a DISABLED Exchange-workload policy imposes no licensing requirement' {
+        $t = & $script:mkRetTenant @(& $script:mkRetPolicy 'Retired policy' $false 'Exchange')
+        $r = Get-ExoRetentionLicenseNote -Tenant $t
+        $r.State  | Should -Be 'Clear'
+        $r.Note   | Should -BeExactly ''
+        $r.Demote | Should -BeFalse
+    }
+
+    It 'Unmeasured: a FAILED retention fetch never reads as a confirmed clear' {
+        # MUTANT M2: make the failed-fetch path return Clear and this It must fail. This is
+        # the live state on the reference tenant (Get-RetentionCompliancePolicy is not exposed
+        # to the app's S&C session), so silence here would drop the whole disclosure on
+        # exactly the runs that matter. Keep the ask, name the cause -- and do NOT demote:
+        # hedge-in-text/keep-the-money is the convention for a TENANT-LEVEL unmeasured fact.
+        $t = & $script:mkRetTenant @(& $script:mkRetPolicy 'Org-wide Exchange' $true 'Exchange') $false
+        $r = Get-ExoRetentionLicenseNote -Tenant $t
+        $r.State  | Should -Be 'Unmeasured'
+        $r.Demote | Should -BeFalse
+        $r.Note | Should -Match 'could not be checked this run'
+        $r.Note | Should -Match "Plan 1 is not on Microsoft's license list for organization-wide retention policies"
+        # It must not claim a measurement it did not make.
+        $r.Note | Should -Not -Match 'this tenant has'
+    }
+
+    It 'Unmeasured: a null Tenant, an absent ComplianceData and Loaded=false all land here' {
+        # -SkipCompliance, a missing connection state and a failed Connect-IPPSSession all
+        # return ComplianceCollection's $emptyResult, which carries Loaded=$false.
+        foreach ($t in @($null, @{}, @{ ComplianceData = $null }, (& $script:mkRetTenant @(& $script:mkRetPolicy 'X' $true 'Exchange') $true $false))) {
+            $r = Get-ExoRetentionLicenseNote -Tenant $t
+            $r.State  | Should -Be 'Unmeasured'
+            $r.Demote | Should -BeFalse
+            $r.Note   | Should -Match 'could not be checked this run'
+        }
+    }
+
+    It 'A STRING Enabled of "False" is a disabled policy, not a truthy one' {
+        # REVIEW ROUND 1 (HIGH). The guard used to read `-not $v`, which is TRUTHINESS: any
+        # non-empty string is true, so a policy whose Enabled deserialized as the STRING
+        # 'False' -- the shape EXO's REST-backed cmdlets can return -- was COUNTED, printing
+        # the measured-Positive sentence and demoting Confidence for a policy that is off.
+        # BF-170's class; modules/ExoCollection.psm1:104 carries the same guard.
+        #
+        # The policy object is built HERE rather than through $script:mkRetPolicy on purpose:
+        # that builder types $Enabled as [bool], so it structurally cannot express this shape,
+        # and loosening it would weaken every other test in the block.
+        #
+        # MUTANT M4: revert the guard to `-not (& $readField $p 'Enabled')` -> this It fails.
+        $t = @{ ComplianceData = @{ Loaded = $true; RetentionPoliciesLoaded = $true
+                                    RetentionPolicies = @([PSCustomObject]@{ Name = 'Off policy'; Mode = 'Enforce'
+                                                                             Enabled = 'False'; Workload = 'Exchange' }) } }
+        $t.ComplianceData.RetentionPolicies[0].Enabled | Should -BeOfType [string] -Because 'this test is vacuous if the fixture hands over a real [bool]'
+        $r = Get-ExoRetentionLicenseNote -Tenant $t
+        $r.State  | Should -Be 'Clear'
+        $r.Note   | Should -BeExactly ''
+        $r.Demote | Should -BeFalse
+    }
+
+    It 'A STRING Enabled of "True" still counts -- the guard is by value, not a blanket reject' {
+        # The other direction of the same pin. `'True' -eq $true` is true (the boolean
+        # coerces to its string form for the comparison), so hardening against 'False' must
+        # not have silenced a genuinely enabled policy that arrived as a string.
+        $t = @{ ComplianceData = @{ Loaded = $true; RetentionPoliciesLoaded = $true
+                                    RetentionPolicies = @([PSCustomObject]@{ Name = 'On policy'; Mode = 'Enforce'
+                                                                             Enabled = 'True'; Workload = 'Exchange' }) } }
+        $t.ComplianceData.RetentionPolicies[0].Enabled | Should -BeOfType [string]
+        $r = Get-ExoRetentionLicenseNote -Tenant $t
+        $r.State  | Should -Be 'Positive'
+        $r.Demote | Should -BeTrue
+        $r.Note   | Should -Match '1 enabled Purview retention policy covering Exchange'
+    }
+
+    It 'Back-compat: a ComplianceData lacking the RetentionPoliciesLoaded key reads as loaded' {
+        # The documented PR #47 fixture idiom, shared with 260/285 and
+        # Get-AipDependencyFinding: an absent per-collection flag reads as loaded, so
+        # pre-flag fixtures keep their measured behaviour instead of silently hedging.
+        $t = & $script:mkRetTenant @(& $script:mkRetPolicy 'Org-wide Exchange' $true 'Exchange') -OmitLoadedFlag
+        $t.ComplianceData.ContainsKey('RetentionPoliciesLoaded') | Should -BeFalse -Because 'this test is vacuous if the fixture still carries the flag'
+        $r = Get-ExoRetentionLicenseNote -Tenant $t
+        $r.State  | Should -Be 'Positive'
+        $r.Demote | Should -BeTrue
+    }
+}
+
 Describe 'Task 1 budget -- shared helper notes are one sentence within the word budget' {
     <#
     Assessment-text plan (docs/superpowers/plans/2026-08-23-assessment-text-summarization.md),
@@ -4765,6 +4929,27 @@ Describe 'Task 1 budget -- shared helper notes are one sentence within the word 
         & $script:tlAssert 'Intune devices (plural)' (Get-IntuneDependencyFinding -Ctx ([PSCustomObject]@{ ManagedDeviceCount = 3 }) -Tenant @{ ManagedDevicesLoaded = $true }) 1
         & $script:tlAssert 'Intune device (singular)' (Get-IntuneDependencyFinding -Ctx ([PSCustomObject]@{ ManagedDeviceCount = 1 }) -Tenant @{ ManagedDevicesLoaded = $true }) 1
         & $script:tlAssert 'Intune no devices' (Get-IntuneDependencyFinding -Ctx ([PSCustomObject]@{ ManagedDeviceCount = 0 }) -Tenant @{ ManagedDevicesLoaded = $true }) 1
+    }
+
+    It 'Get-ExoRetentionLicenseNote -- the unmeasured note is one sentence; the positive note stays two' {
+        # The unmeasured hedge is a single self-contained callout.
+        & $script:tlAssert 'retention unmeasured' (Get-ExoRetentionLicenseNote -Tenant @{}).Note 1
+        # TWO sentences BY DESIGN, the Get-AipDependencyFinding N-label precedent: the callout
+        # renderer ejects exactly ONE sentence, so the action half has to be a sentence of its
+        # own or it would be stranded inside the callout. It opens with a CAPITAL ("Verify")
+        # for the same reason the mirror above is case-sensitive -- a lowercase follow-on
+        # GLUES onto the previous bullet instead of splitting (the PR #107 class), which this
+        # assertion would then catch as a single over-budget sentence.
+        $mkRet = {
+            param([int]$Count)
+            @{ ComplianceData = @{ Loaded = $true; RetentionPoliciesLoaded = $true
+                                   RetentionPolicies = @(1..$Count | ForEach-Object {
+                                       [PSCustomObject]@{ Name = "Policy $_"; Mode = 'Enforce'; Enabled = $true; Workload = 'Exchange' } }) } }
+        }
+        & $script:tlAssert 'retention positive (singular)' (Get-ExoRetentionLicenseNote -Tenant (& $mkRet 1)).Note 2
+        & $script:tlAssert 'retention positive (plural)'   (Get-ExoRetentionLicenseNote -Tenant (& $mkRet 3)).Note 2
+        # The Clear state is silence, so there is nothing to budget.
+        (Get-ExoRetentionLicenseNote -Tenant @{ ComplianceData = @{ Loaded = $true; RetentionPoliciesLoaded = $true; RetentionPolicies = @() } }).Note | Should -BeExactly ''
     }
 
     It 'Get-HoldDisclosure -- both NOTE suffixes are one self-contained callout within budget' {
