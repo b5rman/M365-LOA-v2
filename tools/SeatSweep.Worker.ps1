@@ -201,11 +201,15 @@ foreach ($family in $families) {
                 foreach ($r in $recs) {
                     $flagged = ''
                     if ($r.Metadata -and $r.Metadata.ContainsKey('FlaggedSkus')) { $flagged = (@($r.Metadata.FlaggedSkus) | Sort-Object) -join ',' }
+                    # hasHatch is the guard's own admission test (the KEY is present, whatever its
+                    # value); hatch carries the value for the diff.
+                    $hasHatch = [bool]($r.Metadata -and $r.Metadata.ContainsKey('NoActRightsizeSave'))
                     $hatch = ''
-                    if ($r.Metadata -and $r.Metadata.ContainsKey('NoActRightsizeSave')) { $hatch = [string]$r.Metadata.NoActRightsizeSave }
+                    if ($hasHatch) { $hatch = [string]$r.Metadata.NoActRightsizeSave }
                     $recList.Add([ordered]@{
                         tag = [string]$r.Tag; tier = [int]$r.Tier; savings = [decimal]$r.Savings; confidence = [string]$r.Confidence
-                        priority = [int]$r.Priority; flaggedSkus = $flagged; hatch = $hatch; complianceCost = [decimal]$r.ComplianceCost
+                        priority = [int]$r.Priority; flaggedSkus = $flagged; hatch = $hatch; hasHatch = $hasHatch
+                        complianceCost = [decimal]$r.ComplianceCost
                         category = [string]$r.Category; textHash = (Get-SweepTextHash -Text ([string]$r.Text))
                     })
                 }

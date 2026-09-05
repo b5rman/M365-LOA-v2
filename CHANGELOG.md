@@ -20,12 +20,14 @@ Pester test count the change was gated on. The current release is summarised in
   confidence, claimed license or wording, each attributed to the check that produces it; and
   whether that check is one the change touched. Four conditions fail the sweep outright: a
   row booking more than the account's annual cost, a whole-account guest figure that is not
-  the annual cost, an assessment that moved without its check being touched, and a check
-  that threw. Two more are listed for review: a per-assessment breakdown that adds up to more
-  than the row it belongs to, and a license-removal claim newly booked beside another figure
-  on the same seat, printed the way the repository's same-seat guard names such pairs. The
-  report is produced by the person making the change and attached to the change; it is not a
-  reviewer's tool. Every seat in the grid is synthetic.
+  the annual cost, an assessment that moved although its check was not touched and runs
+  before every touched check (so it cannot be a downstream effect of the change), and a
+  check that threw. Three more are listed for review: an assessment that moved downstream
+  of a touched check, which the change must explain; a per-assessment breakdown that adds
+  up to more than the row it belongs to; and a license-removal claim newly booked beside
+  another figure on the same seat, listed in the form the repository's same-seat guard uses
+  to name such pairs. The report is produced by the person making the change and attached
+  to the change; it is not a reviewer's tool. Every seat in the grid is synthetic.
 - **The sweep reproduces the hand-built measurement it replaces.** Run on the two development
   copies that measurement was last taken on, the tool's figures match it seat for seat:
   16,168 of 16,168 seats identical on row savings, tags, breakdown, tier and category, and
@@ -37,10 +39,10 @@ Pester test count the change was gated on. The current release is summarised in
   can never drift.
 - **No assessment output moves**: no savings figure, tier, confidence or card text changes.
   Everything in this release is tooling and tests.
-- **Test coverage**: gated on 7329 tests across 34 Pester containers, measured against the
-  7281 passing on the previous release. The 48 new tests: twenty-six on the comparator's
-  classification and its markdown summary, nine on the grid data file, and thirteen end to
-  end across four real sweeps.
+- **Test coverage**: gated on 7340 tests across 34 Pester containers, measured against the
+  7281 passing on the previous release. The 59 new tests: thirty-five on the comparator's
+  classification and its markdown summary, nine on the grid data file, and fifteen end to
+  end across six real sweeps.
 
 ### v0.9.212 -- Each license-removal assessment now records which licenses it claims
 

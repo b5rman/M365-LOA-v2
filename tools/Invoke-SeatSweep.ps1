@@ -14,11 +14,15 @@
       * recs added / removed / changed by tag, each attributed to the scenario file(s) that can
         emit it and whether that file changed between the trees;
       * invariants: no row above its AnnualCost; every Tier-1 GUEST_REVIEW figure equals the
-        AnnualCost; no rec added, removed or changed outside the touched scenario files
-        (advisory when a shared module or catalogue file changed); no scenario error;
-      * review items: a Savings Breakdown that newly over-sums the AnnualCost, and every
-        removal claim newly co-fired beside a booked card, printed in the same-seat matrix
-        guard's own offender format ('<seat>: A -> B (x beside y Pn)').
+        AnnualCost; no rec added, removed or changed in an untouched scenario file that runs
+        before every touched one (it cannot be a priorResults cascade; advisory when a shared
+        module or catalogue file changed); no scenario error;
+      * review items: a rec that moved in an untouched file running after a touched scenario
+        (a possible cascade, to be explained in the PR); a Savings Breakdown that newly
+        over-sums the AnnualCost; a Tier-1 figure below the AnnualCost on a producer other
+        than 125; and every removal claim newly co-fired beside a booked card, in the line
+        form of the same-seat matrix guard's offender list ('<seat>: A -> B (x beside y Pn)',
+        figures to two decimals).
 
     The report -- seat-sweep.md and seat-sweep.json, next to the two per-tree runs and their
     logs -- is part of a money change's definition of done: the implementer attaches it to the
@@ -138,15 +142,19 @@ function New-SweepJob {
     }
     [System.IO.File]::WriteAllText($jobPath, ($job | ConvertTo-Json -Depth 4), $utf8NoBom)
     $classes = Join-Path $Root 'modules\Classes.psm1'
+    # The paths land inside single-quoted PowerShell literals: an apostrophe in a directory
+    # name (O'Brien) must be doubled or the wrapper does not parse.
+    $q = { param([string]$s) $s -replace "'", "''" }
     $wrapper = @(
-        "using module '$classes'",
-        "& '$workerPath' -JobPath '$jobPath'",
+        "using module '$(& $q $classes)'",
+        "& '$(& $q $workerPath)' -JobPath '$(& $q $jobPath)'",
         'exit $LASTEXITCODE'
     ) -join "`r`n"
     [System.IO.File]::WriteAllText($wrapperPath, $wrapper + "`r`n", $utf8NoBom)
     return [PSCustomObject]@{
         Side = $Side; Root = $Root; Label = $Label; Wrapper = $wrapperPath; Run = $runPath
-        Log = (Join-Path $outDir "worker-$Side.log"); ErrLog = (Join-Path $outDir "worker-$Side.err.log"); Process = $null
+        Log = (Join-Path $outDir "worker-$Side.log"); ErrLog = (Join-Path $outDir "worker-$Side.err.log")
+        PidFile = (Join-Path $outDir "worker-$Side.pid"); Process = $null
     }
 }
 
@@ -154,7 +162,24 @@ function Start-SweepJob {
     param($Job)
     $Job.Process = Start-Process -FilePath 'pwsh' -ArgumentList @('-NoProfile', '-NonInteractive', '-File', $Job.Wrapper) `
         -RedirectStandardOutput $Job.Log -RedirectStandardError $Job.ErrLog -PassThru -NoNewWindow
+    [System.IO.File]::WriteAllText($Job.PidFile, "$($Job.Process.Id)", $utf8NoBom)
     Write-Host "[$($Job.Label)] worker started (pid $($Job.Process.Id)) on $($Job.Root)"
+}
+
+function Stop-SweepJobs {
+    # Runs in the finally below: whatever aborted the sweep (a failed sibling, a timeout, Ctrl+C),
+    # no worker is left running as an orphan. Kill then wait, so the caller can rely on it.
+    param($Jobs)
+    foreach ($j in $Jobs) {
+        if ($null -eq $j.Process) { continue }
+        try {
+            if (-not $j.Process.HasExited) {
+                Write-Host "[$($j.Label)] stopping worker (pid $($j.Process.Id))"
+                $j.Process.Kill($true)
+                [void]$j.Process.WaitForExit(10000)
+            }
+        } catch { Write-Warning "[$($j.Label)] could not stop worker pid $($j.Process.Id): $($_.Exception.Message)" }
+    }
 }
 
 function Wait-SweepJob {
@@ -174,11 +199,15 @@ $jobs = @(
     (New-SweepJob -Side 'baseline' -Root $baselineRoot -Label $BaselineLabel),
     (New-SweepJob -Side 'candidate' -Root $candidateRoot -Label $CandidateLabel)
 )
-if ($Sequential) {
-    foreach ($j in $jobs) { Start-SweepJob -Job $j; Wait-SweepJob -Job $j }
-} else {
-    foreach ($j in $jobs) { Start-SweepJob -Job $j }
-    foreach ($j in $jobs) { Wait-SweepJob -Job $j }
+try {
+    if ($Sequential) {
+        foreach ($j in $jobs) { Start-SweepJob -Job $j; Wait-SweepJob -Job $j }
+    } else {
+        foreach ($j in $jobs) { Start-SweepJob -Job $j }
+        foreach ($j in $jobs) { Wait-SweepJob -Job $j }
+    }
+} finally {
+    Stop-SweepJobs -Jobs $jobs
 }
 
 $baselineRun = [System.IO.File]::ReadAllText($jobs[0].Run, [System.Text.Encoding]::UTF8) | ConvertFrom-Json

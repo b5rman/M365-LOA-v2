@@ -645,3 +645,191 @@ Describe 'Invoke-SeatSweep.ps1 -- no subset filter sweeps the whole grid it is g
         @($job.Families).Count | Should -Be 0 -Because 'an unset filter must serialise as an empty list, never as [null]'
     }
 }
+
+# ============================================================================================
+# REVIEW ROUND 1 (normal + adversarial local passes on 847c4cc): every accepted finding has its
+# test here, written before the fix and watched failing.
+# ============================================================================================
+Describe 'Compare-SeatSweepRuns -- the money tolerance is the pinned default, not a mutable convenience' {
+    It 'treats a 0.004 EUR move as no move and a 0.006 EUR move as a move, with the DEFAULT tolerance' {
+        # Adversarial finding: widening the default 400x survived every test. This It uses the
+        # default (no -Tolerance) on both sides of the boundary so that mutant dies.
+        $r1 = New-SwRec -Tag 'TEAMS_UNBUNDLING' -Savings 93.480 -Priority 90
+        $r2 = New-SwRec -Tag 'TEAMS_UNBUNDLING' -Savings 93.484 -Priority 90
+        $r3 = New-SwRec -Tag 'TEAMS_UNBUNDLING' -Savings 93.486 -Priority 90
+        $touched = $script:swFiles.Clone(); $touched['scenarios/090-TeamsUnbundling.ps1'] = 'h090-new'
+        $a = New-SwRun -Label 'base' -Seats @((New-SwSeat -RowSav 93.480 -Recs @($r1))) -Files $script:swFiles -Scenarios $script:swScenarios
+        $near = New-SwRun -Label 'near' -Seats @((New-SwSeat -RowSav 93.484 -Recs @($r2))) -Files $touched -Scenarios $script:swScenarios
+        $over = New-SwRun -Label 'over' -Seats @((New-SwSeat -RowSav 93.486 -Recs @($r3))) -Files $touched -Scenarios $script:swScenarios
+        $dNear = Compare-SeatSweepRuns -Baseline $a -Candidate $near -RemovalTags $script:swRemoval
+        $dOver = Compare-SeatSweepRuns -Baseline $a -Candidate $over -RemovalTags $script:swRemoval
+        $dNear.meta.tolerance | Should -Be 0.005
+        @($dNear.rows.higher).Count | Should -Be 0
+        @($dNear.recs.changed).Count | Should -Be 0
+        @($dOver.rows.higher).Count | Should -Be 1
+        @($dOver.recs.changed).Count | Should -Be 1
+        @($dOver.recs.changed[0].fields) | Should -Be @('savings')
+    }
+}
+
+Describe 'Compare-SeatSweepRuns -- a change downstream of a touched scenario is a review item, an upstream one is a failure' {
+    BeforeAll {
+        # Adversarial finding: the engine hands priorResults forward by design, so a consumer
+        # that nets against a touched producer changes without its own file changing. Only a
+        # change that CANNOT be downstream of any touched scenario is "outside" the change.
+        $files = $script:swFiles.Clone()
+        $files['scenarios/010-Producer.ps1'] = 'hP'; $files['scenarios/050-Consumer.ps1'] = 'hC'; $files['scenarios/005-Early.ps1'] = 'hE'
+        $touched = $files.Clone(); $touched['scenarios/010-Producer.ps1'] = 'hP-new'
+        $scen = @(
+            (New-SwScenario -File '005-Early.ps1' -Tag 'EARLY' -Priority 5),
+            (New-SwScenario -File '010-Producer.ps1' -Tag 'PRODUCER' -Priority 10),
+            (New-SwScenario -File '050-Consumer.ps1' -Tag 'CONSUMER' -Priority 50)
+        )
+        $p0 = New-SwRec -Tag 'PRODUCER' -Savings 0 -Priority 10
+        $p1 = New-SwRec -Tag 'PRODUCER' -Savings 50 -Priority 10
+        $c0 = New-SwRec -Tag 'CONSUMER' -Savings 100 -Priority 50
+        $c1 = New-SwRec -Tag 'CONSUMER' -Savings 50 -Priority 50
+        $e0 = New-SwRec -Tag 'EARLY' -Savings 10 -Priority 5
+        $e1 = New-SwRec -Tag 'EARLY' -Savings 20 -Priority 5
+        $script:base = New-SwRun -Label 'base' -Seats @((New-SwSeat -RowSav 100 -Recs @($e0, $p0, $c0))) -Files $files -Scenarios $scen
+        $script:cascade = New-SwRun -Label 'cascade' -Seats @((New-SwSeat -RowSav 100 -Recs @($e0, $p1, $c1))) -Files $touched -Scenarios $scen
+        $script:upstream = New-SwRun -Label 'upstream' -Seats @((New-SwSeat -RowSav 110 -Recs @($e1, $p1, $c0))) -Files $touched -Scenarios $scen
+    }
+    It 'PASSES with a review item naming the consumer as downstream of the touched producer' {
+        $d = Compare-SeatSweepRuns -Baseline $script:base -Candidate $script:cascade -RemovalTags $script:swRemoval
+        $d.invariants.verdict | Should -Be 'PASS'
+        @($d.invariants.changesOutsideTouched).Count | Should -Be 0
+        $down = @($d.invariants.changesDownstream)
+        $down.Count | Should -Be 1
+        $down[0].tag | Should -Be 'CONSUMER'
+        @($down[0].downstreamOf) | Should -Be @('010-Producer.ps1')
+        ($d.invariants.reviewItems -join ' ') | Should -Match 'downstream'
+        ($d.invariants.reviewItems -join ' ') | Should -Match 'CONSUMER'
+    }
+    It 'FAILS on a change in a scenario that runs BEFORE every touched one (it cannot be a cascade)' {
+        $d = Compare-SeatSweepRuns -Baseline $script:base -Candidate $script:upstream -RemovalTags $script:swRemoval
+        $d.invariants.verdict | Should -Be 'FAIL'
+        @($d.invariants.changesOutsideTouched | ForEach-Object { $_.tag }) | Should -Be @('EARLY')
+        ($d.invariants.failures -join ' ') | Should -Match 'EARLY'
+    }
+    It 'renders the downstream list in the markdown' {
+        $d = Compare-SeatSweepRuns -Baseline $script:base -Candidate $script:cascade -RemovalTags $script:swRemoval
+        $md = Format-SeatSweepMarkdown -Diff $d
+        $md | Should -Match 'downstream of a touched scenario'
+        $md | Should -Match 'CONSUMER.*010-Producer\.ps1'
+    }
+}
+
+Describe 'Compare-SeatSweepRuns -- the co-fire claim admission mirrors the guard (key present, value irrelevant)' {
+    It 'admits a Savings-0 claim whose hatch key is present with an empty value' {
+        $claim = [PSCustomObject]@{ tag = 'NO_ACTIVITY'; tier = 1; savings = 0; confidence = 'High'; priority = 50; flaggedSkus = ''; hatch = ''; hasHatch = $true; complianceCost = 0; category = 'Cat'; textHash = 'aaaaaaaaaaaa' }
+        $money = New-SwRec -Tag 'SWEEP_MUTANT' -Tier 1 -Savings 50 -Priority 999
+        $a = New-SwRun -Label 'base' -Seats @((New-SwSeat -Shape 'noact' -Recs @($claim))) -Files $script:swFiles -Scenarios $script:swScenarios
+        $b = New-SwRun -Label 'cand' -Seats @((New-SwSeat -Shape 'noact' -Recs @($claim, $money))) -Files $script:swFiles -Scenarios $script:swScenarios
+        $d = Compare-Sw -Baseline $a -Candidate $b
+        @($d.cofire.newPairs) | Should -Contain 'Enterprise/pstn=True/noact/SPE_E3: NO_ACTIVITY -> SWEEP_MUTANT (0.00 beside 50.00 P999)'
+        # CONTROL: the key absent and the value empty is no claim
+        $noClaim = [PSCustomObject]@{ tag = 'NO_ACTIVITY'; tier = 1; savings = 0; confidence = 'High'; priority = 50; flaggedSkus = ''; hatch = ''; hasHatch = $false; complianceCost = 0; category = 'Cat'; textHash = 'aaaaaaaaaaaa' }
+        $c = New-SwRun -Label 'cand2' -Seats @((New-SwSeat -Shape 'noact' -Recs @($noClaim, $money))) -Files $script:swFiles -Scenarios $script:swScenarios
+        $d2 = Compare-Sw -Baseline $a -Candidate $c
+        @($d2.cofire.newPairs).Count | Should -Be 0
+    }
+}
+
+Describe 'Compare-SeatSweepRuns -- two recs with one tag are matched by content, not by emission order' {
+    It 'reports nothing when two identical-tag recs merely swap places' {
+        $x = New-SwRec -Tag 'CA_COMPLIANCE' -Tier 3 -ComplianceCost 76.92 -Priority 110 -TextHash 'aaaaaaaaaaaa'
+        $y = New-SwRec -Tag 'CA_COMPLIANCE' -Tier 3 -ComplianceCost 20.76 -Priority 110 -TextHash 'bbbbbbbbbbbb'
+        $a = New-SwRun -Label 'base' -Seats @((New-SwSeat -Recs @($x, $y))) -Files $script:swFiles -Scenarios $script:swScenarios
+        $b = New-SwRun -Label 'cand' -Seats @((New-SwSeat -Recs @($y, $x))) -Files $script:swFiles -Scenarios $script:swScenarios
+        $d = Compare-Sw -Baseline $a -Candidate $b
+        @($d.recs.changed).Count | Should -Be 0
+        $d.seatsDiffering | Should -Be 0
+    }
+    It 'still reports a real change to one of the two' {
+        $x = New-SwRec -Tag 'CA_COMPLIANCE' -Tier 3 -ComplianceCost 76.92 -Priority 110 -TextHash 'aaaaaaaaaaaa'
+        $y = New-SwRec -Tag 'CA_COMPLIANCE' -Tier 3 -ComplianceCost 20.76 -Priority 110 -TextHash 'bbbbbbbbbbbb'
+        $y2 = New-SwRec -Tag 'CA_COMPLIANCE' -Tier 3 -ComplianceCost 30.00 -Priority 110 -TextHash 'bbbbbbbbbbbb'
+        $touched = $script:swFiles.Clone(); $touched['scenarios/110-ComplianceGaps.ps1'] = 'h110-new'
+        $scen = @($script:swScenarios) + (New-SwScenario -File '110-ComplianceGaps.ps1' -Tag 'COMPLIANCE_GAP' -Priority 110 -Emits @('COMPLIANCE_GAP', 'CA_COMPLIANCE'))
+        $a = New-SwRun -Label 'base' -Seats @((New-SwSeat -Recs @($x, $y))) -Files $script:swFiles -Scenarios $scen
+        $b = New-SwRun -Label 'cand' -Seats @((New-SwSeat -Recs @($y2, $x))) -Files $touched -Scenarios $scen
+        $d = Compare-Sw -Baseline $a -Candidate $b
+        @($d.recs.changed).Count | Should -Be 1
+        @($d.recs.changed[0].fields) | Should -Be @('complianceCost')
+    }
+}
+
+Describe 'Compare-SeatSweepRuns -- Tier-1 figures below the AnnualCost on other producers are a review census' {
+    It 'lists a Tier-1 DORMANT below cost as new on the candidate without failing the sweep' {
+        $full = New-SwRec -Tag 'DORMANT' -Tier 1 -Savings 400 -Priority 40 -FlaggedSkus 'SPE_E3'
+        $part = New-SwRec -Tag 'DORMANT' -Tier 1 -Savings 300 -Priority 40 -FlaggedSkus 'SPE_E3'
+        $touched = $script:swFiles.Clone(); $touched['scenarios/040-Dormant.ps1'] = 'h040-new'
+        $scen = @($script:swScenarios) + (New-SwScenario -File '040-Dormant.ps1' -Tag 'DORMANT' -Priority 40)
+        $a = New-SwRun -Label 'base' -Seats @((New-SwSeat -Annual 400 -RowSav 400 -Recs @($full))) -Files $script:swFiles -Scenarios $scen
+        $b = New-SwRun -Label 'cand' -Seats @((New-SwSeat -Annual 400 -RowSav 300 -Recs @($part))) -Files $touched -Scenarios $scen
+        $d = Compare-Sw -Baseline $a -Candidate $b
+        @($d.invariants.tier1BelowAnnualCost.candidate).Count | Should -Be 1
+        $d.invariants.tier1BelowAnnualCost.candidate[0].tag | Should -Be 'DORMANT'
+        @($d.invariants.tier1BelowAnnualCost.newOnCandidate).Count | Should -Be 1
+        $d.invariants.verdict | Should -Be 'PASS' -Because 'a retained add-on legitimately leaves a Tier-1 figure below the cost; only GUEST_REVIEW carries the structural equality'
+        ($d.invariants.reviewItems -join ' ') | Should -Match 'Tier-1'
+        (Format-SeatSweepMarkdown -Diff $d) | Should -Match 'Tier-1 figures below AnnualCost'
+    }
+}
+
+Describe 'Compare-SeatSweepRuns -- generatedUtc survives the ConvertFrom-Json DateTime round trip' {
+    It 'renders the run timestamp as the ISO-8601 UTC instant, not a culture string' {
+        $iso = '2026-09-05T08:43:33.4139277Z'
+        $run = New-SwRun -Label 'b' -Seats @((New-SwSeat)) -Files $script:swFiles -Scenarios $script:swScenarios
+        $roundTripped = (@{ generatedUtc = $iso } | ConvertTo-Json) | ConvertFrom-Json
+        $run.generatedUtc = $roundTripped.generatedUtc
+        $run.generatedUtc.GetType().Name | Should -Be 'DateTime' -Because 'ConvertFrom-Json re-types the ISO string; the fixture must carry that shape'
+        $d = Compare-Sw -Baseline $run -Candidate $run
+        $d.meta.baseline.generatedUtc | Should -Be $iso
+    }
+}
+
+Describe 'Invoke-SeatSweep.ps1 -- a failing worker never leaves its sibling running' {
+    It 'kills the still-running candidate worker when the baseline worker fails first (parallel mode)' {
+        # Normal-pass HIGH: the parallel path awaited the jobs in order with no finally, so a
+        # baseline failure left the candidate's pwsh as an orphan. The baseline here has a
+        # broken Classes.psm1 (its wrapper dies at parse, well before the candidate's ~3 s of
+        # module imports), the candidate is the real tree on eight seats.
+        $broken = Join-Path $TestDrive 'broken-baseline'
+        New-Item -ItemType Directory -Path (Join-Path $broken 'modules') -Force | Out-Null
+        Copy-Item -Path (Join-Path $script:repoRoot 'scenarios') -Destination (Join-Path $broken 'scenarios') -Recurse
+        foreach ($m in @('Helpers.psm1', 'ScenarioEngine.psm1', 'OutputWriter.psm1')) { Copy-Item (Join-Path $script:repoRoot "modules\$m") (Join-Path $broken "modules\$m") }
+        [System.IO.File]::WriteAllText((Join-Path $broken 'modules\Classes.psm1'), "class Broken {`r`n", [System.Text.Encoding]::ASCII)
+        Copy-Item (Join-Path $script:repoRoot 'M365SkuData.json') $broken
+        Copy-Item (Join-Path $script:repoRoot 'M365SkuPricing.csv') $broken
+        $sweep = Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1'
+        $out = Join-Path $TestDrive 'orphan-out'
+        $err = $null
+        try {
+            & $sweep -BaselinePath $broken -CandidatePath $script:repoRoot -Families 'Enterprise' -PstnData $false `
+                -Shapes @('gMbx', 'gMbxCa', 'nonGuestDormant', 'nonGuestNoAct') -Stacks @('SPE_E3', 'ENTERPRISEPACK+WIN10_PRO_ENT_SUB') `
+                -OutputDirectory $out -PassThru | Out-Null
+        } catch { $err = $_ }
+        $err | Should -Not -BeNullOrEmpty -Because 'the broken baseline must fail the sweep'
+        "$err" | Should -Match 'worker failed'
+        $pidFile = Join-Path $out 'worker-candidate.pid'
+        Test-Path $pidFile | Should -BeTrue -Because 'the candidate worker was started before the baseline failure was noticed'
+        $candidatePid = [int](Get-Content $pidFile -Raw).Trim()
+        # Asserted at once, not by polling: with the fix the finally block kills and waits; without
+        # it the candidate is still importing modules at this moment.
+        (Get-Process -Id $candidatePid -ErrorAction SilentlyContinue) | Should -BeNullOrEmpty -Because 'the sibling must be killed when the sweep aborts'
+        Test-Path (Join-Path $out 'run-candidate.json') | Should -BeFalse -Because 'a killed worker writes no run'
+    }
+}
+
+Describe 'Invoke-SeatSweep.ps1 -- paths with an apostrophe' {
+    It 'sweeps from an output directory whose path contains an apostrophe' {
+        $sweep = Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1'
+        $out = Join-Path (Join-Path $TestDrive "o'brien") 'out'
+        $d = & $sweep -BaselinePath $script:repoRoot -CandidatePath $script:repoRoot -Families 'Enterprise' -PstnData $false `
+            -Shapes @('gMbx') -Stacks @('SPE_E3') -OutputDirectory $out -PassThru
+        $d.seatsCompared | Should -Be 1
+        (Get-Content (Join-Path $out 'wrapper-candidate.ps1') -Raw) | Should -Match "o''brien" -Because 'the single-quoted literal must double the apostrophe'
+    }
+}
