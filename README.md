@@ -390,7 +390,7 @@ tools/
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
   Measure-AssessmentText.ps1             # Read-only measurement of assessment card length against the dashboards' sentence budget
-tests/                                   # 34 Pester test files, 7,340 tests
+tests/                                   # 34 Pester test files, 7,351 tests
   js/                                    # Node test suite for the two docx generators, 184 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
@@ -480,11 +480,14 @@ Current: **v0.9.213** -- latest change below; the full history (218 entries) is 
   difference: which rows book more or less and by how much, grouped by account shape and
   license stack; which assessments appeared, disappeared or changed a figure, tier,
   confidence, claimed license or wording, each attributed to the check that produces it; and
-  whether that check is one the change touched. Four conditions fail the sweep outright: a
+  whether that check is one the change touched. Five conditions fail the sweep outright: a
   row booking more than the account's annual cost, a whole-account guest figure that is not
-  the annual cost, an assessment that moved although its check was not touched and runs
-  before every touched check (so it cannot be a downstream effect of the change), and a
-  check that threw. Three more are listed for review: an assessment that moved downstream
+  the annual cost, a full-removal figure newly zeroed without the marker that keeps the row
+  honest (the report would otherwise read the whole annual cost from it), an assessment that
+  moved although its check was not touched and runs before every touched check (so it cannot
+  be a downstream effect of the change), and a check that threw. The sweep's exit code
+  carries the verdict, so a script chaining it sees a failure. Three more conditions are
+  listed for review: an assessment that moved downstream
   of a touched check, which the change must explain; a per-assessment breakdown that adds
   up to more than the row it belongs to; and a license-removal claim newly booked beside
   another figure on the same seat, listed in the form the repository's same-seat guard uses
@@ -501,10 +504,10 @@ Current: **v0.9.213** -- latest change below; the full history (218 entries) is 
   can never drift.
 - **No assessment output moves**: no savings figure, tier, confidence or card text changes.
   Everything in this release is tooling and tests.
-- **Test coverage**: gated on 7340 tests across 34 Pester containers, measured against the
-  7281 passing on the previous release. The 59 new tests: thirty-five on the comparator's
-  classification and its markdown summary, nine on the grid data file, and fifteen end to
-  end across six real sweeps.
+- **Test coverage**: gated on 7351 tests across 34 Pester containers, measured against the
+  7281 passing on the previous release. The 70 new tests: forty-one on the comparator's
+  classification and its markdown summary, ten on the grid data file, and nineteen end to
+  end across nine real sweeps.
 
 ### v0.9.212 -- Each license-removal assessment now records which licenses it claims
 

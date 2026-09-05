@@ -31,7 +31,9 @@
 
 Set-StrictMode -Version Latest
 
-$script:SweepRecFields = @('tier', 'savings', 'confidence', 'priority', 'flaggedSkus', 'hatch', 'complianceCost', 'category', 'textHash')
+# hasHatch is diffed as well as read: a hatch KEY that appears with an empty value changes what
+# the rec is (a claim, exempt from the Tier-1 zero rule) while every other field stays equal.
+$script:SweepRecFields = @('tier', 'savings', 'confidence', 'priority', 'flaggedSkus', 'hatch', 'hasHatch', 'complianceCost', 'category', 'textHash')
 $script:SweepMoneyFields = @('savings', 'complianceCost')
 $script:SweepInvariant = [System.Globalization.CultureInfo]::InvariantCulture
 
@@ -384,6 +386,7 @@ function Get-SweepInvariantCensus {
     $breakdown = [System.Collections.Generic.List[object]]::new()
     $guest = [System.Collections.Generic.List[object]]::new()
     $tier1Below = [System.Collections.Generic.List[object]]::new()
+    $tier1Zero = [System.Collections.Generic.List[object]]::new()
     foreach ($id in ($SeatMap.Keys | Sort-Object)) {
         $s = $SeatMap[$id]
         $annual = Get-SweepNumber (Get-SweepProp $s 'annual' 0)
@@ -395,7 +398,14 @@ function Get-SweepInvariantCensus {
             if ($sav -gt 0) { $sum += $sav }
             $tag = [string](Get-SweepProp $r 'tag' '')
             $tier = [int](Get-SweepNumber (Get-SweepProp $r 'tier' 0))
-            if ($tier -ne 1 -or $sav -le 0) { continue }
+            if ($tier -ne 1) { continue }
+            if ($sav -le 0) {
+                # Build-UserRow re-inflates a Tier-1 rec with Savings 0 to the FULL AnnualCost
+                # unless the NoActRightsizeSave hatch is stamped -- so "just zeroing" a Tier-1
+                # figure leaves the row at the cost and slips past every other check here.
+                if (-not (Test-SweepHatch $r)) { $tier1Zero.Add([PSCustomObject]@{ seat = $id; tag = $tag; annual = $annual; key = "$id|$tag" }) }
+                continue
+            }
             if ($tag -ceq 'GUEST_REVIEW') {
                 # Structural for 125: every leg is a subset of its whole-view twin, so a Tier-1
                 # guest figure IS the AnnualCost. A miss here is a FAIL.
@@ -408,7 +418,7 @@ function Get-SweepInvariantCensus {
         }
         if ($sum -gt ($annual + $Tolerance)) { $breakdown.Add([PSCustomObject]@{ seat = $id; breakdownSum = $sum; annual = $annual }) }
     }
-    return @{ rowsAbove = $rows.ToArray(); breakdownAbove = $breakdown.ToArray(); tier1Guest = $guest.ToArray(); tier1Below = $tier1Below.ToArray() }
+    return @{ rowsAbove = $rows.ToArray(); breakdownAbove = $breakdown.ToArray(); tier1Guest = $guest.ToArray(); tier1Below = $tier1Below.ToArray(); tier1Zero = $tier1Zero.ToArray() }
 }
 
 function Get-SweepNewOnCandidate {
@@ -481,12 +491,16 @@ function Get-SweepCofireDiff {
 
 function Get-SweepVerdict {
     # FAIL / ADVISORY / REVIEW lines from the census, the per-tag attribution and the pairs.
-    param($Census, [object[]]$ByTag, $Touched, [int]$OnlyBaseline, [int]$OnlyCandidate, [int]$Common, $Cofire, [int]$BaselineErrors, [int]$CandidateErrors, [object[]]$BreakdownNew, [object[]]$Tier1BelowNew)
+    param($Census, [object[]]$ByTag, $Touched, [int]$OnlyBaseline, [int]$OnlyCandidate, [int]$Common, $Cofire, [int]$BaselineErrors, [int]$CandidateErrors, [object[]]$BreakdownNew, [object[]]$Tier1BelowNew, [object[]]$Tier1ZeroNew)
     $failures = [System.Collections.Generic.List[string]]::new()
     $advisories = [System.Collections.Generic.List[string]]::new()
     $review = [System.Collections.Generic.List[string]]::new()
     $ra = @($Census.candidate.rowsAbove); if ($ra.Count -gt 0) { $failures.Add("$($ra.Count) candidate row(s) book more than the AnnualCost") }
     $tg = @($Census.candidate.tier1Guest); if ($tg.Count -gt 0) { $failures.Add("$($tg.Count) Tier-1 GUEST_REVIEW figure(s) on the candidate are not the AnnualCost") }
+    if ($Tier1ZeroNew.Count -gt 0) {
+        $tags = @($Tier1ZeroNew | ForEach-Object { $_.tag } | Sort-Object -Unique) -join ', '
+        $failures.Add("$($Tier1ZeroNew.Count) Tier-1 figure(s) newly at zero without the right-size hatch ($tags): the row builder re-inflates such a card to the full AnnualCost")
+    }
     if ($CandidateErrors -gt 0) { $failures.Add("$CandidateErrors scenario error(s) on the candidate run (a scenario threw; see the worker log)") }
     $moved = @($ByTag | Where-Object { -not $_.touched -and ($_.added + $_.removed + $_.changed) -gt 0 })
     # A moved tag whose owner runs AFTER a touched scenario may be a priorResults cascade: the
@@ -581,11 +595,12 @@ function Compare-SeatSweepRuns {
     }
     $breakdownNew = Get-SweepNewOnCandidate -Base $census.baseline.breakdownAbove -Cand $census.candidate.breakdownAbove
     $tier1BelowNew = Get-SweepNewOnCandidate -Base $census.baseline.tier1Below -Cand $census.candidate.tier1Below
+    $tier1ZeroNew = Get-SweepNewOnCandidate -Base $census.baseline.tier1Zero -Cand $census.candidate.tier1Zero
     $cofire = Get-SweepCofireDiff -Baseline $Baseline -Candidate $Candidate -RemovalTags $RemovalTags
     $bErr = [int](Get-SweepNumber (Get-SweepProp $Baseline 'scenarioErrors' 0))
     $cErr = [int](Get-SweepNumber (Get-SweepProp $Candidate 'scenarioErrors' 0))
     $v = Get-SweepVerdict -Census $census -ByTag $byTag -Touched $touched -OnlyBaseline $onlyB.Count -OnlyCandidate $onlyC.Count -Common $common.Count `
-        -Cofire $cofire -BaselineErrors $bErr -CandidateErrors $cErr -BreakdownNew $breakdownNew -Tier1BelowNew $tier1BelowNew
+        -Cofire $cofire -BaselineErrors $bErr -CandidateErrors $cErr -BreakdownNew $breakdownNew -Tier1BelowNew $tier1BelowNew -Tier1ZeroNew $tier1ZeroNew
 
     return [PSCustomObject][ordered]@{
         meta = [PSCustomObject][ordered]@{
@@ -631,6 +646,7 @@ function Compare-SeatSweepRuns {
             breakdownAboveAnnualCost = [PSCustomObject][ordered]@{ baseline = $census.baseline.breakdownAbove; candidate = $census.candidate.breakdownAbove; newOnCandidate = $breakdownNew }
             tier1GuestNotAnnualCost = [PSCustomObject][ordered]@{ baseline = $census.baseline.tier1Guest; candidate = $census.candidate.tier1Guest; newOnCandidate = (Get-SweepNewOnCandidate -Base $census.baseline.tier1Guest -Cand $census.candidate.tier1Guest) }
             tier1BelowAnnualCost = [PSCustomObject][ordered]@{ baseline = $census.baseline.tier1Below; candidate = $census.candidate.tier1Below; newOnCandidate = $tier1BelowNew }
+            tier1ZeroNoHatch = [PSCustomObject][ordered]@{ baseline = $census.baseline.tier1Zero; candidate = $census.candidate.tier1Zero; newOnCandidate = $tier1ZeroNew }
             changesOutsideTouched = $v.outside
             changesDownstream = $v.downstream
             scenarioErrors = [PSCustomObject][ordered]@{ baseline = $bErr; candidate = $cErr }
@@ -718,6 +734,7 @@ function Format-SeatSweepMarkdown {
     $o.Add("| Savings Breakdown above AnnualCost | $(@($inv.breakdownAboveAnnualCost.baseline).Count) | $(@($inv.breakdownAboveAnnualCost.candidate).Count) | $(@($inv.breakdownAboveAnnualCost.newOnCandidate).Count) |")
     $o.Add("| Tier-1 GUEST_REVIEW figure != AnnualCost | $(@($inv.tier1GuestNotAnnualCost.baseline).Count) | $(@($inv.tier1GuestNotAnnualCost.candidate).Count) | $(@($inv.tier1GuestNotAnnualCost.newOnCandidate).Count) |")
     $o.Add("| Tier-1 figures below AnnualCost (other producers, review) | $(@($inv.tier1BelowAnnualCost.baseline).Count) | $(@($inv.tier1BelowAnnualCost.candidate).Count) | $(@($inv.tier1BelowAnnualCost.newOnCandidate).Count) |")
+    $o.Add("| Tier-1 figures at zero without the hatch (re-inflated by the row builder) | $(@($inv.tier1ZeroNoHatch.baseline).Count) | $(@($inv.tier1ZeroNoHatch.candidate).Count) | $(@($inv.tier1ZeroNoHatch.newOnCandidate).Count) |")
     $o.Add("| Scenario errors | $($inv.scenarioErrors.baseline) | $($inv.scenarioErrors.candidate) | - |")
     $o.Add("| Tags changed outside the touched scenarios | - | $(@($inv.changesOutsideTouched).Count) | - |")
     $o.Add("| Tags changed downstream of a touched scenario (review) | - | $(@($inv.changesDownstream).Count) | - |")
@@ -783,6 +800,7 @@ function Format-SeatSweepMarkdown {
     Add-SweepSeatList -Out $o -Title 'Tier-1 GUEST_REVIEW figures on the candidate that are not the AnnualCost' -Items $inv.tier1GuestNotAnnualCost.candidate -MaxRows $MaxRows -Line { param($i) "$($i.seat): $((Format-SweepMoney ([decimal]$i.savings))) on AnnualCost $((Format-SweepMoney ([decimal]$i.annual)))" }
     Add-SweepSeatList -Out $o -Title 'Savings Breakdown newly over-summing the AnnualCost' -Items $inv.breakdownAboveAnnualCost.newOnCandidate -MaxRows $MaxRows -Line { param($i) "$($i.seat): slices sum to $((Format-SweepMoney ([decimal]$i.breakdownSum))) on AnnualCost $((Format-SweepMoney ([decimal]$i.annual)))" }
     Add-SweepSeatList -Out $o -Title 'Tier-1 figures below AnnualCost newly on the candidate' -Items $inv.tier1BelowAnnualCost.newOnCandidate -MaxRows $MaxRows -Line { param($i) "$($i.seat): $($i.tag) $((Format-SweepMoney ([decimal]$i.savings))) on AnnualCost $((Format-SweepMoney ([decimal]$i.annual)))" }
+    Add-SweepSeatList -Out $o -Title 'Tier-1 figures at zero without the hatch, newly on the candidate' -Items $inv.tier1ZeroNoHatch.newOnCandidate -MaxRows $MaxRows -Line { param($i) "$($i.seat): $($i.tag) books 0 on AnnualCost $((Format-SweepMoney ([decimal]$i.annual))) -- the row reads the full cost" }
     Add-SweepSeatList -Out $o -Title 'Seats only in the baseline' -Items $Diff.seatsOnlyInBaseline -MaxRows $MaxRows -Line { param($i) "$i" }
     Add-SweepSeatList -Out $o -Title 'Seats only in the candidate' -Items $Diff.seatsOnlyInCandidate -MaxRows $MaxRows -Line { param($i) "$i" }
     return ($o -join $nl) + $nl

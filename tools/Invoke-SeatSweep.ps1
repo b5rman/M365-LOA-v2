@@ -55,6 +55,10 @@
     Cap on every class or line list in the markdown (the JSON keeps everything).
 .PARAMETER PassThru
     Return the diff object (Compare-SeatSweepRuns's result plus an 'outputs' property).
+.OUTPUTS
+    Exit code 0 on a PASS verdict, 2 on FAIL (the report files and the -PassThru object are
+    written first), 1 when the sweep itself could not run (a throw). A caller chaining the
+    sweep with && or reading $LASTEXITCODE sees a failed invariant.
 .EXAMPLE
     ./tools/Invoke-SeatSweep.ps1 -BaselineRef master
     The whole grid (16,168 seats), master vs the working tree; about two minutes per tree.
@@ -72,7 +76,9 @@ param(
     [string]$BaselineLabel,
     [string]$CandidateLabel,
     [string[]]$Families,
-    [bool[]]$PstnData,
+    # Strings, parsed below: a [bool[]] parameter binds the command-line text 'false' as $true
+    # (any non-empty string is true), so `-PstnData false` would silently sweep the wrong half.
+    [string[]]$PstnData,
     [string[]]$Shapes,
     [string[]]$Stacks,
     [switch]$Sequential,
@@ -92,6 +98,13 @@ function Test-SweepTree {
                 'scenarios', 'M365SkuData.json', 'M365SkuPricing.csv')
     $missing = @($needed | Where-Object { -not (Test-Path (Join-Path $Path $_)) })
     if ($missing.Count -gt 0) { throw "$What tree $Path is missing: $($missing -join ', ')" }
+}
+
+$pstnStates = @()
+foreach ($p in @($PstnData | Where-Object { $null -ne $_ })) {
+    $parsed = $false
+    if (-not [bool]::TryParse([string]$p, [ref]$parsed)) { throw "PstnData must be true or false, got '$p'" }
+    $pstnStates += $parsed
 }
 
 $workerPath = Join-Path $PSScriptRoot 'SeatSweep.Worker.ps1'
@@ -138,7 +151,7 @@ function New-SweepJob {
     $asList = { param($v) if ($null -eq $v) { return , @() } return , @($v | Where-Object { $null -ne $_ }) }
     $job = [ordered]@{
         Root = $Root; GridPath = $gridFull; OutPath = $runPath; Label = $Label; ScannerPath = $scannerPath
-        Families = (& $asList $Families); PstnData = (& $asList $PstnData); Shapes = (& $asList $Shapes); Stacks = (& $asList $Stacks)
+        Families = (& $asList $Families); PstnData = (& $asList $pstnStates); Shapes = (& $asList $Shapes); Stacks = (& $asList $Stacks)
     }
     [System.IO.File]::WriteAllText($jobPath, ($job | ConvertTo-Json -Depth 4), $utf8NoBom)
     $classes = Join-Path $Root 'modules\Classes.psm1'
@@ -235,5 +248,9 @@ if ($PassThru) {
         baselineRun = $jobs[0].Run; candidateRun = $jobs[1].Run
         baselineLog = $jobs[0].Log; candidateLog = $jobs[1].Log
     })
-    return $diff
+    $diff
 }
+# The verdict is machine-readable: exit 2 on FAIL (after the report and the object are out), 0 on
+# PASS; a sweep that could not run throws, which is exit 1 for a -File caller.
+if ($inv.verdict -eq 'FAIL') { exit 2 }
+exit 0

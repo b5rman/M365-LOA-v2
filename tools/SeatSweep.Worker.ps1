@@ -163,6 +163,10 @@ function New-SweepContext {
         if ($si.ContainsKey($sku)) { foreach ($inc in $si[$sku]) { [void]$ctx.EffectiveSkuSet.Add($inc) } }
     }
     foreach ($tok in $drop) { [void]$ctx.EffectiveSkuSet.Remove($tok) }
+    # Capabilities come from the held SKUs' profiles, disabled plans or not -- exactly as the
+    # audit builds them (UserContext.psm1: Merge-UserCapabilities -SkuList; disabled plans are
+    # applied to EffectiveSkuSet only). A scenario that must see a disabled plan reads
+    # EffectiveSkuSet, and a sweep that masked Capabilities here would not be the audit.
     $ctx.Capabilities = Merge-UserCapabilities -SkuList $ctx.SkuList
     $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
     return @{ Ctx = $ctx; MacActivation = $mac }

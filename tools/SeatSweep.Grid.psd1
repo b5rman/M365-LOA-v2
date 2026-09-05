@@ -11,9 +11,10 @@
 #   _DropTokens     = @(plan tokens)  removed from EffectiveSkuSet AFTER expansion (a disabled plan)
 #   _MacActivation  = $true           the tenant's Activations lookup carries a Mac/iOS row for the seat
 #
-# The grid is the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim: every seat is
-# synthetic and lives at contoso.com. Extend it by adding a trait, a shape or a stack; nothing
-# here is read by the audit itself.
+# The grid is the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except for two
+# shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while setting 5 GB):
+# every seat is synthetic and lives at contoso.com. Extend it by adding a trait, a shape or a
+# stack; nothing here is read by the audit itself.
 #
 # RemovalTags mirrors the same-seat matrix guard's typed $ssmRemovalTags in
 # tests/Scenarios.Tests.ps1 -- the guard is the policy holder, and tests/SeatSweep.Tests.ps1
@@ -88,7 +89,7 @@
         never     = @{ LastSignIn = ''; DaysSinceSignIn = ''; DaysSinceAccountCreated = 400 }
         bigData   = @{ MailboxSizeMB = 20000; ODStorageMB = 60000 }
         bigOd     = @{ ODStorageMB = 60000 }
-        smallOd   = @{ ODStorageMB = 5000 }
+        od5g      = @{ ODStorageMB = 5000 }
         sharedMbx = @{ IsSharedMailbox = $true; MailboxType = 'SharedMailbox'; LastSignIn = ''; DaysSinceSignIn = ''; EmailReceive = 300; EmailTotal = 300; HasAnyActivity = $true }
         hold      = @{ IsLitigationHold = $true }
         bigMbx    = @{ MailboxSizeMB = 60000 }
@@ -132,8 +133,10 @@
         gSharedMbx         = @('guest', 'sharedMbx')
         gNoMbxMdo          = @('guest', 'noMbx', 'mdo')
         gNoMbxMdoMac       = @('guest', 'noMbx', 'mdo', 'mac')
-        gNoMbxBigOd        = @('guest', 'noMbx', 'smallOd')
-        gNoMbxCaBigOd      = @('guest', 'noMbx', 'ca', 'smallOd')
+        # 5 GB of OneDrive on a no-mailbox guest (125's data-at-risk note fires above 100 MB);
+        # the prototype called these *BigOd* while setting 5000 -- renamed to say what they set.
+        gNoMbxOd5g         = @('guest', 'noMbx', 'od5g')
+        gNoMbxCaOd5g       = @('guest', 'noMbx', 'ca', 'od5g')
         gNoMbxCaMdo        = @('guest', 'noMbx', 'ca', 'mdo')
         gSharedMbxMdo      = @('guest', 'sharedMbx', 'mdo')
         gSharedMbxHold     = @('guest', 'sharedMbx', 'hold')
@@ -142,7 +145,7 @@
         gNoMbxCaDisP1      = @('guest', 'noMbx', 'ca', 'dropP1')
         gNoMbxMdoDisMdo    = @('guest', 'noMbx', 'mdo', 'dropMdo')
         gMbxCaDisP1        = @('guest', 'ca', 'dropP1')
-        gNoMbxCaMdo2       = @('guest', 'noMbx', 'ca', 'mdo', 'smallOd')
+        gNoMbxCaMdo2       = @('guest', 'noMbx', 'ca', 'mdo', 'od5g')
         nonGuestActive     = @('active')
         nonGuestEmailOnly  = @('emailOnly')
         nonGuestMac        = @('active', 'mac')
