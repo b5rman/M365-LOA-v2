@@ -63,17 +63,22 @@
         # bundles Exchange, so the mailbox never loses its licence) and 16 on Windows-only
         # stacks that hold no mailbox plan at all. Both booked 41.16 against an 83.16 licence.
         #
-        # THAT IS FIXED IN THIS SAME RELEASE (125:195-276 gates the leg on the replaced stack
-        # actually granting a mailbox, or on its being unknown to the catalogue). After the fix
-        # every measured row lands on the correct single-claimant total: the 16 book 83.16 from
-        # 125's covered-outright arm, the 28 book 93.48 + 83.16 = 176.64 with 090's swap
-        # beside them, and this scenario's stand-down costs the report nothing on either.
+        # THAT IS FIXED IN THIS SAME RELEASE (125:195-290 prices the leg only where the
+        # replaced stack may grant a mailbox, and skips the compliance legs entirely where the
+        # catalogue determines the stack supplies none of the account's needs). After the fix
+        # the 16 Windows-only seats book 83.16 from 125's whole-account arm -- with or without
+        # a policy in scope, which is what the round-5 review added -- and the 28 book
+        # 93.48 + 83.16 = 176.64 with 090's swap beside them.
         #
-        # ACCEPTED CONSEQUENCE, stated plainly rather than left implicit (232's Step-Up
-        # convention), and now confined to the 8 seats where the smaller figure is genuine:
-        # 125's ordinary whole-account netted swap on Office 365 E1 / Business Basic + Windows
-        # (47.88 / 19.92), where the suite really does supply the mailbox the replacement stack
-        # prices, so the smaller of two real alternatives is what remains booked.
+        # WHAT THE STAND-DOWN STILL COSTS, re-measured after the round-5 review rather than
+        # asserted: 38 stack/shape combinations (152 seats) on the same sweep still stand this
+        # card down behind a SMALLER 125 figure, two fewer than before. Every one of them holds
+        # a co-held licence that really does supply the mailbox 125's replacement leg prices --
+        # an Exchange Kiosk, Plan 1 or Plan 2, the Archiving add-on, or a suite the catalogue
+        # cannot classify, which keeps its leg for the same reason -- so the smaller of two
+        # REAL alternatives is what remains booked, which is 232's convention rather than a
+        # defect. The seats this round removed from that list are the Windows-only ones, where
+        # nothing supplied anything and the replacement stack was two unrelated products.
         #
         # SAVINGS-AWARE, and genuinely LIVE here -- unlike 185's copy of the same term, which
         # is landmine-only. 125's not-cheaper arm books 0 under this very tag whenever the

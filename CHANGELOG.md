@@ -68,7 +68,7 @@ Pester test count the change was gated on. The current release is summarised in
   cheaper Exchange plan on a seat whose licenses are all being handed back. Nothing a
   customer would have acted on changes value; one card stops appearing.
 - **The guest assessment no longer prices a replacement mailbox plan when the licenses it
-  would replace do not include a mailbox.** A licensed guest is offered a cheaper
+  would replace are known not to include a mailbox.** A licensed guest is offered a cheaper
   replacement stack, and on an account with a mailbox that stack included a standalone
   Exchange Online Plan 1 -- priced off the bare fact that a mailbox exists, without asking
   whether the licenses being handed back were the ones providing it. Two shapes got that
@@ -81,9 +81,26 @@ Pester test count the change was gated on. The current release is summarised in
   figure, that understated figure was what the row kept. The guest figure now rises to the
   license's full value and the two never sum: where the suite is being swapped the row
   reads 93.48 for the swap plus 83.16 for the license left over, and on the Windows-only
-  account it reads 83.16. Where the licenses being replaced DO include a mailbox -- an
-  Office 365 E1, a Business Basic or an Office 365 E3 account -- the replacement plan is
-  still priced and no figure moves.
+  account it reads 83.16.
+- **That correction applies only where the license reference can tell.** The replacement
+  plan is dropped for a license the reference data positively describes as carrying no
+  mailbox -- the Windows Enterprise editions, the Apps-only subscriptions, Microsoft 365 F1,
+  Enterprise Mobility + Security, and any bundle whose contents are listed without an
+  Exchange plan. Where the reference names a product but does not list what is inside it,
+  the plan is kept and the figure is unchanged, because several such products do include a
+  mailbox: Office 365 E2 and E4, the older small-business packs, the Microsoft 365 E3
+  unattended license, both standalone Teams licenses, and every government, education and
+  reseller-channel spelling of the enterprise suites. A guest holding one of those with a
+  mailbox reads exactly as it did before -- an Office 365 E2 account, for instance, still
+  shows 159.00 a year less a 42.00 replacement, or 117.00. Keeping the plan where the
+  answer is not established is deliberate: dropping it raises the figure, and a figure
+  should not rise because a question could not be answered.
+- **On the accounts where the plan IS dropped, the assessment now reads as a full removal
+  rather than a swap.** It books the license's whole value, and -- like every other
+  full-removal assessment in the report -- it records which licenses that figure covers, so
+  later assessments of the same account do not count the same euros again. That record is
+  read by nineteen other assessments on the same account; on these accounts the record is
+  new, because the assessment used to be a swap and a swap leaves a license behind.
 - **On an account where another assessment has already claimed part of the stack, a
   Conditional Access or Defender replacement is no longer charged against what is left
   either.** What the guest assessment values there is a residual, and the policy coverage
@@ -94,15 +111,44 @@ Pester test count the change was gated on. The current release is summarised in
   Conditional Access policy in scope, the guest figure came out at 6.24 a year -- an
   83.16 license set against a 76.92 Entra ID P1 purchase, two unrelated products -- and
   because it was a booked figure it displaced the 83.16 Windows removal, so the row fell
-  from 176.64 to 99.72. It reads 176.64 again. Where nothing else has been claimed the
-  replacement stack is still a coherent whole-account proposal and is unchanged.
-- **No retained run contains either shape, and this was checked rather than assumed.**
+  from 176.64 to 99.72. It reads 176.64 again.
+- **The same nonsense could appear with nothing claimed at all, and that is fixed too.** A
+  guest whose entire license stack is a Windows Enterprise subscription, with a mailbox that
+  stack does not license and a Conditional Access policy in scope, was offered Entra ID P1
+  as a replacement for a Windows operating-system license: 6.24 a year booked against an
+  83.16 license, and the 83.16 Windows removal displaced behind it. A replacement stack is
+  now only proposed where the licenses being handed back supplied at least one of the things
+  the account depends on. Where the license reference positively says they supplied none of
+  them, the assessment says so and puts the license forward for removal whole -- 83.16, the
+  figure the report reached before this release by letting the Windows assessment book it --
+  and the Entra ID P1 or Defender purchase the policies require is stated once, by the
+  licensing compliance assessment, instead of being netted off a reclaim it has nothing to
+  do with. Where the licenses DID supply something, or where the reference cannot tell, the
+  replacement stack is unchanged: an Office 365 E1 guest in Conditional Access scope still
+  reads the same, and so does a guest on a suite the reference does not itemise.
+- **A guest whose licenses another assessment is only SWAPPING now shows its own figure.**
+  Where an account's suite is being swapped for a cheaper edition rather than removed,
+  the guest assessment used to show nothing at all on one shape: a guest with no mailbox
+  and a Conditional Access or Defender policy in scope, where the replacement stack it
+  priced -- Entra ID P1 at 76.92 a year -- cost more than the part of the license no other
+  assessment had claimed, so it fell back to a card that books nothing. The swap leaves a
+  cheaper license on the seat rather than taking the account's licensing away, so the
+  guest finding is a different and larger one, and it is now shown at its own value. On
+  an Office 365 E3 guest costing 330.96 a year whose suite is being swapped for its
+  no-Teams edition, the row reads 330.96 rather than the 93.48 that swap saves. The
+  report still never counts both: a full removal replaces the smaller figures on a row
+  rather than adding to them, so the row is the account's own cost and no more. Where the
+  earlier assessment is itself a full removal -- a dormant account, one that never signed
+  in, a shared mailbox safe to unlicense -- the guest card still books nothing and says
+  so, because it would be recommending the same action twice.
+- **No retained run contains any of these shapes, and this was checked rather than assumed.**
   Across the 31 retained runs, 68,381 rows, no account holds a standalone Windows license
   at all, and every one of the 36 guest findings sits on a lone Office 365 E1 with no
-  mailbox -- so neither the mailbox leg nor the compliance leg was in play on any of them.
-  Both corrections are measured on the sweep of synthetic accounts that gates this release,
-  where the two mailbox shapes account for 44 seats and the Conditional Access one for 24
-  of several thousand.
+  mailbox, no Conditional Access policy and no Defender policy in scope -- an account with
+  no dependency at all, which none of the changes above touches. Not one of those 36
+  figures moves. All of the corrections are measured on the sweep of synthetic accounts
+  that gates this release, several thousand of them, built to hold the license
+  combinations a real tenant may hold but these runs happen not to.
 - **An assessment that keeps the license and books nothing still leaves the consolidation
   on the table.** A shared mailbox that is on hold, over its 50 GB limit, has an active
   archive, or whose size this run could not measure is told to keep its license and books
@@ -115,9 +161,9 @@ Pester test count the change was gated on. The current release is summarised in
   three changes are guards against a shape the run does not hold rather than corrections
   to a number already reported. The guest assessment they defer to does occur on retained
   runs, which is what makes the pairing reachable rather than hypothetical.
-- **Test coverage**: gated on 7335 passing tests, 0 failures and 1 skipped (the opt-in Word
+- **Test coverage**: gated on 7372 passing tests, 0 failures and 1 skipped (the opt-in Word
   refresh path) across 33 Pester containers, measured against the 7281 passing on the
-  previous release. The 54 new tests cover all three stand-downs and the two pricing
+  previous release. The 91 new tests cover all three stand-downs and the pricing
   corrections. For the
   consolidation: the two account shapes measured end to end, from the assessments through
   to the row total and its per-assessment breakdown, plus the same two run through every
@@ -156,9 +202,22 @@ Pester test count the change was gated on. The current release is summarised in
   what raises a figure; and, for the compliance legs, the exact account the sweep measured
   the regression on plus an Office 365 E1 account where both legs are live at once, so each
   is separately falsifiable -- both asserting that the dependency itself is still disclosed
-  while only its price leaves. Every figure is derived from the live price list with its
-  arithmetic stated, and each guard was checked by breaking it: reverting any one of them
-  turns a named subset of these tests red.
+  while only its price leaves. A new reference check answers the mailbox question in
+  three states rather than two -- included, not included, or not established -- and has
+  sixteen tests of its own: one per rule against a real product, a guard that every
+  Windows edition reads as carrying no mailbox so the list stays the single place that
+  says so, the whole not-established class named product by product, and a census over
+  the entire reference proving all three answers occur and that the "not included"
+  answer stays a small, evidenced set. Twenty more cover the guest assessment itself:
+  every priced product in the not-established class driven end to end to its figure, an
+  account whose licenses are all claimed elsewhere keeping its replacement plan, the
+  swap-versus-removal distinction with the row total either way, the Windows-only
+  account with and without a policy in scope and its row through every check the product
+  has, the data warning with a control on either side of it, the naming of the paid
+  license only, and the sentence that renders when there is no license left to name.
+  Every figure is derived from the live price list with its arithmetic stated, and each
+  guard was checked by breaking it: reverting any one of them turns a named subset of
+  these tests red, fifteen such reversals run for this round alone.
 
 ### v0.9.212 -- Each license-removal assessment now records which licenses it claims
 
