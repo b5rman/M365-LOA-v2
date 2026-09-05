@@ -68,8 +68,11 @@
         # among them, and it selects its ARM from the whole account rather than from the
         # residual -- so a seat with no dependency the removal would create books the account,
         # not a leftover. After the fix the 16 Windows-only seats book 83.16 from that
-        # whole-account arm -- with or without a policy in scope -- and the 28 book
-        # 93.48 + 83.16 = 176.64 with 090's swap beside them.
+        # whole-account arm -- with or without a policy in scope -- and the 28 book 93.48 beside
+        # 125's own figure. That figure was the Windows licence alone, 83.16, until the increment
+        # model landed (v0.9.216): 125 now books the whole-account route less what the swap
+        # already puts forward, so the pair reads 93.48 + 278.64 = 372.12 -- the value of
+        # removing both licences and buying the mailbox plan the account still needs.
         #
         # ("round N" here = the PR #255 review rounds; the branch was squash-merged, so the per-round
         # history is the PR #255 thread and CHANGELOG.md's v0.9.213 entry.)
@@ -84,12 +87,20 @@
         # the round-5 head, 544 / 136 on the round-6 head, 1,328 / 332 on the head the PR
         # review bot first reviewed, and 996 / 249 on master.
         #
-        # It is now 464 seats across 116 stack/shape combinations, and they are ONE population
-        # rather than two: every one of them holds a co-held licence that supplies the mailbox
-        # 125's replacement leg prices -- an Exchange Kiosk, Plan 1 or Plan 2, the Archiving
-        # add-on, or a suite the catalogue cannot classify, which keeps its leg for the same
-        # reason unknown keeps every other one. That is 232's smaller-of-two-alternatives
-        # convention, not a defect.
+        # It was 464 seats across 116 stack/shape combinations on that grid, and they were ONE
+        # population rather than two: every one of them holds a co-held licence that supplies the
+        # mailbox 125's replacement leg prices -- an Exchange Kiosk, Plan 1 or Plan 2, the Archiving
+        # add-on, or a suite the catalogue cannot classify, which keeps its leg for the same reason
+        # unknown keeps every other one. That is 232's smaller-of-two-alternatives convention, not
+        # a defect.
+        #
+        # RE-MEASURED ON THE 16,168-SEAT SWEEP GRID (v0.9.216, the increment model), where the same
+        # rule counts 580 seats / 145 combinations on the release before it and 616 / 154 after --
+        # a grid three times the size of the one above, so the pair to compare is those two and not
+        # the 464. The increment is what moved it: a guest card that used to book 0 on a
+        # fully-claimed seat now books the whole-account route, which on a stack holding a
+        # co-held mailbox plan is still smaller than the Windows reclaim this scenario stands down
+        # behind. Same population, same convention, 36 more seats of it.
         #
         # THE SECOND POPULATION IS GONE. On the round-6 head 68 of those seats were ones where
         # 125 priced an Entra ID P1 or MDO P1 leg instead, all on standalone-Exchange-plus-Windows
