@@ -3143,6 +3143,119 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline' {
 }
 
 # ============================================================
+# PR-1 -- GUARD 1's archive wording: F3 "includes no archive natively" (not "zero archive
+# rights"), and the netting-negated FRONTLINE_BLOCKED arm names the Exchange Online
+# Archiving add-on as an alternative worth verifying. Microsoft Learn (EOA service
+# description) lists Microsoft 365 F3 and Exchange Online Kiosk among the plans EOA
+# attaches to as an add-on -- so F3 has no NATIVE archive, but one can be added. Wording
+# only: Savings/Tier/Confidence/Metadata are unchanged on every touched arm.
+# ============================================================
+Describe 'PR-1 -- 080 GUARD 1 archive wording: EOA add-on route named on the netting-negated arm' {
+    BeforeAll {
+        $script:pr1s080 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+    }
+
+    # Fixture reaching the $compAddon -gt 0 netting-negated FRONTLINE_BLOCKED arm: an
+    # archive mailbox under the 45 GB rescue threshold, with CA and MDO both in scope so
+    # the full CA+MDO compliance netting applies (real AAD_PREMIUM + ATP_ENTERPRISE prices,
+    # EUR 8.14/mo combined -- never mocked). Real SPE_E3 (EUR 39.67/mo) vs its E1 rescue
+    # target (STANDARDPACK, EUR 8.70/mo) leaves a EUR 30.97/mo gap far wider than that
+    # EUR 8.14/mo netting could ever close, so SPE_E3's OWN price is temporarily lowered
+    # (restored in every caller's finally) to bring the netted delta non-positive on
+    # otherwise-real catalogue data.
+    function script:New-Pr1NettingNegatedCtx {
+        $ctx = New-BaseUserContext
+        $ctx.HasAnyActivity = $true
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+        $ctx.HasArchiveMailbox = $true
+        $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
+        $ctx.CaPolicies = 'Require MFA'
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx = Set-CtxEffectiveFromRows -Ctx $ctx
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        return $ctx
+    }
+
+    It 'T1: the compAddon-gt-0 netting-negated arm names the EOA add-on route with its price, Savings 0/Confidence Review/Tier 2 pinned' {
+        $prices = $script:minimalSkuData.MonthlyPrices
+        $prices.ContainsKey('SPE_E3') | Should -BeTrue -Because 'a missing row would make this fixture vacuous'
+        $saved = $prices['SPE_E3']
+        try {
+            $prices['SPE_E3'] = 15.00
+            $ctx = New-Pr1NettingNegatedCtx
+            $results = @(Invoke-Scenarios -Scenarios @($script:pr1s080) -Context $ctx -TenantContext (New-TestTenantContext))
+        } finally {
+            $prices['SPE_E3'] = $saved
+        }
+        $rec = @($results | Where-Object { $_.Tag -eq 'FRONTLINE_BLOCKED' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        # Discriminating proof this is the compAddon-gt-0 arm specifically -- this exact
+        # clause is unique to it (the RESCUE arm's compliance note reads "Note: compliance
+        # add-ons (...) factored in", never "would also require compliance add-ons").
+        $rec.Text | Should -Match ([regex]::Escape('would also require compliance add-ons'))
+        $eoaPrice = Get-SkuMonthlyPrice 'EXCHANGEARCHIVE_ADDON'
+        $eoaPrice | Should -BeGreaterThan 0 -Because 'non-vacuity: the price parenthetical must have something real to render'
+        $rec.Text | Should -Match ([regex]::Escape('An alternative worth verifying:'))
+        $rec.Text | Should -Match ([regex]::Escape("the Exchange Online Archiving add-on ($([char]0x20AC)$($eoaPrice.ToString('N2'))/mo) can be added to it"))
+        $rec.Text | Should -Match ([regex]::Escape('not priced or netted into any figure here'))
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Tier | Should -Be 2
+        $rec.Metadata.Count | Should -Be 0 -Because 'the wording-only arms stamp no Metadata -- an EOA-related Metadata write would be a behaviour change (review finding, PR #258)'
+    }
+
+    It 'T2: with EXCHANGEARCHIVE_ADDON unpriced, the alternative sentence renders with no euro glyph' {
+        $prices = $script:minimalSkuData.MonthlyPrices
+        $prices.ContainsKey('EXCHANGEARCHIVE_ADDON') | Should -BeTrue -Because 'a missing row would make this test vacuous'
+        $savedEoa = $prices['EXCHANGEARCHIVE_ADDON']
+        $savedE3 = $prices['SPE_E3']
+        try {
+            $prices.Remove('EXCHANGEARCHIVE_ADDON')
+            (Get-SkuMonthlyPrice 'EXCHANGEARCHIVE_ADDON') | Should -Be 0 -Because 'the removal must actually reach Get-SkuMonthlyPrice'
+            $prices['SPE_E3'] = 15.00
+            $ctx = New-Pr1NettingNegatedCtx
+            $results = @(Invoke-Scenarios -Scenarios @($script:pr1s080) -Context $ctx -TenantContext (New-TestTenantContext))
+        } finally {
+            $prices['EXCHANGEARCHIVE_ADDON'] = $savedEoa
+            $prices['SPE_E3'] = $savedE3
+        }
+        $rec = @($results | Where-Object { $_.Tag -eq 'FRONTLINE_BLOCKED' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match ([regex]::Escape('would also require compliance add-ons'))
+        # No parenthetical at all -- "add-on" runs straight into "can be added" with a
+        # single space, exactly as it does when $eoaPriceClause080 is the empty string.
+        $rec.Text | Should -Match ([regex]::Escape('the Exchange Online Archiving add-on can be added to it'))
+        $rec.Text | Should -Not -Match ([regex]::Escape('add-on ('))
+        $rec.Metadata.Count | Should -Be 0 -Because 'the wording-only arms stamp no Metadata -- an EOA-related Metadata write would be a behaviour change (review finding, PR #258)'
+    }
+
+    It 'T3: the storage-grounds blocked arm never names the EOA route, and states "includes no archive natively"' {
+        $ctx = New-BaseUserContext
+        $ctx.HasAnyActivity = $true
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+        $ctx.HasArchiveMailbox = $true; $ctx.MailboxSizeMB = 50000; $ctx.ODStorageMB = 200
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = @(Invoke-Scenarios -Scenarios @($script:pr1s080) -Context $ctx -TenantContext (New-TestTenantContext))
+        $rec = @($results | Where-Object { $_.Tag -eq 'FRONTLINE_BLOCKED' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        # Discriminating proof this is the storage-grounds (mailbox too large) arm, not the
+        # netting-negated one.
+        $rec.Text | Should -Match ([regex]::Escape('not a viable target on storage grounds alone'))
+        $rec.Text | Should -Match ([regex]::Escape('includes no archive natively'))
+        $rec.Text | Should -Not -Match ([regex]::Escape('Exchange Online Archiving add-on'))
+        $rec.Text | Should -Not -Match ([regex]::Escape('An alternative worth verifying'))
+        $rec.Savings | Should -Be 0
+        $rec.Metadata.Count | Should -Be 0 -Because 'the wording-only arms stamp no Metadata -- an EOA-related Metadata write would be a behaviour change (review finding, PR #258)'
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Tier | Should -Be 2
+    }
+}
+
+# ============================================================
 # 082-FrontlineComplianceBreach
 # ============================================================
 Describe 'Scenario evaluation -- 082-FrontlineComplianceBreach' {
@@ -7551,7 +7664,7 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline extended' {
             $results = Invoke-Scenarios -Scenarios @($script:scenario080ext) -Context $ctx -TenantContext $script:tenant
             $blocked = $results | Where-Object { $_.Tag -eq 'FRONTLINE_BLOCKED' }
             $blocked | Should -Not -BeNullOrEmpty
-            $blocked.Text | Should -Match '2 GB and has zero archive rights'
+            $blocked.Text | Should -Match '2 GB and includes no archive natively'
             $blocked.Text | Should -Match 'not a viable target on storage grounds alone, independent of the archive'
             $blocked.Text | Should -Not -Match 'Migrating or removing the archive first would open the path to F3'
         }
@@ -42527,7 +42640,7 @@ Describe 'BF-062 -- 080 and 081 honour the two-field archive check' {
         $entTenant = New-TestTenantContext; $entTenant.TenantFamily = 'Enterprise'
         $results = @(Invoke-Scenarios -Scenarios @($script:d2b62s080) -Context $ctx -TenantContext $entTenant)
         $rec = @($results | Where-Object { $_.Tag -in @('FRONTLINE_RESCUE', 'FRONTLINE_BLOCKED') })[0]
-        $rec | Should -Not -BeNullOrEmpty -Because 'F3 Kiosk carries zero archive rights, whichever field reported the archive'
+        $rec | Should -Not -BeNullOrEmpty -Because 'F3 Kiosk includes no archive natively, whichever field reported the archive'
         @($results | Where-Object { $_.Tag -eq 'FRONTLINE' }) | Should -BeNullOrEmpty
         $rec.Text | Should -Match 'archive mailbox'
     }

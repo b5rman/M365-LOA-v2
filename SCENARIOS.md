@@ -58,7 +58,7 @@ section carries the per-area summary. Re-verified row by row against the scenari
 | 39 | **Seeded Visio overlap** | Visio Plan 1 assigned but the E3/E5 suite already includes the Visio web app — Plan 1 may be redundant (actual Visio usage is not measured) |
 | 40 | **Frontline candidate** | E3/E5 user who only uses web and mobile apps, no desktop activations — a candidate for the much cheaper F3 Frontline license at Medium confidence |
 | 41 | **Frontline (Cloud PC holder)** | Web/mobile only but holds a Cloud PC Enterprise license — E3 is proposed instead of F3 to avoid F3's 2 GB storage cap and eligibility limits a Cloud PC user is likely to exceed |
-| 42 | **Frontline blocked (archive)** | Web/mobile only usage but the mailbox has an archive — F3 does not support archive mailboxes |
+| 42 | **Frontline blocked (archive)** | Web/mobile only usage but the mailbox has an archive — F3 includes no archive natively |
 | 43 | **Frontline rescue** | Archive blocks F3 — a Business Premium source moves to Business Basic regardless of the tenant's Business-seat count, since it adds no new Business-family seat; any other source moves to E1 or Business Basic, whichever supports the archive and costs less than E3/E5 (Business Basic only on tenants under the 300-seat Business cap) |
 | 44 | **Frontline blocked (multi-PC)** | Web/mobile only usage but Office is activated on 2+ PCs — F3 includes no desktop Office apps, so downgrading would deactivate Office on those devices |
 | 45 | **Frontline review** | E3/E5 user may qualify for F3 but the device activations report was unavailable — confidence demoted to Review, manual check needed |

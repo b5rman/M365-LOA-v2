@@ -1,10 +1,24 @@
 # Changelog
 
-Current: **v0.9.215**
+Current: **v0.9.216**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.216 -- Frontline archive wording names the Exchange Online Archiving route
+
+- **The Frontline right-sizing cards no longer call Microsoft 365 F3's archive position
+  "zero archive rights."** F3 includes no archive natively, and the one card whose only
+  blocker is the archive plus compliance add-on cost now names the Exchange Online
+  Archiving add-on as an alternative to verify. Wording only; no figure, tier or
+  confidence changes anywhere.
+- **Test coverage**: gated on 7490 passing tests, 0 failures and 1 skipped (the opt-in
+  Word path) across 34 Pester containers, measured against the 7487 on v0.9.215. The
+  three new tests: one confirms the netting-negated card names the add-on route together
+  with its price, one confirms the same card with the add-on unpriced names the route
+  with no price attached, and one confirms the storage-blocked card never names the
+  add-on route.
 
 ### v0.9.215 -- No personal identifiers in tracked comments
 
