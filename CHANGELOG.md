@@ -700,32 +700,32 @@ fixture value. No behaviour change; test behaviour and assertions are unchanged.
   the 7059 passing on the previous release. The Node suite is now 184 tests, up from the
   142 (of which 141 passed) it carried while it was untracked and unreviewed.
 
-### v0.9.208 -- The Word deliverables render in the EASI document template
+### v0.9.208 -- The Word deliverables render in the house document template
 
-- **Both Word documents now carry the EASI document template's own design.** The
+- **Both Word documents now carry the house document template's own design.** The
   assessment report and the remediation proposal used to paint their own look: purple
   headings, tinted table headers, a text-only footer and, on any machine where the two
   brand images were absent, no logo at all. They now render in the template value for
   value: A4 with 2.5 cm margins, Axiforma body text at 10pt in the template's text colour
   with Axiforma SemiBold headings, headings numbered 1 / 1.1 / 1.1.1, plain 0.5pt grid
-  tables with a bold first row, dash bullets, the colour bar and the easi watermark on the
+  tables with a bold first row, dash bullets, the colour bar and the watermark on the
   cover, the logo strip on every following page, and a "page / total" footer carrying the
   document's date (the report date on the assessment, the proposal's own date on the
   proposal). The template primitives live in one shared module, `docx-brand.js`, and the
   two documents' style and numbering parts are held byte-identical by test.
 - **The cover follows the template's composition.** The document name in the template's
-  Title style, "Prepared for" and the date beneath it, the identity block (EASI, plus the
-  consultant's name, and role beneath it, when `LOA-Engagement.json` carries
-  `ConsultantName` and optionally `ConsultantRole`) and a "Classification: Confidential"
-  line. A Table of Contents page follows; "About This Assessment" and "Disclaimer" became
-  numbered sections so they appear in it.
+  Title style, "Prepared for" and the date beneath it, the identity block (the
+  organisation, plus the consultant's name, and role beneath it, when
+  `LOA-Engagement.json` carries `ConsultantName` and optionally `ConsultantRole`) and a
+  "Classification: Confidential" line. A Table of Contents page follows; "About This
+  Assessment" and "Disclaimer" became numbered sections so they appear in it.
 - **Nothing in the file says the document was generated.** After the document is written,
   Word itself refreshes and re-saves it where Word is installed: the Table of Contents is
   filled, so no update prompt appears on first open, and the application, author and
   last-editor properties are Word's own. Without Word the document still stands, and Word
   fills the contents when it is first opened. The document properties name the consultant
-  (or EASI) as author, the proposal cover carries its date as a plain line, and the
-  introduction no longer refers to "this tool".
+  (or the organisation) as author, the proposal cover carries its date as a plain line,
+  and the introduction no longer refers to "this tool".
 - **Headline figures keep their emphasis inside the template palette.** The annual-spend,
   optimisation-potential, Copilot and compliance-cost callouts are bordered boxes; savings
   figures are bold accent purple, spend and cost figures bold text, and the pink cost colour
