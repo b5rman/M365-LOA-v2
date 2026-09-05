@@ -1,10 +1,72 @@
 # Changelog
 
-Current: **v0.9.217**
+Current: **v0.9.218**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.218 -- A guest license assessment books what the other assessments on the same account have not
+
+- **The guest-account assessment now states the whole-account route and books only the part of
+  it no other assessment has already put forward.** It weighs two routes: removing every
+  license on the account and buying the replacement the account still needs (a mailbox plan, or
+  the Entra ID P1 or Defender for Office 365 P1 a policy in scope requires), or handing back
+  only the licenses no other assessment has claimed. It names the better of the two, states
+  what the report already shows for that account, and books the difference -- so the two
+  figures together come to the route's own total and no euro is counted twice. Where what is
+  already put forward is worth as much or more, nothing further is booked and the card says so
+  in figures rather than hinting that a cheaper option might exist.
+- **Three readings it replaces, each measured.** An account whose licenses were all claimed by
+  another assessment used to put forward the account's own cost -- higher than the honest
+  figure by exactly the replacement it would force, which the previous release disclosed as a
+  known residue; 468 of the 16,168 measured seats now read lower, each by exactly that
+  replacement's price. An account WITH a mailbox in the same position used to book nothing at
+  all, because the mailbox plan is priced whether or not another assessment has claimed the
+  license that supplies it; those accounts now book the route (the largest single move is
+  +618.24 on a Microsoft 365 E5 seat). And a partly claimed account used to put forward only
+  the leftover license, which understates the route by the claimed one.
+- **Measured across 16,168 synthetic seats, on this release and the one before it:** 2,628
+  seats book more (+470,442.72), 480 book less (-26,111.52), a net +444,331.20. No row books
+  more than its account costs, no whole-account guest figure is anything but the account cost,
+  and the per-assessment slices over-run the account on 972 seats instead of 1,440.
+- **Where the money appears in the summary.** The executive summary's guest row takes its
+  amount from each account's primary assessment, and on a claimed account the primary is the
+  earlier one -- so that row does not move; the increase surfaces under Teams Unbundling,
+  Duplicate Coverage and Frontline Right-Sizing, and the remediation plan keeps these accounts
+  in the earlier assessment's package. Whether the guest row should read its own slice instead
+  is a separate question.
+- **Accepted consequences, disclosed rather than left to be found.** On 12 measured seats a
+  Microsoft 365 F3 guest's separate downgrade to F1 (76.32) is no longer offered beside the
+  guest card, which now books 55.44: the row reads 67.08 where 87.96 was available. It is kept
+  under the smaller-of-two-alternatives convention, and making that downgrade's stand-down
+  size-aware is filed separately. The replacement mailbox plan is still priced as Exchange
+  Online Plan 1 whatever the mailbox's size, hold or archive state, so on an oversized or
+  hold-bound guest shared mailbox the figure assumes a plan that could not hold it (240
+  measured seats, 40.80 each) -- pre-existing, and a size-aware plan choice is filed
+  separately. Two assessments that already stand down beside a booked guest review now do so
+  on more accounts: an Entra ID P2 downgrade (32.76) on 32 seats, where the row still reads
+  195.48 more than before, and a bundle-consolidation card that books nothing on 8. And on a
+  guest shared mailbox holding a standalone Defender add-on beside Microsoft 365 E5 three
+  overlapping slices now sum past the account's cost (the row itself is capped at it); the
+  overlap between the shared-mailbox downgrade and the Defender card predates this change and
+  is filed separately.
+- **The card names both routes, in figures.** Where removing everything wins, it states that
+  route's total, what the report already shows for the account and the remainder it books.
+  Where handing back only the unclaimed licenses wins, it states THAT route's total beside the
+  other one, so the comparison is between two totals rather than between a total and a
+  remainder.
+- **The data warning follows the route.** Removing every license leaves nothing that could host
+  the account's files, so there the OneDrive purge warning is raised whenever the account holds
+  OneDrive content. Where the route instead keeps a license another assessment has already put
+  forward, that license may still host the files -- and there the warning is raised only when
+  nothing left on the account would. The mailbox half stays withheld either way, because the
+  replacement plan keeps the mailbox.
+- **Unclaimed accounts are unchanged, and that is a test contract.** Where no other assessment
+  has booked anything on the account the two routes are the same route, so every figure and
+  every sentence is what it was.
+- **Test coverage**: gated on 7,519 passing tests, 0 failures and 1 skipped (the opt-in Word
+  path) across 34 Pester containers (15 added, measured against the 7,487 on v0.9.215).
 
 ### v0.9.217 -- Plan 2 downgrade assessments disclose the org-wide retention licensing gap
 

@@ -390,7 +390,7 @@ tools/
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
   Measure-AssessmentText.ps1             # Read-only measurement of assessment card length against the dashboards' sentence budget
-tests/                                   # 34 Pester test files, 7,504 tests
+tests/                                   # 34 Pester test files, 7,519 tests
   js/                                    # Node test suite for the two docx generators, 184 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
@@ -465,8 +465,70 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.217** -- latest change below; the full history (222 entries) is in
+Current: **v0.9.218** -- latest change below; the full history (223 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
+
+### v0.9.218 -- A guest license assessment books what the other assessments on the same account have not
+
+- **The guest-account assessment now states the whole-account route and books only the part of
+  it no other assessment has already put forward.** It weighs two routes: removing every
+  license on the account and buying the replacement the account still needs (a mailbox plan, or
+  the Entra ID P1 or Defender for Office 365 P1 a policy in scope requires), or handing back
+  only the licenses no other assessment has claimed. It names the better of the two, states
+  what the report already shows for that account, and books the difference -- so the two
+  figures together come to the route's own total and no euro is counted twice. Where what is
+  already put forward is worth as much or more, nothing further is booked and the card says so
+  in figures rather than hinting that a cheaper option might exist.
+- **Three readings it replaces, each measured.** An account whose licenses were all claimed by
+  another assessment used to put forward the account's own cost -- higher than the honest
+  figure by exactly the replacement it would force, which the previous release disclosed as a
+  known residue; 468 of the 16,168 measured seats now read lower, each by exactly that
+  replacement's price. An account WITH a mailbox in the same position used to book nothing at
+  all, because the mailbox plan is priced whether or not another assessment has claimed the
+  license that supplies it; those accounts now book the route (the largest single move is
+  +618.24 on a Microsoft 365 E5 seat). And a partly claimed account used to put forward only
+  the leftover license, which understates the route by the claimed one.
+- **Measured across 16,168 synthetic seats, on this release and the one before it:** 2,628
+  seats book more (+470,442.72), 480 book less (-26,111.52), a net +444,331.20. No row books
+  more than its account costs, no whole-account guest figure is anything but the account cost,
+  and the per-assessment slices over-run the account on 972 seats instead of 1,440.
+- **Where the money appears in the summary.** The executive summary's guest row takes its
+  amount from each account's primary assessment, and on a claimed account the primary is the
+  earlier one -- so that row does not move; the increase surfaces under Teams Unbundling,
+  Duplicate Coverage and Frontline Right-Sizing, and the remediation plan keeps these accounts
+  in the earlier assessment's package. Whether the guest row should read its own slice instead
+  is a separate question.
+- **Accepted consequences, disclosed rather than left to be found.** On 12 measured seats a
+  Microsoft 365 F3 guest's separate downgrade to F1 (76.32) is no longer offered beside the
+  guest card, which now books 55.44: the row reads 67.08 where 87.96 was available. It is kept
+  under the smaller-of-two-alternatives convention, and making that downgrade's stand-down
+  size-aware is filed separately. The replacement mailbox plan is still priced as Exchange
+  Online Plan 1 whatever the mailbox's size, hold or archive state, so on an oversized or
+  hold-bound guest shared mailbox the figure assumes a plan that could not hold it (240
+  measured seats, 40.80 each) -- pre-existing, and a size-aware plan choice is filed
+  separately. Two assessments that already stand down beside a booked guest review now do so
+  on more accounts: an Entra ID P2 downgrade (32.76) on 32 seats, where the row still reads
+  195.48 more than before, and a bundle-consolidation card that books nothing on 8. And on a
+  guest shared mailbox holding a standalone Defender add-on beside Microsoft 365 E5 three
+  overlapping slices now sum past the account's cost (the row itself is capped at it); the
+  overlap between the shared-mailbox downgrade and the Defender card predates this change and
+  is filed separately.
+- **The card names both routes, in figures.** Where removing everything wins, it states that
+  route's total, what the report already shows for the account and the remainder it books.
+  Where handing back only the unclaimed licenses wins, it states THAT route's total beside the
+  other one, so the comparison is between two totals rather than between a total and a
+  remainder.
+- **The data warning follows the route.** Removing every license leaves nothing that could host
+  the account's files, so there the OneDrive purge warning is raised whenever the account holds
+  OneDrive content. Where the route instead keeps a license another assessment has already put
+  forward, that license may still host the files -- and there the warning is raised only when
+  nothing left on the account would. The mailbox half stays withheld either way, because the
+  replacement plan keeps the mailbox.
+- **Unclaimed accounts are unchanged, and that is a test contract.** Where no other assessment
+  has booked anything on the account the two routes are the same route, so every figure and
+  every sentence is what it was.
+- **Test coverage**: gated on 7,519 passing tests, 0 failures and 1 skipped (the opt-in Word
+  path) across 34 Pester containers (15 added, measured against the 7,487 on v0.9.215).
 
 ### v0.9.217 -- Plan 2 downgrade assessments disclose the org-wide retention licensing gap
 
@@ -1511,50 +1573,3 @@ fixture value. No behaviour change; test behaviour and assertions are unchanged.
 - **Test coverage**: gated on 6449 tests across 30 Pester containers, measured
   against the 6443 passing on the previous release.
 
-### v0.9.200 -- Power BI Pro is right-sized from the activity log, not guessed from Office usage
-
-- **A new collection reads what a Power BI Pro holder actually does in Power BI.** The prior
-  usage checks could only infer Power BI use from Office and SharePoint activity, which says
-  nothing about the product itself. A new collector pulls the Power BI Admin activity log
-  (author vs. viewer, per user, over the real collected window) plus the tenant's capacity
-  and workspace inventory, and classifies every Power BI Pro holder by role. It needs one
-  thing the audit cannot switch on by itself: the Fabric tenant setting "Service principals
-  can access read-only admin APIs", scoped to a security group the setup script creates and
-  adds the app to -- a Fabric administrator still has to flip the setting by hand, and the
-  setup script prints the exact steps. Without it, nothing about the assessment changes;
-  Power BI Pro stays covered by the existing usage-proxy and licence-only checks.
-- **Three new findings replace one blunt one.** A view-only user whose every viewed report
-  sits on Fabric F64+ or Premium P capacity may be able to move to Fabric (Free) -- booked
-  at Medium confidence, and only where the whole window was read. A Pro holder with zero
-  recorded Power BI activity is a reclaim candidate, again only on a complete log. A
-  truncated log (some pages missing) puts a figure on neither of them: absence of use cannot
-  be confirmed from a partial read, and neither can the view-only role itself, since the
-  authoring operation or the shared-capacity view that would change the answer may sit in a
-  page that was never read. Both keep their finding as a review instead, and say what was
-  actually read rather than claiming the full window. A viewer who touched even one shared,
-  Premium Per User or trial-capacity workspace cannot move to Fabric (Free) on that
-  evidence -- that card books nothing and names the workspace or condition that is blocking
-  the move, in plain words rather than an internal code.
-- **The activity log covers 28 days at most, and every card says so.** Microsoft retains
-  roughly 28 days of Power BI activity events regardless of how long the rest of the audit's
-  reporting window runs, and the report never claims a longer one. The window is a rolling
-  one -- the 28 days up to the moment the run starts, not the last 28 calendar dates -- so
-  every hour a card claims to cover was really requested. A run that only captured part of
-  that window is a truncated log, and a truncated log never books a reclaim: presence of
-  activity is trustworthy from a partial read, absence is not.
-- **The two prior proxies stand down once the real evidence is available.** The Office and
-  SharePoint activity check that used to stand in for Power BI Pro usage, and the
-  licence-only "the tenant has Premium capacity, check this user's role" review, both used
-  to fire regardless of whether the real evidence existed. They now stand down for any seat
-  the activity log actually covers, so the same seat is never told twice -- once from
-  indirect evidence, once from the real thing.
-- **A handful of rules are built in rather than left to judgement.** Trial capacity and
-  Premium Per User workspaces never qualify a viewer for the free licence, even when the
-  underlying capacity size would otherwise pass. Free consumption also requires the report's
-  semantic model to sit on the same qualifying capacity, which the activity log itself
-  cannot confirm -- the card states that condition rather than claiming it was checked. An
-  author is never flagged, at any confidence. And a Power BI Pro held next to an E5-family
-  suite that already includes it is left entirely to the existing overlap check, which has
-  stronger evidence for that exact seat.
-- **Test coverage**: gated on 6443 tests across 30 Pester containers, measured
-  against the 6,228 passing on the previous release.

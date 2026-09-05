@@ -68,8 +68,11 @@
         # among them, and it selects its ARM from the whole account rather than from the
         # residual -- so a seat with no dependency the removal would create books the account,
         # not a leftover. After the fix the 16 Windows-only seats book 83.16 from that
-        # whole-account arm -- with or without a policy in scope -- and the 28 book
-        # 93.48 + 83.16 = 176.64 with 090's swap beside them.
+        # whole-account arm -- with or without a policy in scope -- and the 28 book 93.48 beside
+        # 125's own figure. That figure was the Windows licence alone, 83.16, until the increment
+        # model landed (v0.9.216): 125 now books the whole-account route less what the swap
+        # already puts forward, so the pair reads 93.48 + 278.64 = 372.12 -- the value of
+        # removing both licences and buying the mailbox plan the account still needs.
         #
         # ("round N" here = the PR #255 review rounds; the branch was squash-merged, so the per-round
         # history is the PR #255 thread and CHANGELOG.md's v0.9.213 entry.)
