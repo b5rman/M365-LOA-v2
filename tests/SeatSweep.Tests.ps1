@@ -968,3 +968,103 @@ Describe 'Invoke-SeatSweep.ps1 -- exit code and the -PstnData spelling' {
         Test-Path (Join-Path $out 'job-baseline.json') | Should -BeFalse -Because 'the value is rejected before the jobs are written'
     }
 }
+
+# ============================================================================================
+# REVIEW ROUND 3 (second-model panel on f408040): five findings, each pinned here first.
+# ============================================================================================
+Describe 'Compare-SeatSweepRuns -- a changed AnnualCost is a difference even when nothing books' {
+    It 'lists the seat under annualChanged, counts it as differing, and says so in the markdown' {
+        $touched = $script:swFiles.Clone(); $touched['M365SkuPricing.csv'] = 'hP-new'
+        $a = New-SwRun -Label 'base' -Seats @((New-SwSeat -Shape 'nonGuestActive' -Annual 462 -RowSav 0)) -Files $script:swFiles -Scenarios $script:swScenarios
+        $b = New-SwRun -Label 'cand' -Seats @((New-SwSeat -Shape 'nonGuestActive' -Annual 600 -RowSav 0)) -Files $touched -Scenarios $script:swScenarios
+        $d = Compare-Sw -Baseline $a -Candidate $b
+        $d.seatsDiffering | Should -Be 1
+        @($d.rows.annualChanged).Count | Should -Be 1
+        $d.rows.annualChanged[0].baseline | Should -Be 462
+        $d.rows.annualChanged[0].candidate | Should -Be 600
+        [math]::Round([decimal]$d.rows.annualBaselineTotal, 2) | Should -Be 462
+        [math]::Round([decimal]$d.rows.annualCandidateTotal, 2) | Should -Be 600
+        $md = Format-SeatSweepMarkdown -Diff $d
+        $md | Should -Match 'AnnualCost changed on 1 seat'
+        $md | Should -Not -Match '1 identical'
+    }
+}
+
+Describe 'Compare-SeatSweepRuns -- a scenario that threw on the BASELINE fails the sweep too' {
+    It 'FAILS with a message naming the baseline, because the comparison is against a truncated tree' {
+        $a = New-SwRun -Label 'base' -Seats @((New-SwSeat)) -Files $script:swFiles -Scenarios $script:swScenarios -ScenarioErrors 2
+        $b = New-SwRun -Label 'cand' -Seats @((New-SwSeat)) -Files $script:swFiles -Scenarios $script:swScenarios
+        $d = Compare-Sw -Baseline $a -Candidate $b
+        $d.invariants.scenarioErrors.baseline | Should -Be 2
+        $d.invariants.verdict | Should -Be 'FAIL'
+        ($d.invariants.failures -join ' ') | Should -Match 'baseline'
+        ($d.invariants.failures -join ' ') | Should -Match 'incomplete'
+    }
+}
+
+Describe 'Compare-SeatSweepRuns -- same-tag recs are paired by closest content, so one change stays one change' {
+    It 'pairs a changed card with itself even when the change moves it past its sibling in sort order' {
+        # Panel finding: an ordinal assigned by sorting every diffed field re-pairs the cards when
+        # the changed field crosses the sibling. Baseline A (20, bbbb) / B (76, aaaa); candidate A
+        # only goes to 90. Expected: exactly one changed rec, complianceCost only, from 20 to 90.
+        $A0 = New-SwRec -Tag 'CA_COMPLIANCE' -Tier 3 -ComplianceCost 20 -Priority 110 -TextHash 'bbbbbbbbbbbb'
+        $B0 = New-SwRec -Tag 'CA_COMPLIANCE' -Tier 3 -ComplianceCost 76 -Priority 110 -TextHash 'aaaaaaaaaaaa'
+        $A1 = New-SwRec -Tag 'CA_COMPLIANCE' -Tier 3 -ComplianceCost 90 -Priority 110 -TextHash 'bbbbbbbbbbbb'
+        $touched = $script:swFiles.Clone(); $touched['scenarios/110-ComplianceGaps.ps1'] = 'h110-new'
+        $scen = @($script:swScenarios) + (New-SwScenario -File '110-ComplianceGaps.ps1' -Tag 'COMPLIANCE_GAP' -Priority 110 -Emits @('COMPLIANCE_GAP', 'CA_COMPLIANCE'))
+        $a = New-SwRun -Label 'base' -Seats @((New-SwSeat -Recs @($A0, $B0))) -Files $script:swFiles -Scenarios $scen
+        $b = New-SwRun -Label 'cand' -Seats @((New-SwSeat -Recs @($B0, $A1))) -Files $touched -Scenarios $scen
+        $d = Compare-Sw -Baseline $a -Candidate $b
+        @($d.recs.changed).Count | Should -Be 1
+        @($d.recs.changed[0].fields) | Should -Be @('complianceCost')
+        $d.recs.changed[0].baseline.complianceCost | Should -Be 20
+        $d.recs.changed[0].candidate.complianceCost | Should -Be 90
+        @($d.recs.added).Count | Should -Be 0
+        @($d.recs.removed).Count | Should -Be 0
+    }
+}
+
+Describe 'Compare-SeatSweepRuns -- a second Tier-1 zero on a seat that already had one is still new' {
+    It 'FAILS when the candidate carries two zeroed NO_ACTIVITY Tier-1 cards where the baseline had one' {
+        $zero = New-SwRec -Tag 'NO_ACTIVITY' -Tier 1 -Savings 0 -Priority 50 -HasHatch $false
+        $touched = $script:swFiles.Clone(); $touched['scenarios/050-NoActivity.ps1'] = 'h050-new'
+        $scen = @($script:swScenarios) + (New-SwScenario -File '050-NoActivity.ps1' -Tag 'NO_ACTIVITY' -Priority 50)
+        $a = New-SwRun -Label 'base' -Seats @((New-SwSeat -Annual 400 -RowSav 400 -Recs @($zero))) -Files $script:swFiles -Scenarios $scen
+        $b = New-SwRun -Label 'cand' -Seats @((New-SwSeat -Annual 400 -RowSav 400 -Recs @($zero, $zero))) -Files $touched -Scenarios $scen
+        $d = Compare-Sw -Baseline $a -Candidate $b
+        @($d.invariants.tier1ZeroNoHatch.baseline).Count | Should -Be 1
+        @($d.invariants.tier1ZeroNoHatch.candidate).Count | Should -Be 2
+        @($d.invariants.tier1ZeroNoHatch.newOnCandidate).Count | Should -Be 1 -Because 'the count per seat and tag rose by one'
+        $d.invariants.verdict | Should -Be 'FAIL'
+    }
+}
+
+Describe 'Invoke-SeatSweep.ps1 -- the per-worker timeout is measured from each worker''s own start' {
+    It 'kills a hanging candidate at TimeoutSeconds after ITS start, not after the baseline finished' {
+        # Panel finding: the workers start together but are awaited in order, and each wait
+        # started a fresh TimeoutSeconds, so a hung second worker got up to twice the limit.
+        $mut = Join-Path $TestDrive 'hanger'
+        New-Item -ItemType Directory -Path $mut -Force | Out-Null
+        Copy-Item -Path (Join-Path $script:repoRoot 'modules') -Destination (Join-Path $mut 'modules') -Recurse
+        Copy-Item -Path (Join-Path $script:repoRoot 'scenarios') -Destination (Join-Path $mut 'scenarios') -Recurse
+        Copy-Item -Path (Join-Path $script:repoRoot 'M365SkuData.json') -Destination $mut
+        Copy-Item -Path (Join-Path $script:repoRoot 'M365SkuPricing.csv') -Destination $mut
+        $hanger = "@{ Tag = 'SWEEP_HANGER'; Category = 'Sweep'; Tier = 2; Confidence = 'Review'; Priority = 997; Evaluate = { param(`$ctx, `$prior, `$tenant); Start-Sleep -Seconds 120; return `$null } }"
+        [System.IO.File]::WriteAllText((Join-Path $mut 'scenarios\997-SweepHanger.ps1'), $hanger, [System.Text.Encoding]::ASCII)
+        $sweep = Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1'
+        $out = Join-Path $TestDrive 'hang-out'
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        $err = $null
+        try {
+            & $sweep -BaselinePath $script:repoRoot -CandidatePath $mut -Families 'Enterprise' -PstnData $false -Shapes @('gMbx') -Stacks @('SPE_E3') `
+                -OutputDirectory $out -TimeoutSeconds 8 -PassThru | Out-Null
+        } catch { $err = $_ }
+        $sw.Stop()
+        "$err" | Should -Match 'timed out'
+        # The baseline finishes in about 3 s; with the old wait the candidate got 8 more seconds
+        # from that point (about 11 s in all). Measured from its own start it dies at about 8 s.
+        $sw.Elapsed.TotalSeconds | Should -BeLessThan 10.5
+        $candidatePid = [int](Get-Content (Join-Path $out 'worker-candidate.pid') -Raw).Trim()
+        (Get-Process -Id $candidatePid -ErrorAction SilentlyContinue) | Should -BeNullOrEmpty
+    }
+}

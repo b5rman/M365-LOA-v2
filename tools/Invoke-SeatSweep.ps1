@@ -167,12 +167,13 @@ function New-SweepJob {
     return [PSCustomObject]@{
         Side = $Side; Root = $Root; Label = $Label; Wrapper = $wrapperPath; Run = $runPath
         Log = (Join-Path $outDir "worker-$Side.log"); ErrLog = (Join-Path $outDir "worker-$Side.err.log")
-        PidFile = (Join-Path $outDir "worker-$Side.pid"); Process = $null
+        PidFile = (Join-Path $outDir "worker-$Side.pid"); Process = $null; Started = $null
     }
 }
 
 function Start-SweepJob {
     param($Job)
+    $Job.Started = [DateTime]::UtcNow
     $Job.Process = Start-Process -FilePath 'pwsh' -ArgumentList @('-NoProfile', '-NonInteractive', '-File', $Job.Wrapper) `
         -RedirectStandardOutput $Job.Log -RedirectStandardError $Job.ErrLog -PassThru -NoNewWindow
     [System.IO.File]::WriteAllText($Job.PidFile, "$($Job.Process.Id)", $utf8NoBom)
@@ -197,9 +198,14 @@ function Stop-SweepJobs {
 
 function Wait-SweepJob {
     param($Job)
-    if (-not $Job.Process.WaitForExit($TimeoutSeconds * 1000)) {
-        try { $Job.Process.Kill($true) } catch { }
-        throw "[$($Job.Label)] worker timed out after $TimeoutSeconds s (log: $($Job.Log))"
+    # The limit is measured from THIS worker's own start: the jobs start together and are
+    # awaited in order, so a wait that restarted the clock would grant the second worker up
+    # to twice the configured limit.
+    $elapsed = ([DateTime]::UtcNow - $Job.Started).TotalSeconds
+    $remainingMs = [int][math]::Max(0, ($TimeoutSeconds - $elapsed) * 1000)
+    if (-not $Job.Process.WaitForExit($remainingMs)) {
+        try { $Job.Process.Kill($true); [void]$Job.Process.WaitForExit(10000) } catch { }
+        throw "[$($Job.Label)] worker timed out after $TimeoutSeconds s from its start (log: $($Job.Log))"
     }
     $tail = ''
     foreach ($l in @($Job.Log, $Job.ErrLog)) { if (Test-Path $l) { $tail += "`n--- $l ---`n" + ((Get-Content $l -Tail 25) -join "`n") } }

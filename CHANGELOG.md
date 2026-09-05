@@ -23,7 +23,9 @@ Pester test count the change was gated on. The current release is summarised in
   the annual cost, a full-removal figure newly zeroed without the marker that keeps the row
   honest (the report would otherwise read the whole annual cost from it), an assessment that
   moved although its check was not touched and runs before every touched check (so it cannot
-  be a downstream effect of the change), and a check that threw. The sweep's exit code
+  be a downstream effect of the change), and a check that threw on either copy (a comparison
+  against a copy that threw is incomplete). A license price that moved shows up as a changed
+  annual cost on every seat holding it, even where nothing books. The sweep's exit code
   carries the verdict, so a script chaining it sees a failure. Three more conditions are
   listed for review: an assessment that moved downstream
   of a touched check, which the change must explain; a per-assessment breakdown that adds
@@ -42,10 +44,10 @@ Pester test count the change was gated on. The current release is summarised in
   can never drift.
 - **No assessment output moves**: no savings figure, tier, confidence or card text changes.
   Everything in this release is tooling and tests.
-- **Test coverage**: gated on 7351 tests across 34 Pester containers, measured against the
-  7281 passing on the previous release. The 70 new tests: forty-one on the comparator's
-  classification and its markdown summary, ten on the grid data file, and nineteen end to
-  end across nine real sweeps.
+- **Test coverage**: gated on 7356 tests across 34 Pester containers, measured against the
+  7281 passing on the previous release. The 75 new tests: forty-five on the comparator's
+  classification and its markdown summary, ten on the grid data file, and twenty end to
+  end across ten real sweeps.
 
 ### v0.9.212 -- Each license-removal assessment now records which licenses it claims
 
