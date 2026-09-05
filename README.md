@@ -498,7 +498,7 @@ Current: **v0.9.217** -- latest change below; the full history (222 entries) is 
   a premium suite to Frontline. Those are recorded as follow-ups rather than changed here:
   whether one tenant-wide fact should print the same sentence across five assessments is a
   deliberate choice still to be made.
-- **Test coverage**: gated on 7,501 passing Pester tests (14 added, measured against the
+- **Test coverage**: gated on 7,504 passing Pester tests (14 added, measured against the
   7,490 on v0.9.216).
 
 ### v0.9.216 -- Frontline archive wording names the Exchange Online Archiving route
