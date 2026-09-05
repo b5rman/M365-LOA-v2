@@ -1,0 +1,860 @@
+# SeatSweep.Compare.psm1 -- the comparator behind tools/Invoke-SeatSweep.ps1.
+#
+# Pure functions over two worker runs (the JSON tools/SeatSweep.Worker.ps1 emits, loaded or
+# built in memory): Compare-SeatSweepRuns classifies every difference between a baseline tree
+# and a candidate tree, Format-SeatSweepMarkdown renders the classification as the summary an
+# implementer attaches to a PR. Nothing here touches a tree, a module or a scenario -- that is
+# the worker's job -- so the whole classification is unit-testable on hand-built runs
+# (tests/SeatSweep.Tests.ps1).
+#
+# What counts as what:
+#   FAIL     a candidate row books more than its AnnualCost; a Tier-1 GUEST_REVIEW figure that
+#            is not the AnnualCost; a scenario that threw on the candidate; a rec added, removed
+#            or changed whose owning scenario file did not change between the trees AND runs
+#            before every touched scenario, so it cannot be a priorResults cascade (advisory
+#            instead when a shared module or data file changed, because then any scenario may
+#            legitimately move).
+#   REVIEW   a rec that moved in an untouched file running AFTER a touched scenario (a possible
+#            cascade through priorResults -- the implementer explains it); a Savings Breakdown
+#            that newly over-sums the AnnualCost (the row cap resolves it, but it is a second
+#            figure on one licence); a Tier-1 figure below the AnnualCost on a producer other
+#            than 125 (a retained add-on is legitimate there); a removal claim newly co-fired
+#            beside a booked card, printed in the line form of the same-seat matrix guard's
+#            offender list (figures to two decimals, where the guard prints the raw decimal) --
+#            the guard's allow-list decides, this only shows the implementer every new pair.
+# Money compares within -Tolerance (0.005 EUR by default) so a re-rounded figure is not a move.
+#
+# PowerShell note, load-bearing throughout: a function or scriptblock RETURN unrolls a
+# one-element array into a scalar and an empty one into $null, and a scalar has no .Count under
+# strict mode. Every array-returning site below uses the unary comma (`return , $array`), and
+# no caller wraps such a call in @() -- that would nest the array instead.
+
+Set-StrictMode -Version Latest
+
+# hasHatch is diffed as well as read: a hatch KEY that appears with an empty value changes what
+# the rec is (a claim, exempt from the Tier-1 zero rule) while every other field stays equal.
+$script:SweepRecFields = @('tier', 'savings', 'confidence', 'priority', 'flaggedSkus', 'hatch', 'hasHatch', 'complianceCost', 'category', 'textHash')
+$script:SweepMoneyFields = @('savings', 'complianceCost')
+$script:SweepInvariant = [System.Globalization.CultureInfo]::InvariantCulture
+
+# ---------------------------------------------------------------------------------------------
+# Reading a run (hashtable or PSCustomObject alike)
+# ---------------------------------------------------------------------------------------------
+function Get-SweepProp {
+    # Reads a property from a hashtable OR a PSCustomObject (ConvertFrom-Json gives
+    # PSCustomObjects, tests build hashtables), $Default when absent.
+    param($Object, [string]$Name, $Default = $null)
+    if ($null -eq $Object) { return $Default }
+    if ($Object -is [System.Collections.IDictionary]) {
+        if ($Object.Contains($Name)) { return $Object[$Name] }
+        return $Default
+    }
+    $p = $Object.PSObject.Properties[$Name]
+    if ($null -ne $p) { return $p.Value }
+    return $Default
+}
+
+function ConvertTo-SweepMap {
+    # A string-keyed hashtable from a hashtable or a PSCustomObject (the JSON 'files' map).
+    param($Object)
+    $map = @{}
+    if ($null -eq $Object) { return $map }
+    if ($Object -is [System.Collections.IDictionary]) {
+        foreach ($k in $Object.Keys) { $map[[string]$k] = $Object[$k] }
+        return $map
+    }
+    foreach ($p in $Object.PSObject.Properties) { $map[[string]$p.Name] = $p.Value }
+    return $map
+}
+
+function Get-SweepNumber {
+    # A [decimal] from whatever the JSON or the fixture carried: $null and '' are 0, strings are
+    # parsed with the invariant culture (the worker writes JSON numbers, never localised text).
+    param($Value)
+    if ($null -eq $Value) { return [decimal]0 }
+    if ($Value -is [string]) {
+        if ([string]::IsNullOrWhiteSpace($Value)) { return [decimal]0 }
+        return [decimal]::Parse($Value, [System.Globalization.NumberStyles]::Any, $script:SweepInvariant)
+    }
+    return [decimal]$Value
+}
+
+function Format-SweepMoney {
+    param([decimal]$Value)
+    return $Value.ToString('0.00', $script:SweepInvariant)
+}
+
+function Get-SweepSortedStrings {
+    param([System.Collections.Generic.IEnumerable[string]]$Items)
+    $a = @($Items)
+    [array]::Sort($a, [StringComparer]::Ordinal)
+    return , $a
+}
+
+function Get-SweepSeatMap {
+    param($Run)
+    $map = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
+    foreach ($s in @(Get-SweepProp $Run 'seats' @())) {
+        $id = [string](Get-SweepProp $s 'seat' '')
+        if ([string]::IsNullOrWhiteSpace($id)) { continue }
+        $map[$id] = $s
+    }
+    return $map
+}
+
+function Get-SweepRecEntries {
+    # Recs keyed 'TAG#n' -- the n-th rec carrying that tag on the seat -- so two recs with one
+    # tag (110's CA and MDO cards, say) stay distinguishable across runs. Within one tag the
+    # ordinal follows a CONTENT signature, not emission order: two identical cards that merely
+    # swap places are then the same keys on both sides, while a real change to one of them
+    # still lands on exactly one key.
+    param($Seat)
+    $groups = [ordered]@{}
+    foreach ($r in @(Get-SweepProp $Seat 'recs' @())) {
+        $tag = [string](Get-SweepProp $r 'tag' '')
+        if (-not $groups.Contains($tag)) { $groups[$tag] = [System.Collections.Generic.List[object]]::new() }
+        $sig = ($script:SweepRecFields | ForEach-Object { [string](Get-SweepProp $r $_ '') }) -join '|'
+        $groups[$tag].Add([PSCustomObject]@{ sig = $sig; rec = $r })
+    }
+    $entries = [System.Collections.Generic.List[object]]::new()
+    foreach ($tag in $groups.Keys) {
+        $sorted = @($groups[$tag] | Sort-Object -Property @{ Expression = 'sig' }, @{ Expression = { 0 } })
+        $n = 0
+        foreach ($e in $sorted) { $n++; $entries.Add([PSCustomObject]@{ key = "$tag#$n"; tag = $tag; rec = $e.rec }) }
+    }
+    return , $entries.ToArray()
+}
+
+function Test-SweepHatch {
+    # The guard's admission rule is "the NoActRightsizeSave KEY is present", whatever it holds.
+    # The worker records that as hasHatch; a run without the field (an older worker) falls back
+    # to a non-empty hatch value.
+    param($Rec)
+    $has = Get-SweepProp $Rec 'hasHatch' $null
+    if ($null -ne $has) { return [bool]$has }
+    return (-not [string]::IsNullOrEmpty([string](Get-SweepProp $Rec 'hatch' '')))
+}
+
+function Get-SweepRecSnapshot {
+    param($Rec)
+    $o = [ordered]@{ tag = [string](Get-SweepProp $Rec 'tag' '') }
+    foreach ($f in $script:SweepRecFields) {
+        $v = Get-SweepProp $Rec $f $null
+        if ($f -in $script:SweepMoneyFields) { $o[$f] = Get-SweepNumber $v }
+        elseif ($f -in @('tier', 'priority')) { $o[$f] = [int](Get-SweepNumber $v) }
+        else { $o[$f] = [string]$v }
+    }
+    return [PSCustomObject]$o
+}
+
+function Get-SweepChangedFields {
+    param($A, $B, [decimal]$Tolerance)
+    $changed = [System.Collections.Generic.List[string]]::new()
+    foreach ($f in $script:SweepRecFields) {
+        if ($f -in $script:SweepMoneyFields) {
+            if ([math]::Abs($A.$f - $B.$f) -gt $Tolerance) { $changed.Add($f) }
+        } elseif ("$($A.$f)" -cne "$($B.$f)") {
+            $changed.Add($f)
+        }
+    }
+    return , $changed.ToArray()
+}
+
+# ---------------------------------------------------------------------------------------------
+# Touched files
+# ---------------------------------------------------------------------------------------------
+function Get-SweepFileDiff {
+    # Names under one prefix ('scenarios/', 'modules/' or '' for the root data files) that were
+    # added, removed or modified between the two hash maps.
+    param([hashtable]$BaseFiles, [hashtable]$CandFiles, [string]$Prefix, [string[]]$ExcludePrefixes = @())
+    $norm = {
+        param([hashtable]$m)
+        $o = @{}
+        foreach ($k in $m.Keys) {
+            $kk = [string]$k -replace '\\', '/'
+            $skip = $false
+            foreach ($ex in $ExcludePrefixes) { if ($kk.StartsWith($ex, [StringComparison]::OrdinalIgnoreCase)) { $skip = $true } }
+            if ($skip) { continue }
+            if ($Prefix -eq '' -or $kk.StartsWith($Prefix, [StringComparison]::OrdinalIgnoreCase)) { $o[$kk] = [string]$m[$k] }
+        }
+        return $o
+    }
+    $b = & $norm $BaseFiles
+    $c = & $norm $CandFiles
+    $added = [System.Collections.Generic.List[string]]::new()
+    $removed = [System.Collections.Generic.List[string]]::new()
+    $modified = [System.Collections.Generic.List[string]]::new()
+    foreach ($n in $c.Keys) { if (-not $b.ContainsKey($n)) { $added.Add($n.Substring($Prefix.Length)) } elseif ($b[$n] -cne $c[$n]) { $modified.Add($n.Substring($Prefix.Length)) } }
+    foreach ($n in $b.Keys) { if (-not $c.ContainsKey($n)) { $removed.Add($n.Substring($Prefix.Length)) } }
+    return [ordered]@{ added = (Get-SweepSortedStrings $added); removed = (Get-SweepSortedStrings $removed); modified = (Get-SweepSortedStrings $modified) }
+}
+
+function Get-SweepTouched {
+    param($Baseline, $Candidate)
+    $bFiles = ConvertTo-SweepMap (Get-SweepProp $Baseline 'files' @{})
+    $cFiles = ConvertTo-SweepMap (Get-SweepProp $Candidate 'files' @{})
+    $scenarios = Get-SweepFileDiff -BaseFiles $bFiles -CandFiles $cFiles -Prefix 'scenarios/'
+    $modules = Get-SweepFileDiff -BaseFiles $bFiles -CandFiles $cFiles -Prefix 'modules/'
+    $data = Get-SweepFileDiff -BaseFiles $bFiles -CandFiles $cFiles -Prefix '' -ExcludePrefixes @('scenarios/', 'modules/')
+    $set = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($n in @($scenarios.added) + @($scenarios.removed) + @($scenarios.modified)) { [void]$set.Add($n) }
+    $sharedNames = @(@($modules.added) + @($modules.modified) + @($modules.removed) + @($data.added) + @($data.modified) + @($data.removed))
+    return @{
+        scenarios = $scenarios; modules = $modules; data = $data
+        scenarioSet = $set; sharedNames = $sharedNames; sharedCodeChanged = ($sharedNames.Count -gt 0)
+    }
+}
+
+# ---------------------------------------------------------------------------------------------
+# Per-seat classification
+# ---------------------------------------------------------------------------------------------
+function New-SweepMove {
+    param($Seat, [string]$Id, [decimal]$Baseline, [decimal]$Candidate)
+    return [PSCustomObject][ordered]@{
+        seat = $Id; family = [string](Get-SweepProp $Seat 'family' ''); pstn = (Get-SweepProp $Seat 'pstn' $null)
+        shape = [string](Get-SweepProp $Seat 'shape' ''); stack = [string](Get-SweepProp $Seat 'stack' '')
+        annual = (Get-SweepNumber (Get-SweepProp $Seat 'annual' 0))
+        baseline = $Baseline; candidate = $Candidate; delta = ($Candidate - $Baseline)
+    }
+}
+
+function Get-SweepRecPairing {
+    # Pairs the baseline's and the candidate's recs of one seat, tag by tag, each baseline card
+    # with the candidate card that differs from it in the FEWEST fields (an exact twin first).
+    # A card whose one changed field would have moved it past its sibling in any sort order is
+    # still paired with itself, so one change stays one change; the leftovers are added/removed.
+    param($BaselineSeat, $CandidateSeat, [decimal]$Tolerance)
+    $group = {
+        param($seat)
+        $g = [ordered]@{}
+        foreach ($r in @(Get-SweepProp $seat 'recs' @())) {
+            $t = [string](Get-SweepProp $r 'tag' '')
+            if (-not $g.Contains($t)) { $g[$t] = [System.Collections.Generic.List[object]]::new() }
+            $g[$t].Add((Get-SweepRecSnapshot $r))
+        }
+        return $g
+    }
+    $bG = & $group $BaselineSeat
+    $cG = & $group $CandidateSeat
+    $tags = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($t in $bG.Keys) { [void]$tags.Add($t) }
+    foreach ($t in $cG.Keys) { [void]$tags.Add($t) }
+    $changed = [System.Collections.Generic.List[object]]::new()
+    $added = [System.Collections.Generic.List[object]]::new()
+    $removed = [System.Collections.Generic.List[object]]::new()
+    foreach ($tag in (Get-SweepSortedStrings $tags)) {
+        $B = [System.Collections.Generic.List[object]]::new(); if ($bG.Contains($tag)) { $B.AddRange($bG[$tag]) }
+        $C = [System.Collections.Generic.List[object]]::new(); if ($cG.Contains($tag)) { $C.AddRange($cG[$tag]) }
+        $n = 0
+        while ($B.Count -gt 0 -and $C.Count -gt 0) {
+            $bestI = -1; $bestJ = -1; $bestFields = $null
+            for ($i = 0; $i -lt $B.Count; $i++) {
+                for ($j = 0; $j -lt $C.Count; $j++) {
+                    $f = Get-SweepChangedFields -A $B[$i] -B $C[$j] -Tolerance $Tolerance
+                    if ($null -eq $bestFields -or $f.Count -lt $bestFields.Count) { $bestI = $i; $bestJ = $j; $bestFields = $f }
+                    if ($bestFields.Count -eq 0) { break }
+                }
+                # An exact twin cannot be beaten: stop searching for this baseline card.
+                if ($null -ne $bestFields -and $bestFields.Count -eq 0) { break }
+            }
+            $n++
+            if ($bestFields.Count -gt 0) { $changed.Add([PSCustomObject]@{ key = "$tag#$n"; tag = $tag; fields = $bestFields; baseline = $B[$bestI]; candidate = $C[$bestJ] }) }
+            $B.RemoveAt($bestI); $C.RemoveAt($bestJ)
+        }
+        foreach ($s in $B) { $n++; $removed.Add([PSCustomObject]@{ key = "$tag#$n"; tag = $tag; baseline = $s }) }
+        foreach ($s in $C) { $n++; $added.Add([PSCustomObject]@{ key = "$tag#$n"; tag = $tag; candidate = $s }) }
+    }
+    return @{ changed = $changed.ToArray(); added = $added.ToArray(); removed = $removed.ToArray() }
+}
+
+function Get-SweepSeatDiffs {
+    # Every per-seat difference over the common seats: row moves (savings and compliance), the
+    # AnnualCost, tier / primary / breakdown / All Tags changes, and recs added / removed / changed.
+    param($BaselineMap, $CandidateMap, [string[]]$Common, [decimal]$Tolerance)
+    $d = @{}
+    foreach ($n in @('higher', 'lower', 'compHigher', 'compLower', 'annualChanged', 'tierChanged', 'primaryChanged', 'breakdownChanged', 'allTagsChanged', 'recAdded', 'recRemoved', 'recChanged')) {
+        $d[$n] = [System.Collections.Generic.List[object]]::new()
+    }
+    $d.seatsDiffering = 0
+    $d.baselineTotal = [decimal]0; $d.candidateTotal = [decimal]0; $d.compBaselineTotal = [decimal]0; $d.compCandidateTotal = [decimal]0
+    $d.annualBaselineTotal = [decimal]0; $d.annualCandidateTotal = [decimal]0
+    $stringChange = {
+        param([string]$name, [string]$field, $b, $c, [string]$id)
+        $bv = [string](Get-SweepProp $b $field ''); $cv = [string](Get-SweepProp $c $field '')
+        if ($bv -cne $cv) { $d[$name].Add([PSCustomObject]@{ seat = $id; baseline = $bv; candidate = $cv }); return $true }
+        return $false
+    }
+    foreach ($id in $Common) {
+        $b = $BaselineMap[$id]; $c = $CandidateMap[$id]
+        $differs = $false
+        $bRow = Get-SweepNumber (Get-SweepProp $b 'rowSav' 0); $cRow = Get-SweepNumber (Get-SweepProp $c 'rowSav' 0)
+        $d.baselineTotal += $bRow; $d.candidateTotal += $cRow
+        if (($cRow - $bRow) -gt $Tolerance) { $d.higher.Add((New-SweepMove -Seat $c -Id $id -Baseline $bRow -Candidate $cRow)); $differs = $true }
+        elseif (($bRow - $cRow) -gt $Tolerance) { $d.lower.Add((New-SweepMove -Seat $c -Id $id -Baseline $bRow -Candidate $cRow)); $differs = $true }
+        $bComp = Get-SweepNumber (Get-SweepProp $b 'rowComp' 0); $cComp = Get-SweepNumber (Get-SweepProp $c 'rowComp' 0)
+        $d.compBaselineTotal += $bComp; $d.compCandidateTotal += $cComp
+        if (($cComp - $bComp) -gt $Tolerance) { $d.compHigher.Add((New-SweepMove -Seat $c -Id $id -Baseline $bComp -Candidate $cComp)); $differs = $true }
+        elseif (($bComp - $cComp) -gt $Tolerance) { $d.compLower.Add((New-SweepMove -Seat $c -Id $id -Baseline $bComp -Candidate $cComp)); $differs = $true }
+        # The AnnualCost is a figure of its own (a price change moves it on a seat where nothing
+        # books), so it is diffed even though no verdict rests on it.
+        $bAnn = Get-SweepNumber (Get-SweepProp $b 'annual' 0); $cAnn = Get-SweepNumber (Get-SweepProp $c 'annual' 0)
+        $d.annualBaselineTotal += $bAnn; $d.annualCandidateTotal += $cAnn
+        if ([math]::Abs($cAnn - $bAnn) -gt $Tolerance) { $d.annualChanged.Add((New-SweepMove -Seat $c -Id $id -Baseline $bAnn -Candidate $cAnn)); $differs = $true }
+        if (& $stringChange 'tierChanged' 'tier' $b $c $id) { $differs = $true }
+        if (& $stringChange 'primaryChanged' 'primary' $b $c $id) { $differs = $true }
+        if (& $stringChange 'breakdownChanged' 'breakdown' $b $c $id) { $differs = $true }
+        if (& $stringChange 'allTagsChanged' 'allTags' $b $c $id) { $differs = $true }
+
+        $pairs = Get-SweepRecPairing -BaselineSeat $b -CandidateSeat $c -Tolerance $Tolerance
+        foreach ($p in $pairs.added) { $d.recAdded.Add([PSCustomObject]@{ seat = $id; key = $p.key; tag = $p.tag; candidate = $p.candidate }); $differs = $true }
+        foreach ($p in $pairs.changed) { $d.recChanged.Add([PSCustomObject]@{ seat = $id; key = $p.key; tag = $p.tag; fields = $p.fields; baseline = $p.baseline; candidate = $p.candidate }); $differs = $true }
+        foreach ($p in $pairs.removed) { $d.recRemoved.Add([PSCustomObject]@{ seat = $id; key = $p.key; tag = $p.tag; baseline = $p.baseline }); $differs = $true }
+        if ($differs) { $d.seatsDiffering++ }
+    }
+    return $d
+}
+
+function Get-SweepClasses {
+    # (shape, stack, from, to) classes of a move list, largest euro impact (|delta| x seats)
+    # first, then the larger class, then stack and shape for a stable order.
+    param([object[]]$Moves)
+    $groups = @{}
+    foreach ($m in $Moves) {
+        $k = '{0}|{1}|{2}|{3}' -f $m.shape, $m.stack, (Format-SweepMoney $m.baseline), (Format-SweepMoney $m.candidate)
+        if (-not $groups.ContainsKey($k)) {
+            $groups[$k] = [ordered]@{ shape = $m.shape; stack = $m.stack; baseline = [math]::Round([decimal]$m.baseline, 2); candidate = [math]::Round([decimal]$m.candidate, 2); delta = [math]::Round([decimal]$m.candidate - [decimal]$m.baseline, 2); count = 0 }
+        }
+        $groups[$k].count++
+    }
+    $list = @($groups.Values | ForEach-Object { [PSCustomObject]$_ } | Sort-Object -Property @{ Expression = { [math]::Abs([decimal]$_.delta) * $_.count }; Descending = $true }, @{ Expression = 'count'; Descending = $true }, 'stack', 'shape')
+    return , $list
+}
+
+# ---------------------------------------------------------------------------------------------
+# Recs by tag, with ownership
+# ---------------------------------------------------------------------------------------------
+function Get-SweepTagOwners {
+    # Tag -> the scenario file(s) that can emit it, from the worker's per-file 'emits' scan
+    # (candidate first, baseline as the fallback for a file the candidate no longer has).
+    param($Baseline, $Candidate)
+    $owners = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.HashSet[string]]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($run in @($Candidate, $Baseline)) {
+        foreach ($s in @(Get-SweepProp $run 'scenarios' @())) {
+            $file = [string](Get-SweepProp $s 'file' '')
+            if ([string]::IsNullOrWhiteSpace($file)) { continue }
+            $tags = [System.Collections.Generic.List[string]]::new()
+            $top = [string](Get-SweepProp $s 'tag' '')
+            if ($top) { $tags.Add($top) }
+            foreach ($e in @(Get-SweepProp $s 'emits' @())) { if ($e) { $tags.Add([string]$e) } }
+            foreach ($t in $tags) {
+                if (-not $owners.ContainsKey($t)) { $owners[$t] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
+                [void]$owners[$t].Add($file)
+            }
+        }
+    }
+    return $owners
+}
+
+function Get-SweepFilePriorities {
+    # Scenario file -> its definition Priority (candidate first, baseline for a removed file).
+    # Invoke-Scenarios runs in this order and hands priorResults FORWARD only, which is what
+    # decides whether a change in an untouched file can be downstream of a touched one.
+    param($Baseline, $Candidate)
+    $map = [System.Collections.Generic.Dictionary[string, int]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($run in @($Candidate, $Baseline)) {
+        foreach ($s in @(Get-SweepProp $run 'scenarios' @())) {
+            $file = [string](Get-SweepProp $s 'file' '')
+            if ([string]::IsNullOrWhiteSpace($file) -or $map.ContainsKey($file)) { continue }
+            $map[$file] = [int](Get-SweepNumber (Get-SweepProp $s 'priority' 0))
+        }
+    }
+    return $map
+}
+
+function Get-SweepByTag {
+    param($SeatDiffs, $Baseline, $Candidate, [System.Collections.Generic.HashSet[string]]$TouchedScenarios)
+    $owners = Get-SweepTagOwners -Baseline $Baseline -Candidate $Candidate
+    $priorities = Get-SweepFilePriorities -Baseline $Baseline -Candidate $Candidate
+    # The touched files that run EARLIER than a given owner can feed it through priorResults.
+    $touchedWithPriority = @($TouchedScenarios | Where-Object { $priorities.ContainsKey($_) } | ForEach-Object { [PSCustomObject]@{ file = $_; priority = $priorities[$_] } })
+    $byTag = @{}
+    $bump = {
+        param([string]$tag, [string]$kind, [string[]]$fields)
+        if (-not $byTag.ContainsKey($tag)) {
+            $byTag[$tag] = @{ added = 0; removed = 0; changed = 0; fieldsChanged = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal) }
+        }
+        $byTag[$tag][$kind]++
+        foreach ($f in $fields) { [void]$byTag[$tag].fieldsChanged.Add($f) }
+    }
+    foreach ($r in $SeatDiffs.recAdded) { & $bump $r.tag 'added' @() }
+    foreach ($r in $SeatDiffs.recRemoved) { & $bump $r.tag 'removed' @() }
+    foreach ($r in $SeatDiffs.recChanged) { & $bump $r.tag 'changed' $r.fields }
+    $list = [System.Collections.Generic.List[object]]::new()
+    foreach ($tag in ($byTag.Keys | Sort-Object)) {
+        $e = $byTag[$tag]
+        $own = @()
+        if ($owners.ContainsKey($tag)) { $own = Get-SweepSortedStrings $owners[$tag] }
+        $isTouched = $false
+        foreach ($o in $own) { if ($TouchedScenarios.Contains($o)) { $isTouched = $true } }
+        # downstreamOf: every touched file that runs before at least one owner of this tag. An
+        # owner with no known priority proves nothing, so it contributes no downstream source.
+        $downstream = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        if (-not $isTouched) {
+            foreach ($o in $own) {
+                if (-not $priorities.ContainsKey($o)) { continue }
+                foreach ($t in $touchedWithPriority) { if ($t.priority -lt $priorities[$o]) { [void]$downstream.Add($t.file) } }
+            }
+        }
+        $list.Add([PSCustomObject]@{
+            tag = $tag; added = $e.added; removed = $e.removed; changed = $e.changed
+            fieldsChanged = (Get-SweepSortedStrings $e.fieldsChanged); owners = $own; touched = $isTouched
+            downstreamOf = (Get-SweepSortedStrings $downstream)
+        })
+    }
+    return , $list.ToArray()
+}
+
+# ---------------------------------------------------------------------------------------------
+# Invariants, co-fire pairs, verdict
+# ---------------------------------------------------------------------------------------------
+function Get-SweepInvariantCensus {
+    # One run's violations: rows above the AnnualCost, breakdowns over-summing it, Tier-1
+    # GUEST_REVIEW figures that are not it.
+    param($SeatMap, [decimal]$Tolerance)
+    $rows = [System.Collections.Generic.List[object]]::new()
+    $breakdown = [System.Collections.Generic.List[object]]::new()
+    $guest = [System.Collections.Generic.List[object]]::new()
+    $tier1Below = [System.Collections.Generic.List[object]]::new()
+    $tier1Zero = [System.Collections.Generic.List[object]]::new()
+    foreach ($id in ($SeatMap.Keys | Sort-Object)) {
+        $s = $SeatMap[$id]
+        $annual = Get-SweepNumber (Get-SweepProp $s 'annual' 0)
+        $row = Get-SweepNumber (Get-SweepProp $s 'rowSav' 0)
+        if ($row -gt ($annual + $Tolerance)) { $rows.Add([PSCustomObject]@{ seat = $id; rowSav = $row; annual = $annual }) }
+        $sum = [decimal]0
+        foreach ($r in @(Get-SweepProp $s 'recs' @())) {
+            $sav = Get-SweepNumber (Get-SweepProp $r 'savings' 0)
+            if ($sav -gt 0) { $sum += $sav }
+            $tag = [string](Get-SweepProp $r 'tag' '')
+            $tier = [int](Get-SweepNumber (Get-SweepProp $r 'tier' 0))
+            if ($tier -ne 1) { continue }
+            if ($sav -le 0) {
+                # Build-UserRow re-inflates a Tier-1 rec with Savings 0 to the FULL AnnualCost
+                # unless the NoActRightsizeSave hatch is stamped -- so "just zeroing" a Tier-1
+                # figure leaves the row at the cost and slips past every other check here.
+                if (-not (Test-SweepHatch $r)) { $tier1Zero.Add([PSCustomObject]@{ seat = $id; tag = $tag; annual = $annual; key = "$id|$tag" }) }
+                continue
+            }
+            if ($tag -ceq 'GUEST_REVIEW') {
+                # Structural for 125: every leg is a subset of its whole-view twin, so a Tier-1
+                # guest figure IS the AnnualCost. A miss here is a FAIL.
+                if ([math]::Abs($sav - $annual) -gt $Tolerance) { $guest.Add([PSCustomObject]@{ seat = $id; savings = $sav; annual = $annual }) }
+            } elseif ($sav -lt ($annual - $Tolerance)) {
+                # Other whole-stack producers may legitimately keep an add-on (030/040 retained
+                # arms), so a Tier-1 figure below the cost is a census for review, not a FAIL.
+                $tier1Below.Add([PSCustomObject]@{ seat = $id; tag = $tag; savings = $sav; annual = $annual; key = "$id|$tag" })
+            }
+        }
+        if ($sum -gt ($annual + $Tolerance)) { $breakdown.Add([PSCustomObject]@{ seat = $id; breakdownSum = $sum; annual = $annual }) }
+    }
+    return @{ rowsAbove = $rows.ToArray(); breakdownAbove = $breakdown.ToArray(); tier1Guest = $guest.ToArray(); tier1Below = $tier1Below.ToArray(); tier1Zero = $tier1Zero.ToArray() }
+}
+
+function Get-SweepNewOnCandidate {
+    # Entries carrying a 'key' are matched on it (seat + tag); the rest on the seat alone. The
+    # match is by COUNT: a second card of the same key on a seat that already had one is new.
+    param([object[]]$Base, [object[]]$Cand)
+    $keyOf = { param($x) $k = Get-SweepProp $x 'key' $null; if ($null -ne $k) { return [string]$k }; return [string]$x.seat }
+    $counts = @{}
+    foreach ($x in $Base) { $k = & $keyOf $x; if (-not $counts.ContainsKey($k)) { $counts[$k] = 0 }; $counts[$k]++ }
+    $new = [System.Collections.Generic.List[object]]::new()
+    foreach ($x in $Cand) {
+        $k = & $keyOf $x
+        if ($counts.ContainsKey($k) -and $counts[$k] -gt 0) { $counts[$k]--; continue }
+        $new.Add($x)
+    }
+    return , $new.ToArray()
+}
+
+function Get-SweepCofire {
+    # Every (removal claim -> booked card) pair on every seat of one run, in the matrix guard's
+    # line format: '<seat>: A -> B (<A savings> beside <B savings> P<B priority>)'. A claim is a
+    # removal-tag rec with Savings > 0 OR the right-size hatch stamped (the guard's own
+    # admission rule); the money side is every other rec with Savings > 0. Keyed by seat + pair
+    # so a pair that merely changed its figures is not "new".
+    param($Run, [string[]]$RemovalTags)
+    $removal = [System.Collections.Generic.HashSet[string]]::new([string[]]$RemovalTags, [StringComparer]::OrdinalIgnoreCase)
+    $byPair = [System.Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
+    foreach ($seat in @(Get-SweepProp $Run 'seats' @())) {
+        $id = [string](Get-SweepProp $seat 'seat' '')
+        $entries = Get-SweepRecEntries $seat
+        $claims = @($entries | Where-Object {
+            $removal.Contains($_.tag) -and
+            ((Get-SweepNumber (Get-SweepProp $_.rec 'savings' 0)) -gt 0 -or (Test-SweepHatch $_.rec))
+        })
+        if ($claims.Count -eq 0) { continue }
+        $money = @($entries | Where-Object { (Get-SweepNumber (Get-SweepProp $_.rec 'savings' 0)) -gt 0 })
+        foreach ($a in $claims) {
+            foreach ($b in $money) {
+                if ($a.key -ceq $b.key) { continue }
+                $key = "$($a.tag) -> $($b.tag)"
+                $aSav = Get-SweepNumber (Get-SweepProp $a.rec 'savings' 0)
+                $bSav = Get-SweepNumber (Get-SweepProp $b.rec 'savings' 0)
+                $bPri = [int](Get-SweepNumber (Get-SweepProp $b.rec 'priority' 0))
+                $pairId = "$id|$key"
+                if (-not $byPair.ContainsKey($pairId)) {
+                    $byPair[$pairId] = '{0}: {1} ({2} beside {3} P{4})' -f $id, $key, (Format-SweepMoney $aSav), (Format-SweepMoney $bSav), $bPri
+                }
+            }
+        }
+    }
+    return $byPair
+}
+
+function Get-SweepCofireDiff {
+    param($Baseline, $Candidate, [string[]]$RemovalTags)
+    $bPairs = Get-SweepCofire -Run $Baseline -RemovalTags $RemovalTags
+    $cPairs = Get-SweepCofire -Run $Candidate -RemovalTags $RemovalTags
+    $newPairs = [System.Collections.Generic.List[string]]::new()
+    $removedPairs = [System.Collections.Generic.List[string]]::new()
+    foreach ($k in $cPairs.Keys) { if (-not $bPairs.ContainsKey($k)) { $newPairs.Add($cPairs[$k]) } }
+    foreach ($k in $bPairs.Keys) { if (-not $cPairs.ContainsKey($k)) { $removedPairs.Add($bPairs[$k]) } }
+    $newSorted = Get-SweepSortedStrings $newPairs
+    $keyCounts = @{}
+    foreach ($line in $newSorted) {
+        $m = [regex]::Match($line, ': ([A-Z0-9_]+ -> [A-Z0-9_]+) \(')
+        $key = if ($m.Success) { $m.Groups[1].Value } else { '?' }
+        if (-not $keyCounts.ContainsKey($key)) { $keyCounts[$key] = 0 }
+        $keyCounts[$key]++
+    }
+    $newPairKeys = @($keyCounts.Keys | Sort-Object -Property @{ Expression = { $keyCounts[$_] }; Descending = $true }, @{ Expression = { $_ } } | ForEach-Object { [PSCustomObject]@{ key = $_; count = $keyCounts[$_] } })
+    return [PSCustomObject][ordered]@{
+        baselinePairs = $bPairs.Count; candidatePairs = $cPairs.Count
+        newPairs = $newSorted; removedPairs = (Get-SweepSortedStrings $removedPairs)
+        newPairKeys = $newPairKeys
+    }
+}
+
+function Get-SweepVerdict {
+    # FAIL / ADVISORY / REVIEW lines from the census, the per-tag attribution and the pairs.
+    param($Census, [object[]]$ByTag, $Touched, [int]$OnlyBaseline, [int]$OnlyCandidate, [int]$Common, $Cofire, [int]$BaselineErrors, [int]$CandidateErrors, [object[]]$BreakdownNew, [object[]]$Tier1BelowNew, [object[]]$Tier1ZeroNew)
+    $failures = [System.Collections.Generic.List[string]]::new()
+    $advisories = [System.Collections.Generic.List[string]]::new()
+    $review = [System.Collections.Generic.List[string]]::new()
+    $ra = @($Census.candidate.rowsAbove); if ($ra.Count -gt 0) { $failures.Add("$($ra.Count) candidate row(s) book more than the AnnualCost") }
+    $tg = @($Census.candidate.tier1Guest); if ($tg.Count -gt 0) { $failures.Add("$($tg.Count) Tier-1 GUEST_REVIEW figure(s) on the candidate are not the AnnualCost") }
+    if ($Tier1ZeroNew.Count -gt 0) {
+        $tags = @($Tier1ZeroNew | ForEach-Object { $_.tag } | Sort-Object -Unique) -join ', '
+        $failures.Add("$($Tier1ZeroNew.Count) Tier-1 figure(s) newly at zero without the right-size hatch ($tags): the row builder re-inflates such a card to the full AnnualCost")
+    }
+    if ($CandidateErrors -gt 0) { $failures.Add("$CandidateErrors scenario error(s) on the candidate run (a scenario threw; see the worker log)") }
+    $moved = @($ByTag | Where-Object { -not $_.touched -and ($_.added + $_.removed + $_.changed) -gt 0 })
+    # A moved tag whose owner runs AFTER a touched scenario may be a priorResults cascade: the
+    # implementer explains it (review). One that runs before every touched scenario cannot be.
+    $downstream = @($moved | Where-Object { @($_.downstreamOf).Count -gt 0 })
+    $outside = @($moved | Where-Object { @($_.downstreamOf).Count -eq 0 })
+    if ($downstream.Count -gt 0) {
+        $names = ($downstream | ForEach-Object { "$($_.tag) <- $(@($_.downstreamOf) -join '/')" }) -join ', '
+        $review.Add("$($downstream.Count) tag(s) changed downstream of a touched scenario, to be explained in the PR ($names)")
+    }
+    if ($outside.Count -gt 0) {
+        $tagNames = ($outside | ForEach-Object { $_.tag }) -join ', '
+        if ($Touched.sharedCodeChanged) {
+            $advisories.Add("shared code or data changed ($($Touched.sharedNames -join ', ')), so the outside-touched check is advisory: $($outside.Count) tag(s) moved outside the touched scenarios ($tagNames)")
+        } else {
+            $failures.Add("$($outside.Count) tag(s) added, removed or changed outside the touched scenarios: $tagNames")
+        }
+    }
+    if ($OnlyBaseline -gt 0 -or $OnlyCandidate -gt 0) { $advisories.Add("$OnlyBaseline seat(s) only in the baseline and $OnlyCandidate only in the candidate; compared the $Common common seat(s)") }
+    if ($BreakdownNew.Count -gt 0) { $review.Add("$($BreakdownNew.Count) seat(s) whose Savings Breakdown newly over-sums the AnnualCost") }
+    if ($Tier1BelowNew.Count -gt 0) {
+        $tags = @($Tier1BelowNew | ForEach-Object { $_.tag } | Sort-Object -Unique) -join ', '
+        $review.Add("$($Tier1BelowNew.Count) Tier-1 figure(s) below the AnnualCost newly on the candidate ($tags)")
+    }
+    if (@($Cofire.newPairs).Count -gt 0) { $review.Add("$(@($Cofire.newPairs).Count) removal-claim pair(s) newly co-fired on the candidate ($(@($Cofire.newPairKeys).Count) pair key(s))") }
+    # A baseline that threw is a truncated baseline: every attribution below is a comparison
+    # against a tree that was not fully evaluated, so it fails the sweep as the candidate's would.
+    if ($BaselineErrors -gt 0) { $failures.Add("$BaselineErrors scenario error(s) on the BASELINE run: the comparison is incomplete (a scenario threw; see the worker log)") }
+    $entry = { param($e) [PSCustomObject]@{ tag = $e.tag; owners = $e.owners; added = $e.added; removed = $e.removed; changed = $e.changed; fieldsChanged = $e.fieldsChanged; downstreamOf = $e.downstreamOf } }
+    return @{
+        verdict = $(if ($failures.Count -eq 0) { 'PASS' } else { 'FAIL' })
+        failures = $failures.ToArray(); advisories = $advisories.ToArray(); reviewItems = $review.ToArray()
+        outside = @($outside | ForEach-Object { & $entry $_ })
+        downstream = @($downstream | ForEach-Object { & $entry $_ })
+    }
+}
+
+function Get-SweepRunMeta {
+    param($Run)
+    # ConvertFrom-Json re-types the worker's ISO-8601 timestamp into a [DateTime]; a plain
+    # [string] cast would then print it in the host culture with no zone. Back to the instant.
+    $stamp = Get-SweepProp $Run 'generatedUtc' ''
+    if ($stamp -is [DateTime]) { $stamp = $stamp.ToUniversalTime().ToString('o') } else { $stamp = [string]$stamp }
+    return [PSCustomObject][ordered]@{
+        label = [string](Get-SweepProp $Run 'label' ''); root = [string](Get-SweepProp $Run 'root' '')
+        seats = @(Get-SweepProp $Run 'seats' @()).Count
+        elapsedSeconds = (Get-SweepNumber (Get-SweepProp $Run 'elapsedSeconds' 0))
+        scenarioErrors = [int](Get-SweepNumber (Get-SweepProp $Run 'scenarioErrors' 0))
+        generatedUtc = $stamp
+        grid = (Get-SweepProp $Run 'grid' $null)
+    }
+}
+
+function Compare-SeatSweepRuns {
+    <#
+    .SYNOPSIS
+        Classifies every difference between two seat-sweep runs.
+    .PARAMETER Baseline
+        The baseline run (the worker's JSON, parsed, or an equivalent in-memory object).
+    .PARAMETER Candidate
+        The candidate run.
+    .PARAMETER RemovalTags
+        The removal-claim tags the co-fire pass treats as claims -- the grid file's RemovalTags,
+        kept in lockstep with the matrix guard's typed list in tests/Scenarios.Tests.ps1.
+    .PARAMETER Tolerance
+        Money equality tolerance in EUR (default 0.005).
+    .OUTPUTS
+        A PSCustomObject: meta, touched, seatsOnlyInBaseline/Candidate, seatsCompared/Equal/
+        Differing, rows, recs, invariants (verdict/failures/advisories/reviewItems), cofire.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]$Baseline,
+        [Parameter(Mandatory)]$Candidate,
+        [Parameter()][string[]]$RemovalTags = @(),
+        [Parameter()][decimal]$Tolerance = 0.005
+    )
+
+    $bSeats = Get-SweepSeatMap $Baseline
+    $cSeats = Get-SweepSeatMap $Candidate
+    $onlyB = [System.Collections.Generic.List[string]]::new()
+    $onlyC = [System.Collections.Generic.List[string]]::new()
+    $common = [System.Collections.Generic.List[string]]::new()
+    foreach ($k in $bSeats.Keys) { if ($cSeats.ContainsKey($k)) { $common.Add($k) } else { $onlyB.Add($k) } }
+    foreach ($k in $cSeats.Keys) { if (-not $bSeats.ContainsKey($k)) { $onlyC.Add($k) } }
+    $commonSorted = Get-SweepSortedStrings $common
+
+    $touched = Get-SweepTouched -Baseline $Baseline -Candidate $Candidate
+    $d = Get-SweepSeatDiffs -BaselineMap $bSeats -CandidateMap $cSeats -Common $commonSorted -Tolerance $Tolerance
+    $byTag = Get-SweepByTag -SeatDiffs $d -Baseline $Baseline -Candidate $Candidate -TouchedScenarios $touched.scenarioSet
+    $census = @{
+        baseline = (Get-SweepInvariantCensus -SeatMap $bSeats -Tolerance $Tolerance)
+        candidate = (Get-SweepInvariantCensus -SeatMap $cSeats -Tolerance $Tolerance)
+    }
+    $breakdownNew = Get-SweepNewOnCandidate -Base $census.baseline.breakdownAbove -Cand $census.candidate.breakdownAbove
+    $tier1BelowNew = Get-SweepNewOnCandidate -Base $census.baseline.tier1Below -Cand $census.candidate.tier1Below
+    $tier1ZeroNew = Get-SweepNewOnCandidate -Base $census.baseline.tier1Zero -Cand $census.candidate.tier1Zero
+    $cofire = Get-SweepCofireDiff -Baseline $Baseline -Candidate $Candidate -RemovalTags $RemovalTags
+    $bErr = [int](Get-SweepNumber (Get-SweepProp $Baseline 'scenarioErrors' 0))
+    $cErr = [int](Get-SweepNumber (Get-SweepProp $Candidate 'scenarioErrors' 0))
+    $v = Get-SweepVerdict -Census $census -ByTag $byTag -Touched $touched -OnlyBaseline $onlyB.Count -OnlyCandidate $onlyC.Count -Common $common.Count `
+        -Cofire $cofire -BaselineErrors $bErr -CandidateErrors $cErr -BreakdownNew $breakdownNew -Tier1BelowNew $tier1BelowNew -Tier1ZeroNew $tier1ZeroNew
+
+    return [PSCustomObject][ordered]@{
+        meta = [PSCustomObject][ordered]@{
+            baseline = (Get-SweepRunMeta $Baseline)
+            candidate = (Get-SweepRunMeta $Candidate)
+            removalTags = @($RemovalTags)
+            tolerance = $Tolerance
+            comparedUtc = [DateTime]::UtcNow.ToString('o')
+        }
+        touched = [PSCustomObject][ordered]@{
+            scenarios = [PSCustomObject]$touched.scenarios
+            modules = [PSCustomObject]$touched.modules
+            data = [PSCustomObject]$touched.data
+            sharedCodeChanged = $touched.sharedCodeChanged
+        }
+        seatsOnlyInBaseline = (Get-SweepSortedStrings $onlyB)
+        seatsOnlyInCandidate = (Get-SweepSortedStrings $onlyC)
+        seatsCompared = $common.Count
+        seatsEqual = ($common.Count - $d.seatsDiffering)
+        seatsDiffering = $d.seatsDiffering
+        rows = [PSCustomObject][ordered]@{
+            baselineTotal = $d.baselineTotal; candidateTotal = $d.candidateTotal
+            higher = $d.higher.ToArray(); lower = $d.lower.ToArray()
+            higherTotal = (($d.higher | ForEach-Object { [decimal]$_.delta } | Measure-Object -Sum).Sum)
+            lowerTotal = (($d.lower | ForEach-Object { [decimal]$_.delta } | Measure-Object -Sum).Sum)
+            higherClasses = (Get-SweepClasses -Moves $d.higher.ToArray())
+            lowerClasses = (Get-SweepClasses -Moves $d.lower.ToArray())
+            complianceBaselineTotal = $d.compBaselineTotal; complianceCandidateTotal = $d.compCandidateTotal
+            complianceHigher = $d.compHigher.ToArray(); complianceLower = $d.compLower.ToArray()
+            annualBaselineTotal = $d.annualBaselineTotal; annualCandidateTotal = $d.annualCandidateTotal
+            annualChanged = $d.annualChanged.ToArray()
+            tierChanged = $d.tierChanged.ToArray(); primaryChanged = $d.primaryChanged.ToArray()
+            breakdownChanged = $d.breakdownChanged.ToArray(); allTagsChanged = $d.allTagsChanged.ToArray()
+        }
+        recs = [PSCustomObject][ordered]@{
+            added = $d.recAdded.ToArray(); removed = $d.recRemoved.ToArray(); changed = $d.recChanged.ToArray()
+            byTag = $byTag
+        }
+        invariants = [PSCustomObject][ordered]@{
+            verdict = $v.verdict
+            failures = $v.failures
+            advisories = $v.advisories
+            reviewItems = $v.reviewItems
+            rowsAboveAnnualCost = [PSCustomObject][ordered]@{ baseline = $census.baseline.rowsAbove; candidate = $census.candidate.rowsAbove; newOnCandidate = (Get-SweepNewOnCandidate -Base $census.baseline.rowsAbove -Cand $census.candidate.rowsAbove) }
+            breakdownAboveAnnualCost = [PSCustomObject][ordered]@{ baseline = $census.baseline.breakdownAbove; candidate = $census.candidate.breakdownAbove; newOnCandidate = $breakdownNew }
+            tier1GuestNotAnnualCost = [PSCustomObject][ordered]@{ baseline = $census.baseline.tier1Guest; candidate = $census.candidate.tier1Guest; newOnCandidate = (Get-SweepNewOnCandidate -Base $census.baseline.tier1Guest -Cand $census.candidate.tier1Guest) }
+            tier1BelowAnnualCost = [PSCustomObject][ordered]@{ baseline = $census.baseline.tier1Below; candidate = $census.candidate.tier1Below; newOnCandidate = $tier1BelowNew }
+            tier1ZeroNoHatch = [PSCustomObject][ordered]@{ baseline = $census.baseline.tier1Zero; candidate = $census.candidate.tier1Zero; newOnCandidate = $tier1ZeroNew }
+            changesOutsideTouched = $v.outside
+            changesDownstream = $v.downstream
+            scenarioErrors = [PSCustomObject][ordered]@{ baseline = $bErr; candidate = $cErr }
+        }
+        cofire = $cofire
+    }
+}
+
+# ---------------------------------------------------------------------------------------------
+# Markdown
+# ---------------------------------------------------------------------------------------------
+function Format-SweepList {
+    param($Items)
+    if (@($Items).Count -eq 0) { return 'none' }
+    return (@($Items) -join ', ')
+}
+
+function Add-SweepClassTable {
+    param([System.Collections.Generic.List[string]]$Out, [string]$Title, [object[]]$Moves, [object[]]$Classes, $Total, [int]$MaxRows)
+    $Out.Add("## $Title ($(@($Moves).Count) seats, $((Format-SweepMoney ([decimal]$Total))) EUR)")
+    $Out.Add('')
+    if (@($Moves).Count -eq 0) { $Out.Add('No row moved.'); $Out.Add(''); return }
+    $Out.Add('| Shape | Stack | Baseline | Candidate | Seats |')
+    $Out.Add('|---|---|---|---|---|')
+    $shown = 0
+    foreach ($c in @($Classes)) {
+        if ($shown -ge $MaxRows) { break }
+        $Out.Add("| $($c.shape) | $($c.stack) | $((Format-SweepMoney ([decimal]$c.baseline))) | $((Format-SweepMoney ([decimal]$c.candidate))) | $($c.count) |")
+        $shown++
+    }
+    if (@($Classes).Count -gt $shown) { $Out.Add(''); $Out.Add("... and $(@($Classes).Count - $shown) more classes (see the JSON).") }
+    $Out.Add('')
+}
+
+function Add-SweepSeatList {
+    param([System.Collections.Generic.List[string]]$Out, [string]$Title, [object[]]$Items, [scriptblock]$Line, [int]$MaxRows)
+    if (@($Items).Count -eq 0) { return }
+    $Out.Add("## $Title ($(@($Items).Count))")
+    $Out.Add('')
+    $shown = 0
+    foreach ($i in @($Items)) { if ($shown -ge $MaxRows) { break }; $Out.Add('- ' + (& $Line $i)); $shown++ }
+    if (@($Items).Count -gt $shown) { $Out.Add("- ... and $(@($Items).Count - $shown) more (see the JSON).") }
+    $Out.Add('')
+}
+
+function Format-SeatSweepMarkdown {
+    <#
+    .SYNOPSIS
+        Renders a Compare-SeatSweepRuns result as the markdown summary an implementer attaches
+        to a PR: verdict, invariant table, touched files, row moves by class, recs by tag, the
+        changes outside the touched scenarios, and the new co-fired pairs.
+    .PARAMETER Diff
+        The object Compare-SeatSweepRuns returned.
+    .PARAMETER MaxRows
+        Cap on every class or line list (the JSON keeps everything).
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]$Diff,
+        [Parameter()][int]$MaxRows = 40
+    )
+    $nl = [Environment]::NewLine
+    $o = [System.Collections.Generic.List[string]]::new()
+    $m = $Diff.meta
+    $money = { param($v) Format-SweepMoney ([decimal]$v) }
+    $o.Add("# Seat sweep -- $($m.baseline.label) vs $($m.candidate.label)")
+    $o.Add('')
+    $o.Add("- Baseline: ``$($m.baseline.root)`` ($($m.baseline.label)), $($m.baseline.seats) seats, $((& $money $m.baseline.elapsedSeconds)) s")
+    $o.Add("- Candidate: ``$($m.candidate.root)`` ($($m.candidate.label)), $($m.candidate.seats) seats, $((& $money $m.candidate.elapsedSeconds)) s")
+    $o.Add("- Compared $($Diff.seatsCompared) common seats: $($Diff.seatsEqual) identical, $($Diff.seatsDiffering) differing; $(@($Diff.seatsOnlyInBaseline).Count) only in the baseline, $(@($Diff.seatsOnlyInCandidate).Count) only in the candidate")
+    $o.Add("- Row savings total: $((& $money $Diff.rows.baselineTotal)) -> $((& $money $Diff.rows.candidateTotal)); compliance cost total: $((& $money $Diff.rows.complianceBaselineTotal)) -> $((& $money $Diff.rows.complianceCandidateTotal)); AnnualCost total: $((& $money $Diff.rows.annualBaselineTotal)) -> $((& $money $Diff.rows.annualCandidateTotal))")
+    $o.Add("- Compared at $($m.comparedUtc), money tolerance $(([decimal]$m.tolerance).ToString('0.###', $script:SweepInvariant)) EUR")
+    $o.Add('')
+    $inv = $Diff.invariants
+    $o.Add("## Verdict: **$($inv.verdict)**")
+    $o.Add('')
+    foreach ($f in @($inv.failures)) { $o.Add("- FAIL: $f") }
+    foreach ($a in @($inv.advisories)) { $o.Add("- ADVISORY: $a") }
+    foreach ($r in @($inv.reviewItems)) { $o.Add("- REVIEW: $r") }
+    if (@($inv.failures).Count -eq 0 -and @($inv.advisories).Count -eq 0 -and @($inv.reviewItems).Count -eq 0) { $o.Add('- Every invariant holds and nothing needs review.') }
+    $o.Add('')
+    $o.Add('| Invariant | Baseline | Candidate | New on candidate |')
+    $o.Add('|---|---|---|---|')
+    $o.Add("| Rows above AnnualCost | $(@($inv.rowsAboveAnnualCost.baseline).Count) | $(@($inv.rowsAboveAnnualCost.candidate).Count) | $(@($inv.rowsAboveAnnualCost.newOnCandidate).Count) |")
+    $o.Add("| Savings Breakdown above AnnualCost | $(@($inv.breakdownAboveAnnualCost.baseline).Count) | $(@($inv.breakdownAboveAnnualCost.candidate).Count) | $(@($inv.breakdownAboveAnnualCost.newOnCandidate).Count) |")
+    $o.Add("| Tier-1 GUEST_REVIEW figure != AnnualCost | $(@($inv.tier1GuestNotAnnualCost.baseline).Count) | $(@($inv.tier1GuestNotAnnualCost.candidate).Count) | $(@($inv.tier1GuestNotAnnualCost.newOnCandidate).Count) |")
+    $o.Add("| Tier-1 figures below AnnualCost (other producers, review) | $(@($inv.tier1BelowAnnualCost.baseline).Count) | $(@($inv.tier1BelowAnnualCost.candidate).Count) | $(@($inv.tier1BelowAnnualCost.newOnCandidate).Count) |")
+    $o.Add("| Tier-1 figures at zero without the hatch (re-inflated by the row builder) | $(@($inv.tier1ZeroNoHatch.baseline).Count) | $(@($inv.tier1ZeroNoHatch.candidate).Count) | $(@($inv.tier1ZeroNoHatch.newOnCandidate).Count) |")
+    $o.Add("| Scenario errors | $($inv.scenarioErrors.baseline) | $($inv.scenarioErrors.candidate) | - |")
+    $o.Add("| Tags changed outside the touched scenarios | - | $(@($inv.changesOutsideTouched).Count) | - |")
+    $o.Add("| Tags changed downstream of a touched scenario (review) | - | $(@($inv.changesDownstream).Count) | - |")
+    $o.Add("| Co-fired removal-claim pairs | $($Diff.cofire.baselinePairs) | $($Diff.cofire.candidatePairs) | $(@($Diff.cofire.newPairs).Count) |")
+    $o.Add('')
+    $o.Add('## Touched files')
+    $o.Add('')
+    $t = $Diff.touched
+    $o.Add("- Scenarios modified: $((Format-SweepList $t.scenarios.modified)); added: $((Format-SweepList $t.scenarios.added)); removed: $((Format-SweepList $t.scenarios.removed))")
+    $o.Add("- Modules modified: $((Format-SweepList $t.modules.modified)); added: $((Format-SweepList $t.modules.added)); removed: $((Format-SweepList $t.modules.removed))")
+    $o.Add("- Data files modified: $((Format-SweepList $t.data.modified)); added: $((Format-SweepList $t.data.added)); removed: $((Format-SweepList $t.data.removed))")
+    $o.Add('')
+    Add-SweepClassTable -Out $o -Title 'Rows higher' -Moves $Diff.rows.higher -Classes $Diff.rows.higherClasses -Total $Diff.rows.higherTotal -MaxRows $MaxRows
+    Add-SweepClassTable -Out $o -Title 'Rows lower' -Moves $Diff.rows.lower -Classes $Diff.rows.lowerClasses -Total $Diff.rows.lowerTotal -MaxRows $MaxRows
+    $o.Add("- Compliance cost higher on $(@($Diff.rows.complianceHigher).Count) seat(s), lower on $(@($Diff.rows.complianceLower).Count)")
+    $o.Add("- Assessment Tier changed on $(@($Diff.rows.tierChanged).Count) seat(s); primary category changed on $(@($Diff.rows.primaryChanged).Count)")
+    $o.Add("- Savings Breakdown changed on $(@($Diff.rows.breakdownChanged).Count) seat(s); All Tags changed on $(@($Diff.rows.allTagsChanged).Count)")
+    $o.Add("- AnnualCost changed on $(@($Diff.rows.annualChanged).Count) seat(s) (a licence price moved)")
+    $o.Add('')
+    $o.Add("## Recs by tag ($(@($Diff.recs.added).Count) added, $(@($Diff.recs.removed).Count) removed, $(@($Diff.recs.changed).Count) changed)")
+    $o.Add('')
+    if (@($Diff.recs.byTag).Count -eq 0) {
+        $o.Add('No rec was added, removed or changed.')
+    } else {
+        $o.Add('| Tag | Added | Removed | Changed | Fields changed | Owning scenario file(s) | File touched |')
+        $o.Add('|---|---|---|---|---|---|---|')
+        foreach ($e in @($Diff.recs.byTag)) {
+            $o.Add("| $($e.tag) | $($e.added) | $($e.removed) | $($e.changed) | $((Format-SweepList $e.fieldsChanged)) | $((Format-SweepList $e.owners)) | $(if ($e.touched) { 'yes' } else { 'NO' }) |")
+        }
+    }
+    $o.Add('')
+    $o.Add("## Changes outside the touched scenarios ($(@($inv.changesOutsideTouched).Count))")
+    $o.Add('')
+    if (@($inv.changesOutsideTouched).Count -eq 0) { $o.Add('None.') }
+    foreach ($e in @($inv.changesOutsideTouched)) {
+        $o.Add("- $($e.tag) (owner: $((Format-SweepList $e.owners))): $($e.added) added, $($e.removed) removed, $($e.changed) changed$(if (@($e.fieldsChanged).Count -gt 0) { ' [' + (@($e.fieldsChanged) -join ', ') + ']' })")
+    }
+    $o.Add('')
+    $o.Add("## Changes downstream of a touched scenario ($(@($inv.changesDownstream).Count))")
+    $o.Add('')
+    if (@($inv.changesDownstream).Count -eq 0) { $o.Add('None.') } else { $o.Add('These owners run after a touched scenario and read its results; the PR explains each cascade.'); $o.Add('') }
+    foreach ($e in @($inv.changesDownstream)) {
+        $o.Add("- $($e.tag) (owner: $((Format-SweepList $e.owners)); downstream of $((Format-SweepList $e.downstreamOf))): $($e.added) added, $($e.removed) removed, $($e.changed) changed$(if (@($e.fieldsChanged).Count -gt 0) { ' [' + (@($e.fieldsChanged) -join ', ') + ']' })")
+    }
+    $o.Add('')
+    $o.Add("## Co-fired removal claims new on the candidate ($(@($Diff.cofire.newPairs).Count) pairs, $(@($Diff.cofire.newPairKeys).Count) keys)")
+    $o.Add('')
+    if (@($Diff.cofire.newPairs).Count -eq 0) {
+        $o.Add('None.')
+    } else {
+        $o.Add('| Pair | Seats |')
+        $o.Add('|---|---|')
+        foreach ($k in @($Diff.cofire.newPairKeys)) { $o.Add("| $($k.key) | $($k.count) |") }
+        $o.Add('')
+        $o.Add('```')
+        $shown = 0
+        foreach ($line in @($Diff.cofire.newPairs)) { if ($shown -ge $MaxRows) { break }; $o.Add($line); $shown++ }
+        if (@($Diff.cofire.newPairs).Count -gt $shown) { $o.Add("... and $(@($Diff.cofire.newPairs).Count - $shown) more (see the JSON).") }
+        $o.Add('```')
+    }
+    if (@($Diff.cofire.removedPairs).Count -gt 0) { $o.Add(''); $o.Add("$(@($Diff.cofire.removedPairs).Count) pair(s) present on the baseline are gone on the candidate (see the JSON).") }
+    $o.Add('')
+    Add-SweepSeatList -Out $o -Title 'Candidate rows above AnnualCost' -Items $inv.rowsAboveAnnualCost.candidate -MaxRows $MaxRows -Line { param($i) "$($i.seat): row $((Format-SweepMoney ([decimal]$i.rowSav))) on AnnualCost $((Format-SweepMoney ([decimal]$i.annual)))" }
+    Add-SweepSeatList -Out $o -Title 'Tier-1 GUEST_REVIEW figures on the candidate that are not the AnnualCost' -Items $inv.tier1GuestNotAnnualCost.candidate -MaxRows $MaxRows -Line { param($i) "$($i.seat): $((Format-SweepMoney ([decimal]$i.savings))) on AnnualCost $((Format-SweepMoney ([decimal]$i.annual)))" }
+    Add-SweepSeatList -Out $o -Title 'Savings Breakdown newly over-summing the AnnualCost' -Items $inv.breakdownAboveAnnualCost.newOnCandidate -MaxRows $MaxRows -Line { param($i) "$($i.seat): slices sum to $((Format-SweepMoney ([decimal]$i.breakdownSum))) on AnnualCost $((Format-SweepMoney ([decimal]$i.annual)))" }
+    Add-SweepSeatList -Out $o -Title 'Tier-1 figures below AnnualCost newly on the candidate' -Items $inv.tier1BelowAnnualCost.newOnCandidate -MaxRows $MaxRows -Line { param($i) "$($i.seat): $($i.tag) $((Format-SweepMoney ([decimal]$i.savings))) on AnnualCost $((Format-SweepMoney ([decimal]$i.annual)))" }
+    Add-SweepSeatList -Out $o -Title 'Tier-1 figures at zero without the hatch, newly on the candidate' -Items $inv.tier1ZeroNoHatch.newOnCandidate -MaxRows $MaxRows -Line { param($i) "$($i.seat): $($i.tag) books 0 on AnnualCost $((Format-SweepMoney ([decimal]$i.annual))) -- the row reads the full cost" }
+    Add-SweepSeatList -Out $o -Title 'Seats only in the baseline' -Items $Diff.seatsOnlyInBaseline -MaxRows $MaxRows -Line { param($i) "$i" }
+    Add-SweepSeatList -Out $o -Title 'Seats only in the candidate' -Items $Diff.seatsOnlyInCandidate -MaxRows $MaxRows -Line { param($i) "$i" }
+    return ($o -join $nl) + $nl
+}
+
+Export-ModuleMember -Function Compare-SeatSweepRuns, Format-SeatSweepMarkdown

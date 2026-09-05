@@ -1,0 +1,257 @@
+# SeatSweep.Grid.psd1 -- the default seat grid for tools/Invoke-SeatSweep.ps1.
+#
+# Restricted-language data (Import-PowerShellDataFile): literals only, so the grid is reviewed
+# as data and never runs code. The worker (tools/SeatSweep.Worker.ps1) builds every seat as
+#   Families x PstnData x Shapes x Stacks
+# from a [UserContext] seeded with Base, then the shape's traits applied in order (each trait is
+# a bag of [UserContext] property assignments), then the derived fields: SkuList, MonthlyCost /
+# AnnualCost from the catalogue prices, EffectiveSkuSet expanded through SuiteIncludes (the
+# Set-CtxEffectiveFromRows idiom), Capabilities from Merge-UserCapabilities, the ActiveUser row.
+# Two underscore keys are worker operations rather than properties:
+#   _DropTokens     = @(plan tokens)  removed from EffectiveSkuSet AFTER expansion (a disabled plan)
+#   _MacActivation  = $true           the tenant's Activations lookup carries a Mac/iOS row for the seat
+#
+# The grid is the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except for two
+# shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while setting 5 GB):
+# every seat is synthetic and lives at contoso.com. Extend it by adding a trait, a shape or a
+# stack; nothing here is read by the audit itself.
+#
+# RemovalTags mirrors the same-seat matrix guard's typed $ssmRemovalTags in
+# tests/Scenarios.Tests.ps1 -- the guard is the policy holder, and tests/SeatSweep.Tests.ps1
+# fails when the two lists drift.
+@{
+    # -- the tenant-level axes --
+    Families = @('Enterprise', 'Business')
+    PstnData = @($true, $false)
+
+    # -- the base seat: New-BaseUserContext plus the matrix guard's New-SsmCtx additions --
+    # CaPolicies / RiskPolicies / MdoPolicyCoverage are '' by contract (BF-126: the class default
+    # is $null and `$null -ne ''` is true, so an unset field runs every policy gate's in-scope
+    # branch); ForwardingTarget likewise (135 fires on the null default). 1500 MB reaches
+    # 205-ExchangeKiosk's 2 GB ceiling; both entitlement flags are stated because 090 and
+    # 275/205 read them and neither fires on the empty default.
+    Base = @{
+        UPN                    = 'testuser@contoso.com'
+        IsLicensed             = $true
+        IsAccountEnabled       = $true
+        SignInDataLoaded       = $true
+        LastSignIn             = '2025-03-01'
+        DaysSinceSignIn        = 10
+        CaPolicies             = ''
+        RiskPolicies           = ''
+        MdoPolicyCoverage      = ''
+        MailboxType            = 'UserMailbox'
+        MailboxLocation        = 'Cloud'
+        MailboxSizeMB          = 1500
+        HasExchangeEntitlement = $true
+        HasTeamsEntitlement    = $true
+        ForwardingTarget       = ''
+    }
+
+    # -- the tenant: New-TestTenantContext's defaults (SkuData is injected by the worker) --
+    Tenant = @{
+        AvailableData             = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
+        ReportPeriod              = 'D90'
+        InactiveSignInDays        = 30
+        MdoCoverageChecked        = $true
+        BusinessFamilyProvisioned = 0
+        UserDisabledPlansMap      = @{}
+        ExoConnected              = $true
+        CaDataLoaded              = $true
+        ManagedDevicesLoaded      = $true
+        ComplianceData            = @{}
+        E1ToBasicEligible         = $true
+        E3ToBpEligible            = $true
+        AppsEntToBizEligible      = $true
+        BusinessFamilyConsumed    = 0
+    }
+    # -- added when the PstnData axis is on (New-AuthoritativePstnTenant); the worker also adds
+    #    the 'PstnData' token to AvailableData. The profile is keyed by Base.UPN. --
+    TenantWithPstn = @{
+        PstnCallProfile           = @{ 'testuser@contoso.com' = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0; Conference = 0; DirectRouting = 0 } }
+        PstnDataComplete          = $true
+        PstnDirectRoutingLoaded   = $true
+        PstnDirectRoutingComplete = $true
+        PstnWindowDays            = 90
+    }
+
+    # -- traits: the prototype's scriptblocks as property bags --
+    Traits = @{
+        guest     = @{ IsGuest = $true; UserType = 'Guest'; IsGuestWithLicense = $true }
+        ca        = @{ CaPolicies = 'Require MFA'; MatchedScopedCaPolicy = $true }
+        mdo       = @{ MdoCoverageNonBuiltIn = $true; MdoPolicyCoverage = 'Standard Preset' }
+        noMbx     = @{ MailboxType = ''; MailboxLocation = 'None'; HasExchangeEntitlement = $false; MailboxSizeMB = $null }
+        emailOnly = @{ HasTeamsEntitlement = $false; EmailSend = 50; EmailReceive = 100; EmailTotal = 150; HasAnyActivity = $true }
+        active    = @{ TeamsTotal = 80; TeamsChatMsg = 40; EmailSend = 100; EmailReceive = 400; EmailRead = 200; EmailTotal = 500; ODTotal = 50; SPTotal = 50; HasAnyActivity = $true; UsesDesktop = $true; UsesWeb = $true; TeamsUsesDesktop = $true }
+        webOnly   = @{ HasTeamsEntitlement = $false; UsesWeb = $true; M365App = $true; EmailSend = 20; EmailReceive = 80; EmailTotal = 100; HasAnyActivity = $true }
+        mac       = @{ ActivatedPlatforms = 'Mac, iOS'; _MacActivation = $true }
+        dormant   = @{ IsDormant = $true; LastSignIn = '2025-01-01'; DaysSinceSignIn = 200 }
+        never     = @{ LastSignIn = ''; DaysSinceSignIn = ''; DaysSinceAccountCreated = 400 }
+        bigData   = @{ MailboxSizeMB = 20000; ODStorageMB = 60000 }
+        bigOd     = @{ ODStorageMB = 60000 }
+        od5g      = @{ ODStorageMB = 5000 }
+        sharedMbx = @{ IsSharedMailbox = $true; MailboxType = 'SharedMailbox'; LastSignIn = ''; DaysSinceSignIn = ''; EmailReceive = 300; EmailTotal = 300; HasAnyActivity = $true }
+        hold      = @{ IsLitigationHold = $true }
+        bigMbx    = @{ MailboxSizeMB = 60000 }
+        room      = @{ IsRoomOrEquipment = $true; MailboxType = 'RoomMailbox'; LastSignIn = ''; DaysSinceSignIn = '' }
+        dropP1    = @{ _DropTokens = @('AAD_PREMIUM', 'AAD_PREMIUM_P2') }
+        dropMdo   = @{ _DropTokens = @('ATP_ENTERPRISE') }
+    }
+
+    # -- shapes: an ordered list of traits each (the worker sorts shape names for a stable seat
+    #    order). The g* shapes are licensed guests on every axis 125-GuestReview prices; the
+    #    nonGuest* shapes keep the non-guest scenarios in the sweep. --
+    Shapes = @{
+        gMbx               = @('guest')
+        gMbxCa             = @('guest', 'ca')
+        gMbxMdo            = @('guest', 'mdo')
+        gMbxCaMdo          = @('guest', 'ca', 'mdo')
+        gMbxCaMdoMac       = @('guest', 'ca', 'mdo', 'mac')
+        gMbxMac            = @('guest', 'mac')
+        gMbxCaMac          = @('guest', 'ca', 'mac')
+        gNoMbx             = @('guest', 'noMbx')
+        gNoMbxCa           = @('guest', 'noMbx', 'ca')
+        gNoMbxCaMac        = @('guest', 'noMbx', 'ca', 'mac')
+        gNoMbxCaMdoMac     = @('guest', 'noMbx', 'ca', 'mdo', 'mac')
+        gEmailOnly         = @('guest', 'emailOnly')
+        gEmailOnlyCa       = @('guest', 'emailOnly', 'ca')
+        gEmailOnlyMac      = @('guest', 'emailOnly', 'mac')
+        gEmailOnlyCaMdoMac = @('guest', 'emailOnly', 'ca', 'mdo', 'mac')
+        gActive            = @('guest', 'active')
+        gActiveCa          = @('guest', 'active', 'ca')
+        gActiveCaMdo       = @('guest', 'active', 'ca', 'mdo')
+        gActiveMac         = @('guest', 'active', 'mac')
+        gActiveCaMdoMac    = @('guest', 'active', 'ca', 'mdo', 'mac')
+        gWebOnly           = @('guest', 'webOnly')
+        gWebOnlyCa         = @('guest', 'webOnly', 'ca')
+        gWebOnlyMac        = @('guest', 'webOnly', 'mac')
+        gDormant           = @('guest', 'dormant')
+        gDormantCa         = @('guest', 'dormant', 'ca')
+        gNever             = @('guest', 'never')
+        gBigData           = @('guest', 'active', 'bigData')
+        gMbxCaBigOd        = @('guest', 'ca', 'bigOd')
+        gSharedMbx         = @('guest', 'sharedMbx')
+        gNoMbxMdo          = @('guest', 'noMbx', 'mdo')
+        gNoMbxMdoMac       = @('guest', 'noMbx', 'mdo', 'mac')
+        # 5 GB of OneDrive on a no-mailbox guest (125's data-at-risk note fires above 100 MB);
+        # the prototype called these *BigOd* while setting 5000 -- renamed to say what they set.
+        gNoMbxOd5g         = @('guest', 'noMbx', 'od5g')
+        gNoMbxCaOd5g       = @('guest', 'noMbx', 'ca', 'od5g')
+        gNoMbxCaMdo        = @('guest', 'noMbx', 'ca', 'mdo')
+        gSharedMbxMdo      = @('guest', 'sharedMbx', 'mdo')
+        gSharedMbxHold     = @('guest', 'sharedMbx', 'hold')
+        gSharedMbxBig      = @('guest', 'sharedMbx', 'bigMbx')
+        gRoom              = @('guest', 'room')
+        gNoMbxCaDisP1      = @('guest', 'noMbx', 'ca', 'dropP1')
+        gNoMbxMdoDisMdo    = @('guest', 'noMbx', 'mdo', 'dropMdo')
+        gMbxCaDisP1        = @('guest', 'ca', 'dropP1')
+        gNoMbxCaMdo2       = @('guest', 'noMbx', 'ca', 'mdo', 'od5g')
+        nonGuestActive     = @('active')
+        nonGuestEmailOnly  = @('emailOnly')
+        nonGuestMac        = @('active', 'mac')
+        nonGuestDormant    = @('dormant')
+        nonGuestNoAct      = @()
+    }
+
+    # -- stacks: held partnumbers per seat, in the prototype's order --
+    Stacks = @(
+        # residuals that supply Entra ID P1/P2 or MDO beside a swappable suite
+        @('ENTERPRISEPACK', 'AAD_PREMIUM'),
+        @('ENTERPRISEPACK', 'AAD_PREMIUM_P2'),
+        @('ENTERPRISEPACK', 'EMSPREMIUM'),
+        @('ENTERPRISEPACK', 'ATP_ENTERPRISE'),
+        @('ENTERPRISEPACK', 'SPE_F5_SEC'),
+        @('ENTERPRISEPACK', 'IDENTITY_THREAT_PROTECTION'),
+        @('SPE_E3', 'EMS'),
+        @('Microsoft_365_E3_EEA_(no_Teams)', 'EMS'),
+        @('Office_365_E3_(no_Teams)', 'EMS'),
+        @('ENTERPRISEPACK', 'EMS', 'VISIOCLIENT'),
+        @('M365_F1', 'M365_SECURITY_COMPLIANCE_FOR_FLW'),
+        @('M365_F1', 'DEFENDER_SUITE_FLW'),
+        @('EXCHANGESTANDARD', 'Microsoft_Teams_EEA_New'),
+        @('EXCHANGEDESKLESS', 'Microsoft_Teams_EEA_New'),
+        @('ENTERPRISEPACK', 'WINDOWS_STORE'),
+        @('SPE_E3_RPA1', 'WIN10_PRO_ENT_SUB'),
+        @('ENTERPRISEPACK', 'EMS', 'AAD_PREMIUM'),
+        @('SPE_E5', 'EMS'),
+        @('ENTERPRISEPACK', 'DEFENDER_SUITE_FLW'),
+        @('M365_F1', 'WIN10_PRO_ENT_SUB', 'M365_SECURITY_COMPLIANCE_FOR_FLW'),
+        # suites with a standalone Windows licence (the 215 stand-down class)
+        @('ENTERPRISEPACK', 'WIN10_PRO_ENT_SUB'),
+        @('SPE_E3', 'WIN10_PRO_ENT_SUB'),
+        @('WIN10_PRO_ENT_SUB'),
+        @('WIN10_VDA_E3'),
+        @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB'),
+        @('SPE_E5', 'WIN10_VDA_E5'),
+        @('STANDARDPACK', 'WIN10_PRO_ENT_SUB'),
+        @('O365_BUSINESS_ESSENTIALS', 'WIN10_PRO_ENT_SUB'),
+        @('SPB', 'WIN10_PRO_ENT_SUB'),
+        @('SPE_E3', 'VISIOCLIENT'),
+        @('ENTERPRISEPACK', 'VISIOCLIENT'),
+        @('Microsoft_Teams_EEA_New'),
+        @('Microsoft_Teams_EEA_New', 'WIN10_PRO_ENT_SUB'),
+        @('Microsoft_Teams_Enterprise_New'),
+        @('MIDSIZEPACK'),
+        @('MIDSIZEPACK', 'WIN10_PRO_ENT_SUB'),
+        @('LITEPACK'),
+        @('LITEPACK_P2'),
+        @('STANDARDWOFFPACK'),
+        @('STANDARDWOFFPACK', 'WIN10_PRO_ENT_SUB'),
+        @('ENTERPRISEWITHSCAL'),
+        @('SPE_E3_RPA1'),
+        @('ENTERPRISEPACK', 'Microsoft_Teams_EEA_New'),
+        @('M365_F1'),
+        @('M365_F1', 'WIN10_PRO_ENT_SUB'),
+        @('Microsoft_365_F1_EEA_(no_Teams)'),
+        @('OFFICESUBSCRIPTION'),
+        @('OFFICESUBSCRIPTION', 'WIN10_PRO_ENT_SUB'),
+        @('O365_BUSINESS'),
+        @('EXCHANGESTANDARD', 'WIN10_PRO_ENT_SUB'),
+        @('EXCHANGEDESKLESS', 'WIN10_PRO_ENT_SUB'),
+        @('EXCHANGEENTERPRISE', 'WIN10_PRO_ENT_SUB'),
+        @('EXCHANGEARCHIVE_ADDON', 'WIN10_PRO_ENT_SUB'),
+        @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB', 'EXCHANGEARCHIVE_ADDON'),
+        @('DESKLESSPACK'),
+        @('SPE_F1'),
+        @('Microsoft_365_E3_EEA_(no_Teams)', 'WIN10_PRO_ENT_SUB'),
+        @('Office_365_E3_(no_Teams)', 'WIN10_PRO_ENT_SUB'),
+        @('Microsoft_365_E5_EEA_(no_Teams)', 'WIN10_VDA_E5'),
+        # an unknown suite, alone and beside a known one
+        @('ZZ_TOTALLY_UNKNOWN_SUITE', 'WIN10_PRO_ENT_SUB'),
+        @('ENTERPRISEPACK', 'ZZ_TOTALLY_UNKNOWN_SUITE'),
+        # single suites and the common pairs
+        @('SPE_E3'),
+        @('SPE_E5'),
+        @('ENTERPRISEPACK'),
+        @('STANDARDPACK'),
+        @('SPB'),
+        @('O365_BUSINESS_ESSENTIALS'),
+        @('ENTERPRISEPACK', 'EMS'),
+        @('EXCHANGEENTERPRISE'),
+        @('EXCHANGESTANDARD'),
+        @('EMS'),
+        @('EMS', 'WIN10_PRO_ENT_SUB'),
+        @('EMSPREMIUM'),
+        @('INTUNE_SUITE'),
+        @('POWERAPPS_PER_USER'),
+        @('IDENTITY_THREAT_PROTECTION'),
+        @('OFFICESUBSCRIPTION', 'SPE_E3'),
+        @('SPE_E3', 'Microsoft_Teams_EEA_New'),
+        @('EXCHANGEARCHIVE_ADDON'),
+        @('O365_BUSINESS_ESSENTIALS', 'OFFICESUBSCRIPTION'),
+        @('STANDARDPACK', 'OFFICESUBSCRIPTION'),
+        @('SPE_F5_SEC', 'WIN10_PRO_ENT_SUB'),
+        @('M365_F1', 'EMS'),
+        @('OFFICESUBSCRIPTION', 'EMS'),
+        @('WINDOWS_STORE', 'WIN10_PRO_ENT_SUB'),
+        @('ENTERPRISEPACK', 'WIN10_PRO_ENT_SUB', 'EXCHANGEARCHIVE_ADDON')
+    )
+
+    # -- removal-claim tags for the co-fire pass (lockstep with the matrix guard) --
+    RemovalTags = @(
+        'GUEST_REVIEW', 'SHARED_MAILBOX', 'SHARED_MBX_CANDIDATE', 'DISABLED_ACCOUNT',
+        'INACTIVE_HOLD', 'DISABLED_ACCOUNT_REVIEW', 'DISABLED_SHARED_MAILBOX', 'NEVER_SIGNED_IN', 'DORMANT',
+        'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NO_ACTIVITY', 'BACKGROUND_SYNC', 'EXO_SHELFWARE',
+        'TEAMS_STANDALONE_SHELFWARE'
+    )
+}
