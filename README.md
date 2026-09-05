@@ -488,12 +488,13 @@ Current: **v0.9.213** -- latest change below; the full history (218 entries) is 
   be a downstream effect of the change), and a check that threw on either copy (a comparison
   against a copy that threw is incomplete). A license price that moved shows up as a changed
   annual cost on every seat holding it, even where nothing books. The sweep's exit code
-  carries the verdict, so a script chaining it sees a failure. Three more conditions are
+  carries the verdict, so a script chaining it sees a failure. Four more conditions are
   listed for review: an assessment that moved downstream
   of a touched check, which the change must explain; a per-assessment breakdown that adds
-  up to more than the row it belongs to; and a license-removal claim newly booked beside
-  another figure on the same seat, listed in the form the repository's same-seat guard uses
-  to name such pairs. The report is produced by the person making the change and attached
+  up to more than the row it belongs to; a full-removal figure below the annual cost on a
+  check other than the guest review (a retained add-on is legitimate there); and a
+  license-removal claim newly booked beside another figure on the same seat, listed in the
+  form the repository's same-seat guard uses to name such pairs. The report is produced by the person making the change and attached
   to the change; it is not a reviewer's tool. Every seat in the grid is synthetic.
 - **The sweep reproduces the hand-built measurement it replaces.** Run on the two development
   copies that measurement was last taken on, the tool's figures match it seat for seat:

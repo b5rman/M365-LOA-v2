@@ -248,12 +248,14 @@ function Get-SweepRecPairing {
         $n = 0
         while ($B.Count -gt 0 -and $C.Count -gt 0) {
             $bestI = -1; $bestJ = -1; $bestFields = $null
-            for ($i = 0; $i -lt $B.Count -and $null -eq $bestFields -or ($null -ne $bestFields -and $bestFields.Count -gt 0 -and $i -lt $B.Count); $i++) {
+            for ($i = 0; $i -lt $B.Count; $i++) {
                 for ($j = 0; $j -lt $C.Count; $j++) {
                     $f = Get-SweepChangedFields -A $B[$i] -B $C[$j] -Tolerance $Tolerance
                     if ($null -eq $bestFields -or $f.Count -lt $bestFields.Count) { $bestI = $i; $bestJ = $j; $bestFields = $f }
                     if ($bestFields.Count -eq 0) { break }
                 }
+                # An exact twin cannot be beaten: stop searching for this baseline card.
+                if ($null -ne $bestFields -and $bestFields.Count -eq 0) { break }
             }
             $n++
             if ($bestFields.Count -gt 0) { $changed.Add([PSCustomObject]@{ key = "$tag#$n"; tag = $tag; fields = $bestFields; baseline = $B[$bestI]; candidate = $C[$bestJ] }) }

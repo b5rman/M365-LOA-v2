@@ -1053,18 +1053,20 @@ Describe 'Invoke-SeatSweep.ps1 -- the per-worker timeout is measured from each w
         [System.IO.File]::WriteAllText((Join-Path $mut 'scenarios\997-SweepHanger.ps1'), $hanger, [System.Text.Encoding]::ASCII)
         $sweep = Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1'
         $out = Join-Path $TestDrive 'hang-out'
-        $sw = [System.Diagnostics.Stopwatch]::StartNew()
         $err = $null
         try {
             & $sweep -BaselinePath $script:repoRoot -CandidatePath $mut -Families 'Enterprise' -PstnData $false -Shapes @('gMbx') -Stacks @('SPE_E3') `
                 -OutputDirectory $out -TimeoutSeconds 8 -PassThru | Out-Null
         } catch { $err = $_ }
-        $sw.Stop()
+        $ended = [DateTime]::UtcNow
         "$err" | Should -Match 'timed out'
-        # The baseline finishes in about 3 s; with the old wait the candidate got 8 more seconds
-        # from that point (about 11 s in all). Measured from its own start it dies at about 8 s.
-        $sw.Elapsed.TotalSeconds | Should -BeLessThan 10.5
-        $candidatePid = [int](Get-Content (Join-Path $out 'worker-candidate.pid') -Raw).Trim()
+        # Measured from the CANDIDATE's own start (its pid file is written as it is spawned), so
+        # the script's parse, imports and spawn time do not eat the margin. The baseline finishes
+        # in about 3 s; with the old wait the candidate got 8 more seconds from that point (about
+        # 11 s after its start). Measured from its own start it dies at 8 s plus the kill.
+        $pidFile = Get-Item (Join-Path $out 'worker-candidate.pid')
+        ($ended - $pidFile.LastWriteTimeUtc).TotalSeconds | Should -BeLessThan 10
+        $candidatePid = [int](Get-Content $pidFile.FullName -Raw).Trim()
         (Get-Process -Id $candidatePid -ErrorAction SilentlyContinue) | Should -BeNullOrEmpty
     }
 }
