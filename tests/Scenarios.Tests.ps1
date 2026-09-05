@@ -10620,15 +10620,15 @@ Describe '120-ExoRightSizing: org-wide retention licensing disclosure' {
         }
     }
 
-    It 'Positive: the card discloses the gap, demotes to Review, and does NOT move the savings figure' {
+    It 'Positive: the card discloses the gap without demoting or moving the savings figure' {
         $t = New-Rl120Tenant @(New-Rl120Policy 'Org-wide Exchange' $true 'Exchange')
         $rec = Get-Rl120Rec -Ctx (New-Rl120Ctx) -Tenant $t
         $rec.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually reach the priced downgrade branch'
         # Both sentences reach the card: the NOTE callout and its capitalised follow-on.
         $rec[0].Text | Should -Match '1 enabled Purview retention policy covering Exchange'
         $rec[0].Text | Should -Match 'Exchange Online Plan 2 and the Exchange Online Archiving add-on are'
-        $rec[0].Text | Should -Match 'Verify this mailbox does not rely on that retention coverage'
-        $rec[0].Confidence | Should -Be 'Review'
+        $rec[0].Text | Should -Match 'Verify this mailbox does not rely on Purview retention coverage'
+        $rec[0].Confidence | Should -Be 'Medium' -Because 'a licensing disclosure does not weaken the evidence for the saving (the PR #129 rule)'
         # THE MONEY PIN: a licensing disclosure must not reprice the seat.
         $rec[0].Savings | Should -Be $script:rl120Expected
         $script:rl120Expected | Should -BeGreaterThan 0 -Because 'a zero expectation would make the pin above vacuous'
@@ -10681,7 +10681,7 @@ Describe '120-ExoRightSizing: org-wide retention licensing disclosure' {
         $rec.Count | Should -BeGreaterThan 0
         $rec[0].Text | Should -Match 'could not be verified this run'   # the pre-existing hedge survives
         $rec[0].Text | Should -Match '1 enabled Purview retention policy covering Exchange'
-        $rec[0].Text | Should -Match 'Verify this mailbox does not rely on that retention coverage'
+        $rec[0].Text | Should -Match 'Verify this mailbox does not rely on Purview retention coverage'
         $rec[0].Savings | Should -Be 0
         $rec[0].Confidence | Should -Be 'Review'
 

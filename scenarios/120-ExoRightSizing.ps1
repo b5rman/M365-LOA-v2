@@ -152,9 +152,15 @@
                 # and its hold, but the seat is then unlicensed for a retention service it
                 # still benefits from unless the Archiving add-on is bought alongside Plan 1.
                 #
-                # This is a LICENSING disclosure, not a data-loss risk -- NO arm's Savings
-                # changes in any state; only wording, plus Confidence on the measured-positive
-                # arm. The helper's gate is LOCATION-SCOPED (enabled + Exchange workload), so a
+                # This is a LICENSING disclosure, not a data-loss risk -- NO arm's Savings OR
+                # Confidence changes in any state; wording only. The helper returns Demote, but
+                # this caller deliberately does not act on it: Confidence measures how well the
+                # SAVING is evidenced, and that is untouched here (the PR #129 rule -- a note
+                # changes what to conclude, not how well it is known). The audit also cannot see
+                # WHICH mailboxes a policy covers (ComplianceCollection selects Name/Mode/
+                # Enabled/Workload only), so demoting every Plan 2 seat on a narrowly-scoped
+                # policy would weaken real findings for an unresolvable question.
+                # The helper's gate is LOCATION-SCOPED (enabled + Exchange workload), so a
                 # Teams-only or SharePoint-only retention policy correctly says nothing here --
                 # those locations ARE licensed on Plan-1-class seats. See the docstring on
                 # Helpers.psm1's Get-ExoRetentionLicenseNote for the verbatim Learn quotes.
@@ -163,7 +169,6 @@
                 # sub-expression rather than inlined so the assessment-text ratchet keeps
                 # counting these two Text literals at their existing length.
                 $retentionInfo120 = Get-ExoRetentionLicenseNote -Tenant $tenant
-                if ($retentionInfo120.Demote) { $exoConfidence = 'Review' }
 
                 $rec = [Recommendation]::new()
                 # Single-claimant metadata (cubic PR #165): name the Plan 2 licence this

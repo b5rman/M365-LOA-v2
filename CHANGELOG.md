@@ -12,11 +12,13 @@ Pester test count the change was gated on. The current release is summarised in
   retention licensing gap.** When the tenant has an enabled Purview retention policy
   covering Exchange, the card notes that Exchange Online Plan 1 is not on Microsoft's
   license list for organization-wide retention policies -- Plan 2 and the Exchange Online
-  Archiving add-on are -- and the assessment drops to Review. When retention policies could
-  not be collected, the card says so and asks for a manual check rather than staying quiet,
-  because on many tenants that collection is not available to the audit at all and silence
-  there would drop the disclosure on exactly the runs that need it. **Teams-only or
-  SharePoint-only retention never triggers the note, and no savings figure changes
+  Archiving add-on are. The disclosure does not change the finding's confidence: the
+  evidence for the saving is unchanged, and the audit cannot see which mailboxes a
+  policy covers. When retention policies could not be collected, the card says so and
+  asks for a manual check rather than staying quiet, because on many tenants that
+  collection is not available to the audit at all and silence there would drop the
+  disclosure on exactly the runs that need it. **Teams-only or SharePoint-only
+  retention never triggers the note, and no savings figure or confidence value changes
   anywhere.**
 - **Why this is a licensing disclosure and not a data-loss warning.** Downgrading a
   retention-covered mailbox to Plan 1 keeps the mailbox, its contents and its hold; what it

@@ -4710,7 +4710,7 @@ Describe 'Get-ExoRetentionLicenseNote' {
         # renderer ejects exactly one sentence, and both dashboards split on
         # (?<=[.!?])\s+(?=[A-Z0-9]) with no /i, so a lowercase follow-on would silently glue
         # onto the previous bullet (the PR #107 class).
-        $r.Note | Should -Match 'are\. Verify this mailbox does not rely on that retention coverage'
+        $r.Note | Should -Match 'are\. Verify this mailbox does not rely on Purview retention coverage'
         $r.Note | Should -Match 'plan the Archiving add-on alongside Plan 1\.$'
     }
 

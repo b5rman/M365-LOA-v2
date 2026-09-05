@@ -854,8 +854,12 @@ function Get-ExoRetentionLicenseNote {
     # stranded inside the callout; and it must open with a CAPITAL ("Verify"), because both
     # dashboards split on (?<=[.!?])\s+(?=[A-Z0-9]) with no /i, so a lowercase follow-on
     # silently GLUES onto the previous bullet (the PR #107 class).
+    # It also NAMES ITS OWN SUBJECT rather than pointing back at the NOTE. formatRecBody
+    # renders plain bullets BEFORE callouts, so this sentence appears ABOVE the NOTE that
+    # would have introduced it: a back-reference dangled, the reader meeting "that retention
+    # coverage" a line before it was defined.
     $note = " NOTE: this tenant has $countPhrase covering Exchange, and Exchange Online Plan 1 is not on Microsoft's license list for organization-wide retention policies -- Exchange Online Plan 2 and the Exchange Online Archiving add-on are." +
-            " Verify this mailbox does not rely on that retention coverage before downgrading, or plan the Archiving add-on alongside Plan 1."
+            " Verify this mailbox does not rely on Purview retention coverage before downgrading, or plan the Archiving add-on alongside Plan 1."
     return @{ State = 'Positive'; Note = $note; Demote = $true }
 }
 
