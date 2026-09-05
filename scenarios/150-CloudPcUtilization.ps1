@@ -157,7 +157,7 @@
             # guard tested `-ne ''`, and PowerShell coerces the empty string to 0 for that
             # comparison, so `0 -ne ''` is FALSE: the whole proxy was DEAD for anyone who signed in
             # TODAY, and those seats fell through to the money block. That is live money -- it is
-            # why niek.smid (0 days) booked a full-cost reclaim while brandon.van.gijn (1 day) was
+            # why a same-day seat (0 days) booked a full-cost reclaim while a 1-day seat was
             # correctly silent. Same measured-zero-vs-unmeasured class this file is fixing, and the
             # correct idiom already sits at 215-WindowsLicenseWaste.ps1:50. Direction: this makes
             # the proxy STRICTER about suppressing, so it can only ever remove money, never add it.

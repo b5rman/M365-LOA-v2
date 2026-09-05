@@ -37,7 +37,7 @@
         $others = $ctx.DuplicateCandidateUpns
         # Admin/productivity account pairing (2026-07-16, real-tenant finding): a genuine
         # tenant pattern is a deliberate SEPARATE admin account for privileged work next to
-        # the person's normal productivity account (e.g. eralp/admeralp, frlen/admfrlen) --
+        # the person's normal productivity account (e.g. jane/admjane) --
         # exactly the separation 060-AdminReview recommends, not a duplicate to consolidate.
         # This scenario only ever sees ctx (the CURRENT account) -- it has no visibility into
         # the matched candidate's own IsAdmin flag (DuplicateCandidateUpns is UPN strings only)
