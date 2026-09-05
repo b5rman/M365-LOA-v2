@@ -384,7 +384,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 33 Pester test files, 7,383 tests
+tests/                                   # 33 Pester test files, 7,396 tests
   js/                                    # Node test suite for the two docx generators, 184 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
