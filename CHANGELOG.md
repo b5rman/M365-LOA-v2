@@ -13,8 +13,8 @@ Pester test count the change was gated on. The current release is summarised in
   blocker is the archive plus compliance add-on cost now names the Exchange Online
   Archiving add-on as an alternative to verify. Wording only; no figure, tier or
   confidence changes anywhere.
-- **Test coverage**: gated on 7489 passing tests, 0 failures and 1 skipped (the opt-in
-  Word path) across 34 Pester containers, measured against the 7486 on v0.9.215. The
+- **Test coverage**: gated on 7490 passing tests, 0 failures and 1 skipped (the opt-in
+  Word path) across 34 Pester containers, measured against the 7487 on v0.9.215. The
   three new tests: one confirms the netting-negated card names the add-on route together
   with its price, one confirms the same card with the add-on unpriced renders no euro
   figure, and one confirms the storage-blocked card never names the add-on route.
