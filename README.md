@@ -384,7 +384,13 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 33 Pester test files, 7,281 tests
+tools/
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 16,168 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
+  SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
+  SeatSweep.Compare.psm1                 # Its comparator and markdown summary
+  SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
+  Measure-AssessmentText.ps1             # Read-only measurement of assessment card length against the dashboards' sentence budget
+tests/                                   # 34 Pester test files, 7,329 tests
   js/                                    # Node test suite for the two docx generators, 184 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
@@ -459,8 +465,44 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.212** -- latest change below; the full history (217 entries) is in
+Current: **v0.9.213** -- latest change below; the full history (218 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
+
+### v0.9.213 -- Every change to a savings figure is measured across 16,168 synthetic seats before it ships
+
+- **A differential seat sweep is now part of the definition of done for any change that
+  decides a euro figure.** A new tool, Invoke-SeatSweep, runs the complete set of 165 checks
+  over a grid of 16,168 synthetic seats -- 86 license stacks, 47 account shapes (licensed
+  guests with and without a mailbox, with Conditional Access or Defender coverage, with a Mac
+  activation, dormant, never signed in, shared-mailbox and room accounts, and non-guest
+  controls), both tenant families, with and without telephony data -- on two copies of the
+  audit at once: the release being changed and the change itself. It then classifies every
+  difference: which rows book more or less and by how much, grouped by account shape and
+  license stack; which assessments appeared, disappeared or changed a figure, tier,
+  confidence, claimed license or wording, each attributed to the check that produces it; and
+  whether that check is one the change touched. Four conditions fail the sweep outright: a
+  row booking more than the account's annual cost, a whole-account guest figure that is not
+  the annual cost, an assessment that moved without its check being touched, and a check
+  that threw. Two more are listed for review: a per-assessment breakdown that adds up to more
+  than the row it belongs to, and a license-removal claim newly booked beside another figure
+  on the same seat, printed the way the repository's same-seat guard names such pairs. The
+  report is produced by the person making the change and attached to the change; it is not a
+  reviewer's tool. Every seat in the grid is synthetic.
+- **The sweep reproduces the hand-built measurement it replaces.** Run on the two development
+  copies that measurement was last taken on, the tool's figures match it seat for seat:
+  16,168 of 16,168 seats identical on row savings, tags, breakdown, tier and category, and
+  every one of the 40,990 and 38,610 individual assessments on the two sides.
+- **Its own tests prove it can see a change.** They sweep the same tree twice and require
+  zero differences, add a check to a copy of the release and require the sweep to report
+  exactly that addition on every seat, export a baseline straight from version control, and
+  keep the tool's list of removal-claim tags in lockstep with the same-seat guard so the two
+  can never drift.
+- **No assessment output moves**: no savings figure, tier, confidence or card text changes.
+  Everything in this release is tooling and tests.
+- **Test coverage**: gated on 7329 tests across 34 Pester containers, measured against the
+  7281 passing on the previous release. The 48 new tests: twenty-six on the comparator's
+  classification and its markdown summary, nine on the grid data file, and thirteen end to
+  end across four real sweeps.
 
 ### v0.9.212 -- Each license-removal assessment now records which licenses it claims
 
