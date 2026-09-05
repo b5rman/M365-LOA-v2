@@ -827,14 +827,16 @@ Describe 'Invoke-SeatSweep.ps1 -- a failing worker never leaves its sibling runn
     }
 }
 
-Describe 'Invoke-SeatSweep.ps1 -- paths with an apostrophe' {
-    It 'sweeps from an output directory whose path contains an apostrophe' {
+Describe 'Invoke-SeatSweep.ps1 -- paths with an apostrophe and a space' {
+    It 'sweeps from an output directory whose path contains an apostrophe and a space' {
+        # The space is the Start-Process case: -ArgumentList does not quote an element that
+        # contains one, so an unquoted wrapper path splits into two arguments.
         $sweep = Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1'
-        $out = Join-Path (Join-Path $TestDrive "o'brien") 'out'
+        $out = Join-Path (Join-Path $TestDrive "o'brien co") 'out'
         $d = & $sweep -BaselinePath $script:repoRoot -CandidatePath $script:repoRoot -Families 'Enterprise' -PstnData $false `
             -Shapes @('gMbx') -Stacks @('SPE_E3') -OutputDirectory $out -PassThru
         $d.seatsCompared | Should -Be 1
-        (Get-Content (Join-Path $out 'wrapper-candidate.ps1') -Raw) | Should -Match "o''brien" -Because 'the single-quoted literal must double the apostrophe'
+        (Get-Content (Join-Path $out 'wrapper-candidate.ps1') -Raw) | Should -Match "o''brien co" -Because 'the single-quoted literal must double the apostrophe'
     }
 }
 
@@ -1068,5 +1070,29 @@ Describe 'Invoke-SeatSweep.ps1 -- the per-worker timeout is measured from each w
         ($ended - $pidFile.LastWriteTimeUtc).TotalSeconds | Should -BeLessThan 10
         $candidatePid = [int](Get-Content $pidFile.FullName -Raw).Trim()
         (Get-Process -Id $candidatePid -ErrorAction SilentlyContinue) | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Invoke-SeatSweep.ps1 -- a grid without RemovalTags is refused' {
+    It 'throws naming RemovalTags before any worker starts (an EMPTY list silently disabled the co-fire pass; an absent key already threw under strict mode)' {
+        $gridText = @'
+@{
+    Families = @('Enterprise'); PstnData = @($false)
+    Base = @{ UPN = 'testuser@contoso.com'; IsLicensed = $true; IsAccountEnabled = $true; SignInDataLoaded = $true
+              LastSignIn = '2025-01-01'; DaysSinceSignIn = 200; CaPolicies = ''; RiskPolicies = ''; MdoPolicyCoverage = '' }
+    Tenant = @{ AvailableData = @('SignInData'); ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true }
+    TenantWithPstn = @{ PstnCallProfile = @{ 'testuser@contoso.com' = @{ Total = 0 } } }
+    Traits = @{ dormant = @{ IsDormant = $true } }
+    Shapes = @{ dormantOnly = @('dormant') }
+    Stacks = @( @('SPE_E3') )
+    RemovalTags = @()
+}
+'@
+        $gridPath = Join-Path $TestDrive 'no-removal-tags.psd1'
+        [System.IO.File]::WriteAllText($gridPath, $gridText, [System.Text.Encoding]::ASCII)
+        $sweep = Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1'
+        $out = Join-Path $TestDrive 'no-removal-tags-out'
+        { & $sweep -BaselinePath $script:repoRoot -CandidatePath $script:repoRoot -GridPath $gridPath -OutputDirectory $out } | Should -Throw -ExpectedMessage '*RemovalTags*'
+        Test-Path (Join-Path $out 'job-baseline.json') | Should -BeFalse -Because 'the grid is rejected before the jobs are written'
     }
 }

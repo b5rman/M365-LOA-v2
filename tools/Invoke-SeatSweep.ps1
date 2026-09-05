@@ -138,7 +138,11 @@ Test-SweepTree -Path $baselineRoot -What 'Baseline'
 if (-not $CandidateLabel) { $CandidateLabel = Split-Path -Leaf $candidateRoot }
 
 $grid = Import-PowerShellDataFile -Path $gridFull
-$removalTags = @($grid.RemovalTags)
+# Unmeasured is not zero: a grid without removal tags would make the co-fire pass look for
+# nothing and report "0 new pairs" as if it had checked. Refuse it.
+$removalTags = @()
+if ($grid.ContainsKey('RemovalTags')) { $removalTags = @($grid.RemovalTags | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }) }
+if ($removalTags.Count -eq 0) { throw "The grid $gridFull declares no RemovalTags; the co-fire claim pass would silently report nothing (keep the list in lockstep with the matrix guard's `$ssmRemovalTags)" }
 
 # -- one job, one wrapper, one child per tree --
 function New-SweepJob {
@@ -174,7 +178,9 @@ function New-SweepJob {
 function Start-SweepJob {
     param($Job)
     $Job.Started = [DateTime]::UtcNow
-    $Job.Process = Start-Process -FilePath 'pwsh' -ArgumentList @('-NoProfile', '-NonInteractive', '-File', $Job.Wrapper) `
+    # -ArgumentList joins the elements with spaces and quotes none of them: a wrapper path with
+    # a space (any output directory under a path with one) is quoted here or it splits.
+    $Job.Process = Start-Process -FilePath 'pwsh' -ArgumentList @('-NoProfile', '-NonInteractive', '-File', "`"$($Job.Wrapper)`"") `
         -RedirectStandardOutput $Job.Log -RedirectStandardError $Job.ErrLog -PassThru -NoNewWindow
     [System.IO.File]::WriteAllText($Job.PidFile, "$($Job.Process.Id)", $utf8NoBom)
     Write-Host "[$($Job.Label)] worker started (pid $($Job.Process.Id)) on $($Job.Root)"

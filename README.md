@@ -390,7 +390,7 @@ tools/
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
   Measure-AssessmentText.ps1             # Read-only measurement of assessment card length against the dashboards' sentence budget
-tests/                                   # 34 Pester test files, 7,486 tests
+tests/                                   # 34 Pester test files, 7,487 tests
   js/                                    # Node test suite for the two docx generators, 184 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
@@ -507,10 +507,10 @@ Current: **v0.9.214** -- latest change below; the full history (219 entries) is 
   can never drift.
 - **No assessment output moves**: no savings figure, tier, confidence or card text changes.
   Everything in this release is tooling and tests.
-- **Test coverage**: gated on 7486 tests across 34 Pester containers, measured against the
-  7411 passing on the previous release. The 75 new tests: forty-five on the comparator's
-  classification and its markdown summary, ten on the grid data file, and twenty end to
-  end across ten real sweeps.
+- **Test coverage**: gated on 7487 tests across 34 Pester containers, measured against the
+  7411 passing on the previous release. The 76 new tests: forty-five on the comparator's
+  classification and its markdown summary, ten on the grid data file, and twenty-one end
+  to end across ten real sweeps.
 
 ### v0.9.213 -- Bundle consolidation is not offered beside an assessment that replaces the whole stack
 
