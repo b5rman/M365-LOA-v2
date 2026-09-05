@@ -63,22 +63,40 @@
         # bundles Exchange, so the mailbox never loses its licence) and 16 on Windows-only
         # stacks that hold no mailbox plan at all. Both booked 41.16 against an 83.16 licence.
         #
-        # THAT IS FIXED IN THIS SAME RELEASE (125:195-290 prices the leg only where the
-        # replaced stack may grant a mailbox, and skips the compliance legs entirely where the
-        # catalogue determines the stack supplies none of the account's needs). After the fix
-        # the 16 Windows-only seats book 83.16 from 125's whole-account arm -- with or without
-        # a policy in scope, which is what the round-5 review added -- and the 28 book
+        # THAT IS FIXED IN THIS SAME RELEASE. 125 now prices the Exchange leg only where a
+        # licence on the seat may grant the mailbox AND the licences this card hands back are
+        # among them, and it selects its ARM from the whole account rather than from the
+        # residual -- so a seat with no dependency the removal would create books the account,
+        # not a leftover. After the fix the 16 Windows-only seats book 83.16 from that
+        # whole-account arm -- with or without a policy in scope -- and the 28 book
         # 93.48 + 83.16 = 176.64 with 090's swap beside them.
         #
-        # WHAT THE STAND-DOWN STILL COSTS, re-measured after the round-5 review rather than
-        # asserted: 38 stack/shape combinations (152 seats) on the same sweep still stand this
-        # card down behind a SMALLER 125 figure, two fewer than before. Every one of them holds
-        # a co-held licence that really does supply the mailbox 125's replacement leg prices --
-        # an Exchange Kiosk, Plan 1 or Plan 2, the Archiving add-on, or a suite the catalogue
-        # cannot classify, which keeps its leg for the same reason -- so the smaller of two
-        # REAL alternatives is what remains booked, which is 232's convention rather than a
-        # defect. The seats this round removed from that list are the Windows-only ones, where
-        # nothing supplied anything and the replacement stack was two unrelated products.
+        # WHAT THE STAND-DOWN STILL COSTS, re-measured on the round-6 head over the 11,352-seat
+        # adversarial sweep (a wider grid than the 6,864 above, so the counts are not comparable
+        # to it -- only to the same sweep on the pre-fix head, where the figure was 612 seats /
+        # 153 combos). It is now 544 seats across 136 stack/shape combinations, and they are two
+        # populations rather than one:
+        #
+        #   * 476 seats / 119 combos where 125's figure really is the smaller of two REAL
+        #     alternatives. Each holds a co-held licence that supplies the mailbox 125's
+        #     replacement leg prices -- an Exchange Kiosk, Plan 1 or Plan 2, the Archiving
+        #     add-on, or a suite the catalogue cannot classify, which keeps its leg for the same
+        #     reason unknown keeps every other one. That is 232's smaller-of-two-alternatives
+        #     convention, not a defect, and the count is unchanged by this round.
+        #
+        #   * 68 seats / 17 combos where 125 prices an Entra ID P1 or MDO P1 leg instead, all on
+        #     standalone-Exchange-plus-Windows stacks with no mailbox and a policy in scope.
+        #     There the whole-account shortcut is held off by its determinacy term: a standalone
+        #     Exchange plan is a DETERMINED mailbox provider, so the licences being handed back
+        #     are not all determined to supply nothing, and the replacement stack stays priced.
+        #     The term is deliberately coarse in that direction -- it asks the catalogue's one
+        #     three-state mailbox question rather than a per-capability one -- and coarse the
+        #     conservative way: it keeps a leg, which LOWERS the booked figure. Closing it needs
+        #     a determinacy answer per capability, which is a catalogue question rather than a
+        #     gap in this logic.
+        #
+        # The seats this round removed from that list are the ones where nothing supplied
+        # anything: 136 no-leg seats before, 68 after.
         #
         # SAVINGS-AWARE, and genuinely LIVE here -- unlike 185's copy of the same term, which
         # is landmine-only. 125's not-cheaper arm books 0 under this very tag whenever the

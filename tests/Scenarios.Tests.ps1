@@ -40246,16 +40246,22 @@ Describe 'Batch B wave 3 (BF-101) -- a guest''s alt-stack figure nets out licenc
         $guest[0].Savings | Should -Be $script:b3wGuestAnnual
     }
 
-    It 'ROUTING: a CLAIMED seat with no alt stack takes the NETTED arm, never the Tier-1 supersede' {
-        # The same fixture with a prior claim on it. Before the review round on PR #255 this
-        # landed on the covered-outright arm above and booked the UN-NETTED 632.04 at Tier 1,
-        # where the largest Tier-1 figure REPLACES the row's Tier-2 sum -- so on a seat whose
-        # suite another card had already claimed, that overstatement became the row's whole
-        # figure. Measured on the real chain it was 414.12 against a 090 swap that had booked
-        # 330.96 of the same stack and left a cheaper twin on the seat.
+    It 'ROUTING: a CLAIMED seat with no WHOLE-VIEW dependency takes the Tier-1 whole-account arm' {
+        # REBASELINED in the round-6 review, and the arithmetic is the point.
         #
-        # The arm is now gated on $priorClaimedCost -eq 0, so a claimed seat routes here
-        # instead: Tier 2, the residual, and the claim disclosed.
+        # The round-4 rule selected the arm from the RESIDUAL view, so this seat was routed to
+        # the netted arm at the residual's value the moment any card stamped a claim: 632.04 -
+        # 104.40 = 527.64 at Tier 2. But the seat has no whole-view dependency at all -- no
+        # mailbox, and its only Conditional Access policy is answered by the tenant B2B guest
+        # entitlement -- so there is no leg to price and nothing to buy in exchange. That makes
+        # the card a removal, and its figure the account cost.
+        #
+        # Booking 632.04 beside a Tier-2 claim does not double-count: Tier 1 REPLACES the row's
+        # Tier<=2 sum rather than adding to it, so the prior claim is absorbed by the replace,
+        # and the account cost is the correct ceiling. Master books the same 632.04 here.
+        #
+        # MUTANT: restore `-and $priorClaimedCost -eq 0` on the covered-outright arm, or select
+        # the arm from the residual view, and this books 527.64 at Tier 2.
         $c = New-B3wGuestCtx
         $c.MailboxType = 'None'
         $c.MatchedScopedCaPolicy = $true; $c.CaPolicies = 'Policy A'
@@ -40263,17 +40269,20 @@ Describe 'Batch B wave 3 (BF-101) -- a guest''s alt-stack figure nets out licenc
         $results = Invoke-Scenarios -Scenarios @((New-B2wClaim 'INACTIVE_ADDON' 'VISIOCLIENT'), $script:b3w101S125) -Context $c -TenantContext $t
         $guest = @($results | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
         $guest.Count | Should -Be 1
-        $guest[0].Tier | Should -Be 2 -Because 'a netted figure at Tier 1 would supersede the very card it netted'
-        $guest[0].Savings | Should -Be ([math]::Round($script:b3wGuestAnnual - $script:b3wVisioAnnual, 2))
-        $guest[0].Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'VISIOCLIENT')))
-        $guest[0].Text | Should -Match 'book the same euros twice'
-        # No replacement stack, so the card names the residual licence rather than a swap.
-        $guest[0].Text | Should -Match 'can be removed outright rather than replaced'
+        $guest[0].Tier | Should -Be 1 -Because 'no whole-view dependency means a removal, not a swap'
+        $guest[0].Savings | Should -Be $script:b3wGuestAnnual
+        $guest[0].Savings | Should -Not -Be ([math]::Round($script:b3wGuestAnnual - $script:b3wVisioAnnual, 2)) `
+            -Because 'the residual figure is what the round-4 rule booked here, and it is not this arm'
+        # The whole-account arm does not NET, so no netting disclosure renders -- the Tier-1
+        # replace has already absorbed the prior claim -- and there is no residual licence to
+        # name, only the account.
+        $guest[0].Text | Should -Not -Match 'book the same euros twice'
+        $guest[0].Text | Should -Not -Match 'can be removed outright rather than replaced'
         $guest[0].Text | Should -Not -Match 'review whether replacing with'
-        # UNSTAMPED: the netted arm leaves a licence on the seat, and 185/215/256 stand down
-        # on this tag rather than on a SKU stamp.
-        ($null -ne $guest[0].Metadata -and $guest[0].Metadata.ContainsKey('FlaggedSkus')) |
-            Should -BeFalse -Because 'only the whole-stack arms stamp'
+        # STAMPED: the whole-account arm claims the whole paid stack (the Tier-1 stamping
+        # convention at OutputWriter's override).
+        ([string[]]$guest[0].Metadata['FlaggedSkus']) | Should -Contain 'SPE_E3'
+        ([string[]]$guest[0].Metadata['FlaggedSkus']) | Should -Contain 'VISIOCLIENT'
     }
 }
 
@@ -70523,6 +70532,21 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                     # the same seat. Ordering comes from the DEFINITION, never the rec (R4).
                     $defPri = & $script:ssmDefPriorityOf $MoneyRec.Tag
                     if (($null -ne $defPri) -and ([int]$defPri -lt 125) -and $GuestDisclosed) { return $true }
+                    # ROUND 6: the WHOLE-ACCOUNT arm needs no netting disclosure, because it does
+                    # not net -- and the reason it does not have to is arithmetic rather than
+                    # judgement. A Tier-1 rec REPLACES the row's Tier<=2 sum with the largest
+                    # Tier-1 figure (OutputWriter, the D5 rule), so a card booking the whole
+                    # account cannot SUM with anything beside it: the prior claim is absorbed by
+                    # the replace and the row lands on the account cost, never above it. Before
+                    # the round-6 arm rule a claimed seat always reached the netted arm instead
+                    # (the round-4 `-or $priorClaimedCost -gt 0` route), so this clause had no
+                    # seats and the disclosure test alone carried every pair.
+                    #
+                    # The premise -- that a Tier-1 GUEST_REVIEW is always the whole account -- is
+                    # not asserted here: the sweep below checks it on every seat it visits
+                    # ($grWholeCostBad), so a future arm that booked a PART of the stack at Tier 1
+                    # would fail there rather than being quietly excused here.
+                    if ([int]$ClaimRec.Tier -eq 1) { return $true }
                 } else {
                     return $true
                 }
@@ -70824,6 +70848,23 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                     $ctx.EmailTotal = 340; $ctx.HasAnyActivity = $true
                     $ctx.CaPolicies = 'Baseline MFA policy'
                 }
+                # ---- LANE E round 6: the MAILBOX-LESS guest in CA scope, which is the shape this
+                # guard could not build at all. New-SsmCtx sets MailboxType to UserMailbox for every
+                # seat and no guest arm overrode it, so 125-GuestReview never once took a branch that
+                # depends on the account having no mailbox -- and those are exactly the branches the
+                # whole-view arm rule decides. On the round-5 head this shape produced 64 offenders
+                # (GUEST_REVIEW booked beside TEAMS_UNBUNDLING / DUPLICATE / INACTIVE_ADDON and the
+                # rest), because the arm was selected from the residual and the card came out at a
+                # Tier-2 residual figure that then SUMMED with its neighbour. With the arm selected
+                # from the whole view it books the account at Tier 1, which REPLACES the sum, and the
+                # offender list is empty again. No allow-list entry: the pairs are closed, not excused.
+                'guestNoMbxCa' {
+                    $ctx.IsGuest = $true; $ctx.UserType = 'Guest'; $ctx.IsGuestWithLicense = $true
+                    $ctx.MailboxType = 'None'; $ctx.MailboxLocation = 'None'
+                    $ctx.MailboxSizeMB = 0; $ctx.HasExchangeEntitlement = $false
+                    $ctx.CaPolicies = 'Baseline MFA policy'
+                    $ctx.EmailSend = 0; $ctx.EmailReceive = 0; $ctx.EmailRead = 0; $ctx.EmailTotal = 0
+                }
             }
             return $ctx
         }
@@ -70884,9 +70925,12 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             'guestDormant', 'guestNever', 'guestSharedmbx',
             # LANE E round 2: the email-only guest, with and without CA in scope. See the
             # shape arms for why they are built on the no-Teams-entitlement axis.
-            'guestEmailOnly', 'guestEmailOnlyCa')
+            'guestEmailOnly', 'guestEmailOnlyCa',
+            # LANE E round 6: the mailbox-less guest in CA scope -- the axis no shape held.
+            'guestNoMbxCa')
         $recTotal = 0
         $offenders = [System.Collections.Generic.List[string]]::new()
+        $grWholeCostBad = [System.Collections.Generic.List[string]]::new()
         # LANE B round 1 non-vacuity: the extension must not pass by silence. Each new shape
         # and the new stack has to produce at least one BOOKED rec somewhere in the sweep,
         # or it is guarding a seat the scenarios never assess.
@@ -70898,7 +70942,7 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         $newShapeBooked = @{}
         foreach ($ns in @('guestDormant', 'guestNever', 'guestSharedmbx',
                           'desktop', 'desktopMacOnly', 'sharedmbxMdoMacOnly', 'guestNoTeamsMacOnly',
-                          'guestEmailOnly', 'guestEmailOnlyCa')) { $newShapeBooked[$ns] = 0 }
+                          'guestEmailOnly', 'guestEmailOnlyCa', 'guestNoMbxCa')) { $newShapeBooked[$ns] = 0 }
         # And the same, per STACK, for the a-la-carte trio this round admitted: a stack that
         # books nothing anywhere would extend the sweep's reach by nothing, and the BUNDLE
         # entry in $ssmKnownDowngradeTags below would then be dead classification. The BUNDLE
@@ -71015,6 +71059,16 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                         $money = @($recs | Where-Object { $_.Savings -gt 0 })
                         $gr = @($recs | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
                         $grDisclosed = ($gr.Count -gt 0 -and $gr[0].Text -match 'The figure above excludes')
+                        # ROUND 6: the premise behind the Tier-1 excusal in $ssmIsAllowedPair, checked
+                        # on every seat rather than asserted once. A Tier-1 guest card is the
+                        # whole-account arm, so its figure is the account cost; a Tier-1 card booking
+                        # a PART of the stack would be summable and must not be excused.
+                        foreach ($g1 in $gr) {
+                            if ([int]$g1.Tier -eq 1 -and $g1.Savings -gt 0 -and
+                                [math]::Abs([decimal]$g1.Savings - [decimal]$ctx.AnnualCost) -gt 0.005) {
+                                $grWholeCostBad.Add("$fam/pstn=$withPstn/$shape/$($st -join '+'): Tier-1 GUEST_REVIEW $($g1.Savings) on a $($ctx.AnnualCost) account")
+                            }
+                        }
                         foreach ($a in $claims) {
                             foreach ($b in $money) {
                                 if ([object]::ReferenceEquals($a, $b)) { continue }
@@ -71124,6 +71178,8 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             -Because 'the noactArchive shape must produce a Savings-0 hatch-carrying card, or the hatch disjunct in the claims filter is never exercised'
         $claimHatch['NO_ACTIVITY'] | Should -BeGreaterThan 0 -Because 'and the hatch column must show it'
         $recTotal | Should -BeGreaterThan 100 -Because 'a floor on volume as well, so a sweep that somehow produced the tags but almost nothing else still fails'
+        ($grWholeCostBad -join "`n") | Should -BeNullOrEmpty `
+            -Because 'a Tier-1 guest card that books less than the account is not the whole-account arm, and the Tier-1 excusal in $ssmIsAllowedPair must not cover it'
         ($offenders -join "`n") | Should -BeNullOrEmpty -Because 'a removal claim beside any other booked card on one seat is two incompatible actions for one licence, unless the two name disjoint licences'
     }
 
@@ -74134,8 +74190,9 @@ Describe '125 prices a replacement mailbox plan only when the replaced licences 
 Describe '125 round-5 review -- an undetermined licence keeps its replacement plan, and a claimed seat keeps its finding' {
     <#
     Round 4 gated the Exchange leg on Test-SkuKnown, so the escape only fired for spellings
-    the catalogue has never seen -- and 558 of the 659 it DOES name carry neither an
-    ExchangeTier nor a bundle row, several of them real mailbox-bearing products. Those lost
+    the catalogue has never seen -- and 558 of the 659 spellings it names or prices (557 of
+    the 658 it names) carry neither an ExchangeTier nor a bundle row, several of them real
+    mailbox-bearing products. Those lost
     the leg and the figure rose on an ABSENCE of evidence. Round 4 also gated the Tier-1
     whole-account arm on `$priorClaimedCost -eq 0`, which deleted the guest finding outright
     the moment any earlier card stamped a claim -- a swap included.
@@ -74301,27 +74358,42 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
     }
 
     Context 'R5-7 -- a Tier-2 swap by another card is not "already covered"' {
-        It 'THE CRITICAL: a fully claimed no-mailbox seat returns to the Tier-1 whole-account arm (mutant: restore `-and $priorClaimedCost -eq 0` and this books 0)' {
-            # The chain the round-4 gate deleted: 090 swaps the suite for its no-Teams twin and
-            # books a delta; 125's whole-account removal is a separate, larger finding. Tier 1
-            # REPLACES the row's Tier-2 sum, so the row is the account's own cost, never a sum.
+        It 'THE NEGATIVE RESIDUAL: a fully claimed seat WITH a whole-view leg books 0, and the row is the swap alone -- the figure master books' {
+            # REBASELINED in the round-6 review, and it is the round-5 gain being GIVEN BACK.
+            #
+            # The whole-view rule reads this seat honestly: Office 365 E3 carries no Entra ID P1,
+            # so the Conditional Access policy in scope IS a real dependency of the account, and
+            # the card is a swap rather than a removal. 090 has claimed the entire paid stack, so
+            # the residual is 0 and the netted figure is 0 -- master's own BF-101 behaviour, and
+            # the honest one: there is nothing left of this account for a second card to book.
+            #
+            # The per-need shortcut cannot rescue it either, and that is deliberate: with every
+            # priced licence claimed there is no priced licence left whose classification could
+            # make the raise safe, and an empty set is not evidence.
+            #
+            # MUTANT: drop the `$guestPricedReplacedDeterminedNo125` term from the shortcut and
+            # this books 330.96 at Tier 1.
             $ctx = New-R5Ctx -Skus ([string[]]@('ENTERPRISEPACK')) -NoMailbox -Ca
             $ctx.AnnualCost | Should -Be ([decimal]330.96)
+            ($ctx.Capabilities['EntraIdTier'] -in @('P1', 'P2')) | Should -BeFalse `
+                -Because 'non-vacuity: the whole-view CA leg is live only because nothing here carries Entra ID P1'
             $recs = @(Invoke-Scenarios -Scenarios @($script:r5s090, $script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
             $tu = @($recs | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
-            $tu.Count | Should -Be 1 -Because 'non-vacuity: the claim must really exist for the gate to have bitten'
-            $tu[0].Tier | Should -Be 2 -Because 'and it must be a SWAP, which is the distinction under test'
+            $tu.Count | Should -Be 1 -Because 'non-vacuity: the claim must really exist'
+            $tu[0].Tier | Should -Be 2 -Because 'and it must be a SWAP -- a Tier-1 prior is a different rule'
             ([string[]]$tu[0].Metadata['FlaggedSkus']) | Should -Contain 'ENTERPRISEPACK'
             $g = Get-R5Guest $recs
             $g.Count | Should -Be 1
-            $g[0].Tier | Should -Be 1
-            $g[0].Savings | Should -Be $ctx.AnnualCost
-            ([string[]]$g[0].Metadata['FlaggedSkus']) | Should -Contain 'ENTERPRISEPACK'
-            $g[0].Text | Should -Not -Match 'already covered by separate assessments'
+            $g[0].Tier | Should -Be 2
+            $g[0].Savings | Should -Be ([decimal]0)
+            $g[0].Text | Should -Match 'already covered by separate assessments of their own'
+            ($null -ne $g[0].Metadata -and $g[0].Metadata.ContainsKey('FlaggedSkus')) | Should -BeFalse `
+                -Because 'a card that books nothing claims nothing'
             $row = Build-UserRow -Context $ctx -Recommendations $recs `
                         -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $script:r5Inv
-            [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $ctx.AnnualCost `
-                -Because 'the Tier-1 figure REPLACES the Tier-2 sum, so the row is the account cost and never more'
+            [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $tu[0].Savings `
+                -Because 'the row is the 090 swap alone, which is what master books here'
+            [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]93.48)
         }
 
         It 'CONTROL: when the prior is a Tier-1 REMOVAL the card still books 0 -- the same action is not a second finding' {
@@ -74495,19 +74567,282 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             # Reproduced with a duplicated SkuList entry: AnnualCost counts the licence twice
             # while the claim dedupes it once, so the residual is positive with nothing left to
             # name. The round-4 guard fell back to a list that is itself empty.
-            # -NoMailbox -Ca is what reaches the fork: with the whole paid stack claimed the
-            # replaced set is empty, so the Exchange leg is kept (the positive-evidence rule)
-            # and only a CA dependency with the legs already off by the claim leaves an EMPTY
-            # replacement stack beside a positive residual.
-            $ctx = New-R5Ctx -Skus ([string[]]@('SPE_E3', 'SPE_E3')) -NoMailbox -Ca
-            $ctx.AnnualCost | Should -Be ([decimal]952.08) -Because 'non-vacuity: the duplicate really is counted twice'
-            $recs = @(Invoke-Scenarios -Scenarios @((New-B2wClaim 'DUPLICATE' 'SPE_E3' 100), $script:r5s125) `
+            #
+            # THE SUITE CHANGED IN THE ROUND-6 REVIEW, and the reason is the arm rule rather than
+            # the sentence. The fork lives inside the NETTED arm, which is now reached only when
+            # the WHOLE view finds a real dependency. Microsoft 365 E3 carries Entra ID P1, so a
+            # CA policy in scope is not a dependency of that seat at all and it takes the
+            # whole-account arm; Office 365 E3 carries none, so the CA leg is live, the claim
+            # suppresses its pricing, and the fork is reached with an empty replacement stack.
+            $ctx = New-R5Ctx -Skus ([string[]]@('ENTERPRISEPACK', 'ENTERPRISEPACK')) -NoMailbox -Ca
+            $ctx.AnnualCost | Should -Be ([decimal]661.92) -Because 'non-vacuity: the duplicate really is counted twice'
+            ($ctx.Capabilities['EntraIdTier'] -in @('P1', 'P2')) | Should -BeFalse `
+                -Because 'non-vacuity: the whole-view CA leg is what routes this seat to the netted arm'
+            $recs = @(Invoke-Scenarios -Scenarios @((New-B2wClaim 'DUPLICATE' 'ENTERPRISEPACK' 100), $script:r5s125) `
                             -Context $ctx -TenantContext (New-R5Tenant))
             $g = Get-R5Guest $recs
             $g.Count | Should -Be 1
+            $g[0].Tier | Should -Be 2
             $g[0].Text | Should -Not -Match 'supplied by , so'
             $g[0].Text | Should -Match 'supplied by the licenses left on it'
-            $g[0].Savings | Should -Be ([math]::Round(952.08 - 476.04, 2)) -Because 'the money is unaffected; only the subject of the sentence changes'
+            $g[0].Savings | Should -Be ([math]::Round(661.92 - 330.96, 2)) -Because 'the money is unaffected; only the subject of the sentence changes'
+        }
+    }
+    Context 'ROUND 6 -- the arm is selected from the WHOLE view, the prices from the residual' {
+        <#
+        Round 4 selected the arm from the RESIDUAL view. A seat with no residual-view
+        dependency was therefore routed to the netted arm at the residual's value, where
+        the account itself was removable outright -- and the netted figure then SUMMED
+        with the prior card that had claimed the rest of the stack, instead of being
+        superseded by a Tier-1 removal. Round 6 splits the two questions: the WHOLE view
+        (what does the account depend on) picks the arm; the RESIDUAL view (what do the
+        licences this card hands back supply) still prices the netted figure.
+
+        Every It below names the mutant that kills it.
+        #>
+        It 'HIGH-2: a no-mailbox CA guest whose suite a swap has claimed books the WHOLE account, not the residual' {
+            # Microsoft 365 E3 carries Entra ID P1, so the Conditional Access policy in
+            # scope is answered by the seat and there is no whole-view leg to price at all.
+            # 090 claims the suite for a no-Teams swap; the Windows licence is the residual.
+            # Round 5 booked that residual (83.16) and the row came out at 122.04 -- on an
+            # account whose own removal is worth 559.20, which is what master books.
+            #
+            # MUTANT: select the arm from the residual view (route on $altParts /
+            # $priorClaimedCost as round 4 did) and this books 83.16 at Tier 2.
+            $ctx = New-R5Ctx -Skus ([string[]]@('SPE_E3', 'WIN10_PRO_ENT_SUB')) -NoMailbox -Ca
+            $ctx.AnnualCost | Should -Be ([decimal]559.20)
+            $ctx.Capabilities['EntraIdTier'] | Should -BeExactly 'P1' `
+                -Because 'non-vacuity: the CA need is answered by the stack, so the whole view finds no leg'
+            $recs = @(Invoke-Scenarios -Scenarios @($script:r5s090, $script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
+            $tu = @($recs | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
+            $tu.Count | Should -Be 1 -Because 'non-vacuity: the partial claim must really exist'
+            ([string[]]$tu[0].Metadata['FlaggedSkus']) | Should -Contain 'SPE_E3'
+            $g = Get-R5Guest $recs
+            $g.Count | Should -Be 1
+            $g[0].Tier | Should -Be 1
+            $g[0].Savings | Should -Be ([decimal]559.20)
+            $g[0].Savings | Should -Not -Be $script:r5Win `
+                -Because 'the residual is what round 4 booked here, and the residual is not the arm'
+            $row = Build-UserRow -Context $ctx -Recommendations $recs `
+                        -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $script:r5Inv
+            [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]559.20) `
+                -Because 'the Tier-1 figure REPLACES the Tier-2 sum, so the row is the account cost'
+        }
+
+        It 'ROUTE A CONTROL: a MAILBOX guest with the same claim keeps the netted no-stack fork at 83.16, row 176.64' {
+            # The mirror of the It above, and the reason the arm rule reads the WHOLE stack
+            # for the mailbox axis: Office 365 E3 DOES carry the mailbox, so the account has
+            # a real Exchange dependency and this is a swap. The claim then removes the only
+            # licence that could have supplied it, so the residual buys nothing and the fork
+            # renders instead -- 83.16 at Tier 2, which SUMS with the swap to 176.64.
+            #
+            # MUTANT: read the mailbox axis from the REPLACED set instead of the whole paid
+            # stack and the shortcut fires here, booking 414.12 at Tier 1.
+            $ctx = New-R5Ctx -Skus ([string[]]@('ENTERPRISEPACK', 'WIN10_PRO_ENT_SUB'))
+            $ctx.AnnualCost | Should -Be ([decimal]414.12)
+            (Get-SkuMailboxGrant -Sku 'ENTERPRISEPACK' -SkuData $script:minimalSkuData) | Should -BeExactly 'Yes'
+            (Get-SkuMailboxGrant -Sku 'WIN10_PRO_ENT_SUB' -SkuData $script:minimalSkuData) | Should -BeExactly 'No'
+            $recs = @(Invoke-Scenarios -Scenarios @($script:r5s090, $script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
+            $g = Get-R5Guest $recs
+            $g.Count | Should -Be 1
+            $g[0].Tier | Should -Be 2
+            $g[0].Savings | Should -Be $script:r5Win
+            $g[0].Text | Should -Match 'can be removed outright rather than replaced'
+            $g[0].Text | Should -Not -Match 'Exchange Online Plan 1' -Because 'the residual grants no mailbox, so no replacement is priced'
+            $row = Build-UserRow -Context $ctx -Recommendations $recs `
+                        -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $script:r5Inv
+            [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]176.64)
+        }
+
+        It 'THE WHOLE-VIEW MAILBOX TERM: a claimed seat whose paid stack cannot license the mailbox owes no replacement' {
+            # The other half of the mailbox axis, and the seat that separates the two views of
+            # it. Microsoft 365 F1 is a calendar-only licence, so nothing on this account licenses
+            # the mailbox it has -- but 090 claims that licence for a no-Teams swap, which empties
+            # the REPLACED set, and an empty set says nothing at all. Read from the replaced side
+            # the card therefore priced a 42.00 Exchange Online Plan 1 replacement against a 32.76
+            # licence, went negative, and booked nothing; the row was the swap alone at 5.52.
+            #
+            # Read from the whole account the answer is plain: no licence here carries the mailbox,
+            # so no removal here can leave it unlicensed and there is nothing to replace. The
+            # account is removable whole at 32.76.
+            #
+            # MUTANT: drop the $wholeStackMayGrantMailbox125 term from the Exchange leg and this
+            # books nothing (272 seats move on the adversarial sweep).
+            $ctx = New-R5Ctx -Skus ([string[]]@('M365_F1'))
+            $ctx.AnnualCost | Should -Be ([decimal]32.76)
+            (Get-SkuMailboxGrant -Sku 'M365_F1' -SkuData $script:minimalSkuData) | Should -BeExactly 'No' `
+                -Because 'non-vacuity: the whole paid stack really is a determined no'
+            $ctx.MailboxType | Should -BeExactly 'UserMailbox' -Because 'and the account really does have a mailbox'
+            $recs = @(Invoke-Scenarios -Scenarios @($script:r5s090, $script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
+            $tu = @($recs | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
+            $tu.Count | Should -Be 1 -Because 'non-vacuity: the claim that empties the replaced set must really exist'
+            ([string[]]$tu[0].Metadata['FlaggedSkus']) | Should -Contain 'M365_F1'
+            $g = Get-R5Guest $recs
+            $g.Count | Should -Be 1
+            $g[0].Tier | Should -Be 1
+            $g[0].Savings | Should -Be ([decimal]32.76)
+            $g[0].Text | Should -Not -Match 'Exchange Online Plan 1'
+            $g[0].Text | Should -Match 'The dependencies detected on this account \(a mailbox\) are not supplied by the licenses held on it'
+            $row = Build-UserRow -Context $ctx -Recommendations $recs `
+                        -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $script:r5Inv
+            [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]32.76)
+        }
+
+        It 'R6-3: an UNPRICED unclassifiable suite beside a determined Windows licence takes the shortcut, and 215 loses nothing' {
+            # The per-need defect. This account has ONE need -- a Conditional Access policy
+            # -- and nothing on the seat carries Entra ID P1, so the need is unsupplied on
+            # its own axis. Round 5 asked one question of the whole stack and AND-ed a
+            # mailbox-determinacy term onto it, and the EEA suite is undetermined for
+            # MAILBOXES -- an axis this account does not use -- so the shortcut was vetoed
+            # and the card proposed replacing a Windows OS subscription with Entra ID P1 at
+            # 6.24/yr. Because 215 stands down on any booked GUEST_REVIEW, the row fell to
+            # 6.24 where master reached 83.16 through 215.
+            #
+            # MUTANT: restore the whole-stack determinacy AND (drop the per-need split) and
+            # this books 6.24.
+            $ctx = New-R5Ctx -Skus ([string[]]@('Microsoft_365_E3_EEA_(no_Teams)', 'WIN10_PRO_ENT_SUB')) -NoMailbox -Ca
+            $ctx.AnnualCost | Should -Be $script:r5Win `
+                -Because 'non-vacuity: the EEA spelling is unpriced, so the Windows licence carries the whole figure'
+            (Get-SkuMailboxGrant -Sku 'Microsoft_365_E3_EEA_(no_Teams)' -SkuData $script:minimalSkuData) |
+                Should -BeExactly 'Unknown' -Because 'and it is the undetermined spelling that used to veto'
+            ($ctx.Capabilities['EntraIdTier'] -in @('P1', 'P2')) | Should -BeFalse `
+                -Because 'and nothing on the seat answers the CA need'
+            $recs = @(Invoke-Scenarios -Scenarios @($script:r5s125, $script:r5s215) -Context $ctx -TenantContext (New-R5Tenant))
+            $g = Get-R5Guest $recs
+            $g.Count | Should -Be 1
+            $g[0].Tier | Should -Be 1
+            $g[0].Savings | Should -Be $script:r5Win
+            $g[0].Text | Should -Not -Match 'Entra ID P1 \('
+            @($recs | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }).Count | Should -Be 0 `
+                -Because '215 stands down on a booked guest review, and here that costs the report nothing'
+            $row = Build-UserRow -Context $ctx -Recommendations $recs `
+                        -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $script:r5Inv
+            [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $script:r5Win `
+                -Because 'the row is back at the figure master booked through 215'
+        }
+
+        It 'R6-3 CONTROL: the SAME seat WITH a mailbox keeps master model -- the undetermined suite may be what licenses it' {
+            # The mailbox axis IS in play here, and its answer is Unknown, so the need may
+            # well be supplied by the licence being handed back. The shortcut must not fire,
+            # the legs stay priced, and the card is byte-for-byte the one master renders.
+            $ctx = New-R5Ctx -Skus ([string[]]@('Microsoft_365_E3_EEA_(no_Teams)', 'WIN10_PRO_ENT_SUB')) -Ca
+            $g = Get-R5Guest (Invoke-Scenarios -Scenarios @($script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
+            $g.Count | Should -Be 1
+            $g[0].Tier | Should -Be 2
+            $g[0].Savings | Should -Be ([decimal]0) -Because 'Entra ID P1 76.92 + Exchange Online Plan 1 42.00 exceeds the 83.16 licence'
+            $g[0].Text | Should -Match 'A lower-cost alternative may exist'
+        }
+
+        It 'R6-3 CONTROL: a PRICED unclassifiable suite keeps its swap -- unknown never raises a figure' {
+            # The parked R5-3/R5-11 decision, restated as a control on the round-6 rule. The
+            # determinacy term is not dropped, only scoped to the licences that carry the
+            # figure: here the unclassifiable suite IS the figure, so the shortcut stays off
+            # and the swap stands.
+            #
+            # MUTANT: drop $guestPricedReplacedDeterminedNo125 and this books 276.00.
+            $ctx = New-R5Ctx -Skus ([string[]]@('ENTERPRISEWITHSCAL')) -NoMailbox -Ca
+            $ctx.AnnualCost | Should -Be ([decimal]276.00)
+            (Get-SkuMonthlyPrice -Sku 'ENTERPRISEWITHSCAL') | Should -BeGreaterThan 0 `
+                -Because 'non-vacuity: it is the PRICED-and-undetermined case that the term protects'
+            $g = Get-R5Guest (Invoke-Scenarios -Scenarios @($script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
+            $g[0].Tier | Should -Be 2
+            $g[0].Savings | Should -Be ([decimal]199.08)
+            $g[0].Text | Should -Match 'Entra ID P1 \('
+        }
+
+        It 'R6-1: a claim-route whole-account seat states reading (1), never reading (3)' {
+            # The seam R6-1 found. The coverage sentence used to select the "not supplied by
+            # these licences" reading only when the shortcut flag was set, but the arm is
+            # also reached by the whole view finding no leg -- so a seat with a genuinely
+            # unsupplied need could fall through and tell the reader the dependency
+            # "appears to be covered", on a row where 110-ComplianceGaps prices that very
+            # gap. The list of unsupplied needs is now the gate.
+            #
+            # MUTANT: select the arm from the residual view, or restore
+            # `-or $priorClaimedCost -gt 0` on the netted arm, and this seat leaves the
+            # whole-account arm altogether. (The selector conjunct itself is falsified by the
+            # both-halves It further down, where the shortcut does NOT fire -- here it does,
+            # so this It pins the SENTENCE on the claim route rather than the gate.)
+            $ctx = New-R5Ctx -Skus ([string[]]@('ENTERPRISEPACK', 'WIN10_PRO_ENT_SUB')) -NoMailbox -Ca
+            ($ctx.Capabilities['EntraIdTier'] -in @('P1', 'P2')) | Should -BeFalse `
+                -Because 'non-vacuity: nothing on the seat supplies the CA need'
+            $recs = @(Invoke-Scenarios -Scenarios @($script:r5s090, $script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
+            $g = Get-R5Guest $recs
+            $g.Count | Should -Be 1
+            $g[0].Tier | Should -Be 1
+            $g[0].Savings | Should -Be ([decimal]414.12)
+            $g[0].Text | Should -Match 'are not supplied by the licenses held on it'
+            $g[0].Text | Should -Match 'separate purchase rather than a replacement'
+            $g[0].Text | Should -Match 'costed by the licensing-compliance assessment'
+            $g[0].Text | Should -Not -Match 'appear to be covered without this license' `
+                -Because 'reading (3) on a seat whose gap the compliance lane prices is the defect'
+        }
+
+        It 'R6-1: the MDO half states the requirement here, because the compliance lane excludes guests' {
+            # 110:152 ends `-and -not $ctx.IsGuest`, so a guest MDO gap is never costed
+            # there. Referring the reader to it would point at a figure that will not exist;
+            # the CA half legitimately does refer, because 110:129 does reach guests.
+            #
+            # MUTANT: make the referral unconditional and the MDO sentence disappears.
+            $ctx = New-R5Ctx -Skus ([string[]]@('OFFICESUBSCRIPTION')) -NoMailbox -Ca -Mdo
+            ($ctx.Capabilities['EntraIdTier'] -in @('P1', 'P2')) | Should -BeFalse
+            (($ctx.Capabilities['MdoP1'] -eq $true) -or ($ctx.Capabilities['MdoP2'] -eq $true)) | Should -BeFalse `
+                -Because 'non-vacuity: both needs must really be unsupplied for both halves to render'
+            $g = Get-R5Guest (Invoke-Scenarios -Scenarios @($script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
+            $g.Count | Should -Be 1
+            $g[0].Text | Should -Match 'Conditional Access policy scope; Defender for Office 365 policy scope'
+            $g[0].Text | Should -Match 'The Entra ID P1 that Conditional Access scope requires is costed by'
+            $g[0].Text | Should -Match 'requires MDO P1, which the compliance assessment does not price for guest accounts'
+        }
+
+        It 'R6-5 HIGH-1: a seat needing BOTH a mailbox and Defender, with neither supplied, names both' {
+            # BOTH needs are unsupplied here, so the card must name both. It is the
+            # unsupplied-needs LIST that the sentence is built from, and each entry is its own
+            # term.
+            #
+            # MUTANT: drop the Defender entry from $guestUnsuppliedParts125 and the card names
+            # the mailbox alone.
+            $ctx = New-R5Ctx -Skus ([string[]]@('M365_F1')) -Mdo
+            (Get-SkuMailboxGrant -Sku 'M365_F1' -SkuData $script:minimalSkuData) | Should -BeExactly 'No' `
+                -Because 'non-vacuity: Microsoft 365 F1 is CalendarOnly, so it licenses no mailbox'
+            (($ctx.Capabilities['MdoP1'] -eq $true) -or ($ctx.Capabilities['MdoP2'] -eq $true)) | Should -BeFalse
+            $ctx.MailboxType | Should -BeExactly 'UserMailbox' -Because 'and the account really does have one'
+            $g = Get-R5Guest (Invoke-Scenarios -Scenarios @($script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
+            $g.Count | Should -Be 1
+            $g[0].Tier | Should -Be 1
+            $g[0].Savings | Should -Be $ctx.AnnualCost
+            $g[0].Text | Should -Match 'a mailbox; Defender for Office 365 policy scope'
+            $g[0].Text | Should -Not -Match 'Exchange Online Plan 1' -Because 'no licence here supplies the mailbox, so none is replaced'
+        }
+
+        It 'R6-5 HIGH-1: and when the stack answers one of two, the supplied half is named beside the unsupplied one' {
+            # The both-halves render. The mailbox is unsupplied (Microsoft 365 F1 is
+            # CalendarOnly) while the Conditional Access policy IS answered from inside the
+            # licence being handed back, so the card states each fact in its own sentence.
+            $ctx = New-R5Ctx -Skus ([string[]]@('M365_F1')) -Ca
+            $ctx.Capabilities['EntraIdTier'] | Should -BeExactly 'P1' `
+                -Because 'non-vacuity: the CA need really is answered by the licence being removed'
+            $g = Get-R5Guest (Invoke-Scenarios -Scenarios @($script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
+            $g.Count | Should -Be 1
+            $g[0].Text | Should -Match 'The dependencies detected on this account \(a mailbox\) are not supplied by the licenses held on it\.'
+            $g[0].Text | Should -Match 'The rest of the detected coverage comes from the current license itself'
+            $g[0].Text | Should -Match 'would still have to carry Entra ID P1'
+            $g[0].Text | Should -Not -Match 'a cost the licensing-compliance assessment of this account states separately' `
+                -Because 'the account HOLDS that capability, so 110 raises no gap for it and states no cost'
+        }
+
+        It 'THE CENSUS this file reasons with, on both bases (658 named / 659 named-or-priced)' {
+            # R6-4. The two review passes counted different populations and both were right;
+            # the basis travels with the number wherever it appears.
+            $named = @(($script:minimalSkuData.FriendlyNames.Keys)) | Sort-Object -Unique
+            $union = @(@($script:minimalSkuData.FriendlyNames.Keys) + @($script:minimalSkuData.MonthlyPrices.Keys)) | Sort-Object -Unique
+            $named.Count | Should -Be 658
+            $union.Count | Should -Be 659
+            $c = @{ Yes = 0; No = 0; Unknown = 0 }
+            foreach ($s in $union) { $c[(Get-SkuMailboxGrant -Sku $s -SkuData $script:minimalSkuData)]++ }
+            $c['Yes'] | Should -Be 70
+            $c['No'] | Should -Be 31
+            $c['Unknown'] | Should -Be 558
         }
     }
 }

@@ -4250,12 +4250,13 @@ function Get-SkuMailboxGrant {
         replacement Exchange Online plan for the mailbox the licences it proposes to hand
         back were supplying. There the boolean is not enough, because the leg LOWERS a booked
         figure -- so a determined "no mailbox" must drop it while an UNDETERMINED answer must
-        keep it. Test-SkuGrantsMailbox's $false conflates the two: 558 of the 659 catalogued
-        spellings carry neither an ExchangeTier nor a suiteIncludes row of their own, and real
-        mailbox-bearing products sit among them (Office 365 E2/E4, Microsoft 365 E3 Unattended,
-        the two standalone Teams SKUs that each bundle an Exchange Online Kiosk mailbox, and
-        every GOV/GCC/DoD/EDU/HUB suite spelling). Reading those as a determined negative
-        raised a saving on an ABSENCE of evidence.
+        keep it. Test-SkuGrantsMailbox's $false conflates the two: 558 of the 659 spellings the
+        catalogue names or prices carry neither an ExchangeTier nor a suiteIncludes row of their
+        own -- 557 of the 658 it names, the one spelling in the wider basis being priced but
+        unnamed -- and real mailbox-bearing products sit among them (Office 365 E2/E4,
+        Microsoft 365 E3 Unattended, the two standalone Teams SKUs that each bundle an
+        Exchange Online Kiosk mailbox, and every GOV/GCC/DoD/EDU/HUB suite spelling).
+        Reading those as a determined negative raised a saving on an ABSENCE of evidence.
 
         THE RULES, in resolution order:
           'Yes'     -- Test-SkuGrantsMailbox says so: a capability profile whose ExchangeTier
@@ -4280,6 +4281,13 @@ function Get-SkuMailboxGrant {
         rule). A caller that wants the opposite posture -- "is there a mailbox to protect or
         warn about" -- wants Test-SkuGrantsMailbox, whose default is mailbox-ASSUMED for
         exactly that reason.
+
+        SERVICE-PLAN STATE IS NOT READ. This answers what a SKU grants, from the catalogue
+        alone -- UserDisabledPlansMap never reaches it. A suite whose only Exchange plan has
+        been disabled for a user therefore still reads 'Yes' and keeps the consumer's
+        replacement leg alive, which UNDERSTATES that seat's saving. That is the same
+        direction the boolean twin and master already take, and the same direction 'Unknown'
+        takes above, so it is a known conservatism rather than a gap this function closes.
 
         No alias hop on the row leg, matching Test-SkuGrantsMailbox: a spelling that reaches
         it has no capability profile even after Get-PlanCapabilities' own hop, and
