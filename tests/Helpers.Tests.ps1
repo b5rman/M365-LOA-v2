@@ -2032,6 +2032,154 @@ Describe 'Test-SkuGrantsMailbox (BF-047a -- planCapabilities.ExchangeTier gets i
     }
 }
 
+Describe 'Get-SkuMailboxGrant (round-5 review -- the three-state twin the guest replacement plan needs)' {
+    <#
+    Test-SkuGrantsMailbox answers a different question ("is there a mailbox to protect") and
+    fails toward $true for exactly that reason. 125-GuestReview asks the opposite one -- "would
+    removing THESE licences leave the mailbox unlicensed" -- where the answer LOWERS a booked
+    figure, so an undetermined spelling must keep the replacement leg. The boolean cannot carry
+    that: 558 of the 659 spellings the catalogue names or prices read 'Unknown' here -- no
+    ExchangeTier, no bundle row of their own, no EXCHANGE partnumber prefix and not a standalone
+    Windows spelling (557 of the 658 it names -- the extra spelling is priced but unnamed; 576
+    lack a tier and a row, and the 18 of those that still resolve are the 13 EXCHANGE-prefixed
+    partnumbers and the 5 Windows spellings), and real mailbox-bearing products sit among them,
+    so its $false conflates a determined "no mailbox" with "the catalogue does not say". Every
+    It below is one rule.
+    #>
+    BeforeAll {
+        Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue | Out-Null
+        $script:gmgSkuData = & (Get-Module Helpers) { $script:SkuData }
+    }
+
+    It 'YES by capability profile -- and it is the SAME authority the boolean uses, not a second copy' {
+        Get-SkuMailboxGrant -Sku 'ENTERPRISEPACK' -SkuData $script:gmgSkuData | Should -BeExactly 'Yes'
+        (Get-PlanCapabilities 'ENTERPRISEPACK')['ExchangeTier'] |
+            Should -BeExactly 'Plan2' -Because 'non-vacuity: the profile really is what answers here'
+        Get-SkuMailboxGrant -Sku 'SPE_E3' -SkuData $script:gmgSkuData | Should -BeExactly 'Yes'
+    }
+
+    It 'YES by the partnumber being an Exchange plan itself' {
+        Get-SkuMailboxGrant -Sku 'EXCHANGESTANDARD' -SkuData $script:gmgSkuData | Should -BeExactly 'Yes'
+        $script:gmgSkuData.SuiteIncludes.ContainsKey('EXCHANGESTANDARD') |
+            Should -BeFalse -Because 'non-vacuity: this spelling has no bundle row, so only the prefix leg can answer it'
+    }
+
+    It 'NO by an enumerated bundle row that carries no Exchange plan' {
+        Get-SkuMailboxGrant -Sku 'EMS' -SkuData $script:gmgSkuData | Should -BeExactly 'No'
+        $script:gmgSkuData.SuiteIncludes.ContainsKey('EMS') |
+            Should -BeTrue -Because 'non-vacuity: the row must EXIST for its silence to be a determination'
+        @($script:gmgSkuData.SuiteIncludes['EMS'] | Where-Object { $_ -like 'EXCHANGE*' }).Count | Should -Be 0
+        $null -eq (Get-PlanCapabilities 'EMS') -or -not (Get-PlanCapabilities 'EMS').ContainsKey('ExchangeTier') |
+            Should -BeTrue -Because 'and no profile tier, or the row leg would not be what answers'
+    }
+
+    It 'NO by ExchangeTier CalendarOnly (BF-047a: Microsoft 365 F1 is calendar-only)' {
+        Get-SkuMailboxGrant -Sku 'M365_F1' -SkuData $script:gmgSkuData | Should -BeExactly 'No'
+        (Get-PlanCapabilities 'M365_F1')['ExchangeTier'] | Should -BeExactly 'CalendarOnly'
+    }
+
+    It 'NO by ExchangeTier None (an Apps-only subscription)' {
+        Get-SkuMailboxGrant -Sku 'OFFICESUBSCRIPTION' -SkuData $script:gmgSkuData | Should -BeExactly 'No'
+        (Get-PlanCapabilities 'OFFICESUBSCRIPTION')['ExchangeTier'] | Should -BeExactly 'None'
+        Get-SkuMailboxGrant -Sku 'O365_BUSINESS' -SkuData $script:gmgSkuData | Should -BeExactly 'No'
+    }
+
+    It 'NO by the Windows leg -- and that leg is the ONLY thing that determines it (killing mutant: drop the Get-WindowsStandaloneSkus term and this reads Unknown)' {
+        Get-SkuMailboxGrant -Sku 'WIN10_PRO_ENT_SUB' -SkuData $script:gmgSkuData | Should -BeExactly 'No'
+        # Non-vacuity, and the mutant that kills this It: an OS subscription has NEITHER a
+        # capability profile NOR a bundle row, so without the Windows term the other two legs
+        # answer nothing and the spelling reads 'Unknown' -- which keeps the replacement leg and
+        # restores the 41.16-against-83.16 figure this whole round exists to remove.
+        $null -eq (Get-PlanCapabilities 'WIN10_PRO_ENT_SUB') |
+            Should -BeTrue -Because 'no capability profile'
+        $script:gmgSkuData.SuiteIncludes.ContainsKey('WIN10_PRO_ENT_SUB') |
+            Should -BeFalse -Because 'and no bundle row'
+    }
+
+    It 'DRIFT GUARD -- every member of Get-WindowsStandaloneSkus reads No, so the list stays the single source of truth' {
+        $win = @(Get-WindowsStandaloneSkus)
+        $win.Count | Should -BeGreaterThan 0 -Because 'non-vacuity: an empty list would make this It vacuous'
+        foreach ($w in $win) {
+            Get-SkuMailboxGrant -Sku $w -SkuData $script:gmgSkuData |
+                Should -BeExactly 'No' -Because "$w is a Windows OS subscription and carries no mail plan"
+        }
+    }
+
+    It 'UNKNOWN -- the named-but-rowless suites that really do bundle a mailbox (R5-1/R5-9: this is the class that must KEEP the leg)' {
+        # Each of these is catalogued (so the round-4 Test-SkuKnown probe read it as known and
+        # dropped the leg) and each really does carry a mailbox: Office 365 E2/E4, the small-
+        # business packs, the Microsoft 365 E3 Unattended License, and both standalone Teams
+        # SKUs, which bundle an Exchange Online Kiosk mailbox (091:2-3, Learn-verified).
+        foreach ($s in @('STANDARDWOFFPACK', 'ENTERPRISEWITHSCAL', 'LITEPACK', 'LITEPACK_P2',
+                         'MIDSIZEPACK', 'SPE_E3_RPA1', 'Microsoft_Teams_EEA_New',
+                         'Microsoft_Teams_Enterprise_New')) {
+            (Test-SkuKnown $s) | Should -BeTrue -Because "non-vacuity: $s must be catalogued, or the round-4 probe would have kept its leg anyway"
+            Get-SkuMailboxGrant -Sku $s -SkuData $script:gmgSkuData |
+                Should -BeExactly 'Unknown' -Because "$s bundles a mailbox the catalogue does not enumerate; unknown must keep the leg"
+        }
+    }
+
+    It 'UNKNOWN -- the named-unpriced GOV/GCC/EDU/HUB spellings (paid, so inside AnnualCost, and equally undetermined)' {
+        foreach ($s in @('ENTERPRISEPACK_GOV', 'M365_G3_GOV', 'STANDARDWOFFPACK_FACULTY',
+                         'M365EDU_A3_STUUSEBNFT', 'Microsoft_365_E3', 'Microsoft_365_E5')) {
+            (Test-SkuKnown $s) | Should -BeTrue -Because "non-vacuity: $s is catalogued"
+            $script:gmgSkuData.FreeSkuSet.Contains($s) |
+                Should -BeFalse -Because "$s has no 0.00 price row, so it is PAID and its answer matters"
+            Get-SkuMailboxGrant -Sku $s -SkuData $script:gmgSkuData | Should -BeExactly 'Unknown'
+        }
+    }
+
+    It 'UNKNOWN -- an add-on with no ExchangeTier, and a spelling the catalogue has never seen' {
+        Get-SkuMailboxGrant -Sku 'AAD_PREMIUM'  -SkuData $script:gmgSkuData | Should -BeExactly 'Unknown'
+        Get-SkuMailboxGrant -Sku 'ATP_ENTERPRISE' -SkuData $script:gmgSkuData | Should -BeExactly 'Unknown'
+        (Test-SkuKnown 'ZZ_NOT_A_REAL_SKU_R5') | Should -BeFalse -Because 'non-vacuity: the synthetic spelling must be unknown to the catalogue'
+        Get-SkuMailboxGrant -Sku 'ZZ_NOT_A_REAL_SKU_R5' -SkuData $script:gmgSkuData | Should -BeExactly 'Unknown'
+    }
+
+    It 'THE THREE STATES ARE ALL POPULATED on the live catalogue, so no rule below is dead' {
+        $all = @($script:gmgSkuData.FriendlyNames.Keys) + @($script:gmgSkuData.MonthlyPrices.Keys) | Sort-Object -Unique
+        $census = @{ Yes = 0; No = 0; Unknown = 0 }
+        foreach ($s in $all) { $census[(Get-SkuMailboxGrant -Sku $s -SkuData $script:gmgSkuData)]++ }
+        $census['Yes']     | Should -BeGreaterThan 0
+        $census['No']      | Should -BeGreaterThan 0
+        $census['Unknown'] | Should -BeGreaterThan 0
+        ($census['Yes'] + $census['No'] + $census['Unknown']) | Should -Be $all.Count
+        # The 'No' state is the one that LOWERS a figure, so its size is worth stating: it is a
+        # small, determined set, not the 558-spelling silence the boolean returned.
+        $census['No'] | Should -BeLessThan 100 -Because 'a determined negative must stay rare and evidenced'
+    }
+
+    It 'A zero-width-polluted spelling still finds its own profile and row' {
+        Get-SkuMailboxGrant -Sku ("M365_F1" + [char]0x200B)  -SkuData $script:gmgSkuData | Should -BeExactly 'No'
+        Get-SkuMailboxGrant -Sku ("EMS" + [char]0xFEFF)      -SkuData $script:gmgSkuData | Should -BeExactly 'No'
+        Get-SkuMailboxGrant -Sku (" ENTERPRISEPACK ")        -SkuData $script:gmgSkuData | Should -BeExactly 'Yes'
+    }
+
+    It 'Falls back to the module-scope catalogue when -SkuData is omitted' {
+        Get-SkuMailboxGrant -Sku 'ENTERPRISEPACK'    | Should -BeExactly 'Yes'
+        Get-SkuMailboxGrant -Sku 'WIN10_PRO_ENT_SUB' | Should -BeExactly 'No'
+        Get-SkuMailboxGrant -Sku 'STANDARDWOFFPACK'  | Should -BeExactly 'Unknown'
+    }
+
+    It 'Null, empty and whitespace read Unknown without throwing -- the fail direction keeps the leg' {
+        { Get-SkuMailboxGrant -Sku $null -SkuData $script:gmgSkuData } | Should -Not -Throw
+        Get-SkuMailboxGrant -Sku $null -SkuData $script:gmgSkuData | Should -BeExactly 'Unknown'
+        Get-SkuMailboxGrant -Sku ''    -SkuData $script:gmgSkuData | Should -BeExactly 'Unknown'
+        Get-SkuMailboxGrant -Sku '   ' -SkuData $script:gmgSkuData | Should -BeExactly 'Unknown'
+    }
+
+    It 'PARAM METADATA -- $Sku is not a Mandatory [string], so a blank SkuList entry cannot kill an assessment' {
+        $p = (Get-Command Get-SkuMailboxGrant).Parameters['Sku']
+        @($p.Attributes | Where-Object { $_ -is [System.Management.Automation.ParameterAttribute] -and $_.Mandatory }).Count | Should -Be 0
+        @($p.Attributes | Where-Object { $_ -is [System.Management.Automation.AllowEmptyStringAttribute] }).Count | Should -BeGreaterThan 0
+        @($p.Attributes | Where-Object { $_ -is [System.Management.Automation.AllowNullAttribute] }).Count | Should -BeGreaterThan 0
+    }
+
+    It 'EXPORTED -- 125 imports Helpers as a module, so an unexported helper would be invisible inside Evaluate' {
+        (Get-Module Helpers).ExportedFunctions.Keys | Should -Contain 'Get-SkuMailboxGrant'
+    }
+}
+
 Describe 'Test-FullCostRemovalClaimed' {
     # Savings-aware contract (Task D2 fix): a prior rec under one of the four tags only
     # counts as a full-cost removal claim when it actually books Savings -gt 0. Tag

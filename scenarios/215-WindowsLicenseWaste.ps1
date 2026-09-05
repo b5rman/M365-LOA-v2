@@ -15,6 +15,113 @@
         # already removes the whole license stack.
         if (Test-DisabledForRemoval $priorResults) { return $null }
         if (Test-FullCostRemovalClaimed $priorResults) { return $null }
+        # Same-seat class (a) (2026-09-04, surfaced when 185-BundleConsolidation's stand-down
+        # on these two tags released this scenario on the very seats it targeted): 020's
+        # MDO-netted SHARED_MAILBOX arm and 125's netted GUEST_REVIEW arm each replace the
+        # WHOLE license stack (Tier 2, so OutputWriter SUMS them with this reclaim: 607.56 /
+        # 586.32 summed on a 545.16 a-la-carte trio, the row clamped to 545.16), and both
+        # producers' Tier-1 arms remove it outright. Every one of those arms takes the Windows
+        # license with it, so this partial reclaim is void beside them.
+        #
+        # TAG-LEVEL, not SKU-precise like the BUNDLE guard below, for two measured reasons.
+        # First, both netted arms are deliberately UNSTAMPED (they keep a license on the seat),
+        # so there is no stamp to compare a SKU against in the first place.
+        #
+        # Second -- and this is the half that needs stating, because 125 DOES net stamped
+        # claims out of its own residual and Get-PaidSkuStack (Helpers.psm1:3347) makes a
+        # whole-stack stamp name every priced licence a seat holds, this Windows one
+        # included: a NETTED 125 arm is still never a claim that leaves this reclaim live.
+        # (a) A PARTIAL pre-125 stamp can never take this licence out of 125's residual.
+        # No suite's suiteIncludes carries a standalone Windows partnumber at all --
+        # WIN10_PRO_ENT_SUB / WIN10_VDA_E5 / WIN10_VDA_E3 / E3_VDA_only / WIN_ENT_E5 score
+        # zero hits across all 80 rows, and the only 'WIN' token in ANY suiteIncludes row is
+        # WIN_DEF_ATP (Defender for Endpoint, not the OS). That is a claim about the BUNDLE
+        # rows only: the catalogue itself carries 23 WIN-matching friendly names, four of these
+        # five among them (E3_VDA_only carries no 'WIN'). And no pre-125 partial stamper names
+        # one either -- 070's claims come
+        # from suiteIncludes and skuCoverageAliases, neither of which holds a Windows
+        # spelling, and 085's shared $e5AddOns list carries WIN_DEF_ATP and no Windows OS SKU.
+        # (b) A WHOLE-ACCOUNT pre-125 stamp does name it, and cannot leave a claim behind
+        # either. Two mechanisms produce one beside 125: the Tier-1 removal arms of
+        # 020/030/040 stamp Get-PaidSkuStack, and 025-NonHumanPremium stamps every priced held
+        # licence by its own filter (025:303) -- 010's and 050's Tier-1 arms stamp the same
+        # stack but neither can reach a guest 125 assesses, since every 010 arm implies a
+        # disabled account and 125 returns on Test-DisabledForRemoval (125:13) while 050
+        # returns outright on IsGuest (050:38). Both name the whole stack, so 125:216's
+        # Max(0, AnnualCost - priorClaimedCost) residual is 0, its netted figure goes
+        # non-positive and the `-gt 0` filter below reads it as no claim. This scenario's
+        # finding survives such a seat on the earlier Test-FullCostRemovalClaimed guard's
+        # terms, or on the 025 term further down, not on this one's.
+        #
+        # WHERE THE SMALLER FIGURE CAME FROM, and why it is no longer the smaller one.
+        # Measured across the round-3 grid (6,864 seats; the round-8 grid is 16,168) on both trees: on 52 of them this scenario stands down
+        # behind a 125 figure that was smaller than its own 83.16, and 44 of those 52 were a
+        # DEFECT IN 125, not a cheaper alternative. Its replacement stack priced an Exchange
+        # Online Plan 1 leg (42.00/yr) off the mere existence of a mailbox, without asking
+        # whether the licences it proposed to remove were the ones supplying it: 28 seats on
+        # <suite>+Windows stacks where 090 SWAPS the suite for its no-Teams twin (which still
+        # bundles Exchange, so the mailbox never loses its licence) and 16 on Windows-only
+        # stacks that hold no mailbox plan at all. Both booked 41.16 against an 83.16 licence.
+        #
+        # THAT IS FIXED IN THIS SAME RELEASE. 125 now prices the Exchange leg only where a
+        # licence on the seat may grant the mailbox AND the licences this card hands back are
+        # among them, and it selects its ARM from the whole account rather than from the
+        # residual -- so a seat with no dependency the removal would create books the account,
+        # not a leftover. After the fix the 16 Windows-only seats book 83.16 from that
+        # whole-account arm -- with or without a policy in scope -- and the 28 book
+        # 93.48 + 83.16 = 176.64 with 090's swap beside them.
+        #
+        # ("round N" here = the PR #255 review rounds; the branch was squash-merged, so the per-round
+        # history is the PR #255 thread and CHANGELOG.md's v0.9.213 entry.)
+        #
+        # WHAT THE STAND-DOWN STILL COSTS, re-measured on the round-7 head over the 11,352-seat
+        # adversarial sweep. THE COUNT IS OF SWEEP SEATS, not of tenant users, and its rule is:
+        # the stack holds a standalone Windows licence, this scenario books nothing, and a booked
+        # GUEST_REVIEW figure is SMALLER than the Windows reclaim would be. It counts a seat
+        # whether or not this scenario's other gates would have let it book, which is the
+        # conservative direction. That grid is wider than the 6,864 above, so the counts are not
+        # comparable to it -- only to the same sweep on other heads: 612 seats / 153 combos on
+        # the round-5 head, 544 / 136 on the round-6 head, 1,328 / 332 on the head the PR
+        # review bot first reviewed, and 996 / 249 on master.
+        #
+        # It is now 464 seats across 116 stack/shape combinations, and they are ONE population
+        # rather than two: every one of them holds a co-held licence that supplies the mailbox
+        # 125's replacement leg prices -- an Exchange Kiosk, Plan 1 or Plan 2, the Archiving
+        # add-on, or a suite the catalogue cannot classify, which keeps its leg for the same
+        # reason unknown keeps every other one. That is 232's smaller-of-two-alternatives
+        # convention, not a defect.
+        #
+        # THE SECOND POPULATION IS GONE. On the round-6 head 68 of those seats were ones where
+        # 125 priced an Entra ID P1 or MDO P1 leg instead, all on standalone-Exchange-plus-Windows
+        # stacks with NO mailbox and a policy in scope: its whole-account shortcut was held off
+        # because a standalone Exchange plan is a DETERMINED mailbox provider, so the licences
+        # being handed back were not all determined to supply nothing -- an axis that account
+        # does not use. Round 7 scoped that term to accounts that HAVE a mailbox (an unclassified
+        # licence still vetoes either way), those seats take the whole-account arm, and this
+        # scenario now stands down behind a figure that is not smaller than its own. The
+        # remaining population also lost 12 seats / 3 combos where 125 no longer emits a card at
+        # all: on a guest shared mailbox whose licence 020-SharedMailbox has already booked, 125
+        # stands down to that owner.
+        #
+        # AND THE CLASS THAT DOES LAND BELOW THE PREVIOUS RELEASE, disclosed rather than left for
+        # the reader to find. Where a co-held licence genuinely supplies the mailbox -- a guest
+        # holding a standalone Exchange plan beside a Windows licence -- 125's figure is smaller
+        # than the Windows reclaim it stands in for (a Kiosk-plus-Windows seat books 61.92 where
+        # the Windows licence alone is 83.16), so the row reads LESS than the release before this
+        # one. The smaller figure is the one kept: 232's convention, applied here because the
+        # alternative is real rather than a defect. No retained run holds a standalone Windows
+        # licence at all, so no delivered report moves.
+        #
+        # SAVINGS-AWARE, and genuinely LIVE here -- unlike 185's copy of the same term, which
+        # is landmine-only. 125's not-cheaper arm books 0 under this very tag whenever the
+        # replacement stack costs more than the licence it replaces, so the `-gt 0` has a real
+        # discriminator and a real-chain control It runs one. 020's retain arms are NOT what
+        # makes it live: they emit SHARED_MAILBOX_RETAIN / SHARED_MAILBOX_HOLD, which this tag
+        # list never names, so the filter is not what protects them.
+        foreach ($wholeTag215 in @('SHARED_MAILBOX', 'GUEST_REVIEW')) {
+            if ($priorResults.ContainsKey($wholeTag215) -and
+                (@($priorResults[$wholeTag215] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
+        }
 
         # (185-BundleConsolidation's BUNDLE claim is deferred to further down, once this
         # scenario has resolved WHICH Windows licence it is talking about -- see BF-143 at
@@ -127,6 +234,25 @@
                 ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
         } else { @() }
         if ($bundleClaimedSkus215 -contains $winSku) { return $null }
+        # Same-seat class (a) again, and PRE-EXISTING on master rather than caused by 185's
+        # stand-down (measured on both trees, 2026-09-04): 025-NonHumanPremium fires on 020's
+        # determinate SHARED_MAILBOX_RETAIN arms (over 50 GB / active archive), books
+        # (whole-account MonthlyCost minus Exchange Online Plan 2) x 12, and stamps EVERY
+        # priced held licence (025:303, gated on its own booked figure) -- this Windows one
+        # among them, since its figure assumes the whole account is replaced. Measured on the
+        # a-la-carte trio: NON_HUMAN_PREMIUM 462.36 beside WINDOWS_WASTE 83.16, summed to
+        # 545.52 on a 545.16 stack.
+        #
+        # SKU-PRECISE, and LANDMINE-ONLY on this path -- said plainly rather than dressed up
+        # as a live discriminator (185:413-418's convention). 025 stamps EVERY priced held
+        # licence (025:303) and this scenario picks the DEAREST PRICED Windows spelling
+        # behind the $winCost -le 0 guard below, so whenever 025 books, its stamp NECESSARILY
+        # contains the pick: the SKU-precise form can never diverge from a tag-level one
+        # here, and its test reaches the divergence only with a synthetic VISIOCLIENT prior.
+        # It is kept for consistency with the BUNDLE guard directly above -- which IS live,
+        # because 185 prices three named licences rather than the account (BF-143) -- and as
+        # a landmine should 025's stamp ever narrow to the suite it actually names.
+        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('NON_HUMAN_PREMIUM') -Sku $winSku) { return $null }
         $winCost = [math]::Round((Get-SkuMonthlyPrice $winSku) * 12, 2)
         # Price guard for every arm below, including BOTH booked arms (the no-CPC arm and
         # E2's Business-only arm): an unpriced Windows pick never renders a zero-priced
