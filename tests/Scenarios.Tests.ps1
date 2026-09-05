@@ -3203,6 +3203,7 @@ Describe 'PR-1 -- 080 GUARD 1 archive wording: EOA add-on route named on the net
         $rec.Savings | Should -Be 0
         $rec.Confidence | Should -Be 'Review'
         $rec.Tier | Should -Be 2
+        $rec.Metadata.Count | Should -Be 0 -Because 'the wording-only arms stamp no Metadata -- an EOA-related Metadata write would be a behaviour change (review finding, PR #258)'
     }
 
     It 'T2: with EXCHANGEARCHIVE_ADDON unpriced, the alternative sentence renders with no euro glyph' {
@@ -3227,6 +3228,7 @@ Describe 'PR-1 -- 080 GUARD 1 archive wording: EOA add-on route named on the net
         # single space, exactly as it does when $eoaPriceClause080 is the empty string.
         $rec.Text | Should -Match ([regex]::Escape('the Exchange Online Archiving add-on can be added to it'))
         $rec.Text | Should -Not -Match ([regex]::Escape('add-on ('))
+        $rec.Metadata.Count | Should -Be 0 -Because 'the wording-only arms stamp no Metadata -- an EOA-related Metadata write would be a behaviour change (review finding, PR #258)'
     }
 
     It 'T3: the storage-grounds blocked arm never names the EOA route, and states "includes no archive natively"' {
@@ -3247,6 +3249,7 @@ Describe 'PR-1 -- 080 GUARD 1 archive wording: EOA add-on route named on the net
         $rec.Text | Should -Not -Match ([regex]::Escape('Exchange Online Archiving add-on'))
         $rec.Text | Should -Not -Match ([regex]::Escape('An alternative worth verifying'))
         $rec.Savings | Should -Be 0
+        $rec.Metadata.Count | Should -Be 0 -Because 'the wording-only arms stamp no Metadata -- an EOA-related Metadata write would be a behaviour change (review finding, PR #258)'
         $rec.Confidence | Should -Be 'Review'
         $rec.Tier | Should -Be 2
     }
