@@ -12,8 +12,8 @@ Chore: run-analysis comments across two scenario files and the scenario test sui
 describe their reference-run seats neutrally, including two test descriptions and one
 fixture value. No behaviour change; test behaviour and assertions are unchanged.
 
-- **Test coverage**: gated on 7486 passing tests, 0 failures and 1 skipped (the opt-in
-  Word path) across 34 Pester containers, unchanged from the 7486 on v0.9.214
+- **Test coverage**: gated on 7487 passing tests, 0 failures and 1 skipped (the opt-in
+  Word path) across 34 Pester containers, unchanged from the 7487 on v0.9.214
   (comment-only change).
 
 ### v0.9.214 -- Every change to a savings figure is measured across 16,168 synthetic seats before it ships
