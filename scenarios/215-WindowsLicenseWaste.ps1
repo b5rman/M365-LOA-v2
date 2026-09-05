@@ -71,32 +71,43 @@
         # whole-account arm -- with or without a policy in scope -- and the 28 book
         # 93.48 + 83.16 = 176.64 with 090's swap beside them.
         #
-        # WHAT THE STAND-DOWN STILL COSTS, re-measured on the round-6 head over the 11,352-seat
-        # adversarial sweep (a wider grid than the 6,864 above, so the counts are not comparable
-        # to it -- only to the same sweep on the pre-fix head, where the figure was 612 seats /
-        # 153 combos). It is now 544 seats across 136 stack/shape combinations, and they are two
-        # populations rather than one:
+        # WHAT THE STAND-DOWN STILL COSTS, re-measured on the round-7 head over the 11,352-seat
+        # adversarial sweep. THE COUNT IS OF SWEEP SEATS, not of tenant users, and its rule is:
+        # the stack holds a standalone Windows licence, this scenario books nothing, and a booked
+        # GUEST_REVIEW figure is SMALLER than the Windows reclaim would be. It counts a seat
+        # whether or not this scenario's other gates would have let it book, which is the
+        # conservative direction. That grid is wider than the 6,864 above, so the counts are not
+        # comparable to it -- only to the same sweep on other heads: 612 seats / 153 combos on
+        # the round-5 head (80a8e79), 544 / 136 on the round-6 head (9525bf6), 1,328 / 332 on
+        # aefff74, and 996 / 249 on master.
         #
-        #   * 476 seats / 119 combos where 125's figure really is the smaller of two REAL
-        #     alternatives. Each holds a co-held licence that supplies the mailbox 125's
-        #     replacement leg prices -- an Exchange Kiosk, Plan 1 or Plan 2, the Archiving
-        #     add-on, or a suite the catalogue cannot classify, which keeps its leg for the same
-        #     reason unknown keeps every other one. That is 232's smaller-of-two-alternatives
-        #     convention, not a defect, and the count is unchanged by this round.
+        # It is now 464 seats across 116 stack/shape combinations, and they are ONE population
+        # rather than two: every one of them holds a co-held licence that supplies the mailbox
+        # 125's replacement leg prices -- an Exchange Kiosk, Plan 1 or Plan 2, the Archiving
+        # add-on, or a suite the catalogue cannot classify, which keeps its leg for the same
+        # reason unknown keeps every other one. That is 232's smaller-of-two-alternatives
+        # convention, not a defect.
         #
-        #   * 68 seats / 17 combos where 125 prices an Entra ID P1 or MDO P1 leg instead, all on
-        #     standalone-Exchange-plus-Windows stacks with no mailbox and a policy in scope.
-        #     There the whole-account shortcut is held off by its determinacy term: a standalone
-        #     Exchange plan is a DETERMINED mailbox provider, so the licences being handed back
-        #     are not all determined to supply nothing, and the replacement stack stays priced.
-        #     The term is deliberately coarse in that direction -- it asks the catalogue's one
-        #     three-state mailbox question rather than a per-capability one -- and coarse the
-        #     conservative way: it keeps a leg, which LOWERS the booked figure. Closing it needs
-        #     a determinacy answer per capability, which is a catalogue question rather than a
-        #     gap in this logic.
+        # THE SECOND POPULATION IS GONE. On the round-6 head 68 of those seats were ones where
+        # 125 priced an Entra ID P1 or MDO P1 leg instead, all on standalone-Exchange-plus-Windows
+        # stacks with NO mailbox and a policy in scope: its whole-account shortcut was held off
+        # because a standalone Exchange plan is a DETERMINED mailbox provider, so the licences
+        # being handed back were not all determined to supply nothing -- an axis that account
+        # does not use. Round 7 scoped that term to accounts that HAVE a mailbox (an unclassified
+        # licence still vetoes either way), those seats take the whole-account arm, and this
+        # scenario now stands down behind a figure that is not smaller than its own. The
+        # remaining population also lost 12 seats / 3 combos where 125 no longer emits a card at
+        # all: on a guest shared mailbox whose licence 020-SharedMailbox has already booked, 125
+        # stands down to that owner.
         #
-        # The seats this round removed from that list are the ones where nothing supplied
-        # anything: 136 no-leg seats before, 68 after.
+        # AND THE CLASS THAT DOES LAND BELOW THE PREVIOUS RELEASE, disclosed rather than left for
+        # the reader to find. Where a co-held licence genuinely supplies the mailbox -- a guest
+        # holding a standalone Exchange plan beside a Windows licence -- 125's figure is smaller
+        # than the Windows reclaim it stands in for (a Kiosk-plus-Windows seat books 61.92 where
+        # the Windows licence alone is 83.16), so the row reads LESS than the release before this
+        # one. The smaller figure is the one kept: 232's convention, applied here because the
+        # alternative is real rather than a defect. No retained run holds a standalone Windows
+        # licence at all, so no delivered report moves.
         #
         # SAVINGS-AWARE, and genuinely LIVE here -- unlike 185's copy of the same term, which
         # is landmine-only. 125's not-cheaper arm books 0 under this very tag whenever the

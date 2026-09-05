@@ -11,6 +11,26 @@
         if (-not $ctx.IsLicensed) { return $null }
         # Defer to 010 when it claimed this account for license removal (not SHARED_MAILBOX_HOLD).
         if (Test-DisabledForRemoval $priorResults) { return $null }
+        # SHARED_MAILBOX (round-7 review): 020-SharedMailbox owns the mailbox seat and runs
+        # first, at Priority 20. Where it BOOKS -- its Tier-1 safe-removal arm, or its Tier-2
+        # arm that nets a standalone MDO P1 out of the same licence -- the question of what to
+        # do with that seat's licence is already priced, and a guest whole-account card beside
+        # it is a second figure for one action. Measured on a guest shared mailbox holding
+        # Microsoft 365 F1 in Defender scope: 020's netted 12.00 beside a Tier-1 32.76 on a
+        # 32.76 stack. 185-BundleConsolidation, 215-WindowsLicenseWaste and
+        # 256-ExoOnlyDowngrade already stand down on this tag for the same reason.
+        #
+        # SAVINGS-AWARE (the 190:43 idiom, the class-(a) rule), and the two ways a retained
+        # mailbox stays out of this stand-down are worth separating, because only one of them
+        # is what the filter does. 020's hold and retain arms emit DIFFERENT TAGS --
+        # SHARED_MAILBOX_HOLD and SHARED_MAILBOX_RETAIN, the DR-016 split, deliberately not
+        # named here -- so this test never sees them at all and the guest question stays live
+        # on those seats by construction. What the `-gt 0` filter is actually for is THIS
+        # tag's own zero: the MDO-netted arm books Max(0, AnnualCost - the add-on), which is
+        # exactly 0 on a mailbox whose whole cost the replacement add-on consumes, and there
+        # the licence stays on the seat and the guest question is still open.
+        if ($null -ne $priorResults -and $priorResults.ContainsKey('SHARED_MAILBOX') -and
+            (@($priorResults['SHARED_MAILBOX'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
 
         $b2bGuestsCovered = if ($tenant -and $tenant.ContainsKey('B2bGuestsCovered')) { $tenant.B2bGuestsCovered } else { $false }
 
@@ -218,6 +238,41 @@
             # blocked in review rather than accepted under 232's smaller-of-two-alternatives
             # convention: the convention covers a genuinely cheaper alternative, never a defect.
             $guestSkuData125 = if ($tenant -is [System.Collections.IDictionary] -and $tenant.Contains('SkuData')) { $tenant['SkuData'] } else { $null }
+            # HOISTED (round-7 review): the bundle-row table was declared inside the
+            # no-replacement fork below, and this round needs it above too -- the residual's
+            # own capability question reads it. One copy, read the same way in both places:
+            # the HELD spelling's row first, the canonical base's only when the held spelling
+            # has no row of its own (the PR #153 rule).
+            $guestSiRows125 = if ($null -ne $guestSkuData125 -and $guestSkuData125.ContainsKey('SuiteIncludes')) { $guestSkuData125['SuiteIncludes'] } else { $null }
+            # THE SECOND SOURCE FOR A CAPABILITY QUESTION (round-7 review, R7-1 and R7-5).
+            #
+            # $_hasEntraP1Plus / $_hasMdoP1Plus come from Merge-UserCapabilities, which returns a
+            # FULLY POPULATED hashtable whose defaults are EntraIdTier 'Free' and MdoP1 $false --
+            # so a spelling with no planCapabilities entry and no alias reads there exactly like
+            # one the catalogue positively says carries neither. That two-state read is safe
+            # wherever it only SUPPRESSES a leg (master's own leg conditions, whose own
+            # correctness is the filed R5-11 item): an absent profile prices the replacement and
+            # LOWERS the figure. It is not safe where the answer RAISES one, or becomes a claim
+            # printed on the card.
+            #
+            # MEASURED: a guest on Microsoft 365 F1 plus Microsoft 365 Security and Compliance
+            # for Frontline Workers, no mailbox, in Defender for Office 365 scope. That add-on's
+            # bundle row carries ATP_ENTERPRISE and it has NO capability profile at all, so the
+            # Defender need read as unsupplied, the per-need shortcut fired, and the card booked
+            # the whole 212.76 at Tier 1 while telling the reader the licences held on the
+            # account do not supply Defender coverage. Its sibling Microsoft 365 Defender Suite
+            # for Frontline Workers -- same shape, same seat, but WITH a profile whose MdoP1 is
+            # true -- was correct throughout. The missing profile was the whole difference.
+            #
+            # So both questions below read bundle evidence as well, through the DISABLED-PLAN-
+            # AWARE ctx.EffectiveSkuSet (the 080 RC5 / 050 BF-120 / 190 idiom): a service plan
+            # the tenant has switched off inside a suite is never re-admitted by it. A null set
+            # -- a fixture that never built one -- is treated as "no objection" rather than as a
+            # negative, so an absent set cannot be what raises a figure either.
+            $guestEffSet125 = $ctx.EffectiveSkuSet
+            $guestStackHasEntraP1Token125 = ($null -ne $guestEffSet125) -and
+                ($guestEffSet125.Contains('AAD_PREMIUM') -or $guestEffSet125.Contains('AAD_PREMIUM_P2'))
+            $guestStackHasMdoToken125 = ($null -ne $guestEffSet125) -and $guestEffSet125.Contains('ATP_ENTERPRISE')
             $replacedSkus125 = @($ctx.SkuList | Where-Object { $_ -notin $guestClaimedSkus })
             $guestPaidStack125 = Get-PaidSkuStack -Ctx $ctx -Tenant $tenant
 
@@ -269,6 +324,44 @@
                 @($replacedPaidSkus125 | Where-Object {
                     (Get-SkuMailboxGrant -Sku $_ -SkuData $guestSkuData125) -ne 'No' }).Count -eq 0
             $replacedMayGrantMailbox125 = -not $replacedAllDeterminedNo125
+
+            # WHAT THE RESIDUAL ITSELF SUPPLIES (round-7 review, R7-5) -- the Exchange question
+            # above, asked of the other two axes.
+            #
+            # Merge-UserCapabilities over the licences THIS card hands back, not over the whole
+            # stack: $_hasEntraP1Plus and $_hasMdoP1Plus are whole-stack reads and cannot answer
+            # "does the part being removed carry it". Plus the same bundle evidence the
+            # whole-stack question gets from ctx.EffectiveSkuSet, so a residual whose own row
+            # carries AAD_PREMIUM / AAD_PREMIUM_P2 / ATP_ENTERPRISE -- or which IS that
+            # partnumber -- supplies the capability even where the catalogue has no profile for
+            # the spelling, and a plan the tenant disabled inside it still does not.
+            $residualCaps125 = if ($replacedPaidSkus125.Count -gt 0) { Merge-UserCapabilities -SkuList ([string[]]$replacedPaidSkus125) } else { $null }
+            $residualSuppliesP1125 = $false
+            $residualSuppliesMdo125 = $false
+            if ($null -ne $residualCaps125) {
+                if ($residualCaps125['EntraIdTier'] -in @('P1', 'P2')) { $residualSuppliesP1125 = $true }
+                if (($residualCaps125['MdoP1'] -eq $true) -or ($residualCaps125['MdoP2'] -eq $true)) { $residualSuppliesMdo125 = $true }
+            }
+            foreach ($_rSku in $replacedPaidSkus125) {
+                $_rClean = ($_rSku -replace '[\u200B\uFEFF]', '').Trim()
+                if (-not $_rClean) { continue }
+                $_rTokens = [System.Collections.Generic.List[string]]::new()
+                [void]$_rTokens.Add($_rClean)
+                if ($null -ne $guestSiRows125) {
+                    $_rRow = $null
+                    if ($guestSiRows125.ContainsKey($_rClean)) { $_rRow = @($guestSiRows125[$_rClean]) }
+                    else {
+                        $_rCanon = Resolve-SkuCanonicalBase -Sku $_rClean -SkuData $guestSkuData125
+                        if ($_rCanon -and $_rCanon -ne $_rClean -and $guestSiRows125.ContainsKey($_rCanon)) { $_rRow = @($guestSiRows125[$_rCanon]) }
+                    }
+                    if ($null -ne $_rRow) { foreach ($_rEntry in $_rRow) { if ($_rEntry) { [void]$_rTokens.Add([string]$_rEntry) } } }
+                }
+                foreach ($_rTok in $_rTokens) {
+                    if (($null -ne $guestEffSet125) -and (-not $guestEffSet125.Contains($_rTok))) { continue }
+                    if ($_rTok -ieq 'AAD_PREMIUM' -or $_rTok -ieq 'AAD_PREMIUM_P2') { $residualSuppliesP1125 = $true }
+                    if ($_rTok -ieq 'ATP_ENTERPRISE') { $residualSuppliesMdo125 = $true }
+                }
+            }
 
             # THE SAME QUESTION ASKED OF THE WHOLE ACCOUNT -- and the fact that decides which
             # ARM this card takes (round-6 review, the CRITICAL and its residue).
@@ -331,13 +424,11 @@
             #
             # The card was also nonsense on its face: it proposed replacing a Windows OS
             # subscription with Entra ID P1, two unrelated products. Two separate reasons the
-            # leg does not belong on a residual card:
+            # leg does not belong on a residual THAT SUPPLIES NOTHING:
             #   1. ATTRIBUTION. The netted figure is the part of the stack no other card
             #      claimed. An alternative stack priced for the WHOLE account's dependencies
             #      is not a replacement for that part -- exactly the argument that gates the
-            #      mailbox leg above, and the CA/MDO legs are reached only when NO held
-            #      licence supplies the capability ($_hasEntraP1Plus / $_hasMdoP1Plus), so
-            #      the removal provably cannot be what takes it away.
+            #      mailbox leg above.
             #   2. DOUBLE-COUNTING, and only for the CA leg (round-5 review; the first draft
             #      claimed both). 110-ComplianceGaps books the same Entra ID P1 on the same
             #      seat as a ComplianceCost -- its CA gap at 110:129 does not exclude guests,
@@ -355,8 +446,16 @@
             # figure to expect: with the arm now selected from the whole view, an Office 365 E3
             # plus Windows guest in CA scope with no mailbox has no whole-view dependency at all
             # -- nothing on the seat carries Entra ID P1 -- so it takes the covered-outright arm
-            # and books the account, 414.12. This gate still decides the LEGS, which is what the
-            # reasoning above is about; it no longer decides the arm.
+            # and books the account, 414.12.
+            #
+            # AND ROUND 7 KEPT THE ARGUMENT WHILE REPLACING THE TEST, because "is there a prior
+            # claim at all" is not the question attribution asks. Attribution asks whether the
+            # licences THIS card hands back are what supply the capability -- and on a claimed
+            # seat they sometimes are, which this gate could not see. The flag below now selects
+            # WHICH question the legs ask rather than switching them off (the leg conditions
+            # carry the reasoning and the measured seat); on an unclaimed seat this card hands
+            # back the whole stack, so the whole-stack question IS the attribution question, and
+            # master's conditions are kept verbatim there.
             $guestWholeAccountSwap125 = ($priorClaimedCost -le 0)
 
             # A REMOVAL ALREADY CLAIMED IS NOT A SECOND FINDING -- the routing fact the
@@ -459,24 +558,94 @@
             $guestPricedReplacedDeterminedNo125 = $guestPricedReplacedSkus125.Count -gt 0 -and
                 @($guestPricedReplacedSkus125 | Where-Object {
                     (Get-SkuMailboxGrant -Sku $_ -SkuData $guestSkuData125) -ne 'No' }).Count -eq 0
+            # AND THE SAME SET, ASKED ONLY WHETHER THE CATALOGUE ANSWERS AT ALL (round-7 review).
+            #
+            # The term above is what the determinacy rule needs on an account that HAS a mailbox:
+            # every priced licence being handed back must be a determined 'No', because any 'Yes'
+            # might be the one licensing it. On an account with NO mailbox the same test still
+            # vetoed the shortcut for a determined 'Yes' -- and a determined 'Yes' there is a
+            # licence the catalogue positively answers for, about an axis the account does not use.
+            # Measured: mailbox-less guests in policy scope holding a standalone Exchange plan
+            # beside a Windows licence (Kiosk, Plan 1, Plan 2 and the Archiving add-on) had the
+            # shortcut held off and the card proposed replacing an OS subscription plus an unused
+            # Exchange plan with Entra ID P1 -- 103.92 booked as 27.00, 165.96 as 89.04 -- while
+            # 215-WindowsLicenseWaste stood down behind the smaller figure.
+            #
+            # UNKNOWN STILL VETOES, in both readings, and that is the whole distance between this
+            # and simply dropping the term on a mailbox-less seat: the PRICED-and-unclassifiable
+            # suite is the parked R5-3/R5-11 case, whose control It pins ENTERPRISEWITHSCAL at
+            # 199.08, and dropping the term outright would reopen it. So the rule is: the priced
+            # licences this card hands back must be CLASSIFIED -- the catalogue answers for every
+            # one of them -- and, only where the account actually has a mailbox, none of them may
+            # be what licenses it.
+            $guestPricedReplacedClassified125 = $guestPricedReplacedSkus125.Count -gt 0 -and
+                @($guestPricedReplacedSkus125 | Where-Object {
+                    (Get-SkuMailboxGrant -Sku $_ -SkuData $guestSkuData125) -eq 'Unknown' }).Count -eq 0
+            $guestReplacedClassifiedForNeed125 = if ($hasMailbox) { $guestPricedReplacedDeterminedNo125 } else { $guestPricedReplacedClassified125 }
             $guestNeedUnsupplied125 = [System.Collections.Generic.List[bool]]::new()
             if ($hasMailbox)                        { [void]$guestNeedUnsupplied125.Add([bool]$wholePaidAllDeterminedNo125) }
-            if ($hasCA -and -not $b2bGuestsCovered) { [void]$guestNeedUnsupplied125.Add([bool](-not $_hasEntraP1Plus)) }
-            if ($hasMDO)                            { [void]$guestNeedUnsupplied125.Add([bool](-not $_hasMdoP1Plus)) }
+            if ($hasCA -and -not $b2bGuestsCovered) { [void]$guestNeedUnsupplied125.Add([bool](-not ($_hasEntraP1Plus -or $guestStackHasEntraP1Token125))) }
+            if ($hasMDO)                            { [void]$guestNeedUnsupplied125.Add([bool](-not ($_hasMdoP1Plus -or $guestStackHasMdoToken125))) }
             # An EMPTY need list is not a shortcut either. It means the only dependency on the
             # account is one the tenant's B2B guest entitlement already answers, which is the third
             # reading of the coverage sentence below and not this one.
+            #
+            # MEASURED NON-DISCRIMINATING, said plainly rather than left implying it carries
+            # weight (round-7 review, the twin of the note on $wholePaidAllDeterminedNo125's own
+            # .Count guard above). Dropping this `.Count -gt 0` changes no outcome anywhere:
+            # an empty need list means no mailbox, no Conditional Access policy the tenant's B2B
+            # entitlement has not already answered, and no Defender scope -- which is exactly
+            # $wholeViewLegs125 -eq 0, the arm selector's other disjunct, so the seat reaches the
+            # same arm either way; the legs it would switch off have all already failed their own
+            # conditions; and the coverage sentence is selected from $guestUnsuppliedParts125,
+            # never from this flag. Kept as the explicit statement of intent, the posture this
+            # repo takes with 125's Max floor and 232's Step-Up gate.
             $guestSkipComplianceLegs125 = $guestNeedUnsupplied125.Count -gt 0 -and
                 @($guestNeedUnsupplied125 | Where-Object { -not $_ }).Count -eq 0 -and
-                $guestPricedReplacedDeterminedNo125
+                $guestReplacedClassifiedForNeed125
 
-            if ($hasCA -and -not $b2bGuestsCovered -and -not $_hasEntraP1Plus -and $guestWholeAccountSwap125 -and -not $guestSkipComplianceLegs125) {
+            # DOES THE REMOVAL TAKE THE CAPABILITY AWAY? (round-7 review, R7-5 -- and this is
+            # the question $guestWholeAccountSwap125 was standing in for.)
+            #
+            # The gate used to be "no prior claim at all", which is not the same question. On a
+            # CLAIMED seat it turned both legs structurally OFF, so a residual that IS the
+            # supplier was handed back with no replacement priced, and the fork below then told
+            # the reader that none of the account's dependencies came from it. Measured: a guest
+            # on Office 365 E3 plus Enterprise Mobility + Security E3 with a Conditional Access
+            # policy in scope. 090 claims the suite; the residual is EMS, which is the Entra ID
+            # P1 supplier on that seat (Office 365 E3 bundles none -- the premise
+            # Get-StandaloneEntraP1Note rests on). The card booked the whole 131.04 residual,
+            # dropped the "(requires Entra ID P1)" suffix from its own note because the stack
+            # does hold P1, and two sentences later denied that the residual supplied anything.
+            # 88 seats across the adversarial sweep, none of them on master.
+            #
+            # So each leg now asks its own axis positively, and the two arms ask DIFFERENT
+            # questions because they are different questions:
+            #
+            #   * UNCLAIMED ($priorClaimedCost -le 0): this card hands back the whole stack, so
+            #     "does the removal take it away" is exactly master's own "does the stack supply
+            #     it" -- kept verbatim, the -not $_hasEntraP1Plus / -not $_hasMdoP1Plus
+            #     suppression included, whose own correctness is the filed R5-11 item and is not
+            #     settled here.
+            #   * CLAIMED: the question is about the RESIDUAL, and $_hasEntraP1Plus cannot answer
+            #     it -- it is a whole-stack read that INCLUDES the claimed part, which is why the
+            #     EMS seat's leg was suppressed by the very licence being removed. A positive
+            #     supply test on the residual replaces it.
+            #
+            # A leg is still never priced against a residual that supplies nothing: on the
+            # round-6 Windows-residual seats (Office 365 E3 + Windows, 090 claiming the suite)
+            # the residual carries neither capability, both legs stay off, and the 6.24 those
+            # legs once produced against an 83.16 OS subscription cannot come back.
+            $guestCaNeedsReplacement125  = if ($guestWholeAccountSwap125) { -not $_hasEntraP1Plus } else { $residualSuppliesP1125 }
+            $guestMdoNeedsReplacement125 = if ($guestWholeAccountSwap125) { -not $_hasMdoP1Plus }   else { $residualSuppliesMdo125 }
+
+            if ($hasCA -and -not $b2bGuestsCovered -and $guestCaNeedsReplacement125 -and -not $guestSkipComplianceLegs125) {
                 $p1Price = Get-SkuMonthlyPrice "AAD_PREMIUM"
                 $altMonthly += $p1Price
                 [void]$altParts.Add("Entra ID P1 ($E$($p1Price.ToString('N2'))/mo)")
                 if ($p1Price -le 0) { [void]$unpricedLegs.Add('Entra ID P1') }
             }
-            if ($hasMDO -and -not $_hasMdoP1Plus -and $guestWholeAccountSwap125 -and -not $guestSkipComplianceLegs125) {
+            if ($hasMDO -and $guestMdoNeedsReplacement125 -and -not $guestSkipComplianceLegs125) {
                 $mdoPrice = Get-SkuMonthlyPrice "ATP_ENTERPRISE"
                 $altMonthly += $mdoPrice
                 [void]$altParts.Add("MDO P1 ($E$($mdoPrice.ToString('N2'))/mo)")
@@ -528,7 +697,28 @@
             # licences a Tier-1 prior is ALREADY removing at full cost -- the reasoning is at that
             # arm. A seat that fails either falls through to the netted arm or to the Savings-0 arm,
             # exactly as it did before.
+            #
+            # AND A THIRD, which round 7 made load-bearing: NOTHING WAS PRICED. This arm's whole
+            # premise is that there is nothing to buy in exchange -- its Tier-1 stamp and its
+            # $savings both assume an empty replacement stack, and OutputWriter's D5 rule assumes
+            # a Tier-1 card is the whole account. The two views can now disagree about that: the
+            # ARM is chosen from the whole view, where a capability the stack supplies raises no
+            # leg, while the PRICES come from the residual view, where the same capability being
+            # supplied BY THE PART BEING REMOVED raises one. Measured on the round-7 head before
+            # this term: a mailbox-less guest on Office 365 E3 + Enterprise Mobility + Security E3
+            # in Conditional Access scope, suite claimed by 090 -- the whole view found no leg (the
+            # stack does carry Entra ID P1), the residual view priced the P1 that leaving EMS
+            # behind would cost, and the card booked 385.08 at Tier 1 on a 462.00 account. 84 such
+            # seats.
+            #
+            # A seat that priced something is a SWAP, so it belongs on the netted arm, and that is
+            # where this term sends it -- at the same figure the claimed EMS seat with a mailbox
+            # already reaches. Before round 7 the term was non-discriminating (mutation-probed:
+            # both legs were gated on there being no claim at all, and the Exchange leg cannot
+            # fire when the whole view found no Exchange dependency), which is why it was not
+            # needed until the residual view gained legs of its own.
             $guestArmCoveredOutright125 = ($guestSkipComplianceLegs125 -or $wholeViewLegs125 -eq 0) -and
+                                          $altParts.Count -eq 0 -and
                                           $savings -gt 0 -and -not $guestRemovalClaimed125
             # RC1: every branch below is a replace/right-size assessment, which is the repo's
             # Tier-2 definition -- at Tier 1, OutputWriter's D5 rule books full AnnualCost for
@@ -603,7 +793,45 @@
                     $guestResidualSkus125 = @($replacedSkus125 | Where-Object { $_ -in $guestPaidStack125 })
                     $guestResidualNames125 = ($guestResidualSkus125 | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
                     $guestResidualPlural125 = if ($guestResidualSkus125.Count -eq 1) { "that license" } else { "those licenses" }
-                    $guestForkClause125 = if ($guestResidualNames125) {
+                    # WHAT THIS SENTENCE CLAIMS, AND WHY IT IS NOW TRUE BY CONSTRUCTION (round-7
+                    # review). Before this round the claim was tested on the mailbox axis alone:
+                    # the Conditional Access and Defender legs were gated on there being no prior
+                    # claim at all, so on a CLAIMED seat -- the only seat this fork can occur on
+                    # with a residual to name -- they were structurally off and neither axis was
+                    # ever asked. The card then denied a supply it had not tested.
+                    #
+                    # Each entry below is the SAME predicate that opens the corresponding leg
+                    # above -- character for character, the compliance pair's
+                    # `-not $guestSkipComplianceLegs125` conjunct included -- so a need the
+                    # residual supplies puts a component in $altParts and the seat takes the SWAP
+                    # fork instead of this one. The list is therefore empty on every reachable
+                    # path; it is built anyway, and the sentence is selected from it, so that an
+                    # edit which breaks that correspondence makes the card state what it can
+                    # prove rather than assert the opposite.
+                    #
+                    # THE CONJUNCT IS NOT DECORATION (local review). Without it these two entries
+                    # were a WIDER predicate than the legs they mirror, so a seat that reached
+                    # this fork with the per-need shortcut set would have named a dependency as
+                    # supplied while the card priced nothing to replace it -- the contradiction
+                    # this list exists to prevent, reintroduced by the list itself. That state is
+                    # unreachable today (with the shortcut set, $savings is the whole account and
+                    # only an already-claimed Tier-1 removal can keep the seat off the
+                    # whole-account arm -- and every such producer stamps the whole paid stack,
+                    # which empties the residual and routes past this fork), but the mirror must
+                    # not depend on that argument holding.
+                    $guestResidualSupplies125 = [System.Collections.Generic.List[string]]::new()
+                    if ($hasMailbox -and $wholeStackMayGrantMailbox125 -and $replacedMayGrantMailbox125) { [void]$guestResidualSupplies125.Add("a mailbox") }
+                    if ($hasCA -and -not $b2bGuestsCovered -and $guestCaNeedsReplacement125 -and -not $guestSkipComplianceLegs125) { [void]$guestResidualSupplies125.Add("Conditional Access policy scope") }
+                    if ($hasMDO -and $guestMdoNeedsReplacement125 -and -not $guestSkipComplianceLegs125) { [void]$guestResidualSupplies125.Add("Defender for Office 365 policy scope") }
+                    $guestForkClause125 = if ($guestResidualSupplies125.Count -gt 0 -and $guestResidualNames125) {
+                        # CAPITALISED LEAD, like every sibling sentence in this file: the
+                        # dashboards split a card into bullets on a terminal period followed by
+                        # a capital, so a lowercase-initial sentence is glued onto the previous
+                        # bullet instead of rendering as its own (the PR #107 class).
+                        "The dependencies detected on this account ($($guestResidualSupplies125 -join '; ')) are supplied by $guestResidualNames125, so a replacement would be needed before $guestResidualPlural125 could be removed."
+                    } elseif ($guestResidualSupplies125.Count -gt 0) {
+                        "Some of the dependencies detected on this account are supplied by the licenses left on it, so a replacement would be needed before they could be removed."
+                    } elseif ($guestResidualNames125) {
                         "None of the dependencies detected on this account are supplied by $guestResidualNames125, so review whether $guestResidualPlural125 can be removed outright rather than replaced."
                     } else {
                         "None of the dependencies detected on this account are supplied by the licenses left on it, so review whether they can be removed outright rather than replaced."
@@ -630,8 +858,10 @@
                     # lucky: a replaced licence that grants or MAY grant a mailbox keeps the
                     # Exchange leg, which sends the seat to the swap sibling above. This arm
                     # therefore only ever sees a residual DETERMINED not to license a mailbox.
+                    # $guestSiRows125 is the hoisted copy near the top of this branch (round-7
+                    # review) -- one bundle-row table, read the same way here and by the
+                    # residual's capability question above.
                     $guestResidualHostsFiles125 = $false
-                    $guestSiRows125 = if ($null -ne $guestSkuData125 -and $guestSkuData125.ContainsKey('SuiteIncludes')) { $guestSkuData125['SuiteIncludes'] } else { $null }
                     foreach ($_hSku in $replacedPaidSkus125) {
                         $_hClean = ($_hSku -replace '[\u200B\uFEFF]', '').Trim()
                         if ($_hClean -match '(?i)^(SHAREPOINT|ONEDRIVE)') { $guestResidualHostsFiles125 = $true; break }
