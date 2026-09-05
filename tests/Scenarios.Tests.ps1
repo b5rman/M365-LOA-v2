@@ -70362,6 +70362,10 @@ Describe 'Same-seat sweep 2026-09-03 -- 020s shared-mailbox removal silences the
 
 Describe 'Same-seat sweep 2026-09-03 -- 125-GuestReview owns the licensed guest, and the scenarios after it defer to a booked reclaim' {
     BeforeAll {
+        # The composition pin below calls Build-UserRow. A helper parked in another Describe's
+        # BeforeAll is invisible when Pester runs this Describe on its own via -FullNameFilter,
+        # which is exactly how the mutation harness exercises it -- so the import lives here.
+        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
         function script:Get-SsgScen {
             param([Parameter(Mandatory)][string]$DefTag)
             $s = $script:allScenarios | Where-Object { $_.Tag -eq $DefTag }

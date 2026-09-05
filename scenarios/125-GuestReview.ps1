@@ -249,11 +249,12 @@
             # (rounding, a stale price row, a SKU priced differently to what this seat pays)
             # reads as "nothing left to claim" rather than as a negative baseline.
             #
-            # AND IT IS LOAD-BEARING SINCE THE INCREMENT MODEL, not the landmine it was. $guestResidual
-            # feeds the RESIDUAL ROUTE below -- one of the two totals the card chooses between, and one
-            # whose own figure the increment card renders. A negative residual would make that route
-            # read as worth LESS than the priors alone, which is not a thing this seat can be: nothing
-            # left to hand back is worth nothing, never less.
+            # STILL DEFENSIVE ONLY under the increment model, and provably so (fix round 2 measured
+            # it): $guestResidual's one consumer is the residual route below, which floors its own
+            # term -- prior + Max(0, residual - altAnnual) -- so a negative residual reaches no
+            # figure either way (a 600.00 claim on a 476.04 stack books the same route with and
+            # without this Max). Kept so a future consumer cannot inherit a negative baseline
+            # unnoticed; it is the posture the savings-aware term further down shares.
             $guestResidual = [math]::Max([decimal]0, $ctx.AnnualCost - $priorClaimedCost)
 
             # THE REPLACED STACK -- the licences this card actually proposes to take away,
@@ -904,7 +905,7 @@
                         }
                         "Handing back $guestIncResidualNames125 while keeping what $guestIncClaimedPhrase125 already puts forward would free a further $E$($nettedSavings.ToString('N2'))/yr." + $guestIncWholeClause125
                     } else {
-                        "Handing back $guestIncResidualNames125 while keeping what $guestIncClaimedPhrase125 already puts forward would free a further $E$($nettedSavings.ToString('N2'))/yr, taking this account to $E$($guestResidualRoute125.ToString('N2'))/yr in total; removing every license on this account outright and buying $guestIncLegs125 would free $E$($guestHonest125.ToString('N2'))/yr, less than that."
+                        "Handing back $guestIncResidualNames125 while keeping what $guestIncClaimedPhrase125 already puts forward would free a further $E$($nettedSavings.ToString('N2'))/yr, taking this account to $E$($guestResidualRoute125.ToString('N2'))/yr in total. Removing every license on this account outright and buying $guestIncLegs125 would free $E$($guestHonest125.ToString('N2'))/yr, less than that."
                     }
                     $rec.Text = "External/guest user holding a paid license ($E$($currentMonthly.ToString('N2'))/mo, $E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                         "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
