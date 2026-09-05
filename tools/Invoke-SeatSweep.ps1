@@ -1,0 +1,210 @@
+#Requires -Version 7.0
+<#
+.SYNOPSIS
+    Differential seat sweep: the implementer gate for any change that decides a euro figure.
+.DESCRIPTION
+    Runs the FULL scenario set over a grid of synthetic seats on TWO trees -- a baseline
+    (a worktree, an extracted archive, or a git ref exported on the spot) and the candidate
+    (the working tree by default) -- and classifies every difference:
+
+      * per seat: the row's savings and compliance cost, the Savings Breakdown, All Tags, the
+        primary category and tier, and per rec tag | tier | savings | confidence | priority |
+        FlaggedSkus | hatch | text hash;
+      * rows higher / lower with euro totals, grouped into (shape, stack, from, to) classes;
+      * recs added / removed / changed by tag, each attributed to the scenario file(s) that can
+        emit it and whether that file changed between the trees;
+      * invariants: no row above its AnnualCost; every Tier-1 GUEST_REVIEW figure equals the
+        AnnualCost; no rec added, removed or changed outside the touched scenario files
+        (advisory when a shared module or catalogue file changed); no scenario error;
+      * review items: a Savings Breakdown that newly over-sums the AnnualCost, and every
+        removal claim newly co-fired beside a booked card, printed in the same-seat matrix
+        guard's own offender format ('<seat>: A -> B (x beside y Pn)').
+
+    The report -- seat-sweep.md and seat-sweep.json, next to the two per-tree runs and their
+    logs -- is part of a money change's definition of done: the implementer attaches it to the
+    PR. It is not a reviewer tool.
+
+    Each tree is swept in its own pwsh: the classes must come from THAT tree's Classes.psm1,
+    which `using module` binds at parse time, so this script writes a two-line wrapper per tree
+    and runs tools/SeatSweep.Worker.ps1 -- always the copy next to this script, whichever tree
+    it sweeps -- through it. The two trees run in parallel unless -Sequential.
+.PARAMETER BaselinePath
+    The baseline tree (any directory with modules\, scenarios\ and the two catalogue files).
+.PARAMETER BaselineRef
+    Instead of a path: a git ref of the candidate repository (master, a tag, a SHA), exported
+    with `git archive` into the output directory and swept from there.
+.PARAMETER CandidatePath
+    The candidate tree. Defaults to the repository this script lives in.
+.PARAMETER GridPath
+    The grid data file. Defaults to tools\SeatSweep.Grid.psd1 next to this script.
+.PARAMETER OutputDirectory
+    Where the runs, logs and the report go. Defaults to <candidate>\output\seat-sweep\<stamp>.
+.PARAMETER Families
+    Subset filters: sweep only these families / PstnData states / shape names / stacks
+    (a stack is its partnumbers joined with '+', e.g. 'ENTERPRISEPACK+WIN10_PRO_ENT_SUB').
+    A name not in the grid is an error, never a silent empty sweep.
+.PARAMETER Sequential
+    Run the two workers one after the other instead of side by side.
+.PARAMETER TimeoutSeconds
+    Per-worker wall-clock limit (default 3600).
+.PARAMETER MaxRows
+    Cap on every class or line list in the markdown (the JSON keeps everything).
+.PARAMETER PassThru
+    Return the diff object (Compare-SeatSweepRuns's result plus an 'outputs' property).
+.EXAMPLE
+    ./tools/Invoke-SeatSweep.ps1 -BaselineRef master
+    The whole grid (16,168 seats), master vs the working tree; about two minutes per tree.
+.EXAMPLE
+    ./tools/Invoke-SeatSweep.ps1 -BaselinePath D:\M365-LOA-v2-wtN -Shapes gMbx,gNoMbxCa -Stacks SPE_E3
+    A quick subset against another worktree.
+#>
+[CmdletBinding(DefaultParameterSetName = 'Path')]
+param(
+    [Parameter(Mandatory, ParameterSetName = 'Path')][string]$BaselinePath,
+    [Parameter(Mandatory, ParameterSetName = 'Ref')][string]$BaselineRef,
+    [string]$CandidatePath = (Split-Path -Parent $PSScriptRoot),
+    [string]$GridPath = (Join-Path $PSScriptRoot 'SeatSweep.Grid.psd1'),
+    [string]$OutputDirectory,
+    [string]$BaselineLabel,
+    [string]$CandidateLabel,
+    [string[]]$Families,
+    [bool[]]$PstnData,
+    [string[]]$Shapes,
+    [string[]]$Stacks,
+    [switch]$Sequential,
+    [int]$TimeoutSeconds = 3600,
+    [int]$MaxRows = 40,
+    [switch]$PassThru
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+Import-Module (Join-Path $PSScriptRoot 'SeatSweep.Compare.psm1') -Force
+
+function Test-SweepTree {
+    param([string]$Path, [string]$What)
+    $needed = @('modules\Classes.psm1', 'modules\Helpers.psm1', 'modules\ScenarioEngine.psm1', 'modules\OutputWriter.psm1',
+                'scenarios', 'M365SkuData.json', 'M365SkuPricing.csv')
+    $missing = @($needed | Where-Object { -not (Test-Path (Join-Path $Path $_)) })
+    if ($missing.Count -gt 0) { throw "$What tree $Path is missing: $($missing -join ', ')" }
+}
+
+$workerPath = Join-Path $PSScriptRoot 'SeatSweep.Worker.ps1'
+$scannerPath = Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'tests') 'ScenarioTagScanner.psm1'
+foreach ($p in @($workerPath, $scannerPath, $GridPath)) { if (-not (Test-Path $p)) { throw "Required file not found: $p" } }
+
+$candidateRoot = (Resolve-Path $CandidatePath).Path
+Test-SweepTree -Path $candidateRoot -What 'Candidate'
+$gridFull = (Resolve-Path $GridPath).Path
+
+if (-not $OutputDirectory) {
+    $OutputDirectory = Join-Path (Join-Path (Join-Path $candidateRoot 'output') 'seat-sweep') ([DateTime]::Now.ToString('yyyyMMdd_HHmmss'))
+}
+New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
+$outDir = (Resolve-Path $OutputDirectory).Path
+
+if ($PSCmdlet.ParameterSetName -eq 'Ref') {
+    # git archive -> zip -> extract: a byte pipeline through PowerShell would not survive.
+    $zip = Join-Path $outDir 'baseline.zip'
+    $baselineRoot = Join-Path $outDir 'baseline'
+    & git -C $candidateRoot archive --format=zip -o $zip $BaselineRef
+    if ($LASTEXITCODE -ne 0) { throw "git archive $BaselineRef failed (exit $LASTEXITCODE) in $candidateRoot" }
+    Expand-Archive -Path $zip -DestinationPath $baselineRoot -Force
+    Remove-Item -Path $zip -Force
+    if (-not $BaselineLabel) { $BaselineLabel = $BaselineRef }
+} else {
+    $baselineRoot = (Resolve-Path $BaselinePath).Path
+    if (-not $BaselineLabel) { $BaselineLabel = Split-Path -Leaf $baselineRoot }
+}
+Test-SweepTree -Path $baselineRoot -What 'Baseline'
+if (-not $CandidateLabel) { $CandidateLabel = Split-Path -Leaf $candidateRoot }
+
+$grid = Import-PowerShellDataFile -Path $gridFull
+$removalTags = @($grid.RemovalTags)
+
+# -- one job, one wrapper, one child per tree --
+function New-SweepJob {
+    param([string]$Side, [string]$Root, [string]$Label)
+    $jobPath = Join-Path $outDir "job-$Side.json"
+    $runPath = Join-Path $outDir "run-$Side.json"
+    $wrapperPath = Join-Path $outDir "wrapper-$Side.ps1"
+    # An unset filter is an EMPTY list, never @($null): '[null]' would read as a filter that
+    # names nothing and the worker refuses it (measured on the first unfiltered run).
+    $asList = { param($v) if ($null -eq $v) { return , @() } return , @($v | Where-Object { $null -ne $_ }) }
+    $job = [ordered]@{
+        Root = $Root; GridPath = $gridFull; OutPath = $runPath; Label = $Label; ScannerPath = $scannerPath
+        Families = (& $asList $Families); PstnData = (& $asList $PstnData); Shapes = (& $asList $Shapes); Stacks = (& $asList $Stacks)
+    }
+    [System.IO.File]::WriteAllText($jobPath, ($job | ConvertTo-Json -Depth 4), $utf8NoBom)
+    $classes = Join-Path $Root 'modules\Classes.psm1'
+    $wrapper = @(
+        "using module '$classes'",
+        "& '$workerPath' -JobPath '$jobPath'",
+        'exit $LASTEXITCODE'
+    ) -join "`r`n"
+    [System.IO.File]::WriteAllText($wrapperPath, $wrapper + "`r`n", $utf8NoBom)
+    return [PSCustomObject]@{
+        Side = $Side; Root = $Root; Label = $Label; Wrapper = $wrapperPath; Run = $runPath
+        Log = (Join-Path $outDir "worker-$Side.log"); ErrLog = (Join-Path $outDir "worker-$Side.err.log"); Process = $null
+    }
+}
+
+function Start-SweepJob {
+    param($Job)
+    $Job.Process = Start-Process -FilePath 'pwsh' -ArgumentList @('-NoProfile', '-NonInteractive', '-File', $Job.Wrapper) `
+        -RedirectStandardOutput $Job.Log -RedirectStandardError $Job.ErrLog -PassThru -NoNewWindow
+    Write-Host "[$($Job.Label)] worker started (pid $($Job.Process.Id)) on $($Job.Root)"
+}
+
+function Wait-SweepJob {
+    param($Job)
+    if (-not $Job.Process.WaitForExit($TimeoutSeconds * 1000)) {
+        try { $Job.Process.Kill($true) } catch { }
+        throw "[$($Job.Label)] worker timed out after $TimeoutSeconds s (log: $($Job.Log))"
+    }
+    $tail = ''
+    foreach ($l in @($Job.Log, $Job.ErrLog)) { if (Test-Path $l) { $tail += "`n--- $l ---`n" + ((Get-Content $l -Tail 25) -join "`n") } }
+    if ($Job.Process.ExitCode -ne 0) { throw "[$($Job.Label)] worker failed (exit $($Job.Process.ExitCode))$tail" }
+    if (-not (Test-Path $Job.Run)) { throw "[$($Job.Label)] worker wrote no run file$tail" }
+    Write-Host "[$($Job.Label)] worker finished: $((Get-Content $Job.Log -Tail 1))"
+}
+
+$jobs = @(
+    (New-SweepJob -Side 'baseline' -Root $baselineRoot -Label $BaselineLabel),
+    (New-SweepJob -Side 'candidate' -Root $candidateRoot -Label $CandidateLabel)
+)
+if ($Sequential) {
+    foreach ($j in $jobs) { Start-SweepJob -Job $j; Wait-SweepJob -Job $j }
+} else {
+    foreach ($j in $jobs) { Start-SweepJob -Job $j }
+    foreach ($j in $jobs) { Wait-SweepJob -Job $j }
+}
+
+$baselineRun = [System.IO.File]::ReadAllText($jobs[0].Run, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+$candidateRun = [System.IO.File]::ReadAllText($jobs[1].Run, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+
+$diff = Compare-SeatSweepRuns -Baseline $baselineRun -Candidate $candidateRun -RemovalTags $removalTags
+$markdown = Format-SeatSweepMarkdown -Diff $diff -MaxRows $MaxRows
+$jsonPath = Join-Path $outDir 'seat-sweep.json'
+$mdPath = Join-Path $outDir 'seat-sweep.md'
+[System.IO.File]::WriteAllText($jsonPath, ($diff | ConvertTo-Json -Depth 12), $utf8NoBom)
+[System.IO.File]::WriteAllText($mdPath, $markdown, $utf8NoBom)
+
+$inv = $diff.invariants
+Write-Host ''
+Write-Host "Seat sweep: $($diff.seatsCompared) seats compared, $($diff.seatsDiffering) differing; rows higher $(@($diff.rows.higher).Count), lower $(@($diff.rows.lower).Count); recs added $(@($diff.recs.added).Count), removed $(@($diff.recs.removed).Count), changed $(@($diff.recs.changed).Count); new co-fired pairs $(@($diff.cofire.newPairs).Count)"
+Write-Host "Verdict: $($inv.verdict)"
+foreach ($f in @($inv.failures)) { Write-Host "  FAIL: $f" }
+foreach ($a in @($inv.advisories)) { Write-Host "  ADVISORY: $a" }
+foreach ($r in @($inv.reviewItems)) { Write-Host "  REVIEW: $r" }
+Write-Host "Report: $mdPath"
+
+if ($PassThru) {
+    $diff | Add-Member -NotePropertyName 'outputs' -NotePropertyValue ([PSCustomObject]@{
+        directory = $outDir; json = $jsonPath; markdown = $mdPath
+        baselineRun = $jobs[0].Run; candidateRun = $jobs[1].Run
+        baselineLog = $jobs[0].Log; candidateLog = $jobs[1].Log
+    })
+    return $diff
+}
