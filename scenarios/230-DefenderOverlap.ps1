@@ -1,5 +1,19 @@
 # 230-DefenderOverlap.ps1 - Standalone Defender add-on redundant with E5 suite
 # Matrix: M365 E5 includes both MDE P2 and MDO P2
+#
+# WHO IS LEFT FOR THIS SCENARIO (measured 2026-09-06, recorded so the next reviewer's
+# "is 230 dead?" question is answerable without re-measuring). Every add-on in
+# $addOnCapability below sits in the suiteIncludes of every suite that triggers it, so
+# with NO service plan disabled 070-DuplicateDetection claims the add-on first on a
+# MEMBER user and the per-SKU guard in the add-on loop stands this card down. 230's only
+# live MEMBER population is therefore the disabled-service-plan one -- the SIG-03 review
+# card, where 070 skips the SKU because its covering plan is off.
+#
+# On a RETAINED shared mailbox (020 keeps the licence, 025-NonHumanPremium books the
+# whole-account downgrade to Exchange Online Plan 2) 025 owns the seat since 2026-09-06,
+# and the SIG-03 "verify which copy is active" warning goes with it. OWNER-ACCEPTED:
+# 025's advice replaces the whole stack with Plan 2, so which copy is live stops being
+# an action question there.
 @{
     Tag = 'DEFENDER_OVERLAP'; Category = 'Defender Overlap'; Tier = 2; Confidence = 'High'; Priority = 230
     DependsOn = @()
@@ -203,7 +217,28 @@
                 # (SKU-precise) instead of double-booking the same annual cost. 070 also
                 # owns the new E3+MDO-P1 redundancy (packaging 2026) for the same reason,
                 # which is why 230 deliberately has no E3 trigger group.
-                if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $sku) { continue }
+                #
+                # NON_HUMAN_PREMIUM (2026-09-06, the missing mirror): 025-NonHumanPremium
+                # books a whole-account downgrade to Exchange Online Plan 2 on an enabled
+                # shared mailbox that 020 RETAINS -- its figure is (whole-account
+                # MonthlyCost minus Plan 2) x 12, so it stamps EVERY priced licence on the
+                # seat (025:302-304) and its claim covers this add-on exactly the way
+                # 070's does. The reason this card fires on that seat at all is 070's own
+                # PR #151 (BF-015) stand-down on NON_HUMAN_PREMIUM: 070 never writes the
+                # DUPLICATE stamp there, so the two tags above had nothing to read.
+                # Measured beside a booked 025: 52.20 (MDATP_XPLAT), 20.76
+                # (ATP_ENTERPRISE), 109.68 (AAD_PREMIUM_P2).
+                #
+                # Savings-awareness comes from the PRODUCER, not from this guard --
+                # Test-SkuClaimedByPrior is tag-scoped and NOT savings-aware, and 025
+                # stamps only inside `if ($rec.Savings -gt 0)`, so its zero arms (an
+                # unpriced Plan 2 target, an unpriced premium SOURCE, or a stack no dearer
+                # than Plan 2) claim nothing and leave this card live. That is the same
+                # contract the 070 tags rely on. So the containment above is CONDITIONAL,
+                # not unconditional: 025 books only when the suite it replaces is priced
+                # (its unpriced-source arm claims nothing), which is exactly the seat where
+                # this add-on's own reclaim can be the larger of the two figures.
+                if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'NON_HUMAN_PREMIUM') -Sku $sku) { continue }
                 $addOnName = Resolve-SkuFriendlyName $sku
                 $addOnPrice = Get-SkuMonthlyPrice $sku
                 $addOnAnnual = [math]::Round($addOnPrice * 12, 2)

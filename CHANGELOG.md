@@ -1,10 +1,83 @@
 # Changelog
 
-Current: **v0.9.218**
+Current: **v0.9.219**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.219 -- Add-on assessments stand down beside a shared-mailbox downgrade that already prices the add-on
+
+- **Three assessments no longer book a saving that a shared-mailbox downgrade has already put
+  forward.** On an active shared mailbox whose license cannot simply be removed -- over the
+  50 GB an unlicensed mailbox is allowed, or with an archive in use -- the report offers a
+  switch to Exchange Online Plan 2, and that figure is the whole account's licensing less the
+  Plan 2 it would keep. The redundant Defender add-on assessment, the Entra ID P2 downgrade and
+  the Intune Suite / Entra Suite overlap each priced one of the licenses already inside that
+  figure as a separate saving, so one seat was reported twice. They now stand down on such an
+  account, and only there: the standalone add-on reclaim on a regular user account whose
+  matching service plan is switched off is a different finding on a different population, and
+  it is unchanged. Where the downgrade itself books nothing -- Exchange Online Plan 2 carries no
+  price in the list in use, or the account's licensing is no dearer than Plan 2 -- it has
+  claimed nothing and all three remain on offer.
+- **The downgrade itself no longer quotes a figure when the suite it would replace carries no
+  price.** A handful of real license spellings -- Microsoft 365 E5 with Calling Minutes, the
+  education A3 and A5 family -- are not in the price list this report costs from. On such an
+  account the downgrade's figure was the co-held add-ons alone less Exchange Online Plan 2,
+  which can be SMALLER than what one of those add-ons is worth on its own, and it still counted
+  as having priced them: 26.88 put forward for the account while a redundant Entra ID P2 on the
+  same account was worth 109.68 to reclaim. A missing price is not a price of zero, so the
+  downgrade now states that the saving cannot be quantified from the current price list and asks
+  for the cost to be checked, books nothing, and leaves the other assessments' own figures
+  standing. Where a priced suite sits beside an unpriced one it books the priced part -- a lower
+  bound on the real figure -- and says which license the figure leaves out. Where the only suite
+  on such an account is unpriced and its add-on is one no other assessment covers, the account
+  now shows no figure at all: the previous release's figure there was derived from the missing
+  price.
+- **A Teams Phone license is no longer both reclaimed and downgraded.** On a shared mailbox kept
+  licensed for a legal hold that holds a standalone Teams Phone license beside a suite already
+  including one, two assessments were both acting on that same license: the duplicate-license
+  reclaim took it, and the Teams Phone right-sizing moved it to the cheaper shared-device plan.
+  Both have been shown there for some time -- neither account's total ever exceeded what its
+  licenses cost, so the duplicate claim on one license never tripped the check that watches for
+  it, which is how the pair went unnoticed -- and this release's other change would have widened
+  where it could happen. The right-sizing now stands down wherever the reclaim already takes the
+  license, so the right-sizing's 74.40 is no longer put forward there; the account's total falls
+  by that amount wherever nothing else was already holding it at what the licenses cost.
+- **Measured across 19,200 synthetic seats:** 96 accounts now report less, 5,309.76 in total,
+  and 6 report more, 415.20 in total. No account's figure exceeds what its licenses cost --
+  before or after -- and the per-assessment breakdown over-runs an account on 1,174 seats
+  instead of 1,232. The 6 that report more are accounts where the unused-calling-plan reclaim
+  surfaces once the downgrade stops claiming the seat, and each lands exactly on what the
+  account's licenses cost, never above. On the 24 accounts whose figures change because their
+  suite is unpriced the money does not simply fall, it moves: the reclaim those accounts already
+  carried is now put forward by the duplicate-coverage assessment instead -- at the same amount
+  where it is an add-on, and split between that reclaim and the calling-plan one where the
+  license is a Teams Phone -- and each guest account's own remaining share is re-derived from
+  what is left unclaimed, falling to nothing where another assessment now claims all of it and
+  rising where what remains is worth more, in which case the account's total does not change at
+  all. On accounts whose suite IS priced, the three assessments named above moved, and so did
+  the Teams Phone right-sizing on hold-bound shared mailboxes holding a standalone Teams Phone
+  license; nothing else moved anywhere.
+- **The measurement grid itself now reaches these classes.** The differential sweep that gates
+  every change to a figure crosses a fixed set of synthetic accounts, and none of them held a
+  regular-user shared mailbox too big to unlicense beside one of these add-ons, nor an account
+  whose only suite is unpriced -- so any of these changes could have passed the gate without the
+  gate having anything to say. It gains the member oversized shared-mailbox shapes, six license
+  stacks that pair each add-on with the suite that covers it, two unpriced-suite stacks, a
+  hold-bound member shared mailbox, the priced twin of the Teams Phone pair and a stack holding
+  a priced suite beside an unpriced one, taking it to 19,200 accounts, and this release's
+  figures are measured on it.
+- **A disclosed consequence.** On one of these retained shared mailboxes that also has the
+  add-on's matching service plan switched off somewhere on the account, the review asking which
+  copy of the capability is the active one is no longer shown. The downgrade replaces the whole
+  stack with Exchange Online Plan 2, so which copy is live stops being a question the reader
+  has to settle before acting. Two further reviews go the same way and for the same reason: on
+  a retained shared mailbox holding the Intune Suite, or Entra ID P2 with Entra ID Governance,
+  beside Microsoft 365 E3, the reviews asking whether the add-on's remaining unique
+  capabilities are in use are no longer shown either.
+- **Test coverage**: gated on 7,535 passing tests, 0 failures and 1 skipped (the opt-in Word
+  path) across 34 Pester containers (16 added, measured against the 7,519 on v0.9.218).
 
 ### v0.9.218 -- A guest license assessment books what the other assessments on the same account have not
 

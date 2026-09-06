@@ -11,10 +11,14 @@
 #   _DropTokens     = @(plan tokens)  removed from EffectiveSkuSet AFTER expansion (a disabled plan)
 #   _MacActivation  = $true           the tenant's Activations lookup carries a Mac/iOS row for the seat
 #
-# The grid is the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except for two
-# shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while setting 5 GB):
-# every seat is synthetic and lives at contoso.com. Extend it by adding a trait, a shape or a
-# stack; nothing here is read by the audit itself.
+# The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
+# for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 19,200 seats
+# (50 shapes x 96 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the three
+# nonGuestSharedMbx* shapes, six add-on stacks, two unpriced-suite stacks, the priced Teams
+# Phone twin and the mixed priced/unpriced premium stack. Every seat is
+# synthetic and lives at contoso.com. Extend it by adding a trait, a shape or a stack, and
+# update the total above; nothing here is read by the audit itself.
 #
 # RemovalTags mirrors the same-seat matrix guard's typed $ssmRemovalTags in
 # tests/Scenarios.Tests.ps1 -- the guard is the policy holder, and tests/SeatSweep.Tests.ps1
@@ -151,6 +155,17 @@
         nonGuestMac        = @('active', 'mac')
         nonGuestDormant    = @('dormant')
         nonGuestNoAct      = @()
+        # 2026-09-06, the add-on-beside-shared-mailbox-downgrade class: the MEMBER half of the
+        # seats its arm table measured. gSharedMbxBig above is the guest twin, and on a guest the
+        # pre-existing GUEST_REVIEW stand-downs already silence 200/232, so the guest shape alone
+        # could not reach the class. 020 RETAINS a mailbox this size and 025 books the downgrade.
+        nonGuestSharedMbxBig    = @('sharedMbx', 'bigMbx')
+        nonGuestSharedMbxBigMdo = @('sharedMbx', 'bigMbx', 'mdo')
+        # 2026-09-06 round 3: the MEMBER hold-bound shared mailbox. 020 books its hold arm at 0
+        # and 025 returns on the hold key, so neither of 105's whole-account terms engages --
+        # which is where the 070-plus-105 pair on one Teams Phone licence was largest, and the
+        # gSharedMbxHold twin above was the only shape reaching it.
+        nonGuestSharedMbxHold   = @('sharedMbx', 'hold')
     }
 
     # -- stacks: held partnumbers per seat, in the prototype's order --
@@ -244,7 +259,30 @@
         @('M365_F1', 'EMS'),
         @('OFFICESUBSCRIPTION', 'EMS'),
         @('WINDOWS_STORE', 'WIN10_PRO_ENT_SUB'),
-        @('ENTERPRISEPACK', 'WIN10_PRO_ENT_SUB', 'EXCHANGEARCHIVE_ADDON')
+        @('ENTERPRISEPACK', 'WIN10_PRO_ENT_SUB', 'EXCHANGEARCHIVE_ADDON'),
+        # 2026-09-06: each pairs a 230 / 200 / 232 trigger suite with the very add-on that suite
+        # covers, which no earlier stack did -- without them the add-on-beside-shared-mailbox-
+        # downgrade class books on no seat in this grid and the sweep reports zero either way.
+        @('SPE_E5', 'MDATP_XPLAT'),
+        @('SPE_E5', 'ATP_ENTERPRISE'),
+        @('SPE_E5', 'AAD_PREMIUM_P2'),
+        @('SPE_E3', 'AAD_PREMIUM_P2'),
+        @('SPE_E5', 'INTUNE_SUITE'),
+        @('SPE_E3', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE'),
+        # 2026-09-06, adversarial pass: the UNPRICED-SUITE class. Microsoft 365 E5 with Calling
+        # Minutes has no row in M365SkuPricing.csv, so 025's whole-account figure would be the
+        # co-held add-on less Plan 2 and smaller than the add-on's own reclaim -- the seat where
+        # a claim priced off a missing price could suppress a larger honest figure.
+        @('SPE_E5_CALLINGMINUTES', 'AAD_PREMIUM_P2'),
+        # 2026-09-06, round-2 review: the 070-vs-105 pair the unpriced-suite arm released -- 070
+        # claims the bundled Teams Phone licence and 105 proposed downgrading the same one.
+        @('SPE_E5_CALLINGMINUTES', 'MCOEV', 'MCOPSTN2'),
+        # 2026-09-06 round 3: the PRICED twin of that Teams Phone pair -- on the hold shapes 070
+        # and 105 both booked the same MCOEV on master, with no unpriced suite involved at all.
+        @('SPE_E5', 'MCOEV'),
+        # 2026-09-06 round 3: the MIXED priced/unpriced premium stack -- 025 books the priced
+        # part and names the suite its figure leaves out, and the co-held P2 is inside that figure.
+        @('SPE_E5', 'SPE_E5_CALLINGMINUTES', 'AAD_PREMIUM_P2')
     )
 
     # -- removal-claim tags for the co-fire pass (lockstep with the matrix guard) --
@@ -252,6 +290,12 @@
         'GUEST_REVIEW', 'SHARED_MAILBOX', 'SHARED_MBX_CANDIDATE', 'DISABLED_ACCOUNT',
         'INACTIVE_HOLD', 'DISABLED_ACCOUNT_REVIEW', 'DISABLED_SHARED_MAILBOX', 'NEVER_SIGNED_IN', 'DORMANT',
         'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NO_ACTIVITY', 'BACKGROUND_SYNC', 'EXO_SHELFWARE',
-        'TEAMS_STANDALONE_SHELFWARE'
+        'TEAMS_STANDALONE_SHELFWARE',
+        # 2026-09-06: 025-NonHumanPremium's whole-account downgrade. It swaps the premium
+        # SUITE for Exchange Online Plan 2, but its figure is the whole priced stack less
+        # Plan 2 and it stamps every priced licence on the seat, so every OTHER licence
+        # there is claimed for removal. Moved out of the guard's downgrade half in the
+        # round that made 230/200/232 stand down on it.
+        'NON_HUMAN_PREMIUM'
     )
 }

@@ -120,11 +120,25 @@
         # figure out of its own nor defer to it. Either way the standalone Entra ID P2 this
         # card would downgrade is inside a stack another card removes.
         #
-        # BOTH SAVINGS-AWARE, the 070/BF-015 idiom -- and each has a real Savings-0 arm
+        # NON_HUMAN_PREMIUM (2026-09-06) is the third, and it is the seat 020's own RETAIN
+        # arm hands on rather than removes: on an enabled shared mailbox too big for 020 to
+        # unlicense (or with an active archive) 025-NonHumanPremium books a whole-account
+        # downgrade to Exchange Online Plan 2, and its figure is the whole priced stack less
+        # Plan 2 -- so the standalone Entra ID P2 this card would downgrade is inside it.
+        # Measured: 32.76 beside 025 on an oversize shared mailbox holding Microsoft 365 E3
+        # plus standalone Entra ID P2. The same class as 230-DefenderOverlap's and 232's own
+        # 2026-09-06 stand-downs, and 070 already carried it (PR #151, BF-015).
+        #
+        # ALL THREE SAVINGS-AWARE, the 070/BF-015 idiom -- and each has a real Savings-0 arm
         # that must stay live: 020's HOLD/RETAIN keys keep the licence (a P2 downgrade on a
-        # retained mailbox is still real), and 125's unpriced-dependency arm books 0 at
-        # Review because it could not quantify the alternative stack.
-        foreach ($claimTag200 in 'SHARED_MAILBOX', 'GUEST_REVIEW') {
+        # retained mailbox is still real), 125's unpriced-dependency arm books 0 at
+        # Review because it could not quantify the alternative stack, and 025's zero arms
+        # (an unpriced Plan 2 target, an unpriced premium SOURCE, or a stack no dearer than
+        # Plan 2) book nothing and leave this downgrade live. So 025's containment is
+        # CONDITIONAL rather than unconditional: it books only when the suite it replaces is
+        # priced (its unpriced-source arm claims nothing), and on an unpriced-suite seat the
+        # standalone P2 this card downgrades is worth more than 025's whole figure would be.
+        foreach ($claimTag200 in 'SHARED_MAILBOX', 'GUEST_REVIEW', 'NON_HUMAN_PREMIUM') {
             if (-not $priorResults.ContainsKey($claimTag200)) { continue }
             if (@($priorResults[$claimTag200] | Where-Object { $_.Savings -gt 0 }).Count -gt 0) { return $null }
         }
