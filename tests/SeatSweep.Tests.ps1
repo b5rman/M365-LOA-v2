@@ -9,9 +9,10 @@
 #   2. the grid file loads, is internally consistent, and its removal-tag list is in lockstep
 #      with the matrix guard's typed list in tests/Scenarios.Tests.ps1 (the guard is the policy
 #      holder; the sweep only reports);
-#   3. end to end: the same tree swept twice yields zero differences, and a mutated tree (a
+#   3. end to end: the same tree swept twice yields zero differences, a mutated tree (a
 #      scenario added) is reported as exactly that -- a sweep that cannot see a change is not a
-#      gate.
+#      gate -- and a copy that differs only in line endings touches nothing (the attribution
+#      keys on content, not on bytes).
 # Every fixture here is synthetic (contoso.com); nothing identifies a customer.
 using module ..\modules\Classes.psm1
 
@@ -1094,5 +1095,111 @@ Describe 'Invoke-SeatSweep.ps1 -- a grid without RemovalTags is refused' {
         $out = Join-Path $TestDrive 'no-removal-tags-out'
         { & $sweep -BaselinePath $script:repoRoot -CandidatePath $script:repoRoot -GridPath $gridPath -OutputDirectory $out } | Should -Throw -ExpectedMessage '*RemovalTags*'
         Test-Path (Join-Path $out 'job-baseline.json') | Should -BeFalse -Because 'the grid is rejected before the jobs are written'
+    }
+}
+
+# ============================================================================================
+# LINE ENDINGS ARE NOT CONTENT. The touched-file attribution keys on per-file hashes, and a
+# raw-byte hash reads a copy that differs in CRLF/LF alone as a modified file: a hand-made
+# baseline tree beside a git checkout reported every module modified and turned the
+# outside-touched FAIL into an advisory (the PR #262 review rounds). The hash folds CR LF to
+# LF before digesting; everything else -- a BOM, a lone CR, a non-ASCII byte -- is content.
+# ============================================================================================
+Describe 'Get-SweepFileHash -- line endings are not content' {
+    BeforeAll {
+        $script:fhDir = Join-Path $TestDrive 'filehash'
+        New-Item -ItemType Directory -Path $script:fhDir -Force | Out-Null
+        $script:fhAscii = [System.Text.Encoding]::ASCII
+        function script:Write-FhFixture {
+            param([string]$Name, [byte[]]$Bytes)
+            $p = Join-Path $script:fhDir $Name
+            [System.IO.File]::WriteAllBytes($p, $Bytes)
+            return $p
+        }
+        $script:fhLf = Write-FhFixture -Name 'lf.ps1' -Bytes $script:fhAscii.GetBytes("line one`nline two`n")
+        $script:fhCrlf = Write-FhFixture -Name 'crlf.ps1' -Bytes $script:fhAscii.GetBytes("line one`r`nline two`r`n")
+    }
+    It 'is exported by the comparator module' {
+        (Get-Command Get-SweepFileHash -ErrorAction Stop).ModuleName | Should -Be 'SeatSweep.Compare'
+    }
+    It 'hashes a CRLF copy and an LF copy of the same text identically' {
+        # Non-vacuity: the raw bytes DO differ, so a raw-byte hash would not.
+        (Get-FileHash -Path $script:fhCrlf -Algorithm SHA256).Hash | Should -Not -Be (Get-FileHash -Path $script:fhLf -Algorithm SHA256).Hash
+        Get-SweepFileHash -Path $script:fhCrlf | Should -BeExactly (Get-SweepFileHash -Path $script:fhLf)
+    }
+    It 'is the plain SHA-256 of an LF-only file, so the fold is a no-op where nothing needs folding' {
+        Get-SweepFileHash -Path $script:fhLf | Should -BeExactly (Get-FileHash -Path $script:fhLf -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+    It 'still sees a one-character change (control)' {
+        $p = Write-FhFixture -Name 'changed.ps1' -Bytes $script:fhAscii.GetBytes("line one`r`nline tw0`r`n")
+        Get-SweepFileHash -Path $p | Should -Not -Be (Get-SweepFileHash -Path $script:fhCrlf)
+    }
+    It 'treats a byte-order mark as content' {
+        $bom = [byte[]]([byte[]](0xEF, 0xBB, 0xBF) + [byte[]]$script:fhAscii.GetBytes("line one`nline two`n"))
+        $p = Write-FhFixture -Name 'bom.ps1' -Bytes $bom
+        Get-SweepFileHash -Path $p | Should -Not -Be (Get-SweepFileHash -Path $script:fhLf)
+    }
+    It 'folds only a CR LF pair: a lone CR stays content' {
+        $p = Write-FhFixture -Name 'cr.ps1' -Bytes $script:fhAscii.GetBytes("line one`rline two`r")
+        Get-SweepFileHash -Path $p | Should -Not -Be (Get-SweepFileHash -Path $script:fhLf)
+    }
+    It 'keeps every non-ASCII byte (the Latin-1 round trip is lossless)' {
+        $e9crlf = Write-FhFixture -Name 'e9crlf.txt' -Bytes ([byte[]](0x61, 0xE9, 0x0D, 0x0A))
+        $e8crlf = Write-FhFixture -Name 'e8crlf.txt' -Bytes ([byte[]](0x61, 0xE8, 0x0D, 0x0A))
+        $e9lf = Write-FhFixture -Name 'e9lf.txt' -Bytes ([byte[]](0x61, 0xE9, 0x0A))
+        Get-SweepFileHash -Path $e9crlf | Should -Not -Be (Get-SweepFileHash -Path $e8crlf)
+        Get-SweepFileHash -Path $e9crlf | Should -BeExactly (Get-SweepFileHash -Path $e9lf)
+    }
+}
+
+Describe 'Invoke-SeatSweep.ps1 -- a baseline copy that differs only in line endings touches nothing' {
+    BeforeAll {
+        $script:sweep = Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1'
+        # The same tree, re-written with every CR LF folded to LF -- what an editor, a Python
+        # write or an archive extracted without conversion produces beside a git checkout.
+        $script:lfTree = Join-Path $TestDrive 'lf-tree'
+        New-Item -ItemType Directory -Path $script:lfTree -Force | Out-Null
+        Copy-Item -Path (Join-Path $script:repoRoot 'modules') -Destination (Join-Path $script:lfTree 'modules') -Recurse
+        Copy-Item -Path (Join-Path $script:repoRoot 'scenarios') -Destination (Join-Path $script:lfTree 'scenarios') -Recurse
+        Copy-Item -Path (Join-Path $script:repoRoot 'M365SkuData.json') -Destination $script:lfTree
+        Copy-Item -Path (Join-Path $script:repoRoot 'M365SkuPricing.csv') -Destination $script:lfTree
+        $latin1 = [System.Text.Encoding]::Latin1
+        $script:lfRewritten = 0
+        foreach ($f in (Get-ChildItem -Path $script:lfTree -Recurse -File)) {
+            $bytes = [System.IO.File]::ReadAllBytes($f.FullName)
+            $folded = $latin1.GetBytes($latin1.GetString($bytes).Replace("`r`n", "`n"))
+            if ($folded.Length -ne $bytes.Length) { [System.IO.File]::WriteAllBytes($f.FullName, $folded); $script:lfRewritten++ }
+        }
+        $script:lfOut = Join-Path $TestDrive 'lf-out'
+        $script:lfDiff = & $script:sweep -BaselinePath $script:lfTree -CandidatePath $script:repoRoot `
+            -Families 'Enterprise' -PstnData $false -Shapes @('gMbx') -Stacks @('SPE_E3') `
+            -OutputDirectory $script:lfOut -BaselineLabel 'lf-copy' -CandidateLabel 'checkout' -PassThru
+    }
+    It 'actually changed the bytes of the copy (non-vacuity)' {
+        $script:lfRewritten | Should -BeGreaterThan 60 -Because 'every scenario and module in the checkout carries CRLF'
+        (Get-FileHash -Path (Join-Path $script:lfTree 'modules\Helpers.psm1') -Algorithm SHA256).Hash |
+            Should -Not -Be (Get-FileHash -Path (Join-Path $script:repoRoot 'modules\Helpers.psm1') -Algorithm SHA256).Hash
+    }
+    It 'reports no touched file and no shared-code change' {
+        $script:lfDiff.touched.sharedCodeChanged | Should -BeFalse
+        @($script:lfDiff.touched.modules.modified).Count | Should -Be 0
+        @($script:lfDiff.touched.scenarios.modified).Count | Should -Be 0
+        @($script:lfDiff.touched.data.modified).Count | Should -Be 0
+        @($script:lfDiff.touched.scenarios.added).Count | Should -Be 0
+        @($script:lfDiff.touched.scenarios.removed).Count | Should -Be 0
+    }
+    It 'records identical file hashes on both sides' {
+        $b = Get-Content (Join-Path $script:lfOut 'run-baseline.json') -Raw | ConvertFrom-Json
+        $c = Get-Content (Join-Path $script:lfOut 'run-candidate.json') -Raw | ConvertFrom-Json
+        $b.files.'modules/Helpers.psm1' | Should -BeExactly $c.files.'modules/Helpers.psm1'
+        $b.files.'scenarios/125-GuestReview.ps1' | Should -BeExactly $c.files.'scenarios/125-GuestReview.ps1'
+        $b.files.'M365SkuPricing.csv' | Should -BeExactly $c.files.'M365SkuPricing.csv'
+    }
+    It 'sweeps the seat identically and PASSES' {
+        $script:lfDiff.seatsCompared | Should -Be 1
+        $script:lfDiff.seatsDiffering | Should -Be 0
+        $script:lfDiff.invariants.scenarioErrors.baseline | Should -Be 0
+        $script:lfDiff.invariants.scenarioErrors.candidate | Should -Be 0
+        $script:lfDiff.invariants.verdict | Should -Be 'PASS'
     }
 }

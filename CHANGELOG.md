@@ -1,10 +1,33 @@
 # Changelog
 
-Current: **v0.9.219**
+Current: **v0.9.220**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.220 -- The seat sweep tells a change from a line ending
+
+- **The differential seat sweep no longer reports a file as changed when only its line endings
+  differ.** The sweep attributes every moved figure to the files whose content changed between
+  the two copies of the audit it compares, and it softens one of its failure conditions -- an
+  assessment that moved although its check was not touched -- to an advisory when a shared
+  module or catalogue file changed. It identified a file by a digest of its raw bytes, so a copy
+  of the audit written by an editor, a script or an archive tool that uses Unix line endings,
+  beside a checkout that uses Windows ones, read as "every module modified": a noisy report, and
+  a weaker gate, since the advisory could then cover a real out-of-scope move. The digest now
+  folds Windows line endings to Unix ones before hashing; everything else in a file -- a
+  byte-order mark, a lone carriage return, a non-ASCII byte -- still counts as content, and the
+  digest of a file that already uses Unix endings is unchanged. Sweeps that export their baseline
+  from version control were never affected; sweeps against a hand-made copy were.
+- **No assessment output moves**: no savings figure, tier, confidence or card text changes.
+  Everything in this release is tooling and tests.
+- **Test coverage**: gated on 7,546 passing tests, 0 failures and 1 skipped (the opt-in Word
+  path) across 34 Pester containers (11 added, measured against the 7,535 on v0.9.219). The
+  new tests digest the same text with both line endings and require one hash, keep a
+  byte-order mark, a lone carriage return and a non-ASCII byte as content, and sweep a copy of
+  the release rewritten with Unix line endings against the checkout, requiring zero touched
+  files and a PASS.
 
 ### v0.9.219 -- Add-on assessments stand down beside a shared-mailbox downgrade that already prices the add-on
 

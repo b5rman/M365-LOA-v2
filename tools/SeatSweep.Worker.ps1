@@ -18,8 +18,8 @@
 
     Alongside the seats the run records what the comparator needs to attribute a change: the
     scenario catalogue with the tags each file can emit (top-level Tag plus every rec-level .Tag
-    literal, scanned with tests/ScenarioTagScanner.psm1), and a SHA-256 per scenario, module and
-    catalogue file of the swept tree.
+    literal, scanned with tests/ScenarioTagScanner.psm1), and a content SHA-256 (CR LF folded to
+    LF) per scenario, module and catalogue file of the swept tree.
 .PARAMETER JobPath
     A JSON job the orchestrator wrote: Root (the tree), GridPath, OutPath, Label, ScannerPath,
     and the optional subset filters Families / PstnData / Shapes / Stacks.
@@ -61,6 +61,9 @@ Import-Module (Join-Path $Root 'modules\Helpers.psm1') -Force -DisableNameChecki
 Import-Module (Join-Path $Root 'modules\ScenarioEngine.psm1') -Force -DisableNameChecking
 Import-Module (Join-Path $Root 'modules\OutputWriter.psm1') -Force -DisableNameChecking
 Import-Module $ScannerPath -Force
+# The comparator's file hash: one definition for the worker that records a hash and the diff
+# that compares it (the worker always comes from the invoking repository's tools/).
+Import-Module (Join-Path $PSScriptRoot 'SeatSweep.Compare.psm1') -Force
 
 $skuData = Initialize-SkuData -ScriptRoot $Root
 $allScenarios = @(Import-Scenarios -Path (Join-Path $Root 'scenarios'))
@@ -106,8 +109,13 @@ foreach ($def in $allScenarios) {
 }
 
 # -- file hashes of what the sweep depends on --
+# Content hashes, CR LF folded to LF (Get-SweepFileHash): the comparator attributes every change
+# to the files whose hash moved and softens the outside-touched FAIL to an advisory when a
+# module or catalogue file did, so a tree that differs from the other in line endings alone (a
+# copy made by an editor, a Python write or an archive extracted without conversion) must not
+# read as every file modified. It did, under -BaselinePath, on the PR #262 review rounds.
 $files = [ordered]@{}
-$hashOf = { param([string]$p) (Get-FileHash -Path $p -Algorithm SHA256).Hash.ToLowerInvariant() }
+$hashOf = { param([string]$p) Get-SweepFileHash -Path $p }
 foreach ($f in (Get-ChildItem -Path (Join-Path $Root 'scenarios') -Filter '*.ps1' | Sort-Object Name)) { $files["scenarios/$($f.Name)"] = & $hashOf $f.FullName }
 foreach ($f in (Get-ChildItem -Path (Join-Path $Root 'modules') -Filter '*.psm1' | Sort-Object Name)) { $files["modules/$($f.Name)"] = & $hashOf $f.FullName }
 foreach ($n in @('M365SkuData.json', 'M365SkuPricing.csv')) { $p = Join-Path $Root $n; if (Test-Path $p) { $files[$n] = & $hashOf $p } }

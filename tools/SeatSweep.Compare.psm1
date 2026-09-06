@@ -3,9 +3,11 @@
 # Pure functions over two worker runs (the JSON tools/SeatSweep.Worker.ps1 emits, loaded or
 # built in memory): Compare-SeatSweepRuns classifies every difference between a baseline tree
 # and a candidate tree, Format-SeatSweepMarkdown renders the classification as the summary an
-# implementer attaches to a PR. Nothing here touches a tree, a module or a scenario -- that is
+# implementer attaches to a PR. Nothing here changes a tree, a module or a scenario -- that is
 # the worker's job -- so the whole classification is unit-testable on hand-built runs
-# (tests/SeatSweep.Tests.ps1).
+# (tests/SeatSweep.Tests.ps1). Get-SweepFileHash, the one function that reads a file, lives
+# here so the worker that records a hash and the diff that compares it share one definition
+# of a file's identity.
 #
 # What counts as what:
 #   FAIL     a candidate row books more than its AnnualCost; a Tier-1 GUEST_REVIEW figure that
@@ -163,6 +165,24 @@ function Get-SweepChangedFields {
 # ---------------------------------------------------------------------------------------------
 # Touched files
 # ---------------------------------------------------------------------------------------------
+function Get-SweepFileHash {
+    # SHA-256 of a file's CONTENT -- every CR LF folded to LF before digesting -- as lower-case
+    # hex. The worker records one per scenario, module and catalogue file and Get-SweepFileDiff
+    # decides "touched" by comparing them, so a copy that differs in line endings alone (an
+    # editor, a Python write, an archive extracted without conversion, beside a git checkout
+    # that writes CRLF) must hash the same: a raw-byte hash reported every module modified and
+    # turned the outside-touched FAIL into an advisory. Latin-1 decodes each byte to exactly one
+    # char and encodes it back unchanged, so the fold touches nothing but the CR of a CR LF
+    # pair -- a BOM, a lone CR and every non-ASCII byte still count as content, and the digest
+    # of an LF-only file is its plain SHA-256.
+    param([Parameter(Mandatory)][string]$Path)
+    $latin1 = [System.Text.Encoding]::Latin1
+    $folded = $latin1.GetBytes($latin1.GetString([System.IO.File]::ReadAllBytes($Path)).Replace("`r`n", "`n"))
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { $digest = $sha.ComputeHash($folded) } finally { $sha.Dispose() }
+    return ([System.BitConverter]::ToString($digest).Replace('-', '')).ToLowerInvariant()
+}
+
 function Get-SweepFileDiff {
     # Names under one prefix ('scenarios/', 'modules/' or '' for the root data files) that were
     # added, removed or modified between the two hash maps.
@@ -857,4 +877,4 @@ function Format-SeatSweepMarkdown {
     return ($o -join $nl) + $nl
 }
 
-Export-ModuleMember -Function Compare-SeatSweepRuns, Format-SeatSweepMarkdown
+Export-ModuleMember -Function Compare-SeatSweepRuns, Format-SeatSweepMarkdown, Get-SweepFileHash
