@@ -489,8 +489,9 @@ Current: **v0.9.219** -- latest change below; the full history (224 entries) is 
   which can be SMALLER than what one of those add-ons is worth on its own, and it still counted
   as having priced them: 26.88 put forward for the account while a redundant Entra ID P2 on the
   same account was worth 109.68 to reclaim. A missing price is not a price of zero, so the
-  downgrade now states that it cannot be priced from the current list and asks for the cost to
-  be checked, books nothing, and leaves the other assessments' own figures standing.
+  downgrade now states that the saving cannot be quantified from the current price list and asks
+  for the cost to be checked, books nothing, and leaves the other assessments' own figures
+  standing.
 - **Measured across 18,228 synthetic seats:** 68 accounts now report less, 3,113.76 in total,
   and none reports more. No account's figure exceeds what its licenses cost, and the
   per-assessment breakdown over-runs an account on 1,028 seats instead of 1,064. On the 12

@@ -258,7 +258,7 @@
         # drops the Plan 2 RECOMMENDATION there because $retainNote025 already carries it, and
         # this sentence is a pricing-data fact about the held suite instead, which is the only
         # thing on a Savings-0 card that says why nothing was booked.
-        $nhSrcUnpriced025 = " No price is listed for $premiumNames, so the switch to Exchange Online Plan 2 cannot be priced from the current price list -- verify cost before acting."
+        $nhSrcUnpriced025 = " No price is listed for $premiumNames, so the saving from switching to Exchange Online Plan 2 cannot be quantified from the current price list -- verify cost before acting."
         $rec = [Recommendation]::new()
         if ($exo2Price -le 0) {
             # Get-SkuMonthlyPrice returns 0.00 for a SKU missing from M365SkuPricing.csv --
