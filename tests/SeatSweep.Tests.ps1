@@ -1143,7 +1143,7 @@ Describe 'Get-SweepFileHash -- line endings are not content' {
         $p = Write-FhFixture -Name 'cr.ps1' -Bytes $script:fhAscii.GetBytes("line one`rline two`r")
         Get-SweepFileHash -Path $p | Should -Not -Be (Get-SweepFileHash -Path $script:fhLf)
     }
-    It 'keeps every non-ASCII byte (the Latin-1 round trip is lossless)' {
+    It 'keeps every non-ASCII byte (the ISO-8859-1 round trip is lossless)' {
         $e9crlf = Write-FhFixture -Name 'e9crlf.txt' -Bytes ([byte[]](0x61, 0xE9, 0x0D, 0x0A))
         $e8crlf = Write-FhFixture -Name 'e8crlf.txt' -Bytes ([byte[]](0x61, 0xE8, 0x0D, 0x0A))
         $e9lf = Write-FhFixture -Name 'e9lf.txt' -Bytes ([byte[]](0x61, 0xE9, 0x0A))
@@ -1163,7 +1163,7 @@ Describe 'Invoke-SeatSweep.ps1 -- a baseline copy that differs only in line endi
         Copy-Item -Path (Join-Path $script:repoRoot 'scenarios') -Destination (Join-Path $script:lfTree 'scenarios') -Recurse
         Copy-Item -Path (Join-Path $script:repoRoot 'M365SkuData.json') -Destination $script:lfTree
         Copy-Item -Path (Join-Path $script:repoRoot 'M365SkuPricing.csv') -Destination $script:lfTree
-        $latin1 = [System.Text.Encoding]::Latin1
+        $latin1 = [System.Text.Encoding]::GetEncoding(28591)
         $script:lfRewritten = 0
         foreach ($f in (Get-ChildItem -Path $script:lfTree -Recurse -File)) {
             $bytes = [System.IO.File]::ReadAllBytes($f.FullName)

@@ -171,12 +171,14 @@ function Get-SweepFileHash {
     # decides "touched" by comparing them, so a copy that differs in line endings alone (an
     # editor, a Python write, an archive extracted without conversion, beside a git checkout
     # that writes CRLF) must hash the same: a raw-byte hash reported every module modified and
-    # turned the outside-touched FAIL into an advisory. Latin-1 decodes each byte to exactly one
-    # char and encodes it back unchanged, so the fold touches nothing but the CR of a CR LF
+    # turned the outside-touched FAIL into an advisory. ISO-8859-1 decodes each byte to exactly
+    # one char and encodes it back unchanged, so the fold touches nothing but the CR of a CR LF
     # pair -- a BOM, a lone CR and every non-ASCII byte still count as content, and the digest
-    # of an LF-only file is its plain SHA-256.
+    # of an LF-only file is its plain SHA-256. GetEncoding(28591), not the Latin1 property: the
+    # property arrived with .NET 5 (PowerShell 7.1) while the sweep declares 7.0, and the code
+    # page is built into every runtime without a provider.
     param([Parameter(Mandatory)][string]$Path)
-    $latin1 = [System.Text.Encoding]::Latin1
+    $latin1 = [System.Text.Encoding]::GetEncoding(28591)
     $folded = $latin1.GetBytes($latin1.GetString([System.IO.File]::ReadAllBytes($Path)).Replace("`r`n", "`n"))
     $sha = [System.Security.Cryptography.SHA256]::Create()
     try { $digest = $sha.ComputeHash($folded) } finally { $sha.Dispose() }
