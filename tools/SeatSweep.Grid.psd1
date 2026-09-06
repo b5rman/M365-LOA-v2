@@ -13,9 +13,10 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 18,424 seats
-# (49 shapes x 94 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the two
-# nonGuestSharedMbx* shapes, six add-on stacks and two unpriced-suite stacks. Every seat is
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 19,200 seats
+# (50 shapes x 96 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the three
+# nonGuestSharedMbx* shapes, six add-on stacks, two unpriced-suite stacks, the priced Teams
+# Phone twin and the mixed priced/unpriced premium stack. Every seat is
 # synthetic and lives at contoso.com. Extend it by adding a trait, a shape or a stack, and
 # update the total above; nothing here is read by the audit itself.
 #
@@ -160,6 +161,11 @@
         # could not reach the class. 020 RETAINS a mailbox this size and 025 books the downgrade.
         nonGuestSharedMbxBig    = @('sharedMbx', 'bigMbx')
         nonGuestSharedMbxBigMdo = @('sharedMbx', 'bigMbx', 'mdo')
+        # 2026-09-06 round 3: the MEMBER hold-bound shared mailbox. 020 books its hold arm at 0
+        # and 025 returns on the hold key, so neither of 105's whole-account terms engages --
+        # which is where the 070-plus-105 pair on one Teams Phone licence was largest, and the
+        # gSharedMbxHold twin above was the only shape reaching it.
+        nonGuestSharedMbxHold   = @('sharedMbx', 'hold')
     }
 
     # -- stacks: held partnumbers per seat, in the prototype's order --
@@ -270,7 +276,13 @@
         @('SPE_E5_CALLINGMINUTES', 'AAD_PREMIUM_P2'),
         # 2026-09-06, round-2 review: the 070-vs-105 pair the unpriced-suite arm released -- 070
         # claims the bundled Teams Phone licence and 105 proposed downgrading the same one.
-        @('SPE_E5_CALLINGMINUTES', 'MCOEV', 'MCOPSTN2')
+        @('SPE_E5_CALLINGMINUTES', 'MCOEV', 'MCOPSTN2'),
+        # 2026-09-06 round 3: the PRICED twin of that Teams Phone pair -- on the hold shapes 070
+        # and 105 both booked the same MCOEV on master, with no unpriced suite involved at all.
+        @('SPE_E5', 'MCOEV'),
+        # 2026-09-06 round 3: the MIXED priced/unpriced premium stack -- 025 books the priced
+        # part and names the suite its figure leaves out, and the co-held P2 is inside that figure.
+        @('SPE_E5', 'SPE_E5_CALLINGMINUTES', 'AAD_PREMIUM_P2')
     )
 
     # -- removal-claim tags for the co-fire pass (lockstep with the matrix guard) --

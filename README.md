@@ -385,7 +385,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 18,424 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 19,200 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
@@ -496,28 +496,38 @@ Current: **v0.9.219** -- latest change below; the full history (224 entries) is 
   on such an account is unpriced and its add-on is one no other assessment covers, the account
   now shows no figure at all: the previous release's figure there was derived from the missing
   price.
-- **A Teams Phone license is no longer both reclaimed and downgraded.** On these accounts the
-  duplicate-license reclaim now takes the standalone Teams Phone license the suite already
-  includes, and the Teams Phone right-sizing that would have moved the same license to the
-  cheaper shared-device plan stands down beside it. The two were a pre-existing pair that this
-  release's other change made reachable, and it is closed here rather than left to be found.
-- **Measured across 18,424 synthetic seats:** 74 accounts now report less, 3,864.96 in total,
+- **A Teams Phone license is no longer both reclaimed and downgraded.** On a shared mailbox kept
+  licensed for a legal hold that holds a standalone Teams Phone license beside a suite already
+  including one, two assessments were both acting on that same license: the duplicate-license
+  reclaim took it, and the Teams Phone right-sizing moved it to the cheaper shared-device plan.
+  Both have been shown there for some time -- the account's total was capped at what its
+  licenses cost, which is how the pair went unnoticed -- and this release's other change would
+  have widened where it could happen. The right-sizing now stands down wherever the reclaim
+  already takes the license, so on such an account the total falls by the right-sizing's 74.40.
+- **Measured across 19,200 synthetic seats:** 96 accounts now report less, 5,309.76 in total,
   and 6 report more, 415.20 in total. No account's figure exceeds what its licenses cost --
-  before or after -- and the per-assessment breakdown over-runs an account on 1,036 seats
-  instead of 1,076. On the 24 accounts whose figures change because their suite is unpriced the
-  money does not simply fall, it moves: the reclaim those accounts already carried is now put
-  forward by the duplicate-coverage assessment instead, at the same amount, and each guest
-  account's own remaining share is re-derived from what is left unclaimed -- falling to nothing
-  where another assessment now claims all of it, and rising where what remains is worth more.
-  On every account whose suite IS priced, the only assessments that moved are the three named
-  above and nothing else changed anywhere.
+  before or after -- and the per-assessment breakdown over-runs an account on 1,174 seats
+  instead of 1,232. The 6 that report more are accounts where the unused-calling-plan reclaim
+  surfaces once the downgrade stops claiming the seat, and each lands exactly on what the
+  account's licenses cost, never above. On the 24 accounts whose figures change because their
+  suite is unpriced the money does not simply fall, it moves: the reclaim those accounts already
+  carried is now put forward by the duplicate-coverage assessment instead -- at the same amount
+  where it is an add-on, and split between that reclaim and the calling-plan one where the
+  license is a Teams Phone -- and each guest account's own remaining share is re-derived from
+  what is left unclaimed, falling to nothing where another assessment now claims all of it and
+  rising where what remains is worth more, in which case the account's total does not change at
+  all. On accounts whose suite IS priced, the three assessments named above moved, and so did
+  the Teams Phone right-sizing on hold-bound shared mailboxes holding a standalone Teams Phone
+  license; nothing else moved anywhere.
 - **The measurement grid itself now reaches these classes.** The differential sweep that gates
   every change to a figure crosses a fixed set of synthetic accounts, and none of them held a
   regular-user shared mailbox too big to unlicense beside one of these add-ons, nor an account
   whose only suite is unpriced -- so any of these changes could have passed the gate without the
   gate having anything to say. It gains the member oversized shared-mailbox shapes, six license
-  stacks that pair each add-on with the suite that covers it, and two unpriced-suite stacks,
-  taking it to 18,424 accounts, and this release's figures are measured on it.
+  stacks that pair each add-on with the suite that covers it, two unpriced-suite stacks, a
+  hold-bound member shared mailbox, the priced twin of the Teams Phone pair and a stack holding
+  a priced suite beside an unpriced one, taking it to 19,200 accounts, and this release's
+  figures are measured on it.
 - **A disclosed consequence.** On one of these retained shared mailboxes that also has the
   add-on's matching service plan switched off somewhere on the account, the review asking which
   copy of the capability is the active one is no longer shown. The downgrade replaces the whole

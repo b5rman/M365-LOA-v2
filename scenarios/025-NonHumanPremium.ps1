@@ -259,17 +259,18 @@
         # gap): a priced suite BESIDE an unpriced one books the priced part, which is a lower
         # bound on the real figure, and the card must name the licence the figure leaves out --
         # the same mixed priced/unpriced-holder disclosure 030/040 carry (PR #199 FIX-4). The
-        # ANY-priced predicate is deliberate: the cheapest premium suite in the catalogue is
-        # 12.74/mo, well above Exchange Online Plan 2, so ONE priced suite already puts every
-        # priced add-on inside the figure and a stricter all-priced predicate would delete a
-        # real saving (measured on the probe: 759.36 booked, the co-held P2's own 109.68 inside
-        # it, and 230/200/232 standing down there is correct).
+        # ANY-priced predicate is deliberate, and the INVARIANT is what carries it rather than
+        # any one price: every priced premium spelling this scenario matches costs more than
+        # Exchange Online Plan 2's 6.90 (cheapest today 10.83/mo), so ONE priced suite already
+        # puts every priced add-on inside the figure, and a stricter all-priced predicate would
+        # delete a real saving (measured on the probe: 759.36 booked, the co-held P2's own
+        # 109.68 inside it, and 230/200/232 standing down there is correct).
         $unpricedPremium025 = @($matchedPremium | Where-Object { (Get-SkuMonthlyPrice $_) -le 0 })
         $nhMixedExcl025 = ""
         if ($unpricedPremium025.Count -gt 0) {
             $nhExclNames025 = ($unpricedPremium025 | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
             $nhExclVerb025 = if ($unpricedPremium025.Count -eq 1) { 'has' } else { 'have' }
-            $nhMixedExcl025 = " The figure excludes $nhExclNames025, which $nhExclVerb025 no price in the current price list."
+            $nhMixedExcl025 = " It also excludes $nhExclNames025, which $nhExclVerb025 no price in the current price list."
         }
         # Self-contained BY CONTRACT and not for style: both dashboards split a card into one
         # bullet per sentence, so a sentence that says "the suite named above" stands alone in

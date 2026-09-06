@@ -70710,7 +70710,7 @@ Describe 'Same-seat stand-down 2026-09-06 -- 025s whole-account downgrade silenc
         $claim[0].Confidence | Should -Be 'High'
         (@($claim[0].Metadata.FlaggedSkus) | Sort-Object) -join ',' | Should -Be 'AAD_PREMIUM_P2,SPE_E5' `
             -Because 'the stamp names exactly the priced licences the figure consumed, never the unpriced suite'
-        $claim[0].Text | Should -Match 'The figure excludes Microsoft 365 E5 with Calling Minutes, which has no price' `
+        $claim[0].Text | Should -Match 'It also excludes Microsoft 365 E5 with Calling Minutes, which has no price' `
             -Because 'the disclosure names the licence the figure leaves out, in the singular'
         $claim[0].Text | Should -Match 'Potential savings' -Because 'this is the BOOKED arm, so the money line renders and chips'
         @($chain | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }) | Should -BeNullOrEmpty `
@@ -70734,7 +70734,7 @@ Describe 'Same-seat stand-down 2026-09-06 -- 025s whole-account downgrade silenc
             $ctlClaim.Count | Should -Be 1
             $ctlClaim[0].Savings | Should -Be 0
             $ctlClaim[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
-            $ctlClaim[0].Text | Should -Not -Match 'The figure excludes' -Because 'the zero arm has no figure to exclude anything FROM'
+            $ctlClaim[0].Text | Should -Not -Match 'It also excludes' -Because 'the zero arm has no figure to exclude anything FROM'
             $ctlClaim[0].Text | Should -Match 'No price is listed for' -Because 'it states the all-unpriced fact instead'
             $dup = @($ctl | Where-Object { $_.Tag -eq 'DUPLICATE' })
             $dup.Count | Should -Be 1 -Because '025 claims nothing there, so 070 runs and reclaims the add-on'
@@ -71882,6 +71882,13 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         # cards while never reaching those would extend this guard by nothing.
         $r7StackGuestT1 = 0
         $r7StackTeams = 0
+        # 2026-09-06 (D5): the same per-stack floor for THIS round's two stacks, and again keyed
+        # on the card each was added to reach rather than a bare booked-rec count. Both exist
+        # because 025 books nothing on an unpriced suite, which lets 070 run -- so what proves
+        # the stack reaches its class is 070's claim, on the very licence the released consumer
+        # would otherwise have taken.
+        $r3StackDupP2 = 0
+        $r3StackDupMcoev = 0
         # R8: COVERAGE, not volume. The old non-vacuity check was a REC COUNT, which a
         # sweep can satisfy while never once exercising most of the classes it claims to
         # guard -- on the previous shape set only 3 of the 15 removal tags ever appeared as
@@ -71969,6 +71976,23 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                         }
                         if (($st -join '+') -eq 'EXCHANGESTANDARD+Microsoft_Teams_EEA_New') {
                             $r7StackTeams += @($recs | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' -and $_.Savings -gt 0 }).Count
+                        }
+                        if (($st -join '+') -eq 'SPE_E5_CALLINGMINUTES+AAD_PREMIUM_P2') {
+                            $r3StackDupP2 += @($recs | Where-Object {
+                                $_.Tag -eq 'DUPLICATE' -and $_.Savings -gt 0 -and
+                                $_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus') -and
+                                (@($_.Metadata.FlaggedSkus) -contains 'AAD_PREMIUM_P2') }).Count
+                        }
+                        if (($st -join '+') -eq 'SPE_E5_CALLINGMINUTES+MCOEV+MCOPSTN2') {
+                            # ON SEATS WITH NO RIGHTSIZE: the pair this round closed is 070's claim
+                            # BESIDE 105's downgrade of the same licence, so the floor has to see
+                            # the claim standing alone, not merely present.
+                            if (@($recs | Where-Object { $_.Tag -eq 'TEAMS_PHONE_RIGHTSIZE' }).Count -eq 0) {
+                                $r3StackDupMcoev += @($recs | Where-Object {
+                                    $_.Tag -eq 'DUPLICATE' -and $_.Savings -gt 0 -and
+                                    $_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus') -and
+                                    (@($_.Metadata.FlaggedSkus) -contains 'MCOEV') }).Count
+                            }
                         }
                         # BEFORE the early exit below, deliberately: this census exists to
                         # find Tier-1 removal tags that are NOT in the typed list, and such a
@@ -72119,6 +72143,11 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             -Because 'the determined-No stack was added to reach 125s whole-account arm on the guest shapes, and a stack that never reaches it guards nothing'
         $r7StackTeams | Should -BeGreaterThan 0 `
             -Because 'and the Teams-pair stack was added to reach 091s Tier-2 arm, which is the other half of both allow-list directions'
+        Write-Host ("    round-3 stacks: unpriced-suite DUPLICATE on the P2=$r3StackDupP2  on the Teams Phone licence (no rightsize)=$r3StackDupMcoev")
+        $r3StackDupP2 | Should -BeGreaterThan 0 `
+            -Because 'the unpriced-suite stack was added to reach the add-on reclaim 025s claim used to cover -- 070s DUPLICATE on the standalone Entra ID P2 -- and a stack that never books it guards nothing'
+        $r3StackDupMcoev | Should -BeGreaterThan 0 `
+            -Because 'and the Teams Phone stack was added to reach 070s claim on the MCOEV standing ALONE, which is what 105s new stand-down leaves behind'
         $newStackBooked | Should -BeGreaterThan 0 `
             -Because 'a stack added to this guard that books nothing anywhere in the sweep extends its coverage by nothing at all'
         $newStackBundle | Should -BeGreaterThan 0 `
