@@ -232,8 +232,12 @@
                 # Savings-awareness comes from the PRODUCER, not from this guard --
                 # Test-SkuClaimedByPrior is tag-scoped and NOT savings-aware, and 025
                 # stamps only inside `if ($rec.Savings -gt 0)`, so its zero arms (an
-                # unpriced Plan 2 target, or a stack no dearer than Plan 2) claim nothing
-                # and leave this card live. That is the same contract the 070 tags rely on.
+                # unpriced Plan 2 target, an unpriced premium SOURCE, or a stack no dearer
+                # than Plan 2) claim nothing and leave this card live. That is the same
+                # contract the 070 tags rely on. So the containment above is CONDITIONAL,
+                # not unconditional: 025 books only when the suite it replaces is priced
+                # (its unpriced-source arm claims nothing), which is exactly the seat where
+                # this add-on's own reclaim can be the larger of the two figures.
                 if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'NON_HUMAN_PREMIUM') -Sku $sku) { continue }
                 $addOnName = Resolve-SkuFriendlyName $sku
                 $addOnPrice = Get-SkuMonthlyPrice $sku

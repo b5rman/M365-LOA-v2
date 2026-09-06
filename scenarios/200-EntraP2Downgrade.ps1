@@ -133,8 +133,11 @@
         # that must stay live: 020's HOLD/RETAIN keys keep the licence (a P2 downgrade on a
         # retained mailbox is still real), 125's unpriced-dependency arm books 0 at
         # Review because it could not quantify the alternative stack, and 025's zero arms
-        # (an unpriced Plan 2 target, or a stack no dearer than Plan 2) book nothing and
-        # leave this downgrade live.
+        # (an unpriced Plan 2 target, an unpriced premium SOURCE, or a stack no dearer than
+        # Plan 2) book nothing and leave this downgrade live. So 025's containment is
+        # CONDITIONAL rather than unconditional: it books only when the suite it replaces is
+        # priced (its unpriced-source arm claims nothing), and on an unpriced-suite seat the
+        # standalone P2 this card downgrades is worth more than 025's whole figure would be.
         foreach ($claimTag200 in 'SHARED_MAILBOX', 'GUEST_REVIEW', 'NON_HUMAN_PREMIUM') {
             if (-not $priorResults.ContainsKey($claimTag200)) { continue }
             if (@($priorResults[$claimTag200] | Where-Object { $_.Savings -gt 0 }).Count -gt 0) { return $null }

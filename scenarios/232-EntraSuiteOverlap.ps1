@@ -39,10 +39,32 @@
         # Microsoft 365 E5 plus Intune Suite. 070 has carried this defer since PR #151
         # (BF-015), which is why nobody writes the DUPLICATE stamp on that seat.
         #
+        # A1/B2 (owner-accepted 2026-09-06): this is a SCENARIO-LEVEL return, so the two
+        # Savings-0 REVIEW arms go with it -- Check 3's E3/EMS arm ("review whether
+        # Endpoint Privilege Management, Cloud PKI, Enterprise Application Management and
+        # Tunnel for MAM are in active use") and Check 2's own zero fork. The
+        # double-booking argument above does not cover a card that books nothing, so the
+        # justification is the SAME judgement the owner accepted for 230's disabled-plan
+        # review card: the add-on leaves with the stack 025 replaces, so whether its
+        # remaining unique capabilities are in use is no longer a question anyone has to
+        # answer. Both losses are disclosed in the release note and pinned by a test, so a
+        # future change to either is deliberate.
+        #
+        # LANDMINE, recorded rather than fixed (A3): this term is TAG-WIDE, while Checks 1
+        # and 3 can price off an internal SHORT-FORM fallback row when the held long-form
+        # spelling has none (:101-102, :254-255). 025 stamps and prices only SKUs whose own
+        # Get-SkuMonthlyPrice is above zero, so on a seat holding an unpriced long-form
+        # spelling 025's figure would NOT contain that licence and this stand-down would be
+        # wrong. Unreachable while M365SkuPricing.csv prices both spellings of
+        # ENTRA_ID_GOVERNANCE and INTUNE_SUITE. If it ever bites, make those two checks
+        # SKU-precise against 025's stamp the way 230's per-SKU guard already is.
+        #
         # ALL THREE SAVINGS-AWARE, the 070/BF-015 idiom, and each has a real Savings-0 arm
         # that must stay live: 020's HOLD/RETAIN keys keep the licence, 125's free-SKU and
         # unpriced-dependency arms book nothing, and 025's zero arms (an unpriced Plan 2
-        # target, or a stack no dearer than Plan 2) claim nothing.
+        # target, an unpriced premium SOURCE, or a stack no dearer than Plan 2) claim
+        # nothing. So 025's containment is CONDITIONAL rather than unconditional: it books
+        # only when the suite it replaces is priced (its unpriced-source arm claims nothing).
         #
         # Placed here, ahead of all three checks: Checks 1 and 2 are mutually exclusive on
         # $hasEntraSuite and Check 3 appends after the loop, so an early return is safe and

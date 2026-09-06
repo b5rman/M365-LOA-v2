@@ -238,12 +238,42 @@
         $nhLead025 = "$nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites."
         $nhOptionUnpriced025 = if ($isRetain025) { "" } else { " $nhLicNeedClause025 consider switching to Exchange Online Plan 2 instead (no pricing data available for EXCHANGEENTERPRISE -- verify cost before acting)." }
         $nhOptionPriced025   = if ($isRetain025) { "" } else { " $nhLicNeedClause025 consider switching to Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) instead." }
+        # ADVERSARIAL PASS 2026-09-06 (the SOURCE side of the same price guard the arm below
+        # applies to the TARGET, and the 190/275/250 source-AND-target-priced convention).
+        # Get-SkuMonthlyPrice returns 0.00 for a partnumber with no row in M365SkuPricing.csv,
+        # and several real premium spellings have none -- SPE_E5_CALLINGMINUTES, the EEA
+        # no-Teams with-Calling-Minutes E5, the EDU A3/A5 family, M365_E5_SUITE_COMPONENTS.
+        # On such a seat the suite contributes NOTHING to ctx.MonthlyCost, so the figure below
+        # ((MonthlyCost - Plan 2) x 12) is the co-held ADD-ONS less Plan 2 -- measured EUR 26.88
+        # on a seat whose standalone Entra ID P2 is worth EUR 109.68 to reclaim -- while the
+        # stamp still names every priced licence, so the claim suppresses a LARGER honest
+        # reclaim in 230/200/232. A missing price read as zero on the CLAIM side is the repo's
+        # own unmeasured-is-not-zero rule inverted, so the booked arm requires a priced SOURCE
+        # as well as a priced target: no price, no figure, no stamp, and 070/125/200/230/232
+        # all keep their own cards on that seat.
+        $pricedPremium025 = @($matchedPremium | Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 })
+        # Self-contained BY CONTRACT and not for style: both dashboards split a card into one
+        # bullet per sentence, so a sentence that says "the suite named above" stands alone in
+        # its own bullet naming nothing. It renders on the retain shape too -- the D2 carve-out
+        # drops the Plan 2 RECOMMENDATION there because $retainNote025 already carries it, and
+        # this sentence is a pricing-data fact about the held suite instead, which is the only
+        # thing on a Savings-0 card that says why nothing was booked.
+        $nhSrcUnpriced025 = " No price is listed for $premiumNames, so the switch to Exchange Online Plan 2 cannot be priced from the current price list -- verify cost before acting."
         $rec = [Recommendation]::new()
         if ($exo2Price -le 0) {
             # Get-SkuMonthlyPrice returns 0.00 for a SKU missing from M365SkuPricing.csv --
             # without this guard, the savings calc below would treat the target as free and
             # inflate savings to the full annual cost (matches 160-RoomEquipment's pattern).
             $rec.Text = "$nhLead025$nhOptionUnpriced025"
+            $rec.Savings = 0
+            $rec.Confidence = 'Review'
+        } elseif ($pricedPremium025.Count -eq 0) {
+            # The unpriced-SOURCE arm. $moneyLine025 is deliberately left EMPTY -- a
+            # "Potential savings" line on a Savings-0 card is the zero-fork voice defect, and
+            # the option sentence keeps its own D2 carve-out while the pricing fact always
+            # renders. No FlaggedSkus either: the existing `if ($rec.Savings -gt 0)` gate below
+            # is what withholds the stamp, so this arm needs no separate suppression.
+            $rec.Text = "$nhLead025$nhOptionPriced025$nhSrcUnpriced025"
             $rec.Savings = 0
             $rec.Confidence = 'Review'
         } else {
@@ -260,9 +290,12 @@
         }
         $rec.Text += $retainNote025
         # "would save slightly more" is booking voice, so it renders ONLY beside a booked
-        # figure. On the zero arm above (an UNPRICED held suite leaves MonthlyCost under the
-        # Plan 2 price) the switch itself saves nothing, and a cheaper second license cannot
-        # "save more" than nothing -- the clause stays off that card (CodeRabbit, PR #252).
+        # figure. On any zero arm above the switch itself saves nothing, and a cheaper second
+        # license cannot "save more" than nothing -- the clause stays off those cards
+        # (CodeRabbit, PR #252). THREE arms reach it now: an unpriced Plan 2 target, an
+        # unpriced premium SOURCE (2026-09-06 -- that one no longer needs MonthlyCost to sit
+        # under the Plan 2 price, it fires on the missing source price alone), and a
+        # non-positive whole-account delta.
         if ($rec.Savings -gt 0) { $rec.Text += $retainCheaperClause025 }
         # BF-014 (code-review follow-up: the comment previously here overclaimed parity
         # with 081/255/190's hedge, which ZEROES Savings -- that shape fits an F1/F3/E1
@@ -297,8 +330,9 @@
         #
         # Placed AFTER the demotion block above on purpose: that path is money-PRESERVING
         # (Confidence High -> Review, Savings untouched -- see the BF-014 note there), so it is
-        # still a claim and must still stamp. The gate is the figure itself, which covers both
-        # zero arms -- the unpriced EXO Plan 2 target and a non-positive whole-account delta.
+        # still a claim and must still stamp. The gate is the figure itself, which covers all
+        # three zero arms -- the unpriced EXO Plan 2 target, the unpriced premium SOURCE, and a
+        # non-positive whole-account delta.
         if ($rec.Savings -gt 0) {
             $rec.Metadata.FlaggedSkus = [string[]]@($ctx.SkuList | Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 })
         }

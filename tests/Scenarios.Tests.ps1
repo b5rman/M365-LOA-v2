@@ -70402,11 +70402,12 @@ Describe 'Same-seat stand-down 2026-09-06 -- 025s whole-account downgrade silenc
         }
 
         # An enabled shared mailbox with no hold, no archive and a mailbox under the 50 GB
-        # unlicensed cap -- 020's safe-removal arm. -Mdo selects its MDO-netted Tier-2 arm,
-        # -Oversize (60 GB, above 020:114's -ge 51200 retain gate) selects SHARED_MAILBOX_RETAIN,
-        # which books 0 and KEEPS the licence: the seat 025 then downgrades.
+        # unlicensed cap -- 020's safe-removal arm. -Oversize (60 GB, above 020:114's
+        # -ge 51200 retain gate) selects SHARED_MAILBOX_RETAIN, which books 0 and KEEPS the
+        # licence: the seat 025 then downgrades. (The Ssb helper this was copied from also
+        # carried an -Mdo switch; no It here selects 020's MDO-netted arm, so it went.)
         function script:New-NhpCtx {
-            param([string[]]$Skus, [switch]$Mdo, [switch]$Oversize)
+            param([string[]]$Skus, [switch]$Oversize)
             $ctx = New-BaseUserContext
             $ctx.SkuList = $Skus
             $m = [decimal]0
@@ -70429,7 +70430,6 @@ Describe 'Same-seat stand-down 2026-09-06 -- 025s whole-account downgrade silenc
             $ctx.ArchiveStatus = 'None'
             $ctx.ForwardingTarget = ''
             $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
-            if ($Mdo) { $ctx.MdoCoverageNonBuiltIn = $true; $ctx.MdoPolicyCoverage = 'Standard Preset' }
             return $ctx
         }
     }
@@ -70485,7 +70485,10 @@ Describe 'Same-seat stand-down 2026-09-06 -- 025s whole-account downgrade silenc
             $ctl.Count | Should -Be 1 -Because 'a 025 card that books nothing claims nothing, and this reclaim is a live option again'
             $ctl[0].Savings | Should -Be $alone[0].Savings
         } finally {
-            $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE'] = $originalP2
+            # EXACT restore: an absent key and a key holding $null are different states, so
+            # writing $null back would leave the price table one key richer than it started.
+            if ($null -eq $originalP2) { $script:minimalSkuData.MonthlyPrices.Remove('EXCHANGEENTERPRISE') }
+            else { $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE'] = $originalP2 }
         }
     }
 
@@ -70590,6 +70593,98 @@ Describe 'Same-seat stand-down 2026-09-06 -- 025s whole-account downgrade silenc
         $keep.Count | Should -Be 1 -Because 'this is the SIG-03 review card, and it is the member population the stand-down must not reach'
         $keep[0].Savings | Should -Be ([decimal]52.20)
         $keep[0].Confidence | Should -Be 'Review' -Because 'the disabled plan is what 070 skips on and what makes this the surviving member card'
+    }
+
+    It '232 <Name> (Savings 0, Review) also stands down beside a booked 025, and stays when 025 books nothing' -ForEach @(
+        @{ Name = 'Intune Suite review card on an E3 seat'; Rec = 'INTUNE_SUITE_OVERLAP'; Skus = @('SPE_E3', 'INTUNE_SUITE') }
+        @{ Name = 'Entra ID consolidation review card on an Office 365 E3 seat'; Rec = 'ENTRA_BUNDLE'; Skus = @('ENTERPRISEPACK', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE') }
+    ) {
+        # A1/B2: the stand-down in 232 is a SCENARIO-LEVEL return, so it also drops the two
+        # arms that book NOTHING -- Check 3's E3/EMS review of the add-on's remaining unique
+        # capabilities, and Check 2's Step-Up review on a seat whose only Entra ID P1 source is
+        # the standalone P2 (Office 365 E3's own EntraIdTier is Free, which is what makes that
+        # arm reachable beside a booked 025 rather than only in theory). The double-booking
+        # argument cannot justify either, so the owner accepted them on 230's SIG-03 reasoning:
+        # the add-on leaves with the stack 025 replaces, so whether its remaining capabilities
+        # are in use is no longer a question. Both are DISCLOSED in the release note, and this
+        # pins them so a future change to either is deliberate rather than incidental.
+        $consumer = Get-NhpScen 'ENTRA_SUITE_OVERLAP'
+        $tenant = New-NhpTenant
+
+        $alone = @(@(Invoke-Scenarios -Scenarios @($consumer) -Context (New-NhpCtx -Skus $Skus -Oversize) -TenantContext $tenant) | Where-Object { $_.Tag -eq $Rec })
+        $alone.Count | Should -Be 1 -Because "$Name has to fire on this seat on its own"
+        $alone[0].Savings | Should -Be 0 -Because 'this It is about the arm that books NOTHING -- a booked one is covered by THE CLASS above'
+        $alone[0].Confidence | Should -Be 'Review' -Because 'and it is a review card, which is the thing being given up'
+
+        $chain = @(Invoke-Scenarios -Scenarios @($script:nhp020, $script:nhp025, $consumer) -Context (New-NhpCtx -Skus $Skus -Oversize) -TenantContext $tenant)
+        $claim = @($chain | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' })
+        $claim.Count | Should -Be 1
+        $claim[0].Savings | Should -BeGreaterThan 0 -Because 'non-vacuity: only a booked 025 stands anything down'
+        @($chain | Where-Object { $_.Tag -eq $Rec }) | Should -BeNullOrEmpty `
+            -Because 'the disclosed consequence: a review card about an add-on that leaves with the stack'
+
+        $originalP2 = $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE']
+        try {
+            $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE'] = 0
+            $ctlChain = @(Invoke-Scenarios -Scenarios @($script:nhp020, $script:nhp025, $consumer) -Context (New-NhpCtx -Skus $Skus -Oversize) -TenantContext $tenant)
+            @($ctlChain | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' })[0].Savings | Should -Be 0 -Because 'the control has to make 025 book nothing'
+            $ctl = @($ctlChain | Where-Object { $_.Tag -eq $Rec })
+            $ctl.Count | Should -Be 1 -Because 'a 025 card that books nothing claims nothing, and the review card is back'
+            $ctl[0].Savings | Should -Be 0
+        } finally {
+            if ($null -eq $originalP2) { $script:minimalSkuData.MonthlyPrices.Remove('EXCHANGEENTERPRISE') }
+            else { $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE'] = $originalP2 }
+        }
+    }
+
+    It '025 books nothing and stamps nothing when its matched premium suite has no price, and 230 keeps the add-on reclaim' {
+        # THE ADVERSARIAL FINDING (2026-09-06). 025's figure is (whole-account MonthlyCost minus
+        # Exchange Online Plan 2) x 12, and Get-SkuMonthlyPrice returns 0.00 for a partnumber
+        # with no row in M365SkuPricing.csv. On a seat whose ONLY premium suite is such a
+        # spelling the suite contributes nothing to MonthlyCost, so the figure is the co-held
+        # ADD-ONS less Plan 2 -- EUR 26.88 here -- while the stamp still named both licences and
+        # the stand-down then deleted 230's honest EUR 109.68. A missing price must not read as
+        # zero on the CLAIM side, so 025 now requires a priced SOURCE as well as a priced target.
+        $consumer = Get-NhpScen 'DEFENDER_OVERLAP'
+        $tenant = New-NhpTenant
+        $skus = @('SPE_E5_CALLINGMINUTES', 'AAD_PREMIUM_P2')
+        (Get-SkuMonthlyPrice 'SPE_E5_CALLINGMINUTES') | Should -Be 0 `
+            -Because 'non-vacuity on the catalogue fact this whole It rests on: the suite has no price row'
+        $ctx = New-NhpCtx -Skus $skus -Oversize
+        $ctx.AnnualCost | Should -Be ([decimal]109.68) -Because 'derived: the unpriced suite contributes nothing, so the account costs the P2 alone'
+
+        $chain = @(Invoke-Scenarios -Scenarios @($script:nhp020, $script:nhp025, $consumer) -Context $ctx -TenantContext $tenant)
+        $retain = @($chain | Where-Object { $_.Tag -like 'SHARED_MAILBOX*' })
+        $retain.Count | Should -Be 1
+        $retain[0].Tag | Should -Be 'SHARED_MAILBOX_RETAIN'
+        $retain[0].Savings | Should -Be 0
+        $claim = @($chain | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' })
+        $claim.Count | Should -Be 1 -Because 'the card STAYS -- it states why nothing could be priced, it does not vanish'
+        $claim[0].Savings | Should -Be 0
+        $claim[0].Confidence | Should -Be 'Review'
+        $claim[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'no figure, no claim -- and the stamp gate is the figure itself'
+        $claim[0].Text | Should -Match 'price' -Because 'the card has to say why nothing was booked'
+        $claim[0].Text | Should -Not -Match 'Potential savings' -Because 'a booking-voice money line on a Savings-0 card is the zero-fork defect'
+        $addOn = @($chain | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' })
+        $addOn.Count | Should -Be 1 -Because 'the honest reclaim on this seat is 230s, and it is the LARGER of the two figures'
+        $addOn[0].Savings | Should -Be ([decimal]109.68)
+
+        # CONTROL: give the suite a price and every one of those answers flips.
+        $originalSuite = $script:minimalSkuData.MonthlyPrices['SPE_E5_CALLINGMINUTES']
+        try {
+            $script:minimalSkuData.MonthlyPrices['SPE_E5_CALLINGMINUTES'] = 61.04
+            $ctl = @(Invoke-Scenarios -Scenarios @($script:nhp020, $script:nhp025, $consumer) -Context (New-NhpCtx -Skus $skus -Oversize) -TenantContext $tenant)
+            $ctlClaim = @($ctl | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' })
+            $ctlClaim.Count | Should -Be 1
+            $ctlClaim[0].Savings | Should -Be ([decimal]759.36) -Because 'derived: (61.04 + 9.14 - 6.90) x 12'
+            $ctlClaim[0].Confidence | Should -Be 'High'
+            foreach ($ps in $skus) { $ctlClaim[0].Metadata.FlaggedSkus | Should -Contain $ps }
+            @($ctl | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }) | Should -BeNullOrEmpty `
+                -Because 'with a priced source the figure really does contain the add-on, and the stand-down is correct'
+        } finally {
+            if ($null -eq $originalSuite) { $script:minimalSkuData.MonthlyPrices.Remove('SPE_E5_CALLINGMINUTES') }
+            else { $script:minimalSkuData.MonthlyPrices['SPE_E5_CALLINGMINUTES'] = $originalSuite }
+        }
     }
 }
 
