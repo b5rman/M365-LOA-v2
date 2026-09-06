@@ -385,7 +385,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 16,168 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 18,032 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
@@ -486,6 +486,13 @@ Current: **v0.9.219** -- latest change below; the full history (224 entries) is 
   and none reports more. No account's figure exceeds what its licenses cost, and the
   per-assessment breakdown over-runs an account on 1,020 seats instead of 1,044. The only
   assessments that moved are the three named above; nothing else changed on any seat.
+- **The measurement grid itself now reaches this class.** The differential sweep that gates every
+  change to a figure crosses a fixed set of synthetic accounts, and none of them held a
+  regular-user shared mailbox too big to unlicense beside one of these add-ons -- so a change
+  like this one could pass the gate without the gate ever having anything to say. It gains the
+  member oversized shared-mailbox shapes and six license stacks that pair each add-on with the
+  suite that covers it, taking it to 18,032 accounts, and this release's figures are measured on
+  it.
 - **A disclosed consequence.** On one of these retained shared mailboxes that also has the
   add-on's matching service plan switched off somewhere on the account, the review asking which
   copy of the capability is the active one is no longer shown. The downgrade replaces the whole

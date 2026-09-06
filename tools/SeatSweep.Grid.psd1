@@ -11,10 +11,13 @@
 #   _DropTokens     = @(plan tokens)  removed from EffectiveSkuSet AFTER expansion (a disabled plan)
 #   _MacActivation  = $true           the tenant's Activations lookup carries a Mac/iOS row for the seat
 #
-# The grid is the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except for two
-# shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while setting 5 GB):
-# every seat is synthetic and lives at contoso.com. Extend it by adding a trait, a shape or a
-# stack; nothing here is read by the audit itself.
+# The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
+# for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 18,032 seats
+# (49 shapes x 92 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the two
+# nonGuestSharedMbx* shapes and six add-on stacks. Every seat is synthetic and lives at
+# contoso.com. Extend it by adding a trait, a shape or a stack, and update the total above;
+# nothing here is read by the audit itself.
 #
 # RemovalTags mirrors the same-seat matrix guard's typed $ssmRemovalTags in
 # tests/Scenarios.Tests.ps1 -- the guard is the policy holder, and tests/SeatSweep.Tests.ps1
@@ -151,6 +154,12 @@
         nonGuestMac        = @('active', 'mac')
         nonGuestDormant    = @('dormant')
         nonGuestNoAct      = @()
+        # 2026-09-06, the add-on-beside-shared-mailbox-downgrade class: the MEMBER half of the
+        # seats its arm table measured. gSharedMbxBig above is the guest twin, and on a guest the
+        # pre-existing GUEST_REVIEW stand-downs already silence 200/232, so the guest shape alone
+        # could not reach the class. 020 RETAINS a mailbox this size and 025 books the downgrade.
+        nonGuestSharedMbxBig    = @('sharedMbx', 'bigMbx')
+        nonGuestSharedMbxBigMdo = @('sharedMbx', 'bigMbx', 'mdo')
     }
 
     # -- stacks: held partnumbers per seat, in the prototype's order --
@@ -244,7 +253,16 @@
         @('M365_F1', 'EMS'),
         @('OFFICESUBSCRIPTION', 'EMS'),
         @('WINDOWS_STORE', 'WIN10_PRO_ENT_SUB'),
-        @('ENTERPRISEPACK', 'WIN10_PRO_ENT_SUB', 'EXCHANGEARCHIVE_ADDON')
+        @('ENTERPRISEPACK', 'WIN10_PRO_ENT_SUB', 'EXCHANGEARCHIVE_ADDON'),
+        # 2026-09-06: each pairs a 230 / 200 / 232 trigger suite with the very add-on that suite
+        # covers, which no earlier stack did -- without them the add-on-beside-shared-mailbox-
+        # downgrade class books on no seat in this grid and the sweep reports zero either way.
+        @('SPE_E5', 'MDATP_XPLAT'),
+        @('SPE_E5', 'ATP_ENTERPRISE'),
+        @('SPE_E5', 'AAD_PREMIUM_P2'),
+        @('SPE_E3', 'AAD_PREMIUM_P2'),
+        @('SPE_E5', 'INTUNE_SUITE'),
+        @('SPE_E3', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')
     )
 
     # -- removal-claim tags for the co-fire pass (lockstep with the matrix guard) --

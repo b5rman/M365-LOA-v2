@@ -24,6 +24,13 @@ Pester test count the change was gated on. The current release is summarised in
   and none reports more. No account's figure exceeds what its licenses cost, and the
   per-assessment breakdown over-runs an account on 1,020 seats instead of 1,044. The only
   assessments that moved are the three named above; nothing else changed on any seat.
+- **The measurement grid itself now reaches this class.** The differential sweep that gates every
+  change to a figure crosses a fixed set of synthetic accounts, and none of them held a
+  regular-user shared mailbox too big to unlicense beside one of these add-ons -- so a change
+  like this one could pass the gate without the gate ever having anything to say. It gains the
+  member oversized shared-mailbox shapes and six license stacks that pair each add-on with the
+  suite that covers it, taking it to 18,032 accounts, and this release's figures are measured on
+  it.
 - **A disclosed consequence.** On one of these retained shared mailboxes that also has the
   add-on's matching service plan switched off somewhere on the account, the review asking which
   copy of the capability is the active one is no longer shown. The downgrade replaces the whole
