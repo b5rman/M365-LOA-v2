@@ -70360,6 +70360,239 @@ Describe 'Same-seat sweep 2026-09-03 -- 020s shared-mailbox removal silences the
     }
 }
 
+Describe 'Same-seat stand-down 2026-09-06 -- 025s whole-account downgrade silences the add-on cards on a retained shared mailbox' {
+    # The mirror of the Describe above, one rung further along the same seat. Its control (c)
+    # -- an oversize mailbox takes 020's RETAIN arm, so an idle add-on stays reclaimable --
+    # is true of 020 and was measured with a TWO-scenario chain. In the full set that seat
+    # then reaches 025-NonHumanPremium, which books a whole-account downgrade to Exchange
+    # Online Plan 2 whose figure is the entire priced stack less Plan 2 and which stamps
+    # every priced licence on it. So the add-on IS claimed there after all -- by 025, not by
+    # 020 -- and 070-DuplicateDetection, which normally owns these add-ons, stands down on
+    # exactly that tag (PR #151, BF-015) and never writes the stamp the consumers read.
+    #
+    # Measured on the reference arm table (2026-09-06): 230-DefenderOverlap 52.20 / 20.76 /
+    # 109.68, 200-EntraP2Downgrade 32.76 and 232's Intune-Suite overlap 104.40, each booked
+    # beside a 025 card that already priced the same licence.
+    BeforeAll {
+        # OutputWriter for the composition pin below, and the three helpers, live HERE:
+        # under -FullNameFilter only the file-level BeforeAll and this Describe's own run, so
+        # anything parked in a sibling Describe's BeforeAll is invisible -- which is exactly
+        # how the mutation harness exercises this file.
+        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+
+        function script:Get-NhpScen {
+            param([Parameter(Mandatory)][string]$DefTag)
+            $s = $script:allScenarios | Where-Object { $_.Tag -eq $DefTag }
+            $s | Should -Not -BeNullOrEmpty -Because "non-vacuity: the $DefTag scenario has to load"
+            return $s
+        }
+        $script:nhp020 = Get-NhpScen 'SHARED_MAILBOX'
+        $script:nhp025 = Get-NhpScen 'NON_HUMAN_PREMIUM'
+        $script:nhp025.Priority | Should -BeLessThan 200 `
+            -Because '025 runs BEFORE all three consumers, which is what lets them read its stamp at all'
+
+        function script:New-NhpTenant {
+            $t = New-AuthoritativePstnTenant
+            $t.ExoConnected = $true
+            $t.CaDataLoaded = $true
+            $t.ManagedDevicesLoaded = $true
+            $t.ComplianceData = @{}
+            $t.TenantFamily = 'Enterprise'
+            return $t
+        }
+
+        # An enabled shared mailbox with no hold, no archive and a mailbox under the 50 GB
+        # unlicensed cap -- 020's safe-removal arm. -Mdo selects its MDO-netted Tier-2 arm,
+        # -Oversize (60 GB, above 020:114's -ge 51200 retain gate) selects SHARED_MAILBOX_RETAIN,
+        # which books 0 and KEEPS the licence: the seat 025 then downgrades.
+        function script:New-NhpCtx {
+            param([string[]]$Skus, [switch]$Mdo, [switch]$Oversize)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $Skus
+            $m = [decimal]0
+            foreach ($s in $Skus) { $m += [decimal](Get-SkuMonthlyPrice $s) }
+            $ctx.MonthlyCost = $m
+            $ctx.AnnualCost = [math]::Round($m * 12, 2)
+            $ctx.LicenseFriendly = ($Skus -join '+')
+            $ctx = Set-CtxEffectiveFromRows -Ctx $ctx
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxType = 'SharedMailbox'
+            $ctx.MailboxLocation = 'Cloud'
+            $ctx.LastSignIn = ''
+            $ctx.DaysSinceSignIn = ''
+            $ctx.EmailReceive = 300
+            $ctx.EmailTotal = 300
+            $ctx.HasAnyActivity = $true
+            $ctx.MailboxSizeMB = if ($Oversize) { 60000 } else { 1500 }
+            $ctx.IsLitigationHold = $false
+            $ctx.HasArchiveMailbox = $false
+            $ctx.ArchiveStatus = 'None'
+            $ctx.ForwardingTarget = ''
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            if ($Mdo) { $ctx.MdoCoverageNonBuiltIn = $true; $ctx.MdoPolicyCoverage = 'Standard Preset' }
+            return $ctx
+        }
+    }
+
+    It 'THE CLASS: <Name> stands down beside a booked 025 downgrade on a retained shared mailbox, and stays live when 025 books nothing' -ForEach @(
+        @{ Name = '230 Defender for Endpoint P2 add-on'; Def = 'DEFENDER_OVERLAP';    Rec = 'DEFENDER_OVERLAP';     Skus = @('SPE_E5', 'MDATP_XPLAT'); Expect = 52.20 }
+        @{ Name = '230 MDO P1 add-on';                   Def = 'DEFENDER_OVERLAP';    Rec = 'DEFENDER_OVERLAP';     Skus = @('SPE_E5', 'ATP_ENTERPRISE'); Expect = 20.76 }
+        @{ Name = '230 Entra ID P2 add-on';              Def = 'DEFENDER_OVERLAP';    Rec = 'DEFENDER_OVERLAP';     Skus = @('SPE_E5', 'AAD_PREMIUM_P2'); Expect = 109.68 }
+        @{ Name = '200 Entra ID P2 downgrade';           Def = 'ENTRA_P2_DOWNGRADE';  Rec = 'ENTRA_P2_DOWNGRADE';   Skus = @('SPE_E3', 'AAD_PREMIUM_P2'); Expect = 32.76 }
+        @{ Name = '232 Intune Suite overlap';            Def = 'ENTRA_SUITE_OVERLAP'; Rec = 'INTUNE_SUITE_OVERLAP'; Skus = @('SPE_E5', 'INTUNE_SUITE'); Expect = 104.40 }
+        @{ Name = '232 Entra bundle consolidation';      Def = 'ENTRA_SUITE_OVERLAP'; Rec = 'ENTRA_BUNDLE';         Skus = @('SPE_E3', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE'); Expect = 58.08 }
+    ) {
+        $consumer = Get-NhpScen $Def
+        $tenant = New-NhpTenant
+
+        # (a) non-vacuity: the card has to fire on this seat, at the measured figure, or its
+        # silence in (b) proves nothing.
+        $alone = @(@(Invoke-Scenarios -Scenarios @($consumer) -Context (New-NhpCtx -Skus $Skus -Oversize) -TenantContext $tenant) | Where-Object { $_.Tag -eq $Rec })
+        $alone.Count | Should -Be 1 -Because "$Name has to fire on this retained shared mailbox on its own"
+        $alone[0].Savings | Should -Be ([decimal]$Expect) -Because 'the figure is the one the 2026-09-06 arm table measured'
+
+        # (b) the closure: 020 retains at 0, 025 books the whole-account downgrade and stamps
+        # every priced licence, and the consumer goes silent.
+        $chain = @(Invoke-Scenarios -Scenarios @($script:nhp020, $script:nhp025, $consumer) -Context (New-NhpCtx -Skus $Skus -Oversize) -TenantContext $tenant)
+        $retain = @($chain | Where-Object { $_.Tag -like 'SHARED_MAILBOX*' })
+        $retain.Count | Should -Be 1
+        $retain[0].Tag | Should -Be 'SHARED_MAILBOX_RETAIN' -Because 'the producer chain starts with a mailbox 020 will not remove'
+        $retain[0].Savings | Should -Be 0 -Because 'a retained licence books nothing, which is why 025 is free to downgrade it'
+        $claim = @($chain | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' })
+        $claim.Count | Should -Be 1 -Because 'non-vacuity on the producer half'
+        $claim[0].Savings | Should -BeGreaterThan 0 -Because 'only a booked 025 card stamps, and only a stamp suppresses'
+        $claim[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeTrue
+        $pricedSkus = @($Skus | Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 })
+        $pricedSkus.Count | Should -Be $Skus.Count -Because 'non-vacuity: every licence in this fixture stack is priced, so the stamp must name them all'
+        foreach ($ps in $pricedSkus) {
+            $claim[0].Metadata.FlaggedSkus | Should -Contain $ps -Because '025s figure is the whole priced stack less Exchange Online Plan 2, so its claim consumes every one of them'
+        }
+        @($chain | Where-Object { $_.Tag -eq $Rec }) | Should -BeNullOrEmpty `
+            -Because 'the licence this card would reclaim is already inside the figure 025 books'
+
+        # (c) the discriminating control, driven by the REAL producer rather than a stub: with
+        # Exchange Online Plan 2 unpriced, 025 takes its price-guard arm (Savings 0, Review)
+        # and stamps nothing -- so the consumer's card is live again at the same figure.
+        $originalP2 = $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE']
+        try {
+            $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE'] = 0
+            $ctlChain = @(Invoke-Scenarios -Scenarios @($script:nhp020, $script:nhp025, $consumer) -Context (New-NhpCtx -Skus $Skus -Oversize) -TenantContext $tenant)
+            $ctlClaim = @($ctlChain | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' })
+            $ctlClaim.Count | Should -Be 1 -Because 'the control must still produce a 025 card -- only its money and its stamp change'
+            $ctlClaim[0].Savings | Should -Be 0
+            $ctlClaim[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because '025 stamps only inside its own Savings>0 gate, which is where the savings-awareness of all three guards comes from'
+            $ctl = @($ctlChain | Where-Object { $_.Tag -eq $Rec })
+            $ctl.Count | Should -Be 1 -Because 'a 025 card that books nothing claims nothing, and this reclaim is a live option again'
+            $ctl[0].Savings | Should -Be $alone[0].Savings
+        } finally {
+            $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE'] = $originalP2
+        }
+    }
+
+    It '230 is SKU-precise: a booked 025 claim that names the suite but not the add-on leaves the add-on card live' {
+        # The guard sits inside 230's per-SKU add-on loop, not at scenario level, so a claim
+        # on one licence must not delete a card about another. 025 always stamps the whole
+        # priced stack today, which is why this needs a stub: the real producer cannot be
+        # steered into a narrower stamp without also changing the seat.
+        $consumer = Get-NhpScen 'DEFENDER_OVERLAP'
+        $tenant = New-NhpTenant
+        $skus = @('SPE_E5', 'MDATP_XPLAT')
+
+        $suiteOnly = @(Invoke-Scenarios -Scenarios @((New-B2wClaim -Tag 'NON_HUMAN_PREMIUM' -Sku 'SPE_E5'), $consumer) -Context (New-NhpCtx -Skus $skus -Oversize) -TenantContext $tenant)
+        $live = @($suiteOnly | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' })
+        $live.Count | Should -Be 1 -Because 'the claim names the suite, and this card is about the standalone add-on beside it'
+        $live[0].Savings | Should -Be ([decimal]52.20)
+
+        $addOnClaimed = @(Invoke-Scenarios -Scenarios @((New-B2wClaim -Tag 'NON_HUMAN_PREMIUM' -Sku 'MDATP_XPLAT'), $consumer) -Context (New-NhpCtx -Skus $skus -Oversize) -TenantContext $tenant)
+        @($addOnClaimed | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }) | Should -BeNullOrEmpty `
+            -Because 'and the same claim naming the add-on itself is the double booking the guard exists for'
+    }
+
+    It '<Name> is savings-aware: a Savings-0 NON_HUMAN_PREMIUM prior claims nothing' -ForEach @(
+        @{ Name = '200 Entra ID P2 downgrade'; Def = 'ENTRA_P2_DOWNGRADE';  Rec = 'ENTRA_P2_DOWNGRADE';   Skus = @('SPE_E3', 'AAD_PREMIUM_P2'); Sku = 'AAD_PREMIUM_P2' }
+        @{ Name = '232 Intune Suite overlap';  Def = 'ENTRA_SUITE_OVERLAP'; Rec = 'INTUNE_SUITE_OVERLAP'; Skus = @('SPE_E5', 'INTUNE_SUITE'); Sku = 'INTUNE_SUITE' }
+    ) {
+        # 200 and 232 filter on `Savings -gt 0` in their own foreach rather than leaning on
+        # the producer's stamp gate, so the term needs its own falsifiable evidence in both
+        # directions. A stub produces the Savings-0 shape without also moving the seat.
+        $consumer = Get-NhpScen $Def
+        $tenant = New-NhpTenant
+
+        $zero = @(Invoke-Scenarios -Scenarios @((New-B2wClaim -Tag 'NON_HUMAN_PREMIUM' -Sku $Sku -Savings 0), $consumer) -Context (New-NhpCtx -Skus $Skus -Oversize) -TenantContext $tenant)
+        $live = @($zero | Where-Object { $_.Tag -eq $Rec })
+        $live.Count | Should -Be 1 -Because 'a 025 card booking nothing has claimed nothing, and this option is still real'
+        $live[0].Savings | Should -BeGreaterThan 0
+
+        $booked = @(Invoke-Scenarios -Scenarios @((New-B2wClaim -Tag 'NON_HUMAN_PREMIUM' -Sku $Sku -Savings 100), $consumer) -Context (New-NhpCtx -Skus $Skus -Oversize) -TenantContext $tenant)
+        @($booked | Where-Object { $_.Tag -eq $Rec }) | Should -BeNullOrEmpty `
+            -Because 'and a booked one has'
+    }
+
+    It 'the arm-table seats reproduce through the full scenario set and Build-UserRow' {
+        # The end-to-end figures, because a two- or three-scenario chain cannot show what the
+        # ROW does: rows b (member) and a (guest) of the 2026-09-06 arm table.
+        $tenant = New-NhpTenant
+        $nhpInv = @{ LkpCloudPcType = @{}; LkpCloudPcLastActive = @{}; LkpCloudPcDeviceName = @{}
+            CloudLicensingData = $null; UserDisabledPlansMap = @{} }
+
+        $member = New-NhpCtx -Skus @('SPE_E5', 'MDATP_XPLAT') -Oversize
+        $member.AnnualCost | Should -Be ([decimal]784.68) -Because 'derived: Microsoft 365 E5 61.04 plus Defender for Endpoint P2 4.35, annualised'
+        $mRecs = @(Invoke-Scenarios -Scenarios $script:allScenarios -Context $member -TenantContext $tenant)
+        @($mRecs | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }) | Should -BeNullOrEmpty
+        $mClaim = @($mRecs | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' })
+        $mClaim.Count | Should -Be 1
+        $mClaim[0].Savings | Should -Be ([decimal]701.88) -Because 'derived: the 65.39/mo stack less Exchange Online Plan 2 at 6.90, annualised'
+        $mRow = Build-UserRow -Context $member -Recommendations $mRecs `
+                    -PrimaryCategory (Get-PrimaryCategory -Results $mRecs) -SkuInventoryData $nhpInv
+        [decimal]$mRow.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]701.88) `
+            -Because 'the row is the downgrade route alone -- it was 754.08, the route plus the add-on card, before this stand-down'
+
+        # The same seat held by a GUEST. 125-GuestReview runs at Priority 125, after 025, so it
+        # nets 025's stamp and books the increment; the two sum to the whole-account route.
+        $guest = New-NhpCtx -Skus @('SPE_E5', 'MDATP_XPLAT') -Oversize
+        $guest.IsGuest = $true
+        $guest.UserType = 'Guest'
+        $guest.IsGuestWithLicense = $true
+        $gRecs = @(Invoke-Scenarios -Scenarios $script:allScenarios -Context $guest -TenantContext $tenant)
+        @($gRecs | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }) | Should -BeNullOrEmpty
+        $gClaim = @($gRecs | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' })
+        $gClaim.Count | Should -Be 1
+        $gClaim[0].Savings | Should -Be ([decimal]701.88)
+        $gGuest = @($gRecs | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+        $gGuest.Count | Should -Be 1
+        $gGuest[0].Savings | Should -Be ([decimal]40.80) -Because 'the guest increment over 025s claim, unchanged by this stand-down'
+        $gRow = Build-UserRow -Context $guest -Recommendations $gRecs `
+                    -PrimaryCategory (Get-PrimaryCategory -Results $gRecs) -SkuInventoryData $nhpInv
+        [decimal]$gRow.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]742.68) `
+            -Because 'derived 701.88 + 40.80 -- and on master this row read 784.68, capped at the account cost because the three slices came to 794.88'
+        [decimal]$gRow.'Estimated Annual Savings (EUR)' | Should -BeLessOrEqual $guest.AnnualCost
+    }
+
+    It 'the member population survives: a member user with the Defender plan disabled keeps 230s review card' {
+        # The bound on the change. 230's only live MEMBER population is the disabled-service-
+        # plan one -- with nothing disabled, 070-DuplicateDetection claims every add-on 230
+        # knows -- and 025 never reaches a member account at all (its gate is IsSharedMailbox).
+        # So the new tag must leave that card exactly where it was.
+        $consumer = Get-NhpScen 'DEFENDER_OVERLAP'
+        $dup070 = Get-NhpScen 'DUPLICATE'
+        $tenant = New-NhpTenant
+        $set = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($p in @('WINDEFATP', 'WIN_DEF_ATP')) { [void]$set.Add($p) }
+        $tenant.UserDisabledPlansMap = @{ 'testuser@contoso.com' = $set }
+
+        $ctx = New-NhpCtx -Skus @('SPE_E5', 'MDATP_XPLAT')
+        $ctx.IsSharedMailbox = $false
+        $ctx.MailboxType = 'UserMailbox'
+        $recs = @(Invoke-Scenarios -Scenarios @($script:nhp025, $dup070, $consumer) -Context $ctx -TenantContext $tenant)
+        @($recs | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }) | Should -BeNullOrEmpty `
+            -Because '025s entry gate is IsSharedMailbox, so a member seat is untouched by the whole class'
+        $keep = @($recs | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' })
+        $keep.Count | Should -Be 1 -Because 'this is the SIG-03 review card, and it is the member population the stand-down must not reach'
+        $keep[0].Savings | Should -Be ([decimal]52.20)
+        $keep[0].Confidence | Should -Be 'Review' -Because 'the disabled plan is what 070 skips on and what makes this the surviving member card'
+    }
+}
+
 Describe 'Same-seat sweep 2026-09-03 -- 125-GuestReview owns the licensed guest, and the scenarios after it defer to a booked reclaim' {
     BeforeAll {
         # The composition pin below calls Build-UserRow. A helper parked in another Describe's
@@ -70840,6 +71073,24 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             # way, which is the whole-account route. No shape in this guard reached 025's or
             # 026's population before, which is why the entry is new rather than the pair.
             'GUEST_REVIEW -> NON_HUMAN_ADDON'           # 026, Priority 26
+            # 2026-09-06: the SAME PAIR as 'GUEST_REVIEW -> NON_HUMAN_PREMIUM' above, claim
+            # side reversed, because 025-NonHumanPremium joined $ssmRemovalTags in this round
+            # (its figure is the whole priced stack less Exchange Online Plan 2, and it stamps
+            # every priced licence on the seat). The seat is the same one: an oversized shared
+            # mailbox 020 will not remove, held by a guest.
+            #
+            # Safe for the increment model's own reason (PR #261): 125-GuestReview runs at
+            # Priority 125, AFTER 025, and nets 025's stamp out of its own figure -- so the
+            # guest card books only the residual over 025's claim and the two cards sum to the
+            # whole-account route rather than serving one euro twice.
+            #
+            # NOTE the asymmetry, so it is not mistaken for an oversight: $ssmIsAllowedPair
+            # runs its clause-(a) disclosure check only when the CLAIM tag is GUEST_REVIEW, so
+            # for a NON_HUMAN_PREMIUM claim it returns true on key membership alone. The
+            # netting is still asserted -- by the GUEST_REVIEW-side entry above, which the
+            # same seat produces on the same sweep pass and which does carry clause (a). This
+            # entry only excuses the mirror ordering.
+            'NON_HUMAN_PREMIUM -> GUEST_REVIEW'         # 025 P25 beside 125 P125
         )
         # R4: clause (a) asks "did the co-fired producer run BEFORE 125", and the REC's own
         # Priority is the wrong place to read that -- this repo mutates it for display
@@ -70999,10 +71250,18 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         }
 
         # The harness's own removal-class list: every tag whose card takes the licence away.
+        #
+        # NON_HUMAN_PREMIUM (2026-09-06) is here after a reclassification, and the reason is
+        # worth stating because the LANE E round below had filed it on the DOWNGRADE half:
+        # 025-NonHumanPremium swaps the premium SUITE for Exchange Online Plan 2, which reads
+        # like a downgrade -- but its figure is the whole priced stack less Plan 2 and it
+        # stamps EVERY priced licence on the seat, so every OTHER licence there is claimed
+        # for removal. For this guard's purpose -- "does another card book euros this one has
+        # already claimed" -- that is a whole-account removal claim.
         $script:ssmRemovalTags = @('GUEST_REVIEW', 'SHARED_MAILBOX', 'SHARED_MBX_CANDIDATE', 'DISABLED_ACCOUNT',
             'INACTIVE_HOLD', 'DISABLED_ACCOUNT_REVIEW', 'DISABLED_SHARED_MAILBOX', 'NEVER_SIGNED_IN', 'DORMANT',
             'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NO_ACTIVITY', 'BACKGROUND_SYNC', 'EXO_SHELFWARE',
-            'TEAMS_STANDALONE_SHELFWARE')
+            'TEAMS_STANDALONE_SHELFWARE', 'NON_HUMAN_PREMIUM')
 
         function script:New-SsmTenant {
             param([string]$Family)
@@ -71289,6 +71548,20 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                     $ctx.EmailReceive = 300; $ctx.EmailTotal = 300; $ctx.HasAnyActivity = $true
                     $ctx.MailboxSizeMB = 60000
                 }
+                # 2026-09-06: the same oversized shared mailbox WITHOUT the guest axis -- the
+                # shape above verbatim, minus the three guest fields. 020-SharedMailbox RETAINS
+                # it at Savings 0 and 025-NonHumanPremium books the whole-account downgrade to
+                # Exchange Online Plan 2, which is the MEMBER half of the seats the 2026-09-06
+                # arm table measured (its b / c2 / e / h2 / i / j rows). It matters on its own
+                # rather than through its guest twin: on the guest seat every pair the fix
+                # closes also carries a GUEST_REVIEW card, so a guest-only shape would leave
+                # the member class -- the one the arm table actually reported -- unswept.
+                'sharedmbxBig' {
+                    $ctx.IsSharedMailbox = $true; $ctx.MailboxType = 'SharedMailbox'
+                    $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+                    $ctx.EmailReceive = 300; $ctx.EmailTotal = 300; $ctx.HasAnyActivity = $true
+                    $ctx.MailboxSizeMB = 60000
+                }
                 # The WEB-ONLY guest, which is 081-BusinessToFrontline's population: web apps
                 # used, no desktop, no Teams entitlement, a little email. On Office 365 E1 or
                 # Business Basic it books the Frontline downgrade, and the guest card's increment
@@ -71383,7 +71656,10 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             # LANE E round 8: the email-only MEMBER, which is where 256 still books.
             'memberEmailOnly',
             # LANE E, the increment model: the two shapes its new allow-list pairs need.
-            'guestSharedmbxBig', 'guestWebOnly')
+            'guestSharedmbxBig', 'guestWebOnly',
+            # 2026-09-06: the MEMBER oversized shared mailbox -- the seats the 230/200/232
+            # stand-down arm table measured, without the guest axis on top.
+            'sharedmbxBig')
         $recTotal = 0
         $offenders = [System.Collections.Generic.List[string]]::new()
         $grWholeCostBad = [System.Collections.Generic.List[string]]::new()
@@ -71400,7 +71676,8 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                           'desktop', 'desktopMacOnly', 'sharedmbxMdoMacOnly', 'guestNoTeamsMacOnly',
                           'guestEmailOnly', 'guestEmailOnlyCa', 'guestNoMbxCa',
                           'guestSharedmbxMdo', 'memberEmailOnly',
-                          'guestSharedmbxBig', 'guestWebOnly')) { $newShapeBooked[$ns] = 0 }
+                          'guestSharedmbxBig', 'guestWebOnly',
+                          'sharedmbxBig')) { $newShapeBooked[$ns] = 0 }
         # And the same, per STACK, for the a-la-carte trio this round admitted: a stack that
         # books nothing anywhere would extend the sweep's reach by nothing, and the BUNDLE
         # entry in $ssmKnownDowngradeTags below would then be dead classification. The BUNDLE
@@ -71451,24 +71728,17 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                 }
                 foreach ($shape in $shapes) {
                     foreach ($st in $stacks) {
-                        # ONE COMBINATION IS HELD BACK, with its evidence and an escalation,
-                        # rather than allow-listed (the clause-(b) posture above: a shape that
-                        # exposes a defect this round did not cause must not launder it).
-                        #
-                        # 'guestSharedmbxBig' crosses every stack, and on Microsoft 365 E5 plus a
-                        # standalone Defender for Endpoint P2 it lands beside
-                        # 230-DefenderOverlap, which runs at Priority 230 -- AFTER 125, so the
-                        # guest card cannot net it, and 230 carries no stand-down on a booked
-                        # guest review. The overlap itself is older than this change: 025's
-                        # whole-account downgrade already prices that add-on (701.88 stamped on
-                        # both licences) and 230 books 52.20 for removing it, which on master
-                        # summed to 754.08 on a 784.68 stack -- under the cap, so nothing failed.
-                        # With the guest card booking its increment the three slices come to
-                        # 794.88 and the row is capped at the account's cost. ESCALATED as its
-                        # own question (should 230 stand down on a booked whole-account claim, as
-                        # 185/215/256 do), which is a change to a scenario this PR does not
-                        # touch. Every other stack crosses this shape.
-                        if ($shape -eq 'guestSharedmbxBig' -and ($st -join '+') -eq 'SPE_E5+MDATP_XPLAT') { continue }
+                        # NOTHING IS HELD BACK HERE ANY MORE. PR #261 excluded exactly one
+                        # combination -- 'guestSharedmbxBig' on Microsoft 365 E5 plus a
+                        # standalone Defender for Endpoint P2 -- with its evidence and an
+                        # escalation: 025's whole-account downgrade already priced that add-on
+                        # (701.88, stamping both licences), 230-DefenderOverlap booked 52.20 for
+                        # removing it, and with the guest increment of 40.80 the three slices came
+                        # to 794.88 on a 784.68 stack. The escalated question (should 230 stand
+                        # down on a booked whole-account claim, as 185/215/256 do) was answered
+                        # YES on 2026-09-06, so 230 -- with 200 and 232 -- now defers to 025's
+                        # stamp and the seat CROSSES like every other. Every shape crosses every
+                        # stack.
                         $ctx = New-SsmCtx -Skus ([string[]]$st) -Shape $shape
                         $seatTenant = $tenant
                         # LANE E round 1: an activation-bearing shape gets its OWN tenant, built
@@ -71599,14 +71869,18 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             'APPS_ARBITRAGE', 'BIZ_PREMIUM_WASTE', 'BUNDLE', 'CALLING_PLAN_SHELFWARE',
             'COPILOT_RECLAIM', 'DUPLICATE', 'E1_TO_BASIC', 'E3_TO_BP', 'E3_TO_E1', 'E5_VOICE',
             'ENTRA_P2_DOWNGRADE', 'EXO_KIOSK',
-            # LANE E, the increment model: two tags this census reached for the first time with
-            # the two shapes the new allow-list pairs needed (the oversized guest shared mailbox
-            # and the web-only guest). Both take ONE licence off a seat, or swap it for a cheaper
-            # one, and leave the rest of the stack in place -- the WINDOWS_WASTE class rather
-            # than the whole-account one: 026-NonHumanAddon removes an add-on a shared mailbox
-            # can never launch, and 025-NonHumanPremium swaps a premium suite for Exchange
-            # Online Plan 2.
-            'NON_HUMAN_ADDON', 'NON_HUMAN_PREMIUM',
+            # LANE E, the increment model: a tag this census reached for the first time with
+            # the oversized guest shared mailbox. 026-NonHumanAddon removes ONE add-on a shared
+            # mailbox can never launch and leaves the rest of the stack in place -- the
+            # WINDOWS_WASTE class rather than the whole-account one.
+            #
+            # 025-NonHumanPremium arrived in the same round and was filed here beside it,
+            # because its card swaps the premium SUITE for Exchange Online Plan 2 and a swap
+            # reads as a downgrade. It MOVED to $ssmRemovalTags on 2026-09-06: the figure it
+            # books is the whole priced stack less Plan 2 and it stamps every priced licence
+            # on the seat, so every other licence there is claimed for removal. See the note
+            # on that list.
+            'NON_HUMAN_ADDON',
             # LANE E round 2: 256-ExoOnlyDowngrade swaps a suite for a standalone Exchange
             # plan, so the seat keeps a licence and this is a downgrade, not a removal claim.
             # It reached this census only with the email-only guest shapes -- 256's gate is
@@ -71638,8 +71912,10 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         # so 080-FrontlinePipeline claimed the suite first and these four right-sizers never got
         # a turn. All four leave a cheaper licence on the seat, so they belong on this half too.
         # The removal tags that book at Tier 2: 020's MDO-netted arm, 040/030's netted
-        # conversion, 125's whole-stack guest reclaim, and 275 on a co-held stack.
-        $script:ssmTier2RemovalTags = @('EXO_SHELFWARE', 'GUEST_REVIEW', 'SHARED_MAILBOX', 'SHARED_MBX_CANDIDATE', 'TEAMS_STANDALONE_SHELFWARE')
+        # conversion, 125's whole-stack guest reclaim, 275 on a co-held stack, and
+        # 025-NonHumanPremium's whole-account downgrade (Tier 2 at `025:305`, never Tier 1 --
+        # the seat keeps Exchange Online Plan 2, which is why the figure is a delta).
+        $script:ssmTier2RemovalTags = @('EXO_SHELFWARE', 'GUEST_REVIEW', 'NON_HUMAN_PREMIUM', 'SHARED_MAILBOX', 'SHARED_MBX_CANDIDATE', 'TEAMS_STANDALONE_SHELFWARE')
         $observedT2Removal = @($tier2Booked.Keys | Where-Object { $_ -in $script:ssmRemovalTags } | Sort-Object)
         $observedT2Downgrade = @($tier2Booked.Keys | Where-Object { $_ -notin $script:ssmRemovalTags } | Sort-Object)
         Write-Host ("    guard coverage (booked/hatch): " + (($claimSeen.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name)=$($claimBooked[$_.Name])/$($claimHatch[$_.Name])" }) -join ' '))

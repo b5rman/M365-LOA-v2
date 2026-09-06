@@ -252,6 +252,12 @@
         'GUEST_REVIEW', 'SHARED_MAILBOX', 'SHARED_MBX_CANDIDATE', 'DISABLED_ACCOUNT',
         'INACTIVE_HOLD', 'DISABLED_ACCOUNT_REVIEW', 'DISABLED_SHARED_MAILBOX', 'NEVER_SIGNED_IN', 'DORMANT',
         'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NO_ACTIVITY', 'BACKGROUND_SYNC', 'EXO_SHELFWARE',
-        'TEAMS_STANDALONE_SHELFWARE'
+        'TEAMS_STANDALONE_SHELFWARE',
+        # 2026-09-06: 025-NonHumanPremium's whole-account downgrade. It swaps the premium
+        # SUITE for Exchange Online Plan 2, but its figure is the whole priced stack less
+        # Plan 2 and it stamps every priced licence on the seat, so every OTHER licence
+        # there is claimed for removal. Moved out of the guard's downgrade half in the
+        # round that made 230/200/232 stand down on it.
+        'NON_HUMAN_PREMIUM'
     )
 }

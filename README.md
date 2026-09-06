@@ -390,7 +390,7 @@ tools/
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
   Measure-AssessmentText.ps1             # Read-only measurement of assessment card length against the dashboards' sentence budget
-tests/                                   # 34 Pester test files, 7,519 tests
+tests/                                   # 34 Pester test files, 7,530 tests
   js/                                    # Node test suite for the two docx generators, 184 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
@@ -465,8 +465,34 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.218** -- latest change below; the full history (223 entries) is in
+Current: **v0.9.219** -- latest change below; the full history (224 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
+
+### v0.9.219 -- Add-on assessments stand down beside a shared-mailbox downgrade that already prices the add-on
+
+- **Three assessments no longer book a saving that a shared-mailbox downgrade has already put
+  forward.** On an active shared mailbox whose license cannot simply be removed -- over the
+  50 GB an unlicensed mailbox is allowed, or with an archive in use -- the report offers a
+  switch to Exchange Online Plan 2, and that figure is the whole account's licensing less the
+  Plan 2 it would keep. The redundant Defender add-on assessment, the Entra ID P2 downgrade and
+  the Intune Suite / Entra Suite overlap each priced one of the licenses already inside that
+  figure as a separate saving, so one seat was reported twice. They now stand down on such an
+  account, and only there: the standalone add-on reclaim on a regular user account whose
+  matching service plan is switched off is a different finding on a different population, and
+  it is unchanged. Where the downgrade itself books nothing -- Exchange Online Plan 2 carries no
+  price in the list in use, or the account's licensing is no dearer than Plan 2 -- it has
+  claimed nothing and all three remain on offer.
+- **Measured across 18,032 synthetic seats:** 68 accounts now report less, 3,113.76 in total,
+  and none reports more. No account's figure exceeds what its licenses cost, and the
+  per-assessment breakdown over-runs an account on 1,020 seats instead of 1,044. The only
+  assessments that moved are the three named above; nothing else changed on any seat.
+- **A disclosed consequence.** On one of these retained shared mailboxes that also has the
+  add-on's matching service plan switched off somewhere on the account, the review asking which
+  copy of the capability is the active one is no longer shown. The downgrade replaces the whole
+  stack with Exchange Online Plan 2, so which copy is live stops being a question the reader
+  has to settle before acting.
+- **Test coverage**: gated on 7,530 passing tests, 0 failures and 1 skipped (the opt-in Word
+  path) across 34 Pester containers (11 added, measured against the 7,519 on v0.9.218).
 
 ### v0.9.218 -- A guest license assessment books what the other assessments on the same account have not
 
@@ -1546,30 +1572,3 @@ fixture value. No behaviour change; test behaviour and assertions are unchanged.
   license.
 - **Test coverage**: gated on 6623 tests across 30 Pester containers, measured
   against the 6449 passing on the previous release.
-
-### v0.9.201 -- The Power BI activity window stays inside Microsoft's 28-day retention
-
-- **The first live Power BI activity collection failed on its very first request.** With
-  the Fabric tenant setting switched on, the capacity and workspace inventory came back
-  fine and the oldest day of events was then refused outright. Microsoft keeps 28 days of
-  Power BI activity and checks that boundary at the moment a request arrives, while the
-  audit had worked its 28-day window out a few seconds earlier -- before the sign-in, the
-  capacity probe and the workspace list. By the time the oldest day was asked for, its
-  start time was 28 days and a few seconds old, which put it outside retention. That one
-  refused day stood down the entire collection, so the Power BI right-sizing check never
-  ran at all.
-- **The window is now worked out immediately before the events are requested, and it asks
-  for 27 days rather than 28.** Reading the clock again at the last moment is the actual
-  fix; stopping a full day inside the retention boundary is what keeps it robust against a
-  slow tenant, a long retry or a clock a few minutes out. The number the cards print is
-  now exactly the span that was requested and read, so "the last 27 days" means 27 days.
-  Shorter reporting periods are unaffected -- a 7-day window was never near the boundary.
-- **Any refused request stays a visible failure.** The audit does not quietly drop a day
-  the service refuses and carry on, because a refused first request cannot be told apart
-  from a request the audit built wrongly, and a complete-looking window over a silently
-  dropped day is the kind of absence a Power BI Pro reclaim is booked on. Nor does it
-  shave minutes off the oldest day to stay clear of the boundary while still reporting
-  28 days. A full day of head-room removes the problem outright.
-- **Test coverage**: gated on 6449 tests across 30 Pester containers, measured
-  against the 6443 passing on the previous release.
-

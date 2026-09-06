@@ -1,10 +1,36 @@
 # Changelog
 
-Current: **v0.9.218**
+Current: **v0.9.219**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.219 -- Add-on assessments stand down beside a shared-mailbox downgrade that already prices the add-on
+
+- **Three assessments no longer book a saving that a shared-mailbox downgrade has already put
+  forward.** On an active shared mailbox whose license cannot simply be removed -- over the
+  50 GB an unlicensed mailbox is allowed, or with an archive in use -- the report offers a
+  switch to Exchange Online Plan 2, and that figure is the whole account's licensing less the
+  Plan 2 it would keep. The redundant Defender add-on assessment, the Entra ID P2 downgrade and
+  the Intune Suite / Entra Suite overlap each priced one of the licenses already inside that
+  figure as a separate saving, so one seat was reported twice. They now stand down on such an
+  account, and only there: the standalone add-on reclaim on a regular user account whose
+  matching service plan is switched off is a different finding on a different population, and
+  it is unchanged. Where the downgrade itself books nothing -- Exchange Online Plan 2 carries no
+  price in the list in use, or the account's licensing is no dearer than Plan 2 -- it has
+  claimed nothing and all three remain on offer.
+- **Measured across 18,032 synthetic seats:** 68 accounts now report less, 3,113.76 in total,
+  and none reports more. No account's figure exceeds what its licenses cost, and the
+  per-assessment breakdown over-runs an account on 1,020 seats instead of 1,044. The only
+  assessments that moved are the three named above; nothing else changed on any seat.
+- **A disclosed consequence.** On one of these retained shared mailboxes that also has the
+  add-on's matching service plan switched off somewhere on the account, the review asking which
+  copy of the capability is the active one is no longer shown. The downgrade replaces the whole
+  stack with Exchange Online Plan 2, so which copy is live stops being a question the reader
+  has to settle before acting.
+- **Test coverage**: gated on 7,530 passing tests, 0 failures and 1 skipped (the opt-in Word
+  path) across 34 Pester containers (11 added, measured against the 7,519 on v0.9.218).
 
 ### v0.9.218 -- A guest license assessment books what the other assessments on the same account have not
 

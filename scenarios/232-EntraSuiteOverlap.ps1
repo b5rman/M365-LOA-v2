@@ -29,14 +29,25 @@
         # reclaim. The guest half is also a regression of the 050 hand-off: on a MEMBER the
         # NO_ACTIVITY term above suppresses this card, and guests no longer reach 050 at all.
         #
-        # BOTH SAVINGS-AWARE, the 070/BF-015 idiom, and each has a real Savings-0 arm that
-        # must stay live: 020's HOLD/RETAIN keys keep the licence, and 125's free-SKU and
-        # unpriced-dependency arms book nothing.
+        # NON_HUMAN_PREMIUM (2026-09-06) is the third, on the seat 020 RETAINS rather than
+        # removes: an enabled shared mailbox too big for 020 to unlicense (or with an active
+        # archive) keeps its licence at Savings 0, and 025-NonHumanPremium then books a
+        # whole-account downgrade to Exchange Online Plan 2 whose figure is the whole priced
+        # stack less Plan 2. Checks 1, 2 and 3 are all the same class against that figure --
+        # every priced licence on the seat is inside it, so the Entra or Intune Suite this
+        # card consolidates is too. Measured: INTUNE_SUITE_OVERLAP 104.40 beside 025 on
+        # Microsoft 365 E5 plus Intune Suite. 070 has carried this defer since PR #151
+        # (BF-015), which is why nobody writes the DUPLICATE stamp on that seat.
+        #
+        # ALL THREE SAVINGS-AWARE, the 070/BF-015 idiom, and each has a real Savings-0 arm
+        # that must stay live: 020's HOLD/RETAIN keys keep the licence, 125's free-SKU and
+        # unpriced-dependency arms book nothing, and 025's zero arms (an unpriced Plan 2
+        # target, or a stack no dearer than Plan 2) claim nothing.
         #
         # Placed here, ahead of all three checks: Checks 1 and 2 are mutually exclusive on
         # $hasEntraSuite and Check 3 appends after the loop, so an early return is safe and
         # the later ENTRA_BUNDLE tag mutation is unaffected.
-        foreach ($claimTag232 in 'GUEST_REVIEW', 'SHARED_MAILBOX') {
+        foreach ($claimTag232 in 'GUEST_REVIEW', 'SHARED_MAILBOX', 'NON_HUMAN_PREMIUM') {
             if (-not $priorResults.ContainsKey($claimTag232)) { continue }
             if (@($priorResults[$claimTag232] | Where-Object { $_.Savings -gt 0 }).Count -gt 0) { return $null }
         }
