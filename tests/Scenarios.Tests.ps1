@@ -70710,7 +70710,7 @@ Describe 'Same-seat stand-down 2026-09-06 -- 025s whole-account downgrade silenc
         $claim[0].Confidence | Should -Be 'High'
         (@($claim[0].Metadata.FlaggedSkus) | Sort-Object) -join ',' | Should -Be 'AAD_PREMIUM_P2,SPE_E5' `
             -Because 'the stamp names exactly the priced licences the figure consumed, never the unpriced suite'
-        $claim[0].Text | Should -Match 'It also excludes Microsoft 365 E5 with Calling Minutes, which has no price' `
+        $claim[0].Text | Should -Match 'The savings figure also excludes Microsoft 365 E5 with Calling Minutes, which has no price' `
             -Because 'the disclosure names the licence the figure leaves out, in the singular'
         $claim[0].Text | Should -Match 'Potential savings' -Because 'this is the BOOKED arm, so the money line renders and chips'
         @($chain | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }) | Should -BeNullOrEmpty `
@@ -70734,7 +70734,7 @@ Describe 'Same-seat stand-down 2026-09-06 -- 025s whole-account downgrade silenc
             $ctlClaim.Count | Should -Be 1
             $ctlClaim[0].Savings | Should -Be 0
             $ctlClaim[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
-            $ctlClaim[0].Text | Should -Not -Match 'It also excludes' -Because 'the zero arm has no figure to exclude anything FROM'
+            $ctlClaim[0].Text | Should -Not -Match 'The savings figure also excludes' -Because 'the zero arm has no figure to exclude anything FROM'
             $ctlClaim[0].Text | Should -Match 'No price is listed for' -Because 'it states the all-unpriced fact instead'
             $dup = @($ctl | Where-Object { $_.Tag -eq 'DUPLICATE' })
             $dup.Count | Should -Be 1 -Because '025 claims nothing there, so 070 runs and reclaims the add-on'
@@ -71984,10 +71984,13 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                                 (@($_.Metadata.FlaggedSkus) -contains 'AAD_PREMIUM_P2') }).Count
                         }
                         if (($st -join '+') -eq 'SPE_E5_CALLINGMINUTES+MCOEV+MCOPSTN2') {
-                            # ON SEATS WITH NO RIGHTSIZE: the pair this round closed is 070's claim
-                            # BESIDE 105's downgrade of the same licence, so the floor has to see
-                            # the claim standing alone, not merely present.
-                            if (@($recs | Where-Object { $_.Tag -eq 'TEAMS_PHONE_RIGHTSIZE' }).Count -eq 0) {
+                            # ON A SHARED-MAILBOX SEAT WITH NO RIGHTSIZE: the pair this round
+                            # closed is 070's claim BESIDE 105's downgrade of the same licence, so
+                            # the floor has to see the claim standing alone WHERE 105's arm could
+                            # have fired. IsSharedMailbox is load-bearing in that predicate -- 105's
+                            # rightsize arm is shared-mailbox-only, so off those shapes the
+                            # no-rightsize half is trivially true and would discriminate nothing.
+                            if ($ctx.IsSharedMailbox -and @($recs | Where-Object { $_.Tag -eq 'TEAMS_PHONE_RIGHTSIZE' }).Count -eq 0) {
                                 $r3StackDupMcoev += @($recs | Where-Object {
                                     $_.Tag -eq 'DUPLICATE' -and $_.Savings -gt 0 -and
                                     $_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus') -and

@@ -270,7 +270,7 @@
         if ($unpricedPremium025.Count -gt 0) {
             $nhExclNames025 = ($unpricedPremium025 | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
             $nhExclVerb025 = if ($unpricedPremium025.Count -eq 1) { 'has' } else { 'have' }
-            $nhMixedExcl025 = " It also excludes $nhExclNames025, which $nhExclVerb025 no price in the current price list."
+            $nhMixedExcl025 = " The savings figure also excludes $nhExclNames025, which $nhExclVerb025 no price in the current price list."
         }
         # Self-contained BY CONTRACT and not for style: both dashboards split a card into one
         # bullet per sentence, so a sentence that says "the suite named above" stands alone in

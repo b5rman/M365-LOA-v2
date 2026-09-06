@@ -38,10 +38,12 @@ Pester test count the change was gated on. The current release is summarised in
   licensed for a legal hold that holds a standalone Teams Phone license beside a suite already
   including one, two assessments were both acting on that same license: the duplicate-license
   reclaim took it, and the Teams Phone right-sizing moved it to the cheaper shared-device plan.
-  Both have been shown there for some time -- the account's total was capped at what its
-  licenses cost, which is how the pair went unnoticed -- and this release's other change would
-  have widened where it could happen. The right-sizing now stands down wherever the reclaim
-  already takes the license, so on such an account the total falls by the right-sizing's 74.40.
+  Both have been shown there for some time -- neither account's total ever exceeded what its
+  licenses cost, so the duplicate claim on one license never tripped the check that watches for
+  it, which is how the pair went unnoticed -- and this release's other change would have widened
+  where it could happen. The right-sizing now stands down wherever the reclaim already takes the
+  license, so the right-sizing's 74.40 is no longer put forward there; the account's total falls
+  by that amount wherever nothing else was already holding it at what the licenses cost.
 - **Measured across 19,200 synthetic seats:** 96 accounts now report less, 5,309.76 in total,
   and 6 report more, 415.20 in total. No account's figure exceeds what its licenses cost --
   before or after -- and the per-assessment breakdown over-runs an account on 1,174 seats
