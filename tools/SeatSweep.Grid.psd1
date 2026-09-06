@@ -13,9 +13,9 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 18,228 seats
-# (49 shapes x 93 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the two
-# nonGuestSharedMbx* shapes, six add-on stacks and the unpriced-suite stack. Every seat is
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 18,424 seats
+# (49 shapes x 94 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the two
+# nonGuestSharedMbx* shapes, six add-on stacks and two unpriced-suite stacks. Every seat is
 # synthetic and lives at contoso.com. Extend it by adding a trait, a shape or a stack, and
 # update the total above; nothing here is read by the audit itself.
 #
@@ -267,7 +267,10 @@
         # Minutes has no row in M365SkuPricing.csv, so 025's whole-account figure would be the
         # co-held add-on less Plan 2 and smaller than the add-on's own reclaim -- the seat where
         # a claim priced off a missing price could suppress a larger honest figure.
-        @('SPE_E5_CALLINGMINUTES', 'AAD_PREMIUM_P2')
+        @('SPE_E5_CALLINGMINUTES', 'AAD_PREMIUM_P2'),
+        # 2026-09-06, round-2 review: the 070-vs-105 pair the unpriced-suite arm released -- 070
+        # claims the bundled Teams Phone licence and 105 proposed downgrading the same one.
+        @('SPE_E5_CALLINGMINUTES', 'MCOEV', 'MCOPSTN2')
     )
 
     # -- removal-claim tags for the co-fire pass (lockstep with the matrix guard) --

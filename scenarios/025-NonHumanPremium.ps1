@@ -241,17 +241,36 @@
         # ADVERSARIAL PASS 2026-09-06 (the SOURCE side of the same price guard the arm below
         # applies to the TARGET, and the 190/275/250 source-AND-target-priced convention).
         # Get-SkuMonthlyPrice returns 0.00 for a partnumber with no row in M365SkuPricing.csv,
-        # and several real premium spellings have none -- SPE_E5_CALLINGMINUTES, the EEA
-        # no-Teams with-Calling-Minutes E5, the EDU A3/A5 family, M365_E5_SUITE_COMPONENTS.
+        # several real premium spellings have none -- SPE_E5_CALLINGMINUTES, the EEA no-Teams
+        # with-Calling-Minutes E5, the EDU A3/A5 family, M365_E5_SUITE_COMPONENTS, and the HUB /
+        # no-Audio-Conferencing / Unattended spellings. Those are EXAMPLES, not the whole set:
+        # 13 partnumbers pass Test-IsPremiumSuite without a price row of their own.
         # On such a seat the suite contributes NOTHING to ctx.MonthlyCost, so the figure below
         # ((MonthlyCost - Plan 2) x 12) is the co-held ADD-ONS less Plan 2 -- measured EUR 26.88
         # on a seat whose standalone Entra ID P2 is worth EUR 109.68 to reclaim -- while the
         # stamp still names every priced licence, so the claim suppresses a LARGER honest
         # reclaim in 230/200/232. A missing price read as zero on the CLAIM side is the repo's
         # own unmeasured-is-not-zero rule inverted, so the booked arm requires a priced SOURCE
-        # as well as a priced target: no price, no figure, no stamp, and 070/125/200/230/232
-        # all keep their own cards on that seat.
+        # as well as a priced target: no price, no figure, no stamp, and none of
+        # 070/125/200/230/232 is suppressed BY 025 there (070 claims the add-on first and 230
+        # defers to that stamp, as designed).
         $pricedPremium025 = @($matchedPremium | Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 })
+        # THE MIXED CASE (Terra round 2, refuted as a money defect and accepted as a disclosure
+        # gap): a priced suite BESIDE an unpriced one books the priced part, which is a lower
+        # bound on the real figure, and the card must name the licence the figure leaves out --
+        # the same mixed priced/unpriced-holder disclosure 030/040 carry (PR #199 FIX-4). The
+        # ANY-priced predicate is deliberate: the cheapest premium suite in the catalogue is
+        # 12.74/mo, well above Exchange Online Plan 2, so ONE priced suite already puts every
+        # priced add-on inside the figure and a stricter all-priced predicate would delete a
+        # real saving (measured on the probe: 759.36 booked, the co-held P2's own 109.68 inside
+        # it, and 230/200/232 standing down there is correct).
+        $unpricedPremium025 = @($matchedPremium | Where-Object { (Get-SkuMonthlyPrice $_) -le 0 })
+        $nhMixedExcl025 = ""
+        if ($unpricedPremium025.Count -gt 0) {
+            $nhExclNames025 = ($unpricedPremium025 | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
+            $nhExclVerb025 = if ($unpricedPremium025.Count -eq 1) { 'has' } else { 'have' }
+            $nhMixedExcl025 = " The figure excludes $nhExclNames025, which $nhExclVerb025 no price in the current price list."
+        }
         # Self-contained BY CONTRACT and not for style: both dashboards split a card into one
         # bullet per sentence, so a sentence that says "the suite named above" stands alone in
         # its own bullet naming nothing. It renders on the retain shape too -- the D2 carve-out
@@ -279,7 +298,10 @@
         } else {
             $nhSavingsAnnual = [math]::Round(($ctx.MonthlyCost - $exo2Price) * 12, 2)
             if ($nhSavingsAnnual -gt 0) {
-                $rec.Text = "$nhLead025$nhOptionPriced025$otherSkuNote"
+                # $nhMixedExcl025 renders HERE and only here: the two zero arms say their own
+                # thing ($nhSrcUnpriced025 covers the all-unpriced case), and rendering both
+                # would state the exclusion twice on one card.
+                $rec.Text = "$nhLead025$nhOptionPriced025$otherSkuNote$nhMixedExcl025"
                 $moneyLine025 = " Potential savings: $([char]0x20AC)$($nhSavingsAnnual.ToString('N2'))/yr."
                 $rec.Savings = $nhSavingsAnnual
             } else {

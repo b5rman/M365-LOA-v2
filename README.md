@@ -385,12 +385,12 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 18,228 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 18,424 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
   Measure-AssessmentText.ps1             # Read-only measurement of assessment card length against the dashboards' sentence budget
-tests/                                   # 34 Pester test files, 7,533 tests
+tests/                                   # 34 Pester test files, 7,535 tests
   js/                                    # Node test suite for the two docx generators, 184 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
@@ -491,21 +491,33 @@ Current: **v0.9.219** -- latest change below; the full history (224 entries) is 
   same account was worth 109.68 to reclaim. A missing price is not a price of zero, so the
   downgrade now states that the saving cannot be quantified from the current price list and asks
   for the cost to be checked, books nothing, and leaves the other assessments' own figures
-  standing.
-- **Measured across 18,228 synthetic seats:** 68 accounts now report less, 3,113.76 in total,
-  and none reports more. No account's figure exceeds what its licenses cost, and the
-  per-assessment breakdown over-runs an account on 1,028 seats instead of 1,064. On the 12
-  unpriced-suite accounts the money does not fall -- it moves: the reclaim those accounts
-  already carried is now put forward by the duplicate-coverage assessment instead, at the same
-  amount, and a guest account there reports its own larger share. On every account whose suite
-  IS priced, the only assessments that moved are the three named above and nothing else changed.
-- **The measurement grid itself now reaches both classes.** The differential sweep that gates
+  standing. Where a priced suite sits beside an unpriced one it books the priced part -- a lower
+  bound on the real figure -- and says which license the figure leaves out. Where the only suite
+  on such an account is unpriced and its add-on is one no other assessment covers, the account
+  now shows no figure at all: the previous release's figure there was derived from the missing
+  price.
+- **A Teams Phone license is no longer both reclaimed and downgraded.** On these accounts the
+  duplicate-license reclaim now takes the standalone Teams Phone license the suite already
+  includes, and the Teams Phone right-sizing that would have moved the same license to the
+  cheaper shared-device plan stands down beside it. The two were a pre-existing pair that this
+  release's other change made reachable, and it is closed here rather than left to be found.
+- **Measured across 18,424 synthetic seats:** 74 accounts now report less, 3,864.96 in total,
+  and 6 report more, 415.20 in total. No account's figure exceeds what its licenses cost --
+  before or after -- and the per-assessment breakdown over-runs an account on 1,036 seats
+  instead of 1,076. On the 24 accounts whose figures change because their suite is unpriced the
+  money does not simply fall, it moves: the reclaim those accounts already carried is now put
+  forward by the duplicate-coverage assessment instead, at the same amount, and each guest
+  account's own remaining share is re-derived from what is left unclaimed -- falling to nothing
+  where another assessment now claims all of it, and rising where what remains is worth more.
+  On every account whose suite IS priced, the only assessments that moved are the three named
+  above and nothing else changed anywhere.
+- **The measurement grid itself now reaches these classes.** The differential sweep that gates
   every change to a figure crosses a fixed set of synthetic accounts, and none of them held a
   regular-user shared mailbox too big to unlicense beside one of these add-ons, nor an account
-  whose only suite is unpriced -- so either change could have passed the gate without the gate
-  having anything to say. It gains the member oversized shared-mailbox shapes, six license
-  stacks that pair each add-on with the suite that covers it, and one unpriced-suite stack,
-  taking it to 18,228 accounts, and this release's figures are measured on it.
+  whose only suite is unpriced -- so any of these changes could have passed the gate without the
+  gate having anything to say. It gains the member oversized shared-mailbox shapes, six license
+  stacks that pair each add-on with the suite that covers it, and two unpriced-suite stacks,
+  taking it to 18,424 accounts, and this release's figures are measured on it.
 - **A disclosed consequence.** On one of these retained shared mailboxes that also has the
   add-on's matching service plan switched off somewhere on the account, the review asking which
   copy of the capability is the active one is no longer shown. The downgrade replaces the whole
@@ -514,8 +526,8 @@ Current: **v0.9.219** -- latest change below; the full history (224 entries) is 
   a retained shared mailbox holding the Intune Suite, or Entra ID P2 with Entra ID Governance,
   beside Microsoft 365 E3, the reviews asking whether the add-on's remaining unique
   capabilities are in use are no longer shown either.
-- **Test coverage**: gated on 7,533 passing tests, 0 failures and 1 skipped (the opt-in Word
-  path) across 34 Pester containers (14 added, measured against the 7,519 on v0.9.218).
+- **Test coverage**: gated on 7,535 passing tests, 0 failures and 1 skipped (the opt-in Word
+  path) across 34 Pester containers (16 added, measured against the 7,519 on v0.9.218).
 
 ### v0.9.218 -- A guest license assessment books what the other assessments on the same account have not
 

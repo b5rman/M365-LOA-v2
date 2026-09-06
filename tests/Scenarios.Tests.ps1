@@ -70663,7 +70663,8 @@ Describe 'Same-seat stand-down 2026-09-06 -- 025s whole-account downgrade silenc
         $claim[0].Savings | Should -Be 0
         $claim[0].Confidence | Should -Be 'Review'
         $claim[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'no figure, no claim -- and the stamp gate is the figure itself'
-        $claim[0].Text | Should -Match 'price' -Because 'the card has to say why nothing was booked'
+        $claim[0].Text | Should -Match 'No price is listed for' `
+            -Because "the card has to say why nothing was booked -- and NOT merely match 'price', which master's own 'other priced license(s)' disclosure already does"
         $claim[0].Text | Should -Not -Match 'Potential savings' -Because 'a booking-voice money line on a Savings-0 card is the zero-fork defect'
         $addOn = @($chain | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' })
         $addOn.Count | Should -Be 1 -Because 'the honest reclaim on this seat is 230s, and it is the LARGER of the two figures'
@@ -70685,6 +70686,91 @@ Describe 'Same-seat stand-down 2026-09-06 -- 025s whole-account downgrade silenc
             if ($null -eq $originalSuite) { $script:minimalSkuData.MonthlyPrices.Remove('SPE_E5_CALLINGMINUTES') }
             else { $script:minimalSkuData.MonthlyPrices['SPE_E5_CALLINGMINUTES'] = $originalSuite }
         }
+    }
+
+    It '025 on a mixed priced/unpriced premium stack books the priced part, names the excluded suite, and the add-on stays inside its figure' {
+        # THE MIXED CASE (Terra round 2: refuted as a money defect, accepted as a disclosure
+        # gap). One priced suite beside an unpriced one -- the booked arm fires because ANY
+        # priced suite already puts every priced add-on inside the figure, and that predicate is
+        # deliberate: a stricter all-priced one would delete a real saving here. What was wrong
+        # is that the lead named BOTH suites while the figure silently excluded one, so the card
+        # now says which licence it leaves out.
+        $consumer = Get-NhpScen 'DEFENDER_OVERLAP'
+        $tenant = New-NhpTenant
+        $skus = @('SPE_E5', 'SPE_E5_CALLINGMINUTES', 'AAD_PREMIUM_P2')
+        (Get-SkuMonthlyPrice 'SPE_E5_CALLINGMINUTES') | Should -Be 0 -Because 'non-vacuity: the mixed case needs one suite genuinely unpriced'
+        (Get-SkuMonthlyPrice 'SPE_E5') | Should -BeGreaterThan 0 -Because 'and one genuinely priced'
+        $ctx = New-NhpCtx -Skus $skus -Oversize
+        $ctx.AnnualCost | Should -Be ([decimal]842.16) -Because 'derived: 61.04 + 9.14 annualised, the unpriced suite adding nothing'
+
+        $chain = @(Invoke-Scenarios -Scenarios @($script:nhp020, $script:nhp025, $consumer) -Context $ctx -TenantContext $tenant)
+        $claim = @($chain | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' })
+        $claim.Count | Should -Be 1
+        $claim[0].Savings | Should -Be ([decimal]759.36) -Because 'derived: (61.04 + 9.14 - 6.90) x 12 -- the priced part, a lower bound on the real figure'
+        $claim[0].Confidence | Should -Be 'High'
+        (@($claim[0].Metadata.FlaggedSkus) | Sort-Object) -join ',' | Should -Be 'AAD_PREMIUM_P2,SPE_E5' `
+            -Because 'the stamp names exactly the priced licences the figure consumed, never the unpriced suite'
+        $claim[0].Text | Should -Match 'The figure excludes Microsoft 365 E5 with Calling Minutes, which has no price' `
+            -Because 'the disclosure names the licence the figure leaves out, in the singular'
+        $claim[0].Text | Should -Match 'Potential savings' -Because 'this is the BOOKED arm, so the money line renders and chips'
+        @($chain | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }) | Should -BeNullOrEmpty `
+            -Because 'the P2 reclaim is genuinely inside this figure, and 759.36 -ge 109.68 is why standing 230 down is correct here'
+        ([decimal]759.36) | Should -BeGreaterOrEqual ([decimal]109.68) -Because 'the written reason above, asserted rather than left as prose'
+        $nhpInv = @{ LkpCloudPcType = @{}; LkpCloudPcLastActive = @{}; LkpCloudPcDeviceName = @{}
+            CloudLicensingData = $null; UserDisabledPlansMap = @{} }
+        $row = Build-UserRow -Context $ctx -Recommendations $chain `
+                    -PrimaryCategory (Get-PrimaryCategory -Results $chain) -SkuInventoryData $nhpInv
+        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]759.36)
+
+        # CONTROL: with the OTHER suite unpriced too the seat is the all-unpriced case, which
+        # takes the zero arm and renders ITS sentence instead -- never both. 070 is in this
+        # chain because with 025 claiming nothing it is what actually reclaims the add-on there
+        # (and 230 then defers to its stamp, which is the designed composition).
+        $originalE5 = $script:minimalSkuData.MonthlyPrices['SPE_E5']
+        try {
+            $script:minimalSkuData.MonthlyPrices['SPE_E5'] = 0
+            $ctl = @(Invoke-Scenarios -Scenarios @($script:nhp020, $script:nhp025, (Get-NhpScen 'DUPLICATE'), $consumer) -Context (New-NhpCtx -Skus $skus -Oversize) -TenantContext $tenant)
+            $ctlClaim = @($ctl | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' })
+            $ctlClaim.Count | Should -Be 1
+            $ctlClaim[0].Savings | Should -Be 0
+            $ctlClaim[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            $ctlClaim[0].Text | Should -Not -Match 'The figure excludes' -Because 'the zero arm has no figure to exclude anything FROM'
+            $ctlClaim[0].Text | Should -Match 'No price is listed for' -Because 'it states the all-unpriced fact instead'
+            $dup = @($ctl | Where-Object { $_.Tag -eq 'DUPLICATE' })
+            $dup.Count | Should -Be 1 -Because '025 claims nothing there, so 070 runs and reclaims the add-on'
+            $dup[0].Savings | Should -Be ([decimal]109.68)
+        } finally {
+            if ($null -eq $originalE5) { $script:minimalSkuData.MonthlyPrices.Remove('SPE_E5') }
+            else { $script:minimalSkuData.MonthlyPrices['SPE_E5'] = $originalE5 }
+        }
+    }
+
+    It '105s Teams Phone rightsize stands down beside 070s claim on the same MCOEV, and fires when 070 makes none' {
+        # A pair the unpriced-source arm RELEASED (round-2 normal pass F2). With 025 booking
+        # nothing, 070 runs and claims the co-held MCOEV the suite bundles -- and 105's
+        # shared-mailbox rightsize, which deferred only on SHARED_MAILBOX and NON_HUMAN_PREMIUM,
+        # proposed downgrading that same licence: two figures on one MCOEV, and a downgrade of a
+        # licence 070 says to remove. The guard is SKU-precise against 070's stamp, so it keys on
+        # the CLAIM and not on the seat -- which is what the control proves.
+        $s105 = Get-NhpScen 'TEAMS_PHONE'
+        $s070 = Get-NhpScen 'DUPLICATE'
+        $tenant = New-NhpTenant
+        $skus = @('SPE_E5_CALLINGMINUTES', 'MCOEV', 'MCOPSTN2')
+
+        $chain = @(Invoke-Scenarios -Scenarios @($script:nhp020, $script:nhp025, $s070, $s105) -Context (New-NhpCtx -Skus $skus -Oversize) -TenantContext $tenant)
+        @($chain | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' })[0].Savings | Should -Be 0 `
+            -Because 'non-vacuity on the precondition: this pair only exists because the unpriced suite makes 025 book nothing'
+        $dup = @($chain | Where-Object { $_.Tag -eq 'DUPLICATE' })
+        $dup.Count | Should -Be 1
+        $dup[0].Savings | Should -Be ([decimal]104.40)
+        $dup[0].Metadata.FlaggedSkus | Should -Contain 'MCOEV' -Because 'the guard reads THIS stamp'
+        @($chain | Where-Object { $_.Tag -eq 'TEAMS_PHONE_RIGHTSIZE' }) | Should -BeNullOrEmpty `
+            -Because 'a downgrade of the licence 070 already books for removal is void advice and a second figure on it'
+
+        $ctl = @(Invoke-Scenarios -Scenarios @($script:nhp020, $script:nhp025, $s105) -Context (New-NhpCtx -Skus $skus -Oversize) -TenantContext $tenant)
+        $rs = @($ctl | Where-Object { $_.Tag -eq 'TEAMS_PHONE_RIGHTSIZE' })
+        $rs.Count | Should -Be 1 -Because 'the same seat with no 070 claim keeps the rightsize -- the guard keys on the stamp, not the shape'
+        $rs[0].Savings | Should -Be ([decimal]74.40) -Because 'derived: Teams Phone 8.70 less Teams Shared Devices 2.50, annualised'
     }
 }
 
@@ -71727,7 +71813,14 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             # exists. A second paid licence moves 091 to its Tier-2 arm, and the mailbox-less
             # guest shape then puts 125's whole-account arm beside it. Both allow-list
             # directions above are covered by this stack alone.
-            @('EXCHANGESTANDARD', 'Microsoft_Teams_EEA_New')
+            @('EXCHANGESTANDARD', 'Microsoft_Teams_EEA_New'),
+            # 2026-09-06: the UNPRICED-SUITE seats. Microsoft 365 E5 with Calling Minutes has no
+            # price row, so 025 books nothing and stamps nothing there -- which releases every
+            # consumer its claim used to cover. The first stack is the released add-on reclaim
+            # (070 takes the co-held P2 and 230 defers to that stamp); the second is the released
+            # 070-vs-105 pair on one Teams Phone licence, closed in the same round.
+            @('SPE_E5_CALLINGMINUTES', 'AAD_PREMIUM_P2'),
+            @('SPE_E5_CALLINGMINUTES', 'MCOEV', 'MCOPSTN2')
         )
         $shapes = @('candD', 'candDmdo', 'candN', 'sharedmbx', 'sharedmbxMdo', 'guest', 'guestA', 'guestNoTeams',
             'disabled', 'disabledHold', 'disabledShared', 'disabledNoExo', 'dormant', 'dormantAdmin',

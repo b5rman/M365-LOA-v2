@@ -52,7 +52,17 @@
             (@($priorResults['SHARED_MAILBOX'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
         $nonHumanPremiumClaimed = $priorResults.ContainsKey('NON_HUMAN_PREMIUM') -and
             (@($priorResults['NON_HUMAN_PREMIUM'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
-        if ($hasStandaloneMcoev -and $ctx.IsSharedMailbox -and -not $sharedMailboxClaimed -and -not $nonHumanPremiumClaimed) {
+        # And SKU-PRECISE against 070-DuplicateDetection's stamp on the very licence this arm
+        # would downgrade (the class-(b) idiom 230/240/095/220 use). 070 claims MCOEV whenever a
+        # held suite bundles it, and its advice is to REMOVE the standalone -- so a downgrade of
+        # that same licence is void advice AND a second figure on one MCOEV. Newly reachable on
+        # 2026-09-06: on a retained shared mailbox whose only premium suite is unpriced,
+        # 025-NonHumanPremium books nothing, so 070 runs where its claim used to cover this
+        # population. Measured before the guard: DUPLICATE 104.40 plus this card's 74.40 on one
+        # Teams Phone licence. The room/equipment branch below is deliberately untouched -- it
+        # books nothing and gives no downgrade advice.
+        $mcoevClaimedByPrior105 = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku 'MCOEV'
+        if ($hasStandaloneMcoev -and $ctx.IsSharedMailbox -and -not $sharedMailboxClaimed -and -not $nonHumanPremiumClaimed -and -not $mcoevClaimedByPrior105) {
             $mcoevPrice  = Get-SkuMonthlyPrice "MCOEV"
             $sharedPrice = Get-SkuMonthlyPrice "MCOCAP"
             $phoneSaving = [math]::Round($mcoevPrice - $sharedPrice, 2)
