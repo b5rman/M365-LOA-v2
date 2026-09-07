@@ -28,7 +28,8 @@ Pester test count the change was gated on. The current release is summarised in
   kept it.** Mail is delivered, forwarded and read by delegates without the guest ever
   signing in, so an invitation alone is not evidence that a mailbox is idle: measured mail
   activity, a forwarding address, a legal hold, an archive mailbox, a size this run could
-  not establish, and a run that could not measure the account at all each keep the plan.
+  not establish, a run that could not measure the account at all, and a run that could not
+  verify the account's hold and archive state each keep the plan.
   Two of those deserve naming. The unmeasured case is read PER ACCOUNT rather than per
   tenant: a shared, room, equipment or scheduling mailbox never appears in the
   mailbox-activity report even when the report itself was collected, and reading only
@@ -82,8 +83,8 @@ Pester test count the change was gated on. The current release is summarised in
   appear beside a shared-mailbox downgrade on an oversized or hold-bound guest shared
   mailbox is gone, and the three exceptions the double-claim guard held open for it are
   retired and pinned out.
-- **Test coverage**: gated on 7,665 passing tests, 0 failures and 1 skipped (the opt-in Word
-  path) across 34 Pester containers (85 added, measured against the 7,580 on v0.9.221). The
+- **Test coverage**: gated on 7,666 passing tests, 0 failures and 1 skipped (the opt-in Word
+  path) across 34 Pester containers (86 added, measured against the 7,580 on v0.9.221). The
   new tests walk the plan-choice table cell by cell with its boundaries (1,842 against 1,843
   MB; 46,079 against 46,080 MB; the wording change at 50 GB; a size absent with and without
   the collection failure that explains it; a negative size; a license the ladder scan cannot

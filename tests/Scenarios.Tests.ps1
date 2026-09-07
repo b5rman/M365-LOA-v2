@@ -78222,6 +78222,35 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         $g[0].Text | Should -Match "Exchange Online Plan 2 is priced because the mailbox's hold state could not be verified on this run, so Plan 1 cannot be confirmed\."
     }
 
+    It 'THE HOLD INVARIANT IS REACHABLE FROM THE INVITED PATH: with Exchange Online unverified an invited guest keeps the leg, books the internal twins figure, and its card names the unverified state (round 4)' {
+        # The idleness terms that decide whether an invited guest is quoted a replacement plan
+        # are EXO-sourced (hold, archive, forwarding), so without the verification term the
+        # invited seat dropped the leg on data nobody collected -- 476.04 at Tier 1 -- while the
+        # internal twin on the identical facts booked the conservative 354.36 and said why.
+        $t = New-Q5Tenant; $t.ExoConnected = $false
+        $b = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -B2b) $t)
+        $i = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3')) $t)
+        $b.Count | Should -Be 1
+        $b[0].Tier | Should -Be 2
+        $b[0].Savings | Should -Be ([decimal]354.36) -Because 'the Plan 2 cell, not the 476.04 full-cost drop'
+        $b[0].Savings | Should -Be $i[0].Savings -Because 'the invitation cannot make a mailbox idle when its facts were never read'
+        $b[0].Text | Should -Match "Exchange Online Plan 2 is priced because the mailbox's hold state could not be verified on this run, so Plan 1 cannot be confirmed\."
+        $b[0].Text | Should -Match "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but this run could not verify the mailbox's hold or archive state, so a replacement plan is priced for it\."
+        $b[0].Text | Should -Not -Match 'so the mailbox this license provisions cannot be used by the guest' -Because 'the leg was kept, so the drop sentence must not render'
+        $b[0].Text | Should -Not -Match "this run.s activity data is incomplete" -Because 'the activity data IS complete here; what was not verified is the mailbox'
+        # CONTROL: the same invited seat on a verified run still drops the leg and books the
+        # whole account, so the new term withdraws nothing that was measured.
+        $v = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -B2b))
+        $v[0].Tier | Should -Be 1
+        $v[0].Savings | Should -Be ([decimal]476.04)
+        $v[0].Text | Should -Match 'so the mailbox this license provisions cannot be used by the guest'
+        # And the unverified arm is named BEFORE the hold arm, so a run that could not read
+        # holds never asserts one: the same seat with the hold flag set still says so.
+        $h = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -B2b -Hold) $t)
+        $h[0].Text | Should -Match "but this run could not verify the mailbox's hold or archive state"
+        $h[0].Text | Should -Not -Match 'but the mailbox is on litigation hold, so a replacement plan is priced'
+    }
+
     It 'TIER-1 == AnnualCost is unchanged: every Tier-1 guest card in this Describe books the whole account, and the Kiosk-tier Windows pair reads 83.16' {
         foreach ($ctx in @((New-Q5Ctx -Skus @('SPE_E3') -B2b), (New-Q5Ctx -Skus @('M365_F1')), (New-Q5Ctx -Skus @('SPE_F1') -B2b))) {
             $g = Get-Q5Guest (Invoke-Q5 $ctx)
@@ -78240,7 +78269,17 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
                            (New-Q5Ctx -Skus @('SPE_E3') -Ca -B2b), (New-Q5Ctx -Skus @('SPE_E3') -B2b), (New-Q5Ctx -Skus @('DESKLESSPACK')))) {
             $g = Get-Q5Guest (Invoke-Q5 $ctx)
             $rendered = & $script:atxRendered $g[0].Text
-            foreach ($s in @($rendered -csplit $script:q5Split)) { $s | Should -Match '^[A-Z0-9]' -Because "a lowercase-initial sentence glues onto the previous bullet: '$s'" }
+            # NOT a loop over the split segments (round 4). The splitter's own (?=[A-Z0-9])
+            # lookahead guarantees every segment AFTER THE FIRST is capital- or digit-initial,
+            # so asserting that of each segment cannot fail: the defect it describes -- a
+            # lowercase-initial sentence -- is never split off at all, it stays GLUED inside the
+            # previous segment, and the count assertion below passes on a glued result too. The
+            # house form (its own self-check pair lives at the S2 harness) asserts on the
+            # RENDERED string: no sentence terminator may be followed by whitespace and a
+            # lowercase letter. The first character is the one boundary the splitter does not
+            # decide, so it is asserted separately.
+            $rendered | Should -CMatch '^[A-Z0-9]' -Because "the first bullet is capital- or digit-initial: '$rendered'"
+            $rendered | Should -Not -CMatch '[.!?]\s+[a-z]' -Because "a lowercase-initial sentence glues onto the previous bullet instead of starting one: '$rendered'"
             @($rendered -csplit $script:q5Split | Where-Object { $_ -match 'is priced because|invited from another organisation' }).Count | Should -BeLessOrEqual 1
         }
         # A0: the KEPT-leg invited cards carry TWO such sentences -- the invitation fact and the
@@ -78249,7 +78288,9 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
                            (New-Q5Ctx -Skus @('SPE_E3') -Ca -B2b -Fwd 'ext@partner.example'))) {
             $g = Get-Q5Guest (Invoke-Q5 $ctx)
             $rendered = & $script:atxRendered $g[0].Text
-            foreach ($s in @($rendered -csplit $script:q5Split)) { $s | Should -Match '^[A-Z0-9]' -Because "a lowercase-initial sentence glues onto the previous bullet: '$s'" }
+            # The same discriminating pair as above, for the same reason.
+            $rendered | Should -CMatch '^[A-Z0-9]' -Because "the first bullet is capital- or digit-initial: '$rendered'"
+            $rendered | Should -Not -CMatch '[.!?]\s+[a-z]' -Because "a lowercase-initial sentence glues onto the previous bullet instead of starting one: '$rendered'"
             @($rendered -csplit $script:q5Split | Where-Object { $_ -match 'invited from another organisation' }).Count | Should -Be 1
         }
         # And the hold seat above proves the two facts COMPOSE: the invitation sentence and the

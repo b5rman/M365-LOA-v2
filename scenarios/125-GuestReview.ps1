@@ -69,13 +69,14 @@
         # EXO-sourced and answers on its own. Where idleness cannot be established the leg
         # STAYS -- unknown is never what raises a saving on this card.
         #
-        # THE RULE, in one place (rounds 1-3 together). The leg is dropped only where EVERY one
+        # THE RULE, in one place (rounds 1-4 together). The leg is dropped only where EVERY one
         # of these holds: the account was invited; this run measured its mail activity, both at
         # the tenant level and as a row of its own; every mail counter reads zero; no forwarding
-        # target is set; no litigation hold; no archive mailbox; and the mailbox size is a usable
-        # measured figure. Anything else keeps the plan priced, and the card names which of them
-        # it was. The CA / MDO legs are untouched on both paths (they follow the account's
-        # sign-in and mail-flow scope, not the mailbox's usability). An INTERNAL guest --
+        # target is set; this run verified the account's Exchange Online facts; no litigation
+        # hold; no archive mailbox; and the mailbox size is a usable measured figure. Anything
+        # else keeps the plan priced, and the card names which of them it was. The CA / MDO
+        # legs are untouched on both paths (they follow the account's sign-in and mail-flow
+        # scope, not the mailbox's usability). An INTERNAL guest --
         # credentials in this tenant, or a member converted to Guest -- keeps the leg and the
         # decision table. The flag fails to INTERNAL when the directory property was not
         # collected (UserContext.psm1): the dearer replacement is the conservative direction.
@@ -124,8 +125,21 @@
         # -- so this is latent rather than live, and it is closed in the safe direction.
         $guestMailSizeReading125 = Get-MailboxSizeReading -Ctx $ctx
         $guestMailSizeUnusable125 = [bool]$guestMailSizeReading125.Unmeasured
+        # AND AN UNVERIFIED MAILBOX KEEPS THE PLAN AS WELL (round 4). The hold, the archive and
+        # the forwarding target are all EXO-sourced, and UserContext writes the CLEAR value for
+        # each of them when the sweep never answered for this account -- so on a -SkipEXO or
+        # failed-sweep run the three terms below read "nothing holds this mailbox" off data
+        # nobody collected, and this predicate turned that silence into a full-cost Tier-1
+        # removal, while the internal twin on the identical seat kept its conservative Plan 2
+        # figure and the sentence naming the unverified hold. Test-ExoDataVerified is this
+        # repo's own answer to whether those facts were read for THIS account, and it is
+        # HOISTED here from the SIG-04 axis block below, which reads the same flag (the PR #222
+        # idiom: an axis flag belongs above every branch that reads it, not inside one of them).
+        # Where it says no, idleness cannot be established, and this file's rule is then to
+        # KEEP THE LEG -- the same direction every other unknown takes on this card.
+        $guestExoMeasured = Test-ExoDataVerified -Tenant $tenant -Ctx $ctx
         $guestB2bIdleMailbox125 = ($guestMailMeasured125 -and $guestMailCountersZero125 -and
-                                   -not $guestMailForwards125 -and
+                                   -not $guestMailForwards125 -and $guestExoMeasured -and
                                    -not $ctx.IsLitigationHold -and -not $guestMailArchived125 -and
                                    -not $guestMailSizeUnusable125)
         $guestB2bDropsLeg125 = ($guestB2bInvited125 -and $guestB2bIdleMailbox125)
@@ -186,7 +200,8 @@
         # measured, so every pre-existing fixture and run keeps today's behavior.
         $guestCaMeasured  = if ($tenant -and $tenant.ContainsKey('CaDataLoaded')) { [bool]$tenant.CaDataLoaded } else { $true }
         $guestMdoMeasured = if ($tenant -and $tenant.ContainsKey('MdoCoverageChecked')) { [bool]$tenant.MdoCoverageChecked } else { $true }
-        $guestExoMeasured = Test-ExoDataVerified -Tenant $tenant -Ctx $ctx
+        # $guestExoMeasured is the third axis flag. It is assigned ABOVE, beside the B2B
+        # idleness terms that read it too (round 4) -- one assignment, two readers.
         $guestClearAxes      = [System.Collections.Generic.List[string]]::new()
         $guestUnmeasuredAxes = [System.Collections.Generic.List[string]]::new()
         if ($guestExoMeasured) { [void]$guestClearAxes.Add('mailbox') }                  else { [void]$guestUnmeasuredAxes.Add('mailbox') }
@@ -642,10 +657,16 @@
             # self-contained sentence: the splitter renders it as its own bullet.
             # The kept-leg branches name THE FACT THAT DEFEATED IDLENESS, in that order, so the
             # sentence is true of the seat rather than of whichever axis happened to be read
-            # last. They are EXHAUSTIVE by construction: not-idle means a hold, an archive, a
-            # forward, a non-zero counter, an unusable size or an unmeasured activity reading,
-            # and the first five are tested here, so the last two arms are reached only when
-            # the counters read zero on activity data this run could not fully measure.
+            # last. They are EXHAUSTIVE by construction: not-idle means unverified Exchange
+            # Online facts, a hold, an archive, a forward, a non-zero counter, an unusable size
+            # or an unmeasured activity reading, and the first six are tested here, so the last
+            # two arms are reached only when the counters read zero on activity data this run
+            # could not fully measure.
+            #
+            # THE UNVERIFIED ARM COMES FIRST (round 4), because the hold, the archive and the
+            # forward are exactly the facts that could not be read on such a run: naming a hold
+            # there would assert what the same card's leg sentence says could not be verified.
+            # The leg on that seat prices Plan 2 and gives its own reason, so the two agree.
             #
             # THE ACTIVITY ARM KEYS ON THE COUNTERS, not on the token (round 2, B3): a run
             # where getEmailActivityUserDetail succeeded while another core report failed
@@ -663,6 +684,8 @@
                 if (-not ($hasMailbox -and $wholeStackMayGrantMailbox125 -and $guestB2bInvited125)) { "" }
                 elseif ($guestB2bIdleMailbox125) {
                     "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, so the mailbox this license provisions cannot be used by the guest. "
+                } elseif (-not $guestExoMeasured) {
+                    "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but this run could not verify the mailbox's hold or archive state, so a replacement plan is priced for it. "
                 } elseif ($ctx.IsLitigationHold) {
                     "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but the mailbox is on litigation hold, so a replacement plan is priced for it. "
                 } elseif ($guestMailArchived125) {
@@ -727,8 +750,15 @@
             # pin bans the literal from this file's code lines.
             #
             # The tier is read over the handed-back licences Get-SkuMailboxGrant answers 'Yes'
-            # for -- an 'Unknown' spelling keeps the leg (the rule above) but says nothing about
-            # the tier, so it falls to the helper's Plan 1 status quo. The hold-unverified
+            # for -- an 'Unknown' spelling keeps the leg (the rule above) but is FILTERED OUT
+            # right here, so the helper never sees it and the plan follows the REMAINING set:
+            # Kiosk where what is left is Kiosk-tier (measured -- a Kiosk-tier suite beside an
+            # unplaceable spelling prices Exchange Online Kiosk at 1.73/mo, where passing that
+            # spelling through would have blocked the Kiosk answer and priced Plan 1 at 3.50),
+            # and the helper's Plan 1 status quo where the filter leaves nothing at all. 557 of
+            # the catalogue's 658 partnumbers answer 'Unknown', 128 of them priced. Whether an
+            # unplaceable GRANT should block the Kiosk answer the way an unplaceable TIER
+            # already does is an open question, filed as its own PR. The hold-unverified
             # switch is the invariant the plan names: MailboxType is EXO-sourced, so a leg on an
             # unverified hold is not a production shape, and if it ever is, the safe cell is
             # Plan 2 rather than Plan 1.
