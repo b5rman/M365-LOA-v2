@@ -320,11 +320,31 @@
         # SOURCE SUPPLIES IT: the disabled-aware ctx.EffectiveSkuSet FIRST (cubic PR #181 P2 /
         # 050's BF-120 rule -- an admin-disabled service plan grants this user nothing, so the
         # switch takes nothing away and netting a replacement would UNDERSTATE the saving),
-        # with the RAW canonical-family row consulted ONLY for a matched suite whose HELD
+        # with the canonical-family row consulted ONLY for a matched suite whose HELD
         # spelling has no suiteIncludes row of its own (the rowless fallback, PR #181 /
         # BF-102: a rowless spelling must not read as "bundles nothing", while a held row that
         # says no still means no). Held before canonical is PR #153 rule (d): spellings
         # sharing a canonical base do not necessarily share its bundle.
+        #
+        # THE FALLBACK CARRIES THE SAME DISABLED-PLAN FILTER (fix round on this PR). Read
+        # unfiltered it was the ONE operand that could re-admit a plan the tenant has
+        # switched off -- the very thing the disabled-aware first operand exists to prevent.
+        # The filter is FLAT because UserDisabledPlansMap is flat: no per-SKU attribution
+        # (070:168), so it mirrors UserContext.psm1:611-618's own expansion filter exactly --
+        # the plan is off somewhere on this account, and with nothing to attribute it to,
+        # "supplied by nobody" is the reading that cannot invent a saving.
+        #
+        # REACHABLE, measured rather than assumed: the catalogue holds exactly ONE rowless
+        # premium spelling whose canonical has a row of its own (M365_E5_SUITE_COMPONENTS ->
+        # SPE_E5, which carries both tokens), and it has NO price row -- so on its own it
+        # never reaches a figure at all, since ctx.AnnualCost is 0 and the entry gate returns
+        # $null. It decides money on a MIXED stack: that spelling beside a PRICED matched
+        # premium suite whose own row lacks the token. The direction was conservative (it
+        # over-netted, so the saving was understated), which is why it was a MEDIUM.
+        #
+        # The fallback itself STAYS: dropping it reintroduces BF-102, where a rowless held
+        # spelling reads as bundling nothing and the netting is skipped -- an OVERSTATEMENT,
+        # the direction that matters more.
         #
         # ONE scriptblock for the two legs rather than 260's two parallel expressions: the
         # legs ask the identical question about different tokens, and a copy-paste pair is the
@@ -337,16 +357,22 @@
         # inside a co-held EMS, is lost to it just as a bundled plan would be. 260 reads its
         # single source suite instead because its claim is that one suite.
         $suiteMap025 = if ($tenant -and $tenant.SkuData -and $tenant.SkuData.SuiteIncludes) { $tenant.SkuData.SuiteIncludes } else { $null }
+        # HOISTED above the scriptblock because it now has TWO consumers: the fallback leg
+        # below and the survivor calls further down. One assignment, read twice -- computing
+        # the same map lookup in two places is how the two reads drift apart.
+        $disabledPlans025 = if ($tenant -and $tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap -and
+                                $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
         $srcBundlesToken025 = {
             param([string]$Token)
             return [bool](
                 ($ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains($Token)) -or
-                (@($matchedPremium | Where-Object {
+                (($disabledPlans025 -notcontains $Token) -and
+                 @($matchedPremium | Where-Object {
                     $heldRow025 = [bool]($suiteMap025 -and $suiteMap025.ContainsKey($_))
                     $fam025 = if ($suiteMap025) { Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData } else { $_ }
                     (-not $heldRow025) -and $suiteMap025 -and $fam025 -and $fam025 -ne $_ -and
                         $suiteMap025.ContainsKey($fam025) -and (@($suiteMap025[$fam025]) -contains $Token)
-                }).Count -gt 0)
+                 }).Count -gt 0)
             )
         }
         $srcBundlesMdo025 = & $srcBundlesToken025 'ATP_ENTERPRISE'
@@ -375,8 +401,6 @@
         # supplier falls OUTSIDE this card's claim -- neither in MonthlyCost nor in the stamp
         # -- where it genuinely does survive the switch and this term decides the figure.
         # Pinned synthetically for that reason, exactly as 260's own canonical fallback is.
-        $disabledPlans025 = if ($tenant -and $tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap -and
-                                $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
         $claimedSkus025  = Get-PriorClaimedSkus -PriorResults $priorResults
         $survivorPool025 = @($ctx.SkuList | Where-Object {
             $_ -notin $claimedSkus025 -and $_ -notin $matchedPremium -and (Get-SkuMonthlyPrice $_) -le 0
@@ -385,14 +409,30 @@
         $survivesCa025  = Test-ComplianceTokenSurvives -SkuList $survivorPool025 -RemovedSku '' -Token 'AAD_PREMIUM'    -SkuData $tenant.SkuData -DisabledPlans $disabledPlans025
         $addMdo025 = $inMdoScope025 -and $srcBundlesMdo025 -and -not $survivesMdo025
         $addCa025  = $inCaScope025  -and $srcBundlesCa025  -and -not $survivesCa025
-        # THE PRECAUTIONS (080's shape, owner decision of 2026-08-17 recorded at 260:210), one
-        # per leg, because each rests on a flag that reads FALSE FOR EVERY USER when its stage
-        # did not run: ctx.MdoCoverageNonBuiltIn when the MDO policy collection failed, and
-        # ctx.CaPolicies when the CA fetch did (BF-038 -- 255/260/200 all hedge on
-        # CaDataLoaded for exactly this reason). An unevaluated check is indistinguishable
-        # from a confirmed clear, so net the same add-on as a stated PRECAUTION instead of
-        # silently booking the gross delta. An absent key reads TRUE (020:195's back-compat
-        # idiom), so every pre-existing run and fixture stays byte-identical.
+        # THE PRECAUTIONS, one per leg, because each rests on a flag that reads FALSE FOR
+        # EVERY USER when its stage did not run: ctx.MdoCoverageNonBuiltIn when the MDO
+        # policy collection failed, and ctx.CaPolicies when the CA fetch did. An unevaluated
+        # check is indistinguishable from a confirmed clear, so net the same add-on as a
+        # stated PRECAUTION instead of silently booking the gross delta. An absent key reads
+        # TRUE (020:195's back-compat idiom), so every pre-existing run and fixture stays
+        # byte-identical.
+        #
+        # THE MDO PRECAUTION IS 080's SHAPE (owner decision of 2026-08-17 recorded at
+        # 260:210). THE CA PRECAUTION IS NEW HERE, and the earlier claim that "255/260/200
+        # all hedge on CaDataLoaded for exactly this reason" overstated the precedent --
+        # verified against those files in the fix round on this PR. They read that flag to
+        # keep their TEXT honest and nothing more: 260:373, 255:646 and 080:531 each build a
+        # prose note from it, while the only replacement 260 actually nets on an unevaluated
+        # stage is the MDO one (260:286 passes `$addMdo -or $mdoPrecaution260`, and its CA
+        # argument stays the measured `$addCa`). So this file introduces the codebase's first
+        # CA-precaution NETTING rather than mirroring an existing one.
+        #
+        # IT STAYS, and the reason is this repo's own unmeasured-input rule rather than any
+        # sibling: on a failed CA fetch a premium suite's bundled Entra ID P1 is a dependency
+        # this run cannot see, and booking the gross delta there OVERSTATES the saving. Do
+        # not "align" this file back to the siblings by deleting the leg. That the siblings
+        # hedge only in prose is a filed follow-up on them, NOT a claim that they are broken
+        # -- their own populations and figures are a separate call.
         $mdoChecked025 = if ($tenant -and $tenant.ContainsKey('MdoCoverageChecked')) { [bool]$tenant.MdoCoverageChecked } else { $true }
         $caLoaded025   = if ($tenant -and $tenant.ContainsKey('CaDataLoaded')) { [bool]$tenant.CaDataLoaded } else { $true }
         $mdoPrecaution025 = ((-not $mdoChecked025) -and $srcBundlesMdo025 -and -not $survivesMdo025)

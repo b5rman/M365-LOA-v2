@@ -390,7 +390,7 @@ tools/
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
   Measure-AssessmentText.ps1             # Read-only measurement of assessment card length against the dashboards' sentence budget
-tests/                                   # 34 Pester test files, 7,694 tests
+tests/                                   # 34 Pester test files, 7,697 tests
   js/                                    # Node test suite for the two docx generators, 184 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
@@ -503,7 +503,7 @@ Current: **v0.9.223** -- latest change below; the full history (228 entries) is 
   them downward, by EUR 15,424.32 in total. No other assessment on any seat changes -- no
   card appears or disappears, no tier or category moves, and no account's total exceeds what
   its licenses cost.
-- **Test coverage**: gated on 7694 tests across 34 Pester containers, measured against the
+- **Test coverage**: gated on 7697 tests across 34 Pester containers, measured against the
   7666 passing on the previous release.
 
 ### v0.9.222 -- The guest license assessment prices the mailbox plan the mailbox actually needs

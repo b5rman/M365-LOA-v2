@@ -78480,6 +78480,29 @@ Describe '025-NonHumanPremium -- compliance netting' {
             $ctx = Set-CtxEffectiveFromRows -Ctx $ctx -DisabledPlans $DisabledPlans
             return $ctx
         }
+        # ---- MIXED-STACK shapes (fix round on this PR) ---------------------------------
+        # Both new shapes below hold TWO matched premium suites, and both need the disabled
+        # plan on BOTH sides of the read: ctx.EffectiveSkuSet (New-MnCtx025 -DisabledPlans
+        # already does that) AND tenant.UserDisabledPlansMap, which is what the
+        # source-supplies fallback and the survivor calls actually read. ONE helper for the
+        # two items rather than a copy each, and it takes the ctx so the map is keyed off
+        # that fixture's own UPN -- a hardcoded literal here is exactly the drift that
+        # would silently seed the map for nobody.
+        function script:New-MnTenant025 {
+            param([UserContext]$Ctx, [string[]]$DisabledPlans = @())
+            $t = New-TestTenantContext
+            $t.UserDisabledPlansMap = @{}
+            if ($DisabledPlans.Count -gt 0) { $t.UserDisabledPlansMap[$Ctx.UPN] = [string[]]$DisabledPlans }
+            return $t
+        }
+        # The ONE rowless premium spelling in the catalogue whose canonical has a row of its
+        # own, and a PRICED premium suite whose own row lacks Entra ID P1 -- so the canonical
+        # fallback is the only operand that can supply that token, which is what makes the
+        # pair discriminating. Figures derived from the live price list, never typed.
+        $script:mnRowless    = 'M365_E5_SUITE_COMPONENTS'
+        $script:mnO365E3     = 'ENTERPRISEPACK'
+        $script:mnMixedGross = [math]::Round(((Get-SkuMonthlyPrice $script:mnO365E3) - $script:mnExo2) * 12, 2)
+        $script:mnMixedNetCa = [math]::Round(((Get-SkuMonthlyPrice $script:mnO365E3) - $script:mnExo2 - $script:mnCa) * 12, 2)
         # CHAINED, always: 025's own defer set is what decides whether this population reaches
         # it at all, so a 025-only invocation would test a shape production never produces.
         function script:Invoke-Mn025 {
@@ -78787,10 +78810,13 @@ Describe '025-NonHumanPremium -- compliance netting' {
     }
 
     It 'A netting that drives the delta to nothing books 0, keeps the zero arm wording, and stamps nothing' {
-        # Synthetic MonthlyCost by necessity: no priced premium suite goes non-positive even
-        # with BOTH legs netted -- the smallest such figure on the shipped price list is
-        # 14.88/yr (the no-Teams Business Premium spellings at 16.28/mo) -- so no real seat
-        # reaches this arm. Stated here rather than left untested.
+        # Synthetic MonthlyCost, because no SINGLE-SUITE seat goes non-positive even with
+        # BOTH legs netted -- the smallest such figure on the shipped price list is 14.88/yr
+        # (the no-Teams Business Premium spellings at 16.28/mo).
+        #
+        # It is NOT true that no real seat reaches this arm, which is what this comment used
+        # to claim: a MIXED matched-premium stack does, on the live catalogue and the live
+        # price list, and the It below runs one. Corrected in the fix round on this PR.
         $monthly = $script:mnExo2 + ($script:mnMdo / 2)
         $rec = Invoke-Mn025 -Ctx (New-MnCtx025 -MonthlyOverride $monthly) -Tenant (New-TestTenantContext)
         $rec | Should -Not -BeNullOrEmpty
@@ -78802,6 +78828,129 @@ Describe '025-NonHumanPremium -- compliance netting' {
         # the netting is provably what zeroed it.
         (Invoke-Mn025 -Ctx (New-MnCtx025 -MonthlyOverride $monthly -InMdoScope $false) -Tenant (New-TestTenantContext)).Savings |
             Should -BeGreaterThan 0
+    }
+
+    # ------------------------------------------------------------------------------------
+    # FIX ROUND on this PR. Three Its: the two mixed-stack shapes the reviewers found, and
+    # the no-figure shapes that must stay untouched by the new filter.
+    #
+    # NO GRID SHAPE is added for either, deliberately. tools/SeatSweep.Grid.psd1 traits do
+    # not express a per-seat disabled-plan map, and the sweep's value is a DIFFERENTIAL over
+    # two trees -- these are single-seat behaviours with a hand-built tenant, which a Pester
+    # It states more precisely, and far more cheaply, than a whole-grid run would.
+    # ------------------------------------------------------------------------------------
+    It 'FALLBACK -- the rowless canonical read carries the disabled-plan filter too' {
+        $si = $script:minimalSkuData.SuiteIncludes
+        # NON-VACUITY, all of it about the CATALOGUE rather than the fixture: this pair only
+        # discriminates while these facts hold, and each one is a live data question.
+        $si.ContainsKey($script:mnRowless) | Should -BeFalse -Because 'the fallback fires only for a spelling with no row of its own'
+        $fam = Resolve-SkuCanonicalBase -Sku $script:mnRowless -SkuData $script:minimalSkuData
+        $fam | Should -Not -Be $script:mnRowless -Because 'and only when the canonical is a DIFFERENT spelling'
+        @($si[$fam]) | Should -Contain 'AAD_PREMIUM' -Because 'the canonical row is what the fallback reads'
+        @($si[$script:mnO365E3]) | Should -Not -Contain 'AAD_PREMIUM' -Because 'so the PRICED suite cannot supply the token through operand 1'
+        (Get-SkuMonthlyPrice $script:mnO365E3) | Should -BeGreaterThan 0 -Because 'a priced source is what puts this seat on a booking arm at all'
+        (Get-SkuMonthlyPrice $script:mnRowless) | Should -Be 0 -Because 'and the rowless spelling is the unpriced half of the mixed stack'
+        $script:mnMixedNetCa | Should -BeLessThan $script:mnMixedGross -Because 'otherwise neither assertion below could tell the two apart'
+
+        $mixed = @($script:mnO365E3, $script:mnRowless)
+        # ENABLED -- the CONTROL that proves the fallback still does its BF-102 job. The
+        # EffectiveSkuSet assertion is what makes this a fallback test rather than a re-run
+        # of the operand-1 tests above: the token is absent from the disabled-aware set, so
+        # the canonical row is provably the only thing that netted this figure.
+        $ctxOn = New-MnCtx025 -Skus $mixed -InCaScope $true -InMdoScope $false
+        $ctxOn.EffectiveSkuSet.Contains('AAD_PREMIUM') | Should -BeFalse -Because 'operand 1 must be out of the picture for this to test operand 2'
+        $recOn = Invoke-Mn025 -Ctx $ctxOn -Tenant (New-MnTenant025 -Ctx $ctxOn)
+        $recOn.Savings | Should -Be $script:mnMixedNetCa -Because 'a rowless spelling must not read as bundling nothing (BF-102)'
+        $recOn.Text | Should -Match 'Conditional Access'
+        $recOn.Text | Should -Match $script:mnMeasuredNeedle
+
+        # DISABLED -- the fix. Same stack, same scope, the plan switched off for this user:
+        # the switch takes nothing away, so nothing is netted and the figure is the gross one.
+        $ctxOff = New-MnCtx025 -Skus $mixed -InCaScope $true -InMdoScope $false -DisabledPlans @('AAD_PREMIUM')
+        $ctxOff.EffectiveSkuSet.Contains('AAD_PREMIUM') | Should -BeFalse
+        $recOff = Invoke-Mn025 -Ctx $ctxOff -Tenant (New-MnTenant025 -Ctx $ctxOff -DisabledPlans @('AAD_PREMIUM'))
+        $recOff.Savings | Should -Be $script:mnMixedGross -Because 'an admin-disabled plan grants this user nothing, so replacing it costs nothing'
+        $recOff.Text | Should -Not -Match 'Conditional Access'
+        $recOff.Text | Should -Not -Match $script:mnMeasuredNeedle
+    }
+
+    It 'FALLBACK -- a rowless spelling that reaches no figure is unchanged by the filter' {
+        # The rowless spelling ALONE never reaches a netting at all, and the reason is the
+        # entry gate rather than an arm: it carries no price, so ctx.AnnualCost is 0 and 025
+        # returns $null before any of the netting code runs.
+        (Get-SkuMonthlyPrice $script:mnRowless) | Should -Be 0
+        $bare = New-MnCtx025 -Skus @($script:mnRowless) -InCaScope $true
+        $bare.AnnualCost | Should -Be 0 -Because 'non-vacuity: this is why the card never appears'
+        Invoke-Mn025 -Ctx $bare -Tenant (New-MnTenant025 -Ctx $bare) | Should -BeNullOrEmpty
+
+        # Give it a priced NON-premium co-hold and a card does appear -- on the
+        # unpriced-SOURCE arm, which books nothing whatever the fallback says. Byte-identical
+        # with the plan enabled and disabled, which is the statement that the new filter
+        # changed nothing here.
+        $addOn = 'VISIOCLIENT'
+        (Get-SkuMonthlyPrice $addOn) | Should -BeGreaterThan 0 -Because 'non-vacuity: the seat needs a price to clear the AnnualCost gate'
+        $premSet = Get-PremiumSuiteSet -SkuData $script:minimalSkuData -IncludeBusinessFamily
+        [void]$premSet.Add('SPE_E3_RPA1')
+        (Test-IsPremiumSuite -Sku $addOn -Set $premSet -SkuData $script:minimalSkuData) | Should -BeFalse -Because 'and it must NOT be a matched premium suite, or the arm changes'
+        $texts = [System.Collections.Generic.List[string]]::new()
+        foreach ($dis in @(@(), @('AAD_PREMIUM'))) {
+            $c = New-MnCtx025 -Skus @($script:mnRowless, $addOn) -InCaScope $true -DisabledPlans $dis
+            $r = Invoke-Mn025 -Ctx $c -Tenant (New-MnTenant025 -Ctx $c -DisabledPlans $dis)
+            $r | Should -Not -BeNullOrEmpty
+            $r.Savings | Should -Be 0
+            $r.Confidence | Should -Be 'Review'
+            $r.Text | Should -Not -Match $script:mnMeasuredNeedle
+            $r.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            [void]$texts.Add($r.Text)
+        }
+        $texts[1] | Should -BeExactly $texts[0] -Because 'the filter must not change a card that books nothing'
+    }
+
+    It 'ZERO ARM -- a real mixed matched-premium stack reaches it on the live catalogue' {
+        # The adversarial pass on this PR built this seat and found the behaviour correct;
+        # nothing asserted it. An UNPRICED premium suite that bundles both capabilities beside
+        # a PRICED one that bundles neither: the figure is the priced half's delta, both legs
+        # net off it, and the result is negative before the Max() floor.
+        $si = $script:minimalSkuData.SuiteIncludes
+        $bundler = 'SPE_E5_CALLINGMINUTES'
+        $payer   = 'M365_BUSINESS_STANDARD'
+        $premSet = Get-PremiumSuiteSet -SkuData $script:minimalSkuData -IncludeBusinessFamily
+        [void]$premSet.Add('SPE_E3_RPA1')
+        # NON-VACUITY -- every fact the shape rests on, read off the live catalogue.
+        (Test-IsPremiumSuite -Sku $bundler -Set $premSet -SkuData $script:minimalSkuData) | Should -BeTrue
+        (Test-IsPremiumSuite -Sku $payer   -Set $premSet -SkuData $script:minimalSkuData) | Should -BeTrue
+        (Get-SkuMonthlyPrice $bundler) | Should -Be 0 -Because 'the bundling half contributes nothing to MonthlyCost'
+        (Get-SkuMonthlyPrice $payer)   | Should -BeGreaterThan 0 -Because 'and the priced half is the whole of it'
+        @($si[$bundler]) | Should -Contain 'ATP_ENTERPRISE'
+        @($si[$bundler]) | Should -Contain 'AAD_PREMIUM'
+        @($si[$payer]) | Should -Not -Contain 'ATP_ENTERPRISE'
+        @($si[$payer]) | Should -Not -Contain 'AAD_PREMIUM'
+        ((Get-SkuMonthlyPrice $payer) - $script:mnExo2 - $script:mnMdo - $script:mnCa) |
+            Should -BeLessThan 0 -Because 'non-vacuity: the price list is what puts this seat past the floor'
+
+        # BOTH retain shapes 025 owns -- over 50 GB, and an active archive under it.
+        foreach ($shape in @(@{ Size = 60000; Arch = 'None' }, @{ Size = 20000; Arch = 'Active' })) {
+            $c = New-MnCtx025 -Skus @($bundler, $payer) -SizeMB $shape.Size -Archive $shape.Arch -InCaScope $true
+            $r = Invoke-Mn025 -Ctx $c -Tenant (New-MnTenant025 -Ctx $c)
+            $r | Should -Not -BeNullOrEmpty
+            $r.Savings | Should -Be 0
+            $r.Tier | Should -Be 2
+            $r.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'a card booking nothing claims nothing'
+            # THE ZERO-FORK VOICE: no sentence on this card may read as though it booked.
+            $r.Text | Should -Not -Match 'Potential savings'
+            $r.Text | Should -Not -Match $script:mnMeasuredNeedle
+            $r.Text | Should -Not -Match $script:mnPrecautionNeedle
+            $r.Text | Should -Not -Match 'save slightly more'
+            # And the zero arm's own wording IS there.
+            $r.Text | Should -Match 'is holding a premium user suite'
+        }
+        # NON-VACUITY for the voice assertions: the SAME archive seat books real money and
+        # renders the cheaper-option clause once the scope is taken away, so their absence
+        # above is the netting's doing rather than a needle that never appears at all.
+        $cOpen = New-MnCtx025 -Skus @($bundler, $payer) -SizeMB 20000 -Archive 'Active' -InCaScope $false -InMdoScope $false
+        $rOpen = Invoke-Mn025 -Ctx $cOpen -Tenant (New-MnTenant025 -Ctx $cOpen)
+        $rOpen.Savings | Should -BeGreaterThan 0
+        $rOpen.Text | Should -Match 'save slightly more'
     }
 
     It 'THE CA LEG PREMISE -- this population is sign-in ENABLED by construction' {

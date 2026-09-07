@@ -41,7 +41,7 @@ Pester test count the change was gated on. The current release is summarised in
   them downward, by EUR 15,424.32 in total. No other assessment on any seat changes -- no
   card appears or disappears, no tier or category moves, and no account's total exceeds what
   its licenses cost.
-- **Test coverage**: gated on 7694 tests across 34 Pester containers, measured against the
+- **Test coverage**: gated on 7697 tests across 34 Pester containers, measured against the
   7666 passing on the previous release.
 
 ### v0.9.222 -- The guest license assessment prices the mailbox plan the mailbox actually needs
