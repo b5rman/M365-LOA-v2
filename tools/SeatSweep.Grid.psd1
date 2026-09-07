@@ -13,10 +13,11 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 19,200 seats
-# (50 shapes x 96 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the three
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 19,600 seats
+# (50 shapes x 98 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the three
 # nonGuestSharedMbx* shapes, six add-on stacks, two unpriced-suite stacks, the priced Teams
-# Phone twin and the mixed priced/unpriced premium stack. Every seat is
+# Phone twin and the mixed priced/unpriced premium stack; 2026-09-07 added the two
+# P2-bundling-suite + standalone P2 + Governance stacks. Every seat is
 # synthetic and lives at contoso.com. Extend it by adding a trait, a shape or a stack, and
 # update the total above; nothing here is read by the audit itself.
 #
@@ -282,7 +283,17 @@
         @('SPE_E5', 'MCOEV'),
         # 2026-09-06 round 3: the MIXED priced/unpriced premium stack -- 025 books the priced
         # part and names the suite its figure leaves out, and the co-held P2 is inside that figure.
-        @('SPE_E5', 'SPE_E5_CALLINGMINUTES', 'AAD_PREMIUM_P2')
+        @('SPE_E5', 'SPE_E5_CALLINGMINUTES', 'AAD_PREMIUM_P2'),
+        # 2026-09-07: a suite that BUNDLES Entra ID P2 beside a standalone P2 and a standalone
+        # Governance licence. 070 claims the redundant P2 (its Pass 1 reads the suite's own
+        # suiteIncludes row), 230 defers to that stamp and 200 skips on the bundling suite, so
+        # the only P2 claim on the seat is 070's -- the one 232's Entra Suite consolidation did
+        # not read. The shipped grid's only Governance stack sits on Microsoft 365 E3, where 200
+        # fires and zeroes that consolidation, so the class booked on no seat here before these
+        # two landed. Microsoft 365 E5 is a premium suite (025/050 intercept some shapes);
+        # EMS E5 is identity-only and reaches the shared-mailbox and no-activity shapes too.
+        @('SPE_E5', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE'),
+        @('EMSPREMIUM', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')
     )
 
     # -- removal-claim tags for the co-fire pass (lockstep with the matrix guard) --
