@@ -442,14 +442,36 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
     It 'reaches the guest mailbox facts that choose a replacement plan (2026-09-07), each on a plain guest mailbox' {
         # 125-GuestReview's replacement mailbox plan follows the mailbox: a hold, an
         # auto-expanding archive, 45 GB+ or an unmeasured size price Plan 2, a bounded archive
-        # keeps Plan 1 off Kiosk, and a B2B-invited guest gets no mailbox leg at all. Each fact
+        # keeps Plan 1 off Kiosk, and a B2B-invited guest gets no mailbox leg where its mailbox
+        # is idle -- mail activity, forwarding, a hold, an archive or an unmeasured per-user row
+        # each keep the leg, which is what the b2b* shapes below cover. Each fact
         # needs a MEMBER-style guest shape -- the shared ones (gSharedMbxHold / gSharedMbxBig)
         # also fire 020 and 025, which is a different seat.
-        foreach ($s in @('gMbxHold', 'gMbxBig', 'gMbxArchive', 'gMbxAutoExp', 'gMbxSizeUnmeasured', 'gMbxB2b', 'gMbxCaB2b')) {
+        foreach ($s in @('gMbxHold', 'gMbxBig', 'gMbxArchive', 'gMbxAutoExp', 'gMbxSizeUnmeasured',
+                         'gMbxB2b', 'gMbxCaB2b',
+                         'gMbxB2bActive', 'gMbxB2bFwd', 'gMbxB2bNoRow', 'gMbxB2bHold')) {
             $script:grid.Shapes.ContainsKey($s) | Should -BeTrue -Because "the 2026-09-07 grid carries shape $s"
             @($script:grid.Shapes[$s]) | Should -Contain 'guest' -Because "$s is a guest shape"
             @($script:grid.Shapes[$s]) | Should -Not -Contain 'sharedMbx' -Because "$s must not be a shared mailbox"
         }
+        # ROUND 2: each of the four KEPT-leg shapes carries the invitation AND exactly one
+        # reason the mailbox is not idle, so a sweep can attribute what moved. Without these
+        # the grid held no such seat at all and reported a zero-diff for the whole arm.
+        foreach ($s in @('gMbxB2bActive', 'gMbxB2bFwd', 'gMbxB2bNoRow', 'gMbxB2bHold')) {
+            @($script:grid.Shapes[$s]) | Should -Contain 'b2bInvited' -Because "$s is an invited guest"
+        }
+        @($script:grid.Shapes.gMbxB2bActive) | Should -Contain 'b2bActive'
+        @($script:grid.Shapes.gMbxB2bFwd)    | Should -Contain 'b2bFwd'
+        @($script:grid.Shapes.gMbxB2bNoRow)  | Should -Contain 'b2bNoRow'
+        @($script:grid.Shapes.gMbxB2bHold)   | Should -Contain 'hold'
+        [int]$script:grid.Traits.b2bActive.EmailRead | Should -BeGreaterThan 0 -Because 'measured mail activity is what keeps the leg'
+        [string]::IsNullOrWhiteSpace([string]$script:grid.Traits.b2bFwd.ForwardingTarget) | Should -BeFalse
+        $script:grid.Traits.b2bFwd.ForwardingIsExternal | Should -BeTrue
+        @($script:grid.Traits.b2bNoRow.MissingDataSources) | Should -Contain 'EmailActivity' -Because 'the PER-USER row marker: the tenant token says only that the report downloaded'
+        @($script:grid.Traits.b2bNoRow.MissingDataSources) | Should -Not -Contain 'MailboxUsage' -Because 'this trait is about the activity row, not the size'
+        $script:grid.Traits.hold.IsLitigationHold | Should -BeTrue
+        $script:grid.Traits.b2bActive.ContainsKey('ForwardingTarget') | Should -BeFalse -Because 'one reason per shape, so a sweep diff attributes to one cause'
+        $script:grid.Traits.b2bNoRow.ContainsKey('EmailRead') | Should -BeFalse -Because 'the no-row seat must read the counters as ZEROS, which is the whole defect'
         $script:grid.Traits.sizeUnmeasured.ContainsKey('MailboxSizeMB') | Should -BeTrue
         $null -eq $script:grid.Traits.sizeUnmeasured.MailboxSizeMB | Should -BeTrue -Because 'unmeasured is a NULL size'
         @($script:grid.Traits.sizeUnmeasured.MissingDataSources) | Should -Contain 'MailboxUsage' -Because 'null WITH the token is the RC2 unmeasured state; null without it is measured-absent'

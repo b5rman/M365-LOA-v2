@@ -635,7 +635,9 @@ function Get-TenantSkuInventory {
     # by UserContext.psm1 (IsB2BInvitedGuest / ExternalUserState) and, through it, by
     # 125-GuestReview: Learn ("Common considerations for multitenant user management")
     # states a B2B external user cannot be issued a token for Exchange Online even when
-    # licensed, so a mailbox such a guest's licence provisions serves no one.
+    # licensed, so the GUEST can never open the mailbox such a licence provisions -- which is
+    # not the same as the mailbox being unused, so 125 drops the replacement plan only on an
+    # idle, unheld, unarchived, non-forwarding mailbox.
     $selectProps = "id,userPrincipalName,displayName,accountEnabled,department,jobTitle,usageLocation,userType,assignedLicenses,companyName,country,createdDateTime,creationType,externalUserState"
     $userGraphUri = "/v1.0/users?`$select=$selectProps&`$top=999"
     $lkpUserObj   = @{}; $idToUpn = @{}; $upnToId = @{}; $lkpAssignedLicenses = @{}

@@ -72143,6 +72143,33 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                     $ctx.IsB2BInvitedGuest = $true; $ctx.ExternalUserState = 'Accepted'
                     $ctx.CaPolicies = 'Baseline MFA policy'
                 }
+                # 2026-09-07 round 2: the four ways an invited mailbox is NOT idle, so the
+                # kept-leg arm is inside this guard as well as inside the sweep.
+                'guestMbxB2bActive' {
+                    $ctx.IsGuest = $true; $ctx.UserType = 'Guest'; $ctx.IsGuestWithLicense = $true
+                    $ctx.IsB2BInvitedGuest = $true; $ctx.ExternalUserState = 'Accepted'
+                    $ctx.CaPolicies = 'Baseline MFA policy'
+                    $ctx.EmailSend = 100; $ctx.EmailReceive = 400; $ctx.EmailRead = 200
+                    $ctx.EmailTotal = 500; $ctx.HasAnyActivity = $true
+                }
+                'guestMbxB2bFwd' {
+                    $ctx.IsGuest = $true; $ctx.UserType = 'Guest'; $ctx.IsGuestWithLicense = $true
+                    $ctx.IsB2BInvitedGuest = $true; $ctx.ExternalUserState = 'Accepted'
+                    $ctx.CaPolicies = 'Baseline MFA policy'
+                    $ctx.ForwardingTarget = 'ext@partner.example'; $ctx.ForwardingIsExternal = $true
+                }
+                'guestMbxB2bNoRow' {
+                    $ctx.IsGuest = $true; $ctx.UserType = 'Guest'; $ctx.IsGuestWithLicense = $true
+                    $ctx.IsB2BInvitedGuest = $true; $ctx.ExternalUserState = 'Accepted'
+                    $ctx.CaPolicies = 'Baseline MFA policy'
+                    $ctx.MissingDataSources = @('EmailActivity')
+                }
+                'guestMbxB2bHold' {
+                    $ctx.IsGuest = $true; $ctx.UserType = 'Guest'; $ctx.IsGuestWithLicense = $true
+                    $ctx.IsB2BInvitedGuest = $true; $ctx.ExternalUserState = 'Accepted'
+                    $ctx.CaPolicies = 'Baseline MFA policy'
+                    $ctx.IsLitigationHold = $true
+                }
             }
             return $ctx
         }
@@ -72252,7 +72279,9 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             # 2026-09-07: the guest mailbox facts that choose 125's replacement plan -- see the
             # shape arms.
             'guestMbxHold', 'guestMbxBig', 'guestMbxArchive', 'guestMbxAutoExp', 'guestMbxSizeUnmeasured',
-            'guestMbxB2b', 'guestMbxCaB2b')
+            'guestMbxB2b', 'guestMbxCaB2b',
+            # 2026-09-07 round 2: the invited mailbox that is NOT idle, and so keeps its plan.
+            'guestMbxB2bActive', 'guestMbxB2bFwd', 'guestMbxB2bNoRow', 'guestMbxB2bHold')
         $recTotal = 0
         $offenders = [System.Collections.Generic.List[string]]::new()
         $grWholeCostBad = [System.Collections.Generic.List[string]]::new()
@@ -72272,7 +72301,8 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                           'guestSharedmbxBig', 'guestWebOnly',
                           'sharedmbxBig',
                           'guestMbxHold', 'guestMbxBig', 'guestMbxArchive', 'guestMbxAutoExp', 'guestMbxSizeUnmeasured',
-                          'guestMbxB2b', 'guestMbxCaB2b')) { $newShapeBooked[$ns] = 0 }
+                          'guestMbxB2b', 'guestMbxCaB2b',
+                          'guestMbxB2bActive', 'guestMbxB2bFwd', 'guestMbxB2bNoRow', 'guestMbxB2bHold')) { $newShapeBooked[$ns] = 0 }
         # And the same, per STACK, for the a-la-carte trio this round admitted: a stack that
         # books nothing anywhere would extend the sweep's reach by nothing, and the BUNDLE
         # entry in $ssmKnownDowngradeTags below would then be dead classification. The BUNDLE
@@ -77961,6 +77991,118 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         foreach ($s in @((& $script:atxRendered $g[0].Text) -csplit $script:q5Split)) { $s | Should -Match '^[A-Z0-9]' }
     }
 
+    It 'A1: idleness needs the PER-USER row, not just the tenant token -- an account absent from the activity report keeps its plan (mutant: the per-user term dropped)' {
+        # Round 2 BLOCK, found independently by two reviewers. The tenant token proves only that
+        # getEmailActivityUserDetail DOWNLOADED; UserContext writes the four counters as zeros
+        # and stamps EmailActivity into MissingDataSources when the account has NO ROW in it.
+        # A shared, room, equipment or scheduling mailbox never appears in that report, so on a
+        # real audit run 255 of 550 rows carried the marker while the token was present -- every
+        # one of them idle for free.
+        $keptFig = [math]::Round($script:q5E3 - $script:q5P1 - $script:q5Plan1 - $script:q5TuE3, 2)
+        $idleFig = [math]::Round($script:q5E3 - $script:q5P1 - $script:q5TuE3, 2)
+        $keptFig | Should -Be ([decimal]318.24); $idleFig | Should -Be ([decimal]360.24)
+        # CONTROL: token present AND no marker -> genuinely idle -> the plan is dropped.
+        $ctl = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -Ca -B2b))
+        $ctl[0].Savings | Should -Be $idleFig
+        $ctl[0].Text | Should -Match 'cannot be used by the guest'
+        # THE MARKER: the same seat, the same tenant, one per-user token -> the plan is kept.
+        $noRow = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -Ca -B2b -Missing @('EmailActivity')))
+        $noRow[0].Savings | Should -Be $keptFig
+        $noRow[0].Text | Should -Match 'Exchange Online Plan 1 \('
+        $noRow[0].Text | Should -Match 'A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but mail activity for it was not collected on this run, so a replacement plan is priced for it\.'
+        $noRow[0].Text | Should -Not -Match 'cannot be used by the guest'
+        # And it is priced exactly like the internal twin on the identical seat.
+        $int = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -Ca -Missing @('EmailActivity')))
+        $int[0].Savings | Should -Be $noRow[0].Savings -Because 'an unestablishable idleness prices an invited guest exactly like an internal one'
+        # THE MEASURED SHAPE: a SHARED mailbox, which never appears in that report at all. 60 GB,
+        # so the plan the mailbox needs is Plan 2 -- the executed consequence was +82.80 against
+        # this figure.
+        $sh = New-Q5Ctx -Skus @('SPE_E3') -Ca -B2b -SizeMB 61440 -Missing @('EmailActivity')
+        $sh.MailboxType = 'SharedMailbox'
+        $shg = Get-Q5Guest (Invoke-Q5 $sh)
+        $shg[0].Savings | Should -Be ([math]::Round($script:q5E3 - $script:q5P1 - $script:q5Plan2 - $script:q5TuE3, 2))
+        $shg[0].Savings | Should -Be ([decimal]277.44)
+        $shg[0].Text | Should -Match 'Exchange Online Plan 2 \('
+        # The marker is the ACTIVITY row, not the size row: a MailboxUsage marker alone does not
+        # make the mailbox non-idle (it prices Plan 2 through the size cell instead).
+        $mu = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -Ca -B2b -SizeMB $null -Missing @('MailboxUsage')))
+        $mu[0].Savings | Should -Be $idleFig -Because 'the size being unmeasured says nothing about mail activity'
+        $mu[0].Text | Should -Match 'cannot be used by the guest'
+    }
+
+    It 'A2: a held or archived mailbox is never idle, so the plan -- and the hold fact -- survive (mutants: either term dropped)' {
+        # Owner decision 2026-09-07. A mailbox under legal hold is idle BY NATURE, and
+        # Get-MailboxReplacementPlan is the only path by which the hold or archive fact reaches
+        # this card, so dropping the plan discarded it: the invited guest got a full-removal card
+        # with the hold named nowhere while the internal twin got Plan 2 and the hold sentence.
+        $hold2 = [math]::Round($script:q5E3 - $script:q5P1 - $script:q5Plan2 - $script:q5TuE3, 2)
+        $hold2 | Should -Be ([decimal]277.44)
+        # HOLD: kept, at the Plan 2 the hold needs, and identical to the internal twin.
+        $h = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -Ca -B2b -Hold))
+        $h[0].Savings | Should -Be $hold2
+        $h[0].Text | Should -Match 'A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but the mailbox is on litigation hold, so a replacement plan is priced for it\.'
+        $h[0].Text | Should -Match 'Exchange Online Plan 2 is priced because the mailbox is on litigation hold'
+        $h[0].Text | Should -Not -Match 'cannot be used by the guest'
+        $hi = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -Ca -Hold))
+        $hi[0].Savings | Should -Be $h[0].Savings -Because 'the hold decides the plan, and the invitation does not change the mailbox'
+        # BOUNDED ARCHIVE: kept. Plan 1 natively hosts it (row 5), so the figure is the Plan 1 one.
+        $a = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -Ca -B2b -Archive))
+        $a[0].Savings | Should -Be ([math]::Round($script:q5E3 - $script:q5P1 - $script:q5Plan1 - $script:q5TuE3, 2))
+        $a[0].Text | Should -Match 'A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but the mailbox has an archive in use, so a replacement plan is priced for it\.'
+        $a[0].Text | Should -Match 'Exchange Online Plan 1 \('
+        # AUTO-EXPANDING ARCHIVE: kept, and row 2 takes it to Plan 2.
+        $x = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -Ca -B2b -AutoExp))
+        $x[0].Savings | Should -Be $hold2
+        $x[0].Text | Should -Match 'has an archive in use'
+        $x[0].Text | Should -Match 'auto-expanding archive'
+        # ArchiveStatus alone is enough -- the two-field read this repo uses everywhere.
+        $s2 = New-Q5Ctx -Skus @('SPE_E3') -Ca -B2b; $s2.ArchiveStatus = 'Active'
+        (Get-Q5Guest (Invoke-Q5 $s2))[0].Savings | Should -Be ([math]::Round($script:q5E3 - $script:q5P1 - $script:q5Plan1 - $script:q5TuE3, 2))
+        # CONTROL: neither fact -> still idle -> the plan is still dropped.
+        (Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -Ca -B2b)))[0].Savings |
+            Should -Be ([math]::Round($script:q5E3 - $script:q5P1 - $script:q5TuE3, 2))
+    }
+
+    It 'B2: an archive is content this audit cannot size, so a whole-stack removal warns about it (control: the same seat without one)' {
+        # The data note is gated on the PRIMARY size, so an idle invited guest with a 20 MB
+        # primary and an active archive booked the whole licence with no IMPORTANT note at all.
+        # The archive gets its own sentence: the builder it would otherwise join is
+        # byte-identity-guarded against 040-Dormant's copy (the R6 twin guard above), and no
+        # report in this audit returns an archive size to list beside the other figures.
+        $ctx = New-Q5Ctx -Skus @('M365_F1') -SizeMB 20 -Archive
+        $g = Get-Q5Guest (Invoke-Q5 $ctx)
+        $g.Count | Should -Be 1
+        $g[0].Tier | Should -Be 1 -Because 'a determined-No stack takes the whole-stack arm'
+        $g[0].Text | Should -Match 'IMPORTANT: this account has an archive mailbox, whose contents no report in this audit can size -- back up or migrate it before removing the license\.'
+        # ONE sentence, and it renders as its own bullet.
+        $sent = @((& $script:atxRendered $g[0].Text) -csplit $script:q5Split)
+        @($sent | Where-Object { $_ -match 'an archive mailbox' }).Count | Should -Be 1
+        foreach ($s in $sent) { $s | Should -Match '^[A-Z0-9]' }
+        # CONTROL: the same seat with no archive says nothing about data.
+        $c = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('M365_F1') -SizeMB 20))
+        $c[0].Text | Should -Not -Match 'IMPORTANT'
+        $c[0].Savings | Should -Be $g[0].Savings -Because 'the sentence is a warning, not a figure'
+        # And it rides beside the sized note rather than replacing it when both apply.
+        $both = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('M365_F1') -SizeMB 5000 -Archive))
+        $both[0].Text | Should -Match 'IMPORTANT: this account has data \(mailbox: 4\.9 GB\)'
+        $both[0].Text | Should -Match 'IMPORTANT: this account has an archive mailbox'
+    }
+
+    It 'B3: the activity wording keys on the counters, not on the tenant token (a token withheld by another report is not evidence about mail)' {
+        # A run where getEmailActivityUserDetail succeeded while another core activity report
+        # failed withholds the tenant token, and the round-1 branch then said "mail activity for
+        # it was not collected on this run" over counters that were collected and non-zero.
+        $t = New-Q5Tenant; $t.AvailableData = @('SignInData', 'ActivationsData')
+        $g = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -Ca -B2b -Read 1200 -Send 300 -Receive 1500) $t)
+        $g[0].Text | Should -Match 'A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but the mailbox still shows mail activity, so a replacement plan is priced for it\.'
+        $g[0].Text | Should -Not -Match 'was not collected on this run, so a replacement plan'
+        # CONTROL: the same tenant with the counters at zero IS the unmeasured determination.
+        $z = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -Ca -B2b) $t)
+        $z[0].Text | Should -Match 'A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but mail activity for it was not collected on this run, so a replacement plan is priced for it\.'
+        # Both arms keep the plan, so no figure moves between them.
+        $g[0].Savings | Should -Be $z[0].Savings
+    }
+
     It 'INVERSION WITH A DEARER LEG: a guest on Microsoft 365 F3 in CA scope with a hold flips to the Savings-0 arm naming Entra ID P1 + Exchange Online Plan 2' {
         $g = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_F1') -Ca -Hold))
         $g.Count | Should -Be 1
@@ -78012,7 +78154,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         $both = (Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -Ca -B2b -Hold -Read 1200)))[0].Text
         $bs = @($both -csplit $script:q5Split)
         $bi = [array]::IndexOf($bs, @($bs | Where-Object { $_ -match 'invited from another organisation' })[0])
-        $pi = [array]::IndexOf($bs, @($bs | Where-Object { $_ -match 'is on litigation hold' })[0])
+        $pi = [array]::IndexOf($bs, @($bs | Where-Object { $_ -match 'is priced because the mailbox is on litigation hold' })[0])
         $bi | Should -BeGreaterOrEqual 0; $pi | Should -BeGreaterThan $bi -Because 'the invitation says whether a plan is priced, the leg reason says which plan'
     }
 
@@ -78036,8 +78178,32 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         @($code | Where-Object { $_ -match '\$guestMailCountersZero125 = \(\[int\]\$ctx.EmailRead -eq 0' }).Count | Should -Be 1
         @($code | Where-Object { $_ -match '\[int\]\$ctx.EmailReceive -eq 0 -and \[int\]\$ctx.EmailTotal -eq 0\)' }).Count | Should -Be 1
         @($code | Where-Object { $_ -match '\$guestMailForwards125 = -not \[string\]::IsNullOrWhiteSpace\(\[string\]\$ctx.ForwardingTarget\)' }).Count | Should -Be 1
-        # B2: the over-claiming wording is gone from the file.
-        @($src | Where-Object { $_ -match 'serves no one' }) | Should -BeNullOrEmpty
+        # A1: idleness reads the per-user row as well as the tenant token.
+        @($code | Where-Object { $_ -match "-notcontains 'EmailActivity'" }).Count | Should -Be 1 -Because 'the PER-USER row: the tenant token says only that the report downloaded'
+        # A2: a hold or an archive is never idle, and the archive read is the two-field one.
+        @($code | Where-Object { $_ -match '-not \$ctx.IsLitigationHold -and -not \$guestMailArchived125\)' }).Count | Should -Be 1
+        @($code | Where-Object { $_ -match '\$guestMailArchived125 = \(\[bool\]\$ctx.HasArchiveMailbox -or' }).Count | Should -Be 1
+        @($code | Where-Object { $_ -match '\[bool\]\$ctx.AutoExpandingArchive\)' }).Count | Should -Be 1
+        # B3: the activity wording keys on the counters.
+        @($code | Where-Object { $_ -match 'elseif \(-not \$guestMailCountersZero125\)' }).Count | Should -Be 1
+        @($code | Where-Object { $_ -match 'elseif \(\$guestMailMeasured125\) \{' }) | Should -BeNullOrEmpty -Because 'the token is not evidence about this mailbox once the counters are in hand'
+        # B2: the archive sentence is 125-only, so the twinned builder stays byte-identical.
+        @($code | Where-Object { $_ -match '\$guestArchiveAtRiskNote125 = if \(\$guestMailArchived125\)' }).Count | Should -Be 1
+        @($code | Where-Object { $_ -match '\+ \$guestArchiveAtRiskNote125' }).Count | Should -Be 2 -Because 'both whole-stack arms carry it'
+        # B4: the refuted inference is gone from EVERY tree, not just this file -- it survived in
+        # two modules, the sweep grid and the sweep tests after round 1 corrected 125 alone.
+        $banned = @('serves no one', 'unusable by construction', 'gets no mailbox leg at all')
+        foreach ($dir in @('modules', 'scenarios', 'tools')) {
+            $files = @(Get-ChildItem -LiteralPath (Join-Path "$PSScriptRoot\.." $dir) -File -Recurse |
+                       Where-Object { $_.Extension -in @('.ps1', '.psm1', '.psd1') })
+            $files.Count | Should -BeGreaterThan 0 -Because "non-vacuity: $dir must contain scanned files"
+            foreach ($f in $files) {
+                $text = Get-Content -LiteralPath $f.FullName -Raw
+                foreach ($nb in $banned) {
+                    $text | Should -Not -BeLike "*$nb*" -Because "$($f.Name) must not carry the refuted inference '$nb' -- the owner ruled that the GUEST cannot use the mailbox, which is not the same as the mailbox serving no one"
+                }
+            }
+        }
         # B1: the mailbox half of the replacement warning follows the route, not the invitation.
         @($code | Where-Object { $_ -match '\$guestSwapMbShow125 = \(\$guestHasMbData -and \$hasMailbox -and \$guestSwapRouteGrants125 -and' }).Count | Should -Be 1
     }

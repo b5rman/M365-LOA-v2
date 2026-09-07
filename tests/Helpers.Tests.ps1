@@ -8776,7 +8776,10 @@ Describe 'Get-MailboxReplacementPlan -- the mailbox replacement leg prices the p
         @{ Name = 'A1, a Kiosk-tier licence beside an unplaceable one is NOT Kiosk'; Skus = @('SPE_F1', 'EXCHANGEARCHIVE_ADDON'); Ctx = @{ SizeMB = 100 };                Plan = 'EXCHANGESTANDARD';   Reason = 'one license handed back has an Exchange plan the audit cannot establish' }
         @{ Name = 'A1 control, the same Kiosk-tier licence alone';                Skus = @('SPE_F1');        Ctx = @{ SizeMB = 100 };                                      Plan = 'EXCHANGEDESKLESS';   Reason = 'Kiosk-tier' }
         @{ Name = 'A1, an unplaceable licence beside a KNOWN Plan 2 is the Plan 1 status quo, silently'; Skus = @('SPE_E3', 'EXCHANGEARCHIVE_ADDON'); Ctx = @{ SizeMB = 1500 }; Plan = 'EXCHANGESTANDARD'; Reason = '' }
-        @{ Name = 'A2, a negative size is unmeasured, not a Kiosk fit';           Skus = @('SPE_F1');        Ctx = @{ SizeMB = -1 };                                       Plan = 'EXCHANGEENTERPRISE'; Reason = 'size was not collected on this run' }
+        @{ Name = 'A2, a negative size is COLLECTED-BUT-UNUSABLE, not a Kiosk fit'; Skus = @('SPE_F1');      Ctx = @{ SizeMB = -1 };                                       Plan = 'EXCHANGEENTERPRISE'; Reason = 'size collected for this account is not a usable figure' }
+        @{ Name = 'B1, the GCC Plan 1 spelling resolves from the catalogue'; Skus = @('EXCHANGESTANDARD_GOV'); Ctx = @{ SizeMB = 1500 };                                   Plan = 'EXCHANGESTANDARD';   Reason = '' }
+        @{ Name = 'B1, the GCC Plan 2 spelling resolves from the catalogue'; Skus = @('EXCHANGEENTERPRISE_GOV'); Ctx = @{ SizeMB = 1500 };                                 Plan = 'EXCHANGESTANDARD';   Reason = '' }
+        @{ Name = 'B1, a spelling the catalogue does not place stays on row 4b (Essentials)'; Skus = @('EXCHANGE_S_ESSENTIALS'); Ctx = @{ SizeMB = 1500 };                 Plan = 'EXCHANGEENTERPRISE'; Reason = 'could not be established from the licenses handed back' }
         @{ Name = 'A2 control, a measured zero is still a measured zero';         Skus = @('SPE_F1');        Ctx = @{ SizeMB = 0 };                                        Plan = 'EXCHANGEDESKLESS';   Reason = 'holds 0 MB' }
         @{ Name = 'row 9 with a hold: the fact rows still raise an unknown tier'; Skus = @('LITEPACK');     Ctx = @{ Hold = $true };                                       Plan = 'EXCHANGEENTERPRISE'; Reason = 'litigation hold' }
         @{ Name = 'a MIXED stack takes the highest tier (SPE_E3 + Kiosk = Plan2 -> Plan 1, never Kiosk)'; Skus = @('SPE_E3', 'EXCHANGEDESKLESS'); Ctx = @{ SizeMB = 100 }; Plan = 'EXCHANGESTANDARD'; Reason = '' }
@@ -8800,7 +8803,9 @@ Describe 'Get-MailboxReplacementPlan -- the mailbox replacement leg prices the p
         (Get-MailboxReplacementPlan -Ctx (New-MrpCtx -SizeMB $null -Missing @('MailboxUsage')) -Skus @('SPE_F1') -SkuData $script:mrpSkuData).Sku | Should -BeExactly 'EXCHANGEENTERPRISE'
         (Get-MailboxReplacementPlan -Ctx (New-MrpCtx -SizeMB $null) -Skus @('SPE_F1') -SkuData $script:mrpSkuData).Sku | Should -BeExactly 'EXCHANGEDESKLESS'
         (Get-MailboxReplacementPlan -Ctx (New-MrpCtx -SizeMB '' -Missing @('MailboxUsage')) -Skus @('SPE_E3') -SkuData $script:mrpSkuData).Sku | Should -BeExactly 'EXCHANGEENTERPRISE' -Because 'an empty string is the same absence (the IsNullOrWhiteSpace idiom, never -ne "")'
-        (Get-MailboxReplacementPlan -Ctx (New-MrpCtx -SizeMB 'not a number') -Skus @('SPE_F1') -SkuData $script:mrpSkuData).Sku | Should -BeExactly 'EXCHANGEENTERPRISE' -Because 'a size that cannot be read is unmeasured, and unmeasured never lets a saving through'
+        $unread = Get-MailboxReplacementPlan -Ctx (New-MrpCtx -SizeMB 'not a number') -Skus @('SPE_F1') -SkuData $script:mrpSkuData
+        $unread.Sku | Should -BeExactly 'EXCHANGEENTERPRISE' -Because 'a size that cannot be read is unmeasured, and unmeasured never lets a saving through'
+        $unread.Reason | Should -Match 'is not a usable figure' -Because 'NIT-2: a value the run DID report and cannot read is not the same determination as one never collected'
     }
 
     It 'THE ARCHIVE is read two-field: ArchiveStatus Active alone keeps a Kiosk-tier mailbox off Kiosk (mutants: the archive term dropped; HasArchiveMailbox read alone)' {
@@ -8823,6 +8828,7 @@ Describe 'Get-MailboxReplacementPlan -- the mailbox replacement leg prices the p
             (Get-MailboxReplacementPlan -Ctx (New-MrpCtx -SizeMB 48000) -Skus @('SPE_E3') -SkuData $script:mrpSkuData),
             (Get-MailboxReplacementPlan -Ctx (New-MrpCtx -SizeMB 60000) -Skus @('SPE_E3') -SkuData $script:mrpSkuData),
             (Get-MailboxReplacementPlan -Ctx (New-MrpCtx -SizeMB $null -Missing @('MailboxUsage')) -Skus @('SPE_E3') -SkuData $script:mrpSkuData),
+            (Get-MailboxReplacementPlan -Ctx (New-MrpCtx -SizeMB -1) -Skus @('SPE_E3') -SkuData $script:mrpSkuData),
             (Get-MailboxReplacementPlan -Ctx (New-MrpCtx -SizeMB 1500) -Skus @('SPE_F1') -SkuData $script:mrpSkuData),
             (Get-MailboxReplacementPlan -Ctx (New-MrpCtx -SizeMB 1500) -Skus @('SPE_F1') -SkuData $script:mrpSkuData -HoldUnverified),
             (Get-MailboxReplacementPlan -Ctx (New-MrpCtx -SizeMB 1500) -Skus @('LITEPACK') -SkuData $script:mrpSkuData),
@@ -8905,13 +8911,67 @@ Describe 'Get-MailboxReplacementPlan -- the mailbox replacement leg prices the p
         foreach ($neg in @(-1, -0.5, -60000)) {
             $leg = Get-MailboxReplacementPlan -Ctx (New-MrpCtx -SizeMB $neg) -Skus @('SPE_F1') -SkuData $script:mrpSkuData
             $leg.Sku | Should -BeExactly 'EXCHANGEENTERPRISE' -Because "a size of $neg MB is a malformed reading, and the Kiosk fit bar would otherwise accept it"
-            $leg.Reason | Should -Match "size was not collected on this run"
+            $leg.Reason | Should -Match 'size collected for this account is not a usable figure'
+            $leg.Reason | Should -Not -Match 'was not collected on this run' -Because 'NIT-2: it WAS collected -- it is unusable, which is a different determination'
         }
         $zero = Get-MailboxReplacementPlan -Ctx (New-MrpCtx -SizeMB 0) -Skus @('SPE_F1') -SkuData $script:mrpSkuData
         $zero.Sku | Should -BeExactly 'EXCHANGEDESKLESS' -Because 'CONTROL: a collected zero is a real reading and keeps the Kiosk fit'
         $zero.Reason | Should -Match 'holds 0 MB'
         # A negative size on a Plan2-tier mailbox lands on the same unmeasured cell.
         (Get-MailboxReplacementPlan -Ctx (New-MrpCtx -SizeMB -1) -Skus @('SPE_E3') -SkuData $script:mrpSkuData).Sku | Should -BeExactly 'EXCHANGEENTERPRISE'
+    }
+
+    It 'B1: the edition suffixes resolve from the catalogue, and a spelling whose plan the catalogue does not state stays on row 4b (mutant: the prefix leg dropped)' {
+        # Six real Exchange spellings answered Get-SkuMailboxGrant = Yes, resolved to tier
+        # Unknown and took row 4b: the dearest plan under a card saying the plan could not be
+        # established. For two of them the catalogue states the plan in the product name, so
+        # that is a card claim the partnumber contradicts; for the other four it genuinely does
+        # not, and row 4b is the right answer there.
+        #
+        # NON-VACUITY, from the live catalogue: each of the six is handed to this helper by the
+        # caller (grant Yes) and none of them carries a capability profile to place it.
+        foreach ($s in @('EXCHANGESTANDARD_GOV', 'EXCHANGEENTERPRISE_GOV', 'EXCHANGE_S_ESSENTIALS',
+                         'EXCHANGETELCO', 'EXCHANGE_L_STANDARD', 'EXCHANGE_B_STANDARD')) {
+            (Get-SkuMailboxGrant -Sku $s -SkuData $script:mrpSkuData) | Should -BeExactly 'Yes' -Because "$s is handed over by the caller"
+            $caps = Get-PlanCapabilities $s
+            ($null -eq $caps -or -not $caps.ContainsKey('ExchangeTier')) | Should -BeTrue -Because "$s has no capability profile to place it on the ladder"
+        }
+        # PLACED BY THE PREFIX LEG -- and the catalogue is what says so, in its own product name.
+        (Resolve-SkuFriendlyName 'EXCHANGESTANDARD_GOV')   | Should -Match 'Plan 1' -Because 'the plan is in the product, not the channel'
+        (Resolve-SkuFriendlyName 'EXCHANGEENTERPRISE_GOV') | Should -Match 'Plan 2'
+        foreach ($s in @('EXCHANGESTANDARD_GOV', 'EXCHANGESTANDARD_ALUMNI', 'EXCHANGESTANDARD_STUDENT')) {
+            $leg = Get-MailboxReplacementPlan -Ctx (New-MrpCtx -SizeMB 1500) -Skus @($s) -SkuData $script:mrpSkuData
+            $leg.Tier | Should -BeExactly 'Plan1' -Because "$s is a Plan 1 edition"
+            $leg.Sku  | Should -BeExactly 'EXCHANGESTANDARD'
+            $leg.Reason | Should -BeExactly '' -Because 'a placed licence is the silent status quo, not a finding'
+        }
+        foreach ($s in @('EXCHANGEENTERPRISE_GOV', 'EXCHANGEENTERPRISE_FACULTY')) {
+            $leg = Get-MailboxReplacementPlan -Ctx (New-MrpCtx -SizeMB 1500) -Skus @($s) -SkuData $script:mrpSkuData
+            $leg.Tier | Should -BeExactly 'Plan2' -Because "$s is a Plan 2 edition"
+            $leg.Sku  | Should -BeExactly 'EXCHANGESTANDARD' -Because 'a Plan2-tier mailbox with no fact fits Plan 1 (row 8)'
+        }
+        # A hold still raises a prefix-placed edition, so the fact rows are unaffected.
+        (Get-MailboxReplacementPlan -Ctx (New-MrpCtx -Hold) -Skus @('EXCHANGESTANDARD_GOV') -SkuData $script:mrpSkuData).Sku |
+            Should -BeExactly 'EXCHANGEENTERPRISE'
+        # LEFT ON ROW 4B, deliberately: the catalogue states no plan for these, and inferring one
+        # from a display string is not a licensing fact. Row 4b is the safe cell.
+        foreach ($s in @('EXCHANGE_S_ESSENTIALS', 'EXCHANGEESSENTIALS', 'EXCHANGETELCO',
+                         'EXCHANGE_L_STANDARD', 'EXCHANGE_B_STANDARD', 'EXCHANGEARCHIVE_ADDON')) {
+            $leg = Get-MailboxReplacementPlan -Ctx (New-MrpCtx -SizeMB 1500) -Skus @($s) -SkuData $script:mrpSkuData
+            $leg.Tier | Should -BeExactly 'Unknown' -Because "the catalogue states no Exchange plan for $s"
+            $leg.Sku  | Should -BeExactly 'EXCHANGEENTERPRISE'
+            $leg.Reason | Should -Match 'could not be established from the licenses handed back'
+        }
+        # AND NO KIOSK PREFIX LEG: a prefix that resolves to the CHEAPEST plan is the direction
+        # where a wrong guess costs the customer money. The exact literal still resolves.
+        (Get-MailboxReplacementPlan -Ctx (New-MrpCtx -SizeMB 100) -Skus @('EXCHANGEDESKLESS_GOV') -SkuData $script:mrpSkuData).Tier |
+            Should -BeExactly 'Unknown' -Because 'a hypothetical Kiosk edition is NOT guessed into the cheapest plan'
+        (Get-MailboxReplacementPlan -Ctx (New-MrpCtx -SizeMB 100) -Skus @('EXCHANGEDESKLESS') -SkuData $script:mrpSkuData).Tier |
+            Should -BeExactly 'Kiosk' -Because 'CONTROL: the exact literal is still the Kiosk tier'
+        $src = Get-Content "$PSScriptRoot\..\modules\Helpers.psm1" -Raw
+        $body = $src.Substring($src.IndexOf('function Get-MailboxReplacementPlan'))
+        $body = $body.Substring(0, $body.IndexOf('function Test-SkuGrantsPowerBiPro'))
+        $body | Should -Not -Match "\^EXCHANGEDESKLESS" -Because 'no Kiosk prefix leg may be added without revisiting the money direction'
     }
 
     It 'B4: -Ctx is Mandatory, so a null is refused at binding and no dead guard is left behind' {

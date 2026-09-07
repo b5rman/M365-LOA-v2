@@ -13,7 +13,7 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 22,344 seats
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 23,912 seats
 # (57 shapes x 98 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the three
 # nonGuestSharedMbx* shapes, six add-on stacks, two unpriced-suite stacks, the priced Teams
 # Phone twin and the mixed priced/unpriced premium stack; 2026-09-07 added the two
@@ -118,9 +118,20 @@
         archive        = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active' }
         autoExp        = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; AutoExpandingArchive = $true }
         sizeUnmeasured = @{ MailboxSizeMB = $null; MissingDataSources = @('MailboxUsage') }
-        # A guest INVITED from another organisation (Graph creationType = 'Invitation'): its
-        # mailbox is unusable by construction, so 125 prices no replacement mailbox plan.
+        # A guest INVITED from another organisation (Graph creationType = 'Invitation'): the
+        # GUEST can never sign in to the mailbox its licence provisions, so 125 prices no
+        # replacement mailbox plan -- but only where that mailbox is also IDLE: no mail
+        # activity, no forwarding, no hold, no archive, and the activity actually measured
+        # for this account. The b2bActive / b2bFwd / b2bNoRow / b2bHold traits below are the
+        # four seats where the leg is KEPT instead.
         b2bInvited     = @{ IsB2BInvitedGuest = $true; ExternalUserState = 'Accepted' }
+        # The four ways an invited mailbox is NOT idle, one trait each, so the sweep can see
+        # the arm at all: mail this run measured, a forward, the per-user row missing from
+        # getEmailActivityUserDetail (the counters then read zero for free -- the round-2
+        # defect), and a legal hold. Composed onto the b2bInvited shapes below.
+        b2bActive      = @{ EmailSend = 100; EmailReceive = 400; EmailRead = 200; EmailTotal = 500; HasAnyActivity = $true }
+        b2bFwd         = @{ ForwardingTarget = 'ext@partner.example'; ForwardingIsExternal = $true }
+        b2bNoRow       = @{ MissingDataSources = @('EmailActivity') }
         room      = @{ IsRoomOrEquipment = $true; MailboxType = 'RoomMailbox'; LastSignIn = ''; DaysSinceSignIn = '' }
         dropP1    = @{ _DropTokens = @('AAD_PREMIUM', 'AAD_PREMIUM_P2') }
         dropMdo   = @{ _DropTokens = @('ATP_ENTERPRISE') }
@@ -188,6 +199,10 @@
         # leg is dropped, the CA leg is not.
         gMbxB2b            = @('guest', 'b2bInvited')
         gMbxCaB2b          = @('guest', 'ca', 'b2bInvited')
+        gMbxB2bActive      = @('guest', 'ca', 'b2bInvited', 'b2bActive')
+        gMbxB2bFwd         = @('guest', 'ca', 'b2bInvited', 'b2bFwd')
+        gMbxB2bNoRow       = @('guest', 'ca', 'b2bInvited', 'b2bNoRow')
+        gMbxB2bHold        = @('guest', 'ca', 'b2bInvited', 'hold')
         nonGuestActive     = @('active')
         nonGuestEmailOnly  = @('emailOnly')
         nonGuestMac        = @('active', 'mac')

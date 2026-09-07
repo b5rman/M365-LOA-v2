@@ -4539,8 +4539,15 @@ function Get-MailboxReplacementPlan {
         resolved capability-first (Get-PlanCapabilities: SPE_F1 / DESKLESSPACK carry Kiosk,
         STANDARDPACK / SPB / O365_BUSINESS_ESSENTIALS Plan1, SPE_E3 / SPE_E5 / ENTERPRISEPACK
         Plan2), then the partnumber itself (EXCHANGEDESKLESS / EXCHANGESTANDARD /
-        EXCHANGEENTERPRISE), then the HELD spelling's own suiteIncludes row (an EXCHANGE*
-        plan token; no canonical hop, matching Get-SkuMailboxGrant); 'Unknown' otherwise.
+        EXCHANGEENTERPRISE), then an EDITION PREFIX for the dearer two of those
+        (EXCHANGEENTERPRISE* -> Plan2, EXCHANGESTANDARD* -> Plan1, covering the _GOV /
+        _FACULTY / _ALUMNI / _STUDENT spellings the catalogue names "(Plan 1) for GCC" and
+        the like; no Kiosk prefix, since a prefix resolving to the cheapest plan is the
+        direction where a guess costs money), then the HELD spelling's own suiteIncludes row
+        (an EXCHANGE* plan token; no canonical hop, matching Get-SkuMailboxGrant);
+        'Unknown' otherwise -- which for a spelling whose plan the catalogue does not state
+        (EXCHANGE_S_ESSENTIALS, EXCHANGEESSENTIALS, EXCHANGETELCO, the archive add-ons) is
+        deliberate: row 4b is the safe cell and a display string is not a licensing fact.
         S = MailboxSizeMB, read with the IsNullOrWhiteSpace idiom -- never `-ne ''`, the PR
         #208 trap. H = IsLitigationHold (only ever true from the EXO sweep). A =
         HasArchiveMailbox -or ArchiveStatus -eq 'Active' (130:119 / 205:25's own two-field
@@ -4562,10 +4569,12 @@ function Get-MailboxReplacementPlan {
                                                   does not raise the 50 GB primary cap";
                                                   "approaches" under 51200 MB, "exceeds" at
                                                   and above (130:199-200).
-          4  sizeUnmeasured              Plan 2   RC2: 120:87 never offers Plan 1 on a null
-                                                  size; 125's own rule that unknown is never
-                                                  what raises a saving (a Plan 1 leg on an
-                                                  unmeasured mailbox RAISES the figure).
+          4  sizeUnmeasured, in two       Plan 2   RC2: 120:87 never offers Plan 1 on a null
+             determinations: NOT                  size; 125's own rule that unknown is never
+             COLLECTED (null with the             what raises a saving (a Plan 1 leg on an
+             token) and COLLECTED-BUT-            unmeasured mailbox RAISES the figure). A
+             UNUSABLE (negative, or a            value the run DID report and cannot use is
+             value that will not parse)          not "never collected", so it says so.
           4b NO tier resolved and at     Plan 2   the caller filters on Get-SkuMailboxGrant,
              least one licence this               which answers Yes on token evidence alone;
              scan cannot place                    a set it can place nowhere leaves the
@@ -4681,6 +4690,25 @@ function Get-MailboxReplacementPlan {
             elseif ($clean -ieq 'EXCHANGESTANDARD')   { $t = 'Plan1' }
             elseif ($clean -ieq 'EXCHANGEENTERPRISE') { $t = 'Plan2' }
         }
+        # THE EDITION SUFFIXES (review round 2). The exact literals above are the commercial
+        # spellings; the catalogue also carries EXCHANGESTANDARD_GOV / _ALUMNI / _STUDENT and
+        # EXCHANGEENTERPRISE_GOV / _FACULTY, whose own friendly names read "Exchange Online
+        # (Plan 1) for GCC", "(Plan 2) for Faculty" and so on -- the plan is in the product,
+        # not in the channel. They answer Get-SkuMailboxGrant = Yes and carry no capability
+        # profile and no bundle row, so without this leg a GCC tenant took row 4b: the dearest
+        # plan under a card saying the plan could not be established, which the partnumber
+        # itself contradicts.
+        #
+        # ONLY THE TWO DEARER PREFIXES, and deliberately no EXCHANGEDESKLESS one: a prefix that
+        # resolves to the CHEAPEST plan is the direction where a wrong guess costs the customer
+        # money, and no such spelling exists in the catalogue today. Spellings whose plan the
+        # catalogue does not state -- EXCHANGE_S_ESSENTIALS, EXCHANGEESSENTIALS, EXCHANGETELCO,
+        # the archive add-ons -- are LEFT on row 4b rather than guessed at: 4b is the safe cell,
+        # and inferring a tier from a display string is not a licensing fact.
+        if (-not $t) {
+            if ($clean -match '(?i)^EXCHANGEENTERPRISE')   { $t = 'Plan2' }
+            elseif ($clean -match '(?i)^EXCHANGESTANDARD') { $t = 'Plan1' }
+        }
         if (-not $t -and $null -ne $rows -and $rows.ContainsKey($clean)) {
             $row = @($rows[$clean])
             if ($row -contains 'EXCHANGEENTERPRISE' -or $row -contains 'EXCHANGE_S_ENTERPRISE')  { $t = 'Plan2' }
@@ -4697,14 +4725,22 @@ function Get-MailboxReplacementPlan {
     $sizeAbsent = [string]::IsNullOrWhiteSpace([string]$sizeRaw)
     $missing = @(& $read 'MissingDataSources' | Where-Object { $_ })
     $sizeUnmeasured = ($sizeAbsent -and ($missing -contains 'MailboxUsage'))
+    # NOT COLLECTED and COLLECTED-BUT-UNUSABLE are different determinations and get different
+    # sentences (round 2, NIT-2): a -1 or an unreadable value WAS reported by the run, and
+    # telling the reader it was never collected would be false. Both price Plan 2.
+    $sizeMalformed = $false
     [decimal]$sizeMb = 0
     if (-not $sizeAbsent) {
         # A size that cannot be read is unmeasured, and so is a NEGATIVE one: -1 parses to a
         # decimal and sits under every fit bar below, so without this it reached Kiosk. The
         # repo's own numeric reader deliberately preserves a leading minus sign
         # (ConvertTo-DoubleField), so a malformed report row can produce one.
-        try { $sizeMb = [decimal]$sizeRaw } catch { $sizeUnmeasured = $true }
-        if ($sizeMb -lt 0) { $sizeUnmeasured = $true; $sizeMb = 0 }
+        try { $sizeMb = [decimal]$sizeRaw } catch { $sizeUnmeasured = $true; $sizeMalformed = $true }
+        if ($sizeMb -lt 0) { $sizeUnmeasured = $true; $sizeMalformed = $true; $sizeMb = 0 }
+        # The reset is belt-and-braces normalisation, not a live guard: row 4 returns before any
+        # fit bar reads $sizeMb once $sizeUnmeasured is set (the normal review pass
+        # mutation-verified that it is unobservable today). It stays so that a future reordering
+        # of the rows cannot compare a negative figure against a fit bar and pass.
     }
     $hold    = [bool](& $read 'IsLitigationHold')
     $archive = ([bool](& $read 'HasArchiveMailbox') -or ("$(& $read 'ArchiveStatus')".Trim() -eq 'Active'))
@@ -4730,7 +4766,8 @@ function Get-MailboxReplacementPlan {
         $sizeGb = [math]::Round($sizeMb / 1024, 1)
         return (& $plan2 "Exchange Online Plan 2 is priced because the mailbox ($sizeGb GB) $verb Plan 1's 50 GB quota.")
     }
-    # 4 -- size unmeasured
+    # 4 -- size unmeasured, in its two determinations
+    if ($sizeMalformed)  { return (& $plan2 'Exchange Online Plan 2 is priced because the mailbox size collected for this account is not a usable figure.') }
     if ($sizeUnmeasured) { return (& $plan2 "Exchange Online Plan 2 is priced because the mailbox's size was not collected on this run, so a Plan 1 fit cannot be confirmed.") }
     # 4b -- NO tier resolved and at least one licence unplaceable: the mailbox capability itself
     # is unverifiable, so the dearest plan is the only honest answer. An EMPTY licence list is a

@@ -30,7 +30,10 @@ class UserContext {
     # because it keeps 125-GuestReview's mailbox replacement leg priced (the dearer
     # replacement), and unknown must never be what lets a saving through. Learn's fact
     # behind the field: a B2B external user cannot be issued a token for Exchange Online
-    # even when licensed, so a mailbox such a guest's licence provisions serves no one.
+    # even when licensed, so the GUEST can never open the mailbox such a licence provisions.
+    # That says nothing about the mailbox being unused -- delivery, server-side forwarding
+    # and an internal delegate need no such token -- so 125 drops the replacement plan only
+    # where the mailbox is also idle, unheld, unarchived and forwarding nowhere.
     # Registered in M365-LOA-v08.ps1's $_requiredCtxProps like every field since PR #125.
     [bool]$IsB2BInvitedGuest
     # The raw Graph externalUserState ('PendingAcceptance' / 'Accepted'), '' when absent --

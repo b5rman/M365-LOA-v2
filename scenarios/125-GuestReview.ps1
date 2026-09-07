@@ -77,14 +77,40 @@
         # The flag fails to INTERNAL when the directory property was not collected
         # (UserContext.psm1): the dearer replacement is the conservative direction here.
         $guestB2bInvited125 = [bool]$ctx.IsB2BInvitedGuest
+        # MEASURED IS A REPORT FACT **AND** A ROW FACT (review round 2). The tenant token says
+        # only that getEmailActivityUserDetail DOWNLOADED; UserContext.psm1:184-187 writes the
+        # four counters as "if ($em) {..} else { 0 }" and :294 stamps EmailActivity into
+        # MissingDataSources on exactly "-not $em", so an account with NO ROW in that report
+        # carries four measured-looking zeros. Reading the token alone made every such account
+        # idle for free -- and a shared, room, equipment or scheduling mailbox never appears in
+        # that report at all (measured on a real audit run: the tenant token present, yet 255 of
+        # 550 rows carrying the per-user marker, including 56 of 69 shared and 23 of 23 room
+        # mailboxes), so an invited guest on a 60 GB shared mailbox lost its replacement plan on
+        # no evidence at all. The per-user term is the signal Get-MailboxFlowRecencyNote already
+        # uses for the same question.
         $guestMailMeasured125 = ($tenant -is [System.Collections.IDictionary] -and
                                  $tenant.Contains('AvailableData') -and
-                                 (@($tenant['AvailableData']) -contains 'ActivityData'))
+                                 (@($tenant['AvailableData']) -contains 'ActivityData') -and
+                                 (@($ctx.MissingDataSources) -notcontains 'EmailActivity'))
         $guestMailCountersZero125 = ([int]$ctx.EmailRead -eq 0 -and [int]$ctx.EmailSend -eq 0 -and
                                      [int]$ctx.EmailReceive -eq 0 -and [int]$ctx.EmailTotal -eq 0)
         $guestMailForwards125 = -not [string]::IsNullOrWhiteSpace([string]$ctx.ForwardingTarget)
+        # A HELD OR ARCHIVED MAILBOX IS NEVER IDLE (owner decision 2026-09-07). A mailbox under
+        # legal hold is idle BY NATURE -- that is what a hold does -- and
+        # Get-MailboxReplacementPlan is the ONLY path by which the hold or archive fact reaches
+        # this card (nothing else in this file reads either one), so dropping the leg discarded
+        # it: an invited guest under litigation hold got a full-removal card at Tier 1 with the
+        # hold named nowhere, while the internal twin on the identical mailbox got Plan 2 and
+        # the hold sentence. Nine other scenarios guard a removal claim on hold, so this is what
+        # the existing doctrine already requires. The archive read is the two-field one this
+        # repo uses everywhere (130:119 / 205:25), plus AutoExpandingArchive, which the
+        # catalogue models as an independent flag.
+        $guestMailArchived125 = ([bool]$ctx.HasArchiveMailbox -or
+                                 "$($ctx.ArchiveStatus)".Trim() -eq 'Active' -or
+                                 [bool]$ctx.AutoExpandingArchive)
         $guestB2bIdleMailbox125 = ($guestMailMeasured125 -and $guestMailCountersZero125 -and
-                                   -not $guestMailForwards125)
+                                   -not $guestMailForwards125 -and
+                                   -not $ctx.IsLitigationHold -and -not $guestMailArchived125)
         $guestB2bDropsLeg125 = ($guestB2bInvited125 -and $guestB2bIdleMailbox125)
 
         # Capability flags for the WORDING of the two policy notes below, and nothing else. The
@@ -197,6 +223,20 @@
                 $guestDataAtRiskNote = " IMPORTANT: this account has data ($($guestDataParts -join ', ')) -- back up or migrate this content before removing the license$guestOdSuffix"
             }
         }
+        # AN ARCHIVE IS CONTENT THIS AUDIT CANNOT SIZE (round 2, B2), so it gets its own
+        # sentence rather than joining the builder above: that builder is byte-identity-guarded
+        # against 040-Dormant's copy of it (tests/Scenarios.Tests.ps1 R6, the S2/FU-R2 twin
+        # rule), and no report in this audit returns an archive size to list beside the primary
+        # and OneDrive figures. Without it an idle invited guest with a 20 MB primary and an
+        # active archive booked the whole licence with no data warning at all.
+        #
+        # WHOLE-STACK ARMS ONLY, beside the note above. Where a replacement plan IS priced the
+        # archive travels with it by construction: an archive forbids the Kiosk row outright
+        # (row 5), a bounded one is what Plan 1 natively hosts, and an auto-expanding one takes
+        # row 2 to Plan 2 -- so no priced leg ever leaves an archive behind.
+        $guestArchiveAtRiskNote125 = if ($guestMailArchived125) {
+            " IMPORTANT: this account has an archive mailbox, whose contents no report in this audit can size -- back up or migrate it before removing the license."
+        } else { "" }
 
         # A REMOVAL ALREADY CLAIMED IS NOT A SECOND FINDING -- the routing fact FOUR arms below read,
         # hoisted above the dependency split so all of them can gate on it: the covered-outright arm,
@@ -575,13 +615,26 @@
             # $guestExoReasonSentence125 below, the covered-outright and Savings-0 arms
             # directly), never onto a seat whose stack is a determined 'No'. Each variant is one
             # self-contained sentence: the splitter renders it as its own bullet.
+            # The kept-leg branches name THE FACT THAT DEFEATED IDLENESS, in that order, so the
+            # sentence is true of the seat rather than of whichever axis happened to be read
+            # last. They are exhaustive: not-idle means a hold, an archive, a forward, a
+            # non-zero counter or an unmeasured reading, and the first four are tested here, so
+            # the final arm is reached only when the counters read zero on data this run could
+            # not measure. The activity arm keys on the COUNTERS, not on the token (round 2,
+            # B3): a run where getEmailActivityUserDetail succeeded while another core report
+            # failed withholds the tenant token, and saying "not collected" over counters that
+            # were collected and are non-zero is a false sentence.
             $guestB2bMailboxSentence125 =
                 if (-not ($hasMailbox -and $wholeStackMayGrantMailbox125 -and $guestB2bInvited125)) { "" }
                 elseif ($guestB2bIdleMailbox125) {
                     "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, so the mailbox this license provisions cannot be used by the guest. "
+                } elseif ($ctx.IsLitigationHold) {
+                    "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but the mailbox is on litigation hold, so a replacement plan is priced for it. "
+                } elseif ($guestMailArchived125) {
+                    "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but the mailbox has an archive in use, so a replacement plan is priced for it. "
                 } elseif ($guestMailForwards125) {
                     "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but the mailbox still forwards mail to another address, so a replacement plan is priced for it. "
-                } elseif ($guestMailMeasured125) {
+                } elseif (-not $guestMailCountersZero125) {
                     "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but the mailbox still shows mail activity, so a replacement plan is priced for it. "
                 } else {
                     "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but mail activity for it was not collected on this run, so a replacement plan is priced for it. "
@@ -1134,7 +1187,7 @@
                     "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
                     $guestB2bMailboxSentence125 + $guestCoveredSentence125 +
                     "Potential savings: $E$($savings.ToString('N2'))/yr. " +
-                    "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and may require the current license." + $guestDepUnmeasuredNote + $guestDataAtRiskNote
+                    "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and may require the current license." + $guestDepUnmeasuredNote + $guestDataAtRiskNote + $guestArchiveAtRiskNote125
                 $rec.Savings = $savings
                 $rec.Confidence = 'Review'
                 $rec.Tier = 1
@@ -1297,7 +1350,7 @@
             $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                 "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
                 "$guestDepSentence The license may be a candidate for removal. $activityClause" +
-                "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and require a license." + $guestDataAtRiskNote
+                "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and require a license." + $guestDataAtRiskNote + $guestArchiveAtRiskNote125
             $rec.Savings = $ctx.AnnualCost
             # BF-048 (scope extension, disclosed in the PR): this renders no false SENTENCE, so
             # it sits outside the tracker item's "rendered claim" wording -- but it promotes a
