@@ -158,8 +158,20 @@
         # full cost when a held suite already bundles Entra P2 (FlaggedSkus names it).
         # The consolidation rec below would claim overlapping euros AND give
         # contradictory advice (buy Entra Suite vs remove the redundant P2).
+        # 070-DuplicateDetection (Priority 70) claims the same standalone P2 the same way -- its
+        # Pass 1 flags AAD_PREMIUM_P2 whenever a held suite's own suiteIncludes row carries it (every
+        # E5-family, EMS E5, Defender Suite and F5 Security spelling) and stamps it on DUPLICATE /
+        # DUPLICATE_REVIEW with Savings > 0 by construction (070:90 skips unpriced SKUs). 230's own
+        # per-add-on loop has deferred to that stamp since PR #24 (230:241), so on these seats 230
+        # emits nothing, 200 skips (Test-SkuBundlesEntraP2), and the DEFENDER_OVERLAP term alone was
+        # reading "not claimed": measured 109.68 (070) + 58.08 (this card) on one 109.68 license,
+        # identical on every priced P2-bundling spelling. Same idiom as the 230 term, NOT the 200
+        # zero-and-demote below: once the standalone P2 is removed the residual Entra spend is
+        # Governance alone at 6.10/mo, and the Entra Suite at 10.40/mo is a cost increase, so there is
+        # nothing left to consolidate. SKU-precise on purpose: a 070 claim on some OTHER redundant
+        # license (an Entra ID P1 under Microsoft 365 E3, say) leaves this consolidation live.
         if ($hasEntraP2 -and $hasEntraGov -and -not $hasEntraSuite -and
-            -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DEFENDER_OVERLAP') -Sku 'AAD_PREMIUM_P2')) {
+            -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DEFENDER_OVERLAP', 'DUPLICATE', 'DUPLICATE_REVIEW') -Sku 'AAD_PREMIUM_P2')) {
             $otherP1Skus = @($ctx.SkuList | Where-Object {
                 $_ -ne 'AAD_PREMIUM_P2' -and (Get-PlanCapabilities $_) -and
                 (Get-PlanCapabilities $_).EntraIdTier -in @('P1', 'P2')

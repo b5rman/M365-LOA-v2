@@ -70774,6 +70774,338 @@ Describe 'Same-seat stand-down 2026-09-06 -- 025s whole-account downgrade silenc
     }
 }
 
+Describe 'Same-seat stand-down 2026-09-07 -- 070s duplicate-license claim on a standalone Entra ID P2 silences 232s Entra Suite consolidation' {
+    # The seat: a suite that BUNDLES Entra ID P2 (Microsoft 365 E5, EMS E5, the Defender Suite,
+    # the F5 Security add-ons) beside a standalone AAD_PREMIUM_P2 and a standalone Governance
+    # licence. 070-DuplicateDetection (Priority 70) flags the P2 off the suite's own suiteIncludes
+    # row and stamps it; 230-DefenderOverlap defers to that stamp (PR #24) and 200-EntraP2Downgrade
+    # skips on the bundling suite, so the only P2 claim on the seat is 070's -- and 232's Check 2
+    # read only the DEFENDER_OVERLAP claim, so it kept counting the P2 as spend and booked the
+    # Entra Suite consolidation beside the reclaim: 109.68 + 58.08 on one 109.68 licence, on every
+    # priced P2-bundling spelling, both Governance spellings, both families, both PstnData states.
+    #
+    # Full stand-down rather than 200's zero-and-demote: once the standalone P2 is gone the
+    # account's remaining Entra spend is Governance alone (6.10/mo) and the Entra Suite (10.40/mo)
+    # is a cost INCREASE, so there is nothing left to consolidate -- the same argument the file
+    # already makes for the 230 claim. SKU-precise: a 070 claim on some OTHER redundant licence
+    # leaves the consolidation live (It (d)), and a non-claim 070 tag is ignored (It (f)).
+    BeforeAll {
+        # OutputWriter for the row composition below; the helpers live HERE because under
+        # -FullNameFilter only the file-level BeforeAll and this Describe's own run, which is how
+        # the mutation harness exercises this file.
+        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        $script:p2gScenarioPath = Join-Path $PSScriptRoot '..\scenarios\232-EntraSuiteOverlap.ps1'
+
+        function script:Get-P2gScen {
+            param([Parameter(Mandatory)][string]$DefTag)
+            $s = $script:allScenarios | Where-Object { $_.Tag -eq $DefTag }
+            $s | Should -Not -BeNullOrEmpty -Because "non-vacuity: the $DefTag scenario has to load"
+            return $s
+        }
+        $script:p2g070 = Get-P2gScen 'DUPLICATE'
+        $script:p2g200 = Get-P2gScen 'ENTRA_P2_DOWNGRADE'
+        $script:p2g232 = Get-P2gScen 'ENTRA_SUITE_OVERLAP'
+        $script:p2g070.Priority | Should -BeLessThan $script:p2g232.Priority `
+            -Because '070 runs BEFORE 232, which is what lets 232 read its stamp at all'
+
+        function script:New-P2gTenant {
+            $t = New-AuthoritativePstnTenant
+            $t.ExoConnected = $true
+            $t.CaDataLoaded = $true
+            $t.ManagedDevicesLoaded = $true
+            $t.ComplianceData = @{}
+            $t.TenantFamily = 'Enterprise'
+            return $t
+        }
+
+        # An enabled, ACTIVE member (the seat grid's 'active' trait, verbatim), non-admin with no
+        # PIM or risk-based CA (the BF-016 fixture at 200's gate). -Unknown flips HasUnknownSku so
+        # 070 takes its DUPLICATE_REVIEW branch on the same seat.
+        function script:New-P2gCtx {
+            param([string[]]$Skus, [switch]$Unknown)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $Skus
+            $m = [decimal]0
+            foreach ($s in $Skus) { $m += [decimal](Get-SkuMonthlyPrice $s) }
+            $ctx.MonthlyCost = $m
+            $ctx.AnnualCost = [math]::Round($m * 12, 2)
+            $ctx.LicenseFriendly = ($Skus -join '+')
+            $ctx = Set-CtxEffectiveFromRows -Ctx $ctx
+            $ctx.IsAdmin = $false
+            $ctx.PimEligibleRoles = ''; $ctx.PimActiveRoles = ''; $ctx.RiskPolicies = ''
+            $ctx.MailboxType = 'UserMailbox'; $ctx.MailboxLocation = 'Cloud'; $ctx.MailboxSizeMB = 1500
+            $ctx.HasExchangeEntitlement = $true
+            $ctx.HasTeamsEntitlement = $true
+            $ctx.ForwardingTarget = ''
+            $ctx.TeamsTotal = 80; $ctx.TeamsChatMsg = 40
+            $ctx.EmailSend = 100; $ctx.EmailReceive = 400; $ctx.EmailRead = 200; $ctx.EmailTotal = 500
+            $ctx.ODTotal = 50; $ctx.SPTotal = 50
+            $ctx.HasAnyActivity = $true; $ctx.UsesDesktop = $true; $ctx.UsesWeb = $true; $ctx.TeamsUsesDesktop = $true
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            if ($Unknown) { $ctx.HasUnknownSku = $true }
+            return $ctx
+        }
+
+        # A stub for 070's THIRD tag: DUPLICATE_NOTE is a Savings-0 verify-first note, never a
+        # claim. The stub carries a stamp on the P2 deliberately, so a term widened to that tag
+        # WOULD fire on it -- which is what makes It (f) a pin rather than a description.
+        function script:New-P2gNoteStub {
+            @{
+                Tag = 'DUPLICATE_NOTE'; Category = 'Prior Stub'; Tier = 2; Confidence = 'Review'; Priority = 70
+                DependsOn = @()
+                Evaluate = {
+                    param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+                    $r = [Recommendation]::new()
+                    $r.Tag = 'DUPLICATE_NOTE'; $r.Text = 'prior 070 note stub'; $r.Savings = 0
+                    $r.Tier = 2; $r.Confidence = 'Review'; $r.Priority = 70
+                    $r.Metadata = @{ FlaggedSkus = [string[]]@('AAD_PREMIUM_P2') }
+                    return $r
+                }
+            }
+        }
+
+        $script:p2gSuites = @(
+            @{ Suite = 'SPE_E5' }, @{ Suite = 'MICROSOFT365_E5' }, @{ Suite = 'EMSPREMIUM' },
+            @{ Suite = 'IDENTITY_THREAT_PROTECTION' }, @{ Suite = 'SPE_F5_SEC' }, @{ Suite = 'SPE_F5_SECCOMP' },
+            @{ Suite = 'DEFENDER_SUITE_FLW' }, @{ Suite = 'M365_DEFENDER_SUITE_BUSINESS' }
+        )
+    }
+
+    It 'THE CLASS: <Suite> + P2 + Governance -- 232 alone books the consolidation (non-vacuity for the chain)' -ForEach @(
+        @{ Suite = 'SPE_E5' }, @{ Suite = 'MICROSOFT365_E5' }, @{ Suite = 'EMSPREMIUM' },
+        @{ Suite = 'IDENTITY_THREAT_PROTECTION' }, @{ Suite = 'SPE_F5_SEC' }, @{ Suite = 'SPE_F5_SECCOMP' },
+        @{ Suite = 'DEFENDER_SUITE_FLW' }, @{ Suite = 'M365_DEFENDER_SUITE_BUSINESS' }
+    ) {
+        (Get-SkuMonthlyPrice $Suite) | Should -BeGreaterThan 0 -Because 'the class is the PRICED P2-bundling spellings'
+        (Test-SkuBundlesEntraP2 -Sku $Suite) | Should -BeTrue -Because 'and each of them bundles Entra ID P2, which is what sends 200 away and 070 in'
+        $alone = @(Invoke-Scenarios -Scenarios @($script:p2g232) -Context (New-P2gCtx -Skus @($Suite, 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')) -TenantContext (New-P2gTenant))
+        $b = @($alone | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' })
+        $b.Count | Should -Be 1 -Because 'with no prior claim in the chain, Check 2 still consolidates'
+        $b[0].Savings | Should -Be ([decimal]58.08) -Because 'derived: P2 9.14 + Governance 6.10 less the Entra Suite 10.40, annualised'
+        $b[0].Confidence | Should -Be 'High'
+    }
+
+    It '<Suite> + P2 + Governance -- with 070 in the chain the consolidation card is absent, and 070 carries the stamp' -ForEach @(
+        @{ Suite = 'SPE_E5' }, @{ Suite = 'MICROSOFT365_E5' }, @{ Suite = 'EMSPREMIUM' },
+        @{ Suite = 'IDENTITY_THREAT_PROTECTION' }, @{ Suite = 'SPE_F5_SEC' }, @{ Suite = 'SPE_F5_SECCOMP' },
+        @{ Suite = 'DEFENDER_SUITE_FLW' }, @{ Suite = 'M365_DEFENDER_SUITE_BUSINESS' }
+    ) {
+        $chain = @(Invoke-Scenarios -Scenarios @($script:p2g070, $script:p2g232) -Context (New-P2gCtx -Skus @($Suite, 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')) -TenantContext (New-P2gTenant))
+        $dup = @($chain | Where-Object { $_.Tag -eq 'DUPLICATE' })
+        $dup.Count | Should -Be 1 -Because 'non-vacuity: the stand-down only exists when 070 claims'
+        $dup[0].Savings | Should -Be ([decimal]109.68) -Because 'derived: the standalone Entra ID P2 at 9.14, annualised'
+        @($dup[0].Metadata.FlaggedSkus) | Should -Contain 'AAD_PREMIUM_P2' -Because 'the guard reads THIS stamp'
+        @($chain | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' }) | Should -BeNullOrEmpty `
+            -Because 'a consolidation of a licence another card already books for removal is void advice and a second figure on it'
+    }
+
+    It 'both Governance spellings: the long-form Microsoft_Entra_ID_Governance seat stands down the same way' {
+        $chain = @(Invoke-Scenarios -Scenarios @($script:p2g070, $script:p2g232) -Context (New-P2gCtx -Skus @('SPE_E5', 'AAD_PREMIUM_P2', 'Microsoft_Entra_ID_Governance')) -TenantContext (New-P2gTenant))
+        $dup = @($chain | Where-Object { $_.Tag -eq 'DUPLICATE' })
+        $dup.Count | Should -Be 1
+        $dup[0].Savings | Should -Be ([decimal]109.68)
+        @($dup[0].Metadata.FlaggedSkus) | Should -Contain 'AAD_PREMIUM_P2'
+        @($chain | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' }) | Should -BeNullOrEmpty
+    }
+
+    It 'CONTROL -- SKU-precise: a 070 claim on a DIFFERENT licence leaves Check 2 live' {
+        # Microsoft 365 E3 bundles Entra ID P1, not P2: 070 claims the standalone AAD_PREMIUM and
+        # stamps only it; the standalone P2 is unclaimed, and the consolidation is a real option.
+        $chain = @(Invoke-Scenarios -Scenarios @($script:p2g070, $script:p2g232) -Context (New-P2gCtx -Skus @('SPE_E3', 'AAD_PREMIUM', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')) -TenantContext (New-P2gTenant))
+        $dup = @($chain | Where-Object { $_.Tag -eq 'DUPLICATE' })
+        $dup.Count | Should -Be 1 -Because 'non-vacuity: 070 has to claim SOMETHING for the SKU-precision to be tested'
+        $dup[0].Savings | Should -Be ([decimal]76.92) -Because 'derived: Entra ID P1 at 6.41, annualised'
+        @($dup[0].Metadata.FlaggedSkus) | Should -Contain 'AAD_PREMIUM'
+        @($dup[0].Metadata.FlaggedSkus) | Should -Not -Contain 'AAD_PREMIUM_P2' -Because 'the P2 is NOT claimed on this seat'
+        $b = @($chain | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' })
+        $b.Count | Should -Be 1 -Because 'a claim on a different licence says nothing about this one'
+        $b[0].Savings | Should -Be ([decimal]58.08)
+        $b[0].Confidence | Should -Be 'High'
+        $b[0].Text | Should -Match 'Potential savings' -Because 'and it books in the booking voice'
+    }
+
+    It 'CONTROL -- DUPLICATE_REVIEW claims too: an unmapped SKU on the seat routes 070 to its Review branch and Check 2 still stands down' {
+        $chain = @(Invoke-Scenarios -Scenarios @($script:p2g070, $script:p2g232) -Context (New-P2gCtx -Skus @('SPE_E5', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE') -Unknown) -TenantContext (New-P2gTenant))
+        @($chain | Where-Object { $_.Tag -eq 'DUPLICATE' }) | Should -BeNullOrEmpty -Because 'non-vacuity: this seat must take the OTHER branch'
+        $rev = @($chain | Where-Object { $_.Tag -eq 'DUPLICATE_REVIEW' })
+        $rev.Count | Should -Be 1
+        $rev[0].Confidence | Should -Be 'Review'
+        $rev[0].Savings | Should -Be ([decimal]109.68) -Because 'the Review branch books the same figure and carries the same stamp'
+        @($rev[0].Metadata.FlaggedSkus) | Should -Contain 'AAD_PREMIUM_P2'
+        @($chain | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' }) | Should -BeNullOrEmpty
+    }
+
+    It 'CONTROL -- a non-claim 070 tag is ignored: DUPLICATE_NOTE, even stamped, leaves Check 2 live' {
+        $chain = @(Invoke-Scenarios -Scenarios @((New-P2gNoteStub), $script:p2g232) -Context (New-P2gCtx -Skus @('SPE_E5', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')) -TenantContext (New-P2gTenant))
+        @($chain | Where-Object { $_.Tag -eq 'DUPLICATE_NOTE' }).Count | Should -Be 1 -Because 'non-vacuity: the stub fired'
+        $b = @($chain | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' })
+        $b.Count | Should -Be 1 -Because 'the term is scoped to the two tags that book money; a verify-first note is not a claim'
+        $b[0].Savings | Should -Be ([decimal]58.08)
+        $b[0].Confidence | Should -Be 'High'
+    }
+
+    It 'Check 3 survives beside the stand-down: the Intune Suite overlap on the same seat still books' {
+        $chain = @(Invoke-Scenarios -Scenarios @($script:p2g070, $script:p2g232) -Context (New-P2gCtx -Skus @('SPE_E5', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE', 'INTUNE_SUITE')) -TenantContext (New-P2gTenant))
+        $dup = @($chain | Where-Object { $_.Tag -eq 'DUPLICATE' })
+        $dup.Count | Should -Be 1
+        @($dup[0].Metadata.FlaggedSkus) | Should -Contain 'AAD_PREMIUM_P2'
+        @($dup[0].Metadata.FlaggedSkus) | Should -Not -Contain 'INTUNE_SUITE' -Because 'the Intune Suite row carries Tunnel for MAM and EAM, which no suite covers'
+        @($chain | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' }) | Should -BeNullOrEmpty
+        $intune = @($chain | Where-Object { $_.Tag -eq 'INTUNE_SUITE_OVERLAP' })
+        $intune.Count | Should -Be 1 -Because 'the term lives on Check 2 alone -- a scenario-level return would take this card with it'
+        $intune[0].Savings | Should -Be ([decimal]104.40) -Because 'derived: the Intune Suite at 8.70, annualised'
+        @($intune[0].Metadata.FlaggedSkus) | Should -Contain 'INTUNE_SUITE'
+    }
+
+    It 'the 200 route is unchanged: beside a P2 downgrade the consolidation is still VISIBLE at Savings 0 / Review' {
+        $chain = @(Invoke-Scenarios -Scenarios @($script:p2g200, $script:p2g232) -Context (New-P2gCtx -Skus @('SPE_E3', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')) -TenantContext (New-P2gTenant))
+        $p2 = @($chain | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' })
+        $p2.Count | Should -Be 1 -Because 'non-vacuity: 200 fires on a P1-bundling suite'
+        $p2[0].Savings | Should -Be ([decimal]32.76)
+        $b = @($chain | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' })
+        $b.Count | Should -Be 1 -Because 'a downgrade leaves the Governance + P1 stack intact, so the card stays (BF-016) -- a merged, scenario-level term would delete it'
+        $b[0].Savings | Should -Be 0
+        $b[0].Confidence | Should -Be 'Review'
+        $b[0].Text | Should -Match 'alternative treatments'
+    }
+
+    It 'the arm-table seats reproduce through the full scenario set and Build-UserRow' {
+        # Rows A and C of the 2026-09-06 arm table: the ROW is what the customer sees, and a
+        # two-scenario chain cannot show it.
+        $tenant = New-P2gTenant
+        $inv = @{ LkpCloudPcType = @{}; LkpCloudPcLastActive = @{}; LkpCloudPcDeviceName = @{}
+            CloudLicensingData = $null; UserDisabledPlansMap = @{} }
+
+        $a = New-P2gCtx -Skus @('SPE_E5', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')
+        $a.AnnualCost | Should -Be ([decimal]915.36) -Because 'derived: 61.04 + 9.14 + 6.10, annualised'
+        $aRecs = @(Invoke-Scenarios -Scenarios $script:allScenarios -Context $a -TenantContext $tenant)
+        @($aRecs | Where-Object { $_.Tag -eq 'DUPLICATE' -and $_.Savings -eq 109.68 }).Count | Should -Be 1
+        @($aRecs | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' }) | Should -BeNullOrEmpty
+        $aRow = Build-UserRow -Context $a -Recommendations $aRecs `
+                    -PrimaryCategory (Get-PrimaryCategory -Results $aRecs) -SkuInventoryData $inv
+        [decimal]$aRow.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]186.96) `
+            -Because 'the reclaim plus the no-PSTN E5 swap -- it was 245.04, the pair plus the swap, before this stand-down'
+        $aRow.'Savings Breakdown' | Should -Be 'DUPLICATE=109.68;E5_VOICE=77.28'
+
+        $c = New-P2gCtx -Skus @('EMSPREMIUM', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')
+        $c.AnnualCost | Should -Be ([decimal]379.44) -Because 'derived: 16.38 + 9.14 + 6.10, annualised'
+        $cRecs = @(Invoke-Scenarios -Scenarios $script:allScenarios -Context $c -TenantContext $tenant)
+        @($cRecs | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' }) | Should -BeNullOrEmpty
+        $cRow = Build-UserRow -Context $c -Recommendations $cRecs `
+                    -PrimaryCategory (Get-PrimaryCategory -Results $cRecs) -SkuInventoryData $inv
+        [decimal]$cRow.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]109.68) `
+            -Because 'the reclaim alone -- it was 167.76 before this stand-down'
+        $cRow.'Savings Breakdown' | Should -Be 'DUPLICATE=109.68'
+    }
+
+    It 'source pin: the Check 2 term names exactly the three P2 claimants, and the whole-account foreach is untouched' {
+        Test-Path $script:p2gScenarioPath | Should -BeTrue -Because 'non-vacuity: the pin has to read the real file'
+        $src = Get-Content -LiteralPath $script:p2gScenarioPath -Raw
+        $term = [regex]::Matches($src, "Test-SkuClaimedByPrior -PriorResults \`$priorResults -Tags @\('DEFENDER_OVERLAP', 'DUPLICATE', 'DUPLICATE_REVIEW'\) -Sku 'AAD_PREMIUM_P2'")
+        $term.Count | Should -Be 1 -Because 'the Check 2 gate reads all three P2 claimants, once'
+        $foreach232 = [regex]::Matches($src, "foreach \(\`$claimTag232 in 'GUEST_REVIEW', 'SHARED_MAILBOX', 'NON_HUMAN_PREMIUM'\)")
+        $foreach232.Count | Should -Be 1 -Because 'DUPLICATE is a single-licence claim and must never join the whole-account foreach (it would silence Check 1 and Check 3)'
+        ($src -match "'DUPLICATE'[^\r\n]*\r?\n[^\r\n]*return \`$null") | Should -BeFalse -Because 'no DUPLICATE term may return the whole scenario'
+    }
+}
+
+Describe '070 names the Governance prerequisite beside a reclaimed standalone Entra ID P2 (2026-09-07)' {
+    # Once 232's consolidation stands down (the Describe above), the duplicate-license card is
+    # the only card on the seat that mentions Governance at all, and a reader who knows Governance
+    # needs an Entra ID P1/P2 base may hesitate to remove the P2. The audit already holds both
+    # facts -- the suite bundles P2 (that is why 070 flagged it), and Governance is held -- so the
+    # card states them in ONE sentence, spliced BEFORE the money sentence so the euro badge keeps
+    # trailing. Gated on the P2 being flagged AND a held Governance spelling that is NOT itself
+    # flagged: on a seat where the Entra Suite makes Governance redundant too, a sentence saying
+    # the Governance licence is "not affected" would contradict the same card's own hit list.
+    BeforeAll {
+        $script:gp070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $script:gp070 | Should -Not -BeNullOrEmpty -Because 'non-vacuity: 070 has to load'
+        $script:gpTenant = New-TestTenantContext
+        $script:gpSentenceRx = '^The (?<name>.+?) license on this account keeps its Entra ID P1/P2 prerequisite through the Entra ID P2 that (?<suite>.+?) already bundles, so removing the standalone P2 does not affect it\.$'
+
+        function script:New-GpCtx {
+            param([string[]]$Skus, [switch]$Unknown)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $Skus
+            $ctx = Set-CtxEffectiveFromRows -Ctx $ctx
+            if ($Unknown) { $ctx.HasUnknownSku = $true }
+            return $ctx
+        }
+        function script:Get-GpRec {
+            param([string[]]$Skus, [switch]$Unknown, [string]$Tag = 'DUPLICATE')
+            $r = @(Invoke-Scenarios -Scenarios @($script:gp070) -Context (New-GpCtx -Skus $Skus -Unknown:$Unknown) -TenantContext $script:gpTenant | Where-Object { $_.Tag -eq $Tag })
+            $r.Count | Should -Be 1 -Because "non-vacuity: 070 has to emit exactly one $Tag on this seat"
+            return $r[0]
+        }
+    }
+
+    It 'renders as its OWN bullet through the real splitter, between the hit list and the money sentence' {
+        $rec = Get-GpRec -Skus @('SPE_E5', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')
+        $rec.Savings | Should -Be ([decimal]109.68) -Because 'the money is untouched by a text-only change'
+        @($rec.Metadata.FlaggedSkus) | Should -Be @('AAD_PREMIUM_P2') -Because 'non-vacuity: the P2 alone is flagged, and Governance is not'
+        $sentences = @(& $script:atxSentences $rec.Text)
+        $hits = @($sentences | Where-Object { $_ -cmatch $script:gpSentenceRx })
+        $hits.Count | Should -Be 1 -Because 'the whole sentence is one rendered bullet -- not glued onto its neighbour, not split in two'
+        $hits[0] -cmatch $script:gpSentenceRx | Out-Null
+        $Matches.name | Should -Be 'Entra ID Governance'
+        $Matches.suite | Should -Be 'Microsoft 365 E5'
+        $idx = [array]::IndexOf($sentences, $hits[0])
+        $idx | Should -BeGreaterThan 0 -Because 'the hit list and the removal sentence come first'
+        $sentences[$idx + 1] | Should -Match '^Annual overlap cost:' -Because 'and the money sentence follows it'
+        $sentences.Count | Should -Be ($idx + 2) -Because 'money-sentence LAST: nothing may trail it'
+        (& $script:atxWordCount $hits[0]) | Should -BeLessOrEqual 40
+    }
+
+    It 'the money sentence still trails and still chips (heatmap extractAmount pattern 2)' {
+        $rec = Get-GpRec -Skus @('SPE_E5', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')
+        $amt = & $script:atxAmount $rec.Text
+        $amt.Chip | Should -Not -BeNullOrEmpty -Because 'a trailing "Annual overlap cost:" sentence is what the euro badge is lifted from'
+        $amt.Chip | Should -Match "^Annual overlap cost:\s*$([char]0x20AC)"
+        $amt.Body | Should -Match 'so removing the standalone P2 does not affect it\.$' -Because 'the note stays in the body, right before where the badge was'
+    }
+
+    It 'CONTROL -- absent when no Governance licence is held' {
+        $rec = Get-GpRec -Skus @('SPE_E5', 'AAD_PREMIUM_P2')
+        @($rec.Metadata.FlaggedSkus) | Should -Contain 'AAD_PREMIUM_P2' -Because 'non-vacuity: the P2 IS flagged here'
+        $rec.Text | Should -Not -Match 'prerequisite'
+        (& $script:atxAmount $rec.Text).Chip | Should -Match '^Annual overlap cost:'
+    }
+
+    It 'CONTROL -- absent when the P2 is not the licence flagged' {
+        # Microsoft 365 E3 bundles Entra ID P1 only: 070 flags the standalone P1, and the P2 beside
+        # the Governance licence is untouched -- nothing to reassure the reader about.
+        $rec = Get-GpRec -Skus @('SPE_E3', 'AAD_PREMIUM', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')
+        @($rec.Metadata.FlaggedSkus) | Should -Be @('AAD_PREMIUM')
+        $rec.Text | Should -Not -Match 'prerequisite'
+    }
+
+    It 'CONTROL -- absent when the Governance licence is itself flagged (the Entra Suite covers it)' {
+        $rec = Get-GpRec -Skus @('SPE_E5', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE', 'Microsoft_Entra_Suite')
+        @($rec.Metadata.FlaggedSkus) | Should -Contain 'AAD_PREMIUM_P2'
+        @($rec.Metadata.FlaggedSkus) | Should -Contain 'ENTRA_ID_GOVERNANCE' -Because 'non-vacuity: this seat flags BOTH, which is the contradiction the gate avoids'
+        $rec.Text | Should -Not -Match 'prerequisite' -Because 'a licence the same card lists as redundant cannot be "not affected"'
+    }
+
+    It 'names the held spelling <Sku> through the catalogue' -ForEach @(
+        @{ Sku = 'ENTRA_ID_GOVERNANCE' }, @{ Sku = 'Microsoft_Entra_ID_Governance' },
+        @{ Sku = 'ENTRA_ID_GOVERNANCE_P2' }, @{ Sku = 'Microsoft_Entra_ID_Governance_P2' }
+    ) {
+        $rec = Get-GpRec -Skus @('EMSPREMIUM', 'AAD_PREMIUM_P2', $Sku)
+        $expected = "The $(Resolve-SkuFriendlyName $Sku) license on this account keeps its Entra ID P1/P2 prerequisite through the Entra ID P2 that Enterprise Mobility + Security E5 already bundles, so removing the standalone P2 does not affect it."
+        @(& $script:atxSentences $rec.Text) | Should -Contain $expected
+    }
+
+    It 'the DUPLICATE_REVIEW branch carries the same sentence, still ahead of a chipping money sentence' {
+        $rec = Get-GpRec -Skus @('SPE_E5', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE') -Unknown -Tag 'DUPLICATE_REVIEW'
+        $rec.Confidence | Should -Be 'Review'
+        $sentences = @(& $script:atxSentences $rec.Text)
+        @($sentences | Where-Object { $_ -cmatch $script:gpSentenceRx }).Count | Should -Be 1
+        $sentences[-1] | Should -Match '^Annual overlap cost:'
+        (& $script:atxAmount $rec.Text).Chip | Should -Match '^Annual overlap cost:'
+    }
+}
+
 Describe 'Same-seat sweep 2026-09-03 -- 125-GuestReview owns the licensed guest, and the scenarios after it defer to a booked reclaim' {
     BeforeAll {
         # The composition pin below calls Build-UserRow. A helper parked in another Describe's
@@ -71820,7 +72152,19 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             # (070 takes the co-held P2 and 230 defers to that stamp); the second is the released
             # 070-vs-105 pair on one Teams Phone licence, closed in the same round.
             @('SPE_E5_CALLINGMINUTES', 'AAD_PREMIUM_P2'),
-            @('SPE_E5_CALLINGMINUTES', 'MCOEV', 'MCOPSTN2')
+            @('SPE_E5_CALLINGMINUTES', 'MCOEV', 'MCOPSTN2'),
+            # 2026-09-07: a suite that BUNDLES Entra ID P2 beside a standalone P2 and a standalone
+            # Governance licence -- the 070 + 232 pair. 070 claims the redundant P2 off the suite's
+            # own suiteIncludes row, 230 defers to that stamp (PR #24) and 200 skips on the bundling
+            # suite, so the only P2 claim on the seat is 070's, which 232's Entra Suite consolidation
+            # did not read: 109.68 + 58.08 booked on one 109.68 licence. The Governance stack above
+            # sits on Microsoft 365 E3, where 200 fires and zeroes that consolidation, so the class
+            # was invisible here. On a tree without the stand-down these two stacks make ENTRA_BUNDLE
+            # book on the member shapes, and the Tier-2 set-equality census below fails with an
+            # unclassified tag -- that is this guard catching the class, which is why the stacks
+            # land in the same commit as the fix.
+            @('SPE_E5', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE'),
+            @('EMSPREMIUM', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')
         )
         $shapes = @('candD', 'candDmdo', 'candN', 'sharedmbx', 'sharedmbxMdo', 'guest', 'guestA', 'guestNoTeams',
             'disabled', 'disabledHold', 'disabledShared', 'disabledNoExo', 'dormant', 'dormantAdmin',
@@ -71889,6 +72233,11 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         # would otherwise have taken.
         $r3StackDupP2 = 0
         $r3StackDupMcoev = 0
+        # 2026-09-07: the same per-stack floor for the two P2 + Governance stacks, keyed on the
+        # card each was added to reach -- 070's DUPLICATE claim on the standalone P2 BESIDE a
+        # held Governance licence, the exact prior 232's Check 2 now stands down on. A stack that
+        # never reaches that claim guards nothing about the consolidation.
+        $r4StackDupP2Gov = 0
         # R8: COVERAGE, not volume. The old non-vacuity check was a REC COUNT, which a
         # sweep can satisfy while never once exercising most of the classes it claims to
         # guard -- on the previous shape set only 3 of the 15 removal tags ever appeared as
@@ -71979,6 +72328,12 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                         }
                         if (($st -join '+') -eq 'SPE_E5_CALLINGMINUTES+AAD_PREMIUM_P2') {
                             $r3StackDupP2 += @($recs | Where-Object {
+                                $_.Tag -eq 'DUPLICATE' -and $_.Savings -gt 0 -and
+                                $_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus') -and
+                                (@($_.Metadata.FlaggedSkus) -contains 'AAD_PREMIUM_P2') }).Count
+                        }
+                        if (($st -join '+') -in @('SPE_E5+AAD_PREMIUM_P2+ENTRA_ID_GOVERNANCE', 'EMSPREMIUM+AAD_PREMIUM_P2+ENTRA_ID_GOVERNANCE')) {
+                            $r4StackDupP2Gov += @($recs | Where-Object {
                                 $_.Tag -eq 'DUPLICATE' -and $_.Savings -gt 0 -and
                                 $_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus') -and
                                 (@($_.Metadata.FlaggedSkus) -contains 'AAD_PREMIUM_P2') }).Count
@@ -72151,6 +72506,9 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             -Because 'the unpriced-suite stack was added to reach the add-on reclaim 025s claim used to cover -- 070s DUPLICATE on the standalone Entra ID P2 -- and a stack that never books it guards nothing'
         $r3StackDupMcoev | Should -BeGreaterThan 0 `
             -Because 'and the Teams Phone stack was added to reach 070s claim on the MCOEV standing ALONE, which is what 105s new stand-down leaves behind'
+        Write-Host ("    2026-09-07 stacks: DUPLICATE on the P2 beside a held Governance licence=$r4StackDupP2Gov")
+        $r4StackDupP2Gov | Should -BeGreaterThan 0 `
+            -Because 'the P2 + Governance stacks were added to reach 070s DUPLICATE claim on the standalone Entra ID P2 beside a held Governance licence -- the prior 232s consolidation stands down on -- and a stack that never books it guards nothing'
         $newStackBooked | Should -BeGreaterThan 0 `
             -Because 'a stack added to this guard that books nothing anywhere in the sweep extends its coverage by nothing at all'
         $newStackBundle | Should -BeGreaterThan 0 `

@@ -76,6 +76,11 @@
         $suiteCandidates = @($ctx.SkuList | Where-Object { $suiteIncludes.ContainsKey($_) } |
             Sort-Object -Property @{ Expression = { $suiteIncludes[$_].Count } } -Descending -Stable)
 
+        # The suite whose own row covered a standalone AAD_PREMIUM_P2 (Pass 1 is the only pass
+        # that can flag it -- the P2 has no suiteIncludes row of its own), read by the Governance
+        # prerequisite sentence below.
+        $p2CoveredBy070 = $null
+
         foreach ($sku in $suiteCandidates) {
             $enabledComponents = @($suiteIncludes[$sku] | Where-Object {
                 -not $disabledPlans -or -not $disabledPlans.Contains($_)
@@ -100,6 +105,7 @@
                 if ($parentComponents.Contains($otherSku) -or $parentComponents.Contains($canonical) -or ($null -ne $canonical2 -and $parentComponents.Contains($canonical2))) {
                     $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (included in $(Resolve-SkuFriendlyName $sku))")
                     [void]$alreadyFlagged.Add($otherSku)
+                    if ($otherSku -eq 'AAD_PREMIUM_P2') { $p2CoveredBy070 = $sku }
                     continue
                 }
 
@@ -180,14 +186,31 @@
         # then -- otherwise the two periods concatenate into "..".
         $dupTerminator = if ($disabledCaution) { '' } else { '.' }
 
+        # Governance prerequisite (2026-09-07, with the 232 stand-down on this same seat): once
+        # 232's Entra Suite consolidation stands down beside this card's claim on a standalone
+        # Entra ID P2, this is the only card on the seat that mentions Governance at all, and a
+        # reader who knows Governance needs an Entra ID P1/P2 base (Learn:
+        # /entra/id-governance/licensing-fundamentals#types-of-licenses) may hesitate to remove
+        # the P2. The audit already holds both facts -- the covering suite bundles P2, which is
+        # WHY the standalone one is redundant, and a Governance licence is held -- so the card
+        # states them. ONE self-contained sentence spliced BEFORE the money sentence so the euro
+        # badge keeps trailing; names via Resolve-SkuFriendlyName. Gated on the Governance
+        # licence NOT itself being flagged: on a seat where the Entra Suite makes Governance
+        # redundant too, "does not affect it" would contradict this card's own hit list.
+        $govPrereqNote070 = ''
+        $govHeld070 = @($ctx.SkuList | Where-Object { $_ -in @('ENTRA_ID_GOVERNANCE', 'Microsoft_Entra_ID_Governance', 'ENTRA_ID_GOVERNANCE_P2', 'Microsoft_Entra_ID_Governance_P2') }) | Select-Object -First 1
+        if ($alreadyFlagged.Contains('AAD_PREMIUM_P2') -and $null -ne $govHeld070 -and -not $alreadyFlagged.Contains($govHeld070)) {
+            $govPrereqNote070 = " The $(Resolve-SkuFriendlyName $govHeld070) license on this account keeps its Entra ID P1/P2 prerequisite through the Entra ID P2 that $(Resolve-SkuFriendlyName $p2CoveredBy070) already bundles, so removing the standalone P2 does not affect it."
+        }
+
         $rec = [Recommendation]::new()
         if ($ctx.HasUnknownSku) {
             $rec.Tag  = 'DUPLICATE_REVIEW'
-            $rec.Text = "Likely redundant with suite: $($duplicateHits -join '; '). User also has unmapped SKU(s) -- review coverage manually before removing. Annual overlap cost: $([char]0x20AC)$($dupAnnualWaste.ToString('N2'))$disabledCaution$dupTerminator"
+            $rec.Text = "Likely redundant with suite: $($duplicateHits -join '; '). User also has unmapped SKU(s) -- review coverage manually before removing.$govPrereqNote070 Annual overlap cost: $([char]0x20AC)$($dupAnnualWaste.ToString('N2'))$disabledCaution$dupTerminator"
             $rec.Confidence = 'Review'
         } else {
             $rec.Tag  = 'DUPLICATE'
-            $rec.Text = "Redundant with suite: $($duplicateHits -join '; '). The redundant SKU(s) may be candidates for removal. Annual overlap cost: $([char]0x20AC)$($dupAnnualWaste.ToString('N2'))$disabledCaution$dupTerminator"
+            $rec.Text = "Redundant with suite: $($duplicateHits -join '; '). The redundant SKU(s) may be candidates for removal.$govPrereqNote070 Annual overlap cost: $([char]0x20AC)$($dupAnnualWaste.ToString('N2'))$disabledCaution$dupTerminator"
             # A vacuous-coverage hit (above) hedges with "likely redundant" rather than a
             # verified "fully covered" claim -- Confidence must match that hedge rather than
             # stay High. A genuinely fully-covered-only rec is unaffected.

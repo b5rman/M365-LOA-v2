@@ -1,10 +1,46 @@
 # Changelog
 
-Current: **v0.9.220**
+Current: **v0.9.221**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.221 -- The Entra Suite consolidation stands down beside a duplicate-license reclaim of the same Entra ID P2
+
+- **One standalone Entra ID P2 license is no longer both reclaimed and consolidated.** On an
+  account holding a suite that already includes Entra ID P2 -- Microsoft 365 E5, Enterprise
+  Mobility + Security E5, the Defender Suite or the F5 Security add-on -- beside a separately
+  assigned Entra ID P2 and Entra ID Governance, two assessments were acting on the same P2: the
+  duplicate-license reclaim took it, and the Entra Suite consolidation still counted it as spend
+  and offered to fold it, with Governance, into the Entra Suite. Once the redundant P2 is gone
+  the account's remaining Entra spend is Governance alone, which costs less than the Entra Suite
+  would, so there is nothing left to consolidate. The consolidation now stands down wherever the
+  duplicate-license reclaim already takes that P2; the Governance license itself is unaffected,
+  because the suite's own Entra ID P2 continues to satisfy its prerequisite. The consolidation
+  is unchanged on an account whose only Entra ID P2 is the standalone one, and unchanged beside
+  a reclaim of some other duplicate license.
+- **The duplicate-license card says so.** With the consolidation gone, that card is the only
+  one on such an account that mentions Governance at all, and a reader who knows Governance
+  needs an Entra ID P1 or P2 base might hesitate to remove the P2. The card now states, in one
+  sentence ahead of its cost line, that the Governance license keeps its prerequisite through
+  the Entra ID P2 the suite already bundles, so removing the standalone P2 does not affect it.
+  The sentence appears only where the P2 is the license being reclaimed and a Governance license
+  is held that the same card does not also list as redundant.
+- **Measured:** the shipped 19,200-seat synthetic grid held no account of this shape -- its only
+  Governance account sits on Microsoft 365 E3, where a different assessment already handles the
+  P2 -- so the class was invisible to the sweep until the grid was extended by 400 seats holding
+  the two suites named above beside a standalone P2 and Governance. On those, 46 accounts now
+  report less, 2,671.68 in total (58.08 each: 18 Microsoft 365 E5 accounts at 1,045.44 and 28
+  Enterprise Mobility + Security E5 accounts at 1,626.24), none reports more, no other assessment
+  moves, and no account's figure exceeds what its licenses cost before or after.
+- **Test coverage**: gated on 7,580 passing tests, 0 failures and 1 skipped (the opt-in Word
+  path) across 34 Pester containers (34 added, measured against the 7,546 on v0.9.220). The new
+  tests run the reclaim and the consolidation together on every priced P2-bundling suite and both
+  Governance spellings, keep the consolidation live beside a reclaim of a different license and
+  beside a non-claim note, keep the Intune Suite overlap and the P2-downgrade route unchanged,
+  reproduce the two arm-table rows through the full assessment set, and render the new card
+  sentence through the dashboards' own sentence splitter with its cost badge still trailing.
 
 ### v0.9.220 -- The seat sweep tells a change from a line ending
 
