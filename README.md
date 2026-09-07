@@ -390,7 +390,7 @@ tools/
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
   Measure-AssessmentText.ps1             # Read-only measurement of assessment card length against the dashboards' sentence budget
-tests/                                   # 34 Pester test files, 7,580 tests
+tests/                                   # 34 Pester test files, 7,607 tests
   js/                                    # Node test suite for the two docx generators, 184 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
@@ -465,9 +465,54 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.221** -- latest change below; the full history (226 entries) is in
+Current: **v0.9.222** -- latest change below; the full history (227 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
+### v0.9.222 -- The guest license assessment prices the mailbox plan the mailbox actually needs
+
+- **Where removing a guest's licenses would leave a mailbox behind, the report now prices the
+  Exchange Online plan that fits that mailbox.** It priced Plan 1 whatever the mailbox looked
+  like. It now prices Exchange Online Kiosk where the license handed back only ever provided a
+  Kiosk-tier mailbox (Microsoft 365 F3, Office 365 F3, a standalone Kiosk plan) and the mailbox
+  holds under 1.8 GB with no archive; Exchange Online Plan 2 where the mailbox is on litigation
+  hold, has an auto-expanding archive, holds 45 GB or more, or where its size could not be
+  collected on the run; and Plan 1 otherwise. The card names the plan and, whenever it is not
+  Plan 1, the mailbox fact that chose it. The choices are the ones the report's other
+  right-sizing assessments already make for the same mailbox, so a guest mailbox and a member
+  mailbox with the same facts are now quoted the same plan.
+- **A guest invited from another organisation is no longer quoted a replacement mailbox plan at
+  all.** Microsoft's own guidance is explicit that such an account cannot be signed in to
+  Exchange Online in the host tenant even when it holds a license, so the mailbox that license
+  provisions serves no one and there is nothing to replace. The card states that in one sentence
+  and the whole license becomes reclaimable; the Conditional Access and Defender replacement
+  legs are untouched, because those follow the account's sign-in and mail-flow scope rather than
+  the mailbox. A guest whose credentials live in this tenant, or a member converted to a guest,
+  keeps the mailbox plan and the choice above.
+- **The per-user CSV gains one column, "Guest Invitation"**, reading `B2B invited` or `Internal`
+  for a guest and blank for a member, so the distinction above is visible per account. The
+  audit reads it from two directory properties it now collects (`creationType` and
+  `externalUserState`); no new permission is required, and an account whose properties the
+  directory did not return reads as internal, which keeps the more cautious replacement. The
+  two dashboards are unchanged in this release.
+- **What moved, measured across 21,888 synthetic seats**: 844 seats book more (+28,586.88 -- of
+  which 528 are invited guests whose mailbox plan is no longer deducted, +22,006.08, and 316 are
+  Kiosk-tier mailboxes replaced at 20.76 instead of 42.00, +6,580.80) and 1,596 book less
+  (-62,116.32 -- almost all of them a mailbox on hold, over 45 GB, with an auto-expanding
+  archive or of unmeasured size, now replaced at 82.80 instead of 42.00). No row books more than
+  its account costs, and 280 guest figures fall to nothing at all, because the plan they now
+  deduct is the same plan the other assessment on the same seat already deducted -- the 40.80
+  that used to appear beside a shared-mailbox downgrade on an oversized or hold-bound guest
+  shared mailbox is gone, and the three exceptions the double-claim guard held open for it are
+  retired and pinned out.
+- **Test coverage**: gated on 7,607 passing tests, 0 failures and 1 skipped (the opt-in Word
+  path) across 34 Pester containers (61 added, measured against the 7,546 on v0.9.220). The new
+  tests walk the plan-choice table cell by cell with its boundaries (1,842 against 1,843 MB;
+  46,079 against 46,080 MB; the wording change at 50 GB; a size absent with and without the
+  collection failure that explains it), run the seat grid's own guest shapes through the full
+  set of assessments and check each figure against the price list, put every new card sentence
+  through the dashboards' own sentence splitter, and pin the invited-guest card against an
+  internal guest on the identical license stack. Thirteen deliberate breakages of the new rule
+  were each caught by a named test.
 ### v0.9.221 -- The Entra Suite consolidation stands down beside a duplicate-license reclaim of the same Entra ID P2
 
 - **One standalone Entra ID P2 license is no longer both reclaimed and consolidated.** On an
@@ -1493,33 +1538,3 @@ fixture value. No behaviour change; test behaviour and assertions are unchanged.
 - **Everything else is text only**: no other savings figure, tier or confidence moves.
 - **Test coverage**: gated on 6800 tests across 30 Pester containers, measured
   against the 6795 passing on the previous release.
-
-### v0.9.204 -- Free-viewer candidates are checked down to the data model, and the tenant row prices the capacity trade
-
-- **A viewed report's own data model is now checked, not just the report.** Microsoft
-  requires both a report and its data model to sit on Fabric F64+ or Premium P capacity
-  before a view-only account can move to the free license. The Power BI activity log now
-  resolves the data model behind each viewed report, and the workspace inventory says where
-  each model lives. Where every model behind an account's viewed reports is confirmed on
-  qualifying capacity, and the workspace inventory itself was read in full, the free-viewer
-  finding moves from Medium to High confidence; the booked saving does not change.
-- **A model on the wrong capacity keeps the seat in use, and names which workspace.** When a
-  viewed report's data model sits in a Premium Per User workspace, or in one on shared
-  capacity, on a trial capacity or on a capacity that is not active, the account cannot move
-  to the free license, and the card names the model's own workspace and the measured cause as
-  the reason, separately from a report that fails the same test on its own workspace.
-- **What the audit cannot trace to a model stays a Medium hedge, and is counted.** A
-  dashboard view records no data model at all, and a model the workspace inventory cannot
-  place is the same kind of gap; both keep the finding at Medium confidence, and the card
-  states how many such items it found.
-- **The tenant-level row for seats stuck on shared capacity now prices the trade.** Alongside
-  the seat count, it states the Power BI Pro spend those seats represent and, on a tenant
-  that owns no qualifying capacity of its own, the smallest capacity that would qualify them
-  for the free license and the seat count at which that capacity would pay for itself; a
-  tenant that already owns qualifying capacity is told to move the content there instead.
-  This row stays count-only -- no per-user saving moves.
-- **The price list gained Microsoft Fabric F64 capacity, priced two ways** -- pay-as-you-go
-  and a one- or three-year reservation, both West Europe EUR list estimates read from
-  Microsoft's published Fabric pricing.
-- **Test coverage**: gated on 6795 tests across 30 Pester containers, measured
-  against the 6729 passing on the previous release.

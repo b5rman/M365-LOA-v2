@@ -1,11 +1,56 @@
 # Changelog
 
-Current: **v0.9.221**
+Current: **v0.9.222**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
+### v0.9.222 -- The guest license assessment prices the mailbox plan the mailbox actually needs
+
+- **Where removing a guest's licenses would leave a mailbox behind, the report now prices the
+  Exchange Online plan that fits that mailbox.** It priced Plan 1 whatever the mailbox looked
+  like. It now prices Exchange Online Kiosk where the license handed back only ever provided a
+  Kiosk-tier mailbox (Microsoft 365 F3, Office 365 F3, a standalone Kiosk plan) and the mailbox
+  holds under 1.8 GB with no archive; Exchange Online Plan 2 where the mailbox is on litigation
+  hold, has an auto-expanding archive, holds 45 GB or more, or where its size could not be
+  collected on the run; and Plan 1 otherwise. The card names the plan and, whenever it is not
+  Plan 1, the mailbox fact that chose it. The choices are the ones the report's other
+  right-sizing assessments already make for the same mailbox, so a guest mailbox and a member
+  mailbox with the same facts are now quoted the same plan.
+- **A guest invited from another organisation is no longer quoted a replacement mailbox plan at
+  all.** Microsoft's own guidance is explicit that such an account cannot be signed in to
+  Exchange Online in the host tenant even when it holds a license, so the mailbox that license
+  provisions serves no one and there is nothing to replace. The card states that in one sentence
+  and the whole license becomes reclaimable; the Conditional Access and Defender replacement
+  legs are untouched, because those follow the account's sign-in and mail-flow scope rather than
+  the mailbox. A guest whose credentials live in this tenant, or a member converted to a guest,
+  keeps the mailbox plan and the choice above.
+- **The per-user CSV gains one column, "Guest Invitation"**, reading `B2B invited` or `Internal`
+  for a guest and blank for a member, so the distinction above is visible per account. The
+  audit reads it from two directory properties it now collects (`creationType` and
+  `externalUserState`); no new permission is required, and an account whose properties the
+  directory did not return reads as internal, which keeps the more cautious replacement. The
+  two dashboards are unchanged in this release.
+- **What moved, measured across 21,888 synthetic seats**: 844 seats book more (+28,586.88 -- of
+  which 528 are invited guests whose mailbox plan is no longer deducted, +22,006.08, and 316 are
+  Kiosk-tier mailboxes replaced at 20.76 instead of 42.00, +6,580.80) and 1,596 book less
+  (-62,116.32 -- almost all of them a mailbox on hold, over 45 GB, with an auto-expanding
+  archive or of unmeasured size, now replaced at 82.80 instead of 42.00). No row books more than
+  its account costs, and 280 guest figures fall to nothing at all, because the plan they now
+  deduct is the same plan the other assessment on the same seat already deducted -- the 40.80
+  that used to appear beside a shared-mailbox downgrade on an oversized or hold-bound guest
+  shared mailbox is gone, and the three exceptions the double-claim guard held open for it are
+  retired and pinned out.
+- **Test coverage**: gated on 7,607 passing tests, 0 failures and 1 skipped (the opt-in Word
+  path) across 34 Pester containers (61 added, measured against the 7,546 on v0.9.220). The new
+  tests walk the plan-choice table cell by cell with its boundaries (1,842 against 1,843 MB;
+  46,079 against 46,080 MB; the wording change at 50 GB; a size absent with and without the
+  collection failure that explains it), run the seat grid's own guest shapes through the full
+  set of assessments and check each figure against the price list, put every new card sentence
+  through the dashboards' own sentence splitter, and pin the invited-guest card against an
+  internal guest on the identical license stack. Thirteen deliberate breakages of the new rule
+  were each caught by a named test.
 ### v0.9.221 -- The Entra Suite consolidation stands down beside a duplicate-license reclaim of the same Entra ID P2
 
 - **One standalone Entra ID P2 license is no longer both reclaimed and consolidated.** On an
