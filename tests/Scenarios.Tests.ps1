@@ -71009,6 +71009,103 @@ Describe 'Same-seat stand-down 2026-09-07 -- 070s duplicate-license claim on a s
     }
 }
 
+Describe '070 names the Governance prerequisite beside a reclaimed standalone Entra ID P2 (2026-09-07)' {
+    # Once 232's consolidation stands down (the Describe above), the duplicate-license card is
+    # the only card on the seat that mentions Governance at all, and a reader who knows Governance
+    # needs an Entra ID P1/P2 base may hesitate to remove the P2. The audit already holds both
+    # facts -- the suite bundles P2 (that is why 070 flagged it), and Governance is held -- so the
+    # card states them in ONE sentence, spliced BEFORE the money sentence so the euro badge keeps
+    # trailing. Gated on the P2 being flagged AND a held Governance spelling that is NOT itself
+    # flagged: on a seat where the Entra Suite makes Governance redundant too, a sentence saying
+    # the Governance licence is "not affected" would contradict the same card's own hit list.
+    BeforeAll {
+        $script:gp070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $script:gp070 | Should -Not -BeNullOrEmpty -Because 'non-vacuity: 070 has to load'
+        $script:gpTenant = New-TestTenantContext
+        $script:gpSentenceRx = '^The (?<name>.+?) license on this account keeps its Entra ID P1/P2 prerequisite through the Entra ID P2 that (?<suite>.+?) already bundles, so removing the standalone P2 does not affect it\.$'
+
+        function script:New-GpCtx {
+            param([string[]]$Skus, [switch]$Unknown)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $Skus
+            $ctx = Set-CtxEffectiveFromRows -Ctx $ctx
+            if ($Unknown) { $ctx.HasUnknownSku = $true }
+            return $ctx
+        }
+        function script:Get-GpRec {
+            param([string[]]$Skus, [switch]$Unknown, [string]$Tag = 'DUPLICATE')
+            $r = @(Invoke-Scenarios -Scenarios @($script:gp070) -Context (New-GpCtx -Skus $Skus -Unknown:$Unknown) -TenantContext $script:gpTenant | Where-Object { $_.Tag -eq $Tag })
+            $r.Count | Should -Be 1 -Because "non-vacuity: 070 has to emit exactly one $Tag on this seat"
+            return $r[0]
+        }
+    }
+
+    It 'renders as its OWN bullet through the real splitter, between the hit list and the money sentence' {
+        $rec = Get-GpRec -Skus @('SPE_E5', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')
+        $rec.Savings | Should -Be ([decimal]109.68) -Because 'the money is untouched by a text-only change'
+        @($rec.Metadata.FlaggedSkus) | Should -Be @('AAD_PREMIUM_P2') -Because 'non-vacuity: the P2 alone is flagged, and Governance is not'
+        $sentences = @(& $script:atxSentences $rec.Text)
+        $hits = @($sentences | Where-Object { $_ -cmatch $script:gpSentenceRx })
+        $hits.Count | Should -Be 1 -Because 'the whole sentence is one rendered bullet -- not glued onto its neighbour, not split in two'
+        $hits[0] -cmatch $script:gpSentenceRx | Out-Null
+        $Matches.name | Should -Be 'Entra ID Governance'
+        $Matches.suite | Should -Be 'Microsoft 365 E5'
+        $idx = [array]::IndexOf($sentences, $hits[0])
+        $idx | Should -BeGreaterThan 0 -Because 'the hit list and the removal sentence come first'
+        $sentences[$idx + 1] | Should -Match '^Annual overlap cost:' -Because 'and the money sentence follows it'
+        $sentences.Count | Should -Be ($idx + 2) -Because 'money-sentence LAST: nothing may trail it'
+        (& $script:atxWordCount $hits[0]) | Should -BeLessOrEqual 40
+    }
+
+    It 'the money sentence still trails and still chips (heatmap extractAmount pattern 2)' {
+        $rec = Get-GpRec -Skus @('SPE_E5', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')
+        $amt = & $script:atxAmount $rec.Text
+        $amt.Chip | Should -Not -BeNullOrEmpty -Because 'a trailing "Annual overlap cost:" sentence is what the euro badge is lifted from'
+        $amt.Chip | Should -Match "^Annual overlap cost:\s*$([char]0x20AC)"
+        $amt.Body | Should -Match 'so removing the standalone P2 does not affect it\.$' -Because 'the note stays in the body, right before where the badge was'
+    }
+
+    It 'CONTROL -- absent when no Governance licence is held' {
+        $rec = Get-GpRec -Skus @('SPE_E5', 'AAD_PREMIUM_P2')
+        @($rec.Metadata.FlaggedSkus) | Should -Contain 'AAD_PREMIUM_P2' -Because 'non-vacuity: the P2 IS flagged here'
+        $rec.Text | Should -Not -Match 'prerequisite'
+        (& $script:atxAmount $rec.Text).Chip | Should -Match '^Annual overlap cost:'
+    }
+
+    It 'CONTROL -- absent when the P2 is not the licence flagged' {
+        # Microsoft 365 E3 bundles Entra ID P1 only: 070 flags the standalone P1, and the P2 beside
+        # the Governance licence is untouched -- nothing to reassure the reader about.
+        $rec = Get-GpRec -Skus @('SPE_E3', 'AAD_PREMIUM', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')
+        @($rec.Metadata.FlaggedSkus) | Should -Be @('AAD_PREMIUM')
+        $rec.Text | Should -Not -Match 'prerequisite'
+    }
+
+    It 'CONTROL -- absent when the Governance licence is itself flagged (the Entra Suite covers it)' {
+        $rec = Get-GpRec -Skus @('SPE_E5', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE', 'Microsoft_Entra_Suite')
+        @($rec.Metadata.FlaggedSkus) | Should -Contain 'AAD_PREMIUM_P2'
+        @($rec.Metadata.FlaggedSkus) | Should -Contain 'ENTRA_ID_GOVERNANCE' -Because 'non-vacuity: this seat flags BOTH, which is the contradiction the gate avoids'
+        $rec.Text | Should -Not -Match 'prerequisite' -Because 'a licence the same card lists as redundant cannot be "not affected"'
+    }
+
+    It 'names the held spelling <Sku> through the catalogue' -ForEach @(
+        @{ Sku = 'ENTRA_ID_GOVERNANCE' }, @{ Sku = 'Microsoft_Entra_ID_Governance' },
+        @{ Sku = 'ENTRA_ID_GOVERNANCE_P2' }, @{ Sku = 'Microsoft_Entra_ID_Governance_P2' }
+    ) {
+        $rec = Get-GpRec -Skus @('EMSPREMIUM', 'AAD_PREMIUM_P2', $Sku)
+        $expected = "The $(Resolve-SkuFriendlyName $Sku) license on this account keeps its Entra ID P1/P2 prerequisite through the Entra ID P2 that Enterprise Mobility + Security E5 already bundles, so removing the standalone P2 does not affect it."
+        @(& $script:atxSentences $rec.Text) | Should -Contain $expected
+    }
+
+    It 'the DUPLICATE_REVIEW branch carries the same sentence, still ahead of a chipping money sentence' {
+        $rec = Get-GpRec -Skus @('SPE_E5', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE') -Unknown -Tag 'DUPLICATE_REVIEW'
+        $rec.Confidence | Should -Be 'Review'
+        $sentences = @(& $script:atxSentences $rec.Text)
+        @($sentences | Where-Object { $_ -cmatch $script:gpSentenceRx }).Count | Should -Be 1
+        $sentences[-1] | Should -Match '^Annual overlap cost:'
+        (& $script:atxAmount $rec.Text).Chip | Should -Match '^Annual overlap cost:'
+    }
+}
+
 Describe 'Same-seat sweep 2026-09-03 -- 125-GuestReview owns the licensed guest, and the scenarios after it defer to a booked reclaim' {
     BeforeAll {
         # The composition pin below calls Build-UserRow. A helper parked in another Describe's
