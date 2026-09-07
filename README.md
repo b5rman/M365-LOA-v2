@@ -390,7 +390,7 @@ tools/
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
   Measure-AssessmentText.ps1             # Read-only measurement of assessment card length against the dashboards' sentence budget
-tests/                                   # 34 Pester test files, 7,546 tests
+tests/                                   # 34 Pester test files, 7,580 tests
   js/                                    # Node test suite for the two docx generators, 184 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
@@ -465,8 +465,44 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.220** -- latest change below; the full history (225 entries) is in
+Current: **v0.9.221** -- latest change below; the full history (226 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
+
+### v0.9.221 -- The Entra Suite consolidation stands down beside a duplicate-license reclaim of the same Entra ID P2
+
+- **One standalone Entra ID P2 license is no longer both reclaimed and consolidated.** On an
+  account holding a suite that already includes Entra ID P2 -- Microsoft 365 E5, Enterprise
+  Mobility + Security E5, the Defender Suite or the F5 Security add-on -- beside a separately
+  assigned Entra ID P2 and Entra ID Governance, two assessments were acting on the same P2: the
+  duplicate-license reclaim took it, and the Entra Suite consolidation still counted it as spend
+  and offered to fold it, with Governance, into the Entra Suite. Once the redundant P2 is gone
+  the account's remaining Entra spend is Governance alone, which costs less than the Entra Suite
+  would, so there is nothing left to consolidate. The consolidation now stands down wherever the
+  duplicate-license reclaim already takes that P2; the Governance license itself is unaffected,
+  because the suite's own Entra ID P2 continues to satisfy its prerequisite. The consolidation
+  is unchanged on an account whose only Entra ID P2 is the standalone one, and unchanged beside
+  a reclaim of some other duplicate license.
+- **The duplicate-license card says so.** With the consolidation gone, that card is the only
+  one on such an account that mentions Governance at all, and a reader who knows Governance
+  needs an Entra ID P1 or P2 base might hesitate to remove the P2. The card now states, in one
+  sentence ahead of its cost line, that the Governance license keeps its prerequisite through
+  the Entra ID P2 the suite already bundles, so removing the standalone P2 does not affect it.
+  The sentence appears only where the P2 is the license being reclaimed and a Governance license
+  is held that the same card does not also list as redundant.
+- **Measured:** the shipped 19,200-seat synthetic grid held no account of this shape -- its only
+  Governance account sits on Microsoft 365 E3, where a different assessment already handles the
+  P2 -- so the class was invisible to the sweep until the grid was extended by 400 seats holding
+  the two suites named above beside a standalone P2 and Governance. On those, 46 accounts now
+  report less, 2,671.68 in total (58.08 each: 18 Microsoft 365 E5 accounts at 1,045.44 and 28
+  Enterprise Mobility + Security E5 accounts at 1,626.24), none reports more, no other assessment
+  moves, and no account's figure exceeds what its licenses cost before or after.
+- **Test coverage**: gated on 7,580 passing tests, 0 failures and 1 skipped (the opt-in Word
+  path) across 34 Pester containers (34 added, measured against the 7,546 on v0.9.220). The new
+  tests run the reclaim and the consolidation together on every priced P2-bundling suite and both
+  Governance spellings, keep the consolidation live beside a reclaim of a different license and
+  beside a non-claim note, keep the Intune Suite overlap and the P2-downgrade route unchanged,
+  reproduce the two arm-table rows through the full assessment set, and render the new card
+  sentence through the dashboards' own sentence splitter with its cost badge still trailing.
 
 ### v0.9.220 -- The seat sweep tells a change from a line ending
 
@@ -1487,89 +1523,3 @@ fixture value. No behaviour change; test behaviour and assertions are unchanged.
   Microsoft's published Fabric pricing.
 - **Test coverage**: gated on 6795 tests across 30 Pester containers, measured
   against the 6729 passing on the previous release.
-
-### v0.9.203 -- Premium Per User seats are right-sized from the Power BI activity log
-
-- **A new check reads what a Premium Per User seat actually did in Power BI.** Premium Per
-  User is the most expensive per-user Power BI license Microsoft sells. The audit now
-  classifies every account holding it, or its cheaper add-on, from the tenant's Power BI
-  activity log over a window of up to 27 days. There are three outcomes on the report: no
-  activity at all, activity that never touched a Premium Per User workspace, and activity
-  the audit could not place. An account with activity in a Premium Per User workspace gets
-  no card, because that is the whole test.
-- **What justifies the license is the workspace, not the role.** Content in a Premium Per
-  User workspace requires a Premium Per User license from everyone who opens it, so one
-  successful event in such a workspace settles the question outright -- a passive view
-  included. An attempt the log records as failed is not use of the product and counts
-  towards nothing, so both the zero reading and the use reading rest on successful events
-  (an event the log gives no status for counts as one). The converse is what makes this a
-  finding. Premium Per User features cannot run in a shared-capacity workspace, and on
-  Fabric F64 or higher and on Premium P capacity an author needs only Power BI Pro while a
-  view-only account needs only Fabric (Free). So an account whose whole recorded footprint
-  sits outside Premium Per User workspaces is offered the step-down to Power BI Pro, and
-  the figure booked is that swap rather than the whole license. That step-down is offered
-  only when every workspace the account used is classified as a shared or capacity
-  workspace outside Premium Per User; activity confined to a personal workspace, or in
-  a workspace the audit could not classify, stays an evidence gap with no saving. A view-only account whose
-  every workspace already qualifies is told Fabric (Free) is a further step, once each
-  report's semantic model is confirmed on that capacity. For the add-on there is no
-  cheaper rung below it, so the card offers removing it while the Power BI Pro license
-  underneath it stays.
-- **A seat with no recorded activity is a reclaim candidate, and names the smaller step
-  too.** Removing the license is the first option, and a Power BI Pro license the
-  alternative for content on shared capacity if Power BI is still used occasionally -- on a
-  seat that already holds Power BI Pro the card says so instead of offering to buy one. The
-  annual price of the license is booked, at Review confidence, only where the activity log
-  was read end to end. Where Microsoft's rate limit cut that read short the card stays
-  visible and books nothing: an unread page can carry the one event that justifies the seat.
-  And where the license is absent from the price list the card names that, rather than
-  printing a zero that would read as a license costing nothing.
-- **Where two Power BI licenses sit on one seat, one card prices both of them.** An account
-  can hold the full Premium Per User license and the cheaper add-on at the same time, and
-  the add-on then layers features the full license already carries -- so both verdicts name
-  it and both figures include its price. An account can also hold Power BI Pro beside the
-  add-on, and if nothing in Power BI was used at all the whole idle stack is removable: that
-  card prices Pro and the add-on together and offers keeping Pro and dropping only the
-  add-on as the smaller step. The Power BI Pro review that used to answer the Pro half of
-  that stack now stands down, so the reader gets one answer instead of two that contradict
-  each other. A license another finding already claims -- a Power BI Pro included in a
-  Microsoft 365 E5 suite, or one an earlier card already proposes removing -- is left to
-  that finding and never priced twice. Each price is read from the list on its own, and a
-  license with no list price is named as unpriced and contributes nothing to the figure.
-- **Where another Power BI finding already proposes part of the same change, only the
-  remainder is booked.** A Premium Per User license beside a Power BI Pro license supplied
-  by the account's suite already has its own finding, which prices swapping the full license
-  for the cheaper add-on. That leaves the add-on's price still on the seat. So where this
-  reading is the stronger one -- nothing in Power BI was used at all, and the whole license
-  is removable -- it books what the other card does not, and says on the card that the rest
-  is already proposed there. Where the other card already proposes the larger change, this
-  one keeps the finding visible and books nothing rather than counting the same euros twice.
-- **A personal workspace is a gap in the evidence, not a verdict.** Content in an account's
-  own My workspace never sits on shared capacity, and the activity log records which
-  workspace an operation touched but not which capability it used -- so whether Premium Per
-  User features were used there cannot be read from the log at all. An account whose whole
-  recorded footprint stayed in a personal workspace therefore books nothing and says that
-  the account holder is the one who can settle it. Where a personal workspace sits beside
-  shared ones, the step-down to Power BI Pro is still offered and the card counts only the
-  shared workspaces it could actually check.
-- **Every reading says that workspace capacity mode was read as it stands today.** The log
-  records when the events happened; the workspace inventory records what each workspace is
-  now, and a workspace can have moved between the two. That is why the step-down to Power BI
-  Pro is offered for confirmation rather than as a settled fact, even though the saving is
-  booked. And where a workspace the account used is missing from the tenant workspace
-  inventory, or sits on a capacity the Power BI admin API did not return, the card says so
-  and books nothing. The audit does not know that content sits outside Premium Per User; it
-  knows it could not check.
-- **Two existing Power BI reviews give way where the new one has better evidence.** The
-  generic shelfware check inferred Power BI use for a Premium Per User holder from Office
-  and SharePoint activity, which says nothing about Power BI itself. The license-only review
-  for a tenant that owns Power BI Premium capacity asked the reader to consider which
-  workspaces the account uses. Both questions are now answered from measured events, so
-  where the activity log was collected those two cards stand down in favour of the new one.
-  Where it was not collected, both stay exactly as before. The two checks that read a
-  license overlap rather than activity -- Premium Per User beside a suite-supplied Pro, and
-  beside a standalone Pro -- are unchanged, so an account holding both licenses keeps that
-  separate finding, which prices the redundant Power BI Pro, while this one prices the
-  Premium Per User license itself.
-- **Test coverage**: gated on 6729 tests across 30 Pester containers, measured
-  against the 6623 passing on the previous release.
