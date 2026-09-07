@@ -52,15 +52,40 @@
         # Learn's "Common considerations for multitenant user management"): an account invited
         # from another organisation (Graph creationType = 'Invitation') can be assigned an
         # Exchange Online licence but cannot be issued a token for Exchange Online, so the
-        # mailbox that licence provisions is unusable by construction -- there is nobody to
-        # replace it for. For such a guest the mailbox leg is DROPPED (not re-priced) on both
-        # views below, the CA / MDO legs are untouched (they follow the account's sign-in and
-        # mail-flow scope, not the mailbox's usability), and the card states the fact in one
-        # sentence. An INTERNAL guest -- credentials in this tenant, or a member converted to
-        # Guest -- keeps the leg and the decision table. The flag fails to INTERNAL when the
-        # directory property was not collected (UserContext.psm1): the dearer replacement is
-        # the conservative direction for a removal claim.
+        # GUEST can never open the mailbox that licence provisions.
+        #
+        # WHAT THAT DOES NOT SAY (review round 1, owner ruling of 2026-09-07): it does not say
+        # the mailbox is unused. The Learn fact is about TOKEN ISSUANCE to the guest, and SMTP
+        # delivery, server-side forwarding and an internal delegate holding Full Access need no
+        # such token -- so dropping the replacement plan for EVERY invited guest booked MORE on
+        # a mailbox with 1,200 reads and 300 sends while the same card called that account
+        # active. The leg is therefore dropped only where the mailbox is IDLE as well: every
+        # measured mail counter at zero AND no forwarding target.
+        #
+        # IDLENESS IS A THREE-STATE READING, not a boolean. EmailRead / EmailSend /
+        # EmailReceive / EmailTotal are [int] and read 0 when the emailActivity report did not
+        # download, so the tenant's own ActivityData token has to say the counters were
+        # collected at all (030:953's idiom) before a zero means anything; ForwardingTarget is
+        # EXO-sourced and answers on its own. Where idleness cannot be established the leg
+        # STAYS -- unknown is never what raises a saving on this card.
+        #
+        # The CA / MDO legs are untouched on both paths (they follow the account's sign-in and
+        # mail-flow scope, not the mailbox's usability), and the card states the fact it acted
+        # on in one sentence: that the guest cannot use the mailbox where the leg is dropped,
+        # and why a plan is still priced where it is kept. An INTERNAL guest -- credentials in
+        # this tenant, or a member converted to Guest -- keeps the leg and the decision table.
+        # The flag fails to INTERNAL when the directory property was not collected
+        # (UserContext.psm1): the dearer replacement is the conservative direction here.
         $guestB2bInvited125 = [bool]$ctx.IsB2BInvitedGuest
+        $guestMailMeasured125 = ($tenant -is [System.Collections.IDictionary] -and
+                                 $tenant.Contains('AvailableData') -and
+                                 (@($tenant['AvailableData']) -contains 'ActivityData'))
+        $guestMailCountersZero125 = ([int]$ctx.EmailRead -eq 0 -and [int]$ctx.EmailSend -eq 0 -and
+                                     [int]$ctx.EmailReceive -eq 0 -and [int]$ctx.EmailTotal -eq 0)
+        $guestMailForwards125 = -not [string]::IsNullOrWhiteSpace([string]$ctx.ForwardingTarget)
+        $guestB2bIdleMailbox125 = ($guestMailMeasured125 -and $guestMailCountersZero125 -and
+                                   -not $guestMailForwards125)
+        $guestB2bDropsLeg125 = ($guestB2bInvited125 -and $guestB2bIdleMailbox125)
 
         # Capability flags for the WORDING of the two policy notes below, and nothing else. The
         # alt-stack math no longer keys on them: since PR #255 a replacement leg is priced where
@@ -149,11 +174,17 @@
         #
         # Appended to the arms that take the whole stack away: the covered-outright arm and the
         # no-dependency arm, both of which propose removing every licence on the seat. The
-        # dependency arm that proposes a REPLACEMENT carries its own OneDrive-only variant
-        # instead (PR #255 review, widened this PR): none of the three replacement plans
-        # licenses OneDrive, so OneDrive content dies with the change, while the mailbox is kept
-        # by the Exchange leg wherever one is owed -- so that note names OneDrive alone and its
-        # only gate is whether OneDrive holds anything.
+        # dependency arm that proposes a REPLACEMENT carries its own variant instead (PR #255
+        # review, widened twice this PR): none of the three replacement plans licenses OneDrive,
+        # so OneDrive content dies with the change whatever the route.
+        #
+        # THE MAILBOX HALF IS NOT ALWAYS KEPT (review round 1). That note named OneDrive alone
+        # on the reasoning that the Exchange leg keeps the mailbox wherever one is owed -- true
+        # until this PR, and false now that an idle invited-guest mailbox is priced no
+        # replacement plan at all. Where the route the card SHOWS carries no Exchange leg, the
+        # mailbox dies with the change exactly as OneDrive does, and the note says so; where a
+        # leg is priced it is the plan that keeps the mailbox and the note names OneDrive alone,
+        # byte-identically to before.
         $guestHasMbData = ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 100)
         $guestHasOdData = ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 100)
         $guestDataAtRiskNote = ""
@@ -535,15 +566,26 @@
             # WHOLE paid stack: a capability nothing on the seat supplies is not a replacement
             # question at all -- it is the licensing-compliance lane's -- so it raises no leg here
             # and cannot make the seat a swap.
-            $wholeViewExchangeLeg125 = $hasMailbox -and $wholeStackMayGrantMailbox125 -and -not $guestB2bInvited125
-            # The B2B sentence exists exactly where the leg WOULD have been priced but for the
-            # invitation: a mailbox, on a stack that may license it, held by an invited guest.
-            # Spliced into every arm the dependency block renders (the swap and increment
-            # cards through $guestExoReasonSentence125 below, the covered-outright and
-            # Savings-0 arms directly), never onto a seat whose stack is a determined 'No'.
-            $guestB2bMailboxSentence125 = if ($hasMailbox -and $wholeStackMayGrantMailbox125 -and $guestB2bInvited125) {
-                "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, so the mailbox this license provisions serves no one. "
-            } else { "" }
+            $wholeViewExchangeLeg125 = $hasMailbox -and $wholeStackMayGrantMailbox125 -and -not $guestB2bDropsLeg125
+            # The B2B sentence exists wherever the invitation is a fact about a mailbox this
+            # seat may license -- on the DROPPED path it is the reason no plan is priced, and on
+            # the KEPT path it is the reason one still is, so the reader never meets a card that
+            # calls the account active and the mailbox unused in the same breath. Spliced into
+            # every arm the dependency block renders (the swap and increment cards through
+            # $guestExoReasonSentence125 below, the covered-outright and Savings-0 arms
+            # directly), never onto a seat whose stack is a determined 'No'. Each variant is one
+            # self-contained sentence: the splitter renders it as its own bullet.
+            $guestB2bMailboxSentence125 =
+                if (-not ($hasMailbox -and $wholeStackMayGrantMailbox125 -and $guestB2bInvited125)) { "" }
+                elseif ($guestB2bIdleMailbox125) {
+                    "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, so the mailbox this license provisions cannot be used by the guest. "
+                } elseif ($guestMailForwards125) {
+                    "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but the mailbox still forwards mail to another address, so a replacement plan is priced for it. "
+                } elseif ($guestMailMeasured125) {
+                    "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but the mailbox still shows mail activity, so a replacement plan is priced for it. "
+                } else {
+                    "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but mail activity for it was not collected on this run, so a replacement plan is priced for it. "
+                }
             $wholeViewCaLeg125       = $hasCA -and -not $b2bGuestsCovered -and $guestWholeSuppliesP1125
             $wholeViewMdoLeg125      = $hasMDO -and $guestWholeSuppliesMdo125
             $wholeViewLegs125 = 0
@@ -710,7 +752,7 @@
             # whole view above priced the suite's tier. Dropped, like the whole view's, for a
             # B2B-invited guest.
             $guestResidualExoLeg125 = $null
-            if ($hasMailbox -and $wholeStackMayGrantMailbox125 -and $replacedMayGrantMailbox125 -and -not $guestB2bInvited125) {
+            if ($hasMailbox -and $wholeStackMayGrantMailbox125 -and $replacedMayGrantMailbox125 -and -not $guestB2bDropsLeg125) {
                 $_rlGrant = @($replacedPaidSkus125 | Where-Object { (Get-SkuMailboxGrant -Sku $_ -SkuData $guestSkuData125) -eq 'Yes' })
                 $guestResidualExoLeg125 = Get-MailboxReplacementPlan -Ctx $ctx -Skus $_rlGrant -SkuData $guestSkuData125 -HoldUnverified:(-not $guestExoMeasured)
                 $exoPrice = Get-SkuMonthlyPrice $guestResidualExoLeg125.Sku
@@ -772,14 +814,16 @@
             $guestResidualRouteWins125 = ($guestResidualRoute125 -gt $guestWholeRouteValue125)
             # THE MAILBOX FACT SENTENCE, decided once the winning route is known: the Reason of
             # the leg the card SHOWS (the whole view's when the whole route wins, the residual's
-            # otherwise), or the B2B sentence where no leg was priced for that reason. Spliced
-            # right after the route sentence on the two dependency cards; empty on a Plan 1 leg
-            # (the plan the card always named) and on the Savings-0 arms, whose own sentences
-            # name the plan.
+            # otherwise), PLUS the invitation sentence where there is one. The two are
+            # independent facts and both render: the invitation says whether a plan is priced
+            # at all, the leg reason says why THAT plan. On the dropped-leg path no leg exists,
+            # so the second half is empty by construction. Spliced right after the route
+            # sentence on the two dependency cards; a Plan 1 leg on a fully understood seat
+            # carries no reason (the plan the card always named), and the Savings-0 arms name
+            # the plan in their own sentence.
             $_exoLegShown125 = if ($guestResidualRouteWins125) { $guestResidualExoLeg125 } else { $guestWholeExoLeg125 }
-            $guestExoReasonSentence125 = if ($guestB2bMailboxSentence125) { $guestB2bMailboxSentence125 }
-                                         elseif ($null -ne $_exoLegShown125 -and $_exoLegShown125.Reason) { "$($_exoLegShown125.Reason) " }
-                                         else { "" }
+            $guestExoReasonSentence125 = $guestB2bMailboxSentence125 +
+                $(if ($null -ne $_exoLegShown125 -and $_exoLegShown125.Reason) { "$($_exoLegShown125.Reason) " } else { "" })
             $guestBestRoute125 = [math]::Max($guestWholeRouteValue125, $guestResidualRoute125)
             $nettedSavings = [math]::Round([math]::Max([decimal]0, $guestBestRoute125 - $guestPriorBooked125), 2)
             # Disclosure fires on the netting having actually bitten, not on the mere presence of a
@@ -919,8 +963,27 @@
                 # back. On an unclaimed seat it is empty, so the gate is the content alone and the swap
                 # card below is byte-identical to what it always was.
                 $guestStayingSkus125 = @($guestPaidStack125 | Where-Object { $_ -notin $replacedPaidSkus125 })
-                $guestSwapOdNote125 = if ($guestHasOdData -and
-                                         ((-not $guestResidualRouteWins125) -or -not (& $guestHostsFiles125 $guestStayingSkus125))) {
+                $guestSwapOdShow125 = ($guestHasOdData -and
+                                       ((-not $guestResidualRouteWins125) -or -not (& $guestHostsFiles125 $guestStayingSkus125)))
+                # The mailbox joins the warning only where the route this card SHOWS hands back a
+                # licence that may license the mailbox and yet prices NO Exchange leg for it --
+                # today only the idle invited guest. Stated as that fact rather than as its
+                # cause, so a future path that drops a leg is covered too. Both route terms are
+                # load-bearing: a seat whose whole paid stack is a determined "No" never had a
+                # mailbox to lose here (the F1-beside-Windows seat), and neither does a residual
+                # route whose claimed licences grant none -- in both cases something else keeps
+                # the mailbox and naming it would be a FALSE warning. With a leg priced the plan
+                # keeps the mailbox and the sentence below stays the OneDrive-only one.
+                $guestSwapRouteGrants125 = if ($guestResidualRouteWins125) { $replacedMayGrantMailbox125 }
+                                           else { $wholeStackMayGrantMailbox125 }
+                $guestSwapMbShow125 = ($guestHasMbData -and $hasMailbox -and $guestSwapRouteGrants125 -and
+                                       $null -eq $_exoLegShown125)
+                $guestSwapOdNote125 = if ($guestSwapMbShow125) {
+                    $guestSwapDataParts125 = @("mailbox: $([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB")
+                    if ($guestSwapOdShow125) { $guestSwapDataParts125 += "OneDrive: $([math]::Round($ctx.ODStorageMB / 1024, 1)) GB" }
+                    $guestSwapOdSuffix125 = if ($guestSwapOdShow125) { "; $(Get-UnlicensedOneDriveRetentionFact)." } else { "." }
+                    " IMPORTANT: this account has data ($($guestSwapDataParts125 -join ', ')) that none of the replacement plans would host -- back up or migrate this content before replacing the license$guestSwapOdSuffix125"
+                } elseif ($guestSwapOdShow125) {
                     " IMPORTANT: this account holds OneDrive data ($([math]::Round($ctx.ODStorageMB / 1024, 1)) GB) that none of the replacement plans would host -- back up or migrate this content before replacing the license; $(Get-UnlicensedOneDriveRetentionFact)."
                 } else { "" }
                 if ($guestPriorBooked125 -le 0 -and $altParts.Count -gt 0) {

@@ -390,7 +390,7 @@ tools/
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
   Measure-AssessmentText.ps1             # Read-only measurement of assessment card length against the dashboards' sentence budget
-tests/                                   # 34 Pester test files, 7,607 tests
+tests/                                   # 34 Pester test files, 7,653 tests
   js/                                    # Node test suite for the two docx generators, 184 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
@@ -480,39 +480,56 @@ Current: **v0.9.222** -- latest change below; the full history (227 entries) is 
   Plan 1, the mailbox fact that chose it. The choices are the ones the report's other
   right-sizing assessments already make for the same mailbox, so a guest mailbox and a member
   mailbox with the same facts are now quoted the same plan.
-- **A guest invited from another organisation is no longer quoted a replacement mailbox plan at
-  all.** Microsoft's own guidance is explicit that such an account cannot be signed in to
-  Exchange Online in the host tenant even when it holds a license, so the mailbox that license
-  provisions serves no one and there is nothing to replace. The card states that in one sentence
-  and the whole license becomes reclaimable; the Conditional Access and Defender replacement
-  legs are untouched, because those follow the account's sign-in and mail-flow scope rather than
-  the mailbox. A guest whose credentials live in this tenant, or a member converted to a guest,
-  keeps the mailbox plan and the choice above.
+- **A guest invited from another organisation is quoted no replacement mailbox plan where that
+  mailbox is idle.** Microsoft's own guidance is explicit that such an account is never signed
+  in to Exchange Online in the host tenant, even when it holds a license, so the mailbox that
+  license provisions cannot be used by the guest. Where the mailbox shows no mail activity at
+  all and forwards nowhere, there is nothing to replace and the whole license becomes
+  reclaimable. Where it is still in use, the plan is still quoted and the card says why: mail
+  is delivered, forwarded and read by delegates without the guest ever signing in, so an
+  invitation alone is not evidence that a mailbox is idle. If the run could not measure mail
+  activity, the plan is quoted as well. The Conditional Access and Defender replacement legs
+  are untouched throughout, because those follow the account's sign-in and mail-flow scope
+  rather than the mailbox. A guest whose credentials live in this tenant, or a member converted
+  to a guest, keeps the mailbox plan and the choice above.
 - **The per-user CSV gains one column, "Guest Invitation"**, reading `B2B invited` or `Internal`
   for a guest and blank for a member, so the distinction above is visible per account. The
   audit reads it from two directory properties it now collects (`creationType` and
   `externalUserState`); no new permission is required, and an account whose properties the
   directory did not return reads as internal, which keeps the more cautious replacement. The
   two dashboards are unchanged in this release.
-- **What moved, measured across 21,888 synthetic seats**: 844 seats book more (+28,586.88 -- of
-  which 528 are invited guests whose mailbox plan is no longer deducted, +22,006.08, and 316 are
-  Kiosk-tier mailboxes replaced at 20.76 instead of 42.00, +6,580.80) and 1,596 book less
-  (-62,116.32 -- almost all of them a mailbox on hold, over 45 GB, with an auto-expanding
-  archive or of unmeasured size, now replaced at 82.80 instead of 42.00). No row books more than
-  its account costs, and 280 guest figures fall to nothing at all, because the plan they now
-  deduct is the same plan the other assessment on the same seat already deducted -- the 40.80
-  that used to appear beside a shared-mailbox downgrade on an oversized or hold-bound guest
-  shared mailbox is gone, and the three exceptions the double-claim guard held open for it are
-  retired and pinned out.
-- **Test coverage**: gated on 7,607 passing tests, 0 failures and 1 skipped (the opt-in Word
-  path) across 34 Pester containers (61 added, measured against the 7,546 on v0.9.220). The new
-  tests walk the plan-choice table cell by cell with its boundaries (1,842 against 1,843 MB;
-  46,079 against 46,080 MB; the wording change at 50 GB; a size absent with and without the
-  collection failure that explains it), run the seat grid's own guest shapes through the full
-  set of assessments and check each figure against the price list, put every new card sentence
-  through the dashboards' own sentence splitter, and pin the invited-guest card against an
-  internal guest on the identical license stack. Thirteen deliberate breakages of the new rule
-  were each caught by a named test.
+- **A mailbox plan is never read off a license the audit cannot place on the Exchange ladder.**
+  The plan above is chosen from the tier of the licenses being handed back, and a license
+  whose Exchange plan the audit cannot establish -- an archive add-on held on its own is the
+  real case -- used to be skipped in that reading rather than counted. Skipping it could read
+  a partly understood set of licenses as wholly Kiosk-tier and quote the cheapest plan of
+  all. Such a license now blocks the Kiosk answer outright, and where it is the only thing
+  handed back the dearest plan is quoted instead, with the card saying what could not be
+  established. A size the report returns as a negative number is treated the same way as one
+  that was never collected.
+- **What moved, measured across 22,344 synthetic seats**: 860 seats book more (+29,258.88 --
+  of which 544 are invited guests with an idle mailbox whose plan is no longer deducted,
+  +22,678.08, and 316 are Kiosk-tier mailboxes replaced at 20.76 instead of 42.00,
+  +6,580.80) and 1,740 book less (-67,991.52: 1,640 of them a mailbox on hold, over 45 GB,
+  with an auto-expanding archive or of unmeasured size, now replaced at 82.80 instead of
+  42.00, and 96 an account whose only mailbox-granting license is one the audit cannot
+  place). No row books more than its account costs, and 284 guest figures fall to nothing at
+  all, because the plan they now deduct is the same plan the other assessment on the same
+  seat already deducted -- the 40.80 that used to appear beside a shared-mailbox downgrade on
+  an oversized or hold-bound guest shared mailbox is gone, and the three exceptions the
+  double-claim guard held open for it are retired and pinned out.
+- **Test coverage**: gated on 7,653 passing tests, 0 failures and 1 skipped (the opt-in Word
+  path) across 34 Pester containers (73 added, measured against the 7,580 on v0.9.221). The
+  new tests walk the plan-choice table cell by cell with its boundaries (1,842 against 1,843
+  MB; 46,079 against 46,080 MB; the wording change at 50 GB; a size absent with and without
+  the collection failure that explains it; a negative size; a license the ladder scan cannot
+  place, alone and beside a Kiosk-tier one), run the seat grid's own guest shapes through the
+  full set of assessments and check each figure against the price list, put every new card
+  sentence through the dashboards' own sentence splitter, and pin the invited-guest card
+  against an internal guest on the identical license stack -- idle, active, forwarding and
+  with mail activity unmeasured. Seventeen deliberate breakages of the new rules were each
+  caught by a named test.
+
 ### v0.9.221 -- The Entra Suite consolidation stands down beside a duplicate-license reclaim of the same Entra ID P2
 
 - **One standalone Entra ID P2 license is no longer both reclaimed and consolidated.** On an

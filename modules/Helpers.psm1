@@ -4566,12 +4566,19 @@ function Get-MailboxReplacementPlan {
                                                   size; 125's own rule that unknown is never
                                                   what raises a saving (a Plan 1 leg on an
                                                   unmeasured mailbox RAISES the figure).
+          4b NO tier resolved and at     Plan 2   the caller filters on Get-SkuMailboxGrant,
+             least one licence this               which answers Yes on token evidence alone;
+             scan cannot place                    a set it can place nowhere leaves the
+                                                  mailbox capability unverifiable. An EMPTY
+                                                  list is not this state -- see row 9.
           5  A (bounded), none of 1-4    Plan 1   130:112-117 "Plan 1 natively supports a
                                                   BOUNDED archive"; 205:25 Kiosk "does not
                                                   include in-place archive"; never Kiosk.
           6  T = Kiosk, no archive,      Kiosk    205:83 (1843 MB = 90% of the 2 GB cap, the
              S < 1843 MB (measured or             Kiosk fit bar); 130:182 (the Kiosk
-             measured-absent)                     alternative's three guards).
+             measured-absent), EVERY              alternative's three guards). Kiosk is the
+             licence placed and EVERY             cheapest answer here, so it is permitted
+             mailbox fact collected               only on a fully understood seat.
           7  T = Kiosk, S >= 1843 MB     Plan 1   205:83 (over the Kiosk bar), 120's floor.
           8  T = Plan1 or Plan2          Plan 1   120:87; the pre-2026-09-07 leg.
           9  T = Unknown                 Plan 1   status quo (125:353-366 names the class);
@@ -4587,8 +4594,11 @@ function Get-MailboxReplacementPlan {
 
         UNMEASURED FAILS TOWARDS THE DEARER PLAN, each input in the direction that does not
         let a saving through: an unmeasured size is row 4, not the inversion arm (a Plan 2
-        leg keeps a figure, owner ruling 1 of 2026-08-29); a size that cannot be parsed is
-        read as unmeasured; and -HoldUnverified is the caller's statement that the hold state
+        leg keeps a figure, owner ruling 1 of 2026-08-29); a size that cannot be parsed, and
+        a NEGATIVE one, are read as unmeasured; a licence the ladder scan cannot place blocks
+        Kiosk and, where it places nothing at all, takes row 4b; an ABSENT mailbox fact
+        (defensive only -- see below) blocks Kiosk too; and -HoldUnverified is the caller's
+        statement that the hold state
         could not be read for THIS mailbox (Test-ExoDataVerified false with a MailboxType
         still set -- not a production shape, since MailboxType is EXO-sourced, but the safe
         cell if that invariant is ever broken), which takes row 1 with its own sentence.
@@ -4603,15 +4613,22 @@ function Get-MailboxReplacementPlan {
         model's test contract). REASON is one capitalised, period-terminated sentence under
         25 words for rows 1-4 and 6 -- rendered as its own bullet by the dashboards' splitter
         -- and EMPTY for rows 5, 7, 8, 9 (Plan 1 is the plan the card always named and needs
-        no explanation). Never throws inside an Evaluate block: every context read is
-        property-guarded and every SKU is zero-width-stripped.
+        no explanation), with ONE exception: where the tier WAS Kiosk and an unplaceable
+        licence or an absent mailbox fact blocked it, Plan 1 carries its own such sentence,
+        because there the dearer plan is a finding rather than the default. Never throws
+        inside an Evaluate block: every context read is property-guarded and every SKU is
+        zero-width-stripped.
     .PARAMETER Ctx
         The [UserContext] (untyped -- Helpers.psm1 carries no 'using module Classes.psm1';
         only MailboxSizeMB, MissingDataSources, IsLitigationHold, HasArchiveMailbox,
-        ArchiveStatus and AutoExpandingArchive are read, each property-guarded).
+        ArchiveStatus and AutoExpandingArchive are read, each property-guarded). Mandatory,
+        so a null is refused at binding and never reaches the body; an ABSENT property is
+        told apart from a collected value for the four mailbox facts, which is what the
+        defensive Kiosk guard reads.
     .PARAMETER Skus
         The licences being handed back that grant the mailbox (the caller filters on
-        Get-SkuMailboxGrant -eq 'Yes'). Null or empty reads as tier Unknown -> row 9.
+        Get-SkuMailboxGrant -eq 'Yes'). Null or empty reads as tier Unknown with nothing
+        unplaceable -> row 9; a non-empty set this scan can place nowhere -> row 4b.
     .PARAMETER SkuData
         Optional catalogue for the suiteIncludes leg; the module-scope catalogue otherwise.
     .PARAMETER HoldUnverified
@@ -4626,9 +4643,11 @@ function Get-MailboxReplacementPlan {
         $SkuData,
         [switch]$HoldUnverified
     )
+    # -Ctx is Mandatory, so PowerShell refuses a null at binding and this reader never sees
+    # one; an ABSENT property and a property holding $null both read as $null here, and the
+    # Kiosk guard below is what tells those two apart where the difference decides money.
     $read = {
         param([string]$Name)
-        if ($null -eq $Ctx) { return $null }
         $p = $Ctx.PSObject.Properties[$Name]
         if ($null -ne $p) { return $p.Value }
         return $null
@@ -4637,6 +4656,15 @@ function Get-MailboxReplacementPlan {
     # -- T: the replaced tier, the MAX over the handed-back mailbox-granting licences --
     $rank = @{ Kiosk = 1; Plan1 = 2; Plan2 = 3 }
     $tier = $null
+    # A LICENCE THIS HELPER CANNOT PLACE ON THE LADDER IS TRACKED, NEVER DROPPED (2026-09-07,
+    # review round 1). The caller hands over the licences Get-SkuMailboxGrant answers "Yes"
+    # for, and that helper answers Yes on TOKEN evidence -- a partnumber starting EXCHANGE, or
+    # an own-suiteIncludes EXCHANGE* token -- which does not imply a tier this scan can
+    # resolve (EXCHANGEARCHIVE_ADDON is exactly that: grant Yes, no capability profile, no
+    # bundle row of its own). Skipping it silently read a {Kiosk-tier licence, unplaceable
+    # licence} set as wholly Kiosk-tier and returned the cheapest plan of all -- overstating
+    # the saving on a seat whose mailbox rights were only partly understood.
+    $unresolvedGrant = $false
     $catalogue = if ($null -ne $SkuData) { $SkuData } else { $script:SkuData }
     $rows = if ($null -ne $catalogue -and $catalogue.ContainsKey('SuiteIncludes')) { $catalogue.SuiteIncludes } else { $null }
     foreach ($sku in @($Skus)) {
@@ -4659,7 +4687,8 @@ function Get-MailboxReplacementPlan {
             elseif ($row -contains 'EXCHANGESTANDARD' -or $row -contains 'EXCHANGE_S_STANDARD') { $t = 'Plan1' }
             elseif ($row -contains 'EXCHANGEDESKLESS' -or $row -contains 'EXCHANGE_S_DESKLESS') { $t = 'Kiosk' }
         }
-        if ($t -and ($null -eq $tier -or $rank[$t] -gt $rank[$tier])) { $tier = $t }
+        if ($t) { if ($null -eq $tier -or $rank[$t] -gt $rank[$tier]) { $tier = $t } }
+        else    { $unresolvedGrant = $true }
     }
     if ($null -eq $tier) { $tier = 'Unknown' }
 
@@ -4670,11 +4699,24 @@ function Get-MailboxReplacementPlan {
     $sizeUnmeasured = ($sizeAbsent -and ($missing -contains 'MailboxUsage'))
     [decimal]$sizeMb = 0
     if (-not $sizeAbsent) {
+        # A size that cannot be read is unmeasured, and so is a NEGATIVE one: -1 parses to a
+        # decimal and sits under every fit bar below, so without this it reached Kiosk. The
+        # repo's own numeric reader deliberately preserves a leading minus sign
+        # (ConvertTo-DoubleField), so a malformed report row can produce one.
         try { $sizeMb = [decimal]$sizeRaw } catch { $sizeUnmeasured = $true }
+        if ($sizeMb -lt 0) { $sizeUnmeasured = $true; $sizeMb = 0 }
     }
     $hold    = [bool](& $read 'IsLitigationHold')
     $archive = ([bool](& $read 'HasArchiveMailbox') -or ("$(& $read 'ArchiveStatus')".Trim() -eq 'Active'))
     $autoExp = [bool](& $read 'AutoExpandingArchive')
+    # DEFENSIVE ONLY, exactly like the null-size-without-the-token cell: [UserContext] declares
+    # all four of these fields and UserContext.psm1 assigns every one of them, so a context
+    # carrying none of them cannot come from a run -- but a caller passing a hand-built object
+    # would otherwise have "no hold, no archive, an empty mailbox" read out of thin air and be
+    # given the cheapest plan for it. An ABSENT fact blocks Kiosk; a COLLECTED zero does not.
+    $factsAbsent = @(@('MailboxSizeMB', 'HasArchiveMailbox', 'ArchiveStatus', 'AutoExpandingArchive') |
+                         Where-Object { $null -eq $Ctx.PSObject.Properties[$_] })
+    $mailboxFactsAbsent = ($factsAbsent.Count -gt 0)
 
     $plan2 = { param([string]$Reason) return @{ Sku = 'EXCHANGEENTERPRISE'; Name = 'Exchange Online Plan 2'; Tier = $tier; Reason = $Reason } }
     # 1 -- hold (confirmed, or the caller could not read it)
@@ -4690,13 +4732,33 @@ function Get-MailboxReplacementPlan {
     }
     # 4 -- size unmeasured
     if ($sizeUnmeasured) { return (& $plan2 "Exchange Online Plan 2 is priced because the mailbox's size was not collected on this run, so a Plan 1 fit cannot be confirmed.") }
-    # 6 -- a Kiosk-tier mailbox that fits Kiosk (5 and 7 fall through to Plan 1)
-    if ($tier -eq 'Kiosk' -and -not $archive -and $sizeMb -lt 1843) {
+    # 4b -- NO tier resolved and at least one licence unplaceable: the mailbox capability itself
+    # is unverifiable, so the dearest plan is the only honest answer. An EMPTY licence list is a
+    # different state -- nothing was handed over to place -- and keeps row 9's Plan 1 status quo.
+    if ($tier -eq 'Unknown' -and $unresolvedGrant) {
+        return (& $plan2 'Exchange Online Plan 2 is priced because the Exchange plan behind this mailbox could not be established from the licenses handed back.')
+    }
+    # 6 -- a Kiosk-tier mailbox that fits Kiosk (5 and 7 fall through to Plan 1). Kiosk is the
+    # cheapest answer this table can give, so it is permitted only on a fully placed licence set
+    # whose mailbox facts were all collected.
+    if ($tier -eq 'Kiosk' -and -not $unresolvedGrant -and -not $mailboxFactsAbsent -and
+        -not $archive -and $sizeMb -lt 1843) {
         return @{ Sku = 'EXCHANGEDESKLESS'; Name = 'Exchange Online Kiosk'; Tier = $tier
                   Reason = "Exchange Online Kiosk is priced because the mailbox handed back is Kiosk-tier and holds $([int][math]::Floor($sizeMb)) MB with no archive, within Kiosk's 2 GB cap." }
     }
-    # 5, 7, 8, 9 -- Plan 1, the plan the card always named
-    return @{ Sku = 'EXCHANGESTANDARD'; Name = 'Exchange Online Plan 1'; Tier = $tier; Reason = '' }
+    # 5, 7, 8, 9 -- Plan 1, the plan the card always named. It carries a Reason on exactly the
+    # two paths where Kiosk WAS the tier and something blocked it, so the card can say why the
+    # dearer plan is priced; the archive and over-the-bar blockers (rows 5 and 7) stay silent,
+    # as does every seat Kiosk was never a candidate for.
+    $plan1Reason = ''
+    if ($tier -eq 'Kiosk') {
+        if ($unresolvedGrant) {
+            $plan1Reason = 'Exchange Online Plan 1 is priced because one license handed back has an Exchange plan the audit cannot establish, so Kiosk cannot be confirmed.'
+        } elseif ($mailboxFactsAbsent) {
+            $plan1Reason = 'Exchange Online Plan 1 is priced because the mailbox facts needed to confirm a Kiosk fit were not collected on this run.'
+        }
+    }
+    return @{ Sku = 'EXCHANGESTANDARD'; Name = 'Exchange Online Plan 1'; Tier = $tier; Reason = $plan1Reason }
 }
 
 function Test-SkuGrantsPowerBiPro {
