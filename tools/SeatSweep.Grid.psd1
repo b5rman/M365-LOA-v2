@@ -13,14 +13,18 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 23,912 seats
-# (57 shapes x 98 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the three
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 25,480 seats
+# (65 shapes x 98 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the three
 # nonGuestSharedMbx* shapes, six add-on stacks, two unpriced-suite stacks, the priced Teams
 # Phone twin and the mixed priced/unpriced premium stack; 2026-09-07 added the two
-# P2-bundling-suite + standalone P2 + Governance stacks, and the seven guest MAILBOX-FACT
+# P2-bundling-suite + standalone P2 + Governance stacks, the seven guest MAILBOX-FACT
 # shapes (hold, oversized, bounded archive, auto-expanding archive, unmeasured size, and the
-# B2B-invited guest with and without Conditional Access) so the replacement mailbox plan
-# 125-GuestReview prices is exercised on every fact that chooses it. Every seat is
+# B2B-invited guest with and without Conditional Access), then the four ways an invited
+# mailbox is NOT idle (measured mail activity, a forwarding address, no per-user row in the
+# activity report, a legal hold) and the four mailbox FACTS crossed with the invitation
+# (bounded archive, auto-expanding archive, unmeasured size, oversized) so the replacement
+# mailbox plan 125-GuestReview prices is exercised on every fact that chooses it, on an
+# internal guest and on an invited one alike. Every seat is
 # synthetic and lives at contoso.com. Extend it by adding a trait, a shape or a stack, and
 # update the total above; nothing here is read by the audit itself.
 #
@@ -203,6 +207,10 @@
         gMbxB2bFwd         = @('guest', 'ca', 'b2bInvited', 'b2bFwd')
         gMbxB2bNoRow       = @('guest', 'ca', 'b2bInvited', 'b2bNoRow')
         gMbxB2bHold        = @('guest', 'ca', 'b2bInvited', 'hold')
+        gMbxB2bArchive     = @('guest', 'ca', 'b2bInvited', 'archive')
+        gMbxB2bAutoExp     = @('guest', 'ca', 'b2bInvited', 'autoExp')
+        gMbxB2bSizeUnmeasured = @('guest', 'ca', 'b2bInvited', 'sizeUnmeasured')
+        gMbxB2bBig         = @('guest', 'ca', 'b2bInvited', 'bigMbx')
         nonGuestActive     = @('active')
         nonGuestEmailOnly  = @('emailOnly')
         nonGuestMac        = @('active', 'mac')

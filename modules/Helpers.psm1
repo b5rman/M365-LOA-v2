@@ -4515,6 +4515,95 @@ function Get-SkuMailboxGrant {
     return 'Unknown'
 }
 
+function Test-SkuInCatalogue {
+    <#
+    .SYNOPSIS
+        Does M365SkuData.json know this partnumber at all? $true when it carries a
+        skuFriendlyNames entry for the spelling.
+    .DESCRIPTION
+        Written for Get-MailboxReplacementPlan (2026-09-07, review round 3) so its edition
+        prefix legs are bounded to spellings this audit knows: it is the catalogue that states
+        the plan in the product name ("Exchange Online (Plan 1) for GCC"), so a spelling with
+        no catalogue entry carries no such statement and must not be placed by its prefix.
+        FAILS CLOSED to $false wherever there is nothing to read: a blank spelling, and a
+        catalogue that is absent or carries no name map (after the documented fallback to
+        the module-scope one), all read "not known", which sends the caller to its cautious
+        cell rather than its cheap one.
+        Zero-width characters are stripped, matching every other SKU read in this module.
+    .PARAMETER Sku
+        The partnumber, in the spelling actually held.
+    .PARAMETER SkuData
+        Optional catalogue; the module-scope one otherwise.
+    #>
+    param(
+        [AllowNull()] [AllowEmptyString()] [string]$Sku,
+        $SkuData
+    )
+    if ([string]::IsNullOrWhiteSpace($Sku)) { return $false }
+    $cleanSku = ($Sku -replace '[\u200B\uFEFF]', '').Trim()
+    $cat = if ($null -ne $SkuData) { $SkuData } else { $script:SkuData }
+    if ($null -eq $cat) { return $false }
+    if (-not ($cat -is [System.Collections.IDictionary]) -or -not $cat.Contains('FriendlyNames')) { return $false }
+    $names = $cat['FriendlyNames']
+    if ($null -eq $names -or -not ($names -is [System.Collections.IDictionary])) { return $false }
+    return [bool]$names.Contains($cleanSku)
+}
+
+function Get-MailboxSizeReading {
+    <#
+    .SYNOPSIS
+        The audit's determination about a mailbox's SIZE: the figure, and whether it is a
+        usable measured one. Returns @{ Mb; Absent; Unmeasured; Malformed }.
+    .DESCRIPTION
+        Extracted from Get-MailboxReplacementPlan (2026-09-07, review round 3) so that the
+        plan table and 125-GuestReview read ONE definition instead of two. 125 needs it
+        because an unmeasured size is a reason to keep a replacement plan priced, and that
+        decision is taken before any plan is chosen -- re-deriving the test there would be a
+        second copy of a rule this repo has already been bitten by twice.
+
+        THE THREE STATES, and why they are not two:
+          * NOT COLLECTED -- the figure is absent AND MissingDataSources carries
+            MailboxUsage, i.e. the mailbox-usage report has no row for this account. RC2.
+          * COLLECTED BUT UNUSABLE -- a value WAS reported and cannot be used: it will not
+            parse, or it is negative (the repo's own numeric reader deliberately preserves a
+            leading minus sign, so a malformed report row can produce one). Telling a reader
+            this was never collected would be false, so it is its own determination.
+          * MEASURED -- anything else, INCLUDING an absent figure with no MailboxUsage
+            marker, which is a measured absence (nothing in the mailbox) and reads as 0 MB.
+        Unmeasured is true for the first two and is the flag a caller should read for "is
+        this a usable measured figure"; Malformed distinguishes the second so a card can say
+        which of the two it met. Mb is 0 whenever Unmeasured is true, so no fit bar can be
+        compared against a figure this function has already rejected.
+    .PARAMETER Ctx
+        The [UserContext] (untyped -- Helpers.psm1 carries no using-module for Classes.psm1);
+        only MailboxSizeMB and MissingDataSources are read, each property-guarded, so an
+        absent property is the same as an absent value and this never throws.
+    .OUTPUTS
+        Hashtable: Mb ([decimal]), Absent, Unmeasured, Malformed ([bool]).
+    #>
+    param([Parameter(Mandatory)] $Ctx)
+    $rd = {
+        param([string]$Name)
+        $pr = $Ctx.PSObject.Properties[$Name]
+        if ($null -ne $pr) { return $pr.Value }
+        return $null
+    }
+    $raw = & $rd 'MailboxSizeMB'
+    $absent = [string]::IsNullOrWhiteSpace([string]$raw)
+    $miss = @(& $rd 'MissingDataSources' | Where-Object { $_ })
+    $unmeasured = ($absent -and ($miss -contains 'MailboxUsage'))
+    $malformed = $false
+    [decimal]$mb = 0
+    if (-not $absent) {
+        try { $mb = [decimal]$raw } catch { $unmeasured = $true; $malformed = $true }
+        if ($mb -lt 0) { $unmeasured = $true; $malformed = $true }
+    }
+    # Mb is normalised to 0 on every rejected reading, so a caller that reads Mb without
+    # checking Unmeasured still cannot compare a negative figure against a fit bar.
+    if ($unmeasured) { $mb = 0 }
+    return @{ Mb = $mb; Absent = $absent; Unmeasured = $unmeasured; Malformed = $malformed }
+}
+
 function Get-MailboxReplacementPlan {
     <#
     .SYNOPSIS
@@ -4705,7 +4794,14 @@ function Get-MailboxReplacementPlan {
         # catalogue does not state -- EXCHANGE_S_ESSENTIALS, EXCHANGEESSENTIALS, EXCHANGETELCO,
         # the archive add-ons -- are LEFT on row 4b rather than guessed at: 4b is the safe cell,
         # and inferring a tier from a display string is not a licensing fact.
-        if (-not $t) {
+        #
+        # AND BOUNDED TO THE CATALOGUE (round 3, second-model MEDIUM): the prefix is evidence
+        # only for spellings this audit knows, because it is the CATALOGUE that states the plan
+        # in the product name. A spelling Microsoft ships next, which this audit has never
+        # seen, would otherwise be placed by its prefix alone -- and for the Plan 1 prefix that
+        # is the saving-RAISING direction. An unknown spelling falls to row 4b instead, which
+        # is the same answer this table gives every other licence it cannot place.
+        if (-not $t -and (Test-SkuInCatalogue -Sku $clean -SkuData $catalogue)) {
             if ($clean -match '(?i)^EXCHANGEENTERPRISE')   { $t = 'Plan2' }
             elseif ($clean -match '(?i)^EXCHANGESTANDARD') { $t = 'Plan1' }
         }
@@ -4721,27 +4817,16 @@ function Get-MailboxReplacementPlan {
     if ($null -eq $tier) { $tier = 'Unknown' }
 
     # -- the mailbox facts, each read in the direction that does not let a saving through --
-    $sizeRaw = & $read 'MailboxSizeMB'
-    $sizeAbsent = [string]::IsNullOrWhiteSpace([string]$sizeRaw)
-    $missing = @(& $read 'MissingDataSources' | Where-Object { $_ })
-    $sizeUnmeasured = ($sizeAbsent -and ($missing -contains 'MailboxUsage'))
-    # NOT COLLECTED and COLLECTED-BUT-UNUSABLE are different determinations and get different
-    # sentences (round 2, NIT-2): a -1 or an unreadable value WAS reported by the run, and
-    # telling the reader it was never collected would be false. Both price Plan 2.
-    $sizeMalformed = $false
-    [decimal]$sizeMb = 0
-    if (-not $sizeAbsent) {
-        # A size that cannot be read is unmeasured, and so is a NEGATIVE one: -1 parses to a
-        # decimal and sits under every fit bar below, so without this it reached Kiosk. The
-        # repo's own numeric reader deliberately preserves a leading minus sign
-        # (ConvertTo-DoubleField), so a malformed report row can produce one.
-        try { $sizeMb = [decimal]$sizeRaw } catch { $sizeUnmeasured = $true; $sizeMalformed = $true }
-        if ($sizeMb -lt 0) { $sizeUnmeasured = $true; $sizeMalformed = $true; $sizeMb = 0 }
-        # The reset is belt-and-braces normalisation, not a live guard: row 4 returns before any
-        # fit bar reads $sizeMb once $sizeUnmeasured is set (the normal review pass
-        # mutation-verified that it is unobservable today). It stays so that a future reordering
-        # of the rows cannot compare a negative figure against a fit bar and pass.
-    }
+    # The SIZE determination comes from Get-MailboxSizeReading, which is the one definition
+    # of it in the repo: 125-GuestReview reads the same function for its own idle test, and a
+    # second copy here is exactly the drift this table was written to end. NOT COLLECTED and
+    # COLLECTED-BUT-UNUSABLE stay distinct because they get different sentences; both price
+    # Plan 2. Mb arrives normalised to 0 on either, so no fit bar can read a rejected figure.
+    $sizeReading = Get-MailboxSizeReading -Ctx $Ctx
+    $sizeAbsent = $sizeReading.Absent
+    $sizeUnmeasured = $sizeReading.Unmeasured
+    $sizeMalformed = $sizeReading.Malformed
+    [decimal]$sizeMb = $sizeReading.Mb
     $hold    = [bool](& $read 'IsLitigationHold')
     $archive = ([bool](& $read 'HasArchiveMailbox') -or ("$(& $read 'ArchiveStatus')".Trim() -eq 'Active'))
     $autoExp = [bool](& $read 'AutoExpandingArchive')
@@ -5929,6 +6014,8 @@ Export-ModuleMember -Function @(
     'Test-SkuGrantsMailbox',
     'Get-SkuMailboxGrant',
     'Get-MailboxReplacementPlan',
+    'Get-MailboxSizeReading',
+    'Test-SkuInCatalogue',
     'Test-SkuGrantsPowerBiPro',
     'Test-SkuEntitlesWindowsEnterprise',
     'Get-CpcPrereqSurvivors',

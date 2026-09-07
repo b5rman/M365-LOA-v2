@@ -449,7 +449,8 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         # also fire 020 and 025, which is a different seat.
         foreach ($s in @('gMbxHold', 'gMbxBig', 'gMbxArchive', 'gMbxAutoExp', 'gMbxSizeUnmeasured',
                          'gMbxB2b', 'gMbxCaB2b',
-                         'gMbxB2bActive', 'gMbxB2bFwd', 'gMbxB2bNoRow', 'gMbxB2bHold')) {
+                         'gMbxB2bActive', 'gMbxB2bFwd', 'gMbxB2bNoRow', 'gMbxB2bHold',
+                         'gMbxB2bArchive', 'gMbxB2bAutoExp', 'gMbxB2bSizeUnmeasured', 'gMbxB2bBig')) {
             $script:grid.Shapes.ContainsKey($s) | Should -BeTrue -Because "the 2026-09-07 grid carries shape $s"
             @($script:grid.Shapes[$s]) | Should -Contain 'guest' -Because "$s is a guest shape"
             @($script:grid.Shapes[$s]) | Should -Not -Contain 'sharedMbx' -Because "$s must not be a shared mailbox"
@@ -472,6 +473,18 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         $script:grid.Traits.hold.IsLitigationHold | Should -BeTrue
         $script:grid.Traits.b2bActive.ContainsKey('ForwardingTarget') | Should -BeFalse -Because 'one reason per shape, so a sweep diff attributes to one cause'
         $script:grid.Traits.b2bNoRow.ContainsKey('EmailRead') | Should -BeFalse -Because 'the no-row seat must read the counters as ZEROS, which is the whole defect'
+        # ROUND 3 (A2): the invitation crossed with each mailbox FACT that chooses a plan, so a
+        # sweep can see the archive half of the ruling and the size axis at all. The traits are
+        # the SAME ones the internal-guest shapes use, which is what makes the pair comparable.
+        @($script:grid.Shapes.gMbxB2bArchive)        | Should -Contain 'archive'
+        @($script:grid.Shapes.gMbxB2bAutoExp)        | Should -Contain 'autoExp'
+        @($script:grid.Shapes.gMbxB2bSizeUnmeasured) | Should -Contain 'sizeUnmeasured'
+        @($script:grid.Shapes.gMbxB2bBig)            | Should -Contain 'bigMbx'
+        foreach ($s in @('gMbxB2bArchive', 'gMbxB2bAutoExp', 'gMbxB2bSizeUnmeasured', 'gMbxB2bBig')) {
+            @($script:grid.Shapes[$s]) | Should -Contain 'b2bInvited' -Because "$s is an invited guest"
+            @($script:grid.Shapes[$s]).Count | Should -Be 4 -Because "$s carries the invitation plus exactly one fact"
+        }
+        [decimal]$script:grid.Traits.bigMbx.MailboxSizeMB | Should -BeGreaterThan 46080 -Because 'the oversized trait must clear the 45 GB gate it exists to exercise'
         $script:grid.Traits.sizeUnmeasured.ContainsKey('MailboxSizeMB') | Should -BeTrue
         $null -eq $script:grid.Traits.sizeUnmeasured.MailboxSizeMB | Should -BeTrue -Because 'unmeasured is a NULL size'
         @($script:grid.Traits.sizeUnmeasured.MissingDataSources) | Should -Contain 'MailboxUsage' -Because 'null WITH the token is the RC2 unmeasured state; null without it is measured-absent'

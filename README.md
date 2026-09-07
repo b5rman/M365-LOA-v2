@@ -390,7 +390,7 @@ tools/
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
   Measure-AssessmentText.ps1             # Read-only measurement of assessment card length against the dashboards' sentence budget
-tests/                                   # 34 Pester test files, 7,661 tests
+tests/                                   # 34 Pester test files, 7,665 tests
   js/                                    # Node test suite for the two docx generators, 184 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
@@ -483,23 +483,24 @@ Current: **v0.9.222** -- latest change below; the full history (227 entries) is 
 - **A guest invited from another organisation is quoted no replacement mailbox plan where that
   mailbox is idle and unheld.** Microsoft's own guidance is explicit that such an account is
   never signed in to Exchange Online in the host tenant, even when it holds a license, so the
-  mailbox that license provisions cannot be used by the guest. Where it shows no mail
-  activity, forwards nowhere, is under no legal hold and keeps no archive, there is nothing to
-  replace and the whole license becomes reclaimable.
+  mailbox that license provisions cannot be used by the guest. Where this run measured that
+  mailbox and found no mail activity, no forwarding, no legal hold, no archive and a size it
+  could read, there is nothing to replace and the whole license becomes reclaimable.
 - **Everything else about that mailbox keeps the plan quoted, and the card says which fact
   kept it.** Mail is delivered, forwarded and read by delegates without the guest ever
   signing in, so an invitation alone is not evidence that a mailbox is idle: measured mail
-  activity, a forwarding address, a legal hold or an archive in use each keep the plan, and so
-  does a run that could not measure the account at all. That last case is the common one and
-  it is now read per account rather than per tenant: a shared, room, equipment or scheduling
-  mailbox never appears in the mailbox-activity report even when the report itself was
-  collected, and reading only whether the report arrived treated every such account as idle
-  on no evidence. A mailbox under legal hold is idle by nature, which is why the hold now
-  keeps the plan too -- and with it the sentence naming the hold, which the report would
-  otherwise have dropped from the card entirely. The Conditional Access and Defender
-  replacement legs are untouched throughout, because those follow the account's sign-in and
-  mail-flow scope rather than the mailbox. A guest whose credentials live in this tenant, or
-  a member converted to a guest, keeps the mailbox plan and the choice above.
+  activity, a forwarding address, a legal hold, an archive mailbox, a size this run could
+  not establish, and a run that could not measure the account at all each keep the plan.
+  Two of those deserve naming. The unmeasured case is read PER ACCOUNT rather than per
+  tenant: a shared, room, equipment or scheduling mailbox never appears in the
+  mailbox-activity report even when the report itself was collected, and reading only
+  whether the report arrived treated every such account as idle on no evidence. And a
+  mailbox under legal hold is idle by nature, which is why the hold keeps the plan too --
+  and with it the sentence naming the hold, which the report would otherwise have dropped
+  from the card entirely. The Conditional Access and Defender replacement legs are
+  untouched throughout, because those follow the account's sign-in and mail-flow scope
+  rather than the mailbox. A guest whose credentials live in this tenant, or a member
+  converted to a guest, keeps the mailbox plan and the choice above.
 - **An archive is content this audit cannot size, and a whole-license removal now says so.**
   The data warning on those cards lists the mailbox and OneDrive figures the usage reports
   return; no report returns an archive size, so an account with a nearly empty primary
@@ -521,25 +522,30 @@ Current: **v0.9.222** -- latest change below; the full history (227 entries) is 
   established. Government, faculty, alumni and student editions of Exchange Online Plan 1
   and Plan 2 are placed from the plan named in the product itself, so a GCC tenant is no
   longer told the plan could not be established for a license that states it; the editions
-  whose plan the catalogue genuinely does not state keep the cautious answer. A size the
+  whose plan the catalogue genuinely does not state keep the cautious answer, and so does
+  any future spelling this audit has never seen -- the product name is the evidence, so a
+  license absent from the catalogue is not placed by the shape of its name. A size the
   report returns as a negative number, or one it returns unreadably, is quoted the dearest
   plan as well -- and the card distinguishes a figure that was collected and cannot be used
   from one that was never collected at all.
-- **What moved, measured across 23,912 synthetic seats**: 888 seats book more (+29,853.60) and
-  2,018 book less (-78,495.36). By cause, and this list is complete: 544 seats are invited
-  guests with an idle mailbox whose plan is no longer deducted (+22,678.08); 316 are
-  Kiosk-tier mailboxes replaced at 20.76 instead of 42.00 (+6,580.80); 1,616 are a mailbox
-  on hold, over 45 GB, with an auto-expanding archive or of unmeasured size, now replaced at
-  82.80 instead of 42.00 (-62,872.32); 306 are invited guests whose mailbox is NOT idle and
-  which therefore keep the plan (-9,909.12); 120 are an account whose only mailbox-granting
-  license is one the audit cannot place (-4,896.00); and 4 are the known limit below
-  (-223.20). No row books more than its account costs, and 308 guest figures fall to nothing
-  at all, because the plan they now deduct is the same plan the other assessment on the same
-  seat already deducted -- the 40.80 that used to appear beside a shared-mailbox downgrade on
-  an oversized or hold-bound guest shared mailbox is gone, and the three exceptions the
-  double-claim guard held open for it are retired and pinned out.
-- **Test coverage**: gated on 7,661 passing tests, 0 failures and 1 skipped (the opt-in Word
-  path) across 34 Pester containers (81 added, measured against the 7,580 on v0.9.221). The
+- **What moved, measured across 25,480 synthetic seats**: 1,178 seats book more (+41,643.36)
+  and 2,542 book less (-98,566.56). By cause, and this list is complete -- each figure is
+  the NET of that class, so the seat counts sum to 3,720 and the amounts to -56,923.20:
+  818 seats are invited guests with an idle mailbox whose plan is no longer deducted (all
+  818 book more, +34,057.92); 842 are invited guests whose mailbox is NOT idle and which
+  therefore keep the plan (798 book less and 44 more, -29,347.20 net); 1,616 are a mailbox
+  on hold, over 45 GB, with an auto-expanding archive or of unmeasured size, now replaced
+  at 82.80 instead of 42.00 (all book less, -62,872.32); 316 are Kiosk-tier mailboxes
+  replaced at 20.76 instead of 42.00 (all book more, +6,580.80); 120 are an account whose
+  only mailbox-granting license is one the audit cannot place (all book less, -4,896.00);
+  and 8 are the known limit below (-446.40). No row books more than its account costs, and
+  356 guest figures fall to nothing at all, because the plan they now deduct is the same
+  plan the other assessment on the same seat already deducted -- the 40.80 that used to
+  appear beside a shared-mailbox downgrade on an oversized or hold-bound guest shared
+  mailbox is gone, and the three exceptions the double-claim guard held open for it are
+  retired and pinned out.
+- **Test coverage**: gated on 7,665 passing tests, 0 failures and 1 skipped (the opt-in Word
+  path) across 34 Pester containers (85 added, measured against the 7,580 on v0.9.221). The
   new tests walk the plan-choice table cell by cell with its boundaries (1,842 against 1,843
   MB; 46,079 against 46,080 MB; the wording change at 50 GB; a size absent with and without
   the collection failure that explains it; a negative size; a license the ladder scan cannot
@@ -548,8 +554,8 @@ Current: **v0.9.222** -- latest change below; the full history (227 entries) is 
   check each figure against the price list, put every new card sentence through the
   dashboards' own sentence splitter, and pin the invited-guest card against an internal
   guest on the identical license stack in every state -- idle, reading, forwarding, held,
-  archived, and absent from the activity report. Twenty-eight deliberate breakages of the
-  new rules were each caught by a named test.
+  archived, of an unmeasured size, and absent from the activity report. Thirty-five
+  deliberate breakages of the new rules were each caught by a named test.
 
 ### v0.9.221 -- The Entra Suite consolidation stands down beside a duplicate-license reclaim of the same Entra ID P2
 

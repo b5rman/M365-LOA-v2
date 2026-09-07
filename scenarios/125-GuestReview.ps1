@@ -69,13 +69,16 @@
         # EXO-sourced and answers on its own. Where idleness cannot be established the leg
         # STAYS -- unknown is never what raises a saving on this card.
         #
-        # The CA / MDO legs are untouched on both paths (they follow the account's sign-in and
-        # mail-flow scope, not the mailbox's usability), and the card states the fact it acted
-        # on in one sentence: that the guest cannot use the mailbox where the leg is dropped,
-        # and why a plan is still priced where it is kept. An INTERNAL guest -- credentials in
-        # this tenant, or a member converted to Guest -- keeps the leg and the decision table.
-        # The flag fails to INTERNAL when the directory property was not collected
-        # (UserContext.psm1): the dearer replacement is the conservative direction here.
+        # THE RULE, in one place (rounds 1-3 together). The leg is dropped only where EVERY one
+        # of these holds: the account was invited; this run measured its mail activity, both at
+        # the tenant level and as a row of its own; every mail counter reads zero; no forwarding
+        # target is set; no litigation hold; no archive mailbox; and the mailbox size is a usable
+        # measured figure. Anything else keeps the plan priced, and the card names which of them
+        # it was. The CA / MDO legs are untouched on both paths (they follow the account's
+        # sign-in and mail-flow scope, not the mailbox's usability). An INTERNAL guest --
+        # credentials in this tenant, or a member converted to Guest -- keeps the leg and the
+        # decision table. The flag fails to INTERNAL when the directory property was not
+        # collected (UserContext.psm1): the dearer replacement is the conservative direction.
         $guestB2bInvited125 = [bool]$ctx.IsB2BInvitedGuest
         # MEASURED IS A REPORT FACT **AND** A ROW FACT (review round 2). The tenant token says
         # only that getEmailActivityUserDetail DOWNLOADED; UserContext.psm1:184-187 writes the
@@ -108,9 +111,23 @@
         $guestMailArchived125 = ([bool]$ctx.HasArchiveMailbox -or
                                  "$($ctx.ArchiveStatus)".Trim() -eq 'Active' -or
                                  [bool]$ctx.AutoExpandingArchive)
+        # AND AN UNMEASURED SIZE KEEPS THE PLAN TOO (owner: "yes add it", 2026-09-07). The size
+        # is not evidence about idleness, but dropping the plan on a mailbox this audit could
+        # not size booked 42.00 MORE than the internal twin on identical facts AND lost the
+        # data-at-risk warning, which is size-gated -- so the seat both over-booked and went
+        # quiet about the content. The determination comes from Get-MailboxSizeReading, the
+        # SAME function Get-MailboxReplacementPlan reads for its own row 4, rather than a
+        # second copy of the rule here: Unmeasured covers a figure the mailbox-usage report
+        # never returned AND one it returned unusably, while a measured zero (an absent figure
+        # with no marker, i.e. an empty mailbox) stays idle. Measured as 0 of 550 rows on a
+        # real audit run -- every MailboxUsage marker there co-occurs with an EmailActivity one
+        # -- so this is latent rather than live, and it is closed in the safe direction.
+        $guestMailSizeReading125 = Get-MailboxSizeReading -Ctx $ctx
+        $guestMailSizeUnusable125 = [bool]$guestMailSizeReading125.Unmeasured
         $guestB2bIdleMailbox125 = ($guestMailMeasured125 -and $guestMailCountersZero125 -and
                                    -not $guestMailForwards125 -and
-                                   -not $ctx.IsLitigationHold -and -not $guestMailArchived125)
+                                   -not $ctx.IsLitigationHold -and -not $guestMailArchived125 -and
+                                   -not $guestMailSizeUnusable125)
         $guestB2bDropsLeg125 = ($guestB2bInvited125 -and $guestB2bIdleMailbox125)
 
         # Capability flags for the WORDING of the two policy notes below, and nothing else. The
@@ -227,8 +244,16 @@
         # sentence rather than joining the builder above: that builder is byte-identity-guarded
         # against 040-Dormant's copy of it (tests/Scenarios.Tests.ps1 R6, the S2/FU-R2 twin
         # rule), and no report in this audit returns an archive size to list beside the primary
-        # and OneDrive figures. Without it an idle invited guest with a 20 MB primary and an
-        # active archive booked the whole licence with no data warning at all.
+        # and OneDrive figures.
+        #
+        # THE SHAPE IT SERVES (re-justified in round 3): a seat whose whole paid stack is a
+        # determined "No" for mailboxes -- Microsoft 365 F1 is the real one, CalendarOnly --
+        # held by a guest with an orphan archive and a nearly empty primary. That seat takes a
+        # whole-stack arm, prices no replacement plan because nothing on it licenses a mailbox,
+        # and carried no data warning at all because the sized note is gated on the primary.
+        # The motivating example this comment used to give -- an IDLE INVITED guest with an
+        # active archive -- is closed: since round 2 an archive makes such a mailbox non-idle,
+        # so it keeps its plan and never reaches these arms.
         #
         # WHOLE-STACK ARMS ONLY, beside the note above. Where a replacement plan IS priced the
         # archive travels with it by construction: an archive forbids the Kiosk row outright
@@ -617,13 +642,23 @@
             # self-contained sentence: the splitter renders it as its own bullet.
             # The kept-leg branches name THE FACT THAT DEFEATED IDLENESS, in that order, so the
             # sentence is true of the seat rather than of whichever axis happened to be read
-            # last. They are exhaustive: not-idle means a hold, an archive, a forward, a
-            # non-zero counter or an unmeasured reading, and the first four are tested here, so
-            # the final arm is reached only when the counters read zero on data this run could
-            # not measure. The activity arm keys on the COUNTERS, not on the token (round 2,
-            # B3): a run where getEmailActivityUserDetail succeeded while another core report
-            # failed withholds the tenant token, and saying "not collected" over counters that
-            # were collected and are non-zero is a false sentence.
+            # last. They are EXHAUSTIVE by construction: not-idle means a hold, an archive, a
+            # forward, a non-zero counter, an unusable size or an unmeasured activity reading,
+            # and the first five are tested here, so the last two arms are reached only when
+            # the counters read zero on activity data this run could not fully measure.
+            #
+            # THE ACTIVITY ARM KEYS ON THE COUNTERS, not on the token (round 2, B3): a run
+            # where getEmailActivityUserDetail succeeded while another core report failed
+            # withholds the tenant token, and saying "not collected" over counters that were
+            # collected and are non-zero is a false sentence.
+            #
+            # AND THE LAST TWO ARMS SPLIT ON THE PER-USER ROW, not on the token either (round
+            # 3, B1 -- the one false sentence in the exhaustive 64-state matrix). With this
+            # account's email row PRESENT and reading zero while the tenant token is withheld
+            # by an unrelated report, "not collected on this run" is false of this mailbox: its
+            # row WAS collected, and what is missing is the rest of the run's activity data.
+            # The marker is the only signal that separates the two, and the money is identical
+            # either way -- the plan is kept on both.
             $guestB2bMailboxSentence125 =
                 if (-not ($hasMailbox -and $wholeStackMayGrantMailbox125 -and $guestB2bInvited125)) { "" }
                 elseif ($guestB2bIdleMailbox125) {
@@ -631,13 +666,17 @@
                 } elseif ($ctx.IsLitigationHold) {
                     "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but the mailbox is on litigation hold, so a replacement plan is priced for it. "
                 } elseif ($guestMailArchived125) {
-                    "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but the mailbox has an archive in use, so a replacement plan is priced for it. "
+                    "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but the mailbox has an archive mailbox attached, so a replacement plan is priced for it. "
                 } elseif ($guestMailForwards125) {
                     "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but the mailbox still forwards mail to another address, so a replacement plan is priced for it. "
                 } elseif (-not $guestMailCountersZero125) {
                     "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but the mailbox still shows mail activity, so a replacement plan is priced for it. "
-                } else {
+                } elseif ($guestMailSizeUnusable125) {
+                    "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but the size of this mailbox is not established, so a replacement plan is priced for it. "
+                } elseif (@($ctx.MissingDataSources) -contains 'EmailActivity') {
                     "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but mail activity for it was not collected on this run, so a replacement plan is priced for it. "
+                } else {
+                    "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but this run's activity data is incomplete, so a replacement plan is priced for it. "
                 }
             $wholeViewCaLeg125       = $hasCA -and -not $b2bGuestsCovered -and $guestWholeSuppliesP1125
             $wholeViewMdoLeg125      = $hasMDO -and $guestWholeSuppliesMdo125
