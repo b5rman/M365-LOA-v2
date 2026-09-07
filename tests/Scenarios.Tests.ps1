@@ -78024,7 +78024,17 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         $n.Count | Should -Be 1
         $n[0].Text | Should -Not -Match 'mailbox: 4\.9 GB'
         # Rendered: every sentence of the widened card is its own bullet.
-        foreach ($s in @((& $script:atxRendered $g[0].Text) -csplit $script:q5Split)) { $s | Should -Match '^[A-Z0-9]' }
+        # NOT a loop over the split segments (round 5, the same remedy as the two round-4
+        # sites below and for the same reason): the splitter's own (?=[A-Z0-9]) lookahead
+        # guarantees every segment AFTER THE FIRST is capital- or digit-initial, so asserting
+        # that of each segment cannot fail -- a lowercase-initial sentence is never split off
+        # at all, it stays GLUED inside the previous segment -- and -Match is case-insensitive,
+        # so even the FIRST segment passes with one. The house form asserts on the RENDERED
+        # string: no sentence terminator may be followed by whitespace and a lowercase letter,
+        # plus the first character, which is the one boundary the splitter does not decide.
+        $rendered = & $script:atxRendered $g[0].Text
+        $rendered | Should -CMatch '^[A-Z0-9]' -Because "the first bullet is capital- or digit-initial: '$rendered'"
+        $rendered | Should -Not -CMatch '[.!?]\s+[a-z]' -Because "a lowercase-initial sentence glues onto the previous bullet instead of starting one: '$rendered'"
     }
 
     It 'A1: idleness needs the PER-USER row, not just the tenant token -- an account absent from the activity report keeps its plan (mutant: the per-user term dropped)' {
@@ -78126,7 +78136,10 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         }
         # Both arms render as their own bullet through the splitter.
         foreach ($txt in @($inc[0].Text)) {
-            foreach ($s in @((& $script:atxRendered $txt) -csplit $script:q5Split)) { $s | Should -Match '^[A-Z0-9]' }
+            # The same discriminating pair as above, for the same reason.
+            $rendered = & $script:atxRendered $txt
+            $rendered | Should -CMatch '^[A-Z0-9]' -Because "the first bullet is capital- or digit-initial: '$rendered'"
+            $rendered | Should -Not -CMatch '[.!?]\s+[a-z]' -Because "a lowercase-initial sentence glues onto the previous bullet instead of starting one: '$rendered'"
         }
     }
 
@@ -78176,9 +78189,12 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         $g[0].Tier | Should -Be 1 -Because 'a determined-No stack takes the whole-stack arm'
         $g[0].Text | Should -Match 'IMPORTANT: this account has an archive mailbox, whose contents no report in this audit can size -- back up or migrate it before removing the license\.'
         # ONE sentence, and it renders as its own bullet.
-        $sent = @((& $script:atxRendered $g[0].Text) -csplit $script:q5Split)
+        $rendered = & $script:atxRendered $g[0].Text
+        $sent = @($rendered -csplit $script:q5Split)
         @($sent | Where-Object { $_ -match 'an archive mailbox' }).Count | Should -Be 1
-        foreach ($s in $sent) { $s | Should -Match '^[A-Z0-9]' }
+        # The same discriminating pair as above, for the same reason.
+        $rendered | Should -CMatch '^[A-Z0-9]' -Because "the first bullet is capital- or digit-initial: '$rendered'"
+        $rendered | Should -Not -CMatch '[.!?]\s+[a-z]' -Because "a lowercase-initial sentence glues onto the previous bullet instead of starting one: '$rendered'"
         # CONTROL: the same seat with no archive says nothing about data.
         $c = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('M365_F1') -SizeMB 20))
         $c[0].Text | Should -Not -Match 'IMPORTANT'
