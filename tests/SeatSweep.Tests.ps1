@@ -439,6 +439,112 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
             $script:grid.Shapes.ContainsKey($s) | Should -BeTrue -Because "the prototype sweep carried shape $s"
         }
     }
+    It 'reaches the guest mailbox facts that choose a replacement plan (2026-09-07), each on a plain guest mailbox' {
+        # 125-GuestReview's replacement mailbox plan follows the mailbox: a hold, an
+        # auto-expanding archive, 45 GB+ or an unmeasured size price Plan 2, a bounded archive
+        # keeps Plan 1 off Kiosk, and a B2B-invited guest gets no mailbox leg where its mailbox
+        # is idle -- mail activity, forwarding, a hold, an archive or an unmeasured per-user row
+        # each keep the leg, which is what the b2b* shapes below cover. Each fact
+        # needs a MEMBER-style guest shape -- the shared ones (gSharedMbxHold / gSharedMbxBig)
+        # also fire 020 and 025, which is a different seat.
+        foreach ($s in @('gMbxHold', 'gMbxBig', 'gMbxArchive', 'gMbxAutoExp', 'gMbxSizeUnmeasured',
+                         'gMbxB2b', 'gMbxCaB2b',
+                         'gMbxB2bActive', 'gMbxB2bFwd', 'gMbxB2bNoRow', 'gMbxB2bHold',
+                         'gMbxB2bArchive', 'gMbxB2bAutoExp', 'gMbxB2bSizeUnmeasured', 'gMbxB2bBig')) {
+            $script:grid.Shapes.ContainsKey($s) | Should -BeTrue -Because "the 2026-09-07 grid carries shape $s"
+            @($script:grid.Shapes[$s]) | Should -Contain 'guest' -Because "$s is a guest shape"
+            @($script:grid.Shapes[$s]) | Should -Not -Contain 'sharedMbx' -Because "$s must not be a shared mailbox"
+        }
+        # ROUND 2: each of the four KEPT-leg shapes carries the invitation AND exactly one
+        # reason the mailbox is not idle, so a sweep can attribute what moved. Without these
+        # the grid held no such seat at all and reported a zero-diff for the whole arm.
+        foreach ($s in @('gMbxB2bActive', 'gMbxB2bFwd', 'gMbxB2bNoRow', 'gMbxB2bHold')) {
+            @($script:grid.Shapes[$s]) | Should -Contain 'b2bInvited' -Because "$s is an invited guest"
+        }
+        @($script:grid.Shapes.gMbxB2bActive) | Should -Contain 'b2bActive'
+        @($script:grid.Shapes.gMbxB2bFwd)    | Should -Contain 'b2bFwd'
+        @($script:grid.Shapes.gMbxB2bNoRow)  | Should -Contain 'b2bNoRow'
+        @($script:grid.Shapes.gMbxB2bHold)   | Should -Contain 'hold'
+        [int]$script:grid.Traits.b2bActive.EmailRead | Should -BeGreaterThan 0 -Because 'measured mail activity is what keeps the leg'
+        [string]::IsNullOrWhiteSpace([string]$script:grid.Traits.b2bFwd.ForwardingTarget) | Should -BeFalse
+        $script:grid.Traits.b2bFwd.ForwardingIsExternal | Should -BeTrue
+        @($script:grid.Traits.b2bNoRow.MissingDataSources) | Should -Contain 'EmailActivity' -Because 'the PER-USER row marker: the tenant token says only that the report downloaded'
+        @($script:grid.Traits.b2bNoRow.MissingDataSources) | Should -Not -Contain 'MailboxUsage' -Because 'this trait is about the activity row, not the size'
+        $script:grid.Traits.hold.IsLitigationHold | Should -BeTrue
+        $script:grid.Traits.b2bActive.ContainsKey('ForwardingTarget') | Should -BeFalse -Because 'one reason per shape, so a sweep diff attributes to one cause'
+        $script:grid.Traits.b2bNoRow.ContainsKey('EmailRead') | Should -BeFalse -Because 'the no-row seat must read the counters as ZEROS, which is the whole defect'
+        # ROUND 3 (A2): the invitation crossed with each mailbox FACT that chooses a plan, so a
+        # sweep can see the archive half of the ruling and the size axis at all. The traits are
+        # the SAME ones the internal-guest shapes use, which is what makes the pair comparable.
+        @($script:grid.Shapes.gMbxB2bArchive)        | Should -Contain 'archive'
+        @($script:grid.Shapes.gMbxB2bAutoExp)        | Should -Contain 'autoExp'
+        @($script:grid.Shapes.gMbxB2bSizeUnmeasured) | Should -Contain 'sizeUnmeasured'
+        @($script:grid.Shapes.gMbxB2bBig)            | Should -Contain 'bigMbx'
+        foreach ($s in @('gMbxB2bArchive', 'gMbxB2bAutoExp', 'gMbxB2bSizeUnmeasured', 'gMbxB2bBig')) {
+            @($script:grid.Shapes[$s]) | Should -Contain 'b2bInvited' -Because "$s is an invited guest"
+            @($script:grid.Shapes[$s]).Count | Should -Be 4 -Because "$s carries the invitation plus exactly one fact"
+        }
+        [decimal]$script:grid.Traits.bigMbx.MailboxSizeMB | Should -BeGreaterThan 46080 -Because 'the oversized trait must clear the 45 GB gate it exists to exercise'
+        $script:grid.Traits.sizeUnmeasured.ContainsKey('MailboxSizeMB') | Should -BeTrue
+        $null -eq $script:grid.Traits.sizeUnmeasured.MailboxSizeMB | Should -BeTrue -Because 'unmeasured is a NULL size'
+        @($script:grid.Traits.sizeUnmeasured.MissingDataSources) | Should -Contain 'MailboxUsage' -Because 'null WITH the token is the RC2 unmeasured state; null without it is measured-absent'
+        $script:grid.Traits.autoExp.AutoExpandingArchive | Should -BeTrue
+        $script:grid.Traits.archive.ContainsKey('AutoExpandingArchive') | Should -BeFalse -Because 'the bounded-archive trait must not carry the auto-expanding fact'
+        $script:grid.Traits.b2bInvited.IsB2BInvitedGuest | Should -BeTrue
+    }
+}
+
+Describe 'Invoke-SeatSweep.ps1 -- a trait key the swept class does not declare is skipped and recorded, never fatal' {
+    # The grid is written for the CURRENT [UserContext]; a baseline tree can predate a field
+    # (the b2bInvited trait's IsB2BInvitedGuest against v0.9.220). The worker leaves such a
+    # property at its class default and records the key under grid.unsupportedTraitKeys, the
+    # orchestrator and the markdown name it. Exercised with a grid copy whose one extra trait
+    # names a property NO class declares, swept same-tree-twice: both sides record it, the
+    # sweep still runs to a PASS, and the key is printed in the report.
+    BeforeAll {
+        $script:sweep = Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1'
+        $src = [System.IO.File]::ReadAllText((Join-Path $script:toolsDir 'SeatSweep.Grid.psd1'))
+        $anchor = "        gNoMbxCaMdo2       = @('guest', 'noMbx', 'ca', 'mdo', 'od5g')"
+        $src.Contains($anchor) | Should -BeTrue -Because 'the grid copy is patched at a known shape line'
+        $patched = $src.Replace($anchor, $anchor + "`r`n        zzUnknownProp      = @('guest', 'zzNotAProperty')")
+        $patched = $patched.Replace("        b2bInvited     = @{ IsB2BInvitedGuest = `$true; ExternalUserState = 'Accepted' }",
+                                    "        b2bInvited     = @{ IsB2BInvitedGuest = `$true; ExternalUserState = 'Accepted' }`r`n        zzNotAProperty = @{ ZzNoSuchUserContextProperty = `$true }")
+        $patched.Contains('ZzNoSuchUserContextProperty') | Should -BeTrue -Because 'the trait copy was patched'
+        $script:ukGrid = Join-Path $TestDrive 'grid-unknown-key.psd1'
+        [System.IO.File]::WriteAllText($script:ukGrid, $patched, [System.Text.Encoding]::ASCII)
+        $script:ukOut = Join-Path $TestDrive 'unknown-key'
+        $script:uk = & $script:sweep -BaselinePath $script:repoRoot -CandidatePath $script:repoRoot -GridPath $script:ukGrid `
+            -Families 'Enterprise' -PstnData $false -Shapes @('zzUnknownProp', 'gMbx') -Stacks @('SPE_E3') `
+            -OutputDirectory $script:ukOut -BaselineLabel 'left' -CandidateLabel 'right' -PassThru 6>&1
+        $script:ukDiff = @($script:uk | Where-Object { $_ -isnot [string] -and $null -ne $_.PSObject.Properties['invariants'] })[0]
+        $script:ukHost = @($script:uk | Where-Object { $_ -is [string] -or $_ -is [System.Management.Automation.InformationRecord] } | ForEach-Object { [string]$_ }) -join "`n"
+    }
+    It 'runs to a PASS with both seats present on both sides' {
+        $script:ukDiff | Should -Not -BeNullOrEmpty
+        $script:ukDiff.invariants.verdict | Should -Be 'PASS'
+        $script:ukDiff.seatsCompared | Should -Be 2
+        $script:ukDiff.seatsDiffering | Should -Be 0
+    }
+    It 'records EXACTLY the skipped key under grid.unsupportedTraitKeys on both runs (the guest trait both shapes share records none -- the control)' {
+        foreach ($side in @('baseline', 'candidate')) {
+            $run = Get-Content (Join-Path $script:ukOut "run-$side.json") -Raw | ConvertFrom-Json
+            @($run.grid.unsupportedTraitKeys) | Should -Be @('zzNotAProperty.ZzNoSuchUserContextProperty')
+        }
+    }
+    It 'the unknown-key seat is the plain guest seat: the property was skipped, nothing else changed' {
+        $run = Get-Content (Join-Path $script:ukOut 'run-candidate.json') -Raw | ConvertFrom-Json
+        $plain = @($run.seats | Where-Object { $_.seat -eq 'Enterprise/pstn=False/gMbx/SPE_E3' })[0]
+        $odd = @($run.seats | Where-Object { $_.seat -eq 'Enterprise/pstn=False/zzUnknownProp/SPE_E3' })[0]
+        $plain | Should -Not -BeNullOrEmpty; $odd | Should -Not -BeNullOrEmpty
+        $odd.rowSav | Should -Be $plain.rowSav
+        $odd.allTags | Should -Be $plain.allTags
+    }
+    It 'names the skipped key in the markdown report and on the console' {
+        $md = Get-Content (Join-Path $script:ukOut 'seat-sweep.md') -Raw
+        $md | Should -Match "NOTE: the baseline tree's \[UserContext\] does not declare zzNotAProperty\.ZzNoSuchUserContextProperty"
+        $md | Should -Match "NOTE: the candidate tree's \[UserContext\] does not declare zzNotAProperty\.ZzNoSuchUserContextProperty"
+        $script:ukHost | Should -Match "NOTE: the baseline tree's \[UserContext\] does not declare zzNotAProperty\.ZzNoSuchUserContextProperty"
+    }
 }
 
 # ============================================================================================

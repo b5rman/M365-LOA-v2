@@ -40,7 +40,7 @@ function Build-UserRow {
         nor any window this tool chooses, and a period-derived label asserted otherwise.
         Optional -- defaults to 'D90'.
     .OUTPUTS
-        PSCustomObject with all 104 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier', columns 96-97 are 'CA Policy Scope' / 'DLP User Scope', column 98 is 'Savings Breakdown', column 99 is 'Mailbox Location', columns 100-103 are 'Power BI Role' / 'Power BI Events' / 'Power BI Last Activity' / 'Power BI Clients', column 104 is 'Power BI Entitlement').
+        PSCustomObject with all 105 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier', columns 96-97 are 'CA Policy Scope' / 'DLP User Scope', column 98 is 'Savings Breakdown', column 99 is 'Mailbox Location', columns 100-103 are 'Power BI Role' / 'Power BI Events' / 'Power BI Last Activity' / 'Power BI Clients', column 104 is 'Power BI Entitlement', column 105 is 'Guest Invitation').
     #>
     [CmdletBinding()]
     param(
@@ -414,6 +414,17 @@ function Build-UserRow {
         # 'No' is load-bearing -- 'No' is a determination the dashboards act on by hiding the
         # activity block, so an uncatalogued paid SKU must never read as one.
         'Power BI Entitlement'             = $ctx.PbiEntitlement
+        # Column 105 (2026-09-07): how a GUEST came to be in the directory -- 'B2B invited'
+        # (Graph creationType = 'Invitation', an external user from another organisation)
+        # or 'Internal' (credentials in this tenant, or a member converted to Guest);
+        # '' on every non-guest. A B2B-invited guest cannot be issued a token for Exchange
+        # Online even when licensed (Learn), so 125-GuestReview prices no replacement
+        # mailbox plan for one; this column is what makes that reviewable on the CSV.
+        # Emitted UNCONDITIONALLY for the same reason as every column since 99 -- the CSV
+        # header is derived from row ZERO only. Needs no Missing-Data token: a row the
+        # collector could not read the property from reads 'Internal' (the conservative
+        # direction, see Classes.psm1), never a fourth value.
+        'Guest Invitation'                 = $(if ($ctx.IsGuest) { if ($ctx.IsB2BInvitedGuest) { 'B2B invited' } else { 'Internal' } } else { '' })
     }
 }
 

@@ -48,6 +48,101 @@
         $hasCA = ($ctx.MatchedScopedCaPolicy -or ($ctx.CaPolicies -and $ctx.CaPolicies -ne ''))
         $hasMDO = $ctx.MdoCoverageNonBuiltIn
         $hasMailbox = ($ctx.MailboxType -and $ctx.MailboxType -ne '' -and $ctx.MailboxType -ne 'None')
+        # B2B-INVITED GUEST (2026-09-07, owner question 3 of the Exchange-leg plan, resolved on
+        # Learn's "Common considerations for multitenant user management"): an account invited
+        # from another organisation (Graph creationType = 'Invitation') can be assigned an
+        # Exchange Online licence but cannot be issued a token for Exchange Online, so the
+        # GUEST can never open the mailbox that licence provisions.
+        #
+        # WHAT THAT DOES NOT SAY (review round 1, owner ruling of 2026-09-07): it does not say
+        # the mailbox is unused. The Learn fact is about TOKEN ISSUANCE to the guest, and SMTP
+        # delivery, server-side forwarding and an internal delegate holding Full Access need no
+        # such token -- so dropping the replacement plan for EVERY invited guest booked MORE on
+        # a mailbox with 1,200 reads and 300 sends while the same card called that account
+        # active. The leg is therefore dropped only where the mailbox is IDLE as well: every
+        # measured mail counter at zero AND no forwarding target.
+        #
+        # IDLENESS IS A THREE-STATE READING, not a boolean. EmailRead / EmailSend /
+        # EmailReceive / EmailTotal are [int] and read 0 when the emailActivity report did not
+        # download, so the tenant's own ActivityData token has to say the counters were
+        # collected at all (030:953's idiom) before a zero means anything; ForwardingTarget is
+        # EXO-sourced and answers on its own. Where idleness cannot be established the leg
+        # STAYS -- unknown is never what raises a saving on this card.
+        #
+        # THE RULE, in one place (rounds 1-4 together). The leg is dropped only where EVERY one
+        # of these holds: the account was invited; this run measured its mail activity, both at
+        # the tenant level and as a row of its own; every mail counter reads zero; no forwarding
+        # target is set; this run verified the account's Exchange Online facts; no litigation
+        # hold; no archive mailbox; and the mailbox size is a usable measured figure. Anything
+        # else keeps the plan priced, and the card names which of them it was. The CA / MDO
+        # legs are untouched on both paths (they follow the account's sign-in and mail-flow
+        # scope, not the mailbox's usability). An INTERNAL guest --
+        # credentials in this tenant, or a member converted to Guest -- keeps the leg and the
+        # decision table. The flag fails to INTERNAL when the directory property was not
+        # collected (UserContext.psm1): the dearer replacement is the conservative direction.
+        $guestB2bInvited125 = [bool]$ctx.IsB2BInvitedGuest
+        # MEASURED IS A REPORT FACT **AND** A ROW FACT (review round 2). The tenant token says
+        # only that getEmailActivityUserDetail DOWNLOADED; UserContext.psm1:184-187 writes the
+        # four counters as "if ($em) {..} else { 0 }" and :294 stamps EmailActivity into
+        # MissingDataSources on exactly "-not $em", so an account with NO ROW in that report
+        # carries four measured-looking zeros. Reading the token alone made every such account
+        # idle for free -- and a shared, room, equipment or scheduling mailbox never appears in
+        # that report at all (measured on a real audit run: the tenant token present, yet 255 of
+        # 550 rows carrying the per-user marker, including 56 of 69 shared and 23 of 23 room
+        # mailboxes), so an invited guest on a 60 GB shared mailbox lost its replacement plan on
+        # no evidence at all. The per-user term is the signal Get-MailboxFlowRecencyNote already
+        # uses for the same question.
+        $guestMailMeasured125 = ($tenant -is [System.Collections.IDictionary] -and
+                                 $tenant.Contains('AvailableData') -and
+                                 (@($tenant['AvailableData']) -contains 'ActivityData') -and
+                                 (@($ctx.MissingDataSources) -notcontains 'EmailActivity'))
+        $guestMailCountersZero125 = ([int]$ctx.EmailRead -eq 0 -and [int]$ctx.EmailSend -eq 0 -and
+                                     [int]$ctx.EmailReceive -eq 0 -and [int]$ctx.EmailTotal -eq 0)
+        $guestMailForwards125 = -not [string]::IsNullOrWhiteSpace([string]$ctx.ForwardingTarget)
+        # A HELD OR ARCHIVED MAILBOX IS NEVER IDLE (owner decision 2026-09-07). A mailbox under
+        # legal hold is idle BY NATURE -- that is what a hold does -- and
+        # Get-MailboxReplacementPlan is the ONLY path by which the hold or archive fact reaches
+        # this card (nothing else in this file reads either one), so dropping the leg discarded
+        # it: an invited guest under litigation hold got a full-removal card at Tier 1 with the
+        # hold named nowhere, while the internal twin on the identical mailbox got Plan 2 and
+        # the hold sentence. Nine other scenarios guard a removal claim on hold, so this is what
+        # the existing doctrine already requires. The archive read is the two-field one this
+        # repo uses everywhere (130:119 / 205:25), plus AutoExpandingArchive, which the
+        # catalogue models as an independent flag.
+        $guestMailArchived125 = ([bool]$ctx.HasArchiveMailbox -or
+                                 "$($ctx.ArchiveStatus)".Trim() -eq 'Active' -or
+                                 [bool]$ctx.AutoExpandingArchive)
+        # AND AN UNMEASURED SIZE KEEPS THE PLAN TOO (owner: "yes add it", 2026-09-07). The size
+        # is not evidence about idleness, but dropping the plan on a mailbox this audit could
+        # not size booked 42.00 MORE than the internal twin on identical facts AND lost the
+        # data-at-risk warning, which is size-gated -- so the seat both over-booked and went
+        # quiet about the content. The determination comes from Get-MailboxSizeReading, the
+        # SAME function Get-MailboxReplacementPlan reads for its own row 4, rather than a
+        # second copy of the rule here: Unmeasured covers a figure the mailbox-usage report
+        # never returned AND one it returned unusably, while a measured zero (an absent figure
+        # with no marker, i.e. an empty mailbox) stays idle. Measured as 0 of 550 rows on a
+        # real audit run -- every MailboxUsage marker there co-occurs with an EmailActivity one
+        # -- so this is latent rather than live, and it is closed in the safe direction.
+        $guestMailSizeReading125 = Get-MailboxSizeReading -Ctx $ctx
+        $guestMailSizeUnusable125 = [bool]$guestMailSizeReading125.Unmeasured
+        # AND AN UNVERIFIED MAILBOX KEEPS THE PLAN AS WELL (round 4). The hold, the archive and
+        # the forwarding target are all EXO-sourced, and UserContext writes the CLEAR value for
+        # each of them when the sweep never answered for this account -- so on a -SkipEXO or
+        # failed-sweep run the three terms below read "nothing holds this mailbox" off data
+        # nobody collected, and this predicate turned that silence into a full-cost Tier-1
+        # removal, while the internal twin on the identical seat kept its conservative Plan 2
+        # figure and the sentence naming the unverified hold. Test-ExoDataVerified is this
+        # repo's own answer to whether those facts were read for THIS account, and it is
+        # HOISTED here from the SIG-04 axis block below, which reads the same flag (the PR #222
+        # idiom: an axis flag belongs above every branch that reads it, not inside one of them).
+        # Where it says no, idleness cannot be established, and this file's rule is then to
+        # KEEP THE LEG -- the same direction every other unknown takes on this card.
+        $guestExoMeasured = Test-ExoDataVerified -Tenant $tenant -Ctx $ctx
+        $guestB2bIdleMailbox125 = ($guestMailMeasured125 -and $guestMailCountersZero125 -and
+                                   -not $guestMailForwards125 -and $guestExoMeasured -and
+                                   -not $ctx.IsLitigationHold -and -not $guestMailArchived125 -and
+                                   -not $guestMailSizeUnusable125)
+        $guestB2bDropsLeg125 = ($guestB2bInvited125 -and $guestB2bIdleMailbox125)
 
         # Capability flags for the WORDING of the two policy notes below, and nothing else. The
         # alt-stack math no longer keys on them: since PR #255 a replacement leg is priced where
@@ -105,7 +200,8 @@
         # measured, so every pre-existing fixture and run keeps today's behavior.
         $guestCaMeasured  = if ($tenant -and $tenant.ContainsKey('CaDataLoaded')) { [bool]$tenant.CaDataLoaded } else { $true }
         $guestMdoMeasured = if ($tenant -and $tenant.ContainsKey('MdoCoverageChecked')) { [bool]$tenant.MdoCoverageChecked } else { $true }
-        $guestExoMeasured = Test-ExoDataVerified -Tenant $tenant -Ctx $ctx
+        # $guestExoMeasured is the third axis flag. It is assigned ABOVE, beside the B2B
+        # idleness terms that read it too (round 4) -- one assignment, two readers.
         $guestClearAxes      = [System.Collections.Generic.List[string]]::new()
         $guestUnmeasuredAxes = [System.Collections.Generic.List[string]]::new()
         if ($guestExoMeasured) { [void]$guestClearAxes.Add('mailbox') }                  else { [void]$guestUnmeasuredAxes.Add('mailbox') }
@@ -136,11 +232,17 @@
         #
         # Appended to the arms that take the whole stack away: the covered-outright arm and the
         # no-dependency arm, both of which propose removing every licence on the seat. The
-        # dependency arm that proposes a REPLACEMENT carries its own OneDrive-only variant
-        # instead (PR #255 review, widened this PR): none of the three replacement plans
-        # licenses OneDrive, so OneDrive content dies with the change, while the mailbox is kept
-        # by the Exchange leg wherever one is owed -- so that note names OneDrive alone and its
-        # only gate is whether OneDrive holds anything.
+        # dependency arm that proposes a REPLACEMENT carries its own variant instead (PR #255
+        # review, widened twice this PR): none of the three replacement plans licenses OneDrive,
+        # so OneDrive content dies with the change whatever the route.
+        #
+        # THE MAILBOX HALF IS NOT ALWAYS KEPT (review round 1). That note named OneDrive alone
+        # on the reasoning that the Exchange leg keeps the mailbox wherever one is owed -- true
+        # until this PR, and false now that an idle invited-guest mailbox is priced no
+        # replacement plan at all. Where the route the card SHOWS carries no Exchange leg, the
+        # mailbox dies with the change exactly as OneDrive does, and the note says so; where a
+        # leg is priced it is the plan that keeps the mailbox and the note names OneDrive alone,
+        # byte-identically to before.
         $guestHasMbData = ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 100)
         $guestHasOdData = ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 100)
         $guestDataAtRiskNote = ""
@@ -153,6 +255,28 @@
                 $guestDataAtRiskNote = " IMPORTANT: this account has data ($($guestDataParts -join ', ')) -- back up or migrate this content before removing the license$guestOdSuffix"
             }
         }
+        # AN ARCHIVE IS CONTENT THIS AUDIT CANNOT SIZE (round 2, B2), so it gets its own
+        # sentence rather than joining the builder above: that builder is byte-identity-guarded
+        # against 040-Dormant's copy of it (tests/Scenarios.Tests.ps1 R6, the S2/FU-R2 twin
+        # rule), and no report in this audit returns an archive size to list beside the primary
+        # and OneDrive figures.
+        #
+        # THE SHAPE IT SERVES (re-justified in round 3): a seat whose whole paid stack is a
+        # determined "No" for mailboxes -- Microsoft 365 F1 is the real one, CalendarOnly --
+        # held by a guest with an orphan archive and a nearly empty primary. That seat takes a
+        # whole-stack arm, prices no replacement plan because nothing on it licenses a mailbox,
+        # and carried no data warning at all because the sized note is gated on the primary.
+        # The motivating example this comment used to give -- an IDLE INVITED guest with an
+        # active archive -- is closed: since round 2 an archive makes such a mailbox non-idle,
+        # so it keeps its plan and never reaches these arms.
+        #
+        # WHOLE-STACK ARMS ONLY, beside the note above. Where a replacement plan IS priced the
+        # archive travels with it by construction: an archive forbids the Kiosk row outright
+        # (row 5), a bounded one is what Plan 1 natively hosts, and an auto-expanding one takes
+        # row 2 to Plan 2 -- so no priced leg ever leaves an archive behind.
+        $guestArchiveAtRiskNote125 = if ($guestMailArchived125) {
+            " IMPORTANT: this account has an archive mailbox, whose contents no report in this audit can size -- back up or migrate it before removing the license."
+        } else { "" }
 
         # A REMOVAL ALREADY CLAIMED IS NOT A SECOND FINDING -- the routing fact FOUR arms below read,
         # hoisted above the dependency split so all of them can gate on it: the covered-outright arm,
@@ -522,7 +646,61 @@
             # WHOLE paid stack: a capability nothing on the seat supplies is not a replacement
             # question at all -- it is the licensing-compliance lane's -- so it raises no leg here
             # and cannot make the seat a swap.
-            $wholeViewExchangeLeg125 = $hasMailbox -and $wholeStackMayGrantMailbox125
+            $wholeViewExchangeLeg125 = $hasMailbox -and $wholeStackMayGrantMailbox125 -and -not $guestB2bDropsLeg125
+            # The B2B sentence exists wherever the invitation is a fact about a mailbox this
+            # seat may license -- on the DROPPED path it is the reason no plan is priced, and on
+            # the KEPT path it is the reason one still is, so the reader never meets a card that
+            # calls the account active and the mailbox unused in the same breath. Spliced into
+            # every arm the dependency block renders (the swap and increment cards through
+            # $guestExoReasonSentence125 below, the covered-outright and Savings-0 arms
+            # directly), never onto a seat whose stack is a determined 'No'. Each variant is one
+            # self-contained sentence: the splitter renders it as its own bullet.
+            # The kept-leg branches name THE FACT THAT DEFEATED IDLENESS, in that order, so the
+            # sentence is true of the seat rather than of whichever axis happened to be read
+            # last. They are EXHAUSTIVE by construction: not-idle means unverified Exchange
+            # Online facts, a hold, an archive, a forward, a non-zero counter, an unusable size
+            # or an unmeasured activity reading, and the first six are tested here, so the last
+            # two arms are reached only when the counters read zero on activity data this run
+            # could not fully measure.
+            #
+            # THE UNVERIFIED ARM COMES FIRST (round 4), because the hold, the archive and the
+            # forward are exactly the facts that could not be read on such a run: naming a hold
+            # there would assert what the same card's leg sentence says could not be verified.
+            # The leg on that seat prices Plan 2 and gives its own reason, so the two agree.
+            #
+            # THE ACTIVITY ARM KEYS ON THE COUNTERS, not on the token (round 2, B3): a run
+            # where getEmailActivityUserDetail succeeded while another core report failed
+            # withholds the tenant token, and saying "not collected" over counters that were
+            # collected and are non-zero is a false sentence.
+            #
+            # AND THE LAST TWO ARMS SPLIT ON THE PER-USER ROW, not on the token either (round
+            # 3, B1 -- the one false sentence in the exhaustive 64-state matrix). With this
+            # account's email row PRESENT and reading zero while the tenant token is withheld
+            # by an unrelated report, "not collected on this run" is false of this mailbox: its
+            # row WAS collected, and what is missing is the rest of the run's activity data.
+            # The marker is the only signal that separates the two, and the money is identical
+            # either way -- the plan is kept on both.
+            $guestB2bMailboxSentence125 =
+                if (-not ($hasMailbox -and $wholeStackMayGrantMailbox125 -and $guestB2bInvited125)) { "" }
+                elseif ($guestB2bIdleMailbox125) {
+                    "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, so the mailbox this license provisions cannot be used by the guest. "
+                } elseif (-not $guestExoMeasured) {
+                    "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but this run could not verify the mailbox's hold or archive state, so a replacement plan is priced for it. "
+                } elseif ($ctx.IsLitigationHold) {
+                    "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but the mailbox is on litigation hold, so a replacement plan is priced for it. "
+                } elseif ($guestMailArchived125) {
+                    "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but the mailbox has an archive mailbox attached, so a replacement plan is priced for it. "
+                } elseif ($guestMailForwards125) {
+                    "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but the mailbox still forwards mail to another address, so a replacement plan is priced for it. "
+                } elseif (-not $guestMailCountersZero125) {
+                    "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but the mailbox still shows mail activity, so a replacement plan is priced for it. "
+                } elseif ($guestMailSizeUnusable125) {
+                    "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but the size of this mailbox is not established, so a replacement plan is priced for it. "
+                } elseif (@($ctx.MissingDataSources) -contains 'EmailActivity') {
+                    "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but mail activity for it was not collected on this run, so a replacement plan is priced for it. "
+                } else {
+                    "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but this run's activity data is incomplete, so a replacement plan is priced for it. "
+                }
             $wholeViewCaLeg125       = $hasCA -and -not $b2bGuestsCovered -and $guestWholeSuppliesP1125
             $wholeViewMdoLeg125      = $hasMDO -and $guestWholeSuppliesMdo125
             $wholeViewLegs125 = 0
@@ -557,11 +735,42 @@
                 [void]$guestWholeLegNames125.Add('MDO P1')
                 if ($_wlMdo -le 0) { $guestWholeLegsPriced125 = $false }
             }
+            # THE MAILBOX LEG PRICES THE PLAN THE MAILBOX NEEDS (2026-09-07, Q5 of the
+            # Exchange-leg plan). Both sites -- this whole view and the residual view below --
+            # go through Helpers' Get-MailboxReplacementPlan: the replaced TIER (Kiosk for a
+            # Microsoft 365 F3 / Office 365 F3 / standalone Kiosk mailbox, Plan 1 or Plan 2 for
+            # the rest) and the mailbox FACTS (a litigation hold, an auto-expanding archive,
+            # 45 GB or more of content, an unmeasured size -> Plan 2; a bounded archive keeps
+            # Plan 1 off Kiosk) decide the plan, and the card names the fact that chose it.
+            # Until then every mailbox was replaced at Plan 1: a Kiosk-tier mailbox at twice
+            # what hosts it, and a hold-bound or 60 GB mailbox at a plan that cannot host it
+            # (the whole route overstated by 40.80 on every such seat -- which, beside 025's
+            # claim on an oversized guest shared mailbox, was exactly the 40.80 this card
+            # booked as its increment). Never a bare 'EXCHANGESTANDARD' here again: a source
+            # pin bans the literal from this file's code lines.
+            #
+            # The tier is read over the handed-back licences Get-SkuMailboxGrant answers 'Yes'
+            # for -- an 'Unknown' spelling keeps the leg (the rule above) but is FILTERED OUT
+            # right here, so the helper never sees it and the plan follows the REMAINING set:
+            # Kiosk where what is left is Kiosk-tier (measured -- a Kiosk-tier suite beside an
+            # unplaceable spelling prices Exchange Online Kiosk at 1.73/mo, where passing that
+            # spelling through would have blocked the Kiosk answer and priced Plan 1 at 3.50),
+            # and the helper's Plan 1 status quo where the filter leaves nothing at all. 557 of
+            # the catalogue's 658 partnumbers answer 'Unknown', 128 of them priced. Whether an
+            # unplaceable GRANT should block the Kiosk answer the way an unplaceable TIER
+            # already does is an open question, filed as its own PR. The hold-unverified
+            # switch is the invariant the plan names: MailboxType is EXO-sourced, so a leg on an
+            # unverified hold has no demonstrated production path -- the tests reach it by
+            # fixture, not from a real run -- and whether it occurs is deliberately not relied
+            # on, because the cell it lands in is Plan 2 rather than Plan 1 either way.
+            $guestWholeExoLeg125 = $null
             if ($wholeViewExchangeLeg125) {
-                $_wlExo = Get-SkuMonthlyPrice 'EXCHANGESTANDARD'
+                $_wlGrant = @($guestPaidStack125 | Where-Object { (Get-SkuMailboxGrant -Sku $_ -SkuData $guestSkuData125) -eq 'Yes' })
+                $guestWholeExoLeg125 = Get-MailboxReplacementPlan -Ctx $ctx -Skus $_wlGrant -SkuData $guestSkuData125 -HoldUnverified:(-not $guestExoMeasured)
+                $_wlExo = Get-SkuMonthlyPrice $guestWholeExoLeg125.Sku
                 $guestWholeLegMonthly125 += $_wlExo
-                [void]$guestWholeLegParts125.Add("Exchange Online Plan 1 ($E$($_wlExo.ToString('N2'))/mo)")
-                [void]$guestWholeLegNames125.Add('Exchange Online Plan 1')
+                [void]$guestWholeLegParts125.Add("$($guestWholeExoLeg125.Name) ($E$($_wlExo.ToString('N2'))/mo)")
+                [void]$guestWholeLegNames125.Add($guestWholeExoLeg125.Name)
                 if ($_wlExo -le 0) { $guestWholeLegsPriced125 = $false }
             }
             $guestWholeLegAnnual125 = [math]::Round($guestWholeLegMonthly125 * 12, 2)
@@ -661,11 +870,18 @@
             # alternative stack telling the same story: without it, a seat whose entire paid stack is
             # a determined 'No' could still price a replacement mailbox plan while the arm selection
             # above had already concluded the account has no Exchange dependency to replace.
-            if ($hasMailbox -and $wholeStackMayGrantMailbox125 -and $replacedMayGrantMailbox125) {
-                $exoPrice = Get-SkuMonthlyPrice "EXCHANGESTANDARD"
+            # The residual view's own tier: read over the licences THIS card hands back, so a
+            # claimed Plan 2 suite beside a residual Kiosk plan prices the Kiosk here while the
+            # whole view above priced the suite's tier. Dropped, like the whole view's, for a
+            # B2B-invited guest.
+            $guestResidualExoLeg125 = $null
+            if ($hasMailbox -and $wholeStackMayGrantMailbox125 -and $replacedMayGrantMailbox125 -and -not $guestB2bDropsLeg125) {
+                $_rlGrant = @($replacedPaidSkus125 | Where-Object { (Get-SkuMailboxGrant -Sku $_ -SkuData $guestSkuData125) -eq 'Yes' })
+                $guestResidualExoLeg125 = Get-MailboxReplacementPlan -Ctx $ctx -Skus $_rlGrant -SkuData $guestSkuData125 -HoldUnverified:(-not $guestExoMeasured)
+                $exoPrice = Get-SkuMonthlyPrice $guestResidualExoLeg125.Sku
                 $altMonthly += $exoPrice
-                [void]$altParts.Add("Exchange Online Plan 1 ($E$($exoPrice.ToString('N2'))/mo)")
-                if ($exoPrice -le 0) { [void]$unpricedLegs.Add('Exchange Online Plan 1') }
+                [void]$altParts.Add("$($guestResidualExoLeg125.Name) ($E$($exoPrice.ToString('N2'))/mo)")
+                if ($exoPrice -le 0) { [void]$unpricedLegs.Add($guestResidualExoLeg125.Name) }
             }
 
             $altAnnual = [math]::Round($altMonthly * 12, 2)
@@ -719,6 +935,18 @@
             # relying on an arm seventy lines away staying where it is.
             if ($unpricedLegs.Count -gt 0) { $guestResidualRoute125 = [decimal]0 }
             $guestResidualRouteWins125 = ($guestResidualRoute125 -gt $guestWholeRouteValue125)
+            # THE MAILBOX FACT SENTENCE, decided once the winning route is known: the Reason of
+            # the leg the card SHOWS (the whole view's when the whole route wins, the residual's
+            # otherwise), PLUS the invitation sentence where there is one. The two are
+            # independent facts and both render: the invitation says whether a plan is priced
+            # at all, the leg reason says why THAT plan. On the dropped-leg path no leg exists,
+            # so the second half is empty by construction. Spliced right after the route
+            # sentence on the two dependency cards; a Plan 1 leg on a fully understood seat
+            # carries no reason (the plan the card always named), and the Savings-0 arms name
+            # the plan in their own sentence.
+            $_exoLegShown125 = if ($guestResidualRouteWins125) { $guestResidualExoLeg125 } else { $guestWholeExoLeg125 }
+            $guestExoReasonSentence125 = $guestB2bMailboxSentence125 +
+                $(if ($null -ne $_exoLegShown125 -and $_exoLegShown125.Reason) { "$($_exoLegShown125.Reason) " } else { "" })
             $guestBestRoute125 = [math]::Max($guestWholeRouteValue125, $guestResidualRoute125)
             $nettedSavings = [math]::Round([math]::Max([decimal]0, $guestBestRoute125 - $guestPriorBooked125), 2)
             # Disclosure fires on the netting having actually bitten, not on the mere presence of a
@@ -858,15 +1086,34 @@
                 # back. On an unclaimed seat it is empty, so the gate is the content alone and the swap
                 # card below is byte-identical to what it always was.
                 $guestStayingSkus125 = @($guestPaidStack125 | Where-Object { $_ -notin $replacedPaidSkus125 })
-                $guestSwapOdNote125 = if ($guestHasOdData -and
-                                         ((-not $guestResidualRouteWins125) -or -not (& $guestHostsFiles125 $guestStayingSkus125))) {
+                $guestSwapOdShow125 = ($guestHasOdData -and
+                                       ((-not $guestResidualRouteWins125) -or -not (& $guestHostsFiles125 $guestStayingSkus125)))
+                # The mailbox joins the warning only where the route this card SHOWS hands back a
+                # licence that may license the mailbox and yet prices NO Exchange leg for it --
+                # today only the idle invited guest. Stated as that fact rather than as its
+                # cause, so a future path that drops a leg is covered too. Both route terms are
+                # load-bearing: a seat whose whole paid stack is a determined "No" never had a
+                # mailbox to lose here (the F1-beside-Windows seat), and neither does a residual
+                # route whose claimed licences grant none -- in both cases something else keeps
+                # the mailbox and naming it would be a FALSE warning. With a leg priced the plan
+                # keeps the mailbox and the sentence below stays the OneDrive-only one.
+                $guestSwapRouteGrants125 = if ($guestResidualRouteWins125) { $replacedMayGrantMailbox125 }
+                                           else { $wholeStackMayGrantMailbox125 }
+                $guestSwapMbShow125 = ($guestHasMbData -and $hasMailbox -and $guestSwapRouteGrants125 -and
+                                       $null -eq $_exoLegShown125)
+                $guestSwapOdNote125 = if ($guestSwapMbShow125) {
+                    $guestSwapDataParts125 = @("mailbox: $([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB")
+                    if ($guestSwapOdShow125) { $guestSwapDataParts125 += "OneDrive: $([math]::Round($ctx.ODStorageMB / 1024, 1)) GB" }
+                    $guestSwapOdSuffix125 = if ($guestSwapOdShow125) { "; $(Get-UnlicensedOneDriveRetentionFact)." } else { "." }
+                    " IMPORTANT: this account has data ($($guestSwapDataParts125 -join ', ')) that none of the replacement plans would host -- back up or migrate this content before replacing the license$guestSwapOdSuffix125"
+                } elseif ($guestSwapOdShow125) {
                     " IMPORTANT: this account holds OneDrive data ($([math]::Round($ctx.ODStorageMB / 1024, 1)) GB) that none of the replacement plans would host -- back up or migrate this content before replacing the license; $(Get-UnlicensedOneDriveRetentionFact)."
                 } else { "" }
                 if ($guestPriorBooked125 -le 0 -and $altParts.Count -gt 0) {
                     $altStack = $altParts -join ' + '
                     $rec.Text = "External/guest user holding a paid license ($E$($currentMonthly.ToString('N2'))/mo, $E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                         "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
-                        "To maintain policy compliance at lower cost, review whether replacing with: $altStack = $E$($altMonthly.ToString('N2'))/mo ($E$($altAnnual.ToString('N2'))/yr) is appropriate. " +
+                        "To maintain policy compliance at lower cost, review whether replacing with: $altStack = $E$($altMonthly.ToString('N2'))/mo ($E$($altAnnual.ToString('N2'))/yr) is appropriate. " + $guestExoReasonSentence125 +
                         "$guestLaneSplitSentence125" +
                         "Potential savings: $E$($nettedSavings.ToString('N2'))/yr.$guestNettedNote " +
                         "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and may require the current license." + $guestDepUnmeasuredNote + $guestSwapOdNote125
@@ -909,7 +1156,7 @@
                     }
                     $rec.Text = "External/guest user holding a paid license ($E$($currentMonthly.ToString('N2'))/mo, $E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                         "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
-                        "$guestIncRouteSentence125 " +
+                        "$guestIncRouteSentence125 " + $guestExoReasonSentence125 +
                         "$guestLaneSplitSentence125" +
                         "Potential savings: $E$($nettedSavings.ToString('N2'))/yr.$guestNettedNote " +
                         "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and may require the current license." + $guestDepUnmeasuredNote + $guestSwapOdNote125
@@ -998,14 +1245,19 @@
 
                 $guestCoveredSentence125 = if ($guestCoveredParts125.Count -gt 0) {
                     ($guestCoveredParts125 -join ' ') + ' '
+                } elseif ($guestB2bMailboxSentence125 -and -not ($hasCA -or $hasMDO)) {
+                    # A B2B-invited guest whose only dependency is the unusable mailbox: there are
+                    # no policy dependencies for the generic sentence to call covered, so the B2B
+                    # sentence above carries the reason and this carries the action.
+                    "Review whether the license can be removed. "
                 } else {
                     "The detected policy dependencies appear to be covered without this license (B2B coverage or existing entitlements) -- review whether the license can be removed. "
                 }
                 $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                     "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
-                    $guestCoveredSentence125 +
+                    $guestB2bMailboxSentence125 + $guestCoveredSentence125 +
                     "Potential savings: $E$($savings.ToString('N2'))/yr. " +
-                    "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and may require the current license." + $guestDepUnmeasuredNote + $guestDataAtRiskNote
+                    "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and may require the current license." + $guestDepUnmeasuredNote + $guestDataAtRiskNote + $guestArchiveAtRiskNote125
                 $rec.Savings = $savings
                 $rec.Confidence = 'Review'
                 $rec.Tier = 1
@@ -1087,7 +1339,7 @@
                         "The only replacement this assessment can price -- $($altParts -join ' + ') at $E$($altMonthly.ToString('N2'))/mo ($E$($altAnnual.ToString('N2'))/yr) -- costs more than the license itself, so no saving is put forward."
                     } else {
                         "A lower-cost alternative may exist for the required policy coverage."
-                    }) + $guestDepUnmeasuredNote
+                    }) + $(if ($guestB2bMailboxSentence125) { ' ' + $guestB2bMailboxSentence125.TrimEnd() } else { '' }) + $guestDepUnmeasuredNote
                 $rec.Savings = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier = 2
@@ -1168,7 +1420,7 @@
             $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                 "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
                 "$guestDepSentence The license may be a candidate for removal. $activityClause" +
-                "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and require a license." + $guestDataAtRiskNote
+                "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and require a license." + $guestDataAtRiskNote + $guestArchiveAtRiskNote125
             $rec.Savings = $ctx.AnnualCost
             # BF-048 (scope extension, disclosed in the PR): this renders no false SENTENCE, so
             # it sits outside the tracker item's "rendered claim" wording -- but it promotes a

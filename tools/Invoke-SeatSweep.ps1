@@ -247,6 +247,15 @@ $mdPath = Join-Path $outDir 'seat-sweep.md'
 
 $inv = $diff.invariants
 Write-Host ''
+# A trait key a tree's class does not declare was skipped by that tree's worker (the seat
+# kept the class default). Said here as well as in the markdown, so a baseline that predates
+# a [UserContext] field is never read as having evaluated the fact.
+foreach ($side in @(@{ Name = 'baseline'; Run = $baselineRun }, @{ Name = 'candidate'; Run = $candidateRun })) {
+    $g = $side.Run.PSObject.Properties['grid']
+    $skipped = @()
+    if ($null -ne $g -and $null -ne $g.Value -and $null -ne $g.Value.PSObject.Properties['unsupportedTraitKeys']) { $skipped = @($g.Value.unsupportedTraitKeys) }
+    if ($skipped.Count -gt 0) { Write-Host "NOTE: the $($side.Name) tree's [UserContext] does not declare $($skipped -join ', ') -- those trait keys were skipped there and the property kept its class default" }
+}
 Write-Host "Seat sweep: $($diff.seatsCompared) seats compared, $($diff.seatsDiffering) differing; rows higher $(@($diff.rows.higher).Count), lower $(@($diff.rows.lower).Count); recs added $(@($diff.recs.added).Count), removed $(@($diff.recs.removed).Count), changed $(@($diff.recs.changed).Count); new co-fired pairs $(@($diff.cofire.newPairs).Count)"
 Write-Host "Verdict: $($inv.verdict)"
 foreach ($f in @($inv.failures)) { Write-Host "  FAIL: $f" }

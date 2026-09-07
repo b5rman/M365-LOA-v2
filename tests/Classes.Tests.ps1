@@ -56,6 +56,11 @@ Describe 'UserContext class' {
         # (every fixture predating the recipient sweep) must not accidentally satisfy the
         # on-premises hold suppression, which would silently drop a safety disclosure.
         $ctx.MailboxLocation | Should -Be 'Unknown'
+        # 2026-09-07: a context nobody classified is NOT a B2B-invited guest (the internal
+        # reading keeps 125-GuestReview's replacement mailbox leg priced), and its raw
+        # external state is '' rather than $null so the CSV never prints a null.
+        $ctx.IsB2BInvitedGuest | Should -BeFalse
+        $ctx.ExternalUserState | Should -BeExactly ''
     }
 
     It 'Has EffectiveSkuSet typed as HashSet[string]' {

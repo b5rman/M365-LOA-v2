@@ -76,6 +76,15 @@ function Build-UserContext {
     $ctx.UserType    = if ($userObj) { $userObj.UserType } else { "" }
     $ctx.IsAccountEnabled = if ($userObj) { $userObj.AccountEnabled } else { $true }
     $ctx.IsGuest     = ($ctx.UserType -eq "Guest")
+    # B2B-invited vs internal guest (2026-09-07). creationType = 'Invitation' is the only
+    # value that makes the account a B2B external user; an absent property (a LkpUserObj
+    # built before the collector selected it), $null (every member, every internal guest)
+    # and any other value all read as NOT invited -- the internal reading, which is the
+    # conservative direction for 125-GuestReview's removal figure (see Classes.psm1).
+    $creationTypeRaw = if ($userObj -and $userObj.PSObject.Properties['CreationType']) { $userObj.CreationType } else { $null }
+    $ctx.IsB2BInvitedGuest = ("$creationTypeRaw".Trim() -eq 'Invitation')
+    $externalStateRaw = if ($userObj -and $userObj.PSObject.Properties['ExternalUserState']) { $userObj.ExternalUserState } else { $null }
+    $ctx.ExternalUserState = if ($null -ne $externalStateRaw) { "$externalStateRaw".Trim() } else { '' }
 
     # ── Account creation date (used by 030-NeverSignedIn to disambiguate truly-never
     # from beyond-Graph-retention). Property is null on the Graph user resource for

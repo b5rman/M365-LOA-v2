@@ -70,12 +70,13 @@ BeforeAll {
 
 Describe 'Build-UserRow' {
     Context 'Column contract' {
-        It 'Returns PSCustomObject with 104 properties' {
+        It 'Returns PSCustomObject with 105 properties' {
             # 103 -> 104 in spec D item D3: column 104 'Power BI Entitlement'.
+            # 104 -> 105 on 2026-09-07: column 105 'Guest Invitation'.
             $ctx = New-MinimalUserContext
             $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
             $propCount = ($row.PSObject.Properties | Measure-Object).Count
-            $propCount | Should -Be 104
+            $propCount | Should -Be 105
         }
 
         It 'Emits a Mailbox Location column so the hybrid population is visible in the report' {
@@ -177,8 +178,43 @@ Describe 'Build-UserRow' {
             [array]::IndexOf($names, 'Power BI Clients')       | Should -Be ($base + 4)
             # Column 104 (spec D item D3) appends after them, keeping this an append.
             [array]::IndexOf($names, 'Power BI Entitlement')   | Should -Be ($base + 5)
-            # And they are the LAST five, so this stays an append rather than an insert.
-            $names.Count | Should -Be ($base + 6)
+            # Column 105 (2026-09-07) appends after that.
+            [array]::IndexOf($names, 'Guest Invitation')       | Should -Be ($base + 6)
+            # And they are the LAST six, so this stays an append rather than an insert.
+            $names.Count | Should -Be ($base + 7)
+        }
+
+        It 'Emits the Guest Invitation column unconditionally: B2B invited / Internal on a guest, blank on a member' {
+            <#
+            Column 105 (2026-09-07). The value is the ONLY place the CSV says whether a guest
+            was invited from another organisation -- the fact 125-GuestReview reads to price,
+            or not price, a replacement mailbox plan -- so all three states must reach the
+            file as distinct values, and the column must exist on every row: the header is
+            derived from row ZERO, and the orchestrator sorts rows before export.
+            #>
+            $b2b = New-MinimalUserContext
+            $b2b.IsGuest = $true; $b2b.UserType = 'Guest'; $b2b.IsB2BInvitedGuest = $true
+            $rowB2b = Build-UserRow -Context $b2b -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $rowB2b.PSObject.Properties.Name | Should -Contain 'Guest Invitation'
+            $rowB2b.'Guest Invitation' | Should -BeExactly 'B2B invited'
+
+            $internal = New-MinimalUserContext
+            $internal.IsGuest = $true; $internal.UserType = 'Guest'; $internal.IsB2BInvitedGuest = $false
+            $rowInt = Build-UserRow -Context $internal -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $rowInt.'Guest Invitation' | Should -BeExactly 'Internal'
+
+            # A member is blank even when the flag is (wrongly) set: the column is a GUEST
+            # classification, and IsGuest is the gate.
+            $member = New-MinimalUserContext
+            $member.IsGuest = $false; $member.IsB2BInvitedGuest = $true
+            $rowMem = Build-UserRow -Context $member -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $rowMem.PSObject.Properties.Name | Should -Contain 'Guest Invitation' -Because 'the column exists on a member row too, or the header loses it'
+            $rowMem.'Guest Invitation' | Should -BeExactly ''
+
+            # The class default: a context nobody classified is a member, so blank.
+            $bare = New-MinimalUserContext
+            $bareRow = Build-UserRow -Context $bare -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $bareRow.'Guest Invitation' | Should -BeExactly ''
         }
 
         It 'Emits the Power BI Entitlement column unconditionally, in each of its three states' {
@@ -709,14 +745,16 @@ Describe 'Export-LicenseOptimizationCsv' {
         @($bytes[0], $bytes[1], $bytes[2]) | Should -Be @(0xEF, 0xBB, 0xBF)
     }
 
-    It 'Header row has 104 columns' {
+    It 'Header row has 105 columns' {
         # 103 -> 104 in spec D item D3: column 104 'Power BI Entitlement'.
+        # 104 -> 105 on 2026-09-07: column 105 'Guest Invitation'.
         $outFolder = Join-Path $TestDrive 'header-test'
         $path = Export-LicenseOptimizationCsv -Rows @($script:testRow) -OutputFolder $outFolder -Timestamp '20260329_120002'
         $firstLine = [System.IO.File]::ReadAllLines($path)[0]
         # Count quoted column headers
         $columnCount = ($firstLine -split '","').Count
-        $columnCount | Should -Be 104
+        $columnCount | Should -Be 105
+        $firstLine | Should -Match '"Guest Invitation"$' -Because 'column 105 is the last header'
     }
 
     It 'Returns null for empty rows' {
