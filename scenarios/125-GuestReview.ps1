@@ -760,8 +760,9 @@
             # unplaceable GRANT should block the Kiosk answer the way an unplaceable TIER
             # already does is an open question, filed as its own PR. The hold-unverified
             # switch is the invariant the plan names: MailboxType is EXO-sourced, so a leg on an
-            # unverified hold is not a production shape, and if it ever is, the safe cell is
-            # Plan 2 rather than Plan 1.
+            # unverified hold has no demonstrated production path -- the tests reach it by
+            # fixture, not from a real run -- and whether it occurs is deliberately not relied
+            # on, because the cell it lands in is Plan 2 rather than Plan 1 either way.
             $guestWholeExoLeg125 = $null
             if ($wholeViewExchangeLeg125) {
                 $_wlGrant = @($guestPaidStack125 | Where-Object { (Get-SkuMailboxGrant -Sku $_ -SkuData $guestSkuData125) -eq 'Yes' })
