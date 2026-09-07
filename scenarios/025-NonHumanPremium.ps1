@@ -279,6 +279,157 @@
         # this sentence is a pricing-data fact about the held suite instead, which is the only
         # thing on a Savings-0 card that says why nothing was booked.
         $nhSrcUnpriced025 = " No price is listed for $premiumNames, so the saving from switching to Exchange Online Plan 2 cannot be quantified from the current price list -- verify cost before acting."
+        # ---- COMPLIANCE NETTING (the follow-up PR #262 filed on this file) --------------
+        # Exchange Online Plan 2's own suiteIncludes row is ['EXCHANGE_ARCHIVE'] and nothing
+        # else: it carries NEITHER ATP_ENTERPRISE (Defender for Office 365 P1) NOR
+        # AAD_PREMIUM (Microsoft Entra ID P1), while SPE_E3 / SPB and their alias spellings
+        # carry both and Office 365 E3 carries the MDO half. So on an account that actually
+        # depends on either capability, the switch this card proposes STRIPS it and the figure
+        # has to carry what replacing it costs. 020 nets the MDO half for its own population
+        # (020:166) and 080/190/255/260 net both for theirs; this file booked the gross delta.
+        #
+        # THE POPULATION IS PRECISE, and it is the one this scenario does NOT stand down on.
+        # The defer above returns $null on SHARED_MAILBOX, the tag 020's own netted MDO branch
+        # emits (under 50 GB, no active archive), so that shape never arrives here. What DOES
+        # arrive is a mailbox 020 sent to a RETAIN branch -- over 50 GB, or an active in-place
+        # archive -- that is ALSO in scope of something: 020 books 0 there, this card books
+        # the whole delta, and nothing priced the protection the switch removes. Chained
+        # 020 -> 025 tests pin all four shapes, including the two that must NOT net.
+        #
+        # House three-variable shape, per leg (Round-4 contracts, mirrored from 260:279):
+        #   $addX = $inXScope -and $srcBundlesX -and -not $survivesX
+        #
+        # THE CA LEG EXISTS BECAUSE THIS POPULATION IS SIGN-IN ENABLED BY CONSTRUCTION. The
+        # entry gate above returns $null on `-not $ctx.IsAccountEnabled` -- 010 owns disabled
+        # shared mailboxes -- so every account that reaches this figure can sign in, and a
+        # Conditional Access policy in its scope is enforced against it. (Microsoft creates a
+        # shared mailbox's account with a system-generated password and leaves it active until
+        # an admin blocks it, so enabled is the default state rather than an edge case.) A
+        # premium suite bundles Entra ID P1 and Plan 2 does not, so the CA dependency is
+        # exactly symmetric with the MDO one and is priced the same way. Do NOT re-derive this
+        # leg away on the theory that a shared mailbox cannot sign in.
+        $inMdoScope025 = [bool]($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoSharedDomainOk)
+        # IN SCOPE, MDO: 020's shared-mailbox idiom EXACTLY (020:164). MdoSharedDomainOk is
+        # part of it -- without that conjunct a domain-scope-only heuristic hit would net a
+        # replacement for coverage this mailbox may not have. MdoPolicyCoverage is deliberately
+        # NOT parsed: nothing on this card counts policies, so the PR #147 class (the
+        # orchestrator joins coverage with "; ", and a bare -split ';' leaves a leading space
+        # on every token after the first) is avoided by not reading it at all. The CA read is
+        # 260:201's idiom, and the same non-parsing rule applies to its "; "-joined list.
+        $inCaScope025 = [bool]($ctx.CaPolicies -and $ctx.CaPolicies -ne '')
+        # SOURCE SUPPLIES IT: the disabled-aware ctx.EffectiveSkuSet FIRST (cubic PR #181 P2 /
+        # 050's BF-120 rule -- an admin-disabled service plan grants this user nothing, so the
+        # switch takes nothing away and netting a replacement would UNDERSTATE the saving),
+        # with the RAW canonical-family row consulted ONLY for a matched suite whose HELD
+        # spelling has no suiteIncludes row of its own (the rowless fallback, PR #181 /
+        # BF-102: a rowless spelling must not read as "bundles nothing", while a held row that
+        # says no still means no). Held before canonical is PR #153 rule (d): spellings
+        # sharing a canonical base do not necessarily share its bundle.
+        #
+        # ONE scriptblock for the two legs rather than 260's two parallel expressions: the
+        # legs ask the identical question about different tokens, and a copy-paste pair is the
+        # drift this repo has been consolidating out since BF-008.
+        #
+        # The EffectiveSkuSet read is ACCOUNT-WIDE, and here that is the right subject rather
+        # than a shortcut: this card's figure is (whole-account MonthlyCost - Plan 2) x 12 and
+        # its stamp names every priced licence (see the FlaggedSkus block below), so what the
+        # switch replaces IS the whole priced stack -- a standalone MDO P1, or the Entra ID P1
+        # inside a co-held EMS, is lost to it just as a bundled plan would be. 260 reads its
+        # single source suite instead because its claim is that one suite.
+        $suiteMap025 = if ($tenant -and $tenant.SkuData -and $tenant.SkuData.SuiteIncludes) { $tenant.SkuData.SuiteIncludes } else { $null }
+        $srcBundlesToken025 = {
+            param([string]$Token)
+            return [bool](
+                ($ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains($Token)) -or
+                (@($matchedPremium | Where-Object {
+                    $heldRow025 = [bool]($suiteMap025 -and $suiteMap025.ContainsKey($_))
+                    $fam025 = if ($suiteMap025) { Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData } else { $_ }
+                    (-not $heldRow025) -and $suiteMap025 -and $fam025 -and $fam025 -ne $_ -and
+                        $suiteMap025.ContainsKey($fam025) -and (@($suiteMap025[$fam025]) -contains $Token)
+                }).Count -gt 0)
+            )
+        }
+        $srcBundlesMdo025 = & $srcBundlesToken025 'ATP_ENTERPRISE'
+        $srcBundlesCa025  = & $srcBundlesToken025 'AAD_PREMIUM'
+        # NOTHING ELSE SUPPLIES IT AFTERWARDS. The pool is the licences that STAY: every priced
+        # licence sits inside this card's own figure and stamp, so it cannot also be the
+        # survivor that releases a netting -- counting one would raise the saving for a licence
+        # the same card assumes gone. Every MATCHED premium suite comes out too, priced or not:
+        # the card proposes replacing all of them. Prior-claimed SKUs come out as well, since a
+        # licence an earlier card already books for removal is no survivor either (the round-4
+        # PR 3 verify-agent HIGH). ASSIGN then filter -- piping Get-PriorClaimedSkus nests the
+        # leading-comma array (PR #165 contract).
+        #
+        # -RemovedSku is deliberately EMPTY: the helper drops ONE occurrence of ONE SKU, which
+        # cannot express a whole-priced-stack replacement, so the pool is pre-filtered to what
+        # survives and there is nothing left for it to drop.
+        #
+        # WHY THIS IS NOT DEAD CODE, stated as a measurement rather than a hope: all 9
+        # non-premium SKUs that supply ATP_ENTERPRISE through this helper today
+        # (ATP_ENTERPRISE and THREAT_INTELLIGENCE themselves, DEFENDER_SUITE_FLW,
+        # SPE_F5_SEC, SPE_F5_SECCOMP, IDENTITY_THREAT_PROTECTION,
+        # IDENTITY_THREAT_PROTECTION_FOR_EMS_E5, M365_DEFENDER_SUITE_BUSINESS,
+        # M365_SECURITY_COMPLIANCE_FOR_FLW) carry a price row, as do the Entra-side suppliers,
+        # so no seat on the SHIPPED price list releases a netting. The price list is DATA (PR
+        # #207: pricing one SKU moved real behaviour and blinded three tests), and an unpriced
+        # supplier falls OUTSIDE this card's claim -- neither in MonthlyCost nor in the stamp
+        # -- where it genuinely does survive the switch and this term decides the figure.
+        # Pinned synthetically for that reason, exactly as 260's own canonical fallback is.
+        $disabledPlans025 = if ($tenant -and $tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap -and
+                                $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
+        $claimedSkus025  = Get-PriorClaimedSkus -PriorResults $priorResults
+        $survivorPool025 = @($ctx.SkuList | Where-Object {
+            $_ -notin $claimedSkus025 -and $_ -notin $matchedPremium -and (Get-SkuMonthlyPrice $_) -le 0
+        })
+        $survivesMdo025 = Test-ComplianceTokenSurvives -SkuList $survivorPool025 -RemovedSku '' -Token 'ATP_ENTERPRISE' -SkuData $tenant.SkuData -DisabledPlans $disabledPlans025
+        $survivesCa025  = Test-ComplianceTokenSurvives -SkuList $survivorPool025 -RemovedSku '' -Token 'AAD_PREMIUM'    -SkuData $tenant.SkuData -DisabledPlans $disabledPlans025
+        $addMdo025 = $inMdoScope025 -and $srcBundlesMdo025 -and -not $survivesMdo025
+        $addCa025  = $inCaScope025  -and $srcBundlesCa025  -and -not $survivesCa025
+        # THE PRECAUTIONS (080's shape, owner decision of 2026-08-17 recorded at 260:210), one
+        # per leg, because each rests on a flag that reads FALSE FOR EVERY USER when its stage
+        # did not run: ctx.MdoCoverageNonBuiltIn when the MDO policy collection failed, and
+        # ctx.CaPolicies when the CA fetch did (BF-038 -- 255/260/200 all hedge on
+        # CaDataLoaded for exactly this reason). An unevaluated check is indistinguishable
+        # from a confirmed clear, so net the same add-on as a stated PRECAUTION instead of
+        # silently booking the gross delta. An absent key reads TRUE (020:195's back-compat
+        # idiom), so every pre-existing run and fixture stays byte-identical.
+        $mdoChecked025 = if ($tenant -and $tenant.ContainsKey('MdoCoverageChecked')) { [bool]$tenant.MdoCoverageChecked } else { $true }
+        $caLoaded025   = if ($tenant -and $tenant.ContainsKey('CaDataLoaded')) { [bool]$tenant.CaDataLoaded } else { $true }
+        $mdoPrecaution025 = ((-not $mdoChecked025) -and $srcBundlesMdo025 -and -not $survivesMdo025)
+        $caPrecaution025  = ((-not $caLoaded025)   -and $srcBundlesCa025  -and -not $survivesCa025)
+        # TWO helper calls, so the measured and precautionary amounts stay separable and can
+        # never STACK: the `-and -not $addX` terms make the second call's legs the complement
+        # of the first's, so the two amounts are disjoint and simply add. (260 keeps a
+        # measured-and-total pair instead; it has one precaution, this file has one per leg and
+        # needs each amount on its own to narrate the right basis.) Priced through the shared
+        # helper and never a local Get-SkuMonthlyPrice -- it owns the price AND the dependency
+        # label (RC5), which is how 255's historical wrong-product drift was closed.
+        $netMeasured025   = Get-ComplianceNettingAddon -AddCaLeg $addCa025 -AddMdoLeg $addMdo025
+        $netPrecaution025 = Get-ComplianceNettingAddon -AddCaLeg ($caPrecaution025 -and -not $addCa025) -AddMdoLeg ($mdoPrecaution025 -and -not $addMdo025)
+        $compAddon025     = $netMeasured025.MonthlyAddon + $netPrecaution025.MonthlyAddon
+        # Narration follows the amount ACTUALLY netted, never the branch alone (050's BF-102 /
+        # 080's BF-135 rule): an unpriced replacement row moves no money, and narrating a
+        # netting that changed no figure is the same class of false statement the netting
+        # exists to avoid. ONE sentence per basis, each capitalised -- both dashboards split
+        # prose into bullets on (?<=[.!?])\s+(?=[A-Z0-9]) -- and the only NEW fact either
+        # carries is what the switch removes and what replacing it costs. 020's retain card on
+        # the same row states the cause and the licences that satisfy it, and restating either
+        # was the D2 defect this file already paid for once.
+        #
+        # The dependency names come from the helper (DepParts, CA-then-MDO order). The
+        # precaution sentence names the CHECKS that did not run instead, which is a fact about
+        # this run's data rather than about a product -- the same split 260 makes.
+        $compNetNote025 = ""
+        if ($netMeasured025.MonthlyAddon -gt 0) {
+            $compPron025 = if ($netMeasured025.DepParts.Count -gt 1) { 'them' } else { 'it' }
+            $compNetNote025 += " Exchange Online Plan 2 does not include $($netMeasured025.DepParts -join ' and '), so replacing $compPron025 costs $([char]0x20AC)$($netMeasured025.MonthlyAddon.ToString('N2'))/mo, netted out of the figure below."
+        }
+        if ($netPrecaution025.MonthlyAddon -gt 0) {
+            $precChecks025 = [System.Collections.Generic.List[string]]::new()
+            if ($caPrecaution025  -and -not $addCa025)  { [void]$precChecks025.Add('Conditional Access policies') }
+            if ($mdoPrecaution025 -and -not $addMdo025) { [void]$precChecks025.Add('Defender for Office 365 coverage') }
+            $compNetNote025 += " $($precChecks025 -join ' and ') could not be evaluated this run, so the replacement cost ($([char]0x20AC)$($netPrecaution025.MonthlyAddon.ToString('N2'))/mo) is netted out as a precaution rather than on confirmed scope."
+        }
         $rec = [Recommendation]::new()
         if ($exo2Price -le 0) {
             # Get-SkuMonthlyPrice returns 0.00 for a SKU missing from M365SkuPricing.csv --
@@ -297,7 +448,12 @@
             $rec.Savings = 0
             $rec.Confidence = 'Review'
         } else {
-            $nhSavingsAnnual = [math]::Round(($ctx.MonthlyCost - $exo2Price) * 12, 2)
+            # The netted figure. [math]::Max with a typed [decimal] 0 keeps the decimal
+            # overload (020:184's note: a bare int 0 lets the .NET binder pick
+            # Math.Max(int, int) and truncate to a whole euro) and gives the netting a
+            # floor, so a replacement that costs more than the switch saves lands on the
+            # zero arm below with its own wording instead of a negative figure.
+            $nhSavingsAnnual = [math]::Max([decimal]0, [math]::Round(($ctx.MonthlyCost - $exo2Price - $compAddon025) * 12, 2))
             if ($nhSavingsAnnual -gt 0) {
                 # $nhMixedExcl025 renders HERE and only here: the two zero arms say their own
                 # thing ($nhSrcUnpriced025 covers the all-unpriced case), and rendering both
@@ -334,6 +490,33 @@
         if ($rec.Confidence -eq 'High' -and -not ((Test-ExoDataVerified -Tenant $tenant -Ctx $ctx) -or (Test-HoldQuestionAnswered -Ctx $ctx))) {
             $rec.Text += " Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold applies before downgrading."
             $rec.Confidence = 'Review'
+        }
+        # The compliance-netting sentences and their Confidence call live HERE, after the hold
+        # block above, for two reasons. (1) A demotion set before that block would fail its
+        # `-eq 'High'` test and silently swallow the hold hedge -- the note matters most on
+        # exactly the runs where a hold could not be read. (2) They render only beside a
+        # BOOKED figure: they say the replacement cost is netted out of the figure below, and
+        # on any zero arm there is no figure to net it out of. The zero arms keep their own
+        # wording, unchanged (the zero-fork voice rule: a card booking nothing must not carry
+        # a sentence that reads as though it booked something).
+        #
+        # CONFIDENCE IS A SPLIT, not the siblings' blanket demote, and the split follows this
+        # repo's own definition of the field. 080/190/255/260 demote when they net; each of
+        # those cards starts at Medium on a USAGE inference ("web/mobile-only", "no managed
+        # devices"), and 260's BF-140 pin states the principle precisely: a figure resting on
+        # an ASSUMED dependency is weaker evidence than one resting on an observed one.
+        #   * MEASURED legs -> High STAYS. Confidence is EVIDENCE STRENGTH (PR #129, where the
+        #     Copilot mailbox note deliberately did not demote: a note changes what to
+        #     conclude, not how well it is known). The evidence here is a licensing fact --
+        #     this is a shared mailbox holding a premium suite -- plus OBSERVED policy scope
+        #     and a disabled-plan-aware entitlement read. The netting makes the figure more
+        #     accurate; it weakens nothing. This file already reserves demotion for the one
+        #     genuinely unknown input it has, the unverifiable hold (BF-014 above).
+        #   * A PRECAUTIONARY leg -> Review. There the dependency is assumed rather than seen,
+        #     which is exactly 260's BF-140 case, and the card says so in its own sentence.
+        if ($rec.Savings -gt 0) {
+            $rec.Text += $compNetNote025
+            if ($netPrecaution025.MonthlyAddon -gt 0 -and $rec.Confidence -eq 'High') { $rec.Confidence = 'Review' }
         }
         # LAST, after every note -- see the $moneyLine025 comment above.
         $rec.Text += $moneyLine025
