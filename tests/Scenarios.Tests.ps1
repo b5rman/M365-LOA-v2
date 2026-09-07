@@ -72086,6 +72086,44 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                     $ctx.EmailSend = 20; $ctx.EmailReceive = 80; $ctx.EmailTotal = 100
                     $ctx.HasAnyActivity = $true
                 }
+                # ---- 2026-09-07: the guest MAILBOX FACTS that choose the replacement plan
+                # 125-GuestReview prices (Helpers' Get-MailboxReplacementPlan). Each is the
+                # 'guest' arm plus ONE fact on the base UserMailbox: a litigation hold, 60 GB of
+                # content, a bounded archive (the two-field read 130/205 use), an auto-expanding
+                # one, a size the mailbox-usage report never returned (null WITH the MailboxUsage
+                # token), and the B2B-invited guest -- with and without Conditional Access, since
+                # the mailbox leg is dropped for it while the CA leg is not. Until now the only
+                # hold / oversized guest mailboxes here were the SHARED ones, where 020 and 025
+                # fire too, so a plain guest mailbox with these facts was unreachable.
+                'guestMbxHold' {
+                    $ctx.IsGuest = $true; $ctx.UserType = 'Guest'; $ctx.IsGuestWithLicense = $true
+                    $ctx.IsLitigationHold = $true
+                }
+                'guestMbxBig' {
+                    $ctx.IsGuest = $true; $ctx.UserType = 'Guest'; $ctx.IsGuestWithLicense = $true
+                    $ctx.MailboxSizeMB = 60000
+                }
+                'guestMbxArchive' {
+                    $ctx.IsGuest = $true; $ctx.UserType = 'Guest'; $ctx.IsGuestWithLicense = $true
+                    $ctx.HasArchiveMailbox = $true; $ctx.ArchiveStatus = 'Active'
+                }
+                'guestMbxAutoExp' {
+                    $ctx.IsGuest = $true; $ctx.UserType = 'Guest'; $ctx.IsGuestWithLicense = $true
+                    $ctx.HasArchiveMailbox = $true; $ctx.ArchiveStatus = 'Active'; $ctx.AutoExpandingArchive = $true
+                }
+                'guestMbxSizeUnmeasured' {
+                    $ctx.IsGuest = $true; $ctx.UserType = 'Guest'; $ctx.IsGuestWithLicense = $true
+                    $ctx.MailboxSizeMB = $null; $ctx.MissingDataSources = @('MailboxUsage')
+                }
+                'guestMbxB2b' {
+                    $ctx.IsGuest = $true; $ctx.UserType = 'Guest'; $ctx.IsGuestWithLicense = $true
+                    $ctx.IsB2BInvitedGuest = $true; $ctx.ExternalUserState = 'Accepted'
+                }
+                'guestMbxCaB2b' {
+                    $ctx.IsGuest = $true; $ctx.UserType = 'Guest'; $ctx.IsGuestWithLicense = $true
+                    $ctx.IsB2BInvitedGuest = $true; $ctx.ExternalUserState = 'Accepted'
+                    $ctx.CaPolicies = 'Baseline MFA policy'
+                }
             }
             return $ctx
         }
@@ -72191,7 +72229,11 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             'guestSharedmbxBig', 'guestWebOnly',
             # 2026-09-06: the MEMBER oversized shared mailbox -- the seats the 230/200/232
             # stand-down arm table measured, without the guest axis on top.
-            'sharedmbxBig')
+            'sharedmbxBig',
+            # 2026-09-07: the guest mailbox facts that choose 125's replacement plan -- see the
+            # shape arms.
+            'guestMbxHold', 'guestMbxBig', 'guestMbxArchive', 'guestMbxAutoExp', 'guestMbxSizeUnmeasured',
+            'guestMbxB2b', 'guestMbxCaB2b')
         $recTotal = 0
         $offenders = [System.Collections.Generic.List[string]]::new()
         $grWholeCostBad = [System.Collections.Generic.List[string]]::new()
@@ -72209,7 +72251,9 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                           'guestEmailOnly', 'guestEmailOnlyCa', 'guestNoMbxCa',
                           'guestSharedmbxMdo', 'memberEmailOnly',
                           'guestSharedmbxBig', 'guestWebOnly',
-                          'sharedmbxBig')) { $newShapeBooked[$ns] = 0 }
+                          'sharedmbxBig',
+                          'guestMbxHold', 'guestMbxBig', 'guestMbxArchive', 'guestMbxAutoExp', 'guestMbxSizeUnmeasured',
+                          'guestMbxB2b', 'guestMbxCaB2b')) { $newShapeBooked[$ns] = 0 }
         # And the same, per STACK, for the a-la-carte trio this round admitted: a stack that
         # books nothing anywhere would extend the sweep's reach by nothing, and the BUNDLE
         # entry in $ssmKnownDowngradeTags below would then be dead classification. The BUNDLE

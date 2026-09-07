@@ -791,6 +791,12 @@ function Format-SeatSweepMarkdown {
     $o.Add("- Compared $($Diff.seatsCompared) common seats: $($Diff.seatsEqual) identical, $($Diff.seatsDiffering) differing; $(@($Diff.seatsOnlyInBaseline).Count) only in the baseline, $(@($Diff.seatsOnlyInCandidate).Count) only in the candidate")
     $o.Add("- Row savings total: $((& $money $Diff.rows.baselineTotal)) -> $((& $money $Diff.rows.candidateTotal)); compliance cost total: $((& $money $Diff.rows.complianceBaselineTotal)) -> $((& $money $Diff.rows.complianceCandidateTotal)); AnnualCost total: $((& $money $Diff.rows.annualBaselineTotal)) -> $((& $money $Diff.rows.annualCandidateTotal))")
     $o.Add("- Compared at $($m.comparedUtc), money tolerance $(([decimal]$m.tolerance).ToString('0.###', $script:SweepInvariant)) EUR")
+    # A trait key a tree's [UserContext] does not declare was skipped by that tree's worker
+    # (grid.unsupportedTraitKeys in the run JSON; the seat kept the class default there).
+    foreach ($side in @(@{ Name = 'baseline'; Meta = $m.baseline }, @{ Name = 'candidate'; Meta = $m.candidate })) {
+        $skipped = @(Get-SweepProp (Get-SweepProp $side.Meta 'grid' $null) 'unsupportedTraitKeys' @())
+        if ($skipped.Count -gt 0) { $o.Add("- NOTE: the $($side.Name) tree's [UserContext] does not declare $($skipped -join ', ') -- those trait keys were skipped there and the property kept its class default") }
+    }
     $o.Add('')
     $inv = $Diff.invariants
     $o.Add("## Verdict: **$($inv.verdict)**")

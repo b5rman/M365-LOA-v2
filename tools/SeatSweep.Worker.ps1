@@ -143,6 +143,14 @@ function New-SweepTenant {
     return $t
 }
 
+# Trait keys naming a [UserContext] property THIS tree's class does not declare. A grid is
+# written for the current class, and a baseline tree may predate a field (the b2bInvited
+# trait's IsB2BInvitedGuest against v0.9.220): the property is left at its class default
+# there -- the seat as that tree knew it -- and the key is recorded in the run JSON and
+# printed, never thrown (a throw would abort the whole baseline run) and never silent (the
+# orchestrator and the markdown name it). A misspelled key cannot hide behind this on the
+# candidate side: tests/SeatSweep.Tests.ps1 pins every trait key against the current class.
+$unsupportedTraitKeys = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 function New-SweepContext {
     param([string[]]$Skus, [string]$Shape)
     $ctx = [UserContext]::new()
@@ -155,6 +163,7 @@ function New-SweepContext {
             if ($k -eq '_DropTokens') { foreach ($tok in @($bag[$k])) { $drop.Add([string]$tok) } }
             elseif ($k -eq '_MacActivation') { $mac = [bool]$bag[$k] }
             elseif ($k.StartsWith('_')) { throw "Unknown worker op '$k' in trait '$traitName'" }
+            elseif ($null -eq $ctx.PSObject.Properties[$k]) { [void]$unsupportedTraitKeys.Add("$traitName.$k") }
             else { $ctx.$k = $bag[$k] }
         }
     }
@@ -254,6 +263,7 @@ $run = [ordered]@{
     grid = [ordered]@{
         path = $GridPath; families = $families; pstn = $pstnStates; shapes = $shapes.Count; stacks = $stacks.Count; seats = $seats.Count
         filtered = (($filterFamilies.Count + $filterPstn.Count + $filterShapes.Count + $filterStacks.Count) -gt 0)
+        unsupportedTraitKeys = @(@($unsupportedTraitKeys) | Sort-Object)
     }
     scenarios = $scenarioInfo.ToArray()
     files = $files
@@ -261,4 +271,5 @@ $run = [ordered]@{
 }
 $json = $run | ConvertTo-Json -Depth 8 -Compress
 [System.IO.File]::WriteAllText($OutPath, $json, $utf8NoBom)
+if ($unsupportedTraitKeys.Count -gt 0) { Write-Host "[$Label] trait keys this tree's [UserContext] does not declare, skipped (property left at its class default): $((@($unsupportedTraitKeys) | Sort-Object) -join ', ')" }
 Write-Host "[$Label] wrote $($seats.Count) seats to $OutPath in $([math]::Round($stopwatch.Elapsed.TotalSeconds, 1)) s (scenario errors: $(Get-ScenarioErrorTotal))"

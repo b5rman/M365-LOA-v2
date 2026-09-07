@@ -13,13 +13,25 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 19,600 seats
-# (50 shapes x 98 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the three
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 22,344 seats
+# (57 shapes x 98 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the three
 # nonGuestSharedMbx* shapes, six add-on stacks, two unpriced-suite stacks, the priced Teams
 # Phone twin and the mixed priced/unpriced premium stack; 2026-09-07 added the two
-# P2-bundling-suite + standalone P2 + Governance stacks. Every seat is
+# P2-bundling-suite + standalone P2 + Governance stacks, and the seven guest MAILBOX-FACT
+# shapes (hold, oversized, bounded archive, auto-expanding archive, unmeasured size, and the
+# B2B-invited guest with and without Conditional Access) so the replacement mailbox plan
+# 125-GuestReview prices is exercised on every fact that chooses it. Every seat is
 # synthetic and lives at contoso.com. Extend it by adding a trait, a shape or a stack, and
 # update the total above; nothing here is read by the audit itself.
+#
+# A TRAIT KEY THE SWEPT TREE'S CLASS DOES NOT DECLARE IS SKIPPED THERE, not fatal: the
+# worker leaves the property at its class default, records the key under the run's
+# grid.unsupportedTraitKeys, and the orchestrator prints it. That is what lets a grid built
+# for a [UserContext] field this release adds be swept against a baseline that predates the
+# field (the b2bInvited trait against v0.9.220) -- the baseline seat is then the same seat
+# without the fact, which is exactly what the baseline knew. tests/SeatSweep.Tests.ps1's
+# structure pins still require every key to be a property of the CURRENT class, so a typo
+# cannot hide behind the skip.
 #
 # RemovalTags mirrors the same-seat matrix guard's typed $ssmRemovalTags in
 # tests/Scenarios.Tests.ps1 -- the guard is the policy holder, and tests/SeatSweep.Tests.ps1
@@ -98,6 +110,17 @@
         sharedMbx = @{ IsSharedMailbox = $true; MailboxType = 'SharedMailbox'; LastSignIn = ''; DaysSinceSignIn = ''; EmailReceive = 300; EmailTotal = 300; HasAnyActivity = $true }
         hold      = @{ IsLitigationHold = $true }
         bigMbx    = @{ MailboxSizeMB = 60000 }
+        # 2026-09-07, the mailbox facts that choose a replacement plan (Helpers'
+        # Get-MailboxReplacementPlan): a bounded archive read the two-field way 130/205
+        # read it, an auto-expanding one on top of it, and a size the mailbox-usage report
+        # never returned (null WITH the MailboxUsage token -- the RC2 unmeasured state;
+        # null WITHOUT the token is measured-absent and is not a trait here).
+        archive        = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active' }
+        autoExp        = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; AutoExpandingArchive = $true }
+        sizeUnmeasured = @{ MailboxSizeMB = $null; MissingDataSources = @('MailboxUsage') }
+        # A guest INVITED from another organisation (Graph creationType = 'Invitation'): its
+        # mailbox is unusable by construction, so 125 prices no replacement mailbox plan.
+        b2bInvited     = @{ IsB2BInvitedGuest = $true; ExternalUserState = 'Accepted' }
         room      = @{ IsRoomOrEquipment = $true; MailboxType = 'RoomMailbox'; LastSignIn = ''; DaysSinceSignIn = '' }
         dropP1    = @{ _DropTokens = @('AAD_PREMIUM', 'AAD_PREMIUM_P2') }
         dropMdo   = @{ _DropTokens = @('ATP_ENTERPRISE') }
@@ -151,6 +174,20 @@
         gNoMbxMdoDisMdo    = @('guest', 'noMbx', 'mdo', 'dropMdo')
         gMbxCaDisP1        = @('guest', 'ca', 'dropP1')
         gNoMbxCaMdo2       = @('guest', 'noMbx', 'ca', 'mdo', 'od5g')
+        # 2026-09-07: the guest MAILBOX facts on a MEMBER-style guest. Until now the only
+        # hold / oversized guest mailboxes on the grid were the SHARED ones (gSharedMbxHold /
+        # gSharedMbxBig), where 020 and 025 also fire, so the replacement plan 125 prices on a
+        # plain guest mailbox with a hold, an archive, 45 GB+ of content or an unmeasured
+        # size was unreachable here.
+        gMbxHold           = @('guest', 'hold')
+        gMbxBig            = @('guest', 'bigMbx')
+        gMbxArchive        = @('guest', 'archive')
+        gMbxAutoExp        = @('guest', 'autoExp')
+        gMbxSizeUnmeasured = @('guest', 'sizeUnmeasured')
+        # The B2B-invited guest, with and without Conditional Access in scope: the mailbox
+        # leg is dropped, the CA leg is not.
+        gMbxB2b            = @('guest', 'b2bInvited')
+        gMbxCaB2b          = @('guest', 'ca', 'b2bInvited')
         nonGuestActive     = @('active')
         nonGuestEmailOnly  = @('emailOnly')
         nonGuestMac        = @('active', 'mac')
