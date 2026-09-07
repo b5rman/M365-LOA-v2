@@ -48,6 +48,19 @@
         $hasCA = ($ctx.MatchedScopedCaPolicy -or ($ctx.CaPolicies -and $ctx.CaPolicies -ne ''))
         $hasMDO = $ctx.MdoCoverageNonBuiltIn
         $hasMailbox = ($ctx.MailboxType -and $ctx.MailboxType -ne '' -and $ctx.MailboxType -ne 'None')
+        # B2B-INVITED GUEST (2026-09-07, owner question 3 of the Exchange-leg plan, resolved on
+        # Learn's "Common considerations for multitenant user management"): an account invited
+        # from another organisation (Graph creationType = 'Invitation') can be assigned an
+        # Exchange Online licence but cannot be issued a token for Exchange Online, so the
+        # mailbox that licence provisions is unusable by construction -- there is nobody to
+        # replace it for. For such a guest the mailbox leg is DROPPED (not re-priced) on both
+        # views below, the CA / MDO legs are untouched (they follow the account's sign-in and
+        # mail-flow scope, not the mailbox's usability), and the card states the fact in one
+        # sentence. An INTERNAL guest -- credentials in this tenant, or a member converted to
+        # Guest -- keeps the leg and the decision table. The flag fails to INTERNAL when the
+        # directory property was not collected (UserContext.psm1): the dearer replacement is
+        # the conservative direction for a removal claim.
+        $guestB2bInvited125 = [bool]$ctx.IsB2BInvitedGuest
 
         # Capability flags for the WORDING of the two policy notes below, and nothing else. The
         # alt-stack math no longer keys on them: since PR #255 a replacement leg is priced where
@@ -522,7 +535,15 @@
             # WHOLE paid stack: a capability nothing on the seat supplies is not a replacement
             # question at all -- it is the licensing-compliance lane's -- so it raises no leg here
             # and cannot make the seat a swap.
-            $wholeViewExchangeLeg125 = $hasMailbox -and $wholeStackMayGrantMailbox125
+            $wholeViewExchangeLeg125 = $hasMailbox -and $wholeStackMayGrantMailbox125 -and -not $guestB2bInvited125
+            # The B2B sentence exists exactly where the leg WOULD have been priced but for the
+            # invitation: a mailbox, on a stack that may license it, held by an invited guest.
+            # Spliced into every arm the dependency block renders (the swap and increment
+            # cards through $guestExoReasonSentence125 below, the covered-outright and
+            # Savings-0 arms directly), never onto a seat whose stack is a determined 'No'.
+            $guestB2bMailboxSentence125 = if ($hasMailbox -and $wholeStackMayGrantMailbox125 -and $guestB2bInvited125) {
+                "A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, so the mailbox this license provisions serves no one. "
+            } else { "" }
             $wholeViewCaLeg125       = $hasCA -and -not $b2bGuestsCovered -and $guestWholeSuppliesP1125
             $wholeViewMdoLeg125      = $hasMDO -and $guestWholeSuppliesMdo125
             $wholeViewLegs125 = 0
@@ -557,11 +578,34 @@
                 [void]$guestWholeLegNames125.Add('MDO P1')
                 if ($_wlMdo -le 0) { $guestWholeLegsPriced125 = $false }
             }
+            # THE MAILBOX LEG PRICES THE PLAN THE MAILBOX NEEDS (2026-09-07, Q5 of the
+            # Exchange-leg plan). Both sites -- this whole view and the residual view below --
+            # go through Helpers' Get-MailboxReplacementPlan: the replaced TIER (Kiosk for a
+            # Microsoft 365 F3 / Office 365 F3 / standalone Kiosk mailbox, Plan 1 or Plan 2 for
+            # the rest) and the mailbox FACTS (a litigation hold, an auto-expanding archive,
+            # 45 GB or more of content, an unmeasured size -> Plan 2; a bounded archive keeps
+            # Plan 1 off Kiosk) decide the plan, and the card names the fact that chose it.
+            # Until then every mailbox was replaced at Plan 1: a Kiosk-tier mailbox at twice
+            # what hosts it, and a hold-bound or 60 GB mailbox at a plan that cannot host it
+            # (the whole route overstated by 40.80 on every such seat -- which, beside 025's
+            # claim on an oversized guest shared mailbox, was exactly the 40.80 this card
+            # booked as its increment). Never a bare 'EXCHANGESTANDARD' here again: a source
+            # pin bans the literal from this file's code lines.
+            #
+            # The tier is read over the handed-back licences Get-SkuMailboxGrant answers 'Yes'
+            # for -- an 'Unknown' spelling keeps the leg (the rule above) but says nothing about
+            # the tier, so it falls to the helper's Plan 1 status quo. The hold-unverified
+            # switch is the invariant the plan names: MailboxType is EXO-sourced, so a leg on an
+            # unverified hold is not a production shape, and if it ever is, the safe cell is
+            # Plan 2 rather than Plan 1.
+            $guestWholeExoLeg125 = $null
             if ($wholeViewExchangeLeg125) {
-                $_wlExo = Get-SkuMonthlyPrice 'EXCHANGESTANDARD'
+                $_wlGrant = @($guestPaidStack125 | Where-Object { (Get-SkuMailboxGrant -Sku $_ -SkuData $guestSkuData125) -eq 'Yes' })
+                $guestWholeExoLeg125 = Get-MailboxReplacementPlan -Ctx $ctx -Skus $_wlGrant -SkuData $guestSkuData125 -HoldUnverified:(-not $guestExoMeasured)
+                $_wlExo = Get-SkuMonthlyPrice $guestWholeExoLeg125.Sku
                 $guestWholeLegMonthly125 += $_wlExo
-                [void]$guestWholeLegParts125.Add("Exchange Online Plan 1 ($E$($_wlExo.ToString('N2'))/mo)")
-                [void]$guestWholeLegNames125.Add('Exchange Online Plan 1')
+                [void]$guestWholeLegParts125.Add("$($guestWholeExoLeg125.Name) ($E$($_wlExo.ToString('N2'))/mo)")
+                [void]$guestWholeLegNames125.Add($guestWholeExoLeg125.Name)
                 if ($_wlExo -le 0) { $guestWholeLegsPriced125 = $false }
             }
             $guestWholeLegAnnual125 = [math]::Round($guestWholeLegMonthly125 * 12, 2)
@@ -661,11 +705,18 @@
             # alternative stack telling the same story: without it, a seat whose entire paid stack is
             # a determined 'No' could still price a replacement mailbox plan while the arm selection
             # above had already concluded the account has no Exchange dependency to replace.
-            if ($hasMailbox -and $wholeStackMayGrantMailbox125 -and $replacedMayGrantMailbox125) {
-                $exoPrice = Get-SkuMonthlyPrice "EXCHANGESTANDARD"
+            # The residual view's own tier: read over the licences THIS card hands back, so a
+            # claimed Plan 2 suite beside a residual Kiosk plan prices the Kiosk here while the
+            # whole view above priced the suite's tier. Dropped, like the whole view's, for a
+            # B2B-invited guest.
+            $guestResidualExoLeg125 = $null
+            if ($hasMailbox -and $wholeStackMayGrantMailbox125 -and $replacedMayGrantMailbox125 -and -not $guestB2bInvited125) {
+                $_rlGrant = @($replacedPaidSkus125 | Where-Object { (Get-SkuMailboxGrant -Sku $_ -SkuData $guestSkuData125) -eq 'Yes' })
+                $guestResidualExoLeg125 = Get-MailboxReplacementPlan -Ctx $ctx -Skus $_rlGrant -SkuData $guestSkuData125 -HoldUnverified:(-not $guestExoMeasured)
+                $exoPrice = Get-SkuMonthlyPrice $guestResidualExoLeg125.Sku
                 $altMonthly += $exoPrice
-                [void]$altParts.Add("Exchange Online Plan 1 ($E$($exoPrice.ToString('N2'))/mo)")
-                if ($exoPrice -le 0) { [void]$unpricedLegs.Add('Exchange Online Plan 1') }
+                [void]$altParts.Add("$($guestResidualExoLeg125.Name) ($E$($exoPrice.ToString('N2'))/mo)")
+                if ($exoPrice -le 0) { [void]$unpricedLegs.Add($guestResidualExoLeg125.Name) }
             }
 
             $altAnnual = [math]::Round($altMonthly * 12, 2)
@@ -719,6 +770,16 @@
             # relying on an arm seventy lines away staying where it is.
             if ($unpricedLegs.Count -gt 0) { $guestResidualRoute125 = [decimal]0 }
             $guestResidualRouteWins125 = ($guestResidualRoute125 -gt $guestWholeRouteValue125)
+            # THE MAILBOX FACT SENTENCE, decided once the winning route is known: the Reason of
+            # the leg the card SHOWS (the whole view's when the whole route wins, the residual's
+            # otherwise), or the B2B sentence where no leg was priced for that reason. Spliced
+            # right after the route sentence on the two dependency cards; empty on a Plan 1 leg
+            # (the plan the card always named) and on the Savings-0 arms, whose own sentences
+            # name the plan.
+            $_exoLegShown125 = if ($guestResidualRouteWins125) { $guestResidualExoLeg125 } else { $guestWholeExoLeg125 }
+            $guestExoReasonSentence125 = if ($guestB2bMailboxSentence125) { $guestB2bMailboxSentence125 }
+                                         elseif ($null -ne $_exoLegShown125 -and $_exoLegShown125.Reason) { "$($_exoLegShown125.Reason) " }
+                                         else { "" }
             $guestBestRoute125 = [math]::Max($guestWholeRouteValue125, $guestResidualRoute125)
             $nettedSavings = [math]::Round([math]::Max([decimal]0, $guestBestRoute125 - $guestPriorBooked125), 2)
             # Disclosure fires on the netting having actually bitten, not on the mere presence of a
@@ -866,7 +927,7 @@
                     $altStack = $altParts -join ' + '
                     $rec.Text = "External/guest user holding a paid license ($E$($currentMonthly.ToString('N2'))/mo, $E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                         "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
-                        "To maintain policy compliance at lower cost, review whether replacing with: $altStack = $E$($altMonthly.ToString('N2'))/mo ($E$($altAnnual.ToString('N2'))/yr) is appropriate. " +
+                        "To maintain policy compliance at lower cost, review whether replacing with: $altStack = $E$($altMonthly.ToString('N2'))/mo ($E$($altAnnual.ToString('N2'))/yr) is appropriate. " + $guestExoReasonSentence125 +
                         "$guestLaneSplitSentence125" +
                         "Potential savings: $E$($nettedSavings.ToString('N2'))/yr.$guestNettedNote " +
                         "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and may require the current license." + $guestDepUnmeasuredNote + $guestSwapOdNote125
@@ -909,7 +970,7 @@
                     }
                     $rec.Text = "External/guest user holding a paid license ($E$($currentMonthly.ToString('N2'))/mo, $E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                         "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
-                        "$guestIncRouteSentence125 " +
+                        "$guestIncRouteSentence125 " + $guestExoReasonSentence125 +
                         "$guestLaneSplitSentence125" +
                         "Potential savings: $E$($nettedSavings.ToString('N2'))/yr.$guestNettedNote " +
                         "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and may require the current license." + $guestDepUnmeasuredNote + $guestSwapOdNote125
@@ -998,12 +1059,17 @@
 
                 $guestCoveredSentence125 = if ($guestCoveredParts125.Count -gt 0) {
                     ($guestCoveredParts125 -join ' ') + ' '
+                } elseif ($guestB2bMailboxSentence125 -and -not ($hasCA -or $hasMDO)) {
+                    # A B2B-invited guest whose only dependency is the unusable mailbox: there are
+                    # no policy dependencies for the generic sentence to call covered, so the B2B
+                    # sentence above carries the reason and this carries the action.
+                    "Review whether the license can be removed. "
                 } else {
                     "The detected policy dependencies appear to be covered without this license (B2B coverage or existing entitlements) -- review whether the license can be removed. "
                 }
                 $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                     "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
-                    $guestCoveredSentence125 +
+                    $guestB2bMailboxSentence125 + $guestCoveredSentence125 +
                     "Potential savings: $E$($savings.ToString('N2'))/yr. " +
                     "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and may require the current license." + $guestDepUnmeasuredNote + $guestDataAtRiskNote
                 $rec.Savings = $savings
@@ -1087,7 +1153,7 @@
                         "The only replacement this assessment can price -- $($altParts -join ' + ') at $E$($altMonthly.ToString('N2'))/mo ($E$($altAnnual.ToString('N2'))/yr) -- costs more than the license itself, so no saving is put forward."
                     } else {
                         "A lower-cost alternative may exist for the required policy coverage."
-                    }) + $guestDepUnmeasuredNote
+                    }) + $(if ($guestB2bMailboxSentence125) { ' ' + $guestB2bMailboxSentence125.TrimEnd() } else { '' }) + $guestDepUnmeasuredNote
                 $rec.Savings = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier = 2

@@ -70563,11 +70563,19 @@ Describe 'Same-seat stand-down 2026-09-06 -- 025s whole-account downgrade silenc
         $gClaim[0].Savings | Should -Be ([decimal]701.88)
         $gGuest = @($gRecs | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
         $gGuest.Count | Should -Be 1
-        $gGuest[0].Savings | Should -Be ([decimal]40.80) -Because 'the guest increment over 025s claim, unchanged by this stand-down'
+        # REBASELINED 2026-09-07 (the Exchange-leg release): the guest increment beside 025's
+        # claim was 40.80 -- exactly the Plan 1 / Plan 2 gap, because 125 priced its mailbox
+        # leg at Plan 1 on a 60 GB mailbox that Plan 1 cannot host while 025 priced Plan 2.
+        # The leg now follows the mailbox (row 3 of Get-MailboxReplacementPlan: 45 GB and
+        # above -> Plan 2), both routes subtract the same 82.80, and the increment is 0 by
+        # construction; the card names both figures instead of booking the gap.
+        $gGuest[0].Savings | Should -Be ([decimal]0) -Because 'the whole-account route (784.68 - 82.80 = 701.88) is exactly what 025 already put forward'
+        $gGuest[0].Text | Should -Match 'replacing it with Exchange Online Plan 2' -Because 'the route names the plan the 60 GB mailbox needs'
+        $gGuest[0].Text | Should -Match '701[.,]88.*701[.,]88' -Because 'the increment-zero sentence names both figures'
         $gRow = Build-UserRow -Context $guest -Recommendations $gRecs `
                     -PrimaryCategory (Get-PrimaryCategory -Results $gRecs) -SkuInventoryData $nhpInv
-        [decimal]$gRow.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]742.68) `
-            -Because 'derived 701.88 + 40.80 -- and on master this row read 784.68, capped at the account cost because the three slices came to 794.88'
+        [decimal]$gRow.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]701.88) `
+            -Because 'the row is the downgrade route alone -- it read 742.68 (701.88 + the 40.80 gap) before the leg followed the mailbox, and 784.68 on master before the 230/200/232 stand-down'
         [decimal]$gRow.'Estimated Annual Savings (EUR)' | Should -BeLessOrEqual $guest.AnnualCost
     }
 
@@ -71572,38 +71580,33 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             # cards sum to the route and no euro is served twice. Both are pre-125 producers,
             # so clause (a) also requires the disclosure sentence on the guest card.
             #
-            # 025-NonHumanPremium (Priority 25) on a guest shared mailbox too big for 020 to
-            # remove -- 020 keeps the licence at 0, so 125 does not stand down -- and
             # 081-BusinessToFrontline (Priority 81) on a web-only guest holding Office 365 E1 or
-            # Business Basic. Measured on the 16,168-seat sweep: 136 seats and 24.
-            'GUEST_REVIEW -> NON_HUMAN_PREMIUM'         # 025, Priority 25
+            # Business Basic. Measured on the 16,168-seat sweep: 24 seats.
             'GUEST_REVIEW -> FRONTLINE_DOWNGRADE'       # 081, Priority 81
-            # And one PRE-EXISTING pair the same shape reaches, reproduced byte-identically on
-            # master (Exchange Online Plan 2 plus a Visio licence on an oversized guest shared
-            # mailbox: 026 books 156.00 and the guest card 40.80, on a 238.80 stack, before and
-            # after this change). 026-NonHumanAddon runs at Priority 26 and stamps the add-on it
-            # claims, so the guest figure nets it exactly like 095's -- the row is 196.80 either
-            # way, which is the whole-account route. No shape in this guard reached 025's or
-            # 026's population before, which is why the entry is new rather than the pair.
-            'GUEST_REVIEW -> NON_HUMAN_ADDON'           # 026, Priority 26
-            # 2026-09-06: the SAME PAIR as 'GUEST_REVIEW -> NON_HUMAN_PREMIUM' above, claim
-            # side reversed, because 025-NonHumanPremium joined $ssmRemovalTags in this round
-            # (its figure is the whole priced stack less Exchange Online Plan 2, and it stamps
-            # every priced licence on the seat). The seat is the same one: an oversized shared
-            # mailbox 020 will not remove, held by a guest.
-            #
-            # Safe for the increment model's own reason (PR #261): 125-GuestReview runs at
-            # Priority 125, AFTER 025, and nets 025's stamp out of its own figure -- so the
-            # guest card books only the residual over 025's claim and the two cards sum to the
-            # whole-account route rather than serving one euro twice.
-            #
-            # NOTE the asymmetry, so it is not mistaken for an oversight: $ssmIsAllowedPair
-            # runs its clause-(a) disclosure check only when the CLAIM tag is GUEST_REVIEW, so
-            # for a NON_HUMAN_PREMIUM claim it returns true on key membership alone. The
-            # netting is still asserted -- by the GUEST_REVIEW-side entry above, which the
-            # same seat produces on the same sweep pass and which does carry clause (a). This
-            # entry only excuses the mirror ordering.
-            'NON_HUMAN_PREMIUM -> GUEST_REVIEW'         # 025 P25 beside 125 P125
+            # RETIRED 2026-09-07 (the Exchange-leg release), and listed in $ssmRetiredAllow
+            # below so they cannot quietly return:
+            #   'GUEST_REVIEW -> NON_HUMAN_PREMIUM'  (025, Priority 25)
+            #   'NON_HUMAN_PREMIUM -> GUEST_REVIEW'  (the same pair, claim side reversed)
+            #   'GUEST_REVIEW -> NON_HUMAN_ADDON'    (026, Priority 26)
+            # All three lived on ONE seat class: an oversized (or hold-bound) guest shared
+            # mailbox 020 will not remove, where 025 books the whole account less Exchange
+            # Online Plan 2 and the guest card booked 40.80 beside it -- exactly the Plan 1 /
+            # Plan 2 gap, because 125 priced its mailbox leg at Plan 1 while 025 priced Plan 2.
+            # Since the leg follows the mailbox (a hold, an auto-expanding archive, 45 GB+ or an
+            # unmeasured size -> Plan 2) both routes subtract the same Plan 2 and the increment
+            # is 0 BY CONSTRUCTION on every such seat; the 026 pair was the same 40.80 beside
+            # 026's 156.00 on a 238.80 stack (honest 238.80 - 82.80 = 156.00 = 026's own claim).
+            # The pairs are gone because the double count is gone -- the guard's own coverage
+            # It reported all three as unobservable on the reduced matrix -- so they are
+            # retired rather than kept alive with a shape.
+        )
+        # Keys that have LEFT the allow-list stay out: an allow key is permission, and a
+        # retired one returning without an owner decision would launder the very pair its
+        # retirement proved closed. Pinned by the policy It below.
+        $script:ssmRetiredAllow = @(
+            'GUEST_REVIEW -> NON_HUMAN_PREMIUM',
+            'NON_HUMAN_PREMIUM -> GUEST_REVIEW',
+            'GUEST_REVIEW -> NON_HUMAN_ADDON'
         )
         # R4: clause (a) asks "did the co-fired producer run BEFORE 125", and the REC's own
         # Priority is the wrong place to read that -- this repo mutates it for display
@@ -72582,6 +72585,13 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         ($grWholeCostBad -join "`n") | Should -BeNullOrEmpty `
             -Because 'a Tier-1 guest card that books less than the account is not the whole-account arm, and the Tier-1 excusal in $ssmIsAllowedPair must not cover it'
         ($offenders -join "`n") | Should -BeNullOrEmpty -Because 'a removal claim beside any other booked card on one seat is two incompatible actions for one licence, unless the two name disjoint licences'
+    }
+
+    It 'POLICY: a retired allow key never returns (2026-09-07 -- the three pairs the Exchange leg closed)' {
+        @($script:ssmRetiredAllow).Count | Should -Be 3 -Because 'an empty retired list guards nothing'
+        foreach ($k in $script:ssmRetiredAllow) {
+            $script:ssmAllow | Should -Not -Contain $k -Because "'$k' was retired when the guest mailbox leg started pricing the plan the mailbox needs; re-admitting it needs an owner decision and an edit of `$ssmRetiredAllow, not a new allow-list line"
+        }
     }
 
     It 'POLICY, clause (b): disjoint per-SKU claims are allowed, overlapping ones are not' {
@@ -76802,12 +76812,13 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             # compliance lane's. Round 7 deducted it too and the pair out-priced the licence, so
             # the card booked nothing; now it books 61.92.
             #
-            # NAMED RESIDUAL: 61.92 is below the 83.16 Windows reclaim this card stands down.
-            # Both routes are real -- remove the pair and buy a mailbox plan, or remove the
-            # Windows licence alone -- and the report books the smaller. The Exchange leg always
-            # prices Plan 1 (42.00) even where the mailbox it replaces was a Kiosk plan (20.76),
-            # which is what puts this shape below the alternative; that is a separate question
-            # from the one this round settled and is filed rather than fixed here.
+            # REBASELINED 2026-09-07 (the Exchange-leg release). This It used to file the
+            # question it now answers: the leg priced Plan 1 (42.00) even where the mailbox it
+            # replaced was a Kiosk plan (20.76), which booked 61.92 here and put the shape below
+            # the 83.16 Windows reclaim this card stands down. The leg now follows the mailbox
+            # (Get-MailboxReplacementPlan row 6: a Kiosk-tier mailbox under 1843 MB with no
+            # archive is replaced at Kiosk), so the route is 103.92 - 20.76 = 83.16 -- the same
+            # figure as the Windows reclaim it replaces, and the card says why.
             $ctx = New-R5Ctx -Skus ([string[]]@('EXCHANGEDESKLESS', 'WIN10_PRO_ENT_SUB')) -Ca
             $ctx.AnnualCost | Should -Be ([decimal]103.92)
             (Get-SkuMailboxGrant -Sku 'EXCHANGEDESKLESS' -SkuData $script:minimalSkuData) | Should -BeExactly 'Yes'
@@ -76816,9 +76827,14 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g = Get-R5Guest (Invoke-Scenarios -Scenarios @($script:r5s125) -Context $ctx -TenantContext (New-R5Tenant))
             $g.Count | Should -Be 1
             $g[0].Tier | Should -Be 2
-            $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:r5Exo, 2))
-            $g[0].Savings | Should -Be ([decimal]61.92)
-            $g[0].Text | Should -Match 'Exchange Online Plan 1'
+            $r5Kiosk = [math]::Round([decimal](Get-SkuMonthlyPrice -Sku 'EXCHANGEDESKLESS') * 12, 2)
+            $r5Kiosk | Should -Be ([decimal]20.76) -Because 'non-vacuity: the Kiosk price the leg now reads'
+            $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $r5Kiosk, 2))
+            $g[0].Savings | Should -Be ([decimal]83.16)
+            [math]::Round($ctx.AnnualCost - $script:r5Exo, 2) | Should -Be ([decimal]61.92) -Because 'derivation control: the Plan 1 leg is what used to book here'
+            $g[0].Text | Should -Match 'Exchange Online Kiosk \('
+            $g[0].Text | Should -Match 'Exchange Online Kiosk is priced because the mailbox handed back is Kiosk-tier'
+            $g[0].Text | Should -Not -Match 'Exchange Online Plan 1'
             $g[0].Text | Should -Not -Match 'Entra ID P1 \('
         }
 
@@ -77523,5 +77539,363 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g2[0].Text | Should -Match 'IMPORTANT: this account holds OneDrive data \(4\.9 GB\)'
         }
     }
+    }
+}
+
+Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)' {
+    <#
+    Plan: docs/superpowers/plans/2026-09-06-125-exchange-leg-and-265-defer.md, Part A. The
+    guest card priced Exchange Online Plan 1 for every mailbox its licences supplied. Both leg
+    sites now go through Helpers' Get-MailboxReplacementPlan (the tier of the licences handed
+    back plus the mailbox facts), a B2B-invited guest gets no mailbox leg at all, and the card
+    names the plan and the fact that chose it. Every seat here is the seat grid's own shape run
+    through the FULL scenario set (090 claims the suite on the Teams-entitled shapes, 020 / 025
+    fire on the shared ones), so the figures are the ones the sweep reports. Every figure is
+    derived from the live price list beside the literal it pins.
+    #>
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        $script:q5s125 = $script:allScenarios | Where-Object { $_._SourceFile -like '*125-GuestReview.ps1' }
+        $script:q5s125 | Should -Not -BeNullOrEmpty
+
+        # The grid's Base plus the 'guest' trait, as the worker builds it: a UserMailbox of
+        # 1500 MB, Teams and Exchange entitled, a sign-in ten days ago, no activity. One switch
+        # per fact.
+        function script:New-Q5Ctx {
+            param([string[]]$Skus, [switch]$Ca, [switch]$Shared, [switch]$Hold, [switch]$B2b,
+                  $SizeMB = 1500, [string[]]$Missing = @(), [switch]$Archive, [switch]$AutoExp)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = [string[]]$Skus
+            [decimal]$m = 0
+            foreach ($s in $ctx.SkuList) { $m += [decimal](Get-SkuMonthlyPrice -Sku $s) }
+            $ctx.MonthlyCost = [math]::Round($m, 2); $ctx.AnnualCost = [math]::Round($m * 12, 2)
+            $ctx.LicenseFriendly = ($ctx.SkuList -join '+')
+            $ctx = Set-CtxEffectiveFromRows -Ctx $ctx
+            $ctx.Capabilities = Merge-UserCapabilities -SkuList $ctx.SkuList
+            $ctx.IsGuest = $true; $ctx.UserType = 'Guest'; $ctx.IsGuestWithLicense = $true
+            $ctx.MailboxType = 'UserMailbox'; $ctx.MailboxLocation = 'Cloud'; $ctx.MailboxSizeMB = $SizeMB
+            $ctx.MissingDataSources = [string[]]$Missing
+            $ctx.HasExchangeEntitlement = $true; $ctx.HasTeamsEntitlement = $true
+            $ctx.ForwardingTarget = ''
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            if ($Ca)      { $ctx.CaPolicies = 'Require MFA'; $ctx.MatchedScopedCaPolicy = $true }
+            if ($Shared)  { $ctx.IsSharedMailbox = $true; $ctx.MailboxType = 'SharedMailbox'; $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''; $ctx.EmailReceive = 300; $ctx.EmailTotal = 300; $ctx.HasAnyActivity = $true }
+            if ($Hold)    { $ctx.IsLitigationHold = $true }
+            if ($Archive) { $ctx.HasArchiveMailbox = $true; $ctx.ArchiveStatus = 'Active' }
+            if ($AutoExp) { $ctx.HasArchiveMailbox = $true; $ctx.ArchiveStatus = 'Active'; $ctx.AutoExpandingArchive = $true }
+            if ($B2b)     { $ctx.IsB2BInvitedGuest = $true; $ctx.ExternalUserState = 'Accepted' }
+            return $ctx
+        }
+        function script:New-Q5Tenant {
+            $t = New-AuthoritativePstnTenant
+            $t.ExoConnected = $true; $t.CaDataLoaded = $true; $t.ManagedDevicesLoaded = $true
+            $t.ComplianceData = @{}; $t.TenantFamily = 'Enterprise'
+            $t.E1ToBasicEligible = $true; $t.E3ToBpEligible = $true; $t.AppsEntToBizEligible = $true
+            $t.BusinessFamilyConsumed = 0
+            return $t
+        }
+        function script:Invoke-Q5 { param($Ctx, $Tenant = $null) if ($null -eq $Tenant) { $Tenant = New-Q5Tenant }; return , @(Invoke-Scenarios -Scenarios $script:allScenarios -Context $Ctx -TenantContext $Tenant) }
+        function script:Get-Q5Guest { param($Recs) return , @($Recs | Where-Object { $_.Tag -eq 'GUEST_REVIEW' }) }
+        function script:Get-Q5Row { param($Ctx, $Recs) return (Build-UserRow -Context $Ctx -Recommendations $Recs -PrimaryCategory (Get-PrimaryCategory -Results $Recs) -SkuInventoryData @{ LkpCloudPcType = @{}; LkpCloudPcLastActive = @{}; LkpCloudPcDeviceName = @{}; CloudLicensingData = $null; UserDisabledPlansMap = @{} }) }
+        $script:q5Yr = { param([string]$Sku) [math]::Round([decimal](Get-SkuMonthlyPrice -Sku $Sku) * 12, 2) }
+        $script:q5Kiosk = & $script:q5Yr 'EXCHANGEDESKLESS'
+        $script:q5Plan1 = & $script:q5Yr 'EXCHANGESTANDARD'
+        $script:q5Plan2 = & $script:q5Yr 'EXCHANGEENTERPRISE'
+        $script:q5P1    = & $script:q5Yr 'AAD_PREMIUM'
+        $script:q5F3    = & $script:q5Yr 'SPE_F1'
+        $script:q5OF3   = & $script:q5Yr 'DESKLESSPACK'
+        $script:q5E1    = & $script:q5Yr 'STANDARDPACK'
+        $script:q5E3    = & $script:q5Yr 'SPE_E3'
+        $script:q5E5    = & $script:q5Yr 'SPE_E5'
+        $script:q5F1    = & $script:q5Yr 'M365_F1'
+        # 090's no-Teams swaps on the suites used here, priced from the list like everything else.
+        $script:q5TuF3 = [math]::Round($script:q5F3 - (& $script:q5Yr 'Microsoft_365_F3_EEA_(no_Teams)'), 2)
+        $script:q5TuE3 = [math]::Round($script:q5E3 - (& $script:q5Yr 'Microsoft_365_E3_(no_Teams)'), 2)
+        $script:q5TuE1 = [math]::Round($script:q5E1 - (& $script:q5Yr 'Office_365_E1_(no_Teams)'), 2)
+        $script:q5TuF1 = [math]::Round($script:q5F1 - (& $script:q5Yr 'Microsoft_365_F1_EEA_(no_Teams)'), 2)
+        $script:q5Split = '(?<=[.!?])\s+(?=[A-Z0-9])'
+    }
+
+    It 'NON-VACUITY: the figures below are the price lists own arithmetic (20.76 Kiosk / 42.00 Plan 1 / 82.80 Plan 2 / 109.08 F3 / 11.64 and 38.88 swaps)' {
+        $script:q5Kiosk | Should -Be ([decimal]20.76)
+        $script:q5Plan1 | Should -Be ([decimal]42.00)
+        $script:q5Plan2 | Should -Be ([decimal]82.80)
+        $script:q5P1    | Should -Be ([decimal]76.92)
+        $script:q5F3    | Should -Be ([decimal]109.08)
+        $script:q5OF3   | Should -Be ([decimal]44.16)
+        $script:q5E1    | Should -Be ([decimal]104.40)
+        $script:q5E3    | Should -Be ([decimal]476.04)
+        $script:q5E5    | Should -Be ([decimal]732.48)
+        $script:q5TuF3  | Should -Be ([decimal]11.64)
+        $script:q5TuE3  | Should -Be ([decimal]38.88)
+        $script:q5TuE1  | Should -Be ([decimal]33.84)
+        $script:q5TuF1  | Should -Be ([decimal]5.52)
+    }
+
+    It 'KIOSK TIER: a guest on Microsoft 365 F3 with 090 swapping books 76.68, not 55.44 -- the Kiosk-tier mailbox is replaced at Kiosk, and the card says so' {
+        $ctx = New-Q5Ctx -Skus @('SPE_F1')
+        $recs = Invoke-Q5 $ctx
+        $tu = @($recs | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
+        $tu.Count | Should -Be 1; $tu[0].Savings | Should -Be $script:q5TuF3
+        $g = Get-Q5Guest $recs
+        $g.Count | Should -Be 1
+        $g[0].Tier | Should -Be 2
+        $g[0].Savings | Should -Be ([math]::Round($script:q5F3 - $script:q5Kiosk - $script:q5TuF3, 2))
+        $g[0].Savings | Should -Be ([decimal]76.68)
+        [math]::Round($script:q5F3 - $script:q5Plan1 - $script:q5TuF3, 2) | Should -Be ([decimal]55.44) -Because 'derivation control: the Plan 1 leg is what used to book (the disclosed 12-seat figure)'
+        $g[0].Text | Should -Match 'replacing it with Exchange Online Kiosk \('
+        $g[0].Text | Should -Match 'Exchange Online Kiosk is priced because the mailbox handed back is Kiosk-tier and holds 1500 MB with no archive'
+        $g[0].Text | Should -Not -Match 'Exchange Online Plan 1'
+        $sentences = @($g[0].Text -csplit $script:q5Split)
+        $sentences | Should -Contain "Exchange Online Kiosk is priced because the mailbox handed back is Kiosk-tier and holds 1500 MB with no archive, within Kiosk's 2 GB cap." -Because 'the fact sentence renders as its own bullet'
+        $idx = [array]::IndexOf($sentences, "Exchange Online Kiosk is priced because the mailbox handed back is Kiosk-tier and holds 1500 MB with no archive, within Kiosk's 2 GB cap.")
+        $sentences[$idx - 1] | Should -Match 'so this assessment books the remaining' -Because 'spliced right after the route sentence'
+        $sentences[$idx + 1] | Should -Match '^Potential savings:' -Because 'and before the money sentence, which the disclosure follows by design'
+        [decimal](Get-Q5Row $ctx $recs).'Estimated Annual Savings (EUR)' | Should -Be ([decimal]88.32) -Because 'the row is the whole-account route: 109.08 - 20.76'
+    }
+
+    It 'CONTROL: a Plan2-tier mailbox with no fact keeps Plan 1 and no fact sentence -- the unclaimed-seat card is byte-identical to before' {
+        $recs = Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3'))
+        $g = Get-Q5Guest $recs
+        $g.Count | Should -Be 1
+        $g[0].Savings | Should -Be ([math]::Round($script:q5E3 - $script:q5Plan1 - $script:q5TuE3, 2))
+        $g[0].Savings | Should -Be ([decimal]395.16)
+        $g[0].Text | Should -Match 'replacing it with Exchange Online Plan 1 \('
+        $g[0].Text | Should -Not -Match 'is priced because' -Because 'Plan 1 is the plan the card always named and needs no explanation'
+    }
+
+    It 'HOLD: Microsoft 365 E3 on litigation hold prices Plan 2 and books 354.36 (control 395.16; mutant: Plan 1 on a hold books 395.16)' {
+        $g = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -Hold))
+        $g.Count | Should -Be 1
+        $g[0].Savings | Should -Be ([math]::Round($script:q5E3 - $script:q5Plan2 - $script:q5TuE3, 2))
+        $g[0].Savings | Should -Be ([decimal]354.36)
+        $g[0].Text | Should -Match 'replacing it with Exchange Online Plan 2 \('
+        $g[0].Text | Should -Match 'Exchange Online Plan 2 is priced because the mailbox is on litigation hold, which Plan 1 and Kiosk do not support\.'
+        $g[0].Text | Should -Not -Match 'Exchange Online Plan 1'
+        # The same hold on a Kiosk-tier mailbox: Plan 2 outranks the Kiosk row.
+        $gk = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_F1') -Hold))
+        $gk[0].Savings | Should -Be ([math]::Round($script:q5F3 - $script:q5Plan2 - $script:q5TuF3, 2))
+        $gk[0].Savings | Should -Be ([decimal]14.64)
+        $gk[0].Text | Should -Match 'is on litigation hold'
+    }
+
+    It 'OVERSIZE: Office 365 E1 at 60000 MB beside 090 takes the increment-zero arm and names both figures (control at 1500 MB books 28.56)' {
+        $g = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('STANDARDPACK') -SizeMB 60000))
+        $g.Count | Should -Be 1
+        $g[0].Savings | Should -Be ([decimal]0)
+        [math]::Round($script:q5E1 - $script:q5Plan2, 2) | Should -Be ([decimal]21.60) -Because 'the whole route with a Plan 2 leg'
+        $g[0].Text | Should -Match 'replacing it with Exchange Online Plan 2 \(.*would free .21[.,]60/yr in total, and the separate assessment of Office 365 E1 already put forward .33[.,]84/yr, so nothing further is booked here\.'
+        $c = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('STANDARDPACK')))
+        $c[0].Savings | Should -Be ([math]::Round($script:q5E1 - $script:q5Plan1 - $script:q5TuE1, 2))
+        $c[0].Savings | Should -Be ([decimal]28.56)
+    }
+
+    It 'THE 45 GB BAND: 48000 MB approaches, 60000 MB exceeds, both price Plan 2 on Microsoft 365 E3' {
+        $a = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -SizeMB 48000))
+        $a[0].Savings | Should -Be ([decimal]354.36)
+        $a[0].Text | Should -Match 'Exchange Online Plan 2 is priced because the mailbox \(46\.9 GB\) approaches Plan 1.s 50 GB quota\.'
+        $e = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -SizeMB 60000))
+        $e[0].Savings | Should -Be ([decimal]354.36)
+        $e[0].Text | Should -Match '\(58\.6 GB\) exceeds Plan 1'
+    }
+
+    It 'UNMEASURED SIZE: null with the MailboxUsage token prices Plan 2 and says so; null without the token prices Kiosk on a Kiosk-tier mailbox (mutant: the token test removed)' {
+        $u = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -SizeMB $null -Missing @('MailboxUsage')))
+        $u[0].Savings | Should -Be ([decimal]354.36)
+        $u[0].Text | Should -Match "Exchange Online Plan 2 is priced because the mailbox's size was not collected on this run, so a Plan 1 fit cannot be confirmed\."
+        $k = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_F1') -SizeMB $null))
+        $k[0].Savings | Should -Be ([decimal]76.68)
+        $k[0].Text | Should -Match 'Exchange Online Kiosk is priced because the mailbox handed back is Kiosk-tier and holds 0 MB with no archive'
+    }
+
+    It 'BOUNDED ARCHIVE: Microsoft 365 F3 with an archive prices Plan 1, never Kiosk (55.44 kept; the archive read is the two-field one)' {
+        $g = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_F1') -Archive))
+        $g[0].Savings | Should -Be ([decimal]55.44)
+        $g[0].Text | Should -Match 'replacing it with Exchange Online Plan 1 \('
+        $g[0].Text | Should -Not -Match 'Kiosk'
+        $g[0].Text | Should -Not -Match 'is priced because'
+        # ArchiveStatus alone (HasArchiveMailbox false) reads the same way.
+        $ctx2 = New-Q5Ctx -Skus @('SPE_F1'); $ctx2.ArchiveStatus = 'Active'
+        (Get-Q5Guest (Invoke-Q5 $ctx2))[0].Savings | Should -Be ([decimal]55.44)
+        # And 1900 MB on the same mailbox is over the Kiosk bar: Plan 1 too.
+        (Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_F1') -SizeMB 1900)))[0].Savings | Should -Be ([decimal]55.44)
+    }
+
+    It 'AUTO-EXPANDING: an auto-expanding archive prices Plan 2 (354.36 on Microsoft 365 E3)' {
+        $g = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -AutoExp))
+        $g[0].Savings | Should -Be ([decimal]354.36)
+        $g[0].Text | Should -Match "Exchange Online Plan 2 is priced because the mailbox has an auto-expanding archive, which Plan 1's bounded archive cannot hold\."
+    }
+
+    It 'INVERSION FLIP: a hold-bound guest shared mailbox on Office 365 F3 reads Plan 2 >= AnnualCost and books 0 naming Plan 2 (control: the plain guest books 23.40 with Kiosk)' {
+        $ctx = New-Q5Ctx -Skus @('DESKLESSPACK') -Shared -Hold
+        $recs = Invoke-Q5 $ctx
+        @($recs | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_HOLD' }).Count | Should -Be 1 -Because 'non-vacuity: 020 keeps the licence at 0 on a hold, so the guest question stays live'
+        $g = Get-Q5Guest $recs
+        $g.Count | Should -Be 1
+        $g[0].Savings | Should -Be ([decimal]0)
+        $script:q5Plan2 | Should -BeGreaterThan $script:q5OF3 -Because 'derivation: 82.80 against a 44.16 licence is the inversion'
+        $g[0].Text | Should -Match 'The only replacement this assessment can price -- Exchange Online Plan 2 at .6[.,]90/mo \(.82[.,]80/yr\) -- costs more than the license itself, so no saving is put forward\.'
+        $c = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('DESKLESSPACK')))
+        $c[0].Savings | Should -Be ([math]::Round($script:q5OF3 - $script:q5Kiosk, 2))
+        $c[0].Savings | Should -Be ([decimal]23.40)
+        $c[0].Text | Should -Match 'review whether replacing with: Exchange Online Kiosk \('
+    }
+
+    It 'INCREMENT-ZERO beside 025: an oversized guest shared mailbox on Microsoft 365 E5 books 0 and names 649.68 twice (the disclosed +40.80 class closes)' {
+        $ctx = New-Q5Ctx -Skus @('SPE_E5') -Shared -SizeMB 60000
+        $recs = Invoke-Q5 $ctx
+        $nhp = @($recs | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' })
+        $nhp.Count | Should -Be 1
+        $nhp[0].Savings | Should -Be ([math]::Round($script:q5E5 - $script:q5Plan2, 2))
+        $nhp[0].Savings | Should -Be ([decimal]649.68)
+        $g = Get-Q5Guest $recs
+        $g.Count | Should -Be 1
+        $g[0].Savings | Should -Be ([decimal]0) -Because 'both routes subtract the same Plan 2 now; the 40.80 was the Plan 1 / Plan 2 gap'
+        $g[0].Text | Should -Match 'replacing it with Exchange Online Plan 2 \(.*would free .649[.,]68/yr in total, and the separate assessment of Microsoft 365 E5 already put forward .649[.,]68/yr, so nothing further is booked here\.'
+        [decimal](Get-Q5Row $ctx $recs).'Estimated Annual Savings (EUR)' | Should -Be ([decimal]649.68)
+    }
+
+    It 'RESIDUAL VIEW: the residual leg reads the residuals own tier -- Kiosk beside a claimed suite -- and the whole view reads the stacks highest' {
+        # (a) the helper, on the two sets the two sites hand it.
+        $ctx = New-Q5Ctx -Skus @('SPE_E3', 'EXCHANGEDESKLESS')
+        (Get-MailboxReplacementPlan -Ctx $ctx -Skus @('SPE_E3', 'EXCHANGEDESKLESS') -SkuData $script:minimalSkuData).Sku | Should -BeExactly 'EXCHANGESTANDARD' -Because 'the whole view: max(Plan2, Kiosk) = Plan2 -> Plan 1'
+        (Get-MailboxReplacementPlan -Ctx $ctx -Skus @('EXCHANGEDESKLESS') -SkuData $script:minimalSkuData).Sku | Should -BeExactly 'EXCHANGEDESKLESS' -Because 'the residual view once 090 claims the suite: Kiosk-tier'
+        # (b) the mixed seat with 090 claiming the suite: the whole route wins and names Plan 1.
+        $recs = Invoke-Q5 $ctx
+        $g = Get-Q5Guest $recs
+        $g[0].Savings | Should -Be ([math]::Round($script:q5E3 + $script:q5Kiosk - $script:q5Plan1 - $script:q5TuE3, 2))
+        $g[0].Savings | Should -Be ([decimal]415.92)
+        $g[0].Text | Should -Match 'replacing it with Exchange Online Plan 1 \('
+        # (c) a seat where the RESIDUAL route wins on money: Microsoft 365 F1 (CalendarOnly, no
+        # mailbox grant, claimed by 090) beside Office 365 F3 in CA scope. The whole route is
+        # inverted (Entra ID P1 + Kiosk = 97.68 against 76.92), so the residual route -- hand back
+        # the F3 and buy the KIOSK its mailbox needs -- is what books. A residual leg at Plan 1
+        # would book 2.16 here (mutant: the residual site hard-coded to Plan 1).
+        $cctx = New-Q5Ctx -Skus @('M365_F1', 'DESKLESSPACK') -Ca
+        $crecs = Invoke-Q5 $cctx
+        $tu = @($crecs | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
+        $tu.Count | Should -Be 1; $tu[0].Savings | Should -Be $script:q5TuF1
+        $cg = Get-Q5Guest $crecs
+        $cg[0].Savings | Should -Be ([math]::Round($script:q5OF3 - $script:q5Kiosk, 2))
+        $cg[0].Savings | Should -Be ([decimal]23.40)
+        [math]::Round($script:q5OF3 - $script:q5Plan1, 2) | Should -Be ([decimal]2.16) -Because 'derivation control: the figure a Plan 1 residual leg would book'
+        $cg[0].Text | Should -Match 'Handing back Office 365 F3 while keeping'
+        $cg[0].Text | Should -Match 'Entra ID P1 \+ Exchange Online Kiosk at' -Because 'the inverted whole route names its own legs'
+        $cg[0].Text | Should -Match 'Exchange Online Kiosk is priced because' -Because 'the fact sentence follows the route that won -- the residual'
+    }
+
+    It 'B2B-INVITED: a guest invited from another organisation gets no mailbox leg -- the card states the Learn fact -- and the CA leg is untouched (control: the internal guest on the same stack)' {
+        # Mailbox only: no leg at all -> the covered-outright arm, Tier 1 at the whole cost.
+        $ctx = New-Q5Ctx -Skus @('SPE_E3') -B2b
+        $recs = Invoke-Q5 $ctx
+        $g = Get-Q5Guest $recs
+        $g.Count | Should -Be 1
+        $g[0].Tier | Should -Be 1
+        $g[0].Savings | Should -Be $ctx.AnnualCost
+        $g[0].Savings | Should -Be ([decimal]476.04)
+        $g[0].Text | Should -Match 'A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, so the mailbox this license provisions serves no one\. Review whether the license can be removed\.'
+        $g[0].Text | Should -Not -Match 'Exchange Online (Kiosk|Plan 1|Plan 2)'
+        $g[0].Text | Should -Not -Match 'policy dependencies appear to be covered' -Because 'there are no policy dependencies on this seat for that sentence to call covered'
+        [decimal](Get-Q5Row $ctx $recs).'Estimated Annual Savings (EUR)' | Should -Be ([decimal]476.04) -Because 'the Tier-1 figure replaces 090s swap on the row'
+        # In CA scope: the CA leg is priced, the mailbox leg is not (mutant: the B2B gate dropped
+        # from the whole-view predicate books 318.24, the internal figure).
+        $cctx = New-Q5Ctx -Skus @('SPE_E3') -Ca -B2b
+        $cg = Get-Q5Guest (Invoke-Q5 $cctx)
+        $cg[0].Tier | Should -Be 2
+        $cg[0].Savings | Should -Be ([math]::Round($script:q5E3 - $script:q5P1 - $script:q5TuE3, 2))
+        $cg[0].Savings | Should -Be ([decimal]360.24)
+        $cg[0].Text | Should -Match 'replacing it with Entra ID P1 \(.6[.,]41/mo\) would free'
+        $cg[0].Text | Should -Not -Match 'Exchange Online (Kiosk|Plan 1|Plan 2)'
+        $cg[0].Text | Should -Match 'so this assessment books the remaining .360[.,]24/yr\. A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, so the mailbox this license provisions serves no one\. Potential savings:'
+        # CONTROL: the same seat as an internal guest keeps the Plan 1 leg.
+        $ig = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -Ca))
+        $ig[0].Savings | Should -Be ([math]::Round($script:q5E3 - $script:q5P1 - $script:q5Plan1 - $script:q5TuE3, 2))
+        $ig[0].Savings | Should -Be ([decimal]318.24)
+        $ig[0].Text | Should -Match 'Entra ID P1 \(.*\) \+ Exchange Online Plan 1 \('
+        $ig[0].Text | Should -Not -Match 'invited from another organisation'
+        # The sentence exists only where a leg WOULD have been priced: a B2B guest whose stack is
+        # a determined No for mailboxes (Microsoft 365 F1, CalendarOnly) gets the Tier-1 arm and
+        # no such sentence.
+        $fg = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('M365_F1') -B2b))
+        $fg[0].Tier | Should -Be 1
+        $fg[0].Savings | Should -Be ([decimal]32.76)
+        $fg[0].Text | Should -Not -Match 'invited from another organisation'
+        $fg[0].Text | Should -Match 'The dependencies detected on this account \(a mailbox\) are not supplied by the licenses held on it'
+        # A B2B guest WITH a mailbox books what a mailbox-less guest on the same stack books:
+        # Microsoft 365 F3 in CA scope with 090 swapping is 109.08 - 76.92 - 11.64 = 20.52, the
+        # plan's A2 class, with no mailbox leg inside it.
+        $ag = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_F1') -Ca -B2b))
+        $ag[0].Savings | Should -Be ([math]::Round($script:q5F3 - $script:q5P1 - $script:q5TuF3, 2))
+        $ag[0].Savings | Should -Be ([decimal]20.52)
+        $ag[0].Text | Should -Match 'invited from another organisation'
+        $ag[0].Text | Should -Not -Match 'Exchange Online (Kiosk|Plan 1|Plan 2)'
+        # And the Savings-0 arm carries the sentence too: a B2B guest holding a standalone
+        # Kiosk plan beside the no-Teams Microsoft 365 F1 (which supplies the Entra ID P1 and
+        # which 090 never claims) in CA scope is inverted on the P1 alone: 76.92 against 48.00.
+        # The internal twin names "Entra ID P1 + Exchange Online Kiosk" -- the control.
+        $zctx = New-Q5Ctx -Skus @('EXCHANGEDESKLESS', 'Microsoft_365_F1_EEA_(no_Teams)') -Ca -B2b
+        $zctx.AnnualCost | Should -Be ([decimal]48.00)
+        $zrecs = Invoke-Q5 $zctx
+        @($zrecs | Where-Object { $_.Tag -ne 'GUEST_REVIEW' -and $_.Savings -gt 0 }).Count | Should -Be 0 -Because 'non-vacuity: nothing else claims this seat, so the guest card is on the unclaimed inversion arm'
+        $zg = Get-Q5Guest $zrecs
+        $zg[0].Savings | Should -Be ([decimal]0)
+        $zg[0].Text | Should -Match 'Entra ID P1 at .6[.,]41/mo \(.76[.,]92/yr\) -- costs more than the license itself, so no saving is put forward\. A guest invited from another organisation'
+        $zg[0].Text | Should -Not -Match 'Exchange Online (Kiosk|Plan 1|Plan 2)' -Because 'no mailbox leg is priced for an invited guest, so the inversion names the P1 alone'
+        $zi = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('EXCHANGEDESKLESS', 'Microsoft_365_F1_EEA_(no_Teams)') -Ca))
+        $zi[0].Savings | Should -Be ([decimal]0)
+        $zi[0].Text | Should -Match 'Entra ID P1 \+ Exchange Online Kiosk at .8[.,]14/mo \(.97[.,]68/yr\) -- costs more than the license itself'
+        $zi[0].Text | Should -Not -Match 'invited from another organisation'
+    }
+
+    It 'INVERSION WITH A DEARER LEG: a guest on Microsoft 365 F3 in CA scope with a hold flips to the Savings-0 arm naming Entra ID P1 + Exchange Online Plan 2' {
+        $g = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_F1') -Ca -Hold))
+        $g.Count | Should -Be 1
+        $g[0].Savings | Should -Be ([decimal]0)
+        [math]::Round($script:q5P1 + $script:q5Plan2, 2) | Should -Be ([decimal]159.72) -Because 'derivation: 159.72 against a 109.08 licence'
+        $g[0].Text | Should -Match 'Entra ID P1 \+ Exchange Online Plan 2 at .13[.,]31/mo \(.159[.,]72/yr\) -- costs more than the license itself'
+    }
+
+    It 'THE HOLD INVARIANT: a MailboxType with Exchange Online not verified prices Plan 2 with its own sentence (not a production shape; the safe cell if it ever is)' {
+        $t = New-Q5Tenant; $t.ExoConnected = $false
+        $g = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3')) $t)
+        $g.Count | Should -Be 1
+        $g[0].Savings | Should -Be ([decimal]354.36)
+        $g[0].Text | Should -Match "Exchange Online Plan 2 is priced because the mailbox's hold state could not be verified on this run, so Plan 1 cannot be confirmed\."
+    }
+
+    It 'TIER-1 == AnnualCost is unchanged: every Tier-1 guest card in this Describe books the whole account, and the Kiosk-tier Windows pair reads 83.16' {
+        foreach ($ctx in @((New-Q5Ctx -Skus @('SPE_E3') -B2b), (New-Q5Ctx -Skus @('M365_F1')), (New-Q5Ctx -Skus @('SPE_F1') -B2b))) {
+            $g = Get-Q5Guest (Invoke-Q5 $ctx)
+            $g[0].Tier | Should -Be 1
+            $g[0].Savings | Should -Be $ctx.AnnualCost
+        }
+        # The filed '88 seats 83.16 -> 61.92' class: a standalone Kiosk plan beside a Windows
+        # licence is replaced at Kiosk again, so the route reads the Windows reclaim it stands down.
+        $w = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('EXCHANGEDESKLESS', 'WIN10_PRO_ENT_SUB')))
+        $w[0].Savings | Should -Be ([decimal]83.16)
+        $w[0].Text | Should -Match 'review whether replacing with: Exchange Online Kiosk \('
+    }
+
+    It 'RENDERED: every sentence of the cards above is capital- or digit-initial through the dashboards splitter, and the reason sentence never glues onto its neighbour' {
+        foreach ($ctx in @((New-Q5Ctx -Skus @('SPE_F1')), (New-Q5Ctx -Skus @('SPE_E3') -Hold), (New-Q5Ctx -Skus @('SPE_E3') -SizeMB $null -Missing @('MailboxUsage')),
+                           (New-Q5Ctx -Skus @('SPE_E3') -Ca -B2b), (New-Q5Ctx -Skus @('SPE_E3') -B2b), (New-Q5Ctx -Skus @('DESKLESSPACK')))) {
+            $g = Get-Q5Guest (Invoke-Q5 $ctx)
+            $rendered = & $script:atxRendered $g[0].Text
+            foreach ($s in @($rendered -csplit $script:q5Split)) { $s | Should -Match '^[A-Z0-9]' -Because "a lowercase-initial sentence glues onto the previous bullet: '$s'" }
+            @($rendered -csplit $script:q5Split | Where-Object { $_ -match 'is priced because|invited from another organisation' }).Count | Should -BeLessOrEqual 1
+        }
+    }
+
+    It 'SOURCE PINS: no EXCHANGESTANDARD literal on a 125 code line, both sites go through the helper, the reason is spliced on both dependency cards, and the B2B gate sits on both leg predicates' {
+        $src = Get-Content "$PSScriptRoot\..\scenarios\125-GuestReview.ps1"
+        $code = @($src | Where-Object { $_ -notmatch '^\s*#' })
+        @($code | Where-Object { $_ -match 'EXCHANGESTANDARD' }) | Should -BeNullOrEmpty -Because 'both leg sites go through Get-MailboxReplacementPlan'
+        @($code | Where-Object { $_ -match 'Get-MailboxReplacementPlan -Ctx \$ctx -Skus \$_wlGrant' }).Count | Should -Be 1 -Because 'the whole-view site'
+        @($code | Where-Object { $_ -match 'Get-MailboxReplacementPlan -Ctx \$ctx -Skus \$_rlGrant' }).Count | Should -Be 1 -Because 'the residual-view site'
+        @($code | Where-Object { $_ -match '-HoldUnverified:\(-not \$guestExoMeasured\)' }).Count | Should -Be 2 -Because 'both sites carry the hold invariant'
+        @($code | Where-Object { $_ -match '\+ \$guestExoReasonSentence125 \+' }).Count | Should -Be 2 -Because 'the swap card and the increment card both splice the reason'
+        @($code | Where-Object { $_ -match '\$wholeViewExchangeLeg125 = \$hasMailbox -and \$wholeStackMayGrantMailbox125 -and -not \$guestB2bInvited125' }).Count | Should -Be 1
+        @($code | Where-Object { $_ -match '\$replacedMayGrantMailbox125 -and -not \$guestB2bInvited125\)' }).Count | Should -Be 1
     }
 }
