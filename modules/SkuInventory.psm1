@@ -626,7 +626,17 @@ function Get-TenantSkuInventory {
     # signed in" from "sign-in beyond Graph retention (~180 days)". Property is null for
     # users created before June 2018 or on-prem-synced before June 2018 -- consumers must
     # handle null.
-    $selectProps = "id,userPrincipalName,displayName,accountEnabled,department,jobTitle,usageLocation,userType,assignedLicenses,companyName,country,createdDateTime"
+    # creationType / externalUserState (2026-09-07, the guest-mailbox question): a guest
+    # INVITED from another organisation through B2B collaboration carries
+    # creationType = 'Invitation' and an externalUserState (PendingAcceptance / Accepted);
+    # an internal guest -- credentials in this tenant, or a member converted to Guest --
+    # carries neither. Both are plain v1.0 user properties (no new permission), both are
+    # non-default so they must be named here, and both are null on every member. Consumed
+    # by UserContext.psm1 (IsB2BInvitedGuest / ExternalUserState) and, through it, by
+    # 125-GuestReview: Learn ("Common considerations for multitenant user management")
+    # states a B2B external user cannot be issued a token for Exchange Online even when
+    # licensed, so a mailbox such a guest's licence provisions serves no one.
+    $selectProps = "id,userPrincipalName,displayName,accountEnabled,department,jobTitle,usageLocation,userType,assignedLicenses,companyName,country,createdDateTime,creationType,externalUserState"
     $userGraphUri = "/v1.0/users?`$select=$selectProps&`$top=999"
     $lkpUserObj   = @{}; $idToUpn = @{}; $upnToId = @{}; $lkpAssignedLicenses = @{}
     $totalUserCount = 0; $disabledAccountCount = 0
@@ -636,7 +646,7 @@ function Get-TenantSkuInventory {
         foreach ($u in $response['value']) {
             $upn = $u['userPrincipalName']; if (-not $upn) { continue }
             $upnKey = $upn.ToString().Trim().ToLower(); $totalUserCount++
-            $lkpUserObj[$upnKey] = [PSCustomObject]@{ DisplayName = $u['displayName']; UserType = $u['userType']; Department = $u['department']; CompanyName = $u['companyName']; Country = $u['country']; AccountEnabled = $u['accountEnabled']; CreatedDateTime = $u['createdDateTime'] }
+            $lkpUserObj[$upnKey] = [PSCustomObject]@{ DisplayName = $u['displayName']; UserType = $u['userType']; Department = $u['department']; CompanyName = $u['companyName']; Country = $u['country']; AccountEnabled = $u['accountEnabled']; CreatedDateTime = $u['createdDateTime']; CreationType = $u['creationType']; ExternalUserState = $u['externalUserState'] }
             if ($u['id']) { $idToUpn[$u['id']] = $upnKey; $upnToId[$upnKey] = $u['id'] }
             $assigned = $u['assignedLicenses']
             if ($assigned -and $assigned.Count -gt 0) { $lkpAssignedLicenses[$upnKey] = $assigned } else { $userLicenseMap[$upnKey] = "[UNLICENSED]" }

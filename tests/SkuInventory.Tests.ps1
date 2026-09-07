@@ -710,3 +710,30 @@ Describe 'Standalone products do not trip the suite mapping warning' {
         $src | Should -Match '\$suiteValidationSkipRx\.IsMatch\(\$tenantSku\)[^}]*continue'
     }
 }
+
+Describe 'Get-TenantSkuInventory user select (2026-09-07 -- the B2B-invited guest properties)' {
+    # creationType / externalUserState are non-default Graph user properties: a $select that
+    # omits them returns $null for every user, and UserContext.psm1 then reads every guest
+    # as INTERNAL -- silently, since that is the conservative default. The only place the
+    # two are asked for is the users call, so the source is pinned.
+    BeforeAll {
+        $script:skuInvSrc2 = Get-Content "$PSScriptRoot\..\modules\SkuInventory.psm1" -Raw
+    }
+
+    It 'Names creationType and externalUserState in the users $select' {
+        $m = [regex]::Match($script:skuInvSrc2, '\$selectProps\s*=\s*"(?<list>[^"]+)"')
+        $m.Success | Should -BeTrue -Because 'the users call builds its $select from $selectProps'
+        $props = @($m.Groups['list'].Value -split ',')
+        $props | Should -Contain 'creationType'
+        $props | Should -Contain 'externalUserState'
+        $props | Should -Contain 'userType' -Because 'non-vacuity: the list is the real one, not a stray string'
+    }
+
+    It 'Threads both into the LkpUserObj entry under the names UserContext.psm1 reads' {
+        $script:skuInvSrc2 | Should -Match "CreationType\s*=\s*\`$u\['creationType'\]"
+        $script:skuInvSrc2 | Should -Match "ExternalUserState\s*=\s*\`$u\['externalUserState'\]"
+        $ucSrc = Get-Content "$PSScriptRoot\..\modules\UserContext.psm1" -Raw
+        $ucSrc | Should -Match "PSObject\.Properties\['CreationType'\]" -Because 'the consumer reads the same property name the collector writes'
+        $ucSrc | Should -Match "PSObject\.Properties\['ExternalUserState'\]"
+    }
+}

@@ -199,7 +199,9 @@ $_requiredCtxProps = @(
     'PbiLastActivityUtc',
     'PbiClients',
     'PbiEntitlement',
-    'LicenseGroupsBySku'
+    'LicenseGroupsBySku',
+    'IsB2BInvitedGuest',
+    'ExternalUserState'
 )
 $_probe = [UserContext]::new()
 $_missing = @($_requiredCtxProps | Where-Object { -not $_probe.PSObject.Properties[$_] })

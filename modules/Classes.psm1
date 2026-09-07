@@ -23,6 +23,19 @@ class UserContext {
     [bool]$IsAccountEnabled
     [bool]$IsGuest
     [bool]$IsGuestWithLicense
+    # Was this account INVITED from another organisation (Graph creationType = 'Invitation',
+    # the B2B collaboration path)? True on that value only; false for an internal guest, a
+    # member, and a row the collector could not read the property from (an older CSV, a
+    # failed page) -- the INTERNAL reading is the conservative one for a removal claim,
+    # because it keeps 125-GuestReview's mailbox replacement leg priced (the dearer
+    # replacement), and unknown must never be what lets a saving through. Learn's fact
+    # behind the field: a B2B external user cannot be issued a token for Exchange Online
+    # even when licensed, so a mailbox such a guest's licence provisions serves no one.
+    # Registered in M365-LOA-v08.ps1's $_requiredCtxProps like every field since PR #125.
+    [bool]$IsB2BInvitedGuest
+    # The raw Graph externalUserState ('PendingAcceptance' / 'Accepted'), '' when absent --
+    # carried for review, read by nothing that decides a figure.
+    [string]$ExternalUserState = ''
 
     # â”€â”€ Account classification â”€â”€
     [bool]$IsSharedMailbox

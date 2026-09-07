@@ -657,6 +657,80 @@ Describe 'Build-UserContext' {
             $ctx.IsGuestWithLicense | Should -BeTrue
         }
     }
+
+    Context 'B2B-invited guest classification (2026-09-07, creationType / externalUserState)' {
+        # The collector selects creationType and externalUserState (SkuInventory.psm1) and
+        # threads them into LkpUserObj as CreationType / ExternalUserState. Only the literal
+        # 'Invitation' makes the account a B2B-invited guest; every other reading -- $null
+        # (members and internal guests), an ABSENT property (a LkpUserObj built before the
+        # collector selected it), another value -- is the INTERNAL reading, because that is
+        # the direction that keeps 125-GuestReview's replacement mailbox leg priced.
+        It 'creationType = Invitation marks the guest as B2B-invited and keeps the raw external state' {
+            $ski = New-MockSkuInventoryData
+            $ski.LkpUserObj['user@contoso.com'] = [PSCustomObject]@{
+                DisplayName = 'Guest User'; Department = ''; UserType = 'Guest'; AccountEnabled = $true
+                CreationType = 'Invitation'; ExternalUserState = 'Accepted'
+            }
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData $ski -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+            $ctx.IsGuest | Should -BeTrue
+            $ctx.IsB2BInvitedGuest | Should -BeTrue
+            $ctx.ExternalUserState | Should -BeExactly 'Accepted'
+        }
+
+        It 'a guest with a null creationType (an internal guest) reads as NOT invited, with an empty external state' {
+            $ski = New-MockSkuInventoryData
+            $ski.LkpUserObj['user@contoso.com'] = [PSCustomObject]@{
+                DisplayName = 'Guest User'; Department = ''; UserType = 'Guest'; AccountEnabled = $true
+                CreationType = $null; ExternalUserState = $null
+            }
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData $ski -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+            $ctx.IsGuest | Should -BeTrue
+            $ctx.IsB2BInvitedGuest | Should -BeFalse
+            $ctx.ExternalUserState | Should -BeExactly ''
+        }
+
+        It 'an ABSENT property (a directory row read before the collector selected it) reads as NOT invited -- the conservative direction' {
+            $ski = New-MockSkuInventoryData
+            $ski.LkpUserObj['user@contoso.com'] = [PSCustomObject]@{
+                DisplayName = 'Guest User'; Department = ''; UserType = 'Guest'; AccountEnabled = $true
+            }
+            $ski.LkpUserObj['user@contoso.com'].PSObject.Properties['CreationType'] | Should -BeNullOrEmpty -Because 'non-vacuity: the property really is absent on this row'
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData $ski -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+            $ctx.IsB2BInvitedGuest | Should -BeFalse
+            $ctx.ExternalUserState | Should -BeExactly ''
+        }
+
+        It 'a member is never B2B-invited, whatever the collector returned' {
+            $ski = New-MockSkuInventoryData
+            $ski.LkpUserObj['user@contoso.com'] = [PSCustomObject]@{
+                DisplayName = 'Test User'; Department = 'IT'; UserType = 'Member'; AccountEnabled = $true
+                CreationType = $null; ExternalUserState = $null
+            }
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData $ski -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+            $ctx.IsGuest | Should -BeFalse
+            $ctx.IsB2BInvitedGuest | Should -BeFalse
+        }
+
+        It 'only the exact Invitation value counts (another creationType value is not an invitation)' {
+            $ski = New-MockSkuInventoryData
+            $ski.LkpUserObj['user@contoso.com'] = [PSCustomObject]@{
+                DisplayName = 'Guest User'; Department = ''; UserType = 'Guest'; AccountEnabled = $true
+                CreationType = 'LocalAccount'; ExternalUserState = $null
+            }
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData $ski -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+            $ctx.IsB2BInvitedGuest | Should -BeFalse
+        }
+    }
 }
 
 Describe 'Build-UserContext -- forwarding target external/internal classification' {

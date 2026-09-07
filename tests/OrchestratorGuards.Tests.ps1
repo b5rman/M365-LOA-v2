@@ -794,6 +794,14 @@ Describe 'M365-LOA-v08.ps1 stale-[UserContext]-class probe stays in step with th
         # object" for every user in the tenant -- the same abort the probe exists to pre-empt.
         $script:probeList | Should -Contain 'LicenseGroupsBySku'
     }
+
+    It 'Includes the B2B-invited guest fields (2026-09-07)' {
+        # Build-UserContext ASSIGNS ctx.IsB2BInvitedGuest and ctx.ExternalUserState for every
+        # user, so a long-lived session holding the older class throws on the first user and
+        # aborts the whole audit -- the abort the probe exists to pre-empt.
+        $script:probeList | Should -Contain 'IsB2BInvitedGuest'
+        $script:probeList | Should -Contain 'ExternalUserState'
+    }
 }
 
 Describe 'BF-046 -- run-level scenario-error rollup (orchestrator wiring, source-shape assertions)' {
