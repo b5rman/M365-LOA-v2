@@ -46,6 +46,12 @@
 
         $duplicateHits  = [System.Collections.Generic.List[string]]::new()
         $alreadyFlagged = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        # A covering SKU is evidence for every removal attributed to it. Keep that provider
+        # for the remainder of this bounded pass: otherwise equivalent suites can flag each
+        # other, or a later candidate can remove a suite that already justified an earlier
+        # claim. Together with the outer skip, removals form a one-way relation from retained
+        # providers to redundant SKUs; no global optimiser or input reordering is needed.
+        $retainedProviders = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         # Disabled service plans that actually contributed to a Pass-2 hit (used to build a
         # caution note below). Named as evidence rather than silently absorbed into the
         # coverage math.
@@ -82,6 +88,8 @@
         $p2CoveredBy070 = $null
 
         foreach ($sku in $suiteCandidates) {
+            # A SKU already marked redundant cannot justify another removal.
+            if ($alreadyFlagged.Contains($sku)) { continue }
             $enabledComponents = @($suiteIncludes[$sku] | Where-Object {
                 -not $disabledPlans -or -not $disabledPlans.Contains($_)
             })
@@ -92,6 +100,9 @@
             foreach ($otherSku in $ctx.SkuList) {
                 if ($otherSku -eq $sku) { continue }
                 if ($alreadyFlagged.Contains($otherSku)) { continue }
+                # Once a SKU has justified a removal, retain it so its dependents remain
+                # covered by a final survivor.
+                if ($retainedProviders.Contains($otherSku)) { continue }
                 if ((Get-SkuMonthlyPrice $otherSku) -le 0) { continue }
                 # Defer to 026-NonHumanAddon (Priority 26 < 70): it claims interactive add-ons
                 # (Copilot/Visio/Power BI Pro/Project) on non-human accounts first, so e.g. a
@@ -105,6 +116,7 @@
                 if ($parentComponents.Contains($otherSku) -or $parentComponents.Contains($canonical) -or ($null -ne $canonical2 -and $parentComponents.Contains($canonical2))) {
                     $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (included in $(Resolve-SkuFriendlyName $sku))")
                     [void]$alreadyFlagged.Add($otherSku)
+                    [void]$retainedProviders.Add($sku)
                     if ($otherSku -eq 'AAD_PREMIUM_P2') { $p2CoveredBy070 = $sku }
                     continue
                 }
@@ -138,6 +150,7 @@
                         # (that is the actionable signal), with distinct, hedged wording.
                         $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (likely redundant with $(Resolve-SkuFriendlyName $sku) -- all of its service plans are disabled for this user)")
                         [void]$alreadyFlagged.Add($otherSku)
+                        [void]$retainedProviders.Add($sku)
                         foreach ($p in $childComponents) { [void]$disabledPlanEvidence.Add($p) }
                         $hasVacuousChildHit = $true
                     } else {
@@ -153,6 +166,7 @@
                         if ($allCovered) {
                             $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (fully covered by $(Resolve-SkuFriendlyName $sku))")
                             [void]$alreadyFlagged.Add($otherSku)
+                            [void]$retainedProviders.Add($sku)
                             if ($childEnabledComponents.Count -lt $childComponents.Count) {
                                 foreach ($p in $childComponents) {
                                     if ($disabledPlans -and $disabledPlans.Contains($p)) { [void]$disabledPlanEvidence.Add($p) }
