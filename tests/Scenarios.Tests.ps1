@@ -16243,10 +16243,12 @@ Describe 'Scenario evaluation -- 275-StandaloneExoShelfware (deep-review money h
         $rec = $results | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'Review'
-        $exoAnnual = [math]::Round((Get-SkuMonthlyPrice 'EXCHANGESTANDARD') * 12, 2)
-        $rec.Savings | Should -Be $exoAnnual -Because 'removal is still a both-options path once the archive is migrated -- only the specific conversion claim is wrong'
+        $rec.Tier | Should -Be 2 -Because 'the active archive requires retention, and Tier 1 would make OutputWriter book full removal cost'
+        $rec.Savings | Should -Be 0
         $rec.Text | Should -Not -BeLike '*free shared mailbox*'
-        $rec.Text | Should -BeLike '*archive*requires the license*'
+        $rec.Text | Should -Match 'active archive mailbox requires continued licensed archive coverage'
+        $rec.Text | Should -Match 'do not remove this license outright while the archive depends on it'
+        $rec.Text | Should -Not -Match 'Potential annual savings:'
     }
 
     It 'Also suppresses the conversion claim when HasArchiveMailbox is true even without ArchiveStatus=Active (two-field idiom)' {
@@ -42494,7 +42496,8 @@ Describe 'BF-099 -- 275 does not promise a free shared-mailbox conversion it can
         $ctx.ArchiveStatus = 'Active'
         $results = Invoke-Scenarios -Scenarios @($script:d1s275) -Context $ctx -TenantContext (New-TestTenantContext)
         $rec = @($results | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' })[0]
-        $rec.Text | Should -Match 'An active archive mailbox requires the license to be retained'
+        $rec.Text | Should -Match 'An active archive mailbox requires continued licensed archive coverage'
+        $rec.Text | Should -Match 'do not remove this license outright while the archive depends on it'
         $rec.Text | Should -Not -Match 'free shared mailbox'
         $rec.Confidence | Should -Be 'Review'
     }
