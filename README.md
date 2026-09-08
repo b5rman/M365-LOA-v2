@@ -390,7 +390,7 @@ tools/
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
   Measure-AssessmentText.ps1             # Read-only measurement of assessment card length against the dashboards' sentence budget
-tests/                                   # 34 Pester test files, 7,697 tests
+tests/                                   # 36 Pester test files, 7,734 tests
   js/                                    # Node test suite for the two docx generators, 184 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
@@ -465,8 +465,38 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.223** -- latest change below; the full history (228 entries) is in
+Current: **v0.9.224** -- latest change below; the full history (229 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
+
+### v0.9.224 -- Three price and coverage corrections: a missing price is no longer free, an active archive no longer books a removal, and two equivalent security add-ons no longer remove each other
+
+- **A license whose price is absent from the price list is no longer treated as free.** The
+  price lookup returns zero both for a license that costs nothing and for one whose row was
+  never filled in, and two downgrade assessments read that zero as a free destination: moving
+  Microsoft Entra ID P2 down to P1 booked the whole P2 price as a saving when the P1 row was
+  missing, and the same false claim suppressed the alternative consolidation the account
+  qualified for. A destination whose price cannot be established now reports zero, says which
+  price is missing, and leaves the alternative visible. A price authored as 0.00 remains a
+  known price and is unaffected.
+- **A mailbox with an active archive no longer books a removal saving, and the report says
+  what would be saved after the archive is dealt with.** A standalone Exchange license with no
+  email activity is assessed for removal, but where the mailbox carries an active archive the
+  card already told the reader to keep the license -- while still booking the full removal as
+  a saving. That figure is now zero, and the removal appears as a conditional amount instead:
+  after the archive is migrated, and if the license is then confirmed to be no longer
+  required, what its removal would be worth. The amount is stated, not counted, so it is
+  visible as a future opportunity without inflating the current total. Mailboxes with no
+  archive are unaffected.
+- **Two licenses that provide the same protection no longer justify removing each other.**
+  Where an account held two security add-ons whose contents are identical, the duplicate
+  check flagged both as redundant -- each one's presence used as the reason the other could
+  go -- so the report recommended removing the only two licenses that supplied the
+  capability. A license that has justified another's removal is now kept, and the account is
+  left with one of the pair. Where the two differ in price, the cheaper is retained and the
+  dearer is the one put forward, so the saving reflects the more expensive license actually
+  being released.
+- **Test coverage**: gated on 7,734 tests across 36 Pester containers, up from 7,697 across
+  34, with two new containers covering the duplicate-provider orders and the archive branch.
 
 ### v0.9.223 -- A shared-mailbox downgrade prices the protection the switch removes
 
@@ -1564,33 +1594,3 @@ fixture value. No behaviour change; test behaviour and assertions are unchanged.
   numbering, section geometry, header and footer artwork, cover, Table of Contents, document
   properties, wording; `tests/DocxFinalize.Tests.ps1` covers the Word refresh contract),
   measured against the 6974 passing on the previous release.
-
-### v0.9.207 -- Three card-ranking fixes from the second v0.9.206 run
-
-- **A booked shared-mailbox conversion no longer also gets a no-Teams swap.** A receive-only
-  mailbox whose conversion to a shared mailbox was already booked also received a card
-  recommending a switch to the no-Teams suite -- on the reference run two seats each showed
-  EUR 20.76 a year more than the conversion card itself stated, the two Tier 2 cards summed
-  past the seat's own annual cost. The Business Premium security-downgrade card summed
-  beside the same booked conversion and now stands down too. Only a conversion that is
-  genuinely blocked keeps those options open; one whose figure is merely withheld (telephony
-  evidence not collected) still counts as the booked path. The no-Teams option stays visible when the conversion
-  itself is blocked (an archive, or a mailbox too large to convert).
-- **An idle Cloud PC now gets its own assessment instead of none at all.** An account with
-  no measured activity, on a suite with no cheaper prerequisite-carrying replacement
-  (Business Premium with Cloud PC Enterprise), used to book nothing -- the no-activity check
-  found no cheaper suite to move to, and the Cloud PC's own idle-usage assessment was
-  suppressed alongside it. The Cloud PC assessment now leads the row and books the idle
-  Cloud PC (EUR 452.40 on the reference seat, idle 399 days); the no-activity finding stays
-  as a secondary review note. On a run where the Cloud PC usage report did not load, the
-  data-collection notice no longer takes the primary slot from that finding.
-- **An overlapping-assignment finding no longer outranks a money finding.** The
-  same-license-assigned-twice card books no saving, but it could still win the primary slot
-  ahead of a real finding, and it was counted in the Quick Wins subtotal alongside genuine
-  savings -- on the reference run EUR 568.80 of Cloud PC downsizing money read as Tier 1
-  because of it. It no longer wins the primary slot over a money finding and no longer
-  contributes to the Quick Wins subtotal; any money that ever lands on that finding would
-  surface in the existing Other Savings reconciliation row.
-- **Test coverage**: gated on 6974 tests across 30 Pester containers, measured against the
-  6938 passing on the previous release.
-
