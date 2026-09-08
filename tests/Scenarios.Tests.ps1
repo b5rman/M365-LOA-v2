@@ -2717,7 +2717,7 @@ Describe 'Scenario evaluation -- 070-DuplicateDetection' {
         $dup.Text | Should -Not -Match 'Microsoft Entra ID P1 \(included in Microsoft 365 E5 with Calling Minutes\)'
     }
 
-    Context 'Retained providers remain after duplicate removal' {
+    Context 'Removed suites cannot become providers' {
         BeforeAll {
             Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force
             $script:dupInventory = @{
@@ -2726,9 +2726,9 @@ Describe 'Scenario evaluation -- 070-DuplicateDetection' {
             }
         }
 
-        It 'keeps the dearer equivalent security add-on and books the cheaper one for both input orders' -ForEach @(
-            @{ Order = @('SPE_F1', 'SPE_F5_SEC', 'IDENTITY_THREAT_PROTECTION'); Retained = 'IDENTITY_THREAT_PROTECTION'; Removed = 'SPE_F5_SEC'; Annual = [decimal]88.80 }
-            @{ Order = @('SPE_F1', 'IDENTITY_THREAT_PROTECTION', 'SPE_F5_SEC'); Retained = 'IDENTITY_THREAT_PROTECTION'; Removed = 'SPE_F5_SEC'; Annual = [decimal]88.80 }
+        It 'keeps the cheaper equivalent security add-on and books the dearer one for both input orders' -ForEach @(
+            @{ Order = @('SPE_F1', 'SPE_F5_SEC', 'IDENTITY_THREAT_PROTECTION'); Retained = 'SPE_F5_SEC'; Removed = 'IDENTITY_THREAT_PROTECTION'; Annual = [decimal]124.80 }
+            @{ Order = @('SPE_F1', 'IDENTITY_THREAT_PROTECTION', 'SPE_F5_SEC'); Retained = 'SPE_F5_SEC'; Removed = 'IDENTITY_THREAT_PROTECTION'; Annual = [decimal]124.80 }
         ) {
             $ctx = New-BaseUserContext
             $ctx.SkuList = $Order
@@ -2750,12 +2750,11 @@ Describe 'Scenario evaluation -- 070-DuplicateDetection' {
             $row.'Savings Breakdown' | Should -Be "DUPLICATE=$($Annual.ToString('F2', [Globalization.CultureInfo]::InvariantCulture))"
         }
 
-        It 'does not remove a suite after that suite has already covered a dependent in a three-suite chain' {
-            # B sorts first by raw component count and covers C. Its two unique plans are
-            # disabled for this user, so A can then cover B. A simple "skip an already
-            # flagged outer candidate" guard cannot help: B acted as provider before A
-            # tried to remove it. The bounded rule retains a provider once it has justified
-            # a claim, so the assessment never asks the customer to remove its own evidence.
+        It 'orders by enabled coverage so the final survivor directly covers both removals in a three-suite chain' {
+            # B has the largest raw component count, but its two unique plans are disabled
+            # for this user. A therefore has the broadest enabled coverage and runs first,
+            # directly justifying removal of both B and C without relying on transitivity or
+            # leaving advice that cites a provider which is itself removed.
             $skuData = $script:minimalSkuData.Clone()
             $skuData.SuiteIncludes = $script:minimalSkuData.SuiteIncludes.Clone()
             $skuData.SuiteIncludes['TEST_CHAIN_A'] = @('TEST_SHARED', 'TEST_A_ONLY')
@@ -2776,10 +2775,11 @@ Describe 'Scenario evaluation -- 070-DuplicateDetection' {
                 $dup = @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })
 
                 $dup.Count | Should -Be 1
-                @($dup[0].Metadata.FlaggedSkus) | Should -Be @('TEST_CHAIN_C')
-                @($dup[0].Metadata.FlaggedSkus) | Should -Not -Contain 'TEST_CHAIN_B'
-                $dup[0].Text | Should -Match 'TEST_CHAIN_C \(fully covered by TEST_CHAIN_B\)'
-                $dup[0].Savings | Should -Be ([decimal]120)
+                @($dup[0].Metadata.FlaggedSkus) | Should -Be @('TEST_CHAIN_B', 'TEST_CHAIN_C')
+                $dup[0].Text | Should -Match 'TEST_CHAIN_B \(fully covered by TEST_CHAIN_A\)'
+                $dup[0].Text | Should -Match 'TEST_CHAIN_C \(fully covered by TEST_CHAIN_A\)'
+                $dup[0].Text | Should -Not -Match 'TEST_CHAIN_C \(fully covered by TEST_CHAIN_B\)'
+                $dup[0].Savings | Should -Be ([decimal]360)
             } finally {
                 foreach ($sku in 'TEST_CHAIN_A', 'TEST_CHAIN_B', 'TEST_CHAIN_C') {
                     if ($null -eq $originalPrices[$sku]) { $script:minimalSkuData.MonthlyPrices.Remove($sku) }

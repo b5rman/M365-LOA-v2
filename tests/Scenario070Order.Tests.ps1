@@ -14,8 +14,8 @@ BeforeAll {
     }
 }
 
-Describe 'Scenario 070 deterministic equivalent-provider undercommit' {
-    It 'retains the dearer provider and emits identical EUR 88.80 advice for permutation <Case>' -ForEach @(
+Describe 'Scenario 070 deterministic equivalent-provider selection' {
+    It 'retains the cheaper provider and emits identical EUR 124.80 advice for permutation <Case>' -ForEach @(
         @{ Case = 1; Order = @('SPE_F1', 'SPE_F5_SEC', 'IDENTITY_THREAT_PROTECTION') }
         @{ Case = 2; Order = @('SPE_F1', 'IDENTITY_THREAT_PROTECTION', 'SPE_F5_SEC') }
         @{ Case = 3; Order = @('SPE_F5_SEC', 'SPE_F1', 'IDENTITY_THREAT_PROTECTION') }
@@ -23,11 +23,11 @@ Describe 'Scenario 070 deterministic equivalent-provider undercommit' {
         @{ Case = 5; Order = @('IDENTITY_THREAT_PROTECTION', 'SPE_F1', 'SPE_F5_SEC') }
         @{ Case = 6; Order = @('IDENTITY_THREAT_PROTECTION', 'SPE_F5_SEC', 'SPE_F1') }
     ) {
-        $retained = 'IDENTITY_THREAT_PROTECTION'
-        $removed = 'SPE_F5_SEC'
-        (Get-SkuMonthlyPrice $retained) | Should -BeGreaterThan (Get-SkuMonthlyPrice $removed) -Because 'equivalent providers retain the dearer SKU to undercommit savings'
+        $retained = 'SPE_F5_SEC'
+        $removed = 'IDENTITY_THREAT_PROTECTION'
+        (Get-SkuMonthlyPrice $retained) | Should -BeLessThan (Get-SkuMonthlyPrice $removed) -Because 'functionally equivalent providers retain the cheaper SKU'
         $annual = [math]::Round((Get-SkuMonthlyPrice $removed) * 12, 2)
-        $annual | Should -Be ([decimal]88.80) -Because 'the expected amount comes from the live price map'
+        $annual | Should -Be ([decimal]124.80) -Because 'the expected amount comes from the live price map'
 
         $ctx = [UserContext]::new()
         $ctx.UPN = 'order@test.invalid'; $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $true
@@ -49,5 +49,36 @@ Describe 'Scenario 070 deterministic equivalent-provider undercommit' {
         $row = Build-UserRow -Context $ctx -Recommendations $results -PrimaryCategory 'Duplicate Coverage' -SkuInventoryData $script:o70Inventory
         [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $annual
         $row.'Savings Breakdown' | Should -Be "DUPLICATE=$($annual.ToString('F2', [Globalization.CultureInfo]::InvariantCulture))"
+    }
+
+    It 'sorts an absent provider price after known prices while preserving an explicit zero as known' {
+        $prices = $script:o70SkuData.MonthlyPrices
+        $prices.ContainsKey('SPE_E5') | Should -BeTrue
+        $prices.ContainsKey('SPE_E5_CALLINGMINUTES') | Should -BeFalse
+
+        $ctx = [UserContext]::new()
+        $ctx.UPN = 'price-order@test.invalid'; $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $true
+        $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''
+        $ctx.SkuList = @('SPE_E5_CALLINGMINUTES', 'SPE_E5', 'AAD_PREMIUM')
+        $absent = @(& $script:o70Scenario.Evaluate $ctx @{} $script:o70Tenant)[0]
+        @($absent.Metadata.FlaggedSkus) | Should -Contain 'AAD_PREMIUM'
+        @($absent.Metadata.FlaggedSkus) | Should -Contain 'SPE_E5'
+        @($absent.Metadata.FlaggedSkus) | Should -Not -Contain 'SPE_E5_CALLINGMINUTES'
+        $absent.Text | Should -Match 'Microsoft Entra ID P1 \(included in Microsoft 365 E5\)'
+        $absent.Text | Should -Match 'Microsoft 365 E5 \(fully covered by Microsoft 365 E5 with Calling Minutes\)'
+        $absent.Savings | Should -Be ([decimal]809.40)
+
+        try {
+            $prices['SPE_E5_CALLINGMINUTES'] = [decimal]0
+            $zero = @(& $script:o70Scenario.Evaluate $ctx @{} $script:o70Tenant)[0]
+            @($zero.Metadata.FlaggedSkus) | Should -Contain 'AAD_PREMIUM'
+            @($zero.Metadata.FlaggedSkus) | Should -Contain 'SPE_E5'
+            @($zero.Metadata.FlaggedSkus) | Should -Not -Contain 'SPE_E5_CALLINGMINUTES'
+            $zero.Text | Should -Match 'Microsoft Entra ID P1 \(included in Microsoft 365 E5 with Calling Minutes\)'
+            $zero.Text | Should -Match 'Microsoft 365 E5 \(fully covered by Microsoft 365 E5 with Calling Minutes\)'
+            $zero.Savings | Should -Be ([decimal]809.40)
+        } finally {
+            [void]$prices.Remove('SPE_E5_CALLINGMINUTES')
+        }
     }
 }

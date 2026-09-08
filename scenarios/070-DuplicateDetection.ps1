@@ -46,12 +46,6 @@
 
         $duplicateHits  = [System.Collections.Generic.List[string]]::new()
         $alreadyFlagged = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-        # A covering SKU is evidence for every removal attributed to it. Keep that provider
-        # for the remainder of this bounded pass: otherwise equivalent suites can flag each
-        # other, or a later candidate can remove a suite that already justified an earlier
-        # claim. Together with the outer skip, removals form a one-way relation from retained
-        # providers to redundant SKUs.
-        $retainedProviders = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         # Disabled service plans that actually contributed to a Pass-2 hit (used to build a
         # caution note below). Named as evidence rather than silently absorbed into the
         # coverage math.
@@ -63,7 +57,7 @@
         # instead of leaving it at the fully-covered branch's High.
         $hasVacuousChildHit = $false
 
-        # Process the biggest held suite (most SuiteIncludes components) FIRST -- a proxy
+        # Process the biggest enabled held suite FIRST -- a proxy
         # for "most durable / least likely itself redundant". Without this, a real-tenant
         # audit found a case where a standalone SKU (e.g. Entra ID P1) got attributed to
         # an intermediate suite (e.g. EMS) that is ALSO flagged for removal in the same
@@ -71,13 +65,28 @@
         # ctx.SkuList's native ordering -- factually true but confusing, since the rec
         # never states the redundant SKU remains independently covered by the surviving
         # bigger suite. Sorting deterministically lets the bigger suite claim the direct
-        # Pass-1 match first; $alreadyFlagged then skips re-processing. Equivalent providers
-        # are ranked by price descending so the dearer entitlement survives and the cheaper
-        # duplicate is reclaimed. SKU name is the final tie-break, independent of input order.
-        $suiteCandidates = @($ctx.SkuList | Where-Object { $suiteIncludes.ContainsKey($_) } |
-            Sort-Object -Stable -Property `
-                @{ Expression = { $suiteIncludes[$_].Count }; Descending = $true }, `
-                @{ Expression = { Get-SkuMonthlyPrice $_ }; Descending = $true }, `
+        # Pass-1 match first; $alreadyFlagged then prevents a removed suite from acting as a
+        # later provider. Enabled breadth accounts for this user's disabled plans, allowing
+        # the broadest durable candidate to run first. In the targeted chain this lets the
+        # final survivor justify both removals directly; nested catalogue wrappers can still
+        # preserve coverage transitively. Equivalent providers
+        # retain the cheaper known-priced SKU. An absent price sorts after every known price
+        # (including an explicit zero), so unknown is never treated as free. SKU name is the
+        # final tie-break, independent of input order.
+        $candidateEnabledCount = @{}
+        $candidatePriceKnown = @{}
+        $candidatePrice = @{}
+        foreach ($_candidateSku in @($ctx.SkuList | Where-Object { $suiteIncludes.ContainsKey($_) })) {
+            $candidateEnabledCount[$_candidateSku] = @($suiteIncludes[$_candidateSku] | Where-Object {
+                -not $disabledPlans -or -not $disabledPlans.Contains($_)
+            }).Count
+            $candidatePriceKnown[$_candidateSku] = [bool]($tenant.SkuData.MonthlyPrices -and $tenant.SkuData.MonthlyPrices.ContainsKey($_candidateSku))
+            $candidatePrice[$_candidateSku] = if ($candidatePriceKnown[$_candidateSku]) { [decimal](Get-SkuMonthlyPrice $_candidateSku) } else { [decimal]0 }
+        }
+        $suiteCandidates = @($candidateEnabledCount.Keys | Sort-Object -Stable -Property `
+                @{ Expression = { $candidateEnabledCount[$_] }; Descending = $true }, `
+                @{ Expression = { $candidatePriceKnown[$_] }; Descending = $true }, `
+                @{ Expression = { $candidatePrice[$_] }; Ascending = $true }, `
                 @{ Expression = { [string]$_ }; Ascending = $true })
         $removalCandidates = @($ctx.SkuList | Sort-Object -Stable)
 
@@ -99,9 +108,6 @@
             foreach ($otherSku in $removalCandidates) {
                 if ($otherSku -eq $sku) { continue }
                 if ($alreadyFlagged.Contains($otherSku)) { continue }
-                # Once a SKU has justified a removal, retain it so its dependents remain
-                # covered by a final survivor.
-                if ($retainedProviders.Contains($otherSku)) { continue }
                 if ((Get-SkuMonthlyPrice $otherSku) -le 0) { continue }
                 # Defer to 026-NonHumanAddon (Priority 26 < 70): it claims interactive add-ons
                 # (Copilot/Visio/Power BI Pro/Project) on non-human accounts first, so e.g. a
@@ -115,7 +121,6 @@
                 if ($parentComponents.Contains($otherSku) -or $parentComponents.Contains($canonical) -or ($null -ne $canonical2 -and $parentComponents.Contains($canonical2))) {
                     $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (included in $(Resolve-SkuFriendlyName $sku))")
                     [void]$alreadyFlagged.Add($otherSku)
-                    [void]$retainedProviders.Add($sku)
                     if ($otherSku -eq 'AAD_PREMIUM_P2') { $p2CoveredBy070 = $sku }
                     continue
                 }
@@ -149,7 +154,6 @@
                         # (that is the actionable signal), with distinct, hedged wording.
                         $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (likely redundant with $(Resolve-SkuFriendlyName $sku) -- all of its service plans are disabled for this user)")
                         [void]$alreadyFlagged.Add($otherSku)
-                        [void]$retainedProviders.Add($sku)
                         foreach ($p in $childComponents) { [void]$disabledPlanEvidence.Add($p) }
                         $hasVacuousChildHit = $true
                     } else {
@@ -165,7 +169,6 @@
                         if ($allCovered) {
                             $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (fully covered by $(Resolve-SkuFriendlyName $sku))")
                             [void]$alreadyFlagged.Add($otherSku)
-                            [void]$retainedProviders.Add($sku)
                             if ($childEnabledComponents.Count -lt $childComponents.Count) {
                                 foreach ($p in $childComponents) {
                                     if ($disabledPlans -and $disabledPlans.Contains($p)) { [void]$disabledPlanEvidence.Add($p) }
