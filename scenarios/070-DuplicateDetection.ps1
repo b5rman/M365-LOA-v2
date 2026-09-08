@@ -57,7 +57,7 @@
         # instead of leaving it at the fully-covered branch's High.
         $hasVacuousChildHit = $false
 
-        # Process the biggest held suite (most SuiteIncludes components) FIRST -- a proxy
+        # Process the biggest enabled held suite FIRST -- a proxy
         # for "most durable / least likely itself redundant". Without this, a real-tenant
         # audit found a case where a standalone SKU (e.g. Entra ID P1) got attributed to
         # an intermediate suite (e.g. EMS) that is ALSO flagged for removal in the same
@@ -65,16 +65,30 @@
         # ctx.SkuList's native ordering -- factually true but confusing, since the rec
         # never states the redundant SKU remains independently covered by the surviving
         # bigger suite. Sorting deterministically lets the bigger suite claim the direct
-        # Pass-1 match first; $alreadyFlagged then skips re-processing, so cost totals are
-        # unaffected -- this changes attribution wording only, never $dupCost.
-        # CodeRabbit (PR #47): Sort-Object is NOT stable by default in PowerShell (needs
-        # -Stable, added 6.2.0+, to guarantee equal-key items keep their input order) --
-        # without it, two suites tied on component count (e.g. SPE_E5/SPE_E5_CALLINGMINUTES,
-        # both 33) could be attributed inconsistently run to run. -Stable makes the
-        # documented determinism guarantee real rather than an implementation-detail
-        # coincidence.
-        $suiteCandidates = @($ctx.SkuList | Where-Object { $suiteIncludes.ContainsKey($_) } |
-            Sort-Object -Property @{ Expression = { $suiteIncludes[$_].Count } } -Descending -Stable)
+        # Pass-1 match first; $alreadyFlagged then prevents a removed suite from acting as a
+        # later provider. Enabled breadth accounts for this user's disabled plans, allowing
+        # the broadest durable candidate to run first. In the targeted chain this lets the
+        # final survivor justify both removals directly; nested catalogue wrappers can still
+        # preserve coverage transitively. Equivalent providers
+        # retain the cheaper known-priced SKU. An absent price sorts after every known price
+        # (including an explicit zero), so unknown is never treated as free. SKU name is the
+        # final tie-break, independent of input order.
+        $candidateEnabledCount = @{}
+        $candidatePriceKnown = @{}
+        $candidatePrice = @{}
+        foreach ($_candidateSku in @($ctx.SkuList | Where-Object { $suiteIncludes.ContainsKey($_) })) {
+            $candidateEnabledCount[$_candidateSku] = @($suiteIncludes[$_candidateSku] | Where-Object {
+                -not $disabledPlans -or -not $disabledPlans.Contains($_)
+            }).Count
+            $candidatePriceKnown[$_candidateSku] = [bool]($tenant.SkuData.MonthlyPrices -and $tenant.SkuData.MonthlyPrices.ContainsKey($_candidateSku))
+            $candidatePrice[$_candidateSku] = if ($candidatePriceKnown[$_candidateSku]) { [decimal](Get-SkuMonthlyPrice $_candidateSku) } else { [decimal]0 }
+        }
+        $suiteCandidates = @($candidateEnabledCount.Keys | Sort-Object -Stable -Property `
+                @{ Expression = { $candidateEnabledCount[$_] }; Descending = $true }, `
+                @{ Expression = { $candidatePriceKnown[$_] }; Descending = $true }, `
+                @{ Expression = { $candidatePrice[$_] }; Ascending = $true }, `
+                @{ Expression = { [string]$_ }; Ascending = $true })
+        $removalCandidates = @($ctx.SkuList | Sort-Object -Stable)
 
         # The suite whose own row covered a standalone AAD_PREMIUM_P2 (Pass 1 is the only pass
         # that can flag it -- the P2 has no suiteIncludes row of its own), read by the Governance
@@ -82,6 +96,8 @@
         $p2CoveredBy070 = $null
 
         foreach ($sku in $suiteCandidates) {
+            # A SKU already marked redundant cannot justify another removal.
+            if ($alreadyFlagged.Contains($sku)) { continue }
             $enabledComponents = @($suiteIncludes[$sku] | Where-Object {
                 -not $disabledPlans -or -not $disabledPlans.Contains($_)
             })
@@ -89,7 +105,7 @@
             $parentComponents = [System.Collections.Generic.HashSet[string]]::new(
                 [string[]]$enabledComponents, [StringComparer]::OrdinalIgnoreCase)
 
-            foreach ($otherSku in $ctx.SkuList) {
+            foreach ($otherSku in $removalCandidates) {
                 if ($otherSku -eq $sku) { continue }
                 if ($alreadyFlagged.Contains($otherSku)) { continue }
                 if ((Get-SkuMonthlyPrice $otherSku) -le 0) { continue }

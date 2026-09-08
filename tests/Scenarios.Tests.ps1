@@ -2717,6 +2717,102 @@ Describe 'Scenario evaluation -- 070-DuplicateDetection' {
         $dup.Text | Should -Not -Match 'Microsoft Entra ID P1 \(included in Microsoft 365 E5 with Calling Minutes\)'
     }
 
+    Context 'Removed suites cannot become providers' {
+        BeforeAll {
+            Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force
+            $script:dupInventory = @{
+                LkpCloudPcType = @{}; LkpCloudPcLastActive = @{}; LkpCloudPcDeviceName = @{}
+                CloudLicensingData = $null; UserDisabledPlansMap = @{}
+            }
+        }
+
+        It 'keeps the cheaper equivalent security add-on and books the dearer one for both input orders' -ForEach @(
+            @{ Order = @('SPE_F1', 'SPE_F5_SEC', 'IDENTITY_THREAT_PROTECTION'); Retained = 'SPE_F5_SEC'; Removed = 'IDENTITY_THREAT_PROTECTION'; Annual = [decimal]124.80 }
+            @{ Order = @('SPE_F1', 'IDENTITY_THREAT_PROTECTION', 'SPE_F5_SEC'); Retained = 'SPE_F5_SEC'; Removed = 'IDENTITY_THREAT_PROTECTION'; Annual = [decimal]124.80 }
+        ) {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $Order
+            $ctx.AnnualCost = [math]::Round((($Order | ForEach-Object { Get-SkuMonthlyPrice $_ } | Measure-Object -Sum).Sum) * 12, 2)
+            $ctx.MonthlyCost = [math]::Round($ctx.AnnualCost / 12, 2)
+
+            $results = @(Invoke-Scenarios -Scenarios @($script:scenario070) -Context $ctx -TenantContext $script:tenant)
+            $dup = @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })
+
+            $dup.Count | Should -Be 1
+            @($dup[0].Metadata.FlaggedSkus) | Should -Be @($Removed)
+            @($dup[0].Metadata.FlaggedSkus) | Should -Not -Contain $Retained
+            $dup[0].Text | Should -Match ([regex]::Escape("$(Resolve-SkuFriendlyName $Removed) (fully covered by $(Resolve-SkuFriendlyName $Retained))"))
+            $dup[0].Savings | Should -Be $Annual -Because 'only the removed SKU price may be booked'
+            $dup[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice $Removed) * 12, 2))
+
+            $row = Build-UserRow -Context $ctx -Recommendations $results -PrimaryCategory 'Duplicate Coverage' -SkuInventoryData $script:dupInventory
+            [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $Annual
+            $row.'Savings Breakdown' | Should -Be "DUPLICATE=$($Annual.ToString('F2', [Globalization.CultureInfo]::InvariantCulture))"
+        }
+
+        It 'orders by enabled coverage so the final survivor directly covers both removals in a three-suite chain' {
+            # B has the largest raw component count, but its two unique plans are disabled
+            # for this user. A therefore has the broadest enabled coverage and runs first,
+            # directly justifying removal of both B and C without relying on transitivity or
+            # leaving advice that cites a provider which is itself removed.
+            $skuData = $script:minimalSkuData.Clone()
+            $skuData.SuiteIncludes = $script:minimalSkuData.SuiteIncludes.Clone()
+            $skuData.SuiteIncludes['TEST_CHAIN_A'] = @('TEST_SHARED', 'TEST_A_ONLY')
+            $skuData.SuiteIncludes['TEST_CHAIN_B'] = @('TEST_SHARED', 'TEST_B_DISABLED_1', 'TEST_B_DISABLED_2')
+            $skuData.SuiteIncludes['TEST_CHAIN_C'] = @('TEST_SHARED')
+            $tenant = New-TestTenantContext
+            $tenant.SkuData = $skuData
+            $tenant.UserDisabledPlansMap = @{ 'testuser@contoso.com' = @('TEST_B_DISABLED_1', 'TEST_B_DISABLED_2') }
+            $originalPrices = @{}
+            try {
+                foreach ($pair in @{ TEST_CHAIN_A = 30; TEST_CHAIN_B = 20; TEST_CHAIN_C = 10 }.GetEnumerator()) {
+                    $originalPrices[$pair.Key] = $script:minimalSkuData.MonthlyPrices[$pair.Key]
+                    $script:minimalSkuData.MonthlyPrices[$pair.Key] = [decimal]$pair.Value
+                }
+                $ctx = New-BaseUserContext
+                $ctx.SkuList = @('TEST_CHAIN_B', 'TEST_CHAIN_C', 'TEST_CHAIN_A')
+                $results = @(Invoke-Scenarios -Scenarios @($script:scenario070) -Context $ctx -TenantContext $tenant)
+                $dup = @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })
+
+                $dup.Count | Should -Be 1
+                @($dup[0].Metadata.FlaggedSkus) | Should -Be @('TEST_CHAIN_B', 'TEST_CHAIN_C')
+                $dup[0].Text | Should -Match 'TEST_CHAIN_B \(fully covered by TEST_CHAIN_A\)'
+                $dup[0].Text | Should -Match 'TEST_CHAIN_C \(fully covered by TEST_CHAIN_A\)'
+                $dup[0].Text | Should -Not -Match 'TEST_CHAIN_C \(fully covered by TEST_CHAIN_B\)'
+                $dup[0].Savings | Should -Be ([decimal]360)
+            } finally {
+                foreach ($sku in 'TEST_CHAIN_A', 'TEST_CHAIN_B', 'TEST_CHAIN_C') {
+                    if ($null -eq $originalPrices[$sku]) { $script:minimalSkuData.MonthlyPrices.Remove($sku) }
+                    else { $script:minimalSkuData.MonthlyPrices[$sku] = $originalPrices[$sku] }
+                }
+            }
+        }
+
+        It 'does not remove a suite when its unique enabled component is absent from the proposed provider' {
+            $skuData = $script:minimalSkuData.Clone()
+            $skuData.SuiteIncludes = $script:minimalSkuData.SuiteIncludes.Clone()
+            $skuData.SuiteIncludes['TEST_UNIQUE_PARENT'] = @('TEST_SHARED', 'TEST_PARENT_ENABLED')
+            $skuData.SuiteIncludes['TEST_UNIQUE_CHILD'] = @('TEST_SHARED', 'TEST_UNIQUE_ENABLED')
+            $tenant = New-TestTenantContext
+            $tenant.SkuData = $skuData
+            $originalPrices = @{}
+            try {
+                foreach ($pair in @{ TEST_UNIQUE_PARENT = 30; TEST_UNIQUE_CHILD = 20 }.GetEnumerator()) {
+                    $originalPrices[$pair.Key] = $script:minimalSkuData.MonthlyPrices[$pair.Key]
+                    $script:minimalSkuData.MonthlyPrices[$pair.Key] = [decimal]$pair.Value
+                }
+                $ctx = New-BaseUserContext
+                $ctx.SkuList = @('TEST_UNIQUE_PARENT', 'TEST_UNIQUE_CHILD')
+                @(Invoke-Scenarios -Scenarios @($script:scenario070) -Context $ctx -TenantContext $tenant) | Should -BeNullOrEmpty
+            } finally {
+                foreach ($sku in 'TEST_UNIQUE_PARENT', 'TEST_UNIQUE_CHILD') {
+                    if ($null -eq $originalPrices[$sku]) { $script:minimalSkuData.MonthlyPrices.Remove($sku) }
+                    else { $script:minimalSkuData.MonthlyPrices[$sku] = $originalPrices[$sku] }
+                }
+            }
+        }
+    }
+
     Context 'Task 2: MDATP_XPLAT -> WIN_DEF_ATP coverage alias (Learn-verified 2026-07-18)' {
         It 'Flags MDATP_XPLAT as DUPLICATE under SPE_E5 (MDATP_XPLAT carries the same WINDEFATP service plan as WIN_DEF_ATP)' {
             $ctx = New-BaseUserContext
