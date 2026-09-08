@@ -316,6 +316,131 @@ BeforeAll {
     }
 }
 
+Describe 'Scenario 200 missing Entra ID P1 target price' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        $script:e200Scenario = $script:allScenarios | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }
+        $script:e232Scenario = $script:allScenarios | Where-Object { $_.Tag -eq 'ENTRA_SUITE_OVERLAP' }
+        $script:e200OriginalP1Price = $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM']
+
+        function script:New-E200Context {
+            param([string[]]$Skus = @('SPE_E3', 'AAD_PREMIUM_P2'))
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $Skus
+            $ctx.IsAdmin = $false
+            $ctx.PimEligibleRoles = ''
+            $ctx.PimActiveRoles = ''
+            $ctx.RiskPolicies = ''
+            $ctx.MonthlyCost = [decimal]0
+            foreach ($sku in $Skus) { $ctx.MonthlyCost += [decimal](Get-SkuMonthlyPrice $sku) }
+            $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
+            return $ctx
+        }
+
+        function script:New-E200Tenant {
+            return @{
+                SkuData = $script:minimalSkuData
+                PimDataLoaded = $true
+                AdminRolesLoaded = $true
+                CaDataLoaded = $true
+                ComplianceData = @{}
+                TenantFamily = 'Enterprise'
+            }
+        }
+
+        function script:Get-E200Row {
+            param([UserContext]$Context, [object[]]$Recommendations)
+            $inv = @{
+                LkpCloudPcType = @{}; LkpCloudPcLastActive = @{}; LkpCloudPcDeviceName = @{}
+                CloudLicensingData = $null; UserDisabledPlansMap = @{}
+            }
+            return Build-UserRow -Context $Context -Recommendations $Recommendations `
+                -PrimaryCategory (Get-PrimaryCategory -Results $Recommendations) -SkuInventoryData $inv
+        }
+    }
+
+    AfterEach {
+        $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM'] = $script:e200OriginalP1Price
+    }
+
+    It 'emits an unpriced Review card without a P2 claim when the real loaded map lacks AAD_PREMIUM' {
+        [void]$script:minimalSkuData.MonthlyPrices.Remove('AAD_PREMIUM')
+        $ctx = New-E200Context
+        $recs = @(Invoke-Scenarios -Scenarios @($script:e200Scenario) -Context $ctx -TenantContext (New-E200Tenant))
+
+        $recs.Count | Should -Be 1
+        $recs[0].Tag | Should -Be 'ENTRA_P2_DOWNGRADE'
+        $recs[0].Tier | Should -Be 2
+        $recs[0].Confidence | Should -Be 'Review'
+        $recs[0].Savings | Should -Be 0
+        $recs[0].Text | Should -Match 'Entra ID P1'
+        $recs[0].Text | Should -Match 'price.*(missing|unavailable|not configured)'
+        $recs[0].Text | Should -Not -Match 'Entra ID P1 \(€0[.,]00/mo\)'
+        ($null -eq $recs[0].Metadata -or -not $recs[0].Metadata.ContainsKey('FlaggedSkus')) | Should -BeTrue
+
+        $row = Get-E200Row -Context $ctx -Recommendations $recs
+        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be 0
+    }
+
+    It 'preserves an explicitly configured zero P1 price as known and books the full P2 delta' {
+        $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM'] = [decimal]0
+        $ctx = New-E200Context
+        $recs = @(Invoke-Scenarios -Scenarios @($script:e200Scenario) -Context $ctx -TenantContext (New-E200Tenant))
+
+        $recs.Count | Should -Be 1
+        $recs[0].Savings | Should -Be ([decimal]109.68)
+        $recs[0].Confidence | Should -Be 'Medium'
+        $recs[0].Text | Should -Match 'Entra ID P1 \(€0[.,]00/mo\)'
+        @($recs[0].Metadata.FlaggedSkus) | Should -Be @('AAD_PREMIUM_P2')
+    }
+
+    It 'preserves the ordinary priced path and nonpositive-delta suppression' {
+        $ctx = New-E200Context
+        $priced = @(Invoke-Scenarios -Scenarios @($script:e200Scenario) -Context $ctx -TenantContext (New-E200Tenant))
+        $priced.Count | Should -Be 1
+        $priced[0].Savings | Should -Be ([decimal]32.76)
+        $priced[0].Confidence | Should -Be 'Medium'
+        @($priced[0].Metadata.FlaggedSkus) | Should -Be @('AAD_PREMIUM_P2')
+
+        $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM'] = [decimal]10
+        @(Invoke-Scenarios -Scenarios @($script:e200Scenario) -Context (New-E200Context) -TenantContext (New-E200Tenant)) |
+            Should -BeNullOrEmpty
+    }
+
+    It 'releases scenario 232 when P1 is unpriced because scenario 200 stamps no P2 claim' {
+        [void]$script:minimalSkuData.MonthlyPrices.Remove('AAD_PREMIUM')
+        $ctx = New-E200Context -Skus @('SPE_E3', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')
+        $chain = @(Invoke-Scenarios -Scenarios @($script:e200Scenario, $script:e232Scenario) -Context $ctx -TenantContext (New-E200Tenant))
+
+        $p2 = @($chain | Where-Object Tag -eq 'ENTRA_P2_DOWNGRADE')
+        $p2.Count | Should -Be 1
+        $p2[0].Savings | Should -Be 0
+        ($null -eq $p2[0].Metadata -or -not $p2[0].Metadata.ContainsKey('FlaggedSkus')) | Should -BeTrue
+        $bundle = @($chain | Where-Object Tag -eq 'ENTRA_BUNDLE')
+        $bundle.Count | Should -Be 1
+        $bundle[0].Savings | Should -Be ([decimal]58.08)
+        $bundle[0].Confidence | Should -Be 'High'
+
+        $row = Get-E200Row -Context $ctx -Recommendations $chain
+        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]58.08)
+    }
+
+    It 'keeps scenario 232 deferred to Review when the priced scenario 200 claim is present' {
+        $ctx = New-E200Context -Skus @('SPE_E3', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')
+        $chain = @(Invoke-Scenarios -Scenarios @($script:e200Scenario, $script:e232Scenario) -Context $ctx -TenantContext (New-E200Tenant))
+
+        $p2 = @($chain | Where-Object Tag -eq 'ENTRA_P2_DOWNGRADE')
+        $p2.Count | Should -Be 1
+        $p2[0].Savings | Should -Be ([decimal]32.76)
+        @($p2[0].Metadata.FlaggedSkus) | Should -Contain 'AAD_PREMIUM_P2'
+        $bundle = @($chain | Where-Object Tag -eq 'ENTRA_BUNDLE')
+        $bundle.Count | Should -Be 1
+        $bundle[0].Savings | Should -Be 0
+        $bundle[0].Confidence | Should -Be 'Review'
+        $bundle[0].Text | Should -Match 'alternative treatments'
+    }
+}
+
 Describe 'Scenario contract compliance' {
     It 'All 70 scenario files load successfully' {
         # 116-CloudLicensingHealth retired (RC2): its per-user TRIAL_LICENSE claim was
