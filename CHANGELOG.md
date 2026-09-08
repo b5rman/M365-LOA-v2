@@ -1,10 +1,48 @@
 # Changelog
 
-Current: **v0.9.222**
+Current: **v0.9.223**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.223 -- A shared-mailbox downgrade prices the protection the switch removes
+
+- **Where the report proposes moving a shared mailbox off a premium suite onto Exchange
+  Online Plan 2, the saving now carries the cost of the protection that switch takes away.**
+  Exchange Online Plan 2 includes neither Defender for Office 365 nor Microsoft Entra ID P1,
+  while Microsoft 365 E3/E5 and Business Premium include both and Office 365 E3 includes
+  Defender for Office 365. On an account that actually depends on either -- a mailbox inside
+  the scope of a Defender for Office 365 policy, or an account inside the scope of a
+  Conditional Access policy -- the figure now nets the replacement add-on out, so it is the
+  saving that survives keeping the protection rather than a gross difference between two
+  license prices.
+- **The accounts this affects are the ones the report already says to keep a license on.**
+  A shared mailbox under 50 GB with no active archive is assessed as a license that can be
+  removed or swapped, and that assessment has always priced its own Defender replacement.
+  The ones reaching this downgrade are the mailboxes over 50 GB, or with an active in-place
+  archive, where the license has to stay: those cards priced the whole difference to Plan 2
+  and said nothing about the protection the move would drop.
+- **The card names what the switch removes and what replacing it costs, in one sentence,
+  immediately before the figure.** Nothing else on the card changes, and it does not restate
+  what the mailbox's own assessment on the same row already says.
+- **Where nothing is owed, nothing changes.** The replacement is priced only where the
+  account is genuinely in scope, the license being handed back actually provides the
+  capability (a service plan switched off for the account provides nothing), and no license
+  staying on the account still provides it afterwards. Each of the two is decided on its own,
+  so an Office 365 E3 mailbox in both scopes is netted for Defender for Office 365 alone.
+- **A check that did not run is netted as a stated precaution, not read as "no
+  dependency".** When the Defender policy scan or the Conditional Access collection did not
+  complete, every account in the tenant reads as out of scope, which is indistinguishable
+  from a confirmed clear. The replacement is netted anyway, the card says it is a precaution
+  rather than confirmed scope, and the assessment's confidence drops to Review. A check that
+  completed and found nothing still books the full saving at full confidence.
+- **Measured across 25,872 synthetic seats before release**: 328 seats move, every one of
+  them downward, by EUR 15,424.32 in total. No other assessment on any seat changes -- no
+  card appears or disappears, no tier or category moves, and no account's total exceeds what
+  its licenses cost.
+- **Test coverage**: gated on 7697 tests across 34 Pester containers, measured against the
+  7666 passing on the previous release.
 
 ### v0.9.222 -- The guest license assessment prices the mailbox plan the mailbox actually needs
 

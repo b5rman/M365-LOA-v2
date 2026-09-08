@@ -50,7 +50,7 @@
         # for the remainder of this bounded pass: otherwise equivalent suites can flag each
         # other, or a later candidate can remove a suite that already justified an earlier
         # claim. Together with the outer skip, removals form a one-way relation from retained
-        # providers to redundant SKUs; no global optimiser or input reordering is needed.
+        # providers to redundant SKUs.
         $retainedProviders = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         # Disabled service plans that actually contributed to a Pass-2 hit (used to build a
         # caution note below). Named as evidence rather than silently absorbed into the
@@ -71,16 +71,15 @@
         # ctx.SkuList's native ordering -- factually true but confusing, since the rec
         # never states the redundant SKU remains independently covered by the surviving
         # bigger suite. Sorting deterministically lets the bigger suite claim the direct
-        # Pass-1 match first; $alreadyFlagged then skips re-processing, so cost totals are
-        # unaffected -- this changes attribution wording only, never $dupCost.
-        # CodeRabbit (PR #47): Sort-Object is NOT stable by default in PowerShell (needs
-        # -Stable, added 6.2.0+, to guarantee equal-key items keep their input order) --
-        # without it, two suites tied on component count (e.g. SPE_E5/SPE_E5_CALLINGMINUTES,
-        # both 33) could be attributed inconsistently run to run. -Stable makes the
-        # documented determinism guarantee real rather than an implementation-detail
-        # coincidence.
+        # Pass-1 match first; $alreadyFlagged then skips re-processing. Equivalent providers
+        # are ranked by price descending so the dearer entitlement survives and the cheaper
+        # duplicate is reclaimed. SKU name is the final tie-break, independent of input order.
         $suiteCandidates = @($ctx.SkuList | Where-Object { $suiteIncludes.ContainsKey($_) } |
-            Sort-Object -Property @{ Expression = { $suiteIncludes[$_].Count } } -Descending -Stable)
+            Sort-Object -Stable -Property `
+                @{ Expression = { $suiteIncludes[$_].Count }; Descending = $true }, `
+                @{ Expression = { Get-SkuMonthlyPrice $_ }; Descending = $true }, `
+                @{ Expression = { [string]$_ }; Ascending = $true })
+        $removalCandidates = @($ctx.SkuList | Sort-Object -Stable)
 
         # The suite whose own row covered a standalone AAD_PREMIUM_P2 (Pass 1 is the only pass
         # that can flag it -- the P2 has no suiteIncludes row of its own), read by the Governance
@@ -97,7 +96,7 @@
             $parentComponents = [System.Collections.Generic.HashSet[string]]::new(
                 [string[]]$enabledComponents, [StringComparer]::OrdinalIgnoreCase)
 
-            foreach ($otherSku in $ctx.SkuList) {
+            foreach ($otherSku in $removalCandidates) {
                 if ($otherSku -eq $sku) { continue }
                 if ($alreadyFlagged.Contains($otherSku)) { continue }
                 # Once a SKU has justified a removal, retain it so its dependents remain
