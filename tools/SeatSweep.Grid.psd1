@@ -13,8 +13,8 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 25,480 seats
-# (65 shapes x 98 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the three
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 25,872 seats
+# (66 shapes x 98 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the three
 # nonGuestSharedMbx* shapes, six add-on stacks, two unpriced-suite stacks, the priced Teams
 # Phone twin and the mixed priced/unpriced premium stack; 2026-09-07 added the two
 # P2-bundling-suite + standalone P2 + Governance stacks, the seven guest MAILBOX-FACT
@@ -24,7 +24,9 @@
 # activity report, a legal hold) and the four mailbox FACTS crossed with the invitation
 # (bounded archive, auto-expanding archive, unmeasured size, oversized) so the replacement
 # mailbox plan 125-GuestReview prices is exercised on every fact that chooses it, on an
-# internal guest and on an invited one alike. Every seat is
+# internal guest and on an invited one alike; and the member shared mailbox that is
+# oversize in both Conditional Access and Defender for Office 365 scope, the only shape
+# that reaches 025-NonHumanPremium's Entra ID P1 netting leg. Every seat is
 # synthetic and lives at contoso.com. Extend it by adding a trait, a shape or a stack, and
 # update the total above; nothing here is read by the audit itself.
 #
@@ -227,6 +229,12 @@
         # which is where the 070-plus-105 pair on one Teams Phone licence was largest, and the
         # gSharedMbxHold twin above was the only shape reaching it.
         nonGuestSharedMbxHold   = @('sharedMbx', 'hold')
+        # 2026-09-07, the compliance-netting legs: the MEMBER shared mailbox that is
+        # oversize AND in BOTH Conditional Access and Defender for Office 365 scope. 020
+        # retains at 0 and 025 books the downgrade, so both replacement legs are owed on the
+        # figure. nonGuestSharedMbxBigMdo above reaches the MDO leg alone; NOTHING on the
+        # grid reached the Entra ID P1 one, so a PASS could not have been evidence for it.
+        nonGuestSharedMbxBigCaMdo = @('sharedMbx', 'bigMbx', 'ca', 'mdo')
     }
 
     # -- stacks: held partnumbers per seat, in the prototype's order --
