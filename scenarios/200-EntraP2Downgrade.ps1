@@ -143,6 +143,20 @@
             if (@($priorResults[$claimTag200] | Where-Object { $_.Savings -gt 0 }).Count -gt 0) { return $null }
         }
 
+        # Get-SkuMonthlyPrice deliberately returns zero for both a missing row and an authored
+        # zero-price row.  The loaded MonthlyPrices map preserves that distinction, which matters
+        # for a downgrade target: a missing P1 row makes the delta unknowable, while an explicit
+        # zero is still a known price and may legitimately produce the full P2 saving.
+        $p1PriceKnown = ($tenant -and $tenant.ContainsKey('SkuData') -and
+            $tenant.SkuData -and $tenant.SkuData.ContainsKey('MonthlyPrices') -and
+            $tenant.SkuData.MonthlyPrices.ContainsKey('AAD_PREMIUM'))
+        if (-not $p1PriceKnown) {
+            $rec = [Recommendation]::new()
+            $rec.Text = "Has standalone Entra ID P2 and Entra ID P1 is the downgrade target, but the Entra ID P1 price is missing from the loaded pricing data. Savings cannot be calculated; verify the target price and confirm admin role, PIM eligibility, and Risk-Based Conditional Access requirements before downgrading."
+            $rec.Savings = 0; $rec.Tier = 2; $rec.Confidence = 'Review'
+            return $rec
+        }
+
         $p2Price = Get-SkuMonthlyPrice "AAD_PREMIUM_P2"
         $p1Price = Get-SkuMonthlyPrice "AAD_PREMIUM"
         $savings = [math]::Round($p2Price - $p1Price, 2)
