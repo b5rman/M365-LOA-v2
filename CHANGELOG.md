@@ -10,24 +10,27 @@ Pester test count the change was gated on. The current release is summarised in
 
 - **A license whose price is absent from the price list is no longer treated as free.** The
   price lookup returns zero both for a license that costs nothing and for one whose row was
-  never filled in, and two downgrade assessments read that zero as a free destination: moving
-  Microsoft Entra ID P2 down to P1 booked the whole P2 price as a saving when the P1 row was
-  missing, and the same false claim suppressed the alternative consolidation the account
-  qualified for. A destination whose price cannot be established now reports zero, says which
+  never filled in, and a downgrade assessment read that zero as a free destination:
+  moving Microsoft Entra ID P2 down to P1 booked the whole P2 price as a saving when the P1
+  row was missing. That false claim then stood in the way of the alternative the account
+  actually qualified for -- consolidating into Entra Suite -- because the licence had already
+  been counted as dealt with. A destination whose price cannot be established now reports zero, says which
   price is missing, and leaves the alternative visible. A price authored as 0.00 remains a
   known price and is unaffected.
 - **A mailbox with an active archive no longer books a removal saving, and the report says
   what would be saved after the archive is dealt with.** A standalone Exchange license with no
   email activity is assessed for removal, but where the mailbox carries an active archive the
   card already told the reader to keep the license -- while still booking the full removal as
-  a saving. That figure is now zero, and the removal appears as a conditional amount instead:
+  a saving. A mailbox kept on-premises whose archive is hosted in the cloud was not
+  considered at all, and is now covered by the same rule. That figure is now zero, and the
+  removal appears as a conditional amount instead:
   after the archive is migrated, and if the license is then confirmed to be no longer
   required, what its removal would be worth. The amount is stated, not counted, so it is
   visible as a future opportunity without inflating the current total. Mailboxes with no
   archive are unaffected.
 - **Two licenses that provide the same protection no longer justify removing each other.**
-  Where an account held two security add-ons whose contents are identical, the duplicate
-  check flagged both as redundant -- each one's presence used as the reason the other could
+  Where an account held two licences whose contents are identical -- two security
+  add-ons, or two editions of the same suite -- the duplicate check flagged both as redundant -- each one's presence used as the reason the other could
   go -- so the report recommended removing the only two licenses that supplied the
   capability. A license that has justified another's removal is now kept, and the account is
   left with one of the pair. Where the two differ in price, the cheaper is retained and the
