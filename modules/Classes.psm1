@@ -163,6 +163,10 @@ class UserContext {
     # Graph MailboxUsage report and has no row at all for these accounts.
     [bool]$HasCrossPremisesArchive
     [object]$MailboxSizeMB
+    # Exact archive used size from EXO mailbox statistics, in MB. $null means unmeasured
+    # or proven absent; MissingDataSources carries the distinction. [object] preserves a
+    # measured decimal zero instead of forcing an unknown value to numeric zero.
+    [object]$ArchiveSizeMB
     [int]$MailboxItemCount
     [string]$MailboxHasArchive
     [bool]$HasArchiveMailbox                  # Derived from MailboxHasArchive (True/Yes -> $true)

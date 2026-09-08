@@ -29,6 +29,10 @@ using module .\modules\Classes.psm1
     Days without sign-in to flag as dormant. Default: 30.
 .PARAMETER SkipEXO
     Skip Exchange Online data collection (no mailbox types, MDO, etc.).
+.PARAMETER SkipArchiveSize
+    Skip the serial Exchange Online archive-mailbox size collection stage.
+.PARAMETER MaxArchiveMailboxes
+    Maximum archive-mailbox population to size. Defaults to 2000.
 .PARAMETER SkipPbiActivity
     Skip the Power BI Admin activity-events collection (Fabric read-only admin APIs).
     Without it, 176 is skipped and the SKU-only Power BI checks (095/175) remain.
@@ -70,6 +74,9 @@ param(
     [ValidateRange(1, 8)]
     [int]$SignInMaxConcurrency = 4,
     [switch]$SkipEXO,
+    [switch]$SkipArchiveSize,
+    [ValidateRange(1, 2147483647)]
+    [int]$MaxArchiveMailboxes = 2000,
     [switch]$SkipPbiActivity,
     [switch]$SkipCompliance,
     [switch]$VerboseLog,
@@ -201,7 +208,8 @@ $_requiredCtxProps = @(
     'PbiEntitlement',
     'LicenseGroupsBySku',
     'IsB2BInvitedGuest',
-    'ExternalUserState'
+    'ExternalUserState',
+    'ArchiveSizeMB'
 )
 $_probe = [UserContext]::new()
 $_missing = @($_requiredCtxProps | Where-Object { -not $_probe.PSObject.Properties[$_] })
@@ -288,7 +296,9 @@ $Reports = Get-GraphReports -ReportPeriod $ReportPeriod -SkippedWarnings $Skippe
 $Lookups = Build-ReportLookups -Reports $Reports
 
 # 3b. SKU inventory, license maps, sign-in, Cloud PC
-$SkuInventoryData = Get-TenantSkuInventory -SkuData $SkuData -ConnectionState $ConnectionState -SkippedWarnings $SkippedWarnings
+$SkuInventoryData = Get-TenantSkuInventory -SkuData $SkuData -ConnectionState $ConnectionState `
+    -SkippedWarnings $SkippedWarnings -Lookups $Lookups -SkipArchiveSize:$SkipArchiveSize `
+    -MaxArchiveMailboxes $MaxArchiveMailboxes
 
 # 3c. Exchange Online (mailbox types, MDO, holds, forwarding)
 $ExoData = Get-ExoData -ExoConnected $ConnectionState.ExoConnected -SkipEXO:(-not $ConnectionState.ExoConnected) `

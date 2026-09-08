@@ -236,6 +236,18 @@ function Build-UserContext {
     $ctx.MailboxHasArchive = if ($mb) { $mb.'Has Archive' } else { "" }
     $ctx.HasArchiveMailbox = ($ctx.MailboxHasArchive -in @('True','Yes'))
 
+    # A size already read is trustworthy even when the archive-size stage later failed or
+    # stopped early. The collector publishes only exact [decimal] readings backed by the required
+    # auto-expansion evidence, so stage completion gates absence claims, never valid values.
+    $ctx.ArchiveSizeMB = $null
+    $archiveSizeMap = $SkuInventoryData.LkpArchiveSizeMB
+    if ($archiveSizeMap -and $archiveSizeMap.ContainsKey($upn)) {
+        $archiveSizeCandidate = $archiveSizeMap[$upn]
+        if ($archiveSizeCandidate -is [decimal] -and $archiveSizeCandidate -ge 0) {
+            $ctx.ArchiveSizeMB = [decimal]$archiveSizeCandidate
+        }
+    }
+
     # ── Email app usage ──
     $ea = $ctx.EmailApp
     $emailClients = @(); $usesOutlookDesktop = $false; $usesOutlookWeb = $false
@@ -318,6 +330,35 @@ function Build-UserContext {
     # marker is stamped (RC2 / contract 4c). $EntraData is already a mandatory param -- no signature
     # change. Absent key fails safe (adds the marker), matching CloudLicensing.
     if (-not $EntraData.CaDataLoaded) { $missingDataSources.Add("EntraCA") }
+
+    # An empty archive-size cell is a known absence only when all three collection stages
+    # completed and all per-user sources explicitly agree there is no archive. A positive
+    # cross-premises signal wins over otherwise-negative mailbox/recipient/Graph evidence.
+    # Every other empty state is unmeasured and carries the ArchiveSize marker.
+    $mailboxArchiveState = if ($SkuInventoryData.LkpArchiveStatus -and $SkuInventoryData.LkpArchiveStatus.ContainsKey($upn)) {
+        "$($SkuInventoryData.LkpArchiveStatus[$upn])".Trim()
+    } else { '' }
+    $recipientArchiveState = if ($SkuInventoryData.LkpRecipientArchiveStatus -and $SkuInventoryData.LkpRecipientArchiveStatus.ContainsKey($upn)) {
+        "$($SkuInventoryData.LkpRecipientArchiveStatus[$upn])".Trim()
+    } else { '' }
+    $graphArchiveState = if ($mb -and $mb.PSObject.Properties['Has Archive']) { "$($mb.'Has Archive')".Trim() } else { '' }
+    $crossPremisesArchivePositive = [bool]($SkuInventoryData.LkpCrossPremisesArchive -and
+        $SkuInventoryData.LkpCrossPremisesArchive.ContainsKey($upn) -and
+        $SkuInventoryData.LkpCrossPremisesArchive[$upn] -eq $true)
+    $archivePositive = ($mailboxArchiveState -ieq 'Active') -or
+        ($recipientArchiveState -ieq 'Active') -or
+        ($graphArchiveState -in @('True','Yes')) -or
+        $crossPremisesArchivePositive
+    $archiveAbsenceProven = [bool]$SkuInventoryData.ArchiveSizeLoaded -and
+        [bool]$SkuInventoryData.MailboxSweepLoaded -and
+        [bool]$SkuInventoryData.RecipientSweepLoaded -and
+        -not $archivePositive -and
+        ($mailboxArchiveState -ieq 'None') -and
+        ($recipientArchiveState -ieq 'None') -and
+        ($graphArchiveState -in @('False','No'))
+    if ($null -eq $ctx.ArchiveSizeMB -and -not $archiveAbsenceProven) {
+        $missingDataSources.Add('ArchiveSize')
+    }
     $ctx.MissingDataSources    = $missingDataSources.ToArray()
     $ctx.MissingDataSourcesStr = if ($missingDataSources.Count -gt 0) { $missingDataSources -join "; " } else { "" }
 
