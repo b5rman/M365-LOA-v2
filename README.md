@@ -474,13 +474,14 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
 
 - **The per-user CSV now includes `Archive Size (MB)` after `Guest Invitation`.** The
   field is always present. A measured zero is written as numeric `0`; an unread size is
-  blank and the row carries `ArchiveSize` in `MissingDataSources`. A verified absence of
+  blank and the row carries `ArchiveSize` in `Missing Data Sources`. A verified absence of
   an archive remains blank without that marker.
 - **Archive sizes are collected in a bounded, serial Exchange Online stage.** The stage
-  first checks the organization auto-expansion setting, then reads mailbox statistics
-  only when the tenant and the individual mailbox both provide affirmative evidence that
-  auto-expansion is disabled. Auto-expanding archives and states without affirmative
-  mailbox-level evidence remain unmeasured, including hybrid or otherwise unknown states.
+  first checks the organization auto-expansion setting, then publishes and retains a
+  measurement only when the tenant and the individual mailbox both report that
+  auto-expansion is disabled. An unknown mailbox state can still incur a statistics request,
+  but its result is withheld; auto-expanding archives remain unmeasured, including hybrid or
+  otherwise unknown states.
   Readings already obtained are retained if a later mailbox call fails and leaves the
   stage incomplete; only unread sizes remain blank.
 - **The stage can be controlled with `-SkipArchiveSize` and `-MaxArchiveMailboxes`.**
@@ -491,6 +492,9 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
 - **This is collector-only evidence.** It does not change scenario decisions, quoted card
   figures, savings, dashboards, or remediation packages. The collection uses the existing
   Exchange Online app-only connection and roles; it adds no customer consent or new role.
+- **Test coverage**: 7,788 passing tests, 0 failures, and 1 skipped across 36 Pester
+  containers (7,789 total). The archive-size collection adds 54 tests without losing a
+  baseline test.
 
 ### v0.9.225 -- Incomplete Exchange pricing stays reviewable instead of inventing savings
 

@@ -10,14 +10,15 @@ Pester test count the change was gated on. The current release is summarised in
 
 - **The per-user CSV now includes `Archive Size (MB)` after `Guest Invitation`.** The
   column is unconditional. A measured zero is numeric `0`; an unread size is blank and
-  carries `ArchiveSize` in `MissingDataSources`. A verified absence remains blank without
+  carries `ArchiveSize` in `Missing Data Sources`. A verified absence remains blank without
   that marker.
 - **Archive measurement is bounded and serial.** The collector performs an organization
-  auto-expansion preflight and reads mailbox statistics only where both organization-level
-  and mailbox-level evidence affirm that auto-expansion is disabled. Auto-expanding,
-  hybrid, and unknown states without affirmative mailbox-level evidence remain unmeasured.
-  Successful readings are retained when a later mailbox failure leaves the stage
-  incomplete; unread sizes remain blank.
+  auto-expansion preflight and publishes or retains a measurement only where both
+  organization-level and mailbox-level values report that auto-expansion is disabled. An
+  unknown mailbox state can still incur a statistics request, but its result is withheld;
+  auto-expanding archives remain unmeasured, including hybrid or otherwise unknown states.
+  Successful readings are retained when a later mailbox failure leaves the stage incomplete;
+  unread sizes remain blank.
 - **Two run controls are available:** `-SkipArchiveSize` (off by default) skips the stage,
   and `-MaxArchiveMailboxes` (default `2000`, positive integer) skips the entire stage
   before mailbox statistics calls when the selected population exceeds the cap. The serial
@@ -25,6 +26,9 @@ Pester test count the change was gated on. The current release is summarised in
 - **Scope is collector-only.** Scenario decisions, quoted card figures, savings,
   dashboards, and remediation packages do not change. The collector uses the existing
   Exchange Online app-only connection and roles and adds no customer consent or new role.
+- **Test coverage**: 7,788 passing tests, 0 failures, and 1 skipped across 36 Pester
+  containers (7,789 total). The archive-size collection adds 54 tests without losing a
+  baseline test.
 
 ### v0.9.225 -- Incomplete Exchange pricing stays reviewable instead of inventing savings
 

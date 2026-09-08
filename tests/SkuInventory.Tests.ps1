@@ -435,12 +435,15 @@ Describe 'Archive used-size parsing and bounded evidence collection' {
             $result.ArchiveSizeLoaded | Should -BeFalse
         }
 
-        It 'aborts at exactly ten consecutive failed readings and retains earlier successes' {
+        It 'aborts at exactly ten consecutive unsuccessful readings and retains earlier successes' {
             Mock Get-EXOMailboxStatistics {
                 param($Identity)
                 $script:archiveStatCalls.Add($Identity)
                 if ($Identity -eq '00-good@example.com') {
                     return [pscustomobject]@{ TotalItemSize = '2 MB (2,097,152 bytes)' }
+                }
+                if ($Identity -eq '05-bad@example.com') {
+                    return [pscustomobject]@{ TotalItemSize = 'malformed' }
                 }
                 throw "failed $Identity"
             }

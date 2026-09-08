@@ -223,6 +223,7 @@ function Write-LoaArchiveSizeSummary {
 # auto-expansion evidence.
 function Invoke-LoaArchiveSizeCollection {
     [CmdletBinding()]
+    [OutputType([hashtable])]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute(
         'PSReviewUnusedParameter', 'LkpRecipientType',
         Justification = 'MailUser evidence is passed for the explicit negative control: it must not imply bounded auto-expansion state.'
