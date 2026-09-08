@@ -362,8 +362,10 @@ function Invoke-LoaArchiveSizeCollection {
                         }
 
                         if ($null -ne $parsedSize) {
-                            $consecutiveFailures = 0
-                            if ($knownAutoState -eq $false) { $sizes[$upn] = [decimal]$parsedSize }
+                            if ($knownAutoState -eq $false) {
+                                $sizes[$upn] = [decimal]$parsedSize
+                                $consecutiveFailures = 0
+                            }
                         } else {
                             $failed++
                             $consecutiveFailures++
@@ -396,19 +398,29 @@ function Invoke-LoaArchiveSizeCollection {
         }
     } catch {
         $result.ArchiveSizeLoaded = $false
-        Write-Log "[7c/12] Archive-size stage failed: $($_.Exception.Message)" -Level WARN
+        try { Write-Log "[7c/12] Archive-size stage failed: $($_.Exception.Message)" -Level WARN } catch { $result.ArchiveSizeLoaded = $false }
     } finally {
-        Write-Progress -Activity 'Collecting archive mailbox sizes' -Completed
+        # Complete contract bookkeeping before presentation. Progress/log sinks are not
+        # evidence sources and must never discard readings already retained in $sizes.
         $result.ArchiveSizeUnreadCount = $selectedCount - $sizes.Count
-        if ($failed -gt 0) {
-            if ($breakerTripped) {
-                Write-Log ("[7c/12] Archive-size breaker tripped after 10 consecutive failed mailbox readings ({0} failed attempt(s)); last error: {1}" -f $failed, $lastFailure) -Level WARN
-            } else {
-                Write-Log ("[7c/12] {0} archive mailbox reading(s) failed; last error: {1}" -f $failed, $lastFailure) -Level WARN
-            }
+        try {
+            Write-Progress -Activity 'Collecting archive mailbox sizes' -Completed
+        } catch {
+            $result.ArchiveSizeLoaded = $false
         }
-        Write-LoaArchiveSizeSummary -Selected $selectedCount -Attempted $attempted -Read $sizes.Count `
-            -Unread $result.ArchiveSizeUnreadCount -Stopwatch $stopwatch
+        try {
+            if ($failed -gt 0) {
+                if ($breakerTripped) {
+                    Write-Log ("[7c/12] Archive-size breaker tripped after 10 consecutive failed mailbox readings ({0} failed attempt(s)); last error: {1}" -f $failed, $lastFailure) -Level WARN
+                } else {
+                    Write-Log ("[7c/12] {0} archive mailbox reading(s) failed; last error: {1}" -f $failed, $lastFailure) -Level WARN
+                }
+            }
+            Write-LoaArchiveSizeSummary -Selected $selectedCount -Attempted $attempted -Read $sizes.Count `
+                -Unread $result.ArchiveSizeUnreadCount -Stopwatch $stopwatch
+        } catch {
+            $result.ArchiveSizeLoaded = $false
+        }
     }
 
     return $result
