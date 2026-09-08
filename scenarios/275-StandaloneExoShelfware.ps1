@@ -161,9 +161,8 @@
         }
 
         # DR-002 compound: an active archive requires the license (or Exchange Online Plan 2) to
-        # be retained -- the free-shared-mailbox conversion claim below does not hold for this
-        # mailbox. Savings stays (removal is still a both-options path once the archive is
-        # migrated), but the specific conversion claim must not be asserted.
+        # be retained. This is a retention assessment, not a current removal claim: Tier 2 keeps
+        # OutputWriter from applying its Tier-1 full-cost fallback, and Savings stays at zero.
         $archiveActive = $ctx.HasArchiveMailbox -or ($ctx.ArchiveStatus -eq 'Active')
         $archiveNote = ""
         # BF-099: the '(under 50 GB)' qualifier was asserted with NO size gate anywhere in this
@@ -179,9 +178,9 @@
         # OutputWriter.psm1:120-131 reads a Tier-1 Savings of 0 as UNSET and falls back to the
         # full AnnualCost -- so zeroing here would INCREASE the booked figure on exactly the
         # rows it meant to hedge. 030/040's idiom is safe there only because those recs are
-        # Tier 2. Removal itself remains a valid both-options path either way; only the
-        # CONVERSION claim is wrong, which is the same reasoning the archive branch below
-        # already applies (and which tests pin).
+        # Tier 2. Oversize primary-mailbox data still leaves removal as an available option,
+        # unlike the active-archive branch below, which requires retention and therefore
+        # demotes to Tier 2 with no booked savings.
         #
         # RC2 token-form predicate for the unmeasured arm (081:158's shape, twin at 256:405): a
         # null size WITHOUT the MailboxUsage token is a measured absence, not an unmeasured
@@ -214,13 +213,14 @@
             $considerSentence = "Consider whether this mailbox serves a purpose (e.g., forwarding, shared access) before acting -- it may be a candidate for conversion to a free shared mailbox (under 50 GB) rather than outright removal, preserving the primary SMTP address and aliases."
         }
         if ($exoVerified -and $archiveActive) {
+            $tier = 2
             $confidence = 'Review'
             $considerSentence = "Consider whether this mailbox serves a purpose (e.g., forwarding, shared access) before acting."
             $archiveNote = " An active archive mailbox requires the license to be retained (or Exchange Online Plan 2) -- removing the license would strip the archive."
         }
 
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
-        $savingsLine = if ($exoPrice -gt 0) { " Potential annual savings: $eur$($exoAnnual.ToString('N2'))" } else { "" }
+        $savingsLine = if ($exoPrice -gt 0 -and -not ($exoVerified -and $archiveActive)) { " Potential annual savings: $eur$($exoAnnual.ToString('N2'))" } else { "" }
         # BF-046: the /mo parenthetical was unconditional, so an unpriced SKU opened the card
         # with a fabricated "(EUR 0.00/mo)" and then said, in the same sentence, that the SKU is
         # "not in the current price list" ($priceGuardNote). Omit the figure when there is none
@@ -235,7 +235,8 @@
         # on Savings before trusting a stamp.
         $rec.Metadata.FlaggedSkus = [string[]]@($userExo)
         $rec.Text = "Standalone $exoName$exoPriceParen with zero email activity (no sends, receives, or reads) in the last $rpDays days. As this is a standalone email license with no other workloads, the license may no longer be needed. $considerSentence Removing the license outright starts Microsoft's 30-day grace period, after which the mailbox content is permanently deleted and cannot be recovered.$policyWarning$otherSkuNote$priceGuardNote$exoUnverifiedNote$archiveNote$savingsLine"
-        $rec.Savings = $exoAnnual; $rec.Confidence = $confidence; $rec.Tier = $tier
+        $rec.Savings = if ($exoVerified -and $archiveActive) { 0 } else { $exoAnnual }
+        $rec.Confidence = $confidence; $rec.Tier = $tier
         return $rec
     }
 }
