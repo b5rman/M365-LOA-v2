@@ -6,6 +6,26 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
+### Unreleased -- bounded archive-size collection
+
+- **The per-user CSV now includes `Archive Size (MB)` after `Guest Invitation`.** The
+  column is unconditional. A measured zero is numeric `0`; an unread size is blank and
+  carries `ArchiveSize` in `MissingDataSources`. A verified absence remains blank without
+  that marker.
+- **Archive measurement is bounded and serial.** The collector performs an organization
+  auto-expansion preflight and reads mailbox statistics only where both organization-level
+  and mailbox-level evidence affirm that auto-expansion is disabled. Auto-expanding,
+  hybrid, and unknown states without affirmative mailbox-level evidence remain unmeasured.
+  Successful readings are retained when a later mailbox failure leaves the stage
+  incomplete; unread sizes remain blank.
+- **Two run controls are available:** `-SkipArchiveSize` (off by default) skips the stage,
+  and `-MaxArchiveMailboxes` (default `2000`, positive integer) skips the entire stage
+  before mailbox statistics calls when the selected population exceeds the cap. The serial
+  stage reports progress and keeps its operational cost bounded.
+- **Scope is collector-only.** Scenario decisions, quoted card figures, savings,
+  dashboards, and remediation packages do not change. The collector uses the existing
+  Exchange Online app-only connection and roles and adds no customer consent or new role.
+
 ### v0.9.225 -- Incomplete Exchange pricing stays reviewable instead of inventing savings
 
 - **Exchange downgrade paths now guard incomplete and uneconomic prices.** Plan 2 to Plan 1
@@ -25,7 +45,6 @@ Pester test count the change was gated on. The current release is summarised in
   The tracked 33,128-seat stock-price sweep passed with zero scenario errors: the legacy-protocol
   assessment appeared on 2,280 seats, and all 10 changed seats moved lower, reducing the modeled
   total by EUR 277.20 per year; no seat moved higher.
-
 ### v0.9.224 -- Three price and coverage corrections: a missing price is no longer free, an active archive no longer books a removal, and two equivalent security add-ons no longer remove each other
 
 - **A license whose price is absent from the price list is no longer treated as free.** The

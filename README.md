@@ -206,6 +206,8 @@ CLI override.
 | `-InactiveSignInDays` | 30 | Days without sign-in to flag as dormant (1-365) |
 | `-SignInMaxConcurrency` | 4 | Simultaneous non-interactive sign-in log queries (1-8). 1 runs them one at a time; only lower this if a tenant starts returning throttling errors on that endpoint. Raising it does not help -- Microsoft's published rate limit for this data, not the number of queries in flight, sets the ceiling |
 | `-SkipEXO` | Off | Run without Exchange Online (skips mailbox type/litigation hold/MDO) |
+| `-SkipArchiveSize` | Off | Skip the bounded Exchange Online archive-size collection stage. Archive-size output remains blank and is marked as unmeasured when skipped |
+| `-MaxArchiveMailboxes` | 2000 | Positive cap on the number of archive mailboxes selected for measurement. If the selected population exceeds the cap, the whole archive-size stage is skipped before mailbox statistics calls |
 | `-SkipCompliance` | Value of `-SkipEXO` | Skip Security & Compliance posture collection (DLP, sensitivity labels, retention) |
 | `-VerboseLog` | Off | Enable DEBUG-level logging for per-user/per-scenario tracing |
 | `-NoHeatmap` | Off | Skip automatic heatmap HTML generation after CSV export |
@@ -221,7 +223,7 @@ failing does not stop the audit or the others:
 
 | # | File | Description |
 |---|------|-------------|
-| 1 | **M365_LicenseOptimization_{ts}.csv** | Main per-user report: usage data, platform flags, intensity scores, capability levels, cost, assessment text, pre-computed `Estimated Annual Savings (EUR)` and `Estimated Compliance Cost (EUR)` columns |
+| 1 | **M365_LicenseOptimization_{ts}.csv** | Main per-user report: usage data, platform flags, intensity scores, capability levels, cost, assessment text, pre-computed `Estimated Annual Savings (EUR)` and `Estimated Compliance Cost (EUR)` columns, plus the unconditional `Archive Size (MB)` field after `Guest Invitation` |
 | 2 | **M365_ServicePlanDetail_{ts}.csv** | Granular SKU and service plan breakdown per user with provisioning status |
 | 3 | **M365_SkuInventory_{ts}.csv** | Tenant-level license inventory with friendly names, consumed/available counts, pricing, subscription status, and expiry dates |
 | 4 | **M365_OptimizationSummary_{ts}.txt** | Human-readable summary: executive summary with tiered savings model, cost analysis, assessment distribution, Copilot reclaim pipeline breakdown, data collection warnings, manual audit checklist (from LOA rule pack) |
@@ -468,6 +470,28 @@ CHANGELOG.md                             # Full version history (newest first)
 Current: **v0.9.225** -- latest change below; the full history (230 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
+### Unreleased -- bounded archive-size collection
+
+- **The per-user CSV now includes `Archive Size (MB)` after `Guest Invitation`.** The
+  field is always present. A measured zero is written as numeric `0`; an unread size is
+  blank and the row carries `ArchiveSize` in `MissingDataSources`. A verified absence of
+  an archive remains blank without that marker.
+- **Archive sizes are collected in a bounded, serial Exchange Online stage.** The stage
+  first checks the organization auto-expansion setting, then reads mailbox statistics
+  only when the tenant and the individual mailbox both provide affirmative evidence that
+  auto-expansion is disabled. Auto-expanding archives and states without affirmative
+  mailbox-level evidence remain unmeasured, including hybrid or otherwise unknown states.
+  Readings already obtained are retained if a later mailbox call fails and leaves the
+  stage incomplete; only unread sizes remain blank.
+- **The stage can be controlled with `-SkipArchiveSize` and `-MaxArchiveMailboxes`.**
+  The switch is off by default. The default population cap is 2,000 and is validated as
+  a positive integer; when the selected population exceeds it, the whole stage is skipped
+  before mailbox statistics calls. The serial calls show progress and have a bounded
+  operational cost.
+- **This is collector-only evidence.** It does not change scenario decisions, quoted card
+  figures, savings, dashboards, or remediation packages. The collection uses the existing
+  Exchange Online app-only connection and roles; it adds no customer consent or new role.
+
 ### v0.9.225 -- Incomplete Exchange pricing stays reviewable instead of inventing savings
 
 - **Exchange downgrade paths now guard incomplete and uneconomic prices.** Plan 2 to Plan 1
@@ -487,7 +511,6 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
   The tracked 33,128-seat stock-price sweep passed with zero scenario errors: the legacy-protocol
   assessment appeared on 2,280 seats, and all 10 changed seats moved lower, reducing the modeled
   total by EUR 277.20 per year; no seat moved higher.
-
 ### v0.9.224 -- Three price and coverage corrections: a missing price is no longer free, an active archive no longer books a removal, and two equivalent security add-ons no longer remove each other
 
 - **A license whose price is absent from the price list is no longer treated as free.** The
