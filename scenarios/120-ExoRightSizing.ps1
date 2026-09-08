@@ -92,6 +92,8 @@
                 # price, while an absent target cannot support a monetary downgrade claim.
                 $exo1PriceKnown = $tenant -and $tenant.SkuData -and $tenant.SkuData.MonthlyPrices -and
                     $tenant.SkuData.MonthlyPrices.ContainsKey('EXCHANGESTANDARD')
+                $exo2PriceKnown = $tenant -and $tenant.SkuData -and $tenant.SkuData.MonthlyPrices -and
+                    $tenant.SkuData.MonthlyPrices.ContainsKey('EXCHANGEENTERPRISE')
                 $exoSavings = [math]::Round($exo2Price - $exo1Price, 2)
                 $exoAnnualSavings = [math]::Round($exoSavings * 12, 2)
                 $mbDisplay = if ($mbSizeMB -ge 1024) { "$([math]::Round($mbSizeMB / 1024, 1)) GB" } else { "$([math]::Round($mbSizeMB, 0)) MB" }
@@ -185,13 +187,20 @@
                 # licences, and the tag-wide form deleted the Plan 1 finding outright.
                 # The stamp is added only after a positive amount is booked. A zero-valued
                 # Review is an opportunity to verify, not an explicit claim on the held SKU.
-                if (-not $exo1PriceKnown) {
+                if (-not $exo2PriceKnown -or -not $exo1PriceKnown) {
                     $priceContext120 = if ($exoDataVerified -or $holdAnswered120) {
                         "$mbSizeLead120 $emailNote$archiveNote.$holdNote120"
                     } else {
                         "assigned; mailbox is $mbDisplay (under 45 GB), $emailNote. Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading."
                     }
-                    $rec.Text = "Exchange Online Plan 2 $priceContext120 Plan 1 may be a suitable downgrade target, but its price is not in the current price list, so a savings figure cannot be calculated. Review the Plan 1 price before quantifying this opportunity.$dlpNote$($retentionInfo120.Note)"
+                    $missingPriceSentence120 = if (-not $exo2PriceKnown -and -not $exo1PriceKnown) {
+                        'Prices for the held Plan 2 and the Plan 1 target are not in the current price list.'
+                    } elseif (-not $exo2PriceKnown) {
+                        'The held Plan 2 price is not in the current price list.'
+                    } else {
+                        'The Plan 1 target price is not in the current price list.'
+                    }
+                    $rec.Text = "Exchange Online Plan 2 $priceContext120 Plan 1 may be a suitable downgrade target. $missingPriceSentence120 A savings figure cannot be calculated; review the missing price information before quantifying this opportunity.$dlpNote$($retentionInfo120.Note)"
                     $rec.Savings = 0; $exoConfidence = 'Review'
                 } else {
                     if ($exoDataVerified -or $holdAnswered120) {

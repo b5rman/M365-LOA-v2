@@ -198,13 +198,19 @@
                 [void]$blockers.Add("the mailbox ($([math]::Round($mbSize / 1024, 1)) GB) $sizeVerb Exchange Plan 1's 50 GB quota")
             }
             $targetPrice = Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE'
+            $targetPriceKnown = $tenant -and $tenant.SkuData -and $tenant.SkuData.MonthlyPrices -and
+                $tenant.SkuData.MonthlyPrices.ContainsKey('EXCHANGEENTERPRISE')
             $lsaSavings = [math]::Round(($ctx.MonthlyCost - $targetPrice) * 12, 2)
             # Ruling 5 fork: contradicted -> zero-fork conditional voice (PR #175 contract,
             # never the booking voice at 0); quiet -> the booking voice, byte-identical.
-            $savingsNote = if ($lsaSavings -gt 0) {
+            $savingsNote = if (-not $targetPriceKnown) {
+                " Exchange Plan 2's price is not in the current price list, so a savings figure cannot be calculated. Review the Plan 2 price before quantifying this opportunity."
+            } elseif ($lsaSavings -gt 0) {
                 if ($lsaActivityContradicts) { " Moving to Exchange Plan 2 would otherwise save about $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr -- shown for comparison only and not booked here: the non-email activity named below contradicts the Exchange-only premise." } else { " Potential savings: $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr." }
             } else { " No savings available at this tier -- Exchange Plan 2 costs at or above the current license." }
-            $targetNote = "Exchange Plan 1 is not a fit here because $($blockers -join '; '); Exchange Plan 2 ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) may be a better fit instead.$savingsNote"
+            $targetName130 = if ($targetPriceKnown) { "Exchange Plan 2 ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo)" } else { 'Exchange Plan 2' }
+            $targetNote = "Exchange Plan 1 is not a fit here because $($blockers -join '; '); $targetName130 may be a better fit instead.$savingsNote"
+            if (-not $targetPriceKnown) { $lsaSavings = 0 }
             $lsaConfidence = 'Review'
         } else {
             $exo1Price = Get-SkuMonthlyPrice 'EXCHANGESTANDARD'

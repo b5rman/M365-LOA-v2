@@ -1,10 +1,46 @@
 # Changelog
 
-Current: **v0.9.224**
+Current: **v0.9.225**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.225 -- Incomplete Exchange pricing stays reviewable instead of inventing savings
+
+- **Duplicate coverage keeps one valid provider and removes only the redundant one.** The
+  duplicate-license assessment now retains the cheaper equivalent provider and books only the
+  redundant provider's EUR 124.80 annual removal saving in the covered security-add-on case.
+  A valid three-suite chain fixture still books its EUR 360 annual saving while citing the final
+  surviving provider directly. A suite already marked for removal cannot become the provider
+  used to justify another removal.
+- **An active archive blocks an outright Exchange license removal.** The Exchange shelfware
+  assessment now books zero, stays at Tier 2 / Review, and makes no current removal claim when
+  an active archive requires continued licensed coverage. The card may describe a conditional
+  saving that becomes available after the archive is migrated and it is confirmed that the
+  license is no longer needed, while preserving the valid Business Standard consolidation path,
+  including the cross-premises archive case.
+- **A missing Entra ID P1 target price is distinct from an authored zero price.** When the P1
+  row is absent, the downgrade produces a zero-savings Review card without claiming the P2 or
+  printing a fabricated EUR 0.00 target. An explicitly configured zero remains a known price
+  and keeps the ordinary full-delta calculation.
+- **Exchange downgrade paths now guard incomplete prices without inventing savings.** Plan 2 to
+  Plan 1 right-sizing requires both the held Plan 2 price and the Plan 1 target price. The legacy
+  service-account fallback checks its Plan 2 destination price separately; its source amount
+  remains the cost of the priced licenses already held. An unpriced Kiosk target receives a
+  zero-savings Review card naming all missing inputs, while a known zero-priced Plan 1 source
+  produces no Kiosk saving proposal. In these missing-price cases, no card prints a fabricated
+  free price or a negative saving. These guards cover the corrected scenario paths and their
+  tested chains; they do not assert that every pricing path is complete.
+- **Bundle opportunities now honor only positive legacy-service claims.** When the Kiosk target
+  price is absent, the zero-savings Exchange Kiosk assessment releases a valid Business Standard
+  bundle assessment. A positive legacy-protocol assessment makes the Business Standard bundle
+  assessment defer its claim; a zero-savings legacy-protocol assessment leaves that bundle
+  assessment available, and nonlegacy bundle opportunities remain eligible.
+- **Price-mutation tests restore key presence exactly.** Temporary rows now remove an originally
+  absent key instead of recreating it as a present-and-null entry, so later tests still exercise
+  the missing-versus-authored-zero distinction.
+- **Test coverage**: pending the full reproducible gate and synthetic sweep for this release.
 
 ### v0.9.224 -- Three price and coverage corrections: a missing price is no longer free, an active archive no longer books a removal, and two equivalent security add-ons no longer remove each other
 

@@ -38,6 +38,13 @@
         if ($priorResults.ContainsKey('GUEST_REVIEW') -and
             (@($priorResults['GUEST_REVIEW'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
 
+        # 130 replaces the user's whole current stack with an Exchange plan. When that
+        # recommendation books savings, a second consolidation of the same Exchange +
+        # Apps stack would count the same source licenses again. A zero-value legacy
+        # review has claimed no money, so the valid bundle opportunity remains available.
+        if ($priorResults.ContainsKey('LEGACY_SERVICE') -and
+            (@($priorResults['LEGACY_SERVICE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
+
         $tenantFamily = if ($tenant.ContainsKey('TenantFamily')) { $tenant.TenantFamily } else { 'Enterprise' }
         if ($tenantFamily -eq 'Enterprise') { return $null }
 
