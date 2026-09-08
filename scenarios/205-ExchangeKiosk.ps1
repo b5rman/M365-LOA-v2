@@ -84,8 +84,13 @@
 
         $exoP1Price   = Get-SkuMonthlyPrice "EXCHANGESTANDARD"
         $exoKioskPrice = Get-SkuMonthlyPrice "EXCHANGEDESKLESS"
+        # The getter deliberately collapses absent and authored-zero rows to 0. The map
+        # retains the distinction needed here: configured zero is a known target price;
+        # an absent Kiosk row cannot support a monetary downgrade claim.
+        $exoKioskPriceKnown = $tenant -and $tenant.SkuData -and $tenant.SkuData.MonthlyPrices -and
+            $tenant.SkuData.MonthlyPrices.ContainsKey('EXCHANGEDESKLESS')
         $savings = [math]::Round($exoP1Price - $exoKioskPrice, 2)
-        if ($savings -le 0) { return $null }
+        if ($exoKioskPriceKnown -and $savings -le 0) { return $null }
 
         $annSavings = [math]::Round($savings * 12, 2)
         $storageDisplay = if ($ctx.MailboxSizeMB -ge 1024) { "$([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB" } elseif ($ctx.MailboxSizeMB -gt 0) { "$([math]::Round($ctx.MailboxSizeMB, 1)) MB" } else { "0 MB" }
@@ -159,7 +164,15 @@
         # here by construction. Its HasCrossPremisesArchive leg returns $true and SHOULD zero:
         # Kiosk has no archive at all.
         $rec = [Recommendation]::new()
-        if ($emailAppMeasured -and -not $hold205.Demote) {
+        if (-not $exoKioskPriceKnown) {
+            $clientContext205 = if ($emailAppMeasured) {
+                "uses OWA only, $storageDisplay storage (< 2 GB)$emailVolume, web-only access -- no Outlook desktop client observed in the report period."
+            } else {
+                "has $storageDisplay storage (< 2 GB)$emailVolume. Desktop/mobile client usage could not be measured this run (the email app usage report was unavailable) -- verify no Outlook desktop or mobile client is in use before downgrading."
+            }
+            $rec.Text = "Has Exchange Plan 1 and $clientContext205 Exchange Kiosk may be a suitable downgrade target, but its price is not in the current price list, so a savings figure cannot be calculated. Review the Exchange Kiosk price and confirm hold/archive requirements before quantifying this opportunity.$kioskCompNote"
+            $rec.Savings = 0; $rec.Confidence = 'Review'
+        } elseif ($emailAppMeasured -and -not $hold205.Demote) {
             $rec.Text = "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo) but uses OWA only, $storageDisplay storage (< 2 GB)$emailVolume, web-only access -- no Outlook desktop client observed in the report period. Exchange Kiosk ($([char]0x20AC)$($exoKioskPrice.ToString('N2'))/mo) may be a better fit. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$kioskCompNote"
             $rec.Savings = $annSavings
             $rec.Confidence = 'Medium'
@@ -216,7 +229,7 @@
         # Plan 2 could not tell this claim apart from a claim on the other licence. Stamped
         # on the single rec exit -- the unmeasured-email-app branch books 0, and every
         # consumer filters on Savings before trusting a stamp.
-        $rec.Metadata.FlaggedSkus = [string[]]@('EXCHANGESTANDARD')
+        if ($exoKioskPriceKnown) { $rec.Metadata.FlaggedSkus = [string[]]@('EXCHANGESTANDARD') }
         return $rec
     }
 }

@@ -87,6 +87,11 @@
             if ($null -ne $mbSizeMB -and $mbSizeMB -lt 46080 -and $ctx.EmailIntensity -ne "High" -and -not $ctx.IsLitigationHold -and -not $ctx.AutoExpandingArchive) {
                 $exo2Price = Get-SkuMonthlyPrice "EXCHANGEENTERPRISE"
                 $exo1Price = Get-SkuMonthlyPrice "EXCHANGESTANDARD"
+                # Get-SkuMonthlyPrice returns 0 for both an absent row and an authored zero.
+                # The loaded map preserves that distinction: an explicit zero is a known
+                # price, while an absent target cannot support a monetary downgrade claim.
+                $exo1PriceKnown = $tenant -and $tenant.SkuData -and $tenant.SkuData.MonthlyPrices -and
+                    $tenant.SkuData.MonthlyPrices.ContainsKey('EXCHANGESTANDARD')
                 $exoSavings = [math]::Round($exo2Price - $exo1Price, 2)
                 $exoAnnualSavings = [math]::Round($exoSavings * 12, 2)
                 $mbDisplay = if ($mbSizeMB -ge 1024) { "$([math]::Round($mbSizeMB / 1024, 1)) GB" } else { "$([math]::Round($mbSizeMB, 0)) MB" }
@@ -171,6 +176,7 @@
                 $retentionInfo120 = Get-ExoRetentionLicenseNote -Tenant $tenant
 
                 $rec = [Recommendation]::new()
+                $mbSizeLead120 = if ($holdAnswered120) { "assigned;" } else { "assigned but mailbox is $mbDisplay (under 45 GB)," }
                 # Single-claimant metadata (cubic PR #165): name the Plan 2 licence this
                 # figure is computed from, so 275-StandaloneExoShelfware can test the SKU IT
                 # selected instead of deferring on the bare EXO_RIGHTSIZE tag. That mattered
@@ -180,29 +186,38 @@
                 # Stamped on both sub-branches below -- the EXO-unverified one books 0, and
                 # every consumer filters on Savings before trusting a stamp, so a hedge
                 # claims nothing either way.
-                $rec.Metadata.FlaggedSkus = [string[]]$exoPlan2Held
-                if ($exoDataVerified -or $holdAnswered120) {
-                    # Coordinator catch (mirrors Task 2's fix in 255's $mbxNote three-way
-                    # branch): the determined state must drop the mailbox-size clause
-                    # UNCONDITIONALLY, not only when $mbSizeMB happens to be null. The
-                    # determination itself is the reason the clause is inapplicable -- whether
-                    # the report carried a real 2 GB, a stale 0 MB, or anything else for an
-                    # account the sweep says has no cloud mailbox, rendering it as a measured
-                    # fact contradicts the very next sentence ($holdNote120). $mbDisplay itself
-                    # is untouched -- the hedge branch below still needs it unconditionally.
-                    $mbSizeLead120 = if ($holdAnswered120) { "assigned;" } else { "assigned but mailbox is $mbDisplay (under 45 GB)," }
-                    $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) $mbSizeLead120 $emailNote$archiveNote.$holdNote120 Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo, 50 GB mailbox) may suffice -- potential savings: $([char]0x20AC)$($exoSavings.ToString('N2'))/mo ($([char]0x20AC)$($exoAnnualSavings.ToString('N2'))/yr).$dlpNote$($retentionInfo120.Note)"
-                    $rec.Savings = $exoAnnualSavings
+                if (-not $exo1PriceKnown) {
+                    $priceContext120 = if ($exoDataVerified -or $holdAnswered120) {
+                        "$mbSizeLead120 $emailNote$archiveNote.$holdNote120"
+                    } else {
+                        "assigned; mailbox is $mbDisplay (under 45 GB), $emailNote. Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading."
+                    }
+                    $rec.Text = "Exchange Online Plan 2 $priceContext120 Plan 1 may be a suitable downgrade target, but its price is not in the current price list, so a savings figure cannot be calculated. Review the Plan 1 price before quantifying this opportunity.$dlpNote$($retentionInfo120.Note)"
+                    $rec.Savings = 0; $exoConfidence = 'Review'
                 } else {
-                    # RC2 (finding #43): litigation hold and auto-expanding archive state could
-                    # not be checked this run (EXO was never connected) -- the premise "no hold,
-                    # no auto-expanding archive" is unconfirmed, not just uncertain-but-safe, so
-                    # Savings stays 0 rather than asserting the delta as a confirmed figure. The
-                    # euro amount stays in prose as a conditional, matching the house pattern for
-                    # a genuinely unverifiable blocker (e.g. 215-WindowsLicenseWaste's RC1 fix).
-                    $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) assigned; mailbox is $mbDisplay (under 45 GB), $emailNote. Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading. If clear, Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo, 50 GB mailbox) would free approximately $([char]0x20AC)$($exoSavings.ToString('N2'))/mo ($([char]0x20AC)$($exoAnnualSavings.ToString('N2'))/yr).$dlpNote$($retentionInfo120.Note)"
-                    $rec.Savings = 0
-                    $exoConfidence = 'Review'
+                    $rec.Metadata.FlaggedSkus = [string[]]$exoPlan2Held
+                    if ($exoDataVerified -or $holdAnswered120) {
+                        # Coordinator catch (mirrors Task 2's fix in 255's $mbxNote three-way
+                        # branch): the determined state must drop the mailbox-size clause
+                        # UNCONDITIONALLY, not only when $mbSizeMB happens to be null. The
+                        # determination itself is the reason the clause is inapplicable -- whether
+                        # the report carried a real 2 GB, a stale 0 MB, or anything else for an
+                        # account the sweep says has no cloud mailbox, rendering it as a measured
+                        # fact contradicts the very next sentence ($holdNote120). $mbDisplay itself
+                        # is untouched -- the hedge branch below still needs it unconditionally.
+                        $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) $mbSizeLead120 $emailNote$archiveNote.$holdNote120 Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo, 50 GB mailbox) may suffice -- potential savings: $([char]0x20AC)$($exoSavings.ToString('N2'))/mo ($([char]0x20AC)$($exoAnnualSavings.ToString('N2'))/yr).$dlpNote$($retentionInfo120.Note)"
+                        $rec.Savings = $exoAnnualSavings
+                    } else {
+                        # RC2 (finding #43): litigation hold and auto-expanding archive state could
+                        # not be checked this run (EXO was never connected) -- the premise "no hold,
+                        # no auto-expanding archive" is unconfirmed, not just uncertain-but-safe, so
+                        # Savings stays 0 rather than asserting the delta as a confirmed figure. The
+                        # euro amount stays in prose as a conditional, matching the house pattern for
+                        # a genuinely unverifiable blocker (e.g. 215-WindowsLicenseWaste's RC1 fix).
+                        $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) assigned; mailbox is $mbDisplay (under 45 GB), $emailNote. Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading. If clear, Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo, 50 GB mailbox) would free approximately $([char]0x20AC)$($exoSavings.ToString('N2'))/mo ($([char]0x20AC)$($exoAnnualSavings.ToString('N2'))/yr).$dlpNote$($retentionInfo120.Note)"
+                        $rec.Savings = 0
+                        $exoConfidence = 'Review'
+                    }
                 }
                 $rec.Confidence = $exoConfidence; $rec.Tier = 2
                 return $rec
