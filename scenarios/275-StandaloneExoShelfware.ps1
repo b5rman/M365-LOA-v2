@@ -153,17 +153,25 @@
         # stay booked -- but demote to Review and disclose the gap so the finding is not read as
         # a confirmed-clear hold/archive check.
         $exoVerified = Test-ExoDataVerified -Tenant $tenant -Ctx $ctx
+        $crossPremisesArchive = [bool]$ctx.HasCrossPremisesArchive
         $exoUnverifiedNote = ""
         if (-not $exoVerified) {
             $tier = 2
             $confidence = 'Review'
-            $exoUnverifiedNote = " NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified -- confirm neither applies before removing the license."
+            $exoUnverifiedNote = if ($crossPremisesArchive) {
+                " NOTE: Exchange Online primary-mailbox data is not available for this account. The cross-premises archive is known to be active, but litigation hold and any additional archive state could not be verified."
+            } else {
+                " NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified -- confirm neither applies before removing the license."
+            }
         }
 
         # DR-002 compound: an active archive requires the license (or Exchange Online Plan 2) to
         # be retained. This is a retention assessment, not a current removal claim: Tier 2 keeps
         # OutputWriter from applying its Tier-1 full-cost fallback, and Savings stays at zero.
-        $archiveActive = $ctx.HasArchiveMailbox -or ($ctx.ArchiveStatus -eq 'Active')
+        # The held plan's annual price is disclosed only as a conditional later-stage amount,
+        # after archive migration and a separate confirmation that the licence is unnecessary.
+        $ordinaryArchiveActive = $ctx.HasArchiveMailbox -or ($ctx.ArchiveStatus -eq 'Active') -or $ctx.AutoExpandingArchive
+        $archiveRetentionRequired = $crossPremisesArchive -or ($exoVerified -and $ordinaryArchiveActive)
         $archiveNote = ""
         # BF-099: the '(under 50 GB)' qualifier was asserted with NO size gate anywhere in this
         # file -- an 87.9 GB mailbox and a mailbox whose size was never measured both got the
@@ -212,15 +220,18 @@
         } else {
             $considerSentence = "Consider whether this mailbox serves a purpose (e.g., forwarding, shared access) before acting -- it may be a candidate for conversion to a free shared mailbox (under 50 GB) rather than outright removal, preserving the primary SMTP address and aliases."
         }
-        if ($exoVerified -and $archiveActive) {
+        if ($archiveRetentionRequired) {
             $tier = 2
             $confidence = 'Review'
             $considerSentence = "Consider whether this mailbox serves a purpose (e.g., forwarding, shared access) before acting."
-            $archiveNote = " An active archive mailbox requires the license to be retained (or Exchange Online Plan 2) -- removing the license would strip the archive."
+            $archiveNote = " An active archive mailbox requires continued licensed archive coverage -- do not remove this license outright while the archive depends on it."
+            if ($exoPrice -gt 0) {
+                $archiveNote += " After the active archive is migrated, if this license is confirmed to be no longer required, its removal would reduce annual spend by about $eur$($exoAnnual.ToString('N2'))/yr; this conditional amount is not booked in this assessment."
+            }
         }
 
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
-        $savingsLine = if ($exoPrice -gt 0 -and -not ($exoVerified -and $archiveActive)) { " Potential annual savings: $eur$($exoAnnual.ToString('N2'))" } else { "" }
+        $savingsLine = if ($exoPrice -gt 0 -and -not $archiveRetentionRequired) { " Potential annual savings: $eur$($exoAnnual.ToString('N2'))" } else { "" }
         # BF-046: the /mo parenthetical was unconditional, so an unpriced SKU opened the card
         # with a fabricated "(EUR 0.00/mo)" and then said, in the same sentence, that the SKU is
         # "not in the current price list" ($priceGuardNote). Omit the figure when there is none
@@ -231,11 +242,11 @@
         # Exchange plan in SkuList order, so a seat holding both Plan 1 and Plan 2 gets a card
         # about one of them only. Name it, so 278-BundleOpportunity's Plan 1 consolidation can
         # test the SKU rather than the bare EXO_SHELFWARE tag. Stamped on the single rec exit
-        # -- the price-guarded and EXO-unverified variants book 0, and every consumer filters
-        # on Savings before trusting a stamp.
-        $rec.Metadata.FlaggedSkus = [string[]]@($userExo)
+        # -- only a positive final saving carries the claim; retention and price-guarded zero
+        # variants leave the SKU available to downstream scenarios.
         $rec.Text = "Standalone $exoName$exoPriceParen with zero email activity (no sends, receives, or reads) in the last $rpDays days. As this is a standalone email license with no other workloads, the license may no longer be needed. $considerSentence Removing the license outright starts Microsoft's 30-day grace period, after which the mailbox content is permanently deleted and cannot be recovered.$policyWarning$otherSkuNote$priceGuardNote$exoUnverifiedNote$archiveNote$savingsLine"
-        $rec.Savings = if ($exoVerified -and $archiveActive) { 0 } else { $exoAnnual }
+        $rec.Savings = if ($archiveRetentionRequired) { 0 } else { $exoAnnual }
+        if ($rec.Savings -gt 0) { $rec.Metadata.FlaggedSkus = [string[]]@($userExo) }
         $rec.Confidence = $confidence; $rec.Tier = $tier
         return $rec
     }
