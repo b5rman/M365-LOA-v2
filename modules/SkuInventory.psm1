@@ -81,6 +81,339 @@ function ConvertTo-LoaCpcDateTime {
     return $null
 }
 
+# Returns a real boolean only when Exchange explicitly supplied one. The existing
+# scenario-facing map intentionally keeps its historical coerced-false behavior;
+# this helper feeds a separate provenance map for archive-size trust decisions.
+function ConvertTo-LoaNullableBoolean {
+    param($Value)
+
+    if ($null -eq $Value) { return $null }
+    if ($Value -is [bool]) { return [bool]$Value }
+    if ($Value -isnot [string]) { return $null }
+
+    $parsed = $false
+    if ([bool]::TryParse($Value.Trim(), [ref]$parsed)) { return $parsed }
+    return $null
+}
+
+# Convert the Exchange TotalItemSize representation to an exact decimal MB value.
+# Parenthesized bytes are authoritative. If parentheses are present but malformed,
+# the leading display value is deliberately not used as a lower-confidence fallback.
+function ConvertTo-LoaArchiveSizeMB {
+    param($Value)
+
+    if ($null -eq $Value) { return $null }
+
+    $raw = $null
+    if ($Value -is [string]) {
+        $raw = $Value
+    } elseif ($Value.PSObject.Properties['Value'] -and $Value.Value -is [string]) {
+        $raw = $Value.Value
+    } else {
+        return $null
+    }
+
+    $raw = $raw.Trim()
+    if (-not $raw) { return $null }
+
+    $numberStyles = [System.Globalization.NumberStyles]::AllowLeadingSign -bor
+        [System.Globalization.NumberStyles]::AllowDecimalPoint -bor
+        [System.Globalization.NumberStyles]::AllowThousands
+    $culture = [System.Globalization.CultureInfo]::InvariantCulture
+    $numberPattern = '-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?'
+    $integerPattern = '-?(?:\d{1,3}(?:,\d{3})+|\d+)'
+
+    if ($raw.Contains('(') -or $raw.Contains(')')) {
+        $match = [regex]::Match(
+            $raw,
+            "^\s*(?<display>$numberPattern)\s*(?:B|bytes?|KB|MB|GB|TB)\s*\(\s*(?<bytes>$integerPattern)\s+bytes?\s*\)\s*$",
+            [System.Text.RegularExpressions.RegexOptions]::IgnoreCase
+        )
+        if (-not $match.Success) { return $null }
+
+        $display = [decimal]0
+        if (-not [decimal]::TryParse($match.Groups['display'].Value, $numberStyles, $culture, [ref]$display)) { return $null }
+        if ($display -lt 0) { return $null }
+
+        $bytes = [decimal]0
+        if (-not [decimal]::TryParse($match.Groups['bytes'].Value, $numberStyles, $culture, [ref]$bytes)) { return $null }
+        if ($bytes -lt 0) { return $null }
+        try { return [decimal]($bytes / [decimal]1MB) } catch { return $null }
+    }
+
+    $match = [regex]::Match(
+        $raw,
+        "^\s*(?<number>$numberPattern)\s*(?<unit>B|bytes?|KB|MB|GB|TB)\s*$",
+        [System.Text.RegularExpressions.RegexOptions]::IgnoreCase
+    )
+    if (-not $match.Success) { return $null }
+
+    $number = [decimal]0
+    if (-not [decimal]::TryParse($match.Groups['number'].Value, $numberStyles, $culture, [ref]$number)) { return $null }
+    if ($number -lt 0) { return $null }
+
+    try {
+        $bytes = switch ($match.Groups['unit'].Value.ToUpperInvariant()) {
+            'B'     { $number }
+            'BYTE'  { $number }
+            'BYTES' { $number }
+            'KB'    { $number * [decimal]1KB }
+            'MB'    { $number * [decimal]1MB }
+            'GB'    { $number * [decimal]1GB }
+            'TB'    { $number * [decimal]1TB }
+        }
+        if ($null -eq $bytes -or $bytes -lt 0) { return $null }
+        return [decimal]($bytes / [decimal]1MB)
+    } catch {
+        return $null
+    }
+}
+
+function Invoke-LoaArchiveExoOperation {
+    param(
+        [Parameter(Mandatory)][scriptblock]$Operation,
+        [Parameter(Mandatory)][ref]$ReconnectUsed,
+        [string]$ClientId,
+        [string]$CertificateThumbprint,
+        [string]$OrgDomain
+    )
+
+    while ($true) {
+        try {
+            $value = & $Operation
+            return [pscustomobject]@{ Succeeded = $true; Value = $value; Error = $null }
+        } catch {
+            $operationError = $_
+            if (-not $ReconnectUsed.Value -and $operationError.Exception.Message -match '401|Unauthorized') {
+                $ReconnectUsed.Value = $true
+                try {
+                    Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
+                    if (-not $OrgDomain) {
+                        $OrgDomain = @((Get-MgOrganization).VerifiedDomains) |
+                            Where-Object { $_.IsInitial -eq $true } |
+                            Select-Object -First 1 -ExpandProperty Name
+                    }
+                    Connect-ExchangeOnline -AppId $ClientId `
+                        -CertificateThumbprint $CertificateThumbprint `
+                        -Organization $OrgDomain -ShowBanner:$false | Out-Null
+                    continue
+                } catch {
+                    return [pscustomobject]@{ Succeeded = $false; Value = $null; Error = $_.Exception.Message }
+                }
+            }
+            return [pscustomobject]@{ Succeeded = $false; Value = $null; Error = $operationError.Exception.Message }
+        }
+    }
+}
+
+function Write-LoaArchiveSizeSummary {
+    param(
+        [int]$Selected,
+        [int]$Attempted,
+        [int]$Read,
+        [int]$Unread,
+        [System.Diagnostics.Stopwatch]$Stopwatch
+    )
+    Write-Log ("[7c/12] Archive size: {0} selected, {1} attempted, {2} read, {3} unread; elapsed {4:n1}s" -f
+        $Selected, $Attempted, $Read, $Unread, $Stopwatch.Elapsed.TotalSeconds)
+}
+
+# Private, testable boundary for the serial archive statistics stage. It publishes
+# only readings backed by both tenant-wide false and explicit mailbox-level false
+# auto-expansion evidence.
+function Invoke-LoaArchiveSizeCollection {
+    [CmdletBinding()]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute(
+        'PSReviewUnusedParameter', 'LkpRecipientType',
+        Justification = 'MailUser evidence is passed for the explicit negative control: it must not imply bounded auto-expansion state.'
+    )]
+    param(
+        [hashtable]$Lookups = @{},
+        [hashtable]$LkpArchiveStatus = @{},
+        [hashtable]$LkpRecipientArchiveStatus = @{},
+        [hashtable]$LkpCrossPremisesArchive = @{},
+        [hashtable]$LkpRecipientType = @{},
+        [hashtable]$LkpAutoExpandingArchiveKnown = @{},
+        [bool]$ExoConnected,
+        [switch]$SkipArchiveSize,
+        [ValidateRange(1,2147483647)][int]$MaxArchiveMailboxes = 2000,
+        [string]$ClientId,
+        [string]$CertificateThumbprint,
+        [string]$OrgDomain
+    )
+
+    $sizes = @{}
+    $result = @{
+        LkpArchiveSizeMB      = $sizes
+        ArchiveSizeLoaded     = $false
+        ArchiveSizeUnreadCount = 0
+    }
+    $population = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+    $attempted = 0
+    $failed = 0
+    $lastFailure = $null
+    $breakerTripped = $false
+
+    try {
+        foreach ($entry in $LkpArchiveStatus.GetEnumerator()) {
+            if ("$($entry.Value)".Trim() -ieq 'Active') {
+                $upn = "$($entry.Key)".Trim().ToLowerInvariant()
+                if ($upn) { [void]$population.Add($upn) }
+            }
+        }
+        foreach ($entry in $LkpRecipientArchiveStatus.GetEnumerator()) {
+            if ("$($entry.Value)".Trim() -ieq 'Active') {
+                $upn = "$($entry.Key)".Trim().ToLowerInvariant()
+                if ($upn) { [void]$population.Add($upn) }
+            }
+        }
+        foreach ($entry in $LkpCrossPremisesArchive.GetEnumerator()) {
+            if ($entry.Value -eq $true) {
+                $upn = "$($entry.Key)".Trim().ToLowerInvariant()
+                if ($upn) { [void]$population.Add($upn) }
+            }
+        }
+        if ($Lookups.ContainsKey('Mailbox') -and $null -ne $Lookups.Mailbox) {
+            foreach ($entry in $Lookups.Mailbox.GetEnumerator()) {
+                $hasArchive = if ($null -ne $entry.Value) { "$($entry.Value.'Has Archive')".Trim() } else { '' }
+                if ($hasArchive -in @('True','Yes')) {
+                    $upn = "$($entry.Key)".Trim().ToLowerInvariant()
+                    if ($upn) { [void]$population.Add($upn) }
+                }
+            }
+        }
+    } catch {
+        $result.ArchiveSizeUnreadCount = $population.Count
+        Write-Log "[7c/12] Archive-size population selection failed: $($_.Exception.Message)" -Level WARN
+        Write-LoaArchiveSizeSummary -Selected $population.Count -Attempted 0 -Read 0 `
+            -Unread $result.ArchiveSizeUnreadCount -Stopwatch $stopwatch
+        return $result
+    }
+
+    [string[]]$selected = @($population)
+    [Array]::Sort($selected, [StringComparer]::Ordinal)
+    $selectedCount = $selected.Count
+    $result.ArchiveSizeUnreadCount = $selectedCount
+    Write-Log "[7c/12] Archive size: selected population $selectedCount"
+
+    if ($SkipArchiveSize) {
+        Write-Log "[7c/12] Archive size skipped by request"
+        Write-LoaArchiveSizeSummary -Selected $selectedCount -Attempted 0 -Read 0 -Unread $selectedCount -Stopwatch $stopwatch
+        return $result
+    }
+    if (-not $ExoConnected) {
+        Write-Log "[7c/12] Archive size skipped because EXO is not connected"
+        Write-LoaArchiveSizeSummary -Selected $selectedCount -Attempted 0 -Read 0 -Unread $selectedCount -Stopwatch $stopwatch
+        return $result
+    }
+    if ($selectedCount -gt $MaxArchiveMailboxes) {
+        Write-Log "[7c/12] Archive size skipped: selected population $selectedCount exceeds cap $MaxArchiveMailboxes" -Level WARN
+        Write-LoaArchiveSizeSummary -Selected $selectedCount -Attempted 0 -Read 0 -Unread $selectedCount -Stopwatch $stopwatch
+        return $result
+    }
+    if ($selectedCount -eq 0) {
+        $result.ArchiveSizeLoaded = $true
+        Write-LoaArchiveSizeSummary -Selected 0 -Attempted 0 -Read 0 -Unread 0 -Stopwatch $stopwatch
+        return $result
+    }
+
+    Write-Host "`n[7c/12] Fetching archive mailbox sizes (EXO) ..." -ForegroundColor Cyan
+    $reconnectUsed = $false
+    try {
+        $orgOperation = Invoke-LoaArchiveExoOperation `
+            -Operation { Get-OrganizationConfig -ErrorAction Stop } `
+            -ReconnectUsed ([ref]$reconnectUsed) -ClientId $ClientId `
+            -CertificateThumbprint $CertificateThumbprint -OrgDomain $OrgDomain
+
+        if (-not $orgOperation.Succeeded) {
+            Write-Log "[7c/12] Archive size organization preflight failed: $($orgOperation.Error)" -Level WARN
+        } else {
+            $orgAutoExpanding = ConvertTo-LoaNullableBoolean $orgOperation.Value.AutoExpandingArchiveEnabled
+            if ($null -eq $orgAutoExpanding) {
+                Write-Log "[7c/12] Archive size organization preflight returned an unknown auto-expansion state" -Level WARN
+            } elseif ($orgAutoExpanding) {
+                # Organization-wide auto-expansion does not stamp every mailbox True; no
+                # main-location statistic can be published as the archive total.
+                $result.ArchiveSizeLoaded = $true
+            } else {
+                $consecutiveFailures = 0
+                $reachedEnd = $true
+                for ($index = 0; $index -lt $selectedCount; $index++) {
+                    $upn = $selected[$index]
+                    $knownAutoState = $null
+                    if ($LkpAutoExpandingArchiveKnown.ContainsKey($upn)) {
+                        $knownAutoState = ConvertTo-LoaNullableBoolean $LkpAutoExpandingArchiveKnown[$upn]
+                    }
+
+                    if ($knownAutoState -eq $true) {
+                        # Intentional exclusion: an archive spread across auxiliary locations
+                        # cannot be represented by the main archive statistic.
+                    } else {
+                        $attempted++
+                        $statOperation = Invoke-LoaArchiveExoOperation `
+                            -Operation { Get-EXOMailboxStatistics -Identity $upn -Archive -ErrorAction Stop } `
+                            -ReconnectUsed ([ref]$reconnectUsed) -ClientId $ClientId `
+                            -CertificateThumbprint $CertificateThumbprint -OrgDomain $OrgDomain
+
+                        $parsedSize = $null
+                        if ($statOperation.Succeeded -and $null -ne $statOperation.Value) {
+                            $parsedSize = ConvertTo-LoaArchiveSizeMB $statOperation.Value.TotalItemSize
+                        }
+
+                        if ($null -ne $parsedSize) {
+                            $consecutiveFailures = 0
+                            if ($knownAutoState -eq $false) { $sizes[$upn] = [decimal]$parsedSize }
+                        } else {
+                            $failed++
+                            $consecutiveFailures++
+                            $lastFailure = if ($statOperation.Succeeded) {
+                                'malformed TotalItemSize'
+                            } else {
+                                $statOperation.Error
+                            }
+                        }
+
+                        if ($consecutiveFailures -ge 10) {
+                            $breakerTripped = $true
+                            $reachedEnd = $false
+                        }
+                    }
+
+                    $done = $index + 1
+                    $elapsedSeconds = [math]::Max($stopwatch.Elapsed.TotalSeconds, 0.001)
+                    $remaining = $selectedCount - $done
+                    $etaSeconds = if ($done -gt 0) { [int][math]::Ceiling(($elapsedSeconds / $done) * $remaining) } else { 0 }
+                    $percent = [int][math]::Floor(($done / [double]$selectedCount) * 100)
+                    Write-Progress -Activity 'Collecting archive mailbox sizes' `
+                        -Status ("{0} / {1}, elapsed {2:n1}s, ~{3}s left" -f $done, $selectedCount, $stopwatch.Elapsed.TotalSeconds, $etaSeconds) `
+                        -PercentComplete $percent -SecondsRemaining $etaSeconds
+
+                    if ($breakerTripped) { break }
+                }
+                $result.ArchiveSizeLoaded = $reachedEnd
+            }
+        }
+    } catch {
+        $result.ArchiveSizeLoaded = $false
+        Write-Log "[7c/12] Archive-size stage failed: $($_.Exception.Message)" -Level WARN
+    } finally {
+        Write-Progress -Activity 'Collecting archive mailbox sizes' -Completed
+        $result.ArchiveSizeUnreadCount = $selectedCount - $sizes.Count
+        if ($failed -gt 0) {
+            if ($breakerTripped) {
+                Write-Log ("[7c/12] Archive-size breaker tripped after 10 consecutive failed mailbox readings ({0} failed attempt(s)); last error: {1}" -f $failed, $lastFailure) -Level WARN
+            } else {
+                Write-Log ("[7c/12] {0} archive mailbox reading(s) failed; last error: {1}" -f $failed, $lastFailure) -Level WARN
+            }
+        }
+        Write-LoaArchiveSizeSummary -Selected $selectedCount -Attempted $attempted -Read $sizes.Count `
+            -Unread $result.ArchiveSizeUnreadCount -Stopwatch $stopwatch
+    }
+
+    return $result
+}
+
 function Get-TenantSkuInventory {
     <#
     .SYNOPSIS
@@ -99,7 +432,11 @@ function Get-TenantSkuInventory {
         [hashtable]$SkuData,
         [Parameter(Mandatory)]
         [hashtable]$ConnectionState,
-        [System.Collections.Generic.List[string]]$SkippedWarnings
+        [System.Collections.Generic.List[string]]$SkippedWarnings,
+        [hashtable]$Lookups = @{},
+        [switch]$SkipArchiveSize,
+        [ValidateRange(1,2147483647)]
+        [int]$MaxArchiveMailboxes = 2000
     )
 
     $suiteIncludes    = $SkuData.SuiteIncludes
@@ -834,13 +1171,17 @@ function Get-TenantSkuInventory {
 
     # -- [7/12] EXO mailbox types --
     $lkpMailboxType = @{}; $lkpLitigationHold = @{}; $lkpMailboxPrimarySmtp = @{}; $lkpSmtpToUpn = @{}
-    $lkpArchiveStatus = @{}; $lkpAutoExpandingArchive = @{}; $lkpForwardingTarget = @{}; $lkpDeliverAndForward = @{}
+    $lkpArchiveStatus = @{}; $lkpAutoExpandingArchive = @{}; $lkpAutoExpandingArchiveKnown = @{}
+    $lkpForwardingTarget = @{}; $lkpDeliverAndForward = @{}
+    $mailboxSweepLoaded = $false
 
     if ($exoConnected) {
         Write-Host "`n[7/12] Fetching mailbox types (EXO) ..." -ForegroundColor Cyan
         Write-Log "[7/12] Fetching mailbox types (EXO)"
         $script:_FetchMailboxTypes = {
-            $allMailboxes = @(Get-EXOMailbox -ResultSize Unlimited -Properties RecipientTypeDetails, UserPrincipalName, PrimarySmtpAddress, LitigationHoldEnabled, InPlaceHolds, ArchiveStatus, AutoExpandingArchiveEnabled, ForwardingAddress, ForwardingSmtpAddress, DeliverToMailboxAndForward)
+            param([ref]$SweepCompleted)
+            $mailboxSweepErrors = @()
+            $allMailboxes = @(Get-EXOMailbox -ResultSize Unlimited -Properties RecipientTypeDetails, UserPrincipalName, PrimarySmtpAddress, LitigationHoldEnabled, InPlaceHolds, ArchiveStatus, AutoExpandingArchiveEnabled, ForwardingAddress, ForwardingSmtpAddress, DeliverToMailboxAndForward -ErrorVariable +mailboxSweepErrors)
             for ($i = 0; $i -lt $allMailboxes.Count; $i++) {
                 $mbx = $allMailboxes[$i]; if (-not $mbx.UserPrincipalName) { continue }
                 $mbxUpnLower = $mbx.UserPrincipalName.ToString().Trim().ToLower()
@@ -883,6 +1224,8 @@ function Get-TenantSkuInventory {
                 if ($mbx.LitigationHoldEnabled -eq $true -or $hasInPlaceHold) { $lkpLitigationHold[$mbxUpnLower] = $true }
                 if ($mbx.ArchiveStatus) { $lkpArchiveStatus[$mbxUpnLower] = $mbx.ArchiveStatus.ToString() }
                 $lkpAutoExpandingArchive[$mbxUpnLower] = ($mbx.AutoExpandingArchiveEnabled -eq $true)
+                $knownAutoExpanding = ConvertTo-LoaNullableBoolean $mbx.AutoExpandingArchiveEnabled
+                if ($null -ne $knownAutoExpanding) { $lkpAutoExpandingArchiveKnown[$mbxUpnLower] = $knownAutoExpanding }
                 $fwdTarget = $null
                 if ($mbx.ForwardingSmtpAddress) { $fwdTarget = $mbx.ForwardingSmtpAddress.ToString() -replace '^smtp:','' }
                 elseif ($mbx.ForwardingAddress) { $fwdTarget = $mbx.ForwardingAddress.ToString() }
@@ -894,12 +1237,15 @@ function Get-TenantSkuInventory {
                 $allMailboxes[$i] = $null
             }
             $allMailboxes = $null; [System.GC]::Collect()
+            if (@($mailboxSweepErrors).Count -eq 0) { $SweepCompleted.Value = $true }
         }
 
         $exoMbxRetried = $false
         :exoMbxRetry while ($true) {
             try {
-                & $script:_FetchMailboxTypes
+                $mailboxSweepAttemptCompleted = $false
+                & $script:_FetchMailboxTypes ([ref]$mailboxSweepAttemptCompleted)
+                $mailboxSweepLoaded = $mailboxSweepAttemptCompleted
                 Write-Host "  $($lkpMailboxType.Count) mailbox(es) typed." -ForegroundColor Green
                 break exoMbxRetry
             } catch {
@@ -938,7 +1284,7 @@ function Get-TenantSkuInventory {
     # PropertySets Minimum,Archive is deliberate and minimal: Minimum carries
     # RecipientTypeDetails, Archive carries ArchiveStatus/ArchiveGuid -- the cross-premises
     # archive signal that gates the hold suppression downstream (Helpers Get-HoldDisclosure).
-    $lkpRecipientType = @{}; $lkpCrossPremisesArchive = @{}
+    $lkpRecipientType = @{}; $lkpCrossPremisesArchive = @{}; $lkpRecipientArchiveStatus = @{}
     $recipientSweepLoaded = $false
     if ($exoConnected) {
         Write-Host "`n[7b/12] Fetching recipient types (EXO) ..." -ForegroundColor Cyan
@@ -963,7 +1309,7 @@ function Get-TenantSkuInventory {
                 # archives, so the count was 0 whether the property populated perfectly or
                 # returned nothing at all. The question this answers is "did the property come
                 # back", not "is there an archive" -- $archiveSeen above answers the latter.
-                if ($rcp.PSObject.Properties['ArchiveStatus'] -and "$($rcp.ArchiveStatus)".Trim()) { $archiveAnySeen++ }
+                if ($rcp.PSObject.Properties['ArchiveStatus'] -and "$($rcp.ArchiveStatus)".Trim()) { $lkpRecipientArchiveStatus[$rcpUpnLower] = "$($rcp.ArchiveStatus)".Trim(); $archiveAnySeen++ }
                 # 'Active' is the provisioned state Microsoft documents for a cloud archive on
                 # an on-premises primary mailbox. Only recorded when the account has NO cloud
                 # mailbox record -- for a normal cloud mailbox the archive is already covered
@@ -1029,6 +1375,17 @@ function Get-TenantSkuInventory {
         Write-Host "`n[7b/12] Recipient types - skipped (EXO not connected)." -ForegroundColor DarkGray
     }
 
+    # -- [7c/12] EXO archive used size --
+    $archiveSizeData = Invoke-LoaArchiveSizeCollection -Lookups $Lookups `
+        -LkpArchiveStatus $lkpArchiveStatus `
+        -LkpRecipientArchiveStatus $lkpRecipientArchiveStatus `
+        -LkpCrossPremisesArchive $lkpCrossPremisesArchive `
+        -LkpRecipientType $lkpRecipientType `
+        -LkpAutoExpandingArchiveKnown $lkpAutoExpandingArchiveKnown `
+        -ExoConnected:$exoConnected -SkipArchiveSize:$SkipArchiveSize `
+        -MaxArchiveMailboxes $MaxArchiveMailboxes -ClientId $ClientId `
+        -CertificateThumbprint $CertificateThumbprint -OrgDomain $orgDomain
+
     return @{
         SubscribedSkus        = $subscribedSkus
         SkuIdToPartNumber     = $skuIdToPartNumber
@@ -1071,14 +1428,20 @@ function Get-TenantSkuInventory {
         LkpCloudPcLastActive  = $lkpCloudPcLastActive
         LkpCloudPcDeviceName  = $lkpCloudPcDeviceName
         LkpMailboxType        = $lkpMailboxType
+        MailboxSweepLoaded    = $mailboxSweepLoaded
         LkpRecipientType      = $lkpRecipientType
         RecipientSweepLoaded  = $recipientSweepLoaded
+        LkpRecipientArchiveStatus = $lkpRecipientArchiveStatus
         LkpCrossPremisesArchive = $lkpCrossPremisesArchive
         LkpLitigationHold     = $lkpLitigationHold
         LkpMailboxPrimarySmtp = $lkpMailboxPrimarySmtp
         LkpSmtpToUpn          = $lkpSmtpToUpn
         LkpArchiveStatus      = $lkpArchiveStatus
         LkpAutoExpandingArchive = $lkpAutoExpandingArchive
+        LkpAutoExpandingArchiveKnown = $lkpAutoExpandingArchiveKnown
+        LkpArchiveSizeMB      = $archiveSizeData.LkpArchiveSizeMB
+        ArchiveSizeLoaded     = $archiveSizeData.ArchiveSizeLoaded
+        ArchiveSizeUnreadCount = $archiveSizeData.ArchiveSizeUnreadCount
         LkpForwardingTarget   = $lkpForwardingTarget
         LkpDeliverAndForward  = $lkpDeliverAndForward
     }
