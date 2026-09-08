@@ -74669,10 +74669,18 @@ Describe '185 stands down on a booked whole-account replacement (2026-09-04 same
         @($recs | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }).Count | Should -Be 0 -Because 'the retain arm carries its own tag, so the booking tag must be absent'
         $n = @($recs | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' })
         $n.Count | Should -Be 1 -Because 'non-vacuity: 025 must really fire on the determinate retain arm'
-        # Its own arithmetic, from the price list: the whole account minus Exchange Online
-        # Plan 2 (6.90/mo) -> (45.43 - 6.90) x 12 = 462.36.
-        $nhExpect = [math]::Round((($script:e185Packed + $script:e185Ems + $script:e185Win) - [decimal](Get-SkuMonthlyPrice -Sku 'EXCHANGEENTERPRISE')) * 12, 2)
-        $nhExpect | Should -Be ([decimal]462.36) -Because 'non-vacuity: the figure is the catalogues own arithmetic'
+        # Its own arithmetic, from the price list: the whole account, minus Exchange Online
+        # Plan 2 (6.90/mo), minus the MDO P1 replacement this seat loses to the switch
+        # (1.73/mo) -> (45.43 - 6.90 - 1.73) x 12 = 441.60.
+        #
+        # REBASELINED in v0.9.223 (462.36 -> 441.60), and the seat is exactly why: this
+        # fixture is a shared mailbox in Defender for Office 365 policy scope on 020s
+        # determinate over-50-GB retain arm, which is the population 025 MDO netting was
+        # added for. Office 365 E3 bundles ATP_ENTERPRISE and Exchange Online Plan 2 does
+        # not, so the switch strips MDO P1 and the figure now carries its replacement. This
+        # Its subject -- the stand-down -- is untouched; only 025 own figure moved.
+        $nhExpect = [math]::Round((($script:e185Packed + $script:e185Ems + $script:e185Win) - [decimal](Get-SkuMonthlyPrice -Sku 'EXCHANGEENTERPRISE') - [decimal](Get-SkuMonthlyPrice -Sku 'ATP_ENTERPRISE')) * 12, 2)
+        $nhExpect | Should -Be ([decimal]441.60) -Because 'non-vacuity: the figure is the catalogues own arithmetic'
         $n[0].Savings | Should -Be $nhExpect
         $b = @($recs | Where-Object { $_.Tag -eq 'BUNDLE' })
         $b.Count | Should -Be 1 -Because 'BF-116: a netting that drives the delta non-positive leaves a VISIBLE card, it does not vanish'
@@ -74845,20 +74853,31 @@ Describe '215 stands down on a booked whole-account replacement (2026-09-04 same
         # 125's netted swap arm: the whole account minus Exchange Online Plan 1 (3.50/mo),
         # this guest's only priced dependency.
         $script:e215GuestNetted = [math]::Round($script:e215Stack - [math]::Round([decimal](Get-SkuMonthlyPrice -Sku 'EXCHANGESTANDARD') * 12, 2), 2)
-        # 025's figure: the whole account minus Exchange Online Plan 2 (6.90/mo).
-        $script:e215NonHuman = [math]::Round((($script:e215Packed + $script:e215Ems + $script:e215Win) - [decimal](Get-SkuMonthlyPrice -Sku 'EXCHANGEENTERPRISE')) * 12, 2)
+        # 025's figure: the whole account, minus Exchange Online Plan 2 (6.90/mo), minus the
+        # MDO P1 replacement the switch strips from a mailbox in Defender for Office 365
+        # scope (1.73/mo -- v0.9.223; the only seat this variable is used on is -Shared
+        # -Mdo, and Office 365 E3 bundles ATP_ENTERPRISE while Plan 2 does not).
+        $script:e215NonHuman = [math]::Round((($script:e215Packed + $script:e215Ems + $script:e215Win) - [decimal](Get-SkuMonthlyPrice -Sku 'EXCHANGEENTERPRISE') - [decimal](Get-SkuMonthlyPrice -Sku 'ATP_ENTERPRISE')) * 12, 2)
     }
 
-    It 'NON-VACUITY: the figures are the price lists own arithmetic (545.16 stack / 83.16 Windows / 524.40 shared / 503.16 guest / 462.36 non-human)' {
+    It 'NON-VACUITY: the figures are the price lists own arithmetic (545.16 stack / 83.16 Windows / 524.40 shared / 503.16 guest / 441.60 non-human)' {
         $script:e215Stack | Should -Be ([decimal]545.16)
         $script:e215WinCost | Should -Be ([decimal]83.16)
         $script:e215SharedNetted | Should -Be ([decimal]524.40)
         $script:e215GuestNetted | Should -Be ([decimal]503.16)
-        $script:e215NonHuman | Should -Be ([decimal]462.36)
-        # And each pair really did sum past the stack, which is why this Describe exists.
+        $script:e215NonHuman | Should -Be ([decimal]441.60)
+        # The first two pairs really did sum past the stack, which is why this Describe
+        # exists.
         ($script:e215SharedNetted + $script:e215WinCost) | Should -BeGreaterThan $script:e215Stack
         ($script:e215GuestNetted + $script:e215WinCost) | Should -BeGreaterThan $script:e215Stack
-        ($script:e215NonHuman + $script:e215WinCost) | Should -BeGreaterThan $script:e215Stack
+        # THE NON-HUMAN PAIR NO LONGER DOES, and that is a v0.9.223 consequence rather than
+        # a weakening of the stand-down: 025 now nets the MDO P1 replacement out of its own
+        # figure, so 441.60 + 83.16 = 524.76 sits UNDER the 545.16 stack. The double claim is
+        # unchanged -- 025 figure is the whole account and its stamp names the very Windows
+        # licence 215 would reclaim (asserted in THE PAIR below), which is what the
+        # SKU-precise stand-down keys on. Stated as an assertion so a future price move that
+        # pushes the pair back over cost cannot pass unnoticed.
+        ($script:e215NonHuman + $script:e215WinCost) | Should -BeLessThan $script:e215Stack
     }
 
     It 'CONTROL: 215 ALONE on the Mac-only trio seat books 83.16 -- every absence below is the defer, not the seat' {
@@ -78379,5 +78398,665 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         }
         # B1: the mailbox half of the replacement warning follows the route, not the invitation.
         @($code | Where-Object { $_ -match '\$guestSwapMbShow125 = \(\$guestHasMbData -and \$hasMailbox -and \$guestSwapRouteGrants125 -and' }).Count | Should -Be 1
+    }
+}
+
+# ============================================================================
+# 025-NonHumanPremium -- the compliance netting legs (v0.9.223)
+#
+# THE FINDING: 025 proposes switching a shared mailbox off a premium suite onto Exchange
+# Online Plan 2 and booked (MonthlyCost - Plan 2) x 12. Plan 2's own suiteIncludes row is
+# ['EXCHANGE_ARCHIVE'] and nothing else, while SPE_E3 / SPB carry BOTH ATP_ENTERPRISE
+# (Defender for Office 365 P1) and AAD_PREMIUM (Entra ID P1), so on an account that
+# depends on either capability the switch strips it and the figure did not carry the
+# replacement cost.
+#
+# THE CA LEG IS OWED BECAUSE THIS POPULATION IS SIGN-IN ENABLED BY CONSTRUCTION -- the
+# scenario returns $null on `-not IsAccountEnabled` (010 owns disabled shared mailboxes),
+# so a Conditional Access policy in scope is enforced against every seat that reaches the
+# figure. Pinned both at the source and behaviourally below.
+#
+# THE POPULATION, confirmed by chaining 020 -> 025 rather than by reading either file
+# alone (the four-shape It below): 025 stands down on SHARED_MAILBOX, which is the tag
+# 020's own netted MDO branch emits, so the under-50-GB/no-archive shape never arrives
+# here. What arrives is a mailbox 020 sent to a RETAIN branch -- over 50 GB, or an active
+# in-place archive.
+#
+# EVERY control below is written so its term can FAIL: each leaves the other conjuncts
+# satisfied and asserts the figure the missing term would have changed.
+# ============================================================================
+Describe '025-NonHumanPremium -- compliance netting' {
+    BeforeAll {
+        $script:mn020 = $script:allScenarios | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+        $script:mn025 = $script:allScenarios | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+        # Derived from the live price list, never typed: the figures below move with
+        # M365SkuPricing.csv, and a test that hardcoded 372.48 would be a price pin in
+        # disguise (PR #207's lesson).
+        $script:mnE3    = Get-SkuMonthlyPrice 'SPE_E3'
+        $script:mnExo2  = Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE'
+        $script:mnMdo   = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
+        $script:mnCa    = Get-SkuMonthlyPrice 'AAD_PREMIUM'
+        $script:mnGross    = [math]::Round(($script:mnE3 - $script:mnExo2) * 12, 2)
+        $script:mnNetMdo   = [math]::Round(($script:mnE3 - $script:mnExo2 - $script:mnMdo) * 12, 2)
+        $script:mnNetCa    = [math]::Round(($script:mnE3 - $script:mnExo2 - $script:mnCa) * 12, 2)
+        $script:mnNetBoth  = [math]::Round(($script:mnE3 - $script:mnExo2 - $script:mnCa - $script:mnMdo) * 12, 2)
+        $script:mnEuro  = [char]0x20AC
+        $script:mnMeasuredNeedle = 'netted out of the figure below'
+        $script:mnPrecautionNeedle = 'netted out as a precaution rather than on confirmed scope'
+
+        function script:New-MnCtx025 {
+            param(
+                [string[]]$Skus = @('SPE_E3'),
+                [object]$SizeMB = 60000,
+                [string]$Archive = 'None',
+                [bool]$InMdoScope = $true,
+                [bool]$InCaScope = $false,
+                [bool]$SharedDomainOk = $true,
+                [string[]]$DisabledPlans = @(),
+                [object]$MonthlyOverride = $null
+            )
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'shared-mdo@contoso.com'
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxType = 'SharedMailbox'
+            $ctx.MailboxLocation = 'Cloud'
+            $ctx.SkuList = [string[]]$Skus
+            $m = [decimal]0
+            foreach ($s in $Skus) { $m += [decimal](Get-SkuMonthlyPrice $s) }
+            if ($null -ne $MonthlyOverride) { $m = [decimal]$MonthlyOverride }
+            $ctx.MonthlyCost = $m
+            $ctx.AnnualCost  = [math]::Round($m * 12, 2)
+            $ctx.MailboxSizeMB = $SizeMB
+            $ctx.ArchiveStatus = $Archive
+            # Both scope fields are "; "-joined lists in production (PR #147), which is why
+            # neither this card nor this fixture parses them.
+            $ctx.CaPolicies = if ($InCaScope) { 'Baseline MFA policy; Block legacy auth' } else { '' }
+            $ctx.MdoCoverageNonBuiltIn = $InMdoScope
+            $ctx.MdoSharedDomainOk = $SharedDomainOk
+            $ctx.MdoPolicyCoverage = if ($InMdoScope) { 'Standard Preset; BuiltInProtection' } else { '' }
+            # BF-162 fixture contract: the entitlement gate reads the disabled-aware
+            # EffectiveSkuSet, which New-BaseUserContext leaves EMPTY -- a fixture that skips
+            # this exercises the wrong branch and passes for the wrong reason.
+            $ctx = Set-CtxEffectiveFromRows -Ctx $ctx -DisabledPlans $DisabledPlans
+            return $ctx
+        }
+        # ---- MIXED-STACK shapes (fix round on this PR) ---------------------------------
+        # Both new shapes below hold TWO matched premium suites, and both need the disabled
+        # plan on BOTH sides of the read: ctx.EffectiveSkuSet (New-MnCtx025 -DisabledPlans
+        # already does that) AND tenant.UserDisabledPlansMap, which is what the
+        # source-supplies fallback and the survivor calls actually read. ONE helper for the
+        # two items rather than a copy each, and it takes the ctx so the map is keyed off
+        # that fixture's own UPN -- a hardcoded literal here is exactly the drift that
+        # would silently seed the map for nobody.
+        function script:New-MnTenant025 {
+            param([UserContext]$Ctx, [string[]]$DisabledPlans = @())
+            $t = New-TestTenantContext
+            $t.UserDisabledPlansMap = @{}
+            if ($DisabledPlans.Count -gt 0) { $t.UserDisabledPlansMap[$Ctx.UPN] = [string[]]$DisabledPlans }
+            return $t
+        }
+        # The ONE rowless premium spelling in the catalogue whose canonical has a row of its
+        # own, and a PRICED premium suite whose own row lacks Entra ID P1 -- so the canonical
+        # fallback is the only operand that can supply that token, which is what makes the
+        # pair discriminating. Figures derived from the live price list, never typed.
+        $script:mnRowless    = 'M365_E5_SUITE_COMPONENTS'
+        $script:mnO365E3     = 'ENTERPRISEPACK'
+        $script:mnMixedGross = [math]::Round(((Get-SkuMonthlyPrice $script:mnO365E3) - $script:mnExo2) * 12, 2)
+        $script:mnMixedNetCa = [math]::Round(((Get-SkuMonthlyPrice $script:mnO365E3) - $script:mnExo2 - $script:mnCa) * 12, 2)
+        # CHAINED, always: 025's own defer set is what decides whether this population reaches
+        # it at all, so a 025-only invocation would test a shape production never produces.
+        function script:Invoke-Mn025 {
+            param($Ctx, $Tenant)
+            $res = @(Invoke-Scenarios -Scenarios @($script:mn020, $script:mn025) -Context $Ctx -TenantContext $Tenant)
+            return ($res | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' } | Select-Object -First 1)
+        }
+    }
+
+    It 'NON-VACUITY -- the catalogue still says what this whole fix rests on' {
+        $si = $script:minimalSkuData.SuiteIncludes
+        @($si['EXCHANGEENTERPRISE']) | Should -Not -Contain 'ATP_ENTERPRISE' -Because 'the switch target is what strips MDO P1'
+        @($si['EXCHANGEENTERPRISE']) | Should -Not -Contain 'AAD_PREMIUM' -Because 'and Entra ID P1 with it'
+        @($si['SPE_E3']) | Should -Contain 'ATP_ENTERPRISE'
+        @($si['SPE_E3']) | Should -Contain 'AAD_PREMIUM'
+        $script:mnMdo | Should -BeGreaterThan 0 -Because 'an unpriced replacement row would make every netting assertion below vacuous'
+        $script:mnCa  | Should -BeGreaterThan 0
+        $script:mnNetBoth | Should -BeLessThan $script:mnNetCa
+        $script:mnNetCa   | Should -BeLessThan $script:mnNetMdo -Because 'Entra ID P1 costs more than MDO P1, so the CA leg moves the figure further'
+        $script:mnNetMdo  | Should -BeLessThan $script:mnGross
+    }
+
+    It 'THE PARTITION -- 020 keeps the two shapes it can price, and hands 025 exactly the two it cannot' {
+        # (a) under 50 GB, no archive, in MDO scope: 020 books its own netted swap and 025
+        # must stay silent -- the shape this fix does NOT touch.
+        $a = @(Invoke-Scenarios -Scenarios @($script:mn020, $script:mn025) `
+                -Context (New-MnCtx025 -SizeMB 20000) -TenantContext (New-TestTenantContext))
+        @($a | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }).Count | Should -Be 1
+        ($a | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }).Savings | Should -BeGreaterThan 0
+        @($a | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }) | Should -BeNullOrEmpty
+        # (b) over 50 GB and (c) active archive: 020 retains at 0 and 025 owns the figure.
+        foreach ($shape in @(@{ Size = 60000; Arch = 'None' }, @{ Size = 20000; Arch = 'Active' })) {
+            $r = @(Invoke-Scenarios -Scenarios @($script:mn020, $script:mn025) `
+                    -Context (New-MnCtx025 -SizeMB $shape.Size -Archive $shape.Arch) -TenantContext (New-TestTenantContext))
+            ($r | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_RETAIN' }).Savings | Should -Be 0
+            ($r | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }).Savings | Should -Be $script:mnNetMdo
+        }
+        # (d) size unmeasured: 025's local carve-out keeps it silent, netting or not.
+        $d = @(Invoke-Scenarios -Scenarios @($script:mn020, $script:mn025) `
+                -Context (New-MnCtx025 -SizeMB $null) -TenantContext (New-TestTenantContext))
+        @($d | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }) | Should -BeNullOrEmpty
+    }
+
+    It 'MDO LEG -- nets the replacement on an over-50-GB mailbox in MDO scope, and says so once' {
+        $rec = Invoke-Mn025 -Ctx (New-MnCtx025) -Tenant (New-TestTenantContext)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be $script:mnNetMdo
+        $rec.Tier | Should -Be 2
+        # THE CONFIDENCE CALL: a measured leg keeps High. Confidence is EVIDENCE STRENGTH, and
+        # observed policy scope plus a disabled-plan-aware entitlement read is not weaker
+        # evidence than before -- the figure is merely more accurate. A precautionary leg (its
+        # own Its below) is the one that demotes, which is 260's BF-140 case.
+        $rec.Confidence | Should -Be 'High'
+        $rec.Text | Should -Match ([regex]::Escape('Exchange Online Plan 2 does not include Defender for Office 365 coverage (MDO P1), so replacing it costs'))
+        $rec.Text | Should -Match ([regex]::Escape("$($script:mnEuro)$($script:mnMdo.ToString('N2'))/mo"))
+        @([regex]::Matches($rec.Text, [regex]::Escape($script:mnMeasuredNeedle))).Count | Should -Be 1
+        $rec.Text | Should -Not -Match 'Conditional Access' -Because 'this seat is in no CA scope'
+        $rec.Text | Should -Not -Match 'precaution'
+        # The claim is unchanged in scope -- a netted figure still replaces the whole priced
+        # stack, so the stamp still names it.
+        @($rec.Metadata.FlaggedSkus) | Should -Contain 'SPE_E3'
+    }
+
+    It 'MDO LEG -- nets on the active-archive retain shape too, without disturbing that shape own second-option clause' {
+        $rec = Invoke-Mn025 -Ctx (New-MnCtx025 -SizeMB 20000 -Archive 'Active') -Tenant (New-TestTenantContext)
+        $rec.Savings | Should -Be $script:mnNetMdo
+        $rec.Text | Should -Match ([regex]::Escape($script:mnMeasuredNeedle))
+        # Plan 1 + Archiving prices below Plan 2 and the netting hits both equally, so the
+        # pre-existing "would save slightly more" clause is still true beside the new figure.
+        $rec.Text | Should -Match 'would save slightly more'
+    }
+
+    It 'CA LEG -- a Conditional Access policy in scope nets the Entra ID P1 replacement' {
+        # THE OWNER CORRECTION (2026-09-07): this leg exists because the population is
+        # SIGN-IN ENABLED by construction, so a policy in its scope is enforced. Isolated
+        # from the MDO leg here by taking the mailbox out of MDO scope.
+        $rec = Invoke-Mn025 -Ctx (New-MnCtx025 -InMdoScope $false -InCaScope $true) -Tenant (New-TestTenantContext)
+        $rec.Savings | Should -Be $script:mnNetCa
+        $rec.Confidence | Should -Be 'High'
+        $rec.Text | Should -Match ([regex]::Escape('Exchange Online Plan 2 does not include Conditional Access (Entra ID P1), so replacing it costs'))
+        $rec.Text | Should -Match ([regex]::Escape("$($script:mnEuro)$($script:mnCa.ToString('N2'))/mo"))
+        $rec.Text | Should -Not -Match 'Defender for Office 365'
+    }
+
+    It 'BOTH LEGS -- one sentence, one amount, both dependencies named in helper order' {
+        $rec = Invoke-Mn025 -Ctx (New-MnCtx025 -InCaScope $true) -Tenant (New-TestTenantContext)
+        $rec.Savings | Should -Be $script:mnNetBoth
+        $rec.Confidence | Should -Be 'High'
+        $rec.Text | Should -Match ([regex]::Escape('does not include Conditional Access (Entra ID P1) and Defender for Office 365 coverage (MDO P1), so replacing them costs'))
+        $rec.Text | Should -Match ([regex]::Escape("$($script:mnEuro)$(($script:mnCa + $script:mnMdo).ToString('N2'))/mo"))
+        @([regex]::Matches($rec.Text, [regex]::Escape($script:mnMeasuredNeedle))).Count | Should -Be 1 -Because 'one sentence for both legs, not one each'
+    }
+
+    It 'CONTROL -- a mailbox in NO scope keeps the gross figure (kills both in-scope mutants)' {
+        $rec = Invoke-Mn025 -Ctx (New-MnCtx025 -InMdoScope $false) -Tenant (New-TestTenantContext)
+        $rec.Savings | Should -Be $script:mnGross
+        $rec.Confidence | Should -Be 'High'
+        $rec.Text | Should -Not -Match 'Defender for Office 365'
+        $rec.Text | Should -Not -Match 'Conditional Access'
+    }
+
+    It 'CONTROL -- MdoSharedDomainOk false keeps the gross figure (kills the second half of 020 idiom)' {
+        # 020:164 requires BOTH conjuncts: coverage that is only a domain-scope heuristic hit
+        # must not buy a replacement for protection this mailbox may not actually have.
+        $ctx = New-MnCtx025 -SharedDomainOk $false
+        $ctx.MdoCoverageNonBuiltIn | Should -BeTrue -Because 'non-vacuity: only the shared-domain conjunct is false here'
+        $rec = Invoke-Mn025 -Ctx $ctx -Tenant (New-TestTenantContext)
+        $rec.Savings | Should -Be $script:mnGross
+        $rec.Text | Should -Not -Match 'netted out'
+    }
+
+    It 'CONTROL -- a premium suite that bundles neither capability nets nothing (kills both source mutants)' {
+        # Business Standard IS in this scenario premium set (via -IncludeBusinessFamily) and
+        # its catalogue row carries neither token, so this control is a real seat.
+        @($script:minimalSkuData.SuiteIncludes['O365_BUSINESS_PREMIUM']) | Should -Not -Contain 'ATP_ENTERPRISE' -Because 'non-vacuity: this is why the source terms must fail here'
+        @($script:minimalSkuData.SuiteIncludes['O365_BUSINESS_PREMIUM']) | Should -Not -Contain 'AAD_PREMIUM'
+        $bsPrice = Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM'
+        $bsPrice | Should -BeGreaterThan $script:mnExo2 -Because 'non-vacuity: the card must still book a figure for the term to be visible in'
+        $rec = Invoke-Mn025 -Ctx (New-MnCtx025 -Skus @('O365_BUSINESS_PREMIUM') -InCaScope $true) -Tenant (New-TestTenantContext)
+        $rec.Savings | Should -Be ([math]::Round(($bsPrice - $script:mnExo2) * 12, 2))
+        $rec.Text | Should -Not -Match 'netted out'
+    }
+
+    It 'CONTROL -- the two source reads are PER TOKEN: Office 365 E3 bundles MDO but no Entra ID P1' {
+        # ENTERPRISEPACK carries ATP_ENTERPRISE and NOT AAD_PREMIUM (asserted), so a seat in
+        # BOTH scopes must net the MDO half alone. A single "bundles compliance" flag would
+        # book the Entra ID P1 replacement this suite never supplied.
+        @($script:minimalSkuData.SuiteIncludes['ENTERPRISEPACK']) | Should -Contain 'ATP_ENTERPRISE'
+        @($script:minimalSkuData.SuiteIncludes['ENTERPRISEPACK']) | Should -Not -Contain 'AAD_PREMIUM'
+        $epPrice = Get-SkuMonthlyPrice 'ENTERPRISEPACK'
+        $rec = Invoke-Mn025 -Ctx (New-MnCtx025 -Skus @('ENTERPRISEPACK') -InCaScope $true) -Tenant (New-TestTenantContext)
+        $rec.Savings | Should -Be ([math]::Round(($epPrice - $script:mnExo2 - $script:mnMdo) * 12, 2))
+        $rec.Text | Should -Match 'Defender for Office 365 coverage \(MDO P1\)'
+        $rec.Text | Should -Not -Match 'Entra ID P1'
+    }
+
+    It 'CONTROL -- an ADMIN-DISABLED plan nets nothing for its own leg (kills a raw-row read)' {
+        # 050's BF-120 rule: a disabled service plan grants the user nothing, so the switch
+        # takes nothing away. The suite row still SAYS both tokens (asserted above), which is
+        # what makes this discriminating against reading suiteIncludes directly. Disabling ONE
+        # of the two leaves the other netting in place -- the per-leg proof.
+        $ctx = New-MnCtx025 -InCaScope $true -DisabledPlans @('ATP_ENTERPRISE')
+        $ctx.EffectiveSkuSet.Contains('ATP_ENTERPRISE') | Should -BeFalse -Because 'non-vacuity: the fixture must actually withhold the plan'
+        $ctx.EffectiveSkuSet.Contains('AAD_PREMIUM') | Should -BeTrue
+        $rec = Invoke-Mn025 -Ctx $ctx -Tenant (New-TestTenantContext)
+        $rec.Savings | Should -Be $script:mnNetCa -Because 'the Entra ID P1 leg still applies, the MDO one does not'
+        $rec.Text | Should -Not -Match 'Defender for Office 365'
+        # And the mirror: disable the Entra plan instead.
+        $ctx2 = New-MnCtx025 -InCaScope $true -DisabledPlans @('AAD_PREMIUM')
+        $rec2 = Invoke-Mn025 -Ctx $ctx2 -Tenant (New-TestTenantContext)
+        $rec2.Savings | Should -Be $script:mnNetMdo
+        $rec2.Text | Should -Not -Match 'Conditional Access'
+    }
+
+    It 'CONTROL -- a surviving co-held supplier releases its own leg (kills both survivor mutants)' {
+        # The pool is the licences that STAY. Every priced licence is inside this card own
+        # figure and stamp, so only an UNPRICED co-held supplier can survive the switch --
+        # and every non-premium supplier of either token carries a price row today, which is
+        # why the shape is stated by removing one price rather than found in the catalogue.
+        # Same $script:minimalSkuData mutation idiom (and try/finally restore) as the Batch 4b
+        # price guard above. THREAT_INTELLIGENCE is MDO P2 and AAD_PREMIUM_P2 is Entra ID P2:
+        # the helper own satisfier map counts each for the P1 token, since P2 includes every
+        # P1 capability.
+        $originals = @{}
+        foreach ($s in 'THREAT_INTELLIGENCE', 'AAD_PREMIUM_P2') { $originals[$s] = $script:minimalSkuData.MonthlyPrices[$s] }
+        try {
+            $script:minimalSkuData.MonthlyPrices['THREAT_INTELLIGENCE'] = 0
+            $script:mnMdo | Should -BeGreaterThan 0 -Because 'non-vacuity: MDO P1 is still priced, so a netting WOULD have been visible'
+            $rec = Invoke-Mn025 -Ctx (New-MnCtx025 -Skus @('SPE_E3', 'THREAT_INTELLIGENCE') -InCaScope $true) -Tenant (New-TestTenantContext)
+            $rec.Savings | Should -Be $script:mnNetCa -Because 'the MDO leg is released, the Entra ID P1 leg is not'
+            $rec.Text | Should -Not -Match 'Defender for Office 365'
+            $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM_P2'] = 0
+            $rec2 = Invoke-Mn025 -Ctx (New-MnCtx025 -Skus @('SPE_E3', 'AAD_PREMIUM_P2') -InCaScope $true) -Tenant (New-TestTenantContext)
+            $rec2.Savings | Should -Be $script:mnNetMdo -Because 'and the mirror: the Entra leg is released, the MDO one is not'
+            $rec2.Text | Should -Not -Match 'Conditional Access'
+        } finally {
+            foreach ($s in $originals.Keys) { $script:minimalSkuData.MonthlyPrices[$s] = $originals[$s] }
+        }
+    }
+
+    It 'CONTROL -- a prior card claim cannot be the survivor (the pool excludes claimed SKUs)' {
+        # Belt-and-braces on the same term from the other side: even unpriced, a licence an
+        # earlier card already books for REMOVAL is no survivor, so the netting stands.
+        $original = $script:minimalSkuData.MonthlyPrices['THREAT_INTELLIGENCE']
+        try {
+            $script:minimalSkuData.MonthlyPrices['THREAT_INTELLIGENCE'] = 0
+            $claim = @{
+                Tag = 'CLAIMED_FIRST'; Category = 'Test'; Tier = 2; Confidence = 'High'; Priority = 1
+                DependsOn = @()
+                Evaluate = {
+                    param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+                    $r = [Recommendation]::new()
+                    $r.Tag = 'CLAIMED_FIRST'; $r.Text = 'Prior claim.'; $r.Savings = 100; $r.Tier = 2
+                    $r.Metadata.FlaggedSkus = [string[]]@('THREAT_INTELLIGENCE')
+                    return $r
+                }
+            }
+            $ctx = New-MnCtx025 -Skus @('SPE_E3', 'THREAT_INTELLIGENCE')
+            $res = @(Invoke-Scenarios -Scenarios @($claim, $script:mn020, $script:mn025) -Context $ctx -TenantContext (New-TestTenantContext))
+            ($res | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }).Savings | Should -Be $script:mnNetMdo
+        } finally {
+            $script:minimalSkuData.MonthlyPrices['THREAT_INTELLIGENCE'] = $original
+        }
+    }
+
+    It 'PRECAUTION, MDO -- an unevaluated policy stage nets the same add-on, states the basis, and demotes to Review' {
+        # ctx.MdoCoverageNonBuiltIn reads FALSE for every user when the MDO stage did not run,
+        # which is indistinguishable from a confirmed clear -- so the gross delta must not be
+        # booked in silence (080/260 shape, owner decision 2026-08-17).
+        $t = New-TestTenantContext
+        $t.MdoCoverageChecked = $false
+        $rec = Invoke-Mn025 -Ctx (New-MnCtx025 -InMdoScope $false) -Tenant $t
+        $rec.Savings | Should -Be $script:mnNetMdo
+        $rec.Text | Should -Match ([regex]::Escape('Defender for Office 365 coverage could not be evaluated this run'))
+        $rec.Text | Should -Match ([regex]::Escape($script:mnPrecautionNeedle))
+        $rec.Text | Should -Not -Match ([regex]::Escape($script:mnMeasuredNeedle))
+        # A figure resting on an ASSUMED dependency is weaker evidence than one resting on an
+        # observed one (260 BF-140 pin), so this leg -- and only this leg -- demotes.
+        $rec.Confidence | Should -Be 'Review'
+    }
+
+    It 'PRECAUTION, CA -- a failed Conditional Access fetch nets the Entra ID P1 the same way' {
+        # BF-038: a failed CA fetch empties ctx.CaPolicies for EVERY user, so "no policies" is
+        # indistinguishable from "the fetch died" and the gross delta would OVERSTATE.
+        $t = New-TestTenantContext
+        $t.CaDataLoaded = $false
+        $rec = Invoke-Mn025 -Ctx (New-MnCtx025 -InMdoScope $false) -Tenant $t
+        $rec.Savings | Should -Be $script:mnNetCa
+        $rec.Text | Should -Match ([regex]::Escape('Conditional Access policies could not be evaluated this run'))
+        $rec.Text | Should -Match ([regex]::Escape($script:mnPrecautionNeedle))
+        $rec.Confidence | Should -Be 'Review'
+    }
+
+    It 'PRECAUTION -- both stages unevaluated: ONE sentence naming both checks, one amount' {
+        $t = New-TestTenantContext
+        $t.MdoCoverageChecked = $false
+        $t.CaDataLoaded = $false
+        $rec = Invoke-Mn025 -Ctx (New-MnCtx025 -InMdoScope $false) -Tenant $t
+        $rec.Savings | Should -Be $script:mnNetBoth
+        $rec.Text | Should -Match ([regex]::Escape('Conditional Access policies and Defender for Office 365 coverage could not be evaluated this run'))
+        @([regex]::Matches($rec.Text, [regex]::Escape($script:mnPrecautionNeedle))).Count | Should -Be 1
+        $rec.Confidence | Should -Be 'Review'
+    }
+
+    It 'PRECAUTION -- ABSENT MdoCoverageChecked / CaDataLoaded keys still read as checked (back-compat)' {
+        $t = New-TestTenantContext
+        $t.Remove('MdoCoverageChecked')
+        $t.ContainsKey('MdoCoverageChecked') | Should -BeFalse -Because 'non-vacuity: the key must really be gone'
+        $t.ContainsKey('CaDataLoaded') | Should -BeFalse -Because 'and the CA key was never in the default fixture'
+        $rec = Invoke-Mn025 -Ctx (New-MnCtx025 -InMdoScope $false) -Tenant $t
+        $rec.Savings | Should -Be $script:mnGross
+        $rec.Confidence | Should -Be 'High'
+        $rec.Text | Should -Not -Match 'precaution'
+    }
+
+    It 'PRECAUTION -- measured and precautionary legs never STACK' {
+        $t = New-TestTenantContext
+        $t.MdoCoverageChecked = $false
+        $t.CaDataLoaded = $false
+        $rec = Invoke-Mn025 -Ctx (New-MnCtx025 -InMdoScope $true -InCaScope $true) -Tenant $t
+        $rec.Savings | Should -Be $script:mnNetBoth -Because 'one add-on per leg, netted once'
+        $rec.Text | Should -Match ([regex]::Escape($script:mnMeasuredNeedle))
+        $rec.Text | Should -Not -Match 'precaution'
+        $rec.Confidence | Should -Be 'High' -Because 'both scopes were observed for this user, so the measured legs decide'
+    }
+
+    It 'PRECAUTION -- one leg measured, the other precautionary: two sentences, two bases, Review' {
+        $t = New-TestTenantContext
+        $t.CaDataLoaded = $false
+        $rec = Invoke-Mn025 -Ctx (New-MnCtx025 -InMdoScope $true) -Tenant $t
+        $rec.Savings | Should -Be $script:mnNetBoth
+        $rec.Text | Should -Match ([regex]::Escape('does not include Defender for Office 365 coverage (MDO P1)'))
+        $rec.Text | Should -Match ([regex]::Escape('Conditional Access policies could not be evaluated this run'))
+        $rec.Text | Should -Not -Match ([regex]::Escape('does not include Conditional Access'))
+        $rec.Confidence | Should -Be 'Review'
+    }
+
+    It 'PRECAUTION -- each carries the same entitlement gate as its measured leg' {
+        # An unevaluated check is not a reason to net a replacement onto a suite that never
+        # supplied the capability -- Business Standard bundles neither token, so there is
+        # nothing to replace whether the stages ran or not.
+        $t = New-TestTenantContext
+        $t.MdoCoverageChecked = $false
+        $t.CaDataLoaded = $false
+        $bsPrice = Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM'
+        $rec = Invoke-Mn025 -Ctx (New-MnCtx025 -Skus @('O365_BUSINESS_PREMIUM') -InMdoScope $false) -Tenant $t
+        $rec.Savings | Should -Be ([math]::Round(($bsPrice - $script:mnExo2) * 12, 2))
+        $rec.Text | Should -Not -Match 'precaution'
+        $rec.Confidence | Should -Be 'High'
+    }
+
+    It 'An unpriced replacement row nets nothing and narrates nothing (the amount, never the branch)' {
+        $originals = @{}
+        foreach ($s in 'ATP_ENTERPRISE', 'AAD_PREMIUM') { $originals[$s] = $script:minimalSkuData.MonthlyPrices[$s] }
+        try {
+            $script:minimalSkuData.MonthlyPrices['ATP_ENTERPRISE'] = 0
+            $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM'] = 0
+            $rec = Invoke-Mn025 -Ctx (New-MnCtx025 -InCaScope $true) -Tenant (New-TestTenantContext)
+            $rec.Savings | Should -Be $script:mnGross
+            $rec.Text | Should -Not -Match 'netted out'
+            $rec.Text | Should -Not -Match 'precaution'
+        } finally {
+            foreach ($s in $originals.Keys) { $script:minimalSkuData.MonthlyPrices[$s] = $originals[$s] }
+        }
+    }
+
+    It 'A netting that drives the delta to nothing books 0, keeps the zero arm wording, and stamps nothing' {
+        # Synthetic MonthlyCost, because no SINGLE-SUITE seat goes non-positive even with
+        # BOTH legs netted -- the smallest such figure on the shipped price list is 14.88/yr
+        # (the no-Teams Business Premium spellings at 16.28/mo).
+        #
+        # It is NOT true that no real seat reaches this arm, which is what this comment used
+        # to claim: a MIXED matched-premium stack does, on the live catalogue and the live
+        # price list, and the It below runs one. Corrected in the fix round on this PR.
+        $monthly = $script:mnExo2 + ($script:mnMdo / 2)
+        $rec = Invoke-Mn025 -Ctx (New-MnCtx025 -MonthlyOverride $monthly) -Tenant (New-TestTenantContext)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Text | Should -Not -Match 'Potential savings'
+        $rec.Text | Should -Not -Match 'netted out'
+        $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'a card booking nothing claims nothing'
+        # NON-VACUITY: the very same seat books real money once the scope is taken away, so
+        # the netting is provably what zeroed it.
+        (Invoke-Mn025 -Ctx (New-MnCtx025 -MonthlyOverride $monthly -InMdoScope $false) -Tenant (New-TestTenantContext)).Savings |
+            Should -BeGreaterThan 0
+    }
+
+    # ------------------------------------------------------------------------------------
+    # FIX ROUND on this PR. Three Its: the two mixed-stack shapes the reviewers found, and
+    # the no-figure shapes that must stay untouched by the new filter.
+    #
+    # NO GRID SHAPE is added for either, deliberately. tools/SeatSweep.Grid.psd1 traits do
+    # not express a per-seat disabled-plan map, and the sweep's value is a DIFFERENTIAL over
+    # two trees -- these are single-seat behaviours with a hand-built tenant, which a Pester
+    # It states more precisely, and far more cheaply, than a whole-grid run would.
+    # ------------------------------------------------------------------------------------
+    It 'FALLBACK -- the rowless canonical read carries the disabled-plan filter too' {
+        $si = $script:minimalSkuData.SuiteIncludes
+        # NON-VACUITY, all of it about the CATALOGUE rather than the fixture: this pair only
+        # discriminates while these facts hold, and each one is a live data question.
+        $si.ContainsKey($script:mnRowless) | Should -BeFalse -Because 'the fallback fires only for a spelling with no row of its own'
+        $fam = Resolve-SkuCanonicalBase -Sku $script:mnRowless -SkuData $script:minimalSkuData
+        $fam | Should -Not -Be $script:mnRowless -Because 'and only when the canonical is a DIFFERENT spelling'
+        @($si[$fam]) | Should -Contain 'AAD_PREMIUM' -Because 'the canonical row is what the fallback reads'
+        @($si[$script:mnO365E3]) | Should -Not -Contain 'AAD_PREMIUM' -Because 'so the PRICED suite cannot supply the token through operand 1'
+        (Get-SkuMonthlyPrice $script:mnO365E3) | Should -BeGreaterThan 0 -Because 'a priced source is what puts this seat on a booking arm at all'
+        (Get-SkuMonthlyPrice $script:mnRowless) | Should -Be 0 -Because 'and the rowless spelling is the unpriced half of the mixed stack'
+        $script:mnMixedNetCa | Should -BeLessThan $script:mnMixedGross -Because 'otherwise neither assertion below could tell the two apart'
+
+        $mixed = @($script:mnO365E3, $script:mnRowless)
+        # ENABLED -- the CONTROL that proves the fallback still does its BF-102 job. The
+        # EffectiveSkuSet assertion is what makes this a fallback test rather than a re-run
+        # of the operand-1 tests above: the token is absent from the disabled-aware set, so
+        # the canonical row is provably the only thing that netted this figure.
+        $ctxOn = New-MnCtx025 -Skus $mixed -InCaScope $true -InMdoScope $false
+        $ctxOn.EffectiveSkuSet.Contains('AAD_PREMIUM') | Should -BeFalse -Because 'operand 1 must be out of the picture for this to test operand 2'
+        $recOn = Invoke-Mn025 -Ctx $ctxOn -Tenant (New-MnTenant025 -Ctx $ctxOn)
+        $recOn.Savings | Should -Be $script:mnMixedNetCa -Because 'a rowless spelling must not read as bundling nothing (BF-102)'
+        $recOn.Text | Should -Match 'Conditional Access'
+        $recOn.Text | Should -Match $script:mnMeasuredNeedle
+
+        # DISABLED -- the fix. Same stack, same scope, the plan switched off for this user:
+        # the switch takes nothing away, so nothing is netted and the figure is the gross one.
+        $ctxOff = New-MnCtx025 -Skus $mixed -InCaScope $true -InMdoScope $false -DisabledPlans @('AAD_PREMIUM')
+        $ctxOff.EffectiveSkuSet.Contains('AAD_PREMIUM') | Should -BeFalse
+        $recOff = Invoke-Mn025 -Ctx $ctxOff -Tenant (New-MnTenant025 -Ctx $ctxOff -DisabledPlans @('AAD_PREMIUM'))
+        $recOff.Savings | Should -Be $script:mnMixedGross -Because 'an admin-disabled plan grants this user nothing, so replacing it costs nothing'
+        $recOff.Text | Should -Not -Match 'Conditional Access'
+        $recOff.Text | Should -Not -Match $script:mnMeasuredNeedle
+    }
+
+    It 'FALLBACK -- a rowless spelling that reaches no figure is unchanged by the filter' {
+        # The rowless spelling ALONE never reaches a netting at all, and the reason is the
+        # entry gate rather than an arm: it carries no price, so ctx.AnnualCost is 0 and 025
+        # returns $null before any of the netting code runs.
+        (Get-SkuMonthlyPrice $script:mnRowless) | Should -Be 0
+        $bare = New-MnCtx025 -Skus @($script:mnRowless) -InCaScope $true
+        $bare.AnnualCost | Should -Be 0 -Because 'non-vacuity: this is why the card never appears'
+        Invoke-Mn025 -Ctx $bare -Tenant (New-MnTenant025 -Ctx $bare) | Should -BeNullOrEmpty
+
+        # Give it a priced NON-premium co-hold and a card does appear -- on the
+        # unpriced-SOURCE arm, which books nothing whatever the fallback says. Byte-identical
+        # with the plan enabled and disabled, which is the statement that the new filter
+        # changed nothing here.
+        $addOn = 'VISIOCLIENT'
+        (Get-SkuMonthlyPrice $addOn) | Should -BeGreaterThan 0 -Because 'non-vacuity: the seat needs a price to clear the AnnualCost gate'
+        $premSet = Get-PremiumSuiteSet -SkuData $script:minimalSkuData -IncludeBusinessFamily
+        [void]$premSet.Add('SPE_E3_RPA1')
+        (Test-IsPremiumSuite -Sku $addOn -Set $premSet -SkuData $script:minimalSkuData) | Should -BeFalse -Because 'and it must NOT be a matched premium suite, or the arm changes'
+        $texts = [System.Collections.Generic.List[string]]::new()
+        foreach ($dis in @(@(), @('AAD_PREMIUM'))) {
+            $c = New-MnCtx025 -Skus @($script:mnRowless, $addOn) -InCaScope $true -DisabledPlans $dis
+            $r = Invoke-Mn025 -Ctx $c -Tenant (New-MnTenant025 -Ctx $c -DisabledPlans $dis)
+            $r | Should -Not -BeNullOrEmpty
+            $r.Savings | Should -Be 0
+            $r.Confidence | Should -Be 'Review'
+            $r.Text | Should -Not -Match $script:mnMeasuredNeedle
+            $r.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            [void]$texts.Add($r.Text)
+        }
+        $texts[1] | Should -BeExactly $texts[0] -Because 'the filter must not change a card that books nothing'
+    }
+
+    It 'ZERO ARM -- a real mixed matched-premium stack reaches it on the live catalogue' {
+        # The adversarial pass on this PR built this seat and found the behaviour correct;
+        # nothing asserted it. An UNPRICED premium suite that bundles both capabilities beside
+        # a PRICED one that bundles neither: the figure is the priced half's delta, both legs
+        # net off it, and the result is negative before the Max() floor.
+        $si = $script:minimalSkuData.SuiteIncludes
+        $bundler = 'SPE_E5_CALLINGMINUTES'
+        $payer   = 'M365_BUSINESS_STANDARD'
+        $premSet = Get-PremiumSuiteSet -SkuData $script:minimalSkuData -IncludeBusinessFamily
+        [void]$premSet.Add('SPE_E3_RPA1')
+        # NON-VACUITY -- every fact the shape rests on, read off the live catalogue.
+        (Test-IsPremiumSuite -Sku $bundler -Set $premSet -SkuData $script:minimalSkuData) | Should -BeTrue
+        (Test-IsPremiumSuite -Sku $payer   -Set $premSet -SkuData $script:minimalSkuData) | Should -BeTrue
+        (Get-SkuMonthlyPrice $bundler) | Should -Be 0 -Because 'the bundling half contributes nothing to MonthlyCost'
+        (Get-SkuMonthlyPrice $payer)   | Should -BeGreaterThan 0 -Because 'and the priced half is the whole of it'
+        @($si[$bundler]) | Should -Contain 'ATP_ENTERPRISE'
+        @($si[$bundler]) | Should -Contain 'AAD_PREMIUM'
+        @($si[$payer]) | Should -Not -Contain 'ATP_ENTERPRISE'
+        @($si[$payer]) | Should -Not -Contain 'AAD_PREMIUM'
+        ((Get-SkuMonthlyPrice $payer) - $script:mnExo2 - $script:mnMdo - $script:mnCa) |
+            Should -BeLessThan 0 -Because 'non-vacuity: the price list is what puts this seat past the floor'
+
+        # BOTH retain shapes 025 owns -- over 50 GB, and an active archive under it.
+        foreach ($shape in @(@{ Size = 60000; Arch = 'None' }, @{ Size = 20000; Arch = 'Active' })) {
+            $c = New-MnCtx025 -Skus @($bundler, $payer) -SizeMB $shape.Size -Archive $shape.Arch -InCaScope $true
+            $r = Invoke-Mn025 -Ctx $c -Tenant (New-MnTenant025 -Ctx $c)
+            $r | Should -Not -BeNullOrEmpty
+            $r.Savings | Should -Be 0
+            $r.Tier | Should -Be 2
+            $r.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'a card booking nothing claims nothing'
+            # THE ZERO-FORK VOICE: no sentence on this card may read as though it booked.
+            $r.Text | Should -Not -Match 'Potential savings'
+            $r.Text | Should -Not -Match $script:mnMeasuredNeedle
+            $r.Text | Should -Not -Match $script:mnPrecautionNeedle
+            $r.Text | Should -Not -Match 'save slightly more'
+            # And the zero arm's own wording IS there.
+            $r.Text | Should -Match 'is holding a premium user suite'
+        }
+        # NON-VACUITY for the voice assertions: the SAME archive seat books real money and
+        # renders the cheaper-option clause once the scope is taken away, so their absence
+        # above is the netting's doing rather than a needle that never appears at all.
+        $cOpen = New-MnCtx025 -Skus @($bundler, $payer) -SizeMB 20000 -Archive 'Active' -InCaScope $false -InMdoScope $false
+        $rOpen = Invoke-Mn025 -Ctx $cOpen -Tenant (New-MnTenant025 -Ctx $cOpen)
+        $rOpen.Savings | Should -BeGreaterThan 0
+        $rOpen.Text | Should -Match 'save slightly more'
+    }
+
+    It 'THE CA LEG PREMISE -- this population is sign-in ENABLED by construction' {
+        # The owner correction of 2026-09-07: the CA leg was originally scoped out on the
+        # theory that a shared mailbox cannot sign in. The scenario's own entry gate settles
+        # it -- a disabled account never reaches the figure at all (010 owns those), so every
+        # seat that does can sign in and a policy in its scope is enforced.
+        $code = @(Get-Content (Join-Path $script:scenarioDir '025-NonHumanPremium.ps1'))
+        @($code | Where-Object { $_ -match '^\s*if \(-not \$ctx\.IsAccountEnabled\) \{ return \$null \}' }).Count | Should -Be 1
+        # Behaviourally: a disabled seat produces no card, so there is no figure for a CA leg
+        # to be argued about.
+        $ctxOff = New-MnCtx025 -InCaScope $true
+        $ctxOff.IsAccountEnabled = $false
+        @(Invoke-Scenarios -Scenarios @($script:mn025) -Context $ctxOff -TenantContext (New-TestTenantContext)) | Should -BeNullOrEmpty
+        # And the reasoning must not survive anywhere in the file as a comment.
+        $raw = Get-Content (Join-Path $script:scenarioDir '025-NonHumanPremium.ps1') -Raw
+        $raw | Should -Not -Match 'sign-in is blocked'
+    }
+
+    It 'The netting note sits AFTER the unverified-hold hedge, so neither one swallows the other' {
+        # Placement pin. Demoting Confidence before the hold block would fail its `-eq High`
+        # test and silently drop the hold hedge -- on exactly the runs where the hold could
+        # not be read. Realistic shape: on a run with no Exchange Online data the MDO stage
+        # did not run either, so this is the precautionary leg plus the hold hedge.
+        $t = New-TestTenantContext
+        $t.MdoCoverageChecked = $false
+        $t.ExoConnected = $false
+        $rec = Invoke-Mn025 -Ctx (New-MnCtx025 -InMdoScope $false) -Tenant $t
+        $rec.Savings | Should -Be $script:mnNetMdo -Because 'the hold hedge is money-preserving (BF-014)'
+        $rec.Text | Should -Match 'Litigation hold status could not be verified this run'
+        $rec.Text | Should -Match ([regex]::Escape($script:mnPrecautionNeedle))
+        $rec.Confidence | Should -Be 'Review'
+        ($rec.Text.IndexOf('could not be evaluated this run')) | Should -BeGreaterThan ($rec.Text.IndexOf('Litigation hold status'))
+    }
+
+    It 'RENDERED -- the money sentence stays last and nothing glues onto the netting sentences' {
+        # Through the file own renderer mirror (cleanBody -> case-SENSITIVE split), not a
+        # hand-rolled copy. The discriminating pair: a body-level start check plus a
+        # whole-body scan for a lowercase follow-on, which a per-segment `^[A-Z0-9]` loop
+        # cannot fail (the class closed in PR #265).
+        $tPrec = New-TestTenantContext
+        $tPrec.CaDataLoaded = $false
+        foreach ($case in @(
+            @{ Ctx = (New-MnCtx025 -InCaScope $true); Tenant = (New-TestTenantContext) },
+            @{ Ctx = (New-MnCtx025 -SizeMB 20000 -Archive 'Active'); Tenant = (New-TestTenantContext) },
+            @{ Ctx = (New-MnCtx025 -InMdoScope $true); Tenant = $tPrec }
+        )) {
+            $rec = Invoke-Mn025 -Ctx $case.Ctx -Tenant $case.Tenant
+            $body = & $script:atxRendered $rec.Text
+            $body | Should -CMatch '^[A-Z0-9]'
+            $body | Should -Not -CMatch '[.!?]\s+[a-z]' -Because 'a lowercase follow-on GLUES onto the previous bullet (PR #107)'
+            $sent = @(& $script:atxSentences $rec.Text)
+            $sent.Count | Should -BeGreaterThan 3 -Because 'non-vacuity: the card really does split into bullets'
+            $sent[-1] | Should -Match '^Potential savings:' -Because 'money last, so extractAmount sees a trailing figure'
+            @($sent | Where-Object { $_ -match 'netted out' }).Count | Should -BeGreaterThan 0
+            @($sent | Where-Object { $_ -match 'netted out' -and $_ -match '^Potential savings:' }) | Should -BeNullOrEmpty
+            # Neither new sentence is a callout, so both are held to the ordinary body budget.
+            foreach ($s in $sent) {
+                if ($s -imatch $script:atxCalloutLead) { continue }
+                @($s -split '\s+' | Where-Object { $_ }).Count | Should -BeLessThan 41
+            }
+        }
+    }
+
+    It 'SOURCE -- both legs are priced through the shared helper, per token' {
+        $code = @(Get-Content (Join-Path $script:scenarioDir '025-NonHumanPremium.ps1') | Where-Object { $_ -notmatch '^\s*#' })
+        @($code | Where-Object { $_ -match 'Get-ComplianceNettingAddon -AddCaLeg' }).Count | Should -Be 2 -Because 'measured and precautionary, each with both legs'
+        @($code | Where-Object { $_ -match "Get-SkuMonthlyPrice ['`"](ATP_ENTERPRISE|AAD_PREMIUM)" }) | Should -BeNullOrEmpty -Because 'the helper owns both prices and both labels (RC5)'
+        # The in-scope tests are 020's and 260's idioms, and neither list is ever split here.
+        @($code | Where-Object { $_ -match '\$ctx\.MdoCoverageNonBuiltIn -and \$ctx\.MdoSharedDomainOk' }).Count | Should -Be 1
+        @($code | Where-Object { $_ -match '\$ctx\.CaPolicies -and \$ctx\.CaPolicies -ne ' }).Count | Should -Be 1
+        @($code | Where-Object { $_ -match "(MdoPolicyCoverage|CaPolicies) -split" }) | Should -BeNullOrEmpty
+        # One source read for two tokens, so the legs cannot drift apart.
+        @($code | Where-Object { $_ -match '& \$srcBundlesToken025 ' }).Count | Should -Be 2
+        @($code | Where-Object { $_ -match 'Test-ComplianceTokenSurvives -SkuList \$survivorPool025' }).Count | Should -Be 2
+    }
+
+    # ------------------------------------------------------------------------
+    # THE SURVIVOR POOL's own three terms. The pool is "the licences that STAY", and each
+    # term below removes a class that does NOT stay. Each has its own It because dropping
+    # any one of them RELEASES a netting and RAISES a booked figure -- the direction this
+    # repo never lets an unknown take. (In this Describe, not a sibling one: New-MnCtx025
+    # lives in the BeforeAll above, and a helper parked in another Describe's BeforeAll is
+    # invisible when Pester runs a single Describe under -FullNameFilter, which is how the
+    # mutation harness exercises these.)
+    # ------------------------------------------------------------------------
+    It 'POOL -- a PRICED co-held supplier is inside the figure, so it can never be the survivor' {
+        # A standalone MDO P1 beside the suite: its euros are in MonthlyCost and its
+        # partnumber is in the stamp, so the switch takes it away too. Reading it as a
+        # survivor would book the whole account while leaving the seat a licence to pay for.
+        $ctx = New-MnCtx025 -Skus @('SPE_E3', 'ATP_ENTERPRISE')
+        $ctx.MonthlyCost | Should -Be ($script:mnE3 + $script:mnMdo) -Because 'non-vacuity: the standalone really is inside the account cost'
+        $rec = Invoke-Mn025 -Ctx $ctx -Tenant (New-TestTenantContext)
+        $rec.Savings | Should -Be ([math]::Round((($script:mnE3 + $script:mnMdo) - $script:mnExo2 - $script:mnMdo) * 12, 2))
+        $rec.Text | Should -Match ([regex]::Escape($script:mnMeasuredNeedle))
+    }
+
+    It 'POOL -- an UNPRICED co-held premium suite is replaced by the switch too, so it is no survivor either' {
+        # SPE_E5_CALLINGMINUTES has no price row and its bundle carries both tokens. It
+        # contributes nothing to the figure, but this card proposes replacing every premium
+        # suite it matched -- so what it supplies goes with it.
+        (Get-SkuMonthlyPrice 'SPE_E5_CALLINGMINUTES') | Should -Be 0 -Because 'non-vacuity: this control needs an UNPRICED premium spelling'
+        (Test-ComplianceTokenSurvives -SkuList @('SPE_E5_CALLINGMINUTES') -RemovedSku '' -Token 'ATP_ENTERPRISE' `
+            -SkuData $script:minimalSkuData -DisabledPlans $null) | Should -BeTrue -Because 'non-vacuity: and one that really does supply MDO'
+        $rec = Invoke-Mn025 -Ctx (New-MnCtx025 -Skus @('SPE_E3', 'SPE_E5_CALLINGMINUTES')) -Tenant (New-TestTenantContext)
+        $rec.Savings | Should -Be $script:mnNetMdo
+        $rec.Text | Should -Match ([regex]::Escape($script:mnMeasuredNeedle))
     }
 }
