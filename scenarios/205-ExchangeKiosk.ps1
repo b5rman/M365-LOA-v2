@@ -226,10 +226,9 @@
         # the standalone Exchange Online Plan 1 gated at :32, and its figure is the Plan 1 ->
         # Kiosk delta. Naming it lets 278-BundleOpportunity's Plan 1 consolidation test the
         # SKU instead of the bare EXO_KIOSK tag, which on a seat also holding a standalone
-        # Plan 2 could not tell this claim apart from a claim on the other licence. Stamped
-        # on the single rec exit -- the unmeasured-email-app branch books 0, and every
-        # consumer filters on Savings before trusting a stamp.
-        if ($exoKioskPriceKnown) { $rec.Metadata.FlaggedSkus = [string[]]@('EXCHANGESTANDARD') }
+        # Plan 2 could not tell this claim apart from a claim on the other licence. Stamp only
+        # when this card books a positive amount; a zero Review claims no source SKU.
+        if ($rec.Savings -gt 0) { $rec.Metadata.FlaggedSkus = [string[]]@('EXCHANGESTANDARD') }
         return $rec
     }
 }

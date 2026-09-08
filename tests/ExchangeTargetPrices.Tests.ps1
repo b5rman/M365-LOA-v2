@@ -76,6 +76,12 @@ Describe 'Exchange downgrade target prices' {
             $r[0].Text|Should -Not -Match 'would free approximately|potential savings|0[.,]00/mo'
         } finally { $p['EXCHANGESTANDARD']=$old }
     }
+    It '120 known-price EXO-unverified hedge books zero and stamps no Plan 2 claim' {
+        $t=New-EtpTenant; $t.ExoConnected=$false
+        $r=@(Invoke-Scenarios @($script:s120) (New-EtpCtx 120) $t|Where-Object Tag -eq 'EXO_RIGHTSIZE')
+        $r.Count|Should -Be 1; $r[0].Savings|Should -Be 0; $r[0].Confidence|Should -Be Review
+        $r[0].Metadata.ContainsKey('FlaggedSkus')|Should -BeFalse
+    }
     It 'real 120 to 275 chain releases shelfware only for the missing-target zero review' {
         $p=$script:sku.MonthlyPrices; $old=$p['EXCHANGESTANDARD']; $ctx=New-EtpCtx 120
         $ctx.EmailTotal=0; $ctx.EmailSend=0; $ctx.EmailReceive=0; $ctx.EmailRead=0
@@ -160,11 +166,11 @@ Describe 'Exchange downgrade target prices' {
             $r[0].Text|Should -Not -Match 'would free approximately|Savings:|0[.,]00/mo'
         } finally { $p['EXCHANGEDESKLESS']=$old }
     }
-    It '205 known-price EXO-unverified hedge preserves the existing Plan 1 claim metadata' {
+    It '205 known-price EXO-unverified hedge books zero and stamps no Plan 1 claim' {
         $t=New-EtpTenant; $t.ExoConnected=$false
         $r=@(Invoke-Scenarios @($script:s205) (New-EtpCtx 205) $t|Where-Object Tag -eq 'EXO_KIOSK')
         $r.Count|Should -Be 1; $r[0].Savings|Should -Be 0; $r[0].Confidence|Should -Be Review
-        @($r[0].Metadata.FlaggedSkus)|Should -Contain 'EXCHANGESTANDARD'
+        $r[0].Metadata.ContainsKey('FlaggedSkus')|Should -BeFalse
     }
     It 'real 205 to 278 chain releases consolidation only for the missing-target zero review' {
         $p=$script:sku.MonthlyPrices; $old=$p['EXCHANGEDESKLESS']; $ctx=New-EtpCtx 205 -WithApps

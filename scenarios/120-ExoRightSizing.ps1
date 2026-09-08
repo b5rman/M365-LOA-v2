@@ -183,9 +183,8 @@
                 # for a seat holding standalone Plan 1 AND Plan 2: 275 prices the Plan 1
                 # (its own first match) while this card prices the Plan 2, two different
                 # licences, and the tag-wide form deleted the Plan 1 finding outright.
-                # Stamped on both sub-branches below -- the EXO-unverified one books 0, and
-                # every consumer filters on Savings before trusting a stamp, so a hedge
-                # claims nothing either way.
+                # The stamp is added only after a positive amount is booked. A zero-valued
+                # Review is an opportunity to verify, not an explicit claim on the held SKU.
                 if (-not $exo1PriceKnown) {
                     $priceContext120 = if ($exoDataVerified -or $holdAnswered120) {
                         "$mbSizeLead120 $emailNote$archiveNote.$holdNote120"
@@ -195,7 +194,6 @@
                     $rec.Text = "Exchange Online Plan 2 $priceContext120 Plan 1 may be a suitable downgrade target, but its price is not in the current price list, so a savings figure cannot be calculated. Review the Plan 1 price before quantifying this opportunity.$dlpNote$($retentionInfo120.Note)"
                     $rec.Savings = 0; $exoConfidence = 'Review'
                 } else {
-                    $rec.Metadata.FlaggedSkus = [string[]]$exoPlan2Held
                     if ($exoDataVerified -or $holdAnswered120) {
                         # Coordinator catch (mirrors Task 2's fix in 255's $mbxNote three-way
                         # branch): the determined state must drop the mailbox-size clause
@@ -219,6 +217,7 @@
                         $exoConfidence = 'Review'
                     }
                 }
+                if ($rec.Savings -gt 0) { $rec.Metadata.FlaggedSkus = [string[]]$exoPlan2Held }
                 $rec.Confidence = $exoConfidence; $rec.Tier = 2
                 return $rec
             }
