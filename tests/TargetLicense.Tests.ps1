@@ -1224,6 +1224,12 @@ Describe 'Get-UserPopulation (population buckets -- spec 2.0)' {
             (Get-UserPopulation -UserRow (New-PopRow @{ 'Missing Data Sources' = 'EntraCA; ComplianceDLP' }) -SkuData @{}).Population | Should -Be 'Assessed'
         }
     }
+    It 'recognizes ArchiveSize vocabulary while an otherwise assessable row stays Assessed' {
+        InModuleScope TargetLicense {
+            $script:TlMissingSourceVocabulary | Should -Contain 'ArchiveSize'
+            (Get-UserPopulation -UserRow (New-PopRow @{ 'Missing Data Sources' = 'ArchiveSize' }) -SkuData @{}).Population | Should -Be 'Assessed'
+        }
+    }
     It 'R3 drift guard: every insufficient-data blocker is a real Missing Data Sources token' {
         InModuleScope TargetLicense {
             # A comment cannot stop the R3 regression from coming back; this can. Each blocker must
