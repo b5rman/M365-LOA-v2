@@ -31,9 +31,11 @@ Pester test count the change was gated on. The current release is summarised in
   Exchange Online app-only connection; no role-assignment or consent code changes. Archive
   sizes remain unavailable if that connection cannot read `Get-OrganizationConfig`. The
   live `Get-ManagementRole -Cmdlet Get-OrganizationConfig` verification is pending.
-- **Historical pre-rebase test coverage:** before rebasing onto v0.9.225, the archive branch
-  passed 7,788 tests with 0 failures and 1 skip across 36 Pester containers (7,789 total).
-  Fresh combined release-scale evidence will replace this historical figure.
+- **Verified at full-suite scale.** PowerShell 7.6.4 discovered 7,835 tests across 37 files:
+  7,834 passed, 0 failed, 1 skipped, and 0 containers failed in `00:07:09.0702687`.
+  The only skip is the opt-in Word refresh path (`LOA_TEST_WORD=1`); all 143 tracked
+  fixture hashes remained unchanged. The reproducibility environment used Node 24.14.0
+  with `docx` 9.6.1.
 
 ### v0.9.225 -- Incomplete Exchange pricing stays reviewable instead of inventing savings
 
