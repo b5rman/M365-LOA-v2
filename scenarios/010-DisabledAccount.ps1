@@ -26,6 +26,18 @@
         $userAnnualCost     = $ctx.AnnualCost
         $userMonthlyCost    = $ctx.MonthlyCost
 
+        # A valid reading belongs to this mailbox even when a later statistics request left
+        # the collection stage incomplete. Zero confirms a provisioned archive.
+        $archiveReading010 = Get-ArchiveSizeReading -Ctx $ctx
+        $archiveProvisioned010 = ($archiveReading010.Measured -or $ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active' -or $ctx.HasCrossPremisesArchive)
+        $archiveDisplay010 = ''
+        if ($archiveReading010.Measured) {
+            if ($archiveReading010.Mb -eq 0) { $archiveDisplay010 = '0 MB (provisioned)' }
+            elseif ($archiveReading010.Mb -ge 1024) { $archiveDisplay010 = "$([math]::Round($archiveReading010.Mb / 1024, 1)) GB" }
+            else { $archiveDisplay010 = "$([math]::Round($archiveReading010.Mb, 1)) MB" }
+        }
+        $archiveRetentionFact010 = if ($archiveReading010.Measured) { " Archive: $archiveDisplay010." } elseif ($archiveProvisioned010) { ' A provisioned archive was detected, but its used size was not measured.' } else { '' }
+
         # Bruno ask (2026-07-21): removal advice on a disabled account must warn when the
         # account still holds OneDrive or mailbox data. Gating idiom reused verbatim from
         # 050-NoActivity.ps1:89-97 (null-guarded, >100 MB threshold on either store, GB
@@ -37,14 +49,23 @@
         $hasMbBackupData = ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 100)
         $hasOdBackupData = ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 100)
         $dataBackupNote = ""
-        if ($hasMbBackupData -or $hasOdBackupData) {
+        $archiveHasContent010 = ($archiveReading010.Measured -and $archiveReading010.Mb -gt 0)
+        if ($hasMbBackupData -or $hasOdBackupData -or $archiveHasContent010) {
             $backupParts = @()
             if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 0) { $backupParts += "mailbox: $([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB" }
             if ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 0) { $backupParts += "OneDrive: $([math]::Round($ctx.ODStorageMB / 1024, 1)) GB" }
+            if ($archiveHasContent010) { $backupParts += "archive: $archiveDisplay010" }
             if ($backupParts.Count -gt 0) {
                 $odSuffix = if ($hasOdBackupData) { "; $(Get-UnlicensedOneDriveRetentionFact)." } else { "." }
                 $dataBackupNote = " IMPORTANT: this account has data ($($backupParts -join ', ')) -- back up or migrate this content before removing the license$odSuffix"
             }
+        } elseif ($archiveReading010.Measured) {
+            $dataBackupNote = " IMPORTANT: this account has a provisioned archive measured at $archiveDisplay010. Verify its archive entitlement before removing the license."
+        } elseif ($archiveProvisioned010) {
+            $dataBackupNote = ' IMPORTANT: a provisioned archive was detected, but its used size was not measured. Verify the archive contents before removing the license.'
+        }
+        if ($archiveProvisioned010 -and -not $archiveReading010.Measured -and $dataBackupNote) {
+            $dataBackupNote += ' IMPORTANT: a provisioned archive was detected, but its used size was not measured. Verify the archive contents before removing the license.'
         }
         # BF-003 review follow-up: a licence-REPLACEMENT branch (swap the current suite for a
         # standalone MDO P1 add-on) still strips the OneDrive entitlement, which starts
@@ -425,6 +446,7 @@
                 # the colon immediately after the keyword, and these labels are conditional
                 # by design), so nothing about the euro badge changes either way.
                 $rec.Text += $odHoldBackupNote
+                if ($archiveRetentionFact010) { $rec.Text += $archiveRetentionFact010 }
                 $rec.Savings    = $userAnnualCost
                 $rec.Confidence = 'High'
                 # RC1 ord 9, WIDENED by EX-03: on ANY base without a hold-capable
@@ -675,7 +697,7 @@
             $arcHedged010 = ($arcLicensingSkus010.Count -eq 0) -and ($arcUnmeasuredSkus010.Count -gt 0)
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_SHARED_MAILBOX'
-            $arcLead010 = "Account is disabled and converted to a shared mailbox ($mbDisplay) with an active in-place archive."
+            $arcLead010 = "Account is disabled and converted to a shared mailbox ($mbDisplay) with an active in-place archive.$archiveRetentionFact010"
             if ($arcMailboxSkus010.Count -eq 0 -and $arcUnknownSkus010.Count -eq 0 -and $arcUnmeasuredSkus010.Count -eq 0) {
                 # (a) nothing held hosts a mailbox: the archive is already unlicensed by this
                 # stack, and removing the stack changes nothing about it. An UNMEASURED
@@ -740,7 +762,7 @@
                 # archive-capable holdings could not be read either way, ONE hedge sentence
                 # follows and the card drops to Review -- it neither claims the held license
                 # covers the archive nor that it does not.
-                $rec.Text   = "Account is disabled and converted to a shared mailbox ($mbDisplay) with an active in-place archive. Removing the license will disable the archive. To maintain archive access, consider an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) or Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($exo1Price.ToString('N2')) + $([char]0x20AC)$($eoaPrice.ToString('N2')) = $([char]0x20AC)$($exo1PlusEoa.ToString('N2'))/mo combined)."
+                $rec.Text   = "Account is disabled and converted to a shared mailbox ($mbDisplay) with an active in-place archive.$archiveRetentionFact010 Removing the license will disable the archive. To maintain archive access, consider an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) or Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($exo1Price.ToString('N2')) + $([char]0x20AC)$($eoaPrice.ToString('N2')) = $([char]0x20AC)$($exo1PlusEoa.ToString('N2'))/mo combined)."
                 if ($arcHedged010) {
                     $rec.Text += " Whether a held license already covers the archive could not be confirmed from the plan data collected."
                 }

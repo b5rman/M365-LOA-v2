@@ -491,7 +491,12 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
   a positive integer; when the selected population exceeds it, the whole stage is skipped
   before mailbox statistics calls. The serial calls show progress and have a bounded
   operational cost.
-- **This is collector-only evidence.** It does not change scenario decisions, quoted card
+- **Removal and retention cards now name trusted archive measurements.** Disabled,
+  never-signed-in, and dormant account cards show an archive separately from primary mailbox
+  and OneDrive content. A measured zero remains an empty provisioned archive, while an active
+  archive whose size was not read is called out as unmeasured. These are advisory disclosures;
+  the card's license, retention, confidence, tier, and savings decision are unchanged.
+- **Collection does not change scenario decisions or figures.** It does not change quoted card
   figures, savings, dashboards, or remediation packages. The collection reuses the existing
   Exchange Online app-only connection; no role-assignment or consent code changes. Archive
   sizes remain unavailable if that connection cannot read `Get-OrganizationConfig`. A
