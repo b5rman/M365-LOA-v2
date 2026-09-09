@@ -12,8 +12,9 @@ Pester test count the change was gated on. The current release is summarised in
   right-sizing produces a zero-savings Review when either price is missing, and no proposal when
   both prices are known but the target is equal to or more expensive than the held license. The
   Exchange Kiosk assessment likewise names a missing held or target price in a zero-savings Review
-  and suppresses known non-positive savings. No affected card prints a fabricated free price or
-  negative saving.
+  and suppresses known non-positive savings. A known-zero Plan 1 source produces no Kiosk proposal
+  even when its target price is absent. No affected card prints a fabricated free price or negative
+  saving.
 - **Bundle opportunities now honor only positive legacy-service claims.** When the Kiosk target
   price is absent, the zero-savings Exchange Kiosk assessment releases a valid Business Standard
   bundle assessment. A positive legacy-protocol assessment makes the Business Standard bundle
