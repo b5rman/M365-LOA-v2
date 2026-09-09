@@ -194,7 +194,6 @@ Describe 'Archive used-size parsing and bounded evidence collection' {
                     [hashtable]$ArchiveStatus = @{},
                     [hashtable]$RecipientArchiveStatus = @{},
                     [hashtable]$CrossPremisesArchive = @{},
-                    [hashtable]$RecipientType = @{},
                     [hashtable]$AutoExpandingKnown = @{},
                     [bool]$ExoConnected = $true,
                     [switch]$SkipArchiveSize,
@@ -204,7 +203,6 @@ Describe 'Archive used-size parsing and bounded evidence collection' {
                     -LkpArchiveStatus $ArchiveStatus `
                     -LkpRecipientArchiveStatus $RecipientArchiveStatus `
                     -LkpCrossPremisesArchive $CrossPremisesArchive `
-                    -LkpRecipientType $RecipientType `
                     -LkpAutoExpandingArchiveKnown $AutoExpandingKnown `
                     -ExoConnected:$ExoConnected -SkipArchiveSize:$SkipArchiveSize `
                     -MaxArchiveMailboxes $MaxArchiveMailboxes `
@@ -299,12 +297,12 @@ Describe 'Archive used-size parsing and bounded evidence collection' {
             Should -Invoke Write-Progress -Times 1 -ParameterFilter { $Completed }
         }
 
-        It 'suppresses known auto-expanding totals and attempts but withholds unknown-provenance totals' {
+        It 'publishes explicit false, excludes true, and leaves missing ordinary provenance unread without a statistics request' {
             $result = Invoke-TestArchiveSizeCollection `
                 -ArchiveStatus @{ 'false@example.com' = 'Active'; 'true@example.com' = 'Active'; 'unknown@example.com' = 'Active' } `
                 -AutoExpandingKnown @{ 'false@example.com' = $false; 'true@example.com' = $true }
 
-            @($script:archiveStatCalls) | Should -Be @('false@example.com', 'unknown@example.com')
+            @($script:archiveStatCalls) | Should -Be @('false@example.com')
             $result.LkpArchiveSizeMB.Count | Should -Be 1
             $result.LkpArchiveSizeMB['false@example.com'] | Should -Be ([decimal]1)
             $result.LkpArchiveSizeMB.ContainsKey('unknown@example.com') | Should -BeFalse
@@ -312,11 +310,24 @@ Describe 'Archive used-size parsing and bounded evidence collection' {
             $result.ArchiveSizeLoaded | Should -BeTrue
         }
 
-        It 'keeps a hybrid MailUser selected and unread without a futile request when mailbox provenance is unknown' {
+        It 'skips malformed cloud mailbox provenance without publishing a size' {
+            $result = Invoke-TestArchiveSizeCollection `
+                -Lookups @{ Mailbox = @{ 'cloud@example.com' = [pscustomobject]@{
+                    'User Principal Name' = 'cloud@example.com'; 'Has Archive' = 'Yes'
+                } } } `
+                -AutoExpandingKnown @{ 'cloud@example.com' = 'not a boolean' }
+
+            @($script:archiveStatCalls) | Should -Be @()
+            $result.LkpArchiveSizeMB.ContainsKey('cloud@example.com') | Should -BeFalse
+            $result.ArchiveSizeUnreadCount | Should -Be 1
+            $result.ArchiveSizeLoaded | Should -BeTrue
+            Should -Invoke Get-EXOMailboxStatistics -Times 0
+        }
+
+        It 'keeps a cross-premises archive selected and unread without a futile request when mailbox provenance is unknown' {
             $result = Invoke-TestArchiveSizeCollection `
                 -RecipientArchiveStatus @{ 'hybrid@example.com' = 'Active' } `
-                -CrossPremisesArchive @{ 'hybrid@example.com' = $true } `
-                -RecipientType @{ 'hybrid@example.com' = 'MailUser' }
+                -CrossPremisesArchive @{ 'hybrid@example.com' = $true }
 
             @($script:archiveStatCalls) | Should -Be @()
             $result.LkpArchiveSizeMB.ContainsKey('hybrid@example.com') | Should -BeFalse
@@ -329,7 +340,6 @@ Describe 'Archive used-size parsing and bounded evidence collection' {
             $result = Invoke-TestArchiveSizeCollection `
                 -RecipientArchiveStatus @{ 'hybrid@example.com' = 'Active' } `
                 -CrossPremisesArchive @{ 'hybrid@example.com' = $true } `
-                -RecipientType @{ 'hybrid@example.com' = 'MailUser' } `
                 -AutoExpandingKnown @{ 'hybrid@example.com' = $false }
 
             $result.LkpArchiveSizeMB['hybrid@example.com'] | Should -Be ([decimal]1)
@@ -415,7 +425,7 @@ Describe 'Archive used-size parsing and bounded evidence collection' {
             $result.ArchiveSizeLoaded | Should -BeTrue
         }
 
-        It 'resets the failure breaker after a parsed reading even when provenance withholds publication' {
+        It 'does not let a skipped unknown-provenance archive reset the failure breaker' {
             Mock Get-EXOMailboxStatistics {
                 param($Identity)
                 $script:archiveStatCalls.Add($Identity)
@@ -433,10 +443,10 @@ Describe 'Archive used-size parsing and bounded evidence collection' {
             }
             $result = Invoke-TestArchiveSizeCollection -ArchiveStatus $archive -AutoExpandingKnown $known
 
-            $script:archiveStatCalls.Count | Should -Be 11 -Because 'the parsed-but-withheld reading resets nine failures before the final failure'
+            $script:archiveStatCalls.Count | Should -Be 10 -Because 'the skipped unknown archive does not call statistics or interrupt the ten-failure trip'
             $result.LkpArchiveSizeMB.Count | Should -Be 0
             $result.ArchiveSizeUnreadCount | Should -Be 11
-            $result.ArchiveSizeLoaded | Should -BeTrue
+            $result.ArchiveSizeLoaded | Should -BeFalse
         }
 
         It 'aborts at exactly ten consecutive unsuccessful readings and retains earlier successes' {

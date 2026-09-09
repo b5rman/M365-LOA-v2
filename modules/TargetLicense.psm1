@@ -142,15 +142,16 @@ $script:TlHoldBlockedTiers = @('E1', 'BusinessBasic', 'F3', 'F1', 'ExoOnly')
 # occurs on ZERO rows of all twelve reference runs in output/ (3,362 to 3,392 rows each), which is
 # precisely why Task 17's insufficient-data gate was dead code while filtering on it.
 # NOT EXHAUSTIVE, deliberately: the CSV also carries 'EntraCA' (UserContext.psm1:311) and
-# 'ComplianceDLP' (stamped by the orchestrator, not by Build-UserContext). Both are LEGAL tokens;
-# neither gates any rung this module selects, so both are out of $script:TlRungSources AND out of
+# 'ComplianceDLP' (stamped by the orchestrator, not by Build-UserContext). ArchiveSize is a
+# collector evidence token, not a population or rung blocker. All three are LEGAL tokens; none
+# gates any rung this module selects, so they are out of $script:TlRungSources AND out of
 # $script:TlPopulationBlockers below -- an unmeasured CA/DLP leg is netted conservatively
 # (spec 2.4 / C2) instead of dropping the user out of the assessed population. Task 17 consumes
 # this constant as its drift-guard anchor, NOT as the complete set of legal tokens.
 $script:TlMissingSourceVocabulary = @(
     'ActiveUserDetail','M365AppPlatform','EmailActivity','TeamsActivity','OneDriveActivity',
     'SharePointActivity','MailboxUsage','EmailAppUsage','OneDriveUsage','TeamsDeviceUsage',
-    'EXOConfig','CloudLicensing'
+    'EXOConfig','CloudLicensing','ArchiveSize'
 )
 
 # Task 17 / R3: the ONLY tokens that drop a row out of the assessed population. Both name a
@@ -901,8 +902,9 @@ function Get-UserPopulation {
     # ComplianceDLP are legal column values but never block: the compliance leg is netted
     # conservatively (spec 2.4 / C2), so the user keeps a usable target.
     # R3 VOCABULARY RULE -- do not regress: 'Missing Data Sources' carries the
-    # UserContext.psm1:284-305 vocabulary ($script:TlMissingSourceVocabulary) plus T0's EntraCA /
-    # ComplianceDLP. The AvailableData tokens 'ActivityData', 'M365AppUsageData' and 'PstnData' are
+    # UserContext.psm1:284-305 vocabulary ($script:TlMissingSourceVocabulary), plus T0's EntraCA /
+    # ComplianceDLP. ArchiveSize is included in the vocabulary. The AvailableData tokens
+    # 'ActivityData', 'M365AppUsageData' and 'PstnData' are
     # IN-PROCESS ONLY (Get-AvailableDataTokens) and appear on ZERO CSV rows, so testing for them
     # here does not merely under-block, it makes this entire gate unreachable.
     $missing = @((Get-RowField $UserRow 'Missing Data Sources') -split '\s*;\s*' | Where-Object { $_ })

@@ -481,8 +481,8 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
   measurement only when the tenant and the individual mailbox both report that
   auto-expansion is disabled. Organization-wide true, unknown, or failed preflight results
   make every selected archive unmeasured and issue no statistics requests. With organization
-  false, a hybrid archive whose mailbox-level state is unknown also skips its unpublishable
-  request; other unknown mailbox states may be read but remain withheld. Readings already
+  false, any archive whose mailbox-level state is unknown also skips its unpublishable
+  request. Readings already
   obtained are retained if a later mailbox call fails and leaves the stage incomplete; only
   unread sizes remain blank. A proven per-user absence remains proven when the size stage is
   skipped, capped, interrupted, or unable to read the organization setting.
@@ -499,10 +499,10 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
   **View-Only Configuration** (alongside `Organization Configuration`, `Mail Recipients`,
   `O365SupportViewConfig`, and `Mail Tips`). This confirms the role mapping only; a
   successful app-only call and the two-shape statistics smoke test remain deferred.
-- **Verified at full-suite scale.** PowerShell 7.6.4 discovered 7,835 tests across 37 files:
-  7,834 passed, 0 failed, 1 skipped, and 0 containers failed in `00:07:09.0702687`.
-  The only skip is the opt-in Word refresh path (`LOA_TEST_WORD=1`); all 143 tracked
-  source/test/catalogue file hashes remained unchanged. The reproducibility environment
+- **Verified at full-suite scale.** PowerShell 7.6.4 discovered 7,837 tests across 37 files:
+  7,836 passed, 0 failed, 1 skipped, and 0 containers failed in `00:10:20.8257453`.
+  The only skip is the opt-in Word refresh path (`LOA_TEST_WORD=1`); the frozen changed-file
+  hash check found no changes during the run. The reproducibility environment
   used Node 24.14.0 with `docx` 9.6.1.
 
 ### v0.9.225 -- Incomplete Exchange pricing stays reviewable instead of inventing savings

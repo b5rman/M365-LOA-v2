@@ -229,7 +229,6 @@ function Invoke-LoaArchiveSizeCollection {
         [hashtable]$LkpArchiveStatus = @{},
         [hashtable]$LkpRecipientArchiveStatus = @{},
         [hashtable]$LkpCrossPremisesArchive = @{},
-        [hashtable]$LkpRecipientType = @{},
         [hashtable]$LkpAutoExpandingArchiveKnown = @{},
         [bool]$ExoConnected,
         [switch]$SkipArchiveSize,
@@ -342,18 +341,7 @@ function Invoke-LoaArchiveSizeCollection {
                     if ($LkpAutoExpandingArchiveKnown.ContainsKey($upn)) {
                         $knownAutoState = ConvertTo-LoaNullableBoolean $LkpAutoExpandingArchiveKnown[$upn]
                     }
-                    $isCrossPremisesArchive = $LkpCrossPremisesArchive.ContainsKey($upn) -and
-                        $LkpCrossPremisesArchive[$upn] -eq $true
-                    $isMailUser = $LkpRecipientType.ContainsKey($upn) -and
-                        "$($LkpRecipientType[$upn])".Trim() -ieq 'MailUser'
-
-                    if ($knownAutoState -eq $true) {
-                        # Intentional exclusion: an archive spread across auxiliary locations
-                        # cannot be represented by the main archive statistic.
-                    } elseif ($null -eq $knownAutoState -and ($isCrossPremisesArchive -or $isMailUser)) {
-                        # A cross-premises archive cannot publish its main statistic without
-                        # explicit mailbox-level false provenance, so avoid a futile request.
-                    } else {
+                    if ($knownAutoState -eq $false) {
                         $attempted++
                         $statOperation = Invoke-LoaArchiveExoOperation `
                             -Operation { Get-EXOMailboxStatistics -Identity $upn -Archive -ErrorAction Stop } `
@@ -367,9 +355,7 @@ function Invoke-LoaArchiveSizeCollection {
 
                         if ($null -ne $parsedSize) {
                             $consecutiveFailures = 0
-                            if ($knownAutoState -eq $false) {
-                                $sizes[$upn] = [decimal]$parsedSize
-                            }
+                            $sizes[$upn] = [decimal]$parsedSize
                         } else {
                             $failed++
                             $consecutiveFailures++
@@ -1396,7 +1382,6 @@ function Get-TenantSkuInventory {
         -LkpArchiveStatus $lkpArchiveStatus `
         -LkpRecipientArchiveStatus $lkpRecipientArchiveStatus `
         -LkpCrossPremisesArchive $lkpCrossPremisesArchive `
-        -LkpRecipientType $lkpRecipientType `
         -LkpAutoExpandingArchiveKnown $lkpAutoExpandingArchiveKnown `
         -ExoConnected:$exoConnected -SkipArchiveSize:$SkipArchiveSize `
         -MaxArchiveMailboxes $MaxArchiveMailboxes -ClientId $ClientId `
