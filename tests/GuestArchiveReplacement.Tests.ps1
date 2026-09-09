@@ -175,4 +175,32 @@ Describe 'Get-MailboxReplacementPlan archive capacity and price selection' {
         $negative.Skus | Should -Be @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
         $negative.MonthlyCost | Should -Be ([decimal]6.1)
     }
+
+    It 'keeps archive requirements on unmeasured primary paths and chooses the missing component when every price is absent' {
+        $archiveDisabled = New-GarTenant -Disabled @('EXCHANGE_ARCHIVE')
+        foreach ($badPrimary in @($null, 'not-a-size')) {
+            $ctx = New-GarCtx -Archive -ArchiveSizeMB 60000
+            $ctx.MailboxSizeMB = $badPrimary
+            if ($null -eq $badPrimary) { $ctx.MissingDataSources = @('MailboxUsage') }
+            $leg = Get-MailboxReplacementPlan -Ctx $ctx -Skus @('SPE_E3') -SkuData $script:garSkuData `
+                -Tenant $archiveDisabled -RetainedSkus @('EXCHANGE_S_ENTERPRISE')
+            $leg.Skus | Should -Be @('EXCHANGEARCHIVE_ADDON')
+            $leg.CoveredByRetained | Should -BeFalse
+        }
+
+        $unpriced = Copy-GarSkuData @{}
+        $unpricedTenant = @{ SkuData = $unpriced; UserDisabledPlansMap = @{ 'guest@contoso.com' = @('EXCHANGE_ARCHIVE') } }
+        $fallback = Get-MailboxReplacementPlan -Ctx (New-GarCtx -Archive -ArchiveSizeMB 100) -Skus @('SPE_E3') `
+            -SkuData $unpriced -Tenant $unpricedTenant -RetainedSkus @('EXCHANGE_S_ENTERPRISE')
+        $fallback.Skus | Should -Be @('EXCHANGEARCHIVE_ADDON') -Because 'an unavailable price must not change the missing component into a duplicate base purchase'
+        $fallback.PriceKnown | Should -BeFalse
+    }
+
+    It 'preserves the established conservative Plan 2 target when hold state is unverified' {
+        $leg = Get-MailboxReplacementPlan -Ctx (New-GarCtx -ArchiveSizeMB $null) -Skus @('SPE_E3') `
+            -SkuData $script:garSkuData -HoldUnverified
+        $leg.Skus | Should -Be @('EXCHANGEENTERPRISE')
+        $leg.MonthlyCost | Should -Be ([decimal]6.9)
+        $leg.Reason | Should -Match 'Exchange Online Plan 2 is priced'
+    }
 }

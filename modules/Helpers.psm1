@@ -5122,19 +5122,23 @@ function Get-MailboxReplacementPlan {
     $chooseCandidate = {
         param([object[]]$Candidates)
         $eligible = @($Candidates | Where-Object { $_.Eligible })
-        $priced = @($eligible | Where-Object { $_.PriceKnown } | Sort-Object MonthlyCost, @{ Expression = { @($_.Skus).Count } }, Name)
+        $priced = @($eligible | Where-Object { $_.PriceKnown } | Sort-Object MonthlyCost, @{ Expression = { @($_.Skus).Count } },
+                    @{ Expression = { if ($_.Sku -eq 'EXCHANGEENTERPRISE') { 0 } else { 1 } } }, Name)
         if ($priced.Count -gt 0) { return $priced[0] }
         $fallback = @($eligible | Where-Object { $_.Sku -eq 'EXCHANGEENTERPRISE' } | Select-Object -First 1)
         if ($fallback.Count -gt 0) { return $fallback[0] }
-        return @($eligible | Sort-Object @{ Expression = { @($_.Skus).Count } }, Name)[0]
+        return $eligible[0]
     }
 
     $plan2 = { param([string]$Reason, [bool]$RequiresArchive = $false) return (& $plan2Candidate $Reason $RequiresArchive) }
     # 1 -- hold (confirmed, or the caller could not read it)
     if ($HoldUnverified) {
         $why = "Exchange Online Plan 2 is priced because the mailbox's hold state could not be verified on this run, so Plan 1 cannot be confirmed."
-        $requiresPlan2Primary = ($sizeUnmeasured -or $sizeMb -ge 46080)
-        return (& $chooseCandidate @((& $expandedCandidate $why $requiresPlan2Primary), (& $plan2Candidate $why $true)))
+        if ($retainedPlan2 -and -not [bool]$retained.HasExpandedArchive) {
+            $why = "Expanded archive rights are priced because the mailbox's hold state could not be verified and the retained archive component is not enabled."
+            return (& $expandedCandidate $why $true)
+        }
+        return (& $plan2Candidate $why $true)
     }
     if ($hold -and ((-not $sizeUnmeasured -and $sizeMb -ge 46080) -or $sizeUnmeasured)) {
         $why = 'Exchange Online Plan 2 is priced because the mailbox is on litigation hold and its primary size does not confirm a Plan 1 fit.'
@@ -5151,13 +5155,29 @@ function Get-MailboxReplacementPlan {
         return (& $plan2 $why)
     }
     # 4 -- size unmeasured, in its two determinations
-    if ($sizeMalformed)  { return (& $plan2 'Exchange Online Plan 2 is priced because the mailbox size collected for this account is not a usable figure.') }
-    if ($sizeUnmeasured) { return (& $plan2 "Exchange Online Plan 2 is priced because the mailbox's size was not collected on this run, so a Plan 1 fit cannot be confirmed.") }
+    if ($sizeMalformed) {
+        $why = 'Exchange Online Plan 2 is priced because the mailbox size collected for this account is not a usable figure.'
+        if ($archive -or $hold -or $autoExp) {
+            return (& $chooseCandidate @((& $expandedCandidate $why $true), (& $plan2Candidate $why $true)))
+        }
+        return (& $plan2 $why)
+    }
+    if ($sizeUnmeasured) {
+        $why = "Exchange Online Plan 2 is priced because the mailbox's size was not collected on this run, so a Plan 1 fit cannot be confirmed."
+        if ($archive -or $hold -or $autoExp) {
+            return (& $chooseCandidate @((& $expandedCandidate $why $true), (& $plan2Candidate $why $true)))
+        }
+        return (& $plan2 $why)
+    }
     # 4b -- NO tier resolved and at least one licence unplaceable: the mailbox capability itself
     # is unverifiable, so the dearest plan is the only honest answer. An EMPTY licence list is a
     # different state -- nothing was handed over to place -- and keeps row 9's Plan 1 status quo.
     if ($tier -eq 'Unknown' -and $unresolvedGrant) {
-        return (& $plan2 'Exchange Online Plan 2 is priced because the Exchange plan behind this mailbox could not be established from the licenses handed back.')
+        $why = 'Exchange Online Plan 2 is priced because the Exchange plan behind this mailbox could not be established from the licenses handed back.'
+        if ($archive -or $hold -or $autoExp) {
+            return (& $chooseCandidate @((& $expandedCandidate $why $true), (& $plan2Candidate $why $true)))
+        }
+        return (& $plan2 $why)
     }
     # Confirmed holds, auto-expansion and active archives at or beyond the strict 50 GB
     # native archive boundary require expanded archive rights. Plan 2 and Plan 1 plus the
@@ -5185,7 +5205,7 @@ function Get-MailboxReplacementPlan {
             }
             return (& $chooseCandidate @((& $expandedCandidate $why), (& $plan2Candidate $why $true)))
         }
-        return (& $chooseCandidate @((& $plan1Candidate '' $true), (& $expandedCandidate ''), (& $plan2Candidate '' $true)))
+        return (& $chooseCandidate @((& $expandedCandidate ''), (& $plan1Candidate '' $true), (& $plan2Candidate '' $true)))
     }
     # 6 -- a Kiosk-tier mailbox that fits Kiosk (5 and 7 fall through to Plan 1). Kiosk is the
     # cheapest answer this table can give, so it is permitted only on a fully placed licence set

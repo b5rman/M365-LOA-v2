@@ -78720,6 +78720,21 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
             }
         }
 
+        foreach ($badPrimary in @($null)) {
+            $tenant = New-Q5Tenant
+            $tenant.SkuData = $skuData
+            $ctx = New-Q5Ctx -Skus @('SPE_E3','EXCHANGE_S_ENTERPRISE') -SizeMB $badPrimary -Archive -ArchiveSizeMB 60000
+            if ($null -eq $badPrimary) { $ctx.MissingDataSources = @('MailboxUsage') }
+            $tenant.UserDisabledPlansMap[$ctx.UPN] = @('EXCHANGE_ARCHIVE')
+            $ctx.MonthlyCost = [decimal](Get-SkuMonthlyPrice 'SPE_E3')
+            $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
+            $all = @(Invoke-Scenarios -Scenarios @($script:q5s125) -Context $ctx -TenantContext $tenant)
+            $g = Get-Q5Guest $all
+            $g.Count | Should -Be 1 -Because ($all | Select-Object Tag, Text | ConvertTo-Json -Compress)
+            $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:q5Archive, 2))
+            $g[0].Text | Should -Match 'Exchange Online Archiving'
+            $g[0].Text | Should -Not -Match 'Exchange Online Plan 1'
+        }
         $tenant = New-Q5Tenant
         $tenant.SkuData = $skuData
         $largePrimary = New-Q5Ctx -Skus @('SPE_E3','EXCHANGE_S_ENTERPRISE') -SizeMB 46080
