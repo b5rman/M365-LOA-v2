@@ -40,8 +40,8 @@ Pester test count the change was gated on. The current release is summarised in
   Configuration`, `Mail Recipients`, `O365SupportViewConfig`, and `Mail Tips`). This
   confirms the role mapping only; a successful app-only call and the two-shape statistics
   smoke test remain deferred.
-- **Verified at full-suite scale.** PowerShell 7.6.4 discovered 7,838 tests across 37 files:
-  7,837 passed, 0 failed, 1 skipped, and 0 containers failed in `00:05:28.1925294`.
+- **Verified at full-suite scale.** PowerShell 7.6.4 discovered 7,881 tests across 37 files:
+  7,880 passed, 0 failed, 1 skipped, and 0 containers failed in `00:06:09.4011828`.
   The only skip is the opt-in Word refresh path (`LOA_TEST_WORD=1`); the frozen changed-file
   hash check found no changes during the run. The reproducibility environment
   used Node 24.14.0 with `docx` 9.6.1.
