@@ -29,8 +29,12 @@ Pester test count the change was gated on. The current release is summarised in
 - **Scope is collector-only.** Scenario decisions, quoted card figures, savings,
   dashboards, and remediation packages do not change. The collector reuses the existing
   Exchange Online app-only connection; no role-assignment or consent code changes. Archive
-  sizes remain unavailable if that connection cannot read `Get-OrganizationConfig`. The
-  live `Get-ManagementRole -Cmdlet Get-OrganizationConfig` verification is pending.
+  sizes remain unavailable if that connection cannot read `Get-OrganizationConfig`. A
+  connected-session role lookup confirms that `Get-OrganizationConfig` is present in
+  **View-Only Configuration** (the returned role list also included `Organization
+  Configuration`, `Mail Recipients`, `O365SupportViewConfig`, and `Mail Tips`). This
+  confirms the role mapping only; a successful app-only call and the two-shape statistics
+  smoke test remain deferred.
 - **Verified at full-suite scale.** PowerShell 7.6.4 discovered 7,835 tests across 37 files:
   7,834 passed, 0 failed, 1 skipped, and 0 containers failed in `00:07:09.0702687`.
   The only skip is the opt-in Word refresh path (`LOA_TEST_WORD=1`); all 143 tracked

@@ -149,7 +149,7 @@ role exists only in the Security & Compliance role store.
 
 | Role | Required For |
 |------|-------------|
-| View-Only Configuration | Defender for Office 365 (MDO) policy rules — Safe Links / Safe Attachments / anti-phishing coverage. Assigned with `New-ManagementRoleAssignment` in the Exchange Online session |
+| View-Only Configuration | Defender for Office 365 (MDO) policy rules — Safe Links / Safe Attachments / anti-phishing coverage — and the organization archive auto-expansion preflight via `Get-OrganizationConfig`. Assigned with `New-ManagementRoleAssignment` in the Exchange Online session |
 | View-Only Recipients | `Get-EXOMailbox` — mailbox type (User/Shared/Room/Equipment), Litigation Hold, and archive status. Assigned with `New-ManagementRoleAssignment` in the Exchange Online session |
 | View-Only Retention Management | `Get-RetentionCompliancePolicy` — Microsoft Purview retention-policy visibility. Retention is the third Purview signal (with DLP and sensitivity labels) behind the Business Premium Purview reclaim assessment and the E5 compliance-utilization summary. This role exists **only in the Security & Compliance role store**, not Exchange Online's, so the setup script grants it through a Security & Compliance PowerShell (`Connect-IPPSSession`) session: it ensures the app has a service principal in that store, then creates a role group (`M365-LOA Retention Readers`) carrying the role with the app as a member. **Existing app registrations must re-run the setup script to add this role.** Like the Exchange roles, this needs **no OAuth re-consent** — it is an RBAC role-group assignment, and the re-run stays idempotent (an already-granted role group is left in place, only a missing one is created). Without it, the retention fetch fails, retention reads as permanently unmeasured, and the retention-dependent assessments simply keep their existing hedged "could not be measured" wording — no scenario is skipped |
 
@@ -494,8 +494,11 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
 - **This is collector-only evidence.** It does not change scenario decisions, quoted card
   figures, savings, dashboards, or remediation packages. The collection reuses the existing
   Exchange Online app-only connection; no role-assignment or consent code changes. Archive
-  sizes remain unavailable if that connection cannot read `Get-OrganizationConfig`. The
-  live `Get-ManagementRole -Cmdlet Get-OrganizationConfig` verification is pending.
+  sizes remain unavailable if that connection cannot read `Get-OrganizationConfig`. A
+  connected-session role lookup confirms that `Get-OrganizationConfig` is present in
+  **View-Only Configuration** (alongside `Organization Configuration`, `Mail Recipients`,
+  `O365SupportViewConfig`, and `Mail Tips`). This confirms the role mapping only; a
+  successful app-only call and the two-shape statistics smoke test remain deferred.
 - **Verified at full-suite scale.** PowerShell 7.6.4 discovered 7,835 tests across 37 files:
   7,834 passed, 0 failed, 1 skipped, and 0 containers failed in `00:07:09.0702687`.
   The only skip is the opt-in Word refresh path (`LOA_TEST_WORD=1`); all 143 tracked
