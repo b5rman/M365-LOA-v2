@@ -194,7 +194,6 @@ Describe 'Archive used-size parsing and bounded evidence collection' {
                     [hashtable]$ArchiveStatus = @{},
                     [hashtable]$RecipientArchiveStatus = @{},
                     [hashtable]$CrossPremisesArchive = @{},
-                    [hashtable]$RecipientType = @{},
                     [hashtable]$AutoExpandingKnown = @{},
                     [bool]$ExoConnected = $true,
                     [switch]$SkipArchiveSize,
@@ -204,7 +203,6 @@ Describe 'Archive used-size parsing and bounded evidence collection' {
                     -LkpArchiveStatus $ArchiveStatus `
                     -LkpRecipientArchiveStatus $RecipientArchiveStatus `
                     -LkpCrossPremisesArchive $CrossPremisesArchive `
-                    -LkpRecipientType $RecipientType `
                     -LkpAutoExpandingArchiveKnown $AutoExpandingKnown `
                     -ExoConnected:$ExoConnected -SkipArchiveSize:$SkipArchiveSize `
                     -MaxArchiveMailboxes $MaxArchiveMailboxes `
@@ -299,12 +297,12 @@ Describe 'Archive used-size parsing and bounded evidence collection' {
             Should -Invoke Write-Progress -Times 1 -ParameterFilter { $Completed }
         }
 
-        It 'suppresses known auto-expanding totals and attempts but withholds unknown-provenance totals' {
+        It 'publishes explicit false, excludes true, and leaves missing ordinary provenance unread without a statistics request' {
             $result = Invoke-TestArchiveSizeCollection `
                 -ArchiveStatus @{ 'false@example.com' = 'Active'; 'true@example.com' = 'Active'; 'unknown@example.com' = 'Active' } `
                 -AutoExpandingKnown @{ 'false@example.com' = $false; 'true@example.com' = $true }
 
-            @($script:archiveStatCalls) | Should -Be @('false@example.com', 'unknown@example.com')
+            @($script:archiveStatCalls) | Should -Be @('false@example.com')
             $result.LkpArchiveSizeMB.Count | Should -Be 1
             $result.LkpArchiveSizeMB['false@example.com'] | Should -Be ([decimal]1)
             $result.LkpArchiveSizeMB.ContainsKey('unknown@example.com') | Should -BeFalse
@@ -312,11 +310,24 @@ Describe 'Archive used-size parsing and bounded evidence collection' {
             $result.ArchiveSizeLoaded | Should -BeTrue
         }
 
-        It 'keeps a hybrid MailUser selected and unread without a futile request when mailbox provenance is unknown' {
+        It 'skips malformed cloud mailbox provenance without publishing a size' {
+            $result = Invoke-TestArchiveSizeCollection `
+                -Lookups @{ Mailbox = @{ 'cloud@example.com' = [pscustomobject]@{
+                    'User Principal Name' = 'cloud@example.com'; 'Has Archive' = 'Yes'
+                } } } `
+                -AutoExpandingKnown @{ 'cloud@example.com' = 'not a boolean' }
+
+            @($script:archiveStatCalls) | Should -Be @()
+            $result.LkpArchiveSizeMB.ContainsKey('cloud@example.com') | Should -BeFalse
+            $result.ArchiveSizeUnreadCount | Should -Be 1
+            $result.ArchiveSizeLoaded | Should -BeTrue
+            Should -Invoke Get-EXOMailboxStatistics -Times 0
+        }
+
+        It 'keeps a cross-premises archive selected and unread without a futile request when mailbox provenance is unknown' {
             $result = Invoke-TestArchiveSizeCollection `
                 -RecipientArchiveStatus @{ 'hybrid@example.com' = 'Active' } `
-                -CrossPremisesArchive @{ 'hybrid@example.com' = $true } `
-                -RecipientType @{ 'hybrid@example.com' = 'MailUser' }
+                -CrossPremisesArchive @{ 'hybrid@example.com' = $true }
 
             @($script:archiveStatCalls) | Should -Be @()
             $result.LkpArchiveSizeMB.ContainsKey('hybrid@example.com') | Should -BeFalse
@@ -325,11 +336,15 @@ Describe 'Archive used-size parsing and bounded evidence collection' {
             Should -Invoke Get-EXOMailboxStatistics -Times 0
         }
 
-        It 'retains the same hybrid reading when explicit mailbox false evidence is supplied' {
+        It 'defensively reads explicit false provenance on a synthetic cross-premises overlap' {
+            # Production builds the cross-premises map only for a recipient without a cloud
+            # mailbox record, while mailbox-level provenance comes from cloud mailbox rows.
+            # Those maps therefore cannot overlap in a live collection. This standalone
+            # boundary test deliberately supplies both to pin that the gate reads provenance
+            # alone if a caller ever constructs the defensive input.
             $result = Invoke-TestArchiveSizeCollection `
                 -RecipientArchiveStatus @{ 'hybrid@example.com' = 'Active' } `
                 -CrossPremisesArchive @{ 'hybrid@example.com' = $true } `
-                -RecipientType @{ 'hybrid@example.com' = 'MailUser' } `
                 -AutoExpandingKnown @{ 'hybrid@example.com' = $false }
 
             $result.LkpArchiveSizeMB['hybrid@example.com'] | Should -Be ([decimal]1)
@@ -415,7 +430,40 @@ Describe 'Archive used-size parsing and bounded evidence collection' {
             $result.ArchiveSizeLoaded | Should -BeTrue
         }
 
-        It 'resets the failure breaker after a parsed reading even when provenance withholds publication' {
+        It 'skips an unknown-provenance failure without consuming the tenth breaker slot, then publishes the later eligible reading' {
+            Mock Get-EXOMailboxStatistics {
+                param($Identity)
+                $script:archiveStatCalls.Add($Identity)
+                if ($Identity -eq '11-good@example.com') {
+                    return [pscustomobject]@{ TotalItemSize = '2 MB (2,097,152 bytes)' }
+                }
+                if ($Identity -eq '10-unknown@example.com') {
+                    throw 'hypothetical failure on an unread provenance state'
+                }
+                throw "failed $Identity"
+            }
+            $archive = @{}; $known = @{}
+            foreach ($i in 1..11) {
+                $label = if ($i -eq 10) { 'unknown' } elseif ($i -eq 11) { 'good' } else { 'bad' }
+                $upn = ('{0:d2}-{1}@example.com' -f $i, $label)
+                $archive[$upn] = 'Active'
+                if ($i -ne 10) { $known[$upn] = $false }
+            }
+            $result = Invoke-TestArchiveSizeCollection -ArchiveStatus $archive -AutoExpandingKnown $known
+
+            @($script:archiveStatCalls) | Should -Be @(
+                '01-bad@example.com', '02-bad@example.com', '03-bad@example.com',
+                '04-bad@example.com', '05-bad@example.com', '06-bad@example.com',
+                '07-bad@example.com', '08-bad@example.com', '09-bad@example.com',
+                '11-good@example.com'
+            ) -Because 'only the ten measured-false mailboxes are attempted; the unknown tenth seat cannot trip the breaker'
+            $result.LkpArchiveSizeMB['11-good@example.com'] | Should -Be ([decimal]2)
+            $result.ArchiveSizeUnreadCount | Should -Be 10
+            $result.ArchiveSizeLoaded | Should -BeTrue
+            Should -Invoke Get-EXOMailboxStatistics -Times 10
+        }
+
+        It 'does not let a skipped unknown-provenance archive reset the failure breaker' {
             Mock Get-EXOMailboxStatistics {
                 param($Identity)
                 $script:archiveStatCalls.Add($Identity)
@@ -433,10 +481,10 @@ Describe 'Archive used-size parsing and bounded evidence collection' {
             }
             $result = Invoke-TestArchiveSizeCollection -ArchiveStatus $archive -AutoExpandingKnown $known
 
-            $script:archiveStatCalls.Count | Should -Be 11 -Because 'the parsed-but-withheld reading resets nine failures before the final failure'
+            $script:archiveStatCalls.Count | Should -Be 10 -Because 'the skipped unknown archive does not call statistics or interrupt the ten-failure trip'
             $result.LkpArchiveSizeMB.Count | Should -Be 0
             $result.ArchiveSizeUnreadCount | Should -Be 11
-            $result.ArchiveSizeLoaded | Should -BeTrue
+            $result.ArchiveSizeLoaded | Should -BeFalse
         }
 
         It 'aborts at exactly ten consecutive unsuccessful readings and retains earlier successes' {
