@@ -87,7 +87,19 @@
             if ($null -ne $mbSizeMB -and $mbSizeMB -lt 46080 -and $ctx.EmailIntensity -ne "High" -and -not $ctx.IsLitigationHold -and -not $ctx.AutoExpandingArchive) {
                 $exo2Price = Get-SkuMonthlyPrice "EXCHANGEENTERPRISE"
                 $exo1Price = Get-SkuMonthlyPrice "EXCHANGESTANDARD"
+                # Get-SkuMonthlyPrice returns 0 for both an absent row and an authored zero.
+                # The loaded map preserves that distinction: an explicit zero is a known
+                # price, while an absent target cannot support a monetary downgrade claim.
+                $exo1PriceKnown = $tenant -and $tenant.SkuData -and $tenant.SkuData.MonthlyPrices -and
+                    $tenant.SkuData.MonthlyPrices.ContainsKey('EXCHANGESTANDARD')
+                $exo2PriceKnown = $tenant -and $tenant.SkuData -and $tenant.SkuData.MonthlyPrices -and
+                    $tenant.SkuData.MonthlyPrices.ContainsKey('EXCHANGEENTERPRISE')
                 $exoSavings = [math]::Round($exo2Price - $exo1Price, 2)
+                # Both prices being present is enough to decide whether a downgrade exists.
+                # Equal and inverted prices are not opportunities, including an explicitly
+                # authored zero source. Suppress before building ordinary savings prose or
+                # stamping a claim. Missing prices continue into the zero-savings Review arm.
+                if ($exo2PriceKnown -and $exo1PriceKnown -and $exoSavings -le 0) { return $null }
                 $exoAnnualSavings = [math]::Round($exoSavings * 12, 2)
                 $mbDisplay = if ($mbSizeMB -ge 1024) { "$([math]::Round($mbSizeMB / 1024, 1)) GB" } else { "$([math]::Round($mbSizeMB, 0)) MB" }
                 $emailNote = "$(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails') in the report period ($($ctx.EmailIntensity) intensity)"
@@ -171,39 +183,55 @@
                 $retentionInfo120 = Get-ExoRetentionLicenseNote -Tenant $tenant
 
                 $rec = [Recommendation]::new()
+                $mbSizeLead120 = if ($holdAnswered120) { "assigned;" } else { "assigned but mailbox is $mbDisplay (under 45 GB)," }
                 # Single-claimant metadata (cubic PR #165): name the Plan 2 licence this
                 # figure is computed from, so 275-StandaloneExoShelfware can test the SKU IT
                 # selected instead of deferring on the bare EXO_RIGHTSIZE tag. That mattered
                 # for a seat holding standalone Plan 1 AND Plan 2: 275 prices the Plan 1
                 # (its own first match) while this card prices the Plan 2, two different
                 # licences, and the tag-wide form deleted the Plan 1 finding outright.
-                # Stamped on both sub-branches below -- the EXO-unverified one books 0, and
-                # every consumer filters on Savings before trusting a stamp, so a hedge
-                # claims nothing either way.
-                $rec.Metadata.FlaggedSkus = [string[]]$exoPlan2Held
-                if ($exoDataVerified -or $holdAnswered120) {
-                    # Coordinator catch (mirrors Task 2's fix in 255's $mbxNote three-way
-                    # branch): the determined state must drop the mailbox-size clause
-                    # UNCONDITIONALLY, not only when $mbSizeMB happens to be null. The
-                    # determination itself is the reason the clause is inapplicable -- whether
-                    # the report carried a real 2 GB, a stale 0 MB, or anything else for an
-                    # account the sweep says has no cloud mailbox, rendering it as a measured
-                    # fact contradicts the very next sentence ($holdNote120). $mbDisplay itself
-                    # is untouched -- the hedge branch below still needs it unconditionally.
-                    $mbSizeLead120 = if ($holdAnswered120) { "assigned;" } else { "assigned but mailbox is $mbDisplay (under 45 GB)," }
-                    $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) $mbSizeLead120 $emailNote$archiveNote.$holdNote120 Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo, 50 GB mailbox) may suffice -- potential savings: $([char]0x20AC)$($exoSavings.ToString('N2'))/mo ($([char]0x20AC)$($exoAnnualSavings.ToString('N2'))/yr).$dlpNote$($retentionInfo120.Note)"
-                    $rec.Savings = $exoAnnualSavings
+                # The stamp is added only after a positive amount is booked. A zero-valued
+                # Review is an opportunity to verify, not an explicit claim on the held SKU.
+                if (-not $exo2PriceKnown -or -not $exo1PriceKnown) {
+                    $priceContext120 = if ($exoDataVerified -or $holdAnswered120) {
+                        "$mbSizeLead120 $emailNote$archiveNote.$holdNote120"
+                    } else {
+                        "assigned; mailbox is $mbDisplay (under 45 GB), $emailNote. Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading."
+                    }
+                    $missingPriceSentence120 = if (-not $exo2PriceKnown -and -not $exo1PriceKnown) {
+                        'Prices for the held Plan 2 and the Plan 1 target are not in the current price list.'
+                    } elseif (-not $exo2PriceKnown) {
+                        'The held Plan 2 price is not in the current price list.'
+                    } else {
+                        'The Plan 1 target price is not in the current price list.'
+                    }
+                    $rec.Text = "Exchange Online Plan 2 $priceContext120 Plan 1 may be a suitable downgrade target. $missingPriceSentence120 A savings figure cannot be calculated; review the missing price information before quantifying this opportunity.$dlpNote$($retentionInfo120.Note)"
+                    $rec.Savings = 0; $exoConfidence = 'Review'
                 } else {
-                    # RC2 (finding #43): litigation hold and auto-expanding archive state could
-                    # not be checked this run (EXO was never connected) -- the premise "no hold,
-                    # no auto-expanding archive" is unconfirmed, not just uncertain-but-safe, so
-                    # Savings stays 0 rather than asserting the delta as a confirmed figure. The
-                    # euro amount stays in prose as a conditional, matching the house pattern for
-                    # a genuinely unverifiable blocker (e.g. 215-WindowsLicenseWaste's RC1 fix).
-                    $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) assigned; mailbox is $mbDisplay (under 45 GB), $emailNote. Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading. If clear, Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo, 50 GB mailbox) would free approximately $([char]0x20AC)$($exoSavings.ToString('N2'))/mo ($([char]0x20AC)$($exoAnnualSavings.ToString('N2'))/yr).$dlpNote$($retentionInfo120.Note)"
-                    $rec.Savings = 0
-                    $exoConfidence = 'Review'
+                    if ($exoDataVerified -or $holdAnswered120) {
+                        # Coordinator catch (mirrors Task 2's fix in 255's $mbxNote three-way
+                        # branch): the determined state must drop the mailbox-size clause
+                        # UNCONDITIONALLY, not only when $mbSizeMB happens to be null. The
+                        # determination itself is the reason the clause is inapplicable -- whether
+                        # the report carried a real 2 GB, a stale 0 MB, or anything else for an
+                        # account the sweep says has no cloud mailbox, rendering it as a measured
+                        # fact contradicts the very next sentence ($holdNote120). $mbDisplay itself
+                        # is untouched -- the hedge branch below still needs it unconditionally.
+                        $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) $mbSizeLead120 $emailNote$archiveNote.$holdNote120 Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo, 50 GB mailbox) may suffice -- potential savings: $([char]0x20AC)$($exoSavings.ToString('N2'))/mo ($([char]0x20AC)$($exoAnnualSavings.ToString('N2'))/yr).$dlpNote$($retentionInfo120.Note)"
+                        $rec.Savings = $exoAnnualSavings
+                    } else {
+                        # RC2 (finding #43): litigation hold and auto-expanding archive state could
+                        # not be checked this run (EXO was never connected) -- the premise "no hold,
+                        # no auto-expanding archive" is unconfirmed, not just uncertain-but-safe, so
+                        # Savings stays 0 rather than asserting the delta as a confirmed figure. The
+                        # euro amount stays in prose as a conditional, matching the house pattern for
+                        # a genuinely unverifiable blocker (e.g. 215-WindowsLicenseWaste's RC1 fix).
+                        $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) assigned; mailbox is $mbDisplay (under 45 GB), $emailNote. Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading. If clear, Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo, 50 GB mailbox) would free approximately $([char]0x20AC)$($exoSavings.ToString('N2'))/mo ($([char]0x20AC)$($exoAnnualSavings.ToString('N2'))/yr).$dlpNote$($retentionInfo120.Note)"
+                        $rec.Savings = 0
+                        $exoConfidence = 'Review'
+                    }
                 }
+                if ($rec.Savings -gt 0) { $rec.Metadata.FlaggedSkus = [string[]]$exoPlan2Held }
                 $rec.Confidence = $exoConfidence; $rec.Tier = 2
                 return $rec
             }

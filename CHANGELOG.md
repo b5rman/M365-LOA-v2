@@ -1,10 +1,30 @@
 # Changelog
 
-Current: **v0.9.224**
+Current: **v0.9.225**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.225 -- Incomplete Exchange pricing stays reviewable instead of inventing savings
+
+- **Exchange downgrade paths now guard incomplete and uneconomic prices.** Plan 2 to Plan 1
+  right-sizing produces a zero-savings Review when either price is missing, and no proposal when
+  both prices are known but the target is equal to or more expensive than the held license. The
+  Exchange Kiosk assessment likewise names a missing held or target price in a zero-savings Review
+  and suppresses known non-positive savings. A known-zero Plan 1 source produces no Kiosk proposal
+  even when its target price is absent. No affected card prints a fabricated free price or negative
+  saving. When the legacy-protocol assessment cannot price Plan 1, it still retains an independently
+  eligible Kiosk alternative and its own price-availability disclosure.
+- **Bundle opportunities now honor only positive legacy-service claims.** When the Kiosk target
+  price is absent, the zero-savings Exchange Kiosk assessment releases a valid Business Standard
+  bundle assessment. A positive legacy-protocol assessment makes the Business Standard bundle
+  assessment defer its claim; a zero-savings legacy-protocol assessment leaves that bundle
+  assessment available, and nonlegacy bundle opportunities remain eligible.
+- **Verified at release scale.** The full suite passed 7,777 tests with zero failures and one skip.
+  The tracked 33,128-seat stock-price sweep passed with zero scenario errors: the legacy-protocol
+  assessment appeared on 2,280 seats, and all 10 changed seats moved lower, reducing the modeled
+  total by EUR 277.20 per year; no seat moved higher.
 
 ### v0.9.224 -- Three price and coverage corrections: a missing price is no longer free, an active archive no longer books a removal, and two equivalent security add-ons no longer remove each other
 

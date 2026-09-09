@@ -13,8 +13,8 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 25,872 seats
-# (66 shapes x 98 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the three
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 33,128 seats
+# (82 shapes x 101 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the three
 # nonGuestSharedMbx* shapes, six add-on stacks, two unpriced-suite stacks, the priced Teams
 # Phone twin and the mixed priced/unpriced premium stack; 2026-09-07 added the two
 # P2-bundling-suite + standalone P2 + Governance stacks, the seven guest MAILBOX-FACT
@@ -26,7 +26,9 @@
 # mailbox plan 125-GuestReview prices is exercised on every fact that chooses it, on an
 # internal guest and on an invited one alike; and the member shared mailbox that is
 # oversize in both Conditional Access and Defender for Office 365 scope, the only shape
-# that reaches 025-NonHumanPremium's Entra ID P1 netting leg. Every seat is
+# that reaches 025-NonHumanPremium's Entra ID P1 netting leg; 2026-09-09 added measured
+# Exchange report rows and client-use shapes, including POP-only accounts, plus the three
+# Exchange stack pairings needed to exercise legacy-protocol and bundle ownership. Every seat is
 # synthetic and lives at contoso.com. Extend it by adding a trait, a shape or a stack, and
 # update the total above; nothing here is read by the audit itself.
 #
@@ -100,6 +102,11 @@
 
     # -- traits: the prototype's scriptblocks as property bags --
     Traits = @{
+        legacyPop = @{ EmailApp = @{ 'POP3 App' = 'True' }; EmailClientsStr = 'POP3' }
+        exchangeRows = @{ Mailbox = @{ 'User Principal Name' = 'testuser@contoso.com' }; Email = @{ 'User Principal Name' = 'testuser@contoso.com' }; EmailIntensity = 'Low' }
+        otherActivity = @{ HasAnyActivity = $true; TeamsTotal = 80; TeamsChatMsg = 40; SPTotal = 10; UsesWeb = $true }
+        outlookClient = @{ UsesOutlookDesktop = $true }
+        readOnlyEmail = @{ EmailRead = 20; HasAnyActivity = $true; UsesWeb = $true }
         guest     = @{ IsGuest = $true; UserType = 'Guest'; IsGuestWithLicense = $true }
         ca        = @{ CaPolicies = 'Require MFA'; MatchedScopedCaPolicy = $true }
         mdo       = @{ MdoCoverageNonBuiltIn = $true; MdoPolicyCoverage = 'Standard Preset' }
@@ -147,6 +154,22 @@
     #    order). The g* shapes are licensed guests on every axis 125-GuestReview prices; the
     #    nonGuest* shapes keep the non-guest scenarios in the sweep. --
     Shapes = @{
+        exLegacyHold = @('exchangeRows','emailOnly','legacyPop','hold')
+        exLegacyAutoExp = @('exchangeRows','emailOnly','legacyPop','autoExp')
+        exLegacyLarge = @('exchangeRows','emailOnly','legacyPop','bigMbx')
+        exLegacyHoldCaMdo = @('exchangeRows','emailOnly','legacyPop','hold','ca','mdo')
+        exMeasuredLegacy = @('exchangeRows','emailOnly','legacyPop')
+        exMeasuredLegacyArchive = @('exchangeRows','emailOnly','legacyPop','archive')
+        exMeasuredWeb = @('exchangeRows','webOnly')
+        exMeasuredQuiet = @('exchangeRows','otherActivity')
+        exMeasuredArchiveQuiet = @('exchangeRows','otherActivity','archive')
+        exMeasuredArchiveWeb = @('exchangeRows','webOnly','archive')
+        exMeasuredAutoExp = @('exchangeRows','webOnly','autoExp')
+        exMeasuredHold = @('exchangeRows','webOnly','hold')
+        exMeasuredCaMdo = @('exchangeRows','webOnly','ca','mdo')
+        exMeasuredRead = @('exchangeRows','readOnlyEmail')
+        exMeasuredDesktop = @('exchangeRows','webOnly','outlookClient')
+        exMeasuredBig = @('exchangeRows','webOnly','bigMbx')
         gMbx               = @('guest')
         gMbxCa             = @('guest', 'ca')
         gMbxMdo            = @('guest', 'mdo')
@@ -239,6 +262,9 @@
 
     # -- stacks: held partnumbers per seat, in the prototype's order --
     Stacks = @(
+        @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON'),
+        @('EXCHANGESTANDARD', 'O365_BUSINESS'),
+        @('EXCHANGEENTERPRISE', 'O365_BUSINESS'),
         # residuals that supply Entra ID P1/P2 or MDO beside a swappable suite
         @('ENTERPRISEPACK', 'AAD_PREMIUM'),
         @('ENTERPRISEPACK', 'AAD_PREMIUM_P2'),

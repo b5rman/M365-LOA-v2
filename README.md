@@ -385,12 +385,12 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 19,200 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 33,128 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
   Measure-AssessmentText.ps1             # Read-only measurement of assessment card length against the dashboards' sentence budget
-tests/                                   # 36 Pester test files, 7,734 tests
+tests/                                   # 36 Pester test files, 7,777 passing tests
   js/                                    # Node test suite for the two docx generators, 184 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
@@ -465,8 +465,28 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.224** -- latest change below; the full history (229 entries) is in
+Current: **v0.9.225** -- latest change below; the full history (230 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
+
+### v0.9.225 -- Incomplete Exchange pricing stays reviewable instead of inventing savings
+
+- **Exchange downgrade paths now guard incomplete and uneconomic prices.** Plan 2 to Plan 1
+  right-sizing produces a zero-savings Review when either price is missing, and no proposal when
+  both prices are known but the target is equal to or more expensive than the held license. The
+  Exchange Kiosk assessment likewise names a missing held or target price in a zero-savings Review
+  and suppresses known non-positive savings. A known-zero Plan 1 source produces no Kiosk proposal
+  even when its target price is absent. No affected card prints a fabricated free price or negative
+  saving. When the legacy-protocol assessment cannot price Plan 1, it still retains an independently
+  eligible Kiosk alternative and its own price-availability disclosure.
+- **Bundle opportunities now honor only positive legacy-service claims.** When the Kiosk target
+  price is absent, the zero-savings Exchange Kiosk assessment releases a valid Business Standard
+  bundle assessment. A positive legacy-protocol assessment makes the Business Standard bundle
+  assessment defer its claim; a zero-savings legacy-protocol assessment leaves that bundle
+  assessment available, and nonlegacy bundle opportunities remain eligible.
+- **Verified at release scale.** The full suite passed 7,777 tests with zero failures and one skip.
+  The tracked 33,128-seat stock-price sweep passed with zero scenario errors: the legacy-protocol
+  assessment appeared on 2,280 seats, and all 10 changed seats moved lower, reducing the modeled
+  total by EUR 277.20 per year; no seat moved higher.
 
 ### v0.9.224 -- Three price and coverage corrections: a missing price is no longer free, an active archive no longer books a removal, and two equivalent security add-ons no longer remove each other
 
@@ -1549,51 +1569,3 @@ fixture value. No behaviour change; test behaviour and assertions are unchanged.
 - **Test coverage**: gated on 7071 tests across 33 Pester containers, measured against
   the 7059 passing on the previous release. The Node suite is now 184 tests, up from the
   142 (of which 141 passed) it carried while it was untracked and unreviewed.
-
-### v0.9.208 -- The Word deliverables render in the house document template
-
-- **Both Word documents now carry the house document template's own design.** The
-  assessment report and the remediation proposal used to paint their own look: purple
-  headings, tinted table headers, a text-only footer and, on any machine where the two
-  brand images were absent, no logo at all. They now render in the template value for
-  value: A4 with 2.5 cm margins, Axiforma body text at 10pt in the template's text colour
-  with Axiforma SemiBold headings, headings numbered 1 / 1.1 / 1.1.1, plain 0.5pt grid
-  tables with a bold first row, dash bullets, the colour bar and the watermark on the
-  cover, the logo strip on every following page, and a "page / total" footer carrying the
-  document's date (the report date on the assessment, the proposal's own date on the
-  proposal). The template primitives live in one shared module, `docx-brand.js`, and the
-  two documents' style and numbering parts are held byte-identical by test.
-- **The cover follows the template's composition.** The document name in the template's
-  Title style, "Prepared for" and the date beneath it, the identity block (the
-  organisation, plus the consultant's name, and role beneath it, when
-  `LOA-Engagement.json` carries `ConsultantName` and optionally `ConsultantRole`) and a
-  "Classification: Confidential" line. A Table of Contents page follows; "About This
-  Assessment" and "Disclaimer" became numbered sections so they appear in it.
-- **Nothing in the file says the document was generated.** After the document is written,
-  Word itself refreshes and re-saves it where Word is installed: the Table of Contents is
-  filled, so no update prompt appears on first open, and the application, author and
-  last-editor properties are Word's own. Without Word the document still stands, and Word
-  fills the contents when it is first opened. The document properties name the consultant
-  (or the organisation) as author, the proposal cover carries its date as a plain line,
-  and the introduction no longer refers to "this tool".
-- **Headline figures keep their emphasis inside the template palette.** The annual-spend,
-  optimisation-potential, Copilot and compliance-cost callouts are bordered boxes; savings
-  figures are bold accent purple, spend and cost figures bold text, and the pink cost colour
-  and the purple tints are gone. Body text is one size, and notes are italic. A compliance
-  figure is reported even when the spend figures are absent.
-- **Artwork is looked for by the template's own file names** in the `assets` folder
-  (`header-allpages.jpg`, `header-frontpage.jpg`, `footer-frontpage.jpg`). A missing or
-  unreadable file prints a warning naming the expected path and the document still renders,
-  never silently unbranded. `-LogoPath` keeps working and now sets the cover watermark; an
-  image of another shape is fitted to the slot width at its own proportions with its bottom
-  edge kept in place, and the fit is reported, so nothing is ever stretched.
-- **Three deliberate departures from a byte copy of the template**: the footer date is the
-  document's date rather than a live date field (a deliverable's date must not change every
-  time it is opened); the Table of Contents sits on its own page, since the documents run
-  to ten pages and more and the cover watermark occupies the bottom third of page one; and
-  fonts are named, not embedded, exactly as in the template.
-- **Test coverage**: gated on 7059 tests across 32 Pester containers (the new
-  `tests/DocxBrand.Tests.ps1` asserts on the rendered documents' own parts: styles,
-  numbering, section geometry, header and footer artwork, cover, Table of Contents, document
-  properties, wording; `tests/DocxFinalize.Tests.ps1` covers the Word refresh contract),
-  measured against the 6974 passing on the previous release.

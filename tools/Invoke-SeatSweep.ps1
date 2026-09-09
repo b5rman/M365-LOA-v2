@@ -61,7 +61,7 @@
     sweep with && or reading $LASTEXITCODE sees a failed invariant.
 .EXAMPLE
     ./tools/Invoke-SeatSweep.ps1 -BaselineRef master
-    The whole grid (19,200 seats), master vs the working tree; about two minutes per tree.
+    The whole grid (33,128 seats), master vs the working tree; runtime depends on the machine.
 .EXAMPLE
     ./tools/Invoke-SeatSweep.ps1 -BaselinePath D:\M365-LOA-v2-wtN -Shapes gMbx,gNoMbxCa -Stacks SPE_E3
     A quick subset against another worktree.

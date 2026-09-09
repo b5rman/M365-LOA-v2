@@ -426,6 +426,22 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
             $seen[$key] = 1
         }
     }
+    It 'covers the expanded Exchange review matrix without removing an existing axis' {
+        $script:grid.Shapes.Count | Should -Be 82
+        $script:grid.Stacks.Count | Should -Be 101
+        (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 33128
+        foreach ($shape in @('exMeasuredLegacy', 'exMeasuredLegacyArchive', 'exLegacyHold',
+                              'exLegacyAutoExp', 'exLegacyLarge', 'exLegacyHoldCaMdo')) {
+            $script:grid.Shapes.ContainsKey($shape) | Should -BeTrue -Because "$shape reaches the legacy-protocol assessment"
+            @($script:grid.Shapes[$shape]) | Should -Contain 'legacyPop'
+        }
+        foreach ($stack in @('EXCHANGEENTERPRISE+EXCHANGEARCHIVE_ADDON',
+                              'EXCHANGESTANDARD+O365_BUSINESS',
+                              'EXCHANGEENTERPRISE+O365_BUSINESS')) {
+            (@($script:grid.Stacks | ForEach-Object { @($_) -join '+' }) -contains $stack) | Should -BeTrue
+        }
+    }
     It 'keeps RemovalTags in lockstep with the matrix guard''s typed list in tests/Scenarios.Tests.ps1' {
         $src = [System.IO.File]::ReadAllText((Join-Path $script:repoRoot 'tests\Scenarios.Tests.ps1'))
         $m = [regex]::Match($src, '\$script:ssmRemovalTags\s*=\s*@\(([^)]*)\)')
@@ -619,6 +635,61 @@ Describe 'Invoke-SeatSweep.ps1 -- the same tree swept twice' {
         $text | Should -Match 'No row moved'
         $script:e2e.outputs.json | Should -Be $json
         $script:e2e.outputs.markdown | Should -Be $md
+    }
+}
+
+Describe 'Invoke-SeatSweep.ps1 -- the default grid reaches legacy-service and bundle ownership states' {
+    BeforeAll {
+        $script:legacySweep = Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1'
+        $script:legacyPositiveOut = Join-Path $TestDrive 'legacy-grid-positive'
+        $script:legacyPositiveDiff = & $script:legacySweep -BaselinePath $script:repoRoot -CandidatePath $script:repoRoot `
+            -Families 'Business' -PstnData $false `
+            -Shapes @('exMeasuredLegacy', 'exMeasuredHold') -Stacks 'EXCHANGESTANDARD+O365_BUSINESS' `
+            -OutputDirectory $script:legacyPositiveOut -BaselineLabel 'left' -CandidateLabel 'right' -PassThru
+        $script:legacyPositiveRun = Get-Content (Join-Path $script:legacyPositiveOut 'run-candidate.json') -Raw | ConvertFrom-Json
+
+        $script:legacyMissingTargetTree = Join-Path $TestDrive 'legacy-missing-plan2'
+        New-Item -ItemType Directory -Path $script:legacyMissingTargetTree -Force | Out-Null
+        Copy-Item -Path (Join-Path $script:repoRoot 'modules') -Destination (Join-Path $script:legacyMissingTargetTree 'modules') -Recurse
+        Copy-Item -Path (Join-Path $script:repoRoot 'scenarios') -Destination (Join-Path $script:legacyMissingTargetTree 'scenarios') -Recurse
+        Copy-Item -Path (Join-Path $script:repoRoot 'M365SkuData.json') -Destination $script:legacyMissingTargetTree
+        $pricingLines=[System.IO.File]::ReadAllLines((Join-Path $script:repoRoot 'M365SkuPricing.csv'))
+        $withoutPlan2=@($pricingLines|Where-Object { $_ -notmatch '^EXCHANGEENTERPRISE,' })
+        if($withoutPlan2.Count -ne $pricingLines.Count-1){throw 'The missing-price fixture must remove exactly one EXCHANGEENTERPRISE row'}
+        [System.IO.File]::WriteAllLines((Join-Path $script:legacyMissingTargetTree 'M365SkuPricing.csv'),$withoutPlan2,[System.Text.UTF8Encoding]::new($false))
+        $script:legacyZeroOut = Join-Path $TestDrive 'legacy-grid-zero'
+        $script:legacyZeroDiff = & $script:legacySweep -BaselinePath $script:legacyMissingTargetTree -CandidatePath $script:legacyMissingTargetTree `
+            -Families 'Business' -PstnData $false -Shapes 'exLegacyHold' -Stacks 'EXCHANGESTANDARD+O365_BUSINESS' `
+            -OutputDirectory $script:legacyZeroOut -BaselineLabel 'left-zero' -CandidateLabel 'right-zero' -PassThru
+        $script:legacyZeroRun = Get-Content (Join-Path $script:legacyZeroOut 'run-candidate.json') -Raw | ConvertFrom-Json
+    }
+    It 'executes both stock-price controls and the missing-target seat without scenario errors' {
+        $script:legacyPositiveDiff.seatsCompared | Should -Be 2
+        $script:legacyZeroDiff.seatsCompared | Should -Be 1
+        $script:legacyPositiveDiff.invariants.scenarioErrors.candidate | Should -Be 0
+        $script:legacyZeroDiff.invariants.scenarioErrors.candidate | Should -Be 0
+        $script:legacyPositiveDiff.invariants.verdict | Should -Be 'PASS'
+        $script:legacyZeroDiff.invariants.verdict | Should -Be 'PASS'
+    }
+    It 'reaches a positive legacy claim that owns the Plan 1 plus Apps stack instead of the bundle assessment' {
+        $seat=@($script:legacyPositiveRun.seats|Where-Object seat -eq 'Business/pstn=False/exMeasuredLegacy/EXCHANGESTANDARD+O365_BUSINESS')[0]
+        $legacy=@($seat.recs|Where-Object tag -eq 'LEGACY_SERVICE')
+        $legacy.Count|Should -Be 1; $legacy[0].savings|Should -BeGreaterThan 0
+        @($seat.recs|Where-Object tag -eq 'BUNDLE_OPPORTUNITY').Count|Should -Be 0
+    }
+    It 'reaches a missing-Plan-2 zero legacy Review and a positive bundle assessment on the same eligible seat' {
+        $seat=$script:legacyZeroRun.seats[0]
+        $seat.seat|Should -Be 'Business/pstn=False/exLegacyHold/EXCHANGESTANDARD+O365_BUSINESS'
+        $legacy=@($seat.recs|Where-Object tag -eq 'LEGACY_SERVICE')
+        $legacy.Count|Should -Be 1; $legacy[0].savings|Should -Be 0; $legacy[0].confidence|Should -Be Review
+        $bundle=@($seat.recs|Where-Object tag -eq 'BUNDLE_OPPORTUNITY')
+        $bundle.Count|Should -Be 1; $bundle[0].savings|Should -BeGreaterThan 0
+    }
+    It 'keeps a non-legacy bundle control on the stock price list' {
+        $bundleSeat=@($script:legacyPositiveRun.seats|Where-Object seat -eq 'Business/pstn=False/exMeasuredHold/EXCHANGESTANDARD+O365_BUSINESS')[0]
+        @($bundleSeat.recs|Where-Object tag -eq 'LEGACY_SERVICE').Count|Should -Be 0
+        $bundle=@($bundleSeat.recs|Where-Object tag -eq 'BUNDLE_OPPORTUNITY')
+        $bundle.Count|Should -Be 1; $bundle[0].savings|Should -BeGreaterThan 0
     }
 }
 

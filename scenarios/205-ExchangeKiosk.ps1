@@ -84,8 +84,19 @@
 
         $exoP1Price   = Get-SkuMonthlyPrice "EXCHANGESTANDARD"
         $exoKioskPrice = Get-SkuMonthlyPrice "EXCHANGEDESKLESS"
+        $exoP1PriceKnown = $tenant -and $tenant.SkuData -and $tenant.SkuData.MonthlyPrices -and
+            $tenant.SkuData.MonthlyPrices.ContainsKey('EXCHANGESTANDARD')
+        # The getter deliberately collapses absent and authored-zero rows to 0. The map
+        # retains the distinction needed here: configured zero is a known target price;
+        # an absent Kiosk row cannot support a monetary downgrade claim.
+        $exoKioskPriceKnown = $tenant -and $tenant.SkuData -and $tenant.SkuData.MonthlyPrices -and
+            $tenant.SkuData.MonthlyPrices.ContainsKey('EXCHANGEDESKLESS')
+        if ($exoP1PriceKnown -and $exoP1Price -le 0) { return $null }
         $savings = [math]::Round($exoP1Price - $exoKioskPrice, 2)
-        if ($savings -le 0) { return $null }
+        # A non-positive known delta is not an opportunity. When either price is absent,
+        # the computed delta is incomplete and must reach the Review arm below instead of
+        # using the getter's zero fallback as evidence to suppress it.
+        if ($exoP1PriceKnown -and $exoKioskPriceKnown -and $savings -le 0) { return $null }
 
         $annSavings = [math]::Round($savings * 12, 2)
         $storageDisplay = if ($ctx.MailboxSizeMB -ge 1024) { "$([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB" } elseif ($ctx.MailboxSizeMB -gt 0) { "$([math]::Round($ctx.MailboxSizeMB, 1)) MB" } else { "0 MB" }
@@ -159,7 +170,22 @@
         # here by construction. Its HasCrossPremisesArchive leg returns $true and SHOULD zero:
         # Kiosk has no archive at all.
         $rec = [Recommendation]::new()
-        if ($emailAppMeasured -and -not $hold205.Demote) {
+        if (-not $exoP1PriceKnown -or -not $exoKioskPriceKnown) {
+            $clientContext205 = if ($emailAppMeasured) {
+                "uses OWA only, $storageDisplay storage (< 2 GB)$emailVolume, web-only access -- no Outlook desktop client observed in the report period."
+            } else {
+                "has $storageDisplay storage (< 2 GB)$emailVolume. Desktop/mobile client usage could not be measured this run (the email app usage report was unavailable) -- verify no Outlook desktop or mobile client is in use before downgrading."
+            }
+            $missingPriceSentence205 = if (-not $exoP1PriceKnown -and -not $exoKioskPriceKnown) {
+                'Prices for the held Exchange Plan 1 and the Exchange Kiosk target are not in the current price list.'
+            } elseif (-not $exoP1PriceKnown) {
+                'The held Exchange Plan 1 price is not in the current price list.'
+            } else {
+                'The Exchange Kiosk target price is not in the current price list.'
+            }
+            $rec.Text = "Has Exchange Plan 1 and $clientContext205 Exchange Kiosk may be a suitable downgrade target. $missingPriceSentence205 A savings figure cannot be calculated; review the missing price information and confirm hold/archive requirements before quantifying this opportunity.$kioskCompNote"
+            $rec.Savings = 0; $rec.Confidence = 'Review'
+        } elseif ($emailAppMeasured -and -not $hold205.Demote) {
             $rec.Text = "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo) but uses OWA only, $storageDisplay storage (< 2 GB)$emailVolume, web-only access -- no Outlook desktop client observed in the report period. Exchange Kiosk ($([char]0x20AC)$($exoKioskPrice.ToString('N2'))/mo) may be a better fit. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$kioskCompNote"
             $rec.Savings = $annSavings
             $rec.Confidence = 'Medium'
@@ -213,10 +239,9 @@
         # the standalone Exchange Online Plan 1 gated at :32, and its figure is the Plan 1 ->
         # Kiosk delta. Naming it lets 278-BundleOpportunity's Plan 1 consolidation test the
         # SKU instead of the bare EXO_KIOSK tag, which on a seat also holding a standalone
-        # Plan 2 could not tell this claim apart from a claim on the other licence. Stamped
-        # on the single rec exit -- the unmeasured-email-app branch books 0, and every
-        # consumer filters on Savings before trusting a stamp.
-        $rec.Metadata.FlaggedSkus = [string[]]@('EXCHANGESTANDARD')
+        # Plan 2 could not tell this claim apart from a claim on the other licence. Stamp only
+        # when this card books a positive amount; a zero Review claims no source SKU.
+        if ($rec.Savings -gt 0) { $rec.Metadata.FlaggedSkus = [string[]]@('EXCHANGESTANDARD') }
         return $rec
     }
 }

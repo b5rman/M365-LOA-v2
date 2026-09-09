@@ -179,8 +179,14 @@
         # Exchange Kiosk supports POP but not IMAP, has NO archive support at all (bounded or
         # unbounded) and no hold support, and a 2 GB cap. A mailbox size that could not be
         # verified means Kiosk fit cannot be confirmed either.
+        $kioskPriceKnown130 = $tenant -and $tenant.SkuData -and $tenant.SkuData.MonthlyPrices -and
+            $tenant.SkuData.MonthlyPrices.ContainsKey('EXCHANGEDESKLESS')
         $kioskAlt = if ($emailClients -notcontains 'IMAP4' -and $exoDataVerified130 -and -not $ctx.IsLitigationHold -and -not $hasAnyArchive -and -not $sizeUnknown -and $mbSize -lt 1843) {
-            " or Exchange Kiosk (note: Kiosk supports POP but not IMAP)"
+            if ($kioskPriceKnown130) {
+                " or Exchange Kiosk (note: Kiosk supports POP but not IMAP)"
+            } else {
+                " or Exchange Kiosk (its price is not in the current price list; Kiosk supports POP but not IMAP)"
+            }
         } else { "" }
 
         if ($plan1Blocked) {
@@ -192,16 +198,24 @@
                 [void]$blockers.Add("the mailbox ($([math]::Round($mbSize / 1024, 1)) GB) $sizeVerb Exchange Plan 1's 50 GB quota")
             }
             $targetPrice = Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE'
+            $targetPriceKnown = $tenant -and $tenant.SkuData -and $tenant.SkuData.MonthlyPrices -and
+                $tenant.SkuData.MonthlyPrices.ContainsKey('EXCHANGEENTERPRISE')
             $lsaSavings = [math]::Round(($ctx.MonthlyCost - $targetPrice) * 12, 2)
             # Ruling 5 fork: contradicted -> zero-fork conditional voice (PR #175 contract,
             # never the booking voice at 0); quiet -> the booking voice, byte-identical.
-            $savingsNote = if ($lsaSavings -gt 0) {
+            $savingsNote = if (-not $targetPriceKnown) {
+                " Exchange Plan 2's price is not in the current price list, so a savings figure cannot be calculated. Review the Plan 2 price before quantifying this opportunity."
+            } elseif ($lsaSavings -gt 0) {
                 if ($lsaActivityContradicts) { " Moving to Exchange Plan 2 would otherwise save about $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr -- shown for comparison only and not booked here: the non-email activity named below contradicts the Exchange-only premise." } else { " Potential savings: $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr." }
             } else { " No savings available at this tier -- Exchange Plan 2 costs at or above the current license." }
-            $targetNote = "Exchange Plan 1 is not a fit here because $($blockers -join '; '); Exchange Plan 2 ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) may be a better fit instead.$savingsNote"
+            $targetName130 = if ($targetPriceKnown) { "Exchange Plan 2 ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo)" } else { 'Exchange Plan 2' }
+            $targetNote = "Exchange Plan 1 is not a fit here because $($blockers -join '; '); $targetName130 may be a better fit instead.$savingsNote"
+            if (-not $targetPriceKnown) { $lsaSavings = 0 }
             $lsaConfidence = 'Review'
         } else {
             $exo1Price = Get-SkuMonthlyPrice 'EXCHANGESTANDARD'
+            $exo1PriceKnown130 = $tenant -and $tenant.SkuData -and $tenant.SkuData.MonthlyPrices -and
+                $tenant.SkuData.MonthlyPrices.ContainsKey('EXCHANGESTANDARD')
             $lsaSavings = [math]::Round(($ctx.MonthlyCost - $exo1Price) * 12, 2)
             # Task 6 fix (mirrors 255's $mbxNote three-way rule): once the recipient sweep has
             # determined this account has no Exchange Online mailbox, the archive-size and
@@ -221,7 +235,14 @@
             # that unmeasured population -- it takes the confident branch below and books the
             # same savings the verified path would, via Get-NoCloudMailboxHoldNote instead of
             # the empty-string clause a genuinely verified account gets.
-            if (-not $exoDataVerified130 -and -not $holdAnswered130) {
+            if (-not $exo1PriceKnown130) {
+                $exoCaveat = if (-not $exoDataVerified130 -and -not $holdAnswered130) {
+                    " Litigation hold and auto-expanding archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading."
+                } elseif ($holdAnswered130) { Get-NoCloudMailboxHoldNote } else { "" }
+                $savingsNote = " Plan 1 may be a suitable target, but its price is not in the current price list, so a savings figure cannot be calculated. Review the Plan 1 price before quantifying this opportunity."
+                $lsaSavings = 0
+                $lsaConfidence = 'Review'
+            } elseif (-not $exoDataVerified130 -and -not $holdAnswered130) {
                 $exoCaveat = " Litigation hold and auto-expanding archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading."
                 $savingsNote = if ($lsaSavings -gt 0) { " If clear, would free approximately $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr." } else { "" }
                 $lsaSavings = 0
@@ -235,11 +256,17 @@
                     if ($lsaActivityContradicts) { " Moving to Exchange Plan 1 would otherwise save about $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr -- shown for comparison only and not booked here: the non-email activity named below contradicts the Exchange-only premise." } else { " Potential savings: $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr." }
                 } else { "" }
             }
-            $targetNote = "Exchange Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo)$kioskAlt may be a better fit.$savingsNote$archiveCaveat$sizeCaveat$exoCaveat"
+            $targetNote = if ($exo1PriceKnown130) {
+                "Exchange Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo)$kioskAlt may be a better fit.$savingsNote$archiveCaveat$sizeCaveat$exoCaveat"
+            } else {
+                "Exchange Plan 1$kioskAlt may be a better fit.$savingsNote$archiveCaveat$sizeCaveat$exoCaveat"
+            }
             # Task 6 (check 3): an inapplicable question must not demote Confidence either --
             # $archiveQuestionOpen130/$sizeQuestionOpen130 already read false once determined,
             # and the EXO-unverified leg only applies to the genuinely unmeasured population.
-            $lsaConfidence = if ($sizeQuestionOpen130 -or $archiveQuestionOpen130 -or -not ($exoDataVerified130 -or $holdAnswered130)) { 'Review' } else { 'Medium' }
+            if ($exo1PriceKnown130) {
+                $lsaConfidence = if ($sizeQuestionOpen130 -or $archiveQuestionOpen130 -or -not ($exoDataVerified130 -or $holdAnswered130)) { 'Review' } else { 'Medium' }
+            }
         }
 
         # SIG-13 / ruling 5 (see the hoisted evidence-list block above the target branches):
