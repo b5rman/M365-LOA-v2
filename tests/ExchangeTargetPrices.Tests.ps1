@@ -97,6 +97,22 @@ Describe 'Exchange downgrade target prices' {
         $r.Count|Should -Be 1; $r[0].Savings|Should -Be 40.80; $r[0].Confidence|Should -Be Medium
         @($r[0].Metadata.FlaggedSkus)|Should -Contain 'EXCHANGEENTERPRISE'
     }
+    It '120 suppresses a known <Case> Plan 2 to Plan 1 delta before any savings card is emitted' -ForEach @(
+        @{ Case='equal-price'; Source=[decimal]3.50; Target=[decimal]3.50 }
+        @{ Case='inverted-price'; Source=[decimal]3.49; Target=[decimal]3.50 }
+        @{ Case='authored-zero-source'; Source=[decimal]0; Target=[decimal]3.50 }
+    ) {
+        $p=$script:sku.MonthlyPrices
+        $sourceState=Save-EtpPriceState 'EXCHANGEENTERPRISE'; $targetState=Save-EtpPriceState 'EXCHANGESTANDARD'
+        try {
+            $p['EXCHANGEENTERPRISE']=$Source; $p['EXCHANGESTANDARD']=$Target
+            $ctx=New-EtpCtx 120
+            @((Invoke-Scenarios @($script:s120) $ctx (New-EtpTenant))|Where-Object Tag -eq 'EXO_RIGHTSIZE').Count|Should -Be 0
+        } finally {
+            Restore-EtpPriceState 'EXCHANGEENTERPRISE' $sourceState
+            Restore-EtpPriceState 'EXCHANGESTANDARD' $targetState
+        }
+    }
     It '120 missing held Plan 2 price emits a zero Review without negative raw, row, or summary money' {
         $p=$script:sku.MonthlyPrices; $state=Save-EtpPriceState 'EXCHANGEENTERPRISE'
         try {
@@ -239,10 +255,15 @@ Describe 'Exchange downgrade target prices' {
             @((Invoke-Scenarios @($script:s205) $ctx (New-EtpTenant))|Where-Object Tag -eq 'EXO_KIOSK').Count|Should -Be 0
         } finally { Restore-EtpPriceState 'EXCHANGESTANDARD' $sourceState; Restore-EtpPriceState 'EXCHANGEDESKLESS' $targetState }
     }
-    It '205 source absent with known target remains suppressed' {
+    It '205 source absent with known target emits an unclaimed zero Review naming the held source' {
         $p=$script:sku.MonthlyPrices; $state=Save-EtpPriceState 'EXCHANGESTANDARD'
-        try { [void]$p.Remove('EXCHANGESTANDARD'); $ctx=New-EtpCtx 205
-            @((Invoke-Scenarios @($script:s205) $ctx (New-EtpTenant))|Where-Object Tag -eq 'EXO_KIOSK').Count|Should -Be 0
+        try {
+            [void]$p.Remove('EXCHANGESTANDARD'); $ctx=New-EtpCtx 205
+            $r=@((Invoke-Scenarios @($script:s205) $ctx (New-EtpTenant))|Where-Object Tag -eq 'EXO_KIOSK')
+            $r.Count|Should -Be 1; $r[0].Savings|Should -Be 0; $r[0].Confidence|Should -Be Review
+            $r[0].Text|Should -Match 'held Exchange Plan 1 price is not in the current price list'
+            $r[0].Text|Should -Not -Match '0[.,]00/mo|Savings:|would free approximately'
+            $r[0].Metadata.ContainsKey('FlaggedSkus')|Should -BeFalse
         } finally { Restore-EtpPriceState 'EXCHANGESTANDARD' $state }
     }
     It '205 missing MonthlyPrices metadata names both inputs without changing the global catalogue' {

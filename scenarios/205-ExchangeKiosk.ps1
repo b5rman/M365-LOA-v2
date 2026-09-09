@@ -93,7 +93,10 @@
             $tenant.SkuData.MonthlyPrices.ContainsKey('EXCHANGEDESKLESS')
         if ($exoP1PriceKnown -and $exoP1Price -le 0) { return $null }
         $savings = [math]::Round($exoP1Price - $exoKioskPrice, 2)
-        if ($exoKioskPriceKnown -and $savings -le 0) { return $null }
+        # A non-positive known delta is not an opportunity. When either price is absent,
+        # the computed delta is incomplete and must reach the Review arm below instead of
+        # using the getter's zero fallback as evidence to suppress it.
+        if ($exoP1PriceKnown -and $exoKioskPriceKnown -and $savings -le 0) { return $null }
 
         $annSavings = [math]::Round($savings * 12, 2)
         $storageDisplay = if ($ctx.MailboxSizeMB -ge 1024) { "$([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB" } elseif ($ctx.MailboxSizeMB -gt 0) { "$([math]::Round($ctx.MailboxSizeMB, 1)) MB" } else { "0 MB" }
@@ -167,16 +170,18 @@
         # here by construction. Its HasCrossPremisesArchive leg returns $true and SHOULD zero:
         # Kiosk has no archive at all.
         $rec = [Recommendation]::new()
-        if (-not $exoKioskPriceKnown) {
+        if (-not $exoP1PriceKnown -or -not $exoKioskPriceKnown) {
             $clientContext205 = if ($emailAppMeasured) {
                 "uses OWA only, $storageDisplay storage (< 2 GB)$emailVolume, web-only access -- no Outlook desktop client observed in the report period."
             } else {
                 "has $storageDisplay storage (< 2 GB)$emailVolume. Desktop/mobile client usage could not be measured this run (the email app usage report was unavailable) -- verify no Outlook desktop or mobile client is in use before downgrading."
             }
-            $missingPriceSentence205 = if ($exoP1PriceKnown) {
-                'The Exchange Kiosk target price is not in the current price list.'
-            } else {
+            $missingPriceSentence205 = if (-not $exoP1PriceKnown -and -not $exoKioskPriceKnown) {
                 'Prices for the held Exchange Plan 1 and the Exchange Kiosk target are not in the current price list.'
+            } elseif (-not $exoP1PriceKnown) {
+                'The held Exchange Plan 1 price is not in the current price list.'
+            } else {
+                'The Exchange Kiosk target price is not in the current price list.'
             }
             $rec.Text = "Has Exchange Plan 1 and $clientContext205 Exchange Kiosk may be a suitable downgrade target. $missingPriceSentence205 A savings figure cannot be calculated; review the missing price information and confirm hold/archive requirements before quantifying this opportunity.$kioskCompNote"
             $rec.Savings = 0; $rec.Confidence = 'Review'

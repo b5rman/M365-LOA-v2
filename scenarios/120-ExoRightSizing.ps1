@@ -95,6 +95,11 @@
                 $exo2PriceKnown = $tenant -and $tenant.SkuData -and $tenant.SkuData.MonthlyPrices -and
                     $tenant.SkuData.MonthlyPrices.ContainsKey('EXCHANGEENTERPRISE')
                 $exoSavings = [math]::Round($exo2Price - $exo1Price, 2)
+                # Both prices being present is enough to decide whether a downgrade exists.
+                # Equal and inverted prices are not opportunities, including an explicitly
+                # authored zero source. Suppress before building ordinary savings prose or
+                # stamping a claim. Missing prices continue into the zero-savings Review arm.
+                if ($exo2PriceKnown -and $exo1PriceKnown -and $exoSavings -le 0) { return $null }
                 $exoAnnualSavings = [math]::Round($exoSavings * 12, 2)
                 $mbDisplay = if ($mbSizeMB -ge 1024) { "$([math]::Round($mbSizeMB / 1024, 1)) GB" } else { "$([math]::Round($mbSizeMB, 0)) MB" }
                 $emailNote = "$(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails') in the report period ($($ctx.EmailIntensity) intensity)"
