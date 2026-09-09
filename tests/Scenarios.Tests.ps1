@@ -68059,7 +68059,7 @@ Describe 'Run 20260903_100239 B2 -- 010 disabled shared-mailbox archive arm stat
             return $recs[0]
         }
         $script:b2Eur = [char]0x20AC
-        $script:b2Lead = { param([double]$Mb) "Account is disabled and converted to a shared mailbox ($Mb MB) with an active in-place archive." }
+        $script:b2Lead = { param([double]$Mb) "Account is disabled and converted to a shared mailbox ($Mb MB) with an active in-place archive. A provisioned archive was detected, but its used size was not measured." }
         # Master's template for arm (c), captured from the unmodified worktree -- the Kiosk
         # control below must render it byte-identically.
         $script:b2MasterOptions = {
@@ -68198,7 +68198,7 @@ Describe 'Run 20260903_100239 B2 -- 010 disabled shared-mailbox archive arm stat
     }
 
     Context 'arm (c) -- a mailbox with no archive-licensing holding, or an open question' {
-        It 'Exchange Online Kiosk (a mailbox, no archive rights) keeps the pre-existing wording byte-identical to master' {
+        It 'Exchange Online Kiosk (a mailbox, no archive rights) preserves the archive-license options alongside the unmeasured archive disclosure' {
             $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('EXCHANGEDESKLESS')) (New-B2ArchiveTenant)
             $rec.Text | Should -BeExactly "$(& $script:b2Lead 1000) $(& $script:b2MasterOptions)"
             $rec.Confidence | Should -Be 'High'
@@ -69169,7 +69169,7 @@ Describe 'Run 20260903_100239 T4 -- B6/B7/B8/B9 text determinations and the B2 o
             $delta | Should -BeGreaterThan 0 -Because 'non-vacuity: without the floor the option would render'
             $delta | Should -BeLessThan 1 -Because 'non-vacuity: this delta must sit under the floor'
             $rec = Get-T4Archive (New-T4ArchiveCtx @('O365_BUSINESS_ESSENTIALS'))
-            $rec.Text | Should -BeExactly "Account is disabled and converted to a shared mailbox (1000 MB) with an active in-place archive. The $(Resolve-SkuFriendlyName 'O365_BUSINESS_ESSENTIALS') it holds licenses that archive. Keeping that license keeps the archive."
+            $rec.Text | Should -BeExactly "Account is disabled and converted to a shared mailbox (1000 MB) with an active in-place archive. A provisioned archive was detected, but its used size was not measured. The $(Resolve-SkuFriendlyName 'O365_BUSINESS_ESSENTIALS') it holds licenses that archive. Keeping that license keeps the archive."
             $rec.Text | Should -Not -Match 'would cost about'
         }
         It 'Exchange Online Plan 2 (delta EUR 0.80): same -- under the floor, no option' {
@@ -71660,16 +71660,17 @@ Describe 'Same-seat sweep 2026-09-03 -- 125-GuestReview owns the licensed guest,
         @(@(Invoke-Scenarios -Scenarios @($s205) -Context (& $mkSend) -TenantContext $tenant) | Where-Object { $_.Tag -eq 'EXO_KIOSK' }).Count | Should -Be 1
     }
 
-    It 'R6: 125s data-at-risk builder is byte-identical to 040s, so the third copy cannot drift' {
-        # 040:165-176, 050 and now 125 each build this note. No extraction (the three sit in
-        # different scenario scopes with different surrounding state), so the S2/FU-R2 twin
-        # guard applies instead: the arithmetic, thresholds and shared retention fact must
-        # stay literally equal to 040's, variable names aside.
+    It 'R6: 125 retains the mailbox and OneDrive data-at-risk clauses that 040 extends with archive facts' {
+        # 040 now consumes an independently measured archive reading. 125 owns a separate
+        # archive disclosure and must not inherit that consumer's source block; these checks
+        # instead pin the shared mailbox/OneDrive facts that both removal paths still render.
         $src040 = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\040-Dormant.ps1" -Raw
         $src125 = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\125-GuestReview.ps1" -Raw
         $src040 | Should -Not -BeNullOrEmpty -Because 'non-vacuity: a scan that read nothing would pass while proving nothing'
 
-        # Normalise only the variable names the two copies differ in, then compare the block.
+        # Normalise only the variable names the two copies differ in, then compare each
+        # customer-visible mailbox/OneDrive clause. The archive-specific conditions belong
+        # only to 040 and are deliberately outside this ownership boundary.
         $norm = {
             param([string]$Text)
             ($Text -replace 'guestHasMbData', 'hasMbBackupData' `
@@ -71678,24 +71679,18 @@ Describe 'Same-seat sweep 2026-09-03 -- 125-GuestReview owns the licensed guest,
                    -replace 'guestOdSuffix', 'odSuffix' `
                    -replace 'guestDataAtRiskNote', 'dataBackupNote')
         }
-        # The tail is anchored on the builder's CLOSING braces, not on the end of the
-        # IMPORTANT line: a `[^\r\n]*` tail stopped at that line's end, so drift appended
-        # after it -- another clause, a second sentence, a changed suffix variable -- sat
-        # outside the compared region entirely.
-        $rx = '(?s)\$hasMbBackupData = .*?\$dataBackupNote = " IMPORTANT: this account has data.*?\n\s*\}\s*\n\s*\}'
-        $m040 = [regex]::Match((& $norm $src040), $rx)
-        $m125 = [regex]::Match((& $norm $src125), $rx)
-        $m040.Success | Should -BeTrue -Because 'the 040 block must be found, or this guard is vacuous'
-        $m125.Success | Should -BeTrue -Because 'and so must 125s'
-        # LENGTH FLOOR on both sides. The pattern is lazy, so a future edit that moved a
-        # closing brace could truncate BOTH matches to the same short prefix and the
-        # equality below would still pass while comparing almost nothing.
-        $m040.Length | Should -BeGreaterThan 900 -Because 'a truncated match would make the comparison below vacuous'
-        $m125.Length | Should -BeGreaterThan 900 -Because 'same on the 125 side, independently'
-        # Whitespace-collapsed comparison: 125s copy is indented differently.
-        $flat = { param([string]$T) ($T -replace '\s+', ' ').Trim() }
-        (& $flat $m125.Value) | Should -BeExactly (& $flat $m040.Value) `
-            -Because 'a third copy that drifts from 040 is how a data-loss warning goes wrong quietly'
+        $sharedClauses = @(
+            '\$hasMbBackupData = \(\$null -ne \$ctx\.MailboxSizeMB -and \$ctx\.MailboxSizeMB -gt 100\)',
+            '\$hasOdBackupData = \(\$null -ne \$ctx\.ODStorageMB -and \$ctx\.ODStorageMB -gt 100\)',
+            '"mailbox: \$\(\[math\]::Round\(\$ctx\.MailboxSizeMB / 1024, 1\)\) GB"',
+            '"OneDrive: \$\(\[math\]::Round\(\$ctx\.ODStorageMB / 1024, 1\)\) GB"',
+            '\$odSuffix = if \(\$hasOdBackupData\) \{ "; \$\(Get-UnlicensedOneDriveRetentionFact\)\." \} else \{ "\." \}',
+            '\$dataBackupNote = " IMPORTANT: this account has data .* -- back up or migrate this content before removing the license\$odSuffix"'
+        )
+        foreach ($clause in $sharedClauses) {
+            ((& $norm $src040) -match $clause) | Should -BeTrue -Because "040 must retain shared data-at-risk clause: $clause"
+            ((& $norm $src125) -match $clause) | Should -BeTrue -Because "125 must retain shared data-at-risk clause: $clause"
+        }
     }
 
     It 'THE COMPOSITION THAT MUST NOT CHANGE: 080 runs before 125, so both fire and 125 books only the increment over 080s figure' {
