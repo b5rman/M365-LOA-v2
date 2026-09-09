@@ -390,7 +390,7 @@ tools/
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
   Measure-AssessmentText.ps1             # Read-only measurement of assessment card length against the dashboards' sentence budget
-tests/                                   # 36 Pester test files, 7,771 passing tests
+tests/                                   # 36 Pester test files, 7,777 passing tests
   js/                                    # Node test suite for the two docx generators, 184 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
@@ -483,7 +483,7 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
   bundle assessment. A positive legacy-protocol assessment makes the Business Standard bundle
   assessment defer its claim; a zero-savings legacy-protocol assessment leaves that bundle
   assessment available, and nonlegacy bundle opportunities remain eligible.
-- **Verified at release scale.** The full suite passed 7,771 tests with zero failures and one skip.
+- **Verified at release scale.** The full suite passed 7,777 tests with zero failures and one skip.
   The tracked 33,128-seat stock-price sweep passed with zero scenario errors: the legacy-protocol
   assessment appeared on 2,280 seats, and all 10 changed seats moved lower, reducing the modeled
   total by EUR 277.20 per year; no seat moved higher.

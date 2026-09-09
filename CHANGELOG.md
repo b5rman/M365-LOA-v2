@@ -21,7 +21,7 @@ Pester test count the change was gated on. The current release is summarised in
   bundle assessment. A positive legacy-protocol assessment makes the Business Standard bundle
   assessment defer its claim; a zero-savings legacy-protocol assessment leaves that bundle
   assessment available, and nonlegacy bundle opportunities remain eligible.
-- **Verified at release scale.** The full suite passed 7,771 tests with zero failures and one skip.
+- **Verified at release scale.** The full suite passed 7,777 tests with zero failures and one skip.
   The tracked 33,128-seat stock-price sweep passed with zero scenario errors: the legacy-protocol
   assessment appeared on 2,280 seats, and all 10 changed seats moved lower, reducing the modeled
   total by EUR 277.20 per year; no seat moved higher.
