@@ -78041,12 +78041,15 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         $k[0].Text | Should -Match 'Exchange Online Kiosk is priced because the mailbox handed back is Kiosk-tier and holds 0 MB with no archive'
     }
 
-    It 'MEASURED BOUNDED ARCHIVE: Microsoft 365 F3 below 50 GB prices Plan 1, while an unknown active archive prices expanded rights' {
-        $g = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_F1') -Archive -ArchiveSizeMB 100))
-        $g[0].Savings | Should -Be ([decimal]55.44)
-        $g[0].Text | Should -Match 'replacing it with Exchange Online Plan 1 \('
-        $g[0].Text | Should -Not -Match 'Kiosk'
-        $g[0].Text | Should -Not -Match 'is priced because'
+    It 'MEASURED BOUNDED ARCHIVE: known zero and positive sizes below 50 GB price Plan 1, while an unknown active archive prices expanded rights' {
+        foreach ($archiveMb in @([decimal]0, [decimal]100)) {
+            $g = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_F1') -Archive -ArchiveSizeMB $archiveMb))
+            $g[0].Savings | Should -Be ([decimal]55.44)
+            $g[0].Text | Should -Match 'replacing it with Exchange Online Plan 1 \('
+            $g[0].Text | Should -Not -Match 'Kiosk'
+            $g[0].Text | Should -Not -Match 'is priced because'
+            $g[0].Text | Should -Not -Match 'active archive size was not measured' -Because 'zero is a measured archive size, not an unknown reading'
+        }
         # ArchiveStatus alone (HasArchiveMailbox false) reads the same way.
         $ctx2 = New-Q5Ctx -Skus @('SPE_F1') -ArchiveSizeMB 100; $ctx2.ArchiveStatus = 'Active'
         (Get-Q5Guest (Invoke-Q5 $ctx2))[0].Savings | Should -Be ([decimal]55.44)
