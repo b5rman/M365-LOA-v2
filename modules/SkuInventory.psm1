@@ -383,6 +383,8 @@ function Invoke-LoaArchiveSizeCollection {
 
                     if ($breakerTripped) { break }
                 }
+                # Completion means this loop reached its end, not that every selected archive
+                # was measurable or that any attempted read succeeded below the breaker limit.
                 $result.ArchiveSizeLoaded = $reachedEnd
             }
         }

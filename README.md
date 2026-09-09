@@ -482,7 +482,7 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
   auto-expansion is disabled. Organization-wide true, unknown, or failed preflight results
   make every selected archive unmeasured and issue no statistics requests. With organization
   false, any archive whose mailbox-level state is unknown also skips its unpublishable
-  request. Readings already
+  request. The failure breaker counts only mailbox readings actually attempted. Readings already
   obtained are retained if a later mailbox call fails and leaves the stage incomplete; only
   unread sizes remain blank. A proven per-user absence remains proven when the size stage is
   skipped, capped, interrupted, or unable to read the organization setting.

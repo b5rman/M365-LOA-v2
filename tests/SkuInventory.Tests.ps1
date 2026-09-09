@@ -336,7 +336,12 @@ Describe 'Archive used-size parsing and bounded evidence collection' {
             Should -Invoke Get-EXOMailboxStatistics -Times 0
         }
 
-        It 'retains the same hybrid reading when explicit mailbox false evidence is supplied' {
+        It 'defensively reads explicit false provenance on a synthetic cross-premises overlap' {
+            # Production builds the cross-premises map only for a recipient without a cloud
+            # mailbox record, while mailbox-level provenance comes from cloud mailbox rows.
+            # Those maps therefore cannot overlap in a live collection. This standalone
+            # boundary test deliberately supplies both to pin that the gate reads provenance
+            # alone if a caller ever constructs the defensive input.
             $result = Invoke-TestArchiveSizeCollection `
                 -RecipientArchiveStatus @{ 'hybrid@example.com' = 'Active' } `
                 -CrossPremisesArchive @{ 'hybrid@example.com' = $true } `
@@ -423,6 +428,39 @@ Describe 'Archive used-size parsing and bounded evidence collection' {
             $result.LkpArchiveSizeMB['10-zero@example.com'] | Should -Be ([decimal]0)
             $result.ArchiveSizeUnreadCount | Should -Be 18
             $result.ArchiveSizeLoaded | Should -BeTrue
+        }
+
+        It 'skips an unknown-provenance failure without consuming the tenth breaker slot, then publishes the later eligible reading' {
+            Mock Get-EXOMailboxStatistics {
+                param($Identity)
+                $script:archiveStatCalls.Add($Identity)
+                if ($Identity -eq '11-good@example.com') {
+                    return [pscustomobject]@{ TotalItemSize = '2 MB (2,097,152 bytes)' }
+                }
+                if ($Identity -eq '10-unknown@example.com') {
+                    throw 'hypothetical failure on an unread provenance state'
+                }
+                throw "failed $Identity"
+            }
+            $archive = @{}; $known = @{}
+            foreach ($i in 1..11) {
+                $label = if ($i -eq 10) { 'unknown' } elseif ($i -eq 11) { 'good' } else { 'bad' }
+                $upn = ('{0:d2}-{1}@example.com' -f $i, $label)
+                $archive[$upn] = 'Active'
+                if ($i -ne 10) { $known[$upn] = $false }
+            }
+            $result = Invoke-TestArchiveSizeCollection -ArchiveStatus $archive -AutoExpandingKnown $known
+
+            @($script:archiveStatCalls) | Should -Be @(
+                '01-bad@example.com', '02-bad@example.com', '03-bad@example.com',
+                '04-bad@example.com', '05-bad@example.com', '06-bad@example.com',
+                '07-bad@example.com', '08-bad@example.com', '09-bad@example.com',
+                '11-good@example.com'
+            ) -Because 'only the ten measured-false mailboxes are attempted; the unknown tenth seat cannot trip the breaker'
+            $result.LkpArchiveSizeMB['11-good@example.com'] | Should -Be ([decimal]2)
+            $result.ArchiveSizeUnreadCount | Should -Be 10
+            $result.ArchiveSizeLoaded | Should -BeTrue
+            Should -Invoke Get-EXOMailboxStatistics -Times 10
         }
 
         It 'does not let a skipped unknown-provenance archive reset the failure breaker' {

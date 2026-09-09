@@ -17,8 +17,8 @@ Pester test count the change was gated on. The current release is summarised in
   organization-level and mailbox-level values report that auto-expansion is disabled.
   Organization-wide true, unknown, or failed preflight results make every selected archive
   unmeasured and issue no statistics requests. With organization false, any archive
-  whose mailbox-level state is unknown also skips its unpublishable statistics request.
-  Successful readings are
+  whose mailbox-level state is unknown also skips its unpublishable statistics request. The
+  failure breaker counts only mailbox readings actually attempted. Successful readings are
   retained when a later mailbox failure leaves the stage incomplete; unread sizes remain
   blank. A proven per-user absence remains proven even when this size stage is skipped,
   capped, interrupted, or unable to read the organization setting.
