@@ -78687,6 +78687,54 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         $g[0].Text | Should -Not -Match 'Exchange Online Archiving' -Because 'the retained EOA component is already proven enabled'
     }
 
+    It 'ACTUAL 125: an authored-zero retained Plan 2 keeps primary proof without crediting its disabled archive component' {
+        $skuData = @{} + $script:minimalSkuData
+        $skuData.MonthlyPrices = @{} + $script:minimalSkuData.MonthlyPrices
+        $skuData.MonthlyPrices['EXCHANGE_S_ENTERPRISE'] = [decimal]0
+        $free = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($sku in $script:minimalSkuData.FreeSkuSet) { [void]$free.Add($sku) }
+        [void]$free.Add('EXCHANGE_S_ENTERPRISE')
+        $skuData.FreeSkuSet = $free
+
+        foreach ($archiveMb in @($null, [decimal]0, [decimal]100, [decimal]60000)) {
+            $tenant = New-Q5Tenant
+            $tenant.SkuData = $skuData
+            $ctx = if ($null -eq $archiveMb) {
+                New-Q5Ctx -Skus @('SPE_E3','EXCHANGE_S_ENTERPRISE')
+            } else {
+                New-Q5Ctx -Skus @('SPE_E3','EXCHANGE_S_ENTERPRISE') -Archive -ArchiveSizeMB $archiveMb
+            }
+            $tenant.UserDisabledPlansMap[$ctx.UPN] = @('EXCHANGE_ARCHIVE')
+            $ctx.MonthlyCost = [decimal](Get-SkuMonthlyPrice 'SPE_E3')
+            $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
+
+            $g = Get-Q5Guest @(Invoke-Scenarios -Scenarios @($script:q5s125) -Context $ctx -TenantContext $tenant)
+            $g.Count | Should -Be 1
+            if ($null -eq $archiveMb) {
+                $g[0].Savings | Should -Be $ctx.AnnualCost
+                $g[0].Text | Should -Not -Match 'Exchange Online Plan [12]|Exchange Online Archiving'
+            } else {
+                $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:q5Archive, 2))
+                $g[0].Text | Should -Match 'Exchange Online Archiving'
+                $g[0].Text | Should -Not -Match 'Exchange Online Plan 1' -Because 'the retained enabled Plan 2 primary must not be repurchased'
+            }
+        }
+
+        $tenant = New-Q5Tenant
+        $tenant.SkuData = $skuData
+        $largePrimary = New-Q5Ctx -Skus @('SPE_E3','EXCHANGE_S_ENTERPRISE') -SizeMB 46080
+        $tenant.UserDisabledPlansMap[$largePrimary.UPN] = @('EXCHANGE_ARCHIVE')
+        $largePrimary.MonthlyCost = [decimal](Get-SkuMonthlyPrice 'SPE_E3')
+        $largePrimary.AnnualCost = [math]::Round($largePrimary.MonthlyCost * 12, 2)
+        (Get-Q5Guest @(Invoke-Scenarios -Scenarios @($script:q5s125) -Context $largePrimary -TenantContext $tenant))[0].Savings |
+            Should -Be $largePrimary.AnnualCost -Because 'the retained Plan 2 primary satisfies the 45 GB primary gate'
+
+        $tenant.UserDisabledPlansMap[$largePrimary.UPN] = @('EXCHANGE_S_ENTERPRISE')
+        $negative = Get-Q5Guest @(Invoke-Scenarios -Scenarios @($script:q5s125) -Context $largePrimary -TenantContext $tenant)
+        $negative[0].Savings | Should -Be ([math]::Round($largePrimary.AnnualCost - $script:q5Plan2, 2))
+        $negative[0].Text | Should -Match 'Exchange Online Plan 2'
+    }
+
     It 'SOURCE PINS: no EXCHANGESTANDARD literal on a 125 code line, both sites go through the helper, the reason is spliced on both dependency cards, and the B2B gate sits on both leg predicates' {
         $src = Get-Content "$PSScriptRoot\..\scenarios\125-GuestReview.ps1"
         $code = @($src | Where-Object { $_ -notmatch '^\s*#' })

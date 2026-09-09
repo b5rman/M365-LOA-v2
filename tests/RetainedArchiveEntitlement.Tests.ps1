@@ -39,6 +39,13 @@ Describe 'Get-RetainedArchiveEntitlement' {
         $disabled = Get-RetainedArchiveEntitlement -Ctx $script:raeCtx -Tenant (New-RaeTenant -Disabled @('EXCHANGE_ARCHIVE')) -RetainedSkus @('FREE_P2')
         $disabled.State | Should -BeExactly 'Unknown'
         $disabled.Verified | Should -BeFalse
+        $disabled.HasPlan2 | Should -BeTrue -Because 'the enabled Plan 2 primary remains independently proved'
+        $disabled.HasExpandedArchive | Should -BeFalse -Because 'the disabled archive component must not be credited'
+        $disabled.ProviderSkus | Should -Contain 'FREE_P2'
+
+        $primaryDisabled = Get-RetainedArchiveEntitlement -Ctx $script:raeCtx -Tenant (New-RaeTenant -Disabled @('EXCHANGEENTERPRISE')) -RetainedSkus @('FREE_P2')
+        $primaryDisabled.HasPlan2 | Should -BeFalse
+        $primaryDisabled.HasExpandedArchive | Should -BeFalse
     }
 
     It 'combines enabled Plan 1 and modern EOA providers but does not accept the legacy Exchange Server archive SKU' {
@@ -122,5 +129,18 @@ Describe 'Get-RetainedArchiveEntitlement' {
         $disabled = Get-RetainedArchiveEntitlement -Ctx $script:raeCtx -Tenant $disabledTenant -RetainedSkus @('EXCHANGEARCHIVE_ADDON','FLOW_FREE') -SkuData $script:raeRealSkuData
         $disabled.HasModernEoa | Should -BeFalse
         $disabled.State | Should -BeExactly 'Unknown'
+    }
+
+    It 'keeps proved primary and expanded components while an unrelated retained SKU leaves aggregate state unknown' {
+        $tenant = @{ SkuData = $script:raeRealSkuData; UserDisabledPlansMap = @{ 'guest@contoso.com' = @() } }
+
+        foreach ($provider in @('SPB','EXCHANGE_S_ENTERPRISE')) {
+            $e = Get-RetainedArchiveEntitlement -Ctx $script:raeCtx -Tenant $tenant `
+                -RetainedSkus @($provider,'ZZ_UNKNOWN_RETAINED_SKU') -SkuData $script:raeRealSkuData
+            $e.State | Should -BeExactly 'Unknown'
+            $e.Verified | Should -BeFalse
+            $e.HasExpandedArchive | Should -BeTrue
+            $e.ProviderSkus | Should -Contain $provider
+        }
     }
 }

@@ -145,4 +145,34 @@ Describe 'Get-MailboxReplacementPlan archive capacity and price selection' {
         $disabled.Skus | Should -Be @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
         $disabled.MonthlyCost | Should -Be ([decimal]6.1)
     }
+
+    It 'preserves retained Plan 2 primary proof without crediting its disabled archive component' {
+        $archiveDisabled = New-GarTenant -Disabled @('EXCHANGE_ARCHIVE')
+        foreach ($ctx in @(
+            (New-GarCtx -ArchiveSizeMB $null),
+            (New-GarCtx -Archive -ArchiveSizeMB 0),
+            (New-GarCtx -Archive -ArchiveSizeMB 100),
+            (New-GarCtx -Archive -ArchiveSizeMB 60000)
+        )) {
+            $leg = Get-MailboxReplacementPlan -Ctx $ctx -Skus @('SPE_E3') -SkuData $script:garSkuData `
+                -Tenant $archiveDisabled -RetainedSkus @('EXCHANGE_S_ENTERPRISE')
+            if (-not $ctx.HasArchiveMailbox) {
+                $leg.CoveredByRetained | Should -BeTrue
+                $leg.Skus | Should -BeNullOrEmpty
+            } else {
+                $leg.Skus | Should -Be @('EXCHANGEARCHIVE_ADDON') -Because 'an archive needs an enabled component, while the retained Plan 2 already supplies primary Exchange'
+                $leg.MonthlyCost | Should -Be ([decimal]2.6)
+            }
+        }
+
+        $largePrimary = Get-MailboxReplacementPlan -Ctx (New-GarCtx -ArchiveSizeMB $null -MailboxSizeMB 46080) -Skus @('SPE_E3') `
+            -SkuData $script:garSkuData -Tenant $archiveDisabled -RetainedSkus @('EXCHANGE_S_ENTERPRISE')
+        $largePrimary.CoveredByRetained | Should -BeTrue
+
+        $primaryDisabled = New-GarTenant -Disabled @('EXCHANGE_S_ENTERPRISE')
+        $negative = Get-MailboxReplacementPlan -Ctx (New-GarCtx -Archive -ArchiveSizeMB 60000) -Skus @('SPE_E3') `
+            -SkuData $script:garSkuData -Tenant $primaryDisabled -RetainedSkus @('EXCHANGE_S_ENTERPRISE')
+        $negative.Skus | Should -Be @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
+        $negative.MonthlyCost | Should -Be ([decimal]6.1)
+    }
 }
