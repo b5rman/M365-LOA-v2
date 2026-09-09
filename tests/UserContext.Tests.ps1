@@ -38,6 +38,32 @@ BeforeAll {
         }
     }
 
+    function New-ProvenArchiveAbsenceEvidence {
+        $lookups = New-MockLookups
+        $lookups.Mailbox['user@contoso.com'] = [pscustomobject]@{
+            'User Principal Name' = 'user@contoso.com'
+            'Has Archive' = 'No'
+            'Storage Used (Byte)' = 0
+            'Item Count' = 0
+        }
+        $sku = New-MockSkuInventoryData
+        $sku.LkpArchiveSizeMB = @{}
+        $sku.ArchiveSizeLoaded = $true
+        $sku.MailboxSweepLoaded = $true
+        $sku.RecipientSweepLoaded = $true
+        $sku.LkpArchiveStatus = @{ 'user@contoso.com' = 'None' }
+        $sku.LkpRecipientArchiveStatus = @{ 'user@contoso.com' = 'None' }
+        $sku.LkpCrossPremisesArchive = @{}
+        return @{ Lookups = $lookups; Sku = $sku }
+    }
+
+    function Invoke-ArchiveEvidenceContext {
+        param([hashtable]$Evidence)
+        Build-UserContext -UPN 'user@contoso.com' -Lookups $Evidence.Lookups `
+            -SkuInventoryData $Evidence.Sku -EntraData (New-MockEntraData) `
+            -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+    }
+
     function New-MockEntraData {
         # CaDataLoaded=$true by default: production always supplies this key (EntraCollection.psm1:387-408).
         # Tests that need the EntraCA token set it $false or omit the key explicitly.
@@ -548,6 +574,124 @@ Describe 'Build-UserContext' {
                 -SkuInventoryData (New-MockSkuInventoryData) -EntraData $entra `
                 -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
             $ctx.MissingDataSourcesStr | Should -Match 'EntraCA'
+        }
+    }
+
+    Context 'Archive size evidence and missing-data marker' {
+        It 'retains a valid reading when a later stage failure leaves ArchiveSizeLoaded false' {
+            $evidence = New-ProvenArchiveAbsenceEvidence
+            $evidence.Sku.ArchiveSizeLoaded = $false
+            $evidence.Sku.LkpArchiveSizeMB['user@contoso.com'] = [decimal]73.25
+
+            $ctx = Invoke-ArchiveEvidenceContext $evidence
+
+            $ctx.ArchiveSizeMB | Should -BeOfType ([decimal])
+            $ctx.ArchiveSizeMB | Should -Be ([decimal]73.25)
+            $ctx.MissingDataSources | Should -Not -Contain 'ArchiveSize'
+        }
+
+        It 'retains a measured zero without treating it as missing' {
+            $evidence = New-ProvenArchiveAbsenceEvidence
+            $evidence.Sku.ArchiveSizeLoaded = $false
+            $evidence.Sku.LkpArchiveSizeMB['user@contoso.com'] = [decimal]0
+
+            $ctx = Invoke-ArchiveEvidenceContext $evidence
+
+            $ctx.ArchiveSizeMB | Should -BeOfType ([decimal])
+            $ctx.ArchiveSizeMB | Should -Be ([decimal]0)
+            $ctx.MissingDataSources | Should -Not -Contain 'ArchiveSize'
+        }
+
+        It 'marks every archive-positive source without a size as unmeasured: <Cause>' -TestCases @(
+            @{ Cause = 'Graph mailbox report' }
+            @{ Cause = 'mailbox archive status' }
+            @{ Cause = 'recipient archive status' }
+            @{ Cause = 'cross-premises archive map' }
+        ) {
+            param($Cause)
+            $evidence = New-ProvenArchiveAbsenceEvidence
+            switch ($Cause) {
+                'Graph mailbox report'        { $evidence.Lookups.Mailbox['user@contoso.com'].'Has Archive' = 'Yes' }
+                'mailbox archive status'      { $evidence.Sku.LkpArchiveStatus['user@contoso.com'] = 'Active' }
+                'recipient archive status'    { $evidence.Sku.LkpRecipientArchiveStatus['user@contoso.com'] = 'Active' }
+                'cross-premises archive map'  { $evidence.Sku.LkpCrossPremisesArchive['user@contoso.com'] = $true }
+            }
+
+            $ctx = Invoke-ArchiveEvidenceContext $evidence
+
+            $ctx.ArchiveSizeMB | Should -BeNullOrEmpty
+            $ctx.MissingDataSources | Should -Contain 'ArchiveSize' -Because "$Cause proves an archive exists but supplies no measured total"
+        }
+
+        It 'accepts absence only when every independent evidence leg is present' {
+            $evidence = New-ProvenArchiveAbsenceEvidence
+
+            $ctx = Invoke-ArchiveEvidenceContext $evidence
+
+            $ctx.ArchiveSizeMB | Should -BeNullOrEmpty
+            $ctx.MissingDataSources | Should -Not -Contain 'ArchiveSize'
+        }
+
+        It 'keeps proven absence unmarked when archive-size collection is incomplete because of <Cause>' -TestCases @(
+            @{ Cause = 'size opt-out' }
+            @{ Cause = 'population cap' }
+            @{ Cause = 'failure breaker' }
+            @{ Cause = 'organization preflight failure' }
+        ) {
+            param($Cause)
+            $evidence = New-ProvenArchiveAbsenceEvidence
+            $evidence.Sku.ArchiveSizeLoaded = $false
+
+            $ctx = Invoke-ArchiveEvidenceContext $evidence
+
+            $ctx.ArchiveSizeMB | Should -BeNullOrEmpty
+            $ctx.MissingDataSources | Should -Not -Contain 'ArchiveSize' -Because "$Cause does not erase independent per-user absence evidence"
+        }
+
+        It 'marks a missing evidence leg as unmeasured: <Leg>' -TestCases @(
+            @{ Leg = 'mailbox sweep'; Mutation = 'MailboxSweepLoaded' }
+            @{ Leg = 'recipient sweep'; Mutation = 'RecipientSweepLoaded' }
+            @{ Leg = 'mailbox status row'; Mutation = 'MailboxStatus' }
+            @{ Leg = 'recipient status row'; Mutation = 'RecipientStatus' }
+            @{ Leg = 'Graph mailbox row'; Mutation = 'GraphRow' }
+            @{ Leg = 'Graph explicit Has Archive value'; Mutation = 'GraphValue' }
+        ) {
+            param($Leg, $Mutation)
+            $evidence = New-ProvenArchiveAbsenceEvidence
+            switch ($Mutation) {
+                'MailboxSweepLoaded'   { $evidence.Sku.MailboxSweepLoaded = $false }
+                'RecipientSweepLoaded' { $evidence.Sku.RecipientSweepLoaded = $false }
+                'MailboxStatus'        { [void]$evidence.Sku.LkpArchiveStatus.Remove('user@contoso.com') }
+                'RecipientStatus'      { [void]$evidence.Sku.LkpRecipientArchiveStatus.Remove('user@contoso.com') }
+                'GraphRow'             { [void]$evidence.Lookups.Mailbox.Remove('user@contoso.com') }
+                'GraphValue'           { $evidence.Lookups.Mailbox['user@contoso.com'] = [pscustomobject]@{ 'User Principal Name' = 'user@contoso.com' } }
+            }
+
+            $ctx = Invoke-ArchiveEvidenceContext $evidence
+
+            $ctx.MissingDataSources | Should -Contain 'ArchiveSize' -Because "$Leg is required to prove absence"
+        }
+
+        It 'lets a positive source override conflicting None states' {
+            $evidence = New-ProvenArchiveAbsenceEvidence
+            $evidence.Sku.LkpCrossPremisesArchive['user@contoso.com'] = $true
+
+            $ctx = Invoke-ArchiveEvidenceContext $evidence
+
+            $ctx.MissingDataSources | Should -Contain 'ArchiveSize'
+        }
+
+        It 'keeps the ArchiveSize marker synchronized in the array and display string' {
+            $evidence = New-ProvenArchiveAbsenceEvidence
+            $evidence.Lookups.Mailbox['user@contoso.com'] = [pscustomobject]@{
+                'User Principal Name' = 'user@contoso.com'
+            }
+
+            $ctx = Invoke-ArchiveEvidenceContext $evidence
+
+            $ctx.MissingDataSources | Should -Contain 'ArchiveSize'
+            $ctx.MissingDataSourcesStr | Should -Be ($ctx.MissingDataSources -join '; ')
+            @($ctx.MissingDataSourcesStr -split '; ') | Should -Contain 'ArchiveSize'
         }
     }
 

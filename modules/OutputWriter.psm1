@@ -40,7 +40,7 @@ function Build-UserRow {
         nor any window this tool chooses, and a period-derived label asserted otherwise.
         Optional -- defaults to 'D90'.
     .OUTPUTS
-        PSCustomObject with all 105 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier', columns 96-97 are 'CA Policy Scope' / 'DLP User Scope', column 98 is 'Savings Breakdown', column 99 is 'Mailbox Location', columns 100-103 are 'Power BI Role' / 'Power BI Events' / 'Power BI Last Activity' / 'Power BI Clients', column 104 is 'Power BI Entitlement', column 105 is 'Guest Invitation').
+        PSCustomObject with all 106 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier', columns 96-97 are 'CA Policy Scope' / 'DLP User Scope', column 98 is 'Savings Breakdown', column 99 is 'Mailbox Location', columns 100-103 are 'Power BI Role' / 'Power BI Events' / 'Power BI Last Activity' / 'Power BI Clients', column 104 is 'Power BI Entitlement', column 105 is 'Guest Invitation', and column 106 is 'Archive Size (MB)').
     #>
     [CmdletBinding()]
     param(
@@ -425,6 +425,10 @@ function Build-UserRow {
         # collector could not read the property from reads 'Internal' (the conservative
         # direction, see Classes.psm1), never a fourth value.
         'Guest Invitation'                 = $(if ($ctx.IsGuest) { if ($ctx.IsB2BInvitedGuest) { 'B2B invited' } else { 'Internal' } } else { '' })
+        # Column 106: exact EXO archive used size in MB. Unconditional because the export
+        # header is derived from row zero; a trimmed/pre-field context remains an unknown
+        # empty cell, while decimal zero is preserved as a measured reading.
+        'Archive Size (MB)'                = $(if ($ctx.PSObject.Properties['ArchiveSizeMB']) { $ctx.ArchiveSizeMB } else { $null })
     }
 }
 

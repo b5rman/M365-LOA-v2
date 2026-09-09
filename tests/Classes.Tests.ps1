@@ -61,6 +61,8 @@ Describe 'UserContext class' {
         # external state is '' rather than $null so the CSV never prints a null.
         $ctx.IsB2BInvitedGuest | Should -BeFalse
         $ctx.ExternalUserState | Should -BeExactly ''
+        $ctx.PSObject.Properties.Name | Should -Contain 'ArchiveSizeMB'
+        $ctx.ArchiveSizeMB | Should -BeNullOrEmpty
     }
 
     It 'Has EffectiveSkuSet typed as HashSet[string]' {
@@ -83,5 +85,15 @@ Describe 'UserContext class' {
         $ctx.Capabilities = @{ DefenderForO365 = $true; EntraIdTier = 'P2' }
         $ctx.Capabilities.DefenderForO365 | Should -BeTrue
         $ctx.Capabilities.EntraIdTier     | Should -Be 'P2'
+    }
+
+    It 'Carries measured archive sizes as decimals, including zero' {
+        $ctx = [UserContext]::new()
+        $ctx.ArchiveSizeMB = [decimal]0
+        $ctx.ArchiveSizeMB | Should -BeOfType ([decimal])
+        $ctx.ArchiveSizeMB | Should -Be ([decimal]0)
+
+        $ctx.ArchiveSizeMB = [decimal]12.5
+        $ctx.ArchiveSizeMB | Should -Be ([decimal]12.5)
     }
 }

@@ -149,7 +149,7 @@ role exists only in the Security & Compliance role store.
 
 | Role | Required For |
 |------|-------------|
-| View-Only Configuration | Defender for Office 365 (MDO) policy rules — Safe Links / Safe Attachments / anti-phishing coverage. Assigned with `New-ManagementRoleAssignment` in the Exchange Online session |
+| View-Only Configuration | Defender for Office 365 (MDO) policy rules — Safe Links / Safe Attachments / anti-phishing coverage — and the organization archive auto-expansion preflight via `Get-OrganizationConfig`. Assigned with `New-ManagementRoleAssignment` in the Exchange Online session |
 | View-Only Recipients | `Get-EXOMailbox` — mailbox type (User/Shared/Room/Equipment), Litigation Hold, and archive status. Assigned with `New-ManagementRoleAssignment` in the Exchange Online session |
 | View-Only Retention Management | `Get-RetentionCompliancePolicy` — Microsoft Purview retention-policy visibility. Retention is the third Purview signal (with DLP and sensitivity labels) behind the Business Premium Purview reclaim assessment and the E5 compliance-utilization summary. This role exists **only in the Security & Compliance role store**, not Exchange Online's, so the setup script grants it through a Security & Compliance PowerShell (`Connect-IPPSSession`) session: it ensures the app has a service principal in that store, then creates a role group (`M365-LOA Retention Readers`) carrying the role with the app as a member. **Existing app registrations must re-run the setup script to add this role.** Like the Exchange roles, this needs **no OAuth re-consent** — it is an RBAC role-group assignment, and the re-run stays idempotent (an already-granted role group is left in place, only a missing one is created). Without it, the retention fetch fails, retention reads as permanently unmeasured, and the retention-dependent assessments simply keep their existing hedged "could not be measured" wording — no scenario is skipped |
 
@@ -206,6 +206,8 @@ CLI override.
 | `-InactiveSignInDays` | 30 | Days without sign-in to flag as dormant (1-365) |
 | `-SignInMaxConcurrency` | 4 | Simultaneous non-interactive sign-in log queries (1-8). 1 runs them one at a time; only lower this if a tenant starts returning throttling errors on that endpoint. Raising it does not help -- Microsoft's published rate limit for this data, not the number of queries in flight, sets the ceiling |
 | `-SkipEXO` | Off | Run without Exchange Online (skips mailbox type/litigation hold/MDO) |
+| `-SkipArchiveSize` | Off | Skip the bounded Exchange Online archive-size collection stage. Existing or unknown archives remain blank and marked unmeasured; independently proven absence remains unmarked |
+| `-MaxArchiveMailboxes` | 2000 | Positive cap on the number of archive mailboxes selected for measurement. If the selected population exceeds the cap, the whole archive-size stage is skipped before mailbox statistics calls |
 | `-SkipCompliance` | Value of `-SkipEXO` | Skip Security & Compliance posture collection (DLP, sensitivity labels, retention) |
 | `-VerboseLog` | Off | Enable DEBUG-level logging for per-user/per-scenario tracing |
 | `-NoHeatmap` | Off | Skip automatic heatmap HTML generation after CSV export |
@@ -221,7 +223,7 @@ failing does not stop the audit or the others:
 
 | # | File | Description |
 |---|------|-------------|
-| 1 | **M365_LicenseOptimization_{ts}.csv** | Main per-user report: usage data, platform flags, intensity scores, capability levels, cost, assessment text, pre-computed `Estimated Annual Savings (EUR)` and `Estimated Compliance Cost (EUR)` columns |
+| 1 | **M365_LicenseOptimization_{ts}.csv** | Main per-user report: usage data, platform flags, intensity scores, capability levels, cost, assessment text, pre-computed `Estimated Annual Savings (EUR)` and `Estimated Compliance Cost (EUR)` columns, plus the unconditional `Archive Size (MB)` field after `Guest Invitation` |
 | 2 | **M365_ServicePlanDetail_{ts}.csv** | Granular SKU and service plan breakdown per user with provisioning status |
 | 3 | **M365_SkuInventory_{ts}.csv** | Tenant-level license inventory with friendly names, consumed/available counts, pricing, subscription status, and expiry dates |
 | 4 | **M365_OptimizationSummary_{ts}.txt** | Human-readable summary: executive summary with tiered savings model, cost analysis, assessment distribution, Copilot reclaim pipeline breakdown, data collection warnings, manual audit checklist (from LOA rule pack) |
@@ -390,7 +392,7 @@ tools/
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
   Measure-AssessmentText.ps1             # Read-only measurement of assessment card length against the dashboards' sentence budget
-tests/                                   # 36 Pester test files, 7,777 passing tests
+tests/                                   # 37 Pester test files, 7,835 tests (7,834 passing, 1 skipped)
   js/                                    # Node test suite for the two docx generators, 184 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
@@ -468,6 +470,41 @@ CHANGELOG.md                             # Full version history (newest first)
 Current: **v0.9.225** -- latest change below; the full history (230 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
+### Unreleased -- bounded archive-size collection
+
+- **The per-user CSV now includes `Archive Size (MB)` after `Guest Invitation`.** The
+  field is always present. A measured zero is written as numeric `0`; an unread size is
+  blank and the row carries `ArchiveSize` in `Missing Data Sources`. A verified absence of
+  an archive remains blank without that marker.
+- **Archive sizes are collected in a bounded, serial Exchange Online stage.** The stage
+  first checks the organization auto-expansion setting, then publishes and retains a
+  measurement only when the tenant and the individual mailbox both report that
+  auto-expansion is disabled. Organization-wide true, unknown, or failed preflight results
+  make every selected archive unmeasured and issue no statistics requests. With organization
+  false, a hybrid archive whose mailbox-level state is unknown also skips its unpublishable
+  request; other unknown mailbox states may be read but remain withheld. Readings already
+  obtained are retained if a later mailbox call fails and leaves the stage incomplete; only
+  unread sizes remain blank. A proven per-user absence remains proven when the size stage is
+  skipped, capped, interrupted, or unable to read the organization setting.
+- **The stage can be controlled with `-SkipArchiveSize` and `-MaxArchiveMailboxes`.**
+  The switch is off by default. The default population cap is 2,000 and is validated as
+  a positive integer; when the selected population exceeds it, the whole stage is skipped
+  before mailbox statistics calls. The serial calls show progress and have a bounded
+  operational cost.
+- **This is collector-only evidence.** It does not change scenario decisions, quoted card
+  figures, savings, dashboards, or remediation packages. The collection reuses the existing
+  Exchange Online app-only connection; no role-assignment or consent code changes. Archive
+  sizes remain unavailable if that connection cannot read `Get-OrganizationConfig`. A
+  connected-session role lookup confirms that `Get-OrganizationConfig` is present in
+  **View-Only Configuration** (alongside `Organization Configuration`, `Mail Recipients`,
+  `O365SupportViewConfig`, and `Mail Tips`). This confirms the role mapping only; a
+  successful app-only call and the two-shape statistics smoke test remain deferred.
+- **Verified at full-suite scale.** PowerShell 7.6.4 discovered 7,835 tests across 37 files:
+  7,834 passed, 0 failed, 1 skipped, and 0 containers failed in `00:07:09.0702687`.
+  The only skip is the opt-in Word refresh path (`LOA_TEST_WORD=1`); all 143 tracked
+  source/test/catalogue file hashes remained unchanged. The reproducibility environment
+  used Node 24.14.0 with `docx` 9.6.1.
+
 ### v0.9.225 -- Incomplete Exchange pricing stays reviewable instead of inventing savings
 
 - **Exchange downgrade paths now guard incomplete and uneconomic prices.** Plan 2 to Plan 1
@@ -487,7 +524,6 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
   The tracked 33,128-seat stock-price sweep passed with zero scenario errors: the legacy-protocol
   assessment appeared on 2,280 seats, and all 10 changed seats moved lower, reducing the modeled
   total by EUR 277.20 per year; no seat moved higher.
-
 ### v0.9.224 -- Three price and coverage corrections: a missing price is no longer free, an active archive no longer books a removal, and two equivalent security add-ons no longer remove each other
 
 - **A license whose price is absent from the price list is no longer treated as free.** The

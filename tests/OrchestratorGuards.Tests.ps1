@@ -9,12 +9,52 @@
 
 BeforeAll {
     $script:orchestratorSource = Get-Content "$PSScriptRoot\..\M365-LOA-v08.ps1" -Raw
+    $parseTokens = $null
+    $parseErrors = $null
+    $script:orchestratorAst = [System.Management.Automation.Language.Parser]::ParseInput(
+        $script:orchestratorSource, [ref]$parseTokens, [ref]$parseErrors)
+    $parseErrors | Should -BeNullOrEmpty
     # D4 task: a couple of source-pin Describe blocks below assert module-level fixes
     # (ComplianceCollection.psm1 / EntraCollection.psm1) that are adjacent to the
     # orchestrator's own privacy/session-cleanup guards but live in their own files --
     # kept here rather than in per-module test files per this task's constrained file list.
     $script:complianceCollectionSource = Get-Content "$PSScriptRoot\..\modules\ComplianceCollection.psm1" -Raw
     $script:entraCollectionSource = Get-Content "$PSScriptRoot\..\modules\EntraCollection.psm1" -Raw
+}
+
+Describe 'Orchestrator archive-size collection controls' {
+    BeforeAll {
+        $script:archiveSkipParam = $script:orchestratorAst.ParamBlock.Parameters |
+            Where-Object { $_.Name.VariablePath.UserPath -eq 'SkipArchiveSize' }
+        $script:archiveMaxParam = $script:orchestratorAst.ParamBlock.Parameters |
+            Where-Object { $_.Name.VariablePath.UserPath -eq 'MaxArchiveMailboxes' }
+        $script:inventoryCalls = @($script:orchestratorAst.FindAll({
+            param($node)
+            $node -is [System.Management.Automation.Language.CommandAst] -and
+                $node.GetCommandName() -eq 'Get-TenantSkuInventory'
+        }, $true))
+    }
+
+    It 'declares the skip switch and a positive mailbox cap defaulting to 2000' {
+        $script:archiveSkipParam | Should -Not -BeNullOrEmpty
+        $script:archiveSkipParam.StaticType | Should -Be ([System.Management.Automation.SwitchParameter])
+        $script:archiveMaxParam | Should -Not -BeNullOrEmpty
+        $script:archiveMaxParam.StaticType | Should -Be ([int])
+        $script:archiveMaxParam.DefaultValue.SafeGetValue() | Should -Be 2000
+        $range = $script:archiveMaxParam.Attributes |
+            Where-Object { $_.TypeName.FullName -eq 'ValidateRange' }
+        $range | Should -Not -BeNullOrEmpty
+        $range.PositionalArguments[0].SafeGetValue() | Should -Be 1
+        $range.PositionalArguments[1].SafeGetValue() | Should -Be 2147483647
+    }
+
+    It 'passes report lookups and both controls to the single tenant inventory call' {
+        $script:inventoryCalls.Count | Should -Be 1
+        $callText = $script:inventoryCalls[0].Extent.Text
+        $callText | Should -Match '-Lookups\s+\$Lookups'
+        $callText | Should -Match '-SkipArchiveSize:\$SkipArchiveSize'
+        $callText | Should -Match '-MaxArchiveMailboxes\s+\$MaxArchiveMailboxes'
+    }
 }
 
 Describe 'M365-LOA-v08.ps1 empty-tenant guard (Stage 4, source-shape assertions)' {
@@ -801,6 +841,10 @@ Describe 'M365-LOA-v08.ps1 stale-[UserContext]-class probe stays in step with th
         # aborts the whole audit -- the abort the probe exists to pre-empt.
         $script:probeList | Should -Contain 'IsB2BInvitedGuest'
         $script:probeList | Should -Contain 'ExternalUserState'
+    }
+
+    It 'Includes the archive-size evidence field' {
+        $script:probeList | Should -Contain 'ArchiveSizeMB'
     }
 }
 

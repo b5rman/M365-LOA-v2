@@ -70,13 +70,14 @@ BeforeAll {
 
 Describe 'Build-UserRow' {
     Context 'Column contract' {
-        It 'Returns PSCustomObject with 105 properties' {
+        It 'Returns PSCustomObject with 106 properties' {
             # 103 -> 104 in spec D item D3: column 104 'Power BI Entitlement'.
             # 104 -> 105 on 2026-09-07: column 105 'Guest Invitation'.
+            # 105 -> 106: column 106 'Archive Size (MB)'.
             $ctx = New-MinimalUserContext
             $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
             $propCount = ($row.PSObject.Properties | Measure-Object).Count
-            $propCount | Should -Be 105
+            $propCount | Should -Be 106
         }
 
         It 'Emits a Mailbox Location column so the hybrid population is visible in the report' {
@@ -180,8 +181,35 @@ Describe 'Build-UserRow' {
             [array]::IndexOf($names, 'Power BI Entitlement')   | Should -Be ($base + 5)
             # Column 105 (2026-09-07) appends after that.
             [array]::IndexOf($names, 'Guest Invitation')       | Should -Be ($base + 6)
-            # And they are the LAST six, so this stays an append rather than an insert.
-            $names.Count | Should -Be ($base + 7)
+            [array]::IndexOf($names, 'Archive Size (MB)')       | Should -Be ($base + 7)
+            # And they are the LAST seven, so this stays an append rather than an insert.
+            $names.Count | Should -Be ($base + 8)
+        }
+
+        It 'emits Archive Size after Guest Invitation for a trimmed context that lacks the property' {
+            $source = New-MinimalUserContext
+            $trimmed = [ordered]@{}
+            foreach ($property in $source.PSObject.Properties) {
+                if ($property.Name -ne 'ArchiveSizeMB') { $trimmed[$property.Name] = $property.Value }
+            }
+            $trimmedContext = [pscustomobject]$trimmed
+            $trimmedContext.PSObject.Properties.Name | Should -Not -Contain 'ArchiveSizeMB'
+
+            $row = Build-UserRow -Context $trimmedContext -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+
+            $names = $row.PSObject.Properties.Name
+            [array]::IndexOf($names, 'Archive Size (MB)') | Should -Be ([array]::IndexOf($names, 'Guest Invitation') + 1)
+            $row.'Archive Size (MB)' | Should -BeNullOrEmpty
+        }
+
+        It 'preserves known archive sizes on rows, including measured zero' {
+            foreach ($value in @([decimal]0, [decimal]12.5)) {
+                $ctx = New-MinimalUserContext
+                $ctx.ArchiveSizeMB = $value
+                $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+                $row.'Archive Size (MB)' | Should -BeOfType ([decimal])
+                $row.'Archive Size (MB)' | Should -Be $value
+            }
         }
 
         It 'Emits the Guest Invitation column unconditionally: B2B invited / Internal on a guest, blank on a member' {
@@ -745,16 +773,36 @@ Describe 'Export-LicenseOptimizationCsv' {
         @($bytes[0], $bytes[1], $bytes[2]) | Should -Be @(0xEF, 0xBB, 0xBF)
     }
 
-    It 'Header row has 105 columns' {
+    It 'Header row has 106 columns' {
         # 103 -> 104 in spec D item D3: column 104 'Power BI Entitlement'.
         # 104 -> 105 on 2026-09-07: column 105 'Guest Invitation'.
+        # 105 -> 106: column 106 'Archive Size (MB)'.
         $outFolder = Join-Path $TestDrive 'header-test'
         $path = Export-LicenseOptimizationCsv -Rows @($script:testRow) -OutputFolder $outFolder -Timestamp '20260329_120002'
         $firstLine = [System.IO.File]::ReadAllLines($path)[0]
         # Count quoted column headers
         $columnCount = ($firstLine -split '","').Count
-        $columnCount | Should -Be 105
-        $firstLine | Should -Match '"Guest Invitation"$' -Because 'column 105 is the last header'
+        $columnCount | Should -Be 106
+        $firstLine | Should -Match '"Archive Size \(MB\)"$' -Because 'column 106 is the last header even when row zero is unknown'
+    }
+
+    It 'round-trips known archive values after an unknown row zero' {
+        $unknown = New-MinimalUserContext
+        $zero = New-MinimalUserContext -UPN 'zero@contoso.com'
+        $zero.ArchiveSizeMB = [decimal]0
+        $fraction = New-MinimalUserContext -UPN 'fraction@contoso.com'
+        $fraction.ArchiveSizeMB = [decimal]12.5
+        $rows = @($unknown, $zero, $fraction) | ForEach-Object {
+            Build-UserRow -Context $_ -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+        }
+        $outFolder = Join-Path $TestDrive 'archive-size-roundtrip'
+        $path = Export-LicenseOptimizationCsv -Rows $rows -OutputFolder $outFolder -Timestamp '20260329_120004'
+
+        $csv = @(Import-Csv $path)
+        $csv[0].PSObject.Properties.Name | Should -Contain 'Archive Size (MB)'
+        $csv[0].'Archive Size (MB)' | Should -BeExactly ''
+        $csv[1].'Archive Size (MB)' | Should -BeExactly '0'
+        $csv[2].'Archive Size (MB)' | Should -BeExactly '12.5'
     }
 
     It 'Returns null for empty rows' {

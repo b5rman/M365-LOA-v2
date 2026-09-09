@@ -3713,6 +3713,21 @@ Describe 'Executive summary CSV amounts are rounded, not binary floats' {
 }
 
 Describe 'DATA QUALITY missing-sources count excludes expected unlicensed gaps' {
+    It 'excludes only a trimmed exact ArchiveSize marker from licensed missing-source rows' {
+        $rows = @(
+            (New-MockUserRow -UPN 'archive-only@c.com' -Licenses 'SPE_E3' -AnnualCost 96 -MissingSources 'ArchiveSize' -Category 'Dormant')
+            (New-MockUserRow -UPN 'archive-whitespace@c.com' -Licenses 'SPE_E3' -AnnualCost 96 -MissingSources '  ArchiveSize  ' -Category 'Dormant')
+            (New-MockUserRow -UPN 'mixed@c.com' -Licenses 'SPE_E3' -AnnualCost 96 -MissingSources 'OneDriveUsage; ArchiveSize' -Category 'Dormant')
+            (New-MockUserRow -UPN 'similar@c.com' -Licenses 'SPE_E3' -AnnualCost 96 -MissingSources 'ArchiveSizePending' -Category 'Dormant')
+            (New-MockUserRow -UPN 'case-variant@c.com' -Licenses 'SPE_E3' -AnnualCost 96 -MissingSources 'archivesize' -Category 'Dormant')
+        )
+        $txt = Get-Content (Export-OptimizationSummaryText -UserRows $rows `
+            -SummaryRows (Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}) `
+            -OutputFolder $TestDrive -Timestamp 'DQ-ARCHIVE-SIZE') -Raw
+
+        $txt | Should -Match 'Users with missing sources\s*:\s*3 <- per-user report rows absent'
+    }
+
     It 'unlicensed users with no usage-report row are not counted as a collection failure' {
         $rows = @(
             (New-MockUserRow -UPN 'u1@c.com' -Licenses '[UNLICENSED]' -MissingSources 'ActiveUserDetail; EmailActivity' -Category 'Unlicensed')

@@ -1560,7 +1560,10 @@ function Export-OptimizationSummaryText {
     # count. The suffix that claimed a fetch failure is gone: a missing per-user
     # row is not the same as a report that did not download.
     $missingSourceUsers  = @($UserRows | Where-Object {
-        $_.'Missing Data Sources' -and $_.'Missing Data Sources' -ne '' -and
+        $missingSources = @([string]$_.'Missing Data Sources' -split ';' |
+            ForEach-Object { $_.Trim() } |
+            Where-Object { $_ -and $_ -cne 'ArchiveSize' })
+        $missingSources.Count -gt 0 -and
         $_.'Assigned Licenses' -ne '[UNLICENSED]' -and
         $_.'Assigned Licenses' -ne '[NOT IN DIRECTORY]'
     }).Count

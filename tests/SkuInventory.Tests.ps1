@@ -175,6 +175,420 @@ Describe 'Add-SubscriptionToLifecycleMap (subscription lifecycle aggregation)' {
     }
 }
 
+Describe 'Archive used-size parsing and bounded evidence collection' {
+    InModuleScope SkuInventory {
+        BeforeAll {
+            # Exchange creates some of these commands dynamically after connection. Define
+            # complete local command boundaries so Pester can replace the external calls.
+            function Get-OrganizationConfig { param($ErrorAction) }
+            function Get-EXOMailboxStatistics { param($Identity, [switch]$Archive, $ErrorAction) }
+            function Disconnect-ExchangeOnline { param([switch]$Confirm, $ErrorAction) }
+            function Connect-ExchangeOnline {
+                param($AppId, $CertificateThumbprint, $Organization, [switch]$ShowBanner)
+            }
+            function Get-MgOrganization { }
+
+            function Invoke-TestArchiveSizeCollection {
+                param(
+                    [hashtable]$Lookups = @{},
+                    [hashtable]$ArchiveStatus = @{},
+                    [hashtable]$RecipientArchiveStatus = @{},
+                    [hashtable]$CrossPremisesArchive = @{},
+                    [hashtable]$RecipientType = @{},
+                    [hashtable]$AutoExpandingKnown = @{},
+                    [bool]$ExoConnected = $true,
+                    [switch]$SkipArchiveSize,
+                    [int]$MaxArchiveMailboxes = 2000
+                )
+                Invoke-LoaArchiveSizeCollection -Lookups $Lookups `
+                    -LkpArchiveStatus $ArchiveStatus `
+                    -LkpRecipientArchiveStatus $RecipientArchiveStatus `
+                    -LkpCrossPremisesArchive $CrossPremisesArchive `
+                    -LkpRecipientType $RecipientType `
+                    -LkpAutoExpandingArchiveKnown $AutoExpandingKnown `
+                    -ExoConnected:$ExoConnected -SkipArchiveSize:$SkipArchiveSize `
+                    -MaxArchiveMailboxes $MaxArchiveMailboxes `
+                    -ClientId 'client-id' -CertificateThumbprint 'thumbprint' `
+                    -OrgDomain 'tenant.onmicrosoft.com'
+            }
+        }
+
+        BeforeEach {
+            $script:archiveStatCalls = [System.Collections.Generic.List[string]]::new()
+            Mock Get-OrganizationConfig { [pscustomobject]@{ AutoExpandingArchiveEnabled = $false } }
+            Mock Get-EXOMailboxStatistics {
+                param($Identity)
+                $script:archiveStatCalls.Add($Identity)
+                [pscustomobject]@{ TotalItemSize = '1 MB (1,048,576 bytes)' }
+            }
+            Mock Disconnect-ExchangeOnline { }
+            Mock Connect-ExchangeOnline { }
+            Mock Get-MgOrganization { }
+            Mock Write-Progress { }
+            Mock Write-Log { }
+        }
+
+        It 'parses invariant byte counts first and supported leading units without rounding sub-MB values to zero' {
+            $cases = @(
+                @{ Raw = '1.5 GB (1,610,612,736 bytes)'; Want = [decimal]1536 },
+                @{ Raw = '512 MB (536,870,912 bytes)'; Want = [decimal]512 },
+                @{ Raw = '1,048,576 bytes'; Want = [decimal]1 },
+                @{ Raw = '1.5 GB'; Want = [decimal]1536 },
+                @{ Raw = '1,024 MB'; Want = [decimal]1024 },
+                @{ Raw = '512 KB'; Want = [decimal]0.5 },
+                @{ Raw = '1 B'; Want = ([decimal]1 / [decimal]1MB) },
+                @{ Raw = '0 bytes'; Want = [decimal]0 }
+            )
+            foreach ($case in $cases) {
+                (ConvertTo-LoaArchiveSizeMB $case.Raw) | Should -Be $case.Want -Because $case.Raw
+            }
+        }
+
+        It 'rejects null, malformed, negative, non-finite, overflow, and malformed authoritative parentheses' {
+            $invalid = @(
+                $null, '', 'garbage', '-1 GB', 'NaN GB', 'Infinity TB',
+                '999999999999999999999999999999999999 TB',
+                '1 GB (-1 bytes)', '-1 GB (1,073,741,824 bytes)',
+                '1 GB (1,00 bytes)', '1 GB (no bytes)',
+                '1 GB (1,073,741,824 bytes', '1 GB 1,073,741,824 bytes)'
+            )
+            foreach ($raw in $invalid) {
+                (ConvertTo-LoaArchiveSizeMB $raw) | Should -BeNullOrEmpty -Because "$raw must not become a trusted total"
+            }
+        }
+
+        It 'unwraps only an explicit Value property instead of stringifying arbitrary objects' {
+            $wrapper = [pscustomobject]@{ Value = '2 GB (2,147,483,648 bytes)' }
+            $arbitrary = [pscustomobject]@{ Text = '2 GB (2,147,483,648 bytes)' }
+            (ConvertTo-LoaArchiveSizeMB $wrapper) | Should -Be ([decimal]2048)
+            (ConvertTo-LoaArchiveSizeMB $arbitrary) | Should -BeNullOrEmpty
+        }
+
+        It 'accepts only explicit parseable booleans as mailbox-level auto-expansion provenance' {
+            (ConvertTo-LoaNullableBoolean $true) | Should -BeTrue
+            (ConvertTo-LoaNullableBoolean ' false ') | Should -BeFalse
+            (ConvertTo-LoaNullableBoolean $null) | Should -BeNullOrEmpty
+            (ConvertTo-LoaNullableBoolean 'unknown') | Should -BeNullOrEmpty
+            (ConvertTo-LoaNullableBoolean 1) | Should -BeNullOrEmpty
+        }
+
+        It 'builds a trimmed case-insensitive sorted union and preserves conflicting positive signals' {
+            $lookups = @{ Mailbox = @{
+                ' graph@EXAMPLE.com ' = [pscustomobject]@{ 'User Principal Name' = 'graph@example.com'; 'Has Archive' = 'Yes' }
+                'negative@example.com' = [pscustomobject]@{ 'User Principal Name' = 'negative@example.com'; 'Has Archive' = 'No' }
+                'conflict@example.com' = [pscustomobject]@{ 'User Principal Name' = 'conflict@example.com'; 'Has Archive' = 'True' }
+            } }
+            $result = Invoke-TestArchiveSizeCollection -Lookups $lookups `
+                -ArchiveStatus @{ ' Alpha@Example.com ' = 'Active'; 'negative@example.com' = 'None' } `
+                -RecipientArchiveStatus @{ 'ALPHA@example.com' = 'None'; ' beta@example.com ' = 'Active'; 'conflict@example.com' = 'None' } `
+                -CrossPremisesArchive @{ ' Gamma@Example.com ' = $true; 'negative@example.com' = $false } `
+                -AutoExpandingKnown @{ 'alpha@example.com' = $false; 'beta@example.com' = $false; 'conflict@example.com' = $false; 'gamma@example.com' = $false; 'graph@example.com' = $false }
+
+            @($script:archiveStatCalls) | Should -Be @(
+                'alpha@example.com', 'beta@example.com', 'conflict@example.com',
+                'gamma@example.com', 'graph@example.com'
+            )
+            @($result.LkpArchiveSizeMB.Keys | Sort-Object) | Should -Be @(
+                'alpha@example.com', 'beta@example.com', 'conflict@example.com',
+                'gamma@example.com', 'graph@example.com'
+            )
+            $result.ArchiveSizeLoaded | Should -BeTrue
+            $result.ArchiveSizeUnreadCount | Should -Be 0
+            Should -Invoke Get-OrganizationConfig -Times 1
+            Should -Invoke Get-EXOMailboxStatistics -Times 5 -ParameterFilter { $Archive }
+            Should -Invoke Write-Progress -Times 1 -ParameterFilter { $Completed }
+        }
+
+        It 'suppresses known auto-expanding totals and attempts but withholds unknown-provenance totals' {
+            $result = Invoke-TestArchiveSizeCollection `
+                -ArchiveStatus @{ 'false@example.com' = 'Active'; 'true@example.com' = 'Active'; 'unknown@example.com' = 'Active' } `
+                -AutoExpandingKnown @{ 'false@example.com' = $false; 'true@example.com' = $true }
+
+            @($script:archiveStatCalls) | Should -Be @('false@example.com', 'unknown@example.com')
+            $result.LkpArchiveSizeMB.Count | Should -Be 1
+            $result.LkpArchiveSizeMB['false@example.com'] | Should -Be ([decimal]1)
+            $result.LkpArchiveSizeMB.ContainsKey('unknown@example.com') | Should -BeFalse
+            $result.ArchiveSizeUnreadCount | Should -Be 2
+            $result.ArchiveSizeLoaded | Should -BeTrue
+        }
+
+        It 'keeps a hybrid MailUser selected and unread without a futile request when mailbox provenance is unknown' {
+            $result = Invoke-TestArchiveSizeCollection `
+                -RecipientArchiveStatus @{ 'hybrid@example.com' = 'Active' } `
+                -CrossPremisesArchive @{ 'hybrid@example.com' = $true } `
+                -RecipientType @{ 'hybrid@example.com' = 'MailUser' }
+
+            @($script:archiveStatCalls) | Should -Be @()
+            $result.LkpArchiveSizeMB.ContainsKey('hybrid@example.com') | Should -BeFalse
+            $result.ArchiveSizeUnreadCount | Should -Be 1
+            $result.ArchiveSizeLoaded | Should -BeTrue
+            Should -Invoke Get-EXOMailboxStatistics -Times 0
+        }
+
+        It 'retains the same hybrid reading when explicit mailbox false evidence is supplied' {
+            $result = Invoke-TestArchiveSizeCollection `
+                -RecipientArchiveStatus @{ 'hybrid@example.com' = 'Active' } `
+                -CrossPremisesArchive @{ 'hybrid@example.com' = $true } `
+                -RecipientType @{ 'hybrid@example.com' = 'MailUser' } `
+                -AutoExpandingKnown @{ 'hybrid@example.com' = $false }
+
+            $result.LkpArchiveSizeMB['hybrid@example.com'] | Should -Be ([decimal]1)
+            $result.ArchiveSizeUnreadCount | Should -Be 0
+            @($script:archiveStatCalls) | Should -Be @('hybrid@example.com')
+            Should -Invoke Get-EXOMailboxStatistics -Times 1 -ParameterFilter { $Identity -eq 'hybrid@example.com' -and $Archive }
+        }
+
+        It 'treats organization-wide auto-expansion as a completed intentional exclusion' {
+            Mock Get-OrganizationConfig { [pscustomobject]@{ AutoExpandingArchiveEnabled = $true } }
+            $result = Invoke-TestArchiveSizeCollection -ArchiveStatus @{ 'a@example.com' = 'Active' } -AutoExpandingKnown @{ 'a@example.com' = $false }
+
+            $result.ArchiveSizeLoaded | Should -BeTrue
+            $result.ArchiveSizeUnreadCount | Should -Be 1
+            $result.LkpArchiveSizeMB.Count | Should -Be 0
+            Should -Invoke Get-EXOMailboxStatistics -Times 0
+        }
+
+        It 'marks an unknown organization value incomplete and makes no statistics request' {
+            Mock Get-OrganizationConfig { [pscustomobject]@{ AutoExpandingArchiveEnabled = $null } }
+            $result = Invoke-TestArchiveSizeCollection -ArchiveStatus @{ 'a@example.com' = 'Active' } -AutoExpandingKnown @{ 'a@example.com' = $false }
+
+            $result.ArchiveSizeLoaded | Should -BeFalse
+            $result.ArchiveSizeUnreadCount | Should -Be 1
+            Should -Invoke Get-EXOMailboxStatistics -Times 0
+        }
+
+        It 'marks an organization query failure incomplete and makes no statistics request' {
+            Mock Get-OrganizationConfig { throw 'organization unavailable' }
+            $result = Invoke-TestArchiveSizeCollection -ArchiveStatus @{ 'a@example.com' = 'Active' } -AutoExpandingKnown @{ 'a@example.com' = $false }
+
+            $result.ArchiveSizeLoaded | Should -BeFalse
+            $result.ArchiveSizeUnreadCount | Should -Be 1
+            Should -Invoke Get-EXOMailboxStatistics -Times 0
+        }
+
+        It 'makes no organization or statistics call for skip, disconnected EXO, over-cap, or zero population' -TestCases @(
+            @{ Name = 'skip'; Archive = @{ 'a@example.com' = 'Active' }; Exo = $true; Skip = $true; Max = 2000; WantLoaded = $false; WantUnread = 1 },
+            @{ Name = 'no EXO'; Archive = @{ 'a@example.com' = 'Active' }; Exo = $false; Skip = $false; Max = 2000; WantLoaded = $false; WantUnread = 1 },
+            @{ Name = 'over cap'; Archive = @{ 'a@example.com' = 'Active'; 'b@example.com' = 'Active' }; Exo = $true; Skip = $false; Max = 1; WantLoaded = $false; WantUnread = 2 },
+            @{ Name = 'zero population'; Archive = @{}; Exo = $true; Skip = $false; Max = 2000; WantLoaded = $true; WantUnread = 0 }
+        ) {
+            param($Name, $Archive, $Exo, $Skip, $Max, $WantLoaded, $WantUnread)
+            $result = Invoke-TestArchiveSizeCollection -ArchiveStatus $Archive -ExoConnected:$Exo -SkipArchiveSize:$Skip -MaxArchiveMailboxes $Max
+
+            $result.ArchiveSizeLoaded | Should -Be $WantLoaded -Because $Name
+            $result.ArchiveSizeUnreadCount | Should -Be $WantUnread -Because $Name
+            Should -Invoke Get-OrganizationConfig -Times 0
+            Should -Invoke Get-EXOMailboxStatistics -Times 0
+        }
+
+        It 'processes a population exactly at the cap' {
+            $result = Invoke-TestArchiveSizeCollection `
+                -ArchiveStatus @{ 'a@example.com' = 'Active'; 'b@example.com' = 'Active' } `
+                -AutoExpandingKnown @{ 'a@example.com' = $false; 'b@example.com' = $false } `
+                -MaxArchiveMailboxes 2
+            $result.ArchiveSizeLoaded | Should -BeTrue
+            $result.LkpArchiveSizeMB.Count | Should -Be 2
+        }
+
+        It 'uses a retained exact zero to interrupt two nine-failure streaks' {
+            Mock Get-EXOMailboxStatistics {
+                param($Identity)
+                $script:archiveStatCalls.Add($Identity)
+                if ($Identity -eq '10-zero@example.com') {
+                    return [pscustomobject]@{ TotalItemSize = '0 bytes' }
+                }
+                throw "failed $Identity"
+            }
+            $archive = @{}; $known = @{}
+            foreach ($i in 1..19) {
+                $label = if ($i -eq 10) { 'zero' } else { 'bad' }
+                $upn = ('{0:d2}-{1}@example.com' -f $i, $label)
+                $archive[$upn] = 'Active'; $known[$upn] = $false
+            }
+            $result = Invoke-TestArchiveSizeCollection -ArchiveStatus $archive -AutoExpandingKnown $known
+
+            $script:archiveStatCalls.Count | Should -Be 19
+            $result.LkpArchiveSizeMB.Count | Should -Be 1
+            $result.LkpArchiveSizeMB.ContainsKey('10-zero@example.com') | Should -BeTrue
+            $result.LkpArchiveSizeMB['10-zero@example.com'] | Should -Be ([decimal]0)
+            $result.ArchiveSizeUnreadCount | Should -Be 18
+            $result.ArchiveSizeLoaded | Should -BeTrue
+        }
+
+        It 'resets the failure breaker after a parsed reading even when provenance withholds publication' {
+            Mock Get-EXOMailboxStatistics {
+                param($Identity)
+                $script:archiveStatCalls.Add($Identity)
+                if ($Identity -eq '10-unknown@example.com') {
+                    return [pscustomobject]@{ TotalItemSize = '1 MB (1,048,576 bytes)' }
+                }
+                throw "failed $Identity"
+            }
+            $archive = @{}; $known = @{}
+            foreach ($i in 1..11) {
+                $label = if ($i -eq 10) { 'unknown' } else { 'bad' }
+                $upn = ('{0:d2}-{1}@example.com' -f $i, $label)
+                $archive[$upn] = 'Active'
+                if ($i -ne 10) { $known[$upn] = $false }
+            }
+            $result = Invoke-TestArchiveSizeCollection -ArchiveStatus $archive -AutoExpandingKnown $known
+
+            $script:archiveStatCalls.Count | Should -Be 11 -Because 'the parsed-but-withheld reading resets nine failures before the final failure'
+            $result.LkpArchiveSizeMB.Count | Should -Be 0
+            $result.ArchiveSizeUnreadCount | Should -Be 11
+            $result.ArchiveSizeLoaded | Should -BeTrue
+        }
+
+        It 'aborts at exactly ten consecutive unsuccessful readings and retains earlier successes' {
+            Mock Get-EXOMailboxStatistics {
+                param($Identity)
+                $script:archiveStatCalls.Add($Identity)
+                if ($Identity -eq '00-good@example.com') {
+                    return [pscustomobject]@{ TotalItemSize = '2 MB (2,097,152 bytes)' }
+                }
+                if ($Identity -eq '05-bad@example.com') {
+                    return [pscustomobject]@{ TotalItemSize = 'malformed' }
+                }
+                throw "failed $Identity"
+            }
+            $archive = @{ '00-good@example.com' = 'Active' }
+            $known = @{ '00-good@example.com' = $false }
+            foreach ($i in 1..11) {
+                $upn = ('{0:d2}-bad@example.com' -f $i)
+                $archive[$upn] = 'Active'; $known[$upn] = $false
+            }
+            $result = Invoke-TestArchiveSizeCollection -ArchiveStatus $archive -AutoExpandingKnown $known
+
+            $script:archiveStatCalls.Count | Should -Be 11 -Because 'one success plus ten consecutive failures are attempted; the final tail is untouched'
+            $result.LkpArchiveSizeMB['00-good@example.com'] | Should -Be ([decimal]2)
+            $result.ArchiveSizeUnreadCount | Should -Be 11
+            $result.ArchiveSizeLoaded | Should -BeFalse
+            Should -Invoke Write-Log -Times 1 -ParameterFilter { $Level -eq 'WARN' -and $Message -match '10 consecutive' -and $Message -match 'failed 10-bad@example.com' }
+        }
+
+        It 'retains prior successful readings when a later stage exception marks collection incomplete' {
+            Mock Write-Progress {
+                param([switch]$Completed)
+                if (-not $Completed) { throw 'progress host unavailable' }
+            }
+            $result = Invoke-TestArchiveSizeCollection `
+                -ArchiveStatus @{ 'a@example.com' = 'Active'; 'b@example.com' = 'Active' } `
+                -AutoExpandingKnown @{ 'a@example.com' = $false; 'b@example.com' = $false }
+
+            $result.LkpArchiveSizeMB['a@example.com'] | Should -Be ([decimal]1)
+            $result.LkpArchiveSizeMB.ContainsKey('b@example.com') | Should -BeFalse
+            $result.ArchiveSizeLoaded | Should -BeFalse
+            $result.ArchiveSizeUnreadCount | Should -Be 1
+        }
+
+        It 'retains a successful reading when final progress completion throws' {
+            Mock Write-Progress {
+                param([switch]$Completed)
+                if ($Completed) { throw 'progress completion unavailable' }
+            }
+            $result = Invoke-TestArchiveSizeCollection `
+                -ArchiveStatus @{ 'a@example.com' = 'Active' } `
+                -AutoExpandingKnown @{ 'a@example.com' = $false }
+
+            $result.LkpArchiveSizeMB['a@example.com'] | Should -Be ([decimal]1)
+            $result.ArchiveSizeUnreadCount | Should -Be 0
+            $result.ArchiveSizeLoaded | Should -BeFalse
+        }
+
+        It 'retains a successful reading when final summary telemetry throws' {
+            Mock Write-Log {
+                param($Message)
+                if ($Message -match '1 selected, 1 attempted, 1 read, 0 unread') {
+                    throw 'summary sink unavailable'
+                }
+            }
+            $result = Invoke-TestArchiveSizeCollection `
+                -ArchiveStatus @{ 'a@example.com' = 'Active' } `
+                -AutoExpandingKnown @{ 'a@example.com' = $false }
+
+            $result.LkpArchiveSizeMB['a@example.com'] | Should -Be ([decimal]1)
+            $result.ArchiveSizeUnreadCount | Should -Be 0
+            $result.ArchiveSizeLoaded | Should -BeFalse
+        }
+
+        It 'does not abort when a valid reading interrupts two nine-failure streaks' {
+            Mock Get-EXOMailboxStatistics {
+                param($Identity)
+                $script:archiveStatCalls.Add($Identity)
+                if ($Identity -eq '10-good@example.com') {
+                    return [pscustomobject]@{ TotalItemSize = '1 MB (1,048,576 bytes)' }
+                }
+                throw "failed $Identity"
+            }
+            $archive = @{}; $known = @{}
+            foreach ($i in 1..19) {
+                $upn = ('{0:d2}-{1}@example.com' -f $i, $(if ($i -eq 10) { 'good' } else { 'bad' }))
+                $archive[$upn] = 'Active'; $known[$upn] = $false
+            }
+            $result = Invoke-TestArchiveSizeCollection -ArchiveStatus $archive -AutoExpandingKnown $known
+
+            $script:archiveStatCalls.Count | Should -Be 19
+            $result.LkpArchiveSizeMB['10-good@example.com'] | Should -Be ([decimal]1)
+            $result.ArchiveSizeUnreadCount | Should -Be 18
+            $result.ArchiveSizeLoaded | Should -BeTrue
+        }
+
+        It 'uses its single reconnect allowance to retry the same mailbox after Unauthorized' {
+            $script:unauthorizedCalls = 0
+            Mock Get-EXOMailboxStatistics {
+                param($Identity)
+                $script:archiveStatCalls.Add($Identity)
+                $script:unauthorizedCalls++
+                if ($script:unauthorizedCalls -eq 1) { throw '401 Unauthorized' }
+                [pscustomobject]@{ TotalItemSize = '3 MB (3,145,728 bytes)' }
+            }
+            $result = Invoke-TestArchiveSizeCollection -ArchiveStatus @{ 'a@example.com' = 'Active' } -AutoExpandingKnown @{ 'a@example.com' = $false }
+
+            @($script:archiveStatCalls) | Should -Be @('a@example.com', 'a@example.com')
+            $result.LkpArchiveSizeMB['a@example.com'] | Should -Be ([decimal]3)
+            Should -Invoke Connect-ExchangeOnline -Times 1 -ParameterFilter {
+                $AppId -eq 'client-id' -and $CertificateThumbprint -eq 'thumbprint' -and $Organization -eq 'tenant.onmicrosoft.com'
+            }
+        }
+
+        It 'shares the reconnect allowance across organization preflight and mailbox readings' {
+            $script:orgCalls = 0
+            Mock Get-OrganizationConfig {
+                $script:orgCalls++
+                if ($script:orgCalls -eq 1) { throw 'Unauthorized' }
+                [pscustomobject]@{ AutoExpandingArchiveEnabled = $false }
+            }
+            Mock Get-EXOMailboxStatistics {
+                param($Identity)
+                $script:archiveStatCalls.Add($Identity)
+                throw '401 Unauthorized during statistics'
+            }
+            $result = Invoke-TestArchiveSizeCollection -ArchiveStatus @{ 'a@example.com' = 'Active' } -AutoExpandingKnown @{ 'a@example.com' = $false }
+
+            $script:orgCalls | Should -Be 2
+            @($script:archiveStatCalls) | Should -Be @('a@example.com')
+            $result.ArchiveSizeUnreadCount | Should -Be 1
+            Should -Invoke Connect-ExchangeOnline -Times 1
+        }
+
+        It 'keeps archive helpers private and exposes only the existing inventory command' {
+            @((Get-Module SkuInventory).ExportedCommands.Keys) | Should -Be @('Get-TenantSkuInventory')
+        }
+
+        It 'publishes the optional collection controls on the public inventory command' {
+            $command = Get-Command Get-TenantSkuInventory
+            $command.Parameters.Keys | Should -Contain 'Lookups'
+            $command.Parameters.Keys | Should -Contain 'SkipArchiveSize'
+            $command.Parameters.Keys | Should -Contain 'MaxArchiveMailboxes'
+            $range = @($command.Parameters['MaxArchiveMailboxes'].Attributes |
+                Where-Object { $_ -is [System.Management.Automation.ValidateRangeAttribute] })
+            $range.Count | Should -Be 1
+            $range[0].MinRange | Should -Be 1
+            $range[0].MaxRange | Should -Be 2147483647
+        }
+    }
+}
+
 # ============================================================
 # Batch 3 FIX 1 -- Cloud PC pagination hardening (source-shape assertions)
 # ============================================================
@@ -388,15 +802,45 @@ Describe 'Get-TenantSkuInventory recipient sweep (hybrid on-premises detection)'
         $script:rcptBlock | Should -Match '\$null -ne \$SkippedWarnings'
         $script:rcptBlock | Should -Match '\bbreak exoRcptRetry\b'
     }
-    It 'Exposes both contract keys on the return hashtable' {
+    It 'Exposes recipient sweep and archive-status evidence on the return hashtable' {
         $script:skuInvSrc | Should -Match 'LkpRecipientType\s*=\s*\$lkpRecipientType'
         $script:skuInvSrc | Should -Match 'RecipientSweepLoaded\s*=\s*\$recipientSweepLoaded'
+        $script:skuInvSrc | Should -Match 'LkpRecipientArchiveStatus\s*=\s*\$lkpRecipientArchiveStatus'
         $script:skuInvSrc | Should -Match 'LkpCrossPremisesArchive\s*=\s*\$lkpCrossPremisesArchive'
+    }
+    It 'Retains every populated recipient ArchiveStatus including None in its separate evidence map' {
+        $script:rcptBlock | Should -Match '\$lkpRecipientArchiveStatus\[\$rcpUpnLower\]\s*=\s*"\$\(\$rcp\.ArchiveStatus\)"\.Trim\(\)'
+        $script:rcptBlock | Should -Not -Match "LkpRecipientArchiveStatus[^\r\n]*-ne\s+'None'"
     }
     It 'Never reads a failed sweep as a successful one (the flag defaults to false)' {
         # Declaration must initialise to $false, so any early return or thrown path leaves
         # the run in the conservative state.
         $script:skuInvSrc | Should -Match '\$recipientSweepLoaded\s*=\s*\$false\s*[\r\n]'
+    }
+}
+
+Describe 'Get-TenantSkuInventory mailbox sweep completion and auto-expansion provenance' {
+    BeforeAll {
+        $script:skuInvEvidenceSrc = Get-Content "$PSScriptRoot\..\modules\SkuInventory.psm1" -Raw
+        $startIdx = $script:skuInvEvidenceSrc.IndexOf('_FetchMailboxTypes')
+        $endIdx = $script:skuInvEvidenceSrc.IndexOf('# -- [7b/12]')
+        $script:mailboxEvidenceBlock = if ($startIdx -ge 0 -and $endIdx -gt $startIdx) {
+            $script:skuInvEvidenceSrc.Substring($startIdx, $endIdx - $startIdx)
+        } else { '' }
+    }
+
+    It 'captures non-terminating mailbox errors without changing the command error action' {
+        $script:mailboxEvidenceBlock | Should -Not -BeNullOrEmpty
+        $getMailboxLine = [regex]::Match($script:mailboxEvidenceBlock, '(?m)^.*Get-EXOMailbox\s+-ResultSize.*$').Value
+        $getMailboxLine | Should -Match '-ErrorVariable\s+\+mailboxSweepErrors'
+        $getMailboxLine | Should -Not -Match '-ErrorAction'
+    }
+
+    It 'reports mailbox completion and explicit auto-expansion provenance separately' {
+        $script:mailboxEvidenceBlock | Should -Match '\$mailboxSweepLoaded\s*=\s*\$mailboxSweepAttemptCompleted'
+        $script:mailboxEvidenceBlock | Should -Match 'ConvertTo-LoaNullableBoolean\s+\$mbx\.AutoExpandingArchiveEnabled'
+        $script:skuInvEvidenceSrc | Should -Match 'MailboxSweepLoaded\s*=\s*\$mailboxSweepLoaded'
+        $script:skuInvEvidenceSrc | Should -Match 'LkpAutoExpandingArchiveKnown\s*=\s*\$lkpAutoExpandingArchiveKnown'
     }
 }
 

@@ -6,6 +6,41 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
+### Unreleased -- bounded archive-size collection
+
+- **The per-user CSV now includes `Archive Size (MB)` after `Guest Invitation`.** The
+  column is unconditional. A measured zero is numeric `0`; an unread size is blank and
+  carries `ArchiveSize` in `Missing Data Sources`. A verified absence remains blank without
+  that marker.
+- **Archive measurement is bounded and serial.** The collector performs an organization
+  auto-expansion preflight and publishes or retains a measurement only where both
+  organization-level and mailbox-level values report that auto-expansion is disabled.
+  Organization-wide true, unknown, or failed preflight results make every selected archive
+  unmeasured and issue no statistics requests. With organization false, a hybrid archive
+  whose mailbox-level state is unknown also skips its unpublishable statistics request;
+  other unknown mailbox states may be read but remain withheld. Successful readings are
+  retained when a later mailbox failure leaves the stage incomplete; unread sizes remain
+  blank. A proven per-user absence remains proven even when this size stage is skipped,
+  capped, interrupted, or unable to read the organization setting.
+- **Two run controls are available:** `-SkipArchiveSize` (off by default) skips the stage,
+  and `-MaxArchiveMailboxes` (default `2000`, positive integer) skips the entire stage
+  before mailbox statistics calls when the selected population exceeds the cap. The serial
+  stage reports progress and keeps its operational cost bounded.
+- **Scope is collector-only.** Scenario decisions, quoted card figures, savings,
+  dashboards, and remediation packages do not change. The collector reuses the existing
+  Exchange Online app-only connection; no role-assignment or consent code changes. Archive
+  sizes remain unavailable if that connection cannot read `Get-OrganizationConfig`. A
+  connected-session role lookup confirms that `Get-OrganizationConfig` is present in
+  **View-Only Configuration** (the returned role list also included `Organization
+  Configuration`, `Mail Recipients`, `O365SupportViewConfig`, and `Mail Tips`). This
+  confirms the role mapping only; a successful app-only call and the two-shape statistics
+  smoke test remain deferred.
+- **Verified at full-suite scale.** PowerShell 7.6.4 discovered 7,835 tests across 37 files:
+  7,834 passed, 0 failed, 1 skipped, and 0 containers failed in `00:07:09.0702687`.
+  The only skip is the opt-in Word refresh path (`LOA_TEST_WORD=1`); all 143 tracked
+  source/test/catalogue file hashes remained unchanged. The reproducibility environment
+  used Node 24.14.0 with `docx` 9.6.1.
+
 ### v0.9.225 -- Incomplete Exchange pricing stays reviewable instead of inventing savings
 
 - **Exchange downgrade paths now guard incomplete and uneconomic prices.** Plan 2 to Plan 1
@@ -25,7 +60,6 @@ Pester test count the change was gated on. The current release is summarised in
   The tracked 33,128-seat stock-price sweep passed with zero scenario errors: the legacy-protocol
   assessment appeared on 2,280 seats, and all 10 changed seats moved lower, reducing the modeled
   total by EUR 277.20 per year; no seat moved higher.
-
 ### v0.9.224 -- Three price and coverage corrections: a missing price is no longer free, an active archive no longer books a removal, and two equivalent security add-ons no longer remove each other
 
 - **A license whose price is absent from the price list is no longer treated as free.** The
