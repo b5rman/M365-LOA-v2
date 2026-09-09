@@ -169,6 +169,12 @@ Describe 'Get-MailboxReplacementPlan archive capacity and price selection' {
             -SkuData $script:garSkuData -Tenant $archiveDisabled -RetainedSkus @('EXCHANGE_S_ENTERPRISE')
         $largePrimary.CoveredByRetained | Should -BeTrue
 
+        $largePrimaryArchive = Get-MailboxReplacementPlan -Ctx (New-GarCtx -Archive -ArchiveSizeMB 60000 -MailboxSizeMB 46080) -Skus @('SPE_E3') `
+            -SkuData $script:garSkuData -Tenant $archiveDisabled -RetainedSkus @('EXCHANGE_S_ENTERPRISE')
+        $largePrimaryArchive.Skus | Should -Be @('EXCHANGEARCHIVE_ADDON')
+        $largePrimaryArchive.Reason | Should -Match 'Retained Plan 2 satisfies the primary mailbox requirement'
+        $largePrimaryArchive.Reason | Should -Not -Match 'Plan 2 is priced'
+
         $primaryDisabled = New-GarTenant -Disabled @('EXCHANGE_S_ENTERPRISE')
         $negative = Get-MailboxReplacementPlan -Ctx (New-GarCtx -Archive -ArchiveSizeMB 60000) -Skus @('SPE_E3') `
             -SkuData $script:garSkuData -Tenant $primaryDisabled -RetainedSkus @('EXCHANGE_S_ENTERPRISE')
@@ -186,6 +192,8 @@ Describe 'Get-MailboxReplacementPlan archive capacity and price selection' {
                 -Tenant $archiveDisabled -RetainedSkus @('EXCHANGE_S_ENTERPRISE')
             $leg.Skus | Should -Be @('EXCHANGEARCHIVE_ADDON')
             $leg.CoveredByRetained | Should -BeFalse
+            $leg.Reason | Should -Match 'Retained Plan 2 satisfies the primary mailbox requirement'
+            $leg.Reason | Should -Not -Match 'Plan 2 is priced'
         }
 
         $unpriced = Copy-GarSkuData @{}

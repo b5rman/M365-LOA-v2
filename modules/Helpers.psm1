@@ -5063,6 +5063,7 @@ function Get-MailboxReplacementPlan {
     $retainedPlan2 = [bool]$retained.HasPlan2
     $retainedNativeArchive = [bool]$retained.HasPlan1
     $retainedEoa = ($retained.HasModernEoa -or $retained.HasExpandedArchive)
+    $retainedPlan2ArchiveReason = 'Retained Plan 2 satisfies the primary mailbox requirement; expanded archive rights are priced because its archive component is not enabled.'
     $priceMap = if ($null -ne $catalogue -and $catalogue.ContainsKey('MonthlyPrices') -and
                     $catalogue.MonthlyPrices -is [System.Collections.IDictionary]) { $catalogue.MonthlyPrices } else { $null }
 
@@ -5142,6 +5143,7 @@ function Get-MailboxReplacementPlan {
     }
     if ($hold -and ((-not $sizeUnmeasured -and $sizeMb -ge 46080) -or $sizeUnmeasured)) {
         $why = 'Exchange Online Plan 2 is priced because the mailbox is on litigation hold and its primary size does not confirm a Plan 1 fit.'
+        if ($retainedPlan2 -and -not [bool]$retained.HasExpandedArchive) { $why = $retainedPlan2ArchiveReason }
         return (& $chooseCandidate @((& $expandedCandidate $why $true), (& $plan2Candidate $why $true)))
     }
     # 3 -- at or over the 45 GB gate
@@ -5150,6 +5152,7 @@ function Get-MailboxReplacementPlan {
         $sizeGb = [math]::Round($sizeMb / 1024, 1)
         $why = "Exchange Online Plan 2 is priced because the mailbox ($sizeGb GB) $verb Plan 1's 50 GB quota."
         if ($archive -or $hold -or $autoExp) {
+            if ($retainedPlan2 -and -not [bool]$retained.HasExpandedArchive) { $why = $retainedPlan2ArchiveReason }
             return (& $chooseCandidate @((& $expandedCandidate $why $true), (& $plan2Candidate $why $true)))
         }
         return (& $plan2 $why)
@@ -5158,6 +5161,7 @@ function Get-MailboxReplacementPlan {
     if ($sizeMalformed) {
         $why = 'Exchange Online Plan 2 is priced because the mailbox size collected for this account is not a usable figure.'
         if ($archive -or $hold -or $autoExp) {
+            if ($retainedPlan2 -and -not [bool]$retained.HasExpandedArchive) { $why = $retainedPlan2ArchiveReason }
             return (& $chooseCandidate @((& $expandedCandidate $why $true), (& $plan2Candidate $why $true)))
         }
         return (& $plan2 $why)
@@ -5165,6 +5169,7 @@ function Get-MailboxReplacementPlan {
     if ($sizeUnmeasured) {
         $why = "Exchange Online Plan 2 is priced because the mailbox's size was not collected on this run, so a Plan 1 fit cannot be confirmed."
         if ($archive -or $hold -or $autoExp) {
+            if ($retainedPlan2 -and -not [bool]$retained.HasExpandedArchive) { $why = $retainedPlan2ArchiveReason }
             return (& $chooseCandidate @((& $expandedCandidate $why $true), (& $plan2Candidate $why $true)))
         }
         return (& $plan2 $why)
@@ -5175,6 +5180,7 @@ function Get-MailboxReplacementPlan {
     if ($tier -eq 'Unknown' -and $unresolvedGrant) {
         $why = 'Exchange Online Plan 2 is priced because the Exchange plan behind this mailbox could not be established from the licenses handed back.'
         if ($archive -or $hold -or $autoExp) {
+            if ($retainedPlan2 -and -not [bool]$retained.HasExpandedArchive) { $why = $retainedPlan2ArchiveReason }
             return (& $chooseCandidate @((& $expandedCandidate $why $true), (& $plan2Candidate $why $true)))
         }
         return (& $plan2 $why)
