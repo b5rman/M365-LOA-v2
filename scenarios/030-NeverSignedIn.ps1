@@ -265,13 +265,14 @@
             if ($backupParts.Count -gt 0) {
                 $odSuffix = if ($hasOdBackupData) { "; $(Get-UnlicensedOneDriveRetentionFact)." } else { "." }
                 $dataBackupNote = " IMPORTANT: this account has data ($($backupParts -join ', ')) -- back up or migrate this content before removing the license$odSuffix"
+                if ($archiveReading030.Measured -and -not $archiveHasContent030) {
+                    $dataBackupNote += $archiveRetentionFact030
+                }
             }
         } elseif ($archiveReading030.Measured) {
             $dataBackupNote = " IMPORTANT: this account has a provisioned archive measured at $archiveDisplay030. Verify its archive entitlement before removing the license."
-        } elseif ($archiveProvisioned030) {
-            $dataBackupNote = ' IMPORTANT: a provisioned archive was detected, but its used size was not measured. Verify the archive contents before removing the license.'
         }
-        if ($archiveProvisioned030 -and -not $archiveReading030.Measured -and $dataBackupNote) {
+        if ($archiveProvisioned030 -and -not $archiveReading030.Measured) {
             $dataBackupNote += ' IMPORTANT: a provisioned archive was detected, but its used size was not measured. Verify the archive contents before removing the license.'
         }
 

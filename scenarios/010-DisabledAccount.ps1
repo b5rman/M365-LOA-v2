@@ -58,13 +58,14 @@
             if ($backupParts.Count -gt 0) {
                 $odSuffix = if ($hasOdBackupData) { "; $(Get-UnlicensedOneDriveRetentionFact)." } else { "." }
                 $dataBackupNote = " IMPORTANT: this account has data ($($backupParts -join ', ')) -- back up or migrate this content before removing the license$odSuffix"
+                if ($archiveReading010.Measured -and -not $archiveHasContent010) {
+                    $dataBackupNote += $archiveRetentionFact010
+                }
             }
         } elseif ($archiveReading010.Measured) {
             $dataBackupNote = " IMPORTANT: this account has a provisioned archive measured at $archiveDisplay010. Verify its archive entitlement before removing the license."
-        } elseif ($archiveProvisioned010) {
-            $dataBackupNote = ' IMPORTANT: a provisioned archive was detected, but its used size was not measured. Verify the archive contents before removing the license.'
         }
-        if ($archiveProvisioned010 -and -not $archiveReading010.Measured -and $dataBackupNote) {
+        if ($archiveProvisioned010 -and -not $archiveReading010.Measured) {
             $dataBackupNote += ' IMPORTANT: a provisioned archive was detected, but its used size was not measured. Verify the archive contents before removing the license.'
         }
         # BF-003 review follow-up: a licence-REPLACEMENT branch (swap the current suite for a
