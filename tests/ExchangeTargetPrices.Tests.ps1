@@ -192,6 +192,57 @@ Describe 'Exchange downgrade target prices' {
             $r[0].Text|Should -Not -Match 'Kiosk[^.]*0[.,]00'
         } finally { Restore-EtpPriceState 'EXCHANGEDESKLESS' $state }
     }
+    It '130 missing Plan 1 price retains its independently eligible <Case> Kiosk alternative' -ForEach @(
+        @{Case='known-price'; KioskPrice=[decimal]1.73}
+        @{Case='authored-zero'; KioskPrice=[decimal]0}
+    ) {
+        $p=$script:sku.MonthlyPrices
+        $plan1State=Save-EtpPriceState 'EXCHANGESTANDARD'; $kioskState=Save-EtpPriceState 'EXCHANGEDESKLESS'
+        try {
+            [void]$p.Remove('EXCHANGESTANDARD'); $p['EXCHANGEDESKLESS']=$KioskPrice; $ctx=New-Etp130Ctx
+            $recs=@(Invoke-Scenarios @($script:s130) $ctx (New-EtpTenant)); $r=@($recs|Where-Object Tag -eq 'LEGACY_SERVICE')
+            $r.Count|Should -Be 1; $r[0].Savings|Should -Be 0; $r[0].Confidence|Should -Be Review
+            $r[0].Text|Should -Match 'Exchange Plan 1 or Exchange Kiosk \(note: Kiosk supports POP but not IMAP\) may be a better fit'
+            $r[0].Text|Should -Match 'Plan 1 may be a suitable target, but its price is not in the current price list'
+            $r[0].Text|Should -Not -Match 'Kiosk[^.]*price is not|0[.,]00/mo|Potential savings|would free approximately'
+            $r[0].Metadata.ContainsKey('FlaggedSkus')|Should -BeFalse
+            [decimal](Get-EtpRow $ctx $recs).'Estimated Annual Savings (EUR)'|Should -Be 0
+        } finally {
+            Restore-EtpPriceState 'EXCHANGESTANDARD' $plan1State
+            Restore-EtpPriceState 'EXCHANGEDESKLESS' $kioskState
+        }
+    }
+    It '130 missing Plan 1 and Kiosk prices discloses both independent missing-price inputs' {
+        $p=$script:sku.MonthlyPrices
+        $plan1State=Save-EtpPriceState 'EXCHANGESTANDARD'; $kioskState=Save-EtpPriceState 'EXCHANGEDESKLESS'
+        try {
+            [void]$p.Remove('EXCHANGESTANDARD'); [void]$p.Remove('EXCHANGEDESKLESS'); $ctx=New-Etp130Ctx
+            $r=@(Invoke-Scenarios @($script:s130) $ctx (New-EtpTenant)|Where-Object Tag -eq 'LEGACY_SERVICE')
+            $r.Count|Should -Be 1; $r[0].Savings|Should -Be 0; $r[0].Confidence|Should -Be Review
+            $r[0].Text|Should -Match 'Exchange Plan 1 or Exchange Kiosk \(its price is not in the current price list; Kiosk supports POP but not IMAP\) may be a better fit'
+            $r[0].Text|Should -Match 'Plan 1 may be a suitable target, but its price is not in the current price list'
+            $r[0].Text|Should -Not -Match '0[.,]00/mo|Potential savings|would free approximately'
+            $r[0].Metadata.ContainsKey('FlaggedSkus')|Should -BeFalse
+        } finally {
+            Restore-EtpPriceState 'EXCHANGESTANDARD' $plan1State
+            Restore-EtpPriceState 'EXCHANGEDESKLESS' $kioskState
+        }
+    }
+    It '130 missing Plan 1 price does not disclose Kiosk when IMAP makes that alternative ineligible' {
+        $p=$script:sku.MonthlyPrices
+        $plan1State=Save-EtpPriceState 'EXCHANGESTANDARD'; $kioskState=Save-EtpPriceState 'EXCHANGEDESKLESS'
+        try {
+            [void]$p.Remove('EXCHANGESTANDARD'); $p['EXCHANGEDESKLESS']=[decimal]1.73; $ctx=New-Etp130Ctx
+            $ctx.EmailApp=[pscustomobject]@{'IMAP4 App'='True'}
+            $r=@(Invoke-Scenarios @($script:s130) $ctx (New-EtpTenant)|Where-Object Tag -eq 'LEGACY_SERVICE')
+            $r.Count|Should -Be 1; $r[0].Savings|Should -Be 0; $r[0].Confidence|Should -Be Review
+            $r[0].Text|Should -Match 'Exchange Plan 1 may be a better fit'
+            $r[0].Text|Should -Not -Match 'Exchange Kiosk'
+        } finally {
+            Restore-EtpPriceState 'EXCHANGESTANDARD' $plan1State
+            Restore-EtpPriceState 'EXCHANGEDESKLESS' $kioskState
+        }
+    }
     It '130 blocked <Blocker> with missing Plan 2 target preserves blockers and emits no false-free money' -ForEach @(
         @{Blocker='hold'}
         @{Blocker='auto-expanding archive'}
@@ -237,6 +288,21 @@ Describe 'Exchange downgrade target prices' {
         $r=@(Invoke-Scenarios @($script:s205) (New-EtpCtx 205) (New-EtpTenant)|Where-Object Tag -eq 'EXO_KIOSK')
         $r.Count|Should -Be 1; $r[0].Savings|Should -Be 21.24; $r[0].Confidence|Should -Be Medium
         @($r[0].Metadata.FlaggedSkus)|Should -Contain 'EXCHANGESTANDARD'
+    }
+    It '205 suppresses a positive-source known <Case> delta through the both-known non-positive guard' -ForEach @(
+        @{Case='equal-price'; Source=[decimal]3.50; Target=[decimal]3.50}
+        @{Case='inverted-price'; Source=[decimal]3.49; Target=[decimal]3.50}
+    ) {
+        $p=$script:sku.MonthlyPrices
+        $sourceState=Save-EtpPriceState 'EXCHANGESTANDARD'; $targetState=Save-EtpPriceState 'EXCHANGEDESKLESS'
+        try {
+            $p['EXCHANGESTANDARD']=$Source; $p['EXCHANGEDESKLESS']=$Target; $ctx=New-EtpCtx 205
+            $ctx.MonthlyCost|Should -BeGreaterThan 0
+            @((Invoke-Scenarios @($script:s205) $ctx (New-EtpTenant))|Where-Object Tag -eq 'EXO_KIOSK').Count|Should -Be 0
+        } finally {
+            Restore-EtpPriceState 'EXCHANGESTANDARD' $sourceState
+            Restore-EtpPriceState 'EXCHANGEDESKLESS' $targetState
+        }
     }
     It '205 both missing prices names both inputs and books zero from a production-faithful zero-cost context' {
         $p=$script:sku.MonthlyPrices; $sourceState=Save-EtpPriceState 'EXCHANGESTANDARD'; $targetState=Save-EtpPriceState 'EXCHANGEDESKLESS'

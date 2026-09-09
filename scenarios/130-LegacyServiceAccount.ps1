@@ -259,7 +259,7 @@
             $targetNote = if ($exo1PriceKnown130) {
                 "Exchange Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo)$kioskAlt may be a better fit.$savingsNote$archiveCaveat$sizeCaveat$exoCaveat"
             } else {
-                "Exchange Plan 1 may be a better fit.$savingsNote$archiveCaveat$sizeCaveat$exoCaveat"
+                "Exchange Plan 1$kioskAlt may be a better fit.$savingsNote$archiveCaveat$sizeCaveat$exoCaveat"
             }
             # Task 6 (check 3): an inapplicable question must not demote Confidence either --
             # $archiveQuestionOpen130/$sizeQuestionOpen130 already read false once determined,
