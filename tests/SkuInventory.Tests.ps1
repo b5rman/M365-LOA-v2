@@ -312,15 +312,17 @@ Describe 'Archive used-size parsing and bounded evidence collection' {
             $result.ArchiveSizeLoaded | Should -BeTrue
         }
 
-        It 'attempts a confirmed hybrid MailUser but does not retain it without explicit mailbox false evidence' {
+        It 'keeps a hybrid MailUser selected and unread without a futile request when mailbox provenance is unknown' {
             $result = Invoke-TestArchiveSizeCollection `
                 -RecipientArchiveStatus @{ 'hybrid@example.com' = 'Active' } `
                 -CrossPremisesArchive @{ 'hybrid@example.com' = $true } `
                 -RecipientType @{ 'hybrid@example.com' = 'MailUser' }
 
-            @($script:archiveStatCalls) | Should -Be @('hybrid@example.com')
+            @($script:archiveStatCalls) | Should -Be @()
             $result.LkpArchiveSizeMB.ContainsKey('hybrid@example.com') | Should -BeFalse
             $result.ArchiveSizeUnreadCount | Should -Be 1
+            $result.ArchiveSizeLoaded | Should -BeTrue
+            Should -Invoke Get-EXOMailboxStatistics -Times 0
         }
 
         It 'retains the same hybrid reading when explicit mailbox false evidence is supplied' {
@@ -332,6 +334,8 @@ Describe 'Archive used-size parsing and bounded evidence collection' {
 
             $result.LkpArchiveSizeMB['hybrid@example.com'] | Should -Be ([decimal]1)
             $result.ArchiveSizeUnreadCount | Should -Be 0
+            @($script:archiveStatCalls) | Should -Be @('hybrid@example.com')
+            Should -Invoke Get-EXOMailboxStatistics -Times 1 -ParameterFilter { $Identity -eq 'hybrid@example.com' -and $Archive }
         }
 
         It 'treats organization-wide auto-expansion as a completed intentional exclusion' {
@@ -411,7 +415,7 @@ Describe 'Archive used-size parsing and bounded evidence collection' {
             $result.ArchiveSizeLoaded | Should -BeTrue
         }
 
-        It 'does not let a parseable unknown-provenance reading reset the failure breaker' {
+        It 'resets the failure breaker after a parsed reading even when provenance withholds publication' {
             Mock Get-EXOMailboxStatistics {
                 param($Identity)
                 $script:archiveStatCalls.Add($Identity)
@@ -421,18 +425,18 @@ Describe 'Archive used-size parsing and bounded evidence collection' {
                 throw "failed $Identity"
             }
             $archive = @{}; $known = @{}
-            foreach ($i in 1..12) {
-                $label = if ($i -eq 10) { 'unknown' } elseif ($i -eq 12) { 'tail' } else { 'bad' }
+            foreach ($i in 1..11) {
+                $label = if ($i -eq 10) { 'unknown' } else { 'bad' }
                 $upn = ('{0:d2}-{1}@example.com' -f $i, $label)
                 $archive[$upn] = 'Active'
                 if ($i -ne 10) { $known[$upn] = $false }
             }
             $result = Invoke-TestArchiveSizeCollection -ArchiveStatus $archive -AutoExpandingKnown $known
 
-            $script:archiveStatCalls.Count | Should -Be 11 -Because 'nine failures plus an unretained reading plus one failure reaches the breaker; the tail is untouched'
+            $script:archiveStatCalls.Count | Should -Be 11 -Because 'the parsed-but-withheld reading resets nine failures before the final failure'
             $result.LkpArchiveSizeMB.Count | Should -Be 0
-            $result.ArchiveSizeUnreadCount | Should -Be 12
-            $result.ArchiveSizeLoaded | Should -BeFalse
+            $result.ArchiveSizeUnreadCount | Should -Be 11
+            $result.ArchiveSizeLoaded | Should -BeTrue
         }
 
         It 'aborts at exactly ten consecutive unsuccessful readings and retains earlier successes' {

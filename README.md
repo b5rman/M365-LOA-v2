@@ -206,7 +206,7 @@ CLI override.
 | `-InactiveSignInDays` | 30 | Days without sign-in to flag as dormant (1-365) |
 | `-SignInMaxConcurrency` | 4 | Simultaneous non-interactive sign-in log queries (1-8). 1 runs them one at a time; only lower this if a tenant starts returning throttling errors on that endpoint. Raising it does not help -- Microsoft's published rate limit for this data, not the number of queries in flight, sets the ceiling |
 | `-SkipEXO` | Off | Run without Exchange Online (skips mailbox type/litigation hold/MDO) |
-| `-SkipArchiveSize` | Off | Skip the bounded Exchange Online archive-size collection stage. Archive-size output remains blank and is marked as unmeasured when skipped |
+| `-SkipArchiveSize` | Off | Skip the bounded Exchange Online archive-size collection stage. Existing or unknown archives remain blank and marked unmeasured; independently proven absence remains unmarked |
 | `-MaxArchiveMailboxes` | 2000 | Positive cap on the number of archive mailboxes selected for measurement. If the selected population exceeds the cap, the whole archive-size stage is skipped before mailbox statistics calls |
 | `-SkipCompliance` | Value of `-SkipEXO` | Skip Security & Compliance posture collection (DLP, sensitivity labels, retention) |
 | `-VerboseLog` | Off | Enable DEBUG-level logging for per-user/per-scenario tracing |
@@ -479,22 +479,26 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
 - **Archive sizes are collected in a bounded, serial Exchange Online stage.** The stage
   first checks the organization auto-expansion setting, then publishes and retains a
   measurement only when the tenant and the individual mailbox both report that
-  auto-expansion is disabled. An unknown mailbox state can still incur a statistics request,
-  but its result is withheld; auto-expanding archives remain unmeasured, including hybrid or
-  otherwise unknown states.
-  Readings already obtained are retained if a later mailbox call fails and leaves the
-  stage incomplete; only unread sizes remain blank.
+  auto-expansion is disabled. Organization-wide true, unknown, or failed preflight results
+  make every selected archive unmeasured and issue no statistics requests. With organization
+  false, a hybrid archive whose mailbox-level state is unknown also skips its unpublishable
+  request; other unknown mailbox states may be read but remain withheld. Readings already
+  obtained are retained if a later mailbox call fails and leaves the stage incomplete; only
+  unread sizes remain blank. A proven per-user absence remains proven when the size stage is
+  skipped, capped, interrupted, or unable to read the organization setting.
 - **The stage can be controlled with `-SkipArchiveSize` and `-MaxArchiveMailboxes`.**
   The switch is off by default. The default population cap is 2,000 and is validated as
   a positive integer; when the selected population exceeds it, the whole stage is skipped
   before mailbox statistics calls. The serial calls show progress and have a bounded
   operational cost.
 - **This is collector-only evidence.** It does not change scenario decisions, quoted card
-  figures, savings, dashboards, or remediation packages. The collection uses the existing
-  Exchange Online app-only connection and roles; it adds no customer consent or new role.
-- **Test coverage**: 7,788 passing tests, 0 failures, and 1 skipped across 36 Pester
-  containers (7,789 total). The archive-size collection adds 54 tests without losing a
-  baseline test.
+  figures, savings, dashboards, or remediation packages. The collection reuses the existing
+  Exchange Online app-only connection; no role-assignment or consent code changes. Archive
+  sizes remain unavailable if that connection cannot read `Get-OrganizationConfig`. The
+  live `Get-ManagementRole -Cmdlet Get-OrganizationConfig` verification is pending.
+- **Historical pre-rebase test coverage:** before rebasing onto v0.9.225, the archive branch
+  passed 7,788 tests with 0 failures and 1 skip across 36 Pester containers (7,789 total).
+  Fresh combined release-scale evidence will replace this historical figure.
 
 ### v0.9.225 -- Incomplete Exchange pricing stays reviewable instead of inventing savings
 

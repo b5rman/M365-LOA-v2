@@ -238,7 +238,8 @@ function Build-UserContext {
 
     # A size already read is trustworthy even when the archive-size stage later failed or
     # stopped early. The collector publishes only exact [decimal] readings backed by the required
-    # auto-expansion evidence, so stage completion gates absence claims, never valid values.
+    # auto-expansion evidence. Independent absence is evaluated below from the two archive-state
+    # sweep flags and their explicit per-user negative values, not from size-stage completion.
     $ctx.ArchiveSizeMB = $null
     $archiveSizeMap = $SkuInventoryData.LkpArchiveSizeMB
     if ($archiveSizeMap -and $archiveSizeMap.ContainsKey($upn)) {
@@ -331,8 +332,9 @@ function Build-UserContext {
     # change. Absent key fails safe (adds the marker), matching CloudLicensing.
     if (-not $EntraData.CaDataLoaded) { $missingDataSources.Add("EntraCA") }
 
-    # An empty archive-size cell is a known absence only when all three collection stages
-    # completed and all per-user sources explicitly agree there is no archive. A positive
+    # An empty archive-size cell is a known absence when both archive-state sweeps completed
+    # and all per-user sources explicitly agree there is no archive. Size-stage availability
+    # cannot erase that independent evidence. A positive
     # cross-premises signal wins over otherwise-negative mailbox/recipient/Graph evidence.
     # Every other empty state is unmeasured and carries the ArchiveSize marker.
     $mailboxArchiveState = if ($SkuInventoryData.LkpArchiveStatus -and $SkuInventoryData.LkpArchiveStatus.ContainsKey($upn)) {
@@ -349,8 +351,7 @@ function Build-UserContext {
         ($recipientArchiveState -ieq 'Active') -or
         ($graphArchiveState -in @('True','Yes')) -or
         $crossPremisesArchivePositive
-    $archiveAbsenceProven = [bool]$SkuInventoryData.ArchiveSizeLoaded -and
-        [bool]$SkuInventoryData.MailboxSweepLoaded -and
+    $archiveAbsenceProven = [bool]$SkuInventoryData.MailboxSweepLoaded -and
         [bool]$SkuInventoryData.RecipientSweepLoaded -and
         -not $archivePositive -and
         ($mailboxArchiveState -ieq 'None') -and

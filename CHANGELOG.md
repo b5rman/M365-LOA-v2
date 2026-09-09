@@ -14,21 +14,26 @@ Pester test count the change was gated on. The current release is summarised in
   that marker.
 - **Archive measurement is bounded and serial.** The collector performs an organization
   auto-expansion preflight and publishes or retains a measurement only where both
-  organization-level and mailbox-level values report that auto-expansion is disabled. An
-  unknown mailbox state can still incur a statistics request, but its result is withheld;
-  auto-expanding archives remain unmeasured, including hybrid or otherwise unknown states.
-  Successful readings are retained when a later mailbox failure leaves the stage incomplete;
-  unread sizes remain blank.
+  organization-level and mailbox-level values report that auto-expansion is disabled.
+  Organization-wide true, unknown, or failed preflight results make every selected archive
+  unmeasured and issue no statistics requests. With organization false, a hybrid archive
+  whose mailbox-level state is unknown also skips its unpublishable statistics request;
+  other unknown mailbox states may be read but remain withheld. Successful readings are
+  retained when a later mailbox failure leaves the stage incomplete; unread sizes remain
+  blank. A proven per-user absence remains proven even when this size stage is skipped,
+  capped, interrupted, or unable to read the organization setting.
 - **Two run controls are available:** `-SkipArchiveSize` (off by default) skips the stage,
   and `-MaxArchiveMailboxes` (default `2000`, positive integer) skips the entire stage
   before mailbox statistics calls when the selected population exceeds the cap. The serial
   stage reports progress and keeps its operational cost bounded.
 - **Scope is collector-only.** Scenario decisions, quoted card figures, savings,
-  dashboards, and remediation packages do not change. The collector uses the existing
-  Exchange Online app-only connection and roles and adds no customer consent or new role.
-- **Test coverage**: 7,788 passing tests, 0 failures, and 1 skipped across 36 Pester
-  containers (7,789 total). The archive-size collection adds 54 tests without losing a
-  baseline test.
+  dashboards, and remediation packages do not change. The collector reuses the existing
+  Exchange Online app-only connection; no role-assignment or consent code changes. Archive
+  sizes remain unavailable if that connection cannot read `Get-OrganizationConfig`. The
+  live `Get-ManagementRole -Cmdlet Get-OrganizationConfig` verification is pending.
+- **Historical pre-rebase test coverage:** before rebasing onto v0.9.225, the archive branch
+  passed 7,788 tests with 0 failures and 1 skip across 36 Pester containers (7,789 total).
+  Fresh combined release-scale evidence will replace this historical figure.
 
 ### v0.9.225 -- Incomplete Exchange pricing stays reviewable instead of inventing savings
 

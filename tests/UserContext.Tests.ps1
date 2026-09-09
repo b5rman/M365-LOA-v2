@@ -632,8 +632,23 @@ Describe 'Build-UserContext' {
             $ctx.MissingDataSources | Should -Not -Contain 'ArchiveSize'
         }
 
+        It 'keeps proven absence unmarked when archive-size collection is incomplete because of <Cause>' -TestCases @(
+            @{ Cause = 'size opt-out' }
+            @{ Cause = 'population cap' }
+            @{ Cause = 'failure breaker' }
+            @{ Cause = 'organization preflight failure' }
+        ) {
+            param($Cause)
+            $evidence = New-ProvenArchiveAbsenceEvidence
+            $evidence.Sku.ArchiveSizeLoaded = $false
+
+            $ctx = Invoke-ArchiveEvidenceContext $evidence
+
+            $ctx.ArchiveSizeMB | Should -BeNullOrEmpty
+            $ctx.MissingDataSources | Should -Not -Contain 'ArchiveSize' -Because "$Cause does not erase independent per-user absence evidence"
+        }
+
         It 'marks a missing evidence leg as unmeasured: <Leg>' -TestCases @(
-            @{ Leg = 'archive-size stage'; Mutation = 'ArchiveSizeLoaded' }
             @{ Leg = 'mailbox sweep'; Mutation = 'MailboxSweepLoaded' }
             @{ Leg = 'recipient sweep'; Mutation = 'RecipientSweepLoaded' }
             @{ Leg = 'mailbox status row'; Mutation = 'MailboxStatus' }
@@ -644,7 +659,6 @@ Describe 'Build-UserContext' {
             param($Leg, $Mutation)
             $evidence = New-ProvenArchiveAbsenceEvidence
             switch ($Mutation) {
-                'ArchiveSizeLoaded'    { $evidence.Sku.ArchiveSizeLoaded = $false }
                 'MailboxSweepLoaded'   { $evidence.Sku.MailboxSweepLoaded = $false }
                 'RecipientSweepLoaded' { $evidence.Sku.RecipientSweepLoaded = $false }
                 'MailboxStatus'        { [void]$evidence.Sku.LkpArchiveStatus.Remove('user@contoso.com') }
@@ -669,7 +683,9 @@ Describe 'Build-UserContext' {
 
         It 'keeps the ArchiveSize marker synchronized in the array and display string' {
             $evidence = New-ProvenArchiveAbsenceEvidence
-            $evidence.Sku.ArchiveSizeLoaded = $false
+            $evidence.Lookups.Mailbox['user@contoso.com'] = [pscustomobject]@{
+                'User Principal Name' = 'user@contoso.com'
+            }
 
             $ctx = Invoke-ArchiveEvidenceContext $evidence
 
