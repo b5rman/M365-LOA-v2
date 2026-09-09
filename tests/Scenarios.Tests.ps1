@@ -78639,6 +78639,54 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         $bi | Should -BeGreaterOrEqual 0; $pi | Should -BeGreaterThan $bi -Because 'the invitation says whether a plan is priced, the leg reason says which plan'
     }
 
+    It 'ACTUAL 125: an authored-zero retained SPB covers an expanded archive without erasing the primary Plan 2 gate' {
+        $skuData = @{} + $script:minimalSkuData
+        $skuData.MonthlyPrices = @{} + $script:minimalSkuData.MonthlyPrices
+        $skuData.MonthlyPrices['SPB'] = [decimal]0
+        $free = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($sku in $script:minimalSkuData.FreeSkuSet) { [void]$free.Add($sku) }
+        [void]$free.Add('SPB')
+        $skuData.FreeSkuSet = $free
+        $tenant = New-Q5Tenant
+        $tenant.SkuData = $skuData
+        $ctx = New-Q5Ctx -Skus @('SPE_E3','SPB') -Archive -ArchiveSizeMB 60000
+        $ctx.MonthlyCost = [decimal](Get-SkuMonthlyPrice 'SPE_E3')
+        $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
+
+        $g = Get-Q5Guest @(Invoke-Scenarios -Scenarios @($script:q5s125) -Context $ctx -TenantContext $tenant)
+        $g.Count | Should -Be 1
+        $g[0].Savings | Should -Be $ctx.AnnualCost
+        $g[0].Text | Should -Not -Match 'Exchange Online (Plan 1|Plan 2|Archiving)' -Because 'the enabled retained SPB supplies both the small primary mailbox and expanded archive'
+
+        $ctx.MailboxSizeMB = 46080
+        $large = Get-Q5Guest @(Invoke-Scenarios -Scenarios @($script:q5s125) -Context $ctx -TenantContext $tenant)
+        $large[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:q5Plan2, 2))
+        $large[0].Text | Should -Match 'Exchange Online Plan 2' -Because 'SPB is not primary Plan 2 evidence'
+    }
+
+    It 'ACTUAL 125: an authored-zero retained modern EOA stays credited beside FLOW_FREE' {
+        $skuData = @{} + $script:minimalSkuData
+        $skuData.MonthlyPrices = @{} + $script:minimalSkuData.MonthlyPrices
+        $skuData.MonthlyPrices['EXCHANGEARCHIVE_ADDON'] = [decimal]0
+        $free = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($sku in $script:minimalSkuData.FreeSkuSet) { [void]$free.Add($sku) }
+        [void]$free.Add('EXCHANGEARCHIVE_ADDON')
+        $skuData.FreeSkuSet = $free
+        $tenant = New-Q5Tenant
+        $tenant.SkuData = $skuData
+        $ctx = New-Q5Ctx -Skus @('SPE_E3','EXCHANGEARCHIVE_ADDON','FLOW_FREE') -Archive -ArchiveSizeMB 51200
+        $ctx.MonthlyCost = [decimal](Get-SkuMonthlyPrice 'SPE_E3')
+        $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
+
+        $g = Get-Q5Guest @(Invoke-Scenarios -Scenarios @($script:q5s125) -Context $ctx -TenantContext $tenant)
+        $g.Count | Should -Be 1
+        $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:q5Plan1, 2))
+        $g[0].Text | Should -Match 'Exchange Online Plan 1'
+        $g[0].Text | Should -Match 'does not meet the under-50 GB native archive gate' -Because 'exactly 50 GB fails the strict headroom gate without claiming that 50 exceeds 50'
+        $g[0].Text | Should -Not -Match 'does not fit Plan 1' -Because 'the equality policy is distinct from an above-capacity result'
+        $g[0].Text | Should -Not -Match 'Exchange Online Archiving' -Because 'the retained EOA component is already proven enabled'
+    }
+
     It 'SOURCE PINS: no EXCHANGESTANDARD literal on a 125 code line, both sites go through the helper, the reason is spliced on both dependency cards, and the B2B gate sits on both leg predicates' {
         $src = Get-Content "$PSScriptRoot\..\scenarios\125-GuestReview.ps1"
         $code = @($src | Where-Object { $_ -notmatch '^\s*#' })

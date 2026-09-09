@@ -43,6 +43,11 @@ Describe 'Get-MailboxReplacementPlan archive capacity and price selection' {
             $leg.MonthlyCost | Should -Be ([decimal]6.10)
             $leg.Name | Should -BeExactly 'Exchange Online Plan 1 + Exchange Online Archiving'
         }
+        $edge = Get-MailboxReplacementPlan -Ctx (New-GarCtx -Archive -ArchiveSizeMB 51200) -Skus @('SPE_E3') -SkuData $script:garSkuData
+        $edge.Reason | Should -Match 'does not meet the under-50 GB native archive gate'
+        $edge.Reason | Should -Not -Match 'does not fit'
+        $above = Get-MailboxReplacementPlan -Ctx (New-GarCtx -Archive -ArchiveSizeMB 51201) -Skus @('SPE_E3') -SkuData $script:garSkuData
+        $above.Reason | Should -Match 'does not fit'
     }
 
     It 'uses the cheaper eligible expanded combination for an unknown active archive, auto-expansion, and a confirmed hold' {
@@ -109,5 +114,35 @@ Describe 'Get-MailboxReplacementPlan archive capacity and price selection' {
         $leg = Get-MailboxReplacementPlan -Ctx (New-GarCtx -Archive -ArchiveSizeMB 60000) -Skus @('SPE_F1') -SkuData $script:garSkuData
         $leg.Skus | Should -Not -Contain 'EXCHANGEDESKLESS'
         $leg.Name | Should -Not -Match 'Kiosk.*Archiving'
+    }
+
+    It 'uses a retained real SPB archive without treating its primary mailbox as Plan 2' {
+        $smallPrimary = Get-MailboxReplacementPlan -Ctx (New-GarCtx -Archive -ArchiveSizeMB 60000) -Skus @('SPE_E3') `
+            -SkuData $script:garSkuData -Tenant (New-GarTenant) -RetainedSkus @('SPB')
+        $smallPrimary.CoveredByRetained | Should -BeTrue
+        $smallPrimary.Skus | Should -BeNullOrEmpty
+        $smallPrimary.MonthlyCost | Should -Be 0
+
+        $largePrimary = Get-MailboxReplacementPlan -Ctx (New-GarCtx -Archive -ArchiveSizeMB 60000 -MailboxSizeMB 46080) -Skus @('SPE_E3') `
+            -SkuData $script:garSkuData -Tenant (New-GarTenant) -RetainedSkus @('SPB')
+        $largePrimary.Skus | Should -Be @('EXCHANGEENTERPRISE')
+        $largePrimary.MonthlyCost | Should -Be ([decimal]6.9)
+        $largePrimary.CoveredByRetained | Should -BeFalse
+    }
+
+    It 'retains independently verified EOA beside unrelated known or unresolved co-holds and rejects a disabled EOA' {
+        $ctx = New-GarCtx -Archive -ArchiveSizeMB 60000
+        foreach ($other in @('FLOW_FREE','ZZ_UNKNOWN_RETAINED_SKU')) {
+            $leg = Get-MailboxReplacementPlan -Ctx $ctx -Skus @('SPE_E3') -SkuData $script:garSkuData `
+                -Tenant (New-GarTenant) -RetainedSkus @('EXCHANGEARCHIVE_ADDON', $other)
+            $leg.Skus | Should -Be @('EXCHANGESTANDARD')
+            $leg.MonthlyCost | Should -Be ([decimal]3.5)
+            $leg.RetainedSkus | Should -Contain 'EXCHANGEARCHIVE_ADDON'
+        }
+
+        $disabled = Get-MailboxReplacementPlan -Ctx $ctx -Skus @('SPE_E3') -SkuData $script:garSkuData `
+            -Tenant (New-GarTenant -Disabled @('EXCHANGE_ARCHIVE')) -RetainedSkus @('EXCHANGEARCHIVE_ADDON','FLOW_FREE')
+        $disabled.Skus | Should -Be @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
+        $disabled.MonthlyCost | Should -Be ([decimal]6.1)
     }
 }

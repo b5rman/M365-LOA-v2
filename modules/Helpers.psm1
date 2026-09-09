@@ -4652,8 +4652,12 @@ function Get-RetainedArchiveEntitlement {
         This reader never treats a prior claim as retention. It requires the tenant's
         disabled-plan map to be present, checks every required Exchange service plan, and
         returns Unknown when catalogue or enablement evidence is incomplete. Pricing is not
-        consulted. Expanded means a Plan 2 provider with its archive plan enabled, or an
-        enabled Plan 1 provider combined with the modern Exchange Online Archiving add-on.
+        consulted. Expanded means a Plan 2 provider with its archive plan enabled, a Plan 1
+        provider whose same catalogue row carries an enabled expanded-archive component, or
+        an enabled Plan 1 provider combined with the modern Exchange Online Archiving add-on.
+        HasPlan1, HasPlan2, HasModernEoa, and HasExpandedArchive are independently proved
+        component facts. They remain usable when a different retained SKU leaves aggregate
+        State Unknown; unknown evidence never manufactures a component or erases a proved one.
     #>
     param(
         [Parameter(Mandatory)] $Ctx,
@@ -4664,7 +4668,8 @@ function Get-RetainedArchiveEntitlement {
 
     $result = {
         param([string]$State, [bool]$Verified, [string[]]$Providers, [string]$Evidence,
-              [bool]$HasPlan1 = $false, [bool]$HasPlan2 = $false, [bool]$HasModernEoa = $false)
+              [bool]$HasPlan1 = $false, [bool]$HasPlan2 = $false, [bool]$HasModernEoa = $false,
+              [bool]$HasExpandedArchive = $false)
         return @{
             State          = $State
             Verified       = $Verified
@@ -4675,6 +4680,9 @@ function Get-RetainedArchiveEntitlement {
             HasPlan1       = $HasPlan1
             HasPlan2       = $HasPlan2
             HasModernEoa   = $HasModernEoa
+            # Separate from HasPlan2: a Plan 1 suite can carry its own enabled expanded
+            # archive component without supplying a Plan 2 primary mailbox (for example SPB).
+            HasExpandedArchive = $HasExpandedArchive
         }
     }
 
@@ -4712,6 +4720,7 @@ function Get-RetainedArchiveEntitlement {
     $plan1Providers = [System.Collections.Generic.List[string]]::new()
     $plan2Providers = [System.Collections.Generic.List[string]]::new()
     $eoaProviders = [System.Collections.Generic.List[string]]::new()
+    $expandedPlan1Providers = [System.Collections.Generic.List[string]]::new()
     $unresolved = $false
     foreach ($sku in @($RetainedSkus)) {
         if ([string]::IsNullOrWhiteSpace([string]$sku)) { continue }
@@ -4733,27 +4742,48 @@ function Get-RetainedArchiveEntitlement {
                 $unresolved = $true
             }
         } elseif ($isPlan1) {
-            if ($mailboxEnabled) { [void]$plan1Providers.Add($clean) } else { $unresolved = $true }
+            if ($mailboxEnabled) {
+                [void]$plan1Providers.Add($clean)
+                # Some suites expose a Plan 1 primary mailbox and a separate expanded
+                # archive service plan in the same retained SKU. That archive proof must
+                # not be represented as Plan 2 primary-mailbox proof.
+                if ($rowSet.Contains('EXCHANGE_ARCHIVE') -and -not $disabled.Contains('EXCHANGE_ARCHIVE')) {
+                    [void]$expandedPlan1Providers.Add($clean)
+                }
+            } else { $unresolved = $true }
         } elseif ($isModernEoa) {
             if (-not $disabled.Contains('EXCHANGE_ARCHIVE') -and -not $disabled.Contains($clean)) {
                 [void]$eoaProviders.Add($clean)
             } else { $unresolved = $true }
         } else {
-            $unresolved = $true
+            # A catalogue-known non-Exchange SKU is positive evidence that this retained
+            # item is unrelated; it cannot erase archive components proved by other rows.
+            # Unknown spellings and unresolved Exchange products remain conservative.
+            $knownUnrelated = (Test-SkuInCatalogue -Sku $clean -SkuData $catalogue) -and
+                              $clean -notmatch '(?i)^EXCHANGE' -and $rowSet.Count -eq 0
+            if (-not $knownUnrelated) { $unresolved = $true }
         }
     }
 
     if ($plan2Providers.Count -gt 0) {
-        return (& $result 'Expanded' $true @($plan2Providers[0]) 'An enabled retained Plan 2 provider includes its archive service plan.' $false $true $false)
+        return (& $result 'Expanded' $true @($plan2Providers[0]) 'An enabled retained Plan 2 provider includes its archive service plan.' $false $true $false $true)
+    }
+    if ($expandedPlan1Providers.Count -gt 0) {
+        return (& $result 'Expanded' $true @($expandedPlan1Providers[0]) 'An enabled retained Plan 1 provider includes its expanded archive service plan.' $true $false $false $true)
     }
     if ($plan1Providers.Count -gt 0 -and $eoaProviders.Count -gt 0) {
-        return (& $result 'Expanded' $true @($plan1Providers[0], $eoaProviders[0]) 'Enabled retained Plan 1 and Exchange Online Archiving providers supply expanded archive rights.' $true $false $true)
+        return (& $result 'Expanded' $true @($plan1Providers[0], $eoaProviders[0]) 'Enabled retained Plan 1 and Exchange Online Archiving providers supply expanded archive rights.' $true $false $true $true)
     }
     if ($plan1Providers.Count -gt 0) {
         return (& $result 'Native50' $true @($plan1Providers[0]) 'An enabled retained Plan 1 provider supplies native 50 GB archive rights.' $true $false ($eoaProviders.Count -gt 0))
     }
     if ($unresolved) {
-        return (& $result 'Unknown' $false @() 'Retained archive entitlement could not be verified from enabled service-plan evidence.')
+        $providers = [System.Collections.Generic.List[string]]::new()
+        foreach ($provider in @($plan1Providers) + @($eoaProviders)) {
+            if (-not $providers.Contains($provider)) { [void]$providers.Add($provider) }
+        }
+        return (& $result 'Unknown' $false ([string[]]$providers) 'Retained archive entitlement could not be fully verified from enabled service-plan evidence.' `
+                    ($plan1Providers.Count -gt 0) $false ($eoaProviders.Count -gt 0) $false)
     }
     return (& $result 'None' $true @($eoaProviders) 'No retained license supplies mailbox archive rights.' $false $false ($eoaProviders.Count -gt 0))
 }
@@ -5009,13 +5039,16 @@ function Get-MailboxReplacementPlan {
     # A retained provider can reduce this replacement only when the caller proves that the
     # SKU survives its proposed action and this helper can prove its required service plans
     # are enabled. Prior claims are deliberately not accepted as retention evidence.
-    $retained = @{ Verified = $true; State = 'None'; HasPlan1 = $false; HasPlan2 = $false; HasModernEoa = $false; ProviderSkus = @() }
+    $retained = @{ Verified = $true; State = 'None'; HasPlan1 = $false; HasPlan2 = $false; HasModernEoa = $false; HasExpandedArchive = $false; ProviderSkus = @() }
     if ($null -ne $Tenant -and @($RetainedSkus | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }).Count -gt 0) {
         $retained = Get-RetainedArchiveEntitlement -Ctx $Ctx -Tenant $Tenant -RetainedSkus $RetainedSkus -SkuData $catalogue
     }
-    $retainedPlan1 = ($retained.Verified -and ($retained.HasPlan1 -or $retained.HasPlan2))
-    $retainedPlan2 = ($retained.Verified -and $retained.HasPlan2)
-    $retainedEoa = ($retained.Verified -and ($retained.HasModernEoa -or $retained.HasPlan2))
+    # Component booleans mean that component was independently proved enabled. A different
+    # unresolved co-hold can keep the aggregate State Unknown, but cannot invalidate proof
+    # from an enabled Plan 1, Plan 2, EOA, or bundled expanded-archive row.
+    $retainedPlan1 = ($retained.HasPlan1 -or $retained.HasPlan2)
+    $retainedPlan2 = [bool]$retained.HasPlan2
+    $retainedEoa = ($retained.HasModernEoa -or $retained.HasPlan2 -or $retained.HasExpandedArchive)
     $priceMap = if ($null -ne $catalogue -and $catalogue.ContainsKey('MonthlyPrices') -and
                     $catalogue.MonthlyPrices -is [System.Collections.IDictionary]) { $catalogue.MonthlyPrices } else { $null }
 
@@ -5118,7 +5151,11 @@ function Get-MailboxReplacementPlan {
         }
         if ($archiveReading.Mb -ge 51200) {
             $archiveGb = [math]::Round($archiveReading.Mb / 1024, 1)
-            $why = "Expanded archive rights are priced because the measured archive ($archiveGb GB) does not fit Plan 1's native 50 GB archive."
+            $why = if ($archiveReading.Mb -eq 51200) {
+                "Expanded archive rights are priced because the measured archive ($archiveGb GB) does not meet the under-50 GB native archive gate."
+            } else {
+                "Expanded archive rights are priced because the measured archive ($archiveGb GB) does not fit Plan 1's native 50 GB archive."
+            }
             return (& $chooseCandidate @((& $expandedCandidate $why), (& $plan2Candidate $why)))
         }
         return (& $chooseCandidate @((& $plan1Candidate ''), (& $expandedCandidate ''), (& $plan2Candidate '')))

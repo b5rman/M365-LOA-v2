@@ -1,5 +1,6 @@
 BeforeAll {
     Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force
+    $script:raeRealSkuData = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
     $script:raeSkuData = @{
         FriendlyNames = @{
             FREE_P1 = 'Free Plan 1 provider'; FREE_P2 = 'Free Plan 2 provider'
@@ -65,5 +66,61 @@ Describe 'Get-RetainedArchiveEntitlement' {
         $unknown = Get-RetainedArchiveEntitlement -Ctx $script:raeCtx -Tenant (New-RaeTenant) -RetainedSkus @('MYSTERY')
         $unknown.Verified | Should -BeFalse
         $unknown.State | Should -BeExactly 'Unknown'
+    }
+
+    It 'proves the real SPB archive component as expanded without calling its Plan 1 mailbox a Plan 2 mailbox' {
+        $script:raeRealSkuData.SuiteIncludes['SPB'] | Should -Contain 'EXCHANGESTANDARD'
+        $script:raeRealSkuData.SuiteIncludes['SPB'] | Should -Contain 'EXCHANGE_ARCHIVE'
+        $tenant = @{ SkuData = $script:raeRealSkuData; UserDisabledPlansMap = @{ 'guest@contoso.com' = @() } }
+
+        $e = Get-RetainedArchiveEntitlement -Ctx $script:raeCtx -Tenant $tenant -RetainedSkus @('SPB') -SkuData $script:raeRealSkuData
+        $e.Verified | Should -BeTrue
+        $e.State | Should -BeExactly 'Expanded'
+        $e.HasPlan1 | Should -BeTrue
+        $e.HasPlan2 | Should -BeFalse
+        $e.HasModernEoa | Should -BeFalse
+        $e.HasExpandedArchive | Should -BeTrue
+        $e.ProviderSkus | Should -Be @('SPB')
+    }
+
+    It 'uses only the real enabled catalogue tokens for SPB and its no-Teams variant' {
+        $tenant = @{ SkuData = $script:raeRealSkuData; UserDisabledPlansMap = @{ 'guest@contoso.com' = @() } }
+        $variant = 'Microsoft_365_Business_Premium_(no_Teams)'
+        $script:raeRealSkuData.SuiteIncludes[$variant] | Should -Contain 'EXCHANGESTANDARD'
+        $script:raeRealSkuData.SuiteIncludes[$variant] | Should -Not -Contain 'EXCHANGE_ARCHIVE'
+        (Get-RetainedArchiveEntitlement -Ctx $script:raeCtx -Tenant $tenant -RetainedSkus @($variant) -SkuData $script:raeRealSkuData).State |
+            Should -BeExactly 'Native50'
+
+        $archiveDisabled = @{ SkuData = $script:raeRealSkuData; UserDisabledPlansMap = @{ 'guest@contoso.com' = @('EXCHANGE_ARCHIVE') } }
+        $ad = Get-RetainedArchiveEntitlement -Ctx $script:raeCtx -Tenant $archiveDisabled -RetainedSkus @('SPB') -SkuData $script:raeRealSkuData
+        $ad.State | Should -BeExactly 'Native50'
+        $ad.HasExpandedArchive | Should -BeFalse
+
+        $mailboxDisabled = @{ SkuData = $script:raeRealSkuData; UserDisabledPlansMap = @{ 'guest@contoso.com' = @('EXCHANGESTANDARD') } }
+        $md = Get-RetainedArchiveEntitlement -Ctx $script:raeCtx -Tenant $mailboxDisabled -RetainedSkus @('SPB') -SkuData $script:raeRealSkuData
+        $md.State | Should -BeExactly 'Unknown'
+        $md.HasPlan1 | Should -BeFalse
+        $md.HasExpandedArchive | Should -BeFalse
+    }
+
+    It 'keeps independently proved modern EOA evidence beside known-unrelated and unresolved co-holds' {
+        $tenant = @{ SkuData = $script:raeRealSkuData; UserDisabledPlansMap = @{ 'guest@contoso.com' = @() } }
+
+        $known = Get-RetainedArchiveEntitlement -Ctx $script:raeCtx -Tenant $tenant -RetainedSkus @('EXCHANGEARCHIVE_ADDON','FLOW_FREE') -SkuData $script:raeRealSkuData
+        $known.Verified | Should -BeTrue
+        $known.State | Should -BeExactly 'None'
+        $known.HasModernEoa | Should -BeTrue
+        $known.ProviderSkus | Should -Be @('EXCHANGEARCHIVE_ADDON')
+
+        $unknown = Get-RetainedArchiveEntitlement -Ctx $script:raeCtx -Tenant $tenant -RetainedSkus @('EXCHANGEARCHIVE_ADDON','ZZ_UNKNOWN_RETAINED_SKU') -SkuData $script:raeRealSkuData
+        $unknown.Verified | Should -BeFalse
+        $unknown.State | Should -BeExactly 'Unknown'
+        $unknown.HasModernEoa | Should -BeTrue
+        $unknown.ProviderSkus | Should -Be @('EXCHANGEARCHIVE_ADDON')
+
+        $disabledTenant = @{ SkuData = $script:raeRealSkuData; UserDisabledPlansMap = @{ 'guest@contoso.com' = @('EXCHANGE_ARCHIVE') } }
+        $disabled = Get-RetainedArchiveEntitlement -Ctx $script:raeCtx -Tenant $disabledTenant -RetainedSkus @('EXCHANGEARCHIVE_ADDON','FLOW_FREE') -SkuData $script:raeRealSkuData
+        $disabled.HasModernEoa | Should -BeFalse
+        $disabled.State | Should -BeExactly 'Unknown'
     }
 }
