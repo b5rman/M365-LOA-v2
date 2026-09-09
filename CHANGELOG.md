@@ -8,6 +8,15 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased -- bounded archive-size collection
 
+- **Guest mailbox replacement now uses measured archive capacity.** A measured active
+  archive below 50 GB can remain on Exchange Online Plan 1; exactly 50 GB, a larger archive,
+  an unmeasured active archive, litigation hold, or auto-expansion requires expanded archive
+  rights. The guest assessment compares priced Plan 2 and Plan 1 plus Exchange Online
+  Archiving options, credits only enabled licenses proven to remain, and does not turn a
+  missing target price into a zero-cost replacement.
+- **Guest archive data warnings now report the retained reading.** Whole-license removal
+  cards show a measured archive size even if another mailbox made the collection stage
+  incomplete. A null or unusable reading is described as unmeasured rather than as zero.
 - **The per-user CSV now includes `Archive Size (MB)` after `Guest Invitation`.** The
   column is unconditional. A measured zero is numeric `0`; an unread size is blank and
   carries `ArchiveSize` in `Missing Data Sources`. A verified absence remains blank without

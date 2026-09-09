@@ -1,0 +1,113 @@
+BeforeAll {
+    Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force
+    $script:garSkuData = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
+
+    function script:New-GarCtx {
+        param(
+            [AllowNull()]$ArchiveSizeMB,
+            [decimal]$MailboxSizeMB = 1000,
+            [switch]$Archive,
+            [switch]$AutoExp,
+            [switch]$Hold
+        )
+        [PSCustomObject]@{
+            UPN = 'guest@contoso.com'; MailboxSizeMB = $MailboxSizeMB
+            MissingDataSources = @(); IsLitigationHold = [bool]$Hold
+            HasArchiveMailbox = [bool]$Archive; ArchiveStatus = if ($Archive) { 'Active' } else { 'None' }
+            AutoExpandingArchive = [bool]$AutoExp; ArchiveSizeMB = $ArchiveSizeMB
+        }
+    }
+    function script:New-GarTenant([string[]]$Disabled = @()) {
+        @{ SkuData = $script:garSkuData; UserDisabledPlansMap = @{ 'guest@contoso.com' = [string[]]$Disabled } }
+    }
+    function script:Copy-GarSkuData([hashtable]$Prices) {
+        @{
+            FriendlyNames = $script:garSkuData.FriendlyNames
+            SuiteIncludes = $script:garSkuData.SuiteIncludes
+            MonthlyPrices = $Prices
+        }
+    }
+}
+
+Describe 'Get-MailboxReplacementPlan archive capacity and price selection' {
+    It 'keeps native Plan 1 for measured zero and below 50 GB, then requires expanded rights at and above 50 GB' {
+        foreach ($mb in @([decimal]0, [decimal]51199)) {
+            $leg = Get-MailboxReplacementPlan -Ctx (New-GarCtx -Archive -ArchiveSizeMB $mb) -Skus @('SPE_E3') -SkuData $script:garSkuData
+            $leg.Skus | Should -Be @('EXCHANGESTANDARD')
+            $leg.MonthlyCost | Should -Be ([decimal]3.50)
+            $leg.PriceKnown | Should -BeTrue
+        }
+        foreach ($mb in @([decimal]51200, [decimal]51201)) {
+            $leg = Get-MailboxReplacementPlan -Ctx (New-GarCtx -Archive -ArchiveSizeMB $mb) -Skus @('SPE_E3') -SkuData $script:garSkuData
+            $leg.Skus | Should -Be @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
+            $leg.MonthlyCost | Should -Be ([decimal]6.10)
+            $leg.Name | Should -BeExactly 'Exchange Online Plan 1 + Exchange Online Archiving'
+        }
+    }
+
+    It 'uses the cheaper eligible expanded combination for an unknown active archive, auto-expansion, and a confirmed hold' {
+        $contexts = @(
+            (New-GarCtx -Archive -ArchiveSizeMB $null),
+            (New-GarCtx -Archive -AutoExp -ArchiveSizeMB 100),
+            (New-GarCtx -Hold -ArchiveSizeMB $null)
+        )
+        foreach ($ctx in $contexts) {
+            $leg = Get-MailboxReplacementPlan -Ctx $ctx -Skus @('SPE_E3') -SkuData $script:garSkuData
+            $leg.Skus | Should -Be @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
+            $leg.MonthlyCost | Should -Be ([decimal]6.10)
+            $leg.PriceKnown | Should -BeTrue
+        }
+    }
+
+    It 'preserves the 45 GB primary-mailbox gate separately from the strict 50 GB archive boundary' {
+        $leg = Get-MailboxReplacementPlan -Ctx (New-GarCtx -Archive -ArchiveSizeMB 100 -MailboxSizeMB 46080) -Skus @('SPE_E3') -SkuData $script:garSkuData
+        $leg.Skus | Should -Be @('EXCHANGEENTERPRISE')
+        $leg.MonthlyCost | Should -Be ([decimal]6.90)
+        $leg.Reason | Should -Match 'mailbox'
+    }
+
+    It 'chooses only fully priced candidates, distinguishes missing from authored zero, and falls back without fabricating a price' {
+        $comboMissing = Copy-GarSkuData @{ EXCHANGESTANDARD = [decimal]3.5; EXCHANGEENTERPRISE = [decimal]6.9 }
+        $leg = Get-MailboxReplacementPlan -Ctx (New-GarCtx -Archive -ArchiveSizeMB 60000) -Skus @('SPE_E3') -SkuData $comboMissing
+        $leg.Skus | Should -Be @('EXCHANGEENTERPRISE'); $leg.PriceKnown | Should -BeTrue; $leg.MonthlyCost | Should -Be ([decimal]6.9)
+
+        $plan2Missing = Copy-GarSkuData @{ EXCHANGESTANDARD = [decimal]3.5; EXCHANGEARCHIVE_ADDON = [decimal]2.6 }
+        $leg = Get-MailboxReplacementPlan -Ctx (New-GarCtx -Archive -ArchiveSizeMB 60000) -Skus @('SPE_E3') -SkuData $plan2Missing
+        $leg.Skus | Should -Be @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON'); $leg.PriceKnown | Should -BeTrue
+
+        $nonePriced = Copy-GarSkuData @{}
+        $leg = Get-MailboxReplacementPlan -Ctx (New-GarCtx -Archive -ArchiveSizeMB 60000) -Skus @('SPE_E3') -SkuData $nonePriced
+        $leg.Skus | Should -Be @('EXCHANGEENTERPRISE'); $leg.PriceKnown | Should -BeFalse; $leg.MonthlyCost | Should -Be 0
+
+        $zeroPlan2 = Copy-GarSkuData @{ EXCHANGESTANDARD = [decimal]3.5; EXCHANGEARCHIVE_ADDON = [decimal]2.6; EXCHANGEENTERPRISE = [decimal]0 }
+        $leg = Get-MailboxReplacementPlan -Ctx (New-GarCtx -Archive -ArchiveSizeMB 60000) -Skus @('SPE_E3') -SkuData $zeroPlan2
+        $leg.Skus | Should -Be @('EXCHANGEENTERPRISE'); $leg.PriceKnown | Should -BeTrue; $leg.MonthlyCost | Should -Be 0
+    }
+
+    It 'deducts only enabled retained components and rejects disabled or unproven retained providers' {
+        $skuData = Copy-GarSkuData $script:garSkuData.MonthlyPrices
+        $skuData.FriendlyNames = @{} + $script:garSkuData.FriendlyNames
+        $skuData.SuiteIncludes = @{} + $script:garSkuData.SuiteIncludes
+        $skuData.FriendlyNames.FREE_P1 = 'Free Plan 1'
+        $skuData.SuiteIncludes.FREE_P1 = @('EXCHANGESTANDARD')
+
+        $ctx = New-GarCtx -Archive -ArchiveSizeMB 60000
+        $p1 = Get-MailboxReplacementPlan -Ctx $ctx -Skus @('SPE_E3') -SkuData $skuData -Tenant (New-GarTenant) -RetainedSkus @('FREE_P1')
+        $p1.Skus | Should -Be @('EXCHANGEARCHIVE_ADDON'); $p1.MonthlyCost | Should -Be ([decimal]2.6)
+
+        $eoa = Get-MailboxReplacementPlan -Ctx $ctx -Skus @('SPE_E3') -SkuData $skuData -Tenant (New-GarTenant) -RetainedSkus @('EXCHANGEARCHIVE_ADDON')
+        $eoa.Skus | Should -Be @('EXCHANGESTANDARD'); $eoa.MonthlyCost | Should -Be ([decimal]3.5)
+
+        $disabled = Get-MailboxReplacementPlan -Ctx $ctx -Skus @('SPE_E3') -SkuData $skuData -Tenant (New-GarTenant -Disabled @('EXCHANGESTANDARD')) -RetainedSkus @('FREE_P1')
+        $disabled.Skus | Should -Be @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
+
+        $unproven = Get-MailboxReplacementPlan -Ctx $ctx -Skus @('SPE_E3') -SkuData $skuData -Tenant @{ SkuData = $skuData } -RetainedSkus @('FREE_P1')
+        $unproven.Skus | Should -Be @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
+    }
+
+    It 'does not add a Kiosk plus Archiving optimization' {
+        $leg = Get-MailboxReplacementPlan -Ctx (New-GarCtx -Archive -ArchiveSizeMB 60000) -Skus @('SPE_F1') -SkuData $script:garSkuData
+        $leg.Skus | Should -Not -Contain 'EXCHANGEDESKLESS'
+        $leg.Name | Should -Not -Match 'Kiosk.*Archiving'
+    }
+}

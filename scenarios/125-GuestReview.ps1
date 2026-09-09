@@ -112,6 +112,7 @@
         $guestMailArchived125 = ([bool]$ctx.HasArchiveMailbox -or
                                  "$($ctx.ArchiveStatus)".Trim() -eq 'Active' -or
                                  [bool]$ctx.AutoExpandingArchive)
+        $guestArchiveSizeReading125 = Get-ArchiveSizeReading -Ctx $ctx
         # AND AN UNMEASURED SIZE KEEPS THE PLAN TOO (owner: "yes add it", 2026-09-07). The size
         # is not evidence about idleness, but dropping the plan on a mailbox this audit could
         # not size booked 42.00 MORE than the internal twin on identical facts AND lost the
@@ -255,11 +256,9 @@
                 $guestDataAtRiskNote = " IMPORTANT: this account has data ($($guestDataParts -join ', ')) -- back up or migrate this content before removing the license$guestOdSuffix"
             }
         }
-        # AN ARCHIVE IS CONTENT THIS AUDIT CANNOT SIZE (round 2, B2), so it gets its own
-        # sentence rather than joining the builder above: that builder is byte-identity-guarded
-        # against 040-Dormant's copy of it (tests/Scenarios.Tests.ps1 R6, the S2/FU-R2 twin
-        # rule), and no report in this audit returns an archive size to list beside the primary
-        # and OneDrive figures.
+        # ArchiveSizeMB is a retained per-mailbox reading. Use it even when the stage-wide
+        # collector flag is false: another mailbox may be the one that failed. A null reading
+        # remains unmeasured and is never rendered as zero.
         #
         # THE SHAPE IT SERVES (re-justified in round 3): a seat whose whole paid stack is a
         # determined "No" for mailboxes -- Microsoft 365 F1 is the real one, CalendarOnly --
@@ -274,8 +273,11 @@
         # archive travels with it by construction: an archive forbids the Kiosk row outright
         # (row 5), a bounded one is what Plan 1 natively hosts, and an auto-expanding one takes
         # row 2 to Plan 2 -- so no priced leg ever leaves an archive behind.
-        $guestArchiveAtRiskNote125 = if ($guestMailArchived125) {
-            " IMPORTANT: this account has an archive mailbox, whose contents no report in this audit can size -- back up or migrate it before removing the license."
+        $guestArchiveAtRiskNote125 = if ($guestMailArchived125 -and $guestArchiveSizeReading125.Measured) {
+            $guestArchiveGb125 = [math]::Round($guestArchiveSizeReading125.Mb / 1024, 1)
+            " IMPORTANT: this account has a measured archive mailbox ($guestArchiveGb125 GB) -- back up or migrate it before removing the license."
+        } elseif ($guestMailArchived125) {
+            " IMPORTANT: this account has an archive mailbox whose size was not measured on this run -- back up or migrate it before removing the license."
         } else { "" }
 
         # A REMOVAL ALREADY CLAIMED IS NOT A SECOND FINDING -- the routing fact FOUR arms below read,
@@ -414,6 +416,10 @@
             $guestEffSet125 = $ctx.EffectiveSkuSet
             $replacedSkus125 = @($ctx.SkuList | Where-Object { $_ -notin $guestClaimedSkus })
             $guestPaidStack125 = Get-PaidSkuStack -Ctx $ctx -Tenant $tenant
+            # Free/authored-zero SKUs survive this cost-removal assessment. They are the only
+            # held products this card can prove remain: a paid SKU claimed by an earlier card
+            # may be removed or swapped, so a prior claim is never retained-rights evidence.
+            $guestRetainedArchiveSkus125 = @($ctx.SkuList | Where-Object { $_ -notin $guestPaidStack125 })
             # WHAT EARLIER CARDS ALREADY BOOK ON THIS STACK -- the increment model's second term
             # (this PR). Where an earlier assessment has already put a figure forward for a licence on
             # this seat, the whole-account route below is not a second, independent saving: it is the
@@ -766,12 +772,18 @@
             $guestWholeExoLeg125 = $null
             if ($wholeViewExchangeLeg125) {
                 $_wlGrant = @($guestPaidStack125 | Where-Object { (Get-SkuMailboxGrant -Sku $_ -SkuData $guestSkuData125) -eq 'Yes' })
-                $guestWholeExoLeg125 = Get-MailboxReplacementPlan -Ctx $ctx -Skus $_wlGrant -SkuData $guestSkuData125 -HoldUnverified:(-not $guestExoMeasured)
-                $_wlExo = Get-SkuMonthlyPrice $guestWholeExoLeg125.Sku
-                $guestWholeLegMonthly125 += $_wlExo
-                [void]$guestWholeLegParts125.Add("$($guestWholeExoLeg125.Name) ($E$($_wlExo.ToString('N2'))/mo)")
-                [void]$guestWholeLegNames125.Add($guestWholeExoLeg125.Name)
-                if ($_wlExo -le 0) { $guestWholeLegsPriced125 = $false }
+                $guestWholeExoLeg125 = Get-MailboxReplacementPlan -Ctx $ctx -Skus $_wlGrant -SkuData $guestSkuData125 -HoldUnverified:(-not $guestExoMeasured) -Tenant $tenant -RetainedSkus $guestRetainedArchiveSkus125
+                $_wlExo = [decimal]$guestWholeExoLeg125.MonthlyCost
+                if ($guestWholeExoLeg125.CoveredByRetained) {
+                    $wholeViewLegs125--
+                } elseif (-not $guestWholeExoLeg125.PriceKnown) {
+                    $guestWholeLegsPriced125 = $false
+                    [void]$guestWholeLegNames125.Add($guestWholeExoLeg125.PurchaseName)
+                } else {
+                    $guestWholeLegMonthly125 += $_wlExo
+                    [void]$guestWholeLegParts125.Add("$($guestWholeExoLeg125.PurchaseName) ($E$($_wlExo.ToString('N2'))/mo)")
+                    [void]$guestWholeLegNames125.Add($guestWholeExoLeg125.PurchaseName)
+                }
             }
             $guestWholeLegAnnual125 = [math]::Round($guestWholeLegMonthly125 * 12, 2)
             $guestWholeRouteInverted125 = ($wholeViewLegs125 -gt 0 -and
@@ -877,11 +889,16 @@
             $guestResidualExoLeg125 = $null
             if ($hasMailbox -and $wholeStackMayGrantMailbox125 -and $replacedMayGrantMailbox125 -and -not $guestB2bDropsLeg125) {
                 $_rlGrant = @($replacedPaidSkus125 | Where-Object { (Get-SkuMailboxGrant -Sku $_ -SkuData $guestSkuData125) -eq 'Yes' })
-                $guestResidualExoLeg125 = Get-MailboxReplacementPlan -Ctx $ctx -Skus $_rlGrant -SkuData $guestSkuData125 -HoldUnverified:(-not $guestExoMeasured)
-                $exoPrice = Get-SkuMonthlyPrice $guestResidualExoLeg125.Sku
-                $altMonthly += $exoPrice
-                [void]$altParts.Add("$($guestResidualExoLeg125.Name) ($E$($exoPrice.ToString('N2'))/mo)")
-                if ($exoPrice -le 0) { [void]$unpricedLegs.Add($guestResidualExoLeg125.Name) }
+                $guestResidualExoLeg125 = Get-MailboxReplacementPlan -Ctx $ctx -Skus $_rlGrant -SkuData $guestSkuData125 -HoldUnverified:(-not $guestExoMeasured) -Tenant $tenant -RetainedSkus $guestRetainedArchiveSkus125
+                if (-not $guestResidualExoLeg125.CoveredByRetained) {
+                    $exoPrice = [decimal]$guestResidualExoLeg125.MonthlyCost
+                    if ($guestResidualExoLeg125.PriceKnown) {
+                        $altMonthly += $exoPrice
+                        [void]$altParts.Add("$($guestResidualExoLeg125.PurchaseName) ($E$($exoPrice.ToString('N2'))/mo)")
+                    } else {
+                        [void]$unpricedLegs.Add($guestResidualExoLeg125.PurchaseName)
+                    }
+                }
             }
 
             $altAnnual = [math]::Round($altMonthly * 12, 2)

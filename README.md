@@ -472,6 +472,14 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
 
 ### Unreleased -- bounded archive-size collection
 
+- Guest mailbox replacement assessments use a retained archive-size reading even when the
+  wider archive stage is incomplete. Measured archives below 50 GB can use native Plan 1
+  archive capacity; exactly 50 GB, larger or unmeasured active archives, holds, and
+  auto-expansion compare Plan 2 with Plan 1 plus Exchange Online Archiving. Only enabled
+  licenses proven to remain reduce the replacement purchase, and a missing price never reads
+  as a free target.
+- Whole-license guest removal warnings show the measured archive size when available and
+  say that it was unmeasured otherwise.
 - **The per-user CSV now includes `Archive Size (MB)` after `Guest Invitation`.** The
   field is always present. A measured zero is written as numeric `0`; an unread size is
   blank and the row carries `ArchiveSize` in `Missing Data Sources`. A verified absence of
