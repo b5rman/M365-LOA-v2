@@ -28,13 +28,30 @@ $repoRoot = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 $settingsPath = Join-Path $repoRoot 'PSScriptAnalyzerSettings.psd1'
 $extensions = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 @('.ps1', '.psm1', '.psd1') | ForEach-Object { [void]$extensions.Add($_) }
-$outputRoot = [IO.Path]::GetFullPath($OutputDirectory)
+$outputProvider = $null
+$outputDrive = $null
+try {
+    $outputRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath(
+        $OutputDirectory,
+        [ref]$outputProvider,
+        [ref]$outputDrive
+    )
+} catch {
+    throw "Cannot resolve output path '$OutputDirectory': $($_.Exception.Message)"
+}
+if ($outputProvider.Name -ne 'FileSystem') { throw "OutputDirectory must use the FileSystem provider: $OutputDirectory" }
+$outputRoot = [IO.Path]::GetFullPath($outputRoot)
 $jsonPath = Join-Path $outputRoot 'script-analysis.json'
 $markdownPath = Join-Path $outputRoot 'script-analysis.md'
 
 function Test-ReparsePoint {
     param([Parameter(Mandatory)][IO.FileSystemInfo]$Item)
     return [bool]($Item.Attributes -band [IO.FileAttributes]::ReparsePoint)
+}
+
+function Assert-NotReparsePoint {
+    param([Parameter(Mandatory)][IO.FileSystemInfo]$Item)
+    if (Test-ReparsePoint -Item $Item) { throw "Refusing reparse-point item: $($Item.FullName)" }
 }
 
 function Assert-SafePathChain {
@@ -68,6 +85,7 @@ function Get-SafePowerShellFile {
                 if (Test-ReparsePoint -Item $child) { throw "Refusing reparse-point directory: $($child.FullName)" }
                 $pending.Push([IO.DirectoryInfo]$child)
             } elseif ($extensions.Contains($child.Extension)) {
+                Assert-NotReparsePoint -Item $child
                 $child
             }
         }
@@ -187,6 +205,7 @@ try {
             } elseif (-not $extensions.Contains($resolved.Extension)) {
                 throw "Not a PowerShell file: $item"
             } else {
+                Assert-NotReparsePoint -Item $resolved
                 Assert-SafePathChain -FullName $resolved.FullName -Boundary ([IO.Path]::GetPathRoot($resolved.FullName))
                 $resolved
             }
@@ -199,8 +218,10 @@ try {
             if ($normalized -eq 'M365-LOA.ps1') { continue }
             $fullPath = Join-Path $repoRoot $relative
             if (Test-Path -LiteralPath $fullPath -PathType Leaf) {
+                $gitItem = Get-Item -LiteralPath $fullPath -Force
+                Assert-NotReparsePoint -Item $gitItem
                 Assert-SafePathChain -FullName $fullPath -Boundary ([IO.Path]::GetPathRoot($fullPath))
-                Get-Item -LiteralPath $fullPath
+                $gitItem
             }
         }
     }

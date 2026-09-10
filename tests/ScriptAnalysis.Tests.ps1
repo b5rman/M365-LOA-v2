@@ -157,6 +157,50 @@ Describe 'Invoke-LoaScriptAnalysis contract' {
         $result.ExitCode | Should -Not -Be 0
         (Get-Content -LiteralPath $stale -Raw) | Should -Match '"stale":true'
     }
+
+    It 'resolves a relative output from the PowerShell location rather than native process cwd' {
+        $case = New-ExplicitCase -Source 'param()'
+        $native = Join-Path $case.Root 'native'
+        $location = Join-Path $case.Root 'powershell-location'
+        [void](New-Item -ItemType Directory -Path $native)
+        [void](New-Item -ItemType Directory -Path $location)
+        $wrapper = Join-Path $case.Root 'invoke-relative.ps1'
+        @"
+[Environment]::CurrentDirectory = '$($native.Replace("'", "''"))'
+Set-Location -LiteralPath '$($location.Replace("'", "''"))'
+& '$($script:analysisRunner.Replace("'", "''"))' -Path '$($case.Fixture.Replace("'", "''"))' -OutputDirectory 'relative-report'
+exit `$LASTEXITCODE
+"@ | Set-Content -LiteralPath $wrapper -Encoding utf8NoBOM
+        $process = Start-Process -FilePath $script:pwsh -ArgumentList @('-NoProfile', '-NonInteractive', '-File', $wrapper) -Wait -PassThru -NoNewWindow
+
+        $process.ExitCode | Should -Be 0
+        Test-Path -LiteralPath (Join-Path $location 'relative-report/script-analysis.json') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $native 'relative-report/script-analysis.json') | Should -BeFalse
+    }
+
+    It 'contains a mandatory centralized leaf-reparse guard at every discovery admission' {
+        $source = Get-Content -LiteralPath $script:analysisRunner -Raw
+        ([regex]::Matches($source, 'Assert-NotReparsePoint -Item')).Count | Should -Be 3
+        $source | Should -Match 'elseif \(\$extensions\.Contains\(\$child\.Extension\)\)\s*\{\s*Assert-NotReparsePoint -Item \$child'
+        $source | Should -Match 'else \{\s*Assert-NotReparsePoint -Item \$resolved'
+        $source | Should -Match 'Assert-NotReparsePoint -Item \$gitItem'
+    }
+
+    It 'rejects an explicit symbolic-link file when the host grants link privilege' -Tag 'PrivilegedProbe' -Skip:(-not $IsWindows) {
+        $case = New-ExplicitCase -Source 'param()'
+        $link = Join-Path $case.Root 'linked.ps1'
+        try {
+            [void](New-Item -ItemType SymbolicLink -Path $link -Target $case.Fixture -ErrorAction Stop)
+        } catch {
+            Set-ItResult -Skipped -Because "Host cannot create a file symbolic link: $($_.Exception.Message)"
+            return
+        }
+        $result = Invoke-AnalysisFixture -RunnerArguments @('-Path', $link) -OutputDirectory (Join-Path $case.Root 'link-report')
+
+        $result.ExitCode | Should -Not -Be 0
+        $result.Report.Status | Should -Be 'Failed'
+        $result.Report.Failures[0] | Should -Match 'reparse-point item'
+    }
 }
 
 Describe 'Invoke-LoaScriptAnalysis Git discovery' {

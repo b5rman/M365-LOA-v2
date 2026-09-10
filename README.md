@@ -365,7 +365,9 @@ scan covers Git-visible `.ps1`, `.psm1`, and `.psd1` files, including untracked 
 while excluding tests, ignored content, deleted files, and the frozen `M365-LOA.ps1`
 legacy baseline. Reports are written to `output/script-analysis/`.
 
-Errors and parse errors fail the command. Warnings are reported for review and fail only
+Each safe run replaces its prior report. An output path through a junction or symbolic link
+is rejected before the runner touches an existing report. Errors and parse errors fail the
+command. Warnings are reported for review and fail only
 when `-FailOnWarning` is supplied. Use `-Path <file-or-directory>` for a focused scan;
 explicit directory scans refuse junctions and symbolic links rather than entering shared
 targets. The analyzer inspects source and never runs the target scripts.
