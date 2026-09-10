@@ -480,6 +480,10 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
   as a free target.
 - Whole-license guest removal warnings show the measured archive size when available and
   say that it was unmeasured otherwise.
+- **Measured archive capacity now produces an informational storage warning near the native
+  50 GB limit or the initial 100 GB expanded-archive reference.** It does not book savings
+  or imply a configured quota. When an ordinary assessment applies, that assessment
+  continues to own the row's primary category and any savings.
 - **The per-user CSV now includes `Archive Size (MB)` after `Guest Invitation`.** The
   field is always present. A measured zero is written as numeric `0`; an unread size is
   blank and the row carries `ArchiveSize` in `Missing Data Sources`. A verified absence of
@@ -499,6 +503,9 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
   a positive integer; when the selected population exceeds it, the whole stage is skipped
   before mailbox statistics calls. The serial calls show progress and have a bounded
   operational cost.
+- **The collection stage itself does not change licensing decisions or prices.** The measured
+  archive-capacity warning described above uses the retained reading separately, remains
+  informational, and leaves another applicable assessment as the primary savings owner.
 - **Removal and retention cards now name trusted archive measurements.** Disabled,
   never-signed-in, and dormant account cards show an archive separately from primary mailbox
   and OneDrive content. A measured zero remains an empty provisioned archive, while an active
@@ -512,10 +519,12 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
   **View-Only Configuration** (alongside `Organization Configuration`, `Mail Recipients`,
   `O365SupportViewConfig`, and `Mail Tips`). This confirms the role mapping only; a
   successful app-only call and the two-shape statistics smoke test remain deferred.
-- **Branch verification before integration.** The guest archive replacement branch ran
+- **Branch verification before integration.** The archive storage-warning branch ran
+  7,891 tests across 41 files (7,890 passed, 0 failed, 1 skipped) in `00:04:32.542`;
+  the guest archive replacement branch ran
   7,872 tests across 40 files (7,871 passed, 0 failed, 1 skipped) in `00:04:23.97`;
   the archive data-at-risk branch ran 7,881 tests across 37 files (7,880 passed, 0 failed,
-  1 skipped) in `00:06:09.4011828`. Both runs used PowerShell 7.6.4 and reported 0 container
+  1 skipped) in `00:06:09.4011828`. All three runs used PowerShell 7.6.4 and reported 0 container
   failures.
   The only skip is the opt-in Word refresh path (`LOA_TEST_WORD=1`); the frozen changed-file
   hash check found no changes during the run. The reproducibility environment
