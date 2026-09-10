@@ -392,7 +392,7 @@ tools/
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
   Measure-AssessmentText.ps1             # Read-only measurement of assessment card length against the dashboards' sentence budget
-tests/                                   # 40 Pester test files, 7,871 tests (7,870 passing, 0 failed, 1 skipped)
+tests/                                   # 41 Pester test files, 7,891 tests (7,890 passing, 0 failed, 1 skipped)
   js/                                    # Node test suite for the two docx generators, 184 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
@@ -480,6 +480,10 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
   as a free target.
 - Whole-license guest removal warnings show the measured archive size when available and
   say that it was unmeasured otherwise.
+- **Measured archive capacity now produces an informational storage warning near the native
+  50 GB limit or the initial 100 GB expanded-archive reference.** It does not book savings
+  or imply a configured quota. When an ordinary assessment applies, that assessment
+  continues to own the row's primary category and any savings.
 - **The per-user CSV now includes `Archive Size (MB)` after `Guest Invitation`.** The
   field is always present. A measured zero is written as numeric `0`; an unread size is
   blank and the row carries `ArchiveSize` in `Missing Data Sources`. A verified absence of
@@ -499,16 +503,18 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
   a positive integer; when the selected population exceeds it, the whole stage is skipped
   before mailbox statistics calls. The serial calls show progress and have a bounded
   operational cost.
-- **This is collector-only evidence.** It does not change scenario decisions, quoted card
-  figures, savings, dashboards, or remediation packages. The collection reuses the existing
+- **The collection stage itself does not change licensing decisions or prices.** The measured
+  archive-capacity warning described above uses the retained reading separately, remains
+  informational, and leaves another applicable assessment as the primary savings owner. The
+  collection reuses the existing
   Exchange Online app-only connection; no role-assignment or consent code changes. Archive
   sizes remain unavailable if that connection cannot read `Get-OrganizationConfig`. A
   connected-session role lookup confirms that `Get-OrganizationConfig` is present in
   **View-Only Configuration** (alongside `Organization Configuration`, `Mail Recipients`,
   `O365SupportViewConfig`, and `Mail Tips`). This confirms the role mapping only; a
   successful app-only call and the two-shape statistics smoke test remain deferred.
-- **Verified at full-suite scale.** PowerShell 7.6.4 discovered 7,838 tests across 37 files:
-  7,837 passed, 0 failed, 1 skipped, and 0 containers failed in `00:05:28.1925294`.
+- **Verified at full-suite scale.** PowerShell 7.6.4 discovered 7,891 tests across 41 files:
+  7,890 passed, 0 failed, 1 skipped, and 0 containers failed in `00:04:32.542`.
   The only skip is the opt-in Word refresh path (`LOA_TEST_WORD=1`); the frozen changed-file
   hash check found no changes during the run. The reproducibility environment
   used Node 24.14.0 with `docx` 9.6.1.
