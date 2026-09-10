@@ -48,7 +48,11 @@ param(
     [ValidateRange(15, 3600)][int]$IntervalSeconds = 60,
 
     # How far back a pull request stays live enough to carry a reply worth reading.
-    [ValidateRange(1, 90)][int]$LookbackDays = 14
+    [ValidateRange(1, 90)][int]$LookbackDays = 14,
+
+    # Seconds of overlap re-covered on each advance, against the strict second-precision
+    # `updated_at > since` boundary. Duplicates are suppressed by comment id.
+    [ValidateRange(0, 300)][int]$OverlapSeconds = 5
 )
 
 $ErrorActionPreference = 'Continue'
@@ -63,45 +67,66 @@ if (-not $Repo) {
 # Start from now: everything already in the threads has been read. ISO-8601 UTC is what the
 # GitHub `since` parameter expects.
 $since = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+
+# Ids already reported. The watermark is deliberately rewound a few seconds each sweep (see
+# below), so the same comment can be fetched twice; this makes the overlap invisible. Bounded so
+# a long-lived watch cannot grow without limit -- 2000 ids is far more than any overlap needs.
+$seen = [System.Collections.Generic.HashSet[string]]::new()
 Write-Host "Watching $Repo for PR comments without '$SelfMarker' (from $since, every ${IntervalSeconds}s)"
 
 while ($true) {
     $pollStart = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
-    try {
-        # STATE-AGNOSTIC BY DESIGN. An earlier version listed only OPEN pull requests and went
-        # permanently silent the moment a thread was merged -- which is exactly when a
-        # counterpart is most likely to reply about what landed. Watch anything touched
-        # recently instead, whatever its state.
-        #
-        # AND ONLY THE ONES THAT MOVED. A pull request whose updatedAt has not advanced since the
-        # last sweep cannot have gained a comment, so fetching its comment list is a wasted call.
-        # This matters: the lookback window here holds 50 pull requests, so polling every one of
-        # them each minute cost 51 requests a poll -- roughly 3,060 an hour against GitHub's
-        # 5,000/hour authenticated limit, 61% of the budget burned permanently and contending
-        # with this session's own gh calls. Filtering on updatedAt makes the steady state ONE
-        # request per poll, with extra calls only when something actually changed.
-        $cutoff = [DateTime]::UtcNow.AddDays(-$LookbackDays).ToString('yyyy-MM-ddTHH:mm:ssZ')
-        $open = @(gh pr list --repo $Repo --state all --limit 50 --json number,updatedAt --jq "[.[] | select(.updatedAt > \"$cutoff\" and .updatedAt > \"$since\") | .number] | .[]" 2>$null)
-    } catch {
-        $open = @()
+    $sweepOk = $true
+
+    # BUILD THE JQ FILTER AS A VARIABLE, NEVER INLINE. PowerShell's escape character is the
+    # BACKTICK; a backslash-quote inside a double-quoted string is a literal backslash followed
+    # by a quote, and gh then rejects the mangled argument with "unknown argument ... please
+    # quote all values that have spaces" and exits 1. That failure was previously hidden by
+    # `2>$null` with no exit-code check, so the watcher printed its banner and silently polled
+    # nothing for its entire life -- indistinguishable from "no new comments". Verified against
+    # the live API: the inline form exits 1 with 0 results, this form exits 0 with 6.
+    $cutoff = [DateTime]::UtcNow.AddDays(-$LookbackDays).ToString('yyyy-MM-ddTHH:mm:ssZ')
+    $prFilter = "[.[] | select(.updatedAt > `"$cutoff`" and .updatedAt > `"$since`") | .number] | .[]"
+
+    # STATE-AGNOSTIC, AND ONLY WHAT MOVED. An early version listed only OPEN pull requests and
+    # would have gone permanently silent the moment a thread merged -- exactly when a counterpart
+    # replies about what landed. Filtering on updatedAt as well keeps the steady state at ONE
+    # request per poll: the lookback window holds ~50 pull requests, and fetching every comment
+    # list each minute cost 51 requests a poll, ~3,060/hour against a 5,000/hour limit.
+    $prs = @()
+    $prOut = gh pr list --repo $Repo --state all --limit 50 --json number,updatedAt --jq $prFilter 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        # LOUD, NOT SWALLOWED. A silent poller is worse than no poller: it looks healthy.
+        Write-Host "WATCHER ERROR: listing pull requests failed (exit $LASTEXITCODE): $($prOut | Select-Object -First 1)"
+        $sweepOk = $false
+    } else {
+        $prs = @($prOut | Where-Object { $_ -match '^\d+$' })
     }
 
-    foreach ($pr in $open) {
-        if ([string]::IsNullOrWhiteSpace($pr)) { continue }
-        try {
-            # `since` filters server-side on updated_at, so an edited older comment also
-            # surfaces -- deliberate: an edit to a reply is still something to read.
-            $raw = gh api "repos/$Repo/issues/$pr/comments?since=$since" 2>$null
-            if ([string]::IsNullOrWhiteSpace($raw)) { continue }
-            $comments = @($raw | ConvertFrom-Json)
-        } catch {
-            # One failed request must never kill the watch.
+    foreach ($pr in $prs) {
+        # `since` filters server-side on updated_at, so an edited older comment also surfaces --
+        # deliberate: an edit to a reply is still something to read.
+        $raw = gh api "repos/$Repo/issues/$pr/comments?since=$since" 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "WATCHER ERROR: comments for PR #$pr failed (exit $LASTEXITCODE): $($raw | Select-Object -First 1)"
+            $sweepOk = $false
             continue
         }
+        try { $comments = @($raw | ConvertFrom-Json) } catch { $sweepOk = $false; continue }
 
         foreach ($c in $comments) {
             $body = [string]$c.body
-            if ($body -like "*$SelfMarker*") { continue }   # our own; -like so the marker needs no regex escaping
+            # MATCH THE MARKER ON THE FIRST LINE ONLY, never the whole body. The convention puts
+            # it on line one, and a whole-body match suppresses any comment that merely QUOTES the
+            # other session's marker -- which happens constantly when the two sessions discuss this
+            # very convention. That is not hypothetical: the first live test reply quoted
+            # "<!-- codex -->" inside a code example, and the counterpart watcher silently
+            # swallowed it as its own. An unmarked comment must still be delivered.
+            $firstLine = (($body -split "`n") | Select-Object -First 1)
+            if ($firstLine -like "*$SelfMarker*") { continue }   # our own; -like so the marker needs no regex escaping
+
+            # Overlapping windows re-present comments already reported; suppress by id.
+            if (-not $seen.Add([string]$c.id)) { continue }
             $author = if ($c.user -and $c.user.login) { $c.user.login } else { 'unknown' }
             $snippet = ($body -replace '\s+', ' ').Trim()
             if ($snippet.Length -gt 160) { $snippet = $snippet.Substring(0, 160) + '...' }
@@ -110,8 +135,20 @@ while ($true) {
         }
     }
 
-    # Advance only after a successful sweep of the poll, and to the time the poll STARTED --
-    # a comment posted while the loop was mid-request must not fall through the gap.
-    $since = $pollStart
+    # ADVANCE ONLY ON A CLEAN SWEEP, and only to the time the poll STARTED. Advancing after a
+    # failed sweep would skip the window that failed and lose those comments permanently; a
+    # repeated line on the next poll is the far cheaper error.
+    if ($sweepOk) {
+        # REWIND THE WATERMARK BY A SMALL OVERLAP. GitHub timestamps have second precision and the
+        # server filter is strict (`updated_at > since`), so a comment created in the very second a
+        # poll starts would be excluded by this sweep and then skipped forever once the watermark
+        # advanced past it. Re-covering a few seconds costs one duplicate fetch; the id set above
+        # keeps it invisible. A missed comment has no such cheap recovery.
+        $since = [DateTime]::Parse($pollStart, [Globalization.CultureInfo]::InvariantCulture,
+                    [Globalization.DateTimeStyles]::AdjustToUniversal -bor
+                    [Globalization.DateTimeStyles]::AssumeUniversal
+                 ).AddSeconds(-$OverlapSeconds).ToString('yyyy-MM-ddTHH:mm:ssZ')
+        if ($seen.Count -gt 2000) { $seen.Clear() }
+    }
     Start-Sleep -Seconds $IntervalSeconds
 }
