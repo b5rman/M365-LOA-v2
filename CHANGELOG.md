@@ -20,10 +20,11 @@ Pester test count the change was gated on. The current release is summarised in
 - **Exchange right-sizing now gates savings on archive capacity.** Exchange Online Plan 2
   can move to native Plan 1 when an active archive is measured strictly below 50 GB, or
   when an enabled co-held Archiving add-on is proven to survive that exact swap. Exactly
-  50 GB and larger archives do not meet the under-50-GB gate. An unmeasured active archive
-  keeps the current Plan 2 or legacy-service stack at Review confidence with no booked
-  saving. Legacy-service advice retains its existing Plan 2 route for holds, auto-expansion,
-  large primary mailboxes, and measured archives that need expanded rights.
+  50 GB and larger archives do not meet the under-50-GB gate. When an active archive is
+  unmeasured and neither native Plan 1 fit nor a surviving expanded archive provider is
+  verified, the affected assessment keeps the current stack at Review confidence with no
+  booked saving. Legacy-service advice retains its existing Plan 2 route for holds,
+  auto-expansion, large primary mailboxes, and measured archives that need expanded rights.
 - **The per-user CSV now includes `Archive Size (MB)` after `Guest Invitation`.** The
   column is unconditional. A measured zero is numeric `0`; an unread size is blank and
   carries `ArchiveSize` in `Missing Data Sources`. A verified absence remains blank without
@@ -51,11 +52,13 @@ Pester test count the change was gated on. The current release is summarised in
   Configuration`, `Mail Recipients`, `O365SupportViewConfig`, and `Mail Tips`). This
   confirms the role mapping only; a successful app-only call and the two-shape statistics
   smoke test remain deferred.
-- **Verified at full-suite scale.** PowerShell 7.6.4 discovered 7,871 tests across 40 files:
-  7,870 passed, 0 failed, 1 skipped, and 0 containers failed in `00:05:43.8030255`.
+- **Verified at full-suite scale.** PowerShell 7.6.4 discovered 7,891 tests across 41 files:
+  7,890 passed, 0 failed, 1 skipped, and 0 containers failed in `00:06:30.0375749`.
   The only skip is the opt-in Word refresh path (`LOA_TEST_WORD=1`); the frozen changed-file
   hash check found no changes during the run. The reproducibility environment
-  used Node 24.14.0 with `docx` 9.6.1.
+  used Node 24.14.0 with `docx` 9.6.1. The full 38,728-seat differential sweep completed
+  with no scenario errors, higher rows, or new co-fired claim pairs; all 2,124 changed seats
+  and the downstream archive, shelfware, and bundle movements were reconciled.
 
 ### v0.9.225 -- Incomplete Exchange pricing stays reviewable instead of inventing savings
 
