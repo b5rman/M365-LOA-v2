@@ -13,8 +13,8 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 34,744 seats
-# (86 shapes x 101 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the three
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 35,956 seats
+# (89 shapes x 101 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the three
 # nonGuestSharedMbx* shapes, six add-on stacks, two unpriced-suite stacks, the priced Teams
 # Phone twin and the mixed priced/unpriced premium stack; 2026-09-07 added the two
 # P2-bundling-suite + standalone P2 + Governance stacks, the seven guest MAILBOX-FACT
@@ -30,7 +30,8 @@
 # Exchange report rows and client-use shapes, including POP-only accounts, plus the three
 # Exchange stack pairings needed to exercise legacy-protocol and bundle ownership; 2026-09-09
 # added measured guest archive sizes at zero, below, exactly at and above the strict 50 GB
-# native-archive boundary. Every seat is
+# native-archive boundary, plus archive measurements for disabled, never-signed-in, and
+# dormant member accounts. Every seat is
 # synthetic and lives at contoso.com. Extend it by adding a trait, a shape or a stack, and
 # update the total above; nothing here is read by the audit itself.
 #
@@ -119,6 +120,7 @@
         mac       = @{ ActivatedPlatforms = 'Mac, iOS'; _MacActivation = $true }
         dormant   = @{ IsDormant = $true; LastSignIn = '2025-01-01'; DaysSinceSignIn = 200 }
         never     = @{ LastSignIn = ''; DaysSinceSignIn = ''; DaysSinceAccountCreated = 400 }
+        disabled  = @{ IsAccountEnabled = $false }
         bigData   = @{ MailboxSizeMB = 20000; ODStorageMB = 60000 }
         bigOd     = @{ ODStorageMB = 60000 }
         od5g      = @{ ODStorageMB = 5000 }
@@ -135,6 +137,9 @@
         archiveMeasuredBelow = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 51199 }
         archiveMeasuredExact = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 51200 }
         archiveMeasuredAbove = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 51201 }
+        # A trusted archive-size reading is independently useful even if legacy presence
+        # flags lag; these shapes keep each consumer's disclosure path reachable.
+        archiveMeasured = @{ ArchiveSizeMB = 1536 }
         autoExp        = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; AutoExpandingArchive = $true }
         sizeUnmeasured = @{ MailboxSizeMB = $null; MissingDataSources = @('MailboxUsage') }
         # A guest INVITED from another organisation (Graph creationType = 'Invitation'): the
@@ -250,6 +255,9 @@
         nonGuestEmailOnly  = @('emailOnly')
         nonGuestMac        = @('active', 'mac')
         nonGuestDormant    = @('dormant')
+        disabledArchiveMeasured = @('disabled', 'archiveMeasured')
+        neverArchiveMeasured    = @('never', 'archiveMeasured')
+        dormantArchiveMeasured  = @('dormant', 'archiveMeasured')
         nonGuestNoAct      = @()
         # 2026-09-06, the add-on-beside-shared-mailbox-downgrade class: the MEMBER half of the
         # seats its arm table measured. gSharedMbxBig above is the guest twin, and on a guest the
