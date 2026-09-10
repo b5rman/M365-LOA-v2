@@ -43,13 +43,6 @@
         if ($priorResults.ContainsKey('GUEST_REVIEW') -and
             (@($priorResults['GUEST_REVIEW'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
 
-        # 130 prices the complete legacy-service stack against a replacement Exchange plan.
-        # A positive LEGACY_SERVICE card therefore already includes this add-on in the same-seat
-        # figure. A Review/zero card does not own the add-on and deliberately leaves this
-        # independently verified archive question available.
-        if ($priorResults.ContainsKey('LEGACY_SERVICE') -and
-            (@($priorResults['LEGACY_SERVICE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
-
         # BF-080 (same-seat class a): 020-SharedMailbox and 025-NonHumanPremium both price
         # the WHOLE account -- 020's netted branch books (AnnualCost - MDO P1), 025's books
         # (MonthlyCost - EXO Plan 2) * 12 and names the other priced SKUs it assumes go with
@@ -93,6 +86,20 @@
         $eoaSku = @($ctx.SkuList | Where-Object { $_ -in @("EXCHANGEARCHIVE_ADDON","EXCHANGEARCHIVE") }) | Select-Object -First 1
         if (-not $eoaSku) { return $null }
 
+        # A positive whole-stack legacy-service assessment owns only the source SKUs it names.
+        # The fact is applied by route below: Plan 2 retains a visible zero/review redundancy
+        # card, while the Plan 1 empty/absence branch suppresses an already-removed add-on.
+        $legacyWholeStackClaimed210 = $false
+        if ($priorResults.ContainsKey('LEGACY_SERVICE')) {
+            foreach ($legacyRec210 in @($priorResults['LEGACY_SERVICE'] | Where-Object { $_.Savings -gt 0 })) {
+                if ($legacyRec210.Metadata -and
+                    $legacyRec210.Metadata.ContainsKey('WholeStackRemovedSkus') -and
+                    ([string[]]$legacyRec210.Metadata['WholeStackRemovedSkus']) -contains $eoaSku) {
+                    $legacyWholeStackClaimed210 = $true
+                    break
+                }
+            }
+        }
         # BF-008 single-claimant rule: 070-DuplicateDetection (Priority 70, runs first)
         # already claims this add-on's euros when a held suite covers it -- EXCHANGEARCHIVE_ADDON
         # resolves through skuCoverageAliases to EXCHANGE_ARCHIVE, which 27 suites carry in
@@ -164,7 +171,7 @@
             # conditional prose so the card never advertises an amount its Savings column
             # does not carry (cubic + Optibot, PR #168). Both forms end unpunctuated on
             # purpose -- see the leading-period note below.
-            $eoaFigure210 = if ($exoRightsizeClaimed210 -or -not $retainedExpanded210) {
+            $eoaFigure210 = if ($exoRightsizeClaimed210 -or $legacyWholeStackClaimed210 -or -not $retainedExpanded210) {
                 "Removing the add-on would otherwise save about $([char]0x20AC)$($eoaAnnual.ToString('N2'))/yr"
             } else {
                 "Potential annual savings: $([char]0x20AC)$($eoaAnnual.ToString('N2'))"
@@ -180,6 +187,8 @@
                 # (?<=[.!?])\s+(?=[A-Z0-9]) -- glues this disclosure onto the figure as one
                 # run-on bullet (the PR #107 class).
                 $rec.Text += ". A separate assessment of this mailbox proposes moving it from Exchange Online Plan 2 down to Plan 1, and Plan 1 carries no native auto-expanding archive -- the very entitlement that makes this add-on look redundant. The amount above is shown for comparison only and is not booked here while that downgrade is on the table. Consider reviewing the two cards together and deciding which license is to carry the archive."
+            } elseif ($legacyWholeStackClaimed210) {
+                $rec.Text += ". A positive whole-stack legacy-service assessment already removes this add-on while moving the mailbox to its selected Exchange target. The amount above is shown for comparison only and is not booked twice."
             } elseif (-not $retainedExpanded210) {
                 $rec.Text += ". The retained enabled archive entitlement could not be verified after excluding this add-on, so the amount above is shown for comparison only and is not booked. Confirm the surviving archive provider before treating this as reclaimable."
             }
@@ -188,8 +197,9 @@
             # merely adds context must not demote -- but here the finding's own APPLICABILITY
             # becomes conditional on which of two routes the customer takes, and a High chip
             # beside a EUR 0 figure reads as the card disagreeing with itself.
-            $rec.Savings = if ($exoRightsizeClaimed210 -or -not $retainedExpanded210) { 0 } else { $eoaAnnual }
-            $rec.Confidence = if ($exoRightsizeClaimed210 -or -not $retainedExpanded210) { 'Review' } else { 'High' }
+            $archiveClaimedElsewhere210 = ($exoRightsizeClaimed210 -or $legacyWholeStackClaimed210)
+            $rec.Savings = if ($archiveClaimedElsewhere210 -or -not $retainedExpanded210) { 0 } else { $eoaAnnual }
+            $rec.Confidence = if ($archiveClaimedElsewhere210 -or -not $retainedExpanded210) { 'Review' } else { 'High' }
             $rec.Metadata = if ($rec.Savings -gt 0) { @{ FlaggedSkus = [string[]]@($eoaSku) } } else { @{} }
             $rec.Tier = 2
             $results.Add($rec)
@@ -198,6 +208,10 @@
 
         # Over-licensed archive (small mailbox, no archive provisioned)
         if ($ctx.HasExchangeEntitlement -and -not $ctx.EffectiveSkuSet.Contains("EXCHANGEENTERPRISE")) {
+            # A positive whole-stack legacy-service card has already removed this held add-on.
+            # Unlike the Plan 2 redundancy path, this Plan 1 route has no independent archive
+            # question left to present once its exact candidate is owned elsewhere.
+            if ($legacyWholeStackClaimed210) { return $null }
             # BF-088: this gate read only the GRAPH half of the archive pair. Field semantics
             # (Classes.psm1:144-147, UserContext.psm1:227-228 and :373): MailboxHasArchive is
             # the MailboxUsage report string, HasArchiveMailbox is derived from it, and

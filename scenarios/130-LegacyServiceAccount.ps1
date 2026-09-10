@@ -210,6 +210,7 @@
         } else { "" }
 
         if ($plan1Blocked) {
+            $lsaTargetSku = 'EXCHANGEENTERPRISE'
             $blockers = [System.Collections.Generic.List[string]]::new()
             if ($ctx.IsLitigationHold) { [void]$blockers.Add("the mailbox is on litigation hold") }
             if ($hasUnboundedArchive) { [void]$blockers.Add("an auto-expanding archive is active (Plan 1's archive is bounded, not auto-expanding)") }
@@ -245,6 +246,7 @@
             if (-not $targetPriceKnown) { $lsaSavings = 0 }
             $lsaConfidence = 'Review'
         } else {
+            $lsaTargetSku = 'EXCHANGESTANDARD'
             $exo1Price = Get-SkuMonthlyPrice 'EXCHANGESTANDARD'
             $exo1PriceKnown130 = $tenant -and $tenant.SkuData -and $tenant.SkuData.MonthlyPrices -and
                 $tenant.SkuData.MonthlyPrices.ContainsKey('EXCHANGESTANDARD')
@@ -442,6 +444,13 @@
             # part of it is the same euros. No residual math and no Confidence write: both
             # are already where ruling 5 put them.
             $rec.Text += " A separate Exchange right-sizing assessment also carries this license's move to Exchange Online Plan 1, so part of the comparison figure above is already claimed there."
+        }
+        # The positive whole-stack card removes every priced source SKU it names. Publish
+        # that ownership fact explicitly so later component scenarios can avoid rebooking an
+        # add-on without parsing prose or treating a zero/review card as a removal.
+        if ($rec.Savings -gt 0) {
+            $rec.Metadata['WholeStackRemovedSkus'] = [string[]]@($ctx.SkuList)
+            $rec.Metadata['ExchangeTargetSkus'] = [string[]]@($lsaTargetSku)
         }
         return $rec
     }
