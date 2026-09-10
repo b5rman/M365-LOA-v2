@@ -677,9 +677,21 @@
                     # CA collection failure remains a row-level disclosure even when the
                     # selected target includes Entra P1 or a survivor avoids a purchase.
                     $complianceText080 += $caUnknownNote080
+                    $retainedEoaCostDisclosure080 = if ($selected080.CapacityBasis -eq 'RetainedModernEoa') {
+                        if ($priceMap080.ContainsKey($eoaSku080) -and [decimal]$priceMap080[$eoaSku080] -ge 0) {
+                            " The retained Exchange Online Archiving add-on remains separately licensed at $([char]0x20AC)$(([decimal]$priceMap080[$eoaSku080]).ToString('N2'))/mo."
+                        } else {
+                            ' The retained Exchange Online Archiving add-on remains separately licensed; its price is unavailable.'
+                        }
+                    } else { '' }
+                    $targetCostSentence080 = if ($selected080.CapacityBasis -eq 'RetainedModernEoa') {
+                        "The replacement license purchases cost $([char]0x20AC)$($targetPrice080.ToString('N2'))/mo."
+                    } else {
+                        "The complete target costs $([char]0x20AC)$($targetPrice080.ToString('N2'))/mo."
+                    }
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'FRONTLINE_RESCUE'; $rec.Category = 'Frontline Right-Sizing'
-                    $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. $capacityText080. The complete target costs $([char]0x20AC)$($targetPrice080.ToString('N2'))/mo.$complianceText080 A downgrade may be worth considering."
+                    $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. $capacityText080. $targetCostSentence080$retainedEoaCostDisclosure080$complianceText080 A downgrade may be worth considering."
                     $rec.Savings = [decimal]$selected080.AnnualSaving; $rec.Confidence = 'Medium'; $rec.Tier = 2
                     if (-not ($exoDataVerified080 -or $holdAnswered080)) {
                         $rec.Text += " If no litigation hold applies, the price difference would be $([char]0x20AC)$($monthlySaving080.ToString('N2'))/mo ($([char]0x20AC)$($selected080.AnnualSaving.ToString('N2'))/yr). Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold applies before downgrading."

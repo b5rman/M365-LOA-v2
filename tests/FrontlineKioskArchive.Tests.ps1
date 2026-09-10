@@ -227,6 +227,7 @@ Describe 'Issue 278 Frontline archive target capacity and bounded fallbacks' {
 
     It 'reuses a verified authored-zero modern EOA that duplicate detection does not positively claim' {
         $prices = $script:fkaSkuData.MonthlyPrices
+        $prices.ContainsKey('EXCHANGEARCHIVE_ADDON') | Should -BeTrue -Because 'this test restores an existing catalogue row'
         $saved = $prices['EXCHANGEARCHIVE_ADDON']
         try {
             $prices['EXCHANGEARCHIVE_ADDON'] = [decimal]0
@@ -237,6 +238,29 @@ Describe 'Issue 278 Frontline archive target capacity and bounded fallbacks' {
             $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2))
             $rec.Metadata.ArchiveCapacityBasis | Should -BeExactly 'RetainedModernEoa'
             $rec.Metadata.ExchangeTargetSkus | Should -Not -Contain 'EXCHANGEARCHIVE_ADDON'
+            $rec.Text | Should -Match 'replacement license purchases cost'
+            $rec.Text | Should -Match "retained Exchange Online Archiving add-on remains separately licensed at $([char]0x20AC)0[.,]00/mo"
+            $rec.Text | Should -Not -Match 'complete target costs'
+        } finally { $prices['EXCHANGEARCHIVE_ADDON'] = $saved }
+    }
+
+    It 'labels paid and unpriced retained EOA separately from Frontline replacement purchases' {
+        $prices = $script:fkaSkuData.MonthlyPrices
+        $prices.ContainsKey('EXCHANGEARCHIVE_ADDON') | Should -BeTrue -Because 'this test restores an existing catalogue row'
+        $saved = $prices['EXCHANGEARCHIVE_ADDON']
+        try {
+            $ctx = New-FkaCtx -Skus @('SPE_E3','EXCHANGEARCHIVE_ADDON') -ArchiveSizeMB 60000
+            $paid = Get-Fka080 $ctx
+            $paid.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2))
+            $paid.Text | Should -Match "replacement license purchases cost $([char]0x20AC)$((Get-SkuMonthlyPrice 'STANDARDPACK').ToString('N2'))/mo"
+            $paid.Text | Should -Match "retained Exchange Online Archiving add-on remains separately licensed at $([char]0x20AC)$($saved.ToString('N2'))/mo"
+            $paid.Text | Should -Not -Match 'complete target costs'
+
+            [void]$prices.Remove('EXCHANGEARCHIVE_ADDON')
+            $unpriced = Get-Fka080 $ctx
+            $unpriced.Savings | Should -Be $paid.Savings
+            $unpriced.Text | Should -Match 'retained Exchange Online Archiving add-on remains separately licensed; its price is unavailable'
+            $unpriced.Text | Should -Not -Match "retained Exchange Online Archiving.*$([char]0x20AC)0[.,]00"
         } finally { $prices['EXCHANGEARCHIVE_ADDON'] = $saved }
     }
 
@@ -267,7 +291,7 @@ Describe 'Issue 278 Frontline archive target capacity and bounded fallbacks' {
             $missingRec.Tag | Should -BeExactly 'FRONTLINE_BLOCKED'
             $missingRec.Savings | Should -Be 0
             $missingRec.Text | Should -Match 'incomplete price|missing component prices'
-            $missingRec.Text | Should -Not -Match '[€$]\s*0[.,]00/mo'
+            $missingRec.Text | Should -Not -Match "[$([char]0x20AC)`$]\s*0[.,]00/mo"
             $missingRec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
         } finally {
             $prices['STANDARDPACK'] = $savedRescue; $prices['SPE_F1'] = $savedF3
@@ -390,7 +414,7 @@ Describe 'Issue 278 Frontline archive target capacity and bounded fallbacks' {
             $sourceMissing.Tag | Should -BeExactly 'FRONTLINE_BLOCKED'
             $sourceMissing.Savings | Should -Be 0
             $sourceMissing.Text | Should -Match 'source license has no price'
-            $sourceMissing.Text | Should -Not -Match '[€$]\s*0[.,]00/mo'
+            $sourceMissing.Text | Should -Not -Match "[$([char]0x20AC)`$]\s*0[.,]00/mo"
 
             $prices['SPE_E3'] = $savedSource
             [void]$prices.Remove('EXCHANGEARCHIVE_ADDON')
@@ -464,7 +488,41 @@ Describe 'Issue 278 Exchange Kiosk archive target and downstream ownership' {
             $rec.Metadata.FlaggedSkus | Should -Be @('EXCHANGESTANDARD')
             $rec.Metadata.ExchangeTargetSkus | Should -Be @('EXCHANGEDESKLESS')
             $rec.Metadata.RequiredArchiveSkus | Should -Be @('EXCHANGEARCHIVE_ADDON')
+            $rec.Text | Should -Match "Exchange Kiosk costs $([char]0x20AC)$((Get-SkuMonthlyPrice 'EXCHANGEDESKLESS').ToString('N2'))/mo as the replacement license"
+            $rec.Text | Should -Match "retained Exchange Online Archiving add-on remains separately licensed at $([char]0x20AC)$((Get-SkuMonthlyPrice 'EXCHANGEARCHIVE_ADDON').ToString('N2'))/mo"
         }
+    }
+
+    It 'labels authored-zero and unpriced retained EOA separately from the Kiosk base' {
+        $prices = $script:fkaSkuData.MonthlyPrices
+        $prices.ContainsKey('EXCHANGEARCHIVE_ADDON') | Should -BeTrue -Because 'this test restores an existing catalogue row'
+        $saved = $prices['EXCHANGEARCHIVE_ADDON']
+        try {
+            $prices['EXCHANGEARCHIVE_ADDON'] = [decimal]0
+            $ctx = New-Fka205Ctx -ArchiveSizeMB 100
+            $zero = @(@(Invoke-Scenarios -Scenarios @($script:fka205) -Context $ctx -TenantContext (New-Fka205Tenant)) |
+                Where-Object Tag -eq 'EXO_KIOSK')[0]
+            $zero.Savings | Should -Be ([decimal]21.24)
+            $zero.Text | Should -Match "Exchange Kiosk costs $([char]0x20AC)1[.,]73/mo as the replacement license"
+            $zero.Text | Should -Match "retained Exchange Online Archiving add-on remains separately licensed at $([char]0x20AC)0[.,]00/mo"
+
+            [void]$prices.Remove('EXCHANGEARCHIVE_ADDON')
+            $unpriced = @(@(Invoke-Scenarios -Scenarios @($script:fka205) -Context $ctx -TenantContext (New-Fka205Tenant)) |
+                Where-Object Tag -eq 'EXO_KIOSK')[0]
+            $unpriced.Savings | Should -Be ([decimal]21.24)
+            $unpriced.Text | Should -Match 'retained Exchange Online Archiving add-on remains separately licensed; its price is unavailable'
+            $unpriced.Text | Should -Not -Match "retained Exchange Online Archiving.*$([char]0x20AC)0[.,]00"
+
+            $savedKiosk = $prices['EXCHANGEDESKLESS']
+            try {
+                [void]$prices.Remove('EXCHANGEDESKLESS')
+                $missingKiosk = @(@(Invoke-Scenarios -Scenarios @($script:fka205) -Context $ctx -TenantContext (New-Fka205Tenant)) |
+                    Where-Object Tag -eq 'EXO_KIOSK')[0]
+                $missingKiosk.Savings | Should -Be 0
+                $missingKiosk.Text | Should -Match 'Exchange Kiosk target price is not in the current price list'
+                $missingKiosk.Text | Should -Match 'retained Exchange Online Archiving add-on remains separately licensed; its price is unavailable'
+            } finally { $prices['EXCHANGEDESKLESS'] = $savedKiosk }
+        } finally { $prices['EXCHANGEARCHIVE_ADDON'] = $saved }
     }
 
     It 'prices a new EOA candidate without booking a negative result, and distinguishes disabled, unknown-provenance, legacy, missing, and authored-zero components' {
@@ -493,7 +551,7 @@ Describe 'Issue 278 Exchange Kiosk archive target and downstream ownership' {
                 Where-Object Tag -eq 'EXO_KIOSK')[0]
             $missing.Savings | Should -Be 0
             $missing.Text | Should -Match 'not in the current price list|missing price'
-            $missing.Text | Should -Not -Match '[€$]\s*0[.,]00'
+            $missing.Text | Should -Not -Match "[$([char]0x20AC)`$]\s*0[.,]00"
 
             $prices['EXCHANGEARCHIVE_ADDON'] = [decimal]0
             $freeCtx = New-Fka205Ctx -Skus @('EXCHANGESTANDARD') -ArchiveSizeMB 100
@@ -519,7 +577,7 @@ Describe 'Issue 278 Exchange Kiosk archive target and downstream ownership' {
             $rec.Savings | Should -Be 0
             $rec.Confidence | Should -BeExactly 'Review'
             $rec.Text | Should -Match 'Missing prices: held Exchange Plan 1, Exchange Kiosk target, and required Exchange Online Archiving\.'
-            $rec.Text | Should -Not -Match '[€$]\s*0[.,]00'
+            $rec.Text | Should -Not -Match "[$([char]0x20AC)`$]\s*0[.,]00"
         } finally {
             $prices['EXCHANGESTANDARD'] = $savedP1
             $prices['EXCHANGEDESKLESS'] = $savedKiosk
@@ -618,6 +676,7 @@ Describe 'Issue 278 Exchange Kiosk archive target and downstream ownership' {
         $legacy.Savings | Should -Be ([decimal]31.20)
         $kiosk.Savings | Should -Be ([decimal]21.24)
         $kiosk.Metadata.ContainsKey('RequiredArchiveSkus') | Should -BeFalse
+        $kiosk.Text | Should -Not -Match 'retained Exchange Online Archiving add-on remains separately licensed'
         @($all | Where-Object Tag -eq 'OVER_LICENSED_ARCHIVE').Count | Should -Be 0
         (@($all | Measure-Object Savings -Sum).Sum) | Should -Be ([decimal]52.44)
     }

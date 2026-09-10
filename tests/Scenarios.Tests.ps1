@@ -43276,6 +43276,7 @@ Describe 'BF-102 / BF-119 -- unknown suite components fall back to the canonical
             $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
             $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
             $ctx.HasArchiveMailbox = $true
+            $ctx.ArchiveSizeMB = [decimal]100
             $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
             $ctx.CaPolicies = 'Require MFA'; $ctx.MdoCoverageNonBuiltIn = $true
             $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
@@ -43392,7 +43393,7 @@ Describe 'BF-102 / BF-119 -- unknown suite components fall back to the canonical
         $rec.Savings | Should -BeLessThan ([math]::Round(($cur - $rescue) * 12, 2)) `
             -Because 'the un-netted figure is exactly the overstatement this fix removes'
         ([math]::Round(($cur - $rescue) * 12, 2) - $rec.Savings) | Should -Be ([math]::Round($comp * 12, 2))
-        $rec.Text | Should -Match 'compliance add-ons'
+        $rec.Text | Should -Match 'identity/security add-ons'
     }
 
     It 'ORDERING: the held spelling still wins over its family when it HAS a row (never canonicalise first)' {

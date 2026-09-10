@@ -222,11 +222,18 @@
         } else { '' }
         $archiveTarget205 = if ($archiveProtectionRequired205) {
             if ($retainedEoa205) {
-                "Exchange Kiosk with the assigned Exchange Online Archiving add-on retained"
+                'Exchange Kiosk'
             } else {
                 "Exchange Kiosk paired with Exchange Online Archiving"
             }
         } else { 'Exchange Kiosk' }
+        $retainedEoaCostDisclosure205 = if ($archiveProtectionRequired205 -and $retainedEoa205) {
+            if ($eoaPriceKnown205) {
+                " The retained Exchange Online Archiving add-on remains separately licensed at $([char]0x20AC)$($eoaPrice205.ToString('N2'))/mo."
+            } else {
+                ' The retained Exchange Online Archiving add-on remains separately licensed; its price is unavailable.'
+            }
+        } else { '' }
         $clientContext205 = if ($emailAppMeasured) {
             "uses OWA only, $storageDisplay storage (< 2 GB)$emailVolume, web-only access -- no Outlook desktop client observed in the report period."
         } else {
@@ -250,13 +257,15 @@
                     "Missing prices: $missingPriceList205."
                 }
             }
-            $rec.Text = "Has Exchange Plan 1 and $clientContext205 $archiveDetail205 $archiveTarget205 may be a suitable downgrade target. $missingPriceSentence205 A savings figure cannot be calculated; review the missing price information and confirm hold/archive requirements before quantifying this opportunity.$kioskCompNote"
+            $rec.Text = "Has Exchange Plan 1 and $clientContext205 $archiveDetail205 $archiveTarget205 may be a suitable downgrade target. $missingPriceSentence205$retainedEoaCostDisclosure205 A savings figure cannot be calculated; review the missing price information and confirm hold/archive requirements before quantifying this opportunity.$kioskCompNote"
             $rec.Savings = 0; $rec.Confidence = 'Review'
         } elseif ($archiveProtectionRequired205 -and $savings -le 0) {
-            $rec.Text = "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo) and $clientContext205 $archiveDetail205 $archiveTarget205 costs $([char]0x20AC)$($targetPrice205.ToString('N2'))/mo as a complete archive-safe target. That combination produces no positive saving at current pricing, so no change is proposed.$kioskCompNote"
+            $targetPriceScope205 = if ($archiveProtectionRequired205 -and $retainedEoa205) { 'as the replacement license' } else { 'as a complete archive-safe target' }
+            $rec.Text = "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo) and $clientContext205 $archiveDetail205 $archiveTarget205 costs $([char]0x20AC)$($targetPrice205.ToString('N2'))/mo $targetPriceScope205.$retainedEoaCostDisclosure205 That combination produces no positive saving at current pricing, so no change is proposed.$kioskCompNote"
             $rec.Savings = 0; $rec.Confidence = 'Review'
         } elseif ($emailAppMeasured -and -not $hold205.Demote) {
-            $rec.Text = "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo) but uses OWA only, $storageDisplay storage (< 2 GB)$emailVolume, web-only access -- no Outlook desktop client observed in the report period. $archiveDetail205 $archiveTarget205 costs $([char]0x20AC)$($targetPrice205.ToString('N2'))/mo and may be a better fit. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$kioskCompNote"
+            $retainedPriceScope205 = if ($archiveProtectionRequired205 -and $retainedEoa205) { ' as the replacement license' } else { '' }
+            $rec.Text = "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo) but uses OWA only, $storageDisplay storage (< 2 GB)$emailVolume, web-only access -- no Outlook desktop client observed in the report period. $archiveDetail205 $archiveTarget205 costs $([char]0x20AC)$($targetPrice205.ToString('N2'))/mo$retainedPriceScope205 and may be a better fit.$retainedEoaCostDisclosure205 Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$kioskCompNote"
             $rec.Savings = $annSavings
             $rec.Confidence = 'Medium'
         } elseif ($emailAppMeasured) {
@@ -266,11 +275,13 @@
             # would free approximately' phrasing this borrows: the euro figure stays visible in
             # prose as a conditional, out of the savings column. $hold205.Suffix below names
             # what could not be confirmed.
-            $rec.Text = "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo) but uses OWA only, $storageDisplay storage (< 2 GB)$emailVolume, web-only access -- no Outlook desktop client observed in the report period. $archiveDetail205 If hold state is clear, $archiveTarget205 at $([char]0x20AC)$($targetPrice205.ToString('N2'))/mo would free approximately $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$kioskCompNote"
+            $retainedPriceScope205 = if ($archiveProtectionRequired205 -and $retainedEoa205) { ' as the replacement license' } else { '' }
+            $rec.Text = "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo) but uses OWA only, $storageDisplay storage (< 2 GB)$emailVolume, web-only access -- no Outlook desktop client observed in the report period. $archiveDetail205 If hold state is clear, $archiveTarget205 at $([char]0x20AC)$($targetPrice205.ToString('N2'))/mo$retainedPriceScope205 would free approximately $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$retainedEoaCostDisclosure205$kioskCompNote"
             $rec.Savings = 0
             $rec.Confidence = 'Review'
         } else {
-            $rec.Text = "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo), $storageDisplay storage (< 2 GB)$emailVolume. Desktop/mobile client usage could not be measured this run (the email app usage report was unavailable) -- verify no Outlook desktop or mobile client is in use before downgrading. $archiveDetail205 If confirmed OWA-only, $archiveTarget205 at $([char]0x20AC)$($targetPrice205.ToString('N2'))/mo would free approximately $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$kioskCompNote"
+            $retainedPriceScope205 = if ($archiveProtectionRequired205 -and $retainedEoa205) { ' as the replacement license' } else { '' }
+            $rec.Text = "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo), $storageDisplay storage (< 2 GB)$emailVolume. Desktop/mobile client usage could not be measured this run (the email app usage report was unavailable) -- verify no Outlook desktop or mobile client is in use before downgrading. $archiveDetail205 If confirmed OWA-only, $archiveTarget205 at $([char]0x20AC)$($targetPrice205.ToString('N2'))/mo$retainedPriceScope205 would free approximately $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$retainedEoaCostDisclosure205$kioskCompNote"
             $rec.Savings = 0
             $rec.Confidence = 'Review'
         }
