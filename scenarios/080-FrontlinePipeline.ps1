@@ -343,7 +343,7 @@
                     }
                     if ($cpcE3Save080 -gt 0) {
                         $rec.Tag = 'FRONTLINE_RESCUE'; $rec.Category = 'Frontline Right-Sizing'
-                        $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User has an active archive mailbox ($mbDisp; $archiveSizeText080) so $f3FriendlyName is not suitable, and this account also holds a $cpcG1Label080 license -- $currentSuiteName supplies Cloud PC licensing prerequisites (Windows 10/11 Enterprise, Microsoft Intune and Entra ID P1) that an E1/Business Basic rescue would remove, breaking the Cloud PC assignment. $cpcE3Name080 ($([char]0x20AC)$($cpcE3Price080.ToString('N2'))/mo) keeps expanded archive rights and the Cloud PC prerequisites. A downgrade may be worth considering. Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $cpcE3Price080, 2).ToString('N2'))/mo ($([char]0x20AC)$($cpcE3Save080.ToString('N2'))/yr)."
+                        $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User has an active archive mailbox ($mbDisp; $archiveSizeText080) so $f3FriendlyName is not suitable, and this account also holds a $cpcG1Label080 license -- $currentSuiteName supplies Cloud PC licensing prerequisites (Windows 10/11 Enterprise, Microsoft Intune and Entra ID P1) that an E1/Business Basic rescue would remove, breaking the Cloud PC assignment. $cpcE3Name080 ($([char]0x20AC)$($cpcE3Price080.ToString('N2'))/mo) keeps both the archive rights and the Cloud PC prerequisites. A downgrade may be worth considering. Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $cpcE3Price080, 2).ToString('N2'))/mo ($([char]0x20AC)$($cpcE3Save080.ToString('N2'))/yr)."
                         $rec.Savings = $cpcE3Save080; $rec.Confidence = 'Medium'; $rec.Tier = 2
                         if (-not ($exoDataVerified080 -or $holdAnswered080)) {
                             $rec.Text += " Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold applies before downgrading."
@@ -690,14 +690,20 @@
                 $unpricedNames080 = @($expandedCandidates080 | Where-Object { -not $_.PriceKnown } | ForEach-Object {
                     Resolve-SkuFriendlyName $_.BaseSku
                 } | Select-Object -Unique)
+                $unpricedComponents080 = @($expandedCandidates080 | Where-Object { -not $_.PriceKnown } | ForEach-Object {
+                    $_.PurchaseSkus | Where-Object {
+                        -not $priceMap080.ContainsKey($_) -or [decimal]$priceMap080[$_] -lt 0
+                    } | ForEach-Object { Resolve-SkuFriendlyName $_ }
+                } | Select-Object -Unique)
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
                 if (-not $sourcePriceKnown080) {
                     $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. $archiveSizeSentence080, but the source license has no price in the current catalogue, so an archive-safe Frontline saving cannot be quantified. Review current pricing before acting."
                 } elseif ($unpricedNames080.Count -gt 0 -and $pricedEligible080.Count -eq 0) {
-                    $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. $archiveSizeSentence080, but every eligible archive-safe target has an incomplete price in the current catalogue ($($unpricedNames080 -join ', ')). No savings figure is stated; review the missing component prices before acting."
+                    $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. $archiveSizeSentence080, but every eligible archive-safe target has an incomplete price in the current catalogue ($($unpricedNames080 -join ', ')); missing components: $($unpricedComponents080 -join ', '). No savings figure is stated; review those component prices before acting."
                 } elseif (-not $f3Fits080 -and -not $archiveFitsNative080 -and $expandedCandidates080.Count -eq 1) {
-                    $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. $archiveSizeSentence080 requires an expanded archive target, while the available primary storage, activation, or catalogue evidence does not establish an eligible F3 route. The complete E1/Business Basic combination shows no positive saving at current pricing, so no change is proposed."
+                    $onlyRescueName080 = Resolve-SkuFriendlyName $rescueSku
+                    $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. $archiveSizeSentence080 requires an expanded archive target, while the available primary storage, activation, or catalogue evidence does not establish an eligible F3 route. An archive-safe move to $onlyRescueName080 would require Exchange Online Archiving and any required identity/security add-ons. That complete combination shows no positive saving at current pricing, so no change is proposed."
                 } else {
                     $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. $archiveSizeSentence080 requires an archive-safe target, but no fully priced eligible combination produces a positive saving at current catalogue prices. Review the current assignment before acting."
                 }
