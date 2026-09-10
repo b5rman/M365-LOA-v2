@@ -80,7 +80,7 @@ BeforeAll {
         if ($Needle) { $bullets = @($bullets | Where-Object { $_ -match [regex]::Escape($Needle) }) }
         $bullets.Count | Should -BeGreaterThan 0 -Because 'actual formatRec output must contain the relevant non-callout card bullet'
         foreach($body in $bullets){
-            $body | Should -Match '^[A-Z0-9]'
+            $body | Should -MatchExactly '^[A-Z0-9]'
             $body | Should -Match '[.!?]$'
             @($body -split '\s+' | Where-Object {$_}).Count | Should -BeLessOrEqual 40
         }
