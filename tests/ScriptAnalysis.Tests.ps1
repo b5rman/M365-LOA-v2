@@ -10,8 +10,19 @@ BeforeAll {
             [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$RunnerArguments,
             [Parameter(Mandatory)][string]$OutputDirectory,
             [string]$WorkingDirectory = $PSScriptRoot,
-            [string]$RunnerPath = $script:analysisRunner
+            [string]$RunnerPath = $script:analysisRunner,
+            [string]$PSModulePath
         )
+        if ($PSModulePath) {
+            $wrappedRunner = $RunnerPath
+            $RunnerPath = Join-Path $TestDrive ("module-path-wrapper-{0}.ps1" -f [guid]::NewGuid())
+            @"
+param([string[]]`$Path, [string]`$OutputDirectory, [switch]`$FailOnWarning)
+`$env:PSModulePath = '$($PSModulePath.Replace("'", "''"))'
+& '$($wrappedRunner.Replace("'", "''"))' @PSBoundParameters
+exit `$LASTEXITCODE
+"@ | Set-Content -LiteralPath $RunnerPath -Encoding utf8NoBOM
+        }
         $arguments = @('-NoProfile', '-NonInteractive', '-File', $RunnerPath) + $RunnerArguments + @('-OutputDirectory', $OutputDirectory)
         $start = [Diagnostics.ProcessStartInfo]::new()
         $start.FileName = $script:pwsh
@@ -80,6 +91,34 @@ function Test-ReparsePoint {
         & git -C $repo add PSScriptAnalyzerSettings.psd1 tools/Invoke-LoaScriptAnalysis.ps1 src/simulated-link.ps1
         [pscustomobject]@{ Root = $repo; Runner = $runner; Fixture = $fixture; SourceDirectory = (Join-Path $repo 'src') }
     }
+
+    function New-FakeAnalyzerModule {
+        $moduleRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString())
+        $versionRoot = Join-Path $moduleRoot 'PSScriptAnalyzer/1.25.0'
+        [void](New-Item -ItemType Directory -Path $versionRoot -Force)
+        @'
+@{
+    RootModule = 'PSScriptAnalyzer.psm1'
+    ModuleVersion = '1.25.0'
+    GUID = 'ba1ee8b8-6684-4f15-a17e-97f310582db5'
+    FunctionsToExport = @('Invoke-ScriptAnalyzer')
+}
+'@ | Set-Content -LiteralPath (Join-Path $versionRoot 'PSScriptAnalyzer.psd1') -Encoding utf8NoBOM
+        @'
+function Invoke-ScriptAnalyzer {
+    param([string]$Path, [string]$Settings, [System.Management.Automation.ActionPreference]$ErrorAction)
+    if ([IO.Path]::GetFileName($Path) -eq 'b.ps1') { throw 'controlled analyzer failure' }
+    [pscustomobject]@{
+        Line = 1
+        Column = 1
+        Severity = 'Warning'
+        RuleName = 'SyntheticWarning'
+        Message = 'warning from completed file'
+    }
+}
+'@ | Set-Content -LiteralPath (Join-Path $versionRoot 'PSScriptAnalyzer.psm1') -Encoding utf8NoBOM
+        return $moduleRoot
+    }
 }
 
 Describe 'Invoke-LoaScriptAnalysis contract' {
@@ -106,6 +145,7 @@ Describe 'Invoke-LoaScriptAnalysis contract' {
         $strict.ExitCode | Should -Not -Be 0
         $strict.Report.Status | Should -Be 'Failed'
         $strict.Report.WarningCount | Should -Be $default.Report.WarningCount
+        @($strict.Report.Failures).Count | Should -Be 0
     }
 
     It 'fails malformed PowerShell and preserves parse diagnostics' {
@@ -116,6 +156,7 @@ Describe 'Invoke-LoaScriptAnalysis contract' {
         $result.Report.Status | Should -Be 'Failed'
         $result.Report.ErrorCount | Should -BeGreaterThan 0
         $result.Report.Findings.Count | Should -BeGreaterThan 0
+        @($result.Report.Failures).Count | Should -Be 0
     }
 
     It 'replaces a prior success report when discovery later fails' {
@@ -236,6 +277,38 @@ exit `$LASTEXITCODE
         $result.Report.Status | Should -Be 'Failed'
         $result.Report.Failures[0] | Should -Match 'reparse-point item'
     }
+
+    It 'preserves completed-file diagnostics and count when a later analyzer call fails' {
+        $case = Join-Path $TestDrive ([guid]::NewGuid().ToString())
+        [void](New-Item -ItemType Directory -Path $case)
+        'param()' | Set-Content -LiteralPath (Join-Path $case 'a.ps1') -Encoding utf8NoBOM
+        'param()' | Set-Content -LiteralPath (Join-Path $case 'b.ps1') -Encoding utf8NoBOM
+        $modulePath = New-FakeAnalyzerModule
+        $result = Invoke-AnalysisFixture -RunnerArguments @('-Path', $case) -OutputDirectory (Join-Path $case 'report') -PSModulePath $modulePath
+
+        $result.ExitCode | Should -Not -Be 0
+        $result.Report.Status | Should -Be 'Failed'
+        $result.Report.FilesAnalyzed | Should -Be 1
+        $result.Report.WarningCount | Should -Be 1
+        @($result.Report.Findings).Count | Should -Be 1
+        $result.Report.Findings[0].Rule | Should -Be 'SyntheticWarning'
+        @($result.Report.Failures).Count | Should -Be 1
+        $result.Report.Failures[0] | Should -Match 'controlled analyzer failure'
+    }
+
+    It 'reports an unavailable pinned analyzer as a runner failure with no analyzed files' {
+        $case = New-ExplicitCase -Source 'param()'
+        $emptyModulePath = Join-Path $case.Root 'empty-modules'
+        [void](New-Item -ItemType Directory -Path $emptyModulePath)
+        $result = Invoke-AnalysisFixture -RunnerArguments @('-Path', $case.Fixture) -OutputDirectory $case.Output -PSModulePath $emptyModulePath
+
+        $result.ExitCode | Should -Not -Be 0
+        $result.Report.Status | Should -Be 'Failed'
+        $result.Report.AnalyzerVersion | Should -Be 'unavailable'
+        $result.Report.FilesAnalyzed | Should -Be 0
+        @($result.Report.Findings).Count | Should -Be 0
+        @($result.Report.Failures).Count | Should -Be 1
+    }
 }
 
 Describe 'Invoke-LoaScriptAnalysis Git discovery' {
@@ -282,7 +355,15 @@ Describe 'Invoke-LoaScriptAnalysis Git discovery' {
         & git -C $repo init -q
         & git -C $repo add PSScriptAnalyzerSettings.psd1 tools/Invoke-LoaScriptAnalysis.ps1 $relative
 
-        $result = Invoke-AnalysisFixture -RunnerArguments @() -OutputDirectory (Join-Path $repo 'report') -WorkingDirectory $repo -RunnerPath (Join-Path $repo 'tools/Invoke-LoaScriptAnalysis.ps1')
+        $copiedRunner = Join-Path $repo 'tools/Invoke-LoaScriptAnalysis.ps1'
+        $wrapper = Join-Path $TestDrive 'invoke-oem437.ps1'
+        @"
+param([string]`$OutputDirectory)
+[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(437)
+& '$($copiedRunner.Replace("'", "''"))' -OutputDirectory `$OutputDirectory
+exit `$LASTEXITCODE
+"@ | Set-Content -LiteralPath $wrapper -Encoding utf8NoBOM
+        $result = Invoke-AnalysisFixture -RunnerArguments @() -OutputDirectory (Join-Path $repo 'report') -WorkingDirectory $repo -RunnerPath $wrapper
 
         $result.ExitCode | Should -Be 0
         $result.Report.FilesAnalyzed | Should -Be 3

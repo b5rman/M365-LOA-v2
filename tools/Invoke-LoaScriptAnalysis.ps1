@@ -6,8 +6,9 @@
     The default scan uses Git-visible PowerShell files, including untracked additions. It
     excludes tests, ignored content, deleted files, and the frozen M365-LOA.ps1 legacy baseline.
     Explicit paths support focused validation without following junctions or symbolic links.
-    Every run replaces its JSON and Markdown reports; setup, discovery, and analyzer failures
-    produce a failed report instead of leaving a stale success result.
+    When the output location is safe, every run replaces its JSON and Markdown reports;
+    setup, discovery, and analyzer failures produce a failed report instead of leaving a
+    stale success result. Unsafe output paths are rejected before existing reports are touched.
 .PARAMETER Path
     Optional PowerShell files or directories. Directories are traversed without following
     reparse points. An empty scan fails.
@@ -120,6 +121,8 @@ function Get-GitVisiblePowerShellPath {
     $start.UseShellExecute = $false
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
+    $start.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $start.StandardErrorEncoding = [Text.Encoding]::UTF8
     foreach ($argument in @('-C', $repoRoot, '-c', 'core.quotepath=false', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '*.ps1', '*.psm1', '*.psd1')) {
         [void]$start.ArgumentList.Add($argument)
     }
@@ -192,6 +195,7 @@ Remove-Item -LiteralPath $jsonPath, $markdownPath -Force -ErrorAction SilentlyCo
 $analyzerVersion = 'unavailable'
 $files = @()
 $findings = @()
+$completedFiles = 0
 try {
     $module = Import-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -PassThru -ErrorAction Stop
     $analyzerVersion = [string]$module.Version
@@ -231,31 +235,35 @@ try {
     $files = @($byPath.Values)
     if ($files.Count -eq 0) { throw 'No PowerShell files found; refusing an empty analysis.' }
 
-    $rawFindings = foreach ($file in $files) {
-        foreach ($diagnostic in @(Invoke-ScriptAnalyzer -Path $file.FullName -Settings $settingsPath -ErrorAction Stop)) {
-            [pscustomobject][ordered]@{
+    $findingList = [Collections.Generic.List[object]]::new()
+    foreach ($file in $files) {
+        $fileDiagnostics = @(Invoke-ScriptAnalyzer -Path $file.FullName -Settings $settingsPath -ErrorAction Stop)
+        foreach ($diagnostic in $fileDiagnostics) {
+            $findingList.Add([pscustomobject][ordered]@{
                 File = ConvertTo-ReportPath -FullName $file.FullName
                 Line = [int]$diagnostic.Line
                 Column = [int]$diagnostic.Column
                 Severity = [string]$diagnostic.Severity
                 Rule = [string]$diagnostic.RuleName
                 Message = [string]$diagnostic.Message
-            }
+            })
         }
+        $completedFiles++
     }
-    $findings = @($rawFindings | Sort-Object File, Line, Column, Rule, Message)
+    $findings = @($findingList | Sort-Object File, Line, Column, Rule, Message)
     $errorCount = @($findings | Where-Object Severity -in @('Error', 'ParseError')).Count
     $warningCount = @($findings | Where-Object Severity -eq 'Warning').Count
     $failed = $errorCount -gt 0 -or ($FailOnWarning -and $warningCount -gt 0)
-    Write-AnalysisReport -Status $(if ($failed) { 'Failed' } else { 'Passed' }) -AnalyzerVersion $analyzerVersion -FilesAnalyzed $files.Count -Findings $findings -Failures @()
-    Write-Host "PSScriptAnalyzer: $($files.Count) files; $errorCount errors; $warningCount warnings. Report: $jsonPath"
+    Write-AnalysisReport -Status $(if ($failed) { 'Failed' } else { 'Passed' }) -AnalyzerVersion $analyzerVersion -FilesAnalyzed $completedFiles -Findings $findings -Failures @()
+    Write-Host "PSScriptAnalyzer: $completedFiles files; $errorCount errors; $warningCount warnings. Report: $jsonPath"
     if ($failed) {
-        Write-Error "Static analysis failed: $errorCount errors, $warningCount warnings (FailOnWarning=$([bool]$FailOnWarning))."
+        Write-Error "Static analysis failed: $errorCount errors, $warningCount warnings (FailOnWarning=$([bool]$FailOnWarning))." -ErrorAction Continue
         exit 1
     }
 } catch {
     $failure = $_.Exception.Message
-    Write-AnalysisReport -Status 'Failed' -AnalyzerVersion $analyzerVersion -FilesAnalyzed $files.Count -Findings $findings -Failures @($failure)
+    $findings = @($findingList | Sort-Object File, Line, Column, Rule, Message)
+    Write-AnalysisReport -Status 'Failed' -AnalyzerVersion $analyzerVersion -FilesAnalyzed $completedFiles -Findings $findings -Failures @($failure)
     Write-Error $failure
     exit 1
 }
