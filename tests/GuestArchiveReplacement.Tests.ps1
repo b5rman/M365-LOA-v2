@@ -65,10 +65,14 @@ Describe 'Get-MailboxReplacementPlan archive capacity and price selection' {
     }
 
     It 'preserves the 45 GB primary-mailbox gate separately from the strict 50 GB archive boundary' {
-        $leg = Get-MailboxReplacementPlan -Ctx (New-GarCtx -Archive -ArchiveSizeMB 100 -MailboxSizeMB 46080) -Skus @('SPE_E3') -SkuData $script:garSkuData
-        $leg.Skus | Should -Be @('EXCHANGEENTERPRISE')
-        $leg.MonthlyCost | Should -Be ([decimal]6.90)
-        $leg.Reason | Should -Match 'mailbox'
+        $below = Get-MailboxReplacementPlan -Ctx (New-GarCtx -Archive -ArchiveSizeMB 100 -MailboxSizeMB 46079) -Skus @('SPE_E3') -SkuData $script:garSkuData
+        $below.Skus | Should -Be @('EXCHANGESTANDARD')
+        $below.MonthlyCost | Should -Be ([decimal]3.50)
+
+        $edge = Get-MailboxReplacementPlan -Ctx (New-GarCtx -Archive -ArchiveSizeMB 100 -MailboxSizeMB 46080) -Skus @('SPE_E3') -SkuData $script:garSkuData
+        $edge.Skus | Should -Be @('EXCHANGEENTERPRISE')
+        $edge.MonthlyCost | Should -Be ([decimal]6.90)
+        $edge.Reason | Should -Match 'mailbox'
     }
 
     It 'chooses only fully priced candidates, distinguishes missing from authored zero, and falls back without fabricating a price' {
