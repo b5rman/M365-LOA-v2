@@ -276,13 +276,29 @@ Describe 'Issue 274 measured archive gate -- legacy service target' {
             $rec.Text | Should -Match $case.Target
             if ($case.Mb -eq 51199) { $rec.Text | Should -Match '51199 MB' }
         }
-        $ctx = New-AecCtx -Archive -Legacy; $ctx.ArchiveSizeMB = $null
-        $unknown = Get-AecRec $script:aec130 $ctx
-        $unknown.Savings | Should -Be 0
-        $unknown.Confidence | Should -BeExactly 'Review'
-        $unknown.Text | Should -Match 'retain the current licensing stack'
+        foreach ($badReading in @($null, '', 'not-a-size', -1)) {
+            $ctx = New-AecCtx -Archive -Legacy; $ctx.ArchiveSizeMB = $badReading
+            $unknown = Get-AecRec $script:aec130 $ctx
+            $unknown.Savings | Should -Be 0 -Because "archive reading '$badReading' is not usable evidence"
+            $unknown.Confidence | Should -BeExactly 'Review'
+            $unknown.Text | Should -Match 'retain the current licensing stack'
+        }
     }
 
+    It 'defensively keeps a synthetic determined no-cloud archive state out of the Plan 2 blocker path' {
+        # This context deliberately bypasses Build-UserContext: 130 requires EmailTotal > 0,
+        # which currently classifies a production context as Cloud before recipient location.
+        # It is a branch-consistency contract, not a production reachability claim.
+        $ctx = New-AecCtx -Archive -ArchiveSizeMB 51200 -Legacy
+        $ctx.MailboxLocation = 'OnPremises'; $ctx.HasCrossPremisesArchive = $false
+        (Test-HoldQuestionAnswered -Ctx $ctx) | Should -BeTrue
+
+        $rec = Get-AecRec $script:aec130 $ctx
+        $rec.Text | Should -Match 'Exchange Plan 1'
+        $rec.Text | Should -Not -Match 'Exchange Plan 1 is not a fit here because ;'
+        $rec.Savings | Should -Be ([decimal]40.80)
+        $rec.Confidence | Should -BeExactly 'Medium'
+    }
     It 'preserves the separate 45 GB primary, hold, and auto-expansion Plan 2 routes' {
         foreach ($ctx in @(
             (New-AecCtx -Archive -ArchiveSizeMB 0 -MailboxSizeMB 46080 -Legacy),

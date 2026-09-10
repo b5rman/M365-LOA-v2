@@ -14,7 +14,7 @@
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
 # setting 5 GB), and has been extended since. CURRENT TOTAL: 38,728 seats
-# (86 shapes x 101 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the three
+# (94 shapes x 103 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the three
 # nonGuestSharedMbx* shapes, six add-on stacks, two unpriced-suite stacks, the priced Teams
 # Phone twin and the mixed priced/unpriced premium stack; 2026-09-07 added the two
 # P2-bundling-suite + standalone P2 + Governance stacks, the seven guest MAILBOX-FACT
