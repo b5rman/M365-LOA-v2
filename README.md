@@ -488,20 +488,21 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
   archive provider is verified, the affected assessment keeps the current licensing at Review
   confidence and books no saving. The separate 45 GB primary-mailbox gate, hold and
   auto-expansion routes remain unchanged.
-- **Archive-capacity assessments now distinguish an empty reading from a proven absence.** A
+- **Measured-empty archive capacity only supports reclaiming a retained archive provider.** A
   measured zero does not treat a provider another assessment already removes as retained
   archive capacity. A completed, explicit absence can still support its separate reclaim;
-  a missing or malformed reading stays a zero-cost review. Where another assessment removes
-  a different license, a separately enabled archive provider remains available to the archive
-  assessment. The existing same-tier E1-to-Business-Basic rule remains conservative when it
-  withholds a lower-priority saving.
+  missing or malformed readings cannot establish an empty archive or prove absence. Where
+  another assessment removes a different license, a separately enabled archive provider
+  remains available to the archive assessment. The same-tier E1-to-Business-Basic outcome
+  remains conservative when it withholds a lower-priority saving.
 - **Verified at full-suite scale.** PowerShell 7.6.4 discovered 7,912 tests across 42 files:
   7,911 passed, 0 failed, 1 skipped, and 0 containers failed in `00:05:45.871`.
   The only skip is the opt-in Word refresh path (`LOA_TEST_WORD=1`); all nine frozen
   non-document files retained their hashes during the run. The reproducibility environment
   used Node 24.14.0 with `docx` 9.6.1. The full 40,320-seat differential sweep completed
   with no scenario errors or new co-fired claim pairs: 382 seats differed, with 6 higher
-  by EUR 187.20, 288 lower by EUR 8,909.52, and 88 zero-value cards removed (EUR 8,722.32 net).
+  by EUR 187.20, 288 lower by EUR 8,909.52, and 88 zero-value cards removed, for a net
+  decrease of EUR 8,722.32.
 - **The per-user CSV now includes `Archive Size (MB)` after `Guest Invitation`.** The
   field is always present. A measured zero is written as numeric `0`; an unread size is
   blank and the row carries `ArchiveSize` in `Missing Data Sources`. A verified absence of
