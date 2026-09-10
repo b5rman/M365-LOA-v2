@@ -246,4 +246,108 @@ Describe 'Issue 278 Frontline archive target capacity and bounded fallbacks' {
         $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
         $rec.Text | Should -Match 'litigation hold'
     }
+
+    It 'fails closed when the source bundle details cannot establish replacement dependencies' {
+        $suiteMap = $script:fkaSkuData.SuiteIncludes
+        $saved = @($suiteMap['SPE_E3'])
+        try {
+            [void]$suiteMap.Remove('SPE_E3')
+            $rec = Get-Fka080 (New-FkaCtx -ArchiveSizeMB 60000)
+            $rec.Tag | Should -BeExactly 'FRONTLINE_BLOCKED'
+            $rec.Savings | Should -Be 0
+            $rec.Text | Should -Match 'no bundle detail|could not be established'
+            $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        } finally { $suiteMap['SPE_E3'] = $saved }
+    }
+
+    It 'keeps the Conditional Access collection warning independent of which candidate buys an add-on' {
+        foreach ($mb in @([decimal]100,[decimal]60000)) {
+            $ctx = New-FkaCtx -ArchiveSizeMB $mb
+            $tenant = New-FkaTenant
+            $tenant.CaDataLoaded = $false
+            $rec = Get-Fka080 $ctx $tenant
+            $rec.Tag | Should -BeExactly 'FRONTLINE_RESCUE'
+            $rec.Text | Should -Match 'Conditional Access policies could not be collected this run'
+        }
+    }
+
+    It 'preserves the positive native rescue before comparing expanded F3 economics' {
+        $rec = Get-Fka080 (New-FkaCtx -ArchiveSizeMB 100 -ComplianceScope)
+        $expected = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK') -
+                    (Get-SkuMonthlyPrice 'AAD_PREMIUM') - (Get-SkuMonthlyPrice 'ATP_ENTERPRISE')) * 12, 2)
+        $rec.Tag | Should -BeExactly 'FRONTLINE_RESCUE'
+        $rec.Savings | Should -Be $expected
+        $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'STANDARDPACK')))
+        $rec.Metadata.ArchiveCapacityBasis | Should -BeExactly 'MeasuredNative50'
+    }
+
+    It 'excludes F3 at one or more desktop activations while preserving the existing expanded E1 rescue' {
+        foreach ($count in 1,2) {
+            $ctx = New-FkaCtx -ArchiveSizeMB 60000 -ComplianceScope
+            $tenant = New-FkaTenant
+            $tenant.Lookups.Activations = @{
+                $ctx.UPN = @([PSCustomObject]@{ 'Product Type'='Microsoft 365 Apps'; Windows=$count; Mac=0 })
+            }
+            $rec = Get-Fka080 $ctx $tenant
+            $expected = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK') -
+                        (Get-SkuMonthlyPrice 'EXCHANGEARCHIVE_ADDON') - (Get-SkuMonthlyPrice 'AAD_PREMIUM') -
+                        (Get-SkuMonthlyPrice 'ATP_ENTERPRISE')) * 12, 2)
+            $rec.Tag | Should -BeExactly 'FRONTLINE_RESCUE'
+            $rec.Savings | Should -Be $expected
+            $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'STANDARDPACK')))
+            $rec.Text | Should -Not -Match ([regex]::Escape((Resolve-SkuFriendlyName 'SPE_F1')))
+        }
+    }
+
+    It 'uses the retained archive reading when the wider stage flag is false' {
+        $tenant = New-FkaTenant
+        $tenant.ArchiveSizeLoaded = $false
+        $rec = Get-Fka080 (New-FkaCtx -ArchiveSizeMB 100) $tenant
+        $rec.Tag | Should -BeExactly 'FRONTLINE_RESCUE'
+        $rec.Metadata.ArchiveCapacityBasis | Should -BeExactly 'MeasuredNative50'
+        $rec.Text | Should -Match '100 MB'
+    }
+
+    It 'does not accept the legacy Exchange archive SKU as a retained modern EOA component' {
+        $ctx = New-FkaCtx -Skus @('SPE_E3','EXCHANGEARCHIVE') -ArchiveSizeMB 60000
+        $rec = Get-Fka080 $ctx (New-FkaTenant)
+        $rec.Tag | Should -BeExactly 'FRONTLINE_RESCUE'
+        $rec.Metadata.ArchiveCapacityBasis | Should -BeExactly 'PurchasedModernEoa'
+        $rec.Metadata.ExchangeTargetSkus | Should -Contain 'EXCHANGEARCHIVE_ADDON'
+    }
+
+    It 'keeps source and required-component price absence reviewable candidate by candidate' {
+        $prices = $script:fkaSkuData.MonthlyPrices
+        $savedSource = $prices['SPE_E3']; $savedEoa = $prices['EXCHANGEARCHIVE_ADDON']
+        $savedAad = $prices['AAD_PREMIUM']; $savedMdo = $prices['ATP_ENTERPRISE']
+        try {
+            [void]$prices.Remove('SPE_E3')
+            $sourceMissing = Get-Fka080 (New-FkaCtx -ArchiveSizeMB 60000)
+            $sourceMissing.Tag | Should -BeExactly 'FRONTLINE_BLOCKED'
+            $sourceMissing.Savings | Should -Be 0
+            $sourceMissing.Text | Should -Match 'source license has no price'
+            $sourceMissing.Text | Should -Not -Match '[€$]\s*0[.,]00/mo'
+
+            $prices['SPE_E3'] = $savedSource
+            [void]$prices.Remove('EXCHANGEARCHIVE_ADDON')
+            $eoaMissing = Get-Fka080 (New-FkaCtx -ArchiveSizeMB 60000)
+            $eoaMissing.Tag | Should -BeExactly 'FRONTLINE_BLOCKED'
+            $eoaMissing.Savings | Should -Be 0
+
+            $prices['EXCHANGEARCHIVE_ADDON'] = $savedEoa
+            [void]$prices.Remove('ATP_ENTERPRISE')
+            $mdoMissing = Get-Fka080 (New-FkaCtx -ArchiveSizeMB 60000 -ComplianceScope)
+            $mdoMissing.Tag | Should -BeExactly 'FRONTLINE_BLOCKED'
+            $mdoMissing.Savings | Should -Be 0
+
+            $prices['ATP_ENTERPRISE'] = $savedMdo
+            [void]$prices.Remove('AAD_PREMIUM')
+            $aadMissing = Get-Fka080 (New-FkaCtx -ArchiveSizeMB 60000 -ComplianceScope)
+            $aadMissing.Tag | Should -BeExactly 'FRONTLINE_RESCUE'
+            $aadMissing.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'SPE_F1')))
+        } finally {
+            $prices['SPE_E3'] = $savedSource; $prices['EXCHANGEARCHIVE_ADDON'] = $savedEoa
+            $prices['AAD_PREMIUM'] = $savedAad; $prices['ATP_ENTERPRISE'] = $savedMdo
+        }
+    }
 }

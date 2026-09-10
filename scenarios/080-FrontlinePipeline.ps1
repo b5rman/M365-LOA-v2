@@ -403,11 +403,6 @@
                     $rescueSku = if ($srcNoTeams080) { "Office_365_E1_(no_Teams)" } else { "STANDARDPACK" }
                 }
                 # Friendly name resolved from M365SkuData.json (single source of truth).
-                $rescueTarget = Resolve-SkuFriendlyName $rescueSku
-                $rescuePrice = Get-SkuMonthlyPrice $rescueSku
-                # Primary-mailbox quota of the rescue TARGET (not the current suite):
-                # Business Basic carries a 100 GB override since summer 2026; E1 has none.
-                $rescueQuotaGB = Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus @($rescueSku)
                 # RC4: neither E1 nor Business Basic includes Entra P1 or MDO P1, so a downgrade
                 # strips only whichever the SUITE BEING DOWNGRADED itself bundles. Gate each leg on
                 # that suite's own SuiteIncludes -- NOT on EffectiveSkuSet, which is the union of ALL
@@ -520,8 +515,6 @@
                 $rescueBundlesMdo = [bool]($rescueSrcBundlesMdo -and -not $rescueSurvivesMdo)
                 $rescueCaInScope  = [bool]($ctx.CaPolicies -and $ctx.CaPolicies -ne '' -and $rescueSrcBundlesCa -and -not $rescueSurvivesCa)
                 $rescueMdoInScope = [bool]($rescueBundlesMdo -and ($ctx.MdoCoverageNonBuiltIn -or -not $mdoChecked080))
-                $rescueNetting = Get-ComplianceNettingAddon -AddCaLeg $rescueCaInScope -AddMdoLeg $rescueMdoInScope
-                [decimal]$compAddon = $rescueNetting.MonthlyAddon
                 # Derived from the amount ACTUALLY netted, never from the branch alone (256's
                 # rule): an unpriced ATP_ENTERPRISE row would add nothing, and narrating a
                 # precaution that moved no money is the same class of false statement.
@@ -550,6 +543,16 @@
                 $mdoBasisNote080 = if ($mdoPrecaution080) {
                     " Defender for Office 365 policy coverage could not be evaluated this run, so the MDO P1 replacement cost has been netted out as a precaution rather than on confirmed coverage."
                 } else { "" }
+                # Unknown source bundle details cannot prove which identity/security legs
+                # the replacement must preserve. Keep the existing fail-closed Review path
+                # ahead of every candidate so neither E1 nor F3 can inherit a free omission.
+                if (-not $rescueBundleKnown) {
+                    $rec = [Recommendation]::new()
+                    $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
+                    $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. $archiveSizeSentence080. The licensing data available to this audit holds no bundle detail for this license edition, so any identity or security add-ons it includes could not be netted out and no savings figure is stated here."
+                    $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                    return $rec
+                }
                 # Build each archive-safe target from explicit purchasable components. A
                 # catalogue row authored at zero is known; an absent row is not a free SKU.
                 $priceMap080 = if ($tenant.SkuData -and $tenant.SkuData.MonthlyPrices) { $tenant.SkuData.MonthlyPrices } else { @{} }
@@ -650,7 +653,7 @@
                     $targetQuota080 = Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus @($selected080.BaseSku)
                     $monthlySaving080 = [math]::Round($currentPrice - $targetPrice080, 2)
                     $capacityText080 = if ($selected080.CapacityBasis -eq 'MeasuredNative50') {
-                        "$targetName080 supports ${targetQuota080} GB mailbox + 50 GB archive, and $archiveSizeText080 is within the under-50-GB gate"
+                        "$targetName080 supports ${targetQuota080} GB mailbox + 50 GB archive, and $archiveSizeText080, which is within the under-50-GB gate"
                     } elseif ($selected080.CapacityBasis -eq 'RetainedModernEoa') {
                         "$targetName080 supports ${targetQuota080} GB mailbox and keeps archive capacity through the verified retained Exchange Online Archiving add-on; $archiveSizeText080"
                     } else {
@@ -661,7 +664,9 @@
                         " Required identity/security add-ons are included in the target price."
                     } else { '' }
                     if ($selected080.PurchaseSkus -contains 'ATP_ENTERPRISE') { $complianceText080 += $mdoBasisNote080 }
-                    if ($selected080.PurchaseSkus -contains 'AAD_PREMIUM') { $complianceText080 += $caUnknownNote080 }
+                    # CA collection failure remains a row-level disclosure even when the
+                    # selected target includes Entra P1 or a survivor avoids a purchase.
+                    $complianceText080 += $caUnknownNote080
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'FRONTLINE_RESCUE'; $rec.Category = 'Frontline Right-Sizing'
                     $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. $capacityText080. The complete target costs $([char]0x20AC)$($targetPrice080.ToString('N2'))/mo.$complianceText080 A downgrade may be worth considering. Potential savings: $([char]0x20AC)$($monthlySaving080.ToString('N2'))/mo ($([char]0x20AC)$($selected080.AnnualSaving.ToString('N2'))/yr)."
@@ -692,6 +697,7 @@
                 } else {
                     $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. $archiveSizeSentence080 requires an archive-safe target, but no fully priced eligible combination produces a positive saving at current catalogue prices. Review the current assignment before acting."
                 }
+                $rec.Text += "$mdoBasisNote080$caUnknownNote080"
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                 return $rec
             }
