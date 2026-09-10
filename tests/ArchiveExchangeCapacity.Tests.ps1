@@ -341,6 +341,11 @@ Describe 'Issue 274 real downstream ownership controls' {
             $r120.Savings | Should -Be $case.Want120 -Because "120 at archive $($case.Mb)"
             $r130.Savings | Should -Be $case.Want130 -Because "130 at archive $($case.Mb)"
             $r210.Savings | Should -Be $case.Want210 -Because "210 must not rebook a component already removed by 130 at archive $($case.Mb)"
+            if ($case.Want210 -gt 0) {
+                @($r210.Metadata.FlaggedSkus) | Should -Be @('EXCHANGEARCHIVE') -Because 'a positive 210 recommendation owns the exact legacy archive add-on'
+            } else {
+                $r210.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'comparison-only 210 cards do not claim a removal'
+            }
             if ($case.Want130 -gt 0 -and $case.Mb -ge 51200) {
                 @($r130.Metadata.WholeStackRemovedSkus) | Should -Contain 'EXCHANGEARCHIVE'
                 @($r130.Metadata.ExchangeTargetSkus) | Should -Contain 'EXCHANGEENTERPRISE'
