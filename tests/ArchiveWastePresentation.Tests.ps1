@@ -1,4 +1,4 @@
-using module ..\modules\Classes.psm1
+﻿using module ..\modules\Classes.psm1
 
 $script:awrHasNode = [bool](Get-Command node -ErrorAction SilentlyContinue)
 
@@ -75,7 +75,7 @@ BeforeAll {
         return [IO.File]::ReadAllText($output,[Text.Encoding]::UTF8) | ConvertFrom-Json
     }
 
-    function script:Assert-AwrReadableBullets([string]$Card, [string]$Needle = '') {
+    function script:Assert-AwrReadableBullet([string]$Card, [string]$Needle = '') {
         $bullets=@([regex]::Matches($Card,'<li style="margin-bottom:4px;line-height:1.5">(?<text>.*?)</li>') | ForEach-Object { [Net.WebUtility]::HtmlDecode($_.Groups['text'].Value) })
         if ($Needle) { $bullets = @($bullets | Where-Object { $_ -match [regex]::Escape($Needle) }) }
         $bullets.Count | Should -BeGreaterThan 0 -Because 'actual formatRec output must contain the relevant non-callout card bullet'
@@ -99,7 +99,7 @@ Describe 'Issue 277 rendered archive add-on assessments' {
         $rendered = Invoke-AwrFormat $run.Row; $card = $rendered.card
         $card | Should -Match '<ul'; $card | Should -Match 'Over-Licensed Archive'; $card | Should -Match 'measured at 0 MB'; $card | Should -Match 'retained Exchange Plan 1 entitlement'
         $rendered.confidenceChip | Should -Match 'conf-high'
-        Assert-AwrReadableBullets $card
+        Assert-AwrReadableBullet $card
     }
 
     It 'keeps the legacy whole-stack owner in the row while rendering the retained-provider archive Review card' -Skip:(-not $script:awrHasNode) {
@@ -115,7 +115,7 @@ Describe 'Issue 277 rendered archive add-on assessments' {
         $rendered = Invoke-AwrFormat $run.Row; $card = $rendered.card
         $card | Should -Match 'Redundant Archive'; $card | Should -Match 'whole-stack legacy-service assessment'
         $rendered.confidenceChip | Should -Match 'conf-review'
-        Assert-AwrReadableBullets $card -Needle 'whole-stack legacy-service'
+        Assert-AwrReadableBullet $card -Needle 'whole-stack legacy-service'
     }
 
     It 'renders the disabled Plan 2 provider as an unbooked retained-proof Review' -Skip:(-not $script:awrHasNode) {
@@ -132,6 +132,6 @@ Describe 'Issue 277 rendered archive add-on assessments' {
         $rendered = Invoke-AwrFormat $run.Row; $card = $rendered.card
         $card | Should -Match 'retained enabled archive entitlement could not be verified'
         $rendered.confidenceChip | Should -Match 'conf-review'
-        Assert-AwrReadableBullets $card -Needle 'retained enabled archive entitlement'
+        Assert-AwrReadableBullet $card -Needle 'retained enabled archive entitlement'
     }
 }

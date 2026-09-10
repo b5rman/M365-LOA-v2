@@ -35,7 +35,9 @@
 # 2026-09-10 added eight measured Exchange archive shapes and two archive-provider stacks
 # for issue #274 (94 shapes x 103 stacks x 2 families x 2 PstnData states). Issue #277 adds
 # the measured-zero and confirmed-absence routes for the retained Plan 1 plus archive add-on
-# stack (95 shapes x 104 stacks x 2 families x 2 PstnData states). Nothing here is read by
+# stack, then a stale-zero archive shape and E1 plus modern Archiving pairing that exercise
+# the 205 provider-claim boundary and 190 same-tier conservative withholding (96 shapes x
+# 105 stacks x 2 families x 2 PstnData states). Nothing here is read by
 # the audit itself.
 #
 # A TRAIT KEY THE SWEPT TREE'S CLASS DOES NOT DECLARE IS SKIPPED THERE, not fatal: the
@@ -136,6 +138,7 @@
         # null WITHOUT the token is measured-absent and is not a trait here).
         archive        = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active' }
         archiveMeasured0     = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 0 }
+        archiveMeasuredStale0 = @{ MailboxHasArchive = 'No'; HasArchiveMailbox = $false; ArchiveStatus = 'None'; HasCrossPremisesArchive = $false; AutoExpandingArchive = $false; ArchiveSizeMB = 0; MissingDataSources = @() }
         archiveConfirmedAbsent = @{ MailboxHasArchive = 'False'; HasArchiveMailbox = $false; ArchiveStatus = 'None'; HasCrossPremisesArchive = $false; MissingDataSources = @() }
         archiveMeasuredBelow = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 51199 }
         archiveMeasuredExact = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 51200 }
@@ -180,6 +183,7 @@
         exMeasuredArchiveQuiet = @('exchangeRows','otherActivity','archive')
         exMeasuredArchiveWeb = @('exchangeRows','webOnly','archive')
         exMeasuredArchiveWeb0 = @('exchangeRows','webOnly','archiveMeasured0')
+        exMeasuredArchiveStaleWeb0 = @('exchangeRows','webOnly','archiveMeasuredStale0')
         exConfirmedArchiveAbsent = @('exchangeRows','webOnly','archiveConfirmedAbsent')
         exMeasuredArchiveWebBelow = @('exchangeRows','webOnly','archiveMeasuredBelow')
         exMeasuredArchiveWebExact = @('exchangeRows','webOnly','archiveMeasuredExact')
@@ -288,6 +292,7 @@
     Stacks = @(
         @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON'),
         @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON'),
+        @('STANDARDPACK', 'EXCHANGEARCHIVE_ADDON'),
         @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE'),
         @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON', 'AAD_PREMIUM'),
         @('EXCHANGESTANDARD', 'O365_BUSINESS'),

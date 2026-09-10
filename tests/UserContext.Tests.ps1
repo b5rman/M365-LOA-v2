@@ -1432,13 +1432,14 @@ Describe 'Issue 277 UserContext-built archive absence matrix' {
     }
 
     function script:Invoke-UcaArchiveProviderClaimRun {
-        param([switch]$MeasuredZero)
+        param([switch]$MeasuredZero, [switch]$PartialExo, [switch]$LitigationHold)
 
         $evidence = New-ProvenArchiveAbsenceEvidence
         $evidence.Sku.UserLicenseMap['user@contoso.com'] = 'EXCHANGESTANDARD; EXCHANGEARCHIVE_ADDON'
         $evidence.Sku.UserDisabledPlansMap['user@contoso.com'] = @()
-        $evidence.Sku.LkpMailboxType['user@contoso.com'] = 'UserMailbox'
+        $evidence.Sku.LkpMailboxType['user@contoso.com'] = if ($PartialExo) { '' } else { 'UserMailbox' }
         $evidence.Sku.LkpAutoExpandingArchive['user@contoso.com'] = $false
+        if ($LitigationHold) { $evidence.Sku.LkpLitigationHold['user@contoso.com'] = $true }
         $evidence.Sku.LkpSignIn['user@contoso.com'] = [datetime]::UtcNow.AddDays(-1)
         $evidence.Lookups.Mailbox['user@contoso.com'].'Storage Used (Byte)' = 104857600
         $evidence.Lookups.Email['user@contoso.com'] = [pscustomobject]@{
@@ -1454,13 +1455,20 @@ Describe 'Issue 277 UserContext-built archive absence matrix' {
             $evidence.Sku.LkpRecipientArchiveStatus['user@contoso.com'] = 'Active'
             $collected = & $script:ucaInventoryModule {
                 param($Lookups, $MailboxState, $RecipientState)
-                $script:ucaStatisticsCalls = 0
-                function Get-OrganizationConfig { [CmdletBinding()] param(); [pscustomobject]@{ AutoExpandingArchiveEnabled = $false } }
-                function Get-EXOMailboxStatistics {
-                    [CmdletBinding()] param([string]$Identity, [switch]$Archive)
+                function global:Get-EXOMailboxStatistics {
+                    [Diagnostics.CodeAnalysis.SuppressMessageAttribute(
+                        'PSUseSingularNouns',
+                        '',
+                        Justification = 'Pester fixture must stub the exact Exchange Online cmdlet name called by the private collector.')]
+                    [CmdletBinding()]
+                    param([string]$Identity, [switch]$Archive)
+                    if (-not $Archive.IsPresent -or $Identity -ne 'user@contoso.com') { throw 'The collector must request this user''s archive statistics.' }
                     $script:ucaStatisticsCalls++
                     [pscustomobject]@{ TotalItemSize = '0 B (0 bytes)' }
                 }
+
+                $script:ucaStatisticsCalls = 0
+                function Get-OrganizationConfig { [CmdletBinding()] param(); [pscustomobject]@{ AutoExpandingArchiveEnabled = $false } }
                 $reading = Invoke-LoaArchiveSizeCollection -Lookups $Lookups -LkpArchiveStatus $MailboxState `
                     -LkpRecipientArchiveStatus $RecipientState -LkpAutoExpandingArchiveKnown @{'user@contoso.com' = $false} -ExoConnected $true
                 $reading['StatisticsCalls'] = $script:ucaStatisticsCalls
@@ -1521,6 +1529,36 @@ Describe 'Issue 277 UserContext-built archive absence matrix' {
         $kiosk.Metadata.FlaggedSkus | Should -Contain 'EXCHANGESTANDARD'
         @($run.Results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }) | Should -BeNullOrEmpty
         $run.Row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]21.24)
+    }
+
+    It 'retains partial EXO archive observations for both hold inputs and Kiosk review without a hold' {
+        foreach ($case in @(
+            @{ LitigationHold = $false; HoldState = 'negative hold input' }
+            @{ LitigationHold = $true; HoldState = 'positive hold input' }
+        )) {
+            $run = Invoke-UcaArchiveProviderClaimRun -MeasuredZero -PartialExo -LitigationHold:$case.LitigationHold
+            $kiosk = @($run.Results | Where-Object { $_.Tag -eq 'EXO_KIOSK' })[0]
+            $archive = @($run.Results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' })[0]
+
+            $run.Context.MailboxType | Should -BeExactly '' -Because $case.HoldState
+            $run.Context.IsLitigationHold | Should -Be ([bool]$case.LitigationHold) -Because $case.HoldState
+            $run.Context.ArchiveSizeMB | Should -Be ([decimal]0) -Because $case.HoldState
+            if ($case.LitigationHold) {
+                $kiosk | Should -BeNullOrEmpty -Because 'a known hold prevents the Kiosk downgrade'
+            } else {
+                $kiosk.Savings | Should -Be 0 -Because $case.HoldState
+                $kiosk.Confidence | Should -BeExactly 'Review' -Because $case.HoldState
+            }
+            $archive.Savings | Should -Be 0 -Because $case.HoldState
+            $archive.Confidence | Should -BeExactly 'Review' -Because $case.HoldState
+            $archive.Tier | Should -Be 2 -Because $case.HoldState
+            $archive.Text | Should -Match 'hold status could not be verified' -Because $case.HoldState
+            $archive.Text | Should -Match 'Confirm hold status before treating this as reclaimable' -Because $case.HoldState
+            $archive.Text | Should -Not -Match 'CAUTION' -Because $case.HoldState
+            $archive.Text | Should -Match '€31,20/yr' -Because $case.HoldState
+            $archive.Metadata.Count | Should -Be 0 -Because $case.HoldState
+            $run.Row.'Estimated Annual Savings (EUR)' | Should -Be 0 -Because $case.HoldState
+        }
     }
 
     It 'keeps the independent confirmed-absence reclaim after the Kiosk downgrade' {

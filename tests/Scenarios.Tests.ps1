@@ -168,6 +168,28 @@ BeforeAll {
         return $ctx
     }
 
+    # Archive Waste now distinguishes a missing archive-size reading from completed
+    # evidence that no archive exists. Keep this local helper opt-in: other scenario
+    # tests must not inherit a fabricated archive conclusion from the generic base user.
+    function script:Set-CtxArchiveAbsence210 {
+        param([Parameter(Mandatory)][UserContext]$Context)
+        $Context.ArchiveSizeMB = $null
+        $Context.MissingDataSources = @()
+        $Context.MailboxHasArchive = 'False'
+        $Context.HasArchiveMailbox = $false
+        $Context.ArchiveStatus = 'None'
+        $Context.HasCrossPremisesArchive = $false
+        $Context.AutoExpandingArchive = $false
+        return $Context
+    }
+
+    function script:New-ArchiveWasteTenant {
+        param([string]$Upn = 'testuser@contoso.com')
+        $tenant = New-TestTenantContext
+        if (-not $tenant.UserDisabledPlansMap) { $tenant.UserDisabledPlansMap = @{} }
+        $tenant.UserDisabledPlansMap[$Upn] = @()
+        return $tenant
+    }
     # BF-162 fixture contract, the sibling trap to BF-126 above. New-BaseUserContext leaves
     # EffectiveSkuSet EMPTY, but a real holder's set carries the held partnumber plus every
     # ENABLED plan of its own suiteIncludes row (UserContext.psm1:586-598). Any test whose
@@ -11645,7 +11667,7 @@ Describe 'Scenario evaluation -- 200-EntraP2Downgrade' {
 Describe 'Scenario evaluation -- 210-ArchiveWaste' {
     BeforeAll {
         $script:scenario210 = $script:allScenarios | Where-Object { $_.Tag -eq 'ARCHIVE_WASTE' }
-        $script:tenant = New-TestTenantContext
+        $script:tenant = New-ArchiveWasteTenant
     }
 
     It 'Does not fire for unlicensed user' {
@@ -11668,7 +11690,7 @@ Describe 'Scenario evaluation -- 210-ArchiveWaste' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')
         $ctx.HasExchangeEntitlement = $true
-        $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
+        $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'; Set-CtxArchiveAbsence210 -Context $ctx | Out-Null
         $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -BeGreaterThan 0 -Because 'the old fake EXCHANGE_ARCHIVE token made this gate dead code'
         $rec = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }
@@ -11681,7 +11703,7 @@ Describe 'Scenario evaluation -- 210-ArchiveWaste' {
         $ctx.SkuList = @('M365_BUSINESS_BASIC', 'EXCHANGEARCHIVE_ADDON')
         [void]$ctx.EffectiveSkuSet.Add('EXCHANGESTANDARD')
         $ctx.HasExchangeEntitlement = $true
-        $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
+        $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'; Set-CtxArchiveAbsence210 -Context $ctx | Out-Null
         $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $script:tenant
         $rec = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }
         $rec | Should -Not -BeNullOrEmpty
@@ -11693,7 +11715,7 @@ Describe 'Scenario evaluation -- 210-ArchiveWaste' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE')
         $ctx.HasExchangeEntitlement = $true
-        $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
+        $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'; Set-CtxArchiveAbsence210 -Context $ctx | Out-Null
         $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -BeGreaterThan 0
         ($results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }).Savings | Should -Be 31.20
@@ -11732,7 +11754,7 @@ Describe 'Scenario evaluation -- 210-ArchiveWaste' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')
         $ctx.HasExchangeEntitlement = $true
-        $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
+        $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'; Set-CtxArchiveAbsence210 -Context $ctx | Out-Null
         $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $script:tenant
         $rec = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }
         $rec | Should -Not -BeNullOrEmpty
@@ -11746,7 +11768,7 @@ Describe 'Scenario evaluation -- 210-ArchiveWaste' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')
         $ctx.HasExchangeEntitlement = $true
-        $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
+        $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'; Set-CtxArchiveAbsence210 -Context $ctx | Out-Null
         $ctx.IsLitigationHold = $true
         $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $script:tenant
         $rec = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }
@@ -11760,7 +11782,7 @@ Describe 'Scenario evaluation -- 210-ArchiveWaste' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')
         $ctx.HasExchangeEntitlement = $true
-        $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
+        $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'; Set-CtxArchiveAbsence210 -Context $ctx | Out-Null
         $ctx.IsLitigationHold = $false
         $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $script:tenant
         $rec = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }
@@ -11769,66 +11791,45 @@ Describe 'Scenario evaluation -- 210-ArchiveWaste' {
         $rec.Text | Should -Match 'hold'
     }
 
-    # DR-015 (decision D2, 2026-07-19): unlike Tasks 3-6's kept-savings policy for scenarios
-    # whose finding premise is Graph-measured and independent of EXO, here "assigned but no
-    # archive provisioned" IS the hold-purchase signature -- the premise itself is
-    # hold-dependent. An unverified EXO connection means hold status is unmeasured, not just
-    # unconfirmed, so this branch demotes to Review AND zeroes Savings (matching the
-    # confirmed-hold branch's treatment), moving the euro figure into prose as a conditional.
-    Context 'DR-015 (decision D2) -- hold status unverified when Exchange Online was not connected' {
-        It 'Demotes to Review and zeroes Savings when ExoConnected is false' {
+    # A disconnected EXO collection cannot establish the archive-removal premise, even when
+    # default archive flags look negative. The production-built partial-response path that
+    # preserves the conditional Review observation is pinned in UserContext.Tests.ps1.
+    Context 'DR-015 (decision D2) -- absent EXO collection does not fabricate archive absence' {
+        It 'does not emit OVER_LICENSED_ARCHIVE from the unmeasured -SkipEXO defaults' {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')
             $ctx.HasExchangeEntitlement = $true
-            $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
-            $tenant = New-TestTenantContext
+            $ctx.MailboxSizeMB = 500
+            $ctx.MailboxHasArchive = 'False'
+            $tenant = New-ArchiveWasteTenant
             $tenant.ExoConnected = $false
             $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $tenant
-            $rec = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }
-            $rec | Should -Not -BeNullOrEmpty
-            $rec.Savings | Should -Be 0
-            $rec.Confidence | Should -Be 'Review'
-            $rec.Text | Should -BeLike '*could not be verified*'
+
+            @($results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }) | Should -BeNullOrEmpty
         }
 
-        It 'Keeps the EOA figure in prose as a conditional even though Savings is zeroed' {
+        It 'does not convert a default hold value into completed archive evidence on -SkipEXO' {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')
             $ctx.HasExchangeEntitlement = $true
-            $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
-            $tenant = New-TestTenantContext
-            $tenant.ExoConnected = $false
-            $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $tenant
-            $rec = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }
-            $rec.Text | Should -Match '\d/yr'
-            $rec.Text | Should -BeLike '*Exchange Online mailbox data is not available for this account*'
-        }
-
-        It 'The unverified check takes precedence over IsLitigationHold state (hold status is unmeasured either way)' {
-            $ctx = New-BaseUserContext
-            $ctx.SkuList = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')
-            $ctx.HasExchangeEntitlement = $true
-            $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
+            $ctx.MailboxSizeMB = 500
+            $ctx.MailboxHasArchive = 'False'
             $ctx.IsLitigationHold = $true
-            $tenant = New-TestTenantContext
+            $tenant = New-ArchiveWasteTenant
             $tenant.ExoConnected = $false
             $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $tenant
-            $rec = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }
-            $rec.Savings | Should -Be 0
-            $rec.Confidence | Should -Be 'Review'
-            $rec.Text | Should -BeLike '*could not be verified*'
-            $rec.Text | Should -Not -BeLike '*CAUTION*'
+
+            @($results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }) | Should -BeNullOrEmpty
         }
 
-        It 'Stays byte-identical (High confidence, full savings, no unverified NOTE) when ExoConnected is true (verified path)' {
+        It 'Stays High confidence and full savings for a completed user mailbox row' {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')
             $ctx.HasExchangeEntitlement = $true
-            $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
-            # Per-user EXO depth gate (2026-07-26): a swept account always carries a
-            # MailboxType (SkuInventory.psm1:687) -- that is what "verified" means per user.
+            $ctx.MailboxSizeMB = 500
+            Set-CtxArchiveAbsence210 -Context $ctx | Out-Null
             $ctx.MailboxType = 'UserMailbox'
-            $tenant = New-TestTenantContext
+            $tenant = New-ArchiveWasteTenant
             $tenant.ExoConnected = $true
             $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $tenant
             $rec = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }
@@ -11836,19 +11837,7 @@ Describe 'Scenario evaluation -- 210-ArchiveWaste' {
             $rec.Confidence | Should -Be 'High'
             $rec.Text | Should -Not -BeLike '*could not be verified*'
         }
-
-        It 'Stays byte-identical when ExoConnected key is absent (back-compat default -- every pre-existing fixture)' {
-            $ctx = New-BaseUserContext
-            $ctx.SkuList = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')
-            $ctx.HasExchangeEntitlement = $true
-            $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
-            $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $script:tenant
-            $rec = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }
-            $rec.Savings | Should -Be 31.20
-            $rec.Confidence | Should -Be 'High'
-        }
     }
-
     It 'Returns null when SkuList has no archive add-on partnumber (suite-bundled EXCHANGE_ARCHIVE service-plan token is not misread as the standalone add-on)' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('ENTERPRISEPACK')
@@ -11862,7 +11851,7 @@ Describe 'Scenario evaluation -- 210-ArchiveWaste' {
         $ctx.SkuList = @('SPE_E3', 'EXCHANGEARCHIVE_ADDON')
         [void]$ctx.EffectiveSkuSet.Add('EXCHANGEENTERPRISE')
         $ctx.HasExchangeEntitlement = $true
-        $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
+        $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'; Set-CtxArchiveAbsence210 -Context $ctx | Out-Null
         $results = Invoke-Scenarios -Scenarios @($script:scenario210) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 1
         $results[0].Tag | Should -Be 'REDUNDANT_ARCHIVE'
@@ -15321,17 +15310,18 @@ Describe 'Batch B -- contradictory-recommendation suppression' {
             $s210 = Get-ScenarioByTag 'ARCHIVE_WASTE'
             $mkCtx = {
                 $c = New-BaseUserContext
-                $c.SkuList = @('SPE_E3', 'EXCHANGEARCHIVE_ADDON'); $c.HasExchangeEntitlement = $true
-                $c.MailboxSizeMB = 500; $c.MailboxHasArchive = 'False'; $c
+                $c.SkuList = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON'); $c.HasExchangeEntitlement = $true
+                $c.MailboxSizeMB = 500; Set-CtxArchiveAbsence210 -Context $c | Out-Null; $c
             }
+$archiveTenant = New-ArchiveWasteTenant
             # fires on its own
-            (Invoke-Scenarios -Scenarios @($s210) -Context (& $mkCtx) -TenantContext $script:bTenant |
+            (Invoke-Scenarios -Scenarios @($s210) -Context (& $mkCtx) -TenantContext $archiveTenant |
                 Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }) | Should -Not -BeNullOrEmpty
             # suppressed by a FULL-removal NO_ACTIVITY (no rightsize metadata)
-            (Invoke-Scenarios -Scenarios @((New-StubScenario 'NO_ACTIVITY'), $s210) -Context (& $mkCtx) -TenantContext $script:bTenant |
+            (Invoke-Scenarios -Scenarios @((New-StubScenario 'NO_ACTIVITY'), $s210) -Context (& $mkCtx) -TenantContext $archiveTenant |
                 Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }) | Should -BeNullOrEmpty
             # NOT suppressed by a RIGHT-SIZE NO_ACTIVITY -- the archive add-on is independent
-            (Invoke-Scenarios -Scenarios @((New-StubScenario 'NO_ACTIVITY' -RightSize), $s210) -Context (& $mkCtx) -TenantContext $script:bTenant |
+            (Invoke-Scenarios -Scenarios @((New-StubScenario 'NO_ACTIVITY' -RightSize), $s210) -Context (& $mkCtx) -TenantContext $archiveTenant |
                 Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }) | Should -Not -BeNullOrEmpty -Because 'an over-licensed archive is reclaimable after a base-suite right-size'
         }
         It '232-EntraSuiteOverlap defers to NO_ACTIVITY' {
@@ -15353,16 +15343,17 @@ Describe 'Batch B -- contradictory-recommendation suppression' {
     }
 }
 
-Describe 'BF-047a -- HasExchangeEntitlement is load-bearing for 210s OVER_LICENSED_ARCHIVE money' {
+Describe 'BF-047a -- a synthetic entitlement gate is load-bearing for 210s OVER_LICENSED_ARCHIVE money' {
     <#
-    The money half of the Microsoft 365 F1 calendar-only fix (owner decision 2026-08-17).
+    A synthetic, load-bearing entitlement-gate pair complements the Microsoft 365 F1
+    calendar-only fix (owner decision 2026-08-17).
 
     The chain has two links, each pinned where it lives. Link 1 -- an M365_F1 holder gets
     HasExchangeEntitlement = $false -- is pinned in UserContext.Tests.ps1, against the real
-    Build-UserContext. Link 2 is here: that flag, and nothing else on an otherwise identical
-    F1 + Exchange Online Archiving co-hold, is what decides whether 210 books a reclaim
-    figure. Together they say: the fix REMOVES a euro-bearing card that was quoted against a
-    mailbox the account never had.
+    Build-UserContext. Link 2 is here: a deliberately synthetic Plan 1 plus archive-add-on
+    co-hold changes only the entitlement gate, proving it decides whether 210 books a reclaim
+    figure. A separate F1 plus archive-add-on-only negative below preserves the production
+    shape with no qualifying native archive base.
 
     Deliberately NOT built through Build-UserContext: this file loads Classes.psm1 via
     `using module` and does not import UserContext.psm1, and pulling it in here would risk a
@@ -15375,38 +15366,51 @@ Describe 'BF-047a -- HasExchangeEntitlement is load-bearing for 210s OVER_LICENS
         # helper only exists once another Describe's BeforeAll has run, which is an ordering
         # dependency this Describe has no reason to inherit.
         $script:bf047s210   = $script:allScenarios | Where-Object { $_.Tag -eq 'ARCHIVE_WASTE' }
-        function script:New-Bf047F1ArchiveCtx {
+        function script:New-Bf047ArchiveGateCtx {
             param([bool]$HasExchangeEntitlement)
             $c = New-BaseUserContext
-            # Exactly the shape Build-UserContext produces for an F1 holder who also carries
-            # the standalone Exchange Online Archiving add-on: the Kiosk token is present (it
-            # is in F1's bundle) and Plan 2 is not, so 210 reaches OVER_LICENSED_ARCHIVE.
-            $c.SkuList = @('M365_F1', 'EXCHANGEARCHIVE_ADDON')
+            # Synthetic load-bearing gate pair. EXCHANGESTANDARD provides the qualifying
+            # Plan 1 base; M365_F1 keeps the calendar-only entitlement context visible.
+            $c.SkuList = @('M365_F1', 'EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')
             [void]$c.EffectiveSkuSet.Add('M365_F1')
             [void]$c.EffectiveSkuSet.Add('EXCHANGEDESKLESS')
             $c.HasExchangeEntitlement = $HasExchangeEntitlement
             $c.MailboxSizeMB     = 500
-            $c.MailboxHasArchive = 'False'
+            Set-CtxArchiveAbsence210 -Context $c | Out-Null
             return $c
         }
     }
 
-    It 'CONTROL -- with the flag TRUE (the pre-fix reading) 210 books a reclaim figure' {
+    It 'Synthetic gate control: true entitlement permits the archive reclaim' {
         # Non-vacuity: proves the fixture genuinely reaches the branch, so the assertion below
         # is the flag doing the work rather than some unrelated guard swallowing the card.
-        $recs = @(Invoke-Scenarios -Scenarios @($script:bf047s210) -Context (New-Bf047F1ArchiveCtx $true) `
+        $recs = @(Invoke-Scenarios -Scenarios @($script:bf047s210) -Context (New-Bf047ArchiveGateCtx $true) `
             -TenantContext $script:bf047Tenant | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' })
         $recs.Count | Should -Be 1
         $recs[0].Savings | Should -BeGreaterThan 0
     }
 
-    It 'With the flag FALSE (post-fix, F1 is calendar-only) 210 emits nothing at all' {
-        @(Invoke-Scenarios -Scenarios @($script:bf047s210) -Context (New-Bf047F1ArchiveCtx $false) `
+    It 'Synthetic gate negative: false entitlement blocks the archive reclaim' {
+        @(Invoke-Scenarios -Scenarios @($script:bf047s210) -Context (New-Bf047ArchiveGateCtx $false) `
             -TenantContext $script:bf047Tenant | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }) |
             Should -BeNullOrEmpty
     }
-}
 
+    It 'F1 plus the archive add-on alone has no qualifying native archive base' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('M365_F1', 'EXCHANGEARCHIVE_ADDON')
+        [void]$ctx.EffectiveSkuSet.Add('M365_F1')
+        [void]$ctx.EffectiveSkuSet.Add('EXCHANGEDESKLESS')
+        # The real Build-UserContext F1 entitlement pin lives in UserContext.Tests.ps1. Keep
+        # this gate true to independently prove that the F1-only SKU shape lacks Plan 1/2.
+        $ctx.HasExchangeEntitlement = $true
+        $ctx.MailboxSizeMB = 500
+        Set-CtxArchiveAbsence210 -Context $ctx | Out-Null
+
+        @(Invoke-Scenarios -Scenarios @($script:bf047s210) -Context $ctx -TenantContext $script:bf047Tenant |
+            Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }) | Should -BeNullOrEmpty
+    }
+}
 # ============================================================
 # Batch C -- false positives/negatives on missing data (audit-logic remediation)
 # ============================================================
@@ -28095,8 +28099,8 @@ Describe 'Task D2 -- full-cost-removal deference sweep + 245 PSTN evidence gate'
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')
             $ctx.HasExchangeEntitlement = $true
-            $ctx.MailboxSizeMB = 500; $ctx.MailboxHasArchive = 'False'
-            return @{ Ctx = $ctx; Tenant = New-TestTenantContext }
+            $ctx.MailboxSizeMB = 500; Set-CtxArchiveAbsence210 -Context $ctx | Out-Null
+            return @{ Ctx = $ctx; Tenant = New-ArchiveWasteTenant }
         }
 
         It 'Fires OVER_LICENSED_ARCHIVE with no prior results (control -- proves the would-otherwise-fire premise)' {
@@ -33031,7 +33035,7 @@ Describe 'Data fix -- 260-BizPremiumSecurityWaste CaDataLoaded gate (BF-038)' {
 Describe 'Single-claimant SKU double-claim -- BF-008: 210-ArchiveWaste defers to a prior 070 claim on the archive add-on' {
     BeforeAll {
         $script:b3s210 = $script:allScenarios | Where-Object { $_.Tag -eq 'ARCHIVE_WASTE' }
-        $script:b3Tenant = New-TestTenantContext
+        $script:b3Tenant = New-ArchiveWasteTenant
 
         # Priors are produced BY the engine, so seed one with a stub scenario at a lower
         # Priority than the scenario under test (New-PriorStub idiom, :4791).
@@ -33071,7 +33075,7 @@ Describe 'Single-claimant SKU double-claim -- BF-008: 210-ArchiveWaste defers to
             $c.SkuList = @('SPB', $EoaSku)
             $c.HasExchangeEntitlement = $true
             $c.MailboxSizeMB = 500
-            $c.MailboxHasArchive = 'False'
+            Set-CtxArchiveAbsence210 -Context $c | Out-Null
             return $c
         }
     }
@@ -39120,7 +39124,7 @@ Describe 'BF-107 -- 256-ExoOnlyDowngrade E5 family: alias hop, usable-preferred 
 # ============================================================
 Describe 'Batch B wave 1 -- same-seat shared-mailbox stackers' {
     BeforeAll {
-        $script:bwTenant = New-TestTenantContext
+        $script:bwTenant = New-ArchiveWasteTenant
 
         # Self-contained stub. Deliberately NOT the 'Removal-claimed contradictions'
         # New-ClaimStub: that one is only in scope once its own Describe's BeforeAll has run
@@ -39427,7 +39431,7 @@ Describe 'Batch B wave 1 -- same-seat shared-mailbox stackers' {
                 $c = New-BaseUserContext
                 $c.SkuList = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')
                 $c.HasExchangeEntitlement = $true
-                $c.MailboxSizeMB = 500; $c.MailboxHasArchive = 'False'
+                $c.MailboxSizeMB = 500; Set-CtxArchiveAbsence210 -Context $c | Out-Null
                 return $c
             }
         }
@@ -42572,6 +42576,7 @@ Describe 'BF-088 -- 210 OVER_LICENSED_ARCHIVE reads BOTH archive fields' {
             $ctx.MailboxHasArchive = $GraphArchive
             $ctx.HasArchiveMailbox = ($GraphArchive -in @('True','Yes'))
             $ctx.ArchiveStatus = $ExoArchive
+            if ($GraphArchive -in @('False', 'No') -and $ExoArchive -ieq 'None') { Set-CtxArchiveAbsence210 -Context $ctx | Out-Null }
             return $ctx
         }
         $script:d1EoaAnnual = [math]::Round((Get-SkuMonthlyPrice 'EXCHANGEARCHIVE_ADDON') * 12, 2)
@@ -42582,7 +42587,7 @@ Describe 'BF-088 -- 210 OVER_LICENSED_ARCHIVE reads BOTH archive fields' {
     }
 
     It 'CONTROL: no archive on either field -- OVER_LICENSED_ARCHIVE still fires at full value' {
-        $results = Invoke-Scenarios -Scenarios @($script:d1s210) -Context (New-D1ArchiveCtx 'False' 'None') -TenantContext (New-TestTenantContext)
+        $results = Invoke-Scenarios -Scenarios @($script:d1s210) -Context (New-D1ArchiveCtx 'False' 'None') -TenantContext (New-ArchiveWasteTenant)
         $rec = @($results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' })[0]
         $rec | Should -Not -BeNullOrEmpty
         $rec.Savings | Should -Be $script:d1EoaAnnual
@@ -42592,17 +42597,17 @@ Describe 'BF-088 -- 210 OVER_LICENSED_ARCHIVE reads BOTH archive fields' {
     It 'THE DATA-LOSS FIX: an EXO-confirmed archive suppresses the "no archive has been provisioned" card' {
         # On a Plan-1-tier mailbox the add-on is what provisions that archive, so advising its
         # removal at High confidence is data-loss advice, not just a wrong euro.
-        $results = Invoke-Scenarios -Scenarios @($script:d1s210) -Context (New-D1ArchiveCtx 'False' 'Active') -TenantContext (New-TestTenantContext)
+        $results = Invoke-Scenarios -Scenarios @($script:d1s210) -Context (New-D1ArchiveCtx 'False' 'Active') -TenantContext (New-ArchiveWasteTenant)
         @($results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }) | Should -BeNullOrEmpty
     }
 
     It 'Also suppresses when the Graph field is BLANK (the real-world shape -- 3346 blanks on the reference run)' {
-        $results = Invoke-Scenarios -Scenarios @($script:d1s210) -Context (New-D1ArchiveCtx '' 'Active') -TenantContext (New-TestTenantContext)
+        $results = Invoke-Scenarios -Scenarios @($script:d1s210) -Context (New-D1ArchiveCtx '' 'Active') -TenantContext (New-ArchiveWasteTenant)
         @($results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }) | Should -BeNullOrEmpty
     }
 
     It 'The Graph half still works on its own (the pre-existing half of the pair is not lost)' {
-        $results = Invoke-Scenarios -Scenarios @($script:d1s210) -Context (New-D1ArchiveCtx 'True' 'None') -TenantContext (New-TestTenantContext)
+        $results = Invoke-Scenarios -Scenarios @($script:d1s210) -Context (New-D1ArchiveCtx 'True' 'None') -TenantContext (New-ArchiveWasteTenant)
         @($results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }) | Should -BeNullOrEmpty
     }
 
@@ -42611,8 +42616,9 @@ Describe 'BF-088 -- 210 OVER_LICENSED_ARCHIVE reads BOTH archive fields' {
         # -- a provisioned archive is expected there. Putting the new check above the
         # REDUNDANT_ARCHIVE branch instead of inside the OVER_LICENSED gate breaks this.
         $ctx = New-D1ArchiveCtx 'True' 'Active'
+        $ctx.SkuList = @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON')
         [void]$ctx.EffectiveSkuSet.Add('EXCHANGEENTERPRISE')
-        $results = Invoke-Scenarios -Scenarios @($script:d1s210) -Context $ctx -TenantContext (New-TestTenantContext)
+        $results = Invoke-Scenarios -Scenarios @($script:d1s210) -Context $ctx -TenantContext (New-ArchiveWasteTenant)
         $rec = @($results | Where-Object { $_.Tag -eq 'REDUNDANT_ARCHIVE' })[0]
         $rec | Should -Not -BeNullOrEmpty
         $rec.Savings | Should -Be $script:d1EoaAnnual
@@ -60251,7 +60257,7 @@ Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
             $ctx.HasExchangeEntitlement = $true
             $ctx.MailboxSizeMB = 500
             $ctx.MailboxType = 'UserMailbox'
-            $ctx.HasArchiveMailbox = $false; $ctx.ArchiveStatus = ''
+            Set-CtxArchiveAbsence210 -Context $ctx | Out-Null
             return $ctx
         }
     }
@@ -60728,7 +60734,7 @@ Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
 
     Context 'SIG-85 -- 210 state 3 states the measured no-hold instead of asking' {
         It 'Clean state: the determination replaces the ask, money unchanged' {
-            $results = Invoke-Scenarios -Scenarios @($script:sw1s210) -Context (New-Sw1210Ctx) -TenantContext (New-TestTenantContext)
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s210) -Context (New-Sw1210Ctx) -TenantContext (New-ArchiveWasteTenant)
             $r = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' } | Select-Object -First 1
             $r | Should -Not -BeNullOrEmpty
             $r.Text | Should -Match "this run's Exchange Online data shows no litigation or in-place hold on this mailbox"
@@ -60736,14 +60742,13 @@ Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
             $r.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'EXCHANGEARCHIVE_ADDON') * 12, 2))
             $r.Confidence | Should -Be 'High'
         }
-        It 'State 1 (EXO unverified) still carries its ask -- the one place it belongs' {
-            $t = New-TestTenantContext; $t.ExoConnected = $false
-            $results = Invoke-Scenarios -Scenarios @($script:sw1s210) -Context (New-Sw1210Ctx) -TenantContext $t
-            $r = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' } | Select-Object -First 1
-            $r | Should -Not -BeNullOrEmpty
-            $r.Text | Should -Match 'Confirm hold status before treating this as reclaimable'
-            $r.Savings | Should -Be 0
-            $r.Tier | Should -Be 2 -Because 'a Tier-1 card with Savings 0 is re-inflated to full annual cost by the OutputWriter MAX override'
+        It 'An unmeasured -SkipEXO context does not invent an archive-removal observation' {
+            $ctx = New-Sw1210Ctx
+            $ctx.MissingDataSources = @('ArchiveSize')
+            $tenant = New-ArchiveWasteTenant
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s210) -Context $ctx -TenantContext $tenant
+            @($results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }) | Should -BeNullOrEmpty
         }
     }
 }
