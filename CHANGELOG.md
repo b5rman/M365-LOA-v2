@@ -25,6 +25,21 @@ Pester test count the change was gated on. The current release is summarised in
   verified, the affected assessment keeps the current stack at Review confidence with no
   booked saving. Legacy-service advice retains its existing Plan 2 route for holds,
   auto-expansion, large primary mailboxes, and measured archives that need expanded rights.
+- **An empty archive can make its Archiving add-on removable.** A measured 0 MB archive
+  supports reclaiming the modern Archiving add-on only when an enabled native archive
+  entitlement remains after earlier recommendations. A completed, explicit absence can still
+  support the separate unused-add-on reclaim. Missing or malformed readings cannot establish an
+  empty archive or prove absence. When another recommendation replaces E1 with Business Basic,
+  the archive assessment withholds an additional add-on saving until it can verify a retained
+  provider.
+- **Archive add-on branch verification before integration.** PowerShell 7.6.4 discovered 7,912 tests across 42 files:
+  7,911 passed, 0 failed, 1 skipped, and 0 containers failed in `00:05:45.871`.
+  The only skip is the opt-in Word refresh path (`LOA_TEST_WORD=1`); all nine frozen
+  non-document files retained their hashes during the run. The reproducibility environment
+  used Node 24.14.0 with `docx` 9.6.1. That branch's full 40,320-seat differential sweep completed
+  with no scenario errors or new co-fired claim pairs: 382 seats differed, with 6 higher
+  by EUR 187.20, 288 lower by EUR 8,909.52, and 88 zero-value cards removed, for a net
+  decrease of EUR 8,722.32.
 - **Measured archive capacity now produces an informational storage warning near the native
   50 GB limit or the initial 100 GB expanded-archive reference.** It does not book savings
   or imply a configured quota. When an ordinary assessment applies, that assessment

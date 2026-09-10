@@ -13,8 +13,8 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 40,788 seats
-# (99 shapes x 103 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the three
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 42,420 seats
+# (101 shapes x 105 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the three
 # nonGuestSharedMbx* shapes, six add-on stacks, two unpriced-suite stacks, the priced Teams
 # Phone twin and the mixed priced/unpriced premium stack; 2026-09-07 added the two
 # P2-bundling-suite + standalone P2 + Governance stacks, the seven guest MAILBOX-FACT
@@ -35,7 +35,11 @@
 # and dormant member accounts. Every seat is
 # synthetic and lives at contoso.com. Extend it by adding a trait, a shape or a stack, and
 # 2026-09-10 added eight measured Exchange archive shapes and two archive-provider stacks
-# for issue #274. Nothing here is read by the audit itself.
+# for issue #274. Issue #277 adds
+# the measured-zero and confirmed-absence routes for the retained Plan 1 plus archive add-on
+# stack, then a stale-zero archive shape and E1 plus modern Archiving pairing that exercise
+# the 205 provider-claim boundary and 190 same-tier conservative withholding. Nothing here is read by
+# the audit itself.
 #
 # A TRAIT KEY THE SWEPT TREE'S CLASS DOES NOT DECLARE IS SKIPPED THERE, not fatal: the
 # worker leaves the property at its class default, records the key under the run's
@@ -136,6 +140,8 @@
         # null WITHOUT the token is measured-absent and is not a trait here).
         archive        = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active' }
         archiveMeasured0     = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 0 }
+        archiveMeasuredStale0 = @{ MailboxHasArchive = 'No'; HasArchiveMailbox = $false; ArchiveStatus = 'None'; HasCrossPremisesArchive = $false; AutoExpandingArchive = $false; ArchiveSizeMB = 0; MissingDataSources = @() }
+        archiveConfirmedAbsent = @{ MailboxHasArchive = 'False'; HasArchiveMailbox = $false; ArchiveStatus = 'None'; HasCrossPremisesArchive = $false; MissingDataSources = @() }
         archiveMeasuredBelow = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 51199 }
         archiveMeasuredExact = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 51200 }
         archiveMeasuredAbove = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 51201 }
@@ -188,6 +194,8 @@
         exMeasuredArchiveQuiet = @('exchangeRows','otherActivity','archive')
         exMeasuredArchiveWeb = @('exchangeRows','webOnly','archive')
         exMeasuredArchiveWeb0 = @('exchangeRows','webOnly','archiveMeasured0')
+        exMeasuredArchiveStaleWeb0 = @('exchangeRows','webOnly','archiveMeasuredStale0')
+        exConfirmedArchiveAbsent = @('exchangeRows','webOnly','archiveConfirmedAbsent')
         exMeasuredArchiveWebBelow = @('exchangeRows','webOnly','archiveMeasuredBelow')
         exMeasuredArchiveWebExact = @('exchangeRows','webOnly','archiveMeasuredExact')
         exMeasuredArchiveWebAbove = @('exchangeRows','webOnly','archiveMeasuredAbove')
@@ -299,6 +307,8 @@
     # -- stacks: held partnumbers per seat, in the prototype's order --
     Stacks = @(
         @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON'),
+        @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON'),
+        @('STANDARDPACK', 'EXCHANGEARCHIVE_ADDON'),
         @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE'),
         @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON', 'AAD_PREMIUM'),
         @('EXCHANGESTANDARD', 'O365_BUSINESS'),

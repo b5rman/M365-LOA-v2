@@ -418,6 +418,46 @@ Describe 'Issue 274 real downstream ownership controls' {
         $unknown210.Savings | Should -Be ([decimal]31.20); $unknown210.Confidence | Should -BeExactly 'High'
     }
 
+    It 'demotes missing and authored-zero archive prices on both absence and Plan 2 routes' {
+        $prices = $script:aecSkuData.MonthlyPrices
+        $hadPrice = $prices.ContainsKey('EXCHANGEARCHIVE_ADDON')
+        $savedPrice = if ($hadPrice) { $prices['EXCHANGEARCHIVE_ADDON'] } else { $null }
+        try {
+            [void]$prices.Remove('EXCHANGEARCHIVE_ADDON')
+
+            $absence = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
+            $absence.ArchiveSizeMB = $null; $absence.MailboxHasArchive = 'False'
+            $absence.ArchiveStatus = 'None'; $absence.HasArchiveMailbox = $false
+            $absence.HasCrossPremisesArchive = $false; $absence.MissingDataSources = @()
+            $absenceRec = Get-AecRec $script:aec210 $absence (New-AecTenant)
+            $absenceRec.Savings | Should -Be 0
+            $absenceRec.Confidence | Should -BeExactly 'Review'
+            $absenceRec.Text | Should -Match 'price is not in the current price list'
+            $absenceRec.Text | Should -Not -Match 'Annual savings:.*0[.,]00'
+
+            $prices['EXCHANGEARCHIVE_ADDON'] = [decimal]0
+            $zeroAbsenceRec = Get-AecRec $script:aec210 $absence (New-AecTenant)
+            $zeroAbsenceRec.Savings | Should -Be 0
+            $zeroAbsenceRec.Confidence | Should -BeExactly 'Review'
+            $zeroAbsenceRec.Text | Should -Match 'known zero price'
+
+            [void]$prices.Remove('EXCHANGEARCHIVE_ADDON')
+            $plan2 = New-AecCtx -Skus @('EXCHANGEENTERPRISE','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB 100
+            $missingPlan2Rec = Get-AecRec $script:aec210 $plan2 (New-AecTenant)
+            $missingPlan2Rec.Savings | Should -Be 0
+            $missingPlan2Rec.Confidence | Should -BeExactly 'Review'
+            $missingPlan2Rec.Text | Should -Match 'price not in the current price list'
+
+            $prices['EXCHANGEARCHIVE_ADDON'] = [decimal]0
+            $zeroPlan2Rec = Get-AecRec $script:aec210 $plan2 (New-AecTenant)
+            $zeroPlan2Rec.Savings | Should -Be 0
+            $zeroPlan2Rec.Confidence | Should -BeExactly 'Review'
+            $zeroPlan2Rec.Text | Should -Match 'known zero price'
+        } finally {
+            if ($hadPrice) { $prices['EXCHANGEARCHIVE_ADDON'] = $savedPrice } else { [void]$prices.Remove('EXCHANGEARCHIVE_ADDON') }
+        }
+    }
+
     It 'allows the valid same-tier 278 consolidation after an unknown-archive 130 review and preserves the co-held EOA' {
         $ctx = New-AecCtx -Skus @('EXCHANGESTANDARD','O365_BUSINESS','EXCHANGEARCHIVE_ADDON') -Archive -Legacy
         # IMAP avoids 205's POP-only Kiosk path and mirrors the real chain reviewed for this scope.
@@ -464,5 +504,165 @@ Describe 'Issue 274 real 120 to 130 target equivalence' {
                 }
             }
         } finally { $prices['EXCHANGEARCHIVE_ADDON'] = $saved }
+    }
+}
+
+Describe 'Issue 277 measured empty modern archive add-on ownership' {
+    It 'books only a verified modern add-on on a measured-empty provisioned Plan 1 archive' {
+        $ctx = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB ([decimal]0)
+        $rec = Get-AecRec $script:aec210 $ctx (New-AecTenant)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tag | Should -BeExactly 'OVER_LICENSED_ARCHIVE'
+        $rec.Savings | Should -Be ([decimal]31.20)
+        $rec.Metadata.FlaggedSkus | Should -Contain 'EXCHANGEARCHIVE_ADDON'
+        $rec.Text | Should -Match 'measured at 0 MB'
+    }
+
+    It 'does not turn a nonempty modern archive into the new empty-archive reclaim' {
+        foreach ($mb in @([decimal]1, [decimal]51199, [decimal]51200, [decimal]51201)) {
+            $ctx = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB $mb
+            $rec = Get-AecRec $script:aec210 $ctx (New-AecTenant)
+            $rec | Should -BeNullOrEmpty -Because "only a measured zero is the bounded empty-archive opportunity ($mb MB)"
+        }
+    }
+}
+
+Describe 'Issue 277 real legacy-service ownership of a measured-empty add-on' {
+    It 'defers the new add-on reclaim to a positive whole-stack legacy-service assessment' {
+        $ctx = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB ([decimal]0) -Legacy
+        $results = @(Invoke-Scenarios -Scenarios @($script:aec070,$script:aec130,$script:aec210) -Context $ctx -TenantContext (New-AecTenant))
+        $legacy = @($results | Where-Object Tag -eq 'LEGACY_SERVICE')[0]
+        $legacy | Should -Not -BeNullOrEmpty
+        $legacy.Savings | Should -Be ([decimal]31.20)
+        @($results | Where-Object Tag -eq 'OVER_LICENSED_ARCHIVE').Count | Should -Be 0
+    }
+
+    It 'releases the independently verified empty-archive reclaim when legacy service is Review zero' {
+        $ctx = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB ([decimal]0) -Legacy
+        $ctx.ODTotal = 1
+        $results = @(Invoke-Scenarios -Scenarios @($script:aec070,$script:aec130,$script:aec210) -Context $ctx -TenantContext (New-AecTenant))
+        $legacy = @($results | Where-Object Tag -eq 'LEGACY_SERVICE')[0]
+        $legacy.Savings | Should -Be 0
+        $archive = @($results | Where-Object Tag -eq 'OVER_LICENSED_ARCHIVE')[0]
+        $archive.Savings | Should -Be ([decimal]31.20)
+    }
+}
+
+Describe 'Issue 277 measured-empty evidence boundaries' {
+    It 'requires enabled retained Plan 1, verified hold-clear evidence, and no auto-expansion' {
+        $baseline = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB ([decimal]0)
+        (Get-AecRec $script:aec210 $baseline (New-AecTenant)).Savings | Should -Be ([decimal]31.20)
+
+        $disabled = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB ([decimal]0) -Disabled @('EXCHANGESTANDARD')
+        (Get-AecRec $script:aec210 $disabled (New-AecTenant -Disabled @('EXCHANGESTANDARD'))) | Should -BeNullOrEmpty
+        (Get-AecRec $script:aec210 (New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB ([decimal]0) -AutoExp) (New-AecTenant)) | Should -BeNullOrEmpty
+
+        $hold = Get-AecRec $script:aec210 (New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB ([decimal]0) -Hold) (New-AecTenant)
+        $hold.Savings | Should -Be 0; $hold.Confidence | Should -BeExactly 'Review'
+    }
+
+    It 'does not invent empty-archive savings when the held add-on price is missing' {
+        $prices = $script:aecSkuData.MonthlyPrices; $saved = $prices['EXCHANGEARCHIVE_ADDON']
+        try {
+            [void]$prices.Remove('EXCHANGEARCHIVE_ADDON')
+            $rec = Get-AecRec $script:aec210 (New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB ([decimal]0)) (New-AecTenant)
+            $rec.Savings | Should -Be 0; $rec.Confidence | Should -BeExactly 'Review'
+            $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            $rec.Text | Should -Match 'price is not in the current price list'
+        } finally { $prices['EXCHANGEARCHIVE_ADDON'] = $saved }
+    }
+}
+
+Describe 'Issue 277 retained-proof and true-absence boundaries' {
+    It 'keeps existing redundancy only with an independently enabled retained expanded provider' {
+        $positive = New-AecCtx -Skus @('EXCHANGEENTERPRISE','EXCHANGEARCHIVE') -Archive -ArchiveSizeMB ([decimal]100)
+        $positiveRec = Get-AecRec $script:aec210 $positive (New-AecTenant)
+        $positiveRec.Savings | Should -Be ([decimal]31.20)
+        $positiveRec.Metadata.FlaggedSkus | Should -Contain 'EXCHANGEARCHIVE'
+
+        $disabled = New-AecCtx -Skus @('EXCHANGEENTERPRISE','EXCHANGEARCHIVE') -Archive -ArchiveSizeMB ([decimal]100) -Disabled @('EXCHANGE_ARCHIVE')
+        $review = Get-AecRec $script:aec210 $disabled (New-AecTenant -Disabled @('EXCHANGE_ARCHIVE'))
+        $review.Savings | Should -Be 0; $review.Confidence | Should -BeExactly 'Review'
+        $review.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        $review.Text | Should -Match 'could not be verified'
+    }
+
+    It 'distinguishes a production-shaped confirmed absence from an unmeasured or stale-zero archive' {
+        $absent = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
+        $absent.MailboxHasArchive = 'False'; $absent.MissingDataSources = @()
+        $absenceRec = Get-AecRec $script:aec210 $absent (New-AecTenant)
+        $absenceRec.Savings | Should -Be ([decimal]31.20)
+
+        $unmeasured = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
+        $unmeasured.MailboxHasArchive = 'False'; $unmeasured.MissingDataSources = @('ArchiveSize')
+        (Get-AecRec $script:aec210 $unmeasured (New-AecTenant)) | Should -BeNullOrEmpty
+
+        $staleZero = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -ArchiveSizeMB ([decimal]0)
+        $staleZero.MailboxHasArchive = 'False'; $staleZero.MissingDataSources = @()
+        $staleRec = Get-AecRec $script:aec210 $staleZero (New-AecTenant)
+        $staleRec.Savings | Should -Be ([decimal]31.20)
+        $staleRec.Text | Should -Match 'measured at 0 MB'
+
+        $staleDisabled = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -ArchiveSizeMB ([decimal]0) -Disabled @('EXCHANGESTANDARD')
+        $staleDisabled.MailboxHasArchive = 'False'; $staleDisabled.MissingDataSources = @()
+        (Get-AecRec $script:aec210 $staleDisabled (New-AecTenant -Disabled @('EXCHANGESTANDARD'))) | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Issue 277 component proof remains usable under aggregate unknown' {
+    It 'keeps a directly proved Plan 1 component for the measured-empty modern route' {
+        $ctx = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON','SPE_F1') -Archive -ArchiveSizeMB ([decimal]0)
+        $entitlement = Get-RetainedArchiveEntitlement -Ctx $ctx -Tenant (New-AecTenant) -RetainedSkus @('EXCHANGESTANDARD','SPE_F1')
+        $entitlement.State | Should -BeExactly 'Unknown'
+        $entitlement.HasPlan1 | Should -BeTrue
+        $rec = Get-AecRec $script:aec210 $ctx (New-AecTenant)
+        $rec.Savings | Should -Be ([decimal]31.20)
+    }
+
+    It 'keeps an authored-zero held add-on distinct from a missing price and never claims financial savings' {
+        $prices = $script:aecSkuData.MonthlyPrices; $saved = $prices['EXCHANGEARCHIVE_ADDON']
+        try {
+            $prices['EXCHANGEARCHIVE_ADDON'] = [decimal]0
+            $rec = Get-AecRec $script:aec210 (New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB ([decimal]0)) (New-AecTenant)
+            $rec.Savings | Should -Be 0; $rec.Confidence | Should -BeExactly 'Review'
+            $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            $rec.Text | Should -Match 'known zero price'
+            $rec.Text | Should -Not -Match 'Annual savings:'
+        } finally { $prices['EXCHANGEARCHIVE_ADDON'] = $saved }
+    }
+}
+
+Describe 'Issue 277 absence and hold evidence remains independent of pricing' {
+    It 'does not book a confirmed absence when the retained Plan 1 base is disabled' {
+        $ctx = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -Disabled @('EXCHANGESTANDARD')
+        $ctx.MailboxHasArchive = 'False'; $ctx.MissingDataSources = @()
+        (Get-AecRec $script:aec210 $ctx (New-AecTenant -Disabled @('EXCHANGESTANDARD'))) | Should -BeNullOrEmpty
+    }
+
+    It 'keeps the explicit hold warning when the measured-empty add-on price is missing' {
+        $prices = $script:aecSkuData.MonthlyPrices; $saved = $prices['EXCHANGEARCHIVE_ADDON']
+        try {
+            [void]$prices.Remove('EXCHANGEARCHIVE_ADDON')
+            $rec = Get-AecRec $script:aec210 (New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB ([decimal]0) -Hold) (New-AecTenant)
+            $rec.Savings | Should -Be 0; $rec.Confidence | Should -BeExactly 'Review'
+            $rec.Text | Should -Match 'litigation/in-place hold'
+            $rec.Text | Should -Not -Match 'price is not in the current price list'
+        } finally { $prices['EXCHANGEARCHIVE_ADDON'] = $saved }
+    }
+}
+
+Describe 'Issue 277 confirmed absence rejects malformed and hybrid-positive evidence' {
+    It 'does not turn malformed or negative archive readings into a confirmed absence' {
+        foreach ($value in @('bad', -1)) {
+            $ctx = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
+            $ctx.ArchiveSizeMB = $value; $ctx.MailboxHasArchive = 'False'; $ctx.MissingDataSources = @()
+            (Get-AecRec $script:aec210 $ctx (New-AecTenant)) | Should -BeNullOrEmpty
+        }
+    }
+
+    It 'does not let a cross-premises archive signal pass the confirmed-absence route' {
+        $ctx = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
+        $ctx.MailboxHasArchive = 'False'; $ctx.MissingDataSources = @(); $ctx.HasCrossPremisesArchive = $true
+        (Get-AecRec $script:aec210 $ctx (New-AecTenant)) | Should -BeNullOrEmpty
     }
 }

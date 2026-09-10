@@ -427,10 +427,29 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 99
-        $script:grid.Stacks.Count | Should -Be 103
+        $script:grid.Shapes.Count | Should -Be 101
+        $script:grid.Stacks.Count | Should -Be 105
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 40788
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 42420
+        $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
+        @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
+        $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
+        $confirmedAbsent.MailboxHasArchive | Should -BeExactly 'False'
+        $confirmedAbsent.HasArchiveMailbox | Should -BeFalse
+        $confirmedAbsent.ArchiveStatus | Should -BeExactly 'None'
+        $confirmedAbsent.HasCrossPremisesArchive | Should -BeFalse
+        @($confirmedAbsent.MissingDataSources).Count | Should -Be 0
+        $confirmedAbsent.ContainsKey('ArchiveSizeMB') | Should -BeFalse
+        $script:grid.Shapes.ContainsKey('exMeasuredArchiveStaleWeb0') | Should -BeTrue
+        @($script:grid.Shapes['exMeasuredArchiveStaleWeb0']) | Should -Contain 'archiveMeasuredStale0'
+        $staleZero = $script:grid.Traits['archiveMeasuredStale0']
+        $staleZero.ArchiveSizeMB | Should -Be 0
+        $staleZero.MailboxHasArchive | Should -BeExactly 'No'
+        $staleZero.HasArchiveMailbox | Should -BeFalse
+        $staleZero.ArchiveStatus | Should -BeExactly 'None'
+        $staleZero.HasCrossPremisesArchive | Should -BeFalse
+        $staleZero.AutoExpandingArchive | Should -BeFalse
+        @($staleZero.MissingDataSources).Count | Should -Be 0
         foreach ($pair in @(
             @{ Shape = 'gMbxArchive0'; Trait = 'archiveMeasured0'; Mb = 0 },
             @{ Shape = 'gMbxArchiveBelow'; Trait = 'archiveMeasuredBelow'; Mb = 51199 },
@@ -472,6 +491,8 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         foreach ($stack in @('EXCHANGEENTERPRISE+EXCHANGEARCHIVE_ADDON',
                               'EXCHANGEENTERPRISE+EXCHANGEARCHIVE',
                               'EXCHANGEENTERPRISE+EXCHANGEARCHIVE_ADDON+AAD_PREMIUM',
+                              'EXCHANGESTANDARD+EXCHANGEARCHIVE_ADDON',
+                              'STANDARDPACK+EXCHANGEARCHIVE_ADDON',
                               'EXCHANGESTANDARD+O365_BUSINESS',
                               'EXCHANGEENTERPRISE+O365_BUSINESS')) {
             (@($script:grid.Stacks | ForEach-Object { @($_) -join '+' }) -contains $stack) | Should -BeTrue

@@ -1421,3 +1421,155 @@ Describe 'FU-06 -- the completed rows reach a real EffectiveSkuSet' {
         $ctx.EffectiveSkuSet.Contains('AAD_PREMIUM') | Should -BeFalse -Because 'the parked Learn-verified row (SPE_E3 minus ATP_ENTERPRISE) would carry this token'
     }
 }
+
+Describe 'Issue 277 UserContext-built archive absence matrix' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force
+        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force
+        $script:ucaInventoryModule = Import-Module "$PSScriptRoot\..\modules\SkuInventory.psm1" -Force -PassThru
+        $script:uca210 = @(Import-Scenarios -Path "$PSScriptRoot\..\scenarios" | Where-Object { $_.Tag -eq 'ARCHIVE_WASTE' })[0]
+        $script:ucaClaimScenarios = @(Import-Scenarios -Path "$PSScriptRoot\..\scenarios" | Where-Object { $_.Tag -in @('DUPLICATE','EXO_KIOSK','ARCHIVE_WASTE') })
+    }
+
+    function script:Invoke-UcaArchiveProviderClaimRun {
+        param([switch]$MeasuredZero, [switch]$PartialExo, [switch]$LitigationHold)
+
+        $evidence = New-ProvenArchiveAbsenceEvidence
+        $evidence.Sku.UserLicenseMap['user@contoso.com'] = 'EXCHANGESTANDARD; EXCHANGEARCHIVE_ADDON'
+        $evidence.Sku.UserDisabledPlansMap['user@contoso.com'] = @()
+        $evidence.Sku.LkpMailboxType['user@contoso.com'] = if ($PartialExo) { '' } else { 'UserMailbox' }
+        $evidence.Sku.LkpAutoExpandingArchive['user@contoso.com'] = $false
+        if ($LitigationHold) { $evidence.Sku.LkpLitigationHold['user@contoso.com'] = $true }
+        $evidence.Sku.LkpSignIn['user@contoso.com'] = [datetime]::UtcNow.AddDays(-1)
+        $evidence.Lookups.Mailbox['user@contoso.com'].'Storage Used (Byte)' = 104857600
+        $evidence.Lookups.Email['user@contoso.com'] = [pscustomobject]@{
+            'User Principal Name' = 'user@contoso.com'; 'Send Count' = 5; 'Receive Count' = 5; 'Read Count' = 5
+        }
+        $evidence.Lookups.EmailApp['user@contoso.com'] = [pscustomobject]@{
+            'User Principal Name' = 'user@contoso.com'; 'Outlook For Web' = 'True'
+        }
+
+        if ($MeasuredZero) {
+            # This is the production collector selection path: recipient Active selects a
+            # cloud archive statistics read even while historical Graph/EXO states say none.
+            $evidence.Sku.LkpRecipientArchiveStatus['user@contoso.com'] = 'Active'
+            $collected = & $script:ucaInventoryModule {
+                param($Lookups, $MailboxState, $RecipientState)
+                function Get-EXOMailboxStatistics {
+                    [Diagnostics.CodeAnalysis.SuppressMessageAttribute(
+                        'PSUseSingularNouns',
+                        '',
+                        Justification = 'Pester fixture must stub the exact Exchange Online cmdlet name called by the private collector.')]
+                    [CmdletBinding()]
+                    param([string]$Identity, [switch]$Archive)
+                    if (-not $Archive.IsPresent -or $Identity -ne 'user@contoso.com') { throw 'The collector must request this user''s archive statistics.' }
+                    $script:ucaStatisticsCalls++
+                    [pscustomobject]@{ TotalItemSize = '0 B (0 bytes)' }
+                }
+
+                $script:ucaStatisticsCalls = 0
+                function Get-OrganizationConfig { [CmdletBinding()] param(); [pscustomobject]@{ AutoExpandingArchiveEnabled = $false } }
+                $reading = Invoke-LoaArchiveSizeCollection -Lookups $Lookups -LkpArchiveStatus $MailboxState `
+                    -LkpRecipientArchiveStatus $RecipientState -LkpAutoExpandingArchiveKnown @{'user@contoso.com' = $false} -ExoConnected $true
+                $reading['StatisticsCalls'] = $script:ucaStatisticsCalls
+                $reading
+            } $evidence.Lookups $evidence.Sku.LkpArchiveStatus $evidence.Sku.LkpRecipientArchiveStatus
+            $collected.StatisticsCalls | Should -Be 1
+            $collected.LkpArchiveSizeMB.ContainsKey('user@contoso.com') | Should -BeTrue
+            $evidence.Sku.LkpArchiveSizeMB = $collected.LkpArchiveSizeMB
+            $evidence.Sku.ArchiveSizeLoaded = $collected.ArchiveSizeLoaded
+        }
+
+        $ctx = Invoke-ArchiveEvidenceContext $evidence
+        $tenant = @{ SkuData = $script:minimalSkuData; AvailableData = @('ActivityData', 'EmailAppUsageData'); UserDisabledPlansMap = $evidence.Sku.UserDisabledPlansMap; ExoConnected = $true; ExoDataPopulated = $true }
+        $results = @(Invoke-Scenarios -Scenarios $script:ucaClaimScenarios -Context $ctx -TenantContext $tenant)
+        [pscustomobject]@{
+            Context = $ctx
+            Results = $results
+            Row = Build-UserRow -Context $ctx -Recommendations $results -PrimaryCategory (Get-PrimaryCategory -Results $results)
+        }
+    }
+
+    It 'allows only completed, explicit negative archive evidence to reach the existing absence route' {
+        $evidence = New-ProvenArchiveAbsenceEvidence
+        $evidence.Sku.UserLicenseMap['user@contoso.com'] = 'EXCHANGESTANDARD; EXCHANGEARCHIVE_ADDON'
+        $evidence.Sku.UserDisabledPlansMap['user@contoso.com'] = @()
+        $evidence.Sku.LkpMailboxType['user@contoso.com'] = 'UserMailbox'
+        $evidence.Lookups.Mailbox['user@contoso.com'].'Storage Used (Byte)' = 1048576
+        $ctx = Invoke-ArchiveEvidenceContext $evidence
+        $tenant = @{ SkuData = $script:minimalSkuData; UserDisabledPlansMap = $evidence.Sku.UserDisabledPlansMap; ExoConnected = $true; ExoDataPopulated = $true }
+        $rec = @(& $script:uca210.Evaluate $ctx @{} $tenant | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' })[0]
+
+        $ctx.ArchiveSizeMB | Should -BeNullOrEmpty
+        $ctx.MissingDataSources | Should -Not -Contain 'ArchiveSize'
+        $rec.Savings | Should -Be ([decimal]31.20)
+
+        $unmeasured = New-ProvenArchiveAbsenceEvidence
+        $unmeasured.Sku.UserLicenseMap['user@contoso.com'] = 'EXCHANGESTANDARD; EXCHANGEARCHIVE_ADDON'
+        $unmeasured.Sku.UserDisabledPlansMap['user@contoso.com'] = @()
+        $unmeasured.Sku.LkpMailboxType['user@contoso.com'] = 'UserMailbox'
+        $unmeasured.Lookups.Mailbox['user@contoso.com'].'Storage Used (Byte)' = 1048576
+        $unmeasured.Sku.RecipientSweepLoaded = $false
+        $unmeasuredCtx = Invoke-ArchiveEvidenceContext $unmeasured
+        $unmeasuredTenant = @{ SkuData = $script:minimalSkuData; UserDisabledPlansMap = $unmeasured.Sku.UserDisabledPlansMap; ExoConnected = $true; ExoDataPopulated = $true }
+        @(& $script:uca210.Evaluate $unmeasuredCtx @{} $unmeasuredTenant | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }) | Should -BeNullOrEmpty
+        $unmeasuredCtx.MissingDataSources | Should -Contain 'ArchiveSize'
+    }
+
+    It 'does not reclaim a measured-empty archive from the provider already claimed by Kiosk' {
+        $run = Invoke-UcaArchiveProviderClaimRun -MeasuredZero
+        $kiosk = @($run.Results | Where-Object { $_.Tag -eq 'EXO_KIOSK' })[0]
+
+        $run.Context.ArchiveSizeMB | Should -BeOfType ([decimal])
+        $run.Context.ArchiveSizeMB | Should -Be ([decimal]0)
+        $run.Context.MailboxHasArchive | Should -BeExactly 'No'
+        $run.Context.ArchiveStatus | Should -BeExactly 'None'
+        $run.Context.HasCrossPremisesArchive | Should -BeFalse
+        $kiosk.Savings | Should -Be ([decimal]21.24)
+        $kiosk.Metadata.FlaggedSkus | Should -Contain 'EXCHANGESTANDARD'
+        @($run.Results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }) | Should -BeNullOrEmpty
+        $run.Row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]21.24)
+    }
+
+    It 'retains partial EXO archive observations for both hold inputs and Kiosk review without a hold' {
+        foreach ($case in @(
+            @{ LitigationHold = $false; HoldState = 'negative hold input' }
+            @{ LitigationHold = $true; HoldState = 'positive hold input' }
+        )) {
+            $run = Invoke-UcaArchiveProviderClaimRun -MeasuredZero -PartialExo -LitigationHold:$case.LitigationHold
+            $kiosk = @($run.Results | Where-Object { $_.Tag -eq 'EXO_KIOSK' })[0]
+            $archive = @($run.Results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' })[0]
+
+            $run.Context.MailboxType | Should -BeExactly '' -Because $case.HoldState
+            $run.Context.IsLitigationHold | Should -Be ([bool]$case.LitigationHold) -Because $case.HoldState
+            $run.Context.ArchiveSizeMB | Should -Be ([decimal]0) -Because $case.HoldState
+            if ($case.LitigationHold) {
+                $kiosk | Should -BeNullOrEmpty -Because 'a known hold prevents the Kiosk downgrade'
+            } else {
+                $kiosk.Savings | Should -Be 0 -Because $case.HoldState
+                $kiosk.Confidence | Should -BeExactly 'Review' -Because $case.HoldState
+            }
+            $archive.Savings | Should -Be 0 -Because $case.HoldState
+            $archive.Confidence | Should -BeExactly 'Review' -Because $case.HoldState
+            $archive.Tier | Should -Be 2 -Because $case.HoldState
+            $archive.Text | Should -Match 'hold status could not be verified' -Because $case.HoldState
+            $archive.Text | Should -Match 'Confirm hold status before treating this as reclaimable' -Because $case.HoldState
+            $archive.Text | Should -Not -Match 'CAUTION' -Because $case.HoldState
+            $archive.Text | Should -Match '€31,20/yr' -Because $case.HoldState
+            $archive.Metadata.Count | Should -Be 0 -Because $case.HoldState
+            $run.Row.'Estimated Annual Savings (EUR)' | Should -Be 0 -Because $case.HoldState
+        }
+    }
+
+    It 'keeps the independent confirmed-absence reclaim after the Kiosk downgrade' {
+        $run = Invoke-UcaArchiveProviderClaimRun
+        $kiosk = @($run.Results | Where-Object { $_.Tag -eq 'EXO_KIOSK' })[0]
+        $archive = @($run.Results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' })[0]
+
+        $run.Context.ArchiveSizeMB | Should -BeNullOrEmpty
+        $run.Context.MissingDataSources | Should -Not -Contain 'ArchiveSize'
+        $kiosk.Savings | Should -Be ([decimal]21.24)
+        $archive.Savings | Should -Be ([decimal]31.20)
+        $run.Row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]52.44)
+    }
+}

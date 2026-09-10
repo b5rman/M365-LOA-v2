@@ -86,6 +86,20 @@
         $eoaSku = @($ctx.SkuList | Where-Object { $_ -in @("EXCHANGEARCHIVE_ADDON","EXCHANGEARCHIVE") }) | Select-Object -First 1
         if (-not $eoaSku) { return $null }
 
+        # A positive whole-stack legacy-service assessment owns only the source SKUs it names.
+        # The fact is applied by route below: Plan 2 retains a visible zero/review redundancy
+        # card, while the Plan 1 empty/absence branch suppresses an already-removed add-on.
+        $legacyWholeStackClaimed210 = $false
+        if ($priorResults.ContainsKey('LEGACY_SERVICE')) {
+            foreach ($legacyRec210 in @($priorResults['LEGACY_SERVICE'] | Where-Object { $_.Savings -gt 0 })) {
+                if ($legacyRec210.Metadata -and
+                    $legacyRec210.Metadata.ContainsKey('WholeStackRemovedSkus') -and
+                    ([string[]]$legacyRec210.Metadata['WholeStackRemovedSkus']) -contains $eoaSku) {
+                    $legacyWholeStackClaimed210 = $true
+                    break
+                }
+            }
+        }
         # BF-008 single-claimant rule: 070-DuplicateDetection (Priority 70, runs first)
         # already claims this add-on's euros when a held suite covers it -- EXCHANGEARCHIVE_ADDON
         # resolves through skuCoverageAliases to EXCHANGE_ARCHIVE, which 27 suites carry in
@@ -143,35 +157,45 @@
         if ($hasExoPlan2) {
             $exoRightsizeClaimed210 = $priorResults.ContainsKey('EXO_RIGHTSIZE') -and
                 (@($priorResults['EXO_RIGHTSIZE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
-            $legacyWholeStackClaimed210 = $false
-            if ($priorResults.ContainsKey('LEGACY_SERVICE')) {
-                foreach ($legacyRec210 in @($priorResults['LEGACY_SERVICE'] | Where-Object { $_.Savings -gt 0 })) {
-                    if ($legacyRec210.Metadata -and
-                        $legacyRec210.Metadata.ContainsKey('WholeStackRemovedSkus') -and
-                        ([string[]]$legacyRec210.Metadata['WholeStackRemovedSkus']) -contains $eoaSku) {
-                        $legacyWholeStackClaimed210 = $true
-                        break
-                    }
-                }
-            }
-            $eoaCost = Get-SkuMonthlyPrice $eoaSku
+            $priorClaimed210 = Get-PriorClaimedSkus -PriorResults $priorResults
+            $retained210 = @($ctx.SkuList | Where-Object { $_ -ine $eoaSku -and $_ -notin $priorClaimed210 })
+            $retainedEntitlement210 = Get-RetainedArchiveEntitlement -Ctx $ctx -Tenant $tenant -RetainedSkus $retained210
+            # Component facts remain valid when an unrelated retained SKU leaves the aggregate
+            # entitlement state Unknown. The archive component itself is the proof needed here.
+            $retainedExpanded210 = $retainedEntitlement210.HasExpandedArchive
+            $eoaPriceKnown210 = $tenant -and $tenant.SkuData -and $tenant.SkuData.MonthlyPrices -and
+                $tenant.SkuData.MonthlyPrices.ContainsKey($eoaSku)
+            $eoaCost = if ($eoaPriceKnown210) { Get-SkuMonthlyPrice $eoaSku } else { [decimal]0 }
             $eoaAnnual = [math]::Round($eoaCost * 12, 2)
+            $eoaPriceUnusable210 = (-not $eoaPriceKnown210 -or $eoaCost -le 0)
+            $eoaDisplay210 = if ($eoaPriceKnown210) {
+                "($([char]0x20AC)$($eoaCost.ToString('N2'))/mo)"
+            } else {
+                '(price not in the current price list)'
+            }
             $rec = [Recommendation]::new()
             $rec.Tag = 'REDUNDANT_ARCHIVE'
             $rec.Metadata = @{}
+
             # Booking voice only when booked; on the 120 fork the figure stays visible as
             # conditional prose so the card never advertises an amount its Savings column
             # does not carry (cubic + Optibot, PR #168). Both forms end unpunctuated on
             # purpose -- see the leading-period note below.
-            $eoaFigure210 = if ($exoRightsizeClaimed210 -or $legacyWholeStackClaimed210) {
+            $eoaFigure210 = if ($eoaPriceUnusable210) {
+                if (-not $eoaPriceKnown210) {
+                    'The held Archiving add-on price is not in the current price list, so no savings figure can be calculated'
+                } else {
+                    'The held Archiving add-on has a known zero price, so no financial saving is claimed'
+                }
+            } elseif ($exoRightsizeClaimed210 -or $legacyWholeStackClaimed210 -or -not $retainedExpanded210) {
                 "Removing the add-on would otherwise save about $([char]0x20AC)$($eoaAnnual.ToString('N2'))/yr"
             } else {
                 "Potential annual savings: $([char]0x20AC)$($eoaAnnual.ToString('N2'))"
             }
             if ($ctx.IsSharedMailbox) {
-                $rec.Text = "Shared mailbox has Exchange Plan 2 AND standalone Archiving ($([char]0x20AC)$($eoaCost.ToString('N2'))/mo). Plan 2 natively includes auto-expanding archives -- the add-on may be removable. $eoaFigure210"
+                $rec.Text = "Shared mailbox has Exchange Plan 2 AND standalone Archiving $eoaDisplay210. Plan 2 natively includes auto-expanding archives -- the add-on may be removable. $eoaFigure210"
             } else {
-                $rec.Text = "User mailbox has Exchange Plan 2 AND standalone Archiving ($([char]0x20AC)$($eoaCost.ToString('N2'))/mo). Plan 2 natively includes a 1.5 TB auto-expanding archive -- the add-on may be removable. $eoaFigure210"
+                $rec.Text = "User mailbox has Exchange Plan 2 AND standalone Archiving $eoaDisplay210. Plan 2 natively includes a 1.5 TB auto-expanding archive -- the add-on may be removable. $eoaFigure210"
             }
             if ($exoRightsizeClaimed210) {
                 # Leading period, not a leading space: both REDUNDANT_ARCHIVE texts above end
@@ -181,6 +205,8 @@
                 $rec.Text += ". A separate assessment of this mailbox proposes moving it from Exchange Online Plan 2 down to Plan 1, and Plan 1 carries no native auto-expanding archive -- the very entitlement that makes this add-on look redundant. The amount above is shown for comparison only and is not booked here while that downgrade is on the table. Consider reviewing the two cards together and deciding which license is to carry the archive."
             } elseif ($legacyWholeStackClaimed210) {
                 $rec.Text += ". A positive whole-stack legacy-service assessment already removes this add-on while moving the mailbox to its selected Exchange target. The amount above is shown for comparison only and is not booked twice."
+            } elseif (-not $retainedExpanded210) {
+                $rec.Text += ". The retained enabled archive entitlement could not be verified after excluding this add-on, so the amount above is shown for comparison only and is not booked. Confirm the surviving archive provider before treating this as reclaimable."
             }
             # Confidence follows Savings for the reason 195 records at its own BIZ_DOWNGRADE
             # fork: this repo normally treats Confidence as EVIDENCE STRENGTH, and a note that
@@ -188,8 +214,8 @@
             # becomes conditional on which of two routes the customer takes, and a High chip
             # beside a EUR 0 figure reads as the card disagreeing with itself.
             $archiveClaimedElsewhere210 = ($exoRightsizeClaimed210 -or $legacyWholeStackClaimed210)
-            $rec.Savings = if ($archiveClaimedElsewhere210) { 0 } else { $eoaAnnual }
-            $rec.Confidence = if ($archiveClaimedElsewhere210) { 'Review' } else { 'High' }
+            $rec.Savings = if ($archiveClaimedElsewhere210 -or -not $retainedExpanded210 -or $eoaPriceUnusable210) { 0 } else { $eoaAnnual }
+            $rec.Confidence = if ($archiveClaimedElsewhere210 -or -not $retainedExpanded210 -or $eoaPriceUnusable210) { 'Review' } else { 'High' }
             if ($rec.Savings -gt 0) {
                 $rec.Metadata['FlaggedSkus'] = [string[]]@($eoaSku)
             }
@@ -200,6 +226,10 @@
 
         # Over-licensed archive (small mailbox, no archive provisioned)
         if ($ctx.HasExchangeEntitlement -and -not $ctx.EffectiveSkuSet.Contains("EXCHANGEENTERPRISE")) {
+            # A positive whole-stack legacy-service card has already removed this held add-on.
+            # Unlike the Plan 2 redundancy path, this Plan 1 route has no independent archive
+            # question left to present once its exact candidate is owned elsewhere.
+            if ($legacyWholeStackClaimed210) { return $null }
             # BF-088: this gate read only the GRAPH half of the archive pair. Field semantics
             # (Classes.psm1:144-147, UserContext.psm1:227-228 and :373): MailboxHasArchive is
             # the MailboxUsage report string, HasArchiveMailbox is derived from it, and
@@ -221,9 +251,49 @@
             # Composition with the RC3 hold block below is clean: ArchiveStatus = 'Active'
             # implies EXO was connected, so its state 1 (unverified EXO) cannot be the reason
             # this branch was reached.
-            $archiveProvisioned210 = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active')
-            if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 25600 -and -not $archiveProvisioned210) {
-                $eoaCost = [math]::Round((Get-SkuMonthlyPrice $eoaSku) * 12, 2)
+            $archiveReading210 = Get-ArchiveSizeReading -Ctx $ctx
+            # A trusted reading is direct archive evidence, including measured zero, even if
+            # historical Graph/EXO flags are stale or disagree.
+            $archiveProvisioned210 = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active' -or $archiveReading210.Measured)
+            # A null reading proves nothing on its own. Build-UserContext omits ArchiveSize
+            # only after both archive-state sweeps and Graph/EXO evidence have established
+            # absence. Hand-built callers must supply that same explicit negative contract.
+            $missingDataSourcesProperty210 = $ctx.PSObject.Properties['MissingDataSources']
+            $missingSourcesKnown210 = ($null -ne $missingDataSourcesProperty210)
+            $missingSources210 = if ($missingSourcesKnown210) { @($missingDataSourcesProperty210.Value) } else { @('__MissingDataSourcesProperty__') }
+            $absenceProven210 = $archiveReading210.Absent -and -not $archiveReading210.Malformed -and
+                $missingSourcesKnown210 -and -not (@($missingSources210) -contains 'ArchiveSize') -and
+                "$($ctx.MailboxHasArchive)".Trim() -in @('False','No') -and
+                "$($ctx.ArchiveStatus)".Trim() -ieq 'None' -and
+                -not $ctx.HasArchiveMailbox -and -not $ctx.HasCrossPremisesArchive -and -not $ctx.AutoExpandingArchive
+            $absenceEntitlement210 = $null
+            if ($absenceProven210) {
+                $retained210 = @($ctx.SkuList | Where-Object { $_ -ine $eoaSku })
+                $absenceEntitlement210 = Get-RetainedArchiveEntitlement -Ctx $ctx -Tenant $tenant -RetainedSkus $retained210
+            }
+            $absenceArchiveEligible210 = $absenceProven210 -and $absenceEntitlement210.HasPlan1
+            $emptyProvisioned210 = $eoaSku -ieq 'EXCHANGEARCHIVE_ADDON' -and
+                $archiveProvisioned210 -and $archiveReading210.Measured -and
+                $archiveReading210.Mb -eq 0 -and -not $ctx.AutoExpandingArchive
+            $emptyEntitlement210 = $null
+            if ($emptyProvisioned210) {
+                # A measured zero proves the archive is provisioned, but does not prove
+                # that every co-held archive provider survives an earlier positive claim.
+                # Keep the confirmed-absence route separate: an actual absence does not
+                # conflict with a Kiosk downgrade of the same Plan 1 provider.
+                $emptyPriorClaimed210 = Get-PriorClaimedSkus -PriorResults $priorResults
+                $retained210 = @($ctx.SkuList | Where-Object { $_ -ine $eoaSku -and $_ -notin $emptyPriorClaimed210 })
+                $emptyEntitlement210 = Get-RetainedArchiveEntitlement -Ctx $ctx -Tenant $tenant -RetainedSkus $retained210
+            }
+            # After excluding the candidate add-on, an independently enabled Plan 1 component
+            # supplies the bounded native archive entitlement for a measured-empty archive.
+            # Do not let an unrelated unknown retained SKU erase that direct component proof.
+            $emptyArchiveEligible210 = $emptyProvisioned210 -and $emptyEntitlement210.HasPlan1
+            if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 25600 -and
+                ($absenceArchiveEligible210 -or $emptyArchiveEligible210)) {
+                $eoaPriceKnown210 = $tenant -and $tenant.SkuData -and $tenant.SkuData.MonthlyPrices -and
+                    $tenant.SkuData.MonthlyPrices.ContainsKey($eoaSku)
+                $eoaCost = if ($eoaPriceKnown210) { [math]::Round((Get-SkuMonthlyPrice $eoaSku) * 12, 2) } else { [decimal]0 }
                 # Ceiling text: this branch's EXCHANGESTANDARD-tier population covers both
                 # standalone EXO Plan 1/O365 E1 (50 GB) and Business Basic/Standard/Premium
                 # (100 GB since Microsoft's summer 2026 packaging update) -- Get-MailboxQuotaGB
@@ -232,7 +302,11 @@
                 $quotaGB = Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus $ctx.SkuList
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'OVER_LICENSED_ARCHIVE'
-                $rec.Metadata = @{ FlaggedSkus = [string[]]@($eoaSku) }
+                $archiveFact210 = if ($emptyArchiveEligible210) {
+                    'archive is provisioned but measured at 0 MB; the retained Exchange Plan 1 entitlement supplies native archive rights'
+                } else {
+                    'no archive has been provisioned'
+                }
                 # Task B3 parity review (2026-07-20): confirmed NOT consolidated onto the
                 # shared Get-HoldDisclosure helper, by design (per the PR #93 contract this
                 # task was scoped against) -- this branch ZEROES Savings on BOTH the
@@ -261,17 +335,16 @@
                 #   3. Neither -- today's clean-case behavior, byte-identical.
                 $exoVerified = Test-ExoDataVerified -Tenant $tenant -Ctx $ctx
                 if (-not $exoVerified) {
-                    $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and no archive has been provisioned. Exchange Online mailbox data is not available for this account, so litigation or in-place hold status could not be verified -- if no hold applies, removing the add-on would free approximately $([char]0x20AC)$($eoaCost.ToString('N2'))/yr. Confirm hold status before treating this as reclaimable."
+                    $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and $archiveFact210. Exchange Online mailbox data is not available for this account, so litigation or in-place hold status could not be verified -- if no hold applies, removing the add-on would free approximately $([char]0x20AC)$($eoaCost.ToString('N2'))/yr. Confirm hold status before treating this as reclaimable."
                     $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
                 } elseif ($ctx.IsLitigationHold) {
-                    # Self-review correction: removing this add-on does NOT cleanly lift the
-                    # hold -- per Microsoft's own guidance on license removal from held
-                    # mailboxes, Exchange Online refuses to disable a held mailbox and the
-                    # change instead fails/leaves an inconsistent license state, with the
-                    # hold itself untouched until explicitly disabled first. The original
-                    # wording asserted the reverse (that removal "would lift the hold"),
-                    # which could read as a valid way to end a hold.
-                    $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and no archive has been provisioned. This mailbox is on litigation/in-place hold -- on a Plan 1-tier mailbox the Archiving add-on is the entitlement required to maintain the hold, so removing it does not lift the hold and may leave the license change in an inconsistent or failed state. Retain the add-on while the hold is active; the hold itself must be explicitly reviewed and lifted first if removal is intended."
+                    $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and $archiveFact210. This mailbox is on litigation/in-place hold -- on a Plan 1-tier mailbox the Archiving add-on is the entitlement required to maintain the hold, so removing it does not lift the hold and may leave the license change in an inconsistent or failed state. Retain the add-on while the hold is active; the hold itself must be explicitly reviewed and lifted first if removal is intended."
+                    $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
+                } elseif (-not $eoaPriceKnown210) {
+                    $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and $archiveFact210. The held Archiving add-on price is not in the current price list, so no savings figure can be calculated. Confirm the retained archive entitlement and hold status before treating this as reclaimable."
+                    $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
+                } elseif ($eoaCost -le 0) {
+                    $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and $archiveFact210. The held add-on has a known zero price in the current price list, so this is an informational observation and no financial saving is claimed. Confirm the retained archive entitlement and hold status before changing the license."
                     $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
                 } else {
                     # SIG-85 (signal sweep 2026-08-28): this state is reached only when
@@ -284,9 +357,10 @@
                     # audit already measured negative; state the determination instead.
                     # States 1 and 2 (unverified / confirmed hold) are untouched -- state 1
                     # is where that ask belongs, and still carries it.
-                    $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and no archive has been provisioned. Removing the add-on until the mailbox approaches $quotaGB GB is an option -- this run's Exchange Online data shows no litigation or in-place hold on this mailbox (on a Plan 1-tier mailbox the add-on is what authorizes a hold). Annual savings: $([char]0x20AC)$($eoaCost.ToString('N2'))"
+                    $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and $archiveFact210. Removing the add-on until the mailbox approaches $quotaGB GB is an option -- this run's Exchange Online data shows no litigation or in-place hold on this mailbox (on a Plan 1-tier mailbox the add-on is what authorizes a hold). Annual savings: $([char]0x20AC)$($eoaCost.ToString('N2'))"
                     $rec.Savings = $eoaCost; $rec.Confidence = 'High'
                 }
+                $rec.Metadata = if ($rec.Savings -gt 0) { @{ FlaggedSkus = [string[]]@($eoaSku) } } else { @{} }
                 $rec.Tier = 2
                 $results.Add($rec)
             }

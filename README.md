@@ -387,7 +387,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 38,728 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 42,420 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
@@ -488,6 +488,21 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
   archive provider is verified, the affected assessment keeps the current licensing at Review
   confidence and books no saving. The separate 45 GB primary-mailbox gate, hold and
   auto-expansion routes remain unchanged.
+- **An empty archive can make its Archiving add-on removable.** A measured 0 MB archive
+  supports reclaiming the modern Archiving add-on only when an enabled native archive
+  entitlement remains after earlier recommendations. A completed, explicit absence can still
+  support the separate unused-add-on reclaim. Missing or malformed readings cannot establish an
+  empty archive or prove absence. When another recommendation replaces E1 with Business Basic,
+  the archive assessment withholds an additional add-on saving until it can verify a retained
+  provider.
+- **Archive add-on branch verification before integration.** PowerShell 7.6.4 discovered 7,912 tests across 42 files:
+  7,911 passed, 0 failed, 1 skipped, and 0 containers failed in `00:05:45.871`.
+  The only skip is the opt-in Word refresh path (`LOA_TEST_WORD=1`); all nine frozen
+  non-document files retained their hashes during the run. The reproducibility environment
+  used Node 24.14.0 with `docx` 9.6.1. That branch's full 40,320-seat differential sweep completed
+  with no scenario errors or new co-fired claim pairs: 382 seats differed, with 6 higher
+  by EUR 187.20, 288 lower by EUR 8,909.52, and 88 zero-value cards removed, for a net
+  decrease of EUR 8,722.32.
 - **Measured archive capacity now produces an informational storage warning near the native
   50 GB limit or the initial 100 GB expanded-archive reference.** It does not book savings
   or imply a configured quota. When an ordinary assessment applies, that assessment
