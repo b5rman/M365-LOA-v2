@@ -171,12 +171,16 @@ BeforeAll {
         $card | Should -Match '<ul'
         $card | Should -Match '#ef6ea7'
         $card | Should -Not -Match '&euro;'
-        # The split is the actual renderer's sentence boundary. Every body sentence must
-        # remain readable as one bullet: capitalised, terminal, and within its 40-word cap.
-        foreach ($sentence in @($Text -split '(?<=[.!?])\s+(?=[A-Z0-9])')) {
-            $sentence | Should -Match '^[A-Z0-9]'
-            $sentence | Should -Match '[.!?]$'
-            @($sentence -split '\s+' | Where-Object { $_ }).Count | Should -BeLessOrEqual 40
+        # Inspect emitted, non-callout body bullets rather than source text: formatRec can
+        # split, merge, reorder, or escape the source before the customer sees it.
+        $bullets = @([regex]::Matches($card, '<li style="margin-bottom:4px;line-height:1.5">(?<text>.*?)</li>'))
+        $bullets.Count | Should -BeGreaterThan 0
+        foreach ($bulletMatch in $bullets) {
+            $bullet = [System.Net.WebUtility]::HtmlDecode($bulletMatch.Groups['text'].Value)
+            $bullet | Should -Match '^[A-Z0-9]'
+            $bullet | Should -Match '[.!?]$'
+            @($bullet -split '\s+' | Where-Object { $_ }).Count | Should -BeLessOrEqual 40 `
+                -Because "rendered body bullet exceeds 40 words: $bullet"
         }
         return $card
     }
