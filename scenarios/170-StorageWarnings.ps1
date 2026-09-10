@@ -238,10 +238,10 @@
                     $rec.Priority = 9999
                     if ($archiveReference170 -eq 102400) {
                         $position170 = if ($atReference170) { 'at or above' } else { 'approaching' }
-                        $rec.Text = "Archive contains $archiveDisplay170, $position170 the initial 100 GB archive allocation. The retained license supports expanded archiving; 100 GB is the initial allocation, not its total entitlement ceiling. The configured archive warning and quota settings were not collected. Reviewing the archive settings and auto-expansion readiness may be worthwhile."
+                        $rec.Text = "Archive contains $archiveDisplay170, $position170 the initial 100 GB archive allocation. The currently assigned licenses provide expanded archive capability. Other assessments may change the supporting license. Confirm archive capacity before applying those changes. 100 GB is the initial allocation, not its total entitlement ceiling. The configured archive warning and quota settings were not collected. Reviewing the archive settings and auto-expansion readiness may be worthwhile."
                     } else {
                         $position170 = if ($atReference170) { 'at or above' } else { 'near' }
-                        $rec.Text = "Archive contains $archiveDisplay170, $position170 the 50 GB native archive allowance supported by the retained license. The configured archive warning and quota settings were not collected. Reviewing those settings and archive growth before changing the license may be worthwhile."
+                        $rec.Text = "Archive contains $archiveDisplay170, $position170 the 50 GB native archive reference for the current assignment. Other assessments may change the supporting license. Confirm archive capacity before applying those changes. The configured archive warning and quota settings were not collected. Reviewing those settings and archive growth before changing the license may be worthwhile."
                     }
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                     $results.Add($rec)

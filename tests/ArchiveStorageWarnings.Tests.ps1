@@ -197,9 +197,9 @@ Describe 'Scenario 170 measured archive capacity warnings' {
         $at[0].Savings | Should -Be ([decimal]0)
         $at[0].Tier | Should -Be 2
         $at[0].Confidence | Should -Be 'Review'
-        $at[0].Text | Should -Match '50 GB native archive allowance'
+        $at[0].Text | Should -Match '50 GB native archive reference for the current assignment'
         $at[0].Text | Should -Not -Match '%'
-        $over[0].Text | Should -Match 'at or above the 50 GB native archive allowance'
+        $over[0].Text | Should -Match 'at or above the 50 GB native archive reference'
     }
 
     It 'uses the expanded initial-allocation reference at 90 GB without calling it a total cap' {
@@ -213,6 +213,21 @@ Describe 'Scenario 170 measured archive capacity warnings' {
         $at[0].Text | Should -Match 'not its total entitlement ceiling'
         $at[0].Text | Should -Not -Match '%'
         $over[0].Text | Should -Match 'at or above the initial 100 GB archive allocation'
+    }
+
+    It 'describes current archive capability and conditions future license changes in both measured reference arms' {
+        $native = (Get-AswArchiveRec (New-AswContext -Skus @('EXCHANGESTANDARD') -ArchiveSizeMB 46080))[0]
+        $expanded = (Get-AswArchiveRec (New-AswContext -Skus @('EXCHANGEENTERPRISE') -ArchiveSizeMB 92160))[0]
+
+        foreach ($rec in @($native, $expanded)) {
+            $rec.Text | Should -Match 'current.*assign'
+            $rec.Text | Should -Match 'Other assessments may change the supporting license'
+            $rec.Text | Should -Match 'Confirm archive capacity before applying those changes'
+            $rec.Text | Should -Not -Match 'retained license supports'
+            $rec.Text | Should -Not -Match 'Any licensing changes on this account should preserve'
+            $rec.Savings | Should -Be ([decimal]0)
+            $rec.Confidence | Should -Be 'Review'
+        }
     }
 
 
@@ -404,7 +419,7 @@ Describe 'Scenario 170 measured archive capacity warnings' {
             $rightsize[0].Savings | Should -Be ([decimal]82.80)
             $rightsize[0].Metadata.FlaggedSkus | Should -Be @('EXCHANGEENTERPRISE')
             $archive | Should -HaveCount 1
-            $archive[0].Text | Should -Match '50 GB native archive allowance supported by the retained license'
+            $archive[0].Text | Should -Match '50 GB native archive reference for the current assignment'
         } finally {
             $script:aswSkuData.MonthlyPrices = $prices
             $script:aswSkuData.FreeSkuSet = $freeSkus
@@ -481,8 +496,10 @@ Describe 'Archive storage warning reporting surfaces' {
         foreach ($rec in @($native, $expanded, $uncertain)) {
             Assert-AswRenderedCard $rec.Text
         }
-        (Invoke-AswRenderedFormat $native.Text) | Should -Match '50 GB native archive allowance'
+        (Invoke-AswRenderedFormat $native.Text) | Should -Match '50 GB native archive reference for the current assignment'
         (Invoke-AswRenderedFormat $expanded.Text) | Should -Match 'initial 100 GB archive allocation'
+        (Invoke-AswRenderedFormat $native.Text) | Should -Match 'Other assessments may change the supporting license'
+        (Invoke-AswRenderedFormat $expanded.Text) | Should -Match 'Confirm archive capacity before applying those changes'
         (Invoke-AswRenderedFormat $uncertain.Text) | Should -Match 'Another assessment proposes changing a license'
     }
 }
