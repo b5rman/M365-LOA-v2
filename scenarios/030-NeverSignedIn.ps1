@@ -242,17 +242,38 @@
         # is the lead-in (not "Note:") so this text can never collide with
         # Get-HoldDisclosure's own NOTE/CAUTION keywords, which several existing pinned
         # tests in this file assert the ABSENCE of on the clean (no-hold, EXO-verified) path.
+        # A valid reading belongs to this mailbox even when a later statistics request left
+        # the collection stage incomplete. Zero confirms a provisioned archive.
+        $archiveReading030 = Get-ArchiveSizeReading -Ctx $ctx
+        $archiveProvisioned030 = ($archiveReading030.Measured -or $ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active' -or $ctx.HasCrossPremisesArchive)
+        $archiveDisplay030 = ''
+        if ($archiveReading030.Measured) {
+            if ($archiveReading030.Mb -eq 0) { $archiveDisplay030 = '0 MB (provisioned)' }
+            elseif ($archiveReading030.Mb -ge 1024) { $archiveDisplay030 = "$([math]::Round($archiveReading030.Mb / 1024, 1)) GB" }
+            else { $archiveDisplay030 = "$([math]::Round($archiveReading030.Mb, 1)) MB" }
+        }
+        $archiveRetentionFact030 = if ($archiveReading030.Measured) { " Archive: $archiveDisplay030." } elseif ($archiveProvisioned030) { ' A provisioned archive was detected, but its used size was not measured.' } else { '' }
         $hasMbBackupData = ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 100)
         $hasOdBackupData = ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 100)
         $dataBackupNote = ""
-        if ($hasMbBackupData -or $hasOdBackupData) {
+        $archiveHasContent030 = ($archiveReading030.Measured -and $archiveReading030.Mb -gt 0)
+        if ($hasMbBackupData -or $hasOdBackupData -or $archiveHasContent030) {
             $backupParts = @()
             if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 0) { $backupParts += "mailbox: $([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB" }
             if ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 0) { $backupParts += "OneDrive: $([math]::Round($ctx.ODStorageMB / 1024, 1)) GB" }
+            if ($archiveHasContent030) { $backupParts += "archive: $archiveDisplay030" }
             if ($backupParts.Count -gt 0) {
                 $odSuffix = if ($hasOdBackupData) { "; $(Get-UnlicensedOneDriveRetentionFact)." } else { "." }
                 $dataBackupNote = " IMPORTANT: this account has data ($($backupParts -join ', ')) -- back up or migrate this content before removing the license$odSuffix"
+                if ($archiveReading030.Measured -and -not $archiveHasContent030) {
+                    $dataBackupNote += $archiveRetentionFact030
+                }
             }
+        } elseif ($archiveReading030.Measured) {
+            $dataBackupNote = " IMPORTANT: this account has a provisioned archive measured at $archiveDisplay030. Verify its archive entitlement before removing the license."
+        }
+        if ($archiveProvisioned030 -and -not $archiveReading030.Measured) {
+            $dataBackupNote += ' IMPORTANT: a provisioned archive was detected, but its used size was not measured. Verify the archive contents before removing the license.'
         }
 
         # Policy dependency note (CA/MDO) -- compact form. Only include the "(Entra P1 /
@@ -737,7 +758,7 @@
                 # KEEP BYTE-TWINNED with 040-Dormant.ps1's blocked SHARED_MBX_CANDIDATE
                 # card from the blocker clause onward (a test pins the two substrings
                 # equal). Text-only -- Savings/Tier/Confidence unchanged.
-                $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record. ${mailFlowRecency030}Conversion to an unlicensed shared mailbox is blocked: $($blockerParts -join '; and '). Option 1: review whether the retained content is still required ($reclaimOption). Option 2: convert while retaining $retainedLicense.$mdoRetainNote$mixedPriceNote030"
+                $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record. ${mailFlowRecency030}$($archiveRetentionFact030.TrimStart()) Conversion to an unlicensed shared mailbox is blocked: $($blockerParts -join '; and '). Option 1: review whether the retained content is still required ($reclaimOption). Option 2: convert while retaining $retainedLicense.$mdoRetainNote$mixedPriceNote030"
                 $rec.Savings    = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier       = 2
