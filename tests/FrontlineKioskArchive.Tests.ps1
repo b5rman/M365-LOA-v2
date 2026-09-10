@@ -350,4 +350,34 @@ Describe 'Issue 278 Frontline archive target capacity and bounded fallbacks' {
             $prices['AAD_PREMIUM'] = $savedAad; $prices['ATP_ENTERPRISE'] = $savedMdo
         }
     }
+
+    It 'uses neutral MDO uncertainty wording when the source price prevents any quantified target' {
+        $prices = $script:fkaSkuData.MonthlyPrices
+        $saved = $prices['SPE_E3']
+        try {
+            [void]$prices.Remove('SPE_E3')
+            $tenant = New-FkaTenant
+            $tenant.MdoCoverageChecked = $false
+            $rec = Get-Fka080 (New-FkaCtx -ArchiveSizeMB 60000) $tenant
+            $rec.Tag | Should -BeExactly 'FRONTLINE_BLOCKED'
+            $rec.Savings | Should -Be 0
+            $rec.Text | Should -Match 'cannot be quantified'
+            $rec.Text | Should -Match 'must allow for possible MDO P1 replacement'
+            $rec.Text | Should -Not -Match 'netted out|target price includes'
+        } finally { $prices['SPE_E3'] = $saved }
+    }
+
+    It 'uses only conditional money wording when hold status cannot be verified' {
+        $tenant = New-FkaTenant
+        $tenant.ExoConnected = $false; $tenant.ExoDataPopulated = $false
+        $ctx = New-FkaCtx -ArchiveSizeMB $null
+        $ctx.MailboxType = ''
+        $rec = Get-Fka080 $ctx $tenant
+        $rec.Tag | Should -BeExactly 'FRONTLINE_RESCUE'
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -BeExactly 'Review'
+        $rec.Text | Should -Match 'If no litigation hold applies, the price difference would be'
+        $rec.Text | Should -Not -Match 'Potential savings:'
+        $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+    }
 }

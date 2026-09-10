@@ -541,7 +541,10 @@
                     " Conditional Access policies could not be collected this run, so CA dependency could not be checked."
                 } else { "" }
                 $mdoBasisNote080 = if ($mdoPrecaution080) {
-                    " Defender for Office 365 policy coverage could not be evaluated this run, so the MDO P1 replacement cost has been netted out as a precaution rather than on confirmed coverage."
+                    " Defender for Office 365 policy coverage could not be evaluated this run, so the target price includes MDO P1 as a precaution rather than on confirmed coverage."
+                } else { "" }
+                $mdoReviewNote080 = if ($mdoPrecaution080) {
+                    " Defender for Office 365 policy coverage could not be evaluated this run, so an archive-safe target must allow for possible MDO P1 replacement until coverage is verified."
                 } else { "" }
                 # Unknown source bundle details cannot prove which identity/security legs
                 # the replacement must preserve. Keep the existing fail-closed Review path
@@ -669,12 +672,13 @@
                     $complianceText080 += $caUnknownNote080
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'FRONTLINE_RESCUE'; $rec.Category = 'Frontline Right-Sizing'
-                    $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. $capacityText080. The complete target costs $([char]0x20AC)$($targetPrice080.ToString('N2'))/mo.$complianceText080 A downgrade may be worth considering. Potential savings: $([char]0x20AC)$($monthlySaving080.ToString('N2'))/mo ($([char]0x20AC)$($selected080.AnnualSaving.ToString('N2'))/yr)."
+                    $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. $capacityText080. The complete target costs $([char]0x20AC)$($targetPrice080.ToString('N2'))/mo.$complianceText080 A downgrade may be worth considering."
                     $rec.Savings = [decimal]$selected080.AnnualSaving; $rec.Confidence = 'Medium'; $rec.Tier = 2
                     if (-not ($exoDataVerified080 -or $holdAnswered080)) {
-                        $rec.Text += " Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold applies before downgrading."
+                        $rec.Text += " If no litigation hold applies, the price difference would be $([char]0x20AC)$($monthlySaving080.ToString('N2'))/mo ($([char]0x20AC)$($selected080.AnnualSaving.ToString('N2'))/yr). Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold applies before downgrading."
                         $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
                     } else {
+                        $rec.Text += " Potential savings: $([char]0x20AC)$($monthlySaving080.ToString('N2'))/mo ($([char]0x20AC)$($selected080.AnnualSaving.ToString('N2'))/yr)."
                         $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
                         $rec.Metadata.ExchangeTargetSkus = [string[]]$selected080.PurchaseSkus
                         $rec.Metadata.ArchiveCapacityBasis = [string]$selected080.CapacityBasis
@@ -697,7 +701,7 @@
                 } else {
                     $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. $archiveSizeSentence080 requires an archive-safe target, but no fully priced eligible combination produces a positive saving at current catalogue prices. Review the current assignment before acting."
                 }
-                $rec.Text += "$mdoBasisNote080$caUnknownNote080"
+                $rec.Text += "$mdoReviewNote080$caUnknownNote080"
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                 return $rec
             }
