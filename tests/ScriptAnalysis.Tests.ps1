@@ -1,0 +1,212 @@
+BeforeAll {
+    $script:analysisRunner = Join-Path $PSScriptRoot '../tools/Invoke-LoaScriptAnalysis.ps1'
+    $script:settingsFile = Join-Path $PSScriptRoot '../PSScriptAnalyzerSettings.psd1'
+    $script:pwsh = (Get-Command pwsh -ErrorAction Stop).Source
+    $available = @(Get-Module -ListAvailable PSScriptAnalyzer | Where-Object Version -eq '1.25.0')
+    if ($available.Count -eq 0) { throw 'PSScriptAnalyzer 1.25.0 is required for ScriptAnalysis.Tests.ps1.' }
+
+    function Invoke-AnalysisFixture {
+        param(
+            [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$RunnerArguments,
+            [Parameter(Mandatory)][string]$OutputDirectory,
+            [string]$WorkingDirectory = $PSScriptRoot,
+            [string]$RunnerPath = $script:analysisRunner
+        )
+        $arguments = @('-NoProfile', '-NonInteractive', '-File', $RunnerPath) + $RunnerArguments + @('-OutputDirectory', $OutputDirectory)
+        $start = [Diagnostics.ProcessStartInfo]::new()
+        $start.FileName = $script:pwsh
+        $start.WorkingDirectory = $WorkingDirectory
+        $start.UseShellExecute = $false
+        $start.RedirectStandardOutput = $true
+        $start.RedirectStandardError = $true
+        foreach ($argument in $arguments) { [void]$start.ArgumentList.Add($argument) }
+        $process = [Diagnostics.Process]::new()
+        $process.StartInfo = $start
+        [void]$process.Start()
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        if (-not $process.WaitForExit(120000)) {
+            $process.Kill($true)
+            $process.WaitForExit()
+            throw "Analyzer fixture timed out after 120 seconds: $($arguments -join ' ')"
+        }
+        $console = @($stdout.GetAwaiter().GetResult(), $stderr.GetAwaiter().GetResult())
+        $exitCode = $process.ExitCode
+        $reportPath = Join-Path $OutputDirectory 'script-analysis.json'
+        [pscustomobject]@{
+            ExitCode = $exitCode
+            ReportPath = $reportPath
+            Report = if (Test-Path -LiteralPath $reportPath) { Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json } else { $null }
+            RawJson = if (Test-Path -LiteralPath $reportPath) { Get-Content -LiteralPath $reportPath -Raw } else { '' }
+            Console = $console -join "`n"
+        }
+    }
+
+    function New-ExplicitCase {
+        param([Parameter(Mandatory)][string]$Source)
+        $case = Join-Path $TestDrive ([guid]::NewGuid().ToString())
+        [void](New-Item -ItemType Directory -Path $case)
+        $fixture = Join-Path $case 'fixture.ps1'
+        $Source | Set-Content -LiteralPath $fixture -Encoding utf8NoBOM
+        [pscustomobject]@{ Root = $case; Fixture = $fixture; Output = (Join-Path $case 'report') }
+    }
+}
+
+Describe 'Invoke-LoaScriptAnalysis contract' {
+    It 'uses the exact analyzer version and emits stable empty arrays for valid code' {
+        $case = New-ExplicitCase -Source 'param()'
+        $result = Invoke-AnalysisFixture -RunnerArguments @('-Path', $case.Fixture) -OutputDirectory $case.Output
+
+        $result.ExitCode | Should -Be 0
+        $result.Report.Status | Should -Be 'Passed'
+        $result.Report.AnalyzerVersion | Should -Be '1.25.0'
+        $result.Report.FilesAnalyzed | Should -Be 1
+        $result.RawJson | Should -Match '"Findings"\s*:\s*\[\]'
+        $result.RawJson | Should -Match '"Failures"\s*:\s*\[\]'
+    }
+
+    It 'reports a warning by default and fails it only in strict mode' {
+        $case = New-ExplicitCase -Source '$unused = 1'
+        $default = Invoke-AnalysisFixture -RunnerArguments @('-Path', $case.Fixture) -OutputDirectory $case.Output
+        $strict = Invoke-AnalysisFixture -RunnerArguments @('-Path', $case.Fixture, '-FailOnWarning') -OutputDirectory $case.Output
+
+        $default.ExitCode | Should -Be 0
+        $default.Report.WarningCount | Should -BeGreaterThan 0
+        $default.Report.Findings.Rule | Should -Contain 'PSUseDeclaredVarsMoreThanAssignments'
+        $strict.ExitCode | Should -Not -Be 0
+        $strict.Report.Status | Should -Be 'Failed'
+        $strict.Report.WarningCount | Should -Be $default.Report.WarningCount
+    }
+
+    It 'fails malformed PowerShell and preserves parse diagnostics' {
+        $case = New-ExplicitCase -Source 'function Broken {'
+        $result = Invoke-AnalysisFixture -RunnerArguments @('-Path', $case.Fixture) -OutputDirectory $case.Output
+
+        $result.ExitCode | Should -Not -Be 0
+        $result.Report.Status | Should -Be 'Failed'
+        $result.Report.ErrorCount | Should -BeGreaterThan 0
+        $result.Report.Findings.Count | Should -BeGreaterThan 0
+    }
+
+    It 'replaces a prior success report when discovery later fails' {
+        $case = New-ExplicitCase -Source 'param()'
+        $first = Invoke-AnalysisFixture -RunnerArguments @('-Path', $case.Fixture) -OutputDirectory $case.Output
+        $empty = Join-Path $case.Root 'empty'
+        [void](New-Item -ItemType Directory -Path $empty)
+        $second = Invoke-AnalysisFixture -RunnerArguments @('-Path', $empty) -OutputDirectory $case.Output
+
+        $first.Report.Status | Should -Be 'Passed'
+        $second.ExitCode | Should -Not -Be 0
+        $second.Report.Status | Should -Be 'Failed'
+        $second.Report.FilesAnalyzed | Should -Be 0
+        $second.Report.Failures.Count | Should -Be 1
+        $second.Report.Failures[0] | Should -Match 'No PowerShell files found'
+    }
+
+    It 'sorts explicit finding paths deterministically' {
+        $case = Join-Path $TestDrive ([guid]::NewGuid().ToString())
+        [void](New-Item -ItemType Directory -Path $case)
+        '$z = 1' | Set-Content -LiteralPath (Join-Path $case 'z.ps1') -Encoding utf8NoBOM
+        '$a = 1' | Set-Content -LiteralPath (Join-Path $case 'a.ps1') -Encoding utf8NoBOM
+        $result = Invoke-AnalysisFixture -RunnerArguments @('-Path', $case) -OutputDirectory (Join-Path $case 'report')
+
+        $result.ExitCode | Should -Be 0
+        $result.Report.FilesAnalyzed | Should -Be 2
+        @($result.Report.Findings.File) | Should -Be (@($result.Report.Findings.File) | Sort-Object)
+    }
+
+    It 'analyzes source text without executing it' {
+        $case = Join-Path $TestDrive ([guid]::NewGuid().ToString())
+        [void](New-Item -ItemType Directory -Path $case)
+        $sentinel = Join-Path $case 'must-not-exist.txt'
+        $source = "Set-Content -LiteralPath '$($sentinel.Replace("'", "''"))' -Value executed"
+        $fixture = Join-Path $case 'sentinel.ps1'
+        $source | Set-Content -LiteralPath $fixture -Encoding utf8NoBOM
+        $result = Invoke-AnalysisFixture -RunnerArguments @('-Path', $fixture) -OutputDirectory (Join-Path $case 'report')
+
+        $result.ExitCode | Should -Be 0
+        Test-Path -LiteralPath $sentinel | Should -BeFalse
+    }
+
+    It 'refuses a reparse-point directory without analyzing its target' -Skip:(-not $IsWindows) {
+        $case = Join-Path $TestDrive ([guid]::NewGuid().ToString())
+        $target = Join-Path $TestDrive ([guid]::NewGuid().ToString())
+        [void](New-Item -ItemType Directory -Path $case)
+        [void](New-Item -ItemType Directory -Path $target)
+        'function Broken {' | Set-Content -LiteralPath (Join-Path $target 'outside.ps1') -Encoding utf8NoBOM
+        [void](New-Item -ItemType Junction -Path (Join-Path $case 'shared') -Target $target)
+        $result = Invoke-AnalysisFixture -RunnerArguments @('-Path', $case) -OutputDirectory (Join-Path $case 'report')
+
+        $result.ExitCode | Should -Not -Be 0
+        $result.Report.Status | Should -Be 'Failed'
+        $result.Report.FilesAnalyzed | Should -Be 0
+        $result.Report.Failures[0] | Should -Match 'reparse-point directory'
+        Test-Path -LiteralPath (Join-Path $target 'outside.ps1') | Should -BeTrue
+    }
+
+    It 'refuses an output directory reached through a reparse point before deleting reports' -Skip:(-not $IsWindows) {
+        $case = New-ExplicitCase -Source 'param()'
+        $target = Join-Path $TestDrive ([guid]::NewGuid().ToString())
+        [void](New-Item -ItemType Directory -Path $target)
+        $stale = Join-Path $target 'script-analysis.json'
+        '{"Status":"Passed","stale":true}' | Set-Content -LiteralPath $stale -Encoding utf8NoBOM
+        $link = Join-Path $case.Root 'shared-output'
+        [void](New-Item -ItemType Junction -Path $link -Target $target)
+        $result = Invoke-AnalysisFixture -RunnerArguments @('-Path', $case.Fixture) -OutputDirectory $link
+
+        $result.ExitCode | Should -Not -Be 0
+        (Get-Content -LiteralPath $stale -Raw) | Should -Match '"stale":true'
+    }
+}
+
+Describe 'Invoke-LoaScriptAnalysis Git discovery' {
+    It 'includes tracked and untracked source while excluding tests ignored legacy and deleted files' {
+        $repo = Join-Path $TestDrive 'repo'
+        [void](New-Item -ItemType Directory -Path (Join-Path $repo 'tools') -Force)
+        [void](New-Item -ItemType Directory -Path (Join-Path $repo 'tests') -Force)
+        [void](New-Item -ItemType Directory -Path (Join-Path $repo 'src') -Force)
+        Copy-Item -LiteralPath $script:analysisRunner -Destination (Join-Path $repo 'tools/Invoke-LoaScriptAnalysis.ps1')
+        Copy-Item -LiteralPath $script:settingsFile -Destination (Join-Path $repo 'PSScriptAnalyzerSettings.psd1')
+        "ignored.ps1`nM365-LOA.ps1" | Set-Content -LiteralPath (Join-Path $repo '.gitignore') -Encoding utf8NoBOM
+        'param()' | Set-Content -LiteralPath (Join-Path $repo 'src/tracked.ps1') -Encoding utf8NoBOM
+        'param()' | Set-Content -LiteralPath (Join-Path $repo 'src/deleted.ps1') -Encoding utf8NoBOM
+        'function Broken {' | Set-Content -LiteralPath (Join-Path $repo 'tests/broken.ps1') -Encoding utf8NoBOM
+        'function Broken {' | Set-Content -LiteralPath (Join-Path $repo 'ignored.ps1') -Encoding utf8NoBOM
+        'function Broken {' | Set-Content -LiteralPath (Join-Path $repo 'M365-LOA.ps1') -Encoding utf8NoBOM
+        & git -C $repo init -q
+        & git -C $repo add .gitignore PSScriptAnalyzerSettings.psd1 tools/Invoke-LoaScriptAnalysis.ps1 src/tracked.ps1 src/deleted.ps1
+        Remove-Item -LiteralPath (Join-Path $repo 'src/deleted.ps1')
+        '$new = 1' | Set-Content -LiteralPath (Join-Path $repo 'src/untracked.ps1') -Encoding utf8NoBOM
+
+        $output = Join-Path $repo 'analysis-output'
+        $result = Invoke-AnalysisFixture -RunnerArguments @() -OutputDirectory $output -WorkingDirectory $repo -RunnerPath (Join-Path $repo 'tools/Invoke-LoaScriptAnalysis.ps1')
+        $paths = @($result.Report.Findings.File)
+
+        $result.ExitCode | Should -Be 0
+        $result.Report.Status | Should -Be 'Passed'
+        $result.Report.FilesAnalyzed | Should -Be 4
+        $paths | Should -Contain 'src/untracked.ps1'
+        $paths | Should -Not -Contain 'tests/broken.ps1'
+        $paths | Should -Not -Contain 'ignored.ps1'
+        $paths | Should -Not -Contain 'M365-LOA.ps1'
+        $paths | Should -Not -Contain 'src/deleted.ps1'
+    }
+
+    It 'preserves a host-valid Unicode and spaced Git-visible path' {
+        $repo = Join-Path $TestDrive 'unusual-path-repo'
+        [void](New-Item -ItemType Directory -Path (Join-Path $repo 'tools') -Force)
+        [void](New-Item -ItemType Directory -Path (Join-Path $repo 'src') -Force)
+        Copy-Item -LiteralPath $script:analysisRunner -Destination (Join-Path $repo 'tools/Invoke-LoaScriptAnalysis.ps1')
+        Copy-Item -LiteralPath $script:settingsFile -Destination (Join-Path $repo 'PSScriptAnalyzerSettings.psd1')
+        $relative = 'src/space ü name.ps1'
+        '$unusual = 1' | Set-Content -LiteralPath (Join-Path $repo $relative) -Encoding utf8NoBOM
+        & git -C $repo init -q
+        & git -C $repo add PSScriptAnalyzerSettings.psd1 tools/Invoke-LoaScriptAnalysis.ps1 $relative
+
+        $result = Invoke-AnalysisFixture -RunnerArguments @() -OutputDirectory (Join-Path $repo 'report') -WorkingDirectory $repo -RunnerPath (Join-Path $repo 'tools/Invoke-LoaScriptAnalysis.ps1')
+
+        $result.ExitCode | Should -Be 0
+        $result.Report.FilesAnalyzed | Should -Be 3
+        @($result.Report.Findings.File) | Should -Contain $relative
+    }
+}

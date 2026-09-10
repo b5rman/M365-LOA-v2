@@ -54,6 +54,21 @@ jobs:
             }
           }
 
+      # ScriptAnalysis.Tests.ps1 is a required contract suite. Pinning the analyzer here
+      # prevents that coverage from becoming a local-machine-only dependency.
+      - name: Install PSScriptAnalyzer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          for ($i = 1; $i -le 3; $i++) {
+            try { Install-Module -Name PSScriptAnalyzer -RequiredVersion 1.25.0 -Force -Scope CurrentUser; break }
+            catch {
+              if ($i -eq 3) { throw }
+              Write-Host "::warning::PSScriptAnalyzer install attempt $i failed ($($_.Exception.Message)); retrying in $(10 * $i)s"
+              Start-Sleep -Seconds (10 * $i)
+            }
+          }
+
       - name: Install ImportExcel (optional dependency -- ExcelWriter.Tests.ps1 self-skips without it)
         shell: pwsh
         run: |
