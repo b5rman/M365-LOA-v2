@@ -198,9 +198,13 @@ $findings = @()
 $completedFiles = 0
 $findingList = [Collections.Generic.List[object]]::new()
 try {
+    if (-not (Test-Path -LiteralPath $settingsPath -PathType Leaf)) { throw "Settings file not found: $settingsPath" }
+    $settings = Import-PowerShellDataFile -LiteralPath $settingsPath
+    if ($settings.ContainsKey('Severity')) {
+        throw "Settings must not restrict Severity; the gate must always receive parser and error diagnostics."
+    }
     $module = Import-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -PassThru -ErrorAction Stop
     $analyzerVersion = [string]$module.Version
-    if (-not (Test-Path -LiteralPath $settingsPath -PathType Leaf)) { throw "Settings file not found: $settingsPath" }
 
     if ($Path) {
         $discovered = foreach ($item in $Path) {
