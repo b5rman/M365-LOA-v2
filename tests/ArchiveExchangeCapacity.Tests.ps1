@@ -402,6 +402,46 @@ Describe 'Issue 274 real downstream ownership controls' {
         $unknown210.Savings | Should -Be ([decimal]31.20); $unknown210.Confidence | Should -BeExactly 'High'
     }
 
+    It 'demotes missing and authored-zero archive prices on both absence and Plan 2 routes' {
+        $prices = $script:aecSkuData.MonthlyPrices
+        $hadPrice = $prices.ContainsKey('EXCHANGEARCHIVE_ADDON')
+        $savedPrice = if ($hadPrice) { $prices['EXCHANGEARCHIVE_ADDON'] } else { $null }
+        try {
+            [void]$prices.Remove('EXCHANGEARCHIVE_ADDON')
+
+            $absence = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
+            $absence.ArchiveSizeMB = $null; $absence.MailboxHasArchive = 'False'
+            $absence.ArchiveStatus = 'None'; $absence.HasArchiveMailbox = $false
+            $absence.HasCrossPremisesArchive = $false; $absence.MissingDataSources = @()
+            $absenceRec = Get-AecRec $script:aec210 $absence (New-AecTenant)
+            $absenceRec.Savings | Should -Be 0
+            $absenceRec.Confidence | Should -BeExactly 'Review'
+            $absenceRec.Text | Should -Match 'price is not in the current price list'
+            $absenceRec.Text | Should -Not -Match 'Annual savings:.*0[.,]00'
+
+            $prices['EXCHANGEARCHIVE_ADDON'] = [decimal]0
+            $zeroAbsenceRec = Get-AecRec $script:aec210 $absence (New-AecTenant)
+            $zeroAbsenceRec.Savings | Should -Be 0
+            $zeroAbsenceRec.Confidence | Should -BeExactly 'Review'
+            $zeroAbsenceRec.Text | Should -Match 'known zero price'
+
+            [void]$prices.Remove('EXCHANGEARCHIVE_ADDON')
+            $plan2 = New-AecCtx -Skus @('EXCHANGEENTERPRISE','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB 100
+            $missingPlan2Rec = Get-AecRec $script:aec210 $plan2 (New-AecTenant)
+            $missingPlan2Rec.Savings | Should -Be 0
+            $missingPlan2Rec.Confidence | Should -BeExactly 'Review'
+            $missingPlan2Rec.Text | Should -Match 'price not in the current price list'
+
+            $prices['EXCHANGEARCHIVE_ADDON'] = [decimal]0
+            $zeroPlan2Rec = Get-AecRec $script:aec210 $plan2 (New-AecTenant)
+            $zeroPlan2Rec.Savings | Should -Be 0
+            $zeroPlan2Rec.Confidence | Should -BeExactly 'Review'
+            $zeroPlan2Rec.Text | Should -Match 'known zero price'
+        } finally {
+            if ($hadPrice) { $prices['EXCHANGEARCHIVE_ADDON'] = $savedPrice } else { [void]$prices.Remove('EXCHANGEARCHIVE_ADDON') }
+        }
+    }
+
     It 'allows the valid same-tier 278 consolidation after an unknown-archive 130 review and preserves the co-held EOA' {
         $ctx = New-AecCtx -Skus @('EXCHANGESTANDARD','O365_BUSINESS','EXCHANGEARCHIVE_ADDON') -Archive -Legacy
         # IMAP avoids 205's POP-only Kiosk path and mirrors the real chain reviewed for this scope.
