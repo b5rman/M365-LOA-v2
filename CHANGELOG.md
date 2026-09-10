@@ -17,6 +17,13 @@ Pester test count the change was gated on. The current release is summarised in
 - **Guest archive data warnings now report the retained reading.** Whole-license removal
   cards show a measured archive size even if another mailbox made the collection stage
   incomplete. A null or unusable reading is described as unmeasured rather than as zero.
+- **Exchange right-sizing now gates savings on archive capacity.** Exchange Online Plan 2
+  can move to native Plan 1 when an active archive is measured strictly below 50 GB, or
+  when an enabled co-held Archiving add-on is proven to survive that exact swap. Exactly
+  50 GB and larger archives do not meet the under-50-GB gate. An unmeasured active archive
+  keeps the current Plan 2 or legacy-service stack at Review confidence with no booked
+  saving. Legacy-service advice retains its existing Plan 2 route for holds, auto-expansion,
+  large primary mailboxes, and measured archives that need expanded rights.
 - **The per-user CSV now includes `Archive Size (MB)` after `Guest Invitation`.** The
   column is unconditional. A measured zero is numeric `0`; an unread size is blank and
   carries `ArchiveSize` in `Missing Data Sources`. A verified absence remains blank without
@@ -35,8 +42,8 @@ Pester test count the change was gated on. The current release is summarised in
   and `-MaxArchiveMailboxes` (default `2000`, positive integer) skips the entire stage
   before mailbox statistics calls when the selected population exceeds the cap. The serial
   stage reports progress and keeps its operational cost bounded.
-- **Scope is collector-only.** Scenario decisions, quoted card figures, savings,
-  dashboards, and remediation packages do not change. The collector reuses the existing
+- **The collection stage itself only records evidence.** The guest and Exchange consumers
+  described above decide how that evidence changes advice. The collector reuses the existing
   Exchange Online app-only connection; no role-assignment or consent code changes. Archive
   sizes remain unavailable if that connection cannot read `Get-OrganizationConfig`. A
   connected-session role lookup confirms that `Get-OrganizationConfig` is present in

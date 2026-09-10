@@ -427,10 +427,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 86
-        $script:grid.Stacks.Count | Should -Be 101
+        $script:grid.Shapes.Count | Should -Be 94
+        $script:grid.Stacks.Count | Should -Be 103
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 34744
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 38728
         foreach ($pair in @(
             @{ Shape = 'gMbxArchive0'; Trait = 'archiveMeasured0'; Mb = 0 },
             @{ Shape = 'gMbxArchiveBelow'; Trait = 'archiveMeasuredBelow'; Mb = 51199 },
@@ -446,7 +446,24 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
             $script:grid.Shapes.ContainsKey($shape) | Should -BeTrue -Because "$shape reaches the legacy-protocol assessment"
             @($script:grid.Shapes[$shape]) | Should -Contain 'legacyPop'
         }
+        foreach ($pair in @(
+            @{ Prefix = 'exMeasuredLegacyArchive'; Trait = 'archiveMeasured0'; Mb = 0; Suffix = '0' },
+            @{ Prefix = 'exMeasuredLegacyArchive'; Trait = 'archiveMeasuredBelow'; Mb = 51199; Suffix = 'Below' },
+            @{ Prefix = 'exMeasuredLegacyArchive'; Trait = 'archiveMeasuredExact'; Mb = 51200; Suffix = 'Exact' },
+            @{ Prefix = 'exMeasuredLegacyArchive'; Trait = 'archiveMeasuredAbove'; Mb = 51201; Suffix = 'Above' },
+            @{ Prefix = 'exMeasuredArchiveWeb'; Trait = 'archiveMeasured0'; Mb = 0; Suffix = '0' },
+            @{ Prefix = 'exMeasuredArchiveWeb'; Trait = 'archiveMeasuredBelow'; Mb = 51199; Suffix = 'Below' },
+            @{ Prefix = 'exMeasuredArchiveWeb'; Trait = 'archiveMeasuredExact'; Mb = 51200; Suffix = 'Exact' },
+            @{ Prefix = 'exMeasuredArchiveWeb'; Trait = 'archiveMeasuredAbove'; Mb = 51201; Suffix = 'Above' }
+        )) {
+            $shape = "$($pair.Prefix)$($pair.Suffix)"
+            $script:grid.Shapes.ContainsKey($shape) | Should -BeTrue
+            @($script:grid.Shapes[$shape]) | Should -Contain $pair.Trait
+            $script:grid.Traits[$pair.Trait].ArchiveSizeMB | Should -Be $pair.Mb
+        }
         foreach ($stack in @('EXCHANGEENTERPRISE+EXCHANGEARCHIVE_ADDON',
+                              'EXCHANGEENTERPRISE+EXCHANGEARCHIVE',
+                              'EXCHANGEENTERPRISE+EXCHANGEARCHIVE_ADDON+AAD_PREMIUM',
                               'EXCHANGESTANDARD+O365_BUSINESS',
                               'EXCHANGEENTERPRISE+O365_BUSINESS')) {
             (@($script:grid.Stacks | ForEach-Object { @($_) -join '+' }) -contains $stack) | Should -BeTrue

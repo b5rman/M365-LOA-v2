@@ -1,0 +1,412 @@
+using module ..\modules\Classes.psm1
+
+BeforeAll {
+    Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force
+    Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force
+
+    $script:aecSkuData = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
+    $script:aecScenarios = Import-Scenarios -Path "$PSScriptRoot\..\scenarios"
+    $script:aec070 = $script:aecScenarios | Where-Object { $_._SourceFile -like '*070-DuplicateDetection.ps1' }
+    $script:aec120 = $script:aecScenarios | Where-Object { $_._SourceFile -like '*120-ExoRightSizing.ps1' }
+    $script:aec130 = $script:aecScenarios | Where-Object { $_._SourceFile -like '*130-LegacyServiceAccount.ps1' }
+    $script:aec210 = $script:aecScenarios | Where-Object { $_._SourceFile -like '*210-ArchiveWaste.ps1' }
+    $script:aec275 = $script:aecScenarios | Where-Object { $_._SourceFile -like '*275-StandaloneExoShelfware.ps1' }
+    $script:aec278 = $script:aecScenarios | Where-Object { $_._SourceFile -like '*278-BundleOpportunity.ps1' }
+
+    function script:New-AecTenant {
+        param([string[]]$Disabled = @(), [switch]$NoDisabledMap)
+        $tenant = @{
+            SkuData = $script:aecSkuData
+            AvailableData = @('SignInData','ActivityData','ActivationsData','M365AppUsageData','EmailAppUsageData')
+            ExoConnected = $true
+            ExoDataPopulated = $true
+            Lookups = @{ Activations = @{} }
+            ArchiveSizeLoaded = $true
+        }
+        if (-not $NoDisabledMap) { $tenant.UserDisabledPlansMap = @{ 'archive@example.com' = [string[]]$Disabled } }
+        return $tenant
+    }
+
+    function script:Set-AecEffective {
+        param([UserContext]$Ctx, [string[]]$Disabled = @())
+        $Ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($sku in $Ctx.SkuList) {
+            [void]$Ctx.EffectiveSkuSet.Add($sku)
+            if ($script:aecSkuData.SuiteIncludes.ContainsKey($sku)) {
+                foreach ($plan in $script:aecSkuData.SuiteIncludes[$sku]) {
+                    if ($Disabled -notcontains $plan) { [void]$Ctx.EffectiveSkuSet.Add($plan) }
+                }
+            }
+        }
+        return $Ctx
+    }
+
+    function script:New-AecCtx {
+        param(
+            [string[]]$Skus = @('EXCHANGEENTERPRISE'),
+            [AllowNull()]$ArchiveSizeMB = $null,
+            [decimal]$MailboxSizeMB = 1000,
+            [switch]$Archive,
+            [switch]$AutoExp,
+            [switch]$Hold,
+            [switch]$Legacy,
+            [string[]]$Disabled = @()
+        )
+        $ctx = [UserContext]::new()
+        $ctx.UPN = 'archive@example.com'
+        $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $true
+        $ctx.SkuList = [string[]]$Skus
+        [decimal]$monthly = 0
+        foreach ($sku in $ctx.SkuList) { $monthly += [decimal](Get-SkuMonthlyPrice -Sku $sku) }
+        $ctx.MonthlyCost = [math]::Round($monthly, 2); $ctx.AnnualCost = [math]::Round($monthly * 12, 2)
+        $ctx.LicenseFriendly = ($ctx.SkuList -join '+')
+        $ctx.Mailbox = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.Email = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.MailboxType = 'UserMailbox'; $ctx.MailboxLocation = 'Cloud'; $ctx.MailboxSizeMB = $MailboxSizeMB
+        $ctx.EmailIntensity = 'Low'; $ctx.EmailTotal = 10; $ctx.EmailSend = 5; $ctx.EmailReceive = 5
+        $ctx.EmailApp = if ($Legacy) {
+            [PSCustomObject]@{ 'Outlook For Windows'=''; 'Outlook For Mac'=''; 'Outlook For Web'=''; 'Outlook For Mobile'=''; 'Other For Mobile'=''; 'POP3 App'='True'; 'IMAP4 App'=''; 'SMTP App'='' }
+        } else { [PSCustomObject]@{ 'Outlook For Web'='True' } }
+        $ctx.HasArchiveMailbox = [bool]$Archive; $ctx.ArchiveStatus = if ($Archive) { 'Active' } else { 'None' }
+        $ctx.ArchiveSizeMB = $ArchiveSizeMB; $ctx.AutoExpandingArchive = [bool]$AutoExp; $ctx.IsLitigationHold = [bool]$Hold
+        $ctx.ForwardingTarget = ''; $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''
+        $ctx.TeamsTotal = 0; $ctx.TeamsMeetingsOrganized = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+        $ctx.HasExchangeEntitlement = $true; $ctx.MissingDataSources = @()
+        $ctx.Capabilities = Merge-UserCapabilities -SkuList $ctx.SkuList
+        return (Set-AecEffective -Ctx $ctx -Disabled $Disabled)
+    }
+
+    function script:Get-AecRec {
+        param($Scenario, [UserContext]$Ctx, $Tenant = $null, $Prior = @{})
+        if ($null -eq $Tenant) { $Tenant = New-AecTenant }
+        return @(& $Scenario.Evaluate $Ctx $Prior $Tenant)[0]
+    }
+}
+
+Describe 'Issue 274 measured archive gate -- Exchange Online Plan 2 right-sizing' {
+    It 'books Plan 1 only for measured archive values strictly below 50 GB' {
+        foreach ($case in @(
+            @{ Mb = [decimal]0; Want = [decimal]40.80; Confidence = 'Medium' },
+            @{ Mb = [decimal]51199; Want = [decimal]40.80; Confidence = 'Medium' },
+            @{ Mb = [decimal]51200; Want = [decimal]0; Confidence = 'Review' },
+            @{ Mb = [decimal]51201; Want = [decimal]0; Confidence = 'Review' }
+        )) {
+            $rec = Get-AecRec $script:aec120 (New-AecCtx -Archive -ArchiveSizeMB $case.Mb)
+            $rec.Savings | Should -Be $case.Want -Because "archive $($case.Mb) MB"
+            $rec.Confidence | Should -BeExactly $case.Confidence
+            if ($case.Want -gt 0) {
+                $rec.Metadata.FlaggedSkus | Should -Contain 'EXCHANGEENTERPRISE'
+                $rec.Text | Should -Match 'measured at'
+                if ($case.Mb -eq 51199) { $rec.Text | Should -Match '51199 MB' }
+            } else {
+                $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+                $rec.Text | Should -Match 'retain.*Plan 2'
+            }
+        }
+    }
+
+    It 'treats null blank malformed and negative active archive readings as Review zero' {
+        foreach ($value in @($null, '', 'not-a-size', -1)) {
+            $ctx = New-AecCtx -Archive
+            $ctx.ArchiveSizeMB = $value
+            $rec = Get-AecRec $script:aec120 $ctx
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -BeExactly 'Review'
+            $rec.Text | Should -Match 'archive size.*not measured|archive size.*could not be measured'
+            $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        }
+    }
+
+    It 'uses a retained valid reading even when the stage-wide archive flag is false' {
+        $tenant = New-AecTenant; $tenant.ArchiveSizeLoaded = $false
+        $rec = Get-AecRec $script:aec120 (New-AecCtx -Archive -ArchiveSizeMB 100) $tenant
+        $rec.Savings | Should -Be ([decimal]40.80)
+        $rec.Metadata.FlaggedSkus | Should -Contain 'EXCHANGEENTERPRISE'
+    }
+
+    It 'treats measured zero as archive evidence even when both historical presence flags are stale' {
+        $ctx = New-AecCtx -ArchiveSizeMB 0
+        $ctx.HasArchiveMailbox | Should -BeFalse; $ctx.ArchiveStatus | Should -BeExactly 'None'
+        $rec = Get-AecRec $script:aec120 $ctx
+        $rec.Savings | Should -Be ([decimal]40.80)
+        $rec.Text | Should -Match 'archive mailbox active and measured at 0 MB'
+
+        $legacy = New-AecCtx -ArchiveSizeMB 0 -Legacy
+        $legacyRec = Get-AecRec $script:aec130 $legacy
+        $legacyRec.Text | Should -Match 'active archive is measured at 0 MB'
+        $legacyRec.Text | Should -Not -Match 'Exchange Kiosk'
+    }
+
+    It 'keeps the 45 GB primary boundary and existing hold and auto-expansion hard exits' {
+        (Get-AecRec $script:aec120 (New-AecCtx -Archive -ArchiveSizeMB 0 -MailboxSizeMB 46079)).Savings | Should -Be ([decimal]40.80)
+        (Get-AecRec $script:aec120 (New-AecCtx -Archive -ArchiveSizeMB 0 -MailboxSizeMB 46080)) | Should -BeNullOrEmpty
+        (Get-AecRec $script:aec120 (New-AecCtx -Archive -ArchiveSizeMB 0 -Hold)) | Should -BeNullOrEmpty
+        (Get-AecRec $script:aec120 (New-AecCtx -Archive -ArchiveSizeMB 0 -AutoExp)) | Should -BeNullOrEmpty
+    }
+
+    It 'keeps missing source and target prices distinct across measured-fit and unknown-capacity paths' {
+        $prices = $script:aecSkuData.MonthlyPrices
+        $saved = @{ EXCHANGEENTERPRISE = $prices['EXCHANGEENTERPRISE']; EXCHANGESTANDARD = $prices['EXCHANGESTANDARD'] }
+        $fitCtx = New-AecCtx -Archive -ArchiveSizeMB 100
+        $unknownCtx = New-AecCtx -Archive
+        try {
+            foreach ($case in @(
+                @{ Source=$true; Target=$true; WantFit=[decimal]40.80; Missing='' },
+                @{ Source=$false; Target=$true; WantFit=[decimal]0; Missing='held Plan 2 price' },
+                @{ Source=$true; Target=$false; WantFit=[decimal]0; Missing='Plan 1 target price' },
+                @{ Source=$false; Target=$false; WantFit=[decimal]0; Missing='Prices for the held Plan 2 and the Plan 1 target' }
+            )) {
+                if ($case.Source) { $prices['EXCHANGEENTERPRISE'] = $saved.EXCHANGEENTERPRISE } else { [void]$prices.Remove('EXCHANGEENTERPRISE') }
+                if ($case.Target) { $prices['EXCHANGESTANDARD'] = $saved.EXCHANGESTANDARD } else { [void]$prices.Remove('EXCHANGESTANDARD') }
+                $fit = Get-AecRec $script:aec120 $fitCtx (New-AecTenant)
+                $fit.Savings | Should -Be $case.WantFit
+                if ($case.Missing) { $fit.Text | Should -Match $case.Missing; $fit.Text | Should -Not -Match 'Plan (1|2).*0[.,]00/mo' }
+                $unknown = Get-AecRec $script:aec120 $unknownCtx (New-AecTenant)
+                $unknown.Savings | Should -Be 0
+                $unknown.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            }
+        } finally {
+            $prices['EXCHANGEENTERPRISE'] = $saved.EXCHANGEENTERPRISE
+            $prices['EXCHANGESTANDARD'] = $saved.EXCHANGESTANDARD
+        }
+    }
+
+    It 'treats authored zero as known without letting zero price bypass archive fit' {
+        $prices = $script:aecSkuData.MonthlyPrices
+        $saved = @{ EXCHANGEENTERPRISE = $prices['EXCHANGEENTERPRISE']; EXCHANGESTANDARD = $prices['EXCHANGESTANDARD'] }
+        $fitCtx = New-AecCtx -Archive -ArchiveSizeMB 100
+        $unknownCtx = New-AecCtx -Archive
+        try {
+            $prices['EXCHANGEENTERPRISE'] = $saved.EXCHANGEENTERPRISE; $prices['EXCHANGESTANDARD'] = [decimal]0
+            (Get-AecRec $script:aec120 $fitCtx (New-AecTenant)).Savings | Should -Be ([decimal]82.80)
+            (Get-AecRec $script:aec120 $unknownCtx (New-AecTenant)).Savings | Should -Be 0
+
+            $prices['EXCHANGEENTERPRISE'] = [decimal]0; $prices['EXCHANGESTANDARD'] = [decimal]0
+            (Get-AecRec $script:aec120 $fitCtx (New-AecTenant)) | Should -BeNullOrEmpty
+            $prices['EXCHANGESTANDARD'] = [decimal]3.50
+            (Get-AecRec $script:aec120 $fitCtx (New-AecTenant)) | Should -BeNullOrEmpty
+        } finally {
+            $prices['EXCHANGEENTERPRISE'] = $saved.EXCHANGEENTERPRISE
+            $prices['EXCHANGESTANDARD'] = $saved.EXCHANGESTANDARD
+        }
+    }
+}
+
+Describe 'Issue 274 retained modern EOA proof and real 070 provenance' {
+    It 'does not retain a normally priced EOA that real duplicate detection positively claims' {
+        foreach ($case in @(
+            @{ Mb=[decimal]100; Want120=[decimal]40.80 },
+            @{ Mb=$null; Want120=[decimal]0 },
+            @{ Mb=[decimal]60000; Want120=[decimal]0 }
+        )) {
+            $ctx = New-AecCtx -Skus @('EXCHANGEENTERPRISE','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB $case.Mb
+            $results = @(Invoke-Scenarios -Scenarios @($script:aec070,$script:aec120,$script:aec210) -Context $ctx -TenantContext (New-AecTenant))
+            $dup = @($results | Where-Object { $_.Tag -in @('DUPLICATE','DUPLICATE_REVIEW') -and $_.Metadata.FlaggedSkus -contains 'EXCHANGEARCHIVE_ADDON' })
+            $dup.Count | Should -BeGreaterThan 0
+            $dup[0].Savings | Should -Be ([decimal]31.20)
+            $rightsize = @($results | Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' })[0]
+            $rightsize.Savings | Should -Be $case.Want120
+            if ($case.Want120 -eq 0) { $rightsize.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse }
+            @($results | Where-Object Tag -eq 'REDUNDANT_ARCHIVE').Count | Should -Be 0 -Because '210 defers to the exact positive 070 EOA claim'
+        }
+    }
+
+    It 'retains an enabled authored-zero EOA that real duplicate detection does not claim' {
+        $prices = $script:aecSkuData.MonthlyPrices
+        $saved = $prices['EXCHANGEARCHIVE_ADDON']
+        try {
+            $prices['EXCHANGEARCHIVE_ADDON'] = [decimal]0
+            $ctx = New-AecCtx -Skus @('EXCHANGEENTERPRISE','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB 60000
+            $results = @(Invoke-Scenarios -Scenarios @($script:aec070,$script:aec120) -Context $ctx -TenantContext (New-AecTenant))
+            @($results | Where-Object { $_.Tag -in @('DUPLICATE','DUPLICATE_REVIEW') -and $_.Metadata.FlaggedSkus -contains 'EXCHANGEARCHIVE_ADDON' }).Count | Should -Be 0
+            $rightsize = @($results | Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' })[0]
+            $rightsize.Savings | Should -Be ([decimal]40.80)
+            $rightsize.Text | Should -Match 'Exchange Online Archiving add-on retained'
+        } finally { $prices['EXCHANGEARCHIVE_ADDON'] = $saved }
+        $prices['EXCHANGEARCHIVE_ADDON'] | Should -Be $saved
+    }
+
+    It 'withdraws retained EOA proof when its archive plan is disabled or disabled-map provenance is absent' {
+        $disabledCtx = New-AecCtx -Skus @('EXCHANGEENTERPRISE','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB 60000 -Disabled @('EXCHANGE_ARCHIVE')
+        (Get-AecRec $script:aec120 $disabledCtx (New-AecTenant -Disabled @('EXCHANGE_ARCHIVE'))).Savings | Should -Be 0
+        $unknownCtx = New-AecCtx -Skus @('EXCHANGEENTERPRISE','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB 60000
+        (Get-AecRec $script:aec120 $unknownCtx (New-AecTenant -NoDisabledMap)).Savings | Should -Be 0
+    }
+
+    It 'does not claim a retention-licensing gap when the surviving EOA supplies that right' {
+        $prices = $script:aecSkuData.MonthlyPrices
+        $saved = $prices['EXCHANGEARCHIVE_ADDON']
+        try {
+            $prices['EXCHANGEARCHIVE_ADDON'] = [decimal]0
+            $ctx = New-AecCtx -Skus @('EXCHANGEENTERPRISE','EXCHANGEARCHIVE_ADDON') -Archive
+            $tenant = New-AecTenant
+            $tenant.ComplianceData = @{
+                Loaded = $true; RetentionPoliciesLoaded = $true
+                RetentionPolicies = @([PSCustomObject]@{ Name='Keep mail'; Mode='Enforce'; Enabled=$true; Workload='Exchange' })
+            }
+            $results = @(Invoke-Scenarios -Scenarios @($script:aec070,$script:aec120) -Context $ctx -TenantContext $tenant)
+            $rightsize = @($results | Where-Object Tag -eq 'EXO_RIGHTSIZE')[0]
+            $rightsize.Savings | Should -Be ([decimal]40.80)
+            $rightsize.Text | Should -Not -Match "Plan 1 is not on Microsoft's license list"
+            $rightsize.Text | Should -Match 'Archiving add-on retained.*preserves expanded archive rights'
+        } finally { $prices['EXCHANGEARCHIVE_ADDON'] = $saved }
+    }
+}
+
+Describe 'Issue 274 measured archive gate -- legacy service target' {
+    It 'uses Plan 1 below 50 GB, Plan 2 at and above, and retains the source stack when unknown' {
+        foreach ($case in @(
+            @{ Mb = [decimal]0; Want = [decimal]40.80; Target = 'Exchange Plan 1'; Confidence = 'Medium' },
+            @{ Mb = [decimal]51199; Want = [decimal]40.80; Target = 'Exchange Plan 1'; Confidence = 'Medium' },
+            @{ Mb = [decimal]51200; Want = [decimal]0; Target = 'Exchange Plan 2'; Confidence = 'Review' },
+            @{ Mb = [decimal]51201; Want = [decimal]0; Target = 'Exchange Plan 2'; Confidence = 'Review' }
+        )) {
+            $rec = Get-AecRec $script:aec130 (New-AecCtx -Archive -ArchiveSizeMB $case.Mb -Legacy)
+            $rec.Savings | Should -Be $case.Want -Because "archive $($case.Mb) MB"
+            $rec.Confidence | Should -BeExactly $case.Confidence
+            $rec.Text | Should -Match $case.Target
+            if ($case.Mb -eq 51199) { $rec.Text | Should -Match '51199 MB' }
+        }
+        $ctx = New-AecCtx -Archive -Legacy; $ctx.ArchiveSizeMB = $null
+        $unknown = Get-AecRec $script:aec130 $ctx
+        $unknown.Savings | Should -Be 0
+        $unknown.Confidence | Should -BeExactly 'Review'
+        $unknown.Text | Should -Match 'retain the current licensing stack'
+    }
+
+    It 'preserves the separate 45 GB primary, hold, and auto-expansion Plan 2 routes' {
+        foreach ($ctx in @(
+            (New-AecCtx -Archive -ArchiveSizeMB 0 -MailboxSizeMB 46080 -Legacy),
+            (New-AecCtx -Archive -ArchiveSizeMB 0 -Hold -Legacy),
+            (New-AecCtx -Archive -ArchiveSizeMB 0 -AutoExp -Legacy)
+        )) {
+            $rec = Get-AecRec $script:aec130 $ctx
+            $rec.Text | Should -Match 'Exchange Plan 2'
+            $rec.Confidence | Should -BeExactly 'Review'
+        }
+        (Get-AecRec $script:aec130 (New-AecCtx -Archive -ArchiveSizeMB 0 -MailboxSizeMB 46079 -Legacy)).Text | Should -Match 'Exchange Plan 1'
+    }
+
+    It 'keeps Plan 1 and Plan 2 target-price absence distinct and accepts authored zero as known' {
+        $prices = $script:aecSkuData.MonthlyPrices
+        $saved = @{ EXCHANGEENTERPRISE = $prices['EXCHANGEENTERPRISE']; EXCHANGESTANDARD = $prices['EXCHANGESTANDARD'] }
+        $fitCtx = New-AecCtx -Archive -ArchiveSizeMB 100 -Legacy
+        $largeCtx = New-AecCtx -Archive -ArchiveSizeMB 51200 -Legacy
+        try {
+            [void]$prices.Remove('EXCHANGESTANDARD')
+            $missingP1 = Get-AecRec $script:aec130 $fitCtx (New-AecTenant)
+            $missingP1.Savings | Should -Be 0; $missingP1.Text | Should -Match 'Plan 1.*price is not in the current price list'
+            $missingP1.Text | Should -Not -Match 'Plan 1.*0[.,]00/mo'
+
+            $prices['EXCHANGESTANDARD'] = [decimal]0
+            (Get-AecRec $script:aec130 $fitCtx (New-AecTenant)).Savings | Should -Be ([decimal]82.80)
+
+            [void]$prices.Remove('EXCHANGEENTERPRISE')
+            $missingP2 = Get-AecRec $script:aec130 $largeCtx (New-AecTenant)
+            $missingP2.Savings | Should -Be 0; $missingP2.Text | Should -Match "Plan 2's price is not in the current price list"
+            $missingP2.Text | Should -Not -Match 'Plan 2.*0[.,]00/mo'
+
+            $prices['EXCHANGEENTERPRISE'] = [decimal]0
+            (Get-AecRec $script:aec130 $largeCtx (New-AecTenant)).Savings | Should -Be ([decimal]82.80)
+        } finally {
+            $prices['EXCHANGEENTERPRISE'] = $saved.EXCHANGEENTERPRISE
+            $prices['EXCHANGESTANDARD'] = $saved.EXCHANGESTANDARD
+        }
+    }
+}
+
+Describe 'Issue 274 real downstream ownership controls' {
+    It 'lets 275 claim Plan 2 only when the new archive gate leaves 120 at zero' {
+        $fit = New-AecCtx -Archive -ArchiveSizeMB 100
+        $fit.EmailTotal = 0; $fit.EmailSend = 0; $fit.EmailReceive = 0
+        $fitResults = @(Invoke-Scenarios -Scenarios @($script:aec120,$script:aec275) -Context $fit -TenantContext (New-AecTenant))
+        @($fitResults | Where-Object Tag -eq 'EXO_RIGHTSIZE').Count | Should -Be 1
+        @($fitResults | Where-Object Tag -eq 'EXO_SHELFWARE').Count | Should -Be 0
+
+        $unknown = New-AecCtx -Archive
+        $unknown.EmailTotal = 0; $unknown.EmailSend = 0; $unknown.EmailReceive = 0
+        $unknownResults = @(Invoke-Scenarios -Scenarios @($script:aec120,$script:aec275) -Context $unknown -TenantContext (New-AecTenant))
+        $r120 = @($unknownResults | Where-Object Tag -eq 'EXO_RIGHTSIZE')[0]
+        $r275 = @($unknownResults | Where-Object Tag -eq 'EXO_SHELFWARE')[0]
+        $r120.Savings | Should -Be 0; $r120.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        $r275.Savings | Should -Be 0 -Because '275 reaches its own active-archive retention guard after the zero 120 observation'
+        $r275.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        $r275.Text | Should -Match 'archive.*requires continued licensed archive coverage'
+
+        $prices = $script:aecSkuData.MonthlyPrices
+        $savedPlan1 = $prices['EXCHANGESTANDARD']
+        try {
+            [void]$prices.Remove('EXCHANGESTANDARD')
+            $noArchive = New-AecCtx
+            $noArchive.EmailTotal = 0; $noArchive.EmailSend = 0; $noArchive.EmailReceive = 0
+            $released = @(Invoke-Scenarios -Scenarios @($script:aec120,$script:aec275) -Context $noArchive -TenantContext (New-AecTenant))
+            (@($released | Where-Object Tag -eq 'EXO_RIGHTSIZE')[0]).Savings | Should -Be 0
+            $positive275 = @($released | Where-Object Tag -eq 'EXO_SHELFWARE')[0]
+            $positive275.Savings | Should -Be ([decimal]82.80)
+            $positive275.Metadata.FlaggedSkus | Should -Contain 'EXCHANGEENTERPRISE'
+        } finally { $prices['EXCHANGESTANDARD'] = $savedPlan1 }
+    }
+
+    It 'keeps the legacy EOA 120-to-210 positive and zero ownership forks observable' {
+        $fit = New-AecCtx -Skus @('EXCHANGEENTERPRISE','EXCHANGEARCHIVE') -Archive -ArchiveSizeMB 100
+        $fitResults = @(Invoke-Scenarios -Scenarios @($script:aec070,$script:aec120,$script:aec210) -Context $fit -TenantContext (New-AecTenant))
+        @($fitResults | Where-Object { $_.Tag -in @('DUPLICATE','DUPLICATE_REVIEW') }).Count | Should -Be 0
+        (@($fitResults | Where-Object Tag -eq 'EXO_RIGHTSIZE')[0]).Savings | Should -Be ([decimal]40.80)
+        $fit210 = @($fitResults | Where-Object Tag -eq 'REDUNDANT_ARCHIVE')[0]
+        $fit210.Savings | Should -Be 0; $fit210.Confidence | Should -BeExactly 'Review'
+
+        $unknown = New-AecCtx -Skus @('EXCHANGEENTERPRISE','EXCHANGEARCHIVE') -Archive
+        $unknownResults = @(Invoke-Scenarios -Scenarios @($script:aec070,$script:aec120,$script:aec210) -Context $unknown -TenantContext (New-AecTenant))
+        (@($unknownResults | Where-Object Tag -eq 'EXO_RIGHTSIZE')[0]).Savings | Should -Be 0
+        $unknown210 = @($unknownResults | Where-Object Tag -eq 'REDUNDANT_ARCHIVE')[0]
+        $unknown210.Savings | Should -Be ([decimal]31.20); $unknown210.Confidence | Should -BeExactly 'High'
+    }
+
+    It 'allows the valid same-tier 278 consolidation after an unknown-archive 130 review and preserves the co-held EOA' {
+        $ctx = New-AecCtx -Skus @('EXCHANGESTANDARD','O365_BUSINESS','EXCHANGEARCHIVE_ADDON') -Archive -Legacy
+        # IMAP avoids 205's POP-only Kiosk path and mirrors the real chain reviewed for this scope.
+        $ctx.EmailApp.'POP3 App' = ''; $ctx.EmailApp.'IMAP4 App' = 'True'
+        $tenant = New-AecTenant
+        $tenant.TenantFamily = 'Business'; $tenant.BusinessFamilyConsumed = 0; $tenant.BusinessFamilyProvisioned = 0
+        $results = @(Invoke-Scenarios -Scenarios @($script:aec070,$script:aec130,$script:aec278) -Context $ctx -TenantContext $tenant)
+        @($results | Where-Object { $_.Tag -in @('DUPLICATE','DUPLICATE_REVIEW') }).Count | Should -Be 0
+        $legacy = @($results | Where-Object Tag -eq 'LEGACY_SERVICE')[0]
+        $bundle = @($results | Where-Object Tag -eq 'BUNDLE_OPPORTUNITY')[0]
+        $legacy.Savings | Should -Be 0; $legacy.Text | Should -Match 'retain the current licensing stack'
+        $bundle.Savings | Should -Be ([decimal]27.72)
+        $bundle.Text | Should -Match 'Exchange Plan 1.*M365 Business Standard'
+        $bundle.Metadata.FlaggedSkus | Should -Not -Contain 'EXCHANGEARCHIVE_ADDON'
+
+        $ctx.ArchiveSizeMB = [decimal]51200
+        $blocked = @(Invoke-Scenarios -Scenarios @($script:aec070,$script:aec130,$script:aec278) -Context $ctx -TenantContext $tenant)
+        (@($blocked | Where-Object Tag -eq 'LEGACY_SERVICE')[0]).Savings | Should -BeGreaterThan 0
+        @($blocked | Where-Object Tag -eq 'BUNDLE_OPPORTUNITY').Count | Should -Be 0
+    }
+}
+
+Describe 'Issue 274 real 120 to 130 target equivalence' {
+    It 'keeps the ordinary measured-native residual but zeroes divergent unknown and expanded-target comparisons' {
+        $prices = $script:aecSkuData.MonthlyPrices
+        $saved = $prices['EXCHANGEARCHIVE_ADDON']
+        try {
+            $prices['EXCHANGEARCHIVE_ADDON'] = [decimal]0
+            foreach ($case in @(
+                @{ Mb = [decimal]100; Want130 = [decimal]76.92; Phrase = 'other licensing' },
+                @{ Mb = [decimal]51200; Want130 = [decimal]0; Phrase = 'does not establish the same retained archive coverage' },
+                @{ Mb = $null; Want130 = [decimal]0; Phrase = 'does not establish the same retained archive coverage' }
+            )) {
+                $ctx = New-AecCtx -Skus @('EXCHANGEENTERPRISE','EXCHANGEARCHIVE_ADDON','AAD_PREMIUM') -Archive -ArchiveSizeMB $case.Mb -Legacy
+                $results = @(Invoke-Scenarios -Scenarios @($script:aec070,$script:aec120,$script:aec130) -Context $ctx -TenantContext (New-AecTenant))
+                $r120 = @($results | Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' })
+                $r130 = @($results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
+                $r120.Count | Should -Be 1; $r120[0].Savings | Should -Be ([decimal]40.80)
+                $r130.Count | Should -Be 1; $r130[0].Savings | Should -Be $case.Want130
+                $r130[0].Text | Should -Match $case.Phrase
+                if ($case.Want130 -eq 0) {
+                    $r130[0].Text | Should -Not -Match 'Potential savings:' -Because 'zero target-divergence cards must not use booking voice'
+                    $r130[0].Text | Should -Match 'shown for comparison only|conditional comparison'
+                }
+            }
+        } finally { $prices['EXCHANGEARCHIVE_ADDON'] = $saved }
+    }
+}

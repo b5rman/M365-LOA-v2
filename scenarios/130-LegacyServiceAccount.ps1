@@ -54,13 +54,12 @@
         }
 
         # BF-065 (same-seat class a, ZERO-AND-DEMOTE half): 120-ExoRightSizing (Priority
-        # 120, runs first) targets the SAME Exchange Online Plan 1 this scenario's unblocked
-        # branch targets, and the two gates are EXACT COMPLEMENTS -- 120 requires
-        # (size < 46080 MB) -and (-not IsLitigationHold) -and (-not AutoExpandingArchive),
-        # while this file's $plan1Blocked is the negation of precisely those three. So
-        # whenever 120 books, this scenario is on its unblocked branch quoting the same
-        # target, and on a standalone Plan 2 seat the two figures are BYTE-IDENTICAL:
-        # measured EUR 40.80 each, EUR 81.60 booked against an EUR 82.80 licence.
+        # 120, runs first) normally targets the SAME Exchange Online Plan 1 this scenario's
+        # unblocked branch targets. Archive capacity can now make the targets diverge: 120 may
+        # preserve a surviving EOA beside Plan 1 while this whole-stack route removes it.
+        # The factual metadata check below handles that narrow case; ordinary measured-native
+        # seats still share Plan 1, and on a standalone Plan 2 seat the two figures are
+        # byte-identical EUR 40.80 amounts before this residual guard.
         #
         # NOT a return-null, unlike the tags above: the two cards are complementary in
         # CONTENT, not alternatives. 120 owns the mailbox-size/quota argument; this one owns
@@ -70,6 +69,21 @@
         # confidence move -- the 232:154-164 (BF-016) idiom, same as 145 <-> 195.
         $lsaExoRightsizeClaimed = $priorResults.ContainsKey('EXO_RIGHTSIZE') -and
             (@($priorResults['EXO_RIGHTSIZE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
+        # A positive 120 may preserve a held EOA beside its new Plan 1. When that component
+        # is load-bearing for archive fit, 130's whole-stack removal does not describe the
+        # same target and cannot safely treat 120's amount as a simple Plan-1 residual.
+        $lsaArchiveTargetDiverges = $false
+        if ($lsaExoRightsizeClaimed) {
+            foreach ($rightsizeRec130 in @($priorResults['EXO_RIGHTSIZE'] | Where-Object { $_.Savings -gt 0 })) {
+                if ($rightsizeRec130.Metadata -and
+                    $rightsizeRec130.Metadata.ContainsKey('ArchiveCapacityBasis') -and
+                    $rightsizeRec130.Metadata['ArchiveCapacityBasis'] -eq 'RetainedEoa' -and
+                    $rightsizeRec130.Metadata.ContainsKey('ExchangeTargetSkus') -and
+                    ([string[]]$rightsizeRec130.Metadata['ExchangeTargetSkus']) -contains 'EXCHANGEARCHIVE_ADDON') {
+                    $lsaArchiveTargetDiverges = $true; break
+                }
+            }
+        }
 
         if ($ctx.EmailTotal -eq 0) { return $null }
         if (-not $ctx.EmailApp) { return $null }
@@ -108,19 +122,23 @@
         # either as a downgrade target with no hold/archive/size check risked a compliance
         # regression or data loss. Plan 1's "no longer fits" threshold (46080 MB/45 GB)
         # matches 120-ExoRightSizing's threshold for the SAME target SKU (EXCHANGESTANDARD).
-        # Self-review correction: only an AUTO-EXPANDING archive hard-blocks Plan 1, mirroring
-        # 120's own distinction exactly (120's hard gate is `-not $ctx.AutoExpandingArchive`)
-        # -- Plan 1 natively supports a BOUNDED archive up to its own ceiling, so a
-        # present-but-bounded archive only demotes confidence with a verify-size caveat, it
-        # does not reroute to the pricier Plan 2. Kiosk gates mirror 205-ExchangeKiosk's exact
+        # A bounded archive is native-fit only when its retained measurement is strictly below
+        # 50 GB. Exact or above routes to Plan 2; an unmeasured active archive keeps the current
+        # stack unless another existing blocker already establishes the Plan 2 route. Kiosk
+        # gates mirror 205-ExchangeKiosk's exact
         # 3 guards (hold, ANY archive -- Kiosk supports none at all, bounded or not -- and
         # 1843 MB/90% of its 2 GB cap).
-        $hasAnyArchive = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active')
+        $archiveReading130 = Get-ArchiveSizeReading -Ctx $ctx
+        # A retained valid reading is selected-mailbox evidence even if a stale presence flag
+        # or a later stage-wide failure says otherwise.
+        $hasAnyArchive = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active' -or $archiveReading130.Measured)
         $hasUnboundedArchive = [bool]$ctx.AutoExpandingArchive
         $mbSize = $ctx.MailboxSizeMB
         $sizeUnknown = ($null -eq $mbSize)
         $plan1TooSmall = (-not $sizeUnknown -and $mbSize -ge 46080)
-        $plan1Blocked = ($ctx.IsLitigationHold -or $hasUnboundedArchive -or $plan1TooSmall)
+        $archiveNeedsExpanded130 = ($hasAnyArchive -and $archiveReading130.Measured -and $archiveReading130.Mb -ge 51200)
+        $existingPlan2Route130 = ($ctx.IsLitigationHold -or $hasUnboundedArchive -or $plan1TooSmall)
+        $plan1Blocked = ($existingPlan2Route130 -or $archiveNeedsExpanded130)
 
         # RC2 (finding #43 twin): IsLitigationHold, AutoExpandingArchive, and the ArchiveStatus
         # half of $hasAnyArchive are EXO-sourced and silently read "clear" on a -SkipEXO run --
@@ -148,6 +166,8 @@
         # EmailTotal no longer proves a CURRENT cloud mailbox). The reachable value of this
         # branch today is that the genuinely-unmeasured hedge path below stays correct.
         $holdAnswered130 = Test-HoldQuestionAnswered -Ctx $ctx
+        $archiveQuestionOpen130 = $hasAnyArchive -and -not $holdAnswered130
+        $archiveCapacityUnknown130 = ($archiveQuestionOpen130 -and $archiveReading130.Unmeasured -and -not $existingPlan2Route130)
 
         # SIG-13 evidence list (signal sweep 2026-08-28), hoisted above the target branches
         # because escalation ruling 5 (owner, 2026-08-29) makes it MONEY-BEARING: the only
@@ -193,6 +213,14 @@
             $blockers = [System.Collections.Generic.List[string]]::new()
             if ($ctx.IsLitigationHold) { [void]$blockers.Add("the mailbox is on litigation hold") }
             if ($hasUnboundedArchive) { [void]$blockers.Add("an auto-expanding archive is active (Plan 1's archive is bounded, not auto-expanding)") }
+            if ($archiveNeedsExpanded130 -and -not $holdAnswered130) {
+                if ($archiveReading130.Mb -eq 51200) {
+                    [void]$blockers.Add("the measured archive is 50 GB and does not meet the under-50-GB Plan 1 downgrade gate")
+                } else {
+                    $archiveBlockerDisplay130 = if ([math]::Abs($archiveReading130.Mb - 51200) -lt 1024) { "$([math]::Round($archiveReading130.Mb, 0)) MB" } else { "$([math]::Round($archiveReading130.Mb / 1024, 1)) GB" }
+                    [void]$blockers.Add("the measured archive ($archiveBlockerDisplay130) does not fit the under-50-GB Plan 1 downgrade gate")
+                }
+            }
             if ($plan1TooSmall) {
                 $sizeVerb = if ($mbSize -ge 51200) { "exceeds" } else { "approaches" }
                 [void]$blockers.Add("the mailbox ($([math]::Round($mbSize / 1024, 1)) GB) $sizeVerb Exchange Plan 1's 50 GB quota")
@@ -206,7 +234,11 @@
             $savingsNote = if (-not $targetPriceKnown) {
                 " Exchange Plan 2's price is not in the current price list, so a savings figure cannot be calculated. Review the Plan 2 price before quantifying this opportunity."
             } elseif ($lsaSavings -gt 0) {
-                if ($lsaActivityContradicts) { " Moving to Exchange Plan 2 would otherwise save about $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr -- shown for comparison only and not booked here: the non-email activity named below contradicts the Exchange-only premise." } else { " Potential savings: $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr." }
+                if ($lsaActivityContradicts) {
+                    " Moving to Exchange Plan 2 would otherwise save about $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr -- shown for comparison only and not booked here: the non-email activity named below contradicts the Exchange-only premise."
+                } elseif ($lsaArchiveTargetDiverges) {
+                    " The $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr whole-stack difference is shown for comparison only; no savings are booked because this target differs from the separate archive-preserving right-sizing target."
+                } else { " Potential savings: $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr." }
             } else { " No savings available at this tier -- Exchange Plan 2 costs at or above the current license." }
             $targetName130 = if ($targetPriceKnown) { "Exchange Plan 2 ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo)" } else { 'Exchange Plan 2' }
             $targetNote = "Exchange Plan 1 is not a fit here because $($blockers -join '; '); $targetName130 may be a better fit instead.$savingsNote"
@@ -223,9 +255,11 @@
             # either one beside Get-NoCloudMailboxHoldNote's "no ... cloud archive applies to
             # it" would self-contradict it. Suppressed unconditionally on determination,
             # regardless of what $hasAnyArchive/$sizeUnknown themselves say.
-            $archiveQuestionOpen130 = $hasAnyArchive -and -not $holdAnswered130
             $sizeQuestionOpen130 = $sizeUnknown -and -not $holdAnswered130
-            $archiveCaveat = if ($archiveQuestionOpen130) { " An archive mailbox is provisioned -- verify the total archive size fits Plan 1's 50 GB ceiling before downgrading (content above the ceiling is at risk of loss)." } else { "" }
+            $archiveCaveat = if ($archiveQuestionOpen130 -and $archiveReading130.Measured) {
+                $archiveDisplay130 = if ([math]::Abs($archiveReading130.Mb - 51200) -lt 1024) { "$([math]::Round($archiveReading130.Mb, 0)) MB" } elseif ($archiveReading130.Mb -ge 1024) { "$([math]::Round($archiveReading130.Mb / 1024, 1)) GB" } else { "$([math]::Round($archiveReading130.Mb, 0)) MB" }
+                " The active archive is measured at $archiveDisplay130, within the under-50-GB Plan 1 downgrade gate."
+            } else { "" }
             $sizeCaveat = if ($sizeQuestionOpen130) { " Mailbox size could not be verified -- confirm it fits within Exchange Plan 1's 50 GB quota before downgrading." } else { "" }
             # RC2 (finding #43 twin): unlike $sizeCaveat/$archiveCaveat (verify-but-keep-money
             # cases), an unverified EXO connection means hold/auto-expanding-archive state is
@@ -235,7 +269,14 @@
             # that unmeasured population -- it takes the confident branch below and books the
             # same savings the verified path would, via Get-NoCloudMailboxHoldNote instead of
             # the empty-string clause a genuinely verified account gets.
-            if (-not $exo1PriceKnown130) {
+            if ($archiveCapacityUnknown130) {
+                $conditionalPlan1Price130 = if ($exo1PriceKnown130) { " ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo)" } else { '' }
+                $conditionalDelta130 = if ($exo1PriceKnown130 -and $lsaSavings -gt 0) { " If a retained measurement later proves the archive is below that gate, Plan 1$conditionalPlan1Price130 would be about $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr cheaper, shown for comparison only." } else { '' }
+                $missingPlan1Price130 = if (-not $exo1PriceKnown130) { " The Plan 1 target price is not in the current price list, so the conditional comparison cannot be quantified." } else { '' }
+                $targetNote = "The active archive size was not measured, so native Plan 1 capacity is not established; retain the current licensing stack pending verification.$conditionalDelta130$missingPlan1Price130"
+                $lsaSavings = 0
+                $lsaConfidence = 'Review'
+            } elseif (-not $exo1PriceKnown130) {
                 $exoCaveat = if (-not $exoDataVerified130 -and -not $holdAnswered130) {
                     " Litigation hold and auto-expanding archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading."
                 } elseif ($holdAnswered130) { Get-NoCloudMailboxHoldNote } else { "" }
@@ -256,16 +297,18 @@
                     if ($lsaActivityContradicts) { " Moving to Exchange Plan 1 would otherwise save about $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr -- shown for comparison only and not booked here: the non-email activity named below contradicts the Exchange-only premise." } else { " Potential savings: $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr." }
                 } else { "" }
             }
-            $targetNote = if ($exo1PriceKnown130) {
-                "Exchange Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo)$kioskAlt may be a better fit.$savingsNote$archiveCaveat$sizeCaveat$exoCaveat"
-            } else {
-                "Exchange Plan 1$kioskAlt may be a better fit.$savingsNote$archiveCaveat$sizeCaveat$exoCaveat"
+            if (-not $archiveCapacityUnknown130) {
+                $targetNote = if ($exo1PriceKnown130) {
+                    "Exchange Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo)$kioskAlt may be a better fit.$savingsNote$archiveCaveat$sizeCaveat$exoCaveat"
+                } else {
+                    "Exchange Plan 1$kioskAlt may be a better fit.$savingsNote$archiveCaveat$sizeCaveat$exoCaveat"
+                }
             }
             # Task 6 (check 3): an inapplicable question must not demote Confidence either --
             # $archiveQuestionOpen130/$sizeQuestionOpen130 already read false once determined,
             # and the EXO-unverified leg only applies to the genuinely unmeasured population.
-            if ($exo1PriceKnown130) {
-                $lsaConfidence = if ($sizeQuestionOpen130 -or $archiveQuestionOpen130 -or -not ($exoDataVerified130 -or $holdAnswered130)) { 'Review' } else { 'Medium' }
+            if ($exo1PriceKnown130 -and -not $archiveCapacityUnknown130) {
+                $lsaConfidence = if ($sizeQuestionOpen130 -or $archiveCapacityUnknown130 -or -not ($exoDataVerified130 -or $holdAnswered130)) { 'Review' } else { 'Medium' }
             }
         }
 
@@ -357,7 +400,11 @@
         # the prior-claim fact visible with a clause that stays true on that path (120's
         # own card on the same row states its booked Plan 1 move, but cannot state the
         # overlap with THIS card's comparison figure -- only this side knows both).
-        if ($lsaExoRightsizeClaimed -and -not $lsaActivityContradicts) {
+        if ($lsaExoRightsizeClaimed -and $lsaArchiveTargetDiverges -and -not $lsaActivityContradicts) {
+            $rec.Savings = 0
+            $rec.Confidence = 'Review'
+            $rec.Text += " A separate Exchange right-sizing assessment preserves the enabled Exchange Online Archiving add-on beside Plan 1. This whole-stack alternative removes that provider and does not establish the same retained archive coverage or the same target, so no additional savings are booked here; this assessment still records the legacy-protocol exposure."
+        } elseif ($lsaExoRightsizeClaimed -and -not $lsaActivityContradicts) {
             # RESIDUAL, not a flat zero (cubic PR #165). $lsaSavings compares the account's
             # WHOLE stack against the single Exchange target, while 120 books only the Plan 2
             # -> Plan 1 delta. On a standalone Plan 2 seat the two are the same number and the
