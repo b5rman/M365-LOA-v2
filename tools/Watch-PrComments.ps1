@@ -68,9 +68,10 @@ if (-not $Repo) {
 # GitHub `since` parameter expects.
 $since = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
 
-# Ids already reported. The watermark is deliberately rewound a few seconds each sweep (see
-# below), so the same comment can be fetched twice; this makes the overlap invisible. Bounded so
-# a long-lived watch cannot grow without limit -- 2000 ids is far more than any overlap needs.
+# Comment versions already reported, keyed id@updated_at. The watermark is deliberately rewound a
+# few seconds each sweep (see below), so the same comment can be fetched twice; this makes the
+# overlap invisible WITHOUT hiding an edit, which gets a new key. Bounded so a long-lived watch
+# cannot grow without limit -- 2000 entries is far more than any overlap needs.
 $seen = [System.Collections.Generic.HashSet[string]]::new()
 Write-Host "Watching $Repo for PR comments without '$SelfMarker' (from $since, every ${IntervalSeconds}s)"
 
@@ -125,8 +126,13 @@ while ($true) {
             $firstLine = (($body -split "`n") | Select-Object -First 1)
             if ($firstLine -like "*$SelfMarker*") { continue }   # our own; -like so the marker needs no regex escaping
 
-            # Overlapping windows re-present comments already reported; suppress by id.
-            if (-not $seen.Add([string]$c.id)) { continue }
+            # SUPPRESS BY ID *PLUS VERSION*, never by id alone. The overlap above re-presents
+            # comments already reported, and an id-only key would silence them correctly -- but it
+            # would also silence an EDIT forever, contradicting this file's own contract that an
+            # edited reply is still something to read (the server filters on updated_at precisely
+            # so edits resurface). Keying on updated_at as well means an unchanged comment seen
+            # twice is suppressed, while a changed one is delivered exactly once per version.
+            if (-not $seen.Add("$($c.id)@$($c.updated_at)")) { continue }
             $author = if ($c.user -and $c.user.login) { $c.user.login } else { 'unknown' }
             $snippet = ($body -replace '\s+', ' ').Trim()
             if ($snippet.Length -gt 160) { $snippet = $snippet.Substring(0, 160) + '...' }
