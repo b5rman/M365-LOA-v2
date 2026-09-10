@@ -13,8 +13,8 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 34,744 seats
-# (86 shapes x 101 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the three
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 35,552 seats
+# (88 shapes x 101 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the three
 # nonGuestSharedMbx* shapes, six add-on stacks, two unpriced-suite stacks, the priced Teams
 # Phone twin and the mixed priced/unpriced premium stack; 2026-09-07 added the two
 # P2-bundling-suite + standalone P2 + Governance stacks, the seven guest MAILBOX-FACT
@@ -30,7 +30,8 @@
 # Exchange report rows and client-use shapes, including POP-only accounts, plus the three
 # Exchange stack pairings needed to exercise legacy-protocol and bundle ownership; 2026-09-09
 # added measured guest archive sizes at zero, below, exactly at and above the strict 50 GB
-# native-archive boundary. Every seat is
+# native-archive boundary; 2026-09-10 added the member native- and expanded-entitlement
+# archive-warning threshold shapes. Every seat is
 # synthetic and lives at contoso.com. Extend it by adding a trait, a shape or a stack, and
 # update the total above; nothing here is read by the audit itself.
 #
