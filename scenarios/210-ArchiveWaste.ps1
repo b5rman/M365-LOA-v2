@@ -150,6 +150,12 @@
         if ($hasExoPlan2) {
             $exoRightsizeClaimed210 = $priorResults.ContainsKey('EXO_RIGHTSIZE') -and
                 (@($priorResults['EXO_RIGHTSIZE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
+            $priorClaimed210 = Get-PriorClaimedSkus -PriorResults $priorResults
+            $retained210 = @($ctx.SkuList | Where-Object { $_ -ine $eoaSku -and $_ -notin $priorClaimed210 })
+            $retainedEntitlement210 = Get-RetainedArchiveEntitlement -Ctx $ctx -Tenant $tenant -RetainedSkus $retained210
+            # Component facts remain valid when an unrelated retained SKU leaves the aggregate
+            # entitlement state Unknown. The archive component itself is the proof needed here.
+            $retainedExpanded210 = $retainedEntitlement210.HasExpandedArchive
             $eoaCost = Get-SkuMonthlyPrice $eoaSku
             $eoaAnnual = [math]::Round($eoaCost * 12, 2)
             $rec = [Recommendation]::new()
@@ -158,7 +164,7 @@
             # conditional prose so the card never advertises an amount its Savings column
             # does not carry (cubic + Optibot, PR #168). Both forms end unpunctuated on
             # purpose -- see the leading-period note below.
-            $eoaFigure210 = if ($exoRightsizeClaimed210) {
+            $eoaFigure210 = if ($exoRightsizeClaimed210 -or -not $retainedExpanded210) {
                 "Removing the add-on would otherwise save about $([char]0x20AC)$($eoaAnnual.ToString('N2'))/yr"
             } else {
                 "Potential annual savings: $([char]0x20AC)$($eoaAnnual.ToString('N2'))"
@@ -174,14 +180,16 @@
                 # (?<=[.!?])\s+(?=[A-Z0-9]) -- glues this disclosure onto the figure as one
                 # run-on bullet (the PR #107 class).
                 $rec.Text += ". A separate assessment of this mailbox proposes moving it from Exchange Online Plan 2 down to Plan 1, and Plan 1 carries no native auto-expanding archive -- the very entitlement that makes this add-on look redundant. The amount above is shown for comparison only and is not booked here while that downgrade is on the table. Consider reviewing the two cards together and deciding which license is to carry the archive."
+            } elseif (-not $retainedExpanded210) {
+                $rec.Text += ". The retained enabled archive entitlement could not be verified after excluding this add-on, so the amount above is shown for comparison only and is not booked. Confirm the surviving archive provider before treating this as reclaimable."
             }
             # Confidence follows Savings for the reason 195 records at its own BIZ_DOWNGRADE
             # fork: this repo normally treats Confidence as EVIDENCE STRENGTH, and a note that
             # merely adds context must not demote -- but here the finding's own APPLICABILITY
             # becomes conditional on which of two routes the customer takes, and a High chip
             # beside a EUR 0 figure reads as the card disagreeing with itself.
-            $rec.Savings = if ($exoRightsizeClaimed210) { 0 } else { $eoaAnnual }
-            $rec.Confidence = if ($exoRightsizeClaimed210) { 'Review' } else { 'High' }
+            $rec.Savings = if ($exoRightsizeClaimed210 -or -not $retainedExpanded210) { 0 } else { $eoaAnnual }
+            $rec.Confidence = if ($exoRightsizeClaimed210 -or -not $retainedExpanded210) { 'Review' } else { 'High' }
             $rec.Metadata = if ($rec.Savings -gt 0) { @{ FlaggedSkus = [string[]]@($eoaSku) } } else { @{} }
             $rec.Tier = 2
             $results.Add($rec)
@@ -213,6 +221,15 @@
             # this branch was reached.
             $archiveProvisioned210 = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active')
             $archiveReading210 = Get-ArchiveSizeReading -Ctx $ctx
+            # A null reading proves nothing on its own. Build-UserContext omits ArchiveSize
+            # only after both archive-state sweeps and Graph/EXO evidence have established
+            # absence. Hand-built callers must supply that same explicit negative contract.
+            $missingSources210 = $ctx.PSObject.Properties['MissingDataSources'].Value
+            $absenceProven210 = $archiveReading210.Unmeasured -and
+                $null -ne $missingSources210 -and -not (@($missingSources210) -contains 'ArchiveSize') -and
+                "$($ctx.MailboxHasArchive)".Trim() -in @('False','No') -and
+                "$($ctx.ArchiveStatus)".Trim() -ieq 'None' -and
+                -not $ctx.HasArchiveMailbox -and -not $ctx.AutoExpandingArchive
             $emptyProvisioned210 = $eoaSku -ieq 'EXCHANGEARCHIVE_ADDON' -and
                 $archiveProvisioned210 -and $archiveReading210.Measured -and
                 $archiveReading210.Mb -eq 0 -and -not $ctx.AutoExpandingArchive
@@ -221,10 +238,12 @@
                 $retained210 = @($ctx.SkuList | Where-Object { $_ -ine $eoaSku })
                 $emptyEntitlement210 = Get-RetainedArchiveEntitlement -Ctx $ctx -Tenant $tenant -RetainedSkus $retained210
             }
-            $emptyArchiveEligible210 = $emptyProvisioned210 -and $emptyEntitlement210.Verified -and
-                $emptyEntitlement210.HasPlan1 -and $emptyEntitlement210.State -in @('Native50','Expanded')
+            # After excluding the candidate add-on, an independently enabled Plan 1 component
+            # supplies the bounded native archive entitlement for a measured-empty archive.
+            # Do not let an unrelated unknown retained SKU erase that direct component proof.
+            $emptyArchiveEligible210 = $emptyProvisioned210 -and $emptyEntitlement210.HasPlan1
             if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 25600 -and
-                (-not $archiveProvisioned210 -or $emptyArchiveEligible210)) {
+                ($absenceProven210 -or $emptyArchiveEligible210)) {
                 $eoaPriceKnown210 = $tenant -and $tenant.SkuData -and $tenant.SkuData.MonthlyPrices -and
                     $tenant.SkuData.MonthlyPrices.ContainsKey($eoaSku)
                 $eoaCost = if ($eoaPriceKnown210) { [math]::Round((Get-SkuMonthlyPrice $eoaSku) * 12, 2) } else { [decimal]0 }
@@ -270,6 +289,9 @@
                 $exoVerified = Test-ExoDataVerified -Tenant $tenant -Ctx $ctx
                 if ($emptyArchiveEligible210 -and -not $eoaPriceKnown210) {
                     $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and $archiveFact210. The held Archiving add-on price is not in the current price list, so no savings figure can be calculated. Confirm the retained archive entitlement and hold status before treating this as reclaimable."
+                    $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
+                } elseif ($emptyArchiveEligible210 -and $eoaCost -le 0) {
+                    $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and $archiveFact210. The held add-on has a known zero price in the current price list, so this is an informational observation and no financial saving is claimed. Confirm the retained archive entitlement and hold status before changing the license."
                     $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
                 } elseif (-not $exoVerified) {
                     $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and $archiveFact210. Exchange Online mailbox data is not available for this account, so litigation or in-place hold status could not be verified -- if no hold applies, removing the add-on would free approximately $([char]0x20AC)$($eoaCost.ToString('N2'))/yr. Confirm hold status before treating this as reclaimable."

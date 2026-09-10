@@ -476,3 +476,56 @@ Describe 'Issue 277 measured-empty evidence boundaries' {
         } finally { $prices['EXCHANGEARCHIVE_ADDON'] = $saved }
     }
 }
+
+Describe 'Issue 277 retained-proof and true-absence boundaries' {
+    It 'keeps existing redundancy only with an independently enabled retained expanded provider' {
+        $positive = New-AecCtx -Skus @('EXCHANGEENTERPRISE','EXCHANGEARCHIVE') -Archive -ArchiveSizeMB ([decimal]100)
+        $positiveRec = Get-AecRec $script:aec210 $positive (New-AecTenant)
+        $positiveRec.Savings | Should -Be ([decimal]31.20)
+        $positiveRec.Metadata.FlaggedSkus | Should -Contain 'EXCHANGEARCHIVE'
+
+        $disabled = New-AecCtx -Skus @('EXCHANGEENTERPRISE','EXCHANGEARCHIVE') -Archive -ArchiveSizeMB ([decimal]100) -Disabled @('EXCHANGE_ARCHIVE')
+        $review = Get-AecRec $script:aec210 $disabled (New-AecTenant -Disabled @('EXCHANGE_ARCHIVE'))
+        $review.Savings | Should -Be 0; $review.Confidence | Should -BeExactly 'Review'
+        $review.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        $review.Text | Should -Match 'could not be verified'
+    }
+
+    It 'distinguishes a production-shaped confirmed absence from an unmeasured or stale-zero archive' {
+        $absent = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
+        $absent.MailboxHasArchive = 'False'; $absent.MissingDataSources = @()
+        $absenceRec = Get-AecRec $script:aec210 $absent (New-AecTenant)
+        $absenceRec.Savings | Should -Be ([decimal]31.20)
+
+        $unmeasured = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
+        $unmeasured.MailboxHasArchive = 'False'; $unmeasured.MissingDataSources = @('ArchiveSize')
+        (Get-AecRec $script:aec210 $unmeasured (New-AecTenant)) | Should -BeNullOrEmpty
+
+        $staleZero = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -ArchiveSizeMB ([decimal]0)
+        $staleZero.MailboxHasArchive = 'False'; $staleZero.MissingDataSources = @()
+        (Get-AecRec $script:aec210 $staleZero (New-AecTenant)) | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Issue 277 component proof remains usable under aggregate unknown' {
+    It 'keeps a directly proved Plan 1 component for the measured-empty modern route' {
+        $ctx = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON','SPE_F1') -Archive -ArchiveSizeMB ([decimal]0)
+        $entitlement = Get-RetainedArchiveEntitlement -Ctx $ctx -Tenant (New-AecTenant) -RetainedSkus @('EXCHANGESTANDARD','SPE_F1')
+        $entitlement.State | Should -BeExactly 'Unknown'
+        $entitlement.HasPlan1 | Should -BeTrue
+        $rec = Get-AecRec $script:aec210 $ctx (New-AecTenant)
+        $rec.Savings | Should -Be ([decimal]31.20)
+    }
+
+    It 'keeps an authored-zero held add-on distinct from a missing price and never claims financial savings' {
+        $prices = $script:aecSkuData.MonthlyPrices; $saved = $prices['EXCHANGEARCHIVE_ADDON']
+        try {
+            $prices['EXCHANGEARCHIVE_ADDON'] = [decimal]0
+            $rec = Get-AecRec $script:aec210 (New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB ([decimal]0)) (New-AecTenant)
+            $rec.Savings | Should -Be 0; $rec.Confidence | Should -BeExactly 'Review'
+            $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            $rec.Text | Should -Match 'known zero price'
+            $rec.Text | Should -Not -Match 'Annual savings:'
+        } finally { $prices['EXCHANGEARCHIVE_ADDON'] = $saved }
+    }
+}
