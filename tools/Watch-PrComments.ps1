@@ -72,8 +72,16 @@ while ($true) {
         # permanently silent the moment a thread was merged -- which is exactly when a
         # counterpart is most likely to reply about what landed. Watch anything touched
         # recently instead, whatever its state.
+        #
+        # AND ONLY THE ONES THAT MOVED. A pull request whose updatedAt has not advanced since the
+        # last sweep cannot have gained a comment, so fetching its comment list is a wasted call.
+        # This matters: the lookback window here holds 50 pull requests, so polling every one of
+        # them each minute cost 51 requests a poll -- roughly 3,060 an hour against GitHub's
+        # 5,000/hour authenticated limit, 61% of the budget burned permanently and contending
+        # with this session's own gh calls. Filtering on updatedAt makes the steady state ONE
+        # request per poll, with extra calls only when something actually changed.
         $cutoff = [DateTime]::UtcNow.AddDays(-$LookbackDays).ToString('yyyy-MM-ddTHH:mm:ssZ')
-        $open = @(gh pr list --repo $Repo --state all --limit 50 --json number,updatedAt --jq "[.[] | select(.updatedAt > \"$cutoff\") | .number] | .[]" 2>$null)
+        $open = @(gh pr list --repo $Repo --state all --limit 50 --json number,updatedAt --jq "[.[] | select(.updatedAt > \"$cutoff\" and .updatedAt > \"$since\") | .number] | .[]" 2>$null)
     } catch {
         $open = @()
     }
