@@ -8,6 +8,7 @@ BeforeAll {
     $script:fkaScenarios = Import-Scenarios -Path "$PSScriptRoot\..\scenarios"
     $script:fka070 = $script:fkaScenarios | Where-Object { $_._SourceFile -like '*070-DuplicateDetection.ps1' }
     $script:fka080 = $script:fkaScenarios | Where-Object { $_._SourceFile -like '*080-FrontlinePipeline.ps1' }
+    $script:fka130 = $script:fkaScenarios | Where-Object { $_._SourceFile -like '*130-LegacyServiceAccount.ps1' }
     $script:fka205 = $script:fkaScenarios | Where-Object { $_._SourceFile -like '*205-ExchangeKiosk.ps1' }
     $script:fka210 = $script:fkaScenarios | Where-Object { $_._SourceFile -like '*210-ArchiveWaste.ps1' }
     $script:fka278 = $script:fkaScenarios | Where-Object { $_._SourceFile -like '*278-BundleOpportunity.ps1' }
@@ -499,6 +500,44 @@ Describe 'Issue 278 Exchange Kiosk archive target and downstream ownership' {
         $claimed | Should -Contain 'EXCHANGEARCHIVE_ADDON'
         $claimed | Should -Contain 'EXCHANGESTANDARD'
         @($all | Where-Object Tag -eq 'EXO_KIOSK').Count | Should -Be 0 -Because 'the real producer owns Plan 1 as well as EOA; there is no EOA-only continuation to price'
+    }
+
+    It 'defers Kiosk when a positive legacy-service whole-stack route already removes Plan 1 and EOA' {
+        foreach ($case in @(
+            @{ Skus=@('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON'); Mb=[decimal]0; Expected=[decimal]31.20 },
+            @{ Skus=@('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON'); Mb=[decimal]100; Expected=[decimal]31.20 },
+            @{ Skus=@('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON','AAD_PREMIUM'); Mb=[decimal]51200; Expected=[decimal]67.32 }
+        )) {
+            $ctx = New-Fka205Ctx -Skus $case.Skus -ArchiveSizeMB $case.Mb
+            $ctx.EmailApp = [PSCustomObject]@{ 'POP3 App'='True'; 'IMAP4 App'=$false; 'SMTP App'=$false }
+            $ctx.EmailClientsStr = 'POP3'
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $all = @(Invoke-Scenarios -Scenarios @($script:fka070,$script:fka130,$script:fka205,$script:fka210,$script:fka278) `
+                -Context $ctx -TenantContext (New-Fka205Tenant))
+            $legacy = @($all | Where-Object Tag -eq 'LEGACY_SERVICE')[0]
+            $legacy.Savings | Should -Be $case.Expected
+            $legacy.Metadata.WholeStackRemovedSkus | Should -Contain 'EXCHANGESTANDARD'
+            $legacy.Metadata.WholeStackRemovedSkus | Should -Contain 'EXCHANGEARCHIVE_ADDON'
+            @($all | Where-Object Tag -eq 'EXO_KIOSK').Count | Should -Be 0
+            (@($all | Measure-Object Savings -Sum).Sum) | Should -Be $case.Expected
+        }
+    }
+
+    It 'releases Kiosk when the legacy-service route is Review-only and owns no source SKU' {
+        foreach ($mb in @([decimal]51200, $null)) {
+            $ctx = New-Fka205Ctx -ArchiveSizeMB $mb
+            $ctx.EmailApp = [PSCustomObject]@{ 'POP3 App'='True'; 'IMAP4 App'=$false; 'SMTP App'=$false }
+            $ctx.EmailClientsStr = 'POP3'
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $all = @(Invoke-Scenarios -Scenarios @($script:fka070,$script:fka130,$script:fka205,$script:fka210,$script:fka278) `
+                -Context $ctx -TenantContext (New-Fka205Tenant))
+            $legacy = @($all | Where-Object Tag -eq 'LEGACY_SERVICE')[0]
+            $legacy.Savings | Should -Be 0
+            $legacy.Metadata.ContainsKey('WholeStackRemovedSkus') | Should -BeFalse
+            $kiosk = @($all | Where-Object Tag -eq 'EXO_KIOSK')[0]
+            $kiosk.Savings | Should -Be ([decimal]21.24)
+            $kiosk.Metadata.RequiredArchiveSkus | Should -Be @('EXCHANGEARCHIVE_ADDON')
+        }
     }
 
     It 'does not assert OWA-only usage on a non-positive archive bundle when client evidence is unavailable' {

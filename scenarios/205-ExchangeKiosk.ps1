@@ -56,6 +56,16 @@
         # consolidation onto the single source of truth.
         if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE','DUPLICATE_REVIEW') -Sku 'EXCHANGESTANDARD') { return $null }
 
+        # 130 publishes the complete source stack it removes when its legacy-protocol route
+        # books money. That route and this Kiosk swap are alternative targets for the same
+        # Plan 1; the add-on it removes also cannot be described here as retained coverage.
+        if ($priorResults.ContainsKey('LEGACY_SERVICE')) {
+            foreach ($legacyRec205 in @($priorResults['LEGACY_SERVICE'] | Where-Object { $_.Savings -gt 0 })) {
+                if ($legacyRec205.Metadata -and $legacyRec205.Metadata.ContainsKey('WholeStackRemovedSkus') -and
+                    ([string[]]$legacyRec205.Metadata['WholeStackRemovedSkus']) -contains 'EXCHANGESTANDARD') { return $null }
+            }
+        }
+
         # A Kiosk downgrade is for a mailbox whose owner reads mail in the BROWSER. A
         # mailbox with no measured email at all is not "OWA-only usage", it is no usage --
         # and 275-StandaloneExoShelfware owns that seat, recommending the plan be removed
@@ -211,7 +221,7 @@
         } else { '' }
         $archiveTarget205 = if ($archiveProtectionRequired205) {
             if ($retainedEoa205) {
-                "Keep the assigned Exchange Online Archiving add-on and replace Plan 1 with Exchange Kiosk"
+                "Exchange Kiosk with the assigned Exchange Online Archiving add-on retained"
             } else {
                 "Exchange Kiosk paired with Exchange Online Archiving"
             }
@@ -280,8 +290,6 @@
         # wording would contradict it. Every other demoting path genuinely could not read it.
         $archiveSuppl205 = if ($archiveProtectionRequired205) {
             " The proposed target includes Exchange Online Archiving, but confirm the mailbox hold state before switching plans."
-        } elseif ($ctx.HasCrossPremisesArchive -and (Test-NoCloudMailbox -Ctx $ctx)) {
-            " Exchange Online Kiosk supports neither holds nor archives, so confirm that archive can be released before switching plans."
         } else {
             " Archive status also could not be verified this run. The action considered here is a plan downgrade rather than a license removal, but Exchange Online Kiosk supports neither holds nor archives, so confirm both before switching plans."
         }
