@@ -42530,7 +42530,7 @@ Describe 'BF-086 -- 205 Option-A pin (a determined on-premises mailbox still boo
         $rec.Text | Should -Match 'Savings: '
     }
 
-    It 'A cross-premises archive DOES zero it -- Exchange Kiosk has no archive at all' {
+    It 'A cross-premises archive stays Review/zero when a new Kiosk plus EOA bundle is non-positive' {
         $ctx = New-D1Kiosk205Ctx
         $ctx.MailboxLocation = 'OnPremises'
         $ctx.HasCrossPremisesArchive = $true
@@ -42551,7 +42551,7 @@ Describe 'BF-086 -- 205 Option-A pin (a determined on-premises mailbox still boo
         # wording cannot satisfy it by accident.
         $rec.Text | Should -Match 'licensed, cloud-resident Exchange Online archive is provisioned'
         $rec.Text | Should -Not -Match 'Archive status also could not be verified'
-        $rec.Text | Should -Match 'confirm that archive can be released before switching plans'
+        $rec.Text | Should -Match 'proposed target includes Exchange Online Archiving'
     }
 
     It 'The supplemental sentence names the action this card actually proposes' {
@@ -51175,7 +51175,7 @@ Describe 'BF-167 -- 080-FrontlinePipeline rescue netting reads the entitlement, 
         $rec.Tag | Should -Be 'FRONTLINE_RESCUE'
         $expected = [math]::Round(((Get-SkuMonthlyPrice 'ENTERPRISEPACK') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2)
         $rec.Savings | Should -Be $expected
-        $rec.Text | Should -Not -Match 'compliance add-ons'
+        $rec.Text | Should -Not -Match 'Required identity/security add-ons'
     }
 
     It 'RELEASE (disabled plan): an admin-DISABLED ATP_ENTERPRISE means the seat loses no MDO, so the rescue delta is not netted' {
@@ -51185,7 +51185,7 @@ Describe 'BF-167 -- 080-FrontlinePipeline rescue netting reads the entitlement, 
         $rec.Tag | Should -Be 'FRONTLINE_RESCUE'
         $expected = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2)
         $rec.Savings | Should -Be $expected
-        $rec.Text | Should -Not -Match 'compliance add-ons'
+        $rec.Text | Should -Not -Match 'Required identity/security add-ons'
     }
 
     It 'RELEASE (CA survivor): a co-held EMS keeps Entra ID P1 after the E3 -> E1 rescue, so the CA leg is not netted' {
@@ -51195,7 +51195,7 @@ Describe 'BF-167 -- 080-FrontlinePipeline rescue netting reads the entitlement, 
         $rec.Tag | Should -Be 'FRONTLINE_RESCUE'
         $expected = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2)
         $rec.Savings | Should -Be $expected
-        $rec.Text | Should -Not -Match 'compliance add-ons'
+        $rec.Text | Should -Not -Match 'Required identity/security add-ons'
     }
 
     It 'RELEASE (MDO survivor): a co-held standalone MDO P1 keeps the protection after the rescue' {
@@ -51205,7 +51205,7 @@ Describe 'BF-167 -- 080-FrontlinePipeline rescue netting reads the entitlement, 
         $rec.Tag | Should -Be 'FRONTLINE_RESCUE'
         $expected = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2)
         $rec.Savings | Should -Be $expected
-        $rec.Text | Should -Not -Match 'compliance add-ons'
+        $rec.Text | Should -Not -Match 'Required identity/security add-ons'
     }
 
     It 'CLAIMED SURVIVOR (verify-agent HIGH): the same standalone MDO P1 booked by 070 as redundant is NOT a survivor -- the netting stays, chained' {
@@ -51225,6 +51225,7 @@ Describe 'BF-167 -- 080-FrontlinePipeline rescue netting reads the entitlement, 
         $rec.Tag | Should -Be 'FRONTLINE_RESCUE'
         $netted = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK') - (Get-SkuMonthlyPrice 'ATP_ENTERPRISE')) * 12, 2)
         $rec.Savings | Should -Be $netted -Because 'the MDO netting must stay while 070 books the standalone for removal'
+        $rec.Text | Should -Match 'Required identity/security add-ons' -Because 'the positive counterpart must disclose the cost retained in the target comparison'
     }
 
     It 'SCOPE PIN: $rescueBundleKnown stays ROW-ONLY -- disabling every bundled plan does not make the bundle unknowable' {

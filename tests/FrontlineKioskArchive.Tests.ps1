@@ -8,6 +8,9 @@ BeforeAll {
     $script:fkaScenarios = Import-Scenarios -Path "$PSScriptRoot\..\scenarios"
     $script:fka070 = $script:fkaScenarios | Where-Object { $_._SourceFile -like '*070-DuplicateDetection.ps1' }
     $script:fka080 = $script:fkaScenarios | Where-Object { $_._SourceFile -like '*080-FrontlinePipeline.ps1' }
+    $script:fka205 = $script:fkaScenarios | Where-Object { $_._SourceFile -like '*205-ExchangeKiosk.ps1' }
+    $script:fka210 = $script:fkaScenarios | Where-Object { $_._SourceFile -like '*210-ArchiveWaste.ps1' }
+    $script:fka278 = $script:fkaScenarios | Where-Object { $_._SourceFile -like '*278-BundleOpportunity.ps1' }
 
     function script:Set-FkaEffective {
         param([UserContext]$Ctx, [string[]]$Disabled = @())
@@ -85,6 +88,35 @@ BeforeAll {
         if ($null -eq $Scenarios) { $Scenarios = @($script:fka080) }
         return @(@(Invoke-Scenarios -Scenarios $Scenarios -Context $Ctx -TenantContext $Tenant) |
             Where-Object { $_.Tag -in @('FRONTLINE_RESCUE','FRONTLINE_BLOCKED') })[0]
+    }
+
+    function script:New-Fka205Ctx {
+        param(
+            [string[]]$Skus = @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON'),
+            [AllowNull()]$ArchiveSizeMB = [decimal]0,
+            [bool]$HasArchiveMailbox = $true,
+            [string]$ArchiveStatus = 'Active',
+            [string]$MailboxHasArchive = 'True',
+            [string[]]$Disabled = @()
+        )
+        $ctx = New-FkaCtx -Skus $Skus -ArchiveSizeMB $ArchiveSizeMB -MailboxSizeMB 500 `
+            -OneDriveSizeMB 200 -HasArchiveMailbox $HasArchiveMailbox -ArchiveStatus $ArchiveStatus -Disabled $Disabled
+        $ctx.MailboxHasArchive = $MailboxHasArchive
+        $ctx.HasExchangeEntitlement = $true
+        $ctx.UsesOutlookDesktop = $false
+        $ctx.EmailClientsStr = 'Outlook on the web'
+        $ctx.EmailApp = [PSCustomObject]@{ 'IMAP4 App' = $false; 'POP3 App' = $false; 'Outlook App' = $false }
+        return $ctx
+    }
+
+    function script:New-Fka205Tenant {
+        param([string[]]$Disabled = @(), [switch]$NoDisabledMap)
+        $tenant = New-FkaTenant -Disabled $Disabled -NoDisabledMap:$NoDisabledMap
+        $tenant.TenantFamily = 'Business'
+        $tenant.CombinedArbitrageSeats = 100
+        $tenant.BusinessFamilyConsumed = 100
+        $tenant.BusinessFamilyProvisioned = 100
+        return $tenant
     }
 }
 
@@ -379,5 +411,142 @@ Describe 'Issue 278 Frontline archive target capacity and bounded fallbacks' {
         $rec.Text | Should -Match 'If no litigation hold applies, the price difference would be'
         $rec.Text | Should -Not -Match 'Potential savings:'
         $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+    }
+}
+
+Describe 'Issue 278 Exchange Kiosk archive target and downstream ownership' {
+    It 'keeps measured-zero, positive, and unmeasured active archives on Kiosk plus a verified retained modern EOA' {
+        foreach ($case in @(
+            @{ Mb=[decimal]0; Has=$false; Status='None'; MailboxHas='False'; Needle='0 MB' },
+            @{ Mb=[decimal]100; Has=$true; Status='Active'; MailboxHas='True'; Needle='100 MB' },
+            @{ Mb=$null; Has=$true; Status='Active'; MailboxHas='True'; Needle='could not be measured' }
+        )) {
+            $ctx = New-Fka205Ctx -ArchiveSizeMB $case.Mb -HasArchiveMailbox $case.Has `
+                -ArchiveStatus $case.Status -MailboxHasArchive $case.MailboxHas
+            $rec = @(@(Invoke-Scenarios -Scenarios @($script:fka205) -Context $ctx -TenantContext (New-Fka205Tenant)) |
+                Where-Object Tag -eq 'EXO_KIOSK')[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be ([decimal]21.24)
+            $rec.Text | Should -Match $case.Needle
+            $rec.Text | Should -Match 'Exchange Online Archiving'
+            $rec.Metadata.FlaggedSkus | Should -Be @('EXCHANGESTANDARD')
+            $rec.Metadata.ExchangeTargetSkus | Should -Be @('EXCHANGEDESKLESS')
+            $rec.Metadata.RequiredArchiveSkus | Should -Be @('EXCHANGEARCHIVE_ADDON')
+        }
+    }
+
+    It 'prices a new EOA candidate without booking a negative result, and distinguishes disabled, unknown-provenance, legacy, missing, and authored-zero components' {
+        $prices = $script:fkaSkuData.MonthlyPrices
+        $savedEoa = $prices['EXCHANGEARCHIVE_ADDON']
+        try {
+            foreach ($case in @(
+                @{ Ctx=New-Fka205Ctx -Skus @('EXCHANGESTANDARD') -ArchiveSizeMB 100; Tenant=New-Fka205Tenant },
+                @{ Ctx=New-Fka205Ctx -Disabled @('EXCHANGE_ARCHIVE') -ArchiveSizeMB 100; Tenant=New-Fka205Tenant -Disabled @('EXCHANGE_ARCHIVE') },
+                @{ Ctx=New-Fka205Ctx -ArchiveSizeMB 100; Tenant=New-Fka205Tenant -NoDisabledMap },
+                @{ Ctx=New-Fka205Ctx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE') -ArchiveSizeMB 100; Tenant=New-Fka205Tenant }
+            )) {
+                $rec = @(@(Invoke-Scenarios -Scenarios @($script:fka205) -Context $case.Ctx -TenantContext $case.Tenant) |
+                    Where-Object Tag -eq 'EXO_KIOSK')[0]
+                $rec | Should -Not -BeNullOrEmpty
+                $rec.Savings | Should -Be 0
+                $rec.Confidence | Should -BeExactly 'Review'
+                $rec.Text | Should -Match 'Exchange Online Archiving'
+                $rec.Text | Should -Not -Match 'Savings:'
+                $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            }
+
+            [void]$prices.Remove('EXCHANGEARCHIVE_ADDON')
+            $missingCtx = New-Fka205Ctx -Skus @('EXCHANGESTANDARD') -ArchiveSizeMB 100
+            $missing = @(@(Invoke-Scenarios -Scenarios @($script:fka205) -Context $missingCtx -TenantContext (New-Fka205Tenant)) |
+                Where-Object Tag -eq 'EXO_KIOSK')[0]
+            $missing.Savings | Should -Be 0
+            $missing.Text | Should -Match 'not in the current price list|missing price'
+            $missing.Text | Should -Not -Match '[€$]\s*0[.,]00'
+
+            $prices['EXCHANGEARCHIVE_ADDON'] = [decimal]0
+            $freeCtx = New-Fka205Ctx -Skus @('EXCHANGESTANDARD') -ArchiveSizeMB 100
+            $free = @(@(Invoke-Scenarios -Scenarios @($script:fka205) -Context $freeCtx -TenantContext (New-Fka205Tenant)) |
+                Where-Object Tag -eq 'EXO_KIOSK')[0]
+            $free.Savings | Should -Be ([decimal]21.24)
+            $free.Metadata.RequiredArchiveSkus | Should -Be @('EXCHANGEARCHIVE_ADDON')
+        } finally { $prices['EXCHANGEARCHIVE_ADDON'] = $savedEoa }
+    }
+
+    It 'does not treat a failed archive-size read with stale negative flags as confirmed absence' {
+        $retainedCtx = New-Fka205Ctx -ArchiveSizeMB $null -HasArchiveMailbox $false -ArchiveStatus 'None' -MailboxHasArchive 'False'
+        $retainedCtx.MissingDataSources = @('ArchiveSize')
+        $retained = @(@(Invoke-Scenarios -Scenarios @($script:fka205) -Context $retainedCtx -TenantContext (New-Fka205Tenant)) |
+            Where-Object Tag -eq 'EXO_KIOSK')[0]
+        $retained.Savings | Should -Be ([decimal]21.24)
+        $retained.Metadata.RequiredArchiveSkus | Should -Be @('EXCHANGEARCHIVE_ADDON')
+        $retained.Text | Should -Match 'presence and size could not be measured'
+
+        $purchaseCtx = New-Fka205Ctx -Skus @('EXCHANGESTANDARD') -ArchiveSizeMB $null `
+            -HasArchiveMailbox $false -ArchiveStatus 'None' -MailboxHasArchive 'False'
+        $purchaseCtx.MissingDataSources = @('ArchiveSize')
+        $purchase = @(@(Invoke-Scenarios -Scenarios @($script:fka205) -Context $purchaseCtx -TenantContext (New-Fka205Tenant)) |
+            Where-Object Tag -eq 'EXO_KIOSK')[0]
+        $purchase.Savings | Should -Be 0
+        $purchase.Text | Should -Match 'Exchange Online Archiving'
+        $purchase.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+    }
+
+    It 'does not misrepresent a real 070 Plan2 overlap as an EOA-only surviving-provider case' {
+        $ctx = New-Fka205Ctx -Skus @('SPE_E3','EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -ArchiveSizeMB 100
+        $all = @(Invoke-Scenarios -Scenarios @($script:fka070,$script:fka205) -Context $ctx -TenantContext (New-Fka205Tenant))
+        $claimed = @($all | Where-Object { $_.Tag -in @('DUPLICATE','DUPLICATE_REVIEW') -and $_.Savings -gt 0 } |
+            ForEach-Object { $_.Metadata.FlaggedSkus })
+        $claimed | Should -Contain 'EXCHANGEARCHIVE_ADDON'
+        $claimed | Should -Contain 'EXCHANGESTANDARD'
+        @($all | Where-Object Tag -eq 'EXO_KIOSK').Count | Should -Be 0 -Because 'the real producer owns Plan 1 as well as EOA; there is no EOA-only continuation to price'
+    }
+
+    It 'does not assert OWA-only usage on a non-positive archive bundle when client evidence is unavailable' {
+        $tenant = New-Fka205Tenant
+        $tenant.AvailableData = @($tenant.AvailableData | Where-Object { $_ -ne 'EmailAppUsageData' })
+        $ctx = New-Fka205Ctx -Skus @('EXCHANGESTANDARD') -ArchiveSizeMB 100
+        $rec = @(@(Invoke-Scenarios -Scenarios @($script:fka205) -Context $ctx -TenantContext $tenant) |
+            Where-Object Tag -eq 'EXO_KIOSK')[0]
+        $rec.Savings | Should -Be 0
+        $rec.Text | Should -Match 'client usage could not be measured'
+        $rec.Text | Should -Not -Match 'uses OWA only'
+    }
+
+    It 'protects a required retained EOA from 210 and prevents 278 from re-pricing the claimed Plan 1' {
+        $ctx = New-Fka205Ctx -Skus @('EXCHANGESTANDARD','O365_BUSINESS','EXCHANGEARCHIVE_ADDON') `
+            -ArchiveSizeMB 0 -HasArchiveMailbox $false -ArchiveStatus 'None' -MailboxHasArchive 'False'
+        $all = @(Invoke-Scenarios -Scenarios @($script:fka205,$script:fka210,$script:fka278) -Context $ctx -TenantContext (New-Fka205Tenant))
+        $kiosk = @($all | Where-Object Tag -eq 'EXO_KIOSK')[0]
+        $kiosk.Savings | Should -Be ([decimal]21.24)
+        $kiosk.Metadata.RequiredArchiveSkus | Should -Be @('EXCHANGEARCHIVE_ADDON')
+        @($all | Where-Object Tag -in @('OVER_LICENSED_ARCHIVE','REDUNDANT_ARCHIVE')).Count | Should -Be 0
+        @($all | Where-Object Tag -eq 'BUNDLE_OPPORTUNITY').Count | Should -Be 0
+    }
+
+    It 'keeps the bare-Kiosk and independent archive-removal claims when archive absence is proven' {
+        $ctx = New-Fka205Ctx -ArchiveSizeMB $null -HasArchiveMailbox $false -ArchiveStatus 'None' -MailboxHasArchive 'False'
+        $all = @(Invoke-Scenarios -Scenarios @($script:fka205,$script:fka210) -Context $ctx -TenantContext (New-Fka205Tenant))
+        $kiosk = @($all | Where-Object Tag -eq 'EXO_KIOSK')[0]
+        $archive = @($all | Where-Object Tag -eq 'OVER_LICENSED_ARCHIVE')[0]
+        $kiosk.Savings | Should -Be ([decimal]21.24)
+        $kiosk.Metadata.ContainsKey('RequiredArchiveSkus') | Should -BeFalse
+        $archive.Savings | Should -Be ([decimal]31.20)
+        ($kiosk.Savings + $archive.Savings) | Should -Be ([decimal]52.44)
+    }
+
+    It 'releases 210 and 278 when client provenance makes 205 Review-only' {
+        $tenant = New-Fka205Tenant
+        $tenant.AvailableData = @($tenant.AvailableData | Where-Object { $_ -ne 'EmailAppUsageData' })
+        $ctx = New-Fka205Ctx -Skus @('EXCHANGESTANDARD','O365_BUSINESS','EXCHANGEARCHIVE_ADDON') `
+            -ArchiveSizeMB 0 -HasArchiveMailbox $false -ArchiveStatus 'None' -MailboxHasArchive 'False'
+        $all = @(Invoke-Scenarios -Scenarios @($script:fka205,$script:fka210,$script:fka278) -Context $ctx -TenantContext $tenant)
+        $kiosk = @($all | Where-Object Tag -eq 'EXO_KIOSK')[0]
+        $archive = @($all | Where-Object Tag -eq 'OVER_LICENSED_ARCHIVE')[0]
+        $bundle = @($all | Where-Object Tag -eq 'BUNDLE_OPPORTUNITY')[0]
+        $kiosk.Savings | Should -Be 0
+        $kiosk.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        $archive.Savings | Should -Be ([decimal]31.20)
+        $bundle.Savings | Should -Be ([decimal]27.72)
+        ($archive.Savings + $bundle.Savings) | Should -Be ([decimal]58.92)
     }
 }
