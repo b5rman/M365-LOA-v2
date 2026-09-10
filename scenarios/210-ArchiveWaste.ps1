@@ -158,7 +158,7 @@
             $eoaAnnual = [math]::Round($eoaCost * 12, 2)
             $rec = [Recommendation]::new()
             $rec.Tag = 'REDUNDANT_ARCHIVE'
-            $rec.Metadata = @{ FlaggedSkus = [string[]]@($eoaSku) }
+            $rec.Metadata = @{}
             # Booking voice only when booked; on the 120 fork the figure stays visible as
             # conditional prose so the card never advertises an amount its Savings column
             # does not carry (cubic + Optibot, PR #168). Both forms end unpunctuated on
@@ -190,6 +190,9 @@
             $archiveClaimedElsewhere210 = ($exoRightsizeClaimed210 -or $legacyWholeStackClaimed210)
             $rec.Savings = if ($archiveClaimedElsewhere210) { 0 } else { $eoaAnnual }
             $rec.Confidence = if ($archiveClaimedElsewhere210) { 'Review' } else { 'High' }
+            if ($rec.Savings -gt 0) {
+                $rec.Metadata['FlaggedSkus'] = [string[]]@($eoaSku)
+            }
             $rec.Tier = 2
             $results.Add($rec)
             return $results.ToArray()
