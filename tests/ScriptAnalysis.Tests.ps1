@@ -50,6 +50,36 @@ BeforeAll {
         $Source | Set-Content -LiteralPath $fixture -Encoding utf8NoBOM
         [pscustomobject]@{ Root = $case; Fixture = $fixture; Output = (Join-Path $case 'report') }
     }
+
+    function New-SimulatedReparseRepository {
+        $repo = Join-Path $TestDrive ([guid]::NewGuid().ToString())
+        [void](New-Item -ItemType Directory -Path (Join-Path $repo 'tools') -Force)
+        [void](New-Item -ItemType Directory -Path (Join-Path $repo 'src') -Force)
+        $runner = Join-Path $repo 'tools/Invoke-LoaScriptAnalysis.ps1'
+        Copy-Item -LiteralPath $script:analysisRunner -Destination $runner
+        Copy-Item -LiteralPath $script:settingsFile -Destination (Join-Path $repo 'PSScriptAnalyzerSettings.psd1')
+        $fixture = Join-Path $repo 'src/simulated-link.ps1'
+        'param()' | Set-Content -LiteralPath $fixture -Encoding utf8NoBOM
+
+        $source = Get-Content -LiteralPath $runner -Raw
+        $tokens = $null
+        $errors = $null
+        $ast = [Management.Automation.Language.Parser]::ParseInput($source, [ref]$tokens, [ref]$errors)
+        $errors.Count | Should -Be 0
+        $function = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Test-ReparsePoint' }, $true))
+        $function.Count | Should -Be 1
+        $replacement = @'
+function Test-ReparsePoint {
+    param([Parameter(Mandatory)][IO.FileSystemInfo]$Item)
+    return $Item.Name -eq 'simulated-link.ps1'
+}
+'@
+        $source = $source.Substring(0, $function[0].Extent.StartOffset) + $replacement + $source.Substring($function[0].Extent.EndOffset)
+        $source | Set-Content -LiteralPath $runner -Encoding utf8NoBOM
+        & git -C $repo init -q
+        & git -C $repo add PSScriptAnalyzerSettings.psd1 tools/Invoke-LoaScriptAnalysis.ps1 src/simulated-link.ps1
+        [pscustomobject]@{ Root = $repo; Runner = $runner; Fixture = $fixture; SourceDirectory = (Join-Path $repo 'src') }
+    }
 }
 
 Describe 'Invoke-LoaScriptAnalysis contract' {
@@ -178,12 +208,17 @@ exit `$LASTEXITCODE
         Test-Path -LiteralPath (Join-Path $native 'relative-report/script-analysis.json') | Should -BeFalse
     }
 
-    It 'contains a mandatory centralized leaf-reparse guard at every discovery admission' {
-        $source = Get-Content -LiteralPath $script:analysisRunner -Raw
-        ([regex]::Matches($source, 'Assert-NotReparsePoint -Item')).Count | Should -Be 3
-        $source | Should -Match 'elseif \(\$extensions\.Contains\(\$child\.Extension\)\)\s*\{\s*Assert-NotReparsePoint -Item \$child'
-        $source | Should -Match 'else \{\s*Assert-NotReparsePoint -Item \$resolved'
-        $source | Should -Match 'Assert-NotReparsePoint -Item \$gitItem'
+    It 'rejects simulated leaf reparse signals through explicit file directory and Git discovery' {
+        $case = New-SimulatedReparseRepository
+        $explicitFile = Invoke-AnalysisFixture -RunnerArguments @('-Path', $case.Fixture) -OutputDirectory (Join-Path $case.Root 'report-file') -WorkingDirectory $case.Root -RunnerPath $case.Runner
+        $explicitDirectory = Invoke-AnalysisFixture -RunnerArguments @('-Path', $case.SourceDirectory) -OutputDirectory (Join-Path $case.Root 'report-directory') -WorkingDirectory $case.Root -RunnerPath $case.Runner
+        $gitDefault = Invoke-AnalysisFixture -RunnerArguments @() -OutputDirectory (Join-Path $case.Root 'report-git') -WorkingDirectory $case.Root -RunnerPath $case.Runner
+
+        foreach ($result in @($explicitFile, $explicitDirectory, $gitDefault)) {
+            $result.ExitCode | Should -Not -Be 0
+            $result.Report.Status | Should -Be 'Failed'
+            $result.Report.Failures[0] | Should -Match 'reparse-point item.+simulated-link\.ps1'
+        }
     }
 
     It 'rejects an explicit symbolic-link file when the host grants link privilege' -Tag 'PrivilegedProbe' -Skip:(-not $IsWindows) {
