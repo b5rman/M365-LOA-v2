@@ -203,7 +203,6 @@
             $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
             $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) and only uses web/mobile apps, which would otherwise suit a Frontline plan -- but this account has a litigation hold, and Frontline plans (F1/F3) provide no hold rights. A Frontline downgrade is not a safe target here; review whether the hold is still required before considering any change."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
-            $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
             return $rec
         }
 
@@ -212,13 +211,28 @@
         # rationale for the predicate choice lives with GUARD 3's own comment block).
         $cpcPrereqSkus080 = @($ctx.SkuList | Where-Object { Test-CpcRequiresSuitePrereq -Sku $_ })
 
+        # The archive branch runs before the ordinary Frontline activation/storage guards,
+        # but its F3+EOA candidate must meet those same target-specific facts. Resolve the
+        # shared activation evidence once so the early and ordinary paths cannot drift.
+        $activationsVerifiable = ($tenant.ContainsKey('AvailableData') -and @($tenant.AvailableData) -contains 'ActivationsData')
+        $winActTotal = Get-DesktopActivationCount -Lookups $tenant.Lookups -Upn $ctx.UPN
+
+        $archiveReading080 = Get-ArchiveSizeReading -Ctx $ctx
+        $archivePresent080 = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active' -or $archiveReading080.Measured)
+        $archiveSizeSentence080 = if ($archiveReading080.Measured) {
+            "The active archive is measured at $($archiveReading080.Mb) MB"
+        } else {
+            'The active archive size could not be measured this run'
+        }
+        $archiveSizeText080 = $archiveSizeSentence080.Substring(0,1).ToLowerInvariant() + $archiveSizeSentence080.Substring(1)
+
         # -- GUARD 1: Archive mailbox -> F3 includes no archive natively (EOA add-on exists) --
         # BF-062: the two-field house check (canonical spelling at 255:51, live at nine other
         # sites incl. 030/040/050/130/170/190/205/256). HasArchiveMailbox is derived from the
         # Graph MailboxUsage string while ArchiveStatus is the independent EXO-sourced field --
         # they populate independently, and this file has no downstream catch: its EXO hedges
         # fire only when EXO was NOT verified, which is exactly when ArchiveStatus is empty.
-        if ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active') {
+        if ($archivePresent080) {
             $mbDisp = if ($null -ne $ctx.MailboxSizeMB) { "$($ctx.MailboxSizeMB) MB primary" } else { "unknown primary size" }
             # Check for rescue target (E1/Business Basic -- both support a 50 GB archive;
             # the PRIMARY mailbox differs since Microsoft's summer 2026 packaging update:
@@ -232,7 +246,6 @@
                 $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
                 $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) and only uses web/mobile apps. User has an active archive mailbox, but the primary mailbox size could not be measured this run -- whether a rescue target (E1/Business Basic) fits under its quota cannot be verified. Confirm the mailbox size before considering any change."
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
-                $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
                 return $rec
             }
             if ($null -eq $ctx.MailboxSizeMB -or $ctx.MailboxSizeMB -lt 45000) {
@@ -249,6 +262,19 @@
                 # (cubic PR #190 P1 hoisted it from the netting block).
                 $claimedSkus080 = Get-PriorClaimedSkus -PriorResults $priorResults
                 $survivorPool080 = @($ctx.SkuList | Where-Object { $_ -notin $claimedSkus080 })
+
+                # Only a real positive duplicate/removal claim retires a held EOA before this
+                # priority. Other earlier assessments are not evidence that the add-on leaves.
+                $duplicatePrior080 = @{}
+                foreach ($tag080 in @('DUPLICATE','DUPLICATE_REVIEW')) {
+                    if ($priorResults.ContainsKey($tag080)) { $duplicatePrior080[$tag080] = $priorResults[$tag080] }
+                }
+                $duplicateClaimed080 = Get-PriorClaimedSkus -PriorResults $duplicatePrior080
+                $retainedEoaSkus080 = @($ctx.SkuList | Where-Object {
+                    $_ -eq 'EXCHANGEARCHIVE_ADDON' -and $_ -notin $duplicateClaimed080
+                })
+                $retainedArchive080 = Get-RetainedArchiveEntitlement -Ctx $ctx -Tenant $tenant -RetainedSkus $retainedEoaSkus080 -SkuData $tenant.SkuData
+                $hasRetainedModernEoa080 = [bool]$retainedArchive080.HasModernEoa
 
                 # cubic PR #190 P1: GUARD 1 runs BEFORE GUARD 3, so a Cloud PC holder with a
                 # small-archive mailbox was booked an E1/Business Basic rescue -- and neither
@@ -300,7 +326,6 @@
                         }
                     }
                     $rec = [Recommendation]::new()
-                    $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
                     if (-not $cpcG1CapKnown) {
                         # Unknown bundle: the dependency stays ASSUMED (the gate's fail-closed
                         # posture is correct -- an unknown must never release the larger,
@@ -318,11 +343,13 @@
                     }
                     if ($cpcE3Save080 -gt 0) {
                         $rec.Tag = 'FRONTLINE_RESCUE'; $rec.Category = 'Frontline Right-Sizing'
-                        $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so $f3FriendlyName is not suitable, and this account also holds a $cpcG1Label080 license -- $currentSuiteName supplies Cloud PC licensing prerequisites (Windows 10/11 Enterprise, Microsoft Intune and Entra ID P1) that an E1/Business Basic rescue would remove, breaking the Cloud PC assignment. $cpcE3Name080 ($([char]0x20AC)$($cpcE3Price080.ToString('N2'))/mo) keeps both the archive rights and the Cloud PC prerequisites. A downgrade may be worth considering. Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $cpcE3Price080, 2).ToString('N2'))/mo ($([char]0x20AC)$($cpcE3Save080.ToString('N2'))/yr). Note: verify current archive size is under 50 GB before downgrading -- archive size isn't available in the collected usage reports."
+                        $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User has an active archive mailbox ($mbDisp; $archiveSizeText080) so $f3FriendlyName is not suitable, and this account also holds a $cpcG1Label080 license -- $currentSuiteName supplies Cloud PC licensing prerequisites (Windows 10/11 Enterprise, Microsoft Intune and Entra ID P1) that an E1/Business Basic rescue would remove, breaking the Cloud PC assignment. $cpcE3Name080 ($([char]0x20AC)$($cpcE3Price080.ToString('N2'))/mo) keeps expanded archive rights and the Cloud PC prerequisites. A downgrade may be worth considering. Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $cpcE3Price080, 2).ToString('N2'))/mo ($([char]0x20AC)$($cpcE3Save080.ToString('N2'))/yr)."
                         $rec.Savings = $cpcE3Save080; $rec.Confidence = 'Medium'; $rec.Tier = 2
                         if (-not ($exoDataVerified080 -or $holdAnswered080)) {
                             $rec.Text += " Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold applies before downgrading."
                             $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
+                        } else {
+                            $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
                         }
                         return $rec
                     }
@@ -378,18 +405,6 @@
                 # Friendly name resolved from M365SkuData.json (single source of truth).
                 $rescueTarget = Resolve-SkuFriendlyName $rescueSku
                 $rescuePrice = Get-SkuMonthlyPrice $rescueSku
-                # Price guard (R9, repo convention 106/232/026). An unpriced target makes
-                # $netSave the WHOLE current suite cost, so this cannot be left to the
-                # $netSave -gt 0 test below -- and the existing negative-delta arm blames the
-                # CURRENT SKU's price, which would be a false diagnosis here. Both variant
-                # targets are priced today, so this is a defensive guard, not a live path.
-                if ($rescuePrice -le 0) {
-                    $rec = [Recommendation]::new()
-                    $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
-                    $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so $f3FriendlyName is not suitable, and the alternative target $rescueTarget has no price in the current catalogue -- the saving cannot be quantified. Review once current pricing for that edition is confirmed."
-                    $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
-                    return $rec
-                }
                 # Primary-mailbox quota of the rescue TARGET (not the current suite):
                 # Business Basic carries a 100 GB override since summer 2026; E1 has none.
                 $rescueQuotaGB = Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus @($rescueSku)
@@ -535,64 +550,150 @@
                 $mdoBasisNote080 = if ($mdoPrecaution080) {
                     " Defender for Office 365 policy coverage could not be evaluated this run, so the MDO P1 replacement cost has been netted out as a precaution rather than on confirmed coverage."
                 } else { "" }
-                $complianceNote = ""
-                $netSave = [math]::Round(($currentPrice - $rescuePrice - $compAddon) * 12, 2)
-                if ($compAddon -gt 0) {
-                    $complianceNote = " Note: compliance add-ons ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) factored in for CA/MDO policy coverage."
+                # Build each archive-safe target from explicit purchasable components. A
+                # catalogue row authored at zero is known; an absent row is not a free SKU.
+                $priceMap080 = if ($tenant.SkuData -and $tenant.SkuData.MonthlyPrices) { $tenant.SkuData.MonthlyPrices } else { @{} }
+                $sourcePriceKnown080 = [bool]($priceMap080.ContainsKey($userPremiumSku) -and [decimal]$priceMap080[$userPremiumSku] -ge 0)
+                $archiveFitsNative080 = [bool]($archiveReading080.Measured -and [decimal]$archiveReading080.Mb -lt 51200 -and
+                    -not $ctx.AutoExpandingArchive)
+                $eoaSku080 = 'EXCHANGEARCHIVE_ADDON'
+
+                function Get-FrontlineCandidate080 {
+                    param(
+                        [string]$BaseSku,
+                        [string[]]$RequiredSkus,
+                        [string]$CapacityBasis,
+                        [string]$Preference
+                    )
+                    $purchase = [System.Collections.Generic.List[string]]::new()
+                    foreach ($sku080 in @($BaseSku) + @($RequiredSkus)) {
+                        if ($sku080 -and -not $purchase.Contains($sku080)) { [void]$purchase.Add($sku080) }
+                    }
+                    [decimal]$monthly080 = 0
+                    $known080 = $true
+                    foreach ($sku080 in $purchase) {
+                        if (-not $priceMap080.ContainsKey($sku080) -or [decimal]$priceMap080[$sku080] -lt 0) {
+                            $known080 = $false
+                        } else {
+                            $monthly080 += [decimal]$priceMap080[$sku080]
+                        }
+                    }
+                    [PSCustomObject]@{
+                        BaseSku = $BaseSku
+                        PurchaseSkus = [string[]]$purchase.ToArray()
+                        CapacityBasis = $CapacityBasis
+                        Preference = $Preference
+                        PriceKnown = [bool]$known080
+                        Monthly = [decimal]$monthly080
+                        AnnualSaving = if ($known080 -and $sourcePriceKnown080) {
+                            [decimal][math]::Round(($currentPrice - $monthly080) * 12, 2)
+                        } else { [decimal]0 }
+                    }
                 }
-                $complianceNote += "$mdoBasisNote080$caUnknownNote080"
-                # $rescueBundleKnown joins the confident arm's gate rather than zeroing after the
-                # fact: the else arm already IS the "review this, no figure" shape, so an unknown
-                # bundle reuses one code path for one meaning (256:723's rule) instead of a
-                # confident text promising a saving the rec then does not book.
-                if ($netSave -gt 0 -and $rescueBundleKnown) {
+
+                $rescueComplianceSkus080 = [System.Collections.Generic.List[string]]::new()
+                if ($rescueCaInScope) { [void]$rescueComplianceSkus080.Add('AAD_PREMIUM') }
+                if ($rescueMdoInScope) { [void]$rescueComplianceSkus080.Add('ATP_ENTERPRISE') }
+                $f3ComplianceSkus080 = [System.Collections.Generic.List[string]]::new()
+                if ($rescueMdoInScope) { [void]$f3ComplianceSkus080.Add('ATP_ENTERPRISE') }
+
+                $nativeCandidate080 = $null
+                if ($archiveFitsNative080) {
+                    $nativeCandidate080 = Get-FrontlineCandidate080 -BaseSku $rescueSku `
+                        -RequiredSkus ([string[]]$rescueComplianceSkus080.ToArray()) `
+                        -CapacityBasis 'MeasuredNative50' -Preference 'Rescue'
+                }
+
+                $rescueExpandedRequired080 = [System.Collections.Generic.List[string]]::new()
+                if (-not $hasRetainedModernEoa080) { [void]$rescueExpandedRequired080.Add($eoaSku080) }
+                foreach ($sku080 in $rescueComplianceSkus080) { [void]$rescueExpandedRequired080.Add($sku080) }
+                $expandedCandidates080 = [System.Collections.Generic.List[object]]::new()
+                [void]$expandedCandidates080.Add((Get-FrontlineCandidate080 -BaseSku $rescueSku `
+                    -RequiredSkus ([string[]]$rescueExpandedRequired080.ToArray()) `
+                    -CapacityBasis $(if ($hasRetainedModernEoa080) { 'RetainedModernEoa' } else { 'PurchasedModernEoa' }) `
+                    -Preference 'Rescue'))
+
+                # F3 is considered separately because it already preserves Entra ID P1. It
+                # therefore needs only the MDO replacement leg, but must meet its own 2 GB,
+                # activation and catalogue-entitlement gates before its price can compete.
+                $f3SuiteKnown080 = [bool]($rescueSuiteMap -and $rescueSuiteMap.ContainsKey($f3TargetSku) -and
+                    @($rescueSuiteMap[$f3TargetSku]) -contains 'EXCHANGEDESKLESS')
+                $f3Fits080 = [bool]($null -ne $ctx.MailboxSizeMB -and $null -ne $ctx.ODStorageMB -and
+                    [decimal]$ctx.MailboxSizeMB -le 2048 -and [decimal]$ctx.ODStorageMB -le 2048 -and
+                    $activationsVerifiable -and $winActTotal -eq 0 -and $f3SuiteKnown080)
+                if ($f3Fits080) {
+                    $f3Required080 = [System.Collections.Generic.List[string]]::new()
+                    if (-not $hasRetainedModernEoa080) { [void]$f3Required080.Add($eoaSku080) }
+                    foreach ($sku080 in $f3ComplianceSkus080) { [void]$f3Required080.Add($sku080) }
+                    [void]$expandedCandidates080.Add((Get-FrontlineCandidate080 -BaseSku $f3TargetSku `
+                        -RequiredSkus ([string[]]$f3Required080.ToArray()) `
+                        -CapacityBasis $(if ($hasRetainedModernEoa080) { 'RetainedModernEoa' } else { 'PurchasedModernEoa' }) `
+                        -Preference 'F3'))
+                }
+
+                # Preserve the native target whenever it is both fully priced and beneficial.
+                # When that safe native route is unavailable or uneconomic, compare complete
+                # expanded-capacity combinations and select the greatest positive saving.
+                $selected080 = $null
+                if ($nativeCandidate080 -and $nativeCandidate080.PriceKnown -and $nativeCandidate080.AnnualSaving -gt 0) {
+                    $selected080 = $nativeCandidate080
+                } else {
+                    $selected080 = @($expandedCandidates080 | Where-Object {
+                        $_.PriceKnown -and $_.AnnualSaving -gt 0
+                    } | Sort-Object @{ Expression = 'AnnualSaving'; Descending = $true },
+                        @{ Expression = { if ($_.Preference -eq 'Rescue') { 0 } else { 1 } }; Descending = $false })[0]
+                }
+
+                if ($selected080) {
+                    $targetName080 = Resolve-SkuFriendlyName $selected080.BaseSku
+                    $targetPrice080 = [decimal]$selected080.Monthly
+                    $targetQuota080 = Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus @($selected080.BaseSku)
+                    $monthlySaving080 = [math]::Round($currentPrice - $targetPrice080, 2)
+                    $capacityText080 = if ($selected080.CapacityBasis -eq 'MeasuredNative50') {
+                        "$targetName080 supports ${targetQuota080} GB mailbox + 50 GB archive, and $archiveSizeText080 is within the under-50-GB gate"
+                    } elseif ($selected080.CapacityBasis -eq 'RetainedModernEoa') {
+                        "$targetName080 supports ${targetQuota080} GB mailbox and keeps archive capacity through the verified retained Exchange Online Archiving add-on; $archiveSizeText080"
+                    } else {
+                        "$targetName080 supports ${targetQuota080} GB mailbox and is paired with Exchange Online Archiving for expanded archive capacity; $archiveSizeText080"
+                    }
+                    $compliancePurchased080 = @($selected080.PurchaseSkus | Where-Object { $_ -in @('AAD_PREMIUM','ATP_ENTERPRISE') })
+                    $complianceText080 = if ($compliancePurchased080.Count -gt 0) {
+                        " Required identity/security add-ons are included in the target price."
+                    } else { '' }
+                    if ($selected080.PurchaseSkus -contains 'ATP_ENTERPRISE') { $complianceText080 += $mdoBasisNote080 }
+                    if ($selected080.PurchaseSkus -contains 'AAD_PREMIUM') { $complianceText080 += $caUnknownNote080 }
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'FRONTLINE_RESCUE'; $rec.Category = 'Frontline Right-Sizing'
-                    # Code-review follow-up (cubic, PR #142): downstream same-seat defers
-                    # (090/260) need to know WHICH suite this rec is about, not just that
-                    # the tag fired -- a user holding two different premium suites could
-                    # otherwise have an unrelated seat's savings wrongly suppress this one.
-                    $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
-                    $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so $f3FriendlyName is not suitable, but $rescueTarget ($([char]0x20AC)$($rescuePrice.ToString('N2'))/mo) supports ${rescueQuotaGB} GB mailbox + 50 GB archive. A downgrade may be worth considering.$complianceNote Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $rescuePrice - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr). Note: verify current archive size is under 50 GB before downgrading -- archive size isn't available in the collected usage reports."
-                    $rec.Savings = $netSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
+                    $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. $capacityText080. The complete target costs $([char]0x20AC)$($targetPrice080.ToString('N2'))/mo.$complianceText080 A downgrade may be worth considering. Potential savings: $([char]0x20AC)$($monthlySaving080.ToString('N2'))/mo ($([char]0x20AC)$($selected080.AnnualSaving.ToString('N2'))/yr)."
+                    $rec.Savings = [decimal]$selected080.AnnualSaving; $rec.Confidence = 'Medium'; $rec.Tier = 2
                     if (-not ($exoDataVerified080 -or $holdAnswered080)) {
                         $rec.Text += " Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold applies before downgrading."
                         $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
-                    }
-                    return $rec
-                } else {
-                    # Savings negated - emit review instead of blocked. When $compAddon is 0,
-                    # a non-positive netSave means the current SKU price is missing from the
-                    # pricing CSV (Get-SkuMonthlyPrice returned 0) -- blaming compliance
-                    # add-ons at EUR 0.00/mo would be misleading.
-                    $rec = [Recommendation]::new()
-                    $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
-                    if (-not $rescueBundleKnown) {
-                        # Checked FIRST: with no bundle detail, $compAddon is 0 because no leg
-                        # could fire, so the pricing-blame text below would name the wrong cause
-                        # entirely -- the price is fine, the catalogue entry is what is missing.
-                        # Cause-neutral wording ("the licensing data available to this audit"),
-                        # copied from 256:743-745, since a spelling being absent from the
-                        # catalogue is the observable fact whatever the reason for it.
-                        $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so $f3FriendlyName is not suitable, and $rescueTarget would otherwise be the rescue target. The licensing data available to this audit holds no bundle detail for this license edition, so any identity or security add-ons it includes could not be netted out and no savings figure is stated here."
-                    } elseif ($compAddon -gt 0) {
-                        # BF-102: the same basis/disclosure sentences belong here -- this arm
-                        # blames the compliance add-ons for negating the benefit, so it must say
-                        # when one of them was netted as a precaution rather than on measured
-                        # coverage, or when CA could not be checked at all.
-                        # F3's missing archive is add-on-able: the EOA service description lists Microsoft 365 F3
-                        # (and Exchange Online Kiosk) among the plans "Exchange Online Archiving for Exchange
-                        # Online" attaches to as an add-on. Advisory only -- never priced into any figure here.
-                        $eoaPrice080 = Get-SkuMonthlyPrice 'EXCHANGEARCHIVE_ADDON'
-                        $eoaPriceClause080 = if ($eoaPrice080 -gt 0) { " ($([char]0x20AC)$($eoaPrice080.ToString('N2'))/mo)" } else { "" }
-                        $f3ArchiveAddonNote080 = " An alternative worth verifying: $f3FriendlyName includes no archive natively, but the Exchange Online Archiving add-on$eoaPriceClause080 can be added to it -- not priced or netted into any figure here."
-                        $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) and only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so $f3FriendlyName is not suitable. Downgrading to $rescueTarget would also require compliance add-ons ($([char]0x20AC)$($compAddon.ToString('N2'))/mo for CA/MDO coverage), negating the cost benefit.$f3ArchiveAddonNote080$mdoBasisNote080$caUnknownNote080"
                     } else {
-                        $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so $f3FriendlyName is not suitable. A downgrade to $rescueTarget shows no cost benefit at current pricing data -- verify the current SKU's price before acting."
+                        $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
+                        $rec.Metadata.ExchangeTargetSkus = [string[]]$selected080.PurchaseSkus
+                        $rec.Metadata.ArchiveCapacityBasis = [string]$selected080.CapacityBasis
                     }
-                    $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                     return $rec
                 }
+
+                $pricedEligible080 = @($expandedCandidates080 | Where-Object PriceKnown)
+                $unpricedNames080 = @($expandedCandidates080 | Where-Object { -not $_.PriceKnown } | ForEach-Object {
+                    Resolve-SkuFriendlyName $_.BaseSku
+                } | Select-Object -Unique)
+                $rec = [Recommendation]::new()
+                $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
+                if (-not $sourcePriceKnown080) {
+                    $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. $archiveSizeSentence080, but the source license has no price in the current catalogue, so an archive-safe Frontline saving cannot be quantified. Review current pricing before acting."
+                } elseif ($unpricedNames080.Count -gt 0 -and $pricedEligible080.Count -eq 0) {
+                    $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. $archiveSizeSentence080, but every eligible archive-safe target has an incomplete price in the current catalogue ($($unpricedNames080 -join ', ')). No savings figure is stated; review the missing component prices before acting."
+                } elseif (-not $f3Fits080 -and -not $archiveFitsNative080 -and $expandedCandidates080.Count -eq 1) {
+                    $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. $archiveSizeSentence080 requires an expanded archive target, while the available primary storage, activation, or catalogue evidence does not establish an eligible F3 route. The complete E1/Business Basic combination shows no positive saving at current pricing, so no change is proposed."
+                } else {
+                    $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. $archiveSizeSentence080 requires an archive-safe target, but no fully priced eligible combination produces a positive saving at current catalogue prices. Review the current assignment before acting."
+                }
+                $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                return $rec
             }
             # No rescue path (mailbox too large) - emit BLOCKED
             $rec = [Recommendation]::new()
@@ -605,14 +706,13 @@
         # -- GUARD 2: Multi-PC gate - Office activated on 2+ Windows/Mac devices --
         # When the activations report failed to download (ActivationsData token absent)
         # the multi-PC count is unknown -- the guard cannot block, so the final rec is
-        # demoted to Review/savings=0 with an explicit verify note instead.
-        $activationsVerifiable = ($tenant.ContainsKey('AvailableData') -and @($tenant.AvailableData) -contains 'ActivationsData')
+        # demoted to Review/savings=0 with an explicit verify note instead. The token and
+        # count were resolved above because the earlier archive branch also evaluates F3.
         # FU-12: the count itself comes from Helpers' Get-DesktopActivationCount -- the same
         # product filter and Windows + Mac sum this loop always did, now shared with 190/255
         # rather than copied a fourth time (the BF-008 drift class). The token stays a SEPARATE
         # local read: this guard hedges rather than blocks when the report is missing, and the
         # helper deliberately answers only "how many rows say activated".
-        $winActTotal = Get-DesktopActivationCount -Lookups $tenant.Lookups -Upn $ctx.UPN
         if ($winActTotal -gt 1) {
             $rec = [Recommendation]::new()
             $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
