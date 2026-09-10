@@ -427,10 +427,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 96
+        $script:grid.Shapes.Count | Should -Be 101
         $script:grid.Stacks.Count | Should -Be 105
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 40320
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 42420
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -458,6 +458,14 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         )) {
             $script:grid.Shapes.ContainsKey($pair.Shape) | Should -BeTrue
             @($script:grid.Shapes[$pair.Shape]) | Should -Contain $pair.Trait
+            $script:grid.Traits[$pair.Trait].ArchiveSizeMB | Should -Be $pair.Mb
+        }
+        foreach ($pair in @(
+            @{ Shape = 'nonGuestArchiveWarningNative'; Trait = 'archiveWarningNative'; Mb = 46080 },
+            @{ Shape = 'nonGuestArchiveWarningExpanded'; Trait = 'archiveWarningExpanded'; Mb = 92160 }
+        )) {
+            $script:grid.Shapes.ContainsKey($pair.Shape) | Should -BeTrue
+            @($script:grid.Shapes[$pair.Shape]) | Should -Be @('exchangeRows', 'emailOnly', $pair.Trait)
             $script:grid.Traits[$pair.Trait].ArchiveSizeMB | Should -Be $pair.Mb
         }
         foreach ($shape in @('exMeasuredLegacy', 'exMeasuredLegacyArchive', 'exLegacyHold',
@@ -489,6 +497,11 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
                               'EXCHANGEENTERPRISE+O365_BUSINESS')) {
             (@($script:grid.Stacks | ForEach-Object { @($_) -join '+' }) -contains $stack) | Should -BeTrue
         }
+        foreach ($shape in @('disabledArchiveMeasured', 'neverArchiveMeasured', 'dormantArchiveMeasured')) {
+            $script:grid.Shapes.ContainsKey($shape) | Should -BeTrue -Because "$shape keeps an archive-reading consumer reachable"
+            @($script:grid.Shapes[$shape]) | Should -Contain 'archiveMeasured'
+        }
+        [int]$script:grid.Traits.archiveMeasured.ArchiveSizeMB | Should -Be 1536
     }
     It 'keeps RemovalTags in lockstep with the matrix guard''s typed list in tests/Scenarios.Tests.ps1' {
         $src = [System.IO.File]::ReadAllText((Join-Path $script:repoRoot 'tests\Scenarios.Tests.ps1'))
