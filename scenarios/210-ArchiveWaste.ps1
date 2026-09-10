@@ -219,17 +219,19 @@
             # Composition with the RC3 hold block below is clean: ArchiveStatus = 'Active'
             # implies EXO was connected, so its state 1 (unverified EXO) cannot be the reason
             # this branch was reached.
-            $archiveProvisioned210 = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active')
             $archiveReading210 = Get-ArchiveSizeReading -Ctx $ctx
+            # A trusted reading is direct archive evidence, including measured zero, even if
+            # historical Graph/EXO flags are stale or disagree.
+            $archiveProvisioned210 = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active' -or $archiveReading210.Measured)
             # A null reading proves nothing on its own. Build-UserContext omits ArchiveSize
             # only after both archive-state sweeps and Graph/EXO evidence have established
             # absence. Hand-built callers must supply that same explicit negative contract.
             $missingSources210 = $ctx.PSObject.Properties['MissingDataSources'].Value
-            $absenceProven210 = $archiveReading210.Unmeasured -and
+            $absenceProven210 = $archiveReading210.Absent -and -not $archiveReading210.Malformed -and
                 $null -ne $missingSources210 -and -not (@($missingSources210) -contains 'ArchiveSize') -and
                 "$($ctx.MailboxHasArchive)".Trim() -in @('False','No') -and
                 "$($ctx.ArchiveStatus)".Trim() -ieq 'None' -and
-                -not $ctx.HasArchiveMailbox -and -not $ctx.AutoExpandingArchive
+                -not $ctx.HasArchiveMailbox -and -not $ctx.HasCrossPremisesArchive -and -not $ctx.AutoExpandingArchive
             $absenceEntitlement210 = $null
             if ($absenceProven210) {
                 $retained210 = @($ctx.SkuList | Where-Object { $_ -ine $eoaSku })

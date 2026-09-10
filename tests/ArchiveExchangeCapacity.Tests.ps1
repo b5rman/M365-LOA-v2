@@ -503,7 +503,13 @@ Describe 'Issue 277 retained-proof and true-absence boundaries' {
 
         $staleZero = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -ArchiveSizeMB ([decimal]0)
         $staleZero.MailboxHasArchive = 'False'; $staleZero.MissingDataSources = @()
-        (Get-AecRec $script:aec210 $staleZero (New-AecTenant)) | Should -BeNullOrEmpty
+        $staleRec = Get-AecRec $script:aec210 $staleZero (New-AecTenant)
+        $staleRec.Savings | Should -Be ([decimal]31.20)
+        $staleRec.Text | Should -Match 'measured at 0 MB'
+
+        $staleDisabled = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -ArchiveSizeMB ([decimal]0) -Disabled @('EXCHANGESTANDARD')
+        $staleDisabled.MailboxHasArchive = 'False'; $staleDisabled.MissingDataSources = @()
+        (Get-AecRec $script:aec210 $staleDisabled (New-AecTenant -Disabled @('EXCHANGESTANDARD'))) | Should -BeNullOrEmpty
     }
 }
 
@@ -546,5 +552,21 @@ Describe 'Issue 277 absence and hold evidence remains independent of pricing' {
             $rec.Text | Should -Match 'litigation/in-place hold'
             $rec.Text | Should -Not -Match 'price is not in the current price list'
         } finally { $prices['EXCHANGEARCHIVE_ADDON'] = $saved }
+    }
+}
+
+Describe 'Issue 277 confirmed absence rejects malformed and hybrid-positive evidence' {
+    It 'does not turn malformed or negative archive readings into a confirmed absence' {
+        foreach ($value in @('bad', -1)) {
+            $ctx = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
+            $ctx.ArchiveSizeMB = $value; $ctx.MailboxHasArchive = 'False'; $ctx.MissingDataSources = @()
+            (Get-AecRec $script:aec210 $ctx (New-AecTenant)) | Should -BeNullOrEmpty
+        }
+    }
+
+    It 'does not let a cross-premises archive signal pass the confirmed-absence route' {
+        $ctx = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
+        $ctx.MailboxHasArchive = 'False'; $ctx.MissingDataSources = @(); $ctx.HasCrossPremisesArchive = $true
+        (Get-AecRec $script:aec210 $ctx (New-AecTenant)) | Should -BeNullOrEmpty
     }
 }
