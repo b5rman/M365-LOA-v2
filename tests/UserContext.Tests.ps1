@@ -1455,7 +1455,7 @@ Describe 'Issue 277 UserContext-built archive absence matrix' {
             $evidence.Sku.LkpRecipientArchiveStatus['user@contoso.com'] = 'Active'
             $collected = & $script:ucaInventoryModule {
                 param($Lookups, $MailboxState, $RecipientState)
-                function global:Get-EXOMailboxStatistics {
+                function Get-EXOMailboxStatistics {
                     [Diagnostics.CodeAnalysis.SuppressMessageAttribute(
                         'PSUseSingularNouns',
                         '',
