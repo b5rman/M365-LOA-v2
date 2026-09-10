@@ -230,6 +230,12 @@
                 "$($ctx.MailboxHasArchive)".Trim() -in @('False','No') -and
                 "$($ctx.ArchiveStatus)".Trim() -ieq 'None' -and
                 -not $ctx.HasArchiveMailbox -and -not $ctx.AutoExpandingArchive
+            $absenceEntitlement210 = $null
+            if ($absenceProven210) {
+                $retained210 = @($ctx.SkuList | Where-Object { $_ -ine $eoaSku })
+                $absenceEntitlement210 = Get-RetainedArchiveEntitlement -Ctx $ctx -Tenant $tenant -RetainedSkus $retained210
+            }
+            $absenceArchiveEligible210 = $absenceProven210 -and $absenceEntitlement210.HasPlan1
             $emptyProvisioned210 = $eoaSku -ieq 'EXCHANGEARCHIVE_ADDON' -and
                 $archiveProvisioned210 -and $archiveReading210.Measured -and
                 $archiveReading210.Mb -eq 0 -and -not $ctx.AutoExpandingArchive
@@ -243,7 +249,7 @@
             # Do not let an unrelated unknown retained SKU erase that direct component proof.
             $emptyArchiveEligible210 = $emptyProvisioned210 -and $emptyEntitlement210.HasPlan1
             if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 25600 -and
-                ($absenceProven210 -or $emptyArchiveEligible210)) {
+                ($absenceArchiveEligible210 -or $emptyArchiveEligible210)) {
                 $eoaPriceKnown210 = $tenant -and $tenant.SkuData -and $tenant.SkuData.MonthlyPrices -and
                     $tenant.SkuData.MonthlyPrices.ContainsKey($eoaSku)
                 $eoaCost = if ($eoaPriceKnown210) { [math]::Round((Get-SkuMonthlyPrice $eoaSku) * 12, 2) } else { [decimal]0 }
@@ -256,7 +262,7 @@
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'OVER_LICENSED_ARCHIVE'
                 $archiveFact210 = if ($emptyArchiveEligible210) {
-                    'archive is provisioned but measured at 0 MB'
+                    'archive is provisioned but measured at 0 MB; the retained Exchange Plan 1 entitlement supplies native archive rights'
                 } else {
                     'no archive has been provisioned'
                 }
@@ -287,24 +293,17 @@
                 #      Savings zeros.
                 #   3. Neither -- today's clean-case behavior, byte-identical.
                 $exoVerified = Test-ExoDataVerified -Tenant $tenant -Ctx $ctx
-                if ($emptyArchiveEligible210 -and -not $eoaPriceKnown210) {
+                if (-not $exoVerified) {
+                    $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and $archiveFact210. Exchange Online mailbox data is not available for this account, so litigation or in-place hold status could not be verified -- if no hold applies, removing the add-on would free approximately $([char]0x20AC)$($eoaCost.ToString('N2'))/yr. Confirm hold status before treating this as reclaimable."
+                    $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
+                } elseif ($ctx.IsLitigationHold) {
+                    $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and $archiveFact210. This mailbox is on litigation/in-place hold -- on a Plan 1-tier mailbox the Archiving add-on is the entitlement required to maintain the hold, so removing it does not lift the hold and may leave the license change in an inconsistent or failed state. Retain the add-on while the hold is active; the hold itself must be explicitly reviewed and lifted first if removal is intended."
+                    $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
+                } elseif ($emptyArchiveEligible210 -and -not $eoaPriceKnown210) {
                     $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and $archiveFact210. The held Archiving add-on price is not in the current price list, so no savings figure can be calculated. Confirm the retained archive entitlement and hold status before treating this as reclaimable."
                     $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
                 } elseif ($emptyArchiveEligible210 -and $eoaCost -le 0) {
                     $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and $archiveFact210. The held add-on has a known zero price in the current price list, so this is an informational observation and no financial saving is claimed. Confirm the retained archive entitlement and hold status before changing the license."
-                    $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
-                } elseif (-not $exoVerified) {
-                    $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and $archiveFact210. Exchange Online mailbox data is not available for this account, so litigation or in-place hold status could not be verified -- if no hold applies, removing the add-on would free approximately $([char]0x20AC)$($eoaCost.ToString('N2'))/yr. Confirm hold status before treating this as reclaimable."
-                    $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
-                } elseif ($ctx.IsLitigationHold) {
-                    # Self-review correction: removing this add-on does NOT cleanly lift the
-                    # hold -- per Microsoft's own guidance on license removal from held
-                    # mailboxes, Exchange Online refuses to disable a held mailbox and the
-                    # change instead fails/leaves an inconsistent license state, with the
-                    # hold itself untouched until explicitly disabled first. The original
-                    # wording asserted the reverse (that removal "would lift the hold"),
-                    # which could read as a valid way to end a hold.
-                    $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and $archiveFact210. This mailbox is on litigation/in-place hold -- on a Plan 1-tier mailbox the Archiving add-on is the entitlement required to maintain the hold, so removing it does not lift the hold and may leave the license change in an inconsistent or failed state. Retain the add-on while the hold is active; the hold itself must be explicitly reviewed and lifted first if removal is intended."
                     $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
                 } else {
                     # SIG-85 (signal sweep 2026-08-28): this state is reached only when

@@ -529,3 +529,22 @@ Describe 'Issue 277 component proof remains usable under aggregate unknown' {
         } finally { $prices['EXCHANGEARCHIVE_ADDON'] = $saved }
     }
 }
+
+Describe 'Issue 277 absence and hold evidence remains independent of pricing' {
+    It 'does not book a confirmed absence when the retained Plan 1 base is disabled' {
+        $ctx = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -Disabled @('EXCHANGESTANDARD')
+        $ctx.MailboxHasArchive = 'False'; $ctx.MissingDataSources = @()
+        (Get-AecRec $script:aec210 $ctx (New-AecTenant -Disabled @('EXCHANGESTANDARD'))) | Should -BeNullOrEmpty
+    }
+
+    It 'keeps the explicit hold warning when the measured-empty add-on price is missing' {
+        $prices = $script:aecSkuData.MonthlyPrices; $saved = $prices['EXCHANGEARCHIVE_ADDON']
+        try {
+            [void]$prices.Remove('EXCHANGEARCHIVE_ADDON')
+            $rec = Get-AecRec $script:aec210 (New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB ([decimal]0) -Hold) (New-AecTenant)
+            $rec.Savings | Should -Be 0; $rec.Confidence | Should -BeExactly 'Review'
+            $rec.Text | Should -Match 'litigation/in-place hold'
+            $rec.Text | Should -Not -Match 'price is not in the current price list'
+        } finally { $prices['EXCHANGEARCHIVE_ADDON'] = $saved }
+    }
+}
