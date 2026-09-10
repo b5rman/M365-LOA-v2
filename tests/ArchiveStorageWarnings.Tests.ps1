@@ -5,6 +5,7 @@ $script:aswHasNode = [bool](Get-Command node -ErrorAction SilentlyContinue)
 BeforeAll {
     Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force
     Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force
+    Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force
     Import-Module "$PSScriptRoot\..\modules\SummaryEngine.psm1" -Force
     $script:aswSkuData = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
     $script:aswAllScenarios = @(Import-Scenarios -Path "$PSScriptRoot\..\scenarios")
@@ -131,6 +132,54 @@ BeforeAll {
         if (-not (Test-Path -LiteralPath $resultPath)) { throw "Actual emitted formatRec wrote no result: $raw" }
         return [IO.File]::ReadAllText($resultPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
     }
+
+    function script:Invoke-AswHeatmapHtml {
+        param([array]$Rows)
+        $folder = Join-Path $TestDrive ('archive-heatmap-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Force -Path $folder | Out-Null
+        $Rows | Export-Csv -LiteralPath (Join-Path $folder 'M365_LicenseOptimization_20990101_000000.csv') -NoTypeInformation -Encoding UTF8
+        & "$PSScriptRoot\..\M365-Heatmap.ps1" -OutputFolder $folder *> $null
+        $htmlPath = Get-ChildItem -LiteralPath $folder -Filter 'M365_OptimizationHeatmap_*.html' | Select-Object -First 1 -ExpandProperty FullName
+        if (-not $htmlPath) { throw 'Heatmap emitted no HTML' }
+        return Get-Content -Raw -LiteralPath $htmlPath
+    }
+
+    function script:Get-AswEmittedRoute {
+        param([string]$Html, [string[]]$Tags)
+        $routeMap = Get-AswJsBlock $Html 'const TAG_ROUTE_MAP =' 'const TAG_NEVER_PRIMARY_WITH_PEERS ='
+        $neverMap = Get-AswJsBlock $Html 'const TAG_NEVER_PRIMARY_WITH_PEERS =' 'const TAG_LABEL_STYLE_MAP ='
+        $routeOf = Get-AswJsBlock $Html 'const TAG_ROUTE_MAP_UC = {};' 'let tileAmount = 0'
+        $path = Join-Path $TestDrive ('archive-route-' + [guid]::NewGuid().ToString('N') + '.js')
+        $result = "$path.json"
+        $js = @($routeMap, $neverMap, $routeOf,
+            "require('fs').writeFileSync(" + ($result | ConvertTo-Json -Compress) + ", JSON.stringify(routeOf({ RawTags: " + ($Tags | ConvertTo-Json -Compress) + " })), 'utf8');") -join "`n"
+        try {
+            [IO.File]::WriteAllText($path, $js, (New-Object Text.UTF8Encoding $false))
+            $raw = (& node $path 2>&1 | Out-String)
+            if ($LASTEXITCODE -ne 0) { throw "Actual emitted routeOf failed: $raw" }
+            return [IO.File]::ReadAllText($result, [Text.Encoding]::UTF8) | ConvertFrom-Json
+        } finally {
+            Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $result -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    function script:Assert-AswRenderedCard {
+        param([string]$Text)
+        $card = Invoke-AswRenderedFormat $Text
+        $card | Should -Match 'Archive Storage Warning'
+        $card | Should -Match '<ul'
+        $card | Should -Match '#ef6ea7'
+        $card | Should -Not -Match '&euro;'
+        # The split is the actual renderer's sentence boundary. Every body sentence must
+        # remain readable as one bullet: capitalised, terminal, and within its 40-word cap.
+        foreach ($sentence in @($Text -split '(?<=[.!?])\s+(?=[A-Z0-9])')) {
+            $sentence | Should -Match '^[A-Z0-9]'
+            $sentence | Should -Match '[.!?]$'
+            @($sentence -split '\s+' | Where-Object { $_ }).Count | Should -BeLessOrEqual 40
+        }
+        return $card
+    }
 }
 
 Describe 'Scenario 170 measured archive capacity warnings' {
@@ -253,7 +302,7 @@ Describe 'Scenario 170 measured archive capacity warnings' {
         $bookedLegacy[0].Savings | Should -BeGreaterThan 0
         $bookedLegacy[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
         $bookedArchive | Should -HaveCount 1
-        $bookedArchive[0].Text | Should -Match 'Another assessment proposes changing a license'
+        $bookedArchive[0].Text | Should -Match 'Another assessment proposes license changes'
 
         $reviewCtx = New-AswPipelineContext -Skus @('EXCHANGEENTERPRISE', 'AAD_PREMIUM')
         $reviewCtx.EmailApp = [PSCustomObject]@{ 'POP3 App' = 'true'; 'IMAP4 App' = 'False'; 'SMTP App' = 'False' }
@@ -266,6 +315,130 @@ Describe 'Scenario 170 measured archive capacity warnings' {
         $reviewLegacy[0].Savings | Should -Be ([decimal]0)
         $reviewArchive | Should -HaveCount 1
         $reviewArchive[0].Text | Should -Match 'initial 100 GB archive allocation'
+    }
+
+    It 'retains a free expanded archive provider when real Guest Review flags only the paid Entra source' {
+        $prices = $script:aswSkuData.MonthlyPrices
+        $freeSkus = $script:aswSkuData.FreeSkuSet
+        try {
+            $script:aswSkuData.MonthlyPrices = $prices.Clone()
+            $script:aswSkuData.FreeSkuSet = [System.Collections.Generic.HashSet[string]]::new([string[]]@($freeSkus), [StringComparer]::OrdinalIgnoreCase)
+            $script:aswSkuData.MonthlyPrices['EXCHANGEENTERPRISE'] = [decimal]0
+            [void]$script:aswSkuData.FreeSkuSet.Add('EXCHANGEENTERPRISE')
+            $ctx = New-AswPipelineContext -Skus @('EXCHANGEENTERPRISE','AAD_PREMIUM')
+            $ctx.IsGuest = $true; $ctx.IsGuestWithLicense = $true; $ctx.UserType = 'Guest'
+            $ctx.MonthlyCost = [decimal]6.41; $ctx.AnnualCost = [decimal]76.92
+            $ctx.Mailbox = [PSCustomObject]@{ 'Has Archive' = 'True'; 'Storage Used (Byte)' = 52428800000 }
+            $ctx.Email = [PSCustomObject]@{ 'Send Count' = 1 }; $ctx.HasArchiveMailbox = $true; $ctx.ArchiveStatus = 'Active'
+            $ctx.MailboxLocation = 'Cloud'; $ctx.MailboxType = 'UserMailbox'; $ctx.MissingDataSources = @()
+            $results = Invoke-AswPipeline $ctx
+            $guest = @($results | Where-Object Tag -eq 'GUEST_REVIEW')
+            $archive = @($results | Where-Object Tag -eq 'ARCHIVE_STORAGE')
+
+            $guest | Should -HaveCount 1
+            $guest[0].Savings | Should -Be ([decimal]76.92)
+            $guest[0].Metadata.FlaggedSkus | Should -Be @('AAD_PREMIUM')
+            $archive | Should -HaveCount 1
+            $archive[0].Text | Should -Match 'initial 100 GB archive allocation'
+            $archive[0].Text | Should -Not -Match 'Another assessment proposes'
+        } finally {
+            $script:aswSkuData.MonthlyPrices = $prices
+            $script:aswSkuData.FreeSkuSet = $freeSkus
+        }
+    }
+
+    It 'retains a free expanded archive provider when real Non-Human Premium flags only the paid suite' {
+        $prices = $script:aswSkuData.MonthlyPrices
+        $freeSkus = $script:aswSkuData.FreeSkuSet
+        try {
+            $script:aswSkuData.MonthlyPrices = $prices.Clone()
+            $script:aswSkuData.FreeSkuSet = [System.Collections.Generic.HashSet[string]]::new([string[]]@($freeSkus), [StringComparer]::OrdinalIgnoreCase)
+            $script:aswSkuData.MonthlyPrices['EXCHANGE_S_ENTERPRISE'] = [decimal]0
+            [void]$script:aswSkuData.FreeSkuSet.Add('EXCHANGE_S_ENTERPRISE')
+            $ctx = New-AswPipelineContext -Skus @('SPB','EXCHANGE_S_ENTERPRISE')
+            $ctx.IsSharedMailbox = $true; $ctx.MailboxType = 'SharedMailbox'; $ctx.MailboxSizeMB = [decimal]20000
+            $ctx.MonthlyCost = Get-SkuMonthlyPrice 'SPB'; $ctx.AnnualCost = $ctx.MonthlyCost * 12
+            $ctx.HasArchiveMailbox = $true; $ctx.ArchiveStatus = 'Active'; $ctx.Mailbox = [PSCustomObject]@{ 'Has Archive' = 'True'; 'Storage Used (Byte)' = 20971520000 }
+            $ctx.Email = [PSCustomObject]@{ 'Send Count' = 1 }; $ctx.MailboxLocation = 'Cloud'; $ctx.MissingDataSources = @()
+            $results = Invoke-AswPipeline $ctx
+            $retain = @($results | Where-Object Tag -eq 'SHARED_MAILBOX_RETAIN')
+            $premium = @($results | Where-Object Tag -eq 'NON_HUMAN_PREMIUM')
+            $archive = @($results | Where-Object Tag -eq 'ARCHIVE_STORAGE')
+
+            $retain | Should -HaveCount 1
+            $retain[0].Savings | Should -Be ([decimal]0)
+            $premium | Should -HaveCount 1
+            $premium[0].Savings | Should -Be ([decimal]146.40)
+            $premium[0].Metadata.FlaggedSkus | Should -Be @('SPB')
+            $archive | Should -HaveCount 1
+            $archive[0].Text | Should -Match 'initial 100 GB archive allocation'
+            $archive[0].Text | Should -Not -Match 'Another assessment proposes'
+        } finally {
+            $script:aswSkuData.MonthlyPrices = $prices
+            $script:aswSkuData.FreeSkuSet = $freeSkus
+        }
+    }
+
+    It 'uses the verified retained native reference after real EXO right-sizing removes the current Plan 2 provider' {
+        $prices = $script:aswSkuData.MonthlyPrices
+        $freeSkus = $script:aswSkuData.FreeSkuSet
+        try {
+            $script:aswSkuData.MonthlyPrices = $prices.Clone()
+            $script:aswSkuData.FreeSkuSet = [System.Collections.Generic.HashSet[string]]::new([string[]]@($freeSkus), [StringComparer]::OrdinalIgnoreCase)
+            $script:aswSkuData.MonthlyPrices['EXCHANGESTANDARD'] = [decimal]0
+            [void]$script:aswSkuData.FreeSkuSet.Add('EXCHANGESTANDARD')
+            $ctx = New-AswPipelineContext -Skus @('EXCHANGEENTERPRISE','EXCHANGESTANDARD') -ArchiveSizeMB 46080
+            $ctx.MonthlyCost = [decimal]6.90; $ctx.AnnualCost = [decimal]82.80; $ctx.MailboxSizeMB = [decimal]100
+            $ctx.Mailbox = [PSCustomObject]@{ 'Has Archive' = 'True'; 'Storage Used (Byte)' = 104857600 }
+            $ctx.Email = [PSCustomObject]@{ 'Send Count' = 1 }; $ctx.HasArchiveMailbox = $true; $ctx.ArchiveStatus = 'Active'
+            $ctx.MailboxLocation = 'Cloud'; $ctx.MailboxType = 'UserMailbox'; $ctx.MissingDataSources = @()
+            $results = Invoke-AswPipeline $ctx
+            $rightsize = @($results | Where-Object Tag -eq 'EXO_RIGHTSIZE')
+            $archive = @($results | Where-Object Tag -eq 'ARCHIVE_STORAGE')
+
+            $rightsize | Should -HaveCount 1
+            $rightsize[0].Savings | Should -Be ([decimal]82.80)
+            $rightsize[0].Metadata.FlaggedSkus | Should -Be @('EXCHANGEENTERPRISE')
+            $archive | Should -HaveCount 1
+            $archive[0].Text | Should -Match '50 GB native archive allowance supported by the retained license'
+        } finally {
+            $script:aswSkuData.MonthlyPrices = $prices
+            $script:aswSkuData.FreeSkuSet = $freeSkus
+        }
+    }
+
+    It 'uses size-only Review only for a real positive Plan 2 right-sizing claim whose retained EOA cannot prove a numeric reference' {
+        $prices = $script:aswSkuData.MonthlyPrices
+        try {
+            $script:aswSkuData.MonthlyPrices = $prices.Clone()
+            $script:aswSkuData.MonthlyPrices['EXCHANGEARCHIVE_ADDON'] = [decimal]0
+            $ctx = New-AswPipelineContext -Skus @('EXCHANGEENTERPRISE','EXCHANGEARCHIVE_ADDON') -ArchiveSizeMB 92160
+            $ctx.MonthlyCost = [decimal]6.90; $ctx.AnnualCost = [decimal]82.80; $ctx.MailboxSizeMB = [decimal]100
+            $ctx.Mailbox = [PSCustomObject]@{ 'Has Archive' = 'True'; 'Storage Used (Byte)' = 104857600 }
+            $ctx.Email = [PSCustomObject]@{ 'Send Count' = 1 }; $ctx.HasArchiveMailbox = $true; $ctx.ArchiveStatus = 'Active'
+            $ctx.MailboxLocation = 'Cloud'; $ctx.MailboxType = 'UserMailbox'; $ctx.MissingDataSources = @()
+            $positive = Invoke-AswPipeline $ctx
+            $rightsize = @($positive | Where-Object Tag -eq 'EXO_RIGHTSIZE')
+            $archive = @($positive | Where-Object Tag -eq 'ARCHIVE_STORAGE')
+
+            @($positive | Where-Object Tag -eq 'DUPLICATE') | Should -BeNullOrEmpty
+            $rightsize | Should -HaveCount 1
+            $rightsize[0].Savings | Should -Be ([decimal]40.80)
+            $rightsize[0].Metadata.FlaggedSkus | Should -Be @('EXCHANGEENTERPRISE')
+            $archive | Should -HaveCount 1
+            $archive[0].Text | Should -Match 'Another assessment proposes changing a license that supplies its archive entitlement'
+
+            [void]$script:aswSkuData.MonthlyPrices.Remove('EXCHANGESTANDARD')
+            $review = Invoke-AswPipeline $ctx
+            $reviewRightsize = @($review | Where-Object Tag -eq 'EXO_RIGHTSIZE')
+            $reviewArchive = @($review | Where-Object Tag -eq 'ARCHIVE_STORAGE')
+            $reviewRightsize | Should -HaveCount 1
+            $reviewRightsize[0].Savings | Should -Be ([decimal]0)
+            $reviewArchive | Should -HaveCount 1
+            $reviewArchive[0].Text | Should -Match 'initial 100 GB archive allocation'
+        } finally {
+            $script:aswSkuData.MonthlyPrices = $prices
+        }
     }
 }
 
@@ -302,14 +475,47 @@ Describe 'Archive storage warning reporting surfaces' {
         $uncertain = (Get-AswArchiveRec (New-AswContext -Skus @('EXCHANGEENTERPRISE') -ArchiveSizeMB 92160) @{ EXO_RIGHTSIZE = @($claim) })[0]
 
         foreach ($rec in @($native, $expanded, $uncertain)) {
-            $card = Invoke-AswRenderedFormat $rec.Text
-            $card | Should -Match 'Archive Storage Warning'
-            $card | Should -Match '<ul'
-            $card | Should -Match '#ef6ea7'
-            $card | Should -Not -Match '&euro;'
+            Assert-AswRenderedCard $rec.Text
         }
         (Invoke-AswRenderedFormat $native.Text) | Should -Match '50 GB native archive allowance'
         (Invoke-AswRenderedFormat $expanded.Text) | Should -Match 'initial 100 GB archive allocation'
         (Invoke-AswRenderedFormat $uncertain.Text) | Should -Match 'Another assessment proposes changing a license'
+    }
+}
+
+Describe 'Archive storage warning presentation priority' {
+    It 'yields a co-fired Entra saving to the true primary in Build-UserRow and the emitted heatmap' -Skip:(-not $script:aswHasNode) {
+        $ctx = New-AswPipelineContext -Skus @('EXCHANGEENTERPRISE','AAD_PREMIUM_P2')
+        $ctx.MonthlyCost = [decimal]((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') + (Get-SkuMonthlyPrice 'AAD_PREMIUM_P2'))
+        $ctx.AnnualCost = $ctx.MonthlyCost * 12; $ctx.EmailSend = 60; $ctx.EmailTotal = 60
+        $ctx.HasArchiveMailbox = $true; $ctx.ArchiveStatus = 'Active'; $ctx.MailboxSizeMB = [decimal]100
+        $ctx.EmailIntensity = 'High'; $ctx.Mailbox = [PSCustomObject]@{ 'Has Archive' = 'True'; 'Storage Used (Byte)' = 104857600 }
+        $ctx.Email = [PSCustomObject]@{ 'Send Count' = 60 }; $ctx.MailboxLocation = 'Cloud'; $ctx.MailboxType = 'UserMailbox'; $ctx.MissingDataSources = @()
+        $results = Invoke-AswPipeline $ctx
+        $archive = @($results | Where-Object Tag -eq 'ARCHIVE_STORAGE')
+        $entra = @($results | Where-Object Tag -eq 'ENTRA_P2_DOWNGRADE')
+        $primary = Get-PrimaryCategory -Results $results
+        $row = Build-UserRow -Context $ctx -Recommendations $results -PrimaryCategory $primary
+        $html = Invoke-AswHeatmapHtml -Rows @($row)
+        $tiles = ([regex]::Match($html, '(?m)^const TILES\s*=\s*(.*);\s*$').Groups[1].Value | ConvertFrom-Json)
+        $archiveTile = @($tiles | Where-Object label -eq 'Archive Storage Warning')
+        $entraTile = @($tiles | Where-Object label -eq 'Entra P2 Downgrade')
+        $modalRoute = Get-AswEmittedRoute -Html $html -Tags @('ARCHIVE_STORAGE','ENTRA_P2_DOWNGRADE')
+
+        $archive | Should -HaveCount 1
+        $entra | Should -HaveCount 1
+        $entra[0].Savings | Should -Be ([decimal]32.76)
+        $primary | Should -Be 'Entra P2 Downgrade'
+        $row.'Assessment Category' | Should -Be 'Entra P2 Downgrade'
+        $row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]32.76)
+        $row.'All Tags' | Should -Be 'ARCHIVE_STORAGE; ENTRA_P2_DOWNGRADE'
+        $archiveTile | Should -HaveCount 1
+        $archiveTile[0].users | Should -Be 1
+        $archiveTile[0].savings | Should -Be 0
+        $entraTile | Should -HaveCount 1
+        $entraTile[0].users | Should -Be 1
+        $entraTile[0].savings | Should -Be 33
+        $modalRoute.firstTag | Should -Be 'ENTRA_P2_DOWNGRADE'
+        $modalRoute.route | Should -Be 'savings'
     }
 }

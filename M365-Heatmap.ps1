@@ -740,11 +740,11 @@ foreach ($_r in $assessableRows) {
 # is T's category. Used to hand each category auto-tile the tags that belong to it.
 #
 # BF-141: this used to take the RAW first entry of 'All Tags'. OutputWriter emits tags in
-# scenario FILE order, which is only a PROXY for rec-Priority order -- 030-NeverSignedIn's
-# ONBOARDING_WATCH (rec Priority 9999, file position 030) leads the cell while a later,
-# lower-Priority finding owns the row's real primary category. One such row therefore put
-# ONBOARDING_WATCH on the OTHER category's auto-tile TagKey, and secondary matching then
-# pulled EVERY onboarding-watch user into that tile's badge and drill-down. Money stayed
+# scenario FILE order, which is only a PROXY for rec-Priority order -- a deferred-group tag
+# (ONBOARDING_WATCH or ARCHIVE_STORAGE at rec Priority 9999) can lead the cell while a later,
+# lower-Priority finding owns the row's real primary category. One such row therefore put the
+# deferred tag on the OTHER category's auto-tile TagKey, and secondary matching then pulled
+# every carrier into that tile's badge and drill-down. Money stayed
 # primary-only, so this was a user-count defect, not a money one. Get-LoaPrimaryTag
 # (modules/TagDisplay.psm1) is the single source of truth for the derivation and was
 # already used by the tile savings route gate below and by ExcelWriter's pivot.
@@ -914,12 +914,11 @@ $tileData = @($tileDefs | ForEach-Object {
         # injected data -- see the routeOf() comment there.
         #
         # It also closes the hole this comment used to merely document (cubic PR #114 P1):
-        # 'All Tags'[0] is only a PROXY for the primary tag, and 030-NeverSignedIn's
-        # ONBOARDING_WATCH -- emitted at Priority 9999 from file position 030, undeferred by
-        # 15 savings-booking scenarios -- appears FIRST while a later, lower-Priority finding
-        # owns the row's real primary category, so the route gate below blanked savings the
-        # row genuinely earned. Get-LoaPrimaryTag skips tags that provably cannot be primary
-        # alongside a peer (and still returns one when it fires alone).
+        # 'All Tags'[0] is only a PROXY for the primary tag. A deferred-group tag at Priority
+        # 9999 can appear FIRST while a later, lower-Priority finding owns the row's real
+        # primary category, so the route gate below would blank savings the row genuinely
+        # earned. Get-LoaPrimaryTag skips deferred tags alongside a peer and still returns
+        # the first one when only that group fired.
         $rawAllTags = "$($m.'All Tags')"
         $firstTag = Get-LoaPrimaryTag -AllTags $rawAllTags
         $route = if ($firstTag -and $_tagRouteMap.ContainsKey($firstTag)) { $_tagRouteMap[$firstTag] } else { 'savings' }
@@ -1462,7 +1461,7 @@ $_tagStyleMap        = $_td.StyleMap
 $jsTagLabelStyleMap = To-JsonString $_tagStyleMap
 $jsTagRouteMap = To-JsonString $_td.RouteMap
 # Tags that can only be a row's primary when they fire ALONE (TagDisplay's
-# Get-LoaNeverPrimaryWithPeersTags -- rec Priority above every peer's). Injected so the
+# Get-LoaNeverPrimaryWithPeersTags -- deferred highest-priority group). Injected so the
 # inline JS routeOf() below can mirror Get-LoaPrimaryTag's skip exactly, instead of
 # taking RawTags[0] verbatim and blanking money the row's real primary finding earned.
 $jsNeverPrimaryTags = To-JsonString @($_td.NeverPrimaryWithPeers)
@@ -3410,11 +3409,12 @@ function showTileModal(idx) {
   Object.keys(TAG_ROUTE_MAP).forEach(k => { TAG_ROUTE_MAP_UC[k.toUpperCase()] = TAG_ROUTE_MAP[k]; });
   // cubic PR #114 P1: mirrors TagDisplay's Get-LoaPrimaryTag, which the PS-side tile gate
   // calls -- RawTags[0] is only a PROXY for the primary tag, and a tag emitted at a rec
-  // Priority above every peer's (TAG_NEVER_PRIMARY_WITH_PEERS, today ONBOARDING_WATCH at
-  // 9999) leads the list while a later, lower-Priority finding owns the row's real primary
-  // category. Skipping it here keeps this modal total equal to the card it was opened from;
-  // the fallback returns the first tag when EVERY tag is in the set (a lone ONBOARDING_WATCH
-  // row genuinely IS an Onboarding Watch row). Uppercased for the same case-insensitivity
+  // deferred highest-priority group (TAG_NEVER_PRIMARY_WITH_PEERS, currently ONBOARDING_WATCH
+  // and ARCHIVE_STORAGE at 9999) leads the list while a later, lower-Priority finding owns the
+  // row's real primary category. Skipping it here keeps this modal total equal to the card it
+  // was opened from; the fallback returns the first tag when EVERY tag is in the group (a lone
+  // Onboarding Watch or Archive Storage row genuinely owns its category). Uppercased for the same
+  // case-insensitivity
   // reason as TAG_ROUTE_MAP_UC above.
   const NEVER_PRIMARY_UC = (Array.isArray(TAG_NEVER_PRIMARY_WITH_PEERS) ? TAG_NEVER_PRIMARY_WITH_PEERS : [])
     .map(t => String(t).toUpperCase());

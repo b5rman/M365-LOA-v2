@@ -189,8 +189,9 @@
             # Start with every held SKU. Only named, savings-bearing removals from producers
             # that actually replace or remove a source are subtracted. Get-PriorClaimedSkus is
             # intentionally broader, so using it alone would let an unrelated booked SKU erase
-            # archive proof. Legacy-service and whole-stack replacement cards have no reliable
-            # per-SKU survivor list; their positive result leaves the retained entitlement open.
+            # archive proof. Positive 125/025 cards stamp their actual paid sources too, so a
+            # free co-held archive provider survives. Legacy-service has no per-SKU survivor
+            # list; its positive result leaves the retained entitlement open.
             $currentEntitlement170 = Get-RetainedArchiveEntitlement -Ctx $ctx -Tenant $tenant -RetainedSkus $ctx.SkuList -SkuData $tenant.SkuData
             $currentReference170 = & $resolveArchiveReference170 $currentEntitlement170
             $retainedSkus170 = [System.Collections.Generic.List[string]]::new([string[]]@($ctx.SkuList))
@@ -198,7 +199,7 @@
             $claimedSkus170 = Get-PriorClaimedSkus -PriorResults $priorResults
             foreach ($sku170 in @($ctx.SkuList)) {
                 if ($sku170 -notin $claimedSkus170) { continue }
-                foreach ($tag170 in @('DUPLICATE','EXO_RIGHTSIZE','FRONTLINE','FRONTLINE_RESCUE')) {
+                foreach ($tag170 in @('DUPLICATE','EXO_RIGHTSIZE','FRONTLINE','FRONTLINE_RESCUE','GUEST_REVIEW','NON_HUMAN_PREMIUM')) {
                     if (-not $priorResults.ContainsKey($tag170)) { continue }
                     $booksThisSku170 = @($priorResults[$tag170] | Where-Object {
                         $_.Savings -gt 0 -and $_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus') -and
@@ -211,10 +212,12 @@
                     }
                 }
             }
-            foreach ($tag170 in @('GUEST_REVIEW','NON_HUMAN_PREMIUM','LEGACY_SERVICE')) {
+            $archiveSourceUncertain170 = $false
+            foreach ($tag170 in @('LEGACY_SERVICE')) {
                 if ($priorResults.ContainsKey($tag170) -and @($priorResults[$tag170] | Where-Object { $_.Savings -gt 0 }).Count -gt 0) {
                     $retainedSkus170.Clear()
                     $providerRemoval170 = $true
+                    $archiveSourceUncertain170 = $true
                     break
                 }
             }
@@ -229,6 +232,10 @@
                     $atReference170 = $archiveReading170.Mb -ge $archiveReference170
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'ARCHIVE_STORAGE'; $rec.Category = 'Archive Storage Warning'
+                    # Informational archive capacity remains visible on a co-fired row, but
+                    # cannot take the primary slot from a later earned assessment. Priority
+                    # 9999 joins the deferred group and still wins when it fires alone.
+                    $rec.Priority = 9999
                     if ($archiveReference170 -eq 102400) {
                         $position170 = if ($atReference170) { 'at or above' } else { 'approaching' }
                         $rec.Text = "Archive contains $archiveDisplay170, $position170 the initial 100 GB archive allocation. The retained license supports expanded archiving; 100 GB is the initial allocation, not its total entitlement ceiling. The configured archive warning and quota settings were not collected. Reviewing the archive settings and auto-expansion readiness may be worthwhile."
@@ -243,7 +250,12 @@
                 $archiveDisplay170 = if ($archiveReading170.Mb -ge 1024) { "$([math]::Round($archiveReading170.Mb / 1024, 1)) GB" } else { "$($archiveReading170.Mb) MB" }
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'ARCHIVE_STORAGE'; $rec.Category = 'Archive Storage Warning'
-                $rec.Text = "Archive contains $archiveDisplay170. Another assessment proposes changing a license that supplies its archive entitlement. Confirm the retained archive entitlement and configured quota before applying that change."
+                $rec.Priority = 9999
+                $rec.Text = if ($archiveSourceUncertain170) {
+                    "Archive contains $archiveDisplay170. Another assessment proposes license changes. Confirm the retained archive entitlement and configured quota before applying those changes."
+                } else {
+                    "Archive contains $archiveDisplay170. Another assessment proposes changing a license that supplies its archive entitlement. Confirm the retained archive entitlement and configured quota before applying that change."
+                }
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                 $results.Add($rec)
             }

@@ -453,27 +453,24 @@ function Get-LoaTagDisplay {
 function Get-LoaNeverPrimaryWithPeersTags {
     <#
     .SYNOPSIS
-        Tags that can only ever hold a row's PRIMARY (winning) slot when they are that
-        row's ONLY tag -- i.e. any co-fired finding outranks them by construction.
+        Tags that lose the PRIMARY (winning) slot to an ordinary co-fired finding. Equal
+        deferred-group tags preserve their first emission when no ordinary tag is present.
     .DESCRIPTION
-        Membership rule (structural, not a taste call): a tag qualifies when the
-        Recommendation that carries it is emitted at a rec Priority STRICTLY GREATER
-        than every rec Priority any other scenario can emit. The primary category is
-        the category of the LOWEST-Priority fired rec (ScenarioEngine's
-        Get-PrimaryCategory / Helpers' Get-WinningRecommendation), so such a tag
-        loses the primary slot to ANY peer -- it can never be primary unless it fires
-        alone. That is a proof, not an observation, and it is enforced mechanically:
-        tests/TagDisplay.Tests.ps1 re-derives this set straight from scenarios\*.ps1
-        (rec .Priority literals paired with their .Tag) and fails if a future scenario
-        introduces another such tag without listing it here.
+        Membership rule (structural, not a taste call): a tag qualifies when its lowest
+        emitted rec Priority is in the HIGHEST priority group. The primary category is
+        the LOWEST-Priority fired rec (ScenarioEngine's Get-PrimaryCategory / Helpers'
+        Get-WinningRecommendation), so a deferred-group tag loses to every ordinary peer.
+        When only deferred-group tags fire, their equal priority deliberately preserves
+        emission order and the first tag remains primary. This is enforced mechanically:
+        tests/TagDisplay.Tests.ps1 re-derives the group straight from scenarios\*.ps1
+        and fails if it drifts from this declared list.
 
-        Today the set has exactly one member. 030-NeverSignedIn.ps1 emits
-        ONBOARDING_WATCH at Priority 9999 (deliberately parked far above the 270-285
-        informational band so a savings-0 onboarding review can never outrank a
-        co-fired money finding -- see that file's own comment) while sitting at
-        FILE position 030, so OutputWriter emits its tag FIRST in 'All Tags' while a
-        later, lower-Priority scenario owns the row's actual primary category. Every
-        other rec-level Priority override in the catalogue was checked and is safe:
+        The group has two members. 030-NeverSignedIn.ps1 emits ONBOARDING_WATCH at
+        Priority 9999 while sitting at FILE position 030; 170-StorageWarnings emits
+        ARCHIVE_STORAGE at the same deferred priority. Their Savings=0 informational
+        cards cannot outrank a co-fired money finding, but remain the primary category
+        when either fires alone. Every other rec-level Priority override in the catalogue
+        was checked and is safe:
         030's SHARED_MBX_CANDIDATE (42) and 040's sub-tags (38/39/42/45) cannot be
         followed by a lower-Priority peer (030 requires no sign-in record, 040
         requires IsDormant which needs one -- mutually exclusive; and within 040 the
@@ -484,7 +481,7 @@ function Get-LoaNeverPrimaryWithPeersTags {
     #>
     [CmdletBinding()]
     param()
-    return @('ONBOARDING_WATCH')
+    return @('ONBOARDING_WATCH','ARCHIVE_STORAGE')
 }
 
 function Get-LoaPrimaryTag {
@@ -497,12 +494,12 @@ function Get-LoaPrimaryTag {
     .DESCRIPTION
         'All Tags' lists a user's fired tags in EMISSION order (scenario file order),
         which is a proxy for Priority order -- the primary category is the lowest-rec-
-        Priority finding. The proxy is exact except for tags emitted at a Priority above
-        every peer's (Get-LoaNeverPrimaryWithPeersTags): those appear first while a
-        later tag genuinely owns the primary slot. Taking 'All Tags'[0] verbatim then
-        classified the row under a tag that is provably NOT its primary -- and because
-        those tags route 'info', a route gate keyed on the result blanked real, EARNED
-        savings that belonged to the row's actual primary finding (cubic PR #114 P1;
+        Priority finding. The proxy is exact except for tags in the deferred highest-
+        priority group (Get-LoaNeverPrimaryWithPeersTags): those can appear first while
+        a later ordinary tag genuinely owns the primary slot. Taking 'All Tags'[0]
+        verbatim then classified the row under a tag that is provably NOT its primary --
+        and because those tags route 'info', a route gate keyed on the result blanked
+        real, EARNED savings that belonged to the row's actual primary finding (cubic PR #114 P1;
         reproduced end-to-end: a 30-59-day-old never-signed-in account holding a suite
         plus a suite-covered standalone yields 'ONBOARDING_WATCH; DUPLICATE', primary
         category 'Duplicate Coverage', EUR 271.80 earned -- and hidden).
@@ -530,9 +527,9 @@ function Get-LoaPrimaryTag {
     $tags = @("$AllTags" -split '\s*;\s*' | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
     if ($tags.Count -eq 0) { return '' }
 
-    # Skip provably-non-primary leading tags -- but ONLY while a peer remains. A row whose
-    # ONLY tag is one of them genuinely IS primary (a lone ONBOARDING_WATCH row is an
-    # Onboarding Watch row), so the fallback below returns it rather than ''.
+    # Skip deferred-group leading tags -- but ONLY while an ordinary peer remains. When all
+    # tags belong to the group, priority ties preserve first emission, so the fallback below
+    # returns the genuine primary (including a lone Archive Storage or Onboarding Watch row).
     $neverPrimary = @(Get-LoaNeverPrimaryWithPeersTags)
     foreach ($t in $tags) {
         if ($neverPrimary -notcontains $t) { return $t }
