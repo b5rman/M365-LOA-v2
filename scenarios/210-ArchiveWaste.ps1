@@ -261,7 +261,12 @@
                 $archiveReading210.Mb -eq 0 -and -not $ctx.AutoExpandingArchive
             $emptyEntitlement210 = $null
             if ($emptyProvisioned210) {
-                $retained210 = @($ctx.SkuList | Where-Object { $_ -ine $eoaSku })
+                # A measured zero proves the archive is provisioned, but does not prove
+                # that every co-held archive provider survives an earlier positive claim.
+                # Keep the confirmed-absence route separate: an actual absence does not
+                # conflict with a Kiosk downgrade of the same Plan 1 provider.
+                $emptyPriorClaimed210 = Get-PriorClaimedSkus -PriorResults $priorResults
+                $retained210 = @($ctx.SkuList | Where-Object { $_ -ine $eoaSku -and $_ -notin $emptyPriorClaimed210 })
                 $emptyEntitlement210 = Get-RetainedArchiveEntitlement -Ctx $ctx -Tenant $tenant -RetainedSkus $retained210
             }
             # After excluding the candidate add-on, an independently enabled Plan 1 component

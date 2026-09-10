@@ -1425,7 +1425,61 @@ Describe 'FU-06 -- the completed rows reach a real EffectiveSkuSet' {
 Describe 'Issue 277 UserContext-built archive absence matrix' {
     BeforeAll {
         Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force
+        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force
+        $script:ucaInventoryModule = Import-Module "$PSScriptRoot\..\modules\SkuInventory.psm1" -Force -PassThru
         $script:uca210 = @(Import-Scenarios -Path "$PSScriptRoot\..\scenarios" | Where-Object { $_.Tag -eq 'ARCHIVE_WASTE' })[0]
+        $script:ucaClaimScenarios = @(Import-Scenarios -Path "$PSScriptRoot\..\scenarios" | Where-Object { $_.Tag -in @('DUPLICATE','EXO_KIOSK','ARCHIVE_WASTE') })
+    }
+
+    function script:Invoke-UcaArchiveProviderClaimRun {
+        param([switch]$MeasuredZero)
+
+        $evidence = New-ProvenArchiveAbsenceEvidence
+        $evidence.Sku.UserLicenseMap['user@contoso.com'] = 'EXCHANGESTANDARD; EXCHANGEARCHIVE_ADDON'
+        $evidence.Sku.UserDisabledPlansMap['user@contoso.com'] = @()
+        $evidence.Sku.LkpMailboxType['user@contoso.com'] = 'UserMailbox'
+        $evidence.Sku.LkpAutoExpandingArchive['user@contoso.com'] = $false
+        $evidence.Sku.LkpSignIn['user@contoso.com'] = [datetime]::UtcNow.AddDays(-1)
+        $evidence.Lookups.Mailbox['user@contoso.com'].'Storage Used (Byte)' = 104857600
+        $evidence.Lookups.Email['user@contoso.com'] = [pscustomobject]@{
+            'User Principal Name' = 'user@contoso.com'; 'Send Count' = 5; 'Receive Count' = 5; 'Read Count' = 5
+        }
+        $evidence.Lookups.EmailApp['user@contoso.com'] = [pscustomobject]@{
+            'User Principal Name' = 'user@contoso.com'; 'Outlook For Web' = 'True'
+        }
+
+        if ($MeasuredZero) {
+            # This is the production collector selection path: recipient Active selects a
+            # cloud archive statistics read even while historical Graph/EXO states say none.
+            $evidence.Sku.LkpRecipientArchiveStatus['user@contoso.com'] = 'Active'
+            $collected = & $script:ucaInventoryModule {
+                param($Lookups, $MailboxState, $RecipientState)
+                $script:ucaStatisticsCalls = 0
+                function Get-OrganizationConfig { [CmdletBinding()] param(); [pscustomobject]@{ AutoExpandingArchiveEnabled = $false } }
+                function Get-EXOMailboxStatistics {
+                    [CmdletBinding()] param([string]$Identity, [switch]$Archive)
+                    $script:ucaStatisticsCalls++
+                    [pscustomobject]@{ TotalItemSize = '0 B (0 bytes)' }
+                }
+                $reading = Invoke-LoaArchiveSizeCollection -Lookups $Lookups -LkpArchiveStatus $MailboxState `
+                    -LkpRecipientArchiveStatus $RecipientState -LkpAutoExpandingArchiveKnown @{'user@contoso.com' = $false} -ExoConnected $true
+                $reading['StatisticsCalls'] = $script:ucaStatisticsCalls
+                $reading
+            } $evidence.Lookups $evidence.Sku.LkpArchiveStatus $evidence.Sku.LkpRecipientArchiveStatus
+            $collected.StatisticsCalls | Should -Be 1
+            $collected.LkpArchiveSizeMB.ContainsKey('user@contoso.com') | Should -BeTrue
+            $evidence.Sku.LkpArchiveSizeMB = $collected.LkpArchiveSizeMB
+            $evidence.Sku.ArchiveSizeLoaded = $collected.ArchiveSizeLoaded
+        }
+
+        $ctx = Invoke-ArchiveEvidenceContext $evidence
+        $tenant = @{ SkuData = $script:minimalSkuData; AvailableData = @('ActivityData', 'EmailAppUsageData'); UserDisabledPlansMap = $evidence.Sku.UserDisabledPlansMap; ExoConnected = $true; ExoDataPopulated = $true }
+        $results = @(Invoke-Scenarios -Scenarios $script:ucaClaimScenarios -Context $ctx -TenantContext $tenant)
+        [pscustomobject]@{
+            Context = $ctx
+            Results = $results
+            Row = Build-UserRow -Context $ctx -Recommendations $results -PrimaryCategory (Get-PrimaryCategory -Results $results)
+        }
     }
 
     It 'allows only completed, explicit negative archive evidence to reach the existing absence route' {
@@ -1452,5 +1506,32 @@ Describe 'Issue 277 UserContext-built archive absence matrix' {
         $unmeasuredTenant = @{ SkuData = $script:minimalSkuData; UserDisabledPlansMap = $unmeasured.Sku.UserDisabledPlansMap; ExoConnected = $true; ExoDataPopulated = $true }
         @(& $script:uca210.Evaluate $unmeasuredCtx @{} $unmeasuredTenant | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }) | Should -BeNullOrEmpty
         $unmeasuredCtx.MissingDataSources | Should -Contain 'ArchiveSize'
+    }
+
+    It 'does not reclaim a measured-empty archive from the provider already claimed by Kiosk' {
+        $run = Invoke-UcaArchiveProviderClaimRun -MeasuredZero
+        $kiosk = @($run.Results | Where-Object { $_.Tag -eq 'EXO_KIOSK' })[0]
+
+        $run.Context.ArchiveSizeMB | Should -BeOfType ([decimal])
+        $run.Context.ArchiveSizeMB | Should -Be ([decimal]0)
+        $run.Context.MailboxHasArchive | Should -BeExactly 'No'
+        $run.Context.ArchiveStatus | Should -BeExactly 'None'
+        $run.Context.HasCrossPremisesArchive | Should -BeFalse
+        $kiosk.Savings | Should -Be ([decimal]21.24)
+        $kiosk.Metadata.FlaggedSkus | Should -Contain 'EXCHANGESTANDARD'
+        @($run.Results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }) | Should -BeNullOrEmpty
+        $run.Row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]21.24)
+    }
+
+    It 'keeps the independent confirmed-absence reclaim after the Kiosk downgrade' {
+        $run = Invoke-UcaArchiveProviderClaimRun
+        $kiosk = @($run.Results | Where-Object { $_.Tag -eq 'EXO_KIOSK' })[0]
+        $archive = @($run.Results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' })[0]
+
+        $run.Context.ArchiveSizeMB | Should -BeNullOrEmpty
+        $run.Context.MissingDataSources | Should -Not -Contain 'ArchiveSize'
+        $kiosk.Savings | Should -Be ([decimal]21.24)
+        $archive.Savings | Should -Be ([decimal]31.20)
+        $run.Row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]52.44)
     }
 }
