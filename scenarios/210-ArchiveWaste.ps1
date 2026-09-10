@@ -143,16 +143,27 @@
         if ($hasExoPlan2) {
             $exoRightsizeClaimed210 = $priorResults.ContainsKey('EXO_RIGHTSIZE') -and
                 (@($priorResults['EXO_RIGHTSIZE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
+            $legacyWholeStackClaimed210 = $false
+            if ($priorResults.ContainsKey('LEGACY_SERVICE')) {
+                foreach ($legacyRec210 in @($priorResults['LEGACY_SERVICE'] | Where-Object { $_.Savings -gt 0 })) {
+                    if ($legacyRec210.Metadata -and
+                        $legacyRec210.Metadata.ContainsKey('WholeStackRemovedSkus') -and
+                        ([string[]]$legacyRec210.Metadata['WholeStackRemovedSkus']) -contains $eoaSku) {
+                        $legacyWholeStackClaimed210 = $true
+                        break
+                    }
+                }
+            }
             $eoaCost = Get-SkuMonthlyPrice $eoaSku
             $eoaAnnual = [math]::Round($eoaCost * 12, 2)
             $rec = [Recommendation]::new()
             $rec.Tag = 'REDUNDANT_ARCHIVE'
-            $rec.Metadata = @{ FlaggedSkus = [string[]]@($eoaSku) }
+            $rec.Metadata = @{}
             # Booking voice only when booked; on the 120 fork the figure stays visible as
             # conditional prose so the card never advertises an amount its Savings column
             # does not carry (cubic + Optibot, PR #168). Both forms end unpunctuated on
             # purpose -- see the leading-period note below.
-            $eoaFigure210 = if ($exoRightsizeClaimed210) {
+            $eoaFigure210 = if ($exoRightsizeClaimed210 -or $legacyWholeStackClaimed210) {
                 "Removing the add-on would otherwise save about $([char]0x20AC)$($eoaAnnual.ToString('N2'))/yr"
             } else {
                 "Potential annual savings: $([char]0x20AC)$($eoaAnnual.ToString('N2'))"
@@ -168,14 +179,20 @@
                 # (?<=[.!?])\s+(?=[A-Z0-9]) -- glues this disclosure onto the figure as one
                 # run-on bullet (the PR #107 class).
                 $rec.Text += ". A separate assessment of this mailbox proposes moving it from Exchange Online Plan 2 down to Plan 1, and Plan 1 carries no native auto-expanding archive -- the very entitlement that makes this add-on look redundant. The amount above is shown for comparison only and is not booked here while that downgrade is on the table. Consider reviewing the two cards together and deciding which license is to carry the archive."
+            } elseif ($legacyWholeStackClaimed210) {
+                $rec.Text += ". A positive whole-stack legacy-service assessment already removes this add-on while moving the mailbox to its selected Exchange target. The amount above is shown for comparison only and is not booked twice."
             }
             # Confidence follows Savings for the reason 195 records at its own BIZ_DOWNGRADE
             # fork: this repo normally treats Confidence as EVIDENCE STRENGTH, and a note that
             # merely adds context must not demote -- but here the finding's own APPLICABILITY
             # becomes conditional on which of two routes the customer takes, and a High chip
             # beside a EUR 0 figure reads as the card disagreeing with itself.
-            $rec.Savings = if ($exoRightsizeClaimed210) { 0 } else { $eoaAnnual }
-            $rec.Confidence = if ($exoRightsizeClaimed210) { 'Review' } else { 'High' }
+            $archiveClaimedElsewhere210 = ($exoRightsizeClaimed210 -or $legacyWholeStackClaimed210)
+            $rec.Savings = if ($archiveClaimedElsewhere210) { 0 } else { $eoaAnnual }
+            $rec.Confidence = if ($archiveClaimedElsewhere210) { 'Review' } else { 'High' }
+            if ($rec.Savings -gt 0) {
+                $rec.Metadata['FlaggedSkus'] = [string[]]@($eoaSku)
+            }
             $rec.Tier = 2
             $results.Add($rec)
             return $results.ToArray()

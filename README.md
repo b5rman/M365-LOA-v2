@@ -387,7 +387,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 33,128 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 38,728 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
@@ -480,6 +480,14 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
   as a free target.
 - Whole-license guest removal warnings show the measured archive size when available and
   say that it was unmeasured otherwise.
+- Exchange Online Plan 2 right-sizing and legacy-protocol assessments now use measured
+  archive capacity. Native Plan 1 savings require a measured archive strictly below 50 GB,
+  unless an enabled Exchange Online Archiving add-on is proven to survive the exact Plan 2
+  swap. At exactly 50 GB or above, legacy-service advice uses its existing Plan 2 route.
+  When an active archive is unmeasured and neither native Plan 1 fit nor a surviving expanded
+  archive provider is verified, the affected assessment keeps the current licensing at Review
+  confidence and books no saving. The separate 45 GB primary-mailbox gate, hold and
+  auto-expansion routes remain unchanged.
 - **Measured archive capacity now produces an informational storage warning near the native
   50 GB limit or the initial 100 GB expanded-archive reference.** It does not book savings
   or imply a configured quota. When an ordinary assessment applies, that assessment
@@ -503,6 +511,8 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
   a positive integer; when the selected population exceeds it, the whole stage is skipped
   before mailbox statistics calls. The serial calls show progress and have a bounded
   operational cost.
+- **The collection stage itself only records evidence.** The guest and Exchange consumers
+  described above decide how that evidence changes advice.
 - **The collection stage itself does not change licensing decisions or prices.** The measured
   archive-capacity warning described above uses the retained reading separately, remains
   informational, and leaves another applicable assessment as the primary savings owner.
@@ -519,16 +529,21 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
   **View-Only Configuration** (alongside `Organization Configuration`, `Mail Recipients`,
   `O365SupportViewConfig`, and `Mail Tips`). This confirms the role mapping only; a
   successful app-only call and the two-shape statistics smoke test remain deferred.
-- **Branch verification before integration.** The archive storage-warning branch ran
+- **Branch verification before integration.** The archive Exchange-capacity branch ran
+  7,891 tests across 41 files (7,890 passed, 0 failed, 1 skipped) in `00:06:30.0375749`;
+  the archive storage-warning branch ran
   7,891 tests across 41 files (7,890 passed, 0 failed, 1 skipped) in `00:04:32.542`;
   the guest archive replacement branch ran
   7,872 tests across 40 files (7,871 passed, 0 failed, 1 skipped) in `00:04:23.97`;
   the archive data-at-risk branch ran 7,881 tests across 37 files (7,880 passed, 0 failed,
-  1 skipped) in `00:06:09.4011828`. All three runs used PowerShell 7.6.4 and reported 0 container
+  1 skipped) in `00:06:09.4011828`. All four runs used PowerShell 7.6.4 and reported 0 container
   failures.
   The only skip is the opt-in Word refresh path (`LOA_TEST_WORD=1`); the frozen changed-file
   hash check found no changes during the run. The reproducibility environment
-  used Node 24.14.0 with `docx` 9.6.1.
+  used Node 24.14.0 with `docx` 9.6.1. The archive Exchange-capacity branch's full
+  38,728-seat differential sweep completed
+  with no scenario errors, higher rows, or new co-fired claim pairs; all 2,124 changed seats
+  and the downstream archive, shelfware, and bundle movements were reconciled.
 
 ### v0.9.225 -- Incomplete Exchange pricing stays reviewable instead of inventing savings
 

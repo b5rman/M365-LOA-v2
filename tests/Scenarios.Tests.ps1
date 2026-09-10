@@ -20413,11 +20413,10 @@ Describe 'Scenario evaluation -- 130-LegacyServiceAccount downgrade-target guard
         $rec.Text | Should -Not -Match 'Exchange Kiosk'
     }
 
-    # Self-review correction: only an AUTO-EXPANDING archive hard-blocks Plan 1, mirroring
-    # 120-ExoRightSizing's own distinction exactly (120 gates hard only on
-    # -not AutoExpandingArchive) -- Plan 1 natively supports a BOUNDED archive up to its own
-    # ceiling, so a present-but-bounded archive must not reroute to the pricier Plan 2.
-    It 'Does NOT reroute for a bounded (non-auto-expanding) archive mailbox -- demotes to Review with a verify-size caveat, keeps Plan 1, drops the Kiosk mention' {
+    # Issue #274 intentionally replaces the former verify-size-but-book-money hedge.
+    # An active bounded archive with no retained size keeps the source stack at Review/0;
+    # measured below-native controls are pinned in ArchiveExchangeCapacity.Tests.ps1.
+    It 'Keeps the source stack when a bounded archive is active but its size was not measured' {
         $ctx = New-Lsa130RC3Ctx
         $ctx.HasArchiveMailbox = $true
         $ctx.AutoExpandingArchive = $false
@@ -20425,9 +20424,9 @@ Describe 'Scenario evaluation -- 130-LegacyServiceAccount downgrade-target guard
         $rec = $results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'Review'
-        $rec.Text | Should -Match 'Exchange Plan 1'
-        $rec.Text | Should -Match 'archive'
-        $rec.Text | Should -Not -Match 'Exchange Plan 2'
+        $rec.Savings | Should -Be 0
+        $rec.Text | Should -Match 'active archive size was not measured'
+        $rec.Text | Should -Match 'retain the current licensing stack'
         $rec.Text | Should -Not -Match 'Exchange Kiosk'
     }
 

@@ -72,12 +72,10 @@
         if ($hasMailboxRow -and $hasEmailRow) {
             $mbSizeMB = $ctx.MailboxSizeMB
             # Plan 2 includes auto-expanding archive (up to 1.5 TB per the EXO service
-            # description); Plan 1 without the EXO Archiving add-on caps the archive at 50 GB.
+            # description); Plan 1 without the EXO Archiving add-on has a 50 GB archive.
             # An auto-expanding archive therefore exceeds Plan 1's entitlement outright --
             # hard suppress when auto-expanding is active (data loss risk).
-            # For non-auto-expanding archives we don't have the actual size (would require a
-            # per-mailbox EXO call), so we drop confidence to Review and warn the consultant
-            # about the 50 GB ceiling. Verifying size manually is the consultant's call.
+            # Bounded archive capacity is decided below from the collector's retained reading.
             #
             # Size gate: 46080 MB (45 GB) -- matches 170-StorageWarnings.ps1's own Plan 1
             # "approaching ceiling" threshold EXACTLY (>=46080 triggers MAILBOX_STORAGE there).
@@ -115,9 +113,6 @@
                 # account with no Exchange Online mailbox cannot carry an M365 hold at all.
                 $holdAnswered120 = Test-HoldQuestionAnswered -Ctx $ctx
                 $holdNote120 = if ($holdAnswered120) { Get-NoCloudMailboxHoldNote } else { "" }
-                # When archive is present we drop confidence to Review (size unknown -- consultant
-                # must verify the archive fits Plan 1's 50 GB ceiling before acting).
-                #
                 # F2 (final whole-branch review, mirrors 130's $archiveQuestionOpen130): once the
                 # recipient sweep has determined this account has no Exchange Online mailbox, no
                 # cloud archive applies to it either -- ctx.HasArchiveMailbox on a determined
@@ -127,10 +122,61 @@
                 # "no ... cloud archive applies to it" would self-contradict, and an inapplicable
                 # archive question must not demote Confidence either. Suppressed unconditionally on
                 # determination, not only when ctx.HasArchiveMailbox happens to be false.
-                $archiveQuestionOpen120 = $ctx.HasArchiveMailbox -and -not $holdAnswered120
+                $archiveReading120 = Get-ArchiveSizeReading -Ctx $ctx
+                # A valid archive reading is selected-mailbox evidence in its own right. It must
+                # survive a stale presence flag and a later stage-wide collection failure.
+                $hasAnyArchive120 = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active' -or $archiveReading120.Measured)
+                $archiveQuestionOpen120 = $hasAnyArchive120 -and -not $holdAnswered120
+
+                # This scenario replaces only the held Plan 2. A co-held modern EOA may remain
+                # beside the proposed Plan 1, but only when real 070 output did not positively
+                # claim that exact add-on and enabled-plan provenance proves the component.
+                $duplicatePrior120 = @{}
+                foreach ($dupTag120 in @('DUPLICATE','DUPLICATE_REVIEW')) {
+                    if ($priorResults.ContainsKey($dupTag120)) {
+                        $duplicatePrior120[$dupTag120] = $priorResults[$dupTag120]
+                    }
+                }
+                # Assign before filtering: Get-PriorClaimedSkus deliberately preserves a
+                # one-element result as a string array.
+                $duplicateClaimedSkus120 = Get-PriorClaimedSkus -PriorResults $duplicatePrior120
+                $survivingEoa120 = [System.Collections.Generic.List[string]]::new()
+                foreach ($eoaSku120 in @($ctx.SkuList | Where-Object { $_ -ieq 'EXCHANGEARCHIVE_ADDON' })) {
+                    if ($duplicateClaimedSkus120 -notcontains $eoaSku120) { [void]$survivingEoa120.Add($eoaSku120) }
+                }
+                $retainedArchive120 = Get-RetainedArchiveEntitlement -Ctx $ctx -Tenant $tenant `
+                    -SkuData $tenant.SkuData -RetainedSkus ([string[]]$survivingEoa120.ToArray())
+                # EOA alone correctly reports aggregate State=None: it cannot host a mailbox by
+                # itself. HasModernEoa is the independent component fact needed beside the new
+                # Plan 1; aggregate State/Verified and HasPlan2 are deliberately not used here.
+                $hasSurvivingEoa120 = [bool]$retainedArchive120.HasModernEoa
+                $archiveCapacityBasis120 = 'NoArchive'
+                $archiveCapacityConfirmed120 = $true
                 if ($archiveQuestionOpen120) {
-                    $archiveNote = ", archive mailbox active (verify total archive size <50 GB before downgrading -- Plan 1's archive ceiling is 50 GB and content above the ceiling is at risk of permanent loss when the entitlement is reduced)"
-                    $exoConfidence = 'Review'
+                    if ($archiveReading120.Measured -and $archiveReading120.Mb -lt 51200) {
+                        $archiveCapacityBasis120 = 'MeasuredNative'
+                        $archiveMbDisplay120 = if ([math]::Abs($archiveReading120.Mb - 51200) -lt 1024) { "$([math]::Round($archiveReading120.Mb, 0)) MB" } elseif ($archiveReading120.Mb -ge 1024) { "$([math]::Round($archiveReading120.Mb / 1024, 1)) GB" } else { "$([math]::Round($archiveReading120.Mb, 0)) MB" }
+                        $archiveNote = ", archive mailbox active and measured at $archiveMbDisplay120 (within the under-50-GB Plan 1 downgrade gate)"
+                        $exoConfidence = 'Medium'
+                    } elseif ($hasSurvivingEoa120) {
+                        $archiveCapacityBasis120 = 'RetainedEoa'
+                        $archiveNote = ", archive mailbox active; the enabled Exchange Online Archiving add-on retained beside Plan 1 preserves expanded archive rights"
+                        $exoConfidence = 'Medium'
+                    } else {
+                        $archiveCapacityConfirmed120 = $false
+                        $exoConfidence = 'Review'
+                        if (-not $archiveReading120.Measured) {
+                            $archiveCapacityBasis120 = 'Unmeasured'
+                            $archiveNote = ". The active archive size was not measured; retain the current Plan 2 until the archive is measured below the under-50-GB downgrade gate or expanded rights are independently preserved"
+                        } elseif ($archiveReading120.Mb -eq 51200) {
+                            $archiveCapacityBasis120 = 'Boundary'
+                            $archiveNote = ". The archive mailbox is measured at 50 GB and does not meet the under-50-GB Plan 1 downgrade gate; retain the current Plan 2 unless expanded rights are independently preserved"
+                        } else {
+                            $archiveCapacityBasis120 = 'AboveNative'
+                            $archiveMbDisplay120 = if ([math]::Abs($archiveReading120.Mb - 51200) -lt 1024) { "$([math]::Round($archiveReading120.Mb, 0)) MB" } elseif ($archiveReading120.Mb -ge 1024) { "$([math]::Round($archiveReading120.Mb / 1024, 1)) GB" } else { "$([math]::Round($archiveReading120.Mb, 0)) MB" }
+                            $archiveNote = ". The archive mailbox is measured at $archiveMbDisplay120 and does not fit the under-50-GB Plan 1 downgrade gate; retain the current Plan 2 unless expanded rights are independently preserved"
+                        }
+                    }
                 } else {
                     $archiveNote = if ($holdAnswered120) { "" } else { ", no archive mailbox" }
                     $exoConfidence = 'Medium'
@@ -180,7 +226,12 @@
                 # Computed once, before both priced arms; the note is spliced as a
                 # sub-expression rather than inlined so the assessment-text ratchet keeps
                 # counting these two Text literals at their existing length.
-                $retentionInfo120 = Get-ExoRetentionLicenseNote -Tenant $tenant
+                # Exchange Online Archiving itself is on the retention-policy licence list.
+                # When that enabled add-on is proven to survive this exact swap, repeating the
+                # Plan-1-only licensing gap would contradict the target described above.
+                $retentionInfo120 = if ($hasSurvivingEoa120) {
+                    @{ State = 'Covered'; Note = ''; Demote = $false }
+                } else { Get-ExoRetentionLicenseNote -Tenant $tenant }
 
                 $rec = [Recommendation]::new()
                 $mbSizeLead120 = if ($holdAnswered120) { "assigned;" } else { "assigned but mailbox is $mbDisplay (under 45 GB)," }
@@ -205,10 +256,15 @@
                     } else {
                         'The Plan 1 target price is not in the current price list.'
                     }
-                    $rec.Text = "Exchange Online Plan 2 $priceContext120 Plan 1 may be a suitable downgrade target. $missingPriceSentence120 A savings figure cannot be calculated; review the missing price information before quantifying this opportunity.$dlpNote$($retentionInfo120.Note)"
+                    $capacityPriceText120 = if ($archiveCapacityConfirmed120) { 'Plan 1 may be a suitable downgrade target.' } else { 'Plan 1 is only a conditional comparison until archive capacity is verified.' }
+                    $rec.Text = "Exchange Online Plan 2 $priceContext120 $capacityPriceText120 $missingPriceSentence120 A savings figure cannot be calculated; review the missing price information before quantifying this opportunity.$dlpNote$($retentionInfo120.Note)"
                     $rec.Savings = 0; $exoConfidence = 'Review'
                 } else {
-                    if ($exoDataVerified -or $holdAnswered120) {
+                    if (-not $archiveCapacityConfirmed120) {
+                        $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) $mbSizeLead120 $emailNote$archiveNote. If archive capacity is later confirmed, Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo, 50 GB mailbox) would be $([char]0x20AC)$($exoSavings.ToString('N2'))/mo cheaper ($([char]0x20AC)$($exoAnnualSavings.ToString('N2'))/yr), but no savings are booked now.$dlpNote$($retentionInfo120.Note)"
+                        $rec.Savings = 0
+                        $exoConfidence = 'Review'
+                    } elseif ($exoDataVerified -or $holdAnswered120) {
                         # Coordinator catch (mirrors Task 2's fix in 255's $mbxNote three-way
                         # branch): the determined state must drop the mailbox-size clause
                         # UNCONDITIONALLY, not only when $mbSizeMB happens to be null. The
@@ -230,6 +286,10 @@
                         $rec.Savings = 0
                         $exoConfidence = 'Review'
                     }
+                }
+                if ($rec.Savings -gt 0) {
+                    $rec.Metadata['ExchangeTargetSkus'] = if ($archiveCapacityBasis120 -eq 'RetainedEoa') { [string[]]@('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') } else { [string[]]@('EXCHANGESTANDARD') }
+                    $rec.Metadata['ArchiveCapacityBasis'] = $archiveCapacityBasis120
                 }
                 if ($rec.Savings -gt 0) { $rec.Metadata.FlaggedSkus = [string[]]$exoPlan2Held }
                 $rec.Confidence = $exoConfidence; $rec.Tier = 2
