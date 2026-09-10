@@ -540,6 +540,23 @@ Describe 'Issue 278 Exchange Kiosk archive target and downstream ownership' {
         }
     }
 
+    It 'keeps the realizable legacy residual plus bare Kiosk move when archive absence is proven' {
+        $ctx = New-Fka205Ctx -ArchiveSizeMB $null -HasArchiveMailbox $false -ArchiveStatus 'None' -MailboxHasArchive 'False'
+        $ctx.EmailApp = [PSCustomObject]@{ 'POP3 App'='True'; 'IMAP4 App'=$false; 'SMTP App'=$false }
+        $ctx.EmailClientsStr = 'POP3'
+        $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+        $ctx.MissingDataSources = @()
+        $all = @(Invoke-Scenarios -Scenarios @($script:fka070,$script:fka130,$script:fka205,$script:fka210,$script:fka278) `
+            -Context $ctx -TenantContext (New-Fka205Tenant))
+        $legacy = @($all | Where-Object Tag -eq 'LEGACY_SERVICE')[0]
+        $kiosk = @($all | Where-Object Tag -eq 'EXO_KIOSK')[0]
+        $legacy.Savings | Should -Be ([decimal]31.20)
+        $kiosk.Savings | Should -Be ([decimal]21.24)
+        $kiosk.Metadata.ContainsKey('RequiredArchiveSkus') | Should -BeFalse
+        @($all | Where-Object Tag -eq 'OVER_LICENSED_ARCHIVE').Count | Should -Be 0
+        (@($all | Measure-Object Savings -Sum).Sum) | Should -Be ([decimal]52.44)
+    }
+
     It 'does not assert OWA-only usage on a non-positive archive bundle when client evidence is unavailable' {
         $tenant = New-Fka205Tenant
         $tenant.AvailableData = @($tenant.AvailableData | Where-Object { $_ -ne 'EmailAppUsageData' })

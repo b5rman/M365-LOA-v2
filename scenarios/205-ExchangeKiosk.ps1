@@ -59,7 +59,7 @@
         # 130 publishes the complete source stack it removes when its legacy-protocol route
         # books money. That route and this Kiosk swap are alternative targets for the same
         # Plan 1; the add-on it removes also cannot be described here as retained coverage.
-        if ($priorResults.ContainsKey('LEGACY_SERVICE')) {
+        if ($archiveProtectionRequired205 -and $priorResults.ContainsKey('LEGACY_SERVICE')) {
             foreach ($legacyRec205 in @($priorResults['LEGACY_SERVICE'] | Where-Object { $_.Savings -gt 0 })) {
                 if ($legacyRec205.Metadata -and $legacyRec205.Metadata.ContainsKey('WholeStackRemovedSkus') -and
                     ([string[]]$legacyRec205.Metadata['WholeStackRemovedSkus']) -contains 'EXCHANGESTANDARD') { return $null }
