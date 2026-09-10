@@ -410,3 +410,69 @@ Describe 'Issue 274 real 120 to 130 target equivalence' {
         } finally { $prices['EXCHANGEARCHIVE_ADDON'] = $saved }
     }
 }
+
+Describe 'Issue 277 measured empty modern archive add-on ownership' {
+    It 'books only a verified modern add-on on a measured-empty provisioned Plan 1 archive' {
+        $ctx = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB ([decimal]0)
+        $rec = Get-AecRec $script:aec210 $ctx (New-AecTenant)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tag | Should -BeExactly 'OVER_LICENSED_ARCHIVE'
+        $rec.Savings | Should -Be ([decimal]31.20)
+        $rec.Metadata.FlaggedSkus | Should -Contain 'EXCHANGEARCHIVE_ADDON'
+        $rec.Text | Should -Match 'measured at 0 MB'
+    }
+
+    It 'does not turn a nonempty modern archive into the new empty-archive reclaim' {
+        foreach ($mb in @([decimal]1, [decimal]51199, [decimal]51200, [decimal]51201)) {
+            $ctx = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB $mb
+            $rec = Get-AecRec $script:aec210 $ctx (New-AecTenant)
+            $rec | Should -BeNullOrEmpty -Because "only a measured zero is the bounded empty-archive opportunity ($mb MB)"
+        }
+    }
+}
+
+Describe 'Issue 277 real legacy-service ownership of a measured-empty add-on' {
+    It 'defers the new add-on reclaim to a positive whole-stack legacy-service assessment' {
+        $ctx = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB ([decimal]0) -Legacy
+        $results = @(Invoke-Scenarios -Scenarios @($script:aec070,$script:aec130,$script:aec210) -Context $ctx -TenantContext (New-AecTenant))
+        $legacy = @($results | Where-Object Tag -eq 'LEGACY_SERVICE')[0]
+        $legacy | Should -Not -BeNullOrEmpty
+        $legacy.Savings | Should -Be ([decimal]31.20)
+        @($results | Where-Object Tag -eq 'OVER_LICENSED_ARCHIVE').Count | Should -Be 0
+    }
+
+    It 'releases the independently verified empty-archive reclaim when legacy service is Review zero' {
+        $ctx = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB ([decimal]0) -Legacy
+        $ctx.ODTotal = 1
+        $results = @(Invoke-Scenarios -Scenarios @($script:aec070,$script:aec130,$script:aec210) -Context $ctx -TenantContext (New-AecTenant))
+        $legacy = @($results | Where-Object Tag -eq 'LEGACY_SERVICE')[0]
+        $legacy.Savings | Should -Be 0
+        $archive = @($results | Where-Object Tag -eq 'OVER_LICENSED_ARCHIVE')[0]
+        $archive.Savings | Should -Be ([decimal]31.20)
+    }
+}
+
+Describe 'Issue 277 measured-empty evidence boundaries' {
+    It 'requires enabled retained Plan 1, verified hold-clear evidence, and no auto-expansion' {
+        $baseline = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB ([decimal]0)
+        (Get-AecRec $script:aec210 $baseline (New-AecTenant)).Savings | Should -Be ([decimal]31.20)
+
+        $disabled = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB ([decimal]0) -Disabled @('EXCHANGESTANDARD')
+        (Get-AecRec $script:aec210 $disabled (New-AecTenant -Disabled @('EXCHANGESTANDARD'))) | Should -BeNullOrEmpty
+        (Get-AecRec $script:aec210 (New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB ([decimal]0) -AutoExp) (New-AecTenant)) | Should -BeNullOrEmpty
+
+        $hold = Get-AecRec $script:aec210 (New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB ([decimal]0) -Hold) (New-AecTenant)
+        $hold.Savings | Should -Be 0; $hold.Confidence | Should -BeExactly 'Review'
+    }
+
+    It 'does not invent empty-archive savings when the held add-on price is missing' {
+        $prices = $script:aecSkuData.MonthlyPrices; $saved = $prices['EXCHANGEARCHIVE_ADDON']
+        try {
+            [void]$prices.Remove('EXCHANGEARCHIVE_ADDON')
+            $rec = Get-AecRec $script:aec210 (New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB ([decimal]0)) (New-AecTenant)
+            $rec.Savings | Should -Be 0; $rec.Confidence | Should -BeExactly 'Review'
+            $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            $rec.Text | Should -Match 'price is not in the current price list'
+        } finally { $prices['EXCHANGEARCHIVE_ADDON'] = $saved }
+    }
+}
