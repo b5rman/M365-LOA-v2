@@ -1959,7 +1959,7 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
     }
 
     It 'GATE: every other Actions entry is byte-identical to master (Prerequisites and Steps)' {
-        $touched = @('E1_TO_BASIC', 'E3_TO_BP', 'APPS_ARBITRAGE', 'MDO_COMPLIANCE', 'CA_MDO_COMBINED')
+        $touched = @('E1_TO_BASIC', 'E3_TO_BP', 'APPS_ARBITRAGE', 'MDO_COMPLIANCE', 'CA_MDO_COMBINED', 'EXO_RIGHTSIZE')
         # STACK-MATE, not drift. This branch sits on top of fix/ex03-inactive-hold (v0.9.183),
         # which legitimately rewrites INACTIVE_HOLD's Prerequisites (the licence-reassignment
         # wording). The baseline above is deliberately the IMMUTABLE 3d8c8a6, which PREDATES that

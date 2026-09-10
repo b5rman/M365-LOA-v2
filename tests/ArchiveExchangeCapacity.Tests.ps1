@@ -84,6 +84,15 @@ BeforeAll {
 }
 
 Describe 'Issue 274 measured archive gate -- Exchange Online Plan 2 right-sizing' {
+    It 'pins the remediation contract for measured capacity and retained archive providers' {
+        $actions = Get-Content -LiteralPath "$PSScriptRoot\..\remediation\RemediationActions.json" -Raw | ConvertFrom-Json
+        $action = $actions.Actions.EXO_RIGHTSIZE
+        @($action.Prerequisites) | Should -Contain 'Primary mailbox under 45 GB'
+        @($action.Prerequisites) | Should -Contain 'Verified target archive capacity and preservation of every required archive provider'
+        $action.VerificationQuestion | Should -Match 'measured archive fit the target'
+        $action.Steps | Should -Match 'preserve any required Archiving add-on'
+    }
+
     It 'books Plan 1 only for measured archive values strictly below 50 GB' {
         foreach ($case in @(
             @{ Mb = [decimal]0; Want = [decimal]40.80; Confidence = 'Medium' },
