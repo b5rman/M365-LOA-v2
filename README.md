@@ -387,12 +387,12 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 33,128 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 38,728 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
   Measure-AssessmentText.ps1             # Read-only measurement of assessment card length against the dashboards' sentence budget
-tests/                                   # 40 Pester test files, 7,871 tests (7,870 passing, 0 failed, 1 skipped)
+tests/                                   # 41 Pester test files, 7,891 tests (7,890 passing, 0 failed, 1 skipped)
   js/                                    # Node test suite for the two docx generators, 184 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
@@ -483,9 +483,10 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
 - Exchange Online Plan 2 right-sizing and legacy-protocol assessments now use measured
   archive capacity. Native Plan 1 savings require a measured archive strictly below 50 GB,
   unless an enabled Exchange Online Archiving add-on is proven to survive the exact Plan 2
-  swap. At exactly 50 GB or above, legacy-service advice uses its existing Plan 2 route;
-  when an active archive is unmeasured, both assessments keep the current licensing at
-  Review confidence and book no saving. The separate 45 GB primary-mailbox gate, hold and
+  swap. At exactly 50 GB or above, legacy-service advice uses its existing Plan 2 route.
+  When an active archive is unmeasured and neither native Plan 1 fit nor a surviving expanded
+  archive provider is verified, the affected assessment keeps the current licensing at Review
+  confidence and books no saving. The separate 45 GB primary-mailbox gate, hold and
   auto-expansion routes remain unchanged.
 - **The per-user CSV now includes `Archive Size (MB)` after `Guest Invitation`.** The
   field is always present. A measured zero is written as numeric `0`; an unread size is
@@ -514,11 +515,13 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
   **View-Only Configuration** (alongside `Organization Configuration`, `Mail Recipients`,
   `O365SupportViewConfig`, and `Mail Tips`). This confirms the role mapping only; a
   successful app-only call and the two-shape statistics smoke test remain deferred.
-- **Verified at full-suite scale.** PowerShell 7.6.4 discovered 7,871 tests across 40 files:
-  7,870 passed, 0 failed, 1 skipped, and 0 containers failed in `00:05:43.8030255`.
+- **Verified at full-suite scale.** PowerShell 7.6.4 discovered 7,891 tests across 41 files:
+  7,890 passed, 0 failed, 1 skipped, and 0 containers failed in `00:06:30.0375749`.
   The only skip is the opt-in Word refresh path (`LOA_TEST_WORD=1`); the frozen changed-file
   hash check found no changes during the run. The reproducibility environment
-  used Node 24.14.0 with `docx` 9.6.1.
+  used Node 24.14.0 with `docx` 9.6.1. The full 38,728-seat differential sweep completed
+  with no scenario errors, higher rows, or new co-fired claim pairs; all 2,124 changed seats
+  and the downstream archive, shelfware, and bundle movements were reconciled.
 
 ### v0.9.225 -- Incomplete Exchange pricing stays reviewable instead of inventing savings
 
