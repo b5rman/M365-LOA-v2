@@ -4604,6 +4604,45 @@ function Get-MailboxSizeReading {
     return @{ Mb = $mb; Absent = $absent; Unmeasured = $unmeasured; Malformed = $malformed }
 }
 
+function Get-ArchiveSizeReading {
+    <#
+    .SYNOPSIS
+        Returns the trusted nullable archive-size reading as
+        @{ Mb; Measured; Unmeasured; Absent; Malformed }.
+    .DESCRIPTION
+        ArchiveSizeMB is a per-mailbox retained reading. A valid value remains usable even
+        when a stage-wide collection flag is false because another mailbox may have failed
+        during the same collection stage. Zero is a real measurement. Null, blank, a missing
+        property, malformed text, and negative values are never converted into a measured
+        zero. This helper deliberately does not infer archive enablement or licensing rights.
+    .PARAMETER Ctx
+        Any object that may carry ArchiveSizeMB. The property read is guarded.
+    #>
+    param([Parameter(Mandatory)] $Ctx)
+
+    $property = $Ctx.PSObject.Properties['ArchiveSizeMB']
+    $raw = if ($null -ne $property) { $property.Value } else { $null }
+    $absent = ($null -eq $raw -or [string]::IsNullOrWhiteSpace([string]$raw))
+    $malformed = $false
+    [decimal]$mb = 0
+
+    if (-not $absent) {
+        try { $mb = [decimal]$raw }
+        catch { $malformed = $true }
+        if (-not $malformed -and $mb -lt 0) { $malformed = $true }
+    }
+
+    $measured = (-not $absent -and -not $malformed)
+    if (-not $measured) { $mb = 0 }
+    return @{
+        Mb         = $mb
+        Measured   = $measured
+        Unmeasured = (-not $measured)
+        Absent     = $absent
+        Malformed  = $malformed
+    }
+}
+
 function Get-MailboxReplacementPlan {
     <#
     .SYNOPSIS
@@ -6015,6 +6054,7 @@ Export-ModuleMember -Function @(
     'Get-SkuMailboxGrant',
     'Get-MailboxReplacementPlan',
     'Get-MailboxSizeReading',
+    'Get-ArchiveSizeReading',
     'Test-SkuInCatalogue',
     'Test-SkuGrantsPowerBiPro',
     'Test-SkuEntitlesWindowsEnterprise',

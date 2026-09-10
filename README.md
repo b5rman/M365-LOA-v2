@@ -392,7 +392,7 @@ tools/
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
   Measure-AssessmentText.ps1             # Read-only measurement of assessment card length against the dashboards' sentence budget
-tests/                                   # 37 Pester test files, 7,838 tests (7,837 passing, 0 failed, 1 skipped)
+tests/                                   # 37 Pester test files, 7,881 tests (7,880 passing, 0 failed, 1 skipped)
   js/                                    # Node test suite for the two docx generators, 184 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
@@ -491,7 +491,12 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
   a positive integer; when the selected population exceeds it, the whole stage is skipped
   before mailbox statistics calls. The serial calls show progress and have a bounded
   operational cost.
-- **This is collector-only evidence.** It does not change scenario decisions, quoted card
+- **Removal and retention cards now name trusted archive measurements.** Disabled,
+  never-signed-in, and dormant account cards show an archive separately from primary mailbox
+  and OneDrive content. A measured zero remains an empty provisioned archive, while an active
+  archive whose size was not read is called out as unmeasured. These are advisory disclosures;
+  the card's license, retention, confidence, tier, and savings decision are unchanged.
+- **Collection does not change scenario decisions or figures.** It does not change quoted card
   figures, savings, dashboards, or remediation packages. The collection reuses the existing
   Exchange Online app-only connection; no role-assignment or consent code changes. Archive
   sizes remain unavailable if that connection cannot read `Get-OrganizationConfig`. A
@@ -499,8 +504,8 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
   **View-Only Configuration** (alongside `Organization Configuration`, `Mail Recipients`,
   `O365SupportViewConfig`, and `Mail Tips`). This confirms the role mapping only; a
   successful app-only call and the two-shape statistics smoke test remain deferred.
-- **Verified at full-suite scale.** PowerShell 7.6.4 discovered 7,838 tests across 37 files:
-  7,837 passed, 0 failed, 1 skipped, and 0 containers failed in `00:05:28.1925294`.
+- **Verified at full-suite scale.** PowerShell 7.6.4 discovered 7,881 tests across 37 files:
+  7,880 passed, 0 failed, 1 skipped, and 0 containers failed in `00:06:09.4011828`.
   The only skip is the opt-in Word refresh path (`LOA_TEST_WORD=1`); the frozen changed-file
   hash check found no changes during the run. The reproducibility environment
   used Node 24.14.0 with `docx` 9.6.1.

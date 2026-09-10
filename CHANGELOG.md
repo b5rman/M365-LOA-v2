@@ -26,7 +26,12 @@ Pester test count the change was gated on. The current release is summarised in
   and `-MaxArchiveMailboxes` (default `2000`, positive integer) skips the entire stage
   before mailbox statistics calls when the selected population exceeds the cap. The serial
   stage reports progress and keeps its operational cost bounded.
-- **Scope is collector-only.** Scenario decisions, quoted card figures, savings,
+- **Archive measurements now appear as separate advisory facts on removal and retention
+  cards.** Disabled, never-signed-in, and dormant account cards distinguish a measured archive
+  from primary mailbox and OneDrive data. A zero measurement remains an empty provisioned
+  archive, and an active archive with no valid reading is explicitly unmeasured; card decisions
+  and figures are unchanged.
+- **Collection does not change scenario decisions or figures.** Quoted card figures, savings,
   dashboards, and remediation packages do not change. The collector reuses the existing
   Exchange Online app-only connection; no role-assignment or consent code changes. Archive
   sizes remain unavailable if that connection cannot read `Get-OrganizationConfig`. A
@@ -35,8 +40,8 @@ Pester test count the change was gated on. The current release is summarised in
   Configuration`, `Mail Recipients`, `O365SupportViewConfig`, and `Mail Tips`). This
   confirms the role mapping only; a successful app-only call and the two-shape statistics
   smoke test remain deferred.
-- **Verified at full-suite scale.** PowerShell 7.6.4 discovered 7,838 tests across 37 files:
-  7,837 passed, 0 failed, 1 skipped, and 0 containers failed in `00:05:28.1925294`.
+- **Verified at full-suite scale.** PowerShell 7.6.4 discovered 7,881 tests across 37 files:
+  7,880 passed, 0 failed, 1 skipped, and 0 containers failed in `00:06:09.4011828`.
   The only skip is the opt-in Word refresh path (`LOA_TEST_WORD=1`); the frozen changed-file
   hash check found no changes during the run. The reproducibility environment
   used Node 24.14.0 with `docx` 9.6.1.
