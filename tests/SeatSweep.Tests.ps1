@@ -427,10 +427,19 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 94
-        $script:grid.Stacks.Count | Should -Be 103
+        $script:grid.Shapes.Count | Should -Be 95
+        $script:grid.Stacks.Count | Should -Be 104
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 38728
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 39520
+        $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
+        @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
+        $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
+        $confirmedAbsent.MailboxHasArchive | Should -BeExactly 'False'
+        $confirmedAbsent.HasArchiveMailbox | Should -BeFalse
+        $confirmedAbsent.ArchiveStatus | Should -BeExactly 'None'
+        $confirmedAbsent.HasCrossPremisesArchive | Should -BeFalse
+        @($confirmedAbsent.MissingDataSources).Count | Should -Be 0
+        $confirmedAbsent.ContainsKey('ArchiveSizeMB') | Should -BeFalse
         foreach ($pair in @(
             @{ Shape = 'gMbxArchive0'; Trait = 'archiveMeasured0'; Mb = 0 },
             @{ Shape = 'gMbxArchiveBelow'; Trait = 'archiveMeasuredBelow'; Mb = 51199 },
@@ -464,6 +473,7 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         foreach ($stack in @('EXCHANGEENTERPRISE+EXCHANGEARCHIVE_ADDON',
                               'EXCHANGEENTERPRISE+EXCHANGEARCHIVE',
                               'EXCHANGEENTERPRISE+EXCHANGEARCHIVE_ADDON+AAD_PREMIUM',
+                              'EXCHANGESTANDARD+EXCHANGEARCHIVE_ADDON',
                               'EXCHANGESTANDARD+O365_BUSINESS',
                               'EXCHANGEENTERPRISE+O365_BUSINESS')) {
             (@($script:grid.Stacks | ForEach-Object { @($_) -join '+' }) -contains $stack) | Should -BeTrue

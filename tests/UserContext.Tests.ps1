@@ -1421,3 +1421,36 @@ Describe 'FU-06 -- the completed rows reach a real EffectiveSkuSet' {
         $ctx.EffectiveSkuSet.Contains('AAD_PREMIUM') | Should -BeFalse -Because 'the parked Learn-verified row (SPE_E3 minus ATP_ENTERPRISE) would carry this token'
     }
 }
+
+Describe 'Issue 277 UserContext-built archive absence matrix' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force
+        $script:uca210 = @(Import-Scenarios -Path "$PSScriptRoot\..\scenarios" | Where-Object { $_.Tag -eq 'ARCHIVE_WASTE' })[0]
+    }
+
+    It 'allows only completed, explicit negative archive evidence to reach the existing absence route' {
+        $evidence = New-ProvenArchiveAbsenceEvidence
+        $evidence.Sku.UserLicenseMap['user@contoso.com'] = 'EXCHANGESTANDARD; EXCHANGEARCHIVE_ADDON'
+        $evidence.Sku.UserDisabledPlansMap['user@contoso.com'] = @()
+        $evidence.Sku.LkpMailboxType['user@contoso.com'] = 'UserMailbox'
+        $evidence.Lookups.Mailbox['user@contoso.com'].'Storage Used (Byte)' = 1048576
+        $ctx = Invoke-ArchiveEvidenceContext $evidence
+        $tenant = @{ SkuData = $script:minimalSkuData; UserDisabledPlansMap = $evidence.Sku.UserDisabledPlansMap; ExoConnected = $true; ExoDataPopulated = $true }
+        $rec = @(& $script:uca210.Evaluate $ctx @{} $tenant | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' })[0]
+
+        $ctx.ArchiveSizeMB | Should -BeNullOrEmpty
+        $ctx.MissingDataSources | Should -Not -Contain 'ArchiveSize'
+        $rec.Savings | Should -Be ([decimal]31.20)
+
+        $unmeasured = New-ProvenArchiveAbsenceEvidence
+        $unmeasured.Sku.UserLicenseMap['user@contoso.com'] = 'EXCHANGESTANDARD; EXCHANGEARCHIVE_ADDON'
+        $unmeasured.Sku.UserDisabledPlansMap['user@contoso.com'] = @()
+        $unmeasured.Sku.LkpMailboxType['user@contoso.com'] = 'UserMailbox'
+        $unmeasured.Lookups.Mailbox['user@contoso.com'].'Storage Used (Byte)' = 1048576
+        $unmeasured.Sku.RecipientSweepLoaded = $false
+        $unmeasuredCtx = Invoke-ArchiveEvidenceContext $unmeasured
+        $unmeasuredTenant = @{ SkuData = $script:minimalSkuData; UserDisabledPlansMap = $unmeasured.Sku.UserDisabledPlansMap; ExoConnected = $true; ExoDataPopulated = $true }
+        @(& $script:uca210.Evaluate $unmeasuredCtx @{} $unmeasuredTenant | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }) | Should -BeNullOrEmpty
+        $unmeasuredCtx.MissingDataSources | Should -Contain 'ArchiveSize'
+    }
+}
