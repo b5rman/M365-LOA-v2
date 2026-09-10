@@ -325,6 +325,32 @@ Describe 'Issue 274 measured archive gate -- legacy service target' {
 }
 
 Describe 'Issue 274 real downstream ownership controls' {
+    It 'does not let 210 reclaim a legacy archive add-on already removed by a positive Plan 2 whole-stack legacy target' {
+        foreach ($case in @(
+            @{ Mb=[decimal]100; Want120=[decimal]40.80; Want130=[decimal]31.20; Want210=[decimal]0; WantSum=[decimal]72.00 },
+            @{ Mb=[decimal]51200; Want120=[decimal]0; Want130=[decimal]31.20; Want210=[decimal]0; WantSum=[decimal]31.20 },
+            @{ Mb=[decimal]51201; Want120=[decimal]0; Want130=[decimal]31.20; Want210=[decimal]0; WantSum=[decimal]31.20 },
+            @{ Mb=$null; Want120=[decimal]0; Want130=[decimal]0; Want210=[decimal]31.20; WantSum=[decimal]31.20 }
+        )) {
+            $ctx = New-AecCtx -Skus @('EXCHANGEENTERPRISE','EXCHANGEARCHIVE') -Archive -ArchiveSizeMB $case.Mb -Legacy
+            $results = @(Invoke-Scenarios -Scenarios @($script:aec070,$script:aec120,$script:aec130,$script:aec210) -Context $ctx -TenantContext (New-AecTenant))
+            @($results | Where-Object { $_.Tag -in @('DUPLICATE','DUPLICATE_REVIEW') }).Count | Should -Be 0 -Because 'legacy EXCHANGEARCHIVE is not a modern 070 overlap'
+            $r120 = @($results | Where-Object Tag -eq 'EXO_RIGHTSIZE')[0]
+            $r130 = @($results | Where-Object Tag -eq 'LEGACY_SERVICE')[0]
+            $r210 = @($results | Where-Object Tag -eq 'REDUNDANT_ARCHIVE')[0]
+            $r120.Savings | Should -Be $case.Want120 -Because "120 at archive $($case.Mb)"
+            $r130.Savings | Should -Be $case.Want130 -Because "130 at archive $($case.Mb)"
+            $r210.Savings | Should -Be $case.Want210 -Because "210 must not rebook a component already removed by 130 at archive $($case.Mb)"
+            if ($case.Want130 -gt 0 -and $case.Mb -ge 51200) {
+                @($r130.Metadata.WholeStackRemovedSkus) | Should -Contain 'EXCHANGEARCHIVE'
+                @($r130.Metadata.ExchangeTargetSkus) | Should -Contain 'EXCHANGEENTERPRISE'
+                $r210.Confidence | Should -BeExactly 'Review'
+                $r210.Text | Should -Match 'whole-stack legacy-service assessment'
+            }
+            ($r120.Savings + $r130.Savings + $r210.Savings) | Should -Be $case.WantSum
+        }
+    }
+
     It 'lets 275 claim Plan 2 only when the new archive gate leaves 120 at zero' {
         $fit = New-AecCtx -Archive -ArchiveSizeMB 100
         $fit.EmailTotal = 0; $fit.EmailSend = 0; $fit.EmailReceive = 0
