@@ -136,7 +136,10 @@
         $mbSize = $ctx.MailboxSizeMB
         $sizeUnknown = ($null -eq $mbSize)
         $plan1TooSmall = (-not $sizeUnknown -and $mbSize -ge 46080)
-        $archiveNeedsExpanded130 = ($hasAnyArchive -and $archiveReading130.Measured -and $archiveReading130.Mb -ge 51200)
+        # A determined no-cloud mailbox closes the archive capacity question. Calculate this
+        # before the capacity predicate so its Plan 2 route and rendered blocker agree.
+        $holdAnswered130 = Test-HoldQuestionAnswered -Ctx $ctx
+        $archiveNeedsExpanded130 = ($hasAnyArchive -and $archiveReading130.Measured -and -not $holdAnswered130 -and $archiveReading130.Mb -ge 51200)
         $existingPlan2Route130 = ($ctx.IsLitigationHold -or $hasUnboundedArchive -or $plan1TooSmall)
         $plan1Blocked = ($existingPlan2Route130 -or $archiveNeedsExpanded130)
 
@@ -165,7 +168,6 @@
         # evidence rule is ever refined (e.g. made time-windowed, so a stale/historical
         # EmailTotal no longer proves a CURRENT cloud mailbox). The reachable value of this
         # branch today is that the genuinely-unmeasured hedge path below stays correct.
-        $holdAnswered130 = Test-HoldQuestionAnswered -Ctx $ctx
         $archiveQuestionOpen130 = $hasAnyArchive -and -not $holdAnswered130
         $archiveCapacityUnknown130 = ($archiveQuestionOpen130 -and $archiveReading130.Unmeasured -and -not $existingPlan2Route130)
 
@@ -445,9 +447,10 @@
             # are already where ruling 5 put them.
             $rec.Text += " A separate Exchange right-sizing assessment also carries this license's move to Exchange Online Plan 1, so part of the comparison figure above is already claimed there."
         }
-        # The positive whole-stack card removes every priced source SKU it names. Publish
-        # that ownership fact explicitly so later component scenarios can avoid rebooking an
-        # add-on without parsing prose or treating a zero/review card as a removal.
+        # A positive whole-stack card identifies every held SKU its proposed whole-stack
+        # replacement intends to remove, not only independently priced components. That
+        # ownership scope lets later component scenarios avoid rebooking an add-on; residual
+        # Savings can exclude a prior claim, so it must not be read as per-component pricing.
         if ($rec.Savings -gt 0) {
             $rec.Metadata['WholeStackRemovedSkus'] = [string[]]@($ctx.SkuList)
             $rec.Metadata['ExchangeTargetSkus'] = [string[]]@($lsaTargetSku)

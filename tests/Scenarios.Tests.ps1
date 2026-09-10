@@ -78158,6 +78158,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
             foreach ($sku in $saved.Keys) { [void]$prices.Remove($sku) }
             $g = Get-Q5Guest (Invoke-Q5 $ctx $t)
             $g.Count | Should -Be 1
+            $g[0].Tier | Should -Be 2
             $g[0].Savings | Should -Be 0
             $g[0].Confidence | Should -BeExactly 'Review'
             $g[0].Text | Should -Match 'no pricing data is available for: Exchange Online Plan 2 -- the delta could not be quantified'
@@ -78166,6 +78167,49 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
             foreach ($sku in $saved.Keys) { $prices[$sku] = $saved[$sku] }
         }
         foreach ($sku in $saved.Keys) { $prices.ContainsKey($sku) | Should -BeTrue; $prices[$sku] | Should -Be $saved[$sku] }
+    }
+    It 'ACTUAL CSV LOADER: an authored-zero retained Plan 2 remains enabled coverage and 125 claims only the paid co-hold' {
+        $csvPath = Join-Path $TestDrive 'guest-retained-plan2-pricing.csv'
+        $rows = @(Import-Csv (Join-Path $PSScriptRoot '..\M365SkuPricing.csv'))
+        $changed = 0
+        foreach ($priceRow in $rows) {
+            if ($priceRow.SkuPartNumber -eq 'EXCHANGEENTERPRISE') {
+                $priceRow.MonthlyPriceEUR = '0'
+                $changed++
+            }
+        }
+        $changed | Should -Be 1 -Because 'the integration fixture must alter exactly the real Plan 2 price row'
+        $rows | Export-Csv -LiteralPath $csvPath -NoTypeInformation -Encoding utf8
+
+        try {
+            $loaded = Initialize-SkuData -ScriptRoot (Join-Path $PSScriptRoot '..') -PricingCsvPath $csvPath
+            $script:minimalSkuData = $loaded
+            $loaded.MonthlyPrices['EXCHANGEENTERPRISE'] | Should -Be ([decimal]0)
+            $loaded.FreeSkuSet.Contains('EXCHANGEENTERPRISE') | Should -BeTrue
+
+            $ctx = New-Q5Ctx -Skus @('EXCHANGEENTERPRISE','AAD_PREMIUM') -Archive -ArchiveSizeMB 92160 -SizeMB 50000
+            $tenant = New-Q5Tenant
+            $paid = Get-PaidSkuStack -Ctx $ctx -Tenant $tenant
+            $retained = @($ctx.SkuList | Where-Object { $_ -notin $paid })
+            $proof = Get-RetainedArchiveEntitlement -Ctx $ctx -Tenant $tenant -RetainedSkus $retained
+            $recs = @(Invoke-Scenarios -Scenarios @($script:allScenarios | Where-Object { $_.Priority -in @(70,120,125) }) -Context $ctx -TenantContext $tenant)
+            $guest = @(Get-Q5Guest $recs)
+
+            $paid | Should -Be @('AAD_PREMIUM')
+            $retained | Should -Be @('EXCHANGEENTERPRISE')
+            $proof.Verified | Should -BeTrue
+            $proof.HasPlan2 | Should -BeTrue
+            $proof.HasExpandedArchive | Should -BeTrue
+            $proof.ProviderSkus | Should -Be @('EXCHANGEENTERPRISE')
+            @($recs | Where-Object { $_.Tag -in @('DUPLICATE','DUPLICATE_REVIEW','EXO_RIGHTSIZE') -and $_.Metadata.FlaggedSkus -contains 'EXCHANGEENTERPRISE' }).Count | Should -Be 0 -Because 'the retained Plan 2 must not be claimed or purchased again'
+            $guest.Count | Should -Be 1
+            $guest[0].Savings | Should -Be ([decimal]76.92)
+            @($guest[0].Metadata.FlaggedSkus) | Should -Be @('AAD_PREMIUM')
+            $guest[0].Text | Should -Not -Match 'replacing it with Exchange Online'
+            [decimal](Get-Q5Row $ctx $recs).'Estimated Annual Savings (EUR)' | Should -Be ([decimal]76.92)
+        } finally {
+            $script:minimalSkuData = Initialize-SkuData -ScriptRoot (Join-Path $PSScriptRoot '..')
+        }
     }
     It 'RESIDUAL VIEW: the residual leg reads the residuals own tier -- Kiosk beside a claimed suite -- and the whole view reads the stacks highest' {
         # (a) the helper, on the two sets the two sites hand it.
