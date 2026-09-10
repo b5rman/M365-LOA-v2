@@ -25,13 +25,13 @@ Pester test count the change was gated on. The current release is summarised in
   verified, the affected assessment keeps the current stack at Review confidence with no
   booked saving. Legacy-service advice retains its existing Plan 2 route for holds,
   auto-expansion, large primary mailboxes, and measured archives that need expanded rights.
-- **Measured-empty archive capacity only supports reclaiming a retained archive provider.** A
-  measured zero does not treat a provider another assessment already removes as retained
-  archive capacity. A completed, explicit absence can still support its separate reclaim;
-  missing or malformed readings cannot establish an empty archive or prove absence. Where
-  another assessment removes a different license, a separately enabled archive provider
-  remains available to the archive assessment. The same-tier E1-to-Business-Basic outcome
-  remains conservative when it withholds a lower-priority saving.
+- **An empty archive can make its Archiving add-on removable.** A measured 0 MB archive
+  supports reclaiming the modern Archiving add-on only when an enabled native archive
+  entitlement remains after earlier recommendations. A completed, explicit absence can still
+  support the separate unused-add-on reclaim. Missing or malformed readings cannot establish an
+  empty archive or prove absence. When another recommendation replaces E1 with Business Basic,
+  the archive assessment withholds an additional add-on saving until it can verify a retained
+  provider.
 - **Verified at full-suite scale.** PowerShell 7.6.4 discovered 7,912 tests across 42 files:
   7,911 passed, 0 failed, 1 skipped, and 0 containers failed in `00:05:45.871`.
   The only skip is the opt-in Word refresh path (`LOA_TEST_WORD=1`); all nine frozen
