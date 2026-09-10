@@ -71660,36 +71660,64 @@ Describe 'Same-seat sweep 2026-09-03 -- 125-GuestReview owns the licensed guest,
         @(@(Invoke-Scenarios -Scenarios @($s205) -Context (& $mkSend) -TenantContext $tenant) | Where-Object { $_.Tag -eq 'EXO_KIOSK' }).Count | Should -Be 1
     }
 
-    It 'R6: 125 retains the mailbox and OneDrive data-at-risk clauses that 040 extends with archive facts' {
-        # 040 now consumes an independently measured archive reading. 125 owns a separate
-        # archive disclosure and must not inherit that consumer's source block; these checks
-        # instead pin the shared mailbox/OneDrive facts that both removal paths still render.
+    It 'R6: 125 retains the complete mailbox and OneDrive data-at-risk builder that 040 extends with archive facts' {
+        # 040's five archive additions are interleaved with the shared builder, so checking
+        # six independent clauses could pass after an order, guard, or join regression. Parse
+        # the unique builder span, remove only the agreed archive additions, then compare the
+        # complete projected blocks. Archive behavior itself remains covered elsewhere.
+        $getCommonProjection = {
+            param([string]$Source, [bool]$Dormant)
+            $Source = $Source.Replace('guestHasMbData', 'hasMbBackupData').Replace('guestHasOdData', 'hasOdBackupData').Replace('guestDataParts', 'backupParts').Replace('guestOdSuffix', 'odSuffix').Replace('guestDataAtRiskNote', 'dataBackupNote')
+            $errors = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseInput($Source, [ref]$null, [ref]$errors)
+            @($errors).Count | Should -Be 0 -Because 'the source projection requires parsable scenario code'
+            $starts = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq '$hasMbBackupData' }, $true))
+            $ends = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.IfStatementAst] -and $node.Clauses[0].Item1.Extent.Text.StartsWith('$hasMbBackupData -or $hasOdBackupData') }, $true))
+            $starts.Count | Should -Be 1 -Because 'the shared builder start must be unique'
+            $ends.Count | Should -Be 1 -Because 'the shared builder outer condition must be unique'
+            $raw = $Source.Substring($starts[0].Extent.StartOffset, $ends[0].Extent.EndOffset - $starts[0].Extent.StartOffset)
+            $raw.Length | Should -BeGreaterThan 900 -Because 'a shortened source span would make the comparison vacuous'
+            $projected = ($raw -replace '\s+', ' ').Trim()
+
+            if ($Dormant) {
+                $archiveExtensions = @(
+                    '$archiveHasContent040 = ($archiveReading040.Measured -and $archiveReading040.Mb -gt 0) ',
+                    ' -or $archiveHasContent040',
+                    'if ($archiveHasContent040) { $backupParts += "archive: $archiveDisplay040" } ',
+                    'if ($archiveReading040.Measured -and -not $archiveHasContent040) { $dataBackupNote += $archiveRetentionFact040 } ',
+                    ' elseif ($archiveReading040.Measured) { $dataBackupNote = " IMPORTANT: this account has a provisioned archive measured at $archiveDisplay040. Verify its archive entitlement before removing the license." }'
+                )
+                foreach ($extension in $archiveExtensions) {
+                    [regex]::Matches($projected, [regex]::Escape($extension)).Count | Should -Be 1 `
+                        -Because "only this established archive extension may be projected out: $extension"
+                    $projected = $projected.Replace($extension, '')
+                }
+            }
+            $projected
+        }
+
         $src040 = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\040-Dormant.ps1" -Raw
         $src125 = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\125-GuestReview.ps1" -Raw
         $src040 | Should -Not -BeNullOrEmpty -Because 'non-vacuity: a scan that read nothing would pass while proving nothing'
+        $expected = & $getCommonProjection $src125 $false
+        $actual = & $getCommonProjection $src040 $true
+        $actual | Should -BeExactly $expected
 
-        # Normalise only the variable names the two copies differ in, then compare each
-        # customer-visible mailbox/OneDrive clause. The archive-specific conditions belong
-        # only to 040 and are deliberately outside this ownership boundary.
-        $norm = {
-            param([string]$Text)
-            ($Text -replace 'guestHasMbData', 'hasMbBackupData' `
-                   -replace 'guestHasOdData', 'hasOdBackupData' `
-                   -replace 'guestDataParts', 'backupParts' `
-                   -replace 'guestOdSuffix', 'odSuffix' `
-                   -replace 'guestDataAtRiskNote', 'dataBackupNote')
+        $mutations = [ordered]@{
+            CountGuard = $src040.Replace('if ($backupParts.Count -gt 0)', 'if ($true)')
+            JoinDelimiter = $src040.Replace("-join ', '", "-join '; '")
+            ExtraClause = $src040.Replace('$backupParts = @()', '$backupParts = @(); $backupParts += "extra"')
+            MissingInitialization = $src040.Replace('$dataBackupNote = ""', '$dataBackupNote = "unexpected"')
         }
-        $sharedClauses = @(
-            '\$hasMbBackupData = \(\$null -ne \$ctx\.MailboxSizeMB -and \$ctx\.MailboxSizeMB -gt 100\)',
-            '\$hasOdBackupData = \(\$null -ne \$ctx\.ODStorageMB -and \$ctx\.ODStorageMB -gt 100\)',
-            '"mailbox: \$\(\[math\]::Round\(\$ctx\.MailboxSizeMB / 1024, 1\)\) GB"',
-            '"OneDrive: \$\(\[math\]::Round\(\$ctx\.ODStorageMB / 1024, 1\)\) GB"',
-            '\$odSuffix = if \(\$hasOdBackupData\) \{ "; \$\(Get-UnlicensedOneDriveRetentionFact\)\." \} else \{ "\." \}',
-            '\$dataBackupNote = " IMPORTANT: this account has data .* -- back up or migrate this content before removing the license\$odSuffix"'
-        )
-        foreach ($clause in $sharedClauses) {
-            ((& $norm $src040) -match $clause) | Should -BeTrue -Because "040 must retain shared data-at-risk clause: $clause"
-            ((& $norm $src125) -match $clause) | Should -BeTrue -Because "125 must retain shared data-at-risk clause: $clause"
+        $mailboxLine = @($src040 -split "`r?`n" | Where-Object { $_ -match '^\s*if \(\$null -ne \$ctx\.MailboxSizeMB.*\$backupParts \+=' })
+        $oneDriveLine = @($src040 -split "`r?`n" | Where-Object { $_ -match '^\s*if \(\$null -ne \$ctx\.ODStorageMB.*\$backupParts \+=' })
+        $mailboxLine.Count | Should -Be 1 -Because 'the order control needs the one shared mailbox append'
+        $oneDriveLine.Count | Should -Be 1 -Because 'the order control needs the one shared OneDrive append'
+        $mutations.Order = $src040.Replace($mailboxLine[0], '__ORDER_PLACEHOLDER__').Replace($oneDriveLine[0], $mailboxLine[0]).Replace('__ORDER_PLACEHOLDER__', $oneDriveLine[0])
+
+        foreach ($mutation in $mutations.GetEnumerator()) {
+            $same = ((& $getCommonProjection $mutation.Value $true) -ceq $expected)
+            $same | Should -BeFalse -Because "the projection must discriminate the $($mutation.Key) mutation"
         }
     }
 
