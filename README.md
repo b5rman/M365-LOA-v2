@@ -392,7 +392,7 @@ tools/
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
   Measure-AssessmentText.ps1             # Read-only measurement of assessment card length against the dashboards' sentence budget
-tests/                                   # 40 Pester test files, 7,871 tests (7,870 passing, 0 failed, 1 skipped)
+tests/                                   # 40 Pester test files, 7,872 tests (7,871 passing, 0 failed, 1 skipped)
   js/                                    # Node test suite for the two docx generators, 184 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
@@ -507,8 +507,8 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
   **View-Only Configuration** (alongside `Organization Configuration`, `Mail Recipients`,
   `O365SupportViewConfig`, and `Mail Tips`). This confirms the role mapping only; a
   successful app-only call and the two-shape statistics smoke test remain deferred.
-- **Verified at full-suite scale.** PowerShell 7.6.4 discovered 7,838 tests across 37 files:
-  7,837 passed, 0 failed, 1 skipped, and 0 containers failed in `00:05:28.1925294`.
+- **Verified at full-suite scale.** PowerShell 7.6.4 discovered 7,872 tests across 40 files:
+  7,871 passed, 0 failed, 1 skipped, and 0 containers failed in `00:04:23.97`.
   The only skip is the opt-in Word refresh path (`LOA_TEST_WORD=1`); the frozen changed-file
   hash check found no changes during the run. The reproducibility environment
   used Node 24.14.0 with `docx` 9.6.1.
