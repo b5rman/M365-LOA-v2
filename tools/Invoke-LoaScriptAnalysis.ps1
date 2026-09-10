@@ -196,6 +196,7 @@ $analyzerVersion = 'unavailable'
 $files = @()
 $findings = @()
 $completedFiles = 0
+$findingList = [Collections.Generic.List[object]]::new()
 try {
     $module = Import-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -PassThru -ErrorAction Stop
     $analyzerVersion = [string]$module.Version
@@ -235,7 +236,6 @@ try {
     $files = @($byPath.Values)
     if ($files.Count -eq 0) { throw 'No PowerShell files found; refusing an empty analysis.' }
 
-    $findingList = [Collections.Generic.List[object]]::new()
     foreach ($file in $files) {
         $fileDiagnostics = @(Invoke-ScriptAnalyzer -Path $file.FullName -Settings $settingsPath -ErrorAction Stop)
         foreach ($diagnostic in $fileDiagnostics) {
@@ -264,6 +264,6 @@ try {
     $failure = $_.Exception.Message
     $findings = @($findingList | Sort-Object File, Line, Column, Rule, Message)
     Write-AnalysisReport -Status 'Failed' -AnalyzerVersion $analyzerVersion -FilesAnalyzed $completedFiles -Findings $findings -Failures @($failure)
-    Write-Error $failure
+    Write-Error $failure -ErrorAction Continue
     exit 1
 }
