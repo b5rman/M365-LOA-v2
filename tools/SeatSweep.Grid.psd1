@@ -135,6 +135,12 @@
         archiveMeasuredBelow = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 51199 }
         archiveMeasuredExact = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 51200 }
         archiveMeasuredAbove = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 51201 }
+        # Scenario 170's archive warning is driven by a measured archive reading and an
+        # independently derived entitlement, not by the primary mailbox size. Keep one
+        # native and one expanded threshold shape in the tracked grid so a future provider
+        # mapping change cannot make the warning population silently unreachable.
+        archiveWarningNative   = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 46080 }
+        archiveWarningExpanded = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 92160 }
         autoExp        = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; AutoExpandingArchive = $true }
         sizeUnmeasured = @{ MailboxSizeMB = $null; MissingDataSources = @('MailboxUsage') }
         # A guest INVITED from another organisation (Graph creationType = 'Invitation'): the
@@ -251,6 +257,8 @@
         nonGuestMac        = @('active', 'mac')
         nonGuestDormant    = @('dormant')
         nonGuestNoAct      = @()
+        nonGuestArchiveWarningNative   = @('exchangeRows', 'emailOnly', 'archiveWarningNative')
+        nonGuestArchiveWarningExpanded = @('exchangeRows', 'emailOnly', 'archiveWarningExpanded')
         # 2026-09-06, the add-on-beside-shared-mailbox-downgrade class: the MEMBER half of the
         # seats its arm table measured. gSharedMbxBig above is the guest twin, and on a guest the
         # pre-existing GUEST_REVIEW stand-downs already silence 200/232, so the guest shape alone

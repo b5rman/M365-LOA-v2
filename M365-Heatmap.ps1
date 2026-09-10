@@ -526,6 +526,7 @@ $tileDefs = @(
     [PSCustomObject]@{ Label='Shared Mailbox Gap'; Desc='Unlicensed mailbox in policy scope';      CatKey='^shared.mailbox.compliance$';       TagKey=@();                         Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Data Gap';               Desc='Cloud PC usage not collected'; CatKey='data.gap';                         TagKey=@('DATA_GAP');               Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Mailbox Storage Warning'; Desc='Mailbox near capacity limit';     CatKey='mailbox.storage';                  TagKey=@('MAILBOX_STORAGE');        Color='#ff9f80'; Tier=3 }
+    [PSCustomObject]@{ Label='Archive Storage Warning'; Desc='Measured archive capacity and entitlement review'; CatKey='archive.storage'; TagKey=@('ARCHIVE_STORAGE'); Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Unlicensed With Data';   Desc='No license but has mailbox data';  CatKey='^unlicensed.data.risk$|^inactive.mailbox$'; TagKey=@('UNLICENSED_DATA','UNLICENSED_OD_DATA','INACTIVE_MAILBOX_FREE'); Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Free License Overlap';    Desc='Self-service trial or free license'; CatKey='^viral.cleanup$';                 TagKey=@('VIRAL_CLEANUP');          Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Windows License Review';  Desc='Windows E3/E5 with no activation';    CatKey='^windows.license.waste$';      TagKey=@('WINDOWS_WASTE');          Color='#ff9f80'; Tier=3 }
@@ -4189,6 +4190,7 @@ function showTileGuide() {
     'Unlicensed CA Scope':'Account has no licence and is in Conditional Access scope. Buying Entra ID P1 for a license-less account is rarely realistic -- exclude it from the policies, or license the account first.',
     'Data Gap':'Incomplete data available for this user. Assessment findings may not reflect full usage.',
     'Mailbox Storage Warning':'Mailbox is approaching its plan ceiling (50 GB on Plan 1, 100 GB on Plan 2, 2 GB on Kiosk). Mail flow stops at the limit. Adding Exchange Online Archiving, upgrading to Plan 2, or content cleanup may apply.',
+    'Archive Storage Warning':'Measured archive capacity and entitlement need review. The report does not collect the configured archive quota, so review settings and growth before changing the supporting license.',
     'OneDrive Storage Warning':'OneDrive is approaching the 1 TB ceiling for Business and E1 plans. Sync stops at capacity. OneDrive Plan 2 or an E3/E5 suite upgrade may apply.',
     'Unlicensed With Data':'No license assigned but mailbox or OneDrive data exists. Data retention is at risk.',
     'Free License Overlap':'Free or trial SKU already covered by a paid suite. Cleanup candidate with no cost impact.',

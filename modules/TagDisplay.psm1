@@ -90,6 +90,7 @@ function Get-LoaTagDisplay {
         'ROOM_EQUIPMENT'       = 'Room/Equipment Review'
         'VIRAL_CLEANUP'        = 'Free License Overlap'
         'MAILBOX_STORAGE'      = 'Mailbox Storage Warning'
+        'ARCHIVE_STORAGE'      = 'Archive Storage Warning'
         'ONEDRIVE_STORAGE'     = 'OneDrive Storage Warning'
         'PBI_REVIEW'           = 'Power BI Pro Review'
         'PBI_OVERLAP'          = 'PBI PPU Overlap'
@@ -249,7 +250,7 @@ function Get-LoaTagDisplay {
         'PURVIEW_UNDERUTILIZED'='peach'; 'PURVIEW_DLP_OVERLAP'='peach'
         'PURVIEW_DLP_SCOPE'='peach'; 'PURVIEW_DLP_EXCLUDED'='peach'
         # Tier 3 — pink (storage / data risk)
-        'MAILBOX_STORAGE'='pink'; 'ONEDRIVE_STORAGE'='pink'
+        'MAILBOX_STORAGE'='pink'; 'ARCHIVE_STORAGE'='pink'; 'ONEDRIVE_STORAGE'='pink'
         'OD_KIOSK_WASTE'='pink'
         # Cloud PC — teal
         'CPC_NEVER_SIGNED_IN'='teal'; 'CPC_LOW_USAGE'='gold'; 'CPC_DORMANT'='teal'; 'CPC_PREREQUISITE'='peach'
@@ -400,6 +401,7 @@ function Get-LoaTagDisplay {
         'LOW_EXCHANGE'='info'
         'LOW_TEAMS'='info'
         'MAILBOX_STORAGE'='info'
+        'ARCHIVE_STORAGE'='info'
         'NEVER_ACTIVATED'='info'
         'NO_APP_CLIENT'='info'
         'OD_KIOSK_WASTE'='info'

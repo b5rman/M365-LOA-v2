@@ -1073,6 +1073,7 @@ function Build-ExecutiveSummary {
     & $addRow "Risk" "Legacy Service Accounts" (& $tagCount @('LEGACY_SERVICE')) "" ""
     & $addRow "Risk" "Forwarding-Only Mailbox (replace with Mail Contact)" (& $tagCount @('FORWARDING_MAILBOX')) "" ""
     & $addRow "Risk" "Mailbox Storage Warning" (& $tagCount @('MAILBOX_STORAGE')) "" ""
+    & $addRow "Risk" "Archive Storage Warning" (& $tagCount @('ARCHIVE_STORAGE')) "" ""
     & $addRow "Risk" "OneDrive Storage Warning" (& $tagCount @('ONEDRIVE_STORAGE')) "" ""
 
     & $addRow "Risk" "Never Signed In (provisioned, no sign-in)" (& $catCount "Never Signed In") "" ""
@@ -1503,6 +1504,7 @@ function Export-OptimizationSummaryText {
     $pbiPpuToPro         = & $tagCount @('PBI_PPU_TO_PRO')
     $pbiPpuUnresolved    = & $tagCount @('PBI_PPU_UNRESOLVED')
     $mailboxStorageWarn  = & $tagCount @('MAILBOX_STORAGE')
+    $archiveStorageWarn  = & $tagCount @('ARCHIVE_STORAGE')
     $oneDriveStorageWarn = & $tagCount @('ONEDRIVE_STORAGE')
     $unlicensedWithData  = & $tagCount @('UNLICENSED_DATA','UNLICENSED_OD_DATA','INACTIVE_MAILBOX_FREE')
     $seededVisioOverlap  = & $tagCount @('VISIO_SEEDED')
@@ -2123,6 +2125,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  Power BI PPU to Pro                : $pbiPpuToPro <- activity recorded, but none of it in a Premium Per User workspace")
     [void]$sb.AppendLine("  Power BI PPU unclassified          : $pbiPpuUnresolved <- a workspace it used could not be read from the inventory, so the license question stays open")
     [void]$sb.AppendLine("  Mailbox storage warnings     : $mailboxStorageWarn <- Plan 1/Plan 2 mailbox approaching storage limit")
+    [void]$sb.AppendLine("  Archive storage warnings     : $archiveStorageWarn <- measured archive capacity and entitlement review")
     [void]$sb.AppendLine("  OneDrive storage warnings    : $oneDriveStorageWarn <- Business/E1 OneDrive approaching 1 TB limit")
     [void]$sb.AppendLine("  Unlicensed with data         : $unlicensedWithData <- unlicensed user with mailbox/OneDrive data at risk of deletion")
     [void]$sb.AppendLine("  Seeded Visio overlap          : $seededVisioOverlap <- Visio Plan 1 redundant with built-in Visio web app in E3/E5")
