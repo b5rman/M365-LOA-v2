@@ -27,7 +27,8 @@
         $archiveProvisioned205 = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active' -or
             $ctx.HasCrossPremisesArchive -or $ctx.AutoExpandingArchive -or $archiveReading205.Measured)
         $archiveMissingSources205 = @($ctx.PSObject.Properties['MissingDataSources'].Value)
-        $archiveStateUnresolved205 = ($archiveReading205.Unmeasured -and $archiveMissingSources205 -contains 'ArchiveSize')
+        $archiveStateUnresolved205 = ($archiveReading205.Malformed -or
+            ($archiveReading205.Unmeasured -and $archiveMissingSources205 -contains 'ArchiveSize'))
         $archiveProtectionRequired205 = ($archiveProvisioned205 -or $archiveStateUnresolved205)
 
         # GUEST_REVIEW (2026-09-03 same-seat sweep, fix round): 125-GuestReview books the
@@ -235,14 +236,19 @@
         if (-not $exoP1PriceKnown -or -not $targetPriceKnown205) {
             $missingPriceSentence205 = if (-not $kioskTargetEligible205) {
                 'The current catalogue does not establish Exchange Kiosk as an eligible mailbox target.'
-            } elseif (-not $exoP1PriceKnown -and -not $exoKioskPriceKnown) {
-                'Prices for the held Exchange Plan 1 and the Exchange Kiosk target are not in the current price list.'
-            } elseif (-not $exoP1PriceKnown) {
-                'The held Exchange Plan 1 price is not in the current price list.'
-            } elseif ($purchaseEoa205 -and -not $eoaPriceKnown205) {
-                'The required Exchange Online Archiving price is not in the current price list.'
             } else {
-                'The Exchange Kiosk target price is not in the current price list.'
+                $missingPriceParts205 = @()
+                if (-not $exoP1PriceKnown) { $missingPriceParts205 += 'held Exchange Plan 1' }
+                if (-not $exoKioskPriceKnown) { $missingPriceParts205 += 'Exchange Kiosk target' }
+                if ($purchaseEoa205 -and -not $eoaPriceKnown205) { $missingPriceParts205 += 'required Exchange Online Archiving' }
+                if ($missingPriceParts205.Count -eq 1) {
+                    "The $($missingPriceParts205[0]) price is not in the current price list."
+                } elseif ($missingPriceParts205.Count -eq 2) {
+                    "Prices for the $($missingPriceParts205[0]) and the $($missingPriceParts205[1]) are not in the current price list."
+                } else {
+                    $missingPriceList205 = ($missingPriceParts205[0..($missingPriceParts205.Count - 2)] -join ', ') + ', and ' + $missingPriceParts205[-1]
+                    "Missing prices: $missingPriceList205."
+                }
             }
             $rec.Text = "Has Exchange Plan 1 and $clientContext205 $archiveDetail205 $archiveTarget205 may be a suitable downgrade target. $missingPriceSentence205 A savings figure cannot be calculated; review the missing price information and confirm hold/archive requirements before quantifying this opportunity.$kioskCompNote"
             $rec.Savings = 0; $rec.Confidence = 'Review'

@@ -276,13 +276,29 @@ Describe 'Issue 274 measured archive gate -- legacy service target' {
             $rec.Text | Should -Match $case.Target
             if ($case.Mb -eq 51199) { $rec.Text | Should -Match '51199 MB' }
         }
-        $ctx = New-AecCtx -Archive -Legacy; $ctx.ArchiveSizeMB = $null
-        $unknown = Get-AecRec $script:aec130 $ctx
-        $unknown.Savings | Should -Be 0
-        $unknown.Confidence | Should -BeExactly 'Review'
-        $unknown.Text | Should -Match 'retain the current licensing stack'
+        foreach ($badReading in @($null, '', 'not-a-size', -1)) {
+            $ctx = New-AecCtx -Archive -Legacy; $ctx.ArchiveSizeMB = $badReading
+            $unknown = Get-AecRec $script:aec130 $ctx
+            $unknown.Savings | Should -Be 0 -Because "archive reading '$badReading' is not usable evidence"
+            $unknown.Confidence | Should -BeExactly 'Review'
+            $unknown.Text | Should -Match 'retain the current licensing stack'
+        }
     }
 
+    It 'defensively keeps a synthetic determined no-cloud archive state out of the Plan 2 blocker path' {
+        # This context deliberately bypasses Build-UserContext: 130 requires EmailTotal > 0,
+        # which currently classifies a production context as Cloud before recipient location.
+        # It is a branch-consistency contract, not a production reachability claim.
+        $ctx = New-AecCtx -Archive -ArchiveSizeMB 51200 -Legacy
+        $ctx.MailboxLocation = 'OnPremises'; $ctx.HasCrossPremisesArchive = $false
+        (Test-HoldQuestionAnswered -Ctx $ctx) | Should -BeTrue
+
+        $rec = Get-AecRec $script:aec130 $ctx
+        $rec.Text | Should -Match 'Exchange Plan 1'
+        $rec.Text | Should -Not -Match 'Exchange Plan 1 is not a fit here because ;'
+        $rec.Savings | Should -Be ([decimal]40.80)
+        $rec.Confidence | Should -BeExactly 'Medium'
+    }
     It 'preserves the separate 45 GB primary, hold, and auto-expansion Plan 2 routes' {
         foreach ($ctx in @(
             (New-AecCtx -Archive -ArchiveSizeMB 0 -MailboxSizeMB 46080 -Legacy),
@@ -400,6 +416,46 @@ Describe 'Issue 274 real downstream ownership controls' {
         (@($unknownResults | Where-Object Tag -eq 'EXO_RIGHTSIZE')[0]).Savings | Should -Be 0
         $unknown210 = @($unknownResults | Where-Object Tag -eq 'REDUNDANT_ARCHIVE')[0]
         $unknown210.Savings | Should -Be ([decimal]31.20); $unknown210.Confidence | Should -BeExactly 'High'
+    }
+
+    It 'demotes missing and authored-zero archive prices on both absence and Plan 2 routes' {
+        $prices = $script:aecSkuData.MonthlyPrices
+        $hadPrice = $prices.ContainsKey('EXCHANGEARCHIVE_ADDON')
+        $savedPrice = if ($hadPrice) { $prices['EXCHANGEARCHIVE_ADDON'] } else { $null }
+        try {
+            [void]$prices.Remove('EXCHANGEARCHIVE_ADDON')
+
+            $absence = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
+            $absence.ArchiveSizeMB = $null; $absence.MailboxHasArchive = 'False'
+            $absence.ArchiveStatus = 'None'; $absence.HasArchiveMailbox = $false
+            $absence.HasCrossPremisesArchive = $false; $absence.MissingDataSources = @()
+            $absenceRec = Get-AecRec $script:aec210 $absence (New-AecTenant)
+            $absenceRec.Savings | Should -Be 0
+            $absenceRec.Confidence | Should -BeExactly 'Review'
+            $absenceRec.Text | Should -Match 'price is not in the current price list'
+            $absenceRec.Text | Should -Not -Match 'Annual savings:.*0[.,]00'
+
+            $prices['EXCHANGEARCHIVE_ADDON'] = [decimal]0
+            $zeroAbsenceRec = Get-AecRec $script:aec210 $absence (New-AecTenant)
+            $zeroAbsenceRec.Savings | Should -Be 0
+            $zeroAbsenceRec.Confidence | Should -BeExactly 'Review'
+            $zeroAbsenceRec.Text | Should -Match 'known zero price'
+
+            [void]$prices.Remove('EXCHANGEARCHIVE_ADDON')
+            $plan2 = New-AecCtx -Skus @('EXCHANGEENTERPRISE','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB 100
+            $missingPlan2Rec = Get-AecRec $script:aec210 $plan2 (New-AecTenant)
+            $missingPlan2Rec.Savings | Should -Be 0
+            $missingPlan2Rec.Confidence | Should -BeExactly 'Review'
+            $missingPlan2Rec.Text | Should -Match 'price not in the current price list'
+
+            $prices['EXCHANGEARCHIVE_ADDON'] = [decimal]0
+            $zeroPlan2Rec = Get-AecRec $script:aec210 $plan2 (New-AecTenant)
+            $zeroPlan2Rec.Savings | Should -Be 0
+            $zeroPlan2Rec.Confidence | Should -BeExactly 'Review'
+            $zeroPlan2Rec.Text | Should -Match 'known zero price'
+        } finally {
+            if ($hadPrice) { $prices['EXCHANGEARCHIVE_ADDON'] = $savedPrice } else { [void]$prices.Remove('EXCHANGEARCHIVE_ADDON') }
+        }
     }
 
     It 'allows the valid same-tier 278 consolidation after an unknown-archive 130 review and preserves the co-held EOA' {

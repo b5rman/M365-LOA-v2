@@ -140,8 +140,9 @@ function Get-OutrankedByAnyPeerTags {
     <#
     .SYNOPSIS
         Mechanically derives the set of tags that can NEVER hold a row's primary slot
-        while any other finding co-fires: a tag whose LOWEST emitted rec Priority is
-        strictly greater than the HIGHEST rec Priority any other tag can emit.
+        while an ordinary finding co-fires: a tag whose LOWEST emitted rec Priority is
+        in the HIGHEST priority group. Equal-priority group members preserve emission
+        order when they are the only results, while any ordinary peer outranks them.
     .DESCRIPTION
         The primary category is the category of the lowest-Priority fired rec, so such
         a tag loses to every possible peer by construction. This is the machine-checked
@@ -152,13 +153,11 @@ function Get-OutrankedByAnyPeerTags {
     param([Parameter(Mandatory)][string]$ScenarioDir)
     $pairs = @(Get-ScenarioTagPriorityPairs -ScenarioDir $ScenarioDir)
     $byTag = $pairs | Group-Object Tag
+    $highestPriority = ($pairs | Measure-Object Priority -Maximum).Maximum
     $out = [System.Collections.Generic.List[string]]::new()
     foreach ($g in $byTag) {
         $ownMin   = ($g.Group | Measure-Object Priority -Minimum).Minimum
-        $others   = @($pairs | Where-Object { $_.Tag -ne $g.Name })
-        if ($others.Count -eq 0) { continue }
-        $otherMax = ($others | Measure-Object Priority -Maximum).Maximum
-        if ($ownMin -gt $otherMax) { $out.Add($g.Name) }
+        if ($ownMin -eq $highestPriority) { $out.Add($g.Name) }
     }
     return ($out | Sort-Object)
 }

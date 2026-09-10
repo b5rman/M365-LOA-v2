@@ -163,8 +163,16 @@
             # Component facts remain valid when an unrelated retained SKU leaves the aggregate
             # entitlement state Unknown. The archive component itself is the proof needed here.
             $retainedExpanded210 = $retainedEntitlement210.HasExpandedArchive
-            $eoaCost = Get-SkuMonthlyPrice $eoaSku
+            $eoaPriceKnown210 = $tenant -and $tenant.SkuData -and $tenant.SkuData.MonthlyPrices -and
+                $tenant.SkuData.MonthlyPrices.ContainsKey($eoaSku)
+            $eoaCost = if ($eoaPriceKnown210) { Get-SkuMonthlyPrice $eoaSku } else { [decimal]0 }
             $eoaAnnual = [math]::Round($eoaCost * 12, 2)
+            $eoaPriceUnusable210 = (-not $eoaPriceKnown210 -or $eoaCost -le 0)
+            $eoaDisplay210 = if ($eoaPriceKnown210) {
+                "($([char]0x20AC)$($eoaCost.ToString('N2'))/mo)"
+            } else {
+                '(price not in the current price list)'
+            }
             $rec = [Recommendation]::new()
             $rec.Tag = 'REDUNDANT_ARCHIVE'
             $rec.Metadata = @{}
@@ -173,15 +181,21 @@
             # conditional prose so the card never advertises an amount its Savings column
             # does not carry (cubic + Optibot, PR #168). Both forms end unpunctuated on
             # purpose -- see the leading-period note below.
-            $eoaFigure210 = if ($exoRightsizeClaimed210 -or $legacyWholeStackClaimed210 -or -not $retainedExpanded210) {
+            $eoaFigure210 = if ($eoaPriceUnusable210) {
+                if (-not $eoaPriceKnown210) {
+                    'The held Archiving add-on price is not in the current price list, so no savings figure can be calculated'
+                } else {
+                    'The held Archiving add-on has a known zero price, so no financial saving is claimed'
+                }
+            } elseif ($exoRightsizeClaimed210 -or $legacyWholeStackClaimed210 -or -not $retainedExpanded210) {
                 "Removing the add-on would otherwise save about $([char]0x20AC)$($eoaAnnual.ToString('N2'))/yr"
             } else {
                 "Potential annual savings: $([char]0x20AC)$($eoaAnnual.ToString('N2'))"
             }
             if ($ctx.IsSharedMailbox) {
-                $rec.Text = "Shared mailbox has Exchange Plan 2 AND standalone Archiving ($([char]0x20AC)$($eoaCost.ToString('N2'))/mo). Plan 2 natively includes auto-expanding archives -- the add-on may be removable. $eoaFigure210"
+                $rec.Text = "Shared mailbox has Exchange Plan 2 AND standalone Archiving $eoaDisplay210. Plan 2 natively includes auto-expanding archives -- the add-on may be removable. $eoaFigure210"
             } else {
-                $rec.Text = "User mailbox has Exchange Plan 2 AND standalone Archiving ($([char]0x20AC)$($eoaCost.ToString('N2'))/mo). Plan 2 natively includes a 1.5 TB auto-expanding archive -- the add-on may be removable. $eoaFigure210"
+                $rec.Text = "User mailbox has Exchange Plan 2 AND standalone Archiving $eoaDisplay210. Plan 2 natively includes a 1.5 TB auto-expanding archive -- the add-on may be removable. $eoaFigure210"
             }
             if ($exoRightsizeClaimed210) {
                 # Leading period, not a leading space: both REDUNDANT_ARCHIVE texts above end
@@ -200,8 +214,8 @@
             # becomes conditional on which of two routes the customer takes, and a High chip
             # beside a EUR 0 figure reads as the card disagreeing with itself.
             $archiveClaimedElsewhere210 = ($exoRightsizeClaimed210 -or $legacyWholeStackClaimed210)
-            $rec.Savings = if ($archiveClaimedElsewhere210 -or -not $retainedExpanded210) { 0 } else { $eoaAnnual }
-            $rec.Confidence = if ($archiveClaimedElsewhere210 -or -not $retainedExpanded210) { 'Review' } else { 'High' }
+            $rec.Savings = if ($archiveClaimedElsewhere210 -or -not $retainedExpanded210 -or $eoaPriceUnusable210) { 0 } else { $eoaAnnual }
+            $rec.Confidence = if ($archiveClaimedElsewhere210 -or -not $retainedExpanded210 -or $eoaPriceUnusable210) { 'Review' } else { 'High' }
             if ($rec.Savings -gt 0) {
                 $rec.Metadata['FlaggedSkus'] = [string[]]@($eoaSku)
             }
@@ -244,9 +258,11 @@
             # A null reading proves nothing on its own. Build-UserContext omits ArchiveSize
             # only after both archive-state sweeps and Graph/EXO evidence have established
             # absence. Hand-built callers must supply that same explicit negative contract.
-            $missingSources210 = $ctx.PSObject.Properties['MissingDataSources'].Value
+            $missingDataSourcesProperty210 = $ctx.PSObject.Properties['MissingDataSources']
+            $missingSourcesKnown210 = ($null -ne $missingDataSourcesProperty210)
+            $missingSources210 = if ($missingSourcesKnown210) { @($missingDataSourcesProperty210.Value) } else { @('__MissingDataSourcesProperty__') }
             $absenceProven210 = $archiveReading210.Absent -and -not $archiveReading210.Malformed -and
-                $null -ne $missingSources210 -and -not (@($missingSources210) -contains 'ArchiveSize') -and
+                $missingSourcesKnown210 -and -not (@($missingSources210) -contains 'ArchiveSize') -and
                 "$($ctx.MailboxHasArchive)".Trim() -in @('False','No') -and
                 "$($ctx.ArchiveStatus)".Trim() -ieq 'None' -and
                 -not $ctx.HasArchiveMailbox -and -not $ctx.HasCrossPremisesArchive -and -not $ctx.AutoExpandingArchive
@@ -324,10 +340,10 @@
                 } elseif ($ctx.IsLitigationHold) {
                     $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and $archiveFact210. This mailbox is on litigation/in-place hold -- on a Plan 1-tier mailbox the Archiving add-on is the entitlement required to maintain the hold, so removing it does not lift the hold and may leave the license change in an inconsistent or failed state. Retain the add-on while the hold is active; the hold itself must be explicitly reviewed and lifted first if removal is intended."
                     $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
-                } elseif ($emptyArchiveEligible210 -and -not $eoaPriceKnown210) {
+                } elseif (-not $eoaPriceKnown210) {
                     $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and $archiveFact210. The held Archiving add-on price is not in the current price list, so no savings figure can be calculated. Confirm the retained archive entitlement and hold status before treating this as reclaimable."
                     $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
-                } elseif ($emptyArchiveEligible210 -and $eoaCost -le 0) {
+                } elseif ($eoaCost -le 0) {
                     $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and $archiveFact210. The held add-on has a known zero price in the current price list, so this is an informational observation and no financial saving is claimed. Confirm the retained archive entitlement and hold status before changing the license."
                     $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
                 } else {

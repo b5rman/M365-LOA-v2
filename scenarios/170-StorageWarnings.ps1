@@ -172,6 +172,95 @@
             $results.Add($rec)
         }
 
+        # Archive measurements are independent from the primary mailbox and OneDrive reports.
+        # A trusted zero is an empty provisioned archive, while null, malformed, and negative
+        # values remain unmeasured and must not be compared with an invented quota.
+        $archiveReading170 = Get-ArchiveSizeReading -Ctx $ctx
+        if ($archiveReading170.Measured -and $archiveReading170.Mb -gt 0) {
+            $resolveArchiveReference170 = {
+                param($Entitlement)
+                # Aggregate Unknown never erases a separately proven component. Conversely,
+                # an enabled Plan 2 primary without its archive component has no native fallback.
+                if ($Entitlement.State -eq 'Expanded' -or $Entitlement.HasExpandedArchive) { return [decimal]102400 }
+                if ($Entitlement.State -eq 'Native50' -or $Entitlement.HasPlan1) { return [decimal]51200 }
+                return $null
+            }
+
+            # Start with every held SKU. Only named, savings-bearing removals from producers
+            # that actually replace or remove a source are subtracted. Get-PriorClaimedSkus is
+            # intentionally broader, so using it alone would let an unrelated booked SKU erase
+            # archive proof. Positive 125/025 cards stamp their actual paid sources too, so a
+            # free co-held archive provider survives. Legacy-service has no per-SKU survivor
+            # list; its positive result leaves the retained entitlement open.
+            $currentEntitlement170 = Get-RetainedArchiveEntitlement -Ctx $ctx -Tenant $tenant -RetainedSkus $ctx.SkuList -SkuData $tenant.SkuData
+            $currentReference170 = & $resolveArchiveReference170 $currentEntitlement170
+            $retainedSkus170 = [System.Collections.Generic.List[string]]::new([string[]]@($ctx.SkuList))
+            $providerRemoval170 = $false
+            $claimedSkus170 = Get-PriorClaimedSkus -PriorResults $priorResults
+            foreach ($sku170 in @($ctx.SkuList)) {
+                if ($sku170 -notin $claimedSkus170) { continue }
+                foreach ($tag170 in @('DUPLICATE','EXO_RIGHTSIZE','FRONTLINE','FRONTLINE_RESCUE','GUEST_REVIEW','NON_HUMAN_PREMIUM')) {
+                    if (-not $priorResults.ContainsKey($tag170)) { continue }
+                    $booksThisSku170 = @($priorResults[$tag170] | Where-Object {
+                        $_.Savings -gt 0 -and $_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus') -and
+                        ([string[]]$_.Metadata['FlaggedSkus']) -contains $sku170
+                    }).Count -gt 0
+                    if ($booksThisSku170) {
+                        [void]$retainedSkus170.Remove($sku170)
+                        $providerRemoval170 = $true
+                        break
+                    }
+                }
+            }
+            $archiveSourceUncertain170 = $false
+            foreach ($tag170 in @('LEGACY_SERVICE')) {
+                if ($priorResults.ContainsKey($tag170) -and @($priorResults[$tag170] | Where-Object { $_.Savings -gt 0 }).Count -gt 0) {
+                    $retainedSkus170.Clear()
+                    $providerRemoval170 = $true
+                    $archiveSourceUncertain170 = $true
+                    break
+                }
+            }
+
+            $archiveEntitlement170 = Get-RetainedArchiveEntitlement -Ctx $ctx -Tenant $tenant -RetainedSkus $retainedSkus170.ToArray() -SkuData $tenant.SkuData
+            $archiveReference170 = & $resolveArchiveReference170 $archiveEntitlement170
+
+            if ($null -ne $archiveReference170) {
+                $archiveThreshold170 = [decimal]($archiveReference170 * 0.9)
+                if ($archiveReading170.Mb -ge $archiveThreshold170) {
+                    $archiveDisplay170 = if ($archiveReading170.Mb -ge 1024) { "$([math]::Round($archiveReading170.Mb / 1024, 1)) GB" } else { "$($archiveReading170.Mb) MB" }
+                    $atReference170 = $archiveReading170.Mb -ge $archiveReference170
+                    $rec = [Recommendation]::new()
+                    $rec.Tag = 'ARCHIVE_STORAGE'; $rec.Category = 'Archive Storage Warning'
+                    # Informational archive capacity remains visible on a co-fired row, but
+                    # cannot take the primary slot from a later earned assessment. Priority
+                    # 9999 joins the deferred group and still wins when it fires alone.
+                    $rec.Priority = 9999
+                    if ($archiveReference170 -eq 102400) {
+                        $position170 = if ($atReference170) { 'at or above' } else { 'approaching' }
+                        $rec.Text = "Archive contains $archiveDisplay170, $position170 the initial 100 GB archive allocation. The currently assigned licenses provide expanded archive capability. Other assessments may change the supporting license. Confirm archive capacity before applying those changes. 100 GB is the initial allocation, not its total entitlement ceiling. The configured archive warning and quota settings were not collected. Reviewing the archive settings and auto-expansion readiness may be worthwhile."
+                    } else {
+                        $position170 = if ($atReference170) { 'at or above' } else { 'near' }
+                        $rec.Text = "Archive contains $archiveDisplay170, $position170 the 50 GB native archive reference for the current assignment. Other assessments may change the supporting license. Confirm archive capacity before applying those changes. The configured archive warning and quota settings were not collected. Reviewing those settings and archive growth before changing the license may be worthwhile."
+                    }
+                    $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                    $results.Add($rec)
+                }
+            } elseif ($providerRemoval170 -and $null -ne $currentReference170 -and $archiveReading170.Mb -ge ([decimal]($currentReference170 * 0.9))) {
+                $archiveDisplay170 = if ($archiveReading170.Mb -ge 1024) { "$([math]::Round($archiveReading170.Mb / 1024, 1)) GB" } else { "$($archiveReading170.Mb) MB" }
+                $rec = [Recommendation]::new()
+                $rec.Tag = 'ARCHIVE_STORAGE'; $rec.Category = 'Archive Storage Warning'
+                $rec.Priority = 9999
+                $rec.Text = if ($archiveSourceUncertain170) {
+                    "Archive contains $archiveDisplay170. Another assessment proposes license changes. Confirm the retained archive entitlement and configured quota before applying those changes."
+                } else {
+                    "Archive contains $archiveDisplay170. Another assessment proposes changing a license that supplies its archive entitlement. Confirm the retained archive entitlement and configured quota before applying that change."
+                }
+                $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                $results.Add($rec)
+            }
+        }
+
         # -- BF-056: significant stored data on a LOW-activity (not zero-activity) account --
         # Coverage gap, not a false claim: 050-NoActivity's COLD_STORAGE branch owns "lots of
         # data, ZERO activity" and nothing owned "lots of data, barely touched". A 15 GB mailbox

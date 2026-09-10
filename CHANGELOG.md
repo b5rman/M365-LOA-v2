@@ -25,6 +25,11 @@ Pester test count the change was gated on. The current release is summarised in
   verified, the affected assessment keeps the current stack at Review confidence with no
   booked saving. Legacy-service advice retains its existing Plan 2 route for holds,
   auto-expansion, large primary mailboxes, and measured archives that need expanded rights.
+- **Frontline and Exchange Kiosk targets now retain enough archive capacity.** A trusted
+  archive reading remains usable when a later collection step fails, and measured 0 MB still
+  means a provisioned archive. Native 50 GB capacity is accepted only below 50 GB; larger,
+  auto-expanding, cross-premises, or unmeasured archives require a proven retained or fully
+  priced Archiving component. A zero-savings Review names every missing required price.
 - **An empty archive can make its Archiving add-on removable.** A measured 0 MB archive
   supports reclaiming the modern Archiving add-on only when an enabled native archive
   entitlement remains after earlier recommendations. A completed, explicit absence can still
@@ -32,14 +37,18 @@ Pester test count the change was gated on. The current release is summarised in
   empty archive or prove absence. When another recommendation replaces E1 with Business Basic,
   the archive assessment withholds an additional add-on saving until it can verify a retained
   provider.
-- **Verified at full-suite scale.** PowerShell 7.6.4 discovered 7,912 tests across 42 files:
+- **Archive add-on branch verification before integration.** PowerShell 7.6.4 discovered 7,912 tests across 42 files:
   7,911 passed, 0 failed, 1 skipped, and 0 containers failed in `00:05:45.871`.
   The only skip is the opt-in Word refresh path (`LOA_TEST_WORD=1`); all nine frozen
   non-document files retained their hashes during the run. The reproducibility environment
-  used Node 24.14.0 with `docx` 9.6.1. The full 40,320-seat differential sweep completed
+  used Node 24.14.0 with `docx` 9.6.1. That branch's full 40,320-seat differential sweep completed
   with no scenario errors or new co-fired claim pairs: 382 seats differed, with 6 higher
   by EUR 187.20, 288 lower by EUR 8,909.52, and 88 zero-value cards removed, for a net
   decrease of EUR 8,722.32.
+- **Measured archive capacity now produces an informational storage warning near the native
+  50 GB limit or the initial 100 GB expanded-archive reference.** It does not book savings
+  or imply a configured quota. When an ordinary assessment applies, that assessment
+  continues to own the row's primary category and any savings.
 - **The per-user CSV now includes `Archive Size (MB)` after `Guest Invitation`.** The
   column is unconditional. A measured zero is numeric `0`; an unread size is blank and
   carries `ArchiveSize` in `Missing Data Sources`. A verified absence remains blank without
@@ -59,7 +68,17 @@ Pester test count the change was gated on. The current release is summarised in
   before mailbox statistics calls when the selected population exceeds the cap. The serial
   stage reports progress and keeps its operational cost bounded.
 - **The collection stage itself only records evidence.** The guest and Exchange consumers
-  described above decide how that evidence changes advice. The collector reuses the existing
+  described above decide how that evidence changes advice.
+- **The collection stage itself does not change licensing decisions or prices.** The measured
+  archive-capacity warning described above uses the retained reading separately, remains
+  informational, and leaves another applicable assessment as the primary savings owner.
+- **Archive measurements now appear as separate advisory facts on removal and retention
+  cards.** Disabled, never-signed-in, and dormant account cards distinguish a measured archive
+  from primary mailbox and OneDrive data. A zero measurement remains an empty provisioned
+  archive, and an active archive with no valid reading is explicitly unmeasured; card decisions
+  and figures are unchanged.
+- **Collection does not change scenario decisions or figures.** Quoted card figures, savings,
+  dashboards, and remediation packages do not change. The collector reuses the existing
   Exchange Online app-only connection; no role-assignment or consent code changes. Archive
   sizes remain unavailable if that connection cannot read `Get-OrganizationConfig`. A
   connected-session role lookup confirms that `Get-OrganizationConfig` is present in
@@ -67,6 +86,22 @@ Pester test count the change was gated on. The current release is summarised in
   Configuration`, `Mail Recipients`, `O365SupportViewConfig`, and `Mail Tips`). This
   confirms the role mapping only; a successful app-only call and the two-shape statistics
   smoke test remain deferred.
+- **Branch verification before integration.** The archive Exchange-capacity branch ran
+  7,891 tests across 41 files (7,890 passed, 0 failed, 1 skipped) in `00:06:30.0375749`;
+  the archive storage-warning branch ran
+  7,891 tests across 41 files (7,890 passed, 0 failed, 1 skipped) in `00:04:32.542`;
+  the guest archive replacement branch ran
+  7,872 tests across 40 files (7,871 passed, 0 failed, 1 skipped) in `00:04:23.97`;
+  the archive data-at-risk branch ran 7,881 tests across 37 files (7,880 passed, 0 failed,
+  1 skipped) in `00:06:09.4011828`. All four runs used PowerShell 7.6.4 and reported 0 container
+  failures.
+  The only skip is the opt-in Word refresh path (`LOA_TEST_WORD=1`); the frozen changed-file
+  hash check found no changes during the run. The reproducibility environment
+  used Node 24.14.0 with `docx` 9.6.1. The archive Exchange-capacity branch's full
+  38,728-seat differential sweep completed
+  with no scenario errors, higher rows, or new co-fired claim pairs; all 2,124 changed seats
+  and the downstream archive, shelfware, and bundle movements were reconciled.
+
 ### v0.9.225 -- Incomplete Exchange pricing stays reviewable instead of inventing savings
 
 - **Exchange downgrade paths now guard incomplete and uneconomic prices.** Plan 2 to Plan 1

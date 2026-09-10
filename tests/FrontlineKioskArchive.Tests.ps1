@@ -62,6 +62,7 @@ BeforeAll {
         $ctx.EmailTotal = 30; $ctx.EmailRead = 10; $ctx.EmailSend = 10; $ctx.EmailReceive = 20
         $ctx.ODTotal = 5; $ctx.SPTotal = 5; $ctx.TeamsTotal = 5
         $ctx.CaPolicies = if ($ComplianceScope) { 'CA: Require MFA' } else { '' }
+        $ctx.RiskPolicies = ''
         $ctx.MdoCoverageNonBuiltIn = [bool]$ComplianceScope
         $ctx.MdoPolicyCoverage = if ($ComplianceScope) { 'SafeLinks: policy' } else { '' }
         $ctx.MissingDataSources = @()
@@ -185,6 +186,36 @@ Describe 'Issue 278 Frontline archive target capacity and bounded fallbacks' {
         $rec.Tag | Should -BeExactly 'FRONTLINE_RESCUE'
         $rec.Text | Should -Match '0 MB'
         $rec.Metadata.ArchiveCapacityBasis | Should -BeExactly 'MeasuredNative50'
+    }
+
+    It 'preserves archive coverage for cross-premises evidence and unresolved failed size reads' {
+        $crossPremises = New-FkaCtx -ArchiveSizeMB $null -HasArchiveMailbox $false -ArchiveStatus 'None'
+        $crossPremises.HasCrossPremisesArchive = $true
+        $crossPremises.MissingDataSources = @('ArchiveSize')
+        $crossPremisesRec = Get-Fka080 $crossPremises
+        $crossPremisesRec.Tag | Should -BeExactly 'FRONTLINE_RESCUE'
+        $crossPremisesRec.Metadata.ExchangeTargetSkus | Should -Contain 'EXCHANGEARCHIVE_ADDON'
+
+        $unresolved = New-FkaCtx -ArchiveSizeMB $null -HasArchiveMailbox $false -ArchiveStatus 'None'
+        $unresolved.MissingDataSources = @('ArchiveSize')
+        $unresolvedRec = Get-Fka080 $unresolved
+        $unresolvedRec.Tag | Should -BeExactly 'FRONTLINE_RESCUE'
+        $unresolvedRec.Metadata.ExchangeTargetSkus | Should -Contain 'EXCHANGEARCHIVE_ADDON'
+        $unresolvedRec.Text | Should -Match 'Archive presence and size could not be measured this run'
+        $unresolvedRec.Text | Should -Not -Match 'active archive'
+
+        foreach ($badReading in @('bad', [decimal]-1)) {
+            $malformed = New-FkaCtx -ArchiveSizeMB $badReading -HasArchiveMailbox $false -ArchiveStatus 'None'
+            $malformed.MissingDataSources = @()
+            $malformedRec = Get-Fka080 $malformed
+            $malformedRec.Tag | Should -BeExactly 'FRONTLINE_RESCUE'
+            $malformedRec.Metadata.ExchangeTargetSkus | Should -Contain 'EXCHANGEARCHIVE_ADDON'
+            $malformedRec.Text | Should -Match 'Archive presence and size could not be measured this run'
+        }
+
+        $absent = New-FkaCtx -ArchiveSizeMB $null -HasArchiveMailbox $false -ArchiveStatus 'None'
+        $absent.MissingDataSources = @()
+        (Get-Fka080 $absent) | Should -BeNullOrEmpty -Because 'confirmed absence must remain on the ordinary Frontline path'
     }
 
     It 'requires expanded capacity for an auto-expanding archive even when its retained reading is below 50 GB' {
@@ -473,6 +504,29 @@ Describe 'Issue 278 Exchange Kiosk archive target and downstream ownership' {
         } finally { $prices['EXCHANGEARCHIVE_ADDON'] = $savedEoa }
     }
 
+    It 'names every missing price required to quantify an archive-safe Kiosk target' {
+        $prices = $script:fkaSkuData.MonthlyPrices
+        $savedP1 = $prices['EXCHANGESTANDARD']
+        $savedKiosk = $prices['EXCHANGEDESKLESS']
+        $savedEoa = $prices['EXCHANGEARCHIVE_ADDON']
+        try {
+            [void]$prices.Remove('EXCHANGESTANDARD')
+            [void]$prices.Remove('EXCHANGEDESKLESS')
+            [void]$prices.Remove('EXCHANGEARCHIVE_ADDON')
+            $ctx = New-Fka205Ctx -Skus @('EXCHANGESTANDARD') -ArchiveSizeMB 100
+            $rec = @(@(Invoke-Scenarios -Scenarios @($script:fka205) -Context $ctx -TenantContext (New-Fka205Tenant)) |
+                Where-Object Tag -eq 'EXO_KIOSK')[0]
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -BeExactly 'Review'
+            $rec.Text | Should -Match 'Missing prices: held Exchange Plan 1, Exchange Kiosk target, and required Exchange Online Archiving\.'
+            $rec.Text | Should -Not -Match '[€$]\s*0[.,]00'
+        } finally {
+            $prices['EXCHANGESTANDARD'] = $savedP1
+            $prices['EXCHANGEDESKLESS'] = $savedKiosk
+            $prices['EXCHANGEARCHIVE_ADDON'] = $savedEoa
+        }
+    }
+
     It 'does not treat a failed archive-size read with stale negative flags as confirmed absence' {
         $retainedCtx = New-Fka205Ctx -ArchiveSizeMB $null -HasArchiveMailbox $false -ArchiveStatus 'None' -MailboxHasArchive 'False'
         $retainedCtx.MissingDataSources = @('ArchiveSize')
@@ -490,6 +544,17 @@ Describe 'Issue 278 Exchange Kiosk archive target and downstream ownership' {
         $purchase.Savings | Should -Be 0
         $purchase.Text | Should -Match 'Exchange Online Archiving'
         $purchase.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+
+        foreach ($badReading in @('bad', [decimal]-1)) {
+            $malformedCtx = New-Fka205Ctx -ArchiveSizeMB $badReading -HasArchiveMailbox $false `
+                -ArchiveStatus 'None' -MailboxHasArchive 'False'
+            $malformedCtx.MissingDataSources = @()
+            $malformed = @(@(Invoke-Scenarios -Scenarios @($script:fka205) -Context $malformedCtx -TenantContext (New-Fka205Tenant)) |
+                Where-Object Tag -eq 'EXO_KIOSK')[0]
+            $malformed.Savings | Should -Be ([decimal]21.24)
+            $malformed.Metadata.RequiredArchiveSkus | Should -Be @('EXCHANGEARCHIVE_ADDON')
+            $malformed.Text | Should -Match 'presence and size could not be measured'
+        }
     }
 
     It 'does not misrepresent a real 070 Plan2 overlap as an EOA-only surviving-provider case' {

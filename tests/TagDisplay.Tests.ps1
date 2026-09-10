@@ -141,11 +141,11 @@ Describe 'Get-LoaPrimaryTag / Get-LoaNeverPrimaryWithPeersTags (cubic PR #114 P1
     <#
     'All Tags' lists a user's fired tags in EMISSION order (scenario file order), which is
     only a PROXY for rec-Priority order -- and the primary (winning) category is the category
-    of the LOWEST-Priority fired rec. The proxy breaks for a rec parked at a Priority above
-    every peer's: 030-NeverSignedIn emits ONBOARDING_WATCH at Priority 9999 from file position
-    030, so it leads 'All Tags' while a later, lower-Priority finding owns the row's real
-    primary category. Consumers that route-gate money on the leading tag then applied
-    ONBOARDING_WATCH's 'info' route and BLANKED savings the row genuinely earned.
+    of the LOWEST-Priority fired rec. The proxy breaks for a tag in the deferred highest-priority
+    group: ONBOARDING_WATCH and ARCHIVE_STORAGE emit at Priority 9999, so either can lead
+    'All Tags' while a later, lower-Priority finding owns the row's real primary category.
+    Consumers that route-gate money on the leading tag would then apply an info route and hide
+    savings the row genuinely earned.
     #>
     BeforeAll {
         $script:derivedNeverPrimary = @(Get-OutrankedByAnyPeerTags -ScenarioDir "$PSScriptRoot\..\scenarios")
@@ -156,17 +156,18 @@ Describe 'Get-LoaPrimaryTag / Get-LoaNeverPrimaryWithPeersTags (cubic PR #114 P1
     }
 
     It 'The declared never-primary set matches the set derived mechanically from scenario sources (drift guard)' {
-        # Re-derives from scenarios\*.ps1: a tag whose LOWEST emitted rec Priority exceeds the
-        # HIGHEST Priority any OTHER tag can emit loses the primary slot to every possible peer
-        # by construction. A future scenario parking another rec above the pack fails here
-        # instead of silently reopening the hidden-savings bug.
+        # Re-derives from scenarios\*.ps1: a tag whose LOWEST emitted rec Priority belongs to
+        # the HIGHEST group loses to every ordinary peer, while equal group members preserve
+        # their emission order when alone. A future member drifting from the declared group
+        # fails here instead of silently reopening the hidden-savings bug.
         $declared = @(Get-LoaNeverPrimaryWithPeersTags) | Sort-Object
         $script:derivedNeverPrimary.Count | Should -BeGreaterThan 0 -Because 'the scanner must find at least the known ONBOARDING_WATCH case, else it is silently matching nothing'
         ($declared -join ',') | Should -BeExactly (($script:derivedNeverPrimary | Sort-Object) -join ',')
     }
 
-    It 'ONBOARDING_WATCH is the known member (Priority 9999, emitted from file position 030)' {
+    It 'ONBOARDING_WATCH and ARCHIVE_STORAGE are the deferred highest-priority group' {
         @(Get-LoaNeverPrimaryWithPeersTags) | Should -Contain 'ONBOARDING_WATCH'
+        @(Get-LoaNeverPrimaryWithPeersTags) | Should -Contain 'ARCHIVE_STORAGE'
     }
 
     It 'Skips a never-primary leading tag when a real peer follows it' {
@@ -175,6 +176,19 @@ Describe 'Get-LoaPrimaryTag / Get-LoaNeverPrimaryWithPeersTags (cubic PR #114 P1
 
     It 'Returns the tag itself when it fires ALONE (a lone Onboarding Watch row IS an Onboarding Watch row)' {
         Get-LoaPrimaryTag -AllTags 'ONBOARDING_WATCH' | Should -BeExactly 'ONBOARDING_WATCH'
+        Get-LoaPrimaryTag -AllTags 'ARCHIVE_STORAGE' | Should -BeExactly 'ARCHIVE_STORAGE'
+    }
+
+    It 'preserves emission order when only deferred-group tags co-fire' {
+        Get-LoaPrimaryTag -AllTags 'ONBOARDING_WATCH; ARCHIVE_STORAGE' | Should -BeExactly 'ONBOARDING_WATCH'
+        Get-LoaPrimaryTag -AllTags 'ARCHIVE_STORAGE; ONBOARDING_WATCH' | Should -BeExactly 'ARCHIVE_STORAGE'
+    }
+
+    It 'skips archive storage for an ordinary savings peer in either emission order' {
+        Get-LoaPrimaryTag -AllTags 'ARCHIVE_STORAGE; ENTRA_P2_DOWNGRADE' | Should -BeExactly 'ENTRA_P2_DOWNGRADE'
+        Get-LoaPrimaryTag -AllTags 'ENTRA_P2_DOWNGRADE; ARCHIVE_STORAGE' | Should -BeExactly 'ENTRA_P2_DOWNGRADE'
+        Get-LoaPrimaryTag -AllTags 'ARCHIVE_STORAGE; DUPLICATE' | Should -BeExactly 'DUPLICATE'
+        Get-LoaPrimaryTag -AllTags 'DUPLICATE; ARCHIVE_STORAGE' | Should -BeExactly 'DUPLICATE'
     }
 
     It 'Leaves an ordinary leading tag untouched (STALE_SIGNIN stays primary over a later INACTIVE_ADDON)' {

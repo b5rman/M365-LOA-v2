@@ -13,8 +13,8 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 40,740 seats
-# (86 shapes x 101 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the three
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 43,260 seats
+# (103 shapes x 105 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the three
 # nonGuestSharedMbx* shapes, six add-on stacks, two unpriced-suite stacks, the priced Teams
 # Phone twin and the mixed priced/unpriced premium stack; 2026-09-07 added the two
 # P2-bundling-suite + standalone P2 + Governance stacks, the seven guest MAILBOX-FACT
@@ -30,15 +30,18 @@
 # Exchange report rows and client-use shapes, including POP-only accounts, plus the three
 # Exchange stack pairings needed to exercise legacy-protocol and bundle ownership; 2026-09-09
 # added measured guest archive sizes at zero, below, exactly at and above the strict 50 GB
-# native-archive boundary. Every seat is
+# native-archive boundary; 2026-09-10 added the member native- and expanded-entitlement
+# archive-warning threshold shapes, plus archive measurements for disabled, never-signed-in,
+# and dormant member accounts. Every seat is
 # synthetic and lives at contoso.com. Extend it by adding a trait, a shape or a stack, and
 # 2026-09-10 added eight measured Exchange archive shapes and two archive-provider stacks
-# for issue #274 (94 shapes x 103 stacks x 2 families x 2 PstnData states). Issue #277 adds
+# for issue #274. Issue #277 adds
 # the measured-zero and confirmed-absence routes for the retained Plan 1 plus archive add-on
 # stack, then a stale-zero archive shape and E1 plus modern Archiving pairing that exercise
 # the 205 provider-claim boundary and 190 same-tier conservative withholding. Issue #278
 # adds the failed archive-size read with stale negative presence flags so the Kiosk target's
-# fail-closed arm is reachable (97 shapes x 105 stacks x 2 families x 2 PstnData states).
+# fail-closed arm is reachable; its cross-premises twin keeps recipient-only archive evidence
+# on the archive-safe Frontline path (103 shapes x 105 stacks x 2 families x 2 PstnData states).
 # Nothing here is read by
 # the audit itself.
 #
@@ -127,6 +130,7 @@
         mac       = @{ ActivatedPlatforms = 'Mac, iOS'; _MacActivation = $true }
         dormant   = @{ IsDormant = $true; LastSignIn = '2025-01-01'; DaysSinceSignIn = 200 }
         never     = @{ LastSignIn = ''; DaysSinceSignIn = ''; DaysSinceAccountCreated = 400 }
+        disabled  = @{ IsAccountEnabled = $false }
         bigData   = @{ MailboxSizeMB = 20000; ODStorageMB = 60000 }
         bigOd     = @{ ODStorageMB = 60000 }
         od5g      = @{ ODStorageMB = 5000 }
@@ -142,10 +146,20 @@
         archiveMeasured0     = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 0 }
         archiveMeasuredStale0 = @{ MailboxHasArchive = 'No'; HasArchiveMailbox = $false; ArchiveStatus = 'None'; HasCrossPremisesArchive = $false; AutoExpandingArchive = $false; ArchiveSizeMB = 0; MissingDataSources = @() }
         archiveReadFailed    = @{ MailboxHasArchive = 'No'; HasArchiveMailbox = $false; ArchiveStatus = 'None'; HasCrossPremisesArchive = $false; AutoExpandingArchive = $false; MissingDataSources = @('ArchiveSize') }
+        archiveCrossPremises = @{ MailboxHasArchive = 'No'; HasArchiveMailbox = $false; ArchiveStatus = 'None'; HasCrossPremisesArchive = $true; AutoExpandingArchive = $false; MissingDataSources = @('ArchiveSize') }
         archiveConfirmedAbsent = @{ MailboxHasArchive = 'False'; HasArchiveMailbox = $false; ArchiveStatus = 'None'; HasCrossPremisesArchive = $false; MissingDataSources = @() }
         archiveMeasuredBelow = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 51199 }
         archiveMeasuredExact = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 51200 }
         archiveMeasuredAbove = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 51201 }
+        # Scenario 170's archive warning is driven by a measured archive reading and an
+        # independently derived entitlement, not by the primary mailbox size. Keep one
+        # native and one expanded threshold shape in the tracked grid so a future provider
+        # mapping change cannot make the warning population silently unreachable.
+        archiveWarningNative   = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 46080 }
+        archiveWarningExpanded = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 92160 }
+        # A trusted archive-size reading is independently useful even if legacy presence
+        # flags lag; these shapes keep each consumer's disclosure path reachable.
+        archiveMeasured = @{ ArchiveSizeMB = 1536 }
         autoExp        = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; AutoExpandingArchive = $true }
         sizeUnmeasured = @{ MailboxSizeMB = $null; MissingDataSources = @('MailboxUsage') }
         # A guest INVITED from another organisation (Graph creationType = 'Invitation'): the
@@ -188,6 +202,7 @@
         exMeasuredArchiveWeb0 = @('exchangeRows','webOnly','archiveMeasured0')
         exMeasuredArchiveStaleWeb0 = @('exchangeRows','webOnly','archiveMeasuredStale0')
         exArchiveReadFailedWeb = @('exchangeRows','webOnly','archiveReadFailed')
+        exCrossPremisesArchiveWeb = @('exchangeRows','webOnly','archiveCrossPremises')
         exConfirmedArchiveAbsent = @('exchangeRows','webOnly','archiveConfirmedAbsent')
         exMeasuredArchiveWebBelow = @('exchangeRows','webOnly','archiveMeasuredBelow')
         exMeasuredArchiveWebExact = @('exchangeRows','webOnly','archiveMeasuredExact')
@@ -272,7 +287,12 @@
         nonGuestEmailOnly  = @('emailOnly')
         nonGuestMac        = @('active', 'mac')
         nonGuestDormant    = @('dormant')
+        disabledArchiveMeasured = @('disabled', 'archiveMeasured')
+        neverArchiveMeasured    = @('never', 'archiveMeasured')
+        dormantArchiveMeasured  = @('dormant', 'archiveMeasured')
         nonGuestNoAct      = @()
+        nonGuestArchiveWarningNative   = @('exchangeRows', 'emailOnly', 'archiveWarningNative')
+        nonGuestArchiveWarningExpanded = @('exchangeRows', 'emailOnly', 'archiveWarningExpanded')
         # 2026-09-06, the add-on-beside-shared-mailbox-downgrade class: the MEMBER half of the
         # seats its arm table measured. gSharedMbxBig above is the guest twin, and on a guest the
         # pre-existing GUEST_REVIEW stand-downs already silence 200/232, so the guest shape alone

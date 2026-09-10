@@ -218,9 +218,16 @@
         $winActTotal = Get-DesktopActivationCount -Lookups $tenant.Lookups -Upn $ctx.UPN
 
         $archiveReading080 = Get-ArchiveSizeReading -Ctx $ctx
-        $archivePresent080 = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active' -or $archiveReading080.Measured)
+        $archiveProvisioned080 = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active' -or
+            $ctx.HasCrossPremisesArchive -or $ctx.AutoExpandingArchive -or $archiveReading080.Measured)
+        $archiveMissingSources080 = @($ctx.PSObject.Properties['MissingDataSources'].Value)
+        $archiveStateUnresolved080 = ($archiveReading080.Malformed -or
+            ($archiveReading080.Unmeasured -and $archiveMissingSources080 -contains 'ArchiveSize'))
+        $archivePresent080 = ($archiveProvisioned080 -or $archiveStateUnresolved080)
         $archiveSizeSentence080 = if ($archiveReading080.Measured) {
             "The active archive is measured at $($archiveReading080.Mb) MB"
+        } elseif ($archiveStateUnresolved080 -and -not $archiveProvisioned080) {
+            'Archive presence and size could not be measured this run'
         } else {
             'The active archive size could not be measured this run'
         }
@@ -244,7 +251,7 @@
             if ($sizeUnmeasured080) {
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
-                $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) and only uses web/mobile apps. User has an active archive mailbox, but the primary mailbox size could not be measured this run -- whether a rescue target (E1/Business Basic) fits under its quota cannot be verified. Confirm the mailbox size before considering any change."
+                $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) and only uses web/mobile apps. $archiveSizeSentence080, but the primary mailbox size could not be measured this run -- whether a rescue target (E1/Business Basic) fits under its quota cannot be verified. Confirm the mailbox size before considering any change."
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                 return $rec
             }
@@ -337,13 +344,13 @@
                             " If the dependency is confirmed, a move to $cpcE3Name080 ($([char]0x20AC)$($cpcE3Price080.ToString('N2'))/mo) would free up to approximately $([char]0x20AC)$($cpcE3Save080.ToString('N2'))/yr."
                         } else { "" }
                         $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
-                        $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so $f3FriendlyName is not suitable, and this account also holds a $cpcG1Label080 license. The licensing data available to this audit holds no bundle detail for this license edition, so whether the current suite supplies the Cloud PC's licensing prerequisites could not be confirmed and is assumed as a precaution -- an E1/Business Basic rescue is not proposed, and no savings figure is booked here.$cpcG1CondFigure080"
+                        $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. This account has archive coverage requirements ($mbDisp; $archiveSizeText080), so $f3FriendlyName is not suitable, and it also holds a $cpcG1Label080 license. The licensing data available to this audit holds no bundle detail for this license edition, so whether the current suite supplies the Cloud PC's licensing prerequisites could not be confirmed and is assumed as a precaution -- an E1/Business Basic rescue is not proposed, and no savings figure is booked here.$cpcG1CondFigure080"
                         $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                         return $rec
                     }
                     if ($cpcE3Save080 -gt 0) {
                         $rec.Tag = 'FRONTLINE_RESCUE'; $rec.Category = 'Frontline Right-Sizing'
-                        $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User has an active archive mailbox ($mbDisp; $archiveSizeText080) so $f3FriendlyName is not suitable, and this account also holds a $cpcG1Label080 license -- $currentSuiteName supplies Cloud PC licensing prerequisites (Windows 10/11 Enterprise, Microsoft Intune and Entra ID P1) that an E1/Business Basic rescue would remove, breaking the Cloud PC assignment. $cpcE3Name080 ($([char]0x20AC)$($cpcE3Price080.ToString('N2'))/mo) keeps both the archive rights and the Cloud PC prerequisites. A downgrade may be worth considering. Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $cpcE3Price080, 2).ToString('N2'))/mo ($([char]0x20AC)$($cpcE3Save080.ToString('N2'))/yr)."
+                        $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. This account has archive coverage requirements ($mbDisp; $archiveSizeText080), so $f3FriendlyName is not suitable, and it also holds a $cpcG1Label080 license -- $currentSuiteName supplies Cloud PC licensing prerequisites (Windows 10/11 Enterprise, Microsoft Intune and Entra ID P1) that an E1/Business Basic rescue would remove, breaking the Cloud PC assignment. $cpcE3Name080 ($([char]0x20AC)$($cpcE3Price080.ToString('N2'))/mo) keeps both the archive rights and the Cloud PC prerequisites. A downgrade may be worth considering. Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $cpcE3Price080, 2).ToString('N2'))/mo ($([char]0x20AC)$($cpcE3Save080.ToString('N2'))/yr)."
                         $rec.Savings = $cpcE3Save080; $rec.Confidence = 'Medium'; $rec.Tier = 2
                         if (-not ($exoDataVerified080 -or $holdAnswered080)) {
                             $rec.Text += " Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold applies before downgrading."
@@ -356,9 +363,9 @@
                     $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
                     if ($cpcE3Price080 -le 0) {
                         # Price guard (R9): a card, never a silent drop -- name the product.
-                        $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so $f3FriendlyName is not suitable, and this account also holds a $cpcG1Label080 license whose prerequisites rule out an E1/Business Basic rescue -- the target satisfying both constraints is $cpcE3Name080, which has no price in the current catalogue, so the saving could not be quantified. Review once current pricing for that edition is confirmed."
+                        $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. This account has archive coverage requirements ($mbDisp; $archiveSizeText080), so $f3FriendlyName is not suitable, and it also holds a $cpcG1Label080 license whose prerequisites rule out an E1/Business Basic rescue -- the target satisfying both constraints is $cpcE3Name080, which has no price in the current catalogue, so the saving could not be quantified. Review once current pricing for that edition is confirmed."
                     } else {
-                        $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) and only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so $f3FriendlyName is not suitable, and this account also holds a $cpcG1Label080 license -- $currentSuiteName supplies Cloud PC licensing prerequisites that an E1/Business Basic rescue would remove. No lower-cost target satisfies both the archive and the Cloud PC prerequisites at current pricing, so the current suite appears to be the fitting tier for this combination -- review whether the archive and the Cloud PC are both still required."
+                        $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) and only uses web/mobile apps. This account has archive coverage requirements ($mbDisp; $archiveSizeText080), so $f3FriendlyName is not suitable, and it also holds a $cpcG1Label080 license -- $currentSuiteName supplies Cloud PC licensing prerequisites that an E1/Business Basic rescue would remove. No lower-cost target satisfies both the archive and the Cloud PC prerequisites at current pricing, so the current suite appears to be the fitting tier for this combination -- review whether the archive and the Cloud PC are both still required."
                     }
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                     return $rec
@@ -714,7 +721,7 @@
             # No rescue path (mailbox too large) - emit BLOCKED
             $rec = [Recommendation]::new()
             $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
-            $rec.Text = "Has $currentSuiteName and only uses web/mobile apps, but user has an active archive mailbox and a $mbDisp mailbox. $f3FriendlyName Exchange Kiosk caps the primary mailbox at 2 GB and includes no archive natively -- at this mailbox size, F3 is not a viable target on storage grounds alone, independent of the archive. Migrating or removing the archive would not by itself resolve the primary mailbox size gap; this account does not appear to be an F-series candidate on storage grounds."
+            $rec.Text = "Has $currentSuiteName and only uses web/mobile apps, with archive coverage requirements and a $mbDisp mailbox. $archiveSizeSentence080. $f3FriendlyName Exchange Kiosk caps the primary mailbox at 2 GB and includes no archive natively -- at this mailbox size, F3 is not a viable target on storage grounds alone, independent of the archive. Migrating or removing the archive would not by itself resolve the primary mailbox size gap; this account does not appear to be an F-series candidate on storage grounds."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             return $rec
         }

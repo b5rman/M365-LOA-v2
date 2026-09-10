@@ -68069,7 +68069,7 @@ Describe 'Run 20260903_100239 B2 -- 010 disabled shared-mailbox archive arm stat
             return $recs[0]
         }
         $script:b2Eur = [char]0x20AC
-        $script:b2Lead = { param([double]$Mb) "Account is disabled and converted to a shared mailbox ($Mb MB) with an active in-place archive." }
+        $script:b2Lead = { param([double]$Mb) "Account is disabled and converted to a shared mailbox ($Mb MB) with an active in-place archive. A provisioned archive was detected, but its used size was not measured." }
         # Master's template for arm (c), captured from the unmodified worktree -- the Kiosk
         # control below must render it byte-identically.
         $script:b2MasterOptions = {
@@ -68208,7 +68208,7 @@ Describe 'Run 20260903_100239 B2 -- 010 disabled shared-mailbox archive arm stat
     }
 
     Context 'arm (c) -- a mailbox with no archive-licensing holding, or an open question' {
-        It 'Exchange Online Kiosk (a mailbox, no archive rights) keeps the pre-existing wording byte-identical to master' {
+        It 'Exchange Online Kiosk (a mailbox, no archive rights) preserves the archive-license options alongside the unmeasured archive disclosure' {
             $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('EXCHANGEDESKLESS')) (New-B2ArchiveTenant)
             $rec.Text | Should -BeExactly "$(& $script:b2Lead 1000) $(& $script:b2MasterOptions)"
             $rec.Confidence | Should -Be 'High'
@@ -69179,7 +69179,7 @@ Describe 'Run 20260903_100239 T4 -- B6/B7/B8/B9 text determinations and the B2 o
             $delta | Should -BeGreaterThan 0 -Because 'non-vacuity: without the floor the option would render'
             $delta | Should -BeLessThan 1 -Because 'non-vacuity: this delta must sit under the floor'
             $rec = Get-T4Archive (New-T4ArchiveCtx @('O365_BUSINESS_ESSENTIALS'))
-            $rec.Text | Should -BeExactly "Account is disabled and converted to a shared mailbox (1000 MB) with an active in-place archive. The $(Resolve-SkuFriendlyName 'O365_BUSINESS_ESSENTIALS') it holds licenses that archive. Keeping that license keeps the archive."
+            $rec.Text | Should -BeExactly "Account is disabled and converted to a shared mailbox (1000 MB) with an active in-place archive. A provisioned archive was detected, but its used size was not measured. The $(Resolve-SkuFriendlyName 'O365_BUSINESS_ESSENTIALS') it holds licenses that archive. Keeping that license keeps the archive."
             $rec.Text | Should -Not -Match 'would cost about'
         }
         It 'Exchange Online Plan 2 (delta EUR 0.80): same -- under the floor, no option' {
@@ -71670,42 +71670,65 @@ Describe 'Same-seat sweep 2026-09-03 -- 125-GuestReview owns the licensed guest,
         @(@(Invoke-Scenarios -Scenarios @($s205) -Context (& $mkSend) -TenantContext $tenant) | Where-Object { $_.Tag -eq 'EXO_KIOSK' }).Count | Should -Be 1
     }
 
-    It 'R6: 125s data-at-risk builder is byte-identical to 040s, so the third copy cannot drift' {
-        # 040:165-176, 050 and now 125 each build this note. No extraction (the three sit in
-        # different scenario scopes with different surrounding state), so the S2/FU-R2 twin
-        # guard applies instead: the arithmetic, thresholds and shared retention fact must
-        # stay literally equal to 040's, variable names aside.
+    It 'R6: 125 retains the complete mailbox and OneDrive data-at-risk builder that 040 extends with archive facts' {
+        # 040's five archive additions are interleaved with the shared builder, so checking
+        # six independent clauses could pass after an order, guard, or join regression. Parse
+        # the unique builder span, remove only the agreed archive additions, then compare the
+        # complete projected blocks. Archive behavior itself remains covered elsewhere.
+        $getCommonProjection = {
+            param([string]$Source, [bool]$Dormant)
+            $Source = $Source.Replace('guestHasMbData', 'hasMbBackupData').Replace('guestHasOdData', 'hasOdBackupData').Replace('guestDataParts', 'backupParts').Replace('guestOdSuffix', 'odSuffix').Replace('guestDataAtRiskNote', 'dataBackupNote')
+            $errors = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseInput($Source, [ref]$null, [ref]$errors)
+            @($errors).Count | Should -Be 0 -Because 'the source projection requires parsable scenario code'
+            $starts = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq '$hasMbBackupData' }, $true))
+            $ends = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.IfStatementAst] -and $node.Clauses[0].Item1.Extent.Text.StartsWith('$hasMbBackupData -or $hasOdBackupData') }, $true))
+            $starts.Count | Should -Be 1 -Because 'the shared builder start must be unique'
+            $ends.Count | Should -Be 1 -Because 'the shared builder outer condition must be unique'
+            $raw = $Source.Substring($starts[0].Extent.StartOffset, $ends[0].Extent.EndOffset - $starts[0].Extent.StartOffset)
+            $raw.Length | Should -BeGreaterThan 900 -Because 'a shortened source span would make the comparison vacuous'
+            $projected = ($raw -replace '\s+', ' ').Trim()
+
+            if ($Dormant) {
+                $archiveExtensions = @(
+                    '$archiveHasContent040 = ($archiveReading040.Measured -and $archiveReading040.Mb -gt 0) ',
+                    ' -or $archiveHasContent040',
+                    'if ($archiveHasContent040) { $backupParts += "archive: $archiveDisplay040" } ',
+                    'if ($archiveReading040.Measured -and -not $archiveHasContent040) { $dataBackupNote += $archiveRetentionFact040 } ',
+                    ' elseif ($archiveReading040.Measured) { $dataBackupNote = " IMPORTANT: this account has a provisioned archive measured at $archiveDisplay040. Verify its archive entitlement before removing the license." }'
+                )
+                foreach ($extension in $archiveExtensions) {
+                    [regex]::Matches($projected, [regex]::Escape($extension)).Count | Should -Be 1 `
+                        -Because "only this established archive extension may be projected out: $extension"
+                    $projected = $projected.Replace($extension, '')
+                }
+            }
+            $projected
+        }
+
         $src040 = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\040-Dormant.ps1" -Raw
         $src125 = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\125-GuestReview.ps1" -Raw
         $src040 | Should -Not -BeNullOrEmpty -Because 'non-vacuity: a scan that read nothing would pass while proving nothing'
+        $expected = & $getCommonProjection $src125 $false
+        $actual = & $getCommonProjection $src040 $true
+        $actual | Should -BeExactly $expected
 
-        # Normalise only the variable names the two copies differ in, then compare the block.
-        $norm = {
-            param([string]$Text)
-            ($Text -replace 'guestHasMbData', 'hasMbBackupData' `
-                   -replace 'guestHasOdData', 'hasOdBackupData' `
-                   -replace 'guestDataParts', 'backupParts' `
-                   -replace 'guestOdSuffix', 'odSuffix' `
-                   -replace 'guestDataAtRiskNote', 'dataBackupNote')
+        $mutations = [ordered]@{
+            CountGuard = $src040.Replace('if ($backupParts.Count -gt 0)', 'if ($true)')
+            JoinDelimiter = $src040.Replace("-join ', '", "-join '; '")
+            ExtraClause = $src040.Replace('$backupParts = @()', '$backupParts = @(); $backupParts += "extra"')
+            MissingInitialization = $src040.Replace('$dataBackupNote = ""', '$dataBackupNote = "unexpected"')
         }
-        # The tail is anchored on the builder's CLOSING braces, not on the end of the
-        # IMPORTANT line: a `[^\r\n]*` tail stopped at that line's end, so drift appended
-        # after it -- another clause, a second sentence, a changed suffix variable -- sat
-        # outside the compared region entirely.
-        $rx = '(?s)\$hasMbBackupData = .*?\$dataBackupNote = " IMPORTANT: this account has data.*?\n\s*\}\s*\n\s*\}'
-        $m040 = [regex]::Match((& $norm $src040), $rx)
-        $m125 = [regex]::Match((& $norm $src125), $rx)
-        $m040.Success | Should -BeTrue -Because 'the 040 block must be found, or this guard is vacuous'
-        $m125.Success | Should -BeTrue -Because 'and so must 125s'
-        # LENGTH FLOOR on both sides. The pattern is lazy, so a future edit that moved a
-        # closing brace could truncate BOTH matches to the same short prefix and the
-        # equality below would still pass while comparing almost nothing.
-        $m040.Length | Should -BeGreaterThan 900 -Because 'a truncated match would make the comparison below vacuous'
-        $m125.Length | Should -BeGreaterThan 900 -Because 'same on the 125 side, independently'
-        # Whitespace-collapsed comparison: 125s copy is indented differently.
-        $flat = { param([string]$T) ($T -replace '\s+', ' ').Trim() }
-        (& $flat $m125.Value) | Should -BeExactly (& $flat $m040.Value) `
-            -Because 'a third copy that drifts from 040 is how a data-loss warning goes wrong quietly'
+        $mailboxLine = @($src040 -split "`r?`n" | Where-Object { $_ -match '^\s*if \(\$null -ne \$ctx\.MailboxSizeMB.*\$backupParts \+=' })
+        $oneDriveLine = @($src040 -split "`r?`n" | Where-Object { $_ -match '^\s*if \(\$null -ne \$ctx\.ODStorageMB.*\$backupParts \+=' })
+        $mailboxLine.Count | Should -Be 1 -Because 'the order control needs the one shared mailbox append'
+        $oneDriveLine.Count | Should -Be 1 -Because 'the order control needs the one shared OneDrive append'
+        $mutations.Order = $src040.Replace($mailboxLine[0], '__ORDER_PLACEHOLDER__').Replace($oneDriveLine[0], $mailboxLine[0]).Replace('__ORDER_PLACEHOLDER__', $oneDriveLine[0])
+
+        foreach ($mutation in $mutations.GetEnumerator()) {
+            $same = ((& $getCommonProjection $mutation.Value $true) -ceq $expected)
+            $same | Should -BeFalse -Because "the projection must discriminate the $($mutation.Key) mutation"
+        }
     }
 
     It 'THE COMPOSITION THAT MUST NOT CHANGE: 080 runs before 125, so both fire and 125 books only the increment over 080s figure' {
@@ -78164,6 +78187,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
             foreach ($sku in $saved.Keys) { [void]$prices.Remove($sku) }
             $g = Get-Q5Guest (Invoke-Q5 $ctx $t)
             $g.Count | Should -Be 1
+            $g[0].Tier | Should -Be 2
             $g[0].Savings | Should -Be 0
             $g[0].Confidence | Should -BeExactly 'Review'
             $g[0].Text | Should -Match 'no pricing data is available for: Exchange Online Plan 2 -- the delta could not be quantified'
@@ -78172,6 +78196,49 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
             foreach ($sku in $saved.Keys) { $prices[$sku] = $saved[$sku] }
         }
         foreach ($sku in $saved.Keys) { $prices.ContainsKey($sku) | Should -BeTrue; $prices[$sku] | Should -Be $saved[$sku] }
+    }
+    It 'ACTUAL CSV LOADER: an authored-zero retained Plan 2 remains enabled coverage and 125 claims only the paid co-hold' {
+        $csvPath = Join-Path $TestDrive 'guest-retained-plan2-pricing.csv'
+        $rows = @(Import-Csv (Join-Path $PSScriptRoot '..\M365SkuPricing.csv'))
+        $changed = 0
+        foreach ($priceRow in $rows) {
+            if ($priceRow.SkuPartNumber -eq 'EXCHANGEENTERPRISE') {
+                $priceRow.MonthlyPriceEUR = '0'
+                $changed++
+            }
+        }
+        $changed | Should -Be 1 -Because 'the integration fixture must alter exactly the real Plan 2 price row'
+        $rows | Export-Csv -LiteralPath $csvPath -NoTypeInformation -Encoding utf8
+
+        try {
+            $loaded = Initialize-SkuData -ScriptRoot (Join-Path $PSScriptRoot '..') -PricingCsvPath $csvPath
+            $script:minimalSkuData = $loaded
+            $loaded.MonthlyPrices['EXCHANGEENTERPRISE'] | Should -Be ([decimal]0)
+            $loaded.FreeSkuSet.Contains('EXCHANGEENTERPRISE') | Should -BeTrue
+
+            $ctx = New-Q5Ctx -Skus @('EXCHANGEENTERPRISE','AAD_PREMIUM') -Archive -ArchiveSizeMB 92160 -SizeMB 50000
+            $tenant = New-Q5Tenant
+            $paid = Get-PaidSkuStack -Ctx $ctx -Tenant $tenant
+            $retained = @($ctx.SkuList | Where-Object { $_ -notin $paid })
+            $proof = Get-RetainedArchiveEntitlement -Ctx $ctx -Tenant $tenant -RetainedSkus $retained
+            $recs = @(Invoke-Scenarios -Scenarios @($script:allScenarios | Where-Object { $_.Priority -in @(70,120,125) }) -Context $ctx -TenantContext $tenant)
+            $guest = @(Get-Q5Guest $recs)
+
+            $paid | Should -Be @('AAD_PREMIUM')
+            $retained | Should -Be @('EXCHANGEENTERPRISE')
+            $proof.Verified | Should -BeTrue
+            $proof.HasPlan2 | Should -BeTrue
+            $proof.HasExpandedArchive | Should -BeTrue
+            $proof.ProviderSkus | Should -Be @('EXCHANGEENTERPRISE')
+            @($recs | Where-Object { $_.Tag -in @('DUPLICATE','DUPLICATE_REVIEW','EXO_RIGHTSIZE') -and $_.Metadata.FlaggedSkus -contains 'EXCHANGEENTERPRISE' }).Count | Should -Be 0 -Because 'the retained Plan 2 must not be claimed or purchased again'
+            $guest.Count | Should -Be 1
+            $guest[0].Savings | Should -Be ([decimal]76.92)
+            @($guest[0].Metadata.FlaggedSkus) | Should -Be @('AAD_PREMIUM')
+            $guest[0].Text | Should -Not -Match 'replacing it with Exchange Online'
+            [decimal](Get-Q5Row $ctx $recs).'Estimated Annual Savings (EUR)' | Should -Be ([decimal]76.92)
+        } finally {
+            $script:minimalSkuData = Initialize-SkuData -ScriptRoot (Join-Path $PSScriptRoot '..')
+        }
     }
     It 'RESIDUAL VIEW: the residual leg reads the residuals own tier -- Kiosk beside a claimed suite -- and the whole view reads the stacks highest' {
         # (a) the helper, on the two sets the two sites hand it.
