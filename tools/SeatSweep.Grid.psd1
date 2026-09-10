@@ -13,7 +13,7 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 38,728 seats
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 40,740 seats
 # (86 shapes x 101 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the three
 # nonGuestSharedMbx* shapes, six add-on stacks, two unpriced-suite stacks, the priced Teams
 # Phone twin and the mixed priced/unpriced premium stack; 2026-09-07 added the two
@@ -36,8 +36,10 @@
 # for issue #274 (94 shapes x 103 stacks x 2 families x 2 PstnData states). Issue #277 adds
 # the measured-zero and confirmed-absence routes for the retained Plan 1 plus archive add-on
 # stack, then a stale-zero archive shape and E1 plus modern Archiving pairing that exercise
-# the 205 provider-claim boundary and 190 same-tier conservative withholding (96 shapes x
-# 105 stacks x 2 families x 2 PstnData states). Nothing here is read by
+# the 205 provider-claim boundary and 190 same-tier conservative withholding. Issue #278
+# adds the failed archive-size read with stale negative presence flags so the Kiosk target's
+# fail-closed arm is reachable (97 shapes x 105 stacks x 2 families x 2 PstnData states).
+# Nothing here is read by
 # the audit itself.
 #
 # A TRAIT KEY THE SWEPT TREE'S CLASS DOES NOT DECLARE IS SKIPPED THERE, not fatal: the
@@ -139,6 +141,7 @@
         archive        = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active' }
         archiveMeasured0     = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 0 }
         archiveMeasuredStale0 = @{ MailboxHasArchive = 'No'; HasArchiveMailbox = $false; ArchiveStatus = 'None'; HasCrossPremisesArchive = $false; AutoExpandingArchive = $false; ArchiveSizeMB = 0; MissingDataSources = @() }
+        archiveReadFailed    = @{ MailboxHasArchive = 'No'; HasArchiveMailbox = $false; ArchiveStatus = 'None'; HasCrossPremisesArchive = $false; AutoExpandingArchive = $false; MissingDataSources = @('ArchiveSize') }
         archiveConfirmedAbsent = @{ MailboxHasArchive = 'False'; HasArchiveMailbox = $false; ArchiveStatus = 'None'; HasCrossPremisesArchive = $false; MissingDataSources = @() }
         archiveMeasuredBelow = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 51199 }
         archiveMeasuredExact = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 51200 }
@@ -184,6 +187,7 @@
         exMeasuredArchiveWeb = @('exchangeRows','webOnly','archive')
         exMeasuredArchiveWeb0 = @('exchangeRows','webOnly','archiveMeasured0')
         exMeasuredArchiveStaleWeb0 = @('exchangeRows','webOnly','archiveMeasuredStale0')
+        exArchiveReadFailedWeb = @('exchangeRows','webOnly','archiveReadFailed')
         exConfirmedArchiveAbsent = @('exchangeRows','webOnly','archiveConfirmedAbsent')
         exMeasuredArchiveWebBelow = @('exchangeRows','webOnly','archiveMeasuredBelow')
         exMeasuredArchiveWebExact = @('exchangeRows','webOnly','archiveMeasuredExact')
