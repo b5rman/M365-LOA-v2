@@ -392,7 +392,7 @@ tools/
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
   Measure-AssessmentText.ps1             # Read-only measurement of assessment card length against the dashboards' sentence budget
-tests/                                   # 41 Pester test files, 7,891 tests (7,890 passing, 0 failed, 1 skipped)
+tests/                                   # 42 Pester test files, 7,912 tests (7,911 passing, 0 failed, 1 skipped)
   js/                                    # Node test suite for the two docx generators, 184 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
@@ -488,6 +488,21 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
   archive provider is verified, the affected assessment keeps the current licensing at Review
   confidence and books no saving. The separate 45 GB primary-mailbox gate, hold and
   auto-expansion routes remain unchanged.
+- **An empty archive can make its Archiving add-on removable.** A measured 0 MB archive
+  supports reclaiming the modern Archiving add-on only when an enabled native archive
+  entitlement remains after earlier recommendations. A completed, explicit absence can still
+  support the separate unused-add-on reclaim. Missing or malformed readings cannot establish an
+  empty archive or prove absence. When another recommendation replaces E1 with Business Basic,
+  the archive assessment withholds an additional add-on saving until it can verify a retained
+  provider.
+- **Verified at full-suite scale.** PowerShell 7.6.4 discovered 7,912 tests across 42 files:
+  7,911 passed, 0 failed, 1 skipped, and 0 containers failed in `00:05:45.871`.
+  The only skip is the opt-in Word refresh path (`LOA_TEST_WORD=1`); all nine frozen
+  non-document files retained their hashes during the run. The reproducibility environment
+  used Node 24.14.0 with `docx` 9.6.1. The full 40,320-seat differential sweep completed
+  with no scenario errors or new co-fired claim pairs: 382 seats differed, with 6 higher
+  by EUR 187.20, 288 lower by EUR 8,909.52, and 88 zero-value cards removed, for a net
+  decrease of EUR 8,722.32.
 - **The per-user CSV now includes `Archive Size (MB)` after `Guest Invitation`.** The
   field is always present. A measured zero is written as numeric `0`; an unread size is
   blank and the row carries `ArchiveSize` in `Missing Data Sources`. A verified absence of
@@ -515,14 +530,6 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
   **View-Only Configuration** (alongside `Organization Configuration`, `Mail Recipients`,
   `O365SupportViewConfig`, and `Mail Tips`). This confirms the role mapping only; a
   successful app-only call and the two-shape statistics smoke test remain deferred.
-- **Verified at full-suite scale.** PowerShell 7.6.4 discovered 7,891 tests across 41 files:
-  7,890 passed, 0 failed, 1 skipped, and 0 containers failed in `00:06:30.0375749`.
-  The only skip is the opt-in Word refresh path (`LOA_TEST_WORD=1`); the frozen changed-file
-  hash check found no changes during the run. The reproducibility environment
-  used Node 24.14.0 with `docx` 9.6.1. The full 38,728-seat differential sweep completed
-  with no scenario errors, higher rows, or new co-fired claim pairs; all 2,124 changed seats
-  and the downstream archive, shelfware, and bundle movements were reconciled.
-
 ### v0.9.225 -- Incomplete Exchange pricing stays reviewable instead of inventing savings
 
 - **Exchange downgrade paths now guard incomplete and uneconomic prices.** Plan 2 to Plan 1
