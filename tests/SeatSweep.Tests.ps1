@@ -427,10 +427,20 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 85
+        $script:grid.Shapes.Count | Should -Be 89
         $script:grid.Stacks.Count | Should -Be 101
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 34340
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 35956
+        foreach ($pair in @(
+            @{ Shape = 'gMbxArchive0'; Trait = 'archiveMeasured0'; Mb = 0 },
+            @{ Shape = 'gMbxArchiveBelow'; Trait = 'archiveMeasuredBelow'; Mb = 51199 },
+            @{ Shape = 'gMbxArchiveExact'; Trait = 'archiveMeasuredExact'; Mb = 51200 },
+            @{ Shape = 'gMbxArchiveAbove'; Trait = 'archiveMeasuredAbove'; Mb = 51201 }
+        )) {
+            $script:grid.Shapes.ContainsKey($pair.Shape) | Should -BeTrue
+            @($script:grid.Shapes[$pair.Shape]) | Should -Contain $pair.Trait
+            $script:grid.Traits[$pair.Trait].ArchiveSizeMB | Should -Be $pair.Mb
+        }
         foreach ($shape in @('exMeasuredLegacy', 'exMeasuredLegacyArchive', 'exLegacyHold',
                               'exLegacyAutoExp', 'exLegacyLarge', 'exLegacyHoldCaMdo')) {
             $script:grid.Shapes.ContainsKey($shape) | Should -BeTrue -Because "$shape reaches the legacy-protocol assessment"

@@ -77908,7 +77908,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         # per fact.
         function script:New-Q5Ctx {
             param([string[]]$Skus, [switch]$Ca, [switch]$Shared, [switch]$Hold, [switch]$B2b,
-                  $SizeMB = 1500, [string[]]$Missing = @(), [switch]$Archive, [switch]$AutoExp,
+                  $SizeMB = 1500, [AllowNull()]$ArchiveSizeMB = $null, [string[]]$Missing = @(), [switch]$Archive, [switch]$AutoExp,
                   $Read = 0, $Send = 0, $Receive = 0, [string]$Fwd = '', $Od = 0)
             $ctx = New-BaseUserContext
             $ctx.SkuList = [string[]]$Skus
@@ -77929,6 +77929,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
             if ($Hold)    { $ctx.IsLitigationHold = $true }
             if ($Archive) { $ctx.HasArchiveMailbox = $true; $ctx.ArchiveStatus = 'Active' }
             if ($AutoExp) { $ctx.HasArchiveMailbox = $true; $ctx.ArchiveStatus = 'Active'; $ctx.AutoExpandingArchive = $true }
+            $ctx.ArchiveSizeMB = $ArchiveSizeMB
             if ($B2b)     { $ctx.IsB2BInvitedGuest = $true; $ctx.ExternalUserState = 'Accepted' }
             # The mail axis A0 reads. The defaults are the grid seat: every counter a MEASURED
             # zero (the tenant fixture carries ActivityData) and no forwarding -- an idle mailbox.
@@ -77955,6 +77956,8 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         $script:q5Kiosk = & $script:q5Yr 'EXCHANGEDESKLESS'
         $script:q5Plan1 = & $script:q5Yr 'EXCHANGESTANDARD'
         $script:q5Plan2 = & $script:q5Yr 'EXCHANGEENTERPRISE'
+        $script:q5Archive = & $script:q5Yr 'EXCHANGEARCHIVE_ADDON'
+        $script:q5Expanded = [math]::Round($script:q5Plan1 + $script:q5Archive, 2)
         $script:q5P1    = & $script:q5Yr 'AAD_PREMIUM'
         $script:q5F3    = & $script:q5Yr 'SPE_F1'
         $script:q5OF3   = & $script:q5Yr 'DESKLESSPACK'
@@ -78018,18 +78021,17 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         $g[0].Text | Should -Not -Match 'is priced because' -Because 'Plan 1 is the plan the card always named and needs no explanation'
     }
 
-    It 'HOLD: Microsoft 365 E3 on litigation hold prices Plan 2 and books 354.36 (control 395.16; mutant: Plan 1 on a hold books 395.16)' {
+    It 'HOLD: Microsoft 365 E3 on litigation hold compares eligible expanded replacements and buys Plan 1 plus Archiving' {
         $g = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -Hold))
         $g.Count | Should -Be 1
-        $g[0].Savings | Should -Be ([math]::Round($script:q5E3 - $script:q5Plan2 - $script:q5TuE3, 2))
-        $g[0].Savings | Should -Be ([decimal]354.36)
-        $g[0].Text | Should -Match 'replacing it with Exchange Online Plan 2 \('
-        $g[0].Text | Should -Match 'Exchange Online Plan 2 is priced because the mailbox is on litigation hold, which Plan 1 and Kiosk do not support\.'
-        $g[0].Text | Should -Not -Match 'Exchange Online Plan 1'
-        # The same hold on a Kiosk-tier mailbox: Plan 2 outranks the Kiosk row.
+        $g[0].Savings | Should -Be ([math]::Round($script:q5E3 - $script:q5Expanded - $script:q5TuE3, 2))
+        $g[0].Savings | Should -Be ([decimal]363.96)
+        $g[0].Text | Should -Match 'replacing it with Exchange Online Plan 1 \+ Exchange Online Archiving \('
+        $g[0].Text | Should -Match 'Expanded archive rights are priced because the mailbox is on litigation hold'
+        # The same hold on a Kiosk-tier mailbox compares the same two eligible expanded targets.
         $gk = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_F1') -Hold))
-        $gk[0].Savings | Should -Be ([math]::Round($script:q5F3 - $script:q5Plan2 - $script:q5TuF3, 2))
-        $gk[0].Savings | Should -Be ([decimal]14.64)
+        $gk[0].Savings | Should -Be ([math]::Round($script:q5F3 - $script:q5Expanded - $script:q5TuF3, 2))
+        $gk[0].Savings | Should -Be ([decimal]24.24)
         $gk[0].Text | Should -Match 'is on litigation hold'
     }
 
@@ -78062,23 +78064,29 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         $k[0].Text | Should -Match 'Exchange Online Kiosk is priced because the mailbox handed back is Kiosk-tier and holds 0 MB with no archive'
     }
 
-    It 'BOUNDED ARCHIVE: Microsoft 365 F3 with an archive prices Plan 1, never Kiosk (55.44 kept; the archive read is the two-field one)' {
-        $g = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_F1') -Archive))
-        $g[0].Savings | Should -Be ([decimal]55.44)
-        $g[0].Text | Should -Match 'replacing it with Exchange Online Plan 1 \('
-        $g[0].Text | Should -Not -Match 'Kiosk'
-        $g[0].Text | Should -Not -Match 'is priced because'
+    It 'MEASURED BOUNDED ARCHIVE: known zero and positive sizes below 50 GB price Plan 1, while an unknown active archive prices expanded rights' {
+        foreach ($archiveMb in @([decimal]0, [decimal]100)) {
+            $g = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_F1') -Archive -ArchiveSizeMB $archiveMb))
+            $g[0].Savings | Should -Be ([decimal]55.44)
+            $g[0].Text | Should -Match 'replacing it with Exchange Online Plan 1 \('
+            $g[0].Text | Should -Not -Match 'Kiosk'
+            $g[0].Text | Should -Not -Match 'is priced because'
+            $g[0].Text | Should -Not -Match 'active archive size was not measured' -Because 'zero is a measured archive size, not an unknown reading'
+        }
         # ArchiveStatus alone (HasArchiveMailbox false) reads the same way.
-        $ctx2 = New-Q5Ctx -Skus @('SPE_F1'); $ctx2.ArchiveStatus = 'Active'
+        $ctx2 = New-Q5Ctx -Skus @('SPE_F1') -ArchiveSizeMB 100; $ctx2.ArchiveStatus = 'Active'
         (Get-Q5Guest (Invoke-Q5 $ctx2))[0].Savings | Should -Be ([decimal]55.44)
+        $unknown = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_F1') -Archive))
+        $unknown[0].Savings | Should -Be ([decimal]24.24)
+        $unknown[0].Text | Should -Match 'active archive size was not measured'
         # And 1900 MB on the same mailbox is over the Kiosk bar: Plan 1 too.
         (Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_F1') -SizeMB 1900)))[0].Savings | Should -Be ([decimal]55.44)
     }
 
-    It 'AUTO-EXPANDING: an auto-expanding archive prices Plan 2 (354.36 on Microsoft 365 E3)' {
+    It 'AUTO-EXPANDING: an auto-expanding archive buys the cheaper eligible Plan 1 plus Archiving combination' {
         $g = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -AutoExp))
-        $g[0].Savings | Should -Be ([decimal]354.36)
-        $g[0].Text | Should -Match "Exchange Online Plan 2 is priced because the mailbox has an auto-expanding archive, which Plan 1's bounded archive cannot hold\."
+        $g[0].Savings | Should -Be ([decimal]363.96)
+        $g[0].Text | Should -Match "Expanded archive rights are priced because the mailbox uses auto-expansion"
     }
 
     It 'INVERSION FLIP: a hold-bound guest shared mailbox on Office 365 F3 reads Plan 2 >= AnnualCost and books 0 naming Plan 2 (control: the plain guest books 23.40 with Kiosk)' {
@@ -78089,7 +78097,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         $g.Count | Should -Be 1
         $g[0].Savings | Should -Be ([decimal]0)
         $script:q5Plan2 | Should -BeGreaterThan $script:q5OF3 -Because 'derivation: 82.80 against a 44.16 licence is the inversion'
-        $g[0].Text | Should -Match 'The only replacement this assessment can price -- Exchange Online Plan 2 at .6[.,]90/mo \(.82[.,]80/yr\) -- costs more than the license itself, so no saving is put forward\.'
+        $g[0].Text | Should -Match 'The only replacement this assessment can price -- Exchange Online Plan 1 \+ Exchange Online Archiving at .6[.,]10/mo \(.73[.,]20/yr\) -- costs more than the license itself, so no saving is put forward\.'
         $c = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('DESKLESSPACK')))
         $c[0].Savings | Should -Be ([math]::Round($script:q5OF3 - $script:q5Kiosk, 2))
         $c[0].Savings | Should -Be ([decimal]23.40)
@@ -78110,6 +78118,118 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         [decimal](Get-Q5Row $ctx $recs).'Estimated Annual Savings (EUR)' | Should -Be ([decimal]649.68)
     }
 
+    It 'ACTUAL PRODUCER: a duplicate-claimed EOA is not credited as surviving archive coverage in the residual guest plan' {
+        $ctx = New-Q5Ctx -Skus @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB 60000
+        $recs = Invoke-Q5 $ctx
+        $duplicate = @($recs | Where-Object { $_.Tag -in @('DUPLICATE','DUPLICATE_REVIEW') -and $_.Metadata.FlaggedSkus -contains 'EXCHANGEARCHIVE_ADDON' })
+        $duplicate.Count | Should -BeGreaterThan 0 -Because 'the real duplicate producer claims the EOA source before 125 runs'
+        $g = Get-Q5Guest $recs
+        $g.Count | Should -Be 1
+        $g[0].Text | Should -Match 'Exchange Online Plan 1 \+ Exchange Online Archiving' -Because 'a claimed EOA may be removed, so it is still purchased by the guest route'
+        $g[0].Text | Should -Not -Match 'covered by the Exchange Online Archiving already retained'
+    }
+
+    It 'ACTUAL PRODUCER: a Plan 2 suite claimed by Teams unbundling is not treated as retained coverage' {
+        $ctx = New-Q5Ctx -Skus @('SPE_E3') -Hold
+        $recs = Invoke-Q5 $ctx
+        $producer = @($recs | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
+        $producer.Count | Should -Be 1
+        $producer[0].Metadata.FlaggedSkus | Should -Contain 'SPE_E3'
+        $g = Get-Q5Guest $recs
+        $g[0].Text | Should -Match 'Exchange Online Plan 1 \+ Exchange Online Archiving'
+        $g[0].Savings | Should -Be ([decimal]363.96)
+    }
+
+    It 'credits an enabled free retained Plan 1 provider, but disabled-plan evidence withdraws that credit and every mutation is reverted' {
+        $freeSku = 'Q5_FREE_PLAN1'
+        $data = $script:minimalSkuData
+        try {
+            $data.FriendlyNames[$freeSku] = 'Q5 Free Plan 1 provider'
+            $data.SuiteIncludes[$freeSku] = @('EXCHANGESTANDARD')
+            [void]$data.FreeSkuSet.Add($freeSku)
+
+            $ctx = New-Q5Ctx -Skus @('SPE_E3', $freeSku) -Archive -ArchiveSizeMB 60000
+            $t = New-Q5Tenant
+            $g = Get-Q5Guest (Invoke-Q5 $ctx $t)
+            $g[0].Text | Should -Match 'Exchange Online Archiving \(.2[.,]60/mo\)'
+            $g[0].Text | Should -Not -Match 'Exchange Online Plan 1 \+ Exchange Online Archiving \(.6[.,]10/mo\)'
+
+            $t.UserDisabledPlansMap[$ctx.UPN] = @('EXCHANGESTANDARD')
+            $disabled = Get-Q5Guest (Invoke-Q5 $ctx $t)
+            $disabled[0].Text | Should -Match 'Exchange Online Plan 1 \+ Exchange Online Archiving \(.6[.,]10/mo\)'
+        } finally {
+            [void]$data.FreeSkuSet.Remove($freeSku)
+            [void]$data.FriendlyNames.Remove($freeSku)
+            [void]$data.SuiteIncludes.Remove($freeSku)
+        }
+        $data.FreeSkuSet.Contains($freeSku) | Should -BeFalse
+        $data.FriendlyNames.ContainsKey($freeSku) | Should -BeFalse
+        $data.SuiteIncludes.ContainsKey($freeSku) | Should -BeFalse
+    }
+
+    It 'blocks both guest routes when every eligible expanded target is unpriced and never prints an unknown target as zero-cost' {
+        $ctx = New-Q5Ctx -Skus @('SPE_E3') -Archive -ArchiveSizeMB 60000
+        $t = New-Q5Tenant
+        $prices = $t.SkuData.MonthlyPrices
+        $saved = @{}
+        foreach ($sku in @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON','EXCHANGEENTERPRISE')) { $saved[$sku] = $prices[$sku] }
+        try {
+            foreach ($sku in $saved.Keys) { [void]$prices.Remove($sku) }
+            $g = Get-Q5Guest (Invoke-Q5 $ctx $t)
+            $g.Count | Should -Be 1
+            $g[0].Tier | Should -Be 2
+            $g[0].Savings | Should -Be 0
+            $g[0].Confidence | Should -BeExactly 'Review'
+            $g[0].Text | Should -Match 'no pricing data is available for: Exchange Online Plan 2 -- the delta could not be quantified'
+            $g[0].Text | Should -Not -Match 'Exchange Online (Plan 1|Plan 2|Archiving).*0[.,]00/mo'
+        } finally {
+            foreach ($sku in $saved.Keys) { $prices[$sku] = $saved[$sku] }
+        }
+        foreach ($sku in $saved.Keys) { $prices.ContainsKey($sku) | Should -BeTrue; $prices[$sku] | Should -Be $saved[$sku] }
+    }
+    It 'ACTUAL CSV LOADER: an authored-zero retained Plan 2 remains enabled coverage and 125 claims only the paid co-hold' {
+        $csvPath = Join-Path $TestDrive 'guest-retained-plan2-pricing.csv'
+        $rows = @(Import-Csv (Join-Path $PSScriptRoot '..\M365SkuPricing.csv'))
+        $changed = 0
+        foreach ($priceRow in $rows) {
+            if ($priceRow.SkuPartNumber -eq 'EXCHANGEENTERPRISE') {
+                $priceRow.MonthlyPriceEUR = '0'
+                $changed++
+            }
+        }
+        $changed | Should -Be 1 -Because 'the integration fixture must alter exactly the real Plan 2 price row'
+        $rows | Export-Csv -LiteralPath $csvPath -NoTypeInformation -Encoding utf8
+
+        try {
+            $loaded = Initialize-SkuData -ScriptRoot (Join-Path $PSScriptRoot '..') -PricingCsvPath $csvPath
+            $script:minimalSkuData = $loaded
+            $loaded.MonthlyPrices['EXCHANGEENTERPRISE'] | Should -Be ([decimal]0)
+            $loaded.FreeSkuSet.Contains('EXCHANGEENTERPRISE') | Should -BeTrue
+
+            $ctx = New-Q5Ctx -Skus @('EXCHANGEENTERPRISE','AAD_PREMIUM') -Archive -ArchiveSizeMB 92160 -SizeMB 50000
+            $tenant = New-Q5Tenant
+            $paid = Get-PaidSkuStack -Ctx $ctx -Tenant $tenant
+            $retained = @($ctx.SkuList | Where-Object { $_ -notin $paid })
+            $proof = Get-RetainedArchiveEntitlement -Ctx $ctx -Tenant $tenant -RetainedSkus $retained
+            $recs = @(Invoke-Scenarios -Scenarios @($script:allScenarios | Where-Object { $_.Priority -in @(70,120,125) }) -Context $ctx -TenantContext $tenant)
+            $guest = @(Get-Q5Guest $recs)
+
+            $paid | Should -Be @('AAD_PREMIUM')
+            $retained | Should -Be @('EXCHANGEENTERPRISE')
+            $proof.Verified | Should -BeTrue
+            $proof.HasPlan2 | Should -BeTrue
+            $proof.HasExpandedArchive | Should -BeTrue
+            $proof.ProviderSkus | Should -Be @('EXCHANGEENTERPRISE')
+            @($recs | Where-Object { $_.Tag -in @('DUPLICATE','DUPLICATE_REVIEW','EXO_RIGHTSIZE') -and $_.Metadata.FlaggedSkus -contains 'EXCHANGEENTERPRISE' }).Count | Should -Be 0 -Because 'the retained Plan 2 must not be claimed or purchased again'
+            $guest.Count | Should -Be 1
+            $guest[0].Savings | Should -Be ([decimal]76.92)
+            @($guest[0].Metadata.FlaggedSkus) | Should -Be @('AAD_PREMIUM')
+            $guest[0].Text | Should -Not -Match 'replacing it with Exchange Online'
+            [decimal](Get-Q5Row $ctx $recs).'Estimated Annual Savings (EUR)' | Should -Be ([decimal]76.92)
+        } finally {
+            $script:minimalSkuData = Initialize-SkuData -ScriptRoot (Join-Path $PSScriptRoot '..')
+        }
+    }
     It 'RESIDUAL VIEW: the residual leg reads the residuals own tier -- Kiosk beside a claimed suite -- and the whole view reads the stacks highest' {
         # (a) the helper, on the two sets the two sites hand it.
         $ctx = New-Q5Ctx -Skus @('SPE_E3', 'EXCHANGEDESKLESS')
@@ -78414,18 +78534,18 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         # Get-MailboxReplacementPlan is the only path by which the hold or archive fact reaches
         # this card, so dropping the plan discarded it: the invited guest got a full-removal card
         # with the hold named nowhere while the internal twin got Plan 2 and the hold sentence.
-        $hold2 = [math]::Round($script:q5E3 - $script:q5P1 - $script:q5Plan2 - $script:q5TuE3, 2)
-        $hold2 | Should -Be ([decimal]277.44)
+        $hold2 = [math]::Round($script:q5E3 - $script:q5P1 - $script:q5Expanded - $script:q5TuE3, 2)
+        $hold2 | Should -Be ([decimal]287.04)
         # HOLD: kept, at the Plan 2 the hold needs, and identical to the internal twin.
         $h = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -Ca -B2b -Hold))
         $h[0].Savings | Should -Be $hold2
         $h[0].Text | Should -Match 'A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but the mailbox is on litigation hold, so a replacement plan is priced for it\.'
-        $h[0].Text | Should -Match 'Exchange Online Plan 2 is priced because the mailbox is on litigation hold'
+        $h[0].Text | Should -Match 'Expanded archive rights are priced because the mailbox is on litigation hold'
         $h[0].Text | Should -Not -Match 'cannot be used by the guest'
         $hi = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -Ca -Hold))
         $hi[0].Savings | Should -Be $h[0].Savings -Because 'the hold decides the plan, and the invitation does not change the mailbox'
         # BOUNDED ARCHIVE: kept. Plan 1 natively hosts it (row 5), so the figure is the Plan 1 one.
-        $a = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -Ca -B2b -Archive))
+        $a = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -Ca -B2b -Archive -ArchiveSizeMB 100))
         $a[0].Savings | Should -Be ([math]::Round($script:q5E3 - $script:q5P1 - $script:q5Plan1 - $script:q5TuE3, 2))
         $a[0].Text | Should -Match 'A guest invited from another organisation cannot sign in to an Exchange Online mailbox in this tenant, but the mailbox has an archive mailbox attached, so a replacement plan is priced for it\.'
         $a[0].Text | Should -Not -Match 'archive in use' -Because 'B2: HasArchiveMailbox is the report flag and ArchiveStatus is a provisioning state -- neither says the archive is USED'
@@ -78434,16 +78554,16 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         $x = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -Ca -B2b -AutoExp))
         $x[0].Savings | Should -Be $hold2
         $x[0].Text | Should -Match 'has an archive mailbox attached'
-        $x[0].Text | Should -Match 'auto-expanding archive'
+        $x[0].Text | Should -Match 'auto-expansion'
         # ArchiveStatus alone is enough -- the two-field read this repo uses everywhere.
-        $s2 = New-Q5Ctx -Skus @('SPE_E3') -Ca -B2b; $s2.ArchiveStatus = 'Active'
+        $s2 = New-Q5Ctx -Skus @('SPE_E3') -Ca -B2b -ArchiveSizeMB 100; $s2.ArchiveStatus = 'Active'
         (Get-Q5Guest (Invoke-Q5 $s2))[0].Savings | Should -Be ([math]::Round($script:q5E3 - $script:q5P1 - $script:q5Plan1 - $script:q5TuE3, 2))
         # CONTROL: neither fact -> still idle -> the plan is still dropped.
         (Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -Ca -B2b)))[0].Savings |
             Should -Be ([math]::Round($script:q5E3 - $script:q5P1 - $script:q5TuE3, 2))
     }
 
-    It 'B2: an archive is content this audit cannot size, so a whole-stack removal warns about it (control: the same seat without one)' {
+    It 'B2: a whole-stack removal reports measured archive size or states that it was unmeasured' {
         # The data note is gated on the PRIMARY size, so an idle invited guest with a 20 MB
         # primary and an active archive booked the whole licence with no IMPORTANT note at all.
         # The archive gets its own sentence: the builder it would otherwise join is
@@ -78453,7 +78573,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         $g = Get-Q5Guest (Invoke-Q5 $ctx)
         $g.Count | Should -Be 1
         $g[0].Tier | Should -Be 1 -Because 'a determined-No stack takes the whole-stack arm'
-        $g[0].Text | Should -Match 'IMPORTANT: this account has an archive mailbox, whose contents no report in this audit can size -- back up or migrate it before removing the license\.'
+        $g[0].Text | Should -Match 'IMPORTANT: this account has an archive mailbox whose size was not measured on this run -- back up or migrate it before removing the license\.'
         # ONE sentence, and it renders as its own bullet.
         $rendered = & $script:atxRendered $g[0].Text
         $sent = @($rendered -csplit $script:q5Split)
@@ -78469,6 +78589,8 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         $both = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('M365_F1') -SizeMB 5000 -Archive))
         $both[0].Text | Should -Match 'IMPORTANT: this account has data \(mailbox: 4\.9 GB\)'
         $both[0].Text | Should -Match 'IMPORTANT: this account has an archive mailbox'
+        $measured = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('M365_F1') -SizeMB 20 -Archive -ArchiveSizeMB 1024))
+        $measured[0].Text | Should -Match 'IMPORTANT: this account has a measured archive mailbox \(1 GB\)'
     }
 
     It 'B3: the activity wording keys on the counters, not on the tenant token (a token withheld by another report is not evidence about mail)' {
@@ -78492,8 +78614,8 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         $g = Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_F1') -Ca -Hold))
         $g.Count | Should -Be 1
         $g[0].Savings | Should -Be ([decimal]0)
-        [math]::Round($script:q5P1 + $script:q5Plan2, 2) | Should -Be ([decimal]159.72) -Because 'derivation: 159.72 against a 109.08 licence'
-        $g[0].Text | Should -Match 'Entra ID P1 \+ Exchange Online Plan 2 at .13[.,]31/mo \(.159[.,]72/yr\) -- costs more than the license itself'
+        [math]::Round($script:q5P1 + $script:q5Expanded, 2) | Should -Be ([decimal]150.12) -Because 'derivation: 150.12 against a 109.08 licence'
+        $g[0].Text | Should -Match 'Entra ID P1 \+ Exchange Online Plan 1 \+ Exchange Online Archiving at .12[.,]51/mo \(.150[.,]12/yr\) -- costs more than the license itself'
     }
 
     It 'THE HOLD INVARIANT: a MailboxType with Exchange Online not verified prices Plan 2 with its own sentence (not a production shape; the safe cell if it ever is)' {
@@ -78580,8 +78702,119 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         $both = (Get-Q5Guest (Invoke-Q5 (New-Q5Ctx -Skus @('SPE_E3') -Ca -B2b -Hold -Read 1200)))[0].Text
         $bs = @($both -csplit $script:q5Split)
         $bi = [array]::IndexOf($bs, @($bs | Where-Object { $_ -match 'invited from another organisation' })[0])
-        $pi = [array]::IndexOf($bs, @($bs | Where-Object { $_ -match 'is priced because the mailbox is on litigation hold' })[0])
+        $pi = [array]::IndexOf($bs, @($bs | Where-Object { $_ -match 'archive rights are priced because the mailbox is on litigation hold' })[0])
         $bi | Should -BeGreaterOrEqual 0; $pi | Should -BeGreaterThan $bi -Because 'the invitation says whether a plan is priced, the leg reason says which plan'
+    }
+
+    It 'ACTUAL 125: an authored-zero retained SPB covers an expanded archive without erasing the primary Plan 2 gate' {
+        $skuData = @{} + $script:minimalSkuData
+        $skuData.MonthlyPrices = @{} + $script:minimalSkuData.MonthlyPrices
+        $skuData.MonthlyPrices['SPB'] = [decimal]0
+        $free = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($sku in $script:minimalSkuData.FreeSkuSet) { [void]$free.Add($sku) }
+        [void]$free.Add('SPB')
+        $skuData.FreeSkuSet = $free
+        $tenant = New-Q5Tenant
+        $tenant.SkuData = $skuData
+        $ctx = New-Q5Ctx -Skus @('SPE_E3','SPB') -Archive -ArchiveSizeMB 60000
+        $ctx.MonthlyCost = [decimal](Get-SkuMonthlyPrice 'SPE_E3')
+        $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
+
+        $g = Get-Q5Guest @(Invoke-Scenarios -Scenarios @($script:q5s125) -Context $ctx -TenantContext $tenant)
+        $g.Count | Should -Be 1
+        $g[0].Savings | Should -Be $ctx.AnnualCost
+        $g[0].Text | Should -Not -Match 'Exchange Online (Plan 1|Plan 2|Archiving)' -Because 'the enabled retained SPB supplies both the small primary mailbox and expanded archive'
+
+        $ctx.MailboxSizeMB = 46080
+        $large = Get-Q5Guest @(Invoke-Scenarios -Scenarios @($script:q5s125) -Context $ctx -TenantContext $tenant)
+        $large[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:q5Plan2, 2))
+        $large[0].Text | Should -Match 'Exchange Online Plan 2' -Because 'SPB is not primary Plan 2 evidence'
+    }
+
+    It 'ACTUAL 125: an authored-zero retained modern EOA stays credited beside FLOW_FREE' {
+        $skuData = @{} + $script:minimalSkuData
+        $skuData.MonthlyPrices = @{} + $script:minimalSkuData.MonthlyPrices
+        $skuData.MonthlyPrices['EXCHANGEARCHIVE_ADDON'] = [decimal]0
+        $free = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($sku in $script:minimalSkuData.FreeSkuSet) { [void]$free.Add($sku) }
+        [void]$free.Add('EXCHANGEARCHIVE_ADDON')
+        $skuData.FreeSkuSet = $free
+        $tenant = New-Q5Tenant
+        $tenant.SkuData = $skuData
+        $ctx = New-Q5Ctx -Skus @('SPE_E3','EXCHANGEARCHIVE_ADDON','FLOW_FREE') -Archive -ArchiveSizeMB 51200
+        $ctx.MonthlyCost = [decimal](Get-SkuMonthlyPrice 'SPE_E3')
+        $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
+
+        $g = Get-Q5Guest @(Invoke-Scenarios -Scenarios @($script:q5s125) -Context $ctx -TenantContext $tenant)
+        $g.Count | Should -Be 1
+        $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:q5Plan1, 2))
+        $g[0].Text | Should -Match 'Exchange Online Plan 1'
+        $g[0].Text | Should -Match 'does not meet the under-50 GB native archive gate' -Because 'exactly 50 GB fails the strict headroom gate without claiming that 50 exceeds 50'
+        $g[0].Text | Should -Not -Match 'does not fit Plan 1' -Because 'the equality policy is distinct from an above-capacity result'
+        $g[0].Text | Should -Not -Match 'Exchange Online Archiving' -Because 'the retained EOA component is already proven enabled'
+    }
+
+    It 'ACTUAL 125: an authored-zero retained Plan 2 keeps primary proof without crediting its disabled archive component' {
+        $skuData = @{} + $script:minimalSkuData
+        $skuData.MonthlyPrices = @{} + $script:minimalSkuData.MonthlyPrices
+        $skuData.MonthlyPrices['EXCHANGE_S_ENTERPRISE'] = [decimal]0
+        $free = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($sku in $script:minimalSkuData.FreeSkuSet) { [void]$free.Add($sku) }
+        [void]$free.Add('EXCHANGE_S_ENTERPRISE')
+        $skuData.FreeSkuSet = $free
+
+        foreach ($archiveMb in @($null, [decimal]0, [decimal]100, [decimal]60000)) {
+            $tenant = New-Q5Tenant
+            $tenant.SkuData = $skuData
+            $ctx = if ($null -eq $archiveMb) {
+                New-Q5Ctx -Skus @('SPE_E3','EXCHANGE_S_ENTERPRISE')
+            } else {
+                New-Q5Ctx -Skus @('SPE_E3','EXCHANGE_S_ENTERPRISE') -Archive -ArchiveSizeMB $archiveMb
+            }
+            $tenant.UserDisabledPlansMap[$ctx.UPN] = @('EXCHANGE_ARCHIVE')
+            $ctx.MonthlyCost = [decimal](Get-SkuMonthlyPrice 'SPE_E3')
+            $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
+
+            $g = Get-Q5Guest @(Invoke-Scenarios -Scenarios @($script:q5s125) -Context $ctx -TenantContext $tenant)
+            $g.Count | Should -Be 1
+            if ($null -eq $archiveMb) {
+                $g[0].Savings | Should -Be $ctx.AnnualCost
+                $g[0].Text | Should -Not -Match 'Exchange Online Plan [12]|Exchange Online Archiving'
+            } else {
+                $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:q5Archive, 2))
+                $g[0].Text | Should -Match 'Exchange Online Archiving'
+                $g[0].Text | Should -Not -Match 'Exchange Online Plan 1' -Because 'the retained enabled Plan 2 primary must not be repurchased'
+            }
+        }
+
+        foreach ($badPrimary in @($null)) {
+            $tenant = New-Q5Tenant
+            $tenant.SkuData = $skuData
+            $ctx = New-Q5Ctx -Skus @('SPE_E3','EXCHANGE_S_ENTERPRISE') -SizeMB $badPrimary -Archive -ArchiveSizeMB 60000
+            if ($null -eq $badPrimary) { $ctx.MissingDataSources = @('MailboxUsage') }
+            $tenant.UserDisabledPlansMap[$ctx.UPN] = @('EXCHANGE_ARCHIVE')
+            $ctx.MonthlyCost = [decimal](Get-SkuMonthlyPrice 'SPE_E3')
+            $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
+            $all = @(Invoke-Scenarios -Scenarios @($script:q5s125) -Context $ctx -TenantContext $tenant)
+            $g = Get-Q5Guest $all
+            $g.Count | Should -Be 1 -Because ($all | Select-Object Tag, Text | ConvertTo-Json -Compress)
+            $g[0].Savings | Should -Be ([math]::Round($ctx.AnnualCost - $script:q5Archive, 2))
+            $g[0].Text | Should -Match 'Exchange Online Archiving'
+            $g[0].Text | Should -Not -Match 'Exchange Online Plan 1'
+        }
+        $tenant = New-Q5Tenant
+        $tenant.SkuData = $skuData
+        $largePrimary = New-Q5Ctx -Skus @('SPE_E3','EXCHANGE_S_ENTERPRISE') -SizeMB 46080
+        $tenant.UserDisabledPlansMap[$largePrimary.UPN] = @('EXCHANGE_ARCHIVE')
+        $largePrimary.MonthlyCost = [decimal](Get-SkuMonthlyPrice 'SPE_E3')
+        $largePrimary.AnnualCost = [math]::Round($largePrimary.MonthlyCost * 12, 2)
+        (Get-Q5Guest @(Invoke-Scenarios -Scenarios @($script:q5s125) -Context $largePrimary -TenantContext $tenant))[0].Savings |
+            Should -Be $largePrimary.AnnualCost -Because 'the retained Plan 2 primary satisfies the 45 GB primary gate'
+
+        $tenant.UserDisabledPlansMap[$largePrimary.UPN] = @('EXCHANGE_S_ENTERPRISE')
+        $negative = Get-Q5Guest @(Invoke-Scenarios -Scenarios @($script:q5s125) -Context $largePrimary -TenantContext $tenant)
+        $negative[0].Savings | Should -Be ([math]::Round($largePrimary.AnnualCost - $script:q5Plan2, 2))
+        $negative[0].Text | Should -Match 'Exchange Online Plan 2'
     }
 
     It 'SOURCE PINS: no EXCHANGESTANDARD literal on a 125 code line, both sites go through the helper, the reason is spliced on both dependency cards, and the B2B gate sits on both leg predicates' {
@@ -78623,7 +78856,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         @($code | Where-Object { $_ -match 'elseif \(-not \$guestMailCountersZero125\)' }).Count | Should -Be 1
         @($code | Where-Object { $_ -match 'elseif \(\$guestMailMeasured125\) \{' }) | Should -BeNullOrEmpty -Because 'the token is not evidence about this mailbox once the counters are in hand'
         # B2: the archive sentence is 125-only, so the twinned builder stays byte-identical.
-        @($code | Where-Object { $_ -match '\$guestArchiveAtRiskNote125 = if \(\$guestMailArchived125\)' }).Count | Should -Be 1
+        @($code | Where-Object { $_ -match '\$guestArchiveAtRiskNote125 = if \(\$guestMailArchived125 -and \$guestArchiveSizeReading125.Measured\)' }).Count | Should -Be 1
         @($code | Where-Object { $_ -match '\+ \$guestArchiveAtRiskNote125' }).Count | Should -Be 2 -Because 'both whole-stack arms carry it'
         # B4: the refuted inference is gone from EVERY tree, not just this file -- it survived in
         # two modules, the sweep grid and the sweep tests after round 1 corrected 125 alone.

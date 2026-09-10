@@ -8,6 +8,15 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased -- bounded archive-size collection
 
+- **Guest mailbox replacement now uses measured archive capacity.** A measured active
+  archive below 50 GB can remain on Exchange Online Plan 1; exactly 50 GB, a larger archive,
+  an unmeasured active archive, litigation hold, or auto-expansion requires expanded archive
+  rights. The guest assessment compares priced Plan 2 and Plan 1 plus Exchange Online
+  Archiving options, credits only enabled licenses proven to remain, and does not turn a
+  missing target price into a zero-cost replacement.
+- **Guest archive data warnings now report the retained reading.** Whole-license removal
+  cards show a measured archive size even if another mailbox made the collection stage
+  incomplete. A null or unusable reading is described as unmeasured rather than as zero.
 - **The per-user CSV now includes `Archive Size (MB)` after `Guest Invitation`.** The
   column is unconditional. A measured zero is numeric `0`; an unread size is blank and
   carries `ArchiveSize` in `Missing Data Sources`. A verified absence remains blank without
@@ -40,8 +49,11 @@ Pester test count the change was gated on. The current release is summarised in
   Configuration`, `Mail Recipients`, `O365SupportViewConfig`, and `Mail Tips`). This
   confirms the role mapping only; a successful app-only call and the two-shape statistics
   smoke test remain deferred.
-- **Verified at full-suite scale.** PowerShell 7.6.4 discovered 7,881 tests across 37 files:
-  7,880 passed, 0 failed, 1 skipped, and 0 containers failed in `00:06:09.4011828`.
+- **Branch verification before integration.** The guest archive replacement branch ran
+  7,872 tests across 40 files (7,871 passed, 0 failed, 1 skipped) in `00:04:23.97`;
+  the archive data-at-risk branch ran 7,881 tests across 37 files (7,880 passed, 0 failed,
+  1 skipped) in `00:06:09.4011828`. Both runs used PowerShell 7.6.4 and reported 0 container
+  failures.
   The only skip is the opt-in Word refresh path (`LOA_TEST_WORD=1`); the frozen changed-file
   hash check found no changes during the run. The reproducibility environment
   used Node 24.14.0 with `docx` 9.6.1.
