@@ -704,7 +704,7 @@ Describe 'Archive used-size parsing and bounded evidence collection' {
             Should -Invoke Write-Log -Times 1 -ParameterFilter { $Level -eq 'WARN' -and $Message -match '10 consecutive' -and $Message -match 'failed 10-bad@example.com' }
         }
 
-        It 'retains prior successful readings when a later stage exception marks collection incomplete' {
+        It 'continues later mailbox attempts when in-loop progress output throws' {
             Mock Write-Progress {
                 param([switch]$Completed)
                 if (-not $Completed) { throw 'progress host unavailable' }
@@ -714,9 +714,11 @@ Describe 'Archive used-size parsing and bounded evidence collection' {
                 -AutoExpandingKnown @{ 'a@example.com' = $false; 'b@example.com' = $false }
 
             $result.LkpArchiveSizeMB['a@example.com'] | Should -Be ([decimal]1)
-            $result.LkpArchiveSizeMB.ContainsKey('b@example.com') | Should -BeFalse
-            $result.ArchiveSizeLoaded | Should -BeFalse
-            $result.ArchiveSizeUnreadCount | Should -Be 1
+            $result.LkpArchiveSizeMB['b@example.com'] | Should -Be ([decimal]1)
+            $result.ArchiveSizeLoaded | Should -BeTrue
+            $result.ArchiveSizeUnreadCount | Should -Be 0
+            @($script:archiveStatCalls) | Should -Be @('a@example.com', 'b@example.com')
+            Should -Invoke Write-Progress -Times 1 -Exactly -ParameterFilter { -not $Completed }
         }
 
         It 'retains a successful reading when final progress completion throws' {
@@ -730,7 +732,8 @@ Describe 'Archive used-size parsing and bounded evidence collection' {
 
             $result.LkpArchiveSizeMB['a@example.com'] | Should -Be ([decimal]1)
             $result.ArchiveSizeUnreadCount | Should -Be 0
-            $result.ArchiveSizeLoaded | Should -BeFalse
+            $result.ArchiveSizeLoaded | Should -BeTrue
+            @($script:archiveStatCalls) | Should -Be @('a@example.com')
         }
 
         It 'retains a successful reading when final summary telemetry throws' {
@@ -746,7 +749,56 @@ Describe 'Archive used-size parsing and bounded evidence collection' {
 
             $result.LkpArchiveSizeMB['a@example.com'] | Should -Be ([decimal]1)
             $result.ArchiveSizeUnreadCount | Should -Be 0
-            $result.ArchiveSizeLoaded | Should -BeFalse
+            $result.ArchiveSizeLoaded | Should -BeTrue
+            @($script:archiveStatCalls) | Should -Be @('a@example.com')
+        }
+
+        It 'continues collection when the initial console output throws' {
+            Mock Write-Host { throw 'console unavailable' }
+
+            $result = Invoke-TestArchiveSizeCollection `
+                -ArchiveStatus @{ 'a@example.com' = 'Active'; 'b@example.com' = 'Active' } `
+                -AutoExpandingKnown @{ 'a@example.com' = $false; 'b@example.com' = $false }
+
+            @($script:archiveStatCalls) | Should -Be @('a@example.com', 'b@example.com')
+            $result.LkpArchiveSizeMB.Count | Should -Be 2
+            $result.ArchiveSizeUnreadCount | Should -Be 0
+            $result.ArchiveSizeLoaded | Should -BeTrue
+        }
+
+        It 'reports exact mixed progress counters at the existing bounded cadence' {
+            $script:progressMessages = [System.Collections.Generic.List[string]]::new()
+            $script:summaryMessages = [System.Collections.Generic.List[string]]::new()
+            Mock Get-EXOMailboxStatistics {
+                param($Identity)
+                $script:archiveStatCalls.Add($Identity)
+                if ($Identity -eq '02-bad@example.com') { throw 'statistics unavailable' }
+                [pscustomobject]@{ TotalItemSize = '1 MB (1,048,576 bytes)' }
+            }
+            Mock Write-Log {
+                param($Message, $Level)
+                if ($Level -eq 'INFO' -and $Message -match 'Archive size progress:') {
+                    $script:progressMessages.Add($Message)
+                }
+                if ($Message -match 'selected, .* attempted, .* read, .* unread') {
+                    $script:summaryMessages.Add($Message)
+                }
+            }
+
+            $result = Invoke-TestArchiveSizeCollection `
+                -ArchiveStatus @{ '01-good@example.com' = 'Active'; '02-bad@example.com' = 'Active'; '03-good@example.com' = 'Active' } `
+                -AutoExpandingKnown @{ '01-good@example.com' = $false; '02-bad@example.com' = $false; '03-good@example.com' = $false }
+
+            @($script:archiveStatCalls) | Should -Be @('01-good@example.com', '02-bad@example.com', '03-good@example.com')
+            @($script:progressMessages) | Should -Be @(
+                '[7c/12] Archive size progress: 1 / 3 processed, 1 read',
+                '[7c/12] Archive size progress: 3 / 3 processed, 2 read'
+            )
+            $script:summaryMessages.Count | Should -Be 1
+            $script:summaryMessages[0] | Should -Match '3 selected, 3 attempted, 2 read, 1 unread'
+            $result.LkpArchiveSizeMB.Count | Should -Be 2
+            $result.ArchiveSizeUnreadCount | Should -Be 1
+            $result.ArchiveSizeLoaded | Should -BeTrue
         }
 
         It 'does not abort when a valid reading interrupts two nine-failure streaks' {

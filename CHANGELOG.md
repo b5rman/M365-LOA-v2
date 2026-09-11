@@ -10,7 +10,8 @@ Pester test count the change was gated on. The current release is summarised in
 
 - **Archive collection reports progress while it runs.** Counts appear in the console and
   log after the first item, every ten items, and the final item, without mailbox identities
-  or extra Exchange requests. Failure to write a new progress message does not stop collection.
+  or extra Exchange requests. A console, log, status-bar, or final-summary output failure no
+  longer stops later mailbox checks or changes whether the collection evidence is complete.
 - **Archive advice uses readable sizes and the correct F3 mailbox limit.** Frontline cards
   format archive sizes for display while preserving exact measurements for capacity checks.
   Tiny positive readings remain distinct from empty archives, and a reading just below the

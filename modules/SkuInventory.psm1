@@ -250,6 +250,19 @@ function Write-LoaArchiveSizeSummary {
         $Selected, $Attempted, $Read, $Unread, $Stopwatch.Elapsed.TotalSeconds)
 }
 
+# Presentation is deliberately isolated from collection evidence. Returning false lets a
+# repeated progress channel be disabled without routing the output failure into another sink.
+function Invoke-LoaArchivePresentation {
+    param([Parameter(Mandatory)][scriptblock]$Operation)
+
+    try {
+        [void](& $Operation)
+        return $true
+    } catch {
+        return $false
+    }
+}
+
 # Private, testable boundary for the serial archive statistics stage. It publishes
 # only readings backed by both tenant-wide false and explicit mailbox-level false
 # auto-expansion evidence.
@@ -313,9 +326,14 @@ function Invoke-LoaArchiveSizeCollection {
         }
     } catch {
         $result.ArchiveSizeUnreadCount = $population.Count
-        Write-Log "[7c/12] Archive-size population selection failed: $($_.Exception.Message)" -Level WARN
-        Write-LoaArchiveSizeSummary -Selected $population.Count -Attempted 0 -Read 0 `
-            -Unread $result.ArchiveSizeUnreadCount -Stopwatch $stopwatch
+        $selectionError = $_.Exception.Message
+        [void](Invoke-LoaArchivePresentation {
+            Write-Log "[7c/12] Archive-size population selection failed: $selectionError" -Level WARN
+        })
+        [void](Invoke-LoaArchivePresentation {
+            Write-LoaArchiveSizeSummary -Selected $population.Count -Attempted 0 -Read 0 `
+                -Unread $result.ArchiveSizeUnreadCount -Stopwatch $stopwatch
+        })
         return $result
     }
 
@@ -323,30 +341,44 @@ function Invoke-LoaArchiveSizeCollection {
     [Array]::Sort($selected, [StringComparer]::Ordinal)
     $selectedCount = $selected.Count
     $result.ArchiveSizeUnreadCount = $selectedCount
-    Write-Log "[7c/12] Archive size: selected population $selectedCount"
+    [void](Invoke-LoaArchivePresentation { Write-Log "[7c/12] Archive size: selected population $selectedCount" })
 
     if ($SkipArchiveSize) {
-        Write-Log "[7c/12] Archive size skipped by request"
-        Write-LoaArchiveSizeSummary -Selected $selectedCount -Attempted 0 -Read 0 -Unread $selectedCount -Stopwatch $stopwatch
+        [void](Invoke-LoaArchivePresentation { Write-Log "[7c/12] Archive size skipped by request" })
+        [void](Invoke-LoaArchivePresentation {
+            Write-LoaArchiveSizeSummary -Selected $selectedCount -Attempted 0 -Read 0 -Unread $selectedCount -Stopwatch $stopwatch
+        })
         return $result
     }
     if (-not $ExoConnected) {
-        Write-Log "[7c/12] Archive size skipped because EXO is not connected"
-        Write-LoaArchiveSizeSummary -Selected $selectedCount -Attempted 0 -Read 0 -Unread $selectedCount -Stopwatch $stopwatch
+        [void](Invoke-LoaArchivePresentation { Write-Log "[7c/12] Archive size skipped because EXO is not connected" })
+        [void](Invoke-LoaArchivePresentation {
+            Write-LoaArchiveSizeSummary -Selected $selectedCount -Attempted 0 -Read 0 -Unread $selectedCount -Stopwatch $stopwatch
+        })
         return $result
     }
     if ($selectedCount -gt $MaxArchiveMailboxes) {
-        Write-Log "[7c/12] Archive size skipped: selected population $selectedCount exceeds cap $MaxArchiveMailboxes" -Level WARN
-        Write-LoaArchiveSizeSummary -Selected $selectedCount -Attempted 0 -Read 0 -Unread $selectedCount -Stopwatch $stopwatch
+        [void](Invoke-LoaArchivePresentation {
+            Write-Log "[7c/12] Archive size skipped: selected population $selectedCount exceeds cap $MaxArchiveMailboxes" -Level WARN
+        })
+        [void](Invoke-LoaArchivePresentation {
+            Write-LoaArchiveSizeSummary -Selected $selectedCount -Attempted 0 -Read 0 -Unread $selectedCount -Stopwatch $stopwatch
+        })
         return $result
     }
     if ($selectedCount -eq 0) {
         $result.ArchiveSizeLoaded = $true
-        Write-LoaArchiveSizeSummary -Selected 0 -Attempted 0 -Read 0 -Unread 0 -Stopwatch $stopwatch
+        [void](Invoke-LoaArchivePresentation {
+            Write-LoaArchiveSizeSummary -Selected 0 -Attempted 0 -Read 0 -Unread 0 -Stopwatch $stopwatch
+        })
         return $result
     }
 
-    Write-Host "`n[7c/12] Fetching archive mailbox sizes (EXO) ..." -ForegroundColor Cyan
+    $consoleProgressAvailable = Invoke-LoaArchivePresentation {
+        Write-Host "`n[7c/12] Fetching archive mailbox sizes (EXO) ..." -ForegroundColor Cyan
+    }
+    $logProgressAvailable = $true
+    $progressAvailable = $true
     $reconnectUsed = $false
     try {
         $orgOperation = Invoke-LoaArchiveExoOperation `
@@ -355,11 +387,15 @@ function Invoke-LoaArchiveSizeCollection {
             -CertificateThumbprint $CertificateThumbprint -OrgDomain $OrgDomain
 
         if (-not $orgOperation.Succeeded) {
-            Write-Log "[7c/12] Archive size organization preflight failed: $($orgOperation.Error)" -Level WARN
+            [void](Invoke-LoaArchivePresentation {
+                Write-Log "[7c/12] Archive size organization preflight failed: $($orgOperation.Error)" -Level WARN
+            })
         } else {
             $orgAutoExpanding = ConvertTo-LoaNullableBoolean $orgOperation.Value.AutoExpandingArchiveEnabled
             if ($null -eq $orgAutoExpanding) {
-                Write-Log "[7c/12] Archive size organization preflight returned an unknown auto-expansion state" -Level WARN
+                [void](Invoke-LoaArchivePresentation {
+                    Write-Log "[7c/12] Archive size organization preflight returned an unknown auto-expansion state" -Level WARN
+                })
             } elseif ($orgAutoExpanding) {
                 # Organization-wide auto-expansion does not stamp every mailbox True; no
                 # main-location statistic can be published as the archive total.
@@ -367,8 +403,6 @@ function Invoke-LoaArchiveSizeCollection {
             } else {
                 $consecutiveFailures = 0
                 $reachedEnd = $true
-                $consoleProgressAvailable = $true
-                $logProgressAvailable = $true
                 for ($index = 0; $index -lt $selectedCount; $index++) {
                     $upn = $selected[$index]
                     $knownAutoState = $null
@@ -411,20 +445,26 @@ function Invoke-LoaArchiveSizeCollection {
                     $remaining = $selectedCount - $done
                     $etaSeconds = if ($done -gt 0) { [int][math]::Ceiling(($elapsedSeconds / $done) * $remaining) } else { 0 }
                     $percent = [int][math]::Floor(($done / [double]$selectedCount) * 100)
-                    Write-Progress -Activity 'Collecting archive mailbox sizes' `
-                        -Status ("{0} / {1}, elapsed {2:n1}s, ~{3}s left" -f $done, $selectedCount, $stopwatch.Elapsed.TotalSeconds, $etaSeconds) `
-                        -PercentComplete $percent -SecondsRemaining $etaSeconds
+                    if ($progressAvailable) {
+                        $progressAvailable = Invoke-LoaArchivePresentation {
+                            Write-Progress -Activity 'Collecting archive mailbox sizes' `
+                                -Status ("{0} / {1}, elapsed {2:n1}s, ~{3}s left" -f $done, $selectedCount, $stopwatch.Elapsed.TotalSeconds, $etaSeconds) `
+                                -PercentComplete $percent -SecondsRemaining $etaSeconds
+                        }
+                    }
 
                     if ($done -eq 1 -or ($done % 10) -eq 0 -or $done -eq $selectedCount) {
                         $progressMessage = "[7c/12] Archive size progress: $done / $selectedCount processed, $($sizes.Count) read"
                         # Disable only the failed output channel; collection and the other channel continue.
                         if ($consoleProgressAvailable) {
-                            try { Write-Host "  $progressMessage" -ForegroundColor DarkGray }
-                            catch { $consoleProgressAvailable = $false }
+                            $consoleProgressAvailable = Invoke-LoaArchivePresentation {
+                                Write-Host "  $progressMessage" -ForegroundColor DarkGray
+                            }
                         }
                         if ($logProgressAvailable) {
-                            try { Write-Log $progressMessage -Level INFO }
-                            catch { $logProgressAvailable = $false }
+                            $logProgressAvailable = Invoke-LoaArchivePresentation {
+                                Write-Log $progressMessage -Level INFO
+                            }
                         }
                     }
 
@@ -437,29 +477,34 @@ function Invoke-LoaArchiveSizeCollection {
         }
     } catch {
         $result.ArchiveSizeLoaded = $false
-        try { Write-Log "[7c/12] Archive-size stage failed: $($_.Exception.Message)" -Level WARN } catch { $result.ArchiveSizeLoaded = $false }
+        $stageError = $_.Exception.Message
+        [void](Invoke-LoaArchivePresentation {
+            Write-Log "[7c/12] Archive-size stage failed: $stageError" -Level WARN
+        })
     } finally {
         # Complete contract bookkeeping before presentation. Progress/log sinks are not
         # evidence sources and must never discard readings already retained in $sizes.
         $result.ArchiveSizeUnreadCount = $selectedCount - $sizes.Count
-        try {
-            Write-Progress -Activity 'Collecting archive mailbox sizes' -Completed
-        } catch {
-            $result.ArchiveSizeLoaded = $false
+        if ($progressAvailable) {
+            [void](Invoke-LoaArchivePresentation {
+                Write-Progress -Activity 'Collecting archive mailbox sizes' -Completed
+            })
         }
-        try {
-            if ($failed -gt 0) {
-                if ($breakerTripped) {
+        if ($failed -gt 0) {
+            if ($breakerTripped) {
+                [void](Invoke-LoaArchivePresentation {
                     Write-Log ("[7c/12] Archive-size breaker tripped after 10 consecutive failed mailbox readings ({0} failed attempt(s)); last error: {1}" -f $failed, $lastFailure) -Level WARN
-                } else {
+                })
+            } else {
+                [void](Invoke-LoaArchivePresentation {
                     Write-Log ("[7c/12] {0} archive mailbox reading(s) failed; last error: {1}" -f $failed, $lastFailure) -Level WARN
-                }
+                })
             }
+        }
+        [void](Invoke-LoaArchivePresentation {
             Write-LoaArchiveSizeSummary -Selected $selectedCount -Attempted $attempted -Read $sizes.Count `
                 -Unread $result.ArchiveSizeUnreadCount -Stopwatch $stopwatch
-        } catch {
-            $result.ArchiveSizeLoaded = $false
-        }
+        })
     }
 
     return $result
