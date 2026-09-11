@@ -436,12 +436,33 @@ Describe 'Archive used-size parsing and bounded evidence collection' {
             $result = Invoke-TestArchiveSizeCollection -ArchiveStatus $archive -AutoExpandingKnown $known
 
             Should -Invoke Get-EXOMailboxStatistics -Times 21 -Exactly -ParameterFilter { $Archive }
-            Should -Invoke Write-Log -Times 4 -Exactly -ParameterFilter { $Message -match 'Archive size progress:' }
-            Should -Invoke Write-Host -Times 4 -Exactly -ParameterFilter { $Object -match 'Archive size progress:' }
+            Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter { $Message -match 'Archive size progress:' }
+            Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { $Object -match 'Archive size progress:' }
             $result.LkpArchiveSizeMB.Count | Should -Be 21
             $result.LkpArchiveSizeMB['01@example.com'] | Should -Be ([decimal]1.25)
             $result.ArchiveSizeLoaded | Should -BeTrue
             $result.ArchiveSizeUnreadCount | Should -Be 0
+        }
+
+        It 'keeps the working progress sink on cadence after the other sink fails' {
+            $archive = @{}; $known = @{}
+            foreach ($i in 1..21) {
+                $upn = ('{0:d2}@example.com' -f $i)
+                $archive[$upn] = 'Active'; $known[$upn] = $false
+            }
+            Mock Write-Log {
+                param($Message, $Level)
+                if ($Message -match 'Archive size progress:') { throw 'log sink unavailable' }
+            }
+            Mock Write-Host { param($Object, $ForegroundColor) }
+
+            $result = Invoke-TestArchiveSizeCollection -ArchiveStatus $archive -AutoExpandingKnown $known
+
+            Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter { $Message -match 'Archive size progress:' }
+            Should -Invoke Write-Host -Times 4 -Exactly -ParameterFilter { $Object -match 'Archive size progress:' }
+            Should -Invoke Get-EXOMailboxStatistics -Times 21 -Exactly -ParameterFilter { $Archive }
+            $result.LkpArchiveSizeMB.Count | Should -Be 21
+            $result.ArchiveSizeLoaded | Should -BeTrue
         }
 
         It 'publishes explicit false, excludes true, and leaves missing ordinary provenance unread without a statistics request' {

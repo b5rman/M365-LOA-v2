@@ -254,7 +254,6 @@ function Write-LoaArchiveSizeSummary {
 # only readings backed by both tenant-wide false and explicit mailbox-level false
 # auto-expansion evidence.
 function Invoke-LoaArchiveSizeCollection {
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingEmptyCatchBlock', '', Justification = 'Progress output failures must not abort archive collection or discard valid measurements.')]
     [CmdletBinding()]
     [OutputType([hashtable])]
     param(
@@ -368,6 +367,8 @@ function Invoke-LoaArchiveSizeCollection {
             } else {
                 $consecutiveFailures = 0
                 $reachedEnd = $true
+                $consoleProgressAvailable = $true
+                $logProgressAvailable = $true
                 for ($index = 0; $index -lt $selectedCount; $index++) {
                     $upn = $selected[$index]
                     $knownAutoState = $null
@@ -416,8 +417,15 @@ function Invoke-LoaArchiveSizeCollection {
 
                     if ($done -eq 1 -or ($done % 10) -eq 0 -or $done -eq $selectedCount) {
                         $progressMessage = "[7c/12] Archive size progress: $done / $selectedCount processed, $($sizes.Count) read"
-                        try { Write-Host "  $progressMessage" -ForegroundColor DarkGray } catch { }
-                        try { Write-Log $progressMessage -Level INFO } catch { }
+                        # Disable only the failed output channel; collection and the other channel continue.
+                        if ($consoleProgressAvailable) {
+                            try { Write-Host "  $progressMessage" -ForegroundColor DarkGray }
+                            catch { $consoleProgressAvailable = $false }
+                        }
+                        if ($logProgressAvailable) {
+                            try { Write-Log $progressMessage -Level INFO }
+                            catch { $logProgressAvailable = $false }
+                        }
                     }
 
                     if ($breakerTripped) { break }
