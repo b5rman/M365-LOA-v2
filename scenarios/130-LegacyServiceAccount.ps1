@@ -266,7 +266,7 @@
             # regardless of what $hasAnyArchive/$sizeUnknown themselves say.
             $sizeQuestionOpen130 = $sizeUnknown -and -not $holdAnswered130
             $archiveCaveat = if ($archiveQuestionOpen130 -and $archiveReading130.Measured) {
-                $archiveDisplay130 = if ($archiveReading130.Mb -gt 0 -and $archiveReading130.Mb -lt 0.01) { '<0.01 MB' } elseif ([math]::Abs($archiveReading130.Mb - 51200) -lt 1) { 'below 51200 MB' } elseif ([math]::Abs($archiveReading130.Mb - 51200) -lt 1024) { "$([math]::Round($archiveReading130.Mb, 0)) MB" } elseif ($archiveReading130.Mb -ge 1024) { "$([math]::Round($archiveReading130.Mb / 1024, 1)) GB" } else { "$($archiveReading130.Mb.ToString('0.##')) MB" }
+                $archiveDisplay130 = if ($archiveReading130.Mb -gt 0 -and $archiveReading130.Mb -lt 0.01) { '<0.01 MB' } elseif ([math]::Abs($archiveReading130.Mb - 51200) -lt 1) { 'below 51200 MB' } elseif ([math]::Abs($archiveReading130.Mb - 51200) -lt 1024) { "$([math]::Round($archiveReading130.Mb, 0)) MB" } elseif ($archiveReading130.Mb -ge 1024) { "$([math]::Round($archiveReading130.Mb / 1024, 1)) GB" } else { "$($archiveReading130.Mb.ToString('0.##', [System.Globalization.CultureInfo]::InvariantCulture)) MB" }
                 " The active archive is measured at $archiveDisplay130, within the under-50-GB Plan 1 downgrade gate."
             } else { "" }
             $sizeCaveat = if ($sizeQuestionOpen130) { " Mailbox size could not be verified -- confirm it fits within Exchange Plan 1's 50 GB quota before downgrading." } else { "" }

@@ -3,16 +3,16 @@ using module ..\modules\Classes.psm1
 
 BeforeDiscovery {
     $script:archiveDisplayCases = @(
-        @{ Mb = [decimal]0;         Dot = '0 MB';                Comma = '0 MB';                Native = $true },
-        @{ Mb = [decimal]0.001;     Dot = '<0.01 MB';            Comma = '<0.01 MB';            Native = $true },
-        @{ Mb = [decimal]0.01;      Dot = '0.01 MB';             Comma = '0,01 MB';             Native = $true },
-        @{ Mb = [decimal]100;       Dot = '100 MB';              Comma = '100 MB';              Native = $true },
-        @{ Mb = [decimal]51199.4;   Dot = 'below 51200 MB';      Comma = 'below 51200 MB';      Native = $true },
-        @{ Mb = [decimal]51199.5;   Dot = 'below 51200 MB';      Comma = 'below 51200 MB';      Native = $true },
-        @{ Mb = [decimal]51199.6;   Dot = 'below 51200 MB';      Comma = 'below 51200 MB';      Native = $true },
-        @{ Mb = [decimal]51199.999; Dot = 'below 51200 MB';      Comma = 'below 51200 MB';      Native = $true },
-        @{ Mb = [decimal]51200;     Dot = '50 GB';               Comma = '50 GB';               Native = $false },
-        @{ Mb = [decimal]51200.001; Dot = 'above 51200 MB';      Comma = 'above 51200 MB';      Native = $false }
+        @{ Mb = [decimal]0;         Expect = '0 MB';           Native = $true },
+        @{ Mb = [decimal]0.001;     Expect = '<0.01 MB';       Native = $true },
+        @{ Mb = [decimal]0.01;      Expect = '0.01 MB';        Native = $true },
+        @{ Mb = [decimal]100;       Expect = '100 MB';         Native = $true },
+        @{ Mb = [decimal]51199.4;   Expect = 'below 51200 MB'; Native = $true },
+        @{ Mb = [decimal]51199.5;   Expect = 'below 51200 MB'; Native = $true },
+        @{ Mb = [decimal]51199.6;   Expect = 'below 51200 MB'; Native = $true },
+        @{ Mb = [decimal]51199.999; Expect = 'below 51200 MB'; Native = $true },
+        @{ Mb = [decimal]51200;     Expect = '50 GB';          Native = $false },
+        @{ Mb = [decimal]51200.001; Expect = 'above 51200 MB'; Native = $false }
     )
 }
 
@@ -49,8 +49,8 @@ BeforeAll {
 }
 
 Describe 'Archive capacity display boundary (#292)' {
-    It 'renders <Mb> MB on the correct side of the strict 50 GB gate in dot- and comma-decimal cultures' -ForEach $script:archiveDisplayCases {
-        param($Mb, $Dot, $Comma, $Native)
+    It 'renders <Mb> MB identically in dot- and comma-decimal cultures, on the correct side of the strict 50 GB gate' -ForEach $script:archiveDisplayCases {
+        param($Mb, $Expect, $Native)
         # Mutant caught: integer Math::Round at either display site changes 51199.999 MB
         # into 51200 MB while the real card still calls it below the strict threshold.
         $savedCulture = [Globalization.CultureInfo]::CurrentCulture
@@ -64,10 +64,15 @@ Describe 'Archive capacity display boundary (#292)' {
                     $rec130 = @(Invoke-Scenarios -Scenarios @($script:scenario130) -Context (New-ArchiveDisplayContext '130' $Mb) -TenantContext $tenant | Where-Object Tag -eq 'LEGACY_SERVICE')
                     $rec120.Count | Should -Be 1 -Because 'every fixture reaches the actual 120 assessment'
                     $rec130.Count | Should -Be 1 -Because 'every fixture reaches the actual 130 assessment'
-                    $display = if ($cultureName -eq 'en-US') { $Dot } else { $Comma }
+                    # Anchor on the archive clause itself: the card also carries '50 GB mailbox'
+                    # from the Plan 1 price clause, so a bare substring match cannot discriminate.
+                    $clause120 = [regex]::Match($rec120[0].Text, 'measured at [^;]*?(?: MB| GB)').Value
+                    $clause130 = [regex]::Match($rec130[0].Text, 'measured archive[^;]*?(?: MB| GB)|measured at [^;]*?(?: MB| GB)').Value
+                    $clause120 | Should -Not -BeNullOrEmpty -Because 'the 120 card must state the archive measurement'
+                    $clause130 | Should -Not -BeNullOrEmpty -Because 'the 130 card must state the archive measurement'
+                    $clause120 | Should -Match ([regex]::Escape($Expect))
+                    $clause130 | Should -Match ([regex]::Escape($Expect))
                     if ($Native) {
-                        $rec120[0].Text | Should -Match ([regex]::Escape($display))
-                        $rec130[0].Text | Should -Match ([regex]::Escape($display))
                         $rec120[0].Text | Should -Match 'within the under-50-GB Plan 1 downgrade gate'
                         $rec130[0].Text | Should -Match 'within the under-50-GB Plan 1 downgrade gate'
                         $rec120[0].Confidence | Should -Be 'Medium'
@@ -79,10 +84,6 @@ Describe 'Archive capacity display boundary (#292)' {
                         $rec130[0].Text | Should -Not -Match 'within the under-50-GB Plan 1 downgrade gate'
                         $rec120[0].Confidence | Should -Be 'Review'
                         $rec130[0].Confidence | Should -Be 'Review'
-                        if ($Mb -ne [decimal]51200) {
-                            $rec120[0].Text | Should -Match ([regex]::Escape($display))
-                            $rec130[0].Text | Should -Match ([regex]::Escape($display))
-                        }
                     }
             }
         } finally {
