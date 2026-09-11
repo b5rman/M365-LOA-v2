@@ -492,7 +492,11 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
   reading is present, including a measured 0 MB archive. Native 50 GB archive capacity is
   used only below 50 GB; larger, auto-expanding, cross-premises, or unmeasured archives require
   a proven retained or fully priced Exchange Online Archiving component. Missing required
-  prices produce a zero-savings Review that names every missing component.
+  prices produce a zero-savings Review that names every missing component. Positive E1 or
+  Business Basic archive rescues also disclose when Office remains activated on multiple
+  Windows/Mac devices for review before changing licences. A
+  completed archive-absence result labels the bare Kiosk target as excluding the Archiving
+  add-on.
 - **An empty archive can make its Archiving add-on removable.** A measured 0 MB archive
   supports reclaiming the modern Archiving add-on only when an enabled native archive
   entitlement remains after earlier recommendations. A completed, explicit absence can still

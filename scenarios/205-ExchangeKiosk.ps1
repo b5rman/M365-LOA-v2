@@ -226,7 +226,7 @@
             } else {
                 "Exchange Kiosk paired with Exchange Online Archiving"
             }
-        } else { 'Exchange Kiosk' }
+        } else { 'Exchange Kiosk without the Exchange Online Archiving add-on' }
         $retainedEoaCostDisclosure205 = if ($archiveProtectionRequired205 -and $retainedEoa205) {
             if ($eoaPriceKnown205) {
                 " The retained Exchange Online Archiving add-on remains separately licensed at $([char]0x20AC)$($eoaPrice205.ToString('N2'))/mo."
@@ -308,7 +308,7 @@
         $archiveSuppl205 = if ($archiveProtectionRequired205) {
             " The proposed target includes Exchange Online Archiving, but confirm the mailbox hold state before switching plans."
         } else {
-            " Archive status also could not be verified this run. The action considered here is a plan downgrade rather than a license removal, but Exchange Online Kiosk supports neither holds nor archives, so confirm both before switching plans."
+            " Archive status also could not be verified this run. The action considered here is a plan downgrade rather than a license removal, but Exchange Online Kiosk without the Archiving add-on supports neither holds nor archives, so confirm both before switching plans."
         }
         if ($hold205.Demote) {
             $rec.Text += "$($hold205.Suffix)$archiveSuppl205"

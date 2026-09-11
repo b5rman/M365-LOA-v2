@@ -692,6 +692,9 @@
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'FRONTLINE_RESCUE'; $rec.Category = 'Frontline Right-Sizing'
                     $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. $capacityText080. $targetCostSentence080$retainedEoaCostDisclosure080$complianceText080 A downgrade may be worth considering."
+                    if ($winActTotal -gt 1) {
+                        $rec.Text += " Office is activated on $winActTotal Windows/Mac devices; confirm this account's desktop Office needs before changing licences."
+                    }
                     $rec.Savings = [decimal]$selected080.AnnualSaving; $rec.Confidence = 'Medium'; $rec.Tier = 2
                     if (-not ($exoDataVerified080 -or $holdAnswered080)) {
                         $rec.Text += " If no litigation hold applies, the price difference would be $([char]0x20AC)$($monthlySaving080.ToString('N2'))/mo ($([char]0x20AC)$($selected080.AnnualSaving.ToString('N2'))/yr). Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold applies before downgrading."
@@ -701,6 +704,9 @@
                         $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
                         $rec.Metadata.ExchangeTargetSkus = [string[]]$selected080.PurchaseSkus
                         $rec.Metadata.ArchiveCapacityBasis = [string]$selected080.CapacityBasis
+                        if ($selected080.CapacityBasis -in @('PurchasedModernEoa','RetainedModernEoa')) {
+                            $rec.Metadata.RequiredArchiveSkus = [string[]]@($eoaSku080)
+                        }
                     }
                     return $rec
                 }

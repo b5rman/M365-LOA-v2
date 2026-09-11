@@ -3,6 +3,7 @@ using module ..\modules\Classes.psm1
 BeforeAll {
     Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force
     Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force
+    Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force
 
     $script:fkaSkuData = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
     $script:fkaScenarios = Import-Scenarios -Path "$PSScriptRoot\..\scenarios"
@@ -123,6 +124,45 @@ BeforeAll {
 }
 
 Describe 'Issue 278 Frontline archive target capacity and bounded fallbacks' {
+    It 'discloses multi-device desktop Office evidence on every positive E1 archive rescue while preserving money and one-device behavior' {
+        foreach ($case in @(
+            @{ Skus=@('SPE_E3'); Family='Enterprise'; Mb=[decimal]51199; Windows=2; Mac=0; Saving=[decimal]371.64; Target='STANDARDPACK'; Capacity='MeasuredNative50'; Warn=$true; RequiresEoa=$false },
+            @{ Skus=@('SPE_E3'); Family='Enterprise'; Mb=[decimal]60000; Windows=1; Mac=1; Saving=[decimal]340.44; Target='STANDARDPACK'; Capacity='PurchasedModernEoa'; Warn=$true; RequiresEoa=$true },
+            @{ Skus=@('SPE_E3'); Family='Enterprise'; Mb=[decimal]51199; Windows=1; Mac=0; Saving=[decimal]371.64; Target='STANDARDPACK'; Capacity='MeasuredNative50'; Warn=$false; RequiresEoa=$false },
+            @{ Skus=@('SPB'); Family='Business'; Mb=[decimal]51199; Windows=2; Mac=0; Saving=[decimal]152.76; Target='O365_BUSINESS_ESSENTIALS'; Capacity='MeasuredNative50'; Warn=$true; RequiresEoa=$false },
+            @{ Skus=@('SPB'); Family='Business'; Mb=[decimal]60000; Windows=2; Mac=0; Saving=[decimal]121.56; Target='O365_BUSINESS_ESSENTIALS'; Capacity='PurchasedModernEoa'; Warn=$true; RequiresEoa=$true }
+        )) {
+            $ctx = New-FkaCtx -Skus $case.Skus -ArchiveSizeMB $case.Mb
+            $tenant = New-FkaTenant
+            $tenant.TenantFamily = $case.Family
+            $tenant.Lookups.Activations = @{
+                $ctx.UPN = @([PSCustomObject]@{
+                    'Product Type'='Microsoft 365 Apps for enterprise'
+                    Windows=$case.Windows; Mac=$case.Mac
+                })
+            }
+            $rec = Get-Fka080 $ctx $tenant
+            $row = Build-UserRow -Context $ctx -Recommendations @($rec) -PrimaryCategory $rec.Category
+
+            $rec.Tag | Should -BeExactly 'FRONTLINE_RESCUE'
+            $rec.Savings | Should -Be $case.Saving
+            $rec.Confidence | Should -BeExactly 'Medium'
+            $rec.Metadata.ArchiveCapacityBasis | Should -BeExactly $case.Capacity
+            $rec.Metadata.ExchangeTargetSkus | Should -Contain $case.Target
+            if ($case.RequiresEoa) {
+                $rec.Metadata.RequiredArchiveSkus | Should -Be @('EXCHANGEARCHIVE_ADDON')
+            } else {
+                $rec.Metadata.ContainsKey('RequiredArchiveSkus') | Should -BeFalse
+            }
+            if ($case.Warn) {
+                $row.Assessment | Should -Match 'Office is activated on 2 Windows/Mac devices'
+                $row.Assessment | Should -Match 'confirm.*desktop Office needs before changing licen[cs]es'
+            } else {
+                $row.Assessment | Should -Not -Match 'desktop Office needs before changing licen[cs]es'
+            }
+        }
+    }
+
     It 'keeps the native E1 rescue below 50 GB but buys EOA at and above the strict boundary' {
         foreach ($case in @(
             @{ Mb=[decimal]51199; Addon=$false },
@@ -237,6 +277,7 @@ Describe 'Issue 278 Frontline archive target capacity and bounded fallbacks' {
             $rec = @($all | Where-Object Tag -eq 'FRONTLINE_RESCUE')[0]
             $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2))
             $rec.Metadata.ArchiveCapacityBasis | Should -BeExactly 'RetainedModernEoa'
+            $rec.Metadata.RequiredArchiveSkus | Should -Be @('EXCHANGEARCHIVE_ADDON')
             $rec.Metadata.ExchangeTargetSkus | Should -Not -Contain 'EXCHANGEARCHIVE_ADDON'
             $rec.Text | Should -Match 'replacement license purchases cost'
             $rec.Text | Should -Match "retained Exchange Online Archiving add-on remains separately licensed at $([char]0x20AC)0[.,]00/mo"
@@ -710,6 +751,7 @@ Describe 'Issue 278 Exchange Kiosk archive target and downstream ownership' {
         $archive = @($all | Where-Object Tag -eq 'OVER_LICENSED_ARCHIVE')[0]
         $kiosk.Savings | Should -Be ([decimal]21.24)
         $kiosk.Metadata.ContainsKey('RequiredArchiveSkus') | Should -BeFalse
+        $kiosk.Text | Should -Match 'Exchange Kiosk without the Exchange Online Archiving add-on'
         $archive.Savings | Should -Be ([decimal]31.20)
         ($kiosk.Savings + $archive.Savings) | Should -Be ([decimal]52.44)
     }
