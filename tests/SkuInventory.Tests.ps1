@@ -262,6 +262,122 @@ Describe 'Archive used-size parsing and bounded evidence collection' {
             (ConvertTo-LoaArchiveSizeMB $arbitrary) | Should -BeNullOrEmpty
         }
 
+        It 'parses a finite native Exchange Unlimited ByteQuantifiedSize wrapper using authoritative bytes' {
+            $size = [pscustomobject]@{}
+            $size.PSObject.TypeNames.Insert(0, 'Microsoft.Exchange.Management.RestApiClient.ByteQuantifiedSize')
+            $size | Add-Member ScriptMethod ToString { '1.99 GB (2,147,483,648 bytes)' } -Force
+            $wrapper = [pscustomobject]@{ IsUnlimited = $false; Value = $size }
+            $wrapper.PSObject.TypeNames.Insert(0,
+                'Microsoft.Exchange.Management.RestApiClient.Unlimited`1[[Microsoft.Exchange.Management.RestApiClient.ByteQuantifiedSize]]')
+
+            (ConvertTo-LoaArchiveSizeMB $wrapper) | Should -Be ([decimal]2048)
+        }
+
+        It 'parses the actual deserialization shape emitted for an Exchange size wrapper' {
+            $xml = @'
+<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04">
+  <Obj RefId="0">
+    <TN RefId="0">
+      <T>Microsoft.Exchange.Management.RestApiClient.Unlimited`1[[Microsoft.Exchange.Management.RestApiClient.ByteQuantifiedSize, Microsoft.Exchange.Management.RestApiClient, Version=15.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35]]</T>
+      <T>System.ValueType</T><T>System.Object</T>
+    </TN>
+    <ToString>2 GB (2,147,483,648 bytes)</ToString>
+    <Props>
+      <B N="IsUnlimited">false</B>
+      <Obj N="Value" RefId="1">
+        <TN RefId="1"><T>Microsoft.Exchange.Management.RestApiClient.ByteQuantifiedSize</T><T>System.ValueType</T><T>System.Object</T></TN>
+        <ToString>2 GB (2,147,483,648 bytes)</ToString>
+      </Obj>
+    </Props>
+  </Obj>
+</Objs>
+'@
+            $wrapper = [System.Management.Automation.PSSerializer]::Deserialize($xml)
+
+            $wrapper.PSObject.TypeNames[0] | Should -Match '^Deserialized\.Microsoft\.Exchange\.Management\.RestApiClient\.Unlimited`1'
+            $wrapper.Value.PSObject.TypeNames[0] | Should -Be 'Deserialized.Microsoft.Exchange.Management.RestApiClient.ByteQuantifiedSize'
+            (ConvertTo-LoaArchiveSizeMB $wrapper) | Should -Be ([decimal]2048)
+        }
+
+        It 'rejects unlimited and lookalike object wrappers without invoking an unverified value method' {
+            $invocation = [pscustomobject]@{ Called = $false }
+            $lookalikeValue = [pscustomobject]@{}
+            $method = { $invocation.Called = $true; '2 GB (2,147,483,648 bytes)' }.GetNewClosure()
+            $lookalikeValue | Add-Member ScriptMethod ToString $method -Force
+            $lookalike = [pscustomobject]@{ IsUnlimited = $false; Value = $lookalikeValue }
+            $lookalike.PSObject.TypeNames.Insert(0,
+                'Microsoft.Exchange.Management.RestApiClient.Unlimited`1[[Microsoft.Exchange.Management.RestApiClient.ByteQuantifiedSize]]')
+
+            $typedValue = [pscustomobject]@{}
+            $typedValue.PSObject.TypeNames.Insert(0, 'Microsoft.Exchange.Management.RestApiClient.ByteQuantifiedSize')
+            $typedValue | Add-Member ScriptMethod ToString { '2 GB (2,147,483,648 bytes)' } -Force
+            $unlimited = [pscustomobject]@{ IsUnlimited = $true; Value = $typedValue }
+            $unlimited.PSObject.TypeNames.Insert(0,
+                'Microsoft.Exchange.Management.RestApiClient.Unlimited`1[[Microsoft.Exchange.Management.RestApiClient.ByteQuantifiedSize]]')
+
+            $unlimitedString = [pscustomobject]@{ IsUnlimited = $true; Value = '2 GB (2,147,483,648 bytes)' }
+            $unlimitedString.PSObject.TypeNames.Insert(0,
+                'Microsoft.Exchange.Management.RestApiClient.Unlimited`1[[Microsoft.Exchange.Management.RestApiClient.ByteQuantifiedSize]]')
+
+            (ConvertTo-LoaArchiveSizeMB $lookalike) | Should -BeNullOrEmpty
+            $invocation.Called | Should -BeFalse
+            (ConvertTo-LoaArchiveSizeMB $unlimited) | Should -BeNullOrEmpty
+            (ConvertTo-LoaArchiveSizeMB $unlimitedString) | Should -BeNullOrEmpty
+        }
+
+        It 'rejects incomplete and invalid recognized Exchange object wrappers' -TestCases @(
+            @{ Flag = $null; IncludeFlag = $false; Text = '2 GB (2,147,483,648 bytes)' },
+            @{ Flag = 0; IncludeFlag = $true; Text = '2 GB (2,147,483,648 bytes)' },
+            @{ Flag = $false; IncludeFlag = $true; Text = '-1 MB' },
+            @{ Flag = $false; IncludeFlag = $true; Text = 'malformed' },
+            @{ Flag = $false; IncludeFlag = $true; Text = $null }
+        ) {
+            param($Flag, $IncludeFlag, $Text)
+            $size = if ($null -eq $Text) { $null } else {
+                $object = [pscustomobject]@{}
+                $object.PSObject.TypeNames.Insert(0, 'Microsoft.Exchange.Management.RestApiClient.ByteQuantifiedSize')
+                $object | Add-Member ScriptMethod ToString ({ $Text }.GetNewClosure()) -Force
+                $object
+            }
+            $wrapper = [pscustomobject]@{ Value = $size }
+            if ($IncludeFlag) { $wrapper | Add-Member NoteProperty IsUnlimited $Flag }
+            $wrapper.PSObject.TypeNames.Insert(0,
+                'Microsoft.Exchange.Management.RestApiClient.Unlimited`1[[Microsoft.Exchange.Management.RestApiClient.ByteQuantifiedSize]]')
+
+            (ConvertTo-LoaArchiveSizeMB $wrapper) | Should -BeNullOrEmpty
+        }
+
+        It 'publishes an object-shaped statistics reading and resets the failure breaker' {
+            Mock Get-EXOMailboxStatistics {
+                param($Identity)
+                $script:archiveStatCalls.Add($Identity)
+                if ($Identity -eq '10-object@example.com') {
+                    $size = [pscustomobject]@{}
+                    $size.PSObject.TypeNames.Insert(0, 'Microsoft.Exchange.Management.RestApiClient.ByteQuantifiedSize')
+                    $size | Add-Member ScriptMethod ToString { '0 bytes' } -Force
+                    $wrapper = [pscustomobject]@{ IsUnlimited = $false; Value = $size }
+                    $wrapper.PSObject.TypeNames.Insert(0,
+                        'Microsoft.Exchange.Management.RestApiClient.Unlimited`1[[Microsoft.Exchange.Management.RestApiClient.ByteQuantifiedSize]]')
+                    return [pscustomobject]@{ TotalItemSize = $wrapper }
+                }
+                throw "failed $Identity"
+            }
+            $archive = @{}; $known = @{}
+            foreach ($i in 1..19) {
+                $label = if ($i -eq 10) { 'object' } else { 'bad' }
+                $upn = ('{0:d2}-{1}@example.com' -f $i, $label)
+                $archive[$upn] = 'Active'; $known[$upn] = $false
+            }
+
+            $result = Invoke-TestArchiveSizeCollection -ArchiveStatus $archive -AutoExpandingKnown $known
+
+            $script:archiveStatCalls.Count | Should -Be 19
+            $result.LkpArchiveSizeMB.ContainsKey('10-object@example.com') | Should -BeTrue
+            $result.LkpArchiveSizeMB['10-object@example.com'] | Should -Be ([decimal]0)
+            $result.ArchiveSizeUnreadCount | Should -Be 18
+            $result.ArchiveSizeLoaded | Should -BeTrue
+        }
+
         It 'accepts only explicit parseable booleans as mailbox-level auto-expansion provenance' {
             (ConvertTo-LoaNullableBoolean $true) | Should -BeTrue
             (ConvertTo-LoaNullableBoolean ' false ') | Should -BeFalse
