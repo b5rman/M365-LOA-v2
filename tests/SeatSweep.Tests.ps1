@@ -427,10 +427,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 101
+        $script:grid.Shapes.Count | Should -Be 103
         $script:grid.Stacks.Count | Should -Be 105
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 42420
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 43260
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -450,6 +450,20 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         $staleZero.HasCrossPremisesArchive | Should -BeFalse
         $staleZero.AutoExpandingArchive | Should -BeFalse
         @($staleZero.MissingDataSources).Count | Should -Be 0
+        $script:grid.Shapes.ContainsKey('exArchiveReadFailedWeb') | Should -BeTrue
+        @($script:grid.Shapes['exArchiveReadFailedWeb']) | Should -Contain 'archiveReadFailed'
+        $failedArchiveRead = $script:grid.Traits['archiveReadFailed']
+        $failedArchiveRead.MailboxHasArchive | Should -BeExactly 'No'
+        $failedArchiveRead.HasArchiveMailbox | Should -BeFalse
+        $failedArchiveRead.ArchiveStatus | Should -BeExactly 'None'
+        $failedArchiveRead.HasCrossPremisesArchive | Should -BeFalse
+        @($failedArchiveRead.MissingDataSources) | Should -Contain 'ArchiveSize'
+        $failedArchiveRead.ContainsKey('ArchiveSizeMB') | Should -BeFalse
+        $script:grid.Shapes.ContainsKey('exCrossPremisesArchiveWeb') | Should -BeTrue
+        @($script:grid.Shapes['exCrossPremisesArchiveWeb']) | Should -Contain 'archiveCrossPremises'
+        $crossPremisesArchive = $script:grid.Traits['archiveCrossPremises']
+        $crossPremisesArchive.HasCrossPremisesArchive | Should -BeTrue
+        @($crossPremisesArchive.MissingDataSources) | Should -Contain 'ArchiveSize'
         foreach ($pair in @(
             @{ Shape = 'gMbxArchive0'; Trait = 'archiveMeasured0'; Mb = 0 },
             @{ Shape = 'gMbxArchiveBelow'; Trait = 'archiveMeasuredBelow'; Mb = 51199 },

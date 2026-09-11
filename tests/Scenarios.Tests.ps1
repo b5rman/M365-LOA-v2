@@ -3238,13 +3238,14 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline' {
         $rescueCtx.HasAnyActivity = $true
         $rescueCtx.UsesDesktop = $false; $rescueCtx.UsesWeb = $true; $rescueCtx.UsesMobile = $false
         $rescueCtx.TeamsUsesDesktop = $false; $rescueCtx.TeamsUsesWeb = $true
-        $rescueCtx.HasArchiveMailbox = $true; $rescueCtx.MailboxSizeMB = 5000; $rescueCtx.ODStorageMB = 200
+        $rescueCtx.HasArchiveMailbox = $true; $rescueCtx.ArchiveSizeMB = 100
+        $rescueCtx.MailboxSizeMB = 5000; $rescueCtx.ODStorageMB = 200
         $rescueCtx.M365App = [PSCustomObject]@{ 'User Principal Name' = $rescueCtx.UPN }
         $rescueCtx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $rescueCtx.UPN }
         $rescueResults = Invoke-Scenarios -Scenarios @($script:scenario080) -Context $rescueCtx -TenantContext $script:tenant
         $rescueRec = $rescueResults | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' }
         $rescueRec | Should -Not -BeNullOrEmpty
-        Assert-FullNameBeforeAbbreviation -Text $rescueRec.Text -FullName $f3Name -Abbreviation 'F3'
+        $rescueRec.Text | Should -Not -Match '\bF3\b' -Because 'the measured-native card no longer needs to discuss the expanded F3 alternative'
         $rescueRec.Tier | Should -Be 2
         $rescueRec.Confidence | Should -Be 'Medium'
         $rescueRec.Savings | Should -BeGreaterThan 0
@@ -3315,13 +3316,15 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline' {
         $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
         $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
         $ctx.HasArchiveMailbox = $true
+        $ctx.ArchiveSizeMB = 100
         $ctx.MailboxSizeMB = 20000  # below the 45000 rescue threshold
         $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $results = Invoke-Scenarios -Scenarios @($script:scenario080) -Context $ctx -TenantContext $script:tenant
         $rec = $results | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match 'verify current archive size is under 50 GB'
+        $rec.Text | Should -Match 'measured at 100 MB'
+        $rec.Text | Should -Match 'within the under-50-GB gate'
     }
 
     Context 'Deep-review DR-020e/bonus 4 -- alias-resolved premium-suite membership incl. Business Premium (Get-PremiumSuiteSet)' {
@@ -3386,14 +3389,11 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline' {
 }
 
 # ============================================================
-# PR-1 -- GUARD 1's archive wording: F3 "includes no archive natively" (not "zero archive
-# rights"), and the netting-negated FRONTLINE_BLOCKED arm names the Exchange Online
-# Archiving add-on as an alternative worth verifying. Microsoft Learn (EOA service
-# description) lists Microsoft 365 F3 and Exchange Online Kiosk among the plans EOA
-# attaches to as an add-on -- so F3 has no NATIVE archive, but one can be added. Wording
-# only: Savings/Tier/Confidence/Metadata are unchanged on every touched arm.
+# PR-1 -- GUARD 1's archive wording names the complete archive-safe target and its
+# required components. Missing catalogue rows remain distinguishable from authored zero,
+# and a non-positive or unpriced combination never renders a fabricated saving.
 # ============================================================
-Describe 'PR-1 -- 080 GUARD 1 archive wording: EOA add-on route named on the netting-negated arm' {
+Describe 'PR-1 -- 080 GUARD 1 archive wording identifies complete and unpriced EOA routes' {
     BeforeAll {
         $script:pr1s080 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
     }
@@ -3421,7 +3421,7 @@ Describe 'PR-1 -- 080 GUARD 1 archive wording: EOA add-on route named on the net
         return $ctx
     }
 
-    It 'T1: the compAddon-gt-0 netting-negated arm names the EOA add-on route with its price, Savings 0/Confidence Review/Tier 2 pinned' {
+    It 'T1: a fully priced archive-safe combination with no positive saving names its required components at Review/zero' {
         $prices = $script:minimalSkuData.MonthlyPrices
         $prices.ContainsKey('SPE_E3') | Should -BeTrue -Because 'a missing row would make this fixture vacuous'
         $saved = $prices['SPE_E3']
@@ -3434,22 +3434,16 @@ Describe 'PR-1 -- 080 GUARD 1 archive wording: EOA add-on route named on the net
         }
         $rec = @($results | Where-Object { $_.Tag -eq 'FRONTLINE_BLOCKED' })[0]
         $rec | Should -Not -BeNullOrEmpty
-        # Discriminating proof this is the compAddon-gt-0 arm specifically -- this exact
-        # clause is unique to it (the RESCUE arm's compliance note reads "Note: compliance
-        # add-ons (...) factored in", never "would also require compliance add-ons").
-        $rec.Text | Should -Match ([regex]::Escape('would also require compliance add-ons'))
-        $eoaPrice = Get-SkuMonthlyPrice 'EXCHANGEARCHIVE_ADDON'
-        $eoaPrice | Should -BeGreaterThan 0 -Because 'non-vacuity: the price parenthetical must have something real to render'
-        $rec.Text | Should -Match ([regex]::Escape('An alternative worth verifying:'))
-        $rec.Text | Should -Match ([regex]::Escape("the Exchange Online Archiving add-on ($([char]0x20AC)$($eoaPrice.ToString('N2'))/mo) can be added to it"))
-        $rec.Text | Should -Match ([regex]::Escape('not priced or netted into any figure here'))
+        $rec.Text | Should -Match ([regex]::Escape('would require Exchange Online Archiving and any required identity/security add-ons'))
+        $rec.Text | Should -Match ([regex]::Escape('no positive saving at current pricing'))
+        $rec.Text | Should -Not -Match 'Potential savings:'
         $rec.Savings | Should -Be 0
         $rec.Confidence | Should -Be 'Review'
         $rec.Tier | Should -Be 2
         $rec.Metadata.Count | Should -Be 0 -Because 'the wording-only arms stamp no Metadata -- an EOA-related Metadata write would be a behaviour change (review finding, PR #258)'
     }
 
-    It 'T2: with EXCHANGEARCHIVE_ADDON unpriced, the alternative sentence renders with no euro glyph' {
+    It 'T2: an unpriced EXCHANGEARCHIVE_ADDON row is named as missing without a fabricated zero price' {
         $prices = $script:minimalSkuData.MonthlyPrices
         $prices.ContainsKey('EXCHANGEARCHIVE_ADDON') | Should -BeTrue -Because 'a missing row would make this test vacuous'
         $savedEoa = $prices['EXCHANGEARCHIVE_ADDON']
@@ -3466,11 +3460,9 @@ Describe 'PR-1 -- 080 GUARD 1 archive wording: EOA add-on route named on the net
         }
         $rec = @($results | Where-Object { $_.Tag -eq 'FRONTLINE_BLOCKED' })[0]
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match ([regex]::Escape('would also require compliance add-ons'))
-        # No parenthetical at all -- "add-on" runs straight into "can be added" with a
-        # single space, exactly as it does when $eoaPriceClause080 is the empty string.
-        $rec.Text | Should -Match ([regex]::Escape('the Exchange Online Archiving add-on can be added to it'))
-        $rec.Text | Should -Not -Match ([regex]::Escape('add-on ('))
+        $rec.Text | Should -Match ([regex]::Escape('missing components: Exchange Online Archiving'))
+        $rec.Text | Should -Not -Match ([regex]::Escape("$([char]0x20AC)0.00"))
+        $rec.Text | Should -Not -Match 'Potential savings:'
         $rec.Metadata.Count | Should -Be 0 -Because 'the wording-only arms stamp no Metadata -- an EOA-related Metadata write would be a behaviour change (review finding, PR #258)'
     }
 
@@ -7739,7 +7731,8 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline extended' {
         $ctx.HasAnyActivity = $true
         $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
         $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
-        $ctx.HasArchiveMailbox = $true; $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
+        $ctx.HasArchiveMailbox = $true; $ctx.ArchiveSizeMB = 100
+        $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
         $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $results = Invoke-Scenarios -Scenarios @($script:scenario080ext) -Context $ctx -TenantContext $script:tenant
@@ -7754,7 +7747,8 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline extended' {
             $ctx.HasAnyActivity = $true
             $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
             $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
-            $ctx.HasArchiveMailbox = $true; $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
+            $ctx.HasArchiveMailbox = $true; $ctx.ArchiveSizeMB = 100
+            $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
             $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
             $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
             $ctx
@@ -7791,7 +7785,8 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline extended' {
         $ctx.HasAnyActivity = $true
         $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
         $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
-        $ctx.HasArchiveMailbox = $true; $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
+        $ctx.HasArchiveMailbox = $true; $ctx.ArchiveSizeMB = 100
+        $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
         $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $mixedTenant = New-TestTenantContext
@@ -7812,7 +7807,8 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline extended' {
         $ctx.HasAnyActivity = $true
         $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
         $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
-        $ctx.HasArchiveMailbox = $true; $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
+        $ctx.HasArchiveMailbox = $true; $ctx.ArchiveSizeMB = 100
+        $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
         $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $nullSeatTenant = New-TestTenantContext
@@ -7831,7 +7827,8 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline extended' {
             $ctx.HasAnyActivity = $true
             $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
             $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
-            $ctx.HasArchiveMailbox = $true; $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
+            $ctx.HasArchiveMailbox = $true; $ctx.ArchiveSizeMB = 100
+            $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
             $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
             $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
             $ctx
@@ -8092,7 +8089,8 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline extended' {
         $ctx.HasAnyActivity = $true
         $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
         $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
-        $ctx.HasArchiveMailbox = $true; $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
+        $ctx.HasArchiveMailbox = $true; $ctx.ArchiveSizeMB = 100
+        $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
         $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $ctx.CaPolicies = 'Require MFA'; $ctx.MdoCoverageNonBuiltIn = $false
@@ -8143,7 +8141,8 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline extended' {
         $ctx.HasAnyActivity = $true
         $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
         $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
-        $ctx.HasArchiveMailbox = $true; $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
+        $ctx.HasArchiveMailbox = $true; $ctx.ArchiveSizeMB = 100
+        $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
         $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $ctx.CaPolicies = 'Require MFA'; $ctx.MdoCoverageNonBuiltIn = $true
@@ -8164,7 +8163,8 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline extended' {
         $ctx.HasAnyActivity = $true
         $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
         $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
-        $ctx.HasArchiveMailbox = $true; $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
+        $ctx.HasArchiveMailbox = $true; $ctx.ArchiveSizeMB = 100
+        $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
         $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $ctx.CaPolicies = 'Require MFA'; $ctx.MdoCoverageNonBuiltIn = $true
@@ -8176,7 +8176,7 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline extended' {
         $cur = Get-SkuMonthlyPrice 'SPE_E3'; $rescue = Get-SkuMonthlyPrice 'STANDARDPACK'
         $comp = (Get-SkuMonthlyPrice 'AAD_PREMIUM') + (Get-SkuMonthlyPrice 'ATP_ENTERPRISE')
         $rec.Savings | Should -Be ([math]::Round(($cur - $rescue - $comp) * 12, 2))
-        $rec.Text | Should -Match 'compliance add-ons'
+        $rec.Text | Should -Match 'Required identity/security add-ons'
     }
 }
 
@@ -14452,7 +14452,8 @@ Describe 'Review 2026-07 -- 080/195 seat-cap gate, end-to-end from a real SKU in
         $ctx.HasAnyActivity = $true
         $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
         $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
-        $ctx.HasArchiveMailbox = $true; $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
+        $ctx.HasArchiveMailbox = $true; $ctx.ArchiveSizeMB = 100
+        $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
         $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
 
@@ -41788,6 +41789,7 @@ Describe 'Batch C2 -- BF-108 / BF-091: 080 targets follow the source Teams posit
         It 'Enterprise-family rescue: a no-Teams source is rescued onto Office 365 E1 (no Teams)' {
             $c = New-C2FrontlineCtx 'Microsoft_365_E5_(no_Teams)'
             $c.HasArchiveMailbox = $true
+            $c.ArchiveSizeMB = 100
             $res = Invoke-Scenarios -Scenarios @($script:c2s080) -Context $c -TenantContext $script:c2t080
             $rec = @($res | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' })[0]
             $rec | Should -Not -BeNullOrEmpty
@@ -41797,6 +41799,7 @@ Describe 'Batch C2 -- BF-108 / BF-091: 080 targets follow the source Teams posit
         It 'REGRESSION: a with-Teams source is still rescued onto Office 365 E1 with the unchanged figure' {
             $c = New-C2FrontlineCtx 'SPE_E5'
             $c.HasArchiveMailbox = $true
+            $c.ArchiveSizeMB = 100
             $res = Invoke-Scenarios -Scenarios @($script:c2s080) -Context $c -TenantContext $script:c2t080
             $rec = @($res | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' })[0]
             $rec | Should -Not -BeNullOrEmpty
@@ -41808,6 +41811,7 @@ Describe 'Batch C2 -- BF-108 / BF-091: 080 targets follow the source Teams posit
             $t.TenantFamily = 'Business'; $t.CombinedArbitrageSeats = 40
             $c = New-C2FrontlineCtx 'Microsoft_365_Business_Premium_(no_Teams)'
             $c.HasArchiveMailbox = $true
+            $c.ArchiveSizeMB = 100
             $res = Invoke-Scenarios -Scenarios @($script:c2s080) -Context $c -TenantContext $t
             $rec = @($res | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' })[0]
             $rec | Should -Not -BeNullOrEmpty
@@ -42526,7 +42530,7 @@ Describe 'BF-086 -- 205 Option-A pin (a determined on-premises mailbox still boo
         $rec.Text | Should -Match 'Savings: '
     }
 
-    It 'A cross-premises archive DOES zero it -- Exchange Kiosk has no archive at all' {
+    It 'A cross-premises archive stays Review/zero when a new Kiosk plus EOA bundle is non-positive' {
         $ctx = New-D1Kiosk205Ctx
         $ctx.MailboxLocation = 'OnPremises'
         $ctx.HasCrossPremisesArchive = $true
@@ -42547,7 +42551,7 @@ Describe 'BF-086 -- 205 Option-A pin (a determined on-premises mailbox still boo
         # wording cannot satisfy it by accident.
         $rec.Text | Should -Match 'licensed, cloud-resident Exchange Online archive is provisioned'
         $rec.Text | Should -Not -Match 'Archive status also could not be verified'
-        $rec.Text | Should -Match 'confirm that archive can be released before switching plans'
+        $rec.Text | Should -Match 'proposed target includes Exchange Online Archiving'
     }
 
     It 'The supplemental sentence names the action this card actually proposes' {
@@ -43032,7 +43036,8 @@ Describe 'BF-062 -- 080 and 081 honour the two-field archive check' {
         $rec = @($results | Where-Object { $_.Tag -in @('FRONTLINE_RESCUE', 'FRONTLINE_BLOCKED') })[0]
         $rec | Should -Not -BeNullOrEmpty -Because 'F3 Kiosk includes no archive natively, whichever field reported the archive'
         @($results | Where-Object { $_.Tag -eq 'FRONTLINE' }) | Should -BeNullOrEmpty
-        $rec.Text | Should -Match 'archive mailbox'
+        $rec.Text | Should -Match 'archive size could not be measured'
+        $rec.Text | Should -Match 'Exchange Online Archiving'
     }
 
     It 'NON-VACUITY CONTROL: with NO archive on either field the same seat still takes the plain F3 downgrade' {
@@ -43271,6 +43276,7 @@ Describe 'BF-102 / BF-119 -- unknown suite components fall back to the canonical
             $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
             $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
             $ctx.HasArchiveMailbox = $true
+            $ctx.ArchiveSizeMB = [decimal]100
             $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
             $ctx.CaPolicies = 'Require MFA'; $ctx.MdoCoverageNonBuiltIn = $true
             $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
@@ -43387,7 +43393,7 @@ Describe 'BF-102 / BF-119 -- unknown suite components fall back to the canonical
         $rec.Savings | Should -BeLessThan ([math]::Round(($cur - $rescue) * 12, 2)) `
             -Because 'the un-netted figure is exactly the overstatement this fix removes'
         ([math]::Round(($cur - $rescue) * 12, 2) - $rec.Savings) | Should -Be ([math]::Round($comp * 12, 2))
-        $rec.Text | Should -Match 'compliance add-ons'
+        $rec.Text | Should -Match 'identity/security add-ons'
     }
 
     It 'ORDERING: the held spelling still wins over its family when it HAS a row (never canonicalise first)' {
@@ -43597,7 +43603,7 @@ Describe 'BF-102 (a) -- unmeasured CA and MDO signals in 050 and 080' {
         $mdoRec | Should -Not -BeNullOrEmpty
         $mdo = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
         $mdoRec.Savings | Should -Be ([math]::Round($baseRec.Savings - ($mdo * 12), 2))
-        $mdoRec.Text | Should -Match 'netted out as a precaution rather than on confirmed coverage'
+        $mdoRec.Text | Should -Match 'target price includes MDO P1 as a precaution rather than on confirmed coverage'
     }
 }
 
@@ -44799,8 +44805,7 @@ Describe 'Wave 2 / BF-067 NO-OP EVIDENCE -- the dropped term against the REAL em
         $blocked | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the fixture must actually reach 080 GUARD 0'
         $blocked.Savings | Should -Be 0 -Because 'this is why a savings-aware defer over the tag could never fire'
         $blocked.Confidence | Should -Be 'Review'
-        # It names the suite it did NOT replace -- the card refuses the move.
-        (@($blocked.Metadata.FlaggedSkus) -join ',') | Should -Be 'SPE_E5'
+        $blocked.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'a Review/zero card retains the source and must not stamp a removal claim'
         $blocked.Text | Should -Match 'A Frontline downgrade is not a safe target here'
     }
 
@@ -51110,7 +51115,8 @@ Describe 'BF-167 -- 080-FrontlinePipeline rescue netting reads the entitlement, 
             $ctx.HasAnyActivity = $true
             $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
             $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
-            $ctx.HasArchiveMailbox = $true; $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
+            $ctx.HasArchiveMailbox = $true; $ctx.ArchiveSizeMB = 100
+            $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
             $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
             $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
             return (Set-CtxEffectiveFromRows -Ctx $ctx -DisabledPlans $DisabledPlans)
@@ -51155,7 +51161,7 @@ Describe 'BF-167 -- 080-FrontlinePipeline rescue netting reads the entitlement, 
         $ca = Get-SkuMonthlyPrice 'AAD_PREMIUM'; $mdo = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
         $expected = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK') - $ca - $mdo) * 12, 2)
         $rec.Savings | Should -Be $expected
-        $rec.Text | Should -Match 'compliance add-ons'
+        $rec.Text | Should -Match 'Required identity/security add-ons'
     }
 
     It 'RC4 PRESERVATION: an Office 365 E3 + EMS seat in CA scope still nets NO Entra ID P1 (its own row never carried it)' {
@@ -51170,7 +51176,7 @@ Describe 'BF-167 -- 080-FrontlinePipeline rescue netting reads the entitlement, 
         $rec.Tag | Should -Be 'FRONTLINE_RESCUE'
         $expected = [math]::Round(((Get-SkuMonthlyPrice 'ENTERPRISEPACK') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2)
         $rec.Savings | Should -Be $expected
-        $rec.Text | Should -Not -Match 'compliance add-ons'
+        $rec.Text | Should -Not -Match 'Required identity/security add-ons'
     }
 
     It 'RELEASE (disabled plan): an admin-DISABLED ATP_ENTERPRISE means the seat loses no MDO, so the rescue delta is not netted' {
@@ -51180,7 +51186,7 @@ Describe 'BF-167 -- 080-FrontlinePipeline rescue netting reads the entitlement, 
         $rec.Tag | Should -Be 'FRONTLINE_RESCUE'
         $expected = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2)
         $rec.Savings | Should -Be $expected
-        $rec.Text | Should -Not -Match 'compliance add-ons'
+        $rec.Text | Should -Not -Match 'Required identity/security add-ons'
     }
 
     It 'RELEASE (CA survivor): a co-held EMS keeps Entra ID P1 after the E3 -> E1 rescue, so the CA leg is not netted' {
@@ -51190,7 +51196,7 @@ Describe 'BF-167 -- 080-FrontlinePipeline rescue netting reads the entitlement, 
         $rec.Tag | Should -Be 'FRONTLINE_RESCUE'
         $expected = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2)
         $rec.Savings | Should -Be $expected
-        $rec.Text | Should -Not -Match 'compliance add-ons'
+        $rec.Text | Should -Not -Match 'Required identity/security add-ons'
     }
 
     It 'RELEASE (MDO survivor): a co-held standalone MDO P1 keeps the protection after the rescue' {
@@ -51200,7 +51206,7 @@ Describe 'BF-167 -- 080-FrontlinePipeline rescue netting reads the entitlement, 
         $rec.Tag | Should -Be 'FRONTLINE_RESCUE'
         $expected = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2)
         $rec.Savings | Should -Be $expected
-        $rec.Text | Should -Not -Match 'compliance add-ons'
+        $rec.Text | Should -Not -Match 'Required identity/security add-ons'
     }
 
     It 'CLAIMED SURVIVOR (verify-agent HIGH): the same standalone MDO P1 booked by 070 as redundant is NOT a survivor -- the netting stays, chained' {
@@ -51220,6 +51226,7 @@ Describe 'BF-167 -- 080-FrontlinePipeline rescue netting reads the entitlement, 
         $rec.Tag | Should -Be 'FRONTLINE_RESCUE'
         $netted = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK') - (Get-SkuMonthlyPrice 'ATP_ENTERPRISE')) * 12, 2)
         $rec.Savings | Should -Be $netted -Because 'the MDO netting must stay while 070 books the standalone for removal'
+        $rec.Text | Should -Match 'Required identity/security add-ons' -Because 'the positive counterpart must disclose the cost retained in the target comparison'
     }
 
     It 'SCOPE PIN: $rescueBundleKnown stays ROW-ONLY -- disabling every bundled plan does not make the bundle unknowable' {
@@ -53027,7 +53034,8 @@ Describe 'cubic PR #190 -- 080 GUARD 1 archive rescue is Cloud PC dependency-awa
             $ctx.HasAnyActivity = $true
             $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
             $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
-            $ctx.HasArchiveMailbox = $true; $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
+            $ctx.HasArchiveMailbox = $true; $ctx.ArchiveSizeMB = 100
+            $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
             $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
             $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
             return (Set-CtxEffectiveFromRows -Ctx $ctx)
@@ -67892,7 +67900,7 @@ Describe 'Run 20260903_100239 B1 -- 080 FRONTLINE_RESCUE: a Business-family sour
             $c.HasAnyActivity = $true
             $c.UsesDesktop = $false; $c.UsesWeb = $true; $c.UsesMobile = $false
             $c.TeamsUsesDesktop = $false; $c.TeamsUsesWeb = $true
-            $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active'
+            $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active'; $c.ArchiveSizeMB = 100
             $c.MailboxSizeMB = $Mb; $c.ODStorageMB = 200
             $c.MailboxType = 'UserMailbox'; $c.MailboxLocation = 'Cloud'
             $c.EmailTotal = 30; $c.ODTotal = 5; $c.SPTotal = 5
@@ -67917,13 +67925,12 @@ Describe 'Run 20260903_100239 B1 -- 080 FRONTLINE_RESCUE: a Business-family sour
         # Enterprise-source controls below must stay byte-identical to it). Every figure is
         # derived from the live price list and quota table, never typed.
         function script:Get-B1ExpectedRescueText {
-            param([string]$Src, [string]$Tgt, [string]$F3 = 'SPE_F1', [double]$Mb = 500)
+            param([string]$Src, [string]$Tgt)
             $srcName = Resolve-SkuFriendlyName $Src; $srcPrice = Get-SkuMonthlyPrice $Src
             $tgtName = Resolve-SkuFriendlyName $Tgt; $tgtPrice = Get-SkuMonthlyPrice $Tgt
-            $f3Name = Resolve-SkuFriendlyName $F3
             $quota = Get-MailboxQuotaGB -SkuData $script:minimalSkuData -Skus @($Tgt)
             $net = [math]::Round(($srcPrice - $tgtPrice) * 12, 2)
-            return "Has $srcName ($([char]0x20AC)$($srcPrice.ToString('N2'))/mo) but only uses web/mobile apps. User has an active archive mailbox ($Mb MB primary) so $f3Name is not suitable, but $tgtName ($([char]0x20AC)$($tgtPrice.ToString('N2'))/mo) supports ${quota} GB mailbox + 50 GB archive. A downgrade may be worth considering. Potential savings: $([char]0x20AC)$([math]::Round($srcPrice - $tgtPrice, 2).ToString('N2'))/mo ($([char]0x20AC)$($net.ToString('N2'))/yr). Note: verify current archive size is under 50 GB before downgrading -- archive size isn't available in the collected usage reports."
+            return "Has $srcName ($([char]0x20AC)$($srcPrice.ToString('N2'))/mo) but only uses web/mobile apps. $tgtName supports ${quota} GB mailbox + 50 GB archive, and the active archive is measured at 100 MB, which is within the under-50-GB gate. The complete target costs $([char]0x20AC)$($tgtPrice.ToString('N2'))/mo. A downgrade may be worth considering. Potential savings: $([char]0x20AC)$([math]::Round($srcPrice - $tgtPrice, 2).ToString('N2'))/mo ($([char]0x20AC)$($net.ToString('N2'))/yr)."
         }
         function script:Get-B1Rescue {
             param($Ctx, $Tenant)
@@ -67971,14 +67978,14 @@ Describe 'Run 20260903_100239 B1 -- 080 FRONTLINE_RESCUE: a Business-family sour
             $rec.Savings | Should -Be $basicRoute
             $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'O365_BUSINESS_ESSENTIALS')))
             $rec.Text | Should -Not -Match ([regex]::Escape((Resolve-SkuFriendlyName 'STANDARDPACK')))
-            $rec.Text | Should -Match ([regex]::Escape("compliance add-ons ($([char]0x20AC)$($netting.ToString('N2'))/mo)"))
+            $rec.Text | Should -Match ([regex]::Escape('Required identity/security add-ons are included in the target price'))
         }
     }
 
     It 'the no-Teams Business Premium spellings take the no-Teams Business Basic (the canonical hop, variant-aware target)' {
         foreach ($src in @('Microsoft_365_Business_Premium_(no_Teams)', 'Office_365_w/o_Teams_Bundle_Business_Premium')) {
             $rec = Get-B1Rescue (New-B1RescueCtx @($src)) (New-B1Tenant 'Mixed' 263)
-            $rec.Text | Should -BeExactly (Get-B1ExpectedRescueText -Src $src -Tgt 'Microsoft_365_Business_Basic_EEA_(no_Teams)' -F3 'Microsoft_365_F3_EEA_(no_Teams)')
+            $rec.Text | Should -BeExactly (Get-B1ExpectedRescueText -Src $src -Tgt 'Microsoft_365_Business_Basic_EEA_(no_Teams)')
             $rec.Text | Should -Not -Match 'Office 365 E1'
             $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice $src) - (Get-SkuMonthlyPrice 'Microsoft_365_Business_Basic_EEA_(no_Teams)')) * 12, 2))
         }

@@ -387,7 +387,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 42,420 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 43,260 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
@@ -488,6 +488,15 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
   archive provider is verified, the affected assessment keeps the current licensing at Review
   confidence and books no saving. The separate 45 GB primary-mailbox gate, hold and
   auto-expansion routes remain unchanged.
+- Frontline and Exchange Kiosk assessments preserve archive capacity when a trusted archive
+  reading is present, including a measured 0 MB archive. Native 50 GB archive capacity is
+  used only below 50 GB; larger, auto-expanding, cross-premises, or unmeasured archives require
+  a proven retained or fully priced Exchange Online Archiving component. Missing required
+  prices produce a zero-savings Review that names every missing component. Positive E1 or
+  Business Basic archive rescues also disclose when Office remains activated on multiple
+  Windows/Mac devices for review before changing licences. A
+  completed archive-absence result labels the bare Kiosk target as excluding the Archiving
+  add-on.
 - **An empty archive can make its Archiving add-on removable.** A measured 0 MB archive
   supports reclaiming the modern Archiving add-on only when an enabled native archive
   entitlement remains after earlier recommendations. A completed, explicit absence can still

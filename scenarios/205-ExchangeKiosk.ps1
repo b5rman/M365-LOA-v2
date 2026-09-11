@@ -19,10 +19,17 @@
         # right shape -- Kiosk's 2 GB cap and no-Outlook-desktop posture would block
         # legitimate admin operations. Suppress.
         if ($ctx.IsAdmin) { return $null }
-        # Exchange Kiosk (EXCHANGEDESKLESS) does not include in-place archive.
-        # Recommending Plan 1 -> Kiosk for users with an active archive would
-        # silently disable the archive on conversion -- data-loss risk.
-        if ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active') { return $null }
+        # A trusted archive-size reading is direct provisioning evidence, including zero.
+        # Bare Kiosk has no archive, so an archive-bearing seat can reach it only together
+        # with Exchange Online Archiving. Presence flags remain independent evidence when
+        # the retained per-mailbox size could not be measured.
+        $archiveReading205 = Get-ArchiveSizeReading -Ctx $ctx
+        $archiveProvisioned205 = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active' -or
+            $ctx.HasCrossPremisesArchive -or $ctx.AutoExpandingArchive -or $archiveReading205.Measured)
+        $archiveMissingSources205 = @($ctx.PSObject.Properties['MissingDataSources'].Value)
+        $archiveStateUnresolved205 = ($archiveReading205.Malformed -or
+            ($archiveReading205.Unmeasured -and $archiveMissingSources205 -contains 'ArchiveSize'))
+        $archiveProtectionRequired205 = ($archiveProvisioned205 -or $archiveStateUnresolved205)
 
         # GUEST_REVIEW (2026-09-03 same-seat sweep, fix round): 125-GuestReview books the
         # guest's residual whole stack and runs at Priority 125, BEFORE this scenario, so
@@ -49,6 +56,16 @@
         # the helper checks both 070 tags the same way, so this is a behaviour-preserving
         # consolidation onto the single source of truth.
         if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE','DUPLICATE_REVIEW') -Sku 'EXCHANGESTANDARD') { return $null }
+
+        # 130 publishes the complete source stack it removes when its legacy-protocol route
+        # books money. That route and this Kiosk swap are alternative targets for the same
+        # Plan 1; the add-on it removes also cannot be described here as retained coverage.
+        if ($archiveProtectionRequired205 -and $priorResults.ContainsKey('LEGACY_SERVICE')) {
+            foreach ($legacyRec205 in @($priorResults['LEGACY_SERVICE'] | Where-Object { $_.Savings -gt 0 })) {
+                if ($legacyRec205.Metadata -and $legacyRec205.Metadata.ContainsKey('WholeStackRemovedSkus') -and
+                    ([string[]]$legacyRec205.Metadata['WholeStackRemovedSkus']) -contains 'EXCHANGESTANDARD') { return $null }
+            }
+        }
 
         # A Kiosk downgrade is for a mailbox whose owner reads mail in the BROWSER. A
         # mailbox with no measured email at all is not "OWA-only usage", it is no usage --
@@ -91,12 +108,37 @@
         # an absent Kiosk row cannot support a monetary downgrade claim.
         $exoKioskPriceKnown = $tenant -and $tenant.SkuData -and $tenant.SkuData.MonthlyPrices -and
             $tenant.SkuData.MonthlyPrices.ContainsKey('EXCHANGEDESKLESS')
+        $kioskTargetEligible205 = $tenant -and $tenant.SkuData -and
+            (Test-SkuInCatalogue -Sku 'EXCHANGEDESKLESS' -SkuData $tenant.SkuData) -and
+            (Get-SkuMailboxGrant -Sku 'EXCHANGEDESKLESS' -SkuData $tenant.SkuData) -eq 'Yes'
+
+        # The caller owns source removal. Only a modern EOA row that survives every earlier
+        # positive claim is offered to the shared enabled-entitlement reader; raw effective
+        # membership and a legacy EXCHANGEARCHIVE assignment are not proof.
+        $priorClaimed205 = Get-PriorClaimedSkus -PriorResults $priorResults
+        $retainedEoaSkus205 = @($ctx.SkuList | Where-Object {
+            $_ -ieq 'EXCHANGEARCHIVE_ADDON' -and $_ -notin $priorClaimed205
+        })
+        $retainedEoa205 = $false
+        if ($retainedEoaSkus205.Count -gt 0) {
+            $retainedArchive205 = Get-RetainedArchiveEntitlement -Ctx $ctx -Tenant $tenant -RetainedSkus $retainedEoaSkus205
+            $retainedEoa205 = $retainedArchive205.HasModernEoa
+        }
+        $eoaPriceKnown205 = $tenant -and $tenant.SkuData -and $tenant.SkuData.MonthlyPrices -and
+            $tenant.SkuData.MonthlyPrices.ContainsKey('EXCHANGEARCHIVE_ADDON')
+        $eoaPrice205 = if ($eoaPriceKnown205) { Get-SkuMonthlyPrice 'EXCHANGEARCHIVE_ADDON' } else { [decimal]0 }
+        $purchaseEoa205 = ($archiveProtectionRequired205 -and -not $retainedEoa205)
+        $targetPriceKnown205 = ($exoKioskPriceKnown -and $kioskTargetEligible205 -and
+            (-not $purchaseEoa205 -or $eoaPriceKnown205))
+        $targetPrice205 = [math]::Round($exoKioskPrice + $(if ($purchaseEoa205) { $eoaPrice205 } else { 0 }), 2)
         if ($exoP1PriceKnown -and $exoP1Price -le 0) { return $null }
-        $savings = [math]::Round($exoP1Price - $exoKioskPrice, 2)
+        $savings = [math]::Round($exoP1Price - $targetPrice205, 2)
         # A non-positive known delta is not an opportunity. When either price is absent,
         # the computed delta is incomplete and must reach the Review arm below instead of
         # using the getter's zero fallback as evidence to suppress it.
-        if ($exoP1PriceKnown -and $exoKioskPriceKnown -and $savings -le 0) { return $null }
+        # An archive-bearing seat is retained as a Review/zero observation because its
+        # complete Kiosk+EOA alternative is relevant even when current pricing is not lower.
+        if (-not $archiveProtectionRequired205 -and $exoP1PriceKnown -and $targetPriceKnown205 -and $savings -le 0) { return $null }
 
         $annSavings = [math]::Round($savings * 12, 2)
         $storageDisplay = if ($ctx.MailboxSizeMB -ge 1024) { "$([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB" } elseif ($ctx.MailboxSizeMB -gt 0) { "$([math]::Round($ctx.MailboxSizeMB, 1)) MB" } else { "0 MB" }
@@ -156,37 +198,74 @@
         # this scenario booked the full Kiosk delta anyway, demoting Confidence only.
         #
         # The discriminator is 025-NonHumanPremium:112-127 (BF-014, PR #144), which states the
-        # rule explicitly: ZERO the figure when the proposed TARGET has no hold/archive rights,
-        # and keep the savings with a Confidence demotion only when the target preserves them
-        # (025's own target, Exchange Online Plan 2, is the SKU 010/020 name as hold-preserving).
-        # This scenario's target is Exchange Online Kiosk, which by :12-14 and :22-24 above
-        # supports NEITHER. 205 was simply not in PR #144's eight-file scope, so it was never
-        # re-examined under the rule -- a gap, not a reversal. 130-LegacyServiceAccount, the
-        # scenario that COPIED 205's three guards, already implements this (130:155 gates its
-        # Kiosk option on $exoDataVerified130, 130:194-196 zeroes).
+        # rule explicitly: ZERO the figure when the complete proposed target has no hold/archive
+        # rights, and keep the savings with a Confidence demotion only when the target preserves
+        # them (025's own target, Exchange Online Plan 2, is the SKU 010/020 name as
+        # hold-preserving). A bare Exchange Kiosk target has no archive entitlement; the archive
+        # branches below therefore require a verified retained EOA or price a new EOA as part of
+        # the target. 205 was not in PR #144's eight-file scope, so it had not applied that same
+        # complete-target rule.
         #
         # PR #131's Option A is not at risk: Get-HoldDisclosure's no-cloud-mailbox suppression
         # leg returns Demote = $false, so a determined on-premises account books its savings
-        # here by construction. Its HasCrossPremisesArchive leg returns $true and SHOULD zero:
-        # Kiosk has no archive at all.
+        # here by construction. Its HasCrossPremisesArchive leg requires the same complete
+        # archive-safe target as every other provisioned archive.
         $rec = [Recommendation]::new()
-        if (-not $exoP1PriceKnown -or -not $exoKioskPriceKnown) {
-            $clientContext205 = if ($emailAppMeasured) {
-                "uses OWA only, $storageDisplay storage (< 2 GB)$emailVolume, web-only access -- no Outlook desktop client observed in the report period."
+        $archiveDetail205 = if ($archiveProvisioned205) {
+            if ($archiveReading205.Measured) {
+                "The archive is provisioned and measured at $($archiveReading205.Mb) MB."
             } else {
-                "has $storageDisplay storage (< 2 GB)$emailVolume. Desktop/mobile client usage could not be measured this run (the email app usage report was unavailable) -- verify no Outlook desktop or mobile client is in use before downgrading."
+                'The archive is provisioned, but its size could not be measured this run.'
             }
-            $missingPriceSentence205 = if (-not $exoP1PriceKnown -and -not $exoKioskPriceKnown) {
-                'Prices for the held Exchange Plan 1 and the Exchange Kiosk target are not in the current price list.'
-            } elseif (-not $exoP1PriceKnown) {
-                'The held Exchange Plan 1 price is not in the current price list.'
+        } elseif ($archiveStateUnresolved205) {
+            'Archive presence and size could not be measured this run.'
+        } else { '' }
+        $archiveTarget205 = if ($archiveProtectionRequired205) {
+            if ($retainedEoa205) {
+                'Exchange Kiosk'
             } else {
-                'The Exchange Kiosk target price is not in the current price list.'
+                "Exchange Kiosk paired with Exchange Online Archiving"
             }
-            $rec.Text = "Has Exchange Plan 1 and $clientContext205 Exchange Kiosk may be a suitable downgrade target. $missingPriceSentence205 A savings figure cannot be calculated; review the missing price information and confirm hold/archive requirements before quantifying this opportunity.$kioskCompNote"
+        } else { 'Exchange Kiosk without the Exchange Online Archiving add-on' }
+        $retainedEoaCostDisclosure205 = if ($archiveProtectionRequired205 -and $retainedEoa205) {
+            if ($eoaPriceKnown205) {
+                " The retained Exchange Online Archiving add-on remains separately licensed at $([char]0x20AC)$($eoaPrice205.ToString('N2'))/mo."
+            } else {
+                ' The retained Exchange Online Archiving add-on remains separately licensed; its price is unavailable.'
+            }
+        } else { '' }
+        $clientContext205 = if ($emailAppMeasured) {
+            "uses OWA only, $storageDisplay storage (< 2 GB)$emailVolume, web-only access -- no Outlook desktop client observed in the report period."
+        } else {
+            "has $storageDisplay storage (< 2 GB)$emailVolume. Desktop/mobile client usage could not be measured this run (the email app usage report was unavailable) -- verify no Outlook desktop or mobile client is in use before downgrading."
+        }
+
+        if (-not $exoP1PriceKnown -or -not $targetPriceKnown205) {
+            $missingPriceSentence205 = if (-not $kioskTargetEligible205) {
+                'The current catalogue does not establish Exchange Kiosk as an eligible mailbox target.'
+            } else {
+                $missingPriceParts205 = @()
+                if (-not $exoP1PriceKnown) { $missingPriceParts205 += 'held Exchange Plan 1' }
+                if (-not $exoKioskPriceKnown) { $missingPriceParts205 += 'Exchange Kiosk target' }
+                if ($purchaseEoa205 -and -not $eoaPriceKnown205) { $missingPriceParts205 += 'required Exchange Online Archiving' }
+                if ($missingPriceParts205.Count -eq 1) {
+                    "The $($missingPriceParts205[0]) price is not in the current price list."
+                } elseif ($missingPriceParts205.Count -eq 2) {
+                    "Prices for the $($missingPriceParts205[0]) and the $($missingPriceParts205[1]) are not in the current price list."
+                } else {
+                    $missingPriceList205 = ($missingPriceParts205[0..($missingPriceParts205.Count - 2)] -join ', ') + ', and ' + $missingPriceParts205[-1]
+                    "Missing prices: $missingPriceList205."
+                }
+            }
+            $rec.Text = "Has Exchange Plan 1 and $clientContext205 $archiveDetail205 $archiveTarget205 may be a suitable downgrade target. $missingPriceSentence205$retainedEoaCostDisclosure205 A savings figure cannot be calculated; review the missing price information and confirm hold/archive requirements before quantifying this opportunity.$kioskCompNote"
+            $rec.Savings = 0; $rec.Confidence = 'Review'
+        } elseif ($archiveProtectionRequired205 -and $savings -le 0) {
+            $targetPriceScope205 = if ($archiveProtectionRequired205 -and $retainedEoa205) { 'as the replacement license' } else { 'as a complete archive-safe target' }
+            $rec.Text = "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo) and $clientContext205 $archiveDetail205 $archiveTarget205 costs $([char]0x20AC)$($targetPrice205.ToString('N2'))/mo $targetPriceScope205.$retainedEoaCostDisclosure205 That combination produces no positive saving at current pricing, so no change is proposed.$kioskCompNote"
             $rec.Savings = 0; $rec.Confidence = 'Review'
         } elseif ($emailAppMeasured -and -not $hold205.Demote) {
-            $rec.Text = "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo) but uses OWA only, $storageDisplay storage (< 2 GB)$emailVolume, web-only access -- no Outlook desktop client observed in the report period. Exchange Kiosk ($([char]0x20AC)$($exoKioskPrice.ToString('N2'))/mo) may be a better fit. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$kioskCompNote"
+            $retainedPriceScope205 = if ($archiveProtectionRequired205 -and $retainedEoa205) { ' as the replacement license' } else { '' }
+            $rec.Text = "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo) but uses OWA only, $storageDisplay storage (< 2 GB)$emailVolume, web-only access -- no Outlook desktop client observed in the report period. $archiveDetail205 $archiveTarget205 costs $([char]0x20AC)$($targetPrice205.ToString('N2'))/mo$retainedPriceScope205 and may be a better fit.$retainedEoaCostDisclosure205 Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$kioskCompNote"
             $rec.Savings = $annSavings
             $rec.Confidence = 'Medium'
         } elseif ($emailAppMeasured) {
@@ -196,11 +275,13 @@
             # would free approximately' phrasing this borrows: the euro figure stays visible in
             # prose as a conditional, out of the savings column. $hold205.Suffix below names
             # what could not be confirmed.
-            $rec.Text = "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo) but uses OWA only, $storageDisplay storage (< 2 GB)$emailVolume, web-only access -- no Outlook desktop client observed in the report period. If hold and archive state are clear, Exchange Kiosk ($([char]0x20AC)$($exoKioskPrice.ToString('N2'))/mo) would free approximately $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$kioskCompNote"
+            $retainedPriceScope205 = if ($archiveProtectionRequired205 -and $retainedEoa205) { ' as the replacement license' } else { '' }
+            $rec.Text = "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo) but uses OWA only, $storageDisplay storage (< 2 GB)$emailVolume, web-only access -- no Outlook desktop client observed in the report period. $archiveDetail205 If hold state is clear, $archiveTarget205 at $([char]0x20AC)$($targetPrice205.ToString('N2'))/mo$retainedPriceScope205 would free approximately $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$retainedEoaCostDisclosure205$kioskCompNote"
             $rec.Savings = 0
             $rec.Confidence = 'Review'
         } else {
-            $rec.Text = "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo), $storageDisplay storage (< 2 GB)$emailVolume. Desktop/mobile client usage could not be measured this run (the email app usage report was unavailable) -- verify no Outlook desktop or mobile client is in use before downgrading. If confirmed OWA-only, Exchange Kiosk ($([char]0x20AC)$($exoKioskPrice.ToString('N2'))/mo) would free approximately $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$kioskCompNote"
+            $retainedPriceScope205 = if ($archiveProtectionRequired205 -and $retainedEoa205) { ' as the replacement license' } else { '' }
+            $rec.Text = "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo), $storageDisplay storage (< 2 GB)$emailVolume. Desktop/mobile client usage could not be measured this run (the email app usage report was unavailable) -- verify no Outlook desktop or mobile client is in use before downgrading. $archiveDetail205 If confirmed OWA-only, $archiveTarget205 at $([char]0x20AC)$($targetPrice205.ToString('N2'))/mo$retainedPriceScope205 would free approximately $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$retainedEoaCostDisclosure205$kioskCompNote"
             $rec.Savings = 0
             $rec.Confidence = 'Review'
         }
@@ -224,10 +305,10 @@
         # wording: an account whose primary mailbox is not in Exchange Online but which holds
         # a cloud archive gets a suffix that already NAMES the archive, so the unverified
         # wording would contradict it. Every other demoting path genuinely could not read it.
-        $archiveSuppl205 = if ($ctx.HasCrossPremisesArchive -and (Test-NoCloudMailbox -Ctx $ctx)) {
-            " Exchange Online Kiosk supports neither holds nor archives, so confirm that archive can be released before switching plans."
+        $archiveSuppl205 = if ($archiveProtectionRequired205) {
+            " The proposed target includes Exchange Online Archiving, but confirm the mailbox hold state before switching plans."
         } else {
-            " Archive status also could not be verified this run. The action considered here is a plan downgrade rather than a license removal, but Exchange Online Kiosk supports neither holds nor archives, so confirm both before switching plans."
+            " Archive status also could not be verified this run. The action considered here is a plan downgrade rather than a license removal, but Exchange Online Kiosk without the Archiving add-on supports neither holds nor archives, so confirm both before switching plans."
         }
         if ($hold205.Demote) {
             $rec.Text += "$($hold205.Suffix)$archiveSuppl205"
@@ -241,7 +322,14 @@
         # SKU instead of the bare EXO_KIOSK tag, which on a seat also holding a standalone
         # Plan 2 could not tell this claim apart from a claim on the other licence. Stamp only
         # when this card books a positive amount; a zero Review claims no source SKU.
-        if ($rec.Savings -gt 0) { $rec.Metadata.FlaggedSkus = [string[]]@('EXCHANGESTANDARD') }
+        if ($rec.Savings -gt 0) {
+            $rec.Metadata.FlaggedSkus = [string[]]@('EXCHANGESTANDARD')
+            $rec.Metadata.ExchangeTargetSkus = [string[]]@('EXCHANGEDESKLESS')
+            if ($archiveProtectionRequired205) {
+                $rec.Metadata.RequiredArchiveSkus = [string[]]@('EXCHANGEARCHIVE_ADDON')
+                $rec.Metadata.ArchiveCapacityBasis = if ($retainedEoa205) { 'RetainedModernEoa' } else { 'PurchasedModernEoa' }
+            }
+        }
         return $rec
     }
 }

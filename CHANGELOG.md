@@ -25,6 +25,11 @@ Pester test count the change was gated on. The current release is summarised in
   verified, the affected assessment keeps the current stack at Review confidence with no
   booked saving. Legacy-service advice retains its existing Plan 2 route for holds,
   auto-expansion, large primary mailboxes, and measured archives that need expanded rights.
+- **Frontline and Exchange Kiosk targets now retain enough archive capacity.** A trusted
+  archive reading remains usable when a later collection step fails, and measured 0 MB still
+  means a provisioned archive. Native 50 GB capacity is accepted only below 50 GB; larger,
+  auto-expanding, cross-premises, or unmeasured archives require a proven retained or fully
+  priced Archiving component. A zero-savings Review names every missing required price.
 - **An empty archive can make its Archiving add-on removable.** A measured 0 MB archive
   supports reclaiming the modern Archiving add-on only when an enabled native archive
   entitlement remains after earlier recommendations. A completed, explicit absence can still
