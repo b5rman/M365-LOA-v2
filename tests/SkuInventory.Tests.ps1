@@ -465,6 +465,28 @@ Describe 'Archive used-size parsing and bounded evidence collection' {
             $result.ArchiveSizeLoaded | Should -BeTrue
         }
 
+        It 'keeps INFO progress on cadence after the console sink fails' {
+            $archive = @{}; $known = @{}
+            foreach ($i in 1..21) {
+                $upn = ('{0:d2}@example.com' -f $i)
+                $archive[$upn] = 'Active'; $known[$upn] = $false
+            }
+            Mock Write-Host {
+                param($Object, $ForegroundColor)
+                if ($Object -match 'Archive size progress:') { throw 'console sink unavailable' }
+            }
+
+            $result = Invoke-TestArchiveSizeCollection -ArchiveStatus $archive -AutoExpandingKnown $known
+
+            Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { $Object -match 'Archive size progress:' }
+            Should -Invoke Write-Log -Times 4 -Exactly -ParameterFilter { $Level -eq 'INFO' -and $Message -match 'Archive size progress:' }
+            Should -Invoke Get-EXOMailboxStatistics -Times 21 -Exactly -ParameterFilter { $Archive }
+            $result.LkpArchiveSizeMB.Count | Should -Be 21
+            $result.LkpArchiveSizeMB['01@example.com'] | Should -Be ([decimal]1)
+            $result.ArchiveSizeLoaded | Should -BeTrue
+            $result.ArchiveSizeUnreadCount | Should -Be 0
+        }
+
         It 'publishes explicit false, excludes true, and leaves missing ordinary provenance unread without a statistics request' {
             $result = Invoke-TestArchiveSizeCollection `
                 -ArchiveStatus @{ 'false@example.com' = 'Active'; 'true@example.com' = 'Active'; 'unknown@example.com' = 'Active' } `
