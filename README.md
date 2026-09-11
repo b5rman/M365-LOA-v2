@@ -515,7 +515,8 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
 - Archive-capacity messages close to the strict 50 GB gate now say whether the measured
   archive is below or above it, so rounded display values cannot contradict the assessment.
   A tiny positive reading remains distinct from a measured zero; the CSV retains the exact
-  MB value for review.
+  MB value for review. The mailbox figures on the same cards follow the same rule, so a
+  size that rounds up to the 45 GB or 50 GB limit is no longer printed as that limit.
 - Frontline and Exchange Kiosk assessments preserve archive capacity when a trusted archive
   reading is present, including a measured 0 MB archive. Native 50 GB archive capacity is
   used only below 50 GB; larger, auto-expanding, cross-premises, or unmeasured archives require

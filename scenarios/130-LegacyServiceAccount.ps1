@@ -226,7 +226,12 @@
             }
             if ($plan1TooSmall) {
                 $sizeVerb = if ($mbSize -ge 51200) { "exceeds" } else { "approaches" }
-                [void]$blockers.Add("the mailbox ($([math]::Round($mbSize / 1024, 1)) GB) $sizeVerb Exchange Plan 1's 50 GB quota")
+                # Both sides of the split round to 50.0 GB near the boundary, so the figure
+                # would read as the quota itself whichever verb is chosen. Name the side.
+                $mbSizeDisplay130 = if ([math]::Round($mbSize / 1024, 1) -eq 50) {
+                    if ($mbSize -ge 51200) { 'above 51200 MB' } else { 'below 51200 MB' }
+                } else { "$([math]::Round($mbSize / 1024, 1)) GB" }
+                [void]$blockers.Add("the mailbox ($mbSizeDisplay130) $sizeVerb Exchange Plan 1's 50 GB quota")
             }
             $targetPrice = Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE'
             $targetPriceKnown = $tenant -and $tenant.SkuData -and $tenant.SkuData.MonthlyPrices -and

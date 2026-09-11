@@ -99,7 +99,14 @@
                 # stamping a claim. Missing prices continue into the zero-savings Review arm.
                 if ($exo2PriceKnown -and $exo1PriceKnown -and $exoSavings -le 0) { return $null }
                 $exoAnnualSavings = [math]::Round($exoSavings * 12, 2)
-                $mbDisplay = if ($mbSizeMB -ge 1024) { "$([math]::Round($mbSizeMB / 1024, 1)) GB" } else { "$([math]::Round($mbSizeMB, 0)) MB" }
+                # This branch is inside the `$mbSizeMB -lt 46080` gate, so a GB rounding that
+                # reaches 45 can only mean the display climbed to the limit the sentence says
+                # the mailbox is under. Name the side of the gate instead of a figure that
+                # reads as the limit itself.
+                $mbDisplay = if ($mbSizeMB -ge 1024) {
+                    $mbGb120 = [math]::Round($mbSizeMB / 1024, 1)
+                    if ($mbGb120 -ge 45) { 'below 46080 MB' } else { "$mbGb120 GB" }
+                } else { "$([math]::Round($mbSizeMB, 0)) MB" }
                 $emailNote = "$(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails') in the report period ($($ctx.EmailIntensity) intensity)"
                 # RC2 (finding #43): IsLitigationHold/AutoExpandingArchive are EXO-sourced --
                 # SkuInventory.psm1 populates them only inside "if ($exoConnected)", so on a
