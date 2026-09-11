@@ -485,11 +485,12 @@ function Invoke-LoaArchiveSizeCollection {
         # Complete contract bookkeeping before presentation. Progress/log sinks are not
         # evidence sources and must never discard readings already retained in $sizes.
         $result.ArchiveSizeUnreadCount = $selectedCount - $sizes.Count
-        if ($progressAvailable) {
-            [void](Invoke-LoaArchivePresentation {
-                Write-Progress -Activity 'Collecting archive mailbox sizes' -Completed
-            })
-        }
+        # -Completed is the TEARDOWN, not another status render: it is the only call that
+        # clears the bar, so it must not be gated on the in-loop render flag. A bar that
+        # rendered and then hit one transient failure would otherwise be stranded on screen.
+        [void](Invoke-LoaArchivePresentation {
+            Write-Progress -Activity 'Collecting archive mailbox sizes' -Completed
+        })
         if ($failed -gt 0) {
             if ($breakerTripped) {
                 [void](Invoke-LoaArchivePresentation {

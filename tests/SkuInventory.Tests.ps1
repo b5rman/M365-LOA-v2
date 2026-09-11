@@ -721,6 +721,22 @@ Describe 'Archive used-size parsing and bounded evidence collection' {
             Should -Invoke Write-Progress -Times 1 -Exactly -ParameterFilter { -not $Completed }
         }
 
+        It 'still tears down the progress bar after an in-loop progress failure' {
+            # -Completed is the only call that clears the bar. Gating it on the in-loop render
+            # flag stranded a bar that had rendered and then hit one transient failure.
+            Mock Write-Progress {
+                param([switch]$Completed)
+                if (-not $Completed) { throw 'progress host unavailable' }
+            }
+            $result = Invoke-TestArchiveSizeCollection `
+                -ArchiveStatus @{ 'a@example.com' = 'Active'; 'b@example.com' = 'Active' } `
+                -AutoExpandingKnown @{ 'a@example.com' = $false; 'b@example.com' = $false }
+
+            Should -Invoke Write-Progress -Times 1 -Exactly -ParameterFilter { $Completed }
+            $result.ArchiveSizeLoaded | Should -BeTrue
+            $result.ArchiveSizeUnreadCount | Should -Be 0
+        }
+
         It 'retains a successful reading when final progress completion throws' {
             Mock Write-Progress {
                 param([switch]$Completed)
