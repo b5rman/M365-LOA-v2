@@ -488,6 +488,9 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
 
 ### Unreleased -- bounded archive-size collection
 
+- Exchange Online's finite `Unlimited<ByteQuantifiedSize>` mailbox-statistics values are
+  accepted in both native and remoting-deserialized form. The embedded byte count remains
+  authoritative; unlimited, malformed, and unrecognized object shapes stay unmeasured.
 - Guest mailbox replacement assessments use a retained archive-size reading even when the
   wider archive stage is incomplete. Measured archives below 50 GB can use native Plan 1
   archive capacity; exactly 50 GB, larger or unmeasured active archives, holds, and

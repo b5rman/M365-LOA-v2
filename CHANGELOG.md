@@ -8,6 +8,9 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased -- bounded archive-size collection
 
+- **Native Exchange archive-size values are now measured.** The collector recognizes finite
+  `Unlimited<ByteQuantifiedSize>` values in native and remoting-deserialized form, then uses
+  the embedded byte count. Unlimited, malformed, and unrecognized objects remain unmeasured.
 - **Guest mailbox replacement now uses measured archive capacity.** A measured active
   archive below 50 GB can remain on Exchange Online Plan 1; exactly 50 GB, a larger archive,
   an unmeasured active archive, litigation hold, or auto-expansion requires expanded archive

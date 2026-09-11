@@ -107,10 +107,42 @@ function ConvertTo-LoaArchiveSizeMB {
     $raw = $null
     if ($Value -is [string]) {
         $raw = $Value
-    } elseif ($Value.PSObject.Properties['Value'] -and $Value.Value -is [string]) {
-        $raw = $Value.Value
     } else {
-        return $null
+        $wrapperTypeNames = @($Value.PSObject.TypeNames)
+        $isExchangeSizeWrapper = @($wrapperTypeNames | Where-Object {
+            $_ -match '^(?:Deserialized\.)?Microsoft\.Exchange\.Management\.RestApiClient\.Unlimited`1\[\[Microsoft\.Exchange\.Management\.RestApiClient\.ByteQuantifiedSize(?:,|\]\])'
+        }).Count -gt 0
+        if (-not $isExchangeSizeWrapper) {
+            if ($Value.PSObject.Properties['Value'] -and $Value.Value -is [string]) {
+                $raw = $Value.Value
+            } else {
+                return $null
+            }
+        } else {
+            $hasUnlimitedFlag = $null -ne $Value.PSObject.Properties['IsUnlimited']
+            $hasValue = $null -ne $Value.PSObject.Properties['Value']
+            if (-not $hasUnlimitedFlag -or $Value.IsUnlimited -isnot [bool] -or
+                $Value.IsUnlimited -or -not $hasValue -or
+                $null -eq $Value.Value) {
+                return $null
+            }
+
+            if ($Value.Value -is [string]) {
+                $raw = $Value.Value
+            } else {
+                $sizeTypeNames = @($Value.Value.PSObject.TypeNames)
+                $isExchangeSize = @($sizeTypeNames | Where-Object {
+                    $_ -match '^(?:Deserialized\.)?Microsoft\.Exchange\.Management\.RestApiClient\.ByteQuantifiedSize$'
+                }).Count -gt 0
+                if (-not $isExchangeSize) { return $null }
+
+                try {
+                    $raw = $Value.Value.ToString()
+                } catch {
+                    return $null
+                }
+            }
+        }
     }
 
     $raw = $raw.Trim()
