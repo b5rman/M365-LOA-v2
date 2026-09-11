@@ -1432,7 +1432,7 @@ Describe 'Issue 277 UserContext-built archive absence matrix' {
     }
 
     function script:Invoke-UcaArchiveProviderClaimRun {
-        param([switch]$MeasuredZero, [switch]$PartialExo, [switch]$LitigationHold)
+        param([switch]$MeasuredZero, [switch]$PartialExo, [switch]$LitigationHold, [switch]$CompletionOutputFailure)
 
         $evidence = New-ProvenArchiveAbsenceEvidence
         $evidence.Sku.UserLicenseMap['user@contoso.com'] = 'EXCHANGESTANDARD; EXCHANGEARCHIVE_ADDON'
@@ -1454,7 +1454,7 @@ Describe 'Issue 277 UserContext-built archive absence matrix' {
             # cloud archive statistics read even while historical Graph/EXO states say none.
             $evidence.Sku.LkpRecipientArchiveStatus['user@contoso.com'] = 'Active'
             $collected = & $script:ucaInventoryModule {
-                param($Lookups, $MailboxState, $RecipientState)
+                param($Lookups, $MailboxState, $RecipientState, $CompletionOutputFailure)
                 function Get-EXOMailboxStatistics {
                     [Diagnostics.CodeAnalysis.SuppressMessageAttribute(
                         'PSUseSingularNouns',
@@ -1469,11 +1469,14 @@ Describe 'Issue 277 UserContext-built archive absence matrix' {
 
                 $script:ucaStatisticsCalls = 0
                 function Get-OrganizationConfig { [CmdletBinding()] param(); [pscustomobject]@{ AutoExpandingArchiveEnabled = $false } }
+                if ($CompletionOutputFailure) {
+                    function Write-Progress { param([switch]$Completed); if ($Completed) { throw 'progress completion unavailable' } }
+                }
                 $reading = Invoke-LoaArchiveSizeCollection -Lookups $Lookups -LkpArchiveStatus $MailboxState `
                     -LkpRecipientArchiveStatus $RecipientState -LkpAutoExpandingArchiveKnown @{'user@contoso.com' = $false} -ExoConnected $true
                 $reading['StatisticsCalls'] = $script:ucaStatisticsCalls
                 $reading
-            } $evidence.Lookups $evidence.Sku.LkpArchiveStatus $evidence.Sku.LkpRecipientArchiveStatus
+            } $evidence.Lookups $evidence.Sku.LkpArchiveStatus $evidence.Sku.LkpRecipientArchiveStatus $CompletionOutputFailure
             $collected.StatisticsCalls | Should -Be 1
             $collected.LkpArchiveSizeMB.ContainsKey('user@contoso.com') | Should -BeTrue
             $evidence.Sku.LkpArchiveSizeMB = $collected.LkpArchiveSizeMB
@@ -1529,6 +1532,69 @@ Describe 'Issue 277 UserContext-built archive absence matrix' {
         $kiosk.Metadata.FlaggedSkus | Should -Contain 'EXCHANGESTANDARD'
         @($run.Results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }) | Should -BeNullOrEmpty
         $run.Row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]21.24)
+    }
+
+    It 'carries measured archive evidence through UserContext and the output row when completion output fails' {
+        $run = Invoke-UcaArchiveProviderClaimRun -MeasuredZero -CompletionOutputFailure
+
+        $run.Context.ArchiveSizeMB | Should -BeOfType ([decimal])
+        $run.Context.ArchiveSizeMB | Should -Be ([decimal]0)
+        $run.Context.MissingDataSources | Should -Not -Contain 'ArchiveSize'
+        $run.Row.'Archive Size (MB)' | Should -Be ([decimal]0)
+        @($run.Results | Where-Object { $_.Tag -eq 'EXO_KIOSK' }) | Should -HaveCount 1
+    }
+
+    It 'keeps measured and independently absent users distinct through collection, context, and rows after progress output fails' {
+        $evidence = New-ProvenArchiveAbsenceEvidence
+        $evidence.Lookups.ActiveUser['absent@contoso.com'] = [pscustomobject]@{
+            'User Principal Name' = 'absent@contoso.com'; 'Is Deleted' = 'False'
+        }
+        $evidence.Lookups.Mailbox['user@contoso.com'].'Has Archive' = 'Yes'
+        $evidence.Lookups.Mailbox['absent@contoso.com'] = [pscustomobject]@{
+            'User Principal Name' = 'absent@contoso.com'; 'Has Archive' = 'No';
+            'Storage Used (Byte)' = 0; 'Item Count' = 0
+        }
+        $evidence.Sku.LkpUserObj['absent@contoso.com'] = [pscustomobject]@{
+            DisplayName = 'Absent Archive'; Department = 'IT'; UserType = 'Member'; AccountEnabled = $true
+        }
+        $evidence.Sku.UserLicenseMap['absent@contoso.com'] = 'SPE_E3'
+        $evidence.Sku.LkpArchiveStatus = @{ 'user@contoso.com' = 'Active'; 'absent@contoso.com' = 'None' }
+        $evidence.Sku.LkpRecipientArchiveStatus = @{ 'user@contoso.com' = 'Active'; 'absent@contoso.com' = 'None' }
+
+        $collected = & $script:ucaInventoryModule {
+            param($Lookups, $MailboxState, $RecipientState)
+            function Get-OrganizationConfig { [CmdletBinding()] param(); [pscustomobject]@{ AutoExpandingArchiveEnabled = $false } }
+            function Get-EXOMailboxStatistics {
+                [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Offline fixture stubs the exact Exchange Online cmdlet.')]
+                [CmdletBinding()]
+                param([string]$Identity, [switch]$Archive)
+                if ($Identity -ne 'user@contoso.com' -or -not $Archive) { throw 'Unexpected statistics request.' }
+                [pscustomobject]@{ TotalItemSize = '1.25 MB' }
+            }
+            function Write-Progress { throw 'progress output unavailable' }
+            Invoke-LoaArchiveSizeCollection -Lookups $Lookups -LkpArchiveStatus $MailboxState `
+                -LkpRecipientArchiveStatus $RecipientState `
+                -LkpAutoExpandingArchiveKnown @{ 'user@contoso.com' = $false } -ExoConnected $true
+        } $evidence.Lookups $evidence.Sku.LkpArchiveStatus $evidence.Sku.LkpRecipientArchiveStatus
+        $evidence.Sku.LkpArchiveSizeMB = $collected.LkpArchiveSizeMB
+        $evidence.Sku.ArchiveSizeLoaded = $collected.ArchiveSizeLoaded
+
+        $measured = Build-UserContext -UPN 'user@contoso.com' -Lookups $evidence.Lookups `
+            -SkuInventoryData $evidence.Sku -EntraData (New-MockEntraData) `
+            -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+        $absent = Build-UserContext -UPN 'absent@contoso.com' -Lookups $evidence.Lookups `
+            -SkuInventoryData $evidence.Sku -EntraData (New-MockEntraData) `
+            -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+        $measuredRow = Build-UserRow -Context $measured -Recommendations @() -PrimaryCategory ''
+        $absentRow = Build-UserRow -Context $absent -Recommendations @() -PrimaryCategory ''
+
+        $collected.ArchiveSizeLoaded | Should -BeTrue
+        $measured.ArchiveSizeMB | Should -Be ([decimal]1.25)
+        $measured.MissingDataSources | Should -Not -Contain 'ArchiveSize'
+        $measuredRow.'Archive Size (MB)' | Should -Be ([decimal]1.25)
+        $absent.ArchiveSizeMB | Should -BeNullOrEmpty
+        $absent.MissingDataSources | Should -Not -Contain 'ArchiveSize'
+        $absentRow.'Archive Size (MB)' | Should -BeNullOrEmpty
     }
 
     It 'retains partial EXO archive observations for both hold inputs and Kiosk review without a hold' {

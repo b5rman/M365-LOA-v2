@@ -491,7 +491,9 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
 - Archive collection now shows bounded progress in the console and log. Frontline archive
   sizes use readable precision without rounding stored measurements or capacity checks;
   F3 replacement advice correctly states its 2 GB primary mailbox. Text-summary subtotal
-  percentages use the displayed annual spend once, matching the executive summary.
+  percentages use the displayed annual spend once, matching the executive summary. If the
+  console, log, status bar, or final progress summary cannot be written, archive measurements
+  continue and the completed evidence remains available to the assessment.
 
 - Exchange Online's finite `Unlimited<ByteQuantifiedSize>` mailbox-statistics values are
   accepted in both native and remoting-deserialized form. The embedded byte count remains
