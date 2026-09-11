@@ -512,6 +512,10 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
   archive provider is verified, the affected assessment keeps the current licensing at Review
   confidence and books no saving. The separate 45 GB primary-mailbox gate, hold and
   auto-expansion routes remain unchanged.
+- Archive-capacity messages close to the strict 50 GB gate now say whether the measured
+  archive is below or above it, so rounded display values cannot contradict the assessment.
+  A tiny positive reading remains distinct from a measured zero; the CSV retains the exact
+  MB value for review.
 - Frontline and Exchange Kiosk assessments preserve archive capacity when a trusted archive
   reading is present, including a measured 0 MB archive. Native 50 GB archive capacity is
   used only below 50 GB; larger, auto-expanding, cross-premises, or unmeasured archives require

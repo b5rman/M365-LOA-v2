@@ -19,6 +19,11 @@ Pester test count the change was gated on. The current release is summarised in
 - **Text-summary percentages match the displayed annual spend.** The unassigned-license
   pool is no longer added a second time to the denominator for subtotal percentages.
   Annual spend, savings amounts, prices, and replacement choices are unchanged.
+- **Archive-capacity messages now make the strict 50 GB boundary readable.** Exchange
+  right-sizing and legacy-service assessments retain the existing gate and pricing, while
+  describing readings within 1 MB of 50 GB as below or above the boundary. Tiny positive
+  readings remain distinct from a measured zero; the CSV continues to retain the exact MB
+  measurement.
 
 - **Native Exchange archive-size values are now measured.** The collector recognizes finite
   `Unlimited<ByteQuantifiedSize>` values in native and remoting-deserialized form, then uses

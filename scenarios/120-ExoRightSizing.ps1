@@ -155,7 +155,7 @@
                 if ($archiveQuestionOpen120) {
                     if ($archiveReading120.Measured -and $archiveReading120.Mb -lt 51200) {
                         $archiveCapacityBasis120 = 'MeasuredNative'
-                        $archiveMbDisplay120 = if ([math]::Abs($archiveReading120.Mb - 51200) -lt 1024) { "$([math]::Round($archiveReading120.Mb, 0)) MB" } elseif ($archiveReading120.Mb -ge 1024) { "$([math]::Round($archiveReading120.Mb / 1024, 1)) GB" } else { "$([math]::Round($archiveReading120.Mb, 0)) MB" }
+                        $archiveMbDisplay120 = if ($archiveReading120.Mb -gt 0 -and $archiveReading120.Mb -lt 0.01) { '<0.01 MB' } elseif ([math]::Abs($archiveReading120.Mb - 51200) -lt 1) { 'below 51200 MB' } elseif ([math]::Abs($archiveReading120.Mb - 51200) -lt 1024) { "$([math]::Round($archiveReading120.Mb, 0)) MB" } elseif ($archiveReading120.Mb -ge 1024) { "$([math]::Round($archiveReading120.Mb / 1024, 1)) GB" } else { "$($archiveReading120.Mb.ToString('0.##')) MB" }
                         $archiveNote = ", archive mailbox active and measured at $archiveMbDisplay120 (within the under-50-GB Plan 1 downgrade gate)"
                         $exoConfidence = 'Medium'
                     } elseif ($hasSurvivingEoa120) {
@@ -173,7 +173,7 @@
                             $archiveNote = ". The archive mailbox is measured at 50 GB and does not meet the under-50-GB Plan 1 downgrade gate; retain the current Plan 2 unless expanded rights are independently preserved"
                         } else {
                             $archiveCapacityBasis120 = 'AboveNative'
-                            $archiveMbDisplay120 = if ([math]::Abs($archiveReading120.Mb - 51200) -lt 1024) { "$([math]::Round($archiveReading120.Mb, 0)) MB" } elseif ($archiveReading120.Mb -ge 1024) { "$([math]::Round($archiveReading120.Mb / 1024, 1)) GB" } else { "$([math]::Round($archiveReading120.Mb, 0)) MB" }
+                            $archiveMbDisplay120 = if ($archiveReading120.Mb -gt 0 -and $archiveReading120.Mb -lt 0.01) { '<0.01 MB' } elseif ([math]::Abs($archiveReading120.Mb - 51200) -lt 1) { 'above 51200 MB' } elseif ([math]::Abs($archiveReading120.Mb - 51200) -lt 1024) { "$([math]::Round($archiveReading120.Mb, 0)) MB" } elseif ($archiveReading120.Mb -ge 1024) { "$([math]::Round($archiveReading120.Mb / 1024, 1)) GB" } else { "$($archiveReading120.Mb.ToString('0.##')) MB" }
                             $archiveNote = ". The archive mailbox is measured at $archiveMbDisplay120 and does not fit the under-50-GB Plan 1 downgrade gate; retain the current Plan 2 unless expanded rights are independently preserved"
                         }
                     }
