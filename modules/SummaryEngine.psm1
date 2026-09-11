@@ -1596,8 +1596,11 @@ function Export-OptimizationSummaryText {
             $totalUnassignedSeats += $unassigned
         }
     }
-    $poolPercentage = if ($totalAnnualSpend -gt 0) { [math]::Round($unassignedPoolTotal / $totalAnnualSpend * 100, 1) } else { 0 }
-    $totalAnnualSpendWithPool = [math]::Round([decimal]$totalAnnualSpend + $unassignedPoolTotal, 2)
+    # Build-ExecutiveSummary's overview spend already includes this same pool. Reuse the
+    # rendered overview total as the percentage denominator instead of adding the pool twice.
+    # A missing/zero overview remains the existing zero-safe 0% case.
+    $totalAnnualSpendWithPool = [math]::Round([decimal]$totalAnnualSpend, 2)
+    $poolPercentage = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($unassignedPoolTotal / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
 
     # ── Tier 1 / Tier 2 subtotals ──
     # 'Shared Mailbox Candidate' and 'Automation Account' added to Tier 1 -- both

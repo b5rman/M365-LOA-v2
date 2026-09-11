@@ -193,8 +193,50 @@ Describe 'Issue 278 Frontline archive target capacity and bounded fallbacks' {
         $rec.Tag | Should -BeExactly 'FRONTLINE_RESCUE'
         $rec.Savings | Should -Be $expected
         $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'SPE_F1')))
+        $rec.Text | Should -Match 'supports 2 GB mailbox'
         $rec.Text | Should -Match 'Exchange Online Archiving'
         $rec.Text | Should -Not -Match 'Entra P1.*factored|AAD_PREMIUM'
+    }
+
+    It 'formats archive measurements to two decimal places without changing the stored reading or capacity gate' {
+        $ctx = New-FkaCtx -ArchiveSizeMB ([decimal]1234.5678)
+        $rec = Get-Fka080 $ctx
+
+        $rec.Tag | Should -BeExactly 'FRONTLINE_RESCUE'
+        $rec.Metadata.ArchiveCapacityBasis | Should -BeExactly 'MeasuredNative50'
+        $rec.Text | Should -Match '1234\.57 MB'
+        $rec.Text | Should -Not -Match '1234\.5678 MB'
+        $ctx.ArchiveSizeMB | Should -Be ([decimal]1234.5678)
+    }
+
+    It 'keeps tiny positive, exact zero, and near-boundary archive displays truthful' {
+        $tinyCtx = New-FkaCtx -ArchiveSizeMB ([decimal]0.004)
+        $zeroCtx = New-FkaCtx -ArchiveSizeMB ([decimal]0)
+        $nearCtx = New-FkaCtx -ArchiveSizeMB ([decimal]51199.999)
+
+        $tiny = Get-Fka080 $tinyCtx
+        $zero = Get-Fka080 $zeroCtx
+        $near = Get-Fka080 $nearCtx
+
+        $tiny.Text | Should -Match '<0\.01 MB'
+        $tiny.Text | Should -Not -Match 'measured at 0 MB'
+        $zero.Text | Should -Match 'measured at 0 MB'
+        $zero.Text | Should -Not -Match '<0\.01 MB'
+        $near.Tag | Should -BeExactly 'FRONTLINE_RESCUE'
+        $near.Metadata.ArchiveCapacityBasis | Should -BeExactly 'MeasuredNative50'
+        $near.Text | Should -Match 'measured at <51200 MB'
+        $near.Text | Should -Not -Match 'measured at 51200 MB'
+        $nearCtx.ArchiveSizeMB | Should -Be ([decimal]51199.999)
+    }
+
+    It 'keeps explicit E1 and Business Basic mailbox quotas on native archive rescues' {
+        $enterprise = Get-Fka080 (New-FkaCtx -ArchiveSizeMB 100)
+        $businessTenant = New-FkaTenant
+        $businessTenant.TenantFamily = 'Business'
+        $business = Get-Fka080 (New-FkaCtx -Skus @('SPB') -ArchiveSizeMB 100) $businessTenant
+
+        $enterprise.Text | Should -Match 'supports 50 GB mailbox'
+        $business.Text | Should -Match 'supports 100 GB mailbox'
     }
 
     It 'still chooses a fully priced F3 plus EOA target when the E1 row is missing' {

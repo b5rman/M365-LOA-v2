@@ -8,6 +8,18 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased -- bounded archive-size collection
 
+- **Archive collection reports progress while it runs.** Counts appear in the console and
+  log after the first item, every ten items, and the final item, without mailbox identities
+  or extra Exchange requests. Failure to write a new progress message does not stop collection.
+- **Archive advice uses readable sizes and the correct F3 mailbox limit.** Frontline cards
+  format archive sizes for display while preserving exact measurements for capacity checks.
+  Tiny positive readings remain distinct from empty archives, and a reading just below the
+  50 GB threshold is not displayed as reaching it. F3 replacement advice states a 2 GB
+  primary mailbox; the E1 and Business Basic capacities remain unchanged.
+- **Text-summary percentages match the displayed annual spend.** The unassigned-license
+  pool is no longer added a second time to the denominator for subtotal percentages.
+  Annual spend, savings amounts, prices, and replacement choices are unchanged.
+
 - **Native Exchange archive-size values are now measured.** The collector recognizes finite
   `Unlimited<ByteQuantifiedSize>` values in native and remoting-deserialized form, then uses
   the embedded byte count. Unlimited, malformed, and unrecognized objects remain unmeasured.
