@@ -305,6 +305,8 @@ Describe 'Archive used-size parsing and bounded evidence collection' {
             $method = { $invocation.Called = $true; '2 GB (2,147,483,648 bytes)' }.GetNewClosure()
             $lookalikeValue | Add-Member ScriptMethod ToString $method -Force
             $lookalike = [pscustomobject]@{ IsUnlimited = $false; Value = $lookalikeValue }
+            $lookalike.PSObject.TypeNames.Insert(0,
+                'Microsoft.Exchange.Management.RestApiClient.Unlimited`1[[Microsoft.Exchange.Management.RestApiClient.ByteQuantifiedSize]]')
 
             $typedValue = [pscustomobject]@{}
             $typedValue.PSObject.TypeNames.Insert(0, 'Microsoft.Exchange.Management.RestApiClient.ByteQuantifiedSize')
@@ -325,7 +327,7 @@ Describe 'Archive used-size parsing and bounded evidence collection' {
 
         It 'rejects incomplete and invalid recognized Exchange object wrappers' -TestCases @(
             @{ Flag = $null; IncludeFlag = $false; Text = '2 GB (2,147,483,648 bytes)' },
-            @{ Flag = 'false'; IncludeFlag = $true; Text = '2 GB (2,147,483,648 bytes)' },
+            @{ Flag = 0; IncludeFlag = $true; Text = '2 GB (2,147,483,648 bytes)' },
             @{ Flag = $false; IncludeFlag = $true; Text = '-1 MB' },
             @{ Flag = $false; IncludeFlag = $true; Text = 'malformed' },
             @{ Flag = $false; IncludeFlag = $true; Text = $null }
