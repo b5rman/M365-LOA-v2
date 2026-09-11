@@ -254,6 +254,7 @@ function Write-LoaArchiveSizeSummary {
 # only readings backed by both tenant-wide false and explicit mailbox-level false
 # auto-expansion evidence.
 function Invoke-LoaArchiveSizeCollection {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingEmptyCatchBlock', '', Justification = 'Progress output failures must not abort archive collection or discard valid measurements.')]
     [CmdletBinding()]
     [OutputType([hashtable])]
     param(
