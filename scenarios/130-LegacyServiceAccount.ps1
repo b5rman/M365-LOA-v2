@@ -220,13 +220,18 @@
                 if ($archiveReading130.Mb -eq 51200) {
                     [void]$blockers.Add("the measured archive is 50 GB and does not meet the under-50-GB Plan 1 downgrade gate")
                 } else {
-                    $archiveBlockerDisplay130 = if ([math]::Abs($archiveReading130.Mb - 51200) -lt 1024) { "$([math]::Round($archiveReading130.Mb, 0)) MB" } else { "$([math]::Round($archiveReading130.Mb / 1024, 1)) GB" }
+                    $archiveBlockerDisplay130 = if ($archiveReading130.Mb -gt 0 -and $archiveReading130.Mb -lt 0.01) { '<0.01 MB' } elseif ([math]::Abs($archiveReading130.Mb - 51200) -lt 1) { 'above 51200 MB' } elseif ([math]::Abs($archiveReading130.Mb - 51200) -lt 1024) { "$([math]::Round($archiveReading130.Mb, 0)) MB" } else { "$([math]::Round($archiveReading130.Mb / 1024, 1)) GB" }
                     [void]$blockers.Add("the measured archive ($archiveBlockerDisplay130) does not fit the under-50-GB Plan 1 downgrade gate")
                 }
             }
             if ($plan1TooSmall) {
                 $sizeVerb = if ($mbSize -ge 51200) { "exceeds" } else { "approaches" }
-                [void]$blockers.Add("the mailbox ($([math]::Round($mbSize / 1024, 1)) GB) $sizeVerb Exchange Plan 1's 50 GB quota")
+                # Both sides of the split round to 50.0 GB near the boundary, so the figure
+                # would read as the quota itself whichever verb is chosen. Name the side.
+                $mbSizeDisplay130 = if ([math]::Round($mbSize / 1024, 1) -eq 50) {
+                    if ($mbSize -ge 51200) { 'above 51200 MB' } else { 'below 51200 MB' }
+                } else { "$([math]::Round($mbSize / 1024, 1)) GB" }
+                [void]$blockers.Add("the mailbox ($mbSizeDisplay130) $sizeVerb Exchange Plan 1's 50 GB quota")
             }
             $targetPrice = Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE'
             $targetPriceKnown = $tenant -and $tenant.SkuData -and $tenant.SkuData.MonthlyPrices -and
@@ -261,7 +266,7 @@
             # regardless of what $hasAnyArchive/$sizeUnknown themselves say.
             $sizeQuestionOpen130 = $sizeUnknown -and -not $holdAnswered130
             $archiveCaveat = if ($archiveQuestionOpen130 -and $archiveReading130.Measured) {
-                $archiveDisplay130 = if ([math]::Abs($archiveReading130.Mb - 51200) -lt 1024) { "$([math]::Round($archiveReading130.Mb, 0)) MB" } elseif ($archiveReading130.Mb -ge 1024) { "$([math]::Round($archiveReading130.Mb / 1024, 1)) GB" } else { "$([math]::Round($archiveReading130.Mb, 0)) MB" }
+                $archiveDisplay130 = if ($archiveReading130.Mb -gt 0 -and $archiveReading130.Mb -lt 0.01) { '<0.01 MB' } elseif ([math]::Abs($archiveReading130.Mb - 51200) -lt 1) { 'below 51200 MB' } elseif ([math]::Abs($archiveReading130.Mb - 51200) -lt 1024) { "$([math]::Round($archiveReading130.Mb, 0)) MB" } elseif ($archiveReading130.Mb -ge 1024) { "$([math]::Round($archiveReading130.Mb / 1024, 1)) GB" } else { "$($archiveReading130.Mb.ToString('0.##', [System.Globalization.CultureInfo]::InvariantCulture)) MB" }
                 " The active archive is measured at $archiveDisplay130, within the under-50-GB Plan 1 downgrade gate."
             } else { "" }
             $sizeCaveat = if ($sizeQuestionOpen130) { " Mailbox size could not be verified -- confirm it fits within Exchange Plan 1's 50 GB quota before downgrading." } else { "" }
