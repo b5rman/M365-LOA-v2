@@ -15,6 +15,7 @@ license reviews on tenants from 100 to 100,000+ users.
 - [Output Pipeline](#output-pipeline)
 - [Performance](#performance)
 - [Updating SKU Data](#updating-sku-data)
+- [Development checks](#development-checks)
 - [Project Structure](#project-structure)
 - [Notes](#notes)
 - [Version](#version)
@@ -355,6 +356,21 @@ than 90 days. To refresh SKU friendly names:
 # Or specify a custom CSV path:
 .\_extract_sku_names.ps1 -CsvPath "C:\Downloads\licensing_reference.csv"
 ```
+
+## Development checks
+
+PowerShell static analysis is pinned to PSScriptAnalyzer 1.25.0. After installing that
+version, run `pwsh -NoProfile -File ./tools/Invoke-LoaScriptAnalysis.ps1`. The default
+scan covers Git-visible `.ps1`, `.psm1`, and `.psd1` files, including untracked additions,
+while excluding tests, ignored content, deleted files, and the frozen `M365-LOA.ps1`
+legacy baseline. Reports are written to `output/script-analysis/`.
+
+Each safe run replaces its prior report. An output path through a junction or symbolic link
+is rejected before the runner touches an existing report. Errors and parse errors fail the
+command. Warnings are reported for review and fail only
+when `-FailOnWarning` is supplied. Use `-Path <file-or-directory>` for a focused scan;
+explicit directory scans refuse junctions and symbolic links rather than entering shared
+targets. The analyzer inspects source and never runs the target scripts.
 
 ## Project Structure
 

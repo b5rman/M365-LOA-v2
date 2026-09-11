@@ -173,6 +173,22 @@ toward an MDO policy count. MDO coverage strings are joined with `"; "` -- a bar
 
 ## 3. Tests (Pester 5)
 
+### PowerShell static analysis
+
+Run `pwsh -NoProfile -File ./tools/Invoke-LoaScriptAnalysis.ps1` with
+PSScriptAnalyzer 1.25.0 before the full Pester suite. The default scan covers Git-visible
+PowerShell source, including untracked additions, but excludes `tests/`, ignored content,
+deleted files, and the frozen `M365-LOA.ps1` legacy baseline. Errors and parse errors fail;
+warnings remain visible review items unless `-FailOnWarning` selects the strict gate.
+
+Inspect both reports under `output/script-analysis/`. A safe run replaces its prior report;
+an unsafe output path is rejected before any existing report is touched. A failed setup,
+discovery, or analyzer run with a safe output path must say `Status: Failed`. `-Path` supports focused
+files or directories, but directory traversal refuses junctions and symbolic links. The
+analyzer does not execute target scripts. `tests/ScriptAnalysis.Tests.ps1` is the contract
+for discovery, report shape, exit behavior, and safety, and requires the exact analyzer
+version rather than silently skipping.
+
 - The gate is the LOCAL run (`pwsh -Command "Invoke-Pester -Path ./tests"`). A parse
   failure reports `0 failed` and silently skips the whole file, so the PASSED COUNT versus
   the stated baseline is the real check, not "0 failed". A PR that adds behaviour without
