@@ -531,6 +531,50 @@ Describe 'Export-OptimizationSummaryText' {
         $content | Should -Match 'Tier 2 Subtotal'
     }
 
+    It 'uses the overview spend once as the subtotal percentage denominator when it already includes pool waste' {
+        $rows = @(
+            (New-MockUserRow -UPN 'dormant@c.com' -AnnualCost 500 -Savings 100 -Category 'Dormant'),
+            (New-MockUserRow -UPN 'frontline@c.com' -AnnualCost 500 -Savings 200 -Category 'Frontline Right-Sizing')
+        )
+        $sku = New-MockSubscribedSku -SkuPartNumber 'SPE_E3' -Enabled 2 -Consumed 1
+        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus @($sku)
+        $overview = $summary | Where-Object Category -eq 'Total Annual M365 Spend'
+        $overview.'Annual Amount (EUR)' | Should -Be ([decimal]1476.04)
+
+        $path = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary `
+            -SubscribedSkus @($sku) -OutputFolder $TestDrive -Timestamp 'POOLDENOM1'
+        $content = Get-Content $path -Raw
+
+        $content | Should -Match 'Tier 1 Subtotal\s+:.*100[.,]00/yr\s+\(6[.,]8%\)'
+        $content | Should -Match 'Tier 2 Subtotal\s+:.*200[.,]00/yr\s+\(13[.,]5%\)'
+        $content | Should -Match 'Pool waste total\s+:.*476[.,]04/yr\s+\(32[.,]3%\)'
+        $content | Should -Match 'Total annual spend\s+:.*1[.,]476[.,]04'
+    }
+
+    It 'keeps subtotal and pool percentages zero-safe when overview spend is zero or null' -TestCases @(
+        @{ Stamp='POOLDENOMZERO'; Spend=[decimal]0 },
+        @{ Stamp='POOLDENOMNULL'; Spend=$null }
+    ) {
+        param($Stamp, $Spend)
+        $rows = @(
+            (New-MockUserRow -UPN 'dormant@c.com' -AnnualCost 500 -Savings 100 -Category 'Dormant'),
+            (New-MockUserRow -UPN 'frontline@c.com' -AnnualCost 500 -Savings 200 -Category 'Frontline Right-Sizing')
+        )
+        $sku = New-MockSubscribedSku -SkuPartNumber 'SPE_E3' -Enabled 2 -Consumed 1
+        $summary = @(
+            [pscustomobject]@{ Tier='Overview'; Category='Total Annual M365 Spend'; Users=1; 'Annual Amount (EUR)'=$Spend; 'Pct of Spend'='100.0%' },
+            [pscustomobject]@{ Tier='Overview'; Category='Estimated Optimization Potential'; Users=1; 'Annual Amount (EUR)'=[decimal]576.04; 'Pct of Spend'='39.0%' }
+        )
+
+        $path = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary `
+            -SubscribedSkus @($sku) -OutputFolder $TestDrive -Timestamp $Stamp
+        $content = Get-Content $path -Raw
+
+        $content | Should -Match 'Tier 1 Subtotal\s+:.*100[.,]00/yr\s+\(0%\)'
+        $content | Should -Match 'Tier 2 Subtotal\s+:.*200[.,]00/yr\s+\(0%\)'
+        $content | Should -Match 'Pool waste total\s+:.*476[.,]04/yr\s+\(0%\)'
+    }
+
     It 'Handles empty UserRows (no crash, produces header + zeros)' {
         $emptyRows = @(
             (New-MockUserRow -UPN 'only@c.com' -AnnualCost 0 -Category 'No Findings' -Licenses '[UNLICENSED]')

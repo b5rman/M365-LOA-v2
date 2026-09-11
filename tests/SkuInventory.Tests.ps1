@@ -413,6 +413,37 @@ Describe 'Archive used-size parsing and bounded evidence collection' {
             Should -Invoke Write-Progress -Times 1 -ParameterFilter { $Completed }
         }
 
+        It 'logs bounded visible progress without extra statistics calls and preserves decimal readings when the progress log fails' {
+            $archive = @{}; $known = @{}
+            foreach ($i in 1..21) {
+                $upn = ('{0:d2}@example.com' -f $i)
+                $archive[$upn] = 'Active'; $known[$upn] = $false
+            }
+            Mock Get-EXOMailboxStatistics {
+                param($Identity)
+                $script:archiveStatCalls.Add($Identity)
+                [pscustomobject]@{ TotalItemSize = '1.25 MB' }
+            }
+            Mock Write-Log {
+                param($Message, $Level)
+                if ($Message -match 'Archive size progress:') { throw 'log sink unavailable' }
+            }
+            Mock Write-Host {
+                param($Object, $ForegroundColor)
+                if ($Object -match 'Archive size progress:') { throw 'console sink unavailable' }
+            }
+
+            $result = Invoke-TestArchiveSizeCollection -ArchiveStatus $archive -AutoExpandingKnown $known
+
+            Should -Invoke Get-EXOMailboxStatistics -Times 21 -Exactly -ParameterFilter { $Archive }
+            Should -Invoke Write-Log -Times 4 -Exactly -ParameterFilter { $Message -match 'Archive size progress:' }
+            Should -Invoke Write-Host -Times 4 -Exactly -ParameterFilter { $Object -match 'Archive size progress:' }
+            $result.LkpArchiveSizeMB.Count | Should -Be 21
+            $result.LkpArchiveSizeMB['01@example.com'] | Should -Be ([decimal]1.25)
+            $result.ArchiveSizeLoaded | Should -BeTrue
+            $result.ArchiveSizeUnreadCount | Should -Be 0
+        }
+
         It 'publishes explicit false, excludes true, and leaves missing ordinary provenance unread without a statistics request' {
             $result = Invoke-TestArchiveSizeCollection `
                 -ArchiveStatus @{ 'false@example.com' = 'Active'; 'true@example.com' = 'Active'; 'unknown@example.com' = 'Active' } `

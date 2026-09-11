@@ -225,7 +225,15 @@
             ($archiveReading080.Unmeasured -and $archiveMissingSources080 -contains 'ArchiveSize'))
         $archivePresent080 = ($archiveProvisioned080 -or $archiveStateUnresolved080)
         $archiveSizeSentence080 = if ($archiveReading080.Measured) {
-            "The active archive is measured at $($archiveReading080.Mb) MB"
+            [decimal]$archiveMb080 = $archiveReading080.Mb
+            $archiveMbDisplay080 = if ($archiveMb080 -gt 0 -and $archiveMb080 -lt [decimal]0.01) {
+                '<0.01'
+            } elseif ($archiveMb080 -lt [decimal]51200 -and [math]::Round($archiveMb080, 2) -ge [decimal]51200) {
+                '<51200'
+            } else {
+                $archiveMb080.ToString('0.##', [System.Globalization.CultureInfo]::InvariantCulture)
+            }
+            "The active archive is measured at $archiveMbDisplay080 MB"
         } elseif ($archiveStateUnresolved080 -and -not $archiveProvisioned080) {
             'Archive presence and size could not be measured this run'
         } else {
@@ -660,7 +668,11 @@
                 if ($selected080) {
                     $targetName080 = Resolve-SkuFriendlyName $selected080.BaseSku
                     $targetPrice080 = [decimal]$selected080.Monthly
-                    $targetQuota080 = Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus @($selected080.BaseSku)
+                    $targetQuota080 = if ($selected080.BaseSku -eq $f3TargetSku) {
+                        Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus @($selected080.BaseSku) -DefaultGB 2
+                    } else {
+                        Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus @($selected080.BaseSku)
+                    }
                     $monthlySaving080 = [math]::Round($currentPrice - $targetPrice080, 2)
                     $capacityText080 = if ($selected080.CapacityBasis -eq 'MeasuredNative50') {
                         "$targetName080 supports ${targetQuota080} GB mailbox + 50 GB archive, and $archiveSizeText080, which is within the under-50-GB gate"

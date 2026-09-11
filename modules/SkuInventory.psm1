@@ -413,6 +413,12 @@ function Invoke-LoaArchiveSizeCollection {
                         -Status ("{0} / {1}, elapsed {2:n1}s, ~{3}s left" -f $done, $selectedCount, $stopwatch.Elapsed.TotalSeconds, $etaSeconds) `
                         -PercentComplete $percent -SecondsRemaining $etaSeconds
 
+                    if ($done -eq 1 -or ($done % 10) -eq 0 -or $done -eq $selectedCount) {
+                        $progressMessage = "[7c/12] Archive size progress: $done / $selectedCount processed, $($sizes.Count) read"
+                        try { Write-Host "  $progressMessage" -ForegroundColor DarkGray } catch { }
+                        try { Write-Log $progressMessage -Level INFO } catch { }
+                    }
+
                     if ($breakerTripped) { break }
                 }
                 # Completion means this loop reached its end, not that every selected archive
