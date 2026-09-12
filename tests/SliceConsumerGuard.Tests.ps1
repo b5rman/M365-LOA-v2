@@ -28,8 +28,16 @@
 #     ONE tag per row under the single-claimant rule. It cannot sum two tags' slice amounts,
 #     so it is outside this risk. A future edit that made it read the AMOUNTS would be.
 #   * 'books the whole cost' means a $ctx.AnnualCost read. A scenario booking
-#     $ctx.MonthlyCost * 12 would carry the same risk and be invisible here; today every
-#     MonthlyCost use in scenarios/ is a delta against a target price.
+#     $ctx.MonthlyCost * 12 would carry the same risk and be invisible here; today no
+#     scenario does, and every MonthlyCost figure that reaches a Savings is a delta
+#     against a target price.
+#   * The reshaping test is SYNTACTIC, so it cannot tell a partial figure from a whole
+#     one wrapped in a no-op ([math]::Round($ctx.AnnualCost, 2)), nor from a subtraction
+#     whose subtrahend is provably zero on that control-flow path (125:906 books the whole
+#     account as AnnualCost - $altAnnual on an arm where $altAnnual is 0 by construction).
+#     Both read as reshaped. Neither loses a tag today -- no scenario wraps a booking in a
+#     no-op, and 125 is flagged anyway through its bare booking at 125:1441 -- but a file
+#     whose ONLY whole-cost booking took such a shape would be missed.
 
 Describe 'Savings Breakdown slice consumers (#296)' {
 
@@ -156,9 +164,12 @@ Describe 'Savings Breakdown slice consumers (#296)' {
                     if ($a.Left -is [System.Management.Automation.Language.VariableExpressionAst]) {
                         $rhs = $a.Right
                         while ($rhs -is [System.Management.Automation.Language.PipelineAst] -or
-                               $rhs -is [System.Management.Automation.Language.CommandExpressionAst]) {
+                               $rhs -is [System.Management.Automation.Language.CommandExpressionAst] -or
+                               $rhs -is [System.Management.Automation.Language.ParenExpressionAst]) {
                             $rhs = if ($rhs -is [System.Management.Automation.Language.PipelineAst]) {
                                 if ($rhs.PipelineElements.Count -eq 1) { $rhs.PipelineElements[0] } else { $null }
+                            } elseif ($rhs -is [System.Management.Automation.Language.ParenExpressionAst]) {
+                                $rhs.Pipeline
                             } else { $rhs.Expression }
                         }
                         if ($rhs -is [System.Management.Automation.Language.VariableExpressionAst] -and
@@ -285,6 +296,31 @@ Describe 'Savings Breakdown slice consumers (#296)' {
         # A figure the account never supplied is not this risk.
         & $parse '$rec.Savings = [math]::Round(($ctx.MonthlyCost - $targetPrice) * 12, 2)' |
             Should -BeFalse -Because '025 and 130 book a delta, not the account'
+
+        # ONE CASE PER RESHAPING NODE TYPE. The netted fixture above stacks a subtraction
+        # inside a method call, so either term alone catches it and deleting one of them
+        # left the suite green. Each of these isolates a single term.
+        & $parse '$userAnnualCost = $ctx.AnnualCost
+                  $rec.Savings = $userAnnualCost - $mdoP1Annual' |
+            Should -BeFalse -Because 'a subtraction alone makes the figure partial'
+
+        & $parse '$userAnnualCost = $ctx.AnnualCost
+                  $rec.Savings = [decimal]::Subtract($userAnnualCost, $mdoP1Annual)' |
+            Should -BeFalse -Because 'a method call alone makes the figure partial'
+
+        & $parse '$userAnnualCost = $ctx.AnnualCost
+                  $rec.Savings = Get-NettedFigure $userAnnualCost $mdoP1Annual' |
+            Should -BeFalse -Because 'a command alone makes the figure partial'
+
+        # The member name is a discriminator in its own right: without an UNRESHAPED
+        # non-AnnualCost read, dropping it from the predicate changed no outcome at all.
+        & $parse '$rec.Savings = $ctx.MonthlyCost' |
+            Should -BeFalse -Because 'the monthly cost is not the figure this guard is about'
+
+        # A parenthesised alias is still the same context object.
+        & $parse '$c = ($ctx)
+                  $rec.Savings = $c.AnnualCost' |
+            Should -BeTrue -Because 'parentheses do not hide the alias'
     }
 
     It 'reads no full-cost tag through a slice without a reviewed exception' {
