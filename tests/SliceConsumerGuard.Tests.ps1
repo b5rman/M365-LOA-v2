@@ -20,6 +20,16 @@
 #
 # Where the derivation cannot read an argument statically it FAILS rather than skipping:
 # a guard that silently sees fewer call sites is the failure mode this file exists to stop.
+#
+# TWO SCOPE LIMITS, both measured rather than assumed:
+#   * SummaryEngine is not the only reader of column 98. RemediationEngine parses it too
+#     (RemediationEngine.psm1:343-347), but only for the TAG NAMES -- the amount it then
+#     accumulates is the row's whole 'Estimated Annual Savings (EUR)' (:269), attributed to
+#     ONE tag per row under the single-claimant rule. It cannot sum two tags' slice amounts,
+#     so it is outside this risk. A future edit that made it read the AMOUNTS would be.
+#   * 'books the whole cost' means a $ctx.AnnualCost read. A scenario booking
+#     $ctx.MonthlyCost * 12 would carry the same risk and be invisible here; today every
+#     MonthlyCost use in scenarios/ is a delta against a target price.
 
 Describe 'Savings Breakdown slice consumers (#296)' {
 
@@ -85,56 +95,80 @@ Describe 'Savings Breakdown slice consumers (#296)' {
         # ---------------------------------------------------------------------------
         # 2. Tags whose scenario books the account's whole annual cost.
         # ---------------------------------------------------------------------------
-        # A $ctx.AnnualCost read counts only when nothing reshapes it on the way into the
+        # A read counts only when nothing reshapes the figure on the way into the
         # assignment: 020's netted arm ([math]::Max(0, AnnualCost - MDO P1)) and 025's
         # (MonthlyCost - Plan 2) * 12 are partial figures and must not be flagged.
-        function Test-BareAnnualCostExpression {
-            param([System.Management.Automation.Language.Ast]$Ast)
-            $reads = $Ast.FindAll({
-                param($n)
-                $n -is [System.Management.Automation.Language.MemberExpressionAst] -and
-                $n.Expression -is [System.Management.Automation.Language.VariableExpressionAst] -and
-                $n.Expression.VariablePath.UserPath -eq 'ctx' -and
-                $n.Member -is [System.Management.Automation.Language.StringConstantExpressionAst] -and
-                $n.Member.Value -eq 'AnnualCost'
-            }, $true)
-            foreach ($read in $reads) {
-                $parent = $read.Parent
+        # The SAME walk is applied to a carrier variable's own references -- a bare name
+        # scan marked 010's netted MDO arm as a whole-cost booking (010:845 reads the
+        # carrier $userAnnualCost inside a subtraction), the exact shape this excludes.
+        function Test-UnreshapedRead {
+            param(
+                [System.Management.Automation.Language.Ast]$Ast,
+                [scriptblock]$IsRead
+            )
+            foreach ($read in $Ast.FindAll($IsRead, $true)) {
+                $node = $read
                 $reshaped = $false
-                while ($null -ne $parent -and $parent -ne $Ast) {
-                    if ($parent -is [System.Management.Automation.Language.BinaryExpressionAst] -or
-                        $parent -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -or
-                        $parent -is [System.Management.Automation.Language.CommandAst]) { $reshaped = $true; break }
-                    $parent = $parent.Parent
+                while ($null -ne $node -and -not [object]::ReferenceEquals($node, $Ast)) {
+                    if (-not [object]::ReferenceEquals($node, $read) -and (
+                            $node -is [System.Management.Automation.Language.BinaryExpressionAst] -or
+                            $node -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -or
+                            $node -is [System.Management.Automation.Language.CommandAst])) { $reshaped = $true; break }
+                    $node = $node.Parent
                 }
                 if (-not $reshaped) { return $true }
             }
             return $false
         }
 
-        $script:fullCostTags = [System.Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
-        $script:fullCostFiles = [System.Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
+        # Does this scenario assign the account's WHOLE annual cost into a rec's Savings?
+        # Flow-INsensitive on purpose: a variable that ever carries the bare figure is
+        # treated as carrying it, so a later re-zeroing cannot hide a booking. 135 needs
+        # the transitive closure ($ctx.AnnualCost -> $reclaimSavings -> $dormantSavings135).
+        # $ctxNames grows the same way, so an aliased context ($c = $ctx) cannot hide the
+        # read behind another variable name.
+        function Test-ScenarioBooksFullCost {
+            param([System.Management.Automation.Language.Ast]$Ast)
 
-        foreach ($file in Get-ChildItem (Join-Path $script:repoRoot 'scenarios\*.ps1')) {
-            $ast = Get-LoaParsedAst $file.FullName
-            $assignments = @($ast.FindAll({
+            $assignments = @($Ast.FindAll({
                 param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true))
 
-            # Flow-INsensitive on purpose: a variable that ever carries the bare figure is
-            # treated as carrying it, so a later re-zeroing cannot hide a booking. 135 needs
-            # the transitive closure ($ctx.AnnualCost -> $reclaimSavings -> $dormantSavings135).
+            $ctxNames = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            [void]$ctxNames.Add('ctx')
             $carriers = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
             $booksFullCost = $false
             do {
                 $changed = $false
+                $isAnnualCostRead = {
+                    param($n)
+                    $n -is [System.Management.Automation.Language.MemberExpressionAst] -and
+                    $n.Expression -is [System.Management.Automation.Language.VariableExpressionAst] -and
+                    $ctxNames.Contains($n.Expression.VariablePath.UserPath) -and
+                    $n.Member -is [System.Management.Automation.Language.StringConstantExpressionAst] -and
+                    $n.Member.Value -eq 'AnnualCost'
+                }
+                $isCarrierRead = {
+                    param($n)
+                    $n -is [System.Management.Automation.Language.VariableExpressionAst] -and
+                    $carriers.Contains($n.VariablePath.UserPath)
+                }
                 foreach ($a in $assignments) {
-                    $carries = Test-BareAnnualCostExpression -Ast $a.Right
-                    if (-not $carries) {
-                        foreach ($v in $a.Right.FindAll({
-                            param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] }, $true)) {
-                            if ($carriers.Contains($v.VariablePath.UserPath)) { $carries = $true; break }
+                    if ($a.Left -is [System.Management.Automation.Language.VariableExpressionAst]) {
+                        $rhs = $a.Right
+                        while ($rhs -is [System.Management.Automation.Language.PipelineAst] -or
+                               $rhs -is [System.Management.Automation.Language.CommandExpressionAst]) {
+                            $rhs = if ($rhs -is [System.Management.Automation.Language.PipelineAst]) {
+                                if ($rhs.PipelineElements.Count -eq 1) { $rhs.PipelineElements[0] } else { $null }
+                            } else { $rhs.Expression }
+                        }
+                        if ($rhs -is [System.Management.Automation.Language.VariableExpressionAst] -and
+                            $ctxNames.Contains($rhs.VariablePath.UserPath)) {
+                            if ($ctxNames.Add($a.Left.VariablePath.UserPath)) { $changed = $true }
                         }
                     }
+
+                    $carries = (Test-UnreshapedRead -Ast $a.Right -IsRead $isAnnualCostRead) -or
+                               (Test-UnreshapedRead -Ast $a.Right -IsRead $isCarrierRead)
                     if (-not $carries) { continue }
                     if ($a.Left -is [System.Management.Automation.Language.VariableExpressionAst]) {
                         if ($carriers.Add($a.Left.VariablePath.UserPath)) { $changed = $true }
@@ -142,10 +176,17 @@ Describe 'Savings Breakdown slice consumers (#296)' {
                               $a.Left.Member.Value -eq 'Savings') { $booksFullCost = $true }
                 }
             } while ($changed)
-            if (-not $booksFullCost) { continue }
+            return $booksFullCost
+        }
+
+        $script:fullCostTags = [System.Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
+        $script:fullCostFiles = [System.Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
+
+        foreach ($file in Get-ChildItem (Join-Path $script:repoRoot 'scenarios\*.ps1')) {
+            $ast = Get-LoaParsedAst $file.FullName
+            if (-not (Test-ScenarioBooksFullCost -Ast $ast)) { continue }
 
             [void]$script:fullCostFiles.Add($file.Name)
-
             # Attribute to every tag the file can emit -- the definition's own Tag key and
             # every literal $rec.Tag assignment. Coarser than per-arm, and deliberately so:
             # over-flagging asks for a reviewed exception, under-flagging hides a real case.
@@ -158,7 +199,8 @@ Describe 'Savings Breakdown slice consumers (#296)' {
                     }
                 }
             }
-            foreach ($a in $assignments) {
+            foreach ($a in $ast.FindAll({
+                param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true)) {
                 if ($a.Left -isnot [System.Management.Automation.Language.MemberExpressionAst]) { continue }
                 if ($a.Left.Member.Value -ne 'Tag') { continue }
                 if ($a.Right.Extent.Text.Trim() -match "^'([A-Z0-9_]+)'$") {
@@ -212,6 +254,39 @@ Describe 'Savings Breakdown slice consumers (#296)' {
             '025 books (MonthlyCost - Exchange Online Plan 2) * 12, not the whole account')
     }
 
+    It 'tells a whole-cost booking from a netted one, through a carrier variable' {
+        # The walk is applied to a CARRIER's own references, not just to $ctx.AnnualCost.
+        # Without that, 010's netted MDO arm reads as a whole-cost booking because it
+        # mentions the carrier inside a subtraction. Each case is the real shape it names.
+        $parse = {
+            param($Source)
+            $t = $null; $e = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseInput($Source, [ref]$t, [ref]$e)
+            if ($e.Count -gt 0) { throw "fixture does not parse: $($e[0].Message)" }
+            Test-ScenarioBooksFullCost -Ast $ast
+        }
+
+        # NETTED ONLY (010:26 seeds the carrier, 010:845 nets it) -- not a whole-cost booking.
+        & $parse '$userAnnualCost = $ctx.AnnualCost
+                  $rec.Text = "costs $userAnnualCost"
+                  $rec.Savings = [math]::Max([decimal]0, $userAnnualCost - $mdoP1Annual)' |
+            Should -BeFalse -Because 'a carrier read inside a subtraction is a partial figure'
+
+        # BARE through the same carrier (135's shape) -- a whole-cost booking.
+        & $parse '$reclaimSavings = $ctx.AnnualCost
+                  $rec.Savings = $reclaimSavings' |
+            Should -BeTrue -Because 'the carrier reaches Savings unreshaped'
+
+        # An ALIASED context cannot hide the read behind another name.
+        & $parse '$c = $ctx
+                  $rec.Savings = $c.AnnualCost' |
+            Should -BeTrue -Because '$c is the same context object'
+
+        # A figure the account never supplied is not this risk.
+        & $parse '$rec.Savings = [math]::Round(($ctx.MonthlyCost - $targetPrice) * 12, 2)' |
+            Should -BeFalse -Because '025 and 130 book a delta, not the account'
+    }
+
     It 'reads no full-cost tag through a slice without a reviewed exception' {
         $risky = @($script:sliceTags | Where-Object { $script:fullCostTags.Contains($_) })
         $unreviewed = @($risky | Where-Object { $_ -notin $script:reviewedExceptions })
@@ -224,6 +299,9 @@ Describe 'Savings Breakdown slice consumers (#296)' {
 
     It 'keeps the reviewed-exception list honest in both directions' {
         # A stale exception is as bad as a missing one: it hides the next real case.
+        # The count assertion is what stops this block asserting nothing at all if the
+        # list is ever emptied -- the loop alone would pass over zero entries.
+        $script:reviewedExceptions.Count | Should -Be 1 -Because 'SHARED_MAILBOX is the only reviewed exception; adding one is a review gate, not a formality'
         foreach ($tag in $script:reviewedExceptions) {
             $script:sliceTags.Contains($tag) | Should -BeTrue -Because "$tag is listed as a reviewed slice exception but nothing reads its slice any more"
             $script:fullCostTags.Contains($tag) | Should -BeTrue -Because "$tag is listed as a reviewed slice exception but no longer books the whole licence"
