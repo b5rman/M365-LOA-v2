@@ -176,8 +176,10 @@ function Connect-LOA {
                 if ($PSCmdlet.ShouldProcess("Tenant report privacy setting", "Set displayConcealedNames to false")) {
                     Write-Host "  Unhiding user data in reports ..." -ForegroundColor Yellow
                     $body = @{ displayConcealedNames = $false } | ConvertTo-Json
-                    Invoke-MgGraphRequest -Method PATCH -Uri "https://graph.microsoft.com/v1.0/admin/reportSettings" `
+                    # A successful SDK PATCH can emit a null pipeline item; only our connection state returns.
+                    [void](Invoke-MgGraphRequest -Method PATCH -Uri "https://graph.microsoft.com/v1.0/admin/reportSettings" `
                         -Body $body -ContentType "application/json"
+                    )
                     $privacyChanged = $true
                     Start-Sleep -Seconds 5
                 } else {
