@@ -434,6 +434,61 @@ Describe 'Get-SignInLogData' {
         Should -Invoke Invoke-GraphWithRetry -ModuleName SignInLogCollection -Times 0 -Exactly
     }
 
+    It 'Handles no candidates returned by the real selector: <Case>' -TestCases @(
+        @{ Case = 'empty lookup' }
+        @{ Case = 'recent interactive sign-in excludes the licensed user' }
+    ) {
+        param($Case)
+        Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection { throw 'No Graph request expected' }
+        Mock Write-Log -ModuleName SignInLogCollection {}
+        Mock Write-Host -ModuleName SignInLogCollection {}
+        $now = [datetime]::new(2026, 7, 18, 12, 0, 0, [System.DateTimeKind]::Utc)
+        $licenses = @{}
+        $signIns = @{}
+        if ($Case -ne 'empty lookup') {
+            $licenses['active@example.invalid'] = 'ENTERPRISEPACK'
+            $signIns['active@example.invalid'] = @{
+                lastSignInDateTime = '2026-07-18T10:00:00Z'
+                lastNonInteractiveSignInDateTime = '2026-07-18T11:00:00Z'
+            }
+        }
+        # Keep the same assignment/call boundary as the orchestrator: do not wrap
+        # the selector in @(), which would hide its empty-pipeline return shape.
+        $candidates = Get-NiCandidateUpns -UserLicenseMap $licenses -LkpSignIn $signIns -Now $now
+        $warnings = [System.Collections.Generic.List[string]]::new()
+        $r = Get-SignInLogData -CandidateUpns $candidates -SkippedWarnings $warnings -Now $now
+        $r.SignInLogLoaded        | Should -BeTrue
+        $r.CandidateCount         | Should -Be 0
+        $r.QueriedCount           | Should -Be 0
+        $r.UserNiAssessment.Count | Should -Be 0
+        $r.UserNiProfile.Count    | Should -Be 0
+        $warnings.Count          | Should -Be 0
+        Should -Invoke Invoke-GraphWithRetry -ModuleName SignInLogCollection -Times 0 -Exactly
+        Should -Invoke Get-SignInGraphToken -ModuleName SignInLogCollection -Times 0 -Exactly
+        Should -Invoke Invoke-SignInBatch -ModuleName SignInLogCollection -Times 0 -Exactly
+    }
+
+    It 'Still profiles a candidate returned by the real selector' {
+        Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection { @{ value = @() } }
+        Mock Write-Log -ModuleName SignInLogCollection {}
+        Mock Write-Host -ModuleName SignInLogCollection {}
+        $now = [datetime]::new(2026, 7, 18, 12, 0, 0, [System.DateTimeKind]::Utc)
+        $licenses = @{ 'service@example.invalid' = 'ENTERPRISEPACK' }
+        $signIns = @{ 'service@example.invalid' = @{
+            lastSignInDateTime = $null
+            lastNonInteractiveSignInDateTime = '2026-07-18T11:00:00Z'
+        } }
+        $candidates = Get-NiCandidateUpns -UserLicenseMap $licenses -LkpSignIn $signIns -Now $now
+        $r = Get-SignInLogData -CandidateUpns $candidates -Now $now
+        $r.SignInLogLoaded | Should -BeTrue
+        $r.CandidateCount  | Should -Be 1
+        $r.QueriedCount    | Should -Be 1
+        $r.UserNiProfile.ContainsKey('service@example.invalid') | Should -BeTrue
+        Should -Invoke Invoke-GraphWithRetry -ModuleName SignInLogCollection -Times 1 -Exactly
+        Should -Invoke Get-SignInGraphToken -ModuleName SignInLogCollection -Times 0 -Exactly
+        Should -Invoke Invoke-SignInBatch -ModuleName SignInLogCollection -Times 0 -Exactly
+    }
+
     It 'MaxCandidates truncates the candidate list and records a SkippedWarnings entry' {
         Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection { @{ value = @() } }
         Mock Write-Log  -ModuleName SignInLogCollection {}
