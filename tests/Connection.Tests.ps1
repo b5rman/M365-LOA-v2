@@ -6,6 +6,16 @@ BeforeAll {
 Describe 'Connect-LOA output contract' {
     It 'returns one mutable state hashtable when a successful privacy PATCH emits a response' {
         InModuleScope Connection {
+            function Connect-MgGraph {
+                param([string]$ClientId, [string]$TenantId, [string]$CertificateThumbprint, [switch]$NoWelcome)
+                throw 'Connect-MgGraph must be mocked'
+            }
+            function Get-MgContext { throw 'Get-MgContext must be mocked' }
+            function Get-MgOrganization { throw 'Get-MgOrganization must be mocked' }
+            function Invoke-MgGraphRequest {
+                param([string]$Method, [string]$Uri, [object]$Body, [string]$ContentType)
+                throw 'Invoke-MgGraphRequest must be mocked'
+            }
             Mock Write-Log {}
             Mock Write-Host {}
             Mock Get-Module {
@@ -44,6 +54,16 @@ Describe 'Connect-LOA output contract' {
 
     It 'returns one unchanged state hashtable when -KeepHashedUPNs skips privacy requests' {
         InModuleScope Connection {
+            function Connect-MgGraph {
+                param([string]$ClientId, [string]$TenantId, [string]$CertificateThumbprint, [switch]$NoWelcome)
+                throw 'Connect-MgGraph must be mocked'
+            }
+            function Get-MgContext { throw 'Get-MgContext must be mocked' }
+            function Get-MgOrganization { throw 'Get-MgOrganization must be mocked' }
+            function Invoke-MgGraphRequest {
+                param([string]$Method, [string]$Uri, [object]$Body, [string]$ContentType)
+                throw 'Invoke-MgGraphRequest must be mocked'
+            }
             Mock Write-Log {}
             Mock Write-Host {}
             Mock Get-Module {
@@ -73,6 +93,16 @@ Describe 'Connect-LOA output contract' {
 
     It 'returns one unchanged state hashtable when report names are already visible' {
         InModuleScope Connection {
+            function Connect-MgGraph {
+                param([string]$ClientId, [string]$TenantId, [string]$CertificateThumbprint, [switch]$NoWelcome)
+                throw 'Connect-MgGraph must be mocked'
+            }
+            function Get-MgContext { throw 'Get-MgContext must be mocked' }
+            function Get-MgOrganization { throw 'Get-MgOrganization must be mocked' }
+            function Invoke-MgGraphRequest {
+                param([string]$Method, [string]$Uri, [object]$Body, [string]$ContentType)
+                throw 'Invoke-MgGraphRequest must be mocked'
+            }
             Mock Write-Log {}
             Mock Write-Host {}
             Mock Get-Module {
@@ -102,6 +132,10 @@ Describe 'Connect-LOA output contract' {
 
     It 'returns one Boolean when a successful privacy restore PATCH emits a response' {
         InModuleScope Connection {
+            function Invoke-MgGraphRequest {
+                param([string]$Method, [string]$Uri, [object]$Body, [string]$ContentType)
+                throw 'Invoke-MgGraphRequest must be mocked'
+            }
             Mock Write-Log {}
             Mock Write-Host {}
             Mock Invoke-MgGraphRequest { [pscustomobject]@{ SyntheticPatchResponse = $true } }
