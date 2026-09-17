@@ -508,6 +508,12 @@ Describe 'Get-SignInLogData' {
         $warnings.Count    | Should -Be 1
         $warnings[0]       | Should -BeExactly 'Sign-in log profiling - skipped 1 candidate entry with a blank user principal name'
         Should -Invoke Invoke-GraphWithRetry -ModuleName SignInLogCollection -Times 0 -Exactly
+        # The operator-facing half of "never dropped silently". Without this, deleting the
+        # Write-Log line survives the whole suite -- the SkippedWarnings assertions above
+        # only cover the summary-file half.
+        Should -Invoke Write-Log -ModuleName SignInLogCollection -Times 1 -Exactly -ParameterFilter {
+            $Level -eq 'WARN' -and $Message -eq 'Sign-in log profiling: 1 candidate entry could not be queried (blank user principal name) -- skipped; those accounts keep pre-existing hedged wording'
+        }
     }
 
     It 'Queries the usable candidates and records only the blank ones as skipped' {
@@ -522,6 +528,9 @@ Describe 'Get-SignInLogData' {
         $r.UserNiProfile.ContainsKey('b@example.invalid') | Should -BeTrue
         $warnings.Count   | Should -Be 1
         $warnings[0]      | Should -BeExactly 'Sign-in log profiling - skipped 2 candidate entries with a blank user principal name'
+        Should -Invoke Write-Log -ModuleName SignInLogCollection -Times 1 -Exactly -ParameterFilter {
+            $Level -eq 'WARN' -and $Message -eq 'Sign-in log profiling: 2 candidate entries could not be queried (blank user principal name) -- skipped; those accounts keep pre-existing hedged wording'
+        }
         # Candidate 1 goes down the serial probe, candidate 2 through the concurrent batch:
         # one call each proves both usable entries survived the filter, on both code paths.
         Should -Invoke Invoke-GraphWithRetry -ModuleName SignInLogCollection -Times 1 -Exactly
@@ -542,6 +551,9 @@ Describe 'Get-SignInLogData' {
         $r = Get-SignInLogData -CandidateUpns $Upns -SkippedWarnings $warnings
         $r.CandidateCount | Should -Be $Expected
         $warnings.Count   | Should -Be 0
+        Should -Invoke Write-Log -ModuleName SignInLogCollection -Times 0 -Exactly -ParameterFilter {
+            $Message -like 'Sign-in log profiling: * could not be queried*'
+        }
     }
 
     It 'MaxCandidates truncates the candidate list and records a SkippedWarnings entry' {
