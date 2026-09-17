@@ -44,6 +44,24 @@ BeforeAll {
         $match.Success | Should -BeTrue
         return $match.Groups[1].Value | ConvertFrom-Json
     }
+
+    function script:Assert-KnownTargetLicenseValues {
+        param([Parameter(Mandatory)]$TargetLicense)
+        # Literal values from the frozen fixture and baseline pricing catalogue:
+        # SPE_E3 EUR 39.67/month -> EUR 476.04/year; the sparse fixture's usage
+        # profile maps to SPE_F1 at EUR 9.09/month -> EUR 109.08/year. This proves
+        # renderer output consumes initialized price data and the resolved friendly name.
+        $TargetLicense.AssessedCount | Should -Be 1
+        $TargetLicense.CurrentBaseAnnualEUR | Should -Be 476.04
+        $TargetLicense.TargetBaseAnnualEUR | Should -Be 109.08
+        $TargetLicense.OpportunityAnnualEUR | Should -Be 366.96
+        $mix = @($TargetLicense.MixRows)
+        $mix.Count | Should -Be 1
+        $mix[0].TargetSku | Should -Be 'SPE_F1'
+        $mix[0].TargetSkuFriendly | Should -Be 'Microsoft 365 F3'
+        $mix[0].TargetAnnualEUR | Should -Be 109.08
+        $mix[0].DeltaAnnualEUR | Should -Be 366.96
+    }
 }
 
 AfterAll {
@@ -60,8 +78,7 @@ Describe 'Remediation post-processors preserve the current run logger' {
 
         & $script:planScript -OutputFolder $folder -TenantName 'Contoso' *> $null
         $plan = Get-RenderedPlan -Folder $folder
-        $plan.TargetLicense.CurrentBaseAnnualEUR | Should -BeGreaterThan 0
-        $plan.TargetLicense.TargetBaseAnnualEUR | Should -BeGreaterThan 0
+        Assert-KnownTargetLicenseValues -TargetLicense $plan.TargetLicense
 
         Write-Log 'plan logger final marker'
         Assert-RunLogContains -LogPath $logPath -Marker 'plan logger final marker'
@@ -76,8 +93,7 @@ Describe 'Remediation post-processors preserve the current run logger' {
 
         & $script:docScript -OutputFolder $folder -CustomerName 'Contoso' -PayloadOnly *> $null
         $payload = Get-Content -LiteralPath (Join-Path $folder 'M365_RemediationProposal_20990101_000000.json') -Raw | ConvertFrom-Json
-        $payload.plan.TargetLicense.CurrentBaseAnnualEUR | Should -BeGreaterThan 0
-        $payload.plan.TargetLicense.TargetBaseAnnualEUR | Should -BeGreaterThan 0
+        Assert-KnownTargetLicenseValues -TargetLicense $payload.plan.TargetLicense
 
         Write-Log 'doc logger final marker'
         Assert-RunLogContains -LogPath $logPath -Marker 'doc logger final marker'
@@ -92,27 +108,41 @@ Describe 'Remediation post-processors preserve the current run logger' {
 
         & $script:planScript -OutputFolder $folder -TenantName 'Contoso' *> $null
         & $script:docScript -OutputFolder $folder -CustomerName 'Contoso' -PayloadOnly *> $null
-        (Get-RenderedPlan -Folder $folder).TargetLicense.CurrentBaseAnnualEUR | Should -BeGreaterThan 0
-        ((Get-Content -LiteralPath (Join-Path $folder 'M365_RemediationProposal_20990101_000000.json') -Raw | ConvertFrom-Json).plan.TargetLicense.CurrentBaseAnnualEUR) | Should -BeGreaterThan 0
+        Assert-KnownTargetLicenseValues -TargetLicense (Get-RenderedPlan -Folder $folder).TargetLicense
+        Assert-KnownTargetLicenseValues -TargetLicense ((Get-Content -LiteralPath (Join-Path $folder 'M365_RemediationProposal_20990101_000000.json') -Raw | ConvertFrom-Json).plan.TargetLicense)
 
         Write-Log 'sequential logger final marker'
         Assert-RunLogContains -LogPath $logPath -Marker 'sequential logger final marker'
     }
 
-    It 'renders plan and payload-only document in a standalone fresh process' {
+    It 'renders the plan in a standalone fresh process' {
         $folder = Join-Path $TestDrive 'fresh-process'
         New-PostProcessorFixture -Folder $folder
-        $runner = Join-Path $TestDrive 'run-post-processors.ps1'
-        @"
-param([string]`$PlanScript, [string]`$DocScript, [string]`$OutputFolder)
+        $runner = Join-Path $TestDrive 'run-plan.ps1'
+@"
+param([string]`$PlanScript, [string]`$OutputFolder)
 `$ErrorActionPreference = 'Stop'
 & `$PlanScript -OutputFolder `$OutputFolder -TenantName 'Contoso'
+"@ | Set-Content -LiteralPath $runner -Encoding UTF8
+
+        & $PSHOME\pwsh -NoProfile -File $runner -PlanScript $script:planScript -OutputFolder $folder
+        $LASTEXITCODE | Should -Be 0
+        Assert-KnownTargetLicenseValues -TargetLicense (Get-RenderedPlan -Folder $folder).TargetLicense
+    }
+
+    It 'renders the payload-only document in its own standalone fresh process' {
+        $folder = Join-Path $TestDrive 'fresh-doc-process'
+        New-PostProcessorFixture -Folder $folder
+        $runner = Join-Path $TestDrive 'run-doc.ps1'
+@"
+param([string]`$DocScript, [string]`$OutputFolder)
+`$ErrorActionPreference = 'Stop'
 & `$DocScript -OutputFolder `$OutputFolder -CustomerName 'Contoso' -PayloadOnly
 "@ | Set-Content -LiteralPath $runner -Encoding UTF8
 
-        & $PSHOME\pwsh -NoProfile -File $runner -PlanScript $script:planScript -DocScript $script:docScript -OutputFolder $folder
+        & $PSHOME\pwsh -NoProfile -File $runner -DocScript $script:docScript -OutputFolder $folder
         $LASTEXITCODE | Should -Be 0
-        (Get-RenderedPlan -Folder $folder).TargetLicense.CurrentBaseAnnualEUR | Should -BeGreaterThan 0
-        ((Get-Content -LiteralPath (Join-Path $folder 'M365_RemediationProposal_20990101_000000.json') -Raw | ConvertFrom-Json).plan.TargetLicense.CurrentBaseAnnualEUR) | Should -BeGreaterThan 0
+        $payload = Get-Content -LiteralPath (Join-Path $folder 'M365_RemediationProposal_20990101_000000.json') -Raw | ConvertFrom-Json
+        Assert-KnownTargetLicenseValues -TargetLicense $payload.plan.TargetLicense
     }
 }
