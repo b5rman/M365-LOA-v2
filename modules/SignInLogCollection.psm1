@@ -473,6 +473,9 @@ function Get-SignInLogData {
     # scoped, so it does not leak to callers; and Invoke-GraphWithRetry re-suppresses inside
     # its own scope, so the SDK's per-request spam stays silenced during this stage.
     $ProgressPreference = 'Continue'
+    # The real selector emits no pipeline items when nobody qualifies, so its
+    # assigned result is $null. @($null).Count is 1; normalize it before counting.
+    if ($null -eq $CandidateUpns) { $CandidateUpns = @() }
     $result = @{ UserNiAssessment = @{}; UserNiProfile = @{}; SignInLogLoaded = $false; CandidateCount = @($CandidateUpns).Count; QueriedCount = 0 }
     if (@($CandidateUpns).Count -eq 0) { $result.SignInLogLoaded = $true; return $result }
     # De-duplicate before capping. Get-NiCandidateUpns enumerates a hashtable so it cannot
