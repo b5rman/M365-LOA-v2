@@ -430,10 +430,10 @@ function Get-SignInLogData {
         and is recorded the same way. The two blank shapes fail DIFFERENTLY and the
         filter covers both: an absent or empty name cannot form a query at all
         (Get-SignInQueryUri's -Upn is a Mandatory [string], which rejects '' and
-        $null), while a whitespace-only name binds fine and WOULD issue a useless
-        query -- which is worse than it sounds, because on the first candidate that
-        query is also the structural probe above, so its failure would soft-fail the
-        whole collection. Every individual request (across
+        $null) and throws where nothing catches it, aborting the run; a
+        whitespace-only name binds fine instead and issues a real but useless query,
+        costing one request against a tight throttle and a zero-event profile stored
+        under a blank key. Every individual request (across
         candidates and across a candidate's own pages) is paced at least
         MinRequestIntervalMs apart, START-to-START, to stay under Graph's documented
         5-requests-per-10-seconds-per-app-per-tenant limit for the signIn resource, and
@@ -488,18 +488,26 @@ function Get-SignInLogData {
     #     return below would not fire. This is NOT a skipped entry and must not be counted
     #     as one.
     # (b) AN ABSENT OR EMPTY ENTRY: Get-SignInQueryUri's -Upn is a Mandatory [string], which
-    #     rejects '' and $null outright. Both of its call sites -- the serial first-candidate
-    #     probe and the concurrent queue build -- sit BEFORE this function's try/catch, so
-    #     neither soft-fail path engages: the exception unwinds into the orchestrator's
-    #     Stage 3-6 wrap and the whole audit aborts before any report is written.
+    #     rejects '' and $null outright. Neither of its call sites -- the serial
+    #     first-candidate probe and the concurrent queue build -- is inside ANY try/catch in
+    #     this function, so neither soft-fail path engages: the exception unwinds into the
+    #     orchestrator's Stage 3-6 wrap and the whole audit aborts before any report is
+    #     written. THIS is the shape the real call path produces (see below).
     # (c) A WHITESPACE-ONLY ENTRY: this one BINDS (Mandatory rejects only '' and $null), so
-    #     it does not crash -- it issues a real, useless query. Worse than it sounds: the
-    #     first candidate doubles as the structural probe above, so a failure there would
-    #     soft-fail the WHOLE collection and cost every user their sign-in evidence.
-    # SkuInventory reaches (b) via (c): it skips a falsy userPrincipalName, but a
-    # whitespace-only one passes that truthiness check and Trims to '', which
-    # Get-NiCandidateUpns then emits verbatim. One IsNullOrWhiteSpace filter covers all
-    # three; a truthiness or -ne '' test would keep the whitespace shape.
+    #     it does NOT crash. The certain cost is smaller and duller than (b): one wasted
+    #     request against a tight throttle, and a zero-event profile stored under a blank
+    #     key. There is a worse case, but it is conditional and UNMEASURED here -- if Graph
+    #     answers a filter on a blank name with an ERROR rather than an empty result set,
+    #     and the blank entry sorted first, then it is the structural probe above and the
+    #     WHOLE collection soft-fails. A 200 with no rows does not do that: it takes the
+    #     success path, and the run continues. Filtering removes both outcomes without
+    #     needing to know which one Graph actually returns.
+    # WHICH SHAPE ARRIVES IN PRODUCTION: (b), and it gets there through (c). SkuInventory
+    # skips a falsy userPrincipalName, but a whitespace-only one passes that truthiness
+    # check and is Trimmed to '' before it becomes a key, which Get-NiCandidateUpns then
+    # emits verbatim. So (c) is reachable only from a direct caller passing raw whitespace.
+    # One IsNullOrWhiteSpace filter covers all three; a truthiness or -ne '' test would
+    # keep the whitespace shape.
     $suppliedCount = if ($null -eq $CandidateUpns) { 0 } else { @($CandidateUpns).Count }
     $CandidateUpns = @($CandidateUpns | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
     $unusableCount = $suppliedCount - $CandidateUpns.Count

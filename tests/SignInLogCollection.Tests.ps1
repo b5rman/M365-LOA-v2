@@ -495,8 +495,12 @@ Describe 'Get-SignInLogData' {
         @{ Case = 'a whitespace-only UPN'; Upns = @('   ') }
     ) {
         param($Case, $Upns)
-        # Get-SignInQueryUri refuses an empty -Upn, and it is called outside this function's
-        # try/catch, so before the filter each of these aborted the whole audit.
+        # These three do NOT all fail the same way, which is why all three are here.
+        # $null and '' are refused by Get-SignInQueryUri's Mandatory [string] at a call site
+        # outside any try/catch, so before the filter they aborted the whole audit -- that is
+        # the production shape, since SkuInventory Trims a whitespace UPN to '' upstream.
+        # '   ' BINDS instead, so it never crashed: it reached Graph as a useless query. It is
+        # here because a truthiness or -ne '' filter would still let it through.
         Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection { throw 'No Graph request expected' }
         Mock Write-Log -ModuleName SignInLogCollection {}
         Mock Write-Host -ModuleName SignInLogCollection {}
