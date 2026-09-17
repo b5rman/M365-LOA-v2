@@ -8,6 +8,11 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased -- bounded archive-size collection
 
+- **A sign-in candidate that cannot be looked up no longer stops the audit.** An account
+  whose user principal name arrives absent or blank is skipped before any request is
+  built, and the run reports how many were skipped instead of ending without reports.
+  Accounts that are skipped keep the same hedged wording they already had. Every other
+  candidate is still profiled exactly as before, and no assessment figure changes.
 - **Archive collection reports progress while it runs.** Counts appear in the console and
   log after the first item, every ten items, and the final item, without mailbox identities
   or extra Exchange requests. A console, log, status-bar, or final-summary output failure no

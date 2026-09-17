@@ -489,6 +489,61 @@ Describe 'Get-SignInLogData' {
         Should -Invoke Invoke-SignInBatch -ModuleName SignInLogCollection -Times 0 -Exactly
     }
 
+    It 'Skips an unusable candidate entry instead of aborting the run: <Case>' -TestCases @(
+        @{ Case = 'a null element'; Upns = @($null) }
+        @{ Case = 'an empty string'; Upns = @('') }
+        @{ Case = 'a whitespace-only UPN'; Upns = @('   ') }
+    ) {
+        param($Case, $Upns)
+        # Get-SignInQueryUri refuses an empty -Upn, and it is called outside this function's
+        # try/catch, so before the filter each of these aborted the whole audit.
+        Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection { throw 'No Graph request expected' }
+        Mock Write-Log -ModuleName SignInLogCollection {}
+        Mock Write-Host -ModuleName SignInLogCollection {}
+        $warnings = [System.Collections.Generic.List[string]]::new()
+        $r = Get-SignInLogData -CandidateUpns $Upns -SkippedWarnings $warnings
+        $r.SignInLogLoaded | Should -BeTrue
+        $r.CandidateCount  | Should -Be 0
+        $r.QueriedCount    | Should -Be 0
+        $warnings.Count    | Should -Be 1
+        $warnings[0]       | Should -BeExactly 'Sign-in log profiling - skipped 1 candidate entry with a blank user principal name'
+        Should -Invoke Invoke-GraphWithRetry -ModuleName SignInLogCollection -Times 0 -Exactly
+    }
+
+    It 'Queries the usable candidates and records only the blank ones as skipped' {
+        Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection { @{ value = @() } }
+        Mock Write-Log -ModuleName SignInLogCollection {}
+        Mock Write-Host -ModuleName SignInLogCollection {}
+        $warnings = [System.Collections.Generic.List[string]]::new()
+        $r = Get-SignInLogData -CandidateUpns @('b@example.invalid', '', 'a@example.invalid', '  ') -SkippedWarnings $warnings
+        $r.CandidateCount | Should -Be 2
+        $r.QueriedCount   | Should -Be 2
+        $r.UserNiProfile.ContainsKey('a@example.invalid') | Should -BeTrue
+        $r.UserNiProfile.ContainsKey('b@example.invalid') | Should -BeTrue
+        $warnings.Count   | Should -Be 1
+        $warnings[0]      | Should -BeExactly 'Sign-in log profiling - skipped 2 candidate entries with a blank user principal name'
+        # Candidate 1 goes down the serial probe, candidate 2 through the concurrent batch:
+        # one call each proves both usable entries survived the filter, on both code paths.
+        Should -Invoke Invoke-GraphWithRetry -ModuleName SignInLogCollection -Times 1 -Exactly
+        Should -Invoke Invoke-SignInBatch -ModuleName SignInLogCollection -Times 1 -Exactly
+    }
+
+    It 'Records no skip warning when nobody qualifies, and none when every candidate is usable' -TestCases @(
+        @{ Case = 'no candidates at all'; Upns = $null; Expected = 0 }
+        @{ Case = 'every candidate usable'; Upns = @('a@example.invalid'); Expected = 1 }
+    ) {
+        param($Case, $Upns, $Expected)
+        # The control for the warning above: an absent candidate list is not a skipped entry,
+        # so the count arithmetic must not report one.
+        Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection { @{ value = @() } }
+        Mock Write-Log -ModuleName SignInLogCollection {}
+        Mock Write-Host -ModuleName SignInLogCollection {}
+        $warnings = [System.Collections.Generic.List[string]]::new()
+        $r = Get-SignInLogData -CandidateUpns $Upns -SkippedWarnings $warnings
+        $r.CandidateCount | Should -Be $Expected
+        $warnings.Count   | Should -Be 0
+    }
+
     It 'MaxCandidates truncates the candidate list and records a SkippedWarnings entry' {
         Mock Invoke-GraphWithRetry -ModuleName SignInLogCollection { @{ value = @() } }
         Mock Write-Log  -ModuleName SignInLogCollection {}
