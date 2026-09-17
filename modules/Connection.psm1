@@ -176,7 +176,8 @@ function Connect-LOA {
                 if ($PSCmdlet.ShouldProcess("Tenant report privacy setting", "Set displayConcealedNames to false")) {
                     Write-Host "  Unhiding user data in reports ..." -ForegroundColor Yellow
                     $body = @{ displayConcealedNames = $false } | ConvertTo-Json
-                    Invoke-MgGraphRequest -Method PATCH -Uri "https://graph.microsoft.com/v1.0/admin/reportSettings" `
+                    # Some successful PATCH paths emit a response; Connect-LOA's public output is its state hashtable.
+                    $null = Invoke-MgGraphRequest -Method PATCH -Uri "https://graph.microsoft.com/v1.0/admin/reportSettings" `
                         -Body $body -ContentType "application/json"
                     $privacyChanged = $true
                     Start-Sleep -Seconds 5
@@ -217,7 +218,8 @@ function Restore-LOAPrivacySetting {
     try {
         Write-Host "`n[*] Restoring report privacy setting (displayConcealedNames = true) ..." -ForegroundColor Yellow
         $body = @{ displayConcealedNames = $true } | ConvertTo-Json
-        Invoke-MgGraphRequest -Method PATCH -Uri "https://graph.microsoft.com/v1.0/admin/reportSettings" `
+        # Preserve this function's Boolean return when a successful PATCH emits a response.
+        $null = Invoke-MgGraphRequest -Method PATCH -Uri "https://graph.microsoft.com/v1.0/admin/reportSettings" `
             -Body $body -ContentType "application/json"
         Write-Host "  Report privacy setting restored." -ForegroundColor Green
         Write-Log "Report privacy setting restored (displayConcealedNames = true)"
