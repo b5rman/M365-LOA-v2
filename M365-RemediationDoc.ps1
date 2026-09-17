@@ -118,7 +118,8 @@ if (-not $CustomerName) {
 # not an approved PowerShell verb -- without the switch this prints an "unapproved verbs"
 # warning mid-run. See M365-RemediationPlan.ps1's fuller note; the flag is on every
 # repo-module import so the rule needs no per-module list.
-Import-Module "$PSScriptRoot\modules\Helpers.psm1" -Force -DisableNameChecking
+# Reuse the caller's Helpers instance so its initialized run logger remains active.
+Import-Module "$PSScriptRoot\modules\Helpers.psm1" -DisableNameChecking
 Import-Module "$PSScriptRoot\modules\RemediationEngine.psm1" -Force -DisableNameChecking
 # After node writes the document, Word refreshes and re-saves it (Table of Contents filled,
 # Word's own application/author properties) -- optional, watchdog-guarded, never fatal.

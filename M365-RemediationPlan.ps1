@@ -276,7 +276,8 @@ if (-not $TenantName) {
 # switch prints a five-line "unapproved verbs" warning mid-run. The other two modules have
 # no unapproved verbs today -- the flag is on them for uniformity, so the rule is "every
 # repo-module import carries it" rather than a list someone has to keep current.
-Import-Module "$PSScriptRoot\modules\Helpers.psm1" -Force -DisableNameChecking
+# Reuse the caller's Helpers instance so its initialized run logger remains active.
+Import-Module "$PSScriptRoot\modules\Helpers.psm1" -DisableNameChecking
 Import-Module "$PSScriptRoot\modules\RemediationEngine.psm1" -Force -DisableNameChecking
 Import-Module "$PSScriptRoot\modules\TagDisplay.psm1" -Force -DisableNameChecking
 
