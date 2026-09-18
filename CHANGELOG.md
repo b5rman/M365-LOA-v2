@@ -137,6 +137,9 @@ Pester test count the change was gated on. The current release is summarised in
   38,728-seat differential sweep completed
   with no scenario errors, higher rows, or new co-fired claim pairs; all 2,124 changed seats
   and the downstream archive, shelfware, and bundle movements were reconciled.
+- **The check catalogue now lists the archive storage warning.** Two rows join Operational
+  Review: an archive near the capacity of the licenses it would keep, and an archive whose
+  supplying license another assessment would change. The catalogue now counts 167 checks.
 - **Verified at release scale.** The full suite passed 8,084 tests with zero failures and two
   skips, both environment-dependent. The tracked 43,260-seat sweep against v0.9.225 passed
   with zero scenario errors and no row booking more than its license cost: 3,788 seats book

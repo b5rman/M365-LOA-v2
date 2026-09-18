@@ -1,6 +1,6 @@
 # Optimization Checks
 
-165 checks across 70 scenario files (including two tenant-level findings), plus compliance cost tracking
+167 checks across 70 scenario files (including two tenant-level findings), plus compliance cost tracking
 
 This is the full catalogue of checks the assessment runs, grouped by area: one row per distinct
 finding a customer can see on an assessment card. The README's [What It Does](README.md#what-it-does)
@@ -194,23 +194,25 @@ section carries the per-area summary. Re-verified row by row against the scenari
 | 151 | **Mailbox storage warning (Plan 1)** | Mailbox approaching its Exchange Plan 1 quota (50 GB; 100 GB for Business suites since 2026) — mail flow stops at the limit |
 | 152 | **Mailbox storage warning (Plan 2)** | Mailbox approaching the 100 GB Exchange Plan 2 limit — moving older mail to the archive may be worth considering |
 | 153 | **Mailbox storage warning (Kiosk)** | Exchange Kiosk mailbox approaching its 2 GB limit — mail flow stops at the cap; Exchange Plan 1 may be needed |
-| 154 | **OneDrive storage warning** | OneDrive approaching the tenant's default 1 TB limit (may be raised to 5 TB) — sync stops at the configured limit |
-| 155 | **OneDrive Kiosk storage warning** | Frontline (F1/F3) user approaching or over the 2 GB OneDrive Kiosk ceiling — sync stops at the cap; a plan with OneDrive Plan 1 (1 TB) may be worth considering |
-| 156 | **Large data on a barely-used account** | Mailbox over 10 GB or OneDrive over 50 GB on an account whose activity is measurable but low — a data-hygiene observation, no saving claimed |
-| 157 | **Stale Intune per-device license** | Per-device Intune license where ALL enrolled devices have not synced in 90+ days — likely retired hardware, the license is paying for a dead device |
-| 158 | **Never-synced Intune per-device license** | Per-device Intune license where ALL enrolled devices were provisioned but never synced — typically a failed provisioning or undelivered device |
-| 159 | **Overlapping assignments** | Same license assigned both directly and via group-based licensing — no cost impact, removing the direct assignment simplifies administration |
+| 154 | **Archive storage warning** | Measured archive at or above 90% of the archive capacity of the licenses it would keep (50 GB native, or the initial 100 GB allocation for expanding archives) — archive warning and quota settings may be worth confirming before any license change |
+| 155 | **Archive supplied by a license another assessment would change** | Measured archive at or above 90% of its capacity, where another assessment proposes changing the license that supplies it and nothing kept would provide an archive — the retained archive entitlement may be worth confirming before that change |
+| 156 | **OneDrive storage warning** | OneDrive approaching the tenant's default 1 TB limit (may be raised to 5 TB) — sync stops at the configured limit |
+| 157 | **OneDrive Kiosk storage warning** | Frontline (F1/F3) user approaching or over the 2 GB OneDrive Kiosk ceiling — sync stops at the cap; a plan with OneDrive Plan 1 (1 TB) may be worth considering |
+| 158 | **Large data on a barely-used account** | Mailbox over 10 GB or OneDrive over 50 GB on an account whose activity is measurable but low — a data-hygiene observation, no saving claimed |
+| 159 | **Stale Intune per-device license** | Per-device Intune license where ALL enrolled devices have not synced in 90+ days — likely retired hardware, the license is paying for a dead device |
+| 160 | **Never-synced Intune per-device license** | Per-device Intune license where ALL enrolled devices were provisioned but never synced — typically a failed provisioning or undelivered device |
+| 161 | **Overlapping assignments** | Same license assigned both directly and via group-based licensing — no cost impact, removing the direct assignment simplifies administration |
 
 ## Cloud PC Optimization
 | # | Check | Description |
 |---|-------|-------------|
-| 160 | **Dormant Cloud PC** | Windows 365 Cloud PC provisioned but never signed in, or 0 hours connected in the recent usage window — license waste |
-| 161 | **Cloud PC low usage** | Windows 365 Cloud PC with under 10 hours connected recently — downsizing within the same family or reclaim may be worth considering |
-| 162 | **Cloud PC prerequisites missing** | Windows 365 Enterprise assigned without its prerequisite Intune, Entra ID P1 or Windows Enterprise entitlement — a licensing compliance gap; a qualifying suite covers all three |
-| 163 | **Cloud PC data gap** | Cloud PC provisioned but the usage-hours report returned no data for this tenant — utilisation cannot be assessed automatically this run |
+| 162 | **Dormant Cloud PC** | Windows 365 Cloud PC provisioned but never signed in, or 0 hours connected in the recent usage window — license waste |
+| 163 | **Cloud PC low usage** | Windows 365 Cloud PC with under 10 hours connected recently — downsizing within the same family or reclaim may be worth considering |
+| 164 | **Cloud PC prerequisites missing** | Windows 365 Enterprise assigned without its prerequisite Intune, Entra ID P1 or Windows Enterprise entitlement — a licensing compliance gap; a qualifying suite covers all three |
+| 165 | **Cloud PC data gap** | Cloud PC provisioned but the usage-hours report returned no data for this tenant — utilisation cannot be assessed automatically this run |
 
 ## Tenant-Level Optimization
 | # | Check | Description |
 |---|-------|-------------|
-| 164 | **Unassigned license pool waste** | Purchased license seats sitting unassigned in tenant inventory — every paid, enabled SKU with unassigned seats is surfaced and valued at list price |
-| 165 | **Teams Rooms Basic vs Pro** | Paying for Teams Rooms Pro licenses while the tenant's 25 free Basic slots are not full — those Pro rooms may qualify for the free tier |
+| 166 | **Unassigned license pool waste** | Purchased license seats sitting unassigned in tenant inventory — every paid, enabled SKU with unassigned seats is surfaced and valued at list price |
+| 167 | **Teams Rooms Basic vs Pro** | Paying for Teams Rooms Pro licenses while the tenant's 25 free Basic slots are not full — those Pro rooms may qualify for the free tier |
