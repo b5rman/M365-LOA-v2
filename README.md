@@ -488,6 +488,12 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
 
 ### Unreleased -- bounded archive-size collection
 
+- A sign-in candidate that cannot be looked up no longer stops the audit. An account whose
+  user principal name arrives absent or blank is skipped before any request is built, and
+  the run reports how many were skipped instead of ending without reports. Accounts that
+  are skipped keep the same hedged wording they already had. Every other candidate is
+  still profiled exactly as before, and no assessment figure changes.
+
 - Archive collection now shows bounded progress in the console and log. Frontline archive
   sizes use readable precision without rounding stored measurements or capacity checks;
   F3 replacement advice correctly states its 2 GB primary mailbox. Text-summary subtotal

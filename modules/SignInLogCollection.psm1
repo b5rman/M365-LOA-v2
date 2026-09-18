@@ -425,7 +425,15 @@ function Get-SignInLogData {
         "confirmed user". A failure on a LATER candidate only drops that one UPN --
         the accounts already profiled keep their assessment. MaxCandidates caps the
         number of Graph queries issued per run; any overflow is recorded in
-        SkippedWarnings rather than silently dropped. Every individual request (across
+        SkippedWarnings rather than silently dropped. A candidate entry with a blank
+        user principal name is filtered out before anything is counted or queried,
+        and is recorded the same way. The two blank shapes fail DIFFERENTLY and the
+        filter covers both: an absent or empty name cannot form a query at all
+        (Get-SignInQueryUri's -Upn is a Mandatory [string], which rejects '' and
+        $null) and throws where nothing catches it, aborting the run; a
+        whitespace-only name binds fine instead and issues a real but useless query,
+        costing one request against a tight throttle and a zero-event profile stored
+        under a blank key. Every individual request (across
         candidates and across a candidate's own pages) is paced at least
         MinRequestIntervalMs apart, START-to-START, to stay under Graph's documented
         5-requests-per-10-seconds-per-app-per-tenant limit for the signIn resource, and
@@ -473,9 +481,42 @@ function Get-SignInLogData {
     # scoped, so it does not leak to callers; and Invoke-GraphWithRetry re-suppresses inside
     # its own scope, so the SDK's per-request spam stays silenced during this stage.
     $ProgressPreference = 'Continue'
-    # The real selector emits no pipeline items when nobody qualifies, so its
-    # assigned result is $null. @($null).Count is 1; normalize it before counting.
-    if ($null -eq $CandidateUpns) { $CandidateUpns = @() }
+    # NORMALIZE BEFORE COUNTING. Three unusable shapes reach this parameter; none of them
+    # can produce a usable profile, and they fail in three different ways.
+    # (a) NO LIST: the real selector emits no pipeline items when nobody qualifies, so its
+    #     assigned result binds here as $null -- and @($null).Count is 1, so the empty-set
+    #     return below would not fire. This is NOT a skipped entry and must not be counted
+    #     as one.
+    # (b) AN ABSENT OR EMPTY ENTRY: Get-SignInQueryUri's -Upn is a Mandatory [string], which
+    #     rejects '' and $null outright. Neither of its call sites -- the serial
+    #     first-candidate probe and the concurrent queue build -- is inside ANY try/catch in
+    #     this function, so neither soft-fail path engages: the exception unwinds into the
+    #     orchestrator's Stage 3-6 wrap and the whole audit aborts before any report is
+    #     written. THIS is the shape the real call path produces (see below).
+    # (c) A WHITESPACE-ONLY ENTRY: this one BINDS (Mandatory rejects only '' and $null), so
+    #     it does NOT crash. The certain cost is smaller and duller than (b): one wasted
+    #     request against a tight throttle, and a zero-event profile stored under a blank
+    #     key. There is a worse case, but it is conditional and UNMEASURED here -- if Graph
+    #     answers a filter on a blank name with an ERROR rather than an empty result set,
+    #     and the blank entry sorted first, then it is the structural probe above and the
+    #     WHOLE collection soft-fails. A 200 with no rows does not do that: it takes the
+    #     success path, and the run continues. Filtering removes both outcomes without
+    #     needing to know which one Graph actually returns.
+    # WHICH SHAPE ARRIVES IN PRODUCTION: (b), and it gets there through (c). SkuInventory
+    # skips a falsy userPrincipalName, but a whitespace-only one passes that truthiness
+    # check and is Trimmed to '' before it becomes a key, which Get-NiCandidateUpns then
+    # emits verbatim. So (c) is reachable only from a direct caller passing raw whitespace.
+    # One IsNullOrWhiteSpace filter covers all three; a truthiness or -ne '' test would
+    # keep the whitespace shape.
+    $suppliedCount = if ($null -eq $CandidateUpns) { 0 } else { @($CandidateUpns).Count }
+    $CandidateUpns = @($CandidateUpns | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    $unusableCount = $suppliedCount - $CandidateUpns.Count
+    if ($unusableCount -gt 0) {
+        # Never dropped silently: this function's contract records what it skips.
+        $unusablePhrase = Get-LoaCountPhrase -Count $unusableCount -Singular 'candidate entry' -Plural 'candidate entries'
+        Write-Log "Sign-in log profiling: $unusablePhrase could not be queried (blank user principal name) -- skipped; those accounts keep pre-existing hedged wording" -Level WARN
+        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Sign-in log profiling - skipped $unusablePhrase with a blank user principal name") }
+    }
     $result = @{ UserNiAssessment = @{}; UserNiProfile = @{}; SignInLogLoaded = $false; CandidateCount = @($CandidateUpns).Count; QueriedCount = 0 }
     if (@($CandidateUpns).Count -eq 0) { $result.SignInLogLoaded = $true; return $result }
     # De-duplicate before capping. Get-NiCandidateUpns enumerates a hashtable so it cannot
