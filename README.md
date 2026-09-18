@@ -488,6 +488,12 @@ Current: **v0.9.225** -- latest change below; the full history (230 entries) is 
 
 ### Unreleased -- bounded archive-size collection
 
+- The run log now covers the whole run. It previously stopped writing once the
+  remediation plan started, so the remediation plan and proposal steps, the final run
+  summary and, on a run that lowered the report privacy setting, the reminder to restore
+  it appeared in the console only. They now reach the log as well. No report, figure or
+  assessment changes.
+
 - A sign-in candidate that cannot be looked up no longer stops the audit. An account whose
   user principal name arrives absent or blank is skipped before any request is built, and
   the run reports how many were skipped instead of ending without reports. Accounts that
