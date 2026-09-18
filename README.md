@@ -622,7 +622,7 @@ Current: **v0.9.226** -- latest change below; the full history (231 entries) is 
   less and 1,554 book more. On 28 guest mailboxes that hold Exchange Online Plan 2 with an
   Exchange Online Archiving add-on and a hold or auto-expanding archive, a duplicate-add-on
   finding and a guest replacement finding now appear together; together they book exactly
-  the most those mailboxes can save, which is keeping the add-on and moving to Plan 1.
+  the most those mailboxes can save.
 
 ### v0.9.225 -- Incomplete Exchange pricing stays reviewable instead of inventing savings
 
