@@ -503,3 +503,82 @@ Describe 'M365-SummaryXLS.ps1 -- Unlicensed CA Scope stays off the Compliance Ga
         @($tab | Where-Object { $_.'User Principal Name' -eq 'u@c.com' }).Count | Should -Be 0
     }
 }
+
+Describe 'M365-SummaryXLS.ps1 -- category colour map covers every scenario-emitted category (source invariant)' {
+    # 170's 'Archive Storage Warning' (PR #284) shipped without a $catCellColors entry, so its
+    # workbook rows took the default fill while both storage-warning siblings were coloured.
+    # The category list is derived from scenario source (AST scan in ScenarioTagScanner.psm1,
+    # shared with the tag guards) and the map keys from this script's AST, so a new category
+    # fails here instead of silently going uncoloured. No -Skip: reads source only.
+    #
+    # $knownUncoloured is a RATCHET, not an allowlist to grow: the audit that added this guard
+    # found these emitted categories already missing from the map (the heatmap's CAT_COLORS
+    # gives most of them its muted default too, so neither surface can supply the family).
+    # Colouring one means deleting it here -- the second It fails until you do.
+    BeforeAll {
+        Import-Module "$PSScriptRoot\ScenarioTagScanner.psm1" -Force
+        $script:scan = Get-AllEmittedScenarioCategories -ScenarioDir "$PSScriptRoot\..\scenarios"
+
+        $sxParseErrors = $null
+        $sxAst = [System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path "$PSScriptRoot\..\M365-SummaryXLS.ps1").Path, [ref]$null, [ref]$sxParseErrors)
+        @($sxParseErrors) | Should -BeNullOrEmpty -Because 'a partial AST of an unparseable script would still yield map keys'
+        $mapAssign = @($sxAst.FindAll({
+            param($n)
+            $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $n.Left.Extent.Text -eq '$catCellColors'
+        }, $true))
+        $mapAssign.Count | Should -Be 1 -Because 'non-vacuity: exactly one $catCellColors assignment must be found'
+        $ht = $mapAssign[0].Right.Find({ param($n) $n -is [System.Management.Automation.Language.HashtableAst] }, $true)
+        $script:colourByCat = @{}
+        foreach ($kv in $ht.KeyValuePairs) { $script:colourByCat[$kv.Item1.Value] = $kv.Item2.Extent.Text }
+
+        $script:knownUncoloured = @(
+            'Archive Waste', 'Business Downgrade', 'Business Premium Review', 'Calling Plan Right-Sizing',
+            'Compliance Coverage Review', 'Compliance Posture Review', 'Copilot Active', 'Copilot Adoption',
+            'Copilot At Risk', 'Data Gap', 'Defender Coverage Review', 'Defender Overlap',
+            'Device Account Review', 'Duplicate Person Review', 'E3 to E1 Review', 'E5 Voice Review',
+            'EXO Right-Sizing', 'Entra P2 Downgrade', 'Entra Suite Overlap', 'Exchange Kiosk Candidate',
+            'Exchange Shelfware', 'Exchange-Only Downgrade', 'External Sharing Review', 'F3 to F1 Review',
+            'Forwarding Mailbox', 'Frankenstein Suite', 'Frontline Right-Sizing', 'Guest Account Review',
+            'Intune Device Reclaim', 'Intune Shelfware', 'Intune Suite Overlap', 'License Arbitrage',
+            'Never Activated', 'Non-Human Add-On', 'Onboarding Watch', 'OneDrive Kiosk Risk',
+            'Overlapping License', 'Power BI Activity Review', 'Power BI PPU Activity Review', 'Power BI Pro Overlap',
+            'Power BI Review', 'Security Gap', 'SharePoint Underutilization', 'Shared Mailbox Candidate',
+            'Shelfware', 'Stale App Activation', 'Standalone Apps Review', 'Storage Warning',
+            'Teams Phone Review', 'Teams Standalone Shelfware', 'Teams Unbundling', 'Unattended License Compliance',
+            'Unattended License Review', 'Unlicensed Data Risk', 'Usage Observation', 'Viral Cleanup',
+            'Visio Overlap', 'Windows License Waste'
+        )
+    }
+
+    It 'scans scenario categories completely (non-vacuity)' {
+        @($script:scan.Unresolved) | Should -BeNullOrEmpty -Because 'a Category assignment the scanner cannot resolve would drop its categories from this guard -- teach Resolve-ScenarioCategoryValue the new form'
+        $script:scan.Categories.Count | Should -BeGreaterThan 80
+        # The dynamic helper path (110's `& $categoryFor 'TAG'`) must yield the helper's
+        # returns, never its tag arguments.
+        $script:scan.Categories | Should -Contain 'Shared Mailbox Compliance'
+        $script:scan.Categories | Should -Contain 'Unlicensed CA Scope'
+        $script:scan.Categories | Should -Not -Contain 'PIM_COMPLIANCE'
+        $script:colourByCat.Count | Should -BeGreaterThan 50
+    }
+
+    It 'every emitted category has a cell colour, apart from the known-gap ratchet' {
+        # An exact count, not a ceiling: with a ceiling, colouring a few entries would leave
+        # room to list new ones later without touching this number. Every change to the list
+        # is a deliberate edit here -- lower it when an entry is coloured, never raise it.
+        $script:knownUncoloured.Count | Should -Be 58 -Because 'the ratchet only shrinks: colour a new category instead of listing it, and lower this count when you colour one'
+        $missing = @($script:scan.Categories | Where-Object { -not $script:colourByCat.ContainsKey($_) })
+        $newGaps = @($missing | Where-Object { $script:knownUncoloured -cnotcontains $_ })
+        $newGaps | Should -BeNullOrEmpty -Because 'a scenario-emitted category needs a $catCellColors entry in M365-SummaryXLS.ps1, or its workbook rows take the default fill'
+        $closed = @($script:knownUncoloured | Where-Object { $missing -cnotcontains $_ })
+        $closed | Should -BeNullOrEmpty -Because 'a coloured (or no longer emitted) category must be removed from $knownUncoloured so the ratchet only shrinks'
+    }
+
+    It 'Archive Storage Warning shares the storage-warning family fill' {
+        $script:scan.Categories | Should -Contain 'Archive Storage Warning'
+        $script:colourByCat.ContainsKey('Archive Storage Warning') | Should -BeTrue
+        $script:colourByCat['Archive Storage Warning'] | Should -BeExactly $script:colourByCat['Mailbox Storage Warning']
+        $script:colourByCat['Archive Storage Warning'] | Should -BeExactly $script:colourByCat['OneDrive Storage Warning']
+    }
+}
