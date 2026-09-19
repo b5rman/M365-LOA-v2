@@ -564,6 +564,9 @@ Describe 'M365-SummaryXLS.ps1 -- category colour map covers every scenario-emitt
     }
 
     It 'every emitted category has a cell colour, apart from the known-gap ratchet' {
+        # The ceiling makes growing the list a deliberate edit to this number; lower it when
+        # an entry is coloured.
+        $script:knownUncoloured.Count | Should -BeLessOrEqual 58 -Because 'the ratchet only shrinks: colour a new category instead of listing it'
         $missing = @($script:scan.Categories | Where-Object { -not $script:colourByCat.ContainsKey($_) })
         $newGaps = @($missing | Where-Object { $script:knownUncoloured -cnotcontains $_ })
         $newGaps | Should -BeNullOrEmpty -Because 'a scenario-emitted category needs a $catCellColors entry in M365-SummaryXLS.ps1, or its workbook rows take the default fill'
@@ -572,6 +575,7 @@ Describe 'M365-SummaryXLS.ps1 -- category colour map covers every scenario-emitt
     }
 
     It 'Archive Storage Warning shares the storage-warning family fill' {
+        $script:scan.Categories | Should -Contain 'Archive Storage Warning'
         $script:colourByCat.ContainsKey('Archive Storage Warning') | Should -BeTrue
         $script:colourByCat['Archive Storage Warning'] | Should -BeExactly $script:colourByCat['Mailbox Storage Warning']
         $script:colourByCat['Archive Storage Warning'] | Should -BeExactly $script:colourByCat['OneDrive Storage Warning']

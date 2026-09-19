@@ -166,9 +166,10 @@ function Get-OutrankedByAnyPeerTags {
 
 function Resolve-ScenarioCategoryValue {
     # Resolves the right-hand side of one Category assignment to the string literals it
-    # can yield. A literal, an if/else of literals, and `& $helper 'ARG'` (the helper's
-    # own `return '...'` literals -- 110-ComplianceGaps.ps1's $categoryFor) are resolved;
-    # anything else is reported as unresolved so a new dynamic form fails the caller's
+    # can yield. A literal, an if/else of literals, and `& $helper 'ARG'` are resolved;
+    # for a helper, every top-level statement of its scriptblock body is resolved, so both
+    # `return '...'` (110-ComplianceGaps.ps1's $categoryFor) and implicit output count.
+    # Anything else is reported as unresolved so a new dynamic form fails the caller's
     # guard instead of silently dropping a category from the scan.
     param(
         [System.Management.Automation.Language.Ast]$Node,
@@ -188,6 +189,9 @@ function Resolve-ScenarioCategoryValue {
         foreach ($s in $Node.Statements) { Resolve-ScenarioCategoryValue $s $FileAst $Values $Unresolved }
         return
     }
+    if ($Node -is "$L.ReturnStatementAst" -and $Node.Pipeline) {
+        Resolve-ScenarioCategoryValue $Node.Pipeline $FileAst $Values $Unresolved; return
+    }
     if ($Node -is "$L.IfStatementAst") {
         foreach ($clause in $Node.Clauses) { Resolve-ScenarioCategoryValue $clause.Item2 $FileAst $Values $Unresolved }
         if ($Node.ElseClause) { Resolve-ScenarioCategoryValue $Node.ElseClause $FileAst $Values $Unresolved }
@@ -199,14 +203,18 @@ function Resolve-ScenarioCategoryValue {
         $helpers = @($FileAst.FindAll({
             param($n)
             $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and
-            $n.Left.Extent.Text -eq "`$$helperName" -and $n.Right.Extent.Text.TrimStart().StartsWith('{')
+            $n.Left.Extent.Text -eq "`$$helperName" -and
+            $n.Right -is [System.Management.Automation.Language.CommandExpressionAst] -and
+            $n.Right.Expression -is [System.Management.Automation.Language.ScriptBlockExpressionAst]
         }, $true))
-        if ($helpers.Count -gt 0) {
-            foreach ($h in $helpers) {
-                $returns = $h.Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.ReturnStatementAst] }, $true)
-                foreach ($r in $returns) { Resolve-ScenarioCategoryValue $r.Pipeline $FileAst $Values $Unresolved }
+        $helperBlocks = @($helpers | ForEach-Object { $_.Right.Expression.ScriptBlock } |
+            Where-Object { -not $_.BeginBlock -and -not $_.ProcessBlock -and $_.EndBlock })
+        if ($helpers.Count -gt 0 -and $helperBlocks.Count -eq $helpers.Count) {
+            $before = $Values.Count
+            foreach ($b in $helperBlocks) {
+                foreach ($st in $b.EndBlock.Statements) { Resolve-ScenarioCategoryValue $st $FileAst $Values $Unresolved }
             }
-            return
+            if ($Values.Count -gt $before) { return }
         }
     }
     $Unresolved.Add($Node.Extent.Text)
@@ -231,16 +239,30 @@ function Get-AllEmittedScenarioCategories {
         $parseErrors = $null
         $fileAst = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$parseErrors)
         # A file with a syntax error still yields a partial AST; report it rather than scan it.
-        foreach ($pe in @($parseErrors)) { $unresolvedAll.Add("$($file.Name): parse error: $($pe.Message)") }
+        if (@($parseErrors).Count -gt 0) {
+            foreach ($pe in @($parseErrors)) { $unresolvedAll.Add("$($file.Name): parse error: $($pe.Message)") }
+            continue
+        }
         $values = [System.Collections.Generic.List[string]]::new()
         $unresolved = [System.Collections.Generic.List[string]]::new()
-        $recSites = $fileAst.FindAll({
+        # Member name by VALUE, not extent text: `$rec.'Category'` and `$rec."Category"` carry
+        # their quotes in the extent. A computed member name (`$rec.$name`) cannot be proven
+        # not to be Category, and `+=` builds a string the right-hand side alone does not
+        # show, so both are reported rather than resolved.
+        $memberSites = $fileAst.FindAll({
             param($n)
             $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and
-            $n.Left -is [System.Management.Automation.Language.MemberExpressionAst] -and
-            $n.Left.Member.Extent.Text -eq 'Category'
+            $n.Left -is [System.Management.Automation.Language.MemberExpressionAst]
         }, $true)
-        foreach ($site in $recSites) { Resolve-ScenarioCategoryValue $site.Right $fileAst $values $unresolved }
+        foreach ($site in $memberSites) {
+            $member = $site.Left.Member
+            if ($member -isnot [System.Management.Automation.Language.StringConstantExpressionAst]) {
+                $unresolved.Add("computed member name: $($site.Extent.Text)"); continue
+            }
+            if ($member.Value -ne 'Category') { continue }
+            if ($site.Operator -ne 'Equals') { $unresolved.Add("non-plain assignment: $($site.Extent.Text)"); continue }
+            Resolve-ScenarioCategoryValue $site.Right $fileAst $values $unresolved
+        }
         $tables = $fileAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.HashtableAst] }, $true)
         foreach ($t in $tables) {
             foreach ($kv in $t.KeyValuePairs) {
