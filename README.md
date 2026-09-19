@@ -493,6 +493,11 @@ Current: **v0.9.226** -- latest change below; the full history (231 entries) is 
   OneDrive storage warnings, instead of the uncoloured default. Colour only: no figure,
   tier or assessment text changes.
 
+- Storage warnings share one colour in the dashboard's license-waste chart. Archive and
+  OneDrive storage warnings, and the general storage-warning category, were drawn in the
+  neutral default colour there while the mailbox storage warning had its own. All four now
+  use the same colour. Colour only: no figure, tier or assessment text changes.
+
 ### v0.9.226 -- Measured archive sizes now drive the Exchange, guest and archive add-on assessments
 
 - The run log now covers the whole run. It previously stopped writing once the

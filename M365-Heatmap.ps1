@@ -3793,6 +3793,14 @@ const CAT_COLORS = {
   'frontline':            '#3ddad7',       // teal
   'data gap':             'var(--text-dim)',       // muted
   'mailbox storage':      '#ffb380',       // light peach
+  // 170's other two storage arms and its scenario-level fallback category matched no key at
+  // all and fell through to the muted default, the same miss BF-142 fixed for background
+  // sync: one family of finding rendered in two colours. Same light peach as the mailbox
+  // sibling above. Both specific keys stay AHEAD of 'storage warning', which is a substring
+  // of all three, so each category keeps its own key rather than the parent's.
+  'archive storage':      '#ffb380',       // light peach
+  'onedrive storage':     '#ffb380',       // light peach
+  'storage warning':      '#ffb380',       // light peach
   'viral license':        '#d94070',       // deep pink
   'windows license':      '#ffd166',       // soft purple
   'unlicensed ca':        '#d94070',       // deep pink (scope review, not a P1 buy)
