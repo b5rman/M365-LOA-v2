@@ -1,12 +1,12 @@
 # Changelog
 
-Current: **v0.9.225**
+Current: **v0.9.226**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased -- bounded archive-size collection
+### v0.9.226 -- Measured archive sizes now drive the Exchange, guest and archive add-on assessments
 
 - **The run log now covers the whole run.** It previously stopped writing once the
   remediation plan started. From then on, a remediation step that succeeded left no
@@ -137,6 +137,16 @@ Pester test count the change was gated on. The current release is summarised in
   38,728-seat differential sweep completed
   with no scenario errors, higher rows, or new co-fired claim pairs; all 2,124 changed seats
   and the downstream archive, shelfware, and bundle movements were reconciled.
+- **The check catalogue now lists the archive storage warning.** Two rows join Operational
+  Review: an archive near the capacity of the licenses it would keep, and an archive whose
+  supplying license another assessment would change. The catalogue now counts 167 checks.
+- **Verified at release scale.** The full suite passed 8,084 tests with zero failures and two
+  skips, both environment-dependent. The tracked 43,260-seat sweep against v0.9.225 passed
+  with zero scenario errors and no row booking more than its license cost: 3,788 seats book
+  less and 1,554 book more. On 28 guest mailboxes that hold Exchange Online Plan 2 with an
+  Exchange Online Archiving add-on and a hold or auto-expanding archive, a duplicate-add-on
+  finding and a guest replacement finding now appear together; together they book exactly
+  the most those mailboxes can save.
 
 ### v0.9.225 -- Incomplete Exchange pricing stays reviewable instead of inventing savings
 
