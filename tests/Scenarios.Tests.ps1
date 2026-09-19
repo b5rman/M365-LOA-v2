@@ -41211,6 +41211,147 @@ Describe 'cubic PR #165 -- 130 keeps the part of its figure 120 never claimed' {
 }
 
 # ============================================================
+# 130 nets EVERY earlier claim on its whole-stack figure, not only 120's (2026-09-19).
+#
+# Measured before the fix, identically on v0.9.225 and v0.9.226, on 72 of the 43,260 sweep
+# seats: a legacy-protocol mailbox on Exchange Online Plan 2 + the Exchange Online Archiving
+# add-on booked the add-on twice -- 070 claims it as redundant with Plan 2 and 130's
+# whole-stack figure counted it again. No invariant caught it: every row stayed under cost.
+# 120 is excluded from the generic netting because 130 already nets it by its BOOKED figure.
+# ============================================================
+Describe '130 nets every earlier claim on its whole-stack figure, not only 120' {
+    BeforeAll {
+        $script:n130S070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $script:n130S120 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' }
+        $script:n130S130 = $script:allScenarios | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }
+        $script:n130S070 | Should -Not -BeNullOrEmpty
+        $script:n130S130 | Should -Not -BeNullOrEmpty
+        $script:n130Tenant = New-TestTenantContext
+        $script:n130P2 = Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE'
+        $script:n130P1 = Get-SkuMonthlyPrice 'EXCHANGESTANDARD'
+        $script:n130Eoa = Get-SkuMonthlyPrice 'EXCHANGEARCHIVE_ADDON'
+        $script:n130Eoa | Should -BeGreaterThan 0 -Because 'every figure below is priced from it'
+
+        function script:New-N130Ctx {
+            param([string[]]$Skus, [switch]$Hold)
+            $c = New-BaseUserContext
+            $c.SkuList = $Skus
+            [decimal]$m = 0
+            foreach ($s in $Skus) { $m += (Get-SkuMonthlyPrice $s) }
+            $c.MonthlyCost = $m; $c.AnnualCost = [math]::Round($m * 12, 2)
+            $c.EmailTotal = 50; $c.EmailSend = 20; $c.EmailReceive = 30; $c.EmailIntensity = 'Low'
+            $c.MailboxSizeMB = 500
+            $c.EmailApp = [PSCustomObject]@{
+                'POP3 App' = '2026-01-01'; 'IMAP4 App' = ''; 'SMTP App' = ''
+                'Outlook For Windows' = ''; 'Outlook For Mac' = ''; 'Outlook For Web' = ''
+                'Outlook For Mobile' = ''; 'Other For Mobile' = ''
+            }
+            $c.Mailbox = [PSCustomObject]@{ x = 1 }; $c.Email = [PSCustomObject]@{ x = 1 }
+            if ($Hold) { $c.IsLitigationHold = $true }
+            return $c
+        }
+        function script:Invoke-N130Chain {
+            param($Ctx)
+            return @(Invoke-Scenarios -Scenarios @($script:n130S070, $script:n130S120, $script:n130S130) `
+                         -Context $Ctx -TenantContext $script:n130Tenant)
+        }
+        function script:New-N130Prior {
+            param([string]$Tag, [decimal]$Savings, [string[]]$Flagged)
+            $r = [Recommendation]::new()
+            $r.Tag = $Tag; $r.Text = 'stub'; $r.Tier = 2; $r.Confidence = 'High'; $r.Savings = $Savings
+            $r.Metadata = @{ FlaggedSkus = [string[]]$Flagged }
+            return $r
+        }
+        function script:Get-N130Tier2Sum {
+            param($Results)
+            return [decimal](@($Results | Where-Object { $_.Tier -le 2 } | Measure-Object -Property Savings -Sum).Sum)
+        }
+    }
+
+    It 'HOLD, PLAN 2 + ARCHIVING: the row books the add-on once, and the card names why it books nothing' {
+        $ctx = New-N130Ctx -Skus @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON') -Hold
+        $res = Invoke-N130Chain $ctx
+        $dup = @($res | Where-Object { $_.Tag -eq 'DUPLICATE' -and $_.Savings -gt 0 })
+        $dup.Count | Should -Be 1 -Because 'vacuity guard: without 070 claiming the add-on there is nothing to net'
+        [string[]]$dup[0].Metadata['FlaggedSkus'] | Should -Contain 'EXCHANGEARCHIVE_ADDON'
+        $r130 = @($res | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
+        $r130.Count | Should -Be 1 -Because 'the legacy-protocol finding must survive the netting'
+        $r130[0].Savings | Should -Be 0
+        (Get-N130Tier2Sum $res) | Should -Be ([math]::Round($script:n130Eoa * 12, 2)) -Because 'the hold keeps Plan 2, so removing the add-on is the whole saving'
+        $r130[0].Text | Should -Match 'covers the whole difference, so no savings are counted here'
+        $r130[0].Text | Should -Not -Match 'Potential savings' -Because 'no booking voice beside a zero booking'
+        $r130[0].Text | Should -Not -Match 'costs at or above' -Because 'the zero comes from the prior claim, not from Plan 2 costing more'
+        $r130[0].Text | Should -Match '(?<=[.!?])\s+The \S+ for Exchange Online Archiving' -Because 'bullet-splitter contract: the claim note is its own sentence'
+    }
+
+    It 'HOLD WITH AN UNCLAIMED CO-HELD LICENCE: the rest is still booked, and the stack note stops saying "entire"' {
+        $ctx = New-N130Ctx -Skus @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON', 'AAD_PREMIUM') -Hold
+        $res = Invoke-N130Chain $ctx
+        $r130 = @($res | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })[0]
+        $gross = [math]::Round(($ctx.MonthlyCost - $script:n130P2) * 12, 2)
+        $r130.Savings | Should -Be ($gross - [math]::Round($script:n130Eoa * 12, 2))
+        $r130.Savings | Should -BeGreaterThan 0 -Because 'this fixture exists to exercise a positive net'
+        (Get-N130Tier2Sum $res) | Should -Be $gross -Because '070 and 130 partition the stack-to-Plan-2 difference'
+        $r130.Text | Should -Match 'is already put forward by a separate assessment, so it is not counted again in the figure above'
+        $r130.Text | Should -Match "rest of the account's licensing stack"
+        $r130.Text | Should -Not -Match 'entire licensing stack'
+    }
+
+    It 'RIGHT-SIZED SEAT: 070, 120 and 130 partition the stack-to-Plan-1 difference exactly' {
+        $ctx = New-N130Ctx -Skus @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON')
+        $res = Invoke-N130Chain $ctx
+        @($res | Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' -and $_.Savings -gt 0 }).Count | Should -Be 1 -Because 'vacuity guard: this arm is about all three cards together'
+        @($res | Where-Object { $_.Tag -eq 'DUPLICATE' -and $_.Savings -gt 0 }).Count | Should -Be 1
+        (Get-N130Tier2Sum $res) | Should -Be ([math]::Round(($ctx.MonthlyCost - $script:n130P1) * 12, 2))
+    }
+
+    It 'A PRIOR CLAIM IS PRICED AT THE LICENCE''S LIST PRICE, NOT AT THE PRIOR''S BOOKED FIGURE' {
+        $ctx = New-N130Ctx -Skus @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON', 'AAD_PREMIUM') -Hold
+        $prior = @{ 'DUPLICATE' = @(New-N130Prior -Tag 'DUPLICATE' -Savings 5.00 -Flagged @('EXCHANGEARCHIVE_ADDON')) }
+        $r = & $script:n130S130.Evaluate $ctx $prior $script:n130Tenant
+        $gross = [math]::Round(($ctx.MonthlyCost - $script:n130P2) * 12, 2)
+        $r.Savings | Should -Be ($gross - [math]::Round($script:n130Eoa * 12, 2)) -Because 'a prior can book a delta against another baseline; a list price is a fact'
+    }
+
+    It 'A CLAIM ON A LICENCE THIS SEAT DOES NOT HOLD CHANGES NOTHING' {
+        $ctx = New-N130Ctx -Skus @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON', 'AAD_PREMIUM') -Hold
+        $none = & $script:n130S130.Evaluate $ctx @{} $script:n130Tenant
+        $ctx2 = New-N130Ctx -Skus @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON', 'AAD_PREMIUM') -Hold
+        $foreign = & $script:n130S130.Evaluate $ctx2 @{ 'DUPLICATE' = @(New-N130Prior -Tag 'DUPLICATE' -Savings 50 -Flagged @('VISIOCLIENT')) } $script:n130Tenant
+        $none.Savings | Should -BeGreaterThan 0 -Because 'vacuity guard: an unchanged zero would prove nothing'
+        $foreign.Savings | Should -Be $none.Savings
+        $foreign.Text | Should -BeExactly $none.Text
+    }
+
+    It 'A SAVINGS-ZERO STAMP IS NOT A CLAIM' {
+        $ctx = New-N130Ctx -Skus @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON', 'AAD_PREMIUM') -Hold
+        $none = & $script:n130S130.Evaluate $ctx @{} $script:n130Tenant
+        $ctx2 = New-N130Ctx -Skus @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON', 'AAD_PREMIUM') -Hold
+        $zero = & $script:n130S130.Evaluate $ctx2 @{ 'DUPLICATE' = @(New-N130Prior -Tag 'DUPLICATE' -Savings 0 -Flagged @('EXCHANGEARCHIVE_ADDON')) } $script:n130Tenant
+        $zero.Savings | Should -Be $none.Savings
+        $zero.Text | Should -BeExactly $none.Text
+    }
+
+    It '120 IS NETTED ONCE, BY ITS BOOKED FIGURE -- never again through its Plan 2 stamp' {
+        # 120 stamps FlaggedSkus = its Plan 2. Netting that stamp at Plan 2's list price AND
+        # subtracting 120's booked figure in the residual block would zero this card.
+        $ctx = New-N130Ctx -Skus @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON')
+        $r120 = New-N130Prior -Tag 'EXO_RIGHTSIZE' -Savings ([math]::Round(($script:n130P2 - $script:n130P1) * 12, 2)) -Flagged @('EXCHANGEENTERPRISE')
+        $r = & $script:n130S130.Evaluate $ctx @{ 'EXO_RIGHTSIZE' = @($r120) } $script:n130Tenant
+        $expected = [math]::Round(($ctx.MonthlyCost - $script:n130P1) * 12, 2) - $r120.Savings
+        $expected | Should -BeGreaterThan 0
+        $r.Savings | Should -Be $expected -Because 'only the add-on 120 never claimed is left for this card'
+    }
+
+    It 'CONTROL: "costs at or above" still renders when Plan 2 really does cost as much' {
+        $ctx = New-N130Ctx -Skus @('EXCHANGEENTERPRISE') -Hold
+        $r = & $script:n130S130.Evaluate $ctx @{} $script:n130Tenant
+        $r.Savings | Should -Be 0
+        $r.Text | Should -Match 'costs at or above the current license'
+    }
+}
+
+# ============================================================
 # Round-2 batch C, wave C1 -- zero-money target-naming and trigger corrections
 #
 # BF-092 (255 / 265): the ARITHMETIC has been variant-aware since BF-024/BF-028, but the

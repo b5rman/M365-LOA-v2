@@ -117,6 +117,35 @@
 
         $legacyProtos = ($emailClients | Where-Object { $_ -in $legacyOnlyProtocols }) -join "/"
 
+        # PRIOR CLAIMS ON THIS STACK (2026-09-19). The figure below compares the account's WHOLE
+        # stack against one Exchange plan, so any licence an earlier card already books is inside
+        # it a second time. Measured before this fix, identically on v0.9.225 and v0.9.226: a
+        # legacy-protocol mailbox on Exchange Online Plan 2 + the Exchange Online Archiving add-on
+        # booked the add-on twice -- 070 claims it as redundant with Plan 2 (31.20) and this card's
+        # Plan 2 target counted the same 31.20 again, so the row read 62.40 where the most the seat
+        # can save is 31.20; beside an Entra ID P1 it read 139.32 against 108.12, and with 120's
+        # right-sizing booked, 103.20 against 72.00. Nothing flagged it: every row stayed under the
+        # account's cost. Netting keeps the card, as 125 does (125:338-376, the reviewed precedent):
+        # the legacy-protocol finding is real, only its euros overlapped.
+        #
+        # EXO_RIGHTSIZE is taken OUT before asking: 120 stamps its Plan 2 as FlaggedSkus (120:301)
+        # AND is already netted by its BOOKED figure in the residual block near the end of this
+        # scenario. Netting it here as well would subtract it twice.
+        # Priced at each claimed licence's OWN list price, never the prior's booked figure (a prior
+        # can book a delta against another baseline), intersected with what this seat holds, and
+        # ASSIGNED before filtering: the helper's leading-comma return pipes as ONE object.
+        $lsaPriorsNo120 = @{}
+        foreach ($_lsaKey in @($priorResults.Keys)) { if ($_lsaKey -ne 'EXO_RIGHTSIZE') { $lsaPriorsNo120[$_lsaKey] = $priorResults[$_lsaKey] } }
+        $lsaClaimedAll130 = Get-PriorClaimedSkus -PriorResults $lsaPriorsNo120
+        $lsaHeldClean130 = @($ctx.SkuList | ForEach-Object { ($_ -replace '[\u200B\uFEFF]', '').Trim() } | Where-Object { $_ })
+        $lsaClaimedSkus130 = @($lsaClaimedAll130 | ForEach-Object { ($_ -replace '[\u200B\uFEFF]', '').Trim() } |
+                               Where-Object { $_ -and ($_ -in $lsaHeldClean130) } | Select-Object -Unique)
+        [decimal]$lsaClaimedMonthly130 = 0
+        foreach ($_lsaSku in $lsaClaimedSkus130) { $lsaClaimedMonthly130 += (Get-SkuMonthlyPrice $_lsaSku) }
+        $lsaClaimedAnnual130 = [math]::Round($lsaClaimedMonthly130 * 12, 2)
+        [decimal]$lsaGross130 = 0
+        $lsaTargetPriced130 = $false
+
         # RC3: neither Exchange Plan 1 nor Exchange Kiosk carry Litigation/In-Place Hold
         # support, and Plan 1's own archive is bounded (not auto-expanding) -- offering
         # either as a downgrade target with no hold/archive/size check risked a compliance
@@ -237,6 +266,10 @@
             $targetPriceKnown = $tenant -and $tenant.SkuData -and $tenant.SkuData.MonthlyPrices -and
                 $tenant.SkuData.MonthlyPrices.ContainsKey('EXCHANGEENTERPRISE')
             $lsaSavings = [math]::Round(($ctx.MonthlyCost - $targetPrice) * 12, 2)
+            # Net prior claims HERE, before any sentence quotes the figure (see the claimed-set
+            # block above), so the booking voice, the comparison prose and the figure agree.
+            $lsaGross130 = $lsaSavings; $lsaTargetPriced130 = [bool]$targetPriceKnown
+            $lsaSavings = [math]::Max([decimal]0, $lsaSavings - $lsaClaimedAnnual130)
             # Ruling 5 fork: contradicted -> zero-fork conditional voice (PR #175 contract,
             # never the booking voice at 0); quiet -> the booking voice, byte-identical.
             $savingsNote = if (-not $targetPriceKnown) {
@@ -247,7 +280,13 @@
                 } elseif ($lsaArchiveTargetDiverges) {
                     " The $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr whole-stack difference is shown for comparison only; no savings are booked because this target differs from the separate archive-preserving right-sizing target."
                 } else { " Potential savings: $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr." }
-            } else { " No savings available at this tier -- Exchange Plan 2 costs at or above the current license." }
+            } elseif ($lsaGross130 -le 0) {
+                " No savings available at this tier -- Exchange Plan 2 costs at or above the current license."
+            } else {
+                # Positive gross netted to zero by a prior claim: Plan 2 does NOT cost more here,
+                # so the sentence above would state a false cause. The claim note says why.
+                ""
+            }
             $targetName130 = if ($targetPriceKnown) { "Exchange Plan 2 ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo)" } else { 'Exchange Plan 2' }
             $targetNote = "Exchange Plan 1 is not a fit here because $($blockers -join '; '); $targetName130 may be a better fit instead.$savingsNote"
             if (-not $targetPriceKnown) { $lsaSavings = 0 }
@@ -258,6 +297,9 @@
             $exo1PriceKnown130 = $tenant -and $tenant.SkuData -and $tenant.SkuData.MonthlyPrices -and
                 $tenant.SkuData.MonthlyPrices.ContainsKey('EXCHANGESTANDARD')
             $lsaSavings = [math]::Round(($ctx.MonthlyCost - $exo1Price) * 12, 2)
+            # Net prior claims here too, before the caveats and conditional deltas quote it.
+            $lsaGross130 = $lsaSavings; $lsaTargetPriced130 = [bool]$exo1PriceKnown130
+            $lsaSavings = [math]::Max([decimal]0, $lsaSavings - $lsaClaimedAnnual130)
             # Task 6 fix (mirrors 255's $mbxNote three-way rule): once the recipient sweep has
             # determined this account has no Exchange Online mailbox, the archive-size and
             # mailbox-size caveats below are INAPPLICABLE, not merely unmeasured -- rendering
@@ -341,9 +383,27 @@
         # held, name them all so the premise is visible; Savings math is deliberately
         # unchanged (a POP3/IMAP-only service account's whole stack IS the finding).
         $lsaPricedSkus = @($ctx.SkuList | Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 })
+        # A prior claim moved the figure only when there was a positive, priced difference to
+        # net. Otherwise both notes below stay byte-identical to before the netting existed.
+        $lsaClaimApplies130 = $lsaClaimedAnnual130 -gt 0 -and $lsaGross130 -gt 0 -and $lsaTargetPriced130
+        $lsaClaimNote130 = ""
+        if ($lsaClaimApplies130) {
+            $lsaClaimNames130 = ($lsaClaimedSkus130 | Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 } | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
+            $lsaClaimNote130 = if ($lsaGross130 -gt $lsaClaimedAnnual130) {
+                " The $([char]0x20AC)$($lsaClaimedAnnual130.ToString('N2'))/yr for $lsaClaimNames130 is already put forward by a separate assessment, so it is not counted again in the figure above."
+            } else {
+                " The $([char]0x20AC)$($lsaClaimedAnnual130.ToString('N2'))/yr for $lsaClaimNames130 is already put forward by a separate assessment and covers the whole difference, so no savings are counted here."
+            }
+            # "Entire stack" is no longer true once part of it is netted: name only what is counted.
+            $lsaPricedSkus = @($lsaPricedSkus | Where-Object { (($_ -replace '[\u200B\uFEFF]', '').Trim()) -notin $lsaClaimedSkus130 })
+        }
         $lsaStackNote = if ($lsaPricedSkus.Count -ge 2) {
             $lsaStackNames = ($lsaPricedSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
-            " Any savings figure above compares the account's entire licensing stack ($lsaStackNames) against the single Exchange plan -- it assumes all of these are removed; retain any of them and the figure shrinks accordingly."
+            if ($lsaClaimApplies130) {
+                " Any savings figure above compares the rest of the account's licensing stack ($lsaStackNames) against the single Exchange plan -- it assumes all of these are removed; retain any of them and the figure shrinks accordingly."
+            } else {
+                " Any savings figure above compares the account's entire licensing stack ($lsaStackNames) against the single Exchange plan -- it assumes all of these are removed; retain any of them and the figure shrinks accordingly."
+            }
         } else { "" }
 
         # CA/MDO compliance note (fold-in discovered during RC7 ordinal 70's 205-ExchangeKiosk
@@ -387,7 +447,7 @@
         # method, is what's "legacy" here. SMTP AUTH's own Basic-Auth retirement is on a
         # separate, still-in-progress Microsoft timeline, so no retirement date is claimed for
         # it -- OAuth-based SMTP AUTH remains a real, current channel regardless.
-        $rec.Text = "Email activity via legacy protocols only ($legacyProtos) -- no Outlook Desktop, OWA, or Mobile used. $targetNote$lsaStackNote$lsaWorkloadNote Note: legacy protocols are historically paired with basic authentication; since Basic Auth for POP3/IMAP4 is permanently retired in Exchange Online (and SMTP AUTH's Basic Auth is separately retiring), verify this client authenticates via OAuth -- Microsoft recommends blocking legacy authentication via Conditional Access as a safeguard.$lsaCompNote"
+        $rec.Text = "Email activity via legacy protocols only ($legacyProtos) -- no Outlook Desktop, OWA, or Mobile used. $targetNote$lsaClaimNote130$lsaStackNote$lsaWorkloadNote Note: legacy protocols are historically paired with basic authentication; since Basic Auth for POP3/IMAP4 is permanently retired in Exchange Online (and SMTP AUTH's Basic Auth is separately retiring), verify this client authenticates via OAuth -- Microsoft recommends blocking legacy authentication via Conditional Access as a safeguard.$lsaCompNote"
         # NOTE: zero MUST be [decimal] -- a bare int 0 lets the .NET binder pick
         # Math.Max(int, int) and silently truncate the decimal result to a whole euro.
         $rec.Savings = [math]::Max([decimal]0, $lsaSavings); $rec.Confidence = $lsaConfidence; $rec.Tier = 2
