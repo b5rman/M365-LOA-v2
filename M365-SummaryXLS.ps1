@@ -278,6 +278,9 @@ $catCellColors = @{
     # 170's ARCHIVE_STORAGE arm (PR #284); TagDisplay puts it in the same family as its two
     # storage-warning siblings, so it takes their fill rather than the uncoloured default.
     'Archive Storage Warning'  = [System.Drawing.Color]::FromArgb(245, 205, 220)
+    # 170's scenario-level fallback category (BF-056 data-hygiene arm). STORAGE_WARNING is not
+    # in Get-LoaNeverPrimaryWithPeersTags, so it reaches this cell as a row's primary.
+    'Storage Warning'          = [System.Drawing.Color]::FromArgb(245, 205, 220)
     'License Error'            = [System.Drawing.Color]::FromArgb(245, 205, 220)
     'Expensive Cold Storage'   = [System.Drawing.Color]::FromArgb(245, 205, 220)
     'Background Sync Only'     = [System.Drawing.Color]::FromArgb(245, 205, 220)

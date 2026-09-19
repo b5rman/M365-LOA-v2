@@ -545,7 +545,7 @@ Describe 'M365-SummaryXLS.ps1 -- category colour map covers every scenario-emitt
             'Never Activated', 'Non-Human Add-On', 'Onboarding Watch', 'OneDrive Kiosk Risk',
             'Overlapping License', 'Power BI Activity Review', 'Power BI PPU Activity Review', 'Power BI Pro Overlap',
             'Power BI Review', 'Security Gap', 'SharePoint Underutilization', 'Shared Mailbox Candidate',
-            'Shelfware', 'Stale App Activation', 'Standalone Apps Review', 'Storage Warning',
+            'Shelfware', 'Stale App Activation', 'Standalone Apps Review',
             'Teams Phone Review', 'Teams Standalone Shelfware', 'Teams Unbundling', 'Unattended License Compliance',
             'Unattended License Review', 'Unlicensed Data Risk', 'Usage Observation', 'Viral Cleanup',
             'Visio Overlap', 'Windows License Waste'
@@ -567,7 +567,7 @@ Describe 'M365-SummaryXLS.ps1 -- category colour map covers every scenario-emitt
         # An exact count, not a ceiling: with a ceiling, colouring a few entries would leave
         # room to list new ones later without touching this number. Every change to the list
         # is a deliberate edit here -- lower it when an entry is coloured, never raise it.
-        $script:knownUncoloured.Count | Should -Be 58 -Because 'the ratchet only shrinks: colour a new category instead of listing it, and lower this count when you colour one'
+        $script:knownUncoloured.Count | Should -Be 57 -Because 'the ratchet only shrinks: colour a new category instead of listing it, and lower this count when you colour one'
         $missing = @($script:scan.Categories | Where-Object { -not $script:colourByCat.ContainsKey($_) })
         $newGaps = @($missing | Where-Object { $script:knownUncoloured -cnotcontains $_ })
         $newGaps | Should -BeNullOrEmpty -Because 'a scenario-emitted category needs a $catCellColors entry in M365-SummaryXLS.ps1, or its workbook rows take the default fill'

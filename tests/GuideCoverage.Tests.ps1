@@ -419,10 +419,14 @@ Describe 'M365-Heatmap.ps1 -- CAT_COLORS covers every scenario-emitted category 
         $script:catColorKeys = [System.Collections.Generic.List[string]]::new()
         $script:catColorByKey = @{}
         foreach ($l in $script:catColorLines) {
-            $m = [regex]::Match($l, "^\s*'([^']+)':\s*'([^']+)'")
-            if (-not $m.Success) { continue }
-            $script:catColorKeys.Add($m.Groups[1].Value)
-            $script:catColorByKey[$m.Groups[1].Value] = $m.Groups[2].Value
+            # EVERY pair on the line, not just the first: two entries folded onto one line are
+            # valid JS and would otherwise be invisible here while colouring a category live.
+            # Comments are stripped first so a quoted word inside one cannot parse as an entry.
+            $code = $l -replace '//.*$', ''
+            foreach ($m in [regex]::Matches($code, "'([^']+)'\s*:\s*'([^']+)'")) {
+                $script:catColorKeys.Add($m.Groups[1].Value)
+                $script:catColorByKey[$m.Groups[1].Value] = $m.Groups[2].Value
+            }
         }
 
         # catColor(): the first key the lowercased name CONTAINS wins, so a more specific key
@@ -430,9 +434,10 @@ Describe 'M365-Heatmap.ps1 -- CAT_COLORS covers every scenario-emitted category 
         # so a test can pin WHICH key answered.
         function script:Resolve-CatColorKey {
             param([string]$Category)
+            # No skip of the 'default' key: catColor() does not skip it either, and a category
+            # containing that literal would take it there too. Mirror the loop, not an idea of it.
             $low = $Category.ToLowerInvariant()
             foreach ($k in $script:catColorKeys) {
-                if ($k -eq 'default') { continue }
                 if ($low.Contains($k)) { return $k }
             }
             return 'default'

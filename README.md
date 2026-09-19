@@ -486,7 +486,7 @@ CHANGELOG.md                             # Full version history (newest first)
 Current: **v0.9.226** -- latest change below; the full history (231 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### Unreleased -- workbook category colours
+### Unreleased -- category colours
 
 - Archive storage warnings are coloured in the customer workbook. Rows whose assessment
   category is Archive Storage Warning now take the same cell colour as the mailbox and
