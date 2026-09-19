@@ -564,9 +564,10 @@ Describe 'M365-SummaryXLS.ps1 -- category colour map covers every scenario-emitt
     }
 
     It 'every emitted category has a cell colour, apart from the known-gap ratchet' {
-        # The ceiling makes growing the list a deliberate edit to this number; lower it when
-        # an entry is coloured.
-        $script:knownUncoloured.Count | Should -BeLessOrEqual 58 -Because 'the ratchet only shrinks: colour a new category instead of listing it'
+        # An exact count, not a ceiling: with a ceiling, colouring a few entries would leave
+        # room to list new ones later without touching this number. Every change to the list
+        # is a deliberate edit here -- lower it when an entry is coloured, never raise it.
+        $script:knownUncoloured.Count | Should -Be 58 -Because 'the ratchet only shrinks: colour a new category instead of listing it, and lower this count when you colour one'
         $missing = @($script:scan.Categories | Where-Object { -not $script:colourByCat.ContainsKey($_) })
         $newGaps = @($missing | Where-Object { $script:knownUncoloured -cnotcontains $_ })
         $newGaps | Should -BeNullOrEmpty -Because 'a scenario-emitted category needs a $catCellColors entry in M365-SummaryXLS.ps1, or its workbook rows take the default fill'
