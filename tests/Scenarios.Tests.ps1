@@ -41428,11 +41428,13 @@ Describe '130 nets every earlier claim on its whole-stack figure, not only 120' 
         # rerouted to Plan 2, gross is (stack - Plan 2) and cancels the Plan 2 price, so 120's
         # delta is not in the figure: netting it would subtract euros the figure never held and
         # the overlap sentence would describe something that does not exist.
-        # Probed against the real 120, this pairing does not occur today -- its gate needs no
+        # Measured against the real 120, this pairing does not occur today -- its gate needs no
         # hold, no auto-expanding archive and a mailbox under 45 GB, which are three of the four
-        # ways this card blocks Plan 1, and on the fourth (a measured archive at or above 50 GB)
-        # it books 0. The prior here is therefore INJECTED, and the test exists so a change to
-        # 120's gates cannot quietly make this card subtract or claim the wrong thing.
+        # ways this card blocks Plan 1. On the fourth (a measured archive at or above 50 GB) it
+        # books 0 only when no Archiving add-on survives; with one held it books through its
+        # RetainedEoa branch and stamps that basis, so the DIVERGING term stands it down instead.
+        # The prior here is therefore INJECTED, and the test exists so a change to 120's gates
+        # cannot quietly make this card subtract or claim the wrong thing.
         $ctx = New-N130Ctx -Skus @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON') -Hold
         $r120 = New-N130Prior -Tag 'EXO_RIGHTSIZE' -Savings ([math]::Round(($script:n130P2 - $script:n130P1) * 12, 2)) -Flagged @('EXCHANGEENTERPRISE')
         $r = & $script:n130S130.Evaluate $ctx @{ 'EXO_RIGHTSIZE' = @($r120) } $script:n130Tenant

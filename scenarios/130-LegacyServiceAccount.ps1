@@ -271,11 +271,16 @@
         #     CANCELS the Plan 2 price. 120's Plan 2 -> Plan 1 delta is not inside that figure at
         #     all, so netting it would subtract euros the figure never held and the sentence would
         #     describe an overlap that does not exist.
-        # The second term is DEFENSIVE today: probed against the real 120, a seat this card blocks
-        # off Plan 1 never carries a positive EXO_RIGHTSIZE, because 120's own gate needs no hold,
-        # no auto-expanding archive and a mailbox under 45 GB, and it books 0 on the remaining
-        # route (a measured archive at or above 50 GB). It is keyed on the rule rather than on
-        # 120's current gates so a change there cannot quietly make this card lie.
+        # The second term is DEFENSIVE today, but NOT for the reason it is tempting to write down.
+        # Measured against the real 120, not reasoned about: its own gate needs no hold, no
+        # auto-expanding archive and a mailbox under 45 GB, which are three of the four ways this
+        # card blocks Plan 1. On the fourth -- a measured archive at or above 50 GB -- 120 books 0
+        # ONLY when no Exchange Online Archiving add-on survives on the seat. With one held it
+        # books normally (measured: 40.80) through its RetainedEoa branch, and stamps that basis,
+        # so the FIRST term catches that seat, not this one. Do not "simplify" this term away on
+        # the strength of "120 books nothing on a big archive": that premise is false whenever the
+        # add-on is held, and both terms are needed to say what they say. Keyed on the rule rather
+        # than on 120's current gates so a change there cannot quietly make this card lie.
         $lsaSameMoveAs120 = $lsaExoRightsizeClaimed -and -not $lsaArchiveTargetDiverges -and -not $plan1Blocked
         # Whether 120's booked delta is netted inside the figure (see $lsaNetClaims130), read once
         # so the arithmetic and the sentence that explains it cannot disagree.
