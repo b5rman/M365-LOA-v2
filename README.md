@@ -494,7 +494,7 @@ Current: **v0.9.226** -- latest change below; the full history (231 entries) is 
   assessment now counts only the rest of the account's licensing and names the license it
   left out. Before, both assessments counted that license, so the account's total could
   overstate what it can save by that license's price while still reading below its cost.
-  The legacy-protocol finding itself and every other assessment are unchanged.
+  The finding is still issued for the same accounts, and no other assessment changes.
 
 - Archive storage warnings are coloured in the customer workbook. Rows whose assessment
   category is Archive Storage Warning now take the same cell colour as the mailbox and
