@@ -575,10 +575,19 @@ Describe 'M365-SummaryXLS.ps1 -- category colour map covers every scenario-emitt
         $closed | Should -BeNullOrEmpty -Because 'a coloured (or no longer emitted) category must be removed from $knownUncoloured so the ratchet only shrinks'
     }
 
-    It 'Archive Storage Warning shares the storage-warning family fill' {
-        $script:scan.Categories | Should -Contain 'Archive Storage Warning'
-        $script:colourByCat.ContainsKey('Archive Storage Warning') | Should -BeTrue
-        $script:colourByCat['Archive Storage Warning'] | Should -BeExactly $script:colourByCat['Mailbox Storage Warning']
-        $script:colourByCat['Archive Storage Warning'] | Should -BeExactly $script:colourByCat['OneDrive Storage Warning']
+    It 'all four storage warnings share one family fill' {
+        # 170's three quota arms plus its scenario-level fallback category. Presence alone is
+        # not enough: the ratchet stops passing the moment a key exists, so without an equality
+        # per entry one of them could drift to another colour and every test here would still
+        # be green -- the split this guard exists to catch. Same shape as the heatmap's pin in
+        # tests/GuideCoverage.Tests.ps1.
+        $storageCats = @('Mailbox Storage Warning', 'Archive Storage Warning',
+                         'OneDrive Storage Warning', 'Storage Warning')
+        foreach ($cat in $storageCats) {
+            $script:scan.Categories | Should -Contain $cat -Because "170-StorageWarnings.ps1 emits '$cat'"
+            $script:colourByCat.ContainsKey($cat) | Should -BeTrue -Because "'$cat' needs a fill of its own"
+        }
+        $fills = @($storageCats | ForEach-Object { $script:colourByCat[$_] } | Sort-Object -Unique)
+        $fills.Count | Should -Be 1 -Because 'one family of finding must not take several fills'
     }
 }
