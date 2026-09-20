@@ -488,6 +488,12 @@ Current: **v0.9.226** -- latest change below; the full history (231 entries) is 
 
 ### Unreleased
 
+- A legacy-service card that books nothing no longer offers its figure as savings. When
+  a separate Exchange right-sizing assessment keeps the Exchange Online Archiving add-on
+  beside its Plan 1 target, the legacy-protocol card books nothing, and its Plan 1
+  wording now states the difference as a comparison rather than "Potential savings".
+  Wording only: no figure, tier or confidence changes.
+
 - A legacy-protocol mailbox no longer counts a license twice. When another assessment on
   the same account already puts a license forward -- for example an Exchange Online Archiving
   add-on that the account's Exchange Online Plan 2 already covers -- the legacy-protocol

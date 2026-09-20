@@ -505,6 +505,54 @@ Describe 'Issue 274 real 120 to 130 target equivalence' {
             }
         } finally { $prices['EXCHANGEARCHIVE_ADDON'] = $saved }
     }
+
+    It 'renders the Plan 1 arm comparison-only when a diverging right-sizing claim zeroes it' {
+        # The BF-065 divergence tail zeroes the card AFTER $rec.Text is built, so the Plan-1
+        # arm's own $savingsNote has to read $lsaArchiveTargetDiverges: without that fork the
+        # card states "Potential savings: EUR 72,00/yr" above a booked 0, which is the
+        # zero-and-demote rule's booking-voice defect.
+        #
+        # The prior is built here rather than run through 120 on purpose. 120 classifies a
+        # measured sub-50-GB archive as MeasuredNative and reports RetainedEoa only for an
+        # unmeasured or 50-GB-and-over one, and both of those send 130 down its unknown or
+        # blocked arm instead -- so no seat reaches this arm with a diverging claim today.
+        # That is an ordering in ANOTHER file, which this guard must not depend on.
+        $prior = [Recommendation]::new()
+        $prior.Tag = 'EXO_RIGHTSIZE'; $prior.Savings = [decimal]40.80; $prior.Confidence = 'Medium'; $prior.Tier = 2
+        $prior.Text = 'right-sizing prior'
+        $prior.Metadata['ArchiveCapacityBasis'] = 'RetainedEoa'
+        $prior.Metadata['ExchangeTargetSkus'] = [string[]]@('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
+        # 120 stamps the Plan 2 it replaces (120:301); the prior carries it so the claim read
+        # here is the one a real RetainedEoa rec would present.
+        $prior.Metadata['FlaggedSkus'] = [string[]]@('EXCHANGEENTERPRISE')
+        $ctx = New-AecCtx -Skus @('EXCHANGEENTERPRISE','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB ([decimal]100) -Legacy
+
+        # Non-vacuity: the same seat with no prior takes the SAME Plan-1 arm and does state
+        # the figure in the booking voice, so the assertions below are about the fork rather
+        # than about a card that never had a figure to state.
+        $control = Get-AecRec $script:aec130 $ctx (New-AecTenant)
+        $control.Savings | Should -Be ([decimal]72.00)
+        $control.Text | Should -Match 'Exchange Plan 1 \(.*/mo\) may be a better fit\. Potential savings:'
+
+        $diverging = Get-AecRec $script:aec130 $ctx (New-AecTenant) @{ 'EXO_RIGHTSIZE' = @($prior) }
+        $diverging.Savings | Should -Be 0
+        $diverging.Confidence | Should -BeExactly 'Review'
+        $diverging.Text | Should -Match 'Exchange Plan 1 \(.*/mo\) may be a better fit\.'
+        $diverging.Text | Should -Not -Match 'is not a fit here' -Because 'this pins the Plan 1 arm, not the blocked Plan 2 arm'
+        $diverging.Text | Should -Not -Match 'Potential savings:' -Because 'a card that books 0 never speaks in the booking voice'
+        $diverging.Text | Should -Match '72[.,]00/yr whole-stack difference is shown for comparison only'
+        $diverging.Text | Should -Match 'does not establish the same retained archive coverage'
+
+        # A contradiction on the same seat keeps its own cause and its own wording: it zeroes
+        # first and the divergence stays quiet, matching the tail's own order.
+        $both = New-AecCtx -Skus @('EXCHANGEENTERPRISE','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB ([decimal]100) -Legacy
+        $both.TeamsTotal = 12
+        $contradicting = Get-AecRec $script:aec130 $both (New-AecTenant) @{ 'EXO_RIGHTSIZE' = @($prior) }
+        $contradicting.Savings | Should -Be 0
+        $contradicting.Text | Should -Not -Match 'Potential savings:'
+        $contradicting.Text | Should -Match 'would otherwise save about'
+        $contradicting.Text | Should -Not -Match 'whole-stack difference is shown for comparison only'
+    }
 }
 
 Describe 'Issue 277 measured empty modern archive add-on ownership' {

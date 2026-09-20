@@ -407,8 +407,23 @@
                 # EXO-unverified arm needs no fork: it already books 0 with its own
                 # conditional ("If clear, would free approximately ..."), which stays
                 # truthful beside the contradiction note either way.
+                #
+                # The $lsaArchiveTargetDiverges arm is the Plan-1 twin of the blocked
+                # branch's divergence fork, and it is here rather than only in the
+                # BF-065 tail because that tail zeroes the figure AFTER $rec.Text is
+                # built: without this arm the sentence would still read "Potential
+                # savings" on a card that books 0 (zero-and-demote forks render
+                # conditional prose -- the flag is decided before the text so voice and
+                # booking agree by construction, not by which branch happened to run).
+                # The order matches the tail's own: a contradiction zeroes first and
+                # states its own cause, and only then does the divergence speak.
+                # 120's current branch order (a measured sub-50-GB archive is
+                # MeasuredNative, never RetainedEoa) means no live seat reaches this
+                # arm today; it keeps the two files' agreement from being load-bearing.
                 $savingsNote = if ($lsaSavings -gt 0) {
-                    if ($lsaActivityContradicts) { " Moving to Exchange Plan 1 would otherwise save about $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr -- shown for comparison only and not booked here: the non-email activity named below contradicts the Exchange-only premise." } else { " Potential savings: $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr." }
+                    if ($lsaActivityContradicts) { " Moving to Exchange Plan 1 would otherwise save about $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr -- shown for comparison only and not booked here: the non-email activity named below contradicts the Exchange-only premise." }
+                    elseif ($lsaArchiveTargetDiverges) { " The $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr whole-stack difference is shown for comparison only; no savings are booked because this target differs from the separate archive-preserving right-sizing target." }
+                    else { " Potential savings: $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr." }
                 } else { "" }
             }
             if (-not $archiveCapacityUnknown130) {
