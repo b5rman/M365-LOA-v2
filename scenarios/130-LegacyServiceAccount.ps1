@@ -406,10 +406,15 @@
             }
         }
 
-        # THE FIGURE THE TEXT ACTUALLY QUOTES, captured before the contradiction zeroing below.
-        # The claim note has to describe the sentence a reader can see: on the contradicted path
-        # the card still shows this amount as comparison-only prose, so "the figure above" is
-        # true there even though the booked figure ends at 0.
+        # WHETHER THE CARD STILL HAS A FIGURE OF ITS OWN TO POINT AT, captured before the
+        # contradiction zeroing below. Only its sign is read, never its value. On the
+        # contradicted path the card still shows this amount as comparison-only prose, so the
+        # claim note may say "the figure above" even though the booked figure ends at 0.
+        # It is NOT always the number on the card: the hedge arms (unmeasured archive,
+        # unverified Exchange data, unpriced target) zero $lsaSavings inside the branch while
+        # still printing a conditional amount, so this reads 0 there. That is harmless because
+        # those arms take one of the two endings that promise no figure -- but it is the reason
+        # this is not called "the quoted amount".
         [decimal]$lsaQuoted130 = $lsaSavings
 
         # SIG-13 / ruling 5 (see the hoisted evidence-list block above the target branches):
@@ -555,12 +560,22 @@
             } else {
                 $rec.Text += " A separate Exchange right-sizing assessment already carries this license's move to Exchange Online Plan 1, so no savings are counted here -- the two describe one change, and this assessment covers the legacy-protocol exposure that the other does not."
             }
-        } elseif ($lsaExoRightsizeClaimed) {
+        } elseif ($lsaExoRightsizeClaimed -and -not $lsaArchiveTargetDiverges) {
             # Combined path (claim + contradiction): savings are already 0 and the workload
             # note explains why; one clause keeps the prior-claim fact visible so a reader
             # cannot mentally ADD this card's comparison figure to 120's booked delta --
             # part of it is the same euros. No residual math and no Confidence write: both
             # are already where ruling 5 put them.
+            #
+            # DIVERGES IS EXCLUDED, and that gate is the whole point of the sentence. It says
+            # part of the comparison figure is already claimed by the right-sizing card, which
+            # is only true when the two describe the same move. On the diverging path they do
+            # not: 120 keeps the Exchange Online Archiving add-on beside Plan 1 while this
+            # whole-stack route removes it, so the figures share nothing and the sentence was
+            # simply false. Reachable as diverges AND contradiction together, which the first
+            # branch's own `-not $lsaActivityContradicts` lets fall through to here. The money
+            # was never wrong (0 on every one of these paths) -- only the sentence, which is
+            # why nothing caught it: it predates this PR, byte-identical on master.
             $rec.Text += " A separate Exchange right-sizing assessment also carries this license's move to Exchange Online Plan 1, so part of the comparison figure above is already claimed there."
         }
         # A positive whole-stack card identifies every held SKU its proposed whole-stack

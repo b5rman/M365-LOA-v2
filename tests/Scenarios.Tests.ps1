@@ -41370,6 +41370,51 @@ Describe '130 nets every earlier claim on its whole-stack figure, not only 120' 
         $r.Savings | Should -Be $expected -Because 'only the add-on 120 never claimed is left for this card'
     }
 
+    It 'A DIVERGING RIGHT-SIZING CLAIM IS NEVER CALLED AN OVERLAP, even beside contradicting activity' {
+        # 120 keeps the Archiving add-on beside Plan 1; this card's whole-stack route removes it.
+        # The two figures share nothing, so "part of the comparison figure above is already
+        # claimed there" would be false. Reachable only as diverges AND contradiction together,
+        # because the diverges branch itself stands down on the contradicted path.
+        $ctx = New-N130Ctx -Skus @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON') -Hold
+        $ctx.TeamsTotal = 15
+        $r120 = New-N130Prior -Tag 'EXO_RIGHTSIZE' -Savings 5.00 -Flagged @('EXCHANGEENTERPRISE')
+        $r120.Metadata['ArchiveCapacityBasis'] = 'RetainedEoa'
+        $r120.Metadata['ExchangeTargetSkus'] = [string[]]@('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')
+        $r = & $script:n130S130.Evaluate $ctx @{ 'EXO_RIGHTSIZE' = @($r120) } $script:n130Tenant
+        $r.Savings | Should -Be 0 -Because 'the contradicting activity zeroes it'
+        $r.Text | Should -Not -Match 'already claimed there'
+        $r.Text | Should -Match 'shown for comparison only' -Because 'vacuity guard: this seat must reach the contradicted fork'
+    }
+
+    It 'THE COMPARISON FIGURE KEEPS 120 OUT OF IT WHEN 120 IS NOT THE SAME MOVE: <Case>' -TestCases @(
+        @{ Case = 'diverging target'; Diverges = $true }
+        @{ Case = 'contradicting activity'; Diverges = $false }
+    ) {
+        param($Case, $Diverges)
+        # The two terms of the netting flag. 120's delta is only subtracted where the two cards
+        # describe one move; on these paths the card still shows the whole-stack difference as
+        # comparison-only prose, and subtracting 120 there would quote a figure nobody can act on.
+        # Both are asserted on the RENDERED amount, because the booked figure is 0 either way --
+        # which is exactly why a mutant of either term survived until this test existed.
+        #
+        # ONE CONDITION PER CASE, and that is load-bearing: a seat carrying BOTH conditions
+        # cannot test either term, because with contradicting activity the flag is already
+        # false whatever the diverging term says. A first draft set both and the diverging
+        # mutant survived it.
+        $ctx = New-N130Ctx -Skus @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON') -Hold
+        $r120 = New-N130Prior -Tag 'EXO_RIGHTSIZE' -Savings 5.00 -Flagged @('EXCHANGEENTERPRISE')
+        if ($Diverges) {
+            $r120.Metadata['ArchiveCapacityBasis'] = 'RetainedEoa'
+            $r120.Metadata['ExchangeTargetSkus'] = [string[]]@('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')
+        } else {
+            $ctx.TeamsTotal = 15
+        }
+        $r = & $script:n130S130.Evaluate $ctx @{ 'EXO_RIGHTSIZE' = @($r120) } $script:n130Tenant
+        $gross = [math]::Round(($ctx.MonthlyCost - $script:n130P2) * 12, 2)
+        $shown = "$([char]0x20AC)$($gross.ToString('N2'))/yr"
+        $r.Text | Should -BeLike "*$shown*" -Because 'the comparison figure is the whole-stack difference, with none of 120 taken out'
+    }
+
     It 'CONTROL: "costs at or above" still renders when Plan 2 really does cost as much' {
         $ctx = New-N130Ctx -Skus @('EXCHANGEENTERPRISE') -Hold
         $r = & $script:n130S130.Evaluate $ctx @{} $script:n130Tenant
