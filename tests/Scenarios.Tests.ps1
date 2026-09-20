@@ -41375,7 +41375,9 @@ Describe '130 nets every earlier claim on its whole-stack figure, not only 120' 
         # The two figures share nothing, so "part of the comparison figure above is already
         # claimed there" would be false. Reachable only as diverges AND contradiction together,
         # because the diverges branch itself stands down on the contradicted path.
-        $ctx = New-N130Ctx -Skus @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON') -Hold
+        # NOT -Hold: on a blocked seat the Plan 2 target already stands 120 down, so the seat
+        # could not test the diverging term at all.
+        $ctx = New-N130Ctx -Skus @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON')
         $ctx.TeamsTotal = 15
         $r120 = New-N130Prior -Tag 'EXO_RIGHTSIZE' -Savings 5.00 -Flagged @('EXCHANGEENTERPRISE')
         $r120.Metadata['ArchiveCapacityBasis'] = 'RetainedEoa'
@@ -41383,7 +41385,7 @@ Describe '130 nets every earlier claim on its whole-stack figure, not only 120' 
         $r = & $script:n130S130.Evaluate $ctx @{ 'EXO_RIGHTSIZE' = @($r120) } $script:n130Tenant
         $r.Savings | Should -Be 0 -Because 'the contradicting activity zeroes it'
         $r.Text | Should -Not -Match 'already claimed there'
-        $r.Text | Should -Match 'shown for comparison only' -Because 'vacuity guard: this seat must reach the contradicted fork'
+        $r.Text | Should -Match 'contradicts the Exchange-only premise' -Because 'vacuity guard: this seat must reach the contradicted fork'
     }
 
     It 'THE COMPARISON FIGURE KEEPS 120 OUT OF IT WHEN 120 IS NOT THE SAME MOVE: <Case>' -TestCases @(
@@ -41401,7 +41403,9 @@ Describe '130 nets every earlier claim on its whole-stack figure, not only 120' 
         # cannot test either term, because with contradicting activity the flag is already
         # false whatever the diverging term says. A first draft set both and the diverging
         # mutant survived it.
-        $ctx = New-N130Ctx -Skus @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON') -Hold
+        # NOT -Hold: a blocked seat takes the Plan 2 target, where 120 is stood down by that
+        # alone and neither term below could be tested.
+        $ctx = New-N130Ctx -Skus @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON')
         $r120 = New-N130Prior -Tag 'EXO_RIGHTSIZE' -Savings 5.00 -Flagged @('EXCHANGEENTERPRISE')
         if ($Diverges) {
             $r120.Metadata['ArchiveCapacityBasis'] = 'RetainedEoa'
@@ -41410,9 +41414,32 @@ Describe '130 nets every earlier claim on its whole-stack figure, not only 120' 
             $ctx.TeamsTotal = 15
         }
         $r = & $script:n130S130.Evaluate $ctx @{ 'EXO_RIGHTSIZE' = @($r120) } $script:n130Tenant
-        $gross = [math]::Round(($ctx.MonthlyCost - $script:n130P2) * 12, 2)
+        # Pin the ARM first: without this the amount assertion could pass from some other fork.
+        $fork = if ($Diverges) { 'does not establish the same retained archive coverage or the same target' } else { 'contradicts the Exchange-only premise' }
+        $r.Text | Should -Match $fork -Because 'vacuity guard: this seat must reach the fork the case is named for'
+        $gross = [math]::Round(($ctx.MonthlyCost - $script:n130P1) * 12, 2)
         $shown = "$([char]0x20AC)$($gross.ToString('N2'))/yr"
         $r.Text | Should -BeLike "*$shown*" -Because 'the comparison figure is the whole-stack difference, with none of 120 taken out'
+        $r.Savings | Should -Be 0 -Because 'both forks book nothing; only the rendered comparison figure is at stake here'
+    }
+
+    It 'A PLAN 2 TARGET NEVER NETS OR CLAIMS 120: its delta is not inside this figure' {
+        # DEFENSIVE, and labelled so. 120 always proposes Plan 2 -> Plan 1. When this card is
+        # rerouted to Plan 2, gross is (stack - Plan 2) and cancels the Plan 2 price, so 120's
+        # delta is not in the figure: netting it would subtract euros the figure never held and
+        # the overlap sentence would describe something that does not exist.
+        # Probed against the real 120, this pairing does not occur today -- its gate needs no
+        # hold, no auto-expanding archive and a mailbox under 45 GB, which are three of the four
+        # ways this card blocks Plan 1, and on the fourth (a measured archive at or above 50 GB)
+        # it books 0. The prior here is therefore INJECTED, and the test exists so a change to
+        # 120's gates cannot quietly make this card subtract or claim the wrong thing.
+        $ctx = New-N130Ctx -Skus @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON') -Hold
+        $r120 = New-N130Prior -Tag 'EXO_RIGHTSIZE' -Savings ([math]::Round(($script:n130P2 - $script:n130P1) * 12, 2)) -Flagged @('EXCHANGEENTERPRISE')
+        $r = & $script:n130S130.Evaluate $ctx @{ 'EXO_RIGHTSIZE' = @($r120) } $script:n130Tenant
+        $r.Text | Should -Match 'Exchange Plan 2 \(' -Because 'vacuity guard: this seat must be on the rerouted Plan 2 target'
+        $r.Savings | Should -Be ([math]::Round(($ctx.MonthlyCost - $script:n130P2) * 12, 2)) -Because "120's Plan 2 -> Plan 1 delta is not inside a Plan 2 figure"
+        $r.Text | Should -Not -Match 'already claimed there'
+        $r.Text | Should -Not -Match 'not counted twice'
     }
 
     It 'CONTROL: "costs at or above" still renders when Plan 2 really does cost as much' {

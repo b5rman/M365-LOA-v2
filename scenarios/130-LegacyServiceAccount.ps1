@@ -261,10 +261,25 @@
             if ($lsaActCount -gt 0) { [void]$lsaOtherWork.Add((Get-LoaCountPhrase -Count $lsaActCount -Singular 'desktop Office activation')) }
         }
         $lsaActivityContradicts = ($lsaOtherWork.Count -gt 0)
-        # Whether 120's booked delta is netted inside the figure (see $lsaNetClaims130). Same three
-        # terms the BF-065 residual block below keys on, read once here so the arithmetic and the
-        # sentence that explains it cannot disagree.
-        $lsaExoNets130 = $lsaExoRightsizeClaimed -and -not $lsaArchiveTargetDiverges -and -not $lsaActivityContradicts
+        # DO THE TWO CARDS DESCRIBE THE SAME MOVE? Everything this scenario says or subtracts about
+        # 120 hangs off this one question, so it is asked once. 120 always proposes Plan 2 -> Plan 1.
+        # That is the same move as this card's only when this card is ALSO targeting Plan 1 and 120
+        # is not keeping an archive add-on beside it:
+        #   - $lsaArchiveTargetDiverges: 120 keeps the Exchange Online Archiving add-on, this
+        #     whole-stack route removes it, so the two end states differ.
+        #   - $plan1Blocked: this card is rerouted to Plan 2, and gross is (stack - Plan 2), which
+        #     CANCELS the Plan 2 price. 120's Plan 2 -> Plan 1 delta is not inside that figure at
+        #     all, so netting it would subtract euros the figure never held and the sentence would
+        #     describe an overlap that does not exist.
+        # The second term is DEFENSIVE today: probed against the real 120, a seat this card blocks
+        # off Plan 1 never carries a positive EXO_RIGHTSIZE, because 120's own gate needs no hold,
+        # no auto-expanding archive and a mailbox under 45 GB, and it books 0 on the remaining
+        # route (a measured archive at or above 50 GB). It is keyed on the rule rather than on
+        # 120's current gates so a change there cannot quietly make this card lie.
+        $lsaSameMoveAs120 = $lsaExoRightsizeClaimed -and -not $lsaArchiveTargetDiverges -and -not $plan1Blocked
+        # Whether 120's booked delta is netted inside the figure (see $lsaNetClaims130), read once
+        # so the arithmetic and the sentence that explains it cannot disagree.
+        $lsaExoNets130 = $lsaSameMoveAs120 -and -not $lsaActivityContradicts
 
         # Exchange Kiosk supports POP but not IMAP, has NO archive support at all (bounded or
         # unbounded) and no hold support, and a 2 GB cap. A mailbox size that could not be
@@ -534,7 +549,7 @@
             $rec.Savings = 0
             $rec.Confidence = 'Review'
             $rec.Text += " A separate Exchange right-sizing assessment preserves the enabled Exchange Online Archiving add-on beside Plan 1. This whole-stack alternative removes that provider and does not establish the same retained archive coverage or the same target, so no additional savings are booked here; this assessment still records the legacy-protocol exposure."
-        } elseif ($lsaExoRightsizeClaimed -and -not $lsaActivityContradicts) {
+        } elseif ($lsaSameMoveAs120 -and -not $lsaActivityContradicts) {
             # RESIDUAL, not a flat zero (cubic PR #165). $lsaSavings compares the account's
             # WHOLE stack against the single Exchange target, while 120 books only the Plan 2
             # -> Plan 1 delta. On a standalone Plan 2 seat the two are the same number and the
@@ -560,7 +575,7 @@
             } else {
                 $rec.Text += " A separate Exchange right-sizing assessment already carries this license's move to Exchange Online Plan 1, so no savings are counted here -- the two describe one change, and this assessment covers the legacy-protocol exposure that the other does not."
             }
-        } elseif ($lsaExoRightsizeClaimed -and -not $lsaArchiveTargetDiverges) {
+        } elseif ($lsaSameMoveAs120) {
             # Combined path (claim + contradiction): savings are already 0 and the workload
             # note explains why; one clause keeps the prior-claim fact visible so a reader
             # cannot mentally ADD this card's comparison figure to 120's booked delta --
