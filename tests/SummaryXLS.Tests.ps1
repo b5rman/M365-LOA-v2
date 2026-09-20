@@ -587,6 +587,13 @@ Describe 'M365-SummaryXLS.ps1 -- category colour map covers every scenario-emitt
             $script:scan.Categories | Should -Contain $cat -Because "170-StorageWarnings.ps1 emits '$cat'"
             $script:colourByCat.ContainsKey($cat) | Should -BeTrue -Because "'$cat' needs a fill of its own"
         }
+        # TEXTUAL equality, not evaluated colour: $colourByCat holds each value's source text
+        # (the AST is parsed, never run). Today all four are the byte-identical FromArgb literal,
+        # so text equality and colour equality coincide. They stop coinciding the moment these
+        # entries share a non-literal expression -- one helper call, or a palette lookup, reads
+        # as one string here while returning different colours per call site, and this It would
+        # pass on a split family (adversarial review of 0e45710 proved that with a stateful
+        # helper). If a later edit replaces these literals, re-verify by EVALUATING the map.
         $fills = @($storageCats | ForEach-Object { $script:colourByCat[$_] } | Sort-Object -Unique)
         $fills.Count | Should -Be 1 -Because 'one family of finding must not take several fills'
     }
