@@ -6,7 +6,15 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased -- category colours
+### Unreleased
+
+- **A legacy-protocol mailbox no longer counts a license twice.** When another assessment on
+  the same account already puts a license forward -- for example an Exchange Online Archiving
+  add-on that the account's Exchange Online Plan 2 already covers -- the legacy-protocol
+  assessment now counts only the rest of the account's licensing and names the license it
+  left out. Before, both assessments counted that license, so the account's total could
+  overstate what it can save by that license's price while still reading below its cost.
+  The finding is still issued for the same accounts, and no other assessment changes.
 
 - **Archive storage warnings are coloured in the customer workbook.** Rows whose
   assessment category is Archive Storage Warning now take the same cell colour as the
