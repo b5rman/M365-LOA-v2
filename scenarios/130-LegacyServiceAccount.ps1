@@ -84,6 +84,19 @@
                 }
             }
         }
+        # 120's BOOKED figure, and whether it is the one this card must net. Subtracting the prior's
+        # booked amount (not a re-derived price) is exact because both sides compute against the same
+        # Exchange Plan 1 price row, so what remains is precisely the rest of the stack. MAX over the
+        # positive claims rather than a sum: 120 emits at most one rec, and taking the largest can
+        # only shrink what is left, which is the single-claimant convention's under-commit direction.
+        # The diverges path does NOT net it -- there the two cards describe different targets, and
+        # that path zeroes the figure outright further down.
+        [decimal]$lsaExoClaimed130 = 0
+        if ($lsaExoRightsizeClaimed) {
+            foreach ($_lsaPrior in @($priorResults['EXO_RIGHTSIZE'] | Where-Object { $_.Savings -gt 0 })) {
+                if ([decimal]$_lsaPrior.Savings -gt $lsaExoClaimed130) { $lsaExoClaimed130 = [decimal]$_lsaPrior.Savings }
+            }
+        }
 
         if ($ctx.EmailTotal -eq 0) { return $null }
         if (-not $ctx.EmailApp) { return $null }
@@ -128,9 +141,10 @@
         # account's cost. Netting keeps the card, as 125 does (125:338-376, the reviewed precedent):
         # the legacy-protocol finding is real, only its euros overlapped.
         #
-        # EXO_RIGHTSIZE is taken OUT before asking: 120 stamps its Plan 2 as FlaggedSkus (120:301)
-        # AND is already netted by its BOOKED figure in the residual block near the end of this
-        # scenario. Netting it here as well would subtract it twice.
+        # EXO_RIGHTSIZE is taken OUT of the STAMP read: 120 stamps its Plan 2 as FlaggedSkus
+        # (120:301) and would be priced here at Plan 2's LIST price, while what this card owes 120
+        # is only its BOOKED delta. It is netted below instead, by that booked figure, at the same
+        # point as these claims -- see $lsaExoClaimed130.
         # Priced at each claimed licence's OWN list price, never the prior's booked figure (a prior
         # can book a delta against another baseline), intersected with what this seat holds, and
         # ASSIGNED before filtering: the helper's leading-comma return pipes as ONE object.
@@ -138,11 +152,32 @@
         foreach ($_lsaKey in @($priorResults.Keys)) { if ($_lsaKey -ne 'EXO_RIGHTSIZE') { $lsaPriorsNo120[$_lsaKey] = $priorResults[$_lsaKey] } }
         $lsaClaimedAll130 = Get-PriorClaimedSkus -PriorResults $lsaPriorsNo120
         $lsaHeldClean130 = @($ctx.SkuList | ForEach-Object { ($_ -replace '[\u200B\uFEFF]', '').Trim() } | Where-Object { $_ })
-        $lsaClaimedSkus130 = @($lsaClaimedAll130 | ForEach-Object { ($_ -replace '[\u200B\uFEFF]', '').Trim() } |
+        $lsaClaimedHeld130 = @($lsaClaimedAll130 | ForEach-Object { ($_ -replace '[\u200B\uFEFF]', '').Trim() } |
                                Where-Object { $_ -and ($_ -in $lsaHeldClean130) } | Select-Object -Unique)
-        [decimal]$lsaClaimedMonthly130 = 0
-        foreach ($_lsaSku in $lsaClaimedSkus130) { $lsaClaimedMonthly130 += (Get-SkuMonthlyPrice $_lsaSku) }
-        $lsaClaimedAnnual130 = [math]::Round($lsaClaimedMonthly130 * 12, 2)
+        # THE TARGET IS NEVER NETTED, and that is not a detail: gross is (whole stack - target), so
+        # the target's own price is already cancelled out of it. Subtracting a claim on the target
+        # would remove a price that was never in the figure -- and the two cards are not counting
+        # one licence twice there, they are proposing OPPOSITE routes (a prior says remove the very
+        # plan this card keeps). That class is a stand-down question, not a netting one; it is
+        # filed separately and left exactly as master had it. Each branch therefore prices the
+        # claims MINUS its own target, once its target is chosen.
+        $lsaNetClaims130 = {
+            param([decimal]$Gross, [string]$Target)
+            $skus = @($lsaClaimedHeld130 | Where-Object { $_ -ne $Target })
+            [decimal]$monthly = 0
+            foreach ($s in $skus) { $monthly += (Get-SkuMonthlyPrice $s) }
+            $annual = [math]::Round($monthly * 12, 2)
+            $net = [math]::Max([decimal]0, $Gross - $annual)
+            # 120's booked delta, netted HERE rather than after the text is built. It used to be
+            # subtracted in the BF-065 residual block at the end, which left the card quoting
+            # "Potential savings: EUR X" above a badge of 0 whenever the subtraction landed on
+            # zero -- the repo's zero-fork rule is that the figure is decided BEFORE the sentence
+            # that quotes it. The residual block now only explains the result.
+            if ($lsaExoNets130) { $net = [math]::Max([decimal]0, $net - $lsaExoClaimed130) }
+            return @{ Skus = $skus; Annual = $annual; Net = $net }
+        }
+        $lsaClaimedSkus130 = @()
+        [decimal]$lsaClaimedAnnual130 = 0
         [decimal]$lsaGross130 = 0
         $lsaTargetPriced130 = $false
 
@@ -226,6 +261,10 @@
             if ($lsaActCount -gt 0) { [void]$lsaOtherWork.Add((Get-LoaCountPhrase -Count $lsaActCount -Singular 'desktop Office activation')) }
         }
         $lsaActivityContradicts = ($lsaOtherWork.Count -gt 0)
+        # Whether 120's booked delta is netted inside the figure (see $lsaNetClaims130). Same three
+        # terms the BF-065 residual block below keys on, read once here so the arithmetic and the
+        # sentence that explains it cannot disagree.
+        $lsaExoNets130 = $lsaExoRightsizeClaimed -and -not $lsaArchiveTargetDiverges -and -not $lsaActivityContradicts
 
         # Exchange Kiosk supports POP but not IMAP, has NO archive support at all (bounded or
         # unbounded) and no hold support, and a 2 GB cap. A mailbox size that could not be
@@ -269,7 +308,9 @@
             # Net prior claims HERE, before any sentence quotes the figure (see the claimed-set
             # block above), so the booking voice, the comparison prose and the figure agree.
             $lsaGross130 = $lsaSavings; $lsaTargetPriced130 = [bool]$targetPriceKnown
-            $lsaSavings = [math]::Max([decimal]0, $lsaSavings - $lsaClaimedAnnual130)
+            $_lsaNet = & $lsaNetClaims130 $lsaSavings $lsaTargetSku
+            $lsaClaimedSkus130 = @($_lsaNet.Skus); $lsaClaimedAnnual130 = [decimal]$_lsaNet.Annual
+            $lsaSavings = [decimal]$_lsaNet.Net
             # Ruling 5 fork: contradicted -> zero-fork conditional voice (PR #175 contract,
             # never the booking voice at 0); quiet -> the booking voice, byte-identical.
             $savingsNote = if (-not $targetPriceKnown) {
@@ -299,7 +340,9 @@
             $lsaSavings = [math]::Round(($ctx.MonthlyCost - $exo1Price) * 12, 2)
             # Net prior claims here too, before the caveats and conditional deltas quote it.
             $lsaGross130 = $lsaSavings; $lsaTargetPriced130 = [bool]$exo1PriceKnown130
-            $lsaSavings = [math]::Max([decimal]0, $lsaSavings - $lsaClaimedAnnual130)
+            $_lsaNet = & $lsaNetClaims130 $lsaSavings $lsaTargetSku
+            $lsaClaimedSkus130 = @($_lsaNet.Skus); $lsaClaimedAnnual130 = [decimal]$_lsaNet.Annual
+            $lsaSavings = [decimal]$_lsaNet.Net
             # Task 6 fix (mirrors 255's $mbxNote three-way rule): once the recipient sweep has
             # determined this account has no Exchange Online mailbox, the archive-size and
             # mailbox-size caveats below are INAPPLICABLE, not merely unmeasured -- rendering
@@ -363,6 +406,12 @@
             }
         }
 
+        # THE FIGURE THE TEXT ACTUALLY QUOTES, captured before the contradiction zeroing below.
+        # The claim note has to describe the sentence a reader can see: on the contradicted path
+        # the card still shows this amount as comparison-only prose, so "the figure above" is
+        # true there even though the booked figure ends at 0.
+        [decimal]$lsaQuoted130 = $lsaSavings
+
         # SIG-13 / ruling 5 (see the hoisted evidence-list block above the target branches):
         # measured non-email activity zeroes the whole-stack figure -- the $savingsNote
         # forks above already rendered it as comparison-only conditional prose -- and the
@@ -389,10 +438,17 @@
         $lsaClaimNote130 = ""
         if ($lsaClaimApplies130) {
             $lsaClaimNames130 = ($lsaClaimedSkus130 | Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 } | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
-            $lsaClaimNote130 = if ($lsaGross130 -gt $lsaClaimedAnnual130) {
-                " The $([char]0x20AC)$($lsaClaimedAnnual130.ToString('N2'))/yr for $lsaClaimNames130 is already put forward by a separate assessment, so it is not counted again in the figure above."
+            $lsaClaimLead130 = " The $([char]0x20AC)$($lsaClaimedAnnual130.ToString('N2'))/yr for $lsaClaimNames130 is already put forward by a separate assessment"
+            # Three endings, one per reason the card can be showing what it shows. "In the figure
+            # above" is only said when there IS a figure above; when these claims alone cover the
+            # whole difference the card says so; and when 120's delta is what takes the rest, the
+            # right-sizing sentence below owns that half of the explanation.
+            $lsaClaimNote130 = if ($lsaQuoted130 -gt 0) {
+                "$lsaClaimLead130, so it is not counted again in the figure above."
+            } elseif ($lsaGross130 -le $lsaClaimedAnnual130) {
+                "$lsaClaimLead130 and covers the whole difference, so no savings are counted here."
             } else {
-                " The $([char]0x20AC)$($lsaClaimedAnnual130.ToString('N2'))/yr for $lsaClaimNames130 is already put forward by a separate assessment and covers the whole difference, so no savings are counted here."
+                "$lsaClaimLead130, so it is not counted again here."
             }
             # "Entire stack" is no longer true once part of it is netted: name only what is counted.
             $lsaPricedSkus = @($lsaPricedSkus | Where-Object { (($_ -replace '[\u200B\uFEFF]', '').Trim()) -notin $lsaClaimedSkus130 })
@@ -483,24 +539,19 @@
             # no suiteIncludes entry -- and there a flat zero silently discarded the part of
             # the figure 120 never claimed, understating the row.
             #
-            # Subtracting the prior's BOOKED figure (not a re-derived price) is exact here
-            # because both sides compute against the same Exchange Plan 1 price row, so what
-            # remains is precisely the rest of the stack. Max over the positive claims rather
-            # than a sum: 120 emits at most one rec, and taking the largest can only shrink
-            # what is left, which is the single-claimant convention's under-commit direction.
-            [decimal]$lsaExoClaimed = 0
-            foreach ($_lsaPrior in @($priorResults['EXO_RIGHTSIZE'] | Where-Object { $_.Savings -gt 0 })) {
-                if ([decimal]$_lsaPrior.Savings -gt $lsaExoClaimed) { $lsaExoClaimed = [decimal]$_lsaPrior.Savings }
-            }
-            $lsaResidual = [math]::Max([decimal]0, [decimal]$rec.Savings - $lsaExoClaimed)
-            $rec.Savings = $lsaResidual
+            # THE ARITHMETIC NOW HAPPENS EARLIER, inside $lsaNetClaims130, together with the other
+            # prior claims -- 120's booked figure is subtracted before any sentence quotes the
+            # amount. It used to be subtracted right here, after $rec.Text was built, so a card
+            # whose remainder landed on zero still carried "Potential savings: EUR X" above a zero
+            # badge. This block now only explains the result it finds.
+            $lsaResidual = [decimal]$rec.Savings
             $rec.Confidence = 'Review'
             # Two wordings, because "the two describe one change" is only TRUE when nothing is
             # left over. Sentences start with a capital: both dashboards split prose into
             # bullets on (?<=[.!?])\s+(?=[A-Z0-9]), so a lowercase-initial sentence is silently
             # glued onto the previous bullet (the PR #107 class).
             if ($lsaResidual -gt 0) {
-                $rec.Text += " A separate Exchange right-sizing assessment already carries this license's move to Exchange Online Plan 1, so that part of the figure above is not counted twice -- only the $([char]0x20AC)$($lsaResidual.ToString('N2'))/yr of other licensing on this account is counted here, and this assessment covers the legacy-protocol exposure that the other does not."
+                $rec.Text += " A separate Exchange right-sizing assessment already carries this license's move to Exchange Online Plan 1, so that move is not counted twice -- the $([char]0x20AC)$($lsaResidual.ToString('N2'))/yr above is the other licensing on this account, and this assessment covers the legacy-protocol exposure that the other does not."
             } else {
                 $rec.Text += " A separate Exchange right-sizing assessment already carries this license's move to Exchange Online Plan 1, so no savings are counted here -- the two describe one change, and this assessment covers the legacy-protocol exposure that the other does not."
             }

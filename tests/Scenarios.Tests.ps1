@@ -41303,6 +41303,33 @@ Describe '130 nets every earlier claim on its whole-stack figure, not only 120' 
         @($res | Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' -and $_.Savings -gt 0 }).Count | Should -Be 1 -Because 'vacuity guard: this arm is about all three cards together'
         @($res | Where-Object { $_.Tag -eq 'DUPLICATE' -and $_.Savings -gt 0 }).Count | Should -Be 1
         (Get-N130Tier2Sum $res) | Should -Be ([math]::Round(($ctx.MonthlyCost - $script:n130P1) * 12, 2))
+        # The netting leaves exactly 120's delta here, so this card books nothing. Its money
+        # sentence must be gone with it: the figure is decided before the text that quotes it.
+        $r130 = @($res | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })[0]
+        $r130.Savings | Should -Be 0
+        $r130.Text | Should -Not -Match 'Potential savings' -Because 'no booking voice above a zero booking'
+        $r130.Text | Should -Match 'no savings are counted here -- the two describe one change'
+    }
+
+    It 'A CLAIM ON THE PLAN THIS CARD KEEPS IS NOT NETTED: <Case>' -TestCases @(
+        @{ Case = 'Plan 2 target, hold'; Suite = 'ENTERPRISEPACK'; Standalone = 'EXCHANGEENTERPRISE'; Hold = $true }
+        @{ Case = 'Plan 1 target'; Suite = 'STANDARDPACK'; Standalone = 'EXCHANGESTANDARD'; Hold = $false }
+    ) {
+        param($Case, $Suite, $Standalone, $Hold)
+        # gross is (whole stack - target), so the target's own price is already cancelled out of
+        # it. A prior claiming that same plan -- 070 calling a standalone Exchange plan redundant
+        # with a covering suite -- must not shrink this figure, and the card must not claim the
+        # amount was "not counted again": it was never in there. The two cards propose opposite
+        # routes; that is a stand-down question, filed separately.
+        $ctx = New-N130Ctx -Skus @($Suite, $Standalone) -Hold:$Hold
+        $prior = @{ 'DUPLICATE' = @(New-N130Prior -Tag 'DUPLICATE' -Savings ([math]::Round((Get-SkuMonthlyPrice $Standalone) * 12, 2)) -Flagged @($Standalone)) }
+        $withClaim = & $script:n130S130.Evaluate $ctx $prior $script:n130Tenant
+        $ctx2 = New-N130Ctx -Skus @($Suite, $Standalone) -Hold:$Hold
+        $without = & $script:n130S130.Evaluate $ctx2 @{} $script:n130Tenant
+        $without.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice $Suite) * 12, 2)) -Because 'the figure is the suite: the target plan cancels out of gross'
+        $withClaim.Savings | Should -Be $without.Savings
+        $withClaim.Text | Should -BeExactly $without.Text
+        $withClaim.Text | Should -Not -Match 'is already put forward by a separate assessment'
     }
 
     It 'A PRIOR CLAIM IS PRICED AT THE LICENCE''S LIST PRICE, NOT AT THE PRIOR''S BOOKED FIGURE' {
