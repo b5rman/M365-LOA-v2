@@ -6,12 +6,18 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased -- workbook category colours
+### Unreleased -- category colours
 
 - **Archive storage warnings are coloured in the customer workbook.** Rows whose
   assessment category is Archive Storage Warning now take the same cell colour as the
   mailbox and OneDrive storage warnings, instead of the uncoloured default. Colour only:
   no figure, tier or assessment text changes.
+
+- **Storage warnings share one colour in the dashboard's license-waste chart.** Archive and
+  OneDrive storage warnings, and the general storage-warning category, were drawn in the
+  neutral default colour there while the mailbox storage warning had its own. All four now
+  use the same colour, so one family of finding reads as one family. Colour only: no figure,
+  tier or assessment text changes.
 
 ### v0.9.226 -- Measured archive sizes now drive the Exchange, guest and archive add-on assessments
 

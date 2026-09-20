@@ -396,3 +396,106 @@ Describe 'M365-Heatmap.ps1 -- Assessment Guide FACT guard (EX-39: the guide may 
         }
     }
 }
+
+Describe 'M365-Heatmap.ps1 -- CAT_COLORS covers every scenario-emitted category (source invariant)' {
+    # The SKU-waste chart colours its stacked segments, its legend and the SKU modal swatch by
+    # category, through catColor()'s substring match over CAT_COLORS. A category matching no key
+    # renders in the muted default -- how 170's three storage warnings read as "no category"
+    # next to every other finding, the same miss BF-142 fixed for BACKGROUND_SYNC.
+    #
+    # Categories come from scenario source (the AST scan shared with tests/SummaryXLS.Tests.ps1),
+    # the keys from M365-Heatmap.ps1's own source, and the resolution below mirrors catColor()
+    # exactly: FIRST key, in insertion order, that the lowercased category contains.
+    #
+    # $knownDefault is a RATCHET, not a list to grow: these emitted categories already fell to
+    # the muted default when this guard was written, and colouring one means deleting it here
+    # AND lowering the count. No -Skip: reads source only.
+    BeforeAll {
+        Import-Module "$PSScriptRoot\ScenarioTagScanner.psm1" -Force
+        $script:catScan = Get-AllEmittedScenarioCategories -ScenarioDir "$PSScriptRoot\..\scenarios"
+
+        # Ordered key list, exactly as catColor() iterates Object.keys(CAT_COLORS).
+        $script:catColorLines = Get-HeatmapBlockLines -Lines $script:heatmapLines -StartPattern '^const CAT_COLORS = \{' -EndLineTrim '};'
+        $script:catColorKeys = [System.Collections.Generic.List[string]]::new()
+        $script:catColorByKey = @{}
+        foreach ($l in $script:catColorLines) {
+            # EVERY pair on the line, not just the first: two entries folded onto one line are
+            # valid JS and would otherwise be invisible here while colouring a category live.
+            # Comments are stripped first so a quoted word inside one cannot parse as an entry.
+            $code = $l -replace '//.*$', ''
+            foreach ($m in [regex]::Matches($code, "'([^']+)'\s*:\s*'([^']+)'")) {
+                $script:catColorKeys.Add($m.Groups[1].Value)
+                $script:catColorByKey[$m.Groups[1].Value] = $m.Groups[2].Value
+            }
+        }
+
+        # catColor(): the first key the lowercased name CONTAINS wins, so a more specific key
+        # must sit ahead of a shorter one it contains. Returns the key, not just the colour,
+        # so a test can pin WHICH key answered.
+        function script:Resolve-CatColorKey {
+            param([string]$Category)
+            # No skip of the 'default' key: catColor() does not skip it either, and a category
+            # containing that literal would take it there too. Mirror the loop, not an idea of it.
+            $low = $Category.ToLowerInvariant()
+            foreach ($k in $script:catColorKeys) {
+                if ($low.Contains($k)) { return $k }
+            }
+            return 'default'
+        }
+
+        $script:knownDefault = @(
+            'Archive Waste', 'Bundle Consolidation', 'Bundle Opportunity',
+            'Business Downgrade', 'Business Premium Review', 'Calling Plan Right-Sizing',
+            'Cloud PC Review', 'Defender Coverage Review', 'Defender Overlap',
+            'Device Account Review', 'E3 to E1 Review', 'E5 Voice Review',
+            'EXO Right-Sizing', 'Entra P2 Downgrade', 'Entra Suite Overlap',
+            'Exchange Kiosk Candidate', 'Exchange Shelfware', 'Exchange-Only Downgrade',
+            'External Sharing Review', 'F3 to F1 Review', 'Forwarding Mailbox',
+            'Frankenstein Suite', 'Intune Shelfware', 'Intune Suite Overlap',
+            'Legacy Service Account', 'License Arbitrage', 'Never Activated',
+            'Onboarding Watch', 'OneDrive Kiosk Risk', 'Overlapping License',
+            'Power BI Activity Review', 'Power BI PPU Activity Review', 'Power BI Pro Overlap',
+            'Power BI Review', 'Room/Equipment', 'Security Gap',
+            'SharePoint Underutilization', 'Shelfware', 'Stale App Activation',
+            'Suite Inversion', 'Teams Phone Review', 'Teams Unbundling',
+            'Unlicensed Data Risk', 'Usage Observation', 'Viral Cleanup'
+        )
+    }
+
+    It 'reads the palette and the emitted categories (non-vacuity)' {
+        @($script:catScan.Unresolved) | Should -BeNullOrEmpty -Because 'an unresolvable Category assignment would drop categories from this guard'
+        $script:catScan.Categories.Count | Should -BeGreaterThan 80
+        $script:catColorKeys.Count | Should -BeGreaterThan 40
+        $script:catColorKeys | Should -Contain 'default' -Because 'catColor falls back to this key'
+        # The resolver must really discriminate, not answer 'default' for everything.
+        Resolve-CatColorKey 'Dormant' | Should -BeExactly 'dormant'
+    }
+
+    It 'every emitted category resolves to a colour, apart from the known-gap ratchet' {
+        # An exact count, so a pay-down cannot leave room to list new gaps later.
+        $script:knownDefault.Count | Should -Be 45 -Because 'the ratchet only shrinks: give a new category a key instead of listing it, and lower this count when you do'
+        $defaulted = @($script:catScan.Categories | Where-Object { (Resolve-CatColorKey $_) -eq 'default' })
+        $newGaps = @($defaulted | Where-Object { $script:knownDefault -cnotcontains $_ })
+        $newGaps | Should -BeNullOrEmpty -Because 'a scenario-emitted category needs a CAT_COLORS key in M365-Heatmap.ps1, or its chart segments render in the muted default'
+        $closed = @($script:knownDefault | Where-Object { $defaulted -cnotcontains $_ })
+        $closed | Should -BeNullOrEmpty -Because 'a category that now has a key (or is no longer emitted) must leave $knownDefault so the ratchet only shrinks'
+    }
+
+    It 'all four storage warnings share one colour, each through its own key' {
+        # 170 emits the three specific categories plus its scenario-level fallback. Both
+        # specific keys must stay AHEAD of 'storage warning', which is a substring of all of
+        # them -- otherwise the parent key answers for its children.
+        $expected = @{
+            'Mailbox Storage Warning'  = 'mailbox storage'
+            'Archive Storage Warning'  = 'archive storage'
+            'OneDrive Storage Warning' = 'onedrive storage'
+            'Storage Warning'          = 'storage warning'
+        }
+        foreach ($cat in $expected.Keys) {
+            $script:catScan.Categories | Should -Contain $cat -Because "170-StorageWarnings.ps1 emits '$cat'"
+            Resolve-CatColorKey $cat | Should -BeExactly $expected[$cat] -Because "'$cat' must answer through its own key, not a parent or an unrelated substring"
+        }
+        $colours = @($expected.Keys | ForEach-Object { $script:catColorByKey[(Resolve-CatColorKey $_)] } | Sort-Object -Unique)
+        $colours.Count | Should -Be 1 -Because 'one family of finding must not render in several colours (BF-142)'
+    }
+}

@@ -545,7 +545,7 @@ Describe 'M365-SummaryXLS.ps1 -- category colour map covers every scenario-emitt
             'Never Activated', 'Non-Human Add-On', 'Onboarding Watch', 'OneDrive Kiosk Risk',
             'Overlapping License', 'Power BI Activity Review', 'Power BI PPU Activity Review', 'Power BI Pro Overlap',
             'Power BI Review', 'Security Gap', 'SharePoint Underutilization', 'Shared Mailbox Candidate',
-            'Shelfware', 'Stale App Activation', 'Standalone Apps Review', 'Storage Warning',
+            'Shelfware', 'Stale App Activation', 'Standalone Apps Review',
             'Teams Phone Review', 'Teams Standalone Shelfware', 'Teams Unbundling', 'Unattended License Compliance',
             'Unattended License Review', 'Unlicensed Data Risk', 'Usage Observation', 'Viral Cleanup',
             'Visio Overlap', 'Windows License Waste'
@@ -567,7 +567,7 @@ Describe 'M365-SummaryXLS.ps1 -- category colour map covers every scenario-emitt
         # An exact count, not a ceiling: with a ceiling, colouring a few entries would leave
         # room to list new ones later without touching this number. Every change to the list
         # is a deliberate edit here -- lower it when an entry is coloured, never raise it.
-        $script:knownUncoloured.Count | Should -Be 58 -Because 'the ratchet only shrinks: colour a new category instead of listing it, and lower this count when you colour one'
+        $script:knownUncoloured.Count | Should -Be 57 -Because 'the ratchet only shrinks: colour a new category instead of listing it, and lower this count when you colour one'
         $missing = @($script:scan.Categories | Where-Object { -not $script:colourByCat.ContainsKey($_) })
         $newGaps = @($missing | Where-Object { $script:knownUncoloured -cnotcontains $_ })
         $newGaps | Should -BeNullOrEmpty -Because 'a scenario-emitted category needs a $catCellColors entry in M365-SummaryXLS.ps1, or its workbook rows take the default fill'
@@ -575,10 +575,26 @@ Describe 'M365-SummaryXLS.ps1 -- category colour map covers every scenario-emitt
         $closed | Should -BeNullOrEmpty -Because 'a coloured (or no longer emitted) category must be removed from $knownUncoloured so the ratchet only shrinks'
     }
 
-    It 'Archive Storage Warning shares the storage-warning family fill' {
-        $script:scan.Categories | Should -Contain 'Archive Storage Warning'
-        $script:colourByCat.ContainsKey('Archive Storage Warning') | Should -BeTrue
-        $script:colourByCat['Archive Storage Warning'] | Should -BeExactly $script:colourByCat['Mailbox Storage Warning']
-        $script:colourByCat['Archive Storage Warning'] | Should -BeExactly $script:colourByCat['OneDrive Storage Warning']
+    It 'all four storage warnings share one family fill' {
+        # 170's three quota arms plus its scenario-level fallback category. Presence alone is
+        # not enough: the ratchet stops passing the moment a key exists, so without an equality
+        # per entry one of them could drift to another colour and every test here would still
+        # be green -- the split this guard exists to catch. Same shape as the heatmap's pin in
+        # tests/GuideCoverage.Tests.ps1.
+        $storageCats = @('Mailbox Storage Warning', 'Archive Storage Warning',
+                         'OneDrive Storage Warning', 'Storage Warning')
+        foreach ($cat in $storageCats) {
+            $script:scan.Categories | Should -Contain $cat -Because "170-StorageWarnings.ps1 emits '$cat'"
+            $script:colourByCat.ContainsKey($cat) | Should -BeTrue -Because "'$cat' needs a fill of its own"
+        }
+        # TEXTUAL equality, not evaluated colour: $colourByCat holds each value's source text
+        # (the AST is parsed, never run). Today all four are the byte-identical FromArgb literal,
+        # so text equality and colour equality coincide. They stop coinciding the moment these
+        # entries share a non-literal expression -- one helper call, or a palette lookup, reads
+        # as one string here while returning different colours per call site, and this It would
+        # pass on a split family (adversarial review of 0e45710 proved that with a stateful
+        # helper). If a later edit replaces these literals, re-verify by EVALUATING the map.
+        $fills = @($storageCats | ForEach-Object { $script:colourByCat[$_] } | Sort-Object -Unique)
+        $fills.Count | Should -Be 1 -Because 'one family of finding must not take several fills'
     }
 }
