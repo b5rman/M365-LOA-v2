@@ -8,6 +8,18 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
+- **A legacy-service card that books nothing no longer offers its figure as savings.**
+  When a separate Exchange right-sizing assessment keeps the Exchange Online Archiving
+  add-on beside its Plan 1 target, the legacy-protocol card books nothing, because its
+  whole-stack alternative removes that add-on. Its Plan 1 wording now states the
+  difference as a comparison instead of "Potential savings", and the sentences that
+  follow give the reason. Wording only, and only on that path: no figure, tier or
+  confidence changes, and the differential sweep against master over 43,260 seats
+  reported 0 rows differing -- no seat in the current chain pairs that claim with this
+  wording, so the guard is what keeps the card's voice from depending on another
+  assessment's branch order. Gated on 8,035 tests across 50 files (0 failed, 72
+  skipped) on PowerShell 7.6.4.
+
 - **A legacy-protocol mailbox no longer counts a license twice.** When another assessment on
   the same account already puts a license forward -- for example an Exchange Online Archiving
   add-on that the account's Exchange Online Plan 2 already covers -- the legacy-protocol
