@@ -12,8 +12,8 @@ Pester test count the change was gated on. The current release is summarised in
   When a separate Exchange right-sizing assessment keeps the Exchange Online Archiving
   add-on beside its Plan 1 target, the legacy-protocol card books nothing, because its
   whole-stack alternative removes that add-on. Its Plan 1 wording now states the
-  difference as a comparison, the way the Plan 2 wording already did, instead of
-  "Potential savings". Wording only, and only on that path: no figure, tier or
+  difference as a comparison instead of "Potential savings", and the sentences that
+  follow give the reason. Wording only, and only on that path: no figure, tier or
   confidence changes, and the differential sweep against master over 43,260 seats
   reported 0 rows differing -- no seat in the current chain pairs that claim with this
   wording, so the guard is what keeps the card's voice from depending on another

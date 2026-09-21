@@ -420,9 +420,17 @@
                 # 120's current branch order (a measured sub-50-GB archive is
                 # MeasuredNative, never RetainedEoa) means no live seat reaches this
                 # arm today; it keeps the two files' agreement from being load-bearing.
+                #
+                # Shorter than the blocked branch's twin, and deliberately so (review
+                # round 1). There the Exchange plan itself differs, so "this target
+                # differs" is literally true; here both cards propose the SAME plan
+                # ($lsaTargetSku is EXCHANGESTANDARD, 120's is EXCHANGESTANDARD plus the
+                # add-on), so the sentence states the voice only and leaves the reason to
+                # the tail, which names the add-on precisely and always follows this arm
+                # (its first branch is this arm's own condition).
                 $savingsNote = if ($lsaSavings -gt 0) {
                     if ($lsaActivityContradicts) { " Moving to Exchange Plan 1 would otherwise save about $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr -- shown for comparison only and not booked here: the non-email activity named below contradicts the Exchange-only premise." }
-                    elseif ($lsaArchiveTargetDiverges) { " The $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr whole-stack difference is shown for comparison only; no savings are booked because this target differs from the separate archive-preserving right-sizing target." }
+                    elseif ($lsaArchiveTargetDiverges) { " The $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr whole-stack difference is shown for comparison only and is not booked here." }
                     else { " Potential savings: $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr." }
                 } else { "" }
             }

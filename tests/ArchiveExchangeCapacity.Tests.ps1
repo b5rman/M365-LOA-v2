@@ -540,8 +540,25 @@ Describe 'Issue 274 real 120 to 130 target equivalence' {
         $diverging.Text | Should -Match 'Exchange Plan 1 \(.*/mo\) may be a better fit\.'
         $diverging.Text | Should -Not -Match 'is not a fit here' -Because 'this pins the Plan 1 arm, not the blocked Plan 2 arm'
         $diverging.Text | Should -Not -Match 'Potential savings:' -Because 'a card that books 0 never speaks in the booking voice'
-        $diverging.Text | Should -Match '72[.,]00/yr whole-stack difference is shown for comparison only'
+        $diverging.Text | Should -Match '72[.,]00/yr whole-stack difference is shown for comparison only and is not booked here'
         $diverging.Text | Should -Match 'does not establish the same retained archive coverage'
+
+        # The arm must read the DIVERGENCE flag and not the claim flag. Both are true together
+        # on every seat above ($lsaArchiveTargetDiverges is only ever set inside the claimed
+        # branch), so nothing above notices the swap: keyed on $lsaExoRightsizeClaimed instead,
+        # the whole suite still passes while THIS seat -- a prior claiming the same move, which
+        # nets to a positive residual and is reachable today -- says "is not booked here" over a
+        # booked 31.20 (measured: mutant passes 37/37 without this control).
+        $sameMovePrior = [Recommendation]::new()
+        $sameMovePrior.Tag = 'EXO_RIGHTSIZE'; $sameMovePrior.Savings = [decimal]40.80; $sameMovePrior.Confidence = 'Medium'; $sameMovePrior.Tier = 2
+        $sameMovePrior.Text = 'right-sizing prior'
+        $sameMovePrior.Metadata['ArchiveCapacityBasis'] = 'MeasuredNative'
+        $sameMovePrior.Metadata['ExchangeTargetSkus'] = [string[]]@('EXCHANGESTANDARD')
+        $sameMovePrior.Metadata['FlaggedSkus'] = [string[]]@('EXCHANGEENTERPRISE')
+        $residual = Get-AecRec $script:aec130 $ctx (New-AecTenant) @{ 'EXO_RIGHTSIZE' = @($sameMovePrior) }
+        $residual.Savings | Should -Be ([decimal]31.20)
+        $residual.Text | Should -Match 'Potential savings: .*31[.,]20/yr'
+        $residual.Text | Should -Not -Match 'shown for comparison only' -Because 'a claim that does not diverge still books its residual and keeps the booking voice'
 
         # A contradiction on the same seat keeps its own cause and its own wording: it zeroes
         # first and the divergence stays quiet, matching the tail's own order.
