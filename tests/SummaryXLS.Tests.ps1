@@ -598,3 +598,196 @@ Describe 'M365-SummaryXLS.ps1 -- category colour map covers every scenario-emitt
         $fills.Count | Should -Be 1 -Because 'one family of finding must not take several fills'
     }
 }
+
+Describe 'M365-SummaryXLS.ps1 -- Assessment Tier cell colours (behaviour)' -Skip:(-not $script:hasImportExcel) {
+    # The category column says WHAT was found; this column says what to DO (1 remove,
+    # 2 right-size, 3 compliance). Read back from the produced workbook rather than pinned in
+    # source: a fill that is computed but never applied to the tier CELL is the failure mode a
+    # source assertion cannot see, and an empty tier must stay unfilled.
+    BeforeAll {
+        $script:tierFolder = Join-Path $TestDrive 'sxls-tier'
+        New-Item -ItemType Directory -Path $script:tierFolder -Force | Out-Null
+        $tierSrc = Join-Path $script:tierFolder 'M365_LicenseOptimization_20990101_000000.xlsx'
+        @(
+            [PSCustomObject]@{
+                'User Principal Name' = 't1@c.com'; 'Display Name' = 'Removal'
+                'Assessment Category' = 'Dormant'; 'All Tags' = 'DORMANT'
+                'Assessment Tier' = 1; 'Assigned Licenses' = 'SPE_E3'
+                'Annual License Cost (EUR)' = 400
+            }
+            [PSCustomObject]@{
+                'User Principal Name' = 't2@c.com'; 'Display Name' = 'Right-size'
+                'Assessment Category' = 'Storage Warning'; 'All Tags' = 'STORAGE_WARNING'
+                'Assessment Tier' = 2; 'Assigned Licenses' = 'SPE_E3'
+                'Annual License Cost (EUR)' = 400
+            }
+            [PSCustomObject]@{
+                'User Principal Name' = 't3@c.com'; 'Display Name' = 'Compliance'
+                'Assessment Category' = 'Compliance Gap'; 'All Tags' = 'PIM_COMPLIANCE'
+                'Assessment Tier' = 3; 'Assigned Licenses' = 'SPE_E3'
+                'Annual License Cost (EUR)' = 400
+            }
+            [PSCustomObject]@{
+                'User Principal Name' = 'none@c.com'; 'Display Name' = 'No Finding'
+                'Assessment Category' = 'No Findings'; 'All Tags' = ''
+                'Assessment Tier' = $null; 'Assigned Licenses' = 'SPE_E3'
+                'Annual License Cost (EUR)' = 400
+            }
+        ) | Export-Excel -Path $tierSrc -WorksheetName 'User Report'
+        & $script:scriptPath -OutputFolder $script:tierFolder *> $null
+        $script:tierOut = (Get-ChildItem $script:tierFolder -Filter 'M365_LicenseAssessment_*.xlsx' | Select-Object -First 1).FullName
+
+        # EPPlus reports a solid fill's colour as an 8-digit ARGB string; an unfilled cell has
+        # PatternType None and no colour at all.
+        function script:Get-TierCellFill {
+            param([string]$Upn)
+            $pkg = Open-ExcelPackage -Path $script:tierOut
+            try {
+                $ws = $pkg.Workbook.Worksheets['User Report']
+                $upnCol = -1; $tCol = -1
+                for ($c = 1; $c -le $ws.Dimension.End.Column; $c++) {
+                    $h = $ws.Cells[1, $c].Text
+                    if ($h -eq 'User Principal Name') { $upnCol = $c }
+                    if ($h -eq 'Assessment Tier')     { $tCol = $c }
+                }
+                if ($upnCol -lt 1 -or $tCol -lt 1) { throw "fixture broken: upn col $upnCol, tier col $tCol" }
+                for ($r = 2; $r -le $ws.Dimension.End.Row; $r++) {
+                    if ($ws.Cells[$r, $upnCol].Text -ne $Upn) { continue }
+                    $fill = $ws.Cells[$r, $tCol].Style.Fill
+                    $isSolid = $fill.PatternType -eq [OfficeOpenXml.Style.ExcelFillStyle]::Solid
+                    return [PSCustomObject]@{
+                        Tier    = $ws.Cells[$r, $tCol].Text
+                        Pattern = [string]$fill.PatternType
+                        Rgb     = if ($isSolid) { [string]$fill.BackgroundColor.Rgb } else { $null }
+                    }
+                }
+                throw "fixture broken: no row for $Upn"
+            } finally { Close-ExcelPackage $pkg -NoSave }
+        }
+    }
+
+    It 'Produces the customer-facing assessment copy' {
+        $script:tierOut | Should -Not -BeNullOrEmpty
+    }
+
+    It 'Fills each tier with its own colour' {
+        $t1 = Get-TierCellFill -Upn 't1@c.com'
+        $t2 = Get-TierCellFill -Upn 't2@c.com'
+        $t3 = Get-TierCellFill -Upn 't3@c.com'
+        # Non-vacuity: the fixture really carries the three tiers.
+        @($t1.Tier, $t2.Tier, $t3.Tier) | Should -Be @('1', '2', '3')
+        foreach ($t in @($t1, $t2, $t3)) {
+            $t.Pattern | Should -BeExactly 'Solid' -Because "tier $($t.Tier) must be filled"
+            $t.Rgb | Should -Not -BeNullOrEmpty
+        }
+        @(@($t1.Rgb, $t2.Rgb, $t3.Rgb) | Sort-Object -Unique).Count | Should -Be 3 -Because 'the three tiers must be told apart, not share one fill'
+        # The exact colours as the workbook stores them, so a silent repaint fails here.
+        $t1.Rgb | Should -BeLike '*FFE0D2'
+        $t2.Rgb | Should -BeLike '*C8F5F3'
+        $t3.Rgb | Should -BeLike '*F5CDDC'
+    }
+
+    It 'Leaves an empty tier unfilled' {
+        $none = Get-TierCellFill -Upn 'none@c.com'
+        $none.Tier | Should -BeNullOrEmpty -Because 'non-vacuity: this row really has no tier'
+        $none.Pattern | Should -BeExactly 'None' -Because 'no finding means nothing to act on; a fill would read as a fourth tier'
+    }
+}
+
+Describe 'M365-SummaryXLS.ps1 -- every emitted tier has a colour (source invariant)' {
+    # Lockstep with scenarios/*.ps1: the map is keyed by the three values Classes.psm1 declares,
+    # so a scenario introducing a fourth fails here instead of shipping an uncoloured cell --
+    # the drift that left 57 categories without a fill. No -Skip: reads source only.
+    BeforeAll {
+        $script:tierParseErrors = $null
+        $sxAstT = [System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path "$PSScriptRoot\..\M365-SummaryXLS.ps1").Path, [ref]$null, [ref]$script:tierParseErrors)
+        @($script:tierParseErrors) | Should -BeNullOrEmpty -Because 'a partial AST would still yield map keys'
+        $tierAssign = @($sxAstT.FindAll({
+            param($n)
+            $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $n.Left.Extent.Text -eq '$tierCellColors'
+        }, $true))
+        $tierAssign.Count | Should -Be 1 -Because 'non-vacuity: exactly one $tierCellColors assignment must be found'
+        $htT = $tierAssign[0].Right.Find({ param($n) $n -is [System.Management.Automation.Language.HashtableAst] }, $true)
+        $script:tierKeys = @($htT.KeyValuePairs | ForEach-Object { $_.Item1.Value })
+
+        # Every Tier literal a fired Recommendation can carry: the scenario-level hashtable key
+        # ScenarioEngine backfills onto a rec that leaves Tier unset, plus every rec-level
+        # override. Anything that is not an integer literal is reported, not guessed at.
+        $script:emittedTiers = [System.Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
+        $script:tierScanErrors = [System.Collections.Generic.List[string]]::new()
+        foreach ($file in (Get-ChildItem "$PSScriptRoot\..\scenarios" -Filter '*.ps1')) {
+            $fileErrors = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$fileErrors)
+            if (@($fileErrors).Count -gt 0) { $script:tierScanErrors.Add("$($file.Name): parse error"); continue }
+            $sites = $ast.FindAll({
+                param($n)
+                $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+                $n.Left -is [System.Management.Automation.Language.MemberExpressionAst] -and
+                $n.Left.Member -is [System.Management.Automation.Language.StringConstantExpressionAst] -and
+                $n.Left.Member.Value -eq 'Tier'
+            }, $true)
+            foreach ($s in $sites) {
+                # A variable RHS (275's `$rec.Tier = $tier`, set to 1 or 2 by branch) resolves to
+                # every integer that variable is assigned in the same file -- an over-approximation
+                # on purpose: this guard asks which tiers can REACH the workbook, so covering a
+                # branch that cannot fire costs nothing, while missing one leaves a cell unfilled.
+                $rhs = $s.Right
+                if ($rhs -is [System.Management.Automation.Language.CommandExpressionAst]) { $rhs = $rhs.Expression }
+                if ($rhs -is [System.Management.Automation.Language.PipelineAst] -and $rhs.PipelineElements.Count -eq 1) {
+                    $rhs = $rhs.PipelineElements[0]
+                    if ($rhs -is [System.Management.Automation.Language.CommandExpressionAst]) { $rhs = $rhs.Expression }
+                }
+                if ($rhs -is [System.Management.Automation.Language.VariableExpressionAst]) {
+                    $varName = $rhs.VariablePath.UserPath
+                    $varLits = @($ast.FindAll({
+                        param($n)
+                        $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+                        $n.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
+                        $n.Left.VariablePath.UserPath -eq $varName
+                    }, $true) | ForEach-Object {
+                        $_.Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.ConstantExpressionAst] }, $true)
+                    } | Where-Object { $_.Value -is [int] })
+                    if ($varLits) {
+                        foreach ($lit in $varLits) { [void]$script:emittedTiers.Add([string]$lit.Value) }
+                    } else {
+                        $script:tierScanErrors.Add("$($file.Name): unresolved tier variable: $($s.Extent.Text)")
+                    }
+                    continue
+                }
+                $lits = @($rhs.FindAll({ param($n) $n -is [System.Management.Automation.Language.ConstantExpressionAst] }, $true) |
+                    Where-Object { $_.Value -is [int] })
+                if (-not $lits) { $script:tierScanErrors.Add("$($file.Name): unresolved tier: $($s.Extent.Text)"); continue }
+                foreach ($lit in $lits) { [void]$script:emittedTiers.Add([string]$lit.Value) }
+            }
+            foreach ($t in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.HashtableAst] }, $true)) {
+                foreach ($kv in $t.KeyValuePairs) {
+                    if ($kv.Item1 -isnot [System.Management.Automation.Language.StringConstantExpressionAst]) { continue }
+                    if ($kv.Item1.Value -ne 'Tier') { continue }
+                    $lits = @($kv.Item2.FindAll({ param($n) $n -is [System.Management.Automation.Language.ConstantExpressionAst] }, $true))
+                    if (-not $lits) { $script:tierScanErrors.Add("$($file.Name): unresolved tier key: $($kv.Item2.Extent.Text)"); continue }
+                    foreach ($lit in $lits) { if ($lit.Value -is [int]) { [void]$script:emittedTiers.Add([string]$lit.Value) } }
+                }
+            }
+        }
+    }
+
+    It 'scans scenario tiers completely (non-vacuity)' {
+        @($script:tierScanErrors) | Should -BeNullOrEmpty -Because 'a Tier the scanner cannot resolve would drop out of this guard'
+        @($script:emittedTiers) | Should -Contain '1'
+        @($script:emittedTiers) | Should -Contain '2'
+        @($script:emittedTiers) | Should -Contain '3'
+        $script:tierKeys.Count | Should -Be 3
+    }
+
+    It 'every tier a scenario can emit has a fill' {
+        $missing = @($script:emittedTiers | Where-Object { $script:tierKeys -notcontains $_ })
+        $missing | Should -BeNullOrEmpty -Because 'a tier with no $tierCellColors entry leaves that cell unfilled in the customer workbook'
+    }
+
+    It 'the map colours nothing a scenario never emits' {
+        $extra = @($script:tierKeys | Where-Object { @($script:emittedTiers) -notcontains $_ })
+        $extra | Should -BeNullOrEmpty -Because 'a key for a tier nothing emits is dead weight and hides a rename'
+    }
+}

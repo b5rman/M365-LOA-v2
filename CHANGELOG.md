@@ -8,6 +8,12 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
+- **The customer workbook now colours the Assessment Tier column.** Each row's tier cell is
+  shaded by what the finding asks for: tier 1 removal, tier 2 right-sizing, tier 3 compliance.
+  Rows with no finding keep an empty, unshaded tier cell. The three shades are told apart by
+  lightness as well as colour, so they stay distinguishable in print and for the common forms
+  of colour blindness. Colour only: no figure, tier value or assessment text changes.
+
 - **A legacy-service card that books nothing no longer offers its figure as savings.**
   When a separate Exchange right-sizing assessment keeps the Exchange Online Archiving
   add-on beside its Plan 1 target, the legacy-protocol card books nothing, because its
