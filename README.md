@@ -492,8 +492,8 @@ Current: **v0.9.226** -- latest change below; the full history (231 entries) is 
   a separate Exchange right-sizing assessment keeps the Exchange Online Archiving add-on
   beside its Plan 1 target, the legacy-protocol card books nothing, and its Plan 1
   wording now states the difference as a comparison rather than "Potential savings".
-  Wording only: no figure, tier or confidence changes. Gated on 8,035 tests across 50
-  files (0 failed, 72 skipped) on PowerShell 7.6.4.
+  Wording only: no figure, tier or confidence changes. Gated on 8,105 tests across 50
+  files (0 failed, 2 skipped) on PowerShell 7.6.4.
 
 - A legacy-protocol mailbox no longer counts a license twice. When another assessment on
   the same account already puts a license forward -- for example an Exchange Online Archiving
