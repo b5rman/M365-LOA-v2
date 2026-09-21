@@ -714,9 +714,66 @@ Describe 'M365-SummaryXLS.ps1 -- every emitted tier has a colour (source invaria
 
         # Every Tier literal a fired Recommendation can carry: the scenario-level hashtable key
         # ScenarioEngine backfills onto a rec that leaves Tier unset, plus every rec-level
-        # override. Anything that is not an integer literal is reported, not guessed at.
+        # override.
+        #
+        # The right-hand side is RESOLVED to what it can yield, never mined for literals: an
+        # earlier draft took every integer anywhere in the expression, so `$rec.Tier = $x + 1`
+        # registered the 1 and reported nothing (adversarial review of 51a786a proved it), and
+        # a non-integer constant such as `Tier = '4'` counted as resolved while contributing no
+        # value at all (the panel's finding). Both shipped an uncoloured cell under a green
+        # guard. Anything this cannot resolve is REPORTED, so the non-vacuity It fails instead.
         $script:emittedTiers = [System.Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
         $script:tierScanErrors = [System.Collections.Generic.List[string]]::new()
+        function script:Resolve-TierValue {
+            param($Node, $FileAst, $Values, $Unresolved, $Where, [int]$Depth = 0)
+            $L = 'System.Management.Automation.Language'
+            if ($Depth -gt 12 -or $null -eq $Node) { $Unresolved.Add("$Where : too deep or empty: $($Node.Extent.Text)"); return }
+            if ($Node -is "$L.ConstantExpressionAst" -and $Node -isnot "$L.StringConstantExpressionAst") {
+                if ($Node.Value -is [int]) { [void]$Values.Add([string]$Node.Value) }
+                else { $Unresolved.Add("$Where : tier is not an integer literal: $($Node.Extent.Text)") }
+                return
+            }
+            if ($Node -is "$L.CommandExpressionAst") { Resolve-TierValue $Node.Expression $FileAst $Values $Unresolved $Where ($Depth + 1); return }
+            if ($Node -is "$L.ParenExpressionAst")   { Resolve-TierValue $Node.Pipeline   $FileAst $Values $Unresolved $Where ($Depth + 1); return }
+            if ($Node -is "$L.PipelineAst" -and $Node.PipelineElements.Count -eq 1) {
+                Resolve-TierValue $Node.PipelineElements[0] $FileAst $Values $Unresolved $Where ($Depth + 1); return
+            }
+            if ($Node -is "$L.StatementBlockAst") {
+                foreach ($st in $Node.Statements) { Resolve-TierValue $st $FileAst $Values $Unresolved $Where ($Depth + 1) }
+                return
+            }
+            if ($Node -is "$L.IfStatementAst") {
+                foreach ($clause in $Node.Clauses) { Resolve-TierValue $clause.Item2 $FileAst $Values $Unresolved $Where ($Depth + 1) }
+                if ($Node.ElseClause) { Resolve-TierValue $Node.ElseClause $FileAst $Values $Unresolved $Where ($Depth + 1) }
+                return
+            }
+            # A variable RHS (275's `$rec.Tier = $tier`) resolves to every value that variable is
+            # assigned in the same file -- an over-approximation on purpose: this guard asks which
+            # tiers can REACH the workbook, so covering a branch that cannot fire costs nothing,
+            # while missing one leaves a cell unfilled.
+            if ($Node -is "$L.VariableExpressionAst") {
+                $varName = $Node.VariablePath.UserPath
+                $assigns = @($FileAst.FindAll({
+                    param($n)
+                    $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+                    $n.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
+                    $n.Left.VariablePath.UserPath -eq $varName
+                }, $true))
+                if (-not $assigns) { $Unresolved.Add("$Where : tier variable never assigned in this file: $($Node.Extent.Text)"); return }
+                # Resolve into a FRESH set, not straight into $Values: a variable that yields
+                # nothing must be reported, and counting $Values cannot tell "added nothing"
+                # from "added a value another scenario already contributed".
+                $viaVar = [System.Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
+                foreach ($a in $assigns) { Resolve-TierValue $a.Right $FileAst $viaVar $Unresolved $Where ($Depth + 1) }
+                if ($viaVar.Count -eq 0) {
+                    $Unresolved.Add("$Where : tier variable resolved to no value: $($Node.Extent.Text)")
+                } else {
+                    foreach ($v in $viaVar) { [void]$Values.Add($v) }
+                }
+                return
+            }
+            $Unresolved.Add("$Where : unresolved tier expression: $($Node.Extent.Text)")
+        }
         foreach ($file in (Get-ChildItem "$PSScriptRoot\..\scenarios" -Filter '*.ps1')) {
             $fileErrors = $null
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$fileErrors)
@@ -729,45 +786,14 @@ Describe 'M365-SummaryXLS.ps1 -- every emitted tier has a colour (source invaria
                 $n.Left.Member.Value -eq 'Tier'
             }, $true)
             foreach ($s in $sites) {
-                # A variable RHS (275's `$rec.Tier = $tier`, set to 1 or 2 by branch) resolves to
-                # every integer that variable is assigned in the same file -- an over-approximation
-                # on purpose: this guard asks which tiers can REACH the workbook, so covering a
-                # branch that cannot fire costs nothing, while missing one leaves a cell unfilled.
-                $rhs = $s.Right
-                if ($rhs -is [System.Management.Automation.Language.CommandExpressionAst]) { $rhs = $rhs.Expression }
-                if ($rhs -is [System.Management.Automation.Language.PipelineAst] -and $rhs.PipelineElements.Count -eq 1) {
-                    $rhs = $rhs.PipelineElements[0]
-                    if ($rhs -is [System.Management.Automation.Language.CommandExpressionAst]) { $rhs = $rhs.Expression }
-                }
-                if ($rhs -is [System.Management.Automation.Language.VariableExpressionAst]) {
-                    $varName = $rhs.VariablePath.UserPath
-                    $varLits = @($ast.FindAll({
-                        param($n)
-                        $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and
-                        $n.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
-                        $n.Left.VariablePath.UserPath -eq $varName
-                    }, $true) | ForEach-Object {
-                        $_.Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.ConstantExpressionAst] }, $true)
-                    } | Where-Object { $_.Value -is [int] })
-                    if ($varLits) {
-                        foreach ($lit in $varLits) { [void]$script:emittedTiers.Add([string]$lit.Value) }
-                    } else {
-                        $script:tierScanErrors.Add("$($file.Name): unresolved tier variable: $($s.Extent.Text)")
-                    }
-                    continue
-                }
-                $lits = @($rhs.FindAll({ param($n) $n -is [System.Management.Automation.Language.ConstantExpressionAst] }, $true) |
-                    Where-Object { $_.Value -is [int] })
-                if (-not $lits) { $script:tierScanErrors.Add("$($file.Name): unresolved tier: $($s.Extent.Text)"); continue }
-                foreach ($lit in $lits) { [void]$script:emittedTiers.Add([string]$lit.Value) }
+                if ($s.Operator -ne 'Equals') { $script:tierScanErrors.Add("$($file.Name): non-plain tier assignment: $($s.Extent.Text)"); continue }
+                Resolve-TierValue $s.Right $ast $script:emittedTiers $script:tierScanErrors $file.Name
             }
             foreach ($t in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.HashtableAst] }, $true)) {
                 foreach ($kv in $t.KeyValuePairs) {
                     if ($kv.Item1 -isnot [System.Management.Automation.Language.StringConstantExpressionAst]) { continue }
                     if ($kv.Item1.Value -ne 'Tier') { continue }
-                    $lits = @($kv.Item2.FindAll({ param($n) $n -is [System.Management.Automation.Language.ConstantExpressionAst] }, $true))
-                    if (-not $lits) { $script:tierScanErrors.Add("$($file.Name): unresolved tier key: $($kv.Item2.Extent.Text)"); continue }
-                    foreach ($lit in $lits) { if ($lit.Value -is [int]) { [void]$script:emittedTiers.Add([string]$lit.Value) } }
+                    Resolve-TierValue $kv.Item2 $ast $script:emittedTiers $script:tierScanErrors $file.Name
                 }
             }
         }

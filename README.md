@@ -489,7 +489,7 @@ Current: **v0.9.226** -- latest change below; the full history (231 entries) is 
 ### Unreleased
 
 - The customer workbook now colours the Assessment Tier column: tier 1 removal, tier 2
-  right-sizing, tier 3 compliance, with no-finding rows left unshaded. The three shades
+  right-sizing, tier 3 compliance, with no tier colour on rows that have no finding. The three shades
   differ in lightness as well as colour, so they survive printing and the common forms of
   colour blindness. Colour only: no figure, tier value or assessment text changes.
 

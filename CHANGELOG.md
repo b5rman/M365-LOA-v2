@@ -10,7 +10,8 @@ Pester test count the change was gated on. The current release is summarised in
 
 - **The customer workbook now colours the Assessment Tier column.** Each row's tier cell is
   shaded by what the finding asks for: tier 1 removal, tier 2 right-sizing, tier 3 compliance.
-  Rows with no finding keep an empty, unshaded tier cell. The three shades are told apart by
+  Rows with no finding get no tier colour at all, so colour always means there is something
+  to act on. The three shades are told apart by
   lightness as well as colour, so they stay distinguishable in print and for the common forms
   of colour blindness. Colour only: no figure, tier value or assessment text changes.
 
