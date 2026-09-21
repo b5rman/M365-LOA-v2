@@ -17,8 +17,9 @@ Pester test count the change was gated on. The current release is summarised in
   confidence changes, and the differential sweep against master over 43,260 seats
   reported 0 rows differing -- no seat in the current chain pairs that claim with this
   wording, so the guard is what keeps the card's voice from depending on another
-  assessment's branch order. Gated on 8,035 tests across 50 files (0 failed, 72
-  skipped) on PowerShell 7.6.4.
+  assessment's branch order. Gated on 8,105 tests across 50 files (0 failed, 2
+  skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the symbolic-link
+  probe this host cannot grant) on PowerShell 7.6.4.
 
 - **A legacy-protocol mailbox no longer counts a license twice.** When another assessment on
   the same account already puts a license forward -- for example an Exchange Online Archiving
