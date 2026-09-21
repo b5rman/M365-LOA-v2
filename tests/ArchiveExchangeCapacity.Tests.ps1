@@ -569,6 +569,10 @@ Describe 'Issue 274 real 120 to 130 target equivalence' {
         $contradicting.Text | Should -Not -Match 'Potential savings:'
         $contradicting.Text | Should -Match 'would otherwise save about'
         $contradicting.Text | Should -Not -Match 'whole-stack difference is shown for comparison only'
+        # The tail stands down on this card too, and nothing pinned that: dropping its
+        # `-not $lsaActivityContradicts` term is invisible to 4,491 tests and leaves the card
+        # asserting TWO causes for one zero -- the true contradiction and a false divergence.
+        $contradicting.Text | Should -Not -Match 'does not establish the same retained archive coverage' -Because 'a contradicted card states one cause for its zero, not a second false one'
     }
 }
 
