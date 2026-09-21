@@ -819,10 +819,14 @@ Describe 'M365-SummaryXLS.ps1 -- every emitted tier has a colour (source invaria
             $a = [System.Management.Automation.Language.Parser]::ParseInput($Code, [ref]$null, [ref]$null)
             $vals = [System.Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
             $errs = [System.Collections.Generic.List[string]]::new()
+            # Match the live scan's own predicate, including the member NAME: without it a
+            # snippet carrying two member assignments would silently pin the wrong node.
             $site = $a.Find({
                 param($n)
                 $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and
-                $n.Left -is [System.Management.Automation.Language.MemberExpressionAst]
+                $n.Left -is [System.Management.Automation.Language.MemberExpressionAst] -and
+                $n.Left.Member -is [System.Management.Automation.Language.StringConstantExpressionAst] -and
+                $n.Left.Member.Value -eq 'Tier'
             }, $true)
             if ($site) {
                 Resolve-TierValue $site.Right $a $vals $errs 'synthetic'
@@ -848,6 +852,10 @@ $rec.Tier = $t'
         $viaVar.Values | Should -Be @('1', '2')
         $viaVar.Errors | Should -BeNullOrEmpty
         (Test-TierExpr '@{ Tag = ''X''; Tier = 3 }').Values | Should -Be @('3')
+        $twoMembers = Test-TierExpr '$rec.Status = 9
+$rec.Tier = 2'
+        $twoMembers.Values | Should -Be @('2') -Because 'the Tier site is the one under test, not whatever member comes first'
+        $twoMembers.Errors | Should -BeNullOrEmpty
 
         # Reported, contributing nothing -- the round-1 counterexamples and their neighbours.
         foreach ($code in @(
@@ -874,7 +882,10 @@ $rec.Tier = $t',                   # variable that yields no integer
 $t += 3
 $rec.Tier = $t'
         $compound.Errors | Should -Not -BeNullOrEmpty -Because 'a compound assignment yields a value its right-hand side does not show'
-        $compound.Values | Should -Not -Contain '3' -Because '3 is an operand, never the tier'
+        # Exact, not just "3 is absent": an implementation that abandons the whole variable on
+        # the first compound assignment would also drop the legitimate 1 and still pass a
+        # not-contains check, losing a real tier if that variable were its only source.
+        $compound.Values | Should -Be @('1') -Because 'the plain assignment before it still yields a tier'
     }
 
     It 'scans scenario tiers completely (non-vacuity)' {
