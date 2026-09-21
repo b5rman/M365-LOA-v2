@@ -295,6 +295,22 @@ $catCellColors = @{
     'Non-Human Account Review' = [System.Drawing.Color]::FromArgb(230, 230, 235)
 }
 
+# Assessment Tier cell colors. The category column answers WHAT was found, and its map grew
+# holes as scenarios were added (57 emitted categories still have no fill, held in the ratchet
+# in tests/SummaryXLS.Tests.ps1). This column answers what to DO about it, in three values that
+# cannot drift: 1 = remove, 2 = right-size, 3 = compliance (modules/Classes.psm1's [int]$Tier).
+# Keys are strings because the lookup reads cell .Text, not the underlying number.
+#
+# All three fills come from the category palette rather than new colours, and they are told
+# apart by LIGHTNESS and blue channel, not hue alone, so red-green colour blindness does not
+# collapse them: cream, then pale cyan, then the only dark fill in the workbook. Tier 3 reuses
+# the deep pink that already means compliance next door, deliberately.
+$tierCellColors = @{
+    '1' = [System.Drawing.Color]::FromArgb(255, 224, 210)  # warm peach -- removal, the money tier
+    '2' = [System.Drawing.Color]::FromArgb(200, 245, 243)  # teal -- right-sizing, a move not a delete
+    '3' = [System.Drawing.Color]::FromArgb(245, 205, 220)  # deep pink -- compliance, usually a cost
+}
+
 $changesApplied = 0
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -308,7 +324,7 @@ foreach ($ws in $pkg.Workbook.Worksheets) {
     $lastRow = $ws.Dimension.End.Row
     $lastCol = $ws.Dimension.End.Column
 
-    $catCol = -1; $confCol = -1
+    $catCol = -1; $confCol = -1; $tierCol = -1
     for ($c = 1; $c -le $lastCol; $c++) {
         $headerVal = $ws.Cells[1, $c].Text
         if ($headerRenames.ContainsKey($headerVal)) {
@@ -321,29 +337,53 @@ foreach ($ws in $pkg.Workbook.Worksheets) {
         if ($headerVal -eq 'Recommendation Confidence' -or $headerVal -eq 'Assessment Confidence') {
             $confCol = $c
         }
+        # Dual name for the same reason as the two above: a pre-rename workbook still says
+        # 'Recommendation Tier'. The Executive Summary's bare 'Tier' column is a different
+        # thing (it holds 'Overview'/'Sub' as well as numbers) and is deliberately not matched
+        # here; that tab is removed further down anyway.
+        if ($headerVal -eq 'Recommendation Tier' -or $headerVal -eq 'Assessment Tier') {
+            $tierCol = $c
+        }
     }
 
-    if ($catCol -gt 0 -and $lastRow -ge 2) {
+    # Either column alone is enough to walk the rows: today every sheet carrying a tier also
+    # carries a category, but gating the whole loop on the category column would silently skip
+    # tier fills on a sheet that ever stops doing so.
+    if (($catCol -gt 0 -or $tierCol -gt 0) -and $lastRow -ge 2) {
         for ($r = 2; $r -le $lastRow; $r++) {
-            $cellVal = $ws.Cells[$r, $catCol].Text
-            if ($categoryRenames.ContainsKey($cellVal)) {
-                $ws.Cells[$r, $catCol].Value = $categoryRenames[$cellVal]
-                $changesApplied++
-            }
-            # Fill empty confidence with "High" (No Findings / Unlicensed are factual)
-            if ($confCol -gt 0) {
-                $confVal = $ws.Cells[$r, $confCol].Text
-                if (-not $confVal -or $confVal -eq '') {
-                    $ws.Cells[$r, $confCol].Value = 'High'
+            if ($catCol -gt 0) {
+                $cellVal = $ws.Cells[$r, $catCol].Text
+                if ($categoryRenames.ContainsKey($cellVal)) {
+                    $ws.Cells[$r, $catCol].Value = $categoryRenames[$cellVal]
                     $changesApplied++
+                }
+                # Fill empty confidence with "High" (No Findings / Unlicensed are factual)
+                if ($confCol -gt 0) {
+                    $confVal = $ws.Cells[$r, $confCol].Text
+                    if (-not $confVal -or $confVal -eq '') {
+                        $ws.Cells[$r, $confCol].Value = 'High'
+                        $changesApplied++
+                    }
+                }
+
+                # Apply category cell color
+                $catForColor = $ws.Cells[$r, $catCol].Text
+                if ($catCellColors.ContainsKey($catForColor)) {
+                    $ws.Cells[$r, $catCol].Style.Fill.PatternType = [OfficeOpenXml.Style.ExcelFillStyle]::Solid
+                    $ws.Cells[$r, $catCol].Style.Fill.BackgroundColor.SetColor($catCellColors[$catForColor])
                 }
             }
 
-            # Apply category cell color
-            $catForColor = $ws.Cells[$r, $catCol].Text
-            if ($catCellColors.ContainsKey($catForColor)) {
-                $ws.Cells[$r, $catCol].Style.Fill.PatternType = [OfficeOpenXml.Style.ExcelFillStyle]::Solid
-                $ws.Cells[$r, $catCol].Style.Fill.BackgroundColor.SetColor($catCellColors[$catForColor])
+            # Apply tier cell color. An empty tier is a row with no finding -- by far the most
+            # common row in a healthy tenant -- and stays unfilled on purpose: a fill here means
+            # "there is something to act on", so a fourth colour for "nothing" would read as a
+            # fourth tier. An unknown value is left alone rather than guessed at.
+            if ($tierCol -gt 0) {
+                $tierForColor = $ws.Cells[$r, $tierCol].Text
+                if ($tierCellColors.ContainsKey($tierForColor)) {
+                    $ws.Cells[$r, $tierCol].Style.Fill.PatternType = [OfficeOpenXml.Style.ExcelFillStyle]::Solid
+                    $ws.Cells[$r, $tierCol].Style.Fill.BackgroundColor.SetColor($tierCellColors[$tierForColor])
+                }
             }
         }
     }
