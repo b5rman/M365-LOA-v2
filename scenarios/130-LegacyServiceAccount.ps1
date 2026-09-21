@@ -339,7 +339,16 @@
                 if ($lsaActivityContradicts) {
                     " Moving to Exchange Plan 2 would otherwise save about $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr -- shown for comparison only and not booked here: the non-email activity named below contradicts the Exchange-only premise."
                 } elseif ($lsaArchiveTargetDiverges) {
-                    " The $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr whole-stack difference is shown for comparison only; no savings are booked because this target differs from the separate archive-preserving right-sizing target."
+                    # VOICE ONLY, byte-identical to the Plan-1 arm's twin below, and that is the
+                    # point: the BF-065 tail always follows this arm (its own condition is a
+                    # superset of this one -- diverges implies claimed, and both exclude the
+                    # contradiction), and it states the divergence precisely, naming the add-on
+                    # the other route keeps. Stating the reason here as well put the SAME cause
+                    # on the card twice, three bullets apart once the dashboards split the prose.
+                    # One card, one reason (owner ruling, 2026-09-21): the arm carries the voice,
+                    # the tail carries the reason. The figure is untouched -- the tail is still
+                    # what zeroes this arm.
+                    " The $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr whole-stack difference is shown for comparison only and is not booked here."
                 } else { " Potential savings: $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr." }
             } elseif ($lsaGross130 -le 0) {
                 " No savings available at this tier -- Exchange Plan 2 costs at or above the current license."
@@ -421,13 +430,15 @@
                 # MeasuredNative, never RetainedEoa) means no live seat reaches this
                 # arm today; it keeps the two files' agreement from being load-bearing.
                 #
-                # Shorter than the blocked branch's twin, and deliberately so (review
-                # round 1). There the Exchange plan itself differs, so "this target
-                # differs" is literally true; here both cards propose the SAME plan
+                # VOICE ONLY: the sentence states that nothing is booked and leaves the
+                # REASON to the tail, which names the add-on precisely and always follows
+                # this arm (its first branch is this arm's own condition). It was shorter
+                # than the blocked branch's twin from review round 1, because there the
+                # Exchange plan itself differs while here both cards propose the SAME plan
                 # ($lsaTargetSku is EXCHANGESTANDARD, 120's is EXCHANGESTANDARD plus the
-                # add-on), so the sentence states the voice only and leaves the reason to
-                # the tail, which names the add-on precisely and always follows this arm
-                # (its first branch is this arm's own condition).
+                # add-on). The two are now BYTE-IDENTICAL (owner ruling, 2026-09-21): the
+                # blocked twin stating its own reason meant the card carried that reason
+                # twice, since the tail follows it too. Edit them together.
                 $savingsNote = if ($lsaSavings -gt 0) {
                     if ($lsaActivityContradicts) { " Moving to Exchange Plan 1 would otherwise save about $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr -- shown for comparison only and not booked here: the non-email activity named below contradicts the Exchange-only premise." }
                     elseif ($lsaArchiveTargetDiverges) { " The $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr whole-stack difference is shown for comparison only and is not booked here." }
@@ -455,9 +466,15 @@
         # claim note may say "the figure above" even though the booked figure ends at 0.
         # It is NOT always the number on the card: the hedge arms (unmeasured archive,
         # unverified Exchange data, unpriced target) zero $lsaSavings inside the branch while
-        # still printing a conditional amount, so this reads 0 there. That is harmless because
-        # those arms take one of the two endings that promise no figure -- but it is the reason
-        # this is not called "the quoted amount".
+        # still printing a conditional amount, so this reads 0 there. That is harmless for the
+        # claim note because those arms take one of the two endings that promise no figure --
+        # but it is the reason this is not called "the quoted amount".
+        #
+        # The BF-065 divergence tail reads it for that same hedge-arm property, from the other
+        # side: 0 here means the arm booked nothing AND stated its own reason for it, so the
+        # tail's reason sentence stands down rather than putting a second cause on the card.
+        # Keep the capture BEFORE the contradiction zeroing -- moving it after would read 0 on
+        # a contradicted card too, and that path is already excluded by its own term.
         [decimal]$lsaQuoted130 = $lsaSavings
 
         # SIG-13 / ruling 5 (see the hoisted evidence-list block above the target branches):
@@ -576,7 +593,33 @@
         if ($lsaExoRightsizeClaimed -and $lsaArchiveTargetDiverges -and -not $lsaActivityContradicts) {
             $rec.Savings = 0
             $rec.Confidence = 'Review'
-            $rec.Text += " A separate Exchange right-sizing assessment preserves the enabled Exchange Online Archiving add-on beside Plan 1. This whole-stack alternative removes that provider and does not establish the same retained archive coverage or the same target, so no additional savings are booked here; this assessment still records the legacy-protocol exposure."
+            # ONE CARD, ONE REASON (owner ruling, 2026-09-21). The sentence below ends in "so no
+            # additional savings are booked here" -- a CAUSE for the zero. Three of the Plan-1
+            # arms (unmeasured archive, unpriced Plan 1 target, unverified Exchange data) already
+            # booked 0 inside the branch and already said why, in their own terms, so appending
+            # this one put TWO unrelated true causes for one EUR 0 on the same card, three
+            # bullets apart after the dashboards split the prose. Those arms are exactly the ones
+            # $lsaQuoted130 reads 0 on (see its comment above: it is the arm's own figure, and a
+            # hedge arm zeroes before it is captured), so the gate is the existing variable
+            # rather than a new list of branch flags.
+            #
+            # THE ZEROING AND THE DEMOTION ARE NOT GATED, deliberately: they are what this block
+            # is FOR on the two arms that still carry a figure (the confident Plan-1 arm and the
+            # blocked Plan-2 reroute), and on the hedge arms they are no-ops the branch already
+            # performed -- so no figure and no Confidence can move with the sentence. That is
+            # also why the gate sits inside the branch and not in its condition: falling through
+            # would reach the $lsaSameMoveAs120 arms, which are false whenever this one is true
+            # today, and making the money depend on that would be exactly the cross-file
+            # dependency the flags above are written to avoid.
+            #
+            # NOT REPLACED BY A SOFTER CLAUSE on the unmeasured arm. Its conditional figure is
+            # quoted for the world where the archive later measures BELOW the gate -- and in that
+            # world 120 classifies MeasuredNative (120:163), not RetainedEoa, so there is no
+            # divergence to defer to. A deference clause there would mix the two worlds; "shown
+            # for comparison only" already tells the reader not to add the figure to anything.
+            if ($lsaQuoted130 -gt 0) {
+                $rec.Text += " A separate Exchange right-sizing assessment preserves the enabled Exchange Online Archiving add-on beside Plan 1. This whole-stack alternative removes that provider and does not establish the same retained archive coverage or the same target, so no additional savings are booked here; this assessment still records the legacy-protocol exposure."
+            }
         } elseif ($lsaSameMoveAs120 -and -not $lsaActivityContradicts) {
             # RESIDUAL, not a flat zero (cubic PR #165). $lsaSavings compares the account's
             # WHOLE stack against the single Exchange target, while 120 books only the Plan 2
