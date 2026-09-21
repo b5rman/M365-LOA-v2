@@ -764,7 +764,16 @@ Describe 'M365-SummaryXLS.ps1 -- every emitted tier has a colour (source invaria
                 # nothing must be reported, and counting $Values cannot tell "added nothing"
                 # from "added a value another scenario already contributed".
                 $viaVar = [System.Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
-                foreach ($a in $assigns) { Resolve-TierValue $a.Right $FileAst $viaVar $Unresolved $Where ($Depth + 1) }
+                foreach ($a in $assigns) {
+                    # The same operator check the assignment site gets: `$tier += 3` yields 4, not
+                    # the 3 its right-hand side shows, so walking it would register a value the
+                    # code never produces -- the round-1 miner bug, one hop through a variable.
+                    if ($a.Operator -ne 'Equals') {
+                        $Unresolved.Add("$Where : non-plain assignment to a tier variable: $($a.Extent.Text)")
+                        continue
+                    }
+                    Resolve-TierValue $a.Right $FileAst $viaVar $Unresolved $Where ($Depth + 1)
+                }
                 if ($viaVar.Count -eq 0) {
                     $Unresolved.Add("$Where : tier variable resolved to no value: $($Node.Extent.Text)")
                 } else {
@@ -797,6 +806,75 @@ Describe 'M365-SummaryXLS.ps1 -- every emitted tier has a colour (source invaria
                 }
             }
         }
+    }
+
+    It 'resolves a tier expression rather than mining it for literals' {
+        # The live scan above cannot fail on the two shapes round 1 was about, because no
+        # scenario uses them: on today's corpus the discarded literal-miner returns the same
+        # {1,2,3} and the same zero errors, so reverting the resolver would leave that It green
+        # (panel finding, round 2). These synthetic expressions pin the resolver itself, so the
+        # class stays closed without depending on a scenario ever writing one.
+        function script:Test-TierExpr {
+            param([string]$Code)
+            $a = [System.Management.Automation.Language.Parser]::ParseInput($Code, [ref]$null, [ref]$null)
+            $vals = [System.Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
+            $errs = [System.Collections.Generic.List[string]]::new()
+            $site = $a.Find({
+                param($n)
+                $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+                $n.Left -is [System.Management.Automation.Language.MemberExpressionAst]
+            }, $true)
+            if ($site) {
+                Resolve-TierValue $site.Right $a $vals $errs 'synthetic'
+            } else {
+                $kv = $a.Find({ param($n) $n -is [System.Management.Automation.Language.HashtableAst] }, $true).KeyValuePairs |
+                    Where-Object { $_.Item1.Value -eq 'Tier' } | Select-Object -First 1
+                Resolve-TierValue $kv.Item2 $a $vals $errs 'synthetic'
+            }
+            [PSCustomObject]@{ Values = @($vals); Errors = @($errs) }
+        }
+
+        # Resolvable, and exactly what the expression yields.
+        (Test-TierExpr '$rec.Tier = 2').Values | Should -Be @('2')
+        (Test-TierExpr '$rec.Tier = 2').Errors | Should -BeNullOrEmpty
+        $ifExpr = Test-TierExpr '$rec.Tier = if ($ctx.IsAdmin) { 2 } else { 3 }'
+        $ifExpr.Values | Should -Be @('2', '3')
+        $ifExpr.Errors | Should -BeNullOrEmpty
+        # A condition is not a value: the 9 must not be harvested.
+        (Test-TierExpr '$rec.Tier = if ($n -eq 9) { 1 } else { 2 }').Values | Should -Be @('1', '2')
+        $viaVar = Test-TierExpr '$t = 1
+$t = 2
+$rec.Tier = $t'
+        $viaVar.Values | Should -Be @('1', '2')
+        $viaVar.Errors | Should -BeNullOrEmpty
+        (Test-TierExpr '@{ Tag = ''X''; Tier = 3 }').Values | Should -Be @('3')
+
+        # Reported, contributing nothing -- the round-1 counterexamples and their neighbours.
+        foreach ($code in @(
+            '$x = 3
+$rec.Tier = $x + 1',            # compound: the old miner registered the 1
+            '@{ Tag = ''X''; Tier = ''4'' }',  # non-integer constant: coerced by [int]$Tier at runtime
+            '$rec.Tier = (Get-Random)',        # unknown call
+            '$rec.Tier = $undefinedHere',      # variable with no assignment in this file
+            '$t = ''1''
+$rec.Tier = $t',                   # variable that yields no integer
+            '$rec.Tier = 2.5',                 # a number, but not an integer tier
+            '$rec.Tier = $true'                # a constant, but not a number at all
+        )) {
+            $res = Test-TierExpr $code
+            $res.Values | Should -BeNullOrEmpty -Because "no value may be claimed for: $code"
+            $res.Errors | Should -Not -BeNullOrEmpty -Because "this must be reported, not passed over: $code"
+        }
+
+        # A compound assignment to the variable is reported rather than walked: `$t += 3` makes
+        # the tier 4, not the 3 its right-hand side shows. The plain `$t = 1` before it is still
+        # a value the variable really takes, so it is kept -- what matters is that the += is not
+        # silently treated as if it yielded 3.
+        $compound = Test-TierExpr '$t = 1
+$t += 3
+$rec.Tier = $t'
+        $compound.Errors | Should -Not -BeNullOrEmpty -Because 'a compound assignment yields a value its right-hand side does not show'
+        $compound.Values | Should -Not -Contain '3' -Because '3 is an operand, never the tier'
     }
 
     It 'scans scenario tiers completely (non-vacuity)' {
