@@ -486,18 +486,22 @@ Describe 'Issue 274 real 120 to 130 target equivalence' {
         $saved = $prices['EXCHANGEARCHIVE_ADDON']
         try {
             $prices['EXCHANGEARCHIVE_ADDON'] = [decimal]0
-            # ONE CARD, ONE REASON (owner ruling, 2026-09-21). Every case here books 0 or a
-            # residual for exactly one stated cause, and Absent pins the sentence that would
-            # make it two. The unmeasured seat keeps its own hedge reason and the divergence
-            # tail stands down; the blocked seat keeps the tail's reason and its own arm states
-            # the voice only. Both are the SAME card shape they were before this rule -- only
-            # the duplicate sentence moved, which is why every Want130 below is unchanged.
+            # ONE CARD, ONE REASON, BUT NEVER ONE CARD, NO DISCLOSURE (owner ruling, 2026-09-21).
+            # Every case here books 0 or a residual for exactly one stated cause: Absent pins the
+            # sentence that would make it two, and Disclosure pins which form of the divergence
+            # note the card carries -- the LONG one (fact plus the cause) where the card still has
+            # a figure of its own, the SHORT one (fact only) where it does not, and neither where
+            # the prior does not diverge. Pinning the long form's own opening matters as much as
+            # the absence pins: without it the reason could be moved into the arm's sentence and
+            # deleted from the tail with every other assertion still green.
+            $aecLong = 'A separate Exchange right-sizing assessment preserves the enabled Exchange Online Archiving add-on beside Plan 1'
+            $aecShort = 'A separate assessment on this account already proposes Exchange Plan 1 while keeping the Exchange Online Archiving add-on'
             foreach ($case in @(
-                @{ Mb = [decimal]100; Want130 = [decimal]76.92; Basis = 'MeasuredNative'; Phrase = 'other licensing'; Absent = '' },
+                @{ Mb = [decimal]100; Want130 = [decimal]76.92; Basis = 'MeasuredNative'; Phrase = 'other licensing'; Absent = ''; Disclosure = 'none' },
                 @{ Mb = [decimal]51200; Want130 = [decimal]0; Basis = 'RetainedEoa'; Phrase = 'does not establish the same retained archive coverage'
-                   Absent = 'no savings are booked because this target differs' },
+                   Absent = 'no savings are booked because this target differs'; Disclosure = 'long' },
                 @{ Mb = $null; Want130 = [decimal]0; Basis = 'RetainedEoa'; Phrase = 'archive size was not measured, so native Plan 1 capacity is not established'
-                   Absent = 'does not establish the same retained archive coverage' }
+                   Absent = 'does not establish the same retained archive coverage'; Disclosure = 'short' }
             )) {
                 $ctx = New-AecCtx -Skus @('EXCHANGEENTERPRISE','EXCHANGEARCHIVE_ADDON','AAD_PREMIUM') -Archive -ArchiveSizeMB $case.Mb -Legacy
                 $results = @(Invoke-Scenarios -Scenarios @($script:aec070,$script:aec120,$script:aec130) -Context $ctx -TenantContext (New-AecTenant))
@@ -509,6 +513,11 @@ Describe 'Issue 274 real 120 to 130 target equivalence' {
                 $r130[0].Text | Should -Match $case.Phrase
                 if ($case.Absent) {
                     $r130[0].Text | Should -Not -Match $case.Absent -Because 'one card states one reason for one figure'
+                }
+                switch ($case.Disclosure) {
+                    'long'  { $r130[0].Text | Should -BeLike "*$aecLong*"; $r130[0].Text | Should -Not -BeLike "*$aecShort*" }
+                    'short' { $r130[0].Text | Should -BeLike "*$aecShort*"; $r130[0].Text | Should -Not -BeLike "*$aecLong*" }
+                    default { $r130[0].Text | Should -Not -BeLike "*$aecLong*"; $r130[0].Text | Should -Not -BeLike "*$aecShort*" }
                 }
                 if ($case.Want130 -eq 0) {
                     $r130[0].Text | Should -Not -Match 'Potential savings:' -Because 'zero target-divergence cards must not use booking voice'
@@ -585,6 +594,48 @@ Describe 'Issue 274 real 120 to 130 target equivalence' {
         # `-not $lsaActivityContradicts` term is invisible to 4,491 tests and leaves the card
         # asserting TWO causes for one zero -- the true contradiction and a false divergence.
         $contradicting.Text | Should -Not -Match 'does not establish the same retained archive coverage' -Because 'a contradicted card states one cause for its zero, not a second false one'
+    }
+
+    It 'discloses the diverging target on a card an unrelated prior claim netted to zero' {
+        # THE FOURTH ZERO-QUOTE ARM, and the one that nearly shipped undisclosed (review round 1,
+        # both local passes). $lsaQuoted130 reads 0 on the three Plan-1 hedge arms -- and ALSO
+        # here, on the confident arm, when an unrelated prior claim covers the whole difference.
+        # This card's zero has a cause of its own (the claim note), so the tail's cause sentence
+        # must stay down, but the divergence is the only reason its Confidence is demoted, so the
+        # short factual form has to be there. Nothing else in the suite builds this seat: without
+        # it, moving $rec.Confidence = 'Review' inside the gate is invisible.
+        #
+        # Plan 1 + Entra P1 rather than Plan 2: the gross must be exactly what the unrelated claim
+        # covers ((3.50 + 6.41 - 3.50) * 12 = 76.92 = the Entra P1 annual), which is what drives
+        # $lsaSavings to 0 before the capture. The EXO_RIGHTSIZE prior is injected, as the Plan-1
+        # arm's own diverging fork requires -- 120 cannot stamp RetainedEoa beside a measured
+        # sub-50-GB archive, which is the file's documented "not reachable today" note.
+        $div = [Recommendation]::new()
+        $div.Tag = 'EXO_RIGHTSIZE'; $div.Savings = [decimal]40.80; $div.Confidence = 'Medium'; $div.Tier = 2
+        $div.Text = 'right-sizing prior'
+        $div.Metadata['ArchiveCapacityBasis'] = 'RetainedEoa'
+        $div.Metadata['ExchangeTargetSkus'] = [string[]]@('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
+        $div.Metadata['FlaggedSkus'] = [string[]]@('EXCHANGESTANDARD')
+        $claim = [Recommendation]::new()
+        $claim.Tag = 'DUPLICATE'; $claim.Savings = [decimal]76.92; $claim.Confidence = 'High'; $claim.Tier = 2
+        $claim.Text = 'unrelated claim'
+        $claim.Metadata['FlaggedSkus'] = [string[]]@('AAD_PREMIUM')
+
+        $ctx = New-AecCtx -Skus @('EXCHANGESTANDARD','AAD_PREMIUM') -Legacy
+        # Non-vacuity, both halves: with the diverging prior ALONE the card keeps a figure and
+        # takes the LONG form, so the assertions below are about the netting, not about a seat
+        # that never had a figure; and the claim alone must really consume the whole difference.
+        $quoted = Get-AecRec $script:aec130 $ctx (New-AecTenant) @{ 'EXO_RIGHTSIZE' = @($div) }
+        $quoted.Text | Should -BeLike '*A separate Exchange right-sizing assessment preserves*'
+        $netted = Get-AecRec $script:aec130 $ctx (New-AecTenant) @{ 'EXO_RIGHTSIZE' = @($div); 'DUPLICATE' = @($claim) }
+        $netted.Text | Should -Match 'covers the whole difference, so no savings are counted here' -Because 'vacuity guard: the claim must net the whole figure away'
+
+        $netted.Savings | Should -Be 0
+        $netted.Confidence | Should -BeExactly 'Review' -Because 'the divergence demotes the card, and this seat is the only one where that demotion changes the outcome'
+        $netted.Text | Should -BeLike '*A separate assessment on this account already proposes Exchange Plan 1 while keeping the Exchange Online Archiving add-on.*'
+        $netted.Text | Should -BeLike '*so the two are alternatives rather than additions.*'
+        $netted.Text | Should -Not -BeLike '*so no additional savings are booked here*' -Because 'the claim note already owns the cause of this zero'
+        $netted.Text | Should -Not -Match 'Potential savings:'
     }
 
     It 'renders one divergence voice: the blocked and Plan 1 arms say the same thing, and the reason is said once' {

@@ -470,11 +470,12 @@
         # claim note because those arms take one of the two endings that promise no figure --
         # but it is the reason this is not called "the quoted amount".
         #
-        # The BF-065 divergence tail reads it for that same hedge-arm property, from the other
-        # side: 0 here means the arm booked nothing AND stated its own reason for it, so the
-        # tail's reason sentence stands down rather than putting a second cause on the card.
-        # Keep the capture BEFORE the contradiction zeroing -- moving it after would read 0 on
-        # a contradicted card too, and that path is already excluded by its own term.
+        # The BF-065 divergence tail reads it from the other side: 0 here means this card has no
+        # figure of its own left to point at, so the tail's reason sentence stands down (the card
+        # already carries its own cause) and its short factual form is appended instead. That is
+        # a WIDER set than the hedge arms -- any arm whose gross is fully netted by an unrelated
+        # prior claim lands here too. Keep the capture BEFORE the contradiction zeroing: moving it
+        # after would read 0 on a contradicted card too, and that path is excluded by its own term.
         [decimal]$lsaQuoted130 = $lsaSavings
 
         # SIG-13 / ruling 5 (see the hoisted evidence-list block above the target branches):
@@ -593,32 +594,45 @@
         if ($lsaExoRightsizeClaimed -and $lsaArchiveTargetDiverges -and -not $lsaActivityContradicts) {
             $rec.Savings = 0
             $rec.Confidence = 'Review'
-            # ONE CARD, ONE REASON (owner ruling, 2026-09-21). The sentence below ends in "so no
-            # additional savings are booked here" -- a CAUSE for the zero. Three of the Plan-1
-            # arms (unmeasured archive, unpriced Plan 1 target, unverified Exchange data) already
-            # booked 0 inside the branch and already said why, in their own terms, so appending
-            # this one put TWO unrelated true causes for one EUR 0 on the same card, three
-            # bullets apart after the dashboards split the prose. Those arms are exactly the ones
-            # $lsaQuoted130 reads 0 on (see its comment above: it is the arm's own figure, and a
-            # hedge arm zeroes before it is captured), so the gate is the existing variable
-            # rather than a new list of branch flags.
+            # ONE CARD, ONE REASON (owner ruling, 2026-09-21), BUT NEVER ONE CARD, NO DISCLOSURE.
+            # The long sentence ends in "so no additional savings are booked here" -- a CAUSE for
+            # the zero. On a card that already booked 0 and already said why, appending it put TWO
+            # unrelated true causes for one EUR 0, three bullets apart after the dashboards split
+            # the prose. So the CAUSE is gated on whether this card still has a figure of its own
+            # ($lsaQuoted130), and the card that has none gets the FACT instead: what the other
+            # assessment proposes, and that the two do not add up. A fact is not a second cause,
+            # and dropping it outright was an information-loss defect of the class this file's
+            # architecture note warns about -- every euro right, the card quietly poorer (review
+            # round 1: the adversarial pass and the second-model pass both landed on it).
+            #
+            # WHICH ARMS ARE THE ZERO-QUOTE ONES: the three Plan-1 hedges (unmeasured archive,
+            # unpriced Plan 1 target, unverified Exchange data) zero $lsaSavings inside the branch
+            # before the capture -- AND SO DOES ANY ARM WHOSE GROSS IS FULLY NETTED BY AN
+            # UNRELATED PRIOR CLAIM, on the confident Plan-1 arm and the blocked Plan-2 reroute
+            # alike (measured, review round 1: a Plan 1 + Entra P1 seat with a prior claiming the
+            # Entra P1 renders the claim note's "covers the whole difference" and nothing else).
+            # An earlier version of this comment claimed the three hedges were the only ones; they
+            # are not, which is exactly why the gate is keyed on the figure rather than on a list
+            # of branch flags.
             #
             # THE ZEROING AND THE DEMOTION ARE NOT GATED, deliberately: they are what this block
-            # is FOR on the two arms that still carry a figure (the confident Plan-1 arm and the
-            # blocked Plan-2 reroute), and on the hedge arms they are no-ops the branch already
-            # performed -- so no figure and no Confidence can move with the sentence. That is
-            # also why the gate sits inside the branch and not in its condition: falling through
-            # would reach the $lsaSameMoveAs120 arms, which are false whenever this one is true
-            # today, and making the money depend on that would be exactly the cross-file
-            # dependency the flags above are written to avoid.
+            # is FOR on the arms that still carry a figure, and where the quote is already 0 they
+            # are no-ops the branch already performed -- so no figure and no Confidence can move
+            # with the wording. That is also why the gate sits inside the branch and not in its
+            # condition: falling through would reach the $lsaSameMoveAs120 arms, which are false
+            # whenever this one is true today, and making the money depend on that would be
+            # exactly the cross-file dependency the flags above are written to avoid.
             #
-            # NOT REPLACED BY A SOFTER CLAUSE on the unmeasured arm. Its conditional figure is
-            # quoted for the world where the archive later measures BELOW the gate -- and in that
-            # world 120 classifies MeasuredNative (120:163), not RetainedEoa, so there is no
-            # divergence to defer to. A deference clause there would mix the two worlds; "shown
-            # for comparison only" already tells the reader not to add the figure to anything.
+            # THE SHORT FORM SAYS NOTHING ABOUT THE ZERO, on purpose. It does not say "so no
+            # savings are booked", because that is the cause the arm above already owns. It names
+            # 120's target (always Plan 1) and the add-on 120 keeps, and it warns that this card's
+            # single-plan option removes it, so a reader cannot add the two cards' figures. Both
+            # sentences start with a capital: the dashboards split on (?<=[.!?])\s+(?=[A-Z0-9]),
+            # so a lowercase-initial sentence is silently glued onto the previous bullet.
             if ($lsaQuoted130 -gt 0) {
                 $rec.Text += " A separate Exchange right-sizing assessment preserves the enabled Exchange Online Archiving add-on beside Plan 1. This whole-stack alternative removes that provider and does not establish the same retained archive coverage or the same target, so no additional savings are booked here; this assessment still records the legacy-protocol exposure."
+            } else {
+                $rec.Text += " A separate assessment on this account already proposes Exchange Plan 1 while keeping the Exchange Online Archiving add-on. The single-plan option above would remove that add-on, so the two are alternatives rather than additions."
             }
         } elseif ($lsaSameMoveAs120 -and -not $lsaActivityContradicts) {
             # RESIDUAL, not a flat zero (cubic PR #165). $lsaSavings compares the account's
