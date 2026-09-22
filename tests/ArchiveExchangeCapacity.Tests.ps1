@@ -610,6 +610,17 @@ Describe 'Issue 274 real 120 to 130 target equivalence' {
         # $lsaSavings to 0 before the capture. The EXO_RIGHTSIZE prior is injected, as the Plan-1
         # arm's own diverging fork requires -- 120 cannot stamp RetainedEoa beside a measured
         # sub-50-GB archive, which is the file's documented "not reachable today" note.
+        #
+        # THE SEAT HOLDS THE ADD-ON, at an authored zero price (review round 2, second-model
+        # pass). 130 reads the divergence off the PRIOR and never checks the seat holds
+        # EXCHANGEARCHIVE_ADDON, so the first draft of this fixture pinned "would remove that
+        # add-on" on a seat that did not have one -- true of no real seat, because 120 cannot
+        # stamp RetainedEoa without a surviving add-on. The zero price keeps the arithmetic
+        # above exactly as written AND is what lets the add-on survive 070 in the real chain.
+        $prices = $script:aecSkuData.MonthlyPrices
+        $savedEoa = $prices['EXCHANGEARCHIVE_ADDON']
+        try {
+        $prices['EXCHANGEARCHIVE_ADDON'] = [decimal]0
         $div = [Recommendation]::new()
         $div.Tag = 'EXO_RIGHTSIZE'; $div.Savings = [decimal]40.80; $div.Confidence = 'Medium'; $div.Tier = 2
         $div.Text = 'right-sizing prior'
@@ -621,7 +632,9 @@ Describe 'Issue 274 real 120 to 130 target equivalence' {
         $claim.Text = 'unrelated claim'
         $claim.Metadata['FlaggedSkus'] = [string[]]@('AAD_PREMIUM')
 
-        $ctx = New-AecCtx -Skus @('EXCHANGESTANDARD','AAD_PREMIUM') -Legacy
+        $ctx = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON','AAD_PREMIUM') -Legacy
+        $ctx.SkuList | Should -Contain 'EXCHANGEARCHIVE_ADDON' -Because 'the sentence pinned below says the add-on would be removed, so the seat must hold one'
+        ([decimal]$ctx.AnnualCost) | Should -Be ([decimal]118.92) -Because 'the authored-zero add-on must not move the gross this case depends on (42.00 Plan 1 + 76.92 Entra P1)'
         # Non-vacuity, both halves: with the diverging prior ALONE the card keeps a figure and
         # takes the LONG form, so the assertions below are about the netting, not about a seat
         # that never had a figure; and the claim alone must really consume the whole difference.
@@ -636,6 +649,7 @@ Describe 'Issue 274 real 120 to 130 target equivalence' {
         $netted.Text | Should -BeLike '*so the two are alternatives rather than additions.*'
         $netted.Text | Should -Not -BeLike '*so no additional savings are booked here*' -Because 'the claim note already owns the cause of this zero'
         $netted.Text | Should -Not -Match 'Potential savings:'
+        } finally { $prices['EXCHANGEARCHIVE_ADDON'] = $savedEoa }
     }
 
     It 'renders one divergence voice: the blocked and Plan 1 arms say the same thing, and the reason is said once' {
