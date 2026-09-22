@@ -1,12 +1,12 @@
 # Changelog
 
-Current: **v0.9.226**
+Current: **v0.9.227**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased
+### v0.9.227 -- Assessment colours reach every tab, and a card that books nothing gives one reason for it
 
 - **The licences a card names are listed in the same order every time.** Where an assessment
   notes that another finding already puts a licence forward, it names those licences. Two runs of
@@ -80,6 +80,16 @@ Pester test count the change was gated on. The current release is summarised in
   neutral default colour there while the mailbox storage warning had its own. All four now
   use the same colour, so one family of finding reads as one family. Colour only: no figure,
   tier or assessment text changes.
+
+- **Verified at release scale.** The full suite passed 8,129 tests with zero failures and two
+  skips, both environment-dependent. The tracked 43,260-seat sweep against v0.9.226 passed with
+  zero scenario errors on either side and no row booking more than its license cost: 650 accounts
+  book less, none book more, 38,004.24 EUR in total. Every reduction was checked against the price
+  list rather than taken from the summary. Each one is the list price of one or more licenses that
+  another finding on the same account had already put forward, which the legacy-protocol
+  assessment no longer counts a second time -- 16 distinct amounts in all, from 20.76 for a
+  Defender for Office plan up to 800.16 on accounts where several licenses were involved. The
+  other 140 changed findings moved only their wording.
 
 ### v0.9.226 -- Measured archive sizes now drive the Exchange, guest and archive add-on assessments
 
