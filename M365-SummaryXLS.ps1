@@ -311,6 +311,63 @@ $tierCellColors = @{
     '3' = [System.Drawing.Color]::FromArgb(245, 205, 220)  # deep pink -- compliance, usually a cost
 }
 
+# Applies the two assessment fills to one worksheet: the category cell by $catCellColors and
+# the tier cell by $tierCellColors, each located by the same dual header names Pass 1 uses.
+#
+# BOTH passes call this, and that is the point. Pass 2 rebuilds a category tab by DELETING it
+# and re-exporting the rows, which writes fresh cells carrying none of Pass 1's styling, so
+# every rebuilt topic tab shipped with an uncoloured category cell -- and, once the tier column
+# was coloured, an uncoloured tier cell beside it. Re-applying the fills there means writing
+# this logic twice unless it lives in one place, and two copies of a colour rule are how the
+# workbook map and the heatmap palette drifted apart in the first place.
+#
+# Idempotent by construction: it only reads cell text and sets a fill, so running it over a
+# sheet Pass 1 already painted changes nothing. It deliberately does NOT rename or backfill
+# anything -- by the time Pass 2 runs, those values have been renamed once already.
+function Set-LoaAssessmentFills {
+    param([Parameter(Mandatory)][object]$Worksheet)
+
+    if (-not $Worksheet.Dimension) { return 0 }
+    $lastFillRow = $Worksheet.Dimension.End.Row
+    $lastFillCol = $Worksheet.Dimension.End.Column
+    if ($lastFillRow -lt 2) { return 0 }
+
+    $catColumn = -1; $tierColumn = -1
+    for ($fc = 1; $fc -le $lastFillCol; $fc++) {
+        $hdr = $Worksheet.Cells[1, $fc].Text
+        if ($hdr -eq 'Recommendation Category' -or $hdr -eq 'Assessment Category') { $catColumn = $fc }
+        # The Executive Summary's bare 'Tier' column is a different thing (it holds
+        # 'Overview'/'Sub' as well as numbers) and is deliberately not matched here.
+        if ($hdr -eq 'Recommendation Tier' -or $hdr -eq 'Assessment Tier') { $tierColumn = $fc }
+    }
+    if ($catColumn -lt 1 -and $tierColumn -lt 1) { return 0 }
+
+    $filledCells = 0
+    for ($fr = 2; $fr -le $lastFillRow; $fr++) {
+        if ($catColumn -gt 0) {
+            $catText = $Worksheet.Cells[$fr, $catColumn].Text
+            if ($catCellColors.ContainsKey($catText)) {
+                $Worksheet.Cells[$fr, $catColumn].Style.Fill.PatternType = [OfficeOpenXml.Style.ExcelFillStyle]::Solid
+                $Worksheet.Cells[$fr, $catColumn].Style.Fill.BackgroundColor.SetColor($catCellColors[$catText])
+                $filledCells++
+            }
+        }
+        # An empty tier is a row with no finding -- by far the most common row in a healthy
+        # tenant -- and stays unfilled on purpose: a fill means "there is something to act on",
+        # so a fourth colour for "nothing" would read as a fourth tier. An unknown value is
+        # left alone rather than guessed at.
+        if ($tierColumn -gt 0) {
+            $tierText = $Worksheet.Cells[$fr, $tierColumn].Text
+            if ($tierCellColors.ContainsKey($tierText)) {
+                $Worksheet.Cells[$fr, $tierColumn].Style.Fill.PatternType = [OfficeOpenXml.Style.ExcelFillStyle]::Solid
+                $Worksheet.Cells[$fr, $tierColumn].Style.Fill.BackgroundColor.SetColor($tierCellColors[$tierText])
+                $filledCells++
+            }
+        }
+    }
+    return $filledCells
+}
+
 $changesApplied = 0
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -324,7 +381,7 @@ foreach ($ws in $pkg.Workbook.Worksheets) {
     $lastRow = $ws.Dimension.End.Row
     $lastCol = $ws.Dimension.End.Column
 
-    $catCol = -1; $confCol = -1; $tierCol = -1
+    $catCol = -1; $confCol = -1
     for ($c = 1; $c -le $lastCol; $c++) {
         $headerVal = $ws.Cells[1, $c].Text
         if ($headerRenames.ContainsKey($headerVal)) {
@@ -337,56 +394,31 @@ foreach ($ws in $pkg.Workbook.Worksheets) {
         if ($headerVal -eq 'Recommendation Confidence' -or $headerVal -eq 'Assessment Confidence') {
             $confCol = $c
         }
-        # Dual name for the same reason as the two above: a pre-rename workbook still says
-        # 'Recommendation Tier'. The Executive Summary's bare 'Tier' column is a different
-        # thing (it holds 'Overview'/'Sub' as well as numbers) and is deliberately not matched
-        # here; that tab is removed further down anyway.
-        if ($headerVal -eq 'Recommendation Tier' -or $headerVal -eq 'Assessment Tier') {
-            $tierCol = $c
-        }
+        # No tier column is located here: the fills are Set-LoaAssessmentFills's job now, and it
+        # does its own header scan. Only the rename and the confidence backfill are left.
     }
 
-    # Either column alone is enough to walk the rows: today every sheet carrying a tier also
-    # carries a category, but gating the whole loop on the category column would silently skip
-    # tier fills on a sheet that ever stops doing so.
-    if (($catCol -gt 0 -or $tierCol -gt 0) -and $lastRow -ge 2) {
+    # Renames first, fills after: the category fill is keyed on the RENAMED value ('OK' becomes
+    # 'No Findings', which carries its own colour), so painting before the rename would miss it.
+    if ($catCol -gt 0 -and $lastRow -ge 2) {
         for ($r = 2; $r -le $lastRow; $r++) {
-            if ($catCol -gt 0) {
-                $cellVal = $ws.Cells[$r, $catCol].Text
-                if ($categoryRenames.ContainsKey($cellVal)) {
-                    $ws.Cells[$r, $catCol].Value = $categoryRenames[$cellVal]
+            $cellVal = $ws.Cells[$r, $catCol].Text
+            if ($categoryRenames.ContainsKey($cellVal)) {
+                $ws.Cells[$r, $catCol].Value = $categoryRenames[$cellVal]
+                $changesApplied++
+            }
+            # Fill empty confidence with "High" (No Findings / Unlicensed are factual)
+            if ($confCol -gt 0) {
+                $confVal = $ws.Cells[$r, $confCol].Text
+                if (-not $confVal -or $confVal -eq '') {
+                    $ws.Cells[$r, $confCol].Value = 'High'
                     $changesApplied++
                 }
-                # Fill empty confidence with "High" (No Findings / Unlicensed are factual)
-                if ($confCol -gt 0) {
-                    $confVal = $ws.Cells[$r, $confCol].Text
-                    if (-not $confVal -or $confVal -eq '') {
-                        $ws.Cells[$r, $confCol].Value = 'High'
-                        $changesApplied++
-                    }
-                }
-
-                # Apply category cell color
-                $catForColor = $ws.Cells[$r, $catCol].Text
-                if ($catCellColors.ContainsKey($catForColor)) {
-                    $ws.Cells[$r, $catCol].Style.Fill.PatternType = [OfficeOpenXml.Style.ExcelFillStyle]::Solid
-                    $ws.Cells[$r, $catCol].Style.Fill.BackgroundColor.SetColor($catCellColors[$catForColor])
-                }
-            }
-
-            # Apply tier cell color. An empty tier is a row with no finding -- by far the most
-            # common row in a healthy tenant -- and stays unfilled on purpose: a fill here means
-            # "there is something to act on", so a fourth colour for "nothing" would read as a
-            # fourth tier. An unknown value is left alone rather than guessed at.
-            if ($tierCol -gt 0) {
-                $tierForColor = $ws.Cells[$r, $tierCol].Text
-                if ($tierCellColors.ContainsKey($tierForColor)) {
-                    $ws.Cells[$r, $tierCol].Style.Fill.PatternType = [OfficeOpenXml.Style.ExcelFillStyle]::Solid
-                    $ws.Cells[$r, $tierCol].Style.Fill.BackgroundColor.SetColor($tierCellColors[$tierForColor])
-                }
             }
         }
     }
+
+    $null = Set-LoaAssessmentFills -Worksheet $ws
 }
 
 # ── Collect tab rebuild data from User Report BEFORE deleting tabs ───────────
@@ -604,6 +636,10 @@ if ($tabRebuildData.Count -gt 0) {
                     $ws.Column($c).Style.Numberformat.Format = '€#,##0.00'
                 }
             }
+            # Export-Excel wrote fresh cells, so Pass 1's fills are gone from this tab. Re-apply
+            # them through the same helper Pass 1 uses, or every rebuilt topic tab ships with an
+            # uncoloured category and tier column while User Report shows both.
+            $null = Set-LoaAssessmentFills -Worksheet $ws
             $_.Save()
             $_.Dispose()
         }
