@@ -486,18 +486,39 @@ Describe 'Issue 274 real 120 to 130 target equivalence' {
         $saved = $prices['EXCHANGEARCHIVE_ADDON']
         try {
             $prices['EXCHANGEARCHIVE_ADDON'] = [decimal]0
+            # ONE CARD, ONE REASON, BUT NEVER ONE CARD, NO DISCLOSURE (owner ruling, 2026-09-21).
+            # Every case here books 0 or a residual for exactly one stated cause: Absent pins the
+            # sentence that would make it two, and Disclosure pins which form of the divergence
+            # note the card carries -- the LONG one (fact plus the cause) where the card still has
+            # a figure of its own, the SHORT one (fact only) where it does not, and neither where
+            # the prior does not diverge. Pinning the long form's own opening matters as much as
+            # the absence pins: without it the reason could be moved into the arm's sentence and
+            # deleted from the tail with every other assertion still green.
+            $aecLong = 'A separate Exchange right-sizing assessment preserves the enabled Exchange Online Archiving add-on beside Plan 1'
+            $aecShort = 'A separate assessment on this account already proposes Exchange Plan 1 while keeping the Exchange Online Archiving add-on'
             foreach ($case in @(
-                @{ Mb = [decimal]100; Want130 = [decimal]76.92; Phrase = 'other licensing' },
-                @{ Mb = [decimal]51200; Want130 = [decimal]0; Phrase = 'does not establish the same retained archive coverage' },
-                @{ Mb = $null; Want130 = [decimal]0; Phrase = 'does not establish the same retained archive coverage' }
+                @{ Mb = [decimal]100; Want130 = [decimal]76.92; Basis = 'MeasuredNative'; Phrase = 'other licensing'; Absent = ''; Disclosure = 'none' },
+                @{ Mb = [decimal]51200; Want130 = [decimal]0; Basis = 'RetainedEoa'; Phrase = 'does not establish the same retained archive coverage'
+                   Absent = 'no savings are booked because this target differs'; Disclosure = 'long' },
+                @{ Mb = $null; Want130 = [decimal]0; Basis = 'RetainedEoa'; Phrase = 'archive size was not measured, so native Plan 1 capacity is not established'
+                   Absent = 'does not establish the same retained archive coverage'; Disclosure = 'short' }
             )) {
                 $ctx = New-AecCtx -Skus @('EXCHANGEENTERPRISE','EXCHANGEARCHIVE_ADDON','AAD_PREMIUM') -Archive -ArchiveSizeMB $case.Mb -Legacy
                 $results = @(Invoke-Scenarios -Scenarios @($script:aec070,$script:aec120,$script:aec130) -Context $ctx -TenantContext (New-AecTenant))
                 $r120 = @($results | Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' })
                 $r130 = @($results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
                 $r120.Count | Should -Be 1; $r120[0].Savings | Should -Be ([decimal]40.80)
+                $r120[0].Metadata['ArchiveCapacityBasis'] | Should -BeExactly $case.Basis -Because 'vacuity guard: only a RetainedEoa prior puts a tail sentence at stake'
                 $r130.Count | Should -Be 1; $r130[0].Savings | Should -Be $case.Want130
                 $r130[0].Text | Should -Match $case.Phrase
+                if ($case.Absent) {
+                    $r130[0].Text | Should -Not -Match $case.Absent -Because 'one card states one reason for one figure'
+                }
+                switch ($case.Disclosure) {
+                    'long'  { $r130[0].Text | Should -BeLike "*$aecLong*"; $r130[0].Text | Should -Not -BeLike "*$aecShort*" }
+                    'short' { $r130[0].Text | Should -BeLike "*$aecShort*"; $r130[0].Text | Should -Not -BeLike "*$aecLong*" }
+                    default { $r130[0].Text | Should -Not -BeLike "*$aecLong*"; $r130[0].Text | Should -Not -BeLike "*$aecShort*" }
+                }
                 if ($case.Want130 -eq 0) {
                     $r130[0].Text | Should -Not -Match 'Potential savings:' -Because 'zero target-divergence cards must not use booking voice'
                     $r130[0].Text | Should -Match 'shown for comparison only|conditional comparison'
@@ -573,6 +594,110 @@ Describe 'Issue 274 real 120 to 130 target equivalence' {
         # `-not $lsaActivityContradicts` term is invisible to 4,491 tests and leaves the card
         # asserting TWO causes for one zero -- the true contradiction and a false divergence.
         $contradicting.Text | Should -Not -Match 'does not establish the same retained archive coverage' -Because 'a contradicted card states one cause for its zero, not a second false one'
+    }
+
+    It 'discloses the diverging target on a card an unrelated prior claim netted to zero' {
+        # THE FOURTH ZERO-QUOTE ARM, and the one that nearly shipped undisclosed (review round 1,
+        # both local passes). $lsaQuoted130 reads 0 on the three Plan-1 hedge arms -- and ALSO
+        # here, on the confident arm, when an unrelated prior claim covers the whole difference.
+        # This card's zero has a cause of its own (the claim note), so the tail's cause sentence
+        # must stay down, but the divergence is the only reason its Confidence is demoted, so the
+        # short factual form has to be there. Nothing else in the suite builds this seat: without
+        # it, moving $rec.Confidence = 'Review' inside the gate is invisible.
+        #
+        # Plan 1 + Entra P1 rather than Plan 2: the gross must be exactly what the unrelated claim
+        # covers ((3.50 + 6.41 - 3.50) * 12 = 76.92 = the Entra P1 annual), which is what drives
+        # $lsaSavings to 0 before the capture. The EXO_RIGHTSIZE prior is injected, as the Plan-1
+        # arm's own diverging fork requires -- 120 cannot stamp RetainedEoa beside a measured
+        # sub-50-GB archive, which is the file's documented "not reachable today" note.
+        #
+        # THE SEAT HOLDS THE ADD-ON, at an authored zero price (review round 2, second-model
+        # pass). 130 reads the divergence off the PRIOR and never checks the seat holds
+        # EXCHANGEARCHIVE_ADDON, so the first draft of this fixture pinned "would remove that
+        # add-on" on a seat that did not have one -- true of no real seat, because 120 cannot
+        # stamp RetainedEoa without a surviving add-on. The zero price keeps the arithmetic
+        # above exactly as written AND is what lets the add-on survive 070 in the real chain.
+        $prices = $script:aecSkuData.MonthlyPrices
+        $savedEoa = $prices['EXCHANGEARCHIVE_ADDON']
+        try {
+        $prices['EXCHANGEARCHIVE_ADDON'] = [decimal]0
+        $div = [Recommendation]::new()
+        $div.Tag = 'EXO_RIGHTSIZE'; $div.Savings = [decimal]40.80; $div.Confidence = 'Medium'; $div.Tier = 2
+        $div.Text = 'right-sizing prior'
+        $div.Metadata['ArchiveCapacityBasis'] = 'RetainedEoa'
+        $div.Metadata['ExchangeTargetSkus'] = [string[]]@('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
+        $div.Metadata['FlaggedSkus'] = [string[]]@('EXCHANGESTANDARD')
+        $claim = [Recommendation]::new()
+        $claim.Tag = 'DUPLICATE'; $claim.Savings = [decimal]76.92; $claim.Confidence = 'High'; $claim.Tier = 2
+        $claim.Text = 'unrelated claim'
+        $claim.Metadata['FlaggedSkus'] = [string[]]@('AAD_PREMIUM')
+
+        $ctx = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON','AAD_PREMIUM') -Legacy
+        # NO `$ctx.SkuList | Should -Contain 'EXCHANGEARCHIVE_ADDON'` HERE (review round 3):
+        # New-AecCtx assigns SkuList straight from -Skus, so that assertion re-checks the literal
+        # on the line above and cannot fail. The seat's realism is a property of how the fixture
+        # is built, and the assertion below is the one that can actually break -- it fails the
+        # moment the authored-zero price stops holding and the add-on moves the gross.
+        ([decimal]$ctx.AnnualCost) | Should -Be ([decimal]118.92) -Because 'the authored-zero add-on must not move the gross this case depends on (42.00 Plan 1 + 76.92 Entra P1)'
+        # Non-vacuity, both halves: with the diverging prior ALONE the card keeps a figure and
+        # takes the LONG form, so the assertions below are about the netting, not about a seat
+        # that never had a figure; and the claim alone must really consume the whole difference.
+        $quoted = Get-AecRec $script:aec130 $ctx (New-AecTenant) @{ 'EXO_RIGHTSIZE' = @($div) }
+        $quoted.Text | Should -BeLike '*A separate Exchange right-sizing assessment preserves*'
+        $netted = Get-AecRec $script:aec130 $ctx (New-AecTenant) @{ 'EXO_RIGHTSIZE' = @($div); 'DUPLICATE' = @($claim) }
+        $netted.Text | Should -Match 'covers the whole difference, so no savings are counted here' -Because 'vacuity guard: the claim must net the whole figure away'
+
+        $netted.Savings | Should -Be 0
+        $netted.Confidence | Should -BeExactly 'Review' -Because 'the divergence demotes the card, and this seat is the only one where that demotion changes the outcome'
+        $netted.Text | Should -BeLike '*A separate assessment on this account already proposes Exchange Plan 1 while keeping the Exchange Online Archiving add-on.*'
+        $netted.Text | Should -BeLike "*Replacing this account's whole licensing stack with a single Exchange plan would remove that add-on*" -Because 'the disclosure names the route this scenario itself proposes, never a pointer at an option the arm may have withheld'
+        $netted.Text | Should -Not -BeLike '*single-plan option above*' -Because 'the unmeasured arm presents no option above, so the sentence cannot point at one'
+        $netted.Text | Should -BeLike '*so the two are alternatives rather than additions.*'
+        $netted.Text | Should -Not -BeLike '*so no additional savings are booked here*' -Because 'the claim note already owns the cause of this zero'
+        $netted.Text | Should -Not -Match 'Potential savings:'
+        } finally { $prices['EXCHANGEARCHIVE_ADDON'] = $savedEoa }
+    }
+
+    It 'renders one divergence voice: the blocked and Plan 1 arms say the same thing, and the reason is said once' {
+        # The two arms' comparison-only sentences are BYTE-IDENTICAL apart from their amounts,
+        # and the reason lives once, in the tail. Both halves are guarded here because the
+        # defect they replaced was invisible to every figure: the blocked arm used to state the
+        # divergence reason itself, and the tail then stated it again four bullets later.
+        # Rendered, never source text -- a comment saying "edit them together" cannot fail.
+        $prior = [Recommendation]::new()
+        $prior.Tag = 'EXO_RIGHTSIZE'; $prior.Savings = [decimal]40.80; $prior.Confidence = 'Medium'; $prior.Tier = 2
+        $prior.Text = 'right-sizing prior'
+        $prior.Metadata['ArchiveCapacityBasis'] = 'RetainedEoa'
+        $prior.Metadata['ExchangeTargetSkus'] = [string[]]@('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
+        $prior.Metadata['FlaggedSkus'] = [string[]]@('EXCHANGEENTERPRISE')
+
+        # The dashboards' own splitter, and a mask over every figure: the two arms quote
+        # different amounts (the Plan 1 and Plan 2 targets are priced apart), and a character
+        # class over the amount itself is the comma-decimal trap, so the digits go first.
+        $aecSentence = {
+            param([string]$Text, [string]$Needle)
+            $hits = @([regex]::Split($Text, '(?<=[.!?])\s+(?=[A-Z0-9])') | Where-Object { $_ -like "*$Needle*" })
+            $hits.Count | Should -Be 1 -Because "exactly one sentence carries '$Needle'"
+            return ($hits[0] -replace '[0-9][0-9.,\u00A0\u202F]*', 'N')
+        }
+
+        $plan1 = Get-AecRec $script:aec130 (New-AecCtx -Skus @('EXCHANGEENTERPRISE','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB ([decimal]100) -Legacy) (New-AecTenant) @{ 'EXO_RIGHTSIZE' = @($prior) }
+        $blocked = Get-AecRec $script:aec130 (New-AecCtx -Skus @('EXCHANGEENTERPRISE','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB ([decimal]51200) -Legacy) (New-AecTenant) @{ 'EXO_RIGHTSIZE' = @($prior) }
+        # Vacuity guards: the two seats must really be on the two different arms.
+        $plan1.Text | Should -Match 'Exchange Plan 1 \(.*/mo\) may be a better fit\.'
+        $blocked.Text | Should -Match 'Exchange Plan 1 is not a fit here because'
+        $plan1.Savings | Should -Be 0; $blocked.Savings | Should -Be 0
+
+        $plan1Voice = & $aecSentence $plan1.Text 'whole-stack difference'
+        $blockedVoice = & $aecSentence $blocked.Text 'whole-stack difference'
+        $blockedVoice | Should -BeExactly $plan1Voice -Because 'the two arms state the same voice; only the amount differs'
+        $plan1Voice | Should -Match 'not booked here'
+
+        # ... and the reason exactly once on each card, from the tail that names the add-on.
+        foreach ($card in @($plan1, $blocked)) {
+            @([regex]::Matches($card.Text, 'does not establish the same retained archive coverage')).Count |
+                Should -Be 1 -Because 'one card, one reason'
+        }
     }
 }
 
