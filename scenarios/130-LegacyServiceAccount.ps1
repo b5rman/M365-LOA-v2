@@ -626,13 +626,23 @@
             # THE SHORT FORM SAYS NOTHING ABOUT THE ZERO, on purpose. It does not say "so no
             # savings are booked", because that is the cause the arm above already owns. It names
             # 120's target (always Plan 1) and the add-on 120 keeps, and it warns that this card's
-            # single-plan option removes it, so a reader cannot add the two cards' figures. Both
-            # sentences start with a capital: the dashboards split on (?<=[.!?])\s+(?=[A-Z0-9]),
-            # so a lowercase-initial sentence is silently glued onto the previous bullet.
+            # route removes it, so a reader cannot add the two cards' figures. Both sentences
+            # start with a capital: the dashboards split on (?<=[.!?])\s+(?=[A-Z0-9]), so a
+            # lowercase-initial sentence is silently glued onto the previous bullet.
+            #
+            # IT NAMES THIS CARD'S ROUTE RATHER THAN POINTING AT THE CARD (review round 3). It
+            # first read "The single-plan option above would remove that add-on", and on the
+            # unmeasured-archive arm there IS no option above: that arm says to retain the current
+            # stack pending verification and shows its Plan 1 figure as a conditional comparison
+            # only. Two reviewers read the pointer as resolving to this card's one-SKU target on
+            # every arm and two read it as pointing at something withheld -- which is reason
+            # enough to stop depending on a referent. The whole-stack phrasing is true wherever
+            # the sentence can render: proposing Plan 1, rerouted to Plan 2, or proposing nothing
+            # at all, this scenario's route is always the whole stack for one Exchange plan.
             if ($lsaQuoted130 -gt 0) {
                 $rec.Text += " A separate Exchange right-sizing assessment preserves the enabled Exchange Online Archiving add-on beside Plan 1. This whole-stack alternative removes that provider and does not establish the same retained archive coverage or the same target, so no additional savings are booked here; this assessment still records the legacy-protocol exposure."
             } else {
-                $rec.Text += " A separate assessment on this account already proposes Exchange Plan 1 while keeping the Exchange Online Archiving add-on. The single-plan option above would remove that add-on, so the two are alternatives rather than additions."
+                $rec.Text += " A separate assessment on this account already proposes Exchange Plan 1 while keeping the Exchange Online Archiving add-on. Replacing this account's whole licensing stack with a single Exchange plan would remove that add-on, so the two are alternatives rather than additions."
             }
         } elseif ($lsaSameMoveAs120 -and -not $lsaActivityContradicts) {
             # RESIDUAL, not a flat zero (cubic PR #165). $lsaSavings compares the account's

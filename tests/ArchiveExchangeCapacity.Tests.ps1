@@ -633,7 +633,11 @@ Describe 'Issue 274 real 120 to 130 target equivalence' {
         $claim.Metadata['FlaggedSkus'] = [string[]]@('AAD_PREMIUM')
 
         $ctx = New-AecCtx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON','AAD_PREMIUM') -Legacy
-        $ctx.SkuList | Should -Contain 'EXCHANGEARCHIVE_ADDON' -Because 'the sentence pinned below says the add-on would be removed, so the seat must hold one'
+        # NO `$ctx.SkuList | Should -Contain 'EXCHANGEARCHIVE_ADDON'` HERE (review round 3):
+        # New-AecCtx assigns SkuList straight from -Skus, so that assertion re-checks the literal
+        # on the line above and cannot fail. The seat's realism is a property of how the fixture
+        # is built, and the assertion below is the one that can actually break -- it fails the
+        # moment the authored-zero price stops holding and the add-on moves the gross.
         ([decimal]$ctx.AnnualCost) | Should -Be ([decimal]118.92) -Because 'the authored-zero add-on must not move the gross this case depends on (42.00 Plan 1 + 76.92 Entra P1)'
         # Non-vacuity, both halves: with the diverging prior ALONE the card keeps a figure and
         # takes the LONG form, so the assertions below are about the netting, not about a seat
@@ -646,6 +650,8 @@ Describe 'Issue 274 real 120 to 130 target equivalence' {
         $netted.Savings | Should -Be 0
         $netted.Confidence | Should -BeExactly 'Review' -Because 'the divergence demotes the card, and this seat is the only one where that demotion changes the outcome'
         $netted.Text | Should -BeLike '*A separate assessment on this account already proposes Exchange Plan 1 while keeping the Exchange Online Archiving add-on.*'
+        $netted.Text | Should -BeLike "*Replacing this account's whole licensing stack with a single Exchange plan would remove that add-on*" -Because 'the disclosure names the route this scenario itself proposes, never a pointer at an option the arm may have withheld'
+        $netted.Text | Should -Not -BeLike '*single-plan option above*' -Because 'the unmeasured arm presents no option above, so the sentence cannot point at one'
         $netted.Text | Should -BeLike '*so the two are alternatives rather than additions.*'
         $netted.Text | Should -Not -BeLike '*so no additional savings are booked here*' -Because 'the claim note already owns the cause of this zero'
         $netted.Text | Should -Not -Match 'Potential savings:'
@@ -672,7 +678,7 @@ Describe 'Issue 274 real 120 to 130 target equivalence' {
             param([string]$Text, [string]$Needle)
             $hits = @([regex]::Split($Text, '(?<=[.!?])\s+(?=[A-Z0-9])') | Where-Object { $_ -like "*$Needle*" })
             $hits.Count | Should -Be 1 -Because "exactly one sentence carries '$Needle'"
-            return ($hits[0] -replace '[0-9][0-9.,  ]*', 'N')
+            return ($hits[0] -replace '[0-9][0-9.,\u00A0\u202F]*', 'N')
         }
 
         $plan1 = Get-AecRec $script:aec130 (New-AecCtx -Skus @('EXCHANGEENTERPRISE','EXCHANGEARCHIVE_ADDON') -Archive -ArchiveSizeMB ([decimal]100) -Legacy) (New-AecTenant) @{ 'EXO_RIGHTSIZE' = @($prior) }
