@@ -8,6 +8,12 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
+- **Topic tabs in the customer workbook keep their colours.** A per-category tab whose
+  membership changed was rebuilt without the assessment and tier colours the main user sheet
+  carries, so the same finding looked coloured on one tab and plain on another. Both columns
+  are now coloured on rebuilt tabs as well, from the same rule the main sheet uses. Colour
+  only: no figure, tier value or assessment text changes.
+
 - **The customer workbook now colours the Assessment Tier column.** Each row's tier cell is
   shaded by what the finding asks for: tier 1 removal, tier 2 right-sizing, tier 3 compliance.
   Rows with no finding get no tier colour at all, so colour always means there is something

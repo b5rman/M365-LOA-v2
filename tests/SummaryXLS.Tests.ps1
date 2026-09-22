@@ -906,3 +906,128 @@ $rec.Tier = $t'
         $extra | Should -BeNullOrEmpty -Because 'a key for a tier nothing emits is dead weight and hides a rename'
     }
 }
+
+Describe 'M365-SummaryXLS.ps1 -- a rebuilt category tab keeps its fills' -Skip:(-not $script:hasImportExcel) {
+    # Pass 2 rebuilds a category tab by deleting it and re-exporting the rows, and Export-Excel
+    # writes fresh cells: every rebuilt topic tab used to ship with an uncoloured category cell,
+    # and an uncoloured tier cell once that column was coloured too, while User Report showed
+    # both. The fixture forces a rebuild (the seeded tab's row count differs from the recomputed
+    # membership) and then reads the fills back out of the produced file, because a fill that is
+    # re-applied to the wrong sheet, or dropped by the save, is invisible to a source assertion.
+    BeforeAll {
+        $script:rbFolder = Join-Path $TestDrive 'sxls-rebuild'
+        New-Item -ItemType Directory -Path $script:rbFolder -Force | Out-Null
+        $rbSrc = Join-Path $script:rbFolder 'M365_LicenseOptimization_20990101_000000.xlsx'
+        $rbRows = @(
+            [PSCustomObject]@{
+                'User Principal Name' = 'rb1@c.com'; 'Display Name' = 'Direct Member'
+                'Assessment Category' = 'Compliance Gap'; 'All Tags' = 'RISK_CA_COMPLIANCE'
+                'Assessment Tier' = 3; 'Assigned Licenses' = 'SPE_E3'
+                'Annual License Cost (EUR)' = 96
+            }
+            [PSCustomObject]@{
+                'User Principal Name' = 'rb2@c.com'; 'Display Name' = 'Demoted Member'
+                'Assessment Category' = 'Security Gap'; 'All Tags' = 'SECURITY_GAP; RISK_CA_COMPLIANCE'
+                'Assessment Tier' = 3; 'Assigned Licenses' = 'SPE_E3'
+                'Annual License Cost (EUR)' = 96
+            }
+            [PSCustomObject]@{
+                'User Principal Name' = 'rb3@c.com'; 'Display Name' = 'Dormant Seat'
+                'Assessment Category' = 'Dormant'; 'All Tags' = 'DORMANT'
+                'Assessment Tier' = 1; 'Assigned Licenses' = 'SPE_E3'
+                'Annual License Cost (EUR)' = 400
+            }
+            [PSCustomObject]@{
+                'User Principal Name' = 'rb4@c.com'; 'Display Name' = 'Clean Seat'
+                'Assessment Category' = 'OK'; 'All Tags' = ''
+                'Assessment Tier' = $null; 'Assigned Licenses' = 'SPE_E3'
+                'Annual License Cost (EUR)' = 400
+            }
+        )
+        $rbRows | Export-Excel -Path $rbSrc -WorksheetName 'User Report'
+        # Seeded with ONE row while the recomputed membership is two (the Security-Gap-primary
+        # row joins by tag), so the count differs and Pass 2 rebuilds this tab.
+        @($rbRows[0]) | Export-Excel -Path $rbSrc -WorksheetName 'Compliance Gap'
+        & $script:scriptPath -OutputFolder $script:rbFolder *> $null
+        $script:rbOut = (Get-ChildItem $script:rbFolder -Filter 'M365_LicenseAssessment_*.xlsx' | Select-Object -First 1).FullName
+
+        function script:Get-SheetFills {
+            param([string]$Sheet)
+            $pkg = Open-ExcelPackage -Path $script:rbOut
+            try {
+                $ws = $pkg.Workbook.Worksheets[$Sheet]
+                if (-not $ws) { throw "fixture broken: no sheet '$Sheet'" }
+                $catCol = -1; $tierCol = -1
+                for ($c = 1; $c -le $ws.Dimension.End.Column; $c++) {
+                    $h = $ws.Cells[1, $c].Text
+                    if ($h -eq 'Assessment Category') { $catCol = $c }
+                    if ($h -eq 'Assessment Tier')     { $tierCol = $c }
+                }
+                if ($catCol -lt 1 -or $tierCol -lt 1) { throw "fixture broken: cat $catCol, tier $tierCol on '$Sheet'" }
+                $out = [System.Collections.Generic.List[object]]::new()
+                for ($r = 2; $r -le $ws.Dimension.End.Row; $r++) {
+                    $catFill  = $ws.Cells[$r, $catCol].Style.Fill
+                    $tierFill = $ws.Cells[$r, $tierCol].Style.Fill
+                    $out.Add([PSCustomObject]@{
+                        Category     = $ws.Cells[$r, $catCol].Text
+                        Tier         = $ws.Cells[$r, $tierCol].Text
+                        CategoryFill = [string]$catFill.PatternType
+                        TierFill     = [string]$tierFill.PatternType
+                        CategoryRgb  = if ($catFill.PatternType -eq [OfficeOpenXml.Style.ExcelFillStyle]::Solid) { [string]$catFill.BackgroundColor.Rgb } else { $null }
+                        TierRgb      = if ($tierFill.PatternType -eq [OfficeOpenXml.Style.ExcelFillStyle]::Solid) { [string]$tierFill.BackgroundColor.Rgb } else { $null }
+                    })
+                }
+                return $out
+            } finally { Close-ExcelPackage $pkg -NoSave }
+        }
+    }
+
+    It 'Rebuilds the tab (non-vacuity: the guard is pointless if no rebuild happened)' {
+        $rows = @(Get-SheetFills -Sheet 'Compliance Gap')
+        $rows.Count | Should -Be 2 -Because 'the seeded tab held 1 row and the recomputed membership is 2, which is what triggers the rebuild'
+    }
+
+    It 'Keeps the category fill on a rebuilt row whose category has one' {
+        $row = @(Get-SheetFills -Sheet 'Compliance Gap') | Where-Object { $_.Category -eq 'Compliance Gap' } | Select-Object -First 1
+        $row | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the rebuilt tab really holds this row'
+        $row.CategoryFill | Should -BeExactly 'Solid' -Because 'Compliance Gap is in the colour map and must stay filled after the rebuild'
+        $row.CategoryRgb | Should -Not -BeNullOrEmpty
+    }
+
+    It 'Still leaves an uncoloured category uncoloured after the rebuild' {
+        # 'Security Gap' is one of the categories with no entry in the map (the shrink-only
+        # ratchet above lists it). The rebuild must re-apply what Pass 1 would have painted --
+        # not invent a colour for a category that deliberately has none.
+        $row = @(Get-SheetFills -Sheet 'Compliance Gap') | Where-Object { $_.Category -eq 'Security Gap' } | Select-Object -First 1
+        $row | Should -Not -BeNullOrEmpty -Because 'this row joins the tab by tag, which is what puts an uncoloured category on it'
+        $row.CategoryFill | Should -BeExactly 'None'
+        $row.TierFill | Should -BeExactly 'Solid' -Because 'its tier is still 3, and the tier column is coloured independently of the category'
+    }
+
+    It 'Keeps the tier fill on every rebuilt row' {
+        foreach ($row in @(Get-SheetFills -Sheet 'Compliance Gap')) {
+            $row.Tier | Should -Not -BeNullOrEmpty -Because 'non-vacuity: these fixture rows really carry a tier'
+            $row.TierFill | Should -BeExactly 'Solid' -Because "tier $($row.Tier) must stay filled after the rebuild"
+        }
+    }
+
+    It 'Fills a renamed category, so the fill runs after the rename not before' {
+        # 'OK' becomes 'No Findings', which has its own colour. Pass 1 renames every row first
+        # and paints afterwards; painting first would look up the pre-rename value, find no
+        # entry, and leave these rows blank. Splitting the rename loop from the fill pass is
+        # what made that order something a future edit could get wrong, so it is pinned here.
+        $row = @(Get-SheetFills -Sheet 'User Report') | Where-Object { $_.Category -eq 'No Findings' } | Select-Object -First 1
+        $row | Should -Not -BeNullOrEmpty -Because "the fixture's 'OK' row must have been renamed"
+        $row.CategoryFill | Should -BeExactly 'Solid' -Because 'the renamed value is in the colour map'
+        $row.CategoryRgb | Should -BeLike '*DCF5DC' -Because 'No Findings is the light green fill'
+    }
+
+    It 'Gives a rebuilt row the same fills the same row has on User Report' {
+        $rebuilt = @(Get-SheetFills -Sheet 'Compliance Gap') | Where-Object { $_.Category -eq 'Compliance Gap' } | Select-Object -First 1
+        $master  = @(Get-SheetFills -Sheet 'User Report')     | Where-Object { $_.Category -eq 'Compliance Gap' } | Select-Object -First 1
+        $rebuilt | Should -Not -BeNullOrEmpty
+        $master  | Should -Not -BeNullOrEmpty
+        $rebuilt.CategoryRgb | Should -BeExactly $master.CategoryRgb -Because 'the same finding must not read as two colours on two tabs'
+        $rebuilt.TierRgb     | Should -BeExactly $master.TierRgb
+    }
+}
