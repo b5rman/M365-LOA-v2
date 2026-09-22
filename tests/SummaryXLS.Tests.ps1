@@ -1027,6 +1027,10 @@ Describe 'M365-SummaryXLS.ps1 -- a rebuilt category tab keeps its fills' -Skip:(
         $master  = @(Get-SheetFills -Sheet 'User Report')     | Where-Object { $_.Category -eq 'Compliance Gap' } | Select-Object -First 1
         $rebuilt | Should -Not -BeNullOrEmpty
         $master  | Should -Not -BeNullOrEmpty
+        # Both sides must actually be filled before comparing: two nulls are equal, so a bare
+        # equality would pass on a workbook where NEITHER sheet got a colour (panel, round 1).
+        $rebuilt.CategoryRgb | Should -Not -BeNullOrEmpty -Because 'an unfilled pair would compare equal'
+        $rebuilt.TierRgb     | Should -Not -BeNullOrEmpty
         $rebuilt.CategoryRgb | Should -BeExactly $master.CategoryRgb -Because 'the same finding must not read as two colours on two tabs'
         $rebuilt.TierRgb     | Should -BeExactly $master.TierRgb
     }

@@ -381,7 +381,7 @@ foreach ($ws in $pkg.Workbook.Worksheets) {
     $lastRow = $ws.Dimension.End.Row
     $lastCol = $ws.Dimension.End.Column
 
-    $catCol = -1; $confCol = -1; $tierCol = -1
+    $catCol = -1; $confCol = -1
     for ($c = 1; $c -le $lastCol; $c++) {
         $headerVal = $ws.Cells[1, $c].Text
         if ($headerRenames.ContainsKey($headerVal)) {
@@ -394,13 +394,8 @@ foreach ($ws in $pkg.Workbook.Worksheets) {
         if ($headerVal -eq 'Recommendation Confidence' -or $headerVal -eq 'Assessment Confidence') {
             $confCol = $c
         }
-        # Dual name for the same reason as the two above: a pre-rename workbook still says
-        # 'Recommendation Tier'. The Executive Summary's bare 'Tier' column is a different
-        # thing (it holds 'Overview'/'Sub' as well as numbers) and is deliberately not matched
-        # here; that tab is removed further down anyway.
-        if ($headerVal -eq 'Recommendation Tier' -or $headerVal -eq 'Assessment Tier') {
-            $tierCol = $c
-        }
+        # No tier column is located here: the fills are Set-LoaAssessmentFills's job now, and it
+        # does its own header scan. Only the rename and the confidence backfill are left.
     }
 
     # Renames first, fills after: the category fill is keyed on the RENAMED value ('OK' becomes
