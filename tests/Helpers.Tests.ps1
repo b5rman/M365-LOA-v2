@@ -6904,6 +6904,111 @@ Describe 'Get-PriorClaimedSkus (BF-101) -- which SKUs on this seat are already s
         $claimed[1] | Should -Be 'SPE_E3'
     }
 
+    # ------------------------------------------------------------------
+    # THE ORDER IS A CONTRACT (2026-09-22). $PriorResults is a
+    # Dictionary[string, List[Recommendation]] and .NET randomises string hashing PER
+    # PROCESS, so the old `foreach ($tag in $PriorResults.Keys)` read the priors in a
+    # different order in every run. Three callers render this order into customer-facing
+    # card text (130's $lsaClaimNames130, 125's $guestClaimedNames, 185's $names185), so
+    # the same seat printed its two claimed licences in a different order run to run --
+    # and tools/Invoke-SeatSweep.ps1, which SHA256s that text, reported 20 / 0 / 20
+    # differing seats on three consecutive sweeps of an IDENTICAL tree.
+    #
+    # WHY THESE FIXTURES ARE [ordered], AND WHY THAT IS THE WHOLE POINT. The flake is
+    # per-process: a plain @{} fixture enumerates in ONE fixed order inside a single test
+    # run, so a test built on one would pass under the bug in some processes and fail in
+    # others -- exactly the non-reproducibility being fixed. An [ordered] bag enumerates
+    # in INSERTION order, deterministically, so these fixtures can be built with their
+    # keys in a DELIBERATELY WRONG order. Reverting the helper to key-order iteration then
+    # fails them in every process, not in half of them.
+    # ------------------------------------------------------------------
+
+    It 'Orders the claims by the claiming rec Priority, not by the order the bag hands over its keys' {
+        # The two tags are inserted in REVERSE priority order, so key order and the
+        # required answer are opposites: a helper that reads keys returns MCOPSTN2 first.
+        # These are the real SKUs from the seat that exposed the flake -- a card naming
+        # Teams Phone Standard and Skype for Business PSTN calling.
+        $prior = [ordered]@{
+            AUDIO_CONF_SHELFWARE = @([PSCustomObject]@{ Priority = 250; Savings = 100; Metadata = @{ FlaggedSkus = [string[]]@('MCOPSTN2') } })
+            TEAMS_PHONE          = @([PSCustomObject]@{ Priority = 105; Savings = 100; Metadata = @{ FlaggedSkus = [string[]]@('MCOEV') } })
+        }
+        (@($prior.Keys) -join ',') | Should -BeExactly 'AUDIO_CONF_SHELFWARE,TEAMS_PHONE' -Because 'vacuity guard: the fixture is only adversarial while its key order is the wrong answer'
+        $claimed = Get-PriorClaimedSkus -PriorResults $prior
+        ($claimed -join ',') | Should -BeExactly 'MCOEV,MCOPSTN2' -Because 'priority 105 fired before priority 250, so its claim is named first'
+    }
+
+    It 'The same claims in ANY key order give one identical answer (all 6 permutations)' {
+        # The property the seat sweep needs: the result is a function of the priors, not of
+        # the container that carries them. Three tags -> six permutations; under key-order
+        # iteration five of the six return something else, so this cannot pass vacuously.
+        $recs = @{
+            LOW  = [PSCustomObject]@{ Priority = 10;  Savings = 50; Metadata = @{ FlaggedSkus = [string[]]@('SPE_E3') } }
+            MID  = [PSCustomObject]@{ Priority = 120; Savings = 50; Metadata = @{ FlaggedSkus = [string[]]@('VISIOCLIENT') } }
+            HIGH = [PSCustomObject]@{ Priority = 260; Savings = 50; Metadata = @{ FlaggedSkus = [string[]]@('PROJECTPROFESSIONAL') } }
+        }
+        $permutations = @(
+            @('LOW', 'MID', 'HIGH'), @('LOW', 'HIGH', 'MID'), @('MID', 'LOW', 'HIGH'),
+            @('MID', 'HIGH', 'LOW'), @('HIGH', 'LOW', 'MID'), @('HIGH', 'MID', 'LOW')
+        )
+        $answers = foreach ($order in $permutations) {
+            $bag = [ordered]@{}
+            foreach ($k in $order) { $bag[$k] = @($recs[$k]) }
+            (Get-PriorClaimedSkus -PriorResults $bag) -join ','
+        }
+        @($answers) | Should -HaveCount 6 -Because 'vacuity guard: every permutation must actually have been evaluated'
+        (@($answers) | Select-Object -Unique) | Should -HaveCount 1 -Because 'key order must not reach the answer at all'
+        @($answers)[0] | Should -BeExactly 'SPE_E3,VISIOCLIENT,PROJECTPROFESSIONAL' -Because 'ascending Priority is the pinned order'
+    }
+
+    It 'Priority ties fall back to the tag ORDINALLY, then to the rec position in its tag' {
+        # Two scenarios may share a priority number, and a tag may hold more than one
+        # savings-bearing rec. Both fallbacks are pinned so the sort key stays unique per
+        # entry -- which is what makes the sort's own stability irrelevant.
+        $prior = [ordered]@{
+            ZZ_LATER  = @([PSCustomObject]@{ Priority = 80; Savings = 5; Metadata = @{ FlaggedSkus = [string[]]@('Z_ONE') } })
+            AA_EARLIER = @(
+                [PSCustomObject]@{ Priority = 80; Savings = 5; Metadata = @{ FlaggedSkus = [string[]]@('A_FIRST') } },
+                [PSCustomObject]@{ Priority = 80; Savings = 5; Metadata = @{ FlaggedSkus = [string[]]@('A_SECOND') } }
+            )
+        }
+        $claimed = Get-PriorClaimedSkus -PriorResults $prior
+        ($claimed -join ',') | Should -BeExactly 'A_FIRST,A_SECOND,Z_ONE'
+    }
+
+    It 'The position tiebreak survives the sort going unstable past 16 entries' {
+        # THE TEST ABOVE CANNOT PIN THE POSITION FALLBACK, and that was measured, not
+        # assumed: a mutant replacing `return $a.Position.CompareTo($b.Position)` with
+        # `return 0` passed all 886 tests. List[T].Sort is introsort, which delegates to
+        # INSERTION SORT at 16 elements or fewer, and insertion sort is stable -- so with
+        # three entries a dead tiebreak is indistinguishable from a live one.
+        #
+        # Past that threshold the sort is no longer stable, so a dead tiebreak reorders
+        # equal-priority claims arbitrarily. Twenty entries under ONE tag at ONE priority
+        # leaves position as the only thing separating them, which is exactly the contract
+        # the .OUTPUTS block promises and exactly what the cards render. The numbering is
+        # zero-padded so the expected order is the same under an ordinal compare as under a
+        # numeric one -- otherwise a mutant sorting by SKU name would pass this by accident.
+        $recs = foreach ($i in 1..20) {
+            [PSCustomObject]@{ Priority = 55; Savings = 5; Metadata = @{ FlaggedSkus = [string[]]@("SKU_$($i.ToString('00'))") } }
+        }
+        $prior = [ordered]@{ ONE_TAG = @($recs) }
+        @($recs) | Should -HaveCount 20 -Because 'vacuity guard: 16 or fewer would sort stably and prove nothing'
+        $expected = (1..20 | ForEach-Object { "SKU_$($_.ToString('00'))" }) -join ','
+        ((Get-PriorClaimedSkus -PriorResults $prior) -join ',') | Should -BeExactly $expected
+    }
+
+    It 'A rec carrying no Priority at all is ordered, not dropped' {
+        # Every stub in this file is a PSCustomObject without the property, and a scenario
+        # test may hand over the same shape. Reading it must neither throw nor lose the
+        # claim: it reads 0 and lands in the tag-then-position fallback above.
+        $prior = [ordered]@{
+            ZULU  = @((New-ClaimRec -Savings 10 -FlaggedSkus @('Z1')))
+            ALPHA = @((New-ClaimRec -Savings 10 -FlaggedSkus @('A1')))
+        }
+        $claimed = Get-PriorClaimedSkus -PriorResults $prior
+        ($claimed -join ',') | Should -BeExactly 'A1,Z1'
+    }
+
     It 'A single claimed SKU survives as an array, not an unwrapped string' {
         # The leading-comma return contract: a caller doing `| Where-Object { $_ -in ... }`
         # must not be handed a bare string that iterates as one item by accident.

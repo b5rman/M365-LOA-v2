@@ -41256,9 +41256,10 @@ Describe '130 nets every earlier claim on its whole-stack figure, not only 120' 
                          -Context $Ctx -TenantContext $script:n130Tenant)
         }
         function script:New-N130Prior {
-            param([string]$Tag, [decimal]$Savings, [string[]]$Flagged)
+            param([string]$Tag, [decimal]$Savings, [string[]]$Flagged, [int]$Priority = 0)
             $r = [Recommendation]::new()
             $r.Tag = $Tag; $r.Text = 'stub'; $r.Tier = 2; $r.Confidence = 'High'; $r.Savings = $Savings
+            $r.Priority = $Priority
             $r.Metadata = @{ FlaggedSkus = [string[]]$Flagged }
             return $r
         }
@@ -41338,6 +41339,49 @@ Describe '130 nets every earlier claim on its whole-stack figure, not only 120' 
         $r = & $script:n130S130.Evaluate $ctx $prior $script:n130Tenant
         $gross = [math]::Round(($ctx.MonthlyCost - $script:n130P2) * 12, 2)
         $r.Savings | Should -Be ($gross - [math]::Round($script:n130Eoa * 12, 2)) -Because 'a prior can book a delta against another baseline; a list price is a fact'
+    }
+
+    It 'TWO CLAIMED LICENCES ARE NAMED IN ONE FIXED ORDER, run to run' {
+        # THE CUSTOMER-VISIBLE HALF of the 2026-09-22 determinism fix. Get-PriorClaimedSkus
+        # used to read its priors off hashtable KEY order, and .NET randomises string hashing
+        # per process -- so this exact seat rendered its two claimed licences in a different
+        # order in every run, and tools/Invoke-SeatSweep.ps1 (which SHA256s the card text)
+        # reported 20 / 0 / 20 differing seats on three sweeps of an IDENTICAL tree.
+        #
+        # THE TWO TAGS ARE CHOSEN SO PRIORITY AND ALPHABET DISAGREE: ARCHIVE_WASTE sorts
+        # before DUPLICATE ordinally, but 070 fires before 210, so an alphabetical order
+        # imposed at the point of display would name them the other way round and fail here.
+        $ctx = New-N130Ctx -Skus @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON', 'AAD_PREMIUM') -Hold
+        # A PLAIN @{} ON PURPOSE, and the ordering cannot be steered from here at all.
+        # An [ordered] fixture was tried and is wrong twice over: OrderedDictionary has no
+        # ContainsKey, so 130:32 throws before it reaches any of this; and even if it did
+        # not, 130 copies the priors into a plain @{} of its own (130:151-153) before
+        # calling the helper, so whatever container this test passes is re-hashed on the
+        # way in. That re-copy is exactly why the fix had to live INSIDE the helper rather
+        # than at any caller, and it is why this test cannot be made adversarial by
+        # construction: under the old code it failed in roughly half of all processes.
+        # The deterministic adversarial coverage is in Helpers.Tests.ps1, whose [ordered]
+        # fixtures reach the helper directly and fail a key-order mutant in EVERY process.
+        # What this test owns is the other half: that 130 renders the helper's order into
+        # the customer-facing sentence, byte for byte, instead of re-sorting it itself.
+        $prior = @{
+            'DUPLICATE'     = @(New-N130Prior -Tag 'DUPLICATE'     -Priority 70  -Savings 50 -Flagged @('AAD_PREMIUM'))
+            'ARCHIVE_WASTE' = @(New-N130Prior -Tag 'ARCHIVE_WASTE' -Priority 210 -Savings 50 -Flagged @('EXCHANGEARCHIVE_ADDON'))
+        }
+        $r = & $script:n130S130.Evaluate $ctx $prior $script:n130Tenant
+
+        $firstName  = Resolve-SkuFriendlyName 'AAD_PREMIUM'
+        $secondName = Resolve-SkuFriendlyName 'EXCHANGEARCHIVE_ADDON'
+        $firstName | Should -Not -BeExactly $secondName -Because 'vacuity guard: an order assertion over two identical names proves nothing'
+        $claimedAnnual = [math]::Round(((Get-SkuMonthlyPrice 'AAD_PREMIUM') + $script:n130Eoa) * 12, 2)
+        $claimedAnnual | Should -BeGreaterThan 0 -Because 'vacuity guard: an unpriced claim renders no sentence at all'
+
+        # The whole sentence, byte for byte -- the amount, BOTH names, the order between them
+        # and the ending. The hold keeps Plan 2, so the two claims are exactly the difference
+        # and the card takes its "covers the whole difference" fork.
+        $expected = " The $([char]0x20AC)$($claimedAnnual.ToString('N2'))/yr for $firstName; $secondName is already put forward by a separate assessment and covers the whole difference, so no savings are counted here."
+        $r.Text | Should -Match ([regex]::Escape($expected))
+        $r.Savings | Should -Be 0 -Because 'both claims are netted out, and the card still has to be shown'
     }
 
     It 'A CLAIM ON A LICENCE THIS SEAT DOES NOT HOLD CHANGES NOTHING' {
