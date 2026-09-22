@@ -488,6 +488,16 @@ Current: **v0.9.226** -- latest change below; the full history (231 entries) is 
 
 ### Unreleased
 
+- A legacy-protocol card that books nothing now gives one reason for it, and still names the
+  other assessment. Where a separate Exchange right-sizing assessment keeps the Exchange Online
+  Archiving add-on beside Exchange Plan 1, the card used to give two unrelated causes for one nil
+  figure, several bullets apart. It now states the cause its own evidence establishes and adds
+  one plain sentence naming what the other assessment proposes, so the two are not read as
+  additions. Wording only: rendering all 43,260 grid seats on both versions produced 105,980
+  identical assessments. Gated on 8,107 tests across 50 files (0 failed, 2 skipped -- the opt-in
+  Word refresh path (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant) on
+  PowerShell 7.6.4.
+
 - Topic tabs in the customer workbook keep their colours. A per-category tab whose membership
   changed was rebuilt without the assessment and tier colours the main user sheet carries;
   both columns are now coloured there too, from the same rule. Colour only: no figure, tier

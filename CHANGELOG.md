@@ -8,6 +8,23 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
+- **A legacy-protocol card that books nothing now gives one reason for it, and still names the
+  other assessment.** On an account where a separate Exchange right-sizing assessment keeps the
+  Exchange Online Archiving add-on beside Exchange Plan 1, the legacy-protocol card books
+  nothing. It used to give two unrelated causes for that nil figure several bullets apart -- for
+  example an archive size that could not be measured, and the differing archive target -- so a
+  reader met two disconnected explanations for one number. The card now states the cause its own
+  evidence establishes, and adds one plain sentence naming what the other assessment proposes and
+  warning that the two are alternatives rather than additions. A card whose figure is fully taken
+  by another assessment's claim gets that sentence too: before, it could be marked for review
+  with nothing on the card explaining why. The mirror case, an account whose measured archive
+  sits at the 50 GB gate, stated one cause twice; its first sentence now says only that nothing
+  is booked and leaves the reason to the sentence that names the add-on. Wording only: rendering
+  every seat in the 43,260-seat grid on both versions produced 105,980 identical assessments --
+  no savings, tier, confidence or wording change anywhere. Gated on 8,107 tests across 50 files
+  (0 failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the symbolic-link
+  probe this host cannot grant) on PowerShell 7.6.4.
+
 - **Topic tabs in the customer workbook keep their colours.** A per-category tab whose
   membership changed was rebuilt without the assessment and tier colours the main user sheet
   carries, so the same finding looked coloured on one tab and plain on another. Both columns
