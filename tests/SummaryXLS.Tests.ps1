@@ -983,9 +983,11 @@ Describe 'M365-SummaryXLS.ps1 -- a rebuilt category tab keeps its fills' -Skip:(
     }
 
     It 'Produces the customer-facing assessment copy' {
-        # First, so a script that failed or wrote nothing reports THAT here instead of every
-        # later It throwing 'cannot bind argument to parameter Path because it is null' out of
-        # Open-ExcelPackage. Same guard the sibling tier-fill Describe opens with.
+        # First, so a script that failed or wrote nothing fails HERE by name. Pester still runs
+        # the later Its and they still throw 'cannot bind argument to parameter Path because it
+        # is null' out of Open-ExcelPackage -- this adds a named failure that says what went
+        # wrong, it does not suppress the cascade. Same guard the sibling tier-fill Describe
+        # opens with.
         $script:rbOut | Should -Not -BeNullOrEmpty -Because 'the post-processor must have produced a workbook for anything below to mean anything'
     }
 
