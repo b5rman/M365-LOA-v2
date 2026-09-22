@@ -27,10 +27,54 @@
 # two can never drift): the EXO roles live in a single top-level $exoRoles array that
 # both STEP 9 (the grant loop) and STEP 11 (App-Registration-Details.txt) iterate; the
 # retention role is granted by its own S&C step with its own three-state outcome.
+#
+# The Describes from 'STEP 7 service principal back-assignment' onwards are BEHAVIOURAL: they
+# take the real blocks out of the script (by AST, or by a unique anchor) and run them against
+# stubbed cmdlets, and the setup-log Describe runs the WHOLE script in a child process with
+# every external command stubbed. A Graph or Exchange cmdlet reports a failure as a
+# NON-terminating error, so the stubs Write-Error rather than throw: a caller's try only sees it
+# when the call passes -ErrorAction Stop, which is exactly what a deleted flag must break.
 
 BeforeAll {
     $script:setupScriptPath = Join-Path $PSScriptRoot '..\App registration\LOA-App-Registration-Setup.ps1'
     $script:setupSource = Get-Content -Path $script:setupScriptPath -Raw
+
+    # ParseFile still returns an AST for a file with a syntax error, so the error list is
+    # checked rather than discarded: every AST lookup below would otherwise run on a broken file.
+    $setupParseErrors = $null
+    $script:setupAst = [System.Management.Automation.Language.Parser]::ParseFile(
+        (Resolve-Path -LiteralPath $script:setupScriptPath).Path, [ref]$null, [ref]$setupParseErrors)
+    if ($setupParseErrors.Count -gt 0) {
+        throw "LOA-App-Registration-Setup.ps1 does not parse: $($setupParseErrors[0].Message) (line $($setupParseErrors[0].Extent.StartLineNumber))"
+    }
+
+    # The text of the script's TOP-LEVEL assignments to the named variables, in script order.
+    # Throws when one is missing, so a renamed variable fails loudly instead of running nothing.
+    function Get-SetupAssignmentText {
+        param([string[]]$Name)
+        $found = @($script:setupAst.EndBlock.Statements | Where-Object {
+            $_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $_.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
+            $Name -contains $_.Left.VariablePath.UserPath
+        })
+        foreach ($wanted in $Name) {
+            if (-not ($found | Where-Object { $_.Left.VariablePath.UserPath -eq $wanted })) {
+                throw "No top-level assignment to `$$wanted in LOA-App-Registration-Setup.ps1 -- test needs updating"
+            }
+        }
+        return (($found | ForEach-Object { $_.Extent.Text }) -join "`n")
+    }
+
+    # The single match of an extraction anchor. Two matches would mean the test could be running
+    # a different block than the one it names, so that fails as loudly as none.
+    function Get-SetupUniqueMatch {
+        param([string]$Pattern, [string]$What)
+        $hits = [regex]::Matches($script:setupSource, $Pattern)
+        if ($hits.Count -ne 1) {
+            throw "Expected exactly one $What in LOA-App-Registration-Setup.ps1, found $($hits.Count) -- test needs updating"
+        }
+        return $hits[0]
+    }
 }
 
 Describe 'App-Registration setup: EXO role grant (unchanged two-role path)' {
@@ -526,5 +570,766 @@ Describe 'App-Registration setup: retention collection needs no code change (cha
     It 'RetentionPoliciesLoaded flips false ONLY inside the catch block' {
         # There is exactly one assignment to $false, and it sits after a Get-RetentionCompliancePolicy catch.
         ([regex]::Matches($script:compSource, '\$retentionPoliciesLoaded\s*=\s*\$false')).Count | Should -Be 1
+    }
+}
+
+Describe 'App-Registration setup: STEP 7 service principal back-assignment (behavioural)' {
+    BeforeAll {
+        # The ACTUAL STEP 7 block, from its first lookup down to (not including) the line that
+        # prints the object id -- that print is the first reader of $servicePrincipal.
+        $script:step7Block = (Get-SetupUniqueMatch -What 'STEP 7 service-principal block' -Pattern (
+            '(?s)\$servicePrincipal = Get-MgServicePrincipal -Filter "appId eq ''\$\(\$app\.AppId\)''" -ErrorAction SilentlyContinue' +
+            '.*?(?=\r?\n\s*Write-Host "\s+Service Principal Object ID:)')).Value
+
+        # Runs the block against stubbed Graph cmdlets. $LookupResults is consumed one entry per
+        # Get-MgServicePrincipal call ("absent at first, present once replicated");
+        # $ProbeFailures makes that many readiness probes fail before one succeeds.
+        function Invoke-Step7Block {
+            param([object[]]$LookupResults, [object]$NewSpResult, [int]$ProbeFailures = 0)
+            $harness = {
+                param($BlockText, $Lookups, $NewSp, $FailProbes)
+                $ErrorActionPreference = 'Continue'   # the script sets none, so PowerShell's default applies
+                # A hashtable, not plain counters: the stubs run in child scopes.
+                $callState = @{ LookupIndex = -1; Probes = 0; Details = 0 }
+                function Get-MgServicePrincipal {
+                    # Plain parameters, not [CmdletBinding()]: the call passes -ErrorAction
+                    # SilentlyContinue, which on an advanced function would also swallow the
+                    # overrun throw below.
+                    param([string]$Filter, [string]$ErrorAction, [string]$Select)
+                    $callState.LookupIndex++
+                    if ($callState.LookupIndex -ge $Lookups.Count) {
+                        throw ("STEP 7 called Get-MgServicePrincipal $($callState.LookupIndex + 1) times but only " +
+                               "$($Lookups.Count) result(s) were supplied -- test needs updating")
+                    }
+                    return $Lookups[$callState.LookupIndex]
+                }
+                # A failed creation returns nothing under 'Continue' -- the state under test.
+                function New-MgServicePrincipal { param([string]$AppId) return $NewSp }
+                function Get-MgServicePrincipalAppRoleAssignment {
+                    [CmdletBinding()]
+                    param([string]$ServicePrincipalId, [switch]$All)
+                    $callState.Probes++
+                    if ($callState.Probes -le $FailProbes) {
+                        # Non-terminating, as Graph reports it: STEP 7's catch only sees it
+                        # because the probe passes -ErrorAction Stop.
+                        Write-Error -Message 'Resource does not exist or one of its queried reference-property objects are not present.'
+                        return
+                    }
+                    return @()
+                }
+                function Write-Host { }
+                function Start-Sleep { param([int]$Seconds) }
+                function Write-ErrorDetail { param($ErrorRecord) if ($ErrorRecord) { $callState.Details++ } }
+
+                $app = [pscustomobject]@{ AppId = '11111111-2222-3333-4444-555555555555' }
+                . ([scriptblock]::Create($BlockText)) 2>$null
+
+                return [pscustomobject]@{
+                    ServicePrincipal = $servicePrincipal
+                    SpReady          = $spReady
+                    Probes           = $callState.Probes
+                    Details          = $callState.Details
+                }
+            }
+            return & $harness $script:step7Block $LookupResults $NewSpResult $ProbeFailures
+        }
+
+        $script:replicatedSp = [pscustomobject]@{
+            Id          = '99999999-8888-7777-6666-555555555555'
+            DisplayName = 'M365 License Optimization Audit'
+        }
+        # More lookups than the wait loop can consume, so the timeout tests hold if the wait changes.
+        $script:manyLookups = @($null) + @(1..40 | ForEach-Object { $script:replicatedSp })
+    }
+
+    It 'adopts the principal the wait loop verified when New-MgServicePrincipal returned nothing' {
+        # A failed creation returns $null instead of throwing. The loop then found the principal,
+        # confirmed it and set $spReady -- and threw it away, so consent, Exchange, Purview,
+        # Fabric and Security Reader all ran against a null principal.
+        $result = Invoke-Step7Block -LookupResults @($null, $script:replicatedSp) -NewSpResult $null
+
+        $result.SpReady | Should -BeTrue
+        $result.ServicePrincipal.Id | Should -Be $script:replicatedSp.Id
+    }
+
+    It 'adopts it when the first readiness probe fails and a later one succeeds, without printing the probe error' {
+        $result = Invoke-Step7Block -LookupResults @($null, $script:replicatedSp, $script:replicatedSp) `
+            -NewSpResult $null -ProbeFailures 1
+
+        $result.Probes | Should -Be 2
+        $result.SpReady | Should -BeTrue
+        $result.ServicePrincipal.Id | Should -Be $script:replicatedSp.Id
+        # A probe that failed while the loop was still waiting is not a failure of the step.
+        $result.Details | Should -Be 0
+    }
+
+    It 'never adopts a principal the probe did not confirm, and prints the last probe error once on timeout' {
+        # Pins the adoption INSIDE the try, after the probe, and the probe's -ErrorAction Stop:
+        # hoisting the assignment above the probe, or dropping the flag (the stub's error is then
+        # non-terminating and the try never sees it), adopts a principal that is only visible.
+        $result = Invoke-Step7Block -LookupResults $script:manyLookups -NewSpResult $null -ProbeFailures 999
+
+        $result.Probes | Should -BeGreaterThan 1
+        $result.SpReady | Should -BeFalse
+        $result.ServicePrincipal | Should -BeNullOrEmpty
+        $result.Details | Should -Be 1
+    }
+
+    It 'keeps what New-MgServicePrincipal returned when the loop times out (unchanged path)' {
+        $created = [pscustomobject]@{ Id = '12121212-3434-5656-7878-909090909090' }
+        $result = Invoke-Step7Block -LookupResults $script:manyLookups -NewSpResult $created -ProbeFailures 999
+
+        $result.SpReady | Should -BeFalse
+        $result.ServicePrincipal.Id | Should -Be $created.Id
+    }
+
+    It 'CONTROL: keeps the existing principal when the first lookup finds one (no wait loop)' {
+        $result = Invoke-Step7Block -LookupResults @($script:replicatedSp) -NewSpResult $null
+
+        $result.Probes | Should -Be 0
+        $result.SpReady | Should -BeTrue
+        $result.ServicePrincipal.Id | Should -Be $script:replicatedSp.Id
+    }
+}
+
+Describe 'App-Registration setup: Write-ErrorDetail prints the whole error record (behavioural)' {
+    BeforeAll {
+        $definition = @($script:setupAst.EndBlock.Statements | Where-Object {
+            $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -eq 'Write-ErrorDetail' })
+        if ($definition.Count -ne 1) {
+            throw "Expected one top-level Write-ErrorDetail in LOA-App-Registration-Setup.ps1, found $($definition.Count) -- test needs updating"
+        }
+        $script:writeErrorDetailText = $definition[0].Extent.Text
+
+        function Invoke-WriteErrorDetail {
+            param($Record)
+            $harness = {
+                param($FunctionText, $Rec)
+                $printed = [System.Collections.Generic.List[string]]::new()
+                function Write-Host { param([Parameter(Position = 0)] $Object, $ForegroundColor) $printed.Add([string]$Object) }
+                . ([scriptblock]::Create($FunctionText))
+                Write-ErrorDetail $Rec
+                return ,([string[]]$printed.ToArray())
+            }
+            return (& $harness $script:writeErrorDetailText $Record)
+        }
+    }
+
+    It 'prints the message, type, target, failing command and line, inner exception and script stack' {
+        # Raised the way the setup script meets its failures: by a named command, called with
+        # -ErrorAction Stop, reporting a non-terminating error.
+        function Invoke-FailingCall {
+            [CmdletBinding()]
+            param()
+            $failure = [System.InvalidOperationException]::new('Outer failure', [System.TimeoutException]::new('Inner cause'))
+            Write-Error -Exception $failure -TargetObject 'target-17'
+        }
+        $record = $null
+        try { Invoke-FailingCall -ErrorAction Stop } catch { $record = $_ }
+        $record | Should -Not -BeNullOrEmpty
+
+        $lines = Invoke-WriteErrorDetail -Record $record
+
+        $lines | Should -Contain '    Message: Outer failure'
+        $lines | Should -Contain '    Type:    System.InvalidOperationException'
+        $lines | Should -Contain '    Target:  target-17'
+        $lines | Should -Contain '    Command: Invoke-FailingCall'
+        $lines | Should -Contain '    Inner:   Inner cause'
+        @($lines | Where-Object { $_ -match '^    Line:    [1-9]\d*$' }).Count | Should -Be 1
+        @($lines | Where-Object { $_ -match '^    Stack:   at ' }).Count | Should -BeGreaterThan 0
+    }
+
+    It 'CONTROL: prints nothing when there is no error record' {
+        @(Invoke-WriteErrorDetail -Record $null).Count | Should -Be 0
+    }
+}
+
+Describe 'App-Registration setup: the closing banner reports the recorded grant outcomes (behavioural)' {
+    BeforeAll {
+        # The real configuration, the real STEP 11 details-file renderers and the real SUMMARY
+        # section are run together, so the banner is checked against the file it summarises.
+        $script:outcomeConfigText = Get-SetupAssignmentText -Name @(
+            'appDisplayName', 'graphPermissions', 'graphPermissionDescriptions', 'exoRoles', 'exoRoleDescriptions',
+            'retentionRoleName', 'retentionRoleDescription', 'retentionRoleGroupName', 'fabricGroupName')
+        $script:outcomeRendererText = Get-SetupAssignmentText -Name @(
+            'permissionLines', 'exoRoleLines', 'retentionRoleLabel', 'retentionScHint', 'retentionRoleLine', 'fabricGroupLine')
+        $script:summaryText = (Get-SetupUniqueMatch -What 'SUMMARY section' `
+            -Pattern '(?s)\r?\n# =+\r?\n# SUMMARY\r?\n# =+\r?\n(?<body>.*)\z').Groups['body'].Value
+
+        # Every item Granted unless the case overrides it; a $null override models a permission
+        # with no recorded state at all.
+        function Invoke-SetupOutcomeReport {
+            param([hashtable]$Graph = @{}, [hashtable]$Exo = @{}, $Retention = 'Granted', $Fabric = 'Granted')
+            $harness = {
+                param($ConfigText, $RendererText, $SummaryText, $GraphOverrides, $ExoOverrides, $RetentionState, $FabricState)
+                $ErrorActionPreference = 'Continue'
+                $printed = [System.Collections.Generic.List[string]]::new()
+                $calls = @{ StopSetupLog = 0 }
+                function Write-Host { param([Parameter(Position = 0)] $Object, $ForegroundColor, [switch]$NoNewline) $printed.Add([string]$Object) }
+                function Stop-SetupLog { $calls.StopSetupLog++ }
+
+                . ([scriptblock]::Create($ConfigText))
+                $graphPermGranted = @{}
+                foreach ($graphSeed in $graphPermissions) { $graphPermGranted[$graphSeed] = 'Granted' }
+                foreach ($graphKey in $GraphOverrides.Keys) { $graphPermGranted[$graphKey] = $GraphOverrides[$graphKey] }
+                $exoRoleGranted = @{}
+                foreach ($exoSeed in $exoRoles) { $exoRoleGranted[$exoSeed] = 'Granted' }
+                foreach ($exoKey in $ExoOverrides.Keys) { $exoRoleGranted[$exoKey] = $ExoOverrides[$exoKey] }
+                $retentionRoleGranted = $RetentionState
+                $fabricGroupState     = $FabricState
+                $app              = [pscustomobject]@{ AppId = '11111111-2222-3333-4444-555555555555'; Id = '22222222-3333-4444-5555-666666666666' }
+                $servicePrincipal = [pscustomobject]@{ Id = '99999999-8888-7777-6666-555555555555' }
+                $context          = [pscustomobject]@{ TenantId = '00000000-0000-0000-0000-000000000001' }
+                $certEndDate      = [datetime]'2026-12-22'
+
+                . ([scriptblock]::Create($RendererText))
+                . ([scriptblock]::Create($SummaryText))
+
+                return [pscustomobject]@{
+                    Lines         = [string[]](($printed -join "`n") -split "`n")
+                    GraphLines    = [string[]]($permissionLines -split "`n")
+                    ExoLines      = [string[]]($exoRoleLines -split "`n")
+                    RetentionLine = $retentionRoleLine
+                    FabricLine    = $fabricGroupLine
+                    GraphNames    = [string[]]$graphPermissions
+                    ExoNames      = [string[]]$exoRoles
+                    RetentionName = $retentionRoleName
+                    FabricName    = $fabricGroupName
+                    StopSetupLog  = $calls.StopSetupLog
+                }
+            }
+            return & $harness $script:outcomeConfigText $script:outcomeRendererText $script:summaryText $Graph $Exo $Retention $Fabric
+        }
+
+        function Get-BannerLine {
+            param([string[]]$Lines)
+            $rule = [array]::IndexOf($Lines, '============================================================')
+            if ($rule -lt 0) { throw 'No banner rule printed' }
+            return $Lines[$rule + 1]
+        }
+
+        # The item names listed under an exact section header, as name -> area label.
+        function Get-SectionNames {
+            param([string[]]$Lines, [string]$Header)
+            $names = @{}
+            $start = [array]::IndexOf($Lines, $Header)
+            if ($start -lt 0) { return $names }
+            for ($i = $start + 1; $i -lt $Lines.Count -and $Lines[$i].StartsWith('    - '); $i++) {
+                $label, $list = $Lines[$i].Substring(6) -split ': ', 2
+                foreach ($listed in ($list -split ', ')) { $names[$listed] = $label }
+            }
+            return $names
+        }
+
+        $script:failedHeader     = '  Failed -- action required:'
+        $script:unverifiedHeader = '  Not verified this run -- please confirm:'
+        $script:detailsPointer   = '  See App-Registration-Details.txt for each item.'
+    }
+
+    It 'CONTROL: every item granted prints the unchanged SETUP COMPLETE! banner and no item list' {
+        $r = Invoke-SetupOutcomeReport
+
+        Get-BannerLine $r.Lines | Should -BeExactly '  SETUP COMPLETE!'
+        $r.Lines | Should -Not -Contain $script:failedHeader
+        $r.Lines | Should -Not -Contain $script:unverifiedHeader
+        $r.Lines | Should -Not -Contain $script:detailsPointer
+        $r.StopSetupLog | Should -Be 1 -Because 'the normal end closes the setup log'
+    }
+
+    It 'a Graph permission recorded as Failed turns the banner into WITH WARNINGS and names only that permission' {
+        $r = Invoke-SetupOutcomeReport -Graph @{ 'Reports.Read.All' = 'Failed' }
+
+        Get-BannerLine $r.Lines | Should -BeExactly '  SETUP COMPLETE -- WITH WARNINGS, action required'
+        $failed = Get-SectionNames $r.Lines $script:failedHeader
+        @($failed.Keys) | Should -Be @('Reports.Read.All')
+        $failed['Reports.Read.All'] | Should -BeExactly 'Microsoft Graph permissions'
+        (Get-SectionNames $r.Lines $script:unverifiedHeader).Count | Should -Be 0
+        $r.Lines | Should -Contain $script:detailsPointer
+        $r.StopSetupLog | Should -Be 1
+    }
+
+    It 'items that are only Unverified get the softer PLEASE CONFIRM banner, never worded as a failure' {
+        # A declined Exchange step leaves both roles Unverified: their state was never observed.
+        $r = Invoke-SetupOutcomeReport -Exo @{ 'View-Only Configuration' = 'Unverified'; 'View-Only Recipients' = 'Unverified' }
+
+        Get-BannerLine $r.Lines | Should -BeExactly '  SETUP COMPLETE -- PLEASE CONFIRM'
+        $unverified = Get-SectionNames $r.Lines $script:unverifiedHeader
+        @($unverified.Keys | Sort-Object) | Should -Be @('View-Only Configuration', 'View-Only Recipients')
+        $unverified['View-Only Recipients'] | Should -BeExactly 'Exchange Online roles'
+        $r.Lines | Should -Not -Contain $script:failedHeader
+        ($r.Lines -join "`n") | Should -Not -Match 'WARNINGS|action required|[Ff]ail|NOT GRANTED'
+        $r.Lines | Should -Contain $script:detailsPointer
+    }
+
+    It 'a refusal is never shown as a notice: with both kinds present, each item lands in its own section' {
+        $r = Invoke-SetupOutcomeReport -Graph @{ 'AuditLog.Read.All' = 'Failed'; 'Reports.Read.All' = 'Unverified' } `
+            -Retention 'Unverified' -Fabric 'Conflict'
+
+        Get-BannerLine $r.Lines | Should -BeExactly '  SETUP COMPLETE -- WITH WARNINGS, action required'
+        @((Get-SectionNames $r.Lines $script:failedHeader).Keys | Sort-Object) |
+            Should -Be @('AuditLog.Read.All', 'M365-LOA Fabric Admin API')
+        @((Get-SectionNames $r.Lines $script:unverifiedHeader).Keys | Sort-Object) |
+            Should -Be @('Reports.Read.All', 'View-Only Retention Management')
+    }
+
+    It 'a state it does not know fails closed to WITH WARNINGS, never to a notice (<Case>)' -ForEach @(
+        @{ Case = 'a Graph permission with no recorded state'; Graph = @{ 'User.Read.All' = $null }; Exo = @{}; Name = 'User.Read.All' }
+        @{ Case = 'an Exchange role with an unexpected state'; Graph = @{}; Exo = @{ 'View-Only Recipients' = 'Pending' }; Name = 'View-Only Recipients' }
+    ) {
+        # No step records such a value today, so the details-file renderers never see one either;
+        # the banner still escalates rather than soften, because a notice says "please confirm".
+        $r = Invoke-SetupOutcomeReport -Graph $Graph -Exo $Exo
+
+        Get-BannerLine $r.Lines | Should -BeExactly '  SETUP COMPLETE -- WITH WARNINGS, action required'
+        @((Get-SectionNames $r.Lines $script:failedHeader).Keys) | Should -Be @($Name)
+        (Get-SectionNames $r.Lines $script:unverifiedHeader).Count | Should -Be 0
+    }
+
+    It 'agrees with App-Registration-Details.txt when <Area> is recorded as <State>' -ForEach @(
+        @{ Area = 'Graph'; State = 'Granted' }, @{ Area = 'Graph'; State = 'Failed' }, @{ Area = 'Graph'; State = 'Unverified' }
+        @{ Area = 'Exchange'; State = 'Granted' }, @{ Area = 'Exchange'; State = 'Failed' }, @{ Area = 'Exchange'; State = 'Unverified' }
+        @{ Area = 'Retention'; State = 'Granted' }, @{ Area = 'Retention'; State = 'Failed' }, @{ Area = 'Retention'; State = 'Unverified' }
+        @{ Area = 'Fabric'; State = 'Granted' }, @{ Area = 'Fabric'; State = 'Failed' }, @{ Area = 'Fabric'; State = 'Conflict' }, @{ Area = 'Fabric'; State = 'Unverified' }
+    ) {
+        # Every state a step can record, one area at a time. For each item the banner's section
+        # (Failed / please confirm / none) must match the marker its details line carries
+        # ([NOT GRANTED] or [NOT CONFIGURED] / [NOT VERIFIED THIS RUN] / none).
+        $report = @{}
+        switch ($Area) {
+            'Graph'     { $report.Graph = @{ 'Reports.Read.All' = $State }; $target = 'Reports.Read.All' }
+            'Exchange'  { $report.Exo = @{ 'View-Only Recipients' = $State }; $target = 'View-Only Recipients' }
+            'Retention' { $report.Retention = $State; $target = 'View-Only Retention Management' }
+            'Fabric'    { $report.Fabric = $State; $target = 'M365-LOA Fabric Admin API' }
+        }
+        $r = Invoke-SetupOutcomeReport @report
+        $failed     = Get-SectionNames $r.Lines $script:failedHeader
+        $unverified = Get-SectionNames $r.Lines $script:unverifiedHeader
+
+        function Get-BannerClass([string]$Item) {
+            if ($failed.ContainsKey($Item)) { return 'Failed' }
+            if ($unverified.ContainsKey($Item)) { return 'Unverified' }
+            return 'Granted'
+        }
+        function Get-ListLineClass([string[]]$Lines, [string]$Item) {
+            $line = @($Lines | Where-Object { $_ -match ('^\s+- ' + [regex]::Escape($Item) + '( |$)') })
+            if ($line.Count -ne 1) { throw "Expected one details line for $Item, found $($line.Count)" }
+            if ($line[0] -match '\[NOT GRANTED') { return 'Failed' }
+            if ($line[0] -match '\[NOT VERIFIED THIS RUN') { return 'Unverified' }
+            if ($line[0] -notmatch '\[') { return 'Granted' }
+            return "unrecognised: $($line[0])"
+        }
+
+        foreach ($graphName in $r.GraphNames) {
+            Get-BannerClass $graphName | Should -Be (Get-ListLineClass $r.GraphLines $graphName) -Because "Graph permission $graphName"
+        }
+        foreach ($exoName in $r.ExoNames) {
+            Get-BannerClass $exoName | Should -Be (Get-ListLineClass $r.ExoLines $exoName) -Because "Exchange role $exoName"
+        }
+        Get-BannerClass $r.RetentionName | Should -Be (Get-ListLineClass @($r.RetentionLine) $r.RetentionName)
+        $fabricClass = if ($r.FabricLine -match '^\[NOT CONFIGURED') { 'Failed' }
+                       elseif ($r.FabricLine -match '^\[NOT VERIFIED THIS RUN') { 'Unverified' }
+                       elseif ($r.FabricLine -match '^\[group present') { 'Granted' }
+                       else { "unrecognised: $($r.FabricLine)" }
+        Get-BannerClass $r.FabricName | Should -Be $fabricClass
+
+        # Not vacuous: the item under test really did move to the section its state calls for.
+        $expected = switch ($State) { 'Granted' { 'Granted' } 'Unverified' { 'Unverified' } default { 'Failed' } }
+        Get-BannerClass $target | Should -Be $expected
+    }
+}
+
+Describe 'App-Registration setup: the Exchange fallback script is written next to the setup script (behavioural)' {
+    BeforeAll {
+        $step9 = @($script:setupAst.EndBlock.Statements | Where-Object {
+            $_ -is [System.Management.Automation.Language.IfStatementAst] -and
+            $_.Clauses[0].Item1.Extent.Text -match '^\$setupExchange\b' })
+        if ($step9.Count -ne 1) {
+            throw "Expected one top-level STEP 9 'if (`$setupExchange ...)' in LOA-App-Registration-Setup.ps1, found $($step9.Count) -- test needs updating"
+        }
+        $script:step9Text = $step9[0].Extent.Text
+        $script:step9ConfigText = Get-SetupAssignmentText -Name @('appDisplayName', 'exoRoles')
+
+        # Runs the real STEP 9 with the operator answering Y, Graph unable to find the Exchange
+        # Online resource principal, and Exchange refusing to create the app's principal -- the
+        # path that writes the manual fallback script.
+        function Invoke-Step9Failure {
+            param([string]$ScriptDir, [string]$LaunchDir)
+            $harness = {
+                param($ConfigText, $BlockText, $SetupDir)
+                $ErrorActionPreference = 'Continue'
+                $printed = [System.Collections.Generic.List[string]]::new()
+                $calls = @{ Details = 0 }
+                function Write-Host { param([Parameter(Position = 0)] $Object, $ForegroundColor, [switch]$NoNewline) $printed.Add([string]$Object) }
+                function Write-Warning { param([Parameter(Position = 0)] $Message) $printed.Add([string]$Message) }
+                function Write-ErrorDetail { param($ErrorRecord) if ($ErrorRecord) { $calls.Details++ } }
+                function Start-Sleep { param([int]$Seconds) }
+                function Get-MgServicePrincipal { param([string]$Filter, [string]$ErrorAction, [string]$Select) return $null }
+                function Get-ServicePrincipal { param([string]$ErrorAction) return $null }
+                function New-ServicePrincipal {
+                    [CmdletBinding()]
+                    param([string]$AppId, [string]$ServiceId, [string]$ObjectId, [string]$DisplayName)
+                    Write-Error -Message 'The operation could not be performed because object could not be found.'
+                }
+
+                . ([scriptblock]::Create($ConfigText))
+                $exoRoleGranted = @{}
+                foreach ($exoSeed in $exoRoles) { $exoRoleGranted[$exoSeed] = 'Unverified' }
+                $setupExchange    = 'Y'
+                $setupScriptDir   = $SetupDir
+                $app              = [pscustomobject]@{ AppId = '11111111-2222-3333-4444-555555555555'; Id = '22222222-3333-4444-5555-666666666666' }
+                $servicePrincipal = [pscustomobject]@{ Id = '99999999-8888-7777-6666-555555555555' }
+
+                . ([scriptblock]::Create($BlockText)) 2>$null
+
+                return [pscustomobject]@{
+                    Lines   = [string[]](($printed -join "`n") -split "`n")
+                    Details = $calls.Details
+                }
+            }
+            Push-Location -LiteralPath $LaunchDir
+            try {
+                return & $harness $script:step9ConfigText $script:step9Text $ScriptDir
+            } finally {
+                Pop-Location
+            }
+        }
+    }
+
+    It 'writes LOA-Exchange-Manual-Setup.ps1 into the setup script''s own folder and names that path, never the launch directory' {
+        $scriptDir = Join-Path $TestDrive 'App registration'
+        $launchDir = Join-Path $TestDrive 'launched-from'
+        New-Item -ItemType Directory -Path $scriptDir, $launchDir | Out-Null
+        $expected = Join-Path $scriptDir 'LOA-Exchange-Manual-Setup.ps1'
+
+        $r = Invoke-Step9Failure -ScriptDir $scriptDir -LaunchDir $launchDir
+
+        Test-Path -LiteralPath $expected | Should -BeTrue
+        @(Get-ChildItem -LiteralPath $launchDir -Force).Count | Should -Be 0 -Because 'nothing may land in the directory the operator launched from'
+        $r.Lines | Should -Contain '  MANUAL SETUP SCRIPT CREATED'
+        $r.Lines | Should -Contain "     Location: $expected"
+        $r.Lines | Should -Contain "        & `"$expected`""
+        # CONTROL: it is the real fallback script, rendered with this app's ids.
+        Get-Content -LiteralPath $expected -Raw | Should -Match ([regex]::Escape('$AppId = "11111111-2222-3333-4444-555555555555"'))
+        $r.Details | Should -BeGreaterThan 0 -Because 'the refusal is printed in full for the setup log'
+    }
+
+    It 'reports a folder it cannot write to instead of announcing a script that does not exist' {
+        $missingDir = Join-Path $TestDrive 'no-such-folder'
+        $launchDir  = Join-Path $TestDrive 'launched-from-2'
+        New-Item -ItemType Directory -Path $launchDir | Out-Null
+
+        $r = Invoke-Step9Failure -ScriptDir $missingDir -LaunchDir $launchDir
+
+        Test-Path -LiteralPath $missingDir | Should -BeFalse
+        @(Get-ChildItem -LiteralPath $launchDir -Force).Count | Should -Be 0
+        $r.Lines | Should -Not -Contain '  MANUAL SETUP SCRIPT CREATED'
+        @($r.Lines | Where-Object { $_ -like '*Could not write the manual setup script to*' }).Count | Should -Be 1
+    }
+}
+
+Describe 'App-Registration setup: the setup log opens next to the script and closes on every way out (whole script, child process)' {
+    BeforeAll {
+        # Runs the WHOLE setup script in a child process with every external command stubbed,
+        # then reports how many transcripts are still open. Nothing here can reach a tenant:
+        # module autoloading is switched off once the core modules are in, so a command the stubs
+        # do not cover fails with CommandNotFoundException instead of loading Graph or Exchange.
+        # The target runs inside the runner's try so a rethrown failure can still be reported;
+        # none of the paths below raises a statement-terminating error, which a try would change.
+        $script:setupLogRunner = Join-Path $TestDrive 'Invoke-SetupUnderStubs.ps1'
+        Set-Content -LiteralPath $script:setupLogRunner -Encoding ascii -Value @'
+param(
+    [Parameter(Mandatory = $true)] [string]$Target,
+    [Parameter(Mandatory = $true)] [string]$Scenario,
+    [Parameter(Mandatory = $true)] [string]$WorkDir,
+    [string]$OuterLog
+)
+$ErrorActionPreference = 'Continue'
+Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility, Microsoft.PowerShell.Security, Microsoft.PowerShell.Host -ErrorAction Stop
+$PSModuleAutoLoadingPreference = 'None'
+$StubScenario = $Scenario
+
+function Read-Host {
+    param([Parameter(Position = 0)] [string]$Prompt, [switch]$AsSecureString)
+    if ($AsSecureString) { return (New-Object System.Security.SecureString) }
+    if ($Prompt -like '*Do you want to continue*') {
+        if ($StubScenario -like 'cancel*') { return 'N' }
+        return 'Y'
+    }
+    if ($Prompt -like '*Use existing app*') { return 'N' }
+    throw "Stub: unexpected prompt '$Prompt'"
+}
+function Get-Module {
+    param([Parameter(Position = 0)] [string]$Name, [switch]$ListAvailable)
+    return [pscustomobject]@{ Name = $Name; Version = [version]'3.7.2' }
+}
+function Install-Module { }
+function Import-DPLibrary { }
+function Import-Module {
+    [CmdletBinding()]
+    param([Parameter(Position = 0)] [string]$Name, [switch]$Force, [string]$RequiredVersion)
+    $failFor = @{ 'dllpickle-import' = 'DLLPickle'; 'graph-import' = 'Microsoft.Graph.Authentication'; 'exo-import' = 'ExchangeOnlineManagement' }
+    if ($failFor[$StubScenario] -eq $Name) { Write-Error -Message "Stub: module $Name could not be loaded" }
+}
+function Connect-ExchangeOnline {
+    [CmdletBinding()]
+    param([switch]$ShowBanner)
+    if ($StubScenario -eq 'exo-connect') { Write-Error -Message 'Stub: the sign-in was cancelled' }
+}
+function Connect-MgGraph { }
+function Get-MgContext {
+    if ($StubScenario -eq 'no-graph-context') { return $null }
+    return [pscustomobject]@{ TenantId = '00000000-0000-0000-0000-000000000001' }
+}
+function Invoke-MgGraphRequest { return @{ value = @(@{ displayName = 'Contoso' }) } }
+function New-SelfSignedCertificate { return [pscustomobject]@{ Thumbprint = '0000000000000000000000000000000000000000' } }
+function Export-PfxCertificate { }
+function Export-Certificate { }
+function Start-Sleep { }
+function Get-MgApplication {
+    return @([pscustomobject]@{
+        DisplayName     = 'M365 License Optimization Audit'
+        CreatedDateTime = (Get-Date)
+        AppId           = '11111111-2222-3333-4444-555555555555'
+        Id              = '22222222-3333-4444-5555-666666666666'
+    })
+}
+
+if ($OuterLog) { Start-Transcript -LiteralPath $OuterLog | Out-Null }
+Set-Location -LiteralPath $WorkDir
+$targetThrew = ''
+try {
+    & $Target
+} catch {
+    $targetThrew = $_.Exception.Message
+}
+$targetExit = $LASTEXITCODE
+$stillOpen = 0
+while ($stillOpen -lt 5) {
+    try { Stop-Transcript -ErrorAction Stop | Out-Null; $stillOpen++ } catch { break }
+}
+"RESULT-THREW=$targetThrew"
+"RESULT-EXIT=$targetExit"
+"RESULT-OPEN-TRANSCRIPTS=$stillOpen"
+'@
+
+        $script:pwshPath  = (Get-Process -Id $PID).Path
+        $script:winPsPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+
+        # A fresh copy of the real script per run, in a folder named like the real one, launched
+        # from a DIFFERENT folder so a log or file landing in the launch directory is visible.
+        function Invoke-SetupScenario {
+            param([string]$Scenario, [string]$Engine = $script:pwshPath, [switch]$OuterTranscript, [switch]$BlockLogFolder)
+            # Unique per call: TestDrive is shared by every It in this Describe.
+            $root      = Join-Path $TestDrive ('{0}-{1}-{2}' -f $Scenario, [IO.Path]::GetFileNameWithoutExtension($Engine), [guid]::NewGuid().ToString('N').Substring(0, 8))
+            $scriptDir = Join-Path $root 'App registration'
+            $launchDir = Join-Path $root 'launched-from'
+            New-Item -ItemType Directory -Path $scriptDir, $launchDir -Force | Out-Null
+            $target = Join-Path $scriptDir 'LOA-App-Registration-Setup.ps1'
+            Copy-Item -LiteralPath $script:setupScriptPath -Destination $target
+            $logDir = Join-Path $scriptDir 'Logs'
+            if ($BlockLogFolder) { Set-Content -LiteralPath $logDir -Value 'a file where the Logs folder would go' }
+
+            $runnerArgs = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $script:setupLogRunner,
+                            '-Target', $target, '-Scenario', $Scenario, '-WorkDir', $launchDir)
+            if ($OuterTranscript) { $runnerArgs += @('-OuterLog', (Join-Path $root 'operator-own-transcript.txt')) }
+            $output = @(& $Engine @runnerArgs 2>&1 | ForEach-Object { "$_" })
+
+            $logs = @()
+            if (Test-Path -LiteralPath $logDir -PathType Container) { $logs = @(Get-ChildItem -LiteralPath $logDir -File) }
+            $result = @{}
+            foreach ($key in 'THREW', 'EXIT', 'OPEN-TRANSCRIPTS') {
+                $line = @($output | Where-Object { $_ -like "RESULT-$key=*" })
+                if ($line.Count -ne 1) { throw "The runner did not report RESULT-$key. Output:`n$($output -join "`n")" }
+                $result[$key] = $line[0].Substring("RESULT-$key=".Length)
+            }
+            return [pscustomobject]@{
+                Output    = $output
+                Threw     = $result['THREW']
+                ExitCode  = $result['EXIT']
+                Open      = [int]$result['OPEN-TRANSCRIPTS']
+                Logs      = $logs
+                LogText   = $(if ($logs.Count -eq 1) { Get-Content -LiteralPath $logs[0].FullName -Raw } else { '' })
+                StrayLogs = @(Get-ChildItem -LiteralPath $launchDir -Recurse -File -Filter '*.log')
+                LaunchDir = $launchDir
+            }
+        }
+
+        function Assert-OneClosedSetupLog {
+            param($Result)
+            $Result.Open | Should -Be 0 -Because "no transcript may outlive the script. Output:`n$($Result.Output -join "`n")"
+            $Result.Logs.Count | Should -Be 1 -Because 'one run writes one log, in the Logs folder next to the script'
+            $Result.Logs[0].Name | Should -Match '^LOA-App-Registration-Setup-\d{8}-\d{6}\.log$'
+            $Result.LogText | Should -Match ('Setup log: .*' + [regex]::Escape($Result.Logs[0].Name))
+            $Result.LogText | Should -Match 'Setup log saved to: '
+            $Result.StrayLogs.Count | Should -Be 0 -Because 'no log may land in the launch directory or the auditor package under it'
+        }
+    }
+
+    It 'CONTROL: a cancelled run writes one timestamped log next to the script, announces it, and closes it' {
+        $r = Invoke-SetupScenario -Scenario 'cancel'
+
+        $r.Threw | Should -BeNullOrEmpty
+        $r.ExitCode | Should -Be '0'
+        Assert-OneClosedSetupLog $r
+        $r.LogText | Should -Match 'Setup cancelled by user\.'
+        $r.LogText | Should -Match 'PowerShell 7\.\d+\.\d+ on '
+    }
+
+    It 'the whole script parses and the cancelled run closes its log under Windows PowerShell 5.1 too' -Skip:(-not (Test-Path -LiteralPath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'))) {
+        $r = Invoke-SetupScenario -Scenario 'cancel' -Engine $script:winPsPath
+
+        $r.Threw | Should -BeNullOrEmpty
+        Assert-OneClosedSetupLog $r
+        $r.LogText | Should -Match 'Setup cancelled by user\.'
+        $r.LogText | Should -Match 'PowerShell 5\.1\.'
+    }
+
+    It 'a failure meant to stop the script (<Scenario>) still stops it, and the log holds the error detail and is closed' -ForEach @(
+        @{ Scenario = 'dllpickle-import'; Message = 'Stub: module DLLPickle could not be loaded' }
+        @{ Scenario = 'graph-import';     Message = 'Stub: module Microsoft.Graph.Authentication could not be loaded' }
+        @{ Scenario = 'exo-import';       Message = 'Stub: module ExchangeOnlineManagement could not be loaded' }
+        @{ Scenario = 'exo-connect';      Message = 'Stub: the sign-in was cancelled' }
+    ) {
+        $r = Invoke-SetupScenario -Scenario $Scenario
+
+        $r.Threw | Should -BeExactly $Message -Because 'the catch closes the log and rethrows; the script must still stop'
+        Assert-OneClosedSetupLog $r
+        $r.LogText | Should -Match '-- error detail \(for troubleshooting\) --'
+        $r.LogText | Should -Match ([regex]::Escape("Message: $Message"))
+    }
+
+    It 'a rethrown failure stops the script and closes the log under Windows PowerShell 5.1 too' -Skip:(-not (Test-Path -LiteralPath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'))) {
+        $r = Invoke-SetupScenario -Scenario 'dllpickle-import' -Engine $script:winPsPath
+
+        $r.Threw | Should -BeExactly 'Stub: module DLLPickle could not be loaded'
+        Assert-OneClosedSetupLog $r
+    }
+
+    It 'an explicit exit closes the log first (<Scenario>)' -ForEach @(
+        @{ Scenario = 'no-graph-context';     ExitCode = '1'; Says = 'Failed to connect to Microsoft Graph\.' }
+        @{ Scenario = 'decline-existing-app'; ExitCode = '0'; Says = 'Setup cancelled\.' }
+    ) {
+        $r = Invoke-SetupScenario -Scenario $Scenario
+
+        $r.Threw | Should -BeNullOrEmpty
+        $r.ExitCode | Should -Be $ExitCode
+        Assert-OneClosedSetupLog $r
+        $r.LogText | Should -Match $Says
+    }
+
+    It 'the auditor package folder the run created holds no log' {
+        # STEP 3 creates the package folder in the launch directory before STEP 4 declines.
+        $r = Invoke-SetupScenario -Scenario 'decline-existing-app'
+
+        Test-Path -LiteralPath (Join-Path $r.LaunchDir 'M365-LOA-Audit-Package') -PathType Container | Should -BeTrue
+        @(Get-ChildItem -LiteralPath (Join-Path $r.LaunchDir 'M365-LOA-Audit-Package') -Recurse -File -Filter '*.log').Count | Should -Be 0
+    }
+
+    It 'closes only its own log: a transcript the operator already had running stays open' {
+        $r = Invoke-SetupScenario -Scenario 'cancel-with-outer' -OuterTranscript
+
+        $r.Open | Should -Be 1 -Because 'the runner closes the operator''s own transcript itself, after the script'
+        $r.Logs.Count | Should -Be 1
+        $r.LogText | Should -Match 'Setup log saved to: '
+    }
+
+    It 'a log that cannot start is announced, the run continues, and the operator''s transcript is never stopped' {
+        $r = Invoke-SetupScenario -Scenario 'cancel-log-blocked' -OuterTranscript -BlockLogFolder
+
+        $r.Threw | Should -BeNullOrEmpty
+        $r.Open | Should -Be 1 -Because 'with no log of its own, the script must not stop anyone else''s'
+        $r.Logs.Count | Should -Be 0
+        @($r.Output | Where-Object { $_ -like '*Could not start the setup log, continuing without one*' }).Count | Should -Be 1
+        @($r.Output | Where-Object { $_ -like '*Setup cancelled by user.*' }).Count | Should -Be 1
+        @($r.Output | Where-Object { $_ -like '*Setup log saved to*' }).Count | Should -Be 0
+    }
+
+    It 'Stop-SetupLog stops its transcript once however often it is called, and never when no log started' {
+        $definition = @($script:setupAst.EndBlock.Statements | Where-Object {
+            $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -eq 'Stop-SetupLog' })
+        $definition.Count | Should -Be 1
+        $stops = @{ Count = 0 }
+        function Stop-Transcript { $stops.Count++ }
+        function Write-Host { }
+        . ([scriptblock]::Create($definition[0].Extent.Text))
+        $savedLogPath = $script:setupLogPath
+        try {
+            # $script: here is this test file's script scope, standing in for the setup script's.
+            $script:setupLogPath = Join-Path $TestDrive 'a-started-log.log'
+            Stop-SetupLog
+            Stop-SetupLog
+            $stops.Count | Should -Be 1 -Because 'a second call must not stop a transcript the script did not start'
+
+            $script:setupLogPath = $null
+            Stop-SetupLog
+            $stops.Count | Should -Be 1 -Because 'with no log of its own the helper stops nothing'
+        } finally {
+            $script:setupLogPath = $savedLogPath
+        }
+    }
+
+    It 'falls back to the current folder when the script text has no file ($PSScriptRoot is empty)' {
+        $assignment = Get-SetupAssignmentText -Name 'setupScriptDir'
+        $here = Join-Path $TestDrive 'pasted-into-console'
+        New-Item -ItemType Directory -Path $here | Out-Null
+        Push-Location -LiteralPath $here
+        try {
+            # A script block made from text has no file, so $PSScriptRoot is empty inside it.
+            $resolved = & { . ([scriptblock]::Create($assignment)); $setupScriptDir }
+        } finally {
+            Pop-Location
+        }
+        $resolved | Should -Be (Get-Item -LiteralPath $here).FullName
+    }
+}
+
+Describe 'App-Registration setup: every way out closes the log, every failure catch prints its detail (structure)' {
+    # The behavioural Describes above run each of today's paths. These two pins keep the rule
+    # for the NEXT exit or catch someone adds, which no scenario can exercise in advance.
+
+    It 'every exit statement is immediately preceded by Stop-SetupLog' {
+        $exits = @($script:setupAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.ExitStatementAst] }, $true))
+        $exits.Count | Should -Be 3 -Because 'the cancel prompt, the Graph sign-in check and the existing-app prompt (a new exit needs a scenario in the setup-log Describe too)'
+        foreach ($exit in $exits) {
+            $siblings = $exit.Parent.Statements
+            $index = $siblings.IndexOf($exit)
+            $index | Should -BeGreaterThan 0 -Because "the exit at line $($exit.Extent.StartLineNumber) needs Stop-SetupLog before it"
+            $siblings[$index - 1].Extent.Text.Trim() | Should -BeExactly 'Stop-SetupLog' -Because "the exit at line $($exit.Extent.StartLineNumber) must close the setup log first"
+        }
+    }
+
+    It 'every catch that reports a failure calls Write-ErrorDetail; each loop catch keeps its record for one print' {
+        # Exempt: the -ServiceId/-ObjectId ParameterBindingException fallback (control flow), and
+        # the three loop catches that keep the record so it is printed once instead of per item.
+        $recorders = @{ spLastProbeError = 'STEP 7 readiness poll'; firstConsentError = 'STEP 8 consent'; lastRetryError = 'STEP 8 consent retry' }
+        $seenRecorders = @{}
+        $checked = 0
+        $catches = @($script:setupAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CatchClauseAst] }, $true))
+        foreach ($catch in $catches) {
+            if (@($catch.CatchTypes | ForEach-Object { $_.TypeName.FullName }) -contains 'System.Management.Automation.ParameterBindingException') { continue }
+            $recorded = @($catch.Body.FindAll({ param($node)
+                $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+                $node.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
+                $recorders.ContainsKey($node.Left.VariablePath.UserPath) }, $true))
+            if ($recorded.Count -gt 0) {
+                $seenRecorders[$recorded[0].Left.VariablePath.UserPath] = $true
+                continue
+            }
+            $detailCalls = @($catch.Body.FindAll({ param($node)
+                $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Write-ErrorDetail' }, $true))
+            $detailCalls.Count | Should -BeGreaterThan 0 -Because "the catch at line $($catch.Extent.StartLineNumber) reports a failure and must print its detail"
+            $checked++
+        }
+        $checked | Should -BeGreaterThan 20 -Because 'the script has well over twenty failure catches; fewer means the walk found the wrong nodes'
+
+        foreach ($recorder in $recorders.Keys) {
+            $seenRecorders.ContainsKey($recorder) | Should -BeTrue -Because "the $($recorders[$recorder]) catch keeps its error in `$$recorder"
+            $prints = @($script:setupAst.FindAll({ param($node)
+                $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Write-ErrorDetail' -and
+                $node.CommandElements.Count -eq 2 -and
+                $node.CommandElements[1] -is [System.Management.Automation.Language.VariableExpressionAst] -and
+                $node.CommandElements[1].VariablePath.UserPath -eq $recorder }, $true))
+            $prints.Count | Should -Be 1 -Because "the error kept in `$$recorder must be printed exactly once"
+        }
     }
 }
