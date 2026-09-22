@@ -3494,7 +3494,15 @@ function Get-PriorClaimedSkus {
         it is a consumer-side decision about which tags invalidate a survival claim,
         and is deliberately not part of the stamping change.
     .OUTPUTS
-        System.String[] -- distinct (case-insensitive), in first-seen order. Empty
+        System.String[] -- distinct (case-insensitive), in the DETERMINISTIC order defined
+        below: ascending rec Priority, then tag ordinal, then the rec's position in its
+        tag's list, and within one rec the FlaggedSkus array's own order. That is the
+        repository's own ordering signal (the one Get-PrimaryCategory ranks by), which is
+        USUALLY the order the claiming cards appear in the report but is not the same
+        thing as evaluation order -- see the note above the sort.
+        That is a CONTRACT, not an implementation detail -- three callers render this
+        order into customer-facing card text (130's $lsaClaimNames130, 125's
+        $guestClaimedNames, 185's $names185), and the seat sweep hashes that text. Empty
         array when nothing is claimed; the leading-comma return keeps a 1-element
         result an array instead of unwrapping to a bare string.
     #>
@@ -3509,17 +3517,86 @@ function Get-PriorClaimedSkus {
         [Parameter(Mandatory)] [AllowNull()] $PriorResults
     )
     if (-not $PriorResults) { return , [string[]]@() }
+    # THE PRIORS ARE RE-ORDERED BEFORE THEY ARE READ, and that is a correctness fix, not
+    # tidiness. $PriorResults is a Dictionary[string, List[Recommendation]] (ScenarioEngine
+    # 147-148) and .NET RANDOMISES STRING HASHING PER PROCESS, so `foreach ($tag in
+    # $PriorResults.Keys)` enumerates the tags in a different order in every run. The
+    # result LOOKED insertion-ordered -- the List[string]/HashSet pair below carefully
+    # preserves whatever order it is fed -- but the order it was fed was arbitrary.
+    #
+    # Two things broke. (1) Customer-visible: a card that NAMES the claimed licences
+    # (130's $lsaClaimNames130, 125's $guestClaimedNames, 185's $names185 -- the three
+    # render sites, all of which keep this function's order) printed the same two licences
+    # in a different order run to run. (2) tools/Invoke-SeatSweep.ps1, the implementer gate
+    # for any change that decides a euro figure, went non-reproducible: on an IDENTICAL
+    # tree three consecutive sweeps reported 20 / 0 / 20 differing seats, every one of them
+    # a LEGACY_SERVICE textHash on a seat whose card names two claimed licences. A gate
+    # that randomly reports 20 changed recs is one a reader learns to wave through.
+    #
+    # ASCENDING rec.Priority IS THE ORDER, because rec.Priority is what this repository
+    # already treats as the authoritative ordering signal: Get-PrimaryCategory picks the
+    # winning card by it, and ScenarioEngine sorts the scenarios by Priority before
+    # evaluating them (110), stamps the scenario's Priority onto the rec (202) and appends
+    # each rec as it fires (216).
+    #
+    # IT IS NOT, HOWEVER, THE SAME THING AS EVALUATION ORDER, and an earlier draft of this
+    # comment said it was. Line 202 stamps ONLY while the rec's own Priority is still 0, so
+    # a scenario may deliberately carry a different number: 030-NeverSignedIn stamps
+    # AUTOMATION_ACCOUNT at 28 although the scenario is 30, and 040 and 260 do the same, to
+    # win the primary category. Sorting by rec.Priority therefore follows the repository's
+    # own notion of which card leads, which is the right signal to follow, but a reader
+    # should not expect it to reproduce the run order on a seat where a rec borrowed a
+    # priority. Pinned in Helpers.Tests so nobody "fixes" it into evaluation order.
+    #
+    # Reconstructing it here rather than at the caller is deliberate: 130 copies the priors
+    # into a PLAIN hashtable before calling (130:152), so an insertion-ordered container
+    # upstream would be re-randomised on the way in.
+    #
+    # Ties fall back to the tag ORDINALLY (never culture-sensitively -- 'A_B' vs 'AB'
+    # orders differently under a culture-aware compare) and then to the rec's position in
+    # its tag's list, which makes the sort key unique per entry and the sort's own
+    # stability irrelevant. A rec carrying no Priority at all -- every stub in the tests --
+    # reads 0 and lands in that same tag-then-position fallback.
+    $entries = [System.Collections.Generic.List[object]]::new()
+    foreach ($tag in @($PriorResults.Keys)) {
+        $position = 0
+        foreach ($rec in $PriorResults[$tag]) {
+            $position++
+            if ($null -eq $rec) { continue }
+            # PSObject.Properties, not a bare $rec.Priority: a stub without the property
+            # would throw under a caller's Set-StrictMode, and this runs inside a scenario
+            # Evaluate block where ScenarioEngine SWALLOWS the exception -- the whole
+            # assessment for that user would vanish rather than merely skipping the netting.
+            $priority = 0
+            $priorityProp = $rec.PSObject.Properties['Priority']
+            if ($priorityProp -and $null -ne $priorityProp.Value) {
+                $priorityInt = $priorityProp.Value -as [int]
+                if ($null -ne $priorityInt) { $priority = $priorityInt }
+            }
+            [void]$entries.Add([PSCustomObject]@{
+                Priority = $priority
+                Tag      = [string]$tag
+                Position = $position
+                Rec      = $rec
+            })
+        }
+    }
+    $entries.Sort([System.Comparison[object]] {
+        param($a, $b)
+        if ($a.Priority -ne $b.Priority) { return $a.Priority.CompareTo($b.Priority) }
+        $byTag = [string]::CompareOrdinal($a.Tag, $b.Tag)
+        if ($byTag -ne 0) { return $byTag }
+        return $a.Position.CompareTo($b.Position)
+    })
     $claimed = [System.Collections.Generic.List[string]]::new()
     $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    foreach ($tag in @($PriorResults.Keys)) {
-        foreach ($rec in $PriorResults[$tag]) {
-            if ($null -eq $rec) { continue }
-            if (-not ($rec.Savings -gt 0)) { continue }
-            if (-not ($rec.Metadata -and $rec.Metadata.ContainsKey('FlaggedSkus'))) { continue }
-            foreach ($s in ([string[]]$rec.Metadata['FlaggedSkus'])) {
-                if ([string]::IsNullOrWhiteSpace($s)) { continue }
-                if ($seen.Add($s)) { [void]$claimed.Add($s) }
-            }
+    foreach ($entry in $entries) {
+        $rec = $entry.Rec
+        if (-not ($rec.Savings -gt 0)) { continue }
+        if (-not ($rec.Metadata -and $rec.Metadata.ContainsKey('FlaggedSkus'))) { continue }
+        foreach ($s in ([string[]]$rec.Metadata['FlaggedSkus'])) {
+            if ([string]::IsNullOrWhiteSpace($s)) { continue }
+            if ($seen.Add($s)) { [void]$claimed.Add($s) }
         }
     }
     return , [string[]]$claimed.ToArray()

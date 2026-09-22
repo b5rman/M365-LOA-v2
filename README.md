@@ -488,6 +488,15 @@ Current: **v0.9.226** -- latest change below; the full history (231 entries) is 
 
 ### Unreleased
 
+- The licences a card names are listed in the same order every time. Where an assessment notes
+  that another finding already puts a licence forward, two runs on the same data could list those
+  licences in a different order. They are now always listed in a fixed order, led by the finding
+  the assessment ranks first, so the same data produces the same wording and two reports of one
+  tenant can be compared line by line. No figure, finding or confidence changes -- across the
+  43,260-account test grid the only difference is the order of the names in that one sentence. Gated on 8,129 tests across 50 files (0 failed, 2 skipped -- the
+  opt-in Word refresh path (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot
+  grant) on PowerShell 7.6.4.
+
 - A legacy-protocol card that books nothing now gives one reason for it, and still names the
   other assessment. Where a separate Exchange right-sizing assessment keeps the Exchange Online
   Archiving add-on beside Exchange Plan 1, the card used to give two unrelated causes for one nil

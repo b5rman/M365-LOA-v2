@@ -8,6 +8,17 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
+- **The licences a card names are listed in the same order every time.** Where an assessment
+  notes that another finding already puts a licence forward, it names those licences. Two runs of
+  the same assessment on the same data could list them in a different order, so the same
+  engagement re-run could word the same finding differently, and two reports of one tenant could
+  not be compared line by line. They are now always listed in a fixed order, led by the finding
+  the assessment ranks first, so the same data produces the same wording. No figure, finding or
+  confidence changes: across the 43,260-account test grid the only difference is the order of the
+  names inside that one sentence, on the accounts whose cards name more than one claimed licence.
+  Gated on 8,129 tests across 50 files (0 failed, 2 skipped -- the opt-in Word refresh path
+  (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
+
 - **A legacy-protocol card that books nothing now gives one reason for it, and still names the
   other assessment.** On an account where a separate Exchange right-sizing assessment keeps the
   Exchange Online Archiving add-on beside Exchange Plan 1, the legacy-protocol card books
