@@ -982,6 +982,13 @@ Describe 'M365-SummaryXLS.ps1 -- a rebuilt category tab keeps its fills' -Skip:(
         }
     }
 
+    It 'Produces the customer-facing assessment copy' {
+        # First, so a script that failed or wrote nothing reports THAT here instead of every
+        # later It throwing 'cannot bind argument to parameter Path because it is null' out of
+        # Open-ExcelPackage. Same guard the sibling tier-fill Describe opens with.
+        $script:rbOut | Should -Not -BeNullOrEmpty -Because 'the post-processor must have produced a workbook for anything below to mean anything'
+    }
+
     It 'Rebuilds the tab (non-vacuity: the guard is pointless if no rebuild happened)' {
         $rows = @(Get-SheetFills -Sheet 'Compliance Gap')
         $rows.Count | Should -Be 2 -Because 'the seeded tab held 1 row and the recomputed membership is 2, which is what triggers the rebuild'
