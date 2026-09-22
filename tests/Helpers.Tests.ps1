@@ -6985,16 +6985,65 @@ Describe 'Get-PriorClaimedSkus (BF-101) -- which SKUs on this seat are already s
         # Past that threshold the sort is no longer stable, so a dead tiebreak reorders
         # equal-priority claims arbitrarily. Twenty entries under ONE tag at ONE priority
         # leaves position as the only thing separating them, which is exactly the contract
-        # the .OUTPUTS block promises and exactly what the cards render. The numbering is
-        # zero-padded so the expected order is the same under an ordinal compare as under a
-        # numeric one -- otherwise a mutant sorting by SKU name would pass this by accident.
+        # the .OUTPUTS block promises and exactly what the cards render. Measured on this
+        # runtime rather than taken from the documentation: stable through 16, unstable at
+        # 17, and a dead-tiebreak mutant is hidden at 16 and caught at 17.
+        #
+        # THE NUMBERING IS DELIBERATELY NOT ZERO-PADDED. An earlier draft padded it to
+        # 'SKU_01'..'SKU_20' and said padding stopped a name-sorting mutant passing by
+        # accident. That was backwards, and measured so: padded, ordinal name order IS
+        # position order, so a mutant ordering by SKU name reproduces the expected answer
+        # exactly and survives. Unpadded, ordinal name order runs SKU_1, SKU_10, SKU_11 ...
+        # which position order does not, so that mutant fails here too.
         $recs = foreach ($i in 1..20) {
-            [PSCustomObject]@{ Priority = 55; Savings = 5; Metadata = @{ FlaggedSkus = [string[]]@("SKU_$($i.ToString('00'))") } }
+            [PSCustomObject]@{ Priority = 55; Savings = 5; Metadata = @{ FlaggedSkus = [string[]]@("SKU_$i") } }
         }
         $prior = [ordered]@{ ONE_TAG = @($recs) }
         @($recs) | Should -HaveCount 20 -Because 'vacuity guard: 16 or fewer would sort stably and prove nothing'
-        $expected = (1..20 | ForEach-Object { "SKU_$($_.ToString('00'))" }) -join ','
+        $expected = (1..20 | ForEach-Object { "SKU_$_" }) -join ','
+        $byName = (($recs | ForEach-Object { $_.Metadata.FlaggedSkus[0] } | Sort-Object -CaseSensitive) -join ',')
+        $byName | Should -Not -BeExactly $expected -Because 'vacuity guard: unpadded is only worth doing while name order and position order differ'
         ((Get-PriorClaimedSkus -PriorResults $prior) -join ',') | Should -BeExactly $expected
+    }
+
+    It 'A Priority that is not an integer sorts as unset instead of throwing' {
+        # THE `-as [int]` CAST HAD NO COVERAGE, and it is the one line the function's own
+        # comment justifies by "a throw here would delete the user's whole assessment":
+        # ScenarioEngine catches and continues past a scenario that throws, so the card is
+        # dropped and every later netting that would have seen this claim never does.
+        # Deleting the cast passed all 14 tests in this Describe.
+        #
+        # Without it, List.Sort raises "Failed to compare two elements in the array" the
+        # moment two Priority values cannot be compared -- a string against an int. With
+        # it, an uncomparable value reads 0 and sorts with the unset group. Not reachable
+        # from a real rec ([Recommendation] declares Priority as [int]), which is exactly
+        # why nothing caught it: the guard exists for hand-built priors, so it is pinned
+        # with one.
+        $prior = [ordered]@{
+            STRINGY = @([PSCustomObject]@{ Priority = 'not-a-number'; Savings = 5; Metadata = @{ FlaggedSkus = [string[]]@('GARBAGE_PRIORITY') } })
+            NUMERIC = @([PSCustomObject]@{ Priority = 40;             Savings = 5; Metadata = @{ FlaggedSkus = [string[]]@('REAL_PRIORITY') } })
+        }
+        { Get-PriorClaimedSkus -PriorResults $prior } | Should -Not -Throw
+        # 'not-a-number' reads 0, so it sorts BEFORE the priority-40 claim; the claim is
+        # ordered, never dropped.
+        ((Get-PriorClaimedSkus -PriorResults $prior) -join ',') | Should -BeExactly 'GARBAGE_PRIORITY,REAL_PRIORITY'
+    }
+
+    It 'A rec whose Priority was reassigned away from its scenario is ordered by the rec, not the scenario' {
+        # PINNING A CONVENTION THIS REPOSITORY ALREADY RELIES ON, rather than assuming it.
+        # ScenarioEngine stamps the scenario's Priority onto a rec only when the rec's own
+        # is still 0 (:202), so a scenario may deliberately carry a DIFFERENT number --
+        # 030-NeverSignedIn stamps AUTOMATION_ACCOUNT at 28 though the scenario is 30, and
+        # 040 and 260 do the same -- because Get-PrimaryCategory treats rec.Priority as the
+        # authoritative ordering signal. This function follows that same signal, so a
+        # borrowed Priority wins over the scenario's own place in the run. That is the
+        # intended behaviour and it is pinned here so a future reader does not "fix" it
+        # into evaluation order, and so the .OUTPUTS contract stays honest about it.
+        $prior = [ordered]@{
+            FIRES_EARLY_BORROWS_LATE = @([PSCustomObject]@{ Priority = 900; Savings = 5; Metadata = @{ FlaggedSkus = [string[]]@('BORROWED_LATE') } })
+            FIRES_LATE_BORROWS_EARLY = @([PSCustomObject]@{ Priority = 5;   Savings = 5; Metadata = @{ FlaggedSkus = [string[]]@('BORROWED_EARLY') } })
+        }
+        ((Get-PriorClaimedSkus -PriorResults $prior) -join ',') | Should -BeExactly 'BORROWED_EARLY,BORROWED_LATE'
     }
 
     It 'A rec carrying no Priority at all is ordered, not dropped' {
