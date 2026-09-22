@@ -21,7 +21,7 @@ Pester test count the change was gated on. The current release is summarised in
   sits at the 50 GB gate, stated one cause twice; its first sentence now says only that nothing
   is booked and leaves the reason to the sentence that names the add-on. Wording only: rendering
   every seat in the 43,260-seat grid on both versions produced 105,980 identical assessments --
-  no savings, tier, confidence or wording change anywhere. Gated on 8,114 tests across 50 files
+  no savings, tier, confidence or wording change anywhere. Gated on 8,121 tests across 50 files
   (0 failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the symbolic-link
   probe this host cannot grant) on PowerShell 7.6.4.
 
