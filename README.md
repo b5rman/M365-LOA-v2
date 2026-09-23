@@ -499,11 +499,12 @@ Current: **v0.9.227** -- latest change below; the full history (232 entries) is 
   could not confirm is listed under "please confirm" and never called a failure. Each run writes a
   timestamped log to a Logs folder next to the setup script; it stays on that machine and is not
   part of the auditor package. Also fixed: an Exchange step that failed before reaching the roles
-  now counts as failed, the script uses the service principal it confirmed when Graph returned
+  now counts as failed, the details file's manual Exchange command names the role rather than
+  the outcome, the script uses the service principal it confirmed when Graph returned
   nothing on creation, the Exchange fallback script lands next to the setup script rather than in
   the folder the setup was started from, a window set to stop on every error no longer cuts the
   setup short, and the script now parses under Windows PowerShell 5.1. No permission or role
-  changes. Gated on 8,191 tests across 50 files (0 failed, 2 skipped -- the opt-in Word refresh
+  changes. Gated on 8,193 tests across 50 files (0 failed, 2 skipped -- the opt-in Word refresh
   path (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
 
 ### v0.9.227 -- Assessment colours reach every tab, and a card that books nothing gives one reason for it

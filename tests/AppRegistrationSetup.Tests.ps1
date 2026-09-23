@@ -292,7 +292,7 @@ Describe 'App-Registration setup: three-state reporting + post-consent Graph rec
         $exoLinesMatch = [regex]::Match($script:setupSource, '\$exoRoleLines\s*=\s*\((?<body>.*?)\)\s*-join', [System.Text.RegularExpressions.RegexOptions]::Singleline)
         $exoLinesMatch.Success | Should -BeTrue
         $body = $exoLinesMatch.Groups['body'].Value
-        $body | Should -Match 'switch\s*\(\s*\$exoRoleGranted\[\s*\$_\s*\]\s*\)'
+        $body | Should -Match 'switch\s*\(\s*\$exoRoleGranted\[\s*\$exoRoleName\s*\]\s*\)'
         $body | Should -Match "'Granted'"
         $body | Should -Match "'Failed'"
         $body | Should -Match 'NOT GRANTED'
@@ -976,6 +976,23 @@ Describe 'App-Registration setup: the closing banner reports the recorded grant 
         Get-BannerClass $target | Should -Be $expected
     }
 
+    It 'the Exchange details line names the role itself in its manual command when the role is <State>' -ForEach @(
+        @{ State = 'Failed' }
+        @{ State = 'Unverified' }
+    ) {
+        # Inside a switch clause $_ is the switch's own value, so '-Role $_' there printed the
+        # outcome ("-Role 'Failed'") instead of the role. Every role is set to the state, so a
+        # line naming any other role, or the state, fails.
+        $overrides = @{ 'View-Only Configuration' = $State; 'View-Only Recipients' = $State }
+        $r = Invoke-SetupOutcomeReport -Exo $overrides
+
+        foreach ($exoName in $r.ExoNames) {
+            $line = @($r.ExoLines | Where-Object { $_ -match ('^\s+- ' + [regex]::Escape($exoName) + '( |$)') })
+            $line.Count | Should -Be 1
+            $line[0] | Should -Match ([regex]::Escape("New-ManagementRoleAssignment -Role '$exoName' -App 11111111-2222-3333-4444-555555555555"))
+        }
+    }
+
     It 'runs and classifies the same under Windows PowerShell 5.1 (<Case>)' -Skip:(-not (Test-Path -LiteralPath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'))) -ForEach @(
         @{ Case = 'granted'; Banner = '  SETUP COMPLETE!'; Failed = ''; Unverified = '' }
         @{ Case = 'mixed';   Banner = '  SETUP COMPLETE -- WITH WARNINGS, action required'; Failed = 'Reports.Read.All'; Unverified = 'View-Only Retention Management' }
@@ -1219,8 +1236,11 @@ Describe 'App-Registration setup: STEP 8b reconciles the Graph grants and never 
     }
 
     It 'never counts an assignment on another resource as a Graph grant' {
-        $after = Invoke-Step8b -Before @{ 'User.Read.All' = 'Failed' }
+        # Reports.Read.All is assigned on Graph, so its upgrade proves the block really ran; the
+        # decoy's unchanged state would otherwise also pass on a block that did nothing.
+        $after = Invoke-Step8b -Before @{ 'User.Read.All' = 'Failed'; 'Reports.Read.All' = 'Failed' } -AssignedNames @('Reports.Read.All')
 
+        $after['Reports.Read.All'] | Should -Be 'Granted'
         $after['User.Read.All'] | Should -Be 'Failed'
     }
 

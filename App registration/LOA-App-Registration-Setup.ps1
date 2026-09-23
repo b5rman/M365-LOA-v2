@@ -35,7 +35,9 @@
 # Every step below is written for PowerShell's default 'Continue' error preference: a failed
 # Graph or Exchange call reports a non-terminating error and the step records the outcome. A
 # console session set to 'Stop' would turn each of those into an abort that skips the rest of
-# the setup and leaves the setup log open, so the preference is pinned for this script.
+# the setup and leaves the setup log open, so the preference is pinned for this script. Run as a
+# file, as documented, the pin stays in the script's own scope; pasted into a console or
+# dot-sourced, it changes that console's preference, like every other variable the script sets.
 $ErrorActionPreference = 'Continue'
 
 $appDisplayName = "M365 License Optimization Audit"
@@ -1566,13 +1568,16 @@ $permissionLines = ($graphPermissions | ForEach-Object {
 # whose Exchange step was SKIPPED/DECLINED (state never observed) is marked NOT VERIFIED THIS
 # RUN -- so a customer who declined Exchange setup on a re-run is never falsely told a long-
 # granted role is "NOT GRANTED".
+# The role name is captured before the switch: inside a switch clause $_ is the switch's own
+# value (the outcome), so '-Role $_' used to print "-Role 'Failed'" instead of the role.
 $exoRoleLines = ($exoRoles | ForEach-Object {
-    $desc = $exoRoleDescriptions[$_]
-    $label = if ($desc) { "$_ ($desc)" } else { "$_" }
-    switch ($exoRoleGranted[$_]) {
+    $exoRoleName = $_
+    $desc = $exoRoleDescriptions[$exoRoleName]
+    $label = if ($desc) { "$exoRoleName ($desc)" } else { "$exoRoleName" }
+    switch ($exoRoleGranted[$exoRoleName]) {
         'Granted' { "    - $label" }
-        'Failed'  { "    - $label [NOT GRANTED -- grant manually: New-ManagementRoleAssignment -Role '$_' -App $($app.AppId)]" }
-        default   { "    - $label [NOT VERIFIED THIS RUN -- the Exchange configuration step was skipped or could not be verified; if a previous setup run granted this role it is still in place. To verify or grant manually: New-ManagementRoleAssignment -Role '$_' -App $($app.AppId)]" }
+        'Failed'  { "    - $label [NOT GRANTED -- grant manually: New-ManagementRoleAssignment -Role '$exoRoleName' -App $($app.AppId)]" }
+        default   { "    - $label [NOT VERIFIED THIS RUN -- the Exchange configuration step was skipped or could not be verified; if a previous setup run granted this role it is still in place. To verify or grant manually: New-ManagementRoleAssignment -Role '$exoRoleName' -App $($app.AppId)]" }
     }
 }) -join "`n"
 

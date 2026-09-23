@@ -19,14 +19,16 @@ Pester test count the change was gated on. The current release is summarised in
   places; it used to read as not verified. Every run also writes a timestamped log, with the full
   detail of each error, to a Logs folder next to the setup script, so a failed step can be
   diagnosed afterwards. The log records the tenant's own ids, so it stays on that machine and is
-  not part of the auditor package. Smaller fixes: when the script had to create the app's service
+  not part of the auditor package. Smaller fixes: for an Exchange role that was not granted, the
+  manual command in App-Registration-Details.txt named the outcome instead of the role
+  ("-Role 'Failed'"), and now names the role; when the script had to create the app's service
   principal and Graph returned nothing for it, every later step ran against an empty principal
   even after the script had confirmed the real one, which it now uses; the Exchange fallback
   script is written next to the setup script instead of into whatever folder the setup was
   started from; a PowerShell window set to stop on every error no longer cuts the setup short at
   the first reported failure; and the script no longer fails to parse under Windows PowerShell
   5.1, where one console message carried a character 5.1 reads as a closing quote. No permission
-  or role is added or widened. Gated on 8,191 tests across 50 files (0 failed, 2 skipped -- the
+  or role is added or widened. Gated on 8,193 tests across 50 files (0 failed, 2 skipped -- the
   opt-in Word refresh path (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant)
   on PowerShell 7.6.4.
 
