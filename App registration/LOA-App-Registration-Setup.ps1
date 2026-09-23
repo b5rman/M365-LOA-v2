@@ -32,6 +32,12 @@
 # CONFIGURATION
 # ========================================================
 
+# Every step below is written for PowerShell's default 'Continue' error preference: a failed
+# Graph or Exchange call reports a non-terminating error and the step records the outcome. A
+# console session set to 'Stop' would turn each of those into an abort that skips the rest of
+# the setup and leaves the setup log open, so the preference is pinned for this script.
+$ErrorActionPreference = 'Continue'
+
 $appDisplayName = "M365 License Optimization Audit"
 $certificatePassword = Read-Host -Prompt "Enter password for certificate (will be generated)" -AsSecureString
 
@@ -42,8 +48,8 @@ $certificatePassword = Read-Host -Prompt "Enter password for certificate (will b
 # be diagnosed after the run. The log goes into a Logs folder NEXT TO THIS SCRIPT and never into
 # the auditor package folder (STEP 3): that folder is zipped and sent to the auditor, and the log
 # records this tenant's own identifiers (tenant, application and service principal ids). The
-# log stays on this machine. It starts AFTER the certificate password prompt above, so the typed
-# password cannot reach it.
+# log stays on this machine. It starts AFTER the certificate password prompt above, so that
+# prompt is not in it at all (Read-Host -AsSecureString does not echo the password anyway).
 #
 # The script body is deliberately NOT wrapped in try/finally to guarantee the stop: inside a
 # try, PowerShell turns every statement-terminating error (a method call on $null, a .NET
@@ -244,13 +250,15 @@ $retentionRoleGranted = 'Unverified'
 
 # Finding 3 (cubic PR #108) + Finding 2 (cubic PR #108 round 2): per-role GRANT OUTCOME map,
 # keyed off $exoRoles, with THREE states -- 'Granted' (assigned this run or already present),
-# 'Failed' (an assignment attempt was made and failed), and 'Unverified' (the Exchange step
-# was skipped/declined, so the role's state was never observed this run). Default 'Unverified':
+# 'Failed' (an assignment attempt was made and failed, or the Exchange step the operator asked
+# for failed before reaching the role), and 'Unverified' (the Exchange step was skipped/declined,
+# so the role's state was never observed this run). Default 'Unverified':
 # a customer RE-RUNNING setup and DECLINING the Exchange step must NOT be told their long-
 # granted roles are "NOT GRANTED -- grant manually" (false, and instructs needless work). An
 # unobserved state renders "NOT VERIFIED THIS RUN" instead; NOT GRANTED is asserted ONLY for a
 # state STEP 9 actually observed as failed. Initialized here (before STEP 9) so a skipped or
-# aborted Exchange step leaves every role at 'Unverified'.
+# declined Exchange step leaves every role at 'Unverified'; STEP 9's outer catch records a
+# failed step as 'Failed' for every role it had not settled.
 $exoRoleGranted = @{}
 foreach ($r in $exoRoles) { $exoRoleGranted[$r] = 'Unverified' }
 
@@ -1008,6 +1016,14 @@ if ($setupExchange.Trim() -match '^[Yy]') {
         }
 
     } catch {
+        # The operator asked for this step and it failed. A role the loop above never reached
+        # (the Exchange service principal could not be created or found first) was not skipped
+        # or declined -- the only meaning 'Unverified' has here -- so it is recorded as the
+        # failure it is, as STEP 9c and 9d record theirs. A role the loop settled keeps its
+        # outcome.
+        foreach ($unreachedRole in $exoRoles) {
+            if ($exoRoleGranted[$unreachedRole] -eq 'Unverified') { $exoRoleGranted[$unreachedRole] = 'Failed' }
+        }
         Write-Host "`n  X Automatic Exchange configuration failed" -ForegroundColor Red
         Write-Host "     Error: $($_.Exception.Message)" -ForegroundColor Gray
         Write-ErrorDetail $_
@@ -1662,13 +1678,16 @@ Get-ChildItem $packageDir | ForEach-Object { Write-Host "    * $($_.Name)" -Fore
 # SUMMARY
 # ========================================================
 # The closing banner is driven by the SAME grant outcomes App-Registration-Details.txt renders
-# in STEP 11, so the console and the file cannot disagree, and nothing new is recorded for it:
+# in STEP 11, so for every state a step records the console and the file agree, and nothing new
+# is recorded for it:
 # $graphPermGranted (STEP 8, reconciled against the tenant in STEP 8b), $exoRoleGranted (STEP 9),
 # $retentionRoleGranted (STEP 9c) and $fabricGroupState (STEP 9d). An item that is not Granted
 # is either 'Unverified' -- its state was never observed this run (the step was skipped or
 # declined, or its verification read failed) -- and listed under "please confirm", never worded
 # as a failure; or anything else ('Failed', 'Conflict', or a value this block does not know),
-# and listed as failed. The unknown case fails closed, so a refusal is never shown as a notice.
+# and listed as failed. The unknown case fails closed, so a refusal is never shown as a notice;
+# no step records such a value, and if one ever did, the file's Exchange, Purview and Fabric
+# lines would say NOT VERIFIED where this banner escalates.
 # $consentFailed is deliberately not read: it is STEP 8's count from BEFORE the STEP 8b
 # reconciliation, so a grant the tenant confirmed after a replication-lag failure still counts
 # there and the banner would contradict the details file. STEP 10 (Security Reader) is left out
