@@ -18,8 +18,8 @@ Pester test count the change was gated on. The current release is summarised in
   step that was asked for and failed before it reached the roles now counts as failed in both
   places; it used to read as not verified. The admin consent for the Exchange Online API
   permission, without which the app cannot reach Exchange at all, is now checked and shown the same
-  way; it used to be listed as granted on every run, and a refused consent was even announced as
-  granted on screen. Each run also writes a timestamped log, with the full detail of each error, to
+  way; it used to be listed as granted on every run, and a refused consent, or a failed update of
+  the app's API permissions, was even announced on screen as done. Each run also writes a timestamped log, with the full detail of each error, to
   a Logs folder next to the setup script, so a failed step can be diagnosed afterwards; if that
   folder cannot be written, the run says so and carries on without a log. The log records the
   tenant's own ids, so it stays on that machine and is not part of the auditor package. Smaller
@@ -32,7 +32,7 @@ Pester test count the change was gated on. The current release is summarised in
   started from; a PowerShell window set to stop on every error no longer cuts the setup short at
   the first reported failure; and the script no longer fails to parse under Windows PowerShell
   5.1, where one console message carried a character 5.1 reads as a closing quote. No permission
-  or role is added or widened. Gated on 8,202 tests across 50 files (0 failed, 2 skipped -- the
+  or role is added or widened. Gated on 8,204 tests across 50 files (0 failed, 2 skipped -- the
   opt-in Word refresh path (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant)
   on PowerShell 7.6.4.
 

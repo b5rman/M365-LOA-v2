@@ -873,9 +873,16 @@ if ($setupExchange.Trim() -match '^[Yy]') {
             } else {
                 $allPermissions = @($currentPermissions) + $exchangeResourceAccess
             }
-            Update-MgApplication -ApplicationId $app.Id -RequiredResourceAccess $allPermissions
-
-            Write-Host "  + Exchange.ManageAsApp permission added" -ForegroundColor Green
+            # This only declares the permission on the app registration; the consent below is what
+            # lets the app reach Exchange and is recorded on its own. A failure is reported here
+            # instead of falling through to the success line (Graph reports it non-terminating).
+            try {
+                Update-MgApplication -ApplicationId $app.Id -RequiredResourceAccess $allPermissions -ErrorAction Stop
+                Write-Host "  + Exchange.ManageAsApp permission added" -ForegroundColor Green
+            } catch {
+                Write-Host "  ! Could not add Exchange.ManageAsApp to the app registration's API permissions: $($_.Exception.Message)" -ForegroundColor Yellow
+                Write-ErrorDetail $_
+            }
 
             # Grant admin consent for Exchange
             Write-Host "  Granting admin consent for Exchange..." -ForegroundColor Cyan

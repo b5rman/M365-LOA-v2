@@ -1055,9 +1055,9 @@ Describe 'App-Registration setup: the Exchange fallback script is written next t
         # Stubs that find nothing emit NOTHING, as the real cmdlets do -- not an explicit $null,
         # which would be one pipeline item and change what a following Where-Object sees.
         function Invoke-Step9Failure {
-            param([string]$ScriptDir, [string]$LaunchDir, [string]$Answer = 'Y', [switch]$ExchangePrincipalExists, [string]$FailRole = '', [string]$Consent = '')
+            param([string]$ScriptDir, [string]$LaunchDir, [string]$Answer = 'Y', [switch]$ExchangePrincipalExists, [string]$FailRole = '', [string]$Consent = '', [switch]$ManifestFails)
             $harness = {
-                param($ConfigText, $BlockText, $SetupDir, $Reply, $PrincipalExists, $RefusedRole, $ConsentCase)
+                param($ConfigText, $BlockText, $SetupDir, $Reply, $PrincipalExists, $RefusedRole, $ConsentCase, $ManifestRefused)
                 $ErrorActionPreference = 'Continue'
                 $printed = [System.Collections.Generic.List[string]]::new()
                 $calls = @{ Details = 0; ConsentGrants = 0; ConsentGranted = ($ConsentCase -eq 'Existing') }
@@ -1076,13 +1076,19 @@ Describe 'App-Registration setup: the Exchange fallback script is written next t
                     }
                 }
                 function Get-MgApplication { param([string]$ApplicationId) return [pscustomobject]@{ RequiredResourceAccess = @() } }
-                function Update-MgApplication { param([string]$ApplicationId, $RequiredResourceAccess) }
+                function Update-MgApplication {
+                    [CmdletBinding()]
+                    param([string]$ApplicationId, $RequiredResourceAccess)
+                    if ($ManifestRefused) { Write-Error -Message 'Insufficient privileges to update the application.' }
+                }
                 function Get-MgServicePrincipalAppRoleAssignment {
                     [CmdletBinding()]
                     param([string]$ServicePrincipalId, [switch]$All)
                     if ($ConsentCase -eq 'ReadFails') { Write-Error -Message 'The request timed out.'; return }
-                    # The same app role on ANOTHER resource never counts as the Exchange consent.
+                    # The same app role on ANOTHER resource, and ANOTHER app role on the Exchange resource,
+                    # never count as the Exchange.ManageAsApp consent: both legs of the filter are pinned.
                     [pscustomobject]@{ AppRoleId = 'exchange-manage-as-app-role'; ResourceId = 'another-resource-sp' }
+                    [pscustomobject]@{ AppRoleId = 'another-exchange-app-role'; ResourceId = 'exchange-resource-sp' }
                     if ($calls.ConsentGranted) {
                         [pscustomobject]@{ AppRoleId = 'exchange-manage-as-app-role'; ResourceId = 'exchange-resource-sp' }
                     }
@@ -1134,7 +1140,7 @@ Describe 'App-Registration setup: the Exchange fallback script is written next t
             }
             Push-Location -LiteralPath $LaunchDir
             try {
-                return & $harness $script:step9ConfigText $script:step9Text $ScriptDir $Answer ([bool]$ExchangePrincipalExists) $FailRole $Consent
+                return & $harness $script:step9ConfigText $script:step9Text $ScriptDir $Answer ([bool]$ExchangePrincipalExists) $FailRole $Consent ([bool]$ManifestFails)
             } finally {
                 Pop-Location
             }
@@ -1160,6 +1166,29 @@ Describe 'App-Registration setup: the Exchange fallback script is written next t
         $r.ConsentGrants | Should -Be $Grants
         $saidGranted = @($r.Lines | Where-Object { $_ -match 'Admin consent granted for Exchange\.ManageAsApp|Exchange\.ManageAsApp consent already granted' }).Count -gt 0
         $saidGranted | Should -Be $SaysGranted -Because 'the console must not announce a consent that was refused'
+    }
+
+    It 'a failed update of the app registration''s API permissions is reported, never announced as added, and the consent is still recorded' {
+        $scriptDir = Join-Path $TestDrive 'App registration (manifest refused)'
+        $launchDir = Join-Path $TestDrive 'launched-from (manifest refused)'
+        New-Item -ItemType Directory -Path $scriptDir, $launchDir | Out-Null
+
+        $r = Invoke-Step9Failure -ScriptDir $scriptDir -LaunchDir $launchDir -ExchangePrincipalExists -Consent 'Grant' -ManifestFails
+
+        $r.Lines | Should -Not -Contain '  + Exchange.ManageAsApp permission added'
+        @($r.Lines | Where-Object { $_ -like '*Could not add Exchange.ManageAsApp to the app registration*' }).Count | Should -Be 1
+        $r.Consent | Should -Be 'Granted' -Because 'the consent is recorded on its own'
+    }
+
+    It 'CONTROL: an update of the app registration''s API permissions that succeeds is announced' {
+        $scriptDir = Join-Path $TestDrive 'App registration (manifest updated)'
+        $launchDir = Join-Path $TestDrive 'launched-from (manifest updated)'
+        New-Item -ItemType Directory -Path $scriptDir, $launchDir | Out-Null
+
+        $r = Invoke-Step9Failure -ScriptDir $scriptDir -LaunchDir $launchDir -ExchangePrincipalExists -Consent 'Grant'
+
+        $r.Lines | Should -Contain '  + Exchange.ManageAsApp permission added'
+        @($r.Lines | Where-Object { $_ -like '*Could not add Exchange.ManageAsApp*' }).Count | Should -Be 0
     }
 
     It 'CONTROL: a declined step leaves the Exchange.ManageAsApp consent Unverified' {
