@@ -19,13 +19,13 @@ Pester test count the change was gated on. The current release is summarised in
   places; it used to read as not verified. The admin consent for the Exchange Online API
   permission, without which the app cannot reach Exchange at all, is now checked and shown the same
   way; it used to be listed as granted on every run, and a refused consent, or a failed update of
-  the app's API permissions, was even announced on screen as done. Each run also writes a timestamped log, with the full detail of each error, to
-  a Logs folder next to the setup script, so a failed step can be diagnosed afterwards; if that
-  folder cannot be written, the run says so and carries on without a log. The log records the
-  tenant's own ids, so it stays on that machine and is not part of the auditor package. Smaller
-  fixes: for an Exchange role that was not granted, the
-  manual command in App-Registration-Details.txt named the outcome instead of the role
-  ("-Role 'Failed'"), and now names the role; when the script had to create the app's service
+  the app's API permissions, was even announced on screen as done. Each run also writes a
+  timestamped log, with the full detail of each error, to a Logs folder next to the setup script,
+  so a failed step can be diagnosed afterwards; if that folder cannot be written, the run says so
+  and carries on without a log. The log records the tenant's own ids, so it stays on that machine
+  and is not part of the auditor package. Smaller fixes: for an Exchange role that was not
+  granted, the manual command in App-Registration-Details.txt named the outcome instead of the
+  role ("-Role 'Failed'"), and now names the role; when the script had to create the app's service
   principal and Graph returned nothing for it, every later step ran against an empty principal
   even after the script had confirmed the real one, which it now uses; the Exchange fallback
   script is written next to the setup script instead of into whatever folder the setup was

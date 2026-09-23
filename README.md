@@ -500,11 +500,13 @@ Current: **v0.9.227** -- latest change below; the full history (232 entries) is 
   timestamped log to a Logs folder next to the setup script (or says it could not and carries on);
   the log stays on that machine and is not part of the auditor package. Also fixed: the Exchange
   Online API permission's admin consent is now checked, where it used to be listed as granted on
-  every run; an Exchange step that failed before reaching the roles now counts as failed, the details file's manual Exchange command names the role rather than
-  the outcome, the script uses the service principal it confirmed when Graph returned
-  nothing on creation, the Exchange fallback script lands next to the setup script rather than in
-  the folder the setup was started from, a window set to stop on every error no longer cuts the
-  setup short, and the script now parses under Windows PowerShell 5.1. No permission or role
+  every run, and neither a refused consent nor a failed update of the app's API permissions is
+  announced on screen as done any more; an Exchange step that failed before reaching the roles now
+  counts as failed, the details file's manual Exchange command names the role rather than the
+  outcome, the script uses the service principal it confirmed when Graph returned nothing on
+  creation, the Exchange fallback script lands next to the setup script rather than in the folder
+  the setup was started from, a window set to stop on every error no longer cuts the setup short,
+  and the script now parses under Windows PowerShell 5.1. No permission or role
   changes. Gated on 8,204 tests across 50 files (0 failed, 2 skipped -- the opt-in Word refresh
   path (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
 
