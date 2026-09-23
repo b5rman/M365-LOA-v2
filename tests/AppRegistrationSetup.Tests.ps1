@@ -1952,14 +1952,18 @@ Describe 'App-Registration setup: a Y/N prompt nobody answers means No (behaviou
         $secure.Count | Should -Be 1 -Because 'the certificate password is the only secure prompt'
         $pauses.Count | Should -Be 1 -Because 'the STEP 8 "Press ENTER" pause is the only discarded answer'
         $prompts.Count | Should -Be 6 -Because 'continue, use existing app, the STEP 8 portal, STEP 9, 9c and 9d (a new one needs a case above too)'
+        # UserPath keeps a scope prefix ('script:setupExchange'), but at the script's top level
+        # $script:x, $global:x, ${variable:x} and $x can all be the same variable, so names are
+        # compared without it.
+        $bareName = { param([string]$UserPath) $UserPath -replace '^(script|global|local|private|variable):', '' }
         foreach ($prompt in $prompts) {
-            $name = $prompt.Left.VariablePath.UserPath
-            $reads = @($script:setupAst.FindAll({ param($node)
+            $name = & $bareName $prompt.Left.VariablePath.UserPath
+            $uses = @($script:setupAst.FindAll({ param($node)
                 $node -is [System.Management.Automation.Language.VariableExpressionAst] -and
-                $node.VariablePath.UserPath -eq $name -and -not [object]::ReferenceEquals($node, $prompt.Left) }, $true))
-            $reads.Count | Should -Be 1 -Because "`$$name (line $($prompt.Extent.StartLineNumber)) is read once, by its gate"
-            $reads[0].Parent | Should -BeOfType [System.Management.Automation.Language.CommandAst]
-            $reads[0].Parent.GetCommandName() | Should -BeExactly 'Test-YesAnswer' -Because "`$$name must be read by Test-YesAnswer, which treats no answer as No"
+                (& $bareName $node.VariablePath.UserPath) -eq $name -and -not [object]::ReferenceEquals($node, $prompt.Left) }, $true))
+            $uses.Count | Should -Be 1 -Because "`$$name (line $($prompt.Extent.StartLineNumber)) is read once, by its gate, in any spelling"
+            $uses[0].Parent | Should -BeOfType [System.Management.Automation.Language.CommandAst]
+            $uses[0].Parent.GetCommandName() | Should -BeExactly 'Test-YesAnswer' -Because "`$$name must be read by Test-YesAnswer, which treats no answer as No"
         }
     }
 }
