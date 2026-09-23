@@ -493,6 +493,14 @@ Current: **v0.9.227** -- latest change below; the full history (232 entries) is 
 
 ### Unreleased
 
+- A setup prompt nobody answers now counts as No. With no input to read, "Do you want to
+  continue?" used to let the setup go on as if the answer were Y, and "Use existing app?" let it
+  go on with no app; both now cancel, and an optional step is skipped as if declined. A typed Y or
+  N works as before. For an Exchange role that was not granted or could not be confirmed,
+  App-Registration-Details.txt now names the Exchange service principal the role needs first
+  (`New-ServicePrincipal`, "if absent"). No permission or role changes. Gated on 8,227 tests
+  across 50 files (0 failed, 2 skipped) on PowerShell 7.6.4.
+
 - The customer setup script now says when it did not finish, and keeps a log of the run. The
   closing banner follows the grant outcomes App-Registration-Details.txt records: a failure turns
   it into "SETUP COMPLETE -- WITH WARNINGS, action required" and is named, and an item the run
