@@ -1921,25 +1921,37 @@ Describe 'App-Registration setup: a Y/N prompt nobody answers means No (behaviou
         if ($Says) { $typedYes.Output | Should -Not -Match ([regex]::Escape($Says)) }
     }
 
-    It 'every Y/N prompt''s answer is read only by Test-YesAnswer (structure)' {
-        # Keeps the rule for the next prompt someone adds, which no case above can run in advance.
-        # A Y/N prompt is a Read-Host call whose prompt string says (Y/N); each one must be the
-        # whole right-hand side of an assignment, so its answer has a name to follow.
-        $yesNoReads = @($script:setupAst.FindAll({ param($node)
-            $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Read-Host' -and
-            @($node.CommandElements | Where-Object {
-                ($_ -is [System.Management.Automation.Language.StringConstantExpressionAst] -or
-                 $_ -is [System.Management.Automation.Language.ExpandableStringExpressionAst]) -and
-                $_.Value.Contains('(Y/N)') }).Count -gt 0 }, $true))
-        $yesNoReads.Count | Should -Be 6 -Because 'continue, use existing app, the STEP 8 portal, STEP 9, 9c and 9d (a new one needs a case above too)'
-        $prompts = @(foreach ($read in $yesNoReads) {
+    It 'every answer the script reads is read only by Test-YesAnswer (structure)' {
+        # Keeps the rule for the next prompt someone adds, which no case above can run in advance,
+        # whatever its wording. Every Read-Host is one of three kinds: the certificate password
+        # (-AsSecureString, before the first prompt); a pause whose answer is discarded (a bare
+        # statement); or a prompt whose answer is assigned to a variable -- and that variable must
+        # be read only by Test-YesAnswer. A new free-text prompt fails here on purpose: it needs its
+        # own handling of no answer, and a place in this list.
+        $reads = @($script:setupAst.FindAll({ param($node)
+            $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Read-Host' }, $true))
+        $secure = @(); $pauses = @(); $prompts = @()
+        foreach ($read in $reads) {
+            $line = $read.Extent.StartLineNumber
             $pipeline = $read.Parent
-            $assignment = $pipeline.Parent
-            $assignment | Should -BeOfType [System.Management.Automation.Language.AssignmentStatementAst] -Because "the Y/N prompt at line $($read.Extent.StartLineNumber) must be assigned to a variable"
-            $pipeline.PipelineElements.Count | Should -Be 1
-            $assignment.Left | Should -BeOfType [System.Management.Automation.Language.VariableExpressionAst]
-            $assignment
-        })
+            $pipeline | Should -BeOfType [System.Management.Automation.Language.PipelineAst] -Because "the Read-Host at line $line must be its own statement"
+            $pipeline.PipelineElements.Count | Should -Be 1 -Because "the Read-Host at line $line must not be piped"
+            if (@($read.CommandElements | Where-Object {
+                    $_ -is [System.Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -eq 'AsSecureString' }).Count -gt 0) {
+                $secure += $read
+            } elseif ($pipeline.Parent -is [System.Management.Automation.Language.AssignmentStatementAst]) {
+                $pipeline.Parent.Left | Should -BeOfType [System.Management.Automation.Language.VariableExpressionAst]
+                $prompts += $pipeline.Parent
+            } else {
+                $isBareStatement = $pipeline.Parent -is [System.Management.Automation.Language.StatementBlockAst] -or
+                                   $pipeline.Parent -is [System.Management.Automation.Language.NamedBlockAst]
+                $isBareStatement | Should -BeTrue -Because "the Read-Host at line $line is neither assigned nor a bare pause: its answer is used unchecked"
+                $pauses += $read
+            }
+        }
+        $secure.Count | Should -Be 1 -Because 'the certificate password is the only secure prompt'
+        $pauses.Count | Should -Be 1 -Because 'the STEP 8 "Press ENTER" pause is the only discarded answer'
+        $prompts.Count | Should -Be 6 -Because 'continue, use existing app, the STEP 8 portal, STEP 9, 9c and 9d (a new one needs a case above too)'
         foreach ($prompt in $prompts) {
             $name = $prompt.Left.VariablePath.UserPath
             $reads = @($script:setupAst.FindAll({ param($node)
