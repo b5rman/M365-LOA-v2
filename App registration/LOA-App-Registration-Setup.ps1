@@ -325,8 +325,18 @@ Write-Host "  ReportSettings.ReadWrite.All is used ONLY to unhide anonymized use
 Write-Host "  in usage reports (default behavior). Customer must re-enable privacy" -ForegroundColor Green
 Write-Host "  manually after the audit in M365 Admin Center > Org settings > Reports.`n" -ForegroundColor Green
 
+# True only for an answer that starts with Y. Every Y/N prompt below is read through this, so
+# a prompt nobody answered means No. Read-Host returns $null when there is no console input to
+# read (closed or redirected input); '$answer.Trim()' then failed, PowerShell skipped the whole
+# 'if', and the run went on as if the answer to this first prompt had been Y, and with no app
+# at all after "Use existing app?" (reproduced on Windows PowerShell 5.1 and PowerShell 7).
+function Test-YesAnswer {
+    param($Answer)
+    return ([string]$Answer).Trim() -match '^[Yy]'
+}
+
 $confirm = Read-Host "Do you want to continue? (Y/N)"
-if ($confirm.Trim() -notmatch '^[Yy]') {
+if (-not (Test-YesAnswer $confirm)) {
     Write-Host "`nSetup cancelled by user." -ForegroundColor Yellow
     Stop-SetupLog
     exit
@@ -505,7 +515,7 @@ if ($existingApps.Count -gt 0) {
     Write-Host "  An app with this name already exists" -ForegroundColor Yellow
     Write-Host "    This might be from a previous audit setup." -ForegroundColor Gray
     $useExisting = Read-Host "  Use existing app? (Y/N)"
-    if ($useExisting.Trim() -match '^[Yy]') {
+    if (Test-YesAnswer $useExisting) {
         $app = ($existingApps | Sort-Object -Property CreatedDateTime -Descending)[0]
         Write-Host "  + Using existing app" -ForegroundColor Green
     } else {
@@ -773,7 +783,7 @@ try {
     Write-Host "    - You don't have sufficient permissions" -ForegroundColor Gray
 
     $grantConsent = Read-Host "  Open Azure Portal to grant admin consent manually? (Y/N)"
-    if ($grantConsent.Trim() -match '^[Yy]') {
+    if (Test-YesAnswer $grantConsent) {
         $consentUrl = "https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationMenuBlade/~/CallAnAPI/appId/$($app.AppId)"
         Start-Process $consentUrl
         Write-Host "`n  -> Opening Azure Portal..." -ForegroundColor Cyan
@@ -835,7 +845,7 @@ Write-Host "  - Defender for Office 365 policy coverage" -ForegroundColor Gray
 
 $setupExchange = Read-Host "`n  Configure Exchange Online access now? (Y/N)"
 
-if ($setupExchange.Trim() -match '^[Yy]') {
+if (Test-YesAnswer $setupExchange) {
     Write-Host "`n  Adding Exchange Online API permission..." -ForegroundColor Cyan
 
     # Get Exchange Online Service Principal
@@ -1237,7 +1247,7 @@ Write-Host "role group. This is separate from the Exchange Online roles above." 
 
 $setupRetention = Read-Host "`n  Configure Purview retention access now? (Y/N)"
 
-if ($setupRetention.Trim() -match '^[Yy]') {
+if (Test-YesAnswer $setupRetention) {
     try {
         Write-Host "`n  Connecting to Security & Compliance PowerShell..." -ForegroundColor White
         Connect-IPPSSession -ShowBanner:$false -ErrorAction Stop
@@ -1361,7 +1371,7 @@ Write-Host "still enable the matching tenant setting manually (see the details f
 
 $setupFabricGroup = Read-Host "`n  Create/reuse the Fabric admin API security group now? (Y/N)"
 
-if ($setupFabricGroup.Trim() -match '^[Yy]') {
+if (Test-YesAnswer $setupFabricGroup) {
     # The three Graph READS in this step (the group lookup, the pre-add membership probe and
     # the post-add verification) carry -ErrorAction Stop inside their own try/catch. Under
     # SilentlyContinue a transient read failure was INDISTINGUISHABLE from an observed
@@ -1604,14 +1614,18 @@ $permissionLines = ($graphPermissions | ForEach-Object {
 # granted role is "NOT GRANTED".
 # The role name is captured before the switch: inside a switch clause $_ is the switch's own
 # value (the outcome), so '-Role $_' used to print "-Role 'Failed'" instead of the role.
+# The manual command starts with the app's Exchange service principal, as the retention hint
+# does for Security & Compliance: STEP 9 records a role as Failed when Exchange could not create
+# or find it, and New-ManagementRoleAssignment -App fails the same way until it exists.
 $exoRoleLines = ($exoRoles | ForEach-Object {
     $exoRoleName = $_
     $desc = $exoRoleDescriptions[$exoRoleName]
     $label = if ($desc) { "$exoRoleName ($desc)" } else { "$exoRoleName" }
+    $exoRoleHint = "in an Exchange Online PowerShell (Connect-ExchangeOnline) session -- New-ServicePrincipal -AppId $($app.AppId) -ObjectId $($servicePrincipal.Id) -DisplayName '$appDisplayName' (if absent), then New-ManagementRoleAssignment -Role '$exoRoleName' -App $($app.AppId)"
     switch ($exoRoleGranted[$exoRoleName]) {
         'Granted' { "    - $label" }
-        'Failed'  { "    - $label [NOT GRANTED -- grant manually: New-ManagementRoleAssignment -Role '$exoRoleName' -App $($app.AppId)]" }
-        default   { "    - $label [NOT VERIFIED THIS RUN -- the Exchange configuration step was skipped or could not be verified; if a previous setup run granted this role it is still in place. To verify or grant manually: New-ManagementRoleAssignment -Role '$exoRoleName' -App $($app.AppId)]" }
+        'Failed'  { "    - $label [NOT GRANTED -- grant manually $exoRoleHint]" }
+        default   { "    - $label [NOT VERIFIED THIS RUN -- the Exchange configuration step was skipped or could not be verified; if a previous setup run granted this role it is still in place. To verify or grant manually $exoRoleHint]" }
     }
 }) -join "`n"
 

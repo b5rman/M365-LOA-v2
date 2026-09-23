@@ -65,6 +65,18 @@ BeforeAll {
         return (($found | ForEach-Object { $_.Extent.Text }) -join "`n")
     }
 
+    # The text of the script's top-level function with this name. Throws when it is missing, so a
+    # renamed helper fails loudly instead of leaving a harness without it.
+    function Get-SetupFunctionText {
+        param([string]$Name)
+        $found = @($script:setupAst.EndBlock.Statements | Where-Object {
+            $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -eq $Name })
+        if ($found.Count -ne 1) {
+            throw "Expected one top-level function $Name in LOA-App-Registration-Setup.ps1, found $($found.Count) -- test needs updating"
+        }
+        return $found[0].Extent.Text
+    }
+
     # Runs a driver script under Windows PowerShell 5.1 and returns its output lines, so a block
     # the customer's default shell runs is executed there, not only parsed. The texts the driver
     # dot-sources are written beside it WITH a BOM: without one, 5.1 reads UTF-8 as Windows-1252.
@@ -301,8 +313,9 @@ Describe 'App-Registration setup: three-state reporting + post-consent Graph rec
 
     It 'EXO DETAILS: the NOT VERIFIED THIS RUN line names the skipped Exchange step and offers a manual grant command (never a false NOT GRANTED)' {
         $script:setupSource | Should -Match 'NOT VERIFIED THIS RUN -- the Exchange configuration step was skipped or could not be verified'
-        # It still points at the exact remediation cmdlet, just without asserting the role is absent.
-        $script:setupSource | Should -Match "NOT VERIFIED THIS RUN[^\]]*New-ManagementRoleAssignment"
+        # That it still gives the exact remediation cmdlets is checked on the RENDERED line, in the
+        # closing-banner Describe ("names the role itself in its manual command", "first names the
+        # Exchange service principal"): the command now comes from the shared $exoRoleHint.
     }
 
     It 'GRAPH DETAILS: the permission-line builder is a three-way switch (Granted / Unverified / NOT GRANTED default)' {
@@ -875,6 +888,7 @@ Describe 'App-Registration setup: the closing banner reports the recorded grant 
         $r.Lines | Should -Not -Contain $script:unverifiedHeader
         $r.Lines | Should -Not -Contain $script:detailsPointer
         $r.StopSetupLog | Should -Be 1 -Because 'the normal end closes the setup log'
+        ($r.ExoLines -join "`n") | Should -Not -Match 'New-ServicePrincipal|New-ManagementRoleAssignment' -Because 'a granted role needs no manual command'
     }
 
     It 'a Graph permission recorded as Failed turns the banner into WITH WARNINGS and names only that permission' {
@@ -998,6 +1012,28 @@ Describe 'App-Registration setup: the closing banner reports the recorded grant 
         }
     }
 
+    It 'the Exchange details line for a <State> role first names the Exchange service principal the role needs' -ForEach @(
+        @{ State = 'Failed' }
+        @{ State = 'Unverified' }
+    ) {
+        # STEP 9 records a role as Failed when Exchange could not create or find the app's own
+        # service principal, and New-ManagementRoleAssignment -App fails for the same reason until
+        # one exists. The line therefore gives that step first, marked "(if absent)" as the
+        # retention line does, with the ids Exchange expects: the application id and the Entra
+        # service principal's object id.
+        $overrides = @{ 'View-Only Configuration' = $State; 'View-Only Recipients' = $State }
+        $r = Invoke-SetupOutcomeReport -Exo $overrides
+
+        foreach ($exoName in $r.ExoNames) {
+            $line = @($r.ExoLines | Where-Object { $_ -match ('^\s+- ' + [regex]::Escape($exoName) + '( |$)') })
+            $line.Count | Should -Be 1
+            $line[0] | Should -Match ([regex]::Escape(
+                "in an Exchange Online PowerShell (Connect-ExchangeOnline) session -- " +
+                "New-ServicePrincipal -AppId 11111111-2222-3333-4444-555555555555 -ObjectId 99999999-8888-7777-6666-555555555555 -DisplayName 'M365 License Optimization Audit' (if absent), " +
+                "then New-ManagementRoleAssignment -Role '$exoName' -App 11111111-2222-3333-4444-555555555555]"))
+        }
+    }
+
     It 'runs and classifies the same under Windows PowerShell 5.1 (<Case>)' -Skip:(-not (Test-Path -LiteralPath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'))) -ForEach @(
         @{ Case = 'granted'; Banner = '  SETUP COMPLETE!'; Failed = ''; Unverified = '' }
         @{ Case = 'mixed';   Banner = '  SETUP COMPLETE -- WITH WARNINGS, action required'; Failed = 'Reports.Read.All'; Unverified = 'View-Only Retention Management' }
@@ -1036,12 +1072,12 @@ Describe 'App-Registration setup: the Exchange fallback script is written next t
     BeforeAll {
         $step9 = @($script:setupAst.EndBlock.Statements | Where-Object {
             $_ -is [System.Management.Automation.Language.IfStatementAst] -and
-            $_.Clauses[0].Item1.Extent.Text -match '^\$setupExchange\b' })
+            $_.Clauses[0].Item1.Extent.Text -match '\$setupExchange\b' })
         if ($step9.Count -ne 1) {
-            throw "Expected one top-level STEP 9 'if (`$setupExchange ...)' in LOA-App-Registration-Setup.ps1, found $($step9.Count) -- test needs updating"
+            throw "Expected one top-level STEP 9 'if' asking `$setupExchange in LOA-App-Registration-Setup.ps1, found $($step9.Count) -- test needs updating"
         }
         $script:step9Text = $step9[0].Extent.Text
-        $script:step9ConfigText = Get-SetupAssignmentText -Name @('appDisplayName', 'exoRoles')
+        $script:step9ConfigText = (Get-SetupAssignmentText -Name @('appDisplayName', 'exoRoles')) + "`n" + (Get-SetupFunctionText -Name 'Test-YesAnswer')
 
         # Runs the real STEP 9. By default Graph cannot find the Exchange Online resource principal,
         # so the API-permission half is skipped, and Exchange refuses to create the app's principal
@@ -1361,12 +1397,12 @@ Describe 'App-Registration setup: STEP 9c records the retention role only as it 
     BeforeAll {
         $step9c = @($script:setupAst.EndBlock.Statements | Where-Object {
             $_ -is [System.Management.Automation.Language.IfStatementAst] -and
-            $_.Clauses[0].Item1.Extent.Text -match '^\$setupRetention\b' })
+            $_.Clauses[0].Item1.Extent.Text -match '\$setupRetention\b' })
         if ($step9c.Count -ne 1) {
-            throw "Expected one top-level STEP 9c 'if (`$setupRetention ...)' in LOA-App-Registration-Setup.ps1, found $($step9c.Count) -- test needs updating"
+            throw "Expected one top-level STEP 9c 'if' asking `$setupRetention in LOA-App-Registration-Setup.ps1, found $($step9c.Count) -- test needs updating"
         }
         $script:step9cText = $step9c[0].Extent.Text
-        $script:step9cConfigText = Get-SetupAssignmentText -Name @('appDisplayName', 'retentionRoleName', 'retentionRoleGroupName')
+        $script:step9cConfigText = (Get-SetupAssignmentText -Name @('appDisplayName', 'retentionRoleName', 'retentionRoleGroupName')) + "`n" + (Get-SetupFunctionText -Name 'Test-YesAnswer')
 
         # The role group exists and the app is not in it at the first read, so the add runs; the
         # second read is the verification, answered per $Verification.
@@ -1459,11 +1495,17 @@ $StubScenario = $Scenario
 function Read-Host {
     param([Parameter(Position = 0)] [string]$Prompt, [switch]$AsSecureString)
     if ($AsSecureString) { return (New-Object System.Security.SecureString) }
+    # The real Read-Host returns $null when there is no console input to read (closed or
+    # redirected input), on 5.1 and 7 alike.
     if ($Prompt -like '*Do you want to continue*') {
         if ($StubScenario -like 'cancel*') { return 'N' }
+        if ($StubScenario -eq 'no-answer-to-continue') { return $null }
         return 'Y'
     }
-    if ($Prompt -like '*Use existing app*') { return 'N' }
+    if ($Prompt -like '*Use existing app*') {
+        if ($StubScenario -eq 'no-answer-to-existing-app') { return $null }
+        return 'N'
+    }
     throw "Stub: unexpected prompt '$Prompt'"
 }
 function Get-Module {
@@ -1651,6 +1693,32 @@ while ($stillOpen -lt 5) {
         $r.LogText | Should -Match $Says
     }
 
+    It 'no answer at "<Prompt>" cancels the run as a typed N does, and closes the log (<Scenario>)' -ForEach @(
+        @{ Scenario = 'no-answer-to-continue';     Prompt = 'Do you want to continue?'; Says = 'Setup cancelled by user\.'; NotReached = 'STEP 1: Checking Required PowerShell Modules' }
+        @{ Scenario = 'no-answer-to-existing-app'; Prompt = 'Use existing app?';        Says = 'Setup cancelled\.';         NotReached = 'STEP 5: Configuring Certificate Authentication' }
+    ) {
+        # '$null.Trim()' used to fail inside the 'if', PowerShell skipped the whole 'if', and the
+        # run went on: past the first prompt as if the answer were Y, past the second with no app.
+        $r = Invoke-SetupScenario -Scenario $Scenario
+
+        $r.Completed | Should -BeTrue -Because "the cancel path returns. Output:`n$($r.OutputText)"
+        $r.ExitCode | Should -Be '0'
+        Assert-OneClosedSetupLog $r
+        $r.LogText | Should -Match $Says
+        $r.LogText | Should -Not -Match ([regex]::Escape($NotReached)) -Because 'the run must stop at the prompt nobody answered'
+        $r.LogText | Should -Not -Match 'null-valued expression'
+    }
+
+    It 'no answer at the first prompt cancels the run under Windows PowerShell 5.1 too' -Skip:(-not (Test-Path -LiteralPath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'))) {
+        $r = Invoke-SetupScenario -Scenario 'no-answer-to-continue' -Engine $script:winPsPath
+
+        $r.Completed | Should -BeTrue -Because "the cancel path returns. Output:`n$($r.OutputText)"
+        Assert-OneClosedSetupLog $r
+        $r.LogText | Should -Match 'Setup cancelled by user\.'
+        $r.LogText | Should -Not -Match 'STEP 1: Checking Required PowerShell Modules'
+        $r.LogText | Should -Match 'PowerShell 5\.1\.'
+    }
+
     It 'a failed Graph sign-in (<Scenario>) is reported and the run still reaches the sign-in check, which closes the log' -ForEach @(
         @{ Scenario = 'graph-connect-throws' }
         @{ Scenario = 'graph-connect-reports' }
@@ -1743,6 +1811,160 @@ while ($stillOpen -lt 5) {
             Pop-Location
         }
         $resolved | Should -Be (Get-Item -LiteralPath $here).FullName
+    }
+}
+
+Describe 'App-Registration setup: a Y/N prompt nobody answers means No (behavioural)' {
+    # Read-Host returns $null when there is no console input to read (closed or redirected input;
+    # reproduced on 5.1 and 7). Each prompt used to test '$answer.Trim()', which fails on $null;
+    # PowerShell then skipped the whole 'if', so the first prompt let the run go on as if the
+    # answer were Y and "Use existing app?" let it go on with no app. Those two prompts end the
+    # run, so they are run in the whole script (the setup-log Describe). The four below only
+    # skip a step; they are run here, each on its own.
+    $gateCases = @(
+        @{ Gate = 'the STEP 8 portal fallback'; Variable = 'grantConsent';     Says = 'Admin consent not granted' }
+        @{ Gate = 'STEP 9 (Exchange)';          Variable = 'setupExchange';    Says = '' }
+        @{ Gate = 'STEP 9c (retention)';        Variable = 'setupRetention';   Says = 'Skipped -- retention access' }
+        @{ Gate = 'STEP 9d (Fabric group)';     Variable = 'setupFabricGroup'; Says = 'Skipped -- the Fabric admin API group' }
+    )
+
+    BeforeAll {
+        $script:yesAnswerText = Get-SetupFunctionText -Name 'Test-YesAnswer'
+        $script:gateConfigText = Get-SetupAssignmentText -Name @('appDisplayName', 'exoRoles', 'retentionRoleName', 'fabricGroupName')
+
+        # Runs the real 'if' that asks, and nothing else. Every command inside it except
+        # Write-Host (captured), Write-ErrorDetail and Test-YesAnswer is replaced by a stub that
+        # records its name and throws, so the step can be entered (the typed-Y control) while
+        # nothing in it can reach a tenant, a browser or the disk.
+        function Invoke-SetupGate {
+            param([string]$Variable, $Answer)
+            $gate = @($script:setupAst.FindAll({ param($node)
+                $node -is [System.Management.Automation.Language.IfStatementAst] -and
+                @($node.Clauses[0].Item1.FindAll({ param($inner)
+                    $inner -is [System.Management.Automation.Language.VariableExpressionAst] -and
+                    $inner.VariablePath.UserPath -eq $Variable }, $true)).Count -gt 0 }, $true))
+            if ($gate.Count -ne 1) { throw "Expected one 'if' asking `$$Variable in LOA-App-Registration-Setup.ps1, found $($gate.Count) -- test needs updating" }
+            $stubbed = @($gate[0].FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true) |
+                ForEach-Object { $_.GetCommandName() } |
+                Where-Object { $_ -and $_ -notin @('Write-Host', 'Write-ErrorDetail', 'Test-YesAnswer') } | Sort-Object -Unique)
+
+            $harness = {
+                param($HelperText, $ConfigText, $GateText, $GateVariable, $Reply, $StubNames)
+                $ErrorActionPreference = 'Continue'
+                $PSModuleAutoLoadingPreference = 'None'
+                $printed = [System.Collections.Generic.List[string]]::new()
+                $entered = [System.Collections.Generic.List[string]]::new()
+                function Write-Host { param([Parameter(Position = 0)] $Object, $ForegroundColor, [switch]$NoNewline) $printed.Add([string]$Object) }
+                function Write-ErrorDetail { param($ErrorRecord) }
+                . ([scriptblock]::Create($ConfigText))
+                . ([scriptblock]::Create($HelperText))
+                $exoRoleGranted = @{}
+                foreach ($exoSeed in $exoRoles) { $exoRoleGranted[$exoSeed] = 'Unverified' }
+                $exchangeConsentGranted = 'Unverified'
+                $retentionRoleGranted   = 'Unverified'
+                $fabricGroupState       = 'Unverified'
+                $app              = [pscustomobject]@{ AppId = '11111111-2222-3333-4444-555555555555'; Id = '22222222-3333-4444-5555-666666666666' }
+                $servicePrincipal = [pscustomobject]@{ Id = '99999999-8888-7777-6666-555555555555' }
+                Set-Variable -Name $GateVariable -Value $Reply
+                # Defined last: from here on this scope must not call any command the gate uses.
+                foreach ($stubName in $StubNames) {
+                    Set-Item -Path "function:$stubName" -Value ([scriptblock]::Create("`$entered.Add('$stubName'); throw 'Stub: $stubName was called'"))
+                }
+                $failure = $null
+                try { . ([scriptblock]::Create($GateText)) } catch { $failure = $_ }
+                $states = [System.Collections.Generic.List[string]]::new()
+                $states.Add($exchangeConsentGranted); $states.Add($retentionRoleGranted); $states.Add($fabricGroupState)
+                foreach ($exoSeed in $exoRoles) { $states.Add($exoRoleGranted[$exoSeed]) }
+                return [pscustomobject]@{
+                    Output  = ($printed -join "`n")
+                    Entered = $entered.ToArray()
+                    Failure = $failure
+                    States  = $states.ToArray()
+                }
+            }
+            return & $harness $script:yesAnswerText $script:gateConfigText $gate[0].Extent.Text $Variable $Answer $stubbed
+        }
+    }
+
+    It 'Test-YesAnswer reads <Case> as <Expected>' -ForEach @(
+        @{ Case = "'Y'";                      Answer = 'Y';     Expected = $true }
+        @{ Case = "'y'";                      Answer = 'y';     Expected = $true }
+        @{ Case = "'yes' with spaces around"; Answer = '  yes '; Expected = $true }
+        @{ Case = "'N'";                      Answer = 'N';     Expected = $false }
+        @{ Case = "'no'";                     Answer = 'no';    Expected = $false }
+        @{ Case = "'n y'";                    Answer = 'n y';   Expected = $false }
+        @{ Case = 'an empty answer';          Answer = '';      Expected = $false }
+        @{ Case = 'spaces only';              Answer = '   ';   Expected = $false }
+        @{ Case = 'no answer at all ($null)'; Answer = $null;   Expected = $false }
+    ) {
+        . ([scriptblock]::Create($script:yesAnswerText))
+        $result = Test-YesAnswer $Answer
+        $result | Should -BeOfType [bool]
+        $result | Should -Be $Expected
+    }
+
+    It 'no answer at <Gate> takes the same path as a typed N, and the step does not start' -ForEach $gateCases {
+        $none    = Invoke-SetupGate -Variable $Variable -Answer $null
+        $typedNo = Invoke-SetupGate -Variable $Variable -Answer 'N'
+
+        $none.Failure | Should -BeNullOrEmpty -Because 'a prompt nobody answered must not raise an error'
+        @($none.Entered).Count | Should -Be 0 -Because 'no step may start without a Y'
+        $none.Output | Should -BeExactly $typedNo.Output
+        if ($Says) { $none.Output | Should -Match ([regex]::Escape($Says)) }
+        @($none.States | Where-Object { $_ -ne 'Unverified' }).Count | Should -Be 0 -Because 'a step that did not run observed nothing'
+    }
+
+    It 'CONTROL: a typed Y starts <Gate>' -ForEach $gateCases {
+        $typedYes = Invoke-SetupGate -Variable $Variable -Answer 'Y'
+
+        @($typedYes.Entered).Count | Should -BeGreaterThan 0 -Because 'a typed Y must reach the step''s first command'
+        if ($Says) { $typedYes.Output | Should -Not -Match ([regex]::Escape($Says)) }
+    }
+
+    It 'every answer the script reads is read only by Test-YesAnswer (structure)' {
+        # Keeps the rule for the next prompt someone adds, which no case above can run in advance,
+        # whatever its wording. Every Read-Host is one of three kinds: the certificate password
+        # (-AsSecureString, before the first prompt); a pause whose answer is discarded (a bare
+        # statement); or a prompt whose answer is assigned to a variable -- and that variable must
+        # be read only by Test-YesAnswer. A new free-text prompt fails here on purpose: it needs its
+        # own handling of no answer, and a place in this list.
+        $reads = @($script:setupAst.FindAll({ param($node)
+            $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Read-Host' }, $true))
+        $secure = @(); $pauses = @(); $prompts = @()
+        foreach ($read in $reads) {
+            $line = $read.Extent.StartLineNumber
+            $pipeline = $read.Parent
+            $pipeline | Should -BeOfType [System.Management.Automation.Language.PipelineAst] -Because "the Read-Host at line $line must be its own statement"
+            $pipeline.PipelineElements.Count | Should -Be 1 -Because "the Read-Host at line $line must not be piped"
+            if (@($read.CommandElements | Where-Object {
+                    $_ -is [System.Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -eq 'AsSecureString' }).Count -gt 0) {
+                $secure += $read
+            } elseif ($pipeline.Parent -is [System.Management.Automation.Language.AssignmentStatementAst]) {
+                $pipeline.Parent.Left | Should -BeOfType [System.Management.Automation.Language.VariableExpressionAst]
+                $prompts += $pipeline.Parent
+            } else {
+                $isBareStatement = $pipeline.Parent -is [System.Management.Automation.Language.StatementBlockAst] -or
+                                   $pipeline.Parent -is [System.Management.Automation.Language.NamedBlockAst]
+                $isBareStatement | Should -BeTrue -Because "the Read-Host at line $line is neither assigned nor a bare pause: its answer is used unchecked"
+                $pauses += $read
+            }
+        }
+        $secure.Count | Should -Be 1 -Because 'the certificate password is the only secure prompt'
+        $pauses.Count | Should -Be 1 -Because 'the STEP 8 "Press ENTER" pause is the only discarded answer'
+        $prompts.Count | Should -Be 6 -Because 'continue, use existing app, the STEP 8 portal, STEP 9, 9c and 9d (a new one needs a case above too)'
+        # UserPath keeps a scope prefix ('script:setupExchange'), but at the script's top level
+        # $script:x, $global:x, ${variable:x} and $x can all be the same variable, so names are
+        # compared without it.
+        $bareName = { param([string]$UserPath) $UserPath -replace '^(script|global|local|private|variable):', '' }
+        foreach ($prompt in $prompts) {
+            $name = & $bareName $prompt.Left.VariablePath.UserPath
+            $uses = @($script:setupAst.FindAll({ param($node)
+                $node -is [System.Management.Automation.Language.VariableExpressionAst] -and
+                (& $bareName $node.VariablePath.UserPath) -eq $name -and -not [object]::ReferenceEquals($node, $prompt.Left) }, $true))
+            $uses.Count | Should -Be 1 -Because "`$$name (line $($prompt.Extent.StartLineNumber)) is read once, by its gate, in any spelling"
+            $uses[0].Parent | Should -BeOfType [System.Management.Automation.Language.CommandAst]
+            $uses[0].Parent.GetCommandName() | Should -BeExactly 'Test-YesAnswer' -Because "`$$name must be read by Test-YesAnswer, which treats no answer as No"
+        }
     }
 }
 

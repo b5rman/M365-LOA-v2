@@ -8,6 +8,23 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
+- **A setup prompt nobody answers now counts as No.** Each Y/N prompt in the customer setup script
+  tested its answer with `.Trim()`, which fails when there is no answer at all -- what PowerShell
+  returns when the window has no input to read (closed or redirected input). PowerShell then
+  skipped the whole check, so "Do you want to continue?" let the setup go on as if the answer had
+  been Y, and "Use existing app?" let it go on with no app at all (reproduced on Windows
+  PowerShell 5.1 and PowerShell 7). Every prompt now reads its answer through one check that
+  treats no answer as No: the setup is cancelled at those two prompts, and an optional step (the
+  portal consent fallback, Exchange, Purview retention, the Fabric group) is skipped as if
+  declined. A typed Y or N works as before. Also, for an Exchange role that was not granted or
+  could not be confirmed, App-Registration-Details.txt now names the step the role needs first:
+  the app's service principal in Exchange Online (`New-ServicePrincipal`, "if absent", with the
+  application id and the service principal's object id). The setup records a role as failed when
+  Exchange could not create or find that principal, and the role command alone fails the same way
+  until it exists. No permission or role is added or widened. Gated on 8,227 tests across 50
+  files (0 failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the
+  symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
+
 - **The customer setup script now says when it did not finish, and keeps a log of the run.** Its
   closing banner always read "SETUP COMPLETE!", even when admin consent for a Microsoft Graph
   permission, an Exchange or Purview role, or the Fabric admin API group had failed; only
