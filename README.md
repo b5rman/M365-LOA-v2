@@ -164,9 +164,9 @@ Run `LOA-App-Registration-Setup.ps1` to create a dedicated app registration with
 certificate-based auth. This creates a `LOA-Connection.json` file that the main
 script auto-detects from one of 4 candidate paths — no parameters needed on every run.
 
-Each setup run writes a timestamped log to a `Logs` folder next to the script. The log holds the
-tenant's own ids, so it stays on the machine that ran the setup and is not part of the auditor
-package. The run ends with a banner that names any permission or role it could not grant or could
+Each setup run writes a timestamped log to a `Logs` folder next to the script; if that folder
+cannot be written, the run says so and carries on without a log. The log holds the tenant's own
+ids, so it stays on the machine that ran the setup and is not part of the auditor package. The run ends with a banner that names any permission or role it could not grant or could
 not confirm; `App-Registration-Details.txt` in the package has the line for each.
 
 ```powershell
@@ -497,14 +497,15 @@ Current: **v0.9.227** -- latest change below; the full history (232 entries) is 
   closing banner follows the grant outcomes App-Registration-Details.txt records: a failure turns
   it into "SETUP COMPLETE -- WITH WARNINGS, action required" and is named, and an item the run
   could not confirm is listed under "please confirm" and never called a failure. Each run writes a
-  timestamped log to a Logs folder next to the setup script; it stays on that machine and is not
-  part of the auditor package. Also fixed: an Exchange step that failed before reaching the roles
-  now counts as failed, the details file's manual Exchange command names the role rather than
+  timestamped log to a Logs folder next to the setup script (or says it could not and carries on);
+  the log stays on that machine and is not part of the auditor package. Also fixed: the Exchange
+  Online API permission's admin consent is now checked, where it used to be listed as granted on
+  every run; an Exchange step that failed before reaching the roles now counts as failed, the details file's manual Exchange command names the role rather than
   the outcome, the script uses the service principal it confirmed when Graph returned
   nothing on creation, the Exchange fallback script lands next to the setup script rather than in
   the folder the setup was started from, a window set to stop on every error no longer cuts the
   setup short, and the script now parses under Windows PowerShell 5.1. No permission or role
-  changes. Gated on 8,193 tests across 50 files (0 failed, 2 skipped -- the opt-in Word refresh
+  changes. Gated on 8,202 tests across 50 files (0 failed, 2 skipped -- the opt-in Word refresh
   path (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
 
 ### v0.9.227 -- Assessment colours reach every tab, and a card that books nothing gives one reason for it

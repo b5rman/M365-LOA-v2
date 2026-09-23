@@ -791,16 +791,16 @@ Describe 'App-Registration setup: the closing banner reports the recorded grant 
             'appDisplayName', 'graphPermissions', 'graphPermissionDescriptions', 'exoRoles', 'exoRoleDescriptions',
             'retentionRoleName', 'retentionRoleDescription', 'retentionRoleGroupName', 'fabricGroupName')
         $script:outcomeRendererText = Get-SetupAssignmentText -Name @(
-            'permissionLines', 'exoRoleLines', 'retentionRoleLabel', 'retentionScHint', 'retentionRoleLine', 'fabricGroupLine')
+            'permissionLines', 'exchangeConsentLine', 'exoRoleLines', 'retentionRoleLabel', 'retentionScHint', 'retentionRoleLine', 'fabricGroupLine')
         $script:summaryText = (Get-SetupUniqueMatch -What 'SUMMARY section' `
             -Pattern '(?s)\r?\n# =+\r?\n# SUMMARY\r?\n# =+\r?\n(?<body>.*)\z').Groups['body'].Value
 
         # Every item Granted unless the case overrides it; a $null override models a permission
         # with no recorded state at all.
         function Invoke-SetupOutcomeReport {
-            param([hashtable]$Graph = @{}, [hashtable]$Exo = @{}, $Retention = 'Granted', $Fabric = 'Granted')
+            param([hashtable]$Graph = @{}, [hashtable]$Exo = @{}, $Retention = 'Granted', $Fabric = 'Granted', $ExchangeConsent = 'Granted')
             $harness = {
-                param($ConfigText, $RendererText, $SummaryText, $GraphOverrides, $ExoOverrides, $RetentionState, $FabricState)
+                param($ConfigText, $RendererText, $SummaryText, $GraphOverrides, $ExoOverrides, $RetentionState, $FabricState, $ConsentState)
                 $ErrorActionPreference = 'Continue'
                 $printed = [System.Collections.Generic.List[string]]::new()
                 $calls = @{ StopSetupLog = 0 }
@@ -815,6 +815,7 @@ Describe 'App-Registration setup: the closing banner reports the recorded grant 
                 foreach ($exoSeed in $exoRoles) { $exoRoleGranted[$exoSeed] = 'Granted' }
                 foreach ($exoKey in $ExoOverrides.Keys) { $exoRoleGranted[$exoKey] = $ExoOverrides[$exoKey] }
                 $retentionRoleGranted = $RetentionState
+                $exchangeConsentGranted = $ConsentState
                 $fabricGroupState     = $FabricState
                 $app              = [pscustomobject]@{ AppId = '11111111-2222-3333-4444-555555555555'; Id = '22222222-3333-4444-5555-666666666666' }
                 $servicePrincipal = [pscustomobject]@{ Id = '99999999-8888-7777-6666-555555555555' }
@@ -829,6 +830,7 @@ Describe 'App-Registration setup: the closing banner reports the recorded grant 
                     GraphLines    = [string[]]($permissionLines -split "`n")
                     ExoLines      = [string[]]($exoRoleLines -split "`n")
                     RetentionLine = $retentionRoleLine
+                    ConsentLine   = $exchangeConsentLine
                     FabricLine    = $fabricGroupLine
                     GraphNames    = [string[]]$graphPermissions
                     ExoNames      = [string[]]$exoRoles
@@ -837,7 +839,7 @@ Describe 'App-Registration setup: the closing banner reports the recorded grant 
                     StopSetupLog  = $calls.StopSetupLog
                 }
             }
-            return & $harness $script:outcomeConfigText $script:outcomeRendererText $script:summaryText $Graph $Exo $Retention $Fabric
+            return & $harness $script:outcomeConfigText $script:outcomeRendererText $script:summaryText $Graph $Exo $Retention $Fabric $ExchangeConsent
         }
 
         function Get-BannerLine {
@@ -929,6 +931,7 @@ Describe 'App-Registration setup: the closing banner reports the recorded grant 
         @{ Area = 'Exchange'; State = 'Granted' }, @{ Area = 'Exchange'; State = 'Failed' }, @{ Area = 'Exchange'; State = 'Unverified' }
         @{ Area = 'Retention'; State = 'Granted' }, @{ Area = 'Retention'; State = 'Failed' }, @{ Area = 'Retention'; State = 'Unverified' }
         @{ Area = 'Fabric'; State = 'Granted' }, @{ Area = 'Fabric'; State = 'Failed' }, @{ Area = 'Fabric'; State = 'Conflict' }, @{ Area = 'Fabric'; State = 'Unverified' }
+        @{ Area = 'ExchangeConsent'; State = 'Granted' }, @{ Area = 'ExchangeConsent'; State = 'Failed' }, @{ Area = 'ExchangeConsent'; State = 'Unverified' }
     ) {
         # Every state a step can record, one area at a time. For each item the banner's section
         # (Failed / please confirm / none) must match the marker its details line carries
@@ -939,6 +942,7 @@ Describe 'App-Registration setup: the closing banner reports the recorded grant 
             'Exchange'  { $report.Exo = @{ 'View-Only Recipients' = $State }; $target = 'View-Only Recipients' }
             'Retention' { $report.Retention = $State; $target = 'View-Only Retention Management' }
             'Fabric'    { $report.Fabric = $State; $target = 'M365-LOA Fabric Admin API' }
+            'ExchangeConsent' { $report.ExchangeConsent = $State; $target = 'Exchange.ManageAsApp' }
         }
         $r = Invoke-SetupOutcomeReport @report
         $failed     = Get-SectionNames $r.Lines $script:failedHeader
@@ -965,6 +969,7 @@ Describe 'App-Registration setup: the closing banner reports the recorded grant 
             Get-BannerClass $exoName | Should -Be (Get-ListLineClass $r.ExoLines $exoName) -Because "Exchange role $exoName"
         }
         Get-BannerClass $r.RetentionName | Should -Be (Get-ListLineClass @($r.RetentionLine) $r.RetentionName)
+        Get-BannerClass 'Exchange.ManageAsApp' | Should -Be (Get-ListLineClass @($r.ConsentLine) 'Exchange.ManageAsApp')
         $fabricClass = if ($r.FabricLine -match '^\[NOT CONFIGURED') { 'Failed' }
                        elseif ($r.FabricLine -match '^\[NOT VERIFIED THIS RUN') { 'Unverified' }
                        elseif ($r.FabricLine -match '^\[group present') { 'Granted' }
@@ -1011,6 +1016,7 @@ $exoRoleGranted = @{}
 foreach ($exoSeed in $exoRoles) { $exoRoleGranted[$exoSeed] = 'Granted' }
 $retentionRoleGranted = 'Granted'
 $fabricGroupState = 'Granted'
+$exchangeConsentGranted = 'Granted'
 if ($Case -eq 'mixed') { $graphPermGranted['Reports.Read.All'] = 'Failed'; $retentionRoleGranted = 'Unverified' }
 $app = [pscustomobject]@{ AppId = '11111111-2222-3333-4444-555555555555' }
 $context = [pscustomobject]@{ TenantId = '00000000-0000-0000-0000-000000000001' }
@@ -1037,34 +1043,69 @@ Describe 'App-Registration setup: the Exchange fallback script is written next t
         $script:step9Text = $step9[0].Extent.Text
         $script:step9ConfigText = Get-SetupAssignmentText -Name @('appDisplayName', 'exoRoles')
 
-        # Runs the real STEP 9. Graph cannot find the Exchange Online resource principal, so the
-        # API-permission half is skipped. By default Exchange also refuses to create the app's
-        # principal -- the path that writes the manual fallback script. With -ExchangePrincipalExists
-        # the principal is found and the role loop runs; -FailRole makes that one role's
-        # assignment fail (on the first try and the retry). -Answer is the operator's reply.
+        # Runs the real STEP 9. By default Graph cannot find the Exchange Online resource principal,
+        # so the API-permission half is skipped, and Exchange refuses to create the app's principal
+        # -- the path that writes the manual fallback script. With -ExchangePrincipalExists the
+        # principal is found and the role loop runs; -FailRole makes that one role's assignment fail
+        # (on the first try and the retry). With -Consent the Exchange Online resource principal IS
+        # found and the Exchange.ManageAsApp consent goes one way: 'Existing' (already assigned),
+        # 'Grant' (the assignment succeeds), 'GrantLagging' (it succeeds but reads do not list it yet --
+        # a grant just made must stand), 'Refused' (Graph refuses it; the read then lists none) or
+        # 'ReadFails' (it is refused and every read fails). -Answer is the operator's reply.
+        # Stubs that find nothing emit NOTHING, as the real cmdlets do -- not an explicit $null,
+        # which would be one pipeline item and change what a following Where-Object sees.
         function Invoke-Step9Failure {
-            param([string]$ScriptDir, [string]$LaunchDir, [string]$Answer = 'Y', [switch]$ExchangePrincipalExists, [string]$FailRole = '')
+            param([string]$ScriptDir, [string]$LaunchDir, [string]$Answer = 'Y', [switch]$ExchangePrincipalExists, [string]$FailRole = '', [string]$Consent = '')
             $harness = {
-                param($ConfigText, $BlockText, $SetupDir, $Reply, $PrincipalExists, $RefusedRole)
+                param($ConfigText, $BlockText, $SetupDir, $Reply, $PrincipalExists, $RefusedRole, $ConsentCase)
                 $ErrorActionPreference = 'Continue'
                 $printed = [System.Collections.Generic.List[string]]::new()
-                $calls = @{ Details = 0 }
+                $calls = @{ Details = 0; ConsentGrants = 0; ConsentGranted = ($ConsentCase -eq 'Existing') }
                 function Write-Host { param([Parameter(Position = 0)] $Object, $ForegroundColor, [switch]$NoNewline) $printed.Add([string]$Object) }
                 function Write-Warning { param([Parameter(Position = 0)] $Message) $printed.Add([string]$Message) }
                 function Write-ErrorDetail { param($ErrorRecord) if ($ErrorRecord) { $calls.Details++ } }
                 function Start-Sleep { param([int]$Seconds) }
-                function Get-MgServicePrincipal { param([string]$Filter, [string]$ErrorAction, [string]$Select) return $null }
+                function Get-MgServicePrincipal {
+                    param([string]$Filter, [string]$ErrorAction, [string]$Select)
+                    if ($ConsentCase) {
+                        return [pscustomobject]@{
+                            Id       = 'exchange-resource-sp'
+                            AppId    = '00000002-0000-0ff1-ce00-000000000000'
+                            AppRoles = @([pscustomobject]@{ Value = 'Exchange.ManageAsApp'; Id = 'exchange-manage-as-app-role' })
+                        }
+                    }
+                }
+                function Get-MgApplication { param([string]$ApplicationId) return [pscustomobject]@{ RequiredResourceAccess = @() } }
+                function Update-MgApplication { param([string]$ApplicationId, $RequiredResourceAccess) }
+                function Get-MgServicePrincipalAppRoleAssignment {
+                    [CmdletBinding()]
+                    param([string]$ServicePrincipalId, [switch]$All)
+                    if ($ConsentCase -eq 'ReadFails') { Write-Error -Message 'The request timed out.'; return }
+                    # The same app role on ANOTHER resource never counts as the Exchange consent.
+                    [pscustomobject]@{ AppRoleId = 'exchange-manage-as-app-role'; ResourceId = 'another-resource-sp' }
+                    if ($calls.ConsentGranted) {
+                        [pscustomobject]@{ AppRoleId = 'exchange-manage-as-app-role'; ResourceId = 'exchange-resource-sp' }
+                    }
+                }
+                function New-MgServicePrincipalAppRoleAssignment {
+                    [CmdletBinding()]
+                    param([string]$ServicePrincipalId, [string]$PrincipalId, [string]$ResourceId, [string]$AppRoleId)
+                    $calls.ConsentGrants++
+                    if ($ConsentCase -in @('Refused', 'ReadFails')) { Write-Error -Message 'Insufficient privileges to complete the operation.'; return }
+                    # 'GrantLagging': the grant succeeds but replication has not shown it to reads yet.
+                    if ($ConsentCase -ne 'GrantLagging') { $calls.ConsentGranted = $true }
+                    return [pscustomobject]@{ Id = 'new-assignment' }
+                }
                 function Get-ServicePrincipal {
                     param([string]$ErrorAction)
                     if ($PrincipalExists) { return [pscustomobject]@{ AppId = $app.AppId; Identity = 'exo-principal-identity' } }
-                    return $null
                 }
                 function New-ServicePrincipal {
                     [CmdletBinding()]
                     param([string]$AppId, [string]$ServiceId, [string]$ObjectId, [string]$DisplayName)
                     Write-Error -Message 'The operation could not be performed because object could not be found.'
                 }
-                function Get-ManagementRoleAssignment { param([string]$ErrorAction) return $null }
+                function Get-ManagementRoleAssignment { param([string]$ErrorAction) }
                 function New-ManagementRoleAssignment {
                     [CmdletBinding()]
                     param([string]$Role, [string]$App)
@@ -1075,6 +1116,7 @@ Describe 'App-Registration setup: the Exchange fallback script is written next t
                 . ([scriptblock]::Create($ConfigText))
                 $exoRoleGranted = @{}
                 foreach ($exoSeed in $exoRoles) { $exoRoleGranted[$exoSeed] = 'Unverified' }
+                $exchangeConsentGranted = 'Unverified'
                 $setupExchange    = $Reply
                 $setupScriptDir   = $SetupDir
                 $app              = [pscustomobject]@{ AppId = '11111111-2222-3333-4444-555555555555'; Id = '22222222-3333-4444-5555-666666666666' }
@@ -1083,18 +1125,52 @@ Describe 'App-Registration setup: the Exchange fallback script is written next t
                 . ([scriptblock]::Create($BlockText)) 2>$null
 
                 return [pscustomobject]@{
-                    Lines   = [string[]](($printed -join "`n") -split "`n")
-                    Details = $calls.Details
-                    Roles   = $exoRoleGranted.Clone()
+                    Lines         = [string[]](($printed -join "`n") -split "`n")
+                    Details       = $calls.Details
+                    Roles         = $exoRoleGranted.Clone()
+                    Consent       = $exchangeConsentGranted
+                    ConsentGrants = $calls.ConsentGrants
                 }
             }
             Push-Location -LiteralPath $LaunchDir
             try {
-                return & $harness $script:step9ConfigText $script:step9Text $ScriptDir $Answer ([bool]$ExchangePrincipalExists) $FailRole
+                return & $harness $script:step9ConfigText $script:step9Text $ScriptDir $Answer ([bool]$ExchangePrincipalExists) $FailRole $Consent
             } finally {
                 Pop-Location
             }
         }
+    }
+
+    It 'records the Exchange.ManageAsApp consent as the tenant shows it (<Consent>)' -ForEach @(
+        @{ Consent = 'Existing';  Expected = 'Granted';    Grants = 0; SaysGranted = $true }
+        @{ Consent = 'Grant';     Expected = 'Granted';    Grants = 1; SaysGranted = $true }
+        @{ Consent = 'GrantLagging'; Expected = 'Granted'; Grants = 1; SaysGranted = $true }
+        @{ Consent = 'Refused';   Expected = 'Failed';     Grants = 1; SaysGranted = $false }
+        @{ Consent = 'ReadFails'; Expected = 'Unverified'; Grants = 1; SaysGranted = $false }
+    ) {
+        # A refused consent is reported by Graph as a NON-terminating error; the call needs
+        # -ErrorAction Stop for its catch to see it, or it falls through to the success line.
+        $scriptDir = Join-Path $TestDrive "App registration (consent $Consent)"
+        $launchDir = Join-Path $TestDrive "launched-from (consent $Consent)"
+        New-Item -ItemType Directory -Path $scriptDir, $launchDir | Out-Null
+
+        $r = Invoke-Step9Failure -ScriptDir $scriptDir -LaunchDir $launchDir -ExchangePrincipalExists -Consent $Consent
+
+        $r.Consent | Should -Be $Expected
+        $r.ConsentGrants | Should -Be $Grants
+        $saidGranted = @($r.Lines | Where-Object { $_ -match 'Admin consent granted for Exchange\.ManageAsApp|Exchange\.ManageAsApp consent already granted' }).Count -gt 0
+        $saidGranted | Should -Be $SaysGranted -Because 'the console must not announce a consent that was refused'
+    }
+
+    It 'CONTROL: a declined step leaves the Exchange.ManageAsApp consent Unverified' {
+        $scriptDir = Join-Path $TestDrive 'App registration (consent declined)'
+        $launchDir = Join-Path $TestDrive 'launched-from (consent declined)'
+        New-Item -ItemType Directory -Path $scriptDir, $launchDir | Out-Null
+
+        $r = Invoke-Step9Failure -ScriptDir $scriptDir -LaunchDir $launchDir -Answer 'N' -Consent 'Grant'
+
+        $r.Consent | Should -Be 'Unverified'
+        $r.ConsentGrants | Should -Be 0
     }
 
     It 'a step the operator asked for that fails before reaching the roles records them as Failed, not Unverified' {

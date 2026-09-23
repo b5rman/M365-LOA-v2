@@ -264,6 +264,13 @@ $retentionRoleGranted = 'Unverified'
 $exoRoleGranted = @{}
 foreach ($r in $exoRoles) { $exoRoleGranted[$r] = 'Unverified' }
 
+# The Exchange.ManageAsApp admin consent (STEP 9) -- without it the app cannot sign in to Exchange
+# Online at all, whatever roles it holds. Same three states: 'Granted' (the consent was made or
+# found), 'Failed' (a read that succeeded shows no consent after the attempt), 'Unverified' (the
+# step was declined, the Exchange Online resource principal or its app role was not found, or the
+# consent could not be read). Default 'Unverified', so a declined step is never shown as a failure.
+$exchangeConsentGranted = 'Unverified'
+
 # ========================================================
 # FABRIC / POWER BI READ-ONLY ADMIN API GROUP (STEP 9d)
 # ========================================================
@@ -878,21 +885,41 @@ if ($setupExchange.Trim() -match '^[Yy]') {
                     Where-Object { $_.AppRoleId -eq $exchangePermission.Id -and $_.ResourceId -eq $exchangeSP.Id }
 
                 if (-not $existingExchangeAssignment) {
+                    # -ErrorAction Stop: Graph reports a refused consent as a non-terminating error,
+                    # which used to fall through to the success line below.
                     New-MgServicePrincipalAppRoleAssignment `
                         -ServicePrincipalId $servicePrincipal.Id `
                         -PrincipalId $servicePrincipal.Id `
                         -ResourceId $exchangeSP.Id `
-                        -AppRoleId $exchangePermission.Id | Out-Null
+                        -AppRoleId $exchangePermission.Id -ErrorAction Stop | Out-Null
 
                     Write-Host "  + Admin consent granted for Exchange.ManageAsApp" -ForegroundColor Green
                 } else {
                     Write-Host "  + Exchange.ManageAsApp consent already granted" -ForegroundColor Green
                 }
+                $exchangeConsentGranted = 'Granted'
 
             } catch {
                 Write-Warning "  Failed to grant Exchange consent automatically: $_"
                 Write-ErrorDetail $_
                 Write-Host "  Grant manually in Azure Portal: API permissions > Grant admin consent" -ForegroundColor Yellow
+            }
+
+            # A consent made or found above stands. Otherwise one read of the tenant decides, as
+            # STEP 8b does for the Graph permissions: the consent listed means Granted (the grant
+            # may have failed only because it already existed), none listed on a read that
+            # succeeded means Failed, and a read that failed leaves it Unverified -- never a false
+            # NOT GRANTED.
+            if ($exchangeConsentGranted -ne 'Granted') {
+                try {
+                    $exchangeConsentFound = @(Get-MgServicePrincipalAppRoleAssignment -ServicePrincipalId $servicePrincipal.Id -All -ErrorAction Stop |
+                        Where-Object { $_.AppRoleId -eq $exchangePermission.Id -and $_.ResourceId -eq $exchangeSP.Id })
+                    if ($exchangeConsentFound.Count -gt 0) { $exchangeConsentGranted = 'Granted' } else { $exchangeConsentGranted = 'Failed' }
+                } catch {
+                    $exchangeConsentGranted = 'Unverified'
+                    Write-Host "  ! Could not confirm the Exchange.ManageAsApp consent: $($_.Exception.Message)" -ForegroundColor Yellow
+                    Write-ErrorDetail $_
+                }
             }
         }
     } else {
@@ -1585,6 +1612,15 @@ $exoRoleLines = ($exoRoles | ForEach-Object {
 # three-state $retentionRoleGranted outcome as the EXO roles, but the manual remediation hint
 # names the correct S&C sequence (New-ServicePrincipal + New-RoleGroup in a Connect-IPPSSession
 # session), NOT the disproved EXO New-ManagementRoleAssignment one-liner.
+# Exchange.ManageAsApp consent line, from the same three-state vocabulary as the Graph lines above.
+# It used to be printed as granted on every run, even when the step was declined or the consent
+# was refused.
+$exchangeConsentLine = switch ($exchangeConsentGranted) {
+    'Granted'    { "    - Exchange.ManageAsApp API permission" }
+    'Unverified' { "    - Exchange.ManageAsApp API permission [NOT VERIFIED THIS RUN -- the Exchange configuration step was skipped or its consent could not be confirmed; if a previous setup run granted it, it is still in place. To verify or grant manually in Azure Portal: App registrations > $appDisplayName > API permissions > Grant admin consent]" }
+    default      { "    - Exchange.ManageAsApp API permission [NOT GRANTED -- admin consent failed this run; grant manually in Azure Portal: App registrations > $appDisplayName > API permissions > Grant admin consent]" }
+}
+
 $retentionRoleLabel = "$retentionRoleName ($retentionRoleDescription)"
 $retentionScHint = "in a Connect-IPPSSession (Security & Compliance) session -- New-ServicePrincipal -AppId $($app.AppId) -ObjectId $($servicePrincipal.Id) -DisplayName '$appDisplayName' (if absent), then New-RoleGroup -Name '$retentionRoleGroupName' -DisplayName '$retentionRoleGroupName' -Roles '$retentionRoleName' -Members <S&C ObjectId from Get-ServicePrincipal>"
 $retentionRoleLine = switch ($retentionRoleGranted) {
@@ -1636,7 +1672,7 @@ PERMISSIONS GRANTED:
 $permissionLines
 
   Exchange Online:
-    - Exchange.ManageAsApp API permission
+$exchangeConsentLine
 $exoRoleLines
 
   Microsoft Purview (Security & Compliance role group '$retentionRoleGroupName'):
@@ -1683,10 +1719,10 @@ Get-ChildItem $packageDir | ForEach-Object { Write-Host "    * $($_.Name)" -Fore
 # SUMMARY
 # ========================================================
 # The closing banner is driven by the SAME grant outcomes App-Registration-Details.txt renders
-# in STEP 11, so for every state a step records the console and the file agree, and nothing new
-# is recorded for it:
-# $graphPermGranted (STEP 8, reconciled against the tenant in STEP 8b), $exoRoleGranted (STEP 9),
-# $retentionRoleGranted (STEP 9c) and $fabricGroupState (STEP 9d). An item that is not Granted
+# in STEP 11, so for every state a step records the console and the file agree:
+# $graphPermGranted (STEP 8, reconciled against the tenant in STEP 8b), $exchangeConsentGranted and
+# $exoRoleGranted (STEP 9), $retentionRoleGranted (STEP 9c) and $fabricGroupState (STEP 9d). An
+# item that is not Granted
 # is either 'Unverified' -- its state was never observed this run (the step was skipped or
 # declined, or its verification read failed) -- and listed under "please confirm", never worded
 # as a failure; or anything else ('Failed', 'Conflict', or a value this block does not know),
@@ -1702,6 +1738,7 @@ $setupFailedItems     = [System.Collections.Generic.List[string]]::new()
 $setupUnverifiedItems = [System.Collections.Generic.List[string]]::new()
 $setupOutcomeAreas = @(
     @{ Label = 'Microsoft Graph permissions'; Names = $graphPermissions;     States = $graphPermGranted }
+    @{ Label = 'Exchange Online API permission'; Names = @('Exchange.ManageAsApp'); States = @{ 'Exchange.ManageAsApp' = $exchangeConsentGranted } }
     @{ Label = 'Exchange Online roles';       Names = $exoRoles;             States = $exoRoleGranted }
     @{ Label = 'Purview retention role';      Names = @($retentionRoleName); States = @{ $retentionRoleName = $retentionRoleGranted } }
     @{ Label = 'Fabric admin API group';      Names = @($fabricGroupName);   States = @{ $fabricGroupName = $fabricGroupState } }
