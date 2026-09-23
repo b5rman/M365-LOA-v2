@@ -6,6 +6,36 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
+### Unreleased
+
+- **The customer setup script now says when it did not finish, and keeps a log of the run.** Its
+  closing banner always read "SETUP COMPLETE!", even when admin consent for a Microsoft Graph
+  permission, an Exchange or Purview role, or the Fabric admin API group had failed; only
+  App-Registration-Details.txt said so. The banner now follows the grant outcomes that file
+  records. Anything that failed turns it into "SETUP COMPLETE -- WITH WARNINGS, action required"
+  and is named. Anything the run could not confirm -- a step that was skipped, or a check that
+  could not be read -- is listed under "please confirm" and is never called a failure. An Exchange
+  step that was asked for and failed before it reached the roles now counts as failed in both
+  places; it used to read as not verified. The admin consent for the Exchange Online API
+  permission, without which the app cannot reach Exchange at all, is now checked and shown the same
+  way; it used to be listed as granted on every run, and a refused consent, or a failed update of
+  the app's API permissions, was even announced on screen as done. Each run also writes a
+  timestamped log, with the full detail of each error, to a Logs folder next to the setup script,
+  so a failed step can be diagnosed afterwards; if that folder cannot be written, the run says so
+  and carries on without a log. The log records the tenant's own ids, so it stays on that machine
+  and is not part of the auditor package. Smaller fixes: for an Exchange role that was not
+  granted, the manual command in App-Registration-Details.txt named the outcome instead of the
+  role ("-Role 'Failed'"), and now names the role; when the script had to create the app's service
+  principal and Graph returned nothing for it, every later step ran against an empty principal
+  even after the script had confirmed the real one, which it now uses; the Exchange fallback
+  script is written next to the setup script instead of into whatever folder the setup was
+  started from; a PowerShell window set to stop on every error no longer cuts the setup short at
+  the first reported failure; and the script no longer fails to parse under Windows PowerShell
+  5.1, where one console message carried a character 5.1 reads as a closing quote. No permission
+  or role is added or widened. Gated on 8,204 tests across 50 files (0 failed, 2 skipped -- the
+  opt-in Word refresh path (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant)
+  on PowerShell 7.6.4.
+
 ### v0.9.227 -- Assessment colours reach every tab, and a card that books nothing gives one reason for it
 
 - **The licences a card names are listed in the same order every time.** Where an assessment

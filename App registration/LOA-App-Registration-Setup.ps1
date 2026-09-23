@@ -32,8 +32,94 @@
 # CONFIGURATION
 # ========================================================
 
+# Every step below is written for PowerShell's default 'Continue' error preference: a failed
+# Graph or Exchange call reports a non-terminating error and the step records the outcome. A
+# console session set to 'Stop' would turn each of those into an abort that skips the rest of
+# the setup and leaves the setup log open, so the preference is pinned for this script. Run as a
+# file, as documented, the pin stays in the script's own scope; pasted into a console or
+# dot-sourced, it changes that console's preference, like every other variable the script sets.
+$ErrorActionPreference = 'Continue'
+
 $appDisplayName = "M365 License Optimization Audit"
 $certificatePassword = Read-Host -Prompt "Enter password for certificate (will be generated)" -AsSecureString
+
+# ========================================================
+# SETUP LOG (local troubleshooting transcript)
+# ========================================================
+# Every run records its console output in a timestamped transcript, so a step that failed can
+# be diagnosed after the run. The log goes into a Logs folder NEXT TO THIS SCRIPT and never into
+# the auditor package folder (STEP 3): that folder is zipped and sent to the auditor, and the log
+# records this tenant's own identifiers (tenant, application and service principal ids). The
+# log stays on this machine. It starts AFTER the certificate password prompt above, so that
+# prompt is not in it at all (Read-Host -AsSecureString does not echo the password anyway).
+#
+# The script body is deliberately NOT wrapped in try/finally to guarantee the stop: inside a
+# try, PowerShell turns every statement-terminating error (a method call on $null, a .NET
+# exception, a parameter-binding error) into one that aborts the whole script, where today the
+# script reports it and carries on (verified on Windows PowerShell 5.1 and PowerShell 7).
+# Instead Stop-SetupLog runs on every way out: the normal end, each explicit exit, and the catch
+# of each top-level call that is meant to stop the script (the -ErrorAction Stop calls in
+# STEP 1 and STEP 2). A Ctrl+C, or a failure the script does not expect to stop it, leaves the
+# log open until the console is closed, and it then also records what follows in that console.
+
+# Prints everything an error record carries -- message, type, target, the failing command and
+# line, the inner exception and the script stack -- in dark grey, so the transcript holds it.
+# Called from every catch that reports a failure. The catches that ARE the control flow do not
+# call it (the -ServiceId/-ObjectId parameter fallback in STEP 9), and a loop reports its first
+# or last failure once instead of one block per item (the STEP 7 readiness poll, STEP 8 consent).
+function Write-ErrorDetail {
+    param([System.Management.Automation.ErrorRecord]$ErrorRecord)
+    if (-not $ErrorRecord) { return }
+    Write-Host "    -- error detail (for troubleshooting) --" -ForegroundColor DarkGray
+    Write-Host "    Message: $($ErrorRecord.Exception.Message)" -ForegroundColor DarkGray
+    Write-Host "    Type:    $($ErrorRecord.Exception.GetType().FullName)" -ForegroundColor DarkGray
+    Write-Host "    Target:  $($ErrorRecord.TargetObject)" -ForegroundColor DarkGray
+    Write-Host "    Command: $($ErrorRecord.InvocationInfo.MyCommand)" -ForegroundColor DarkGray
+    Write-Host "    Line:    $($ErrorRecord.InvocationInfo.ScriptLineNumber)" -ForegroundColor DarkGray
+    if ($ErrorRecord.Exception.InnerException) {
+        Write-Host "    Inner:   $($ErrorRecord.Exception.InnerException.Message)" -ForegroundColor DarkGray
+    }
+    if ($ErrorRecord.ScriptStackTrace) {
+        foreach ($stackLine in ($ErrorRecord.ScriptStackTrace -split "`r?`n")) {
+            Write-Host "    Stack:   $stackLine" -ForegroundColor DarkGray
+        }
+    }
+}
+
+# Stops the transcript THIS script started, once. It does nothing when the log never started,
+# so it can never stop a transcript the operator had running before the script.
+function Stop-SetupLog {
+    if (-not $script:setupLogPath) { return }
+    $stoppingLogPath = $script:setupLogPath
+    $script:setupLogPath = $null
+    Write-Host "`n  Setup log saved to: $stoppingLogPath" -ForegroundColor Gray
+    Write-Host "  It stays on this machine and is not part of the auditor package." -ForegroundColor Gray
+    try {
+        Stop-Transcript -ErrorAction Stop | Out-Null
+    } catch {
+        Write-Host "  ! Could not close the setup log cleanly: $($_.Exception.Message)" -ForegroundColor Yellow
+        Write-ErrorDetail $_
+    }
+}
+
+# $PSScriptRoot is empty when the script text is pasted into a console instead of run as a
+# file; the current directory is the only folder there is then.
+$setupScriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
+$setupLogPath   = $null
+try {
+    $setupLogDir = Join-Path $setupScriptDir 'Logs'
+    if (-not (Test-Path -LiteralPath $setupLogDir -PathType Container)) {
+        New-Item -ItemType Directory -Path $setupLogDir -Force -ErrorAction Stop | Out-Null
+    }
+    $setupLogFile = Join-Path $setupLogDir "LOA-App-Registration-Setup-$(Get-Date -Format 'yyyyMMdd-HHmmss').log"
+    Start-Transcript -LiteralPath $setupLogFile -ErrorAction Stop | Out-Null
+    $setupLogPath = $setupLogFile
+    Write-Host "  Setup log: $setupLogPath" -ForegroundColor Gray
+} catch {
+    Write-Host "  ! Could not start the setup log, continuing without one: $($_.Exception.Message)" -ForegroundColor Yellow
+    Write-ErrorDetail $_
+}
+Write-Host "  PowerShell $($PSVersionTable.PSVersion) on $([System.Environment]::OSVersion.VersionString), run by $([System.Security.Principal.WindowsIdentity]::GetCurrent().Name) at $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')" -ForegroundColor Gray
 
 # ========================================================
 # MICROSOFT GRAPH API PERMISSIONS (Application)
@@ -166,15 +252,24 @@ $retentionRoleGranted = 'Unverified'
 
 # Finding 3 (cubic PR #108) + Finding 2 (cubic PR #108 round 2): per-role GRANT OUTCOME map,
 # keyed off $exoRoles, with THREE states -- 'Granted' (assigned this run or already present),
-# 'Failed' (an assignment attempt was made and failed), and 'Unverified' (the Exchange step
-# was skipped/declined, so the role's state was never observed this run). Default 'Unverified':
+# 'Failed' (an assignment attempt was made and failed, or the Exchange step the operator asked
+# for failed before reaching the role), and 'Unverified' (the Exchange step was skipped/declined,
+# so the role's state was never observed this run). Default 'Unverified':
 # a customer RE-RUNNING setup and DECLINING the Exchange step must NOT be told their long-
 # granted roles are "NOT GRANTED -- grant manually" (false, and instructs needless work). An
 # unobserved state renders "NOT VERIFIED THIS RUN" instead; NOT GRANTED is asserted ONLY for a
 # state STEP 9 actually observed as failed. Initialized here (before STEP 9) so a skipped or
-# aborted Exchange step leaves every role at 'Unverified'.
+# declined Exchange step leaves every role at 'Unverified'; STEP 9's outer catch records a
+# failed step as 'Failed' for every role it had not settled.
 $exoRoleGranted = @{}
 foreach ($r in $exoRoles) { $exoRoleGranted[$r] = 'Unverified' }
+
+# The Exchange.ManageAsApp admin consent (STEP 9) -- without it the app cannot sign in to Exchange
+# Online at all, whatever roles it holds. Same three states: 'Granted' (the consent was made or
+# found), 'Failed' (a read that succeeded shows no consent after the attempt), 'Unverified' (the
+# step was declined, the Exchange Online resource principal or its app role was not found, or the
+# consent could not be read). Default 'Unverified', so a declined step is never shown as a failure.
+$exchangeConsentGranted = 'Unverified'
 
 # ========================================================
 # FABRIC / POWER BI READ-ONLY ADMIN API GROUP (STEP 9d)
@@ -233,6 +328,7 @@ Write-Host "  manually after the audit in M365 Admin Center > Org settings > Rep
 $confirm = Read-Host "Do you want to continue? (Y/N)"
 if ($confirm.Trim() -notmatch '^[Yy]') {
     Write-Host "`nSetup cancelled by user." -ForegroundColor Yellow
+    Stop-SetupLog
     exit
 }
 
@@ -251,7 +347,14 @@ if (-not (Get-Module -ListAvailable -Name DLLPickle)) {
     Write-Host "  Installing DLLPickle (MSAL conflict resolver)..." -ForegroundColor Yellow
     Install-Module -Name DLLPickle -Force -AllowClobber -Scope CurrentUser
 }
-Import-Module DLLPickle -Force -ErrorAction Stop
+# A failure here ends the script by design; the catch only closes the setup log first and
+# rethrows, so the script still stops exactly as before (see SETUP LOG). Same for the three
+# other -ErrorAction Stop calls in STEP 1 and STEP 2.
+try {
+    Import-Module DLLPickle -Force -ErrorAction Stop
+} catch {
+    Write-ErrorDetail $_; Stop-SetupLog; throw
+}
 Import-DPLibrary
 Write-Host "  + DLLPickle loaded (MSAL conflicts resolved)" -ForegroundColor Green
 
@@ -265,7 +368,11 @@ foreach ($mod in $graphModules) {
         Write-Host "  Installing $mod..." -ForegroundColor Yellow
         Install-Module -Name $mod -Force -AllowClobber -Scope CurrentUser
     }
-    Import-Module $mod -Force -ErrorAction Stop
+    try {
+        Import-Module $mod -Force -ErrorAction Stop
+    } catch {
+        Write-ErrorDetail $_; Stop-SetupLog; throw
+    }
     Write-Host "  + $mod $((Get-Module $mod).Version) loaded" -ForegroundColor Green
 }
 
@@ -279,7 +386,11 @@ if (-not $exoInstalled) {
     Write-Host "  Installing ExchangeOnlineManagement $exoTarget (pinned -- 3.9.x has Connect-IPPSSession regression)..." -ForegroundColor Yellow
     Install-Module -Name ExchangeOnlineManagement -RequiredVersion $exoTarget -Force -AllowClobber -Scope CurrentUser
 }
-Import-Module ExchangeOnlineManagement -RequiredVersion $exoTarget -Force -ErrorAction Stop
+try {
+    Import-Module ExchangeOnlineManagement -RequiredVersion $exoTarget -Force -ErrorAction Stop
+} catch {
+    Write-ErrorDetail $_; Stop-SetupLog; throw
+}
 Write-Host "  + ExchangeOnlineManagement $((Get-Module ExchangeOnlineManagement).Version) loaded" -ForegroundColor Green
 
 # ========================================================
@@ -293,7 +404,11 @@ Write-Host "Please sign in with your Global Administrator account..." -Foregroun
 
 # Connect to Exchange Online FIRST (before Graph) to avoid MSAL assembly conflicts
 Write-Host "`n  Connecting to Exchange Online..." -ForegroundColor White
-Connect-ExchangeOnline -ShowBanner:$false -ErrorAction Stop
+try {
+    Connect-ExchangeOnline -ShowBanner:$false -ErrorAction Stop
+} catch {
+    Write-ErrorDetail $_; Stop-SetupLog; throw
+}
 Write-Host "  + Exchange Online connected" -ForegroundColor Green
 
 # Connect to Microsoft Graph
@@ -309,6 +424,7 @@ $context = Get-MgContext
 if (-not $context) {
     Write-Host "`n  X Failed to connect to Microsoft Graph." -ForegroundColor Red
     Write-Host "    Please ensure you have the Microsoft.Graph.Authentication module installed." -ForegroundColor Yellow
+    Stop-SetupLog
     exit 1
 }
 try {
@@ -316,8 +432,9 @@ try {
 } catch {
     $orgName = $context.TenantId
     Write-Host "  Could not retrieve organization name, using Tenant ID instead." -ForegroundColor Yellow
+    Write-ErrorDetail $_
 }
-Write-Host "  + Microsoft Graph connected — Tenant: $orgName" -ForegroundColor Green
+Write-Host "  + Microsoft Graph connected -- Tenant: $orgName" -ForegroundColor Green
 
 # ========================================================
 # STEP 3: GENERATE SELF-SIGNED CERTIFICATE
@@ -396,6 +513,7 @@ if ($existingApps.Count -gt 0) {
         Write-Host "    1. Delete the existing app in Azure Portal, or" -ForegroundColor White
         Write-Host "    2. Change the app name in this script" -ForegroundColor White
         Write-Host "`n  Setup cancelled." -ForegroundColor Red
+        Stop-SetupLog
         exit
     }
 } else {
@@ -501,6 +619,7 @@ if (-not $servicePrincipal) {
     $waitInterval = 5
     $elapsedTime = 0
     $spReady = $false
+    $spLastProbeError = $null
 
     while ($elapsedTime -lt $maxWaitTime -and -not $spReady) {
         Start-Sleep -Seconds $waitInterval
@@ -511,9 +630,18 @@ if (-not $servicePrincipal) {
         if ($spCheck) {
             try {
                 $null = Get-MgServicePrincipalAppRoleAssignment -ServicePrincipalId $spCheck.Id -ErrorAction Stop
+                # Adopt the principal this loop just verified. A failed New-MgServicePrincipal
+                # above returns $null instead of throwing (its errors are non-terminating and this
+                # script runs under PowerShell's default 'Continue' preference), so without this
+                # line the loop set $spReady = $true while $servicePrincipal stayed null, and every
+                # later step -- consent, Exchange, Purview, Fabric, Security Reader -- ran against
+                # a null principal. It stays AFTER the probe, inside the try: on the timeout path
+                # a principal the probe never confirmed must not be adopted.
+                $servicePrincipal = $spCheck
                 $spReady = $true
                 Write-Host "  + Service Principal is ready (took $elapsedTime seconds)" -ForegroundColor Green
             } catch {
+                $spLastProbeError = $_
                 Write-Host "  Waiting... ($elapsedTime seconds)" -ForegroundColor Yellow
             }
         }
@@ -522,6 +650,7 @@ if (-not $servicePrincipal) {
     if (-not $spReady) {
         Write-Host "  ! Service Principal may need more time to replicate" -ForegroundColor Yellow
         Write-Host "     Continuing anyway - consent may fail and require retry" -ForegroundColor Gray
+        Write-ErrorDetail $spLastProbeError
     }
 
 } else {
@@ -550,6 +679,7 @@ try {
     $consentGranted = 0
     $consentFailed = 0
     $failedPermissions = @()
+    $firstConsentError = $null
 
     foreach ($permissionId in $permissionIds) {
         try {
@@ -571,6 +701,7 @@ try {
         } catch {
             $consentFailed++
             $failedPermissions += $permissionId
+            if (-not $firstConsentError) { $firstConsentError = $_ }
         }
     }
 
@@ -579,11 +710,13 @@ try {
         Write-Host "     All $consentGranted permissions consented" -ForegroundColor Gray
     } else {
         Write-Host "  ! Partial success: $consentGranted consented, $consentFailed failed" -ForegroundColor Yellow
+        Write-ErrorDetail $firstConsentError
 
         if ($consentFailed -gt 0) {
             # Azure AD replication can take up to 2 minutes for new service principals.
             # Retry with increasing delays: 15s, 30s, 60s
             $retryDelays = @(15, 30, 60)
+            $lastRetryError = $null
             foreach ($delay in $retryDelays) {
                 if ($consentFailed -eq 0) { break }
                 Write-Host "`n  Retrying $consentFailed failed permission(s) after ${delay}s wait (Azure AD replication) ..." -ForegroundColor Yellow
@@ -603,6 +736,7 @@ try {
                         if ($grantedName) { $graphPermGranted[$grantedName] = 'Granted' }
                     } catch {
                         $stillFailed += $permissionId
+                        $lastRetryError = $_
                     }
                 }
 
@@ -618,6 +752,7 @@ try {
         if ($consentFailed -gt 0) {
             Write-Host "  ! Some permissions still need manual consent" -ForegroundColor Yellow
             Write-Host "     Total granted: $consentGranted of $($permissionIds.Count)" -ForegroundColor Gray
+            Write-ErrorDetail $lastRetryError
         }
     }
 
@@ -632,6 +767,7 @@ try {
         if ($unverName -and $graphPermGranted[$unverName] -ne 'Granted') { $graphPermGranted[$unverName] = 'Unverified' }
     }
     Write-Host "  X Automatic consent failed: $($_.Exception.Message)" -ForegroundColor Red
+    Write-ErrorDetail $_
     Write-Host "`n  This can happen if:" -ForegroundColor Yellow
     Write-Host "    - Service Principal is still replicating" -ForegroundColor Gray
     Write-Host "    - You don't have sufficient permissions" -ForegroundColor Gray
@@ -677,6 +813,7 @@ try {
     Write-Host "  + Grant verification complete" -ForegroundColor Green
 } catch {
     Write-Host "  ! Could not verify Graph permission grants against the tenant: $($_.Exception.Message)" -ForegroundColor Yellow
+    Write-ErrorDetail $_
     foreach ($permissionId in $permissionIds) {
         $reconName = $graphPermIdToName[$permissionId]
         if ($reconName -and $graphPermGranted[$reconName] -ne 'Granted') { $graphPermGranted[$reconName] = 'Unverified' }
@@ -736,9 +873,16 @@ if ($setupExchange.Trim() -match '^[Yy]') {
             } else {
                 $allPermissions = @($currentPermissions) + $exchangeResourceAccess
             }
-            Update-MgApplication -ApplicationId $app.Id -RequiredResourceAccess $allPermissions
-
-            Write-Host "  + Exchange.ManageAsApp permission added" -ForegroundColor Green
+            # This only declares the permission on the app registration; the consent below is what
+            # lets the app reach Exchange and is recorded on its own. A failure is reported here
+            # instead of falling through to the success line (Graph reports it non-terminating).
+            try {
+                Update-MgApplication -ApplicationId $app.Id -RequiredResourceAccess $allPermissions -ErrorAction Stop
+                Write-Host "  + Exchange.ManageAsApp permission added" -ForegroundColor Green
+            } catch {
+                Write-Host "  ! Could not add Exchange.ManageAsApp to the app registration's API permissions: $($_.Exception.Message)" -ForegroundColor Yellow
+                Write-ErrorDetail $_
+            }
 
             # Grant admin consent for Exchange
             Write-Host "  Granting admin consent for Exchange..." -ForegroundColor Cyan
@@ -748,20 +892,41 @@ if ($setupExchange.Trim() -match '^[Yy]') {
                     Where-Object { $_.AppRoleId -eq $exchangePermission.Id -and $_.ResourceId -eq $exchangeSP.Id }
 
                 if (-not $existingExchangeAssignment) {
+                    # -ErrorAction Stop: Graph reports a refused consent as a non-terminating error,
+                    # which used to fall through to the success line below.
                     New-MgServicePrincipalAppRoleAssignment `
                         -ServicePrincipalId $servicePrincipal.Id `
                         -PrincipalId $servicePrincipal.Id `
                         -ResourceId $exchangeSP.Id `
-                        -AppRoleId $exchangePermission.Id | Out-Null
+                        -AppRoleId $exchangePermission.Id -ErrorAction Stop | Out-Null
 
                     Write-Host "  + Admin consent granted for Exchange.ManageAsApp" -ForegroundColor Green
                 } else {
                     Write-Host "  + Exchange.ManageAsApp consent already granted" -ForegroundColor Green
                 }
+                $exchangeConsentGranted = 'Granted'
 
             } catch {
                 Write-Warning "  Failed to grant Exchange consent automatically: $_"
+                Write-ErrorDetail $_
                 Write-Host "  Grant manually in Azure Portal: API permissions > Grant admin consent" -ForegroundColor Yellow
+            }
+
+            # A consent made or found above stands. Otherwise one read of the tenant decides, as
+            # STEP 8b does for the Graph permissions: the consent listed means Granted (the grant
+            # may have failed only because it already existed), none listed on a read that
+            # succeeded means Failed, and a read that failed leaves it Unverified -- never a false
+            # NOT GRANTED.
+            if ($exchangeConsentGranted -ne 'Granted') {
+                try {
+                    $exchangeConsentFound = @(Get-MgServicePrincipalAppRoleAssignment -ServicePrincipalId $servicePrincipal.Id -All -ErrorAction Stop |
+                        Where-Object { $_.AppRoleId -eq $exchangePermission.Id -and $_.ResourceId -eq $exchangeSP.Id })
+                    if ($exchangeConsentFound.Count -gt 0) { $exchangeConsentGranted = 'Granted' } else { $exchangeConsentGranted = 'Failed' }
+                } catch {
+                    $exchangeConsentGranted = 'Unverified'
+                    Write-Host "  ! Could not confirm the Exchange.ManageAsApp consent: $($_.Exception.Message)" -ForegroundColor Yellow
+                    Write-ErrorDetail $_
+                }
             }
         }
     } else {
@@ -801,6 +966,8 @@ if ($setupExchange.Trim() -match '^[Yy]') {
                 }
 
             } catch {
+                # The rethrow below carries only the message; print the original record first.
+                Write-ErrorDetail $_
                 throw "Error creating Service Principal: $($_.Exception.Message)"
             }
         } else {
@@ -849,6 +1016,7 @@ if ($setupExchange.Trim() -match '^[Yy]') {
 
                 } catch {
                     Write-Host "    ! Initial assignment failed, waiting 30 seconds and retrying..." -ForegroundColor Yellow
+                    Write-ErrorDetail $_
                     Start-Sleep -Seconds 30
 
                     $exoServicePrincipal = Get-ServicePrincipal -ErrorAction SilentlyContinue | Where-Object { $_.AppId -eq $app.AppId }
@@ -861,6 +1029,7 @@ if ($setupExchange.Trim() -match '^[Yy]') {
                         $exoRoleGranted[$roleName] = 'Granted'   # Finding 3: confirmed grant for STEP 11
                     } catch {
                         Write-Host "    X Failed to assign $roleName : $($_.Exception.Message)" -ForegroundColor Red
+                        Write-ErrorDetail $_
                         $failedRoles += $roleName
                         $exoRoleGranted[$roleName] = 'Failed'   # Finding 2: OBSERVED failure -> NOT GRANTED (not merely unverified)
                     }
@@ -883,8 +1052,17 @@ if ($setupExchange.Trim() -match '^[Yy]') {
         }
 
     } catch {
+        # The operator asked for this step and it failed. A role the loop above never reached
+        # (the Exchange service principal could not be created or found first) was not skipped
+        # or declined -- the only meaning 'Unverified' has here -- so it is recorded as the
+        # failure it is, as STEP 9c and 9d record theirs. A role the loop settled keeps its
+        # outcome.
+        foreach ($unreachedRole in $exoRoles) {
+            if ($exoRoleGranted[$unreachedRole] -eq 'Unverified') { $exoRoleGranted[$unreachedRole] = 'Failed' }
+        }
         Write-Host "`n  X Automatic Exchange configuration failed" -ForegroundColor Red
         Write-Host "     Error: $($_.Exception.Message)" -ForegroundColor Gray
+        Write-ErrorDetail $_
 
         # Save manual instructions to a file
         $exchangeManualScript = @"
@@ -1002,16 +1180,28 @@ try {
 }
 "@
 
-        $manualScriptPath = ".\LOA-Exchange-Manual-Setup.ps1"
-        $exchangeManualScript | Out-File -FilePath $manualScriptPath -Encoding UTF8
+        # Written next to this setup script ($setupScriptDir, see SETUP LOG). ".\" was the
+        # directory the operator launched from, so the old relative path dropped a stray file
+        # there -- the repository root when run as the README documents. Not into the auditor
+        # package either: this script is for the customer's Exchange administrator, not the
+        # auditor. The write sits in its own try so a folder that cannot be written is reported
+        # instead of announcing a file that does not exist.
+        $manualScriptPath = Join-Path $setupScriptDir 'LOA-Exchange-Manual-Setup.ps1'
+        try {
+            $exchangeManualScript | Out-File -LiteralPath $manualScriptPath -Encoding UTF8 -ErrorAction Stop
 
-        Write-Host "`n  MANUAL SETUP SCRIPT CREATED" -ForegroundColor Yellow
-        Write-Host "     Location: $manualScriptPath" -ForegroundColor White
-        Write-Host "`n  ACTION REQUIRED:" -ForegroundColor Yellow
-        Write-Host "     1. Ensure ExchangeOnlineManagement module is installed" -ForegroundColor White
-        Write-Host "     2. Wait 5-10 minutes for Azure AD to sync with Exchange" -ForegroundColor White
-        Write-Host "     3. Run the manual setup script:" -ForegroundColor White
-        Write-Host "        .\LOA-Exchange-Manual-Setup.ps1" -ForegroundColor Cyan
+            Write-Host "`n  MANUAL SETUP SCRIPT CREATED" -ForegroundColor Yellow
+            Write-Host "     Location: $manualScriptPath" -ForegroundColor White
+            Write-Host "`n  ACTION REQUIRED:" -ForegroundColor Yellow
+            Write-Host "     1. Ensure ExchangeOnlineManagement module is installed" -ForegroundColor White
+            Write-Host "     2. Wait 5-10 minutes for Azure AD to sync with Exchange" -ForegroundColor White
+            Write-Host "     3. Run the manual setup script:" -ForegroundColor White
+            Write-Host "        & `"$manualScriptPath`"" -ForegroundColor Cyan
+        } catch {
+            Write-Host "`n  ! Could not write the manual setup script to $manualScriptPath : $($_.Exception.Message)" -ForegroundColor Yellow
+            Write-ErrorDetail $_
+            Write-Host "     Grant the roles manually instead -- App-Registration-Details.txt lists the commands." -ForegroundColor Yellow
+        }
     }
 }
 
@@ -1100,6 +1290,7 @@ if ($setupRetention.Trim() -match '^[Yy]') {
                     Write-Host "  + App added as a member of the role group" -ForegroundColor Green
                 } catch {
                     Write-Host "  + App already a member (or add reported: $($_.Exception.Message))" -ForegroundColor Gray
+                    Write-ErrorDetail $_
                 }
             } else {
                 Write-Host "  + App already a member of the role group" -ForegroundColor Green
@@ -1127,6 +1318,7 @@ if ($setupRetention.Trim() -match '^[Yy]') {
             # The membership query itself failed -- state not observed either way.
             $retentionRoleGranted = 'Unverified'
             Write-Host "`n  ! Could not verify role-group membership (query failed: $($retentionMemberQueryError[0].Exception.Message))" -ForegroundColor Yellow
+            Write-ErrorDetail $retentionMemberQueryError[0]
             Write-Host "     Verify manually: Get-RoleGroupMember -Identity '$retentionRoleGroupName'" -ForegroundColor Gray
         } else {
             # Query succeeded and the app is NOT among the members -- an observed failure.
@@ -1140,6 +1332,7 @@ if ($setupRetention.Trim() -match '^[Yy]') {
         $retentionRoleGranted = 'Failed'    # OBSERVED failure -> NOT GRANTED (not merely unverified)
         Write-Host "`n  X Purview retention configuration failed" -ForegroundColor Red
         Write-Host "     Error: $($_.Exception.Message)" -ForegroundColor Gray
+        Write-ErrorDetail $_
         Write-Host "     Grant manually via Security & Compliance PowerShell (Connect-IPPSSession):" -ForegroundColor Yellow
         Write-Host "       New-ServicePrincipal -AppId $($app.AppId) -ObjectId $($servicePrincipal.Id) -DisplayName '$appDisplayName'   (if absent)" -ForegroundColor Gray
         Write-Host "       New-RoleGroup -Name '$retentionRoleGroupName' -DisplayName '$retentionRoleGroupName' -Roles '$retentionRoleName' -Members <S&C ObjectId from Get-ServicePrincipal>" -ForegroundColor Gray
@@ -1200,6 +1393,7 @@ if ($setupFabricGroup.Trim() -match '^[Yy]') {
         # from here could duplicate one that already exists. Leave the state unobserved.
         $fabricGroupState = 'Unverified'
         Write-Host "`n  ! Could not look up the security group '$fabricGroupName' -- the Graph read failed: $($_.Exception.Message)" -ForegroundColor Yellow
+        Write-ErrorDetail $_
         Write-Host "     Create or verify the group manually in Entra: Groups > New group (Security) > '$fabricGroupName'," -ForegroundColor Yellow
         Write-Host "     then add the app's service principal ($($servicePrincipal.Id)) as a member." -ForegroundColor Gray
     }
@@ -1250,6 +1444,7 @@ if ($setupFabricGroup.Trim() -match '^[Yy]') {
                     # (whose catch tolerates an already-a-member report) and let the verification
                     # read below be the sole arbiter of the state.
                     Write-Host "  ! Could not read the group's members -- the Graph read failed: $($_.Exception.Message); attempting the add anyway" -ForegroundColor Yellow
+                    Write-ErrorDetail $_
                 }
 
                 if (-not $fabricExistingMember) {
@@ -1260,6 +1455,7 @@ if ($setupFabricGroup.Trim() -match '^[Yy]') {
                         # Tolerate an "already a member" race/report -- the verification query below
                         # is the sole arbiter of the final state, same idiom as STEP 9c's role group.
                         Write-Host "  + Service principal already a member (or add reported: $($_.Exception.Message))" -ForegroundColor Gray
+                        Write-ErrorDetail $_
                     }
                 } else {
                     Write-Host "  + Service principal already a member of the group" -ForegroundColor Green
@@ -1285,6 +1481,7 @@ if ($setupFabricGroup.Trim() -match '^[Yy]') {
                     # that is not a NOT CREATED outcome.
                     $fabricGroupState = 'Unverified'
                     Write-Host "`n  ! Could not verify group membership -- the Graph read failed: $($_.Exception.Message)" -ForegroundColor Yellow
+                    Write-ErrorDetail $_
                     Write-Host "     Verify manually in Entra that the app's service principal ($($servicePrincipal.Id)) is a member of '$fabricGroupName'," -ForegroundColor Yellow
                     Write-Host "     or add it: New-MgGroupMember -GroupId $($fabricGroup.Id) -DirectoryObjectId $($servicePrincipal.Id)" -ForegroundColor Gray
                 }
@@ -1293,6 +1490,7 @@ if ($setupFabricGroup.Trim() -match '^[Yy]') {
             $fabricGroupState = 'Failed'    # OBSERVED failure -- the create/add attempt itself threw
             Write-Host "`n  X Fabric admin API security group setup failed" -ForegroundColor Red
             Write-Host "     Error: $($_.Exception.Message)" -ForegroundColor Gray
+            Write-ErrorDetail $_
             Write-Host "     Create/join manually in Entra: Groups > New group (Security) > '$fabricGroupName'," -ForegroundColor Yellow
             Write-Host "     then add the app's service principal ($($servicePrincipal.Id)) as a member." -ForegroundColor Gray
         }
@@ -1350,6 +1548,7 @@ try {
     }
 } catch {
     Write-Host "  ! Failed to assign Security Reader: $($_.Exception.Message)" -ForegroundColor Yellow
+    Write-ErrorDetail $_
     Write-Host "     Assign manually in Azure Portal: Roles and administrators > Security Reader > Add assignment" -ForegroundColor Gray
 }
 
@@ -1403,13 +1602,16 @@ $permissionLines = ($graphPermissions | ForEach-Object {
 # whose Exchange step was SKIPPED/DECLINED (state never observed) is marked NOT VERIFIED THIS
 # RUN -- so a customer who declined Exchange setup on a re-run is never falsely told a long-
 # granted role is "NOT GRANTED".
+# The role name is captured before the switch: inside a switch clause $_ is the switch's own
+# value (the outcome), so '-Role $_' used to print "-Role 'Failed'" instead of the role.
 $exoRoleLines = ($exoRoles | ForEach-Object {
-    $desc = $exoRoleDescriptions[$_]
-    $label = if ($desc) { "$_ ($desc)" } else { "$_" }
-    switch ($exoRoleGranted[$_]) {
+    $exoRoleName = $_
+    $desc = $exoRoleDescriptions[$exoRoleName]
+    $label = if ($desc) { "$exoRoleName ($desc)" } else { "$exoRoleName" }
+    switch ($exoRoleGranted[$exoRoleName]) {
         'Granted' { "    - $label" }
-        'Failed'  { "    - $label [NOT GRANTED -- grant manually: New-ManagementRoleAssignment -Role '$_' -App $($app.AppId)]" }
-        default   { "    - $label [NOT VERIFIED THIS RUN -- the Exchange configuration step was skipped or could not be verified; if a previous setup run granted this role it is still in place. To verify or grant manually: New-ManagementRoleAssignment -Role '$_' -App $($app.AppId)]" }
+        'Failed'  { "    - $label [NOT GRANTED -- grant manually: New-ManagementRoleAssignment -Role '$exoRoleName' -App $($app.AppId)]" }
+        default   { "    - $label [NOT VERIFIED THIS RUN -- the Exchange configuration step was skipped or could not be verified; if a previous setup run granted this role it is still in place. To verify or grant manually: New-ManagementRoleAssignment -Role '$exoRoleName' -App $($app.AppId)]" }
     }
 }) -join "`n"
 
@@ -1417,6 +1619,15 @@ $exoRoleLines = ($exoRoles | ForEach-Object {
 # three-state $retentionRoleGranted outcome as the EXO roles, but the manual remediation hint
 # names the correct S&C sequence (New-ServicePrincipal + New-RoleGroup in a Connect-IPPSSession
 # session), NOT the disproved EXO New-ManagementRoleAssignment one-liner.
+# Exchange.ManageAsApp consent line, from the same three-state vocabulary as the Graph lines above.
+# It used to be printed as granted on every run, even when the step was declined or the consent
+# was refused.
+$exchangeConsentLine = switch ($exchangeConsentGranted) {
+    'Granted'    { "    - Exchange.ManageAsApp API permission" }
+    'Unverified' { "    - Exchange.ManageAsApp API permission [NOT VERIFIED THIS RUN -- the Exchange configuration step was skipped or its consent could not be confirmed; if a previous setup run granted it, it is still in place. To verify or grant manually in Azure Portal: App registrations > $appDisplayName > API permissions > Grant admin consent]" }
+    default      { "    - Exchange.ManageAsApp API permission [NOT GRANTED -- admin consent failed this run; grant manually in Azure Portal: App registrations > $appDisplayName > API permissions > Grant admin consent]" }
+}
+
 $retentionRoleLabel = "$retentionRoleName ($retentionRoleDescription)"
 $retentionScHint = "in a Connect-IPPSSession (Security & Compliance) session -- New-ServicePrincipal -AppId $($app.AppId) -ObjectId $($servicePrincipal.Id) -DisplayName '$appDisplayName' (if absent), then New-RoleGroup -Name '$retentionRoleGroupName' -DisplayName '$retentionRoleGroupName' -Roles '$retentionRoleName' -Members <S&C ObjectId from Get-ServicePrincipal>"
 $retentionRoleLine = switch ($retentionRoleGranted) {
@@ -1468,7 +1679,7 @@ PERMISSIONS GRANTED:
 $permissionLines
 
   Exchange Online:
-    - Exchange.ManageAsApp API permission
+$exchangeConsentLine
 $exoRoleLines
 
   Microsoft Purview (Security & Compliance role group '$retentionRoleGroupName'):
@@ -1514,10 +1725,60 @@ Get-ChildItem $packageDir | ForEach-Object { Write-Host "    * $($_.Name)" -Fore
 # ========================================================
 # SUMMARY
 # ========================================================
+# The closing banner is driven by the SAME grant outcomes App-Registration-Details.txt renders
+# in STEP 11, so for every state a step records the console and the file agree:
+# $graphPermGranted (STEP 8, reconciled against the tenant in STEP 8b), $exchangeConsentGranted and
+# $exoRoleGranted (STEP 9), $retentionRoleGranted (STEP 9c) and $fabricGroupState (STEP 9d). An
+# item that is not Granted
+# is either 'Unverified' -- its state was never observed this run (the step was skipped or
+# declined, or its verification read failed) -- and listed under "please confirm", never worded
+# as a failure; or anything else ('Failed', 'Conflict', or a value this block does not know),
+# and listed as failed. The unknown case fails closed, so a refusal is never shown as a notice;
+# no step records such a value, and if one ever did, the file's Exchange, Purview and Fabric
+# lines would say NOT VERIFIED where this banner escalates.
+# $consentFailed is deliberately not read: it is STEP 8's count from BEFORE the STEP 8b
+# reconciliation, so a grant the tenant confirmed after a replication-lag failure still counts
+# there and the banner would contradict the details file. STEP 10 (Security Reader) is left out
+# on purpose -- see the DR-022b note above STEP 10. The console names the items only; each
+# item's line, with its manual step where it has one, stays in App-Registration-Details.txt.
+$setupFailedItems     = [System.Collections.Generic.List[string]]::new()
+$setupUnverifiedItems = [System.Collections.Generic.List[string]]::new()
+$setupOutcomeAreas = @(
+    @{ Label = 'Microsoft Graph permissions'; Names = $graphPermissions;     States = $graphPermGranted }
+    @{ Label = 'Exchange Online API permission'; Names = @('Exchange.ManageAsApp'); States = @{ 'Exchange.ManageAsApp' = $exchangeConsentGranted } }
+    @{ Label = 'Exchange Online roles';       Names = $exoRoles;             States = $exoRoleGranted }
+    @{ Label = 'Purview retention role';      Names = @($retentionRoleName); States = @{ $retentionRoleName = $retentionRoleGranted } }
+    @{ Label = 'Fabric admin API group';      Names = @($fabricGroupName);   States = @{ $fabricGroupName = $fabricGroupState } }
+)
+foreach ($outcomeArea in $setupOutcomeAreas) {
+    $areaFailed     = @($outcomeArea.Names | Where-Object { $outcomeArea.States[$_] -ne 'Granted' -and $outcomeArea.States[$_] -ne 'Unverified' })
+    $areaUnverified = @($outcomeArea.Names | Where-Object { $outcomeArea.States[$_] -eq 'Unverified' })
+    if ($areaFailed.Count -gt 0)     { $setupFailedItems.Add("$($outcomeArea.Label): $($areaFailed -join ', ')") }
+    if ($areaUnverified.Count -gt 0) { $setupUnverifiedItems.Add("$($outcomeArea.Label): $($areaUnverified -join ', ')") }
+}
 
 Write-Host "`n============================================================" -ForegroundColor Cyan
-Write-Host "  SETUP COMPLETE!" -ForegroundColor Green
+if ($setupFailedItems.Count -gt 0) {
+    Write-Host "  SETUP COMPLETE -- WITH WARNINGS, action required" -ForegroundColor Yellow
+} elseif ($setupUnverifiedItems.Count -gt 0) {
+    Write-Host "  SETUP COMPLETE -- PLEASE CONFIRM" -ForegroundColor Cyan
+} else {
+    Write-Host "  SETUP COMPLETE!" -ForegroundColor Green
+}
 Write-Host "============================================================" -ForegroundColor Cyan
+
+if ($setupFailedItems.Count -gt 0) {
+    Write-Host "`n  Failed -- action required:" -ForegroundColor Yellow
+    foreach ($outcomeItem in $setupFailedItems) { Write-Host "    - $outcomeItem" -ForegroundColor Yellow }
+}
+if ($setupUnverifiedItems.Count -gt 0) {
+    Write-Host "`n  Not verified this run -- please confirm:" -ForegroundColor White
+    foreach ($outcomeItem in $setupUnverifiedItems) { Write-Host "    - $outcomeItem" -ForegroundColor White }
+    Write-Host "    If a previous setup run or a manual step put these in place, they still are." -ForegroundColor Gray
+}
+if ($setupFailedItems.Count -gt 0 -or $setupUnverifiedItems.Count -gt 0) {
+    Write-Host "  See App-Registration-Details.txt for each item." -ForegroundColor Gray
+}
 
 Write-Host "`n  App Registration: $appDisplayName" -ForegroundColor White
 Write-Host "  Application ID:   $($app.AppId)" -ForegroundColor White
@@ -1538,3 +1799,4 @@ Write-Host "  - To revoke: Azure Portal > App Registrations > $appDisplayName > 
 Write-Host "  - All auditor access is logged in Azure AD sign-in logs" -ForegroundColor Gray
 
 Write-Host "`n============================================================`n" -ForegroundColor Cyan
+Stop-SetupLog

@@ -36,6 +36,9 @@ assets/
 
 # Audit package (contains tenant-specific data)
 M365-LOA-Audit-Package/
+# Exchange fallback script the setup script writes next to itself (carries the tenant's app ids);
+# its setup log lands in App registration/Logs/ and is covered by *.log
+LOA-Exchange-Manual-Setup.ps1
 
 # Environment (secrets)
 .env
