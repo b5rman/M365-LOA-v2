@@ -488,10 +488,10 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.227** -- latest change below; the full history (232 entries) is in
+Current: **v0.9.228** -- latest change below; the full history (233 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### Unreleased
+### v0.9.228 -- The setup script says when it did not finish, keeps a log of the run, and treats an unanswered prompt as No
 
 - A setup prompt nobody answers now counts as No. With no input to read, "Do you want to
   continue?" used to let the setup go on as if the answer were Y, and "Use existing app?" let it
@@ -517,6 +517,12 @@ Current: **v0.9.227** -- latest change below; the full history (232 entries) is 
   and the script now parses under Windows PowerShell 5.1. No permission or role
   changes. Gated on 8,204 tests across 50 files (0 failed, 2 skipped -- the opt-in Word refresh
   path (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
+
+- **Verified at release scale.** The full suite passed 8,227 tests with zero failures and two
+  skips, both environment-dependent. The tracked 43,260-seat sweep against v0.9.227 passed with
+  zero scenario errors on either side and found every account identical: no figure, tier or
+  assessment text moved, as expected for a release that changes only the customer setup script,
+  which no assessment reads.
 
 ### v0.9.227 -- Assessment colours reach every tab, and a card that books nothing gives one reason for it
 
@@ -1620,46 +1626,3 @@ fixture value. No behaviour change; test behaviour and assertions are unchanged.
   accounts where a second figure is now withdrawn -- each measured both with and without
   the record, so the change is pinned in both directions -- plus three seat shapes added to
   the cross-check that looks for two incompatible actions on one account.
-
-### v0.9.211 -- Three presentation fixes from a read of one v0.9.207 card
-
-- **Two assessments on one row no longer say the same thing three times.** A shared mailbox
-  with an active in-place archive received two cards: one stating that the mailbox is under
-  50 GB but has an active archive, that removing the license would disable it, and that
-  either Exchange Online Plan 2 or Exchange Online Plan 1 plus the Archiving add-on would
-  keep it -- with both prices. The second card then repeated the archive fact twice more and
-  named Plan 2 a second time. The second card now adds only the two things the first cannot
-  know: which of those options its own savings figure is priced on, and that a license
-  therefore stays on the account, so the change is a switch rather than a reclaim. It also
-  names, in one clause and without a second price, that the cheaper Plan 1 plus Archiving
-  combination the other card offers would save slightly more. Where the mailbox is over
-  50 GB instead, that clause is absent -- the options named there are Plan 2 or an E3/E5
-  suite, and neither is cheaper. The savings figure, its tier and its confidence are
-  unchanged on every shape, and a mailbox with no such second assessment reads exactly as
-  before.
-- **The Power BI activity block is gone from accounts that hold no Power BI license and
-  recorded no activity.** The per-user detail view on both dashboards printed "Role: no
-  activity recorded / Events recorded: 0" for a shared mailbox on Business Premium -- a
-  license that includes no Power BI Pro. That pair is what every account without Power BI
-  looks like, so on those accounts it said nothing and sat beside the assessment as noise.
-  The report now carries the account's Power BI entitlement as its own fact, and the block
-  is shown only where it is evidence: a Power BI Pro holder with no recorded activity (the
-  finding behind an unused-license assessment), any account with recorded activity
-  (including one with no license, which is its own compliance finding), and any account
-  whose entitlement -- or whose role in the activity log -- could not be determined. An
-  undetermined entitlement, a role the log recorded but could not classify, and a report
-  produced before this release all keep the block -- nothing is hidden on the strength of a
-  question the audit could not answer. (An activity log that was not collected at all
-  still hides the block, as it has since v0.9.202: without the log there is no activity
-  fact to show.)
-- **A new report column: Power BI Entitlement.** The per-user CSV gains a 104th column
-  reading Yes, No or Unknown for whether the account holds Power BI Pro rights, derived from
-  the assigned licenses through the same catalogue check the unlicensed-consumer assessment
-  uses. It is filled for every account, whether or not the Power BI activity log was
-  collected.
-- **Two dashboard tiles name the finding rather than the data source.** The Power BI tile
-  subtitles read "Power BI Pro right-sizing" and "Premium Per User right-sizing" in place of
-  "... right-sized from the activity log". Where the evidence came from is already explained
-  in the Assessment Guide entry behind each tile.
-- **Test coverage**: gated on 7199 tests across 33 Pester containers, measured against the
-  7142 passing on the previous release.
