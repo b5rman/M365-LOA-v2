@@ -1,12 +1,12 @@
 # Changelog
 
-Current: **v0.9.227**
+Current: **v0.9.228**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased
+### v0.9.228 -- The setup script says when it did not finish, keeps a log of the run, and treats an unanswered prompt as No
 
 - **A setup prompt nobody answers now counts as No.** Each Y/N prompt in the customer setup script
   tested its answer with `.Trim()`, which fails when there is no answer at all -- what PowerShell
@@ -52,6 +52,12 @@ Pester test count the change was gated on. The current release is summarised in
   or role is added or widened. Gated on 8,204 tests across 50 files (0 failed, 2 skipped -- the
   opt-in Word refresh path (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant)
   on PowerShell 7.6.4.
+
+- **Verified at release scale.** The full suite passed 8,227 tests with zero failures and two
+  skips, both environment-dependent. The tracked sweep over 43,260 synthetic seats against
+  v0.9.227 passed with zero scenario errors on either side and found every seat identical: no
+  figure, tier or assessment text moved, as expected for a release that changes only the
+  customer setup script, which no assessment reads.
 
 ### v0.9.227 -- Assessment colours reach every tab, and a card that books nothing gives one reason for it
 
