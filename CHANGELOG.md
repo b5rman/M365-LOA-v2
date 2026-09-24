@@ -54,10 +54,10 @@ Pester test count the change was gated on. The current release is summarised in
   on PowerShell 7.6.4.
 
 - **Verified at release scale.** The full suite passed 8,227 tests with zero failures and two
-  skips, both environment-dependent. The tracked 43,260-seat sweep against v0.9.227 passed with
-  zero scenario errors on either side and found every account identical: no figure, tier or
-  assessment text moved, as expected for a release that changes only the customer setup script,
-  which no assessment reads.
+  skips, both environment-dependent. The tracked sweep over 43,260 synthetic seats against
+  v0.9.227 passed with zero scenario errors on either side and found every seat identical: no
+  figure, tier or assessment text moved, as expected for a release that changes only the
+  customer setup script, which no assessment reads.
 
 ### v0.9.227 -- Assessment colours reach every tab, and a card that books nothing gives one reason for it
 
