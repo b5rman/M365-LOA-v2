@@ -21,7 +21,7 @@ Pester test count the change was gated on. The current release is summarised in
   is licensed by capacity and its user licence costs nothing), Dynamics 365 Business Central for
   IWs, and Power Apps and Logic Flows; a list price on the two free sign-ups would have counted
   their 10,000 unused seats as waste. The warning no longer lists those three, or a tenant-level
-  licence, whose price no figure uses. A EUR 0.00 row on its own is no longer read as an answer:
+  licence, whose price no figure uses. A EUR 0.00 row on its own is not read as an answer:
   some rows are placeholders for a paid product that has no figure yet (the Microsoft Entra Suite
   add-on for Entra ID P2, Communications Credits), and those stay on the warning. Paid Dynamics 365 apps
   (Sales, Business Central, the older CRM licences) now appear on their own "Not assessed" line

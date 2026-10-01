@@ -573,10 +573,11 @@ function Get-LoaPricingCoverage {
     foreach ($sku in @($SubscribedSkus)) {
         if ($null -eq $sku) { continue }
         $skuRaw   = "$($sku.SkuPartNumber)"
-        # Zero-width characters stripped, NEVER trimmed: the money paths look a part number up
-        # as Graph spells it (SkuIdToPartNumber keeps the raw spelling, and Get-SkuMonthlyPrice
-        # strips zero-width only), so a padded spelling is unpriced there and must be named here.
-        $skuClean = $skuRaw -replace '[\u200B\uFEFF]', ''
+        # Zero-width characters stripped AND trimmed, the way the per-user path reads a part
+        # number: UserContext splits the user's licence list and trims every entry before the
+        # cost, FreeSkuSet and every scenario see it, so the classification below and the
+        # price lookup both use the trimmed spelling (Graph itself never pads one).
+        $skuClean = ($skuRaw -replace '[\u200B\uFEFF]', '').Trim()
         if ([string]::IsNullOrWhiteSpace($skuClean)) { continue }
         if ($knownFreeRx.IsMatch($skuClean)) { continue }
         if ($sku.ConsumedUnits -eq 0 -and ($sku.PrepaidUnits.Enabled + $sku.PrepaidUnits.Warning) -eq 0) { continue }
@@ -598,7 +599,7 @@ function Get-LoaPricingCoverage {
         $skuTags = @($sku.ServicePlans | ForEach-Object { $_.AppliesTo } | Select-Object -Unique)
         $looksLikeTrial = ($skuClean -match 'TRIAL|_FREE$|_VIRAL$|DEVELOPER|FREEFLOW') -or ($skuTags -contains 'Trial')
         if ($looksLikeTrial) { continue }
-        $entry = "$($skuClean.Trim()) ($($sku.ConsumedUnits) assigned)"
+        $entry = "$skuClean ($($sku.ConsumedUnits) assigned)"
         if ($pricesRead -and $dynamicsRx.IsMatch($skuClean)) { [void]$notAssessed.Add($entry) } else { [void]$gaps.Add($entry) }
     }
     return @{ Gaps = $gaps; NotAssessed = $notAssessed }

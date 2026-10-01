@@ -1655,10 +1655,10 @@ Describe 'Pricing coverage warning -- only real gaps are named (2026-10-01)' {
         ($r.Gaps -join '; ') | Should -Be 'TEST_WARNING_ONLY (0 assigned)'
     }
 
-    It 'Part-number hygiene: a zero-width character neither hides a price row nor reaches the text, padding is read as the money paths read it, and a blank name is no SKU' {
-        # Get-SkuMonthlyPrice strips zero-width characters but never trims, and the money paths
-        # keep Graph's spelling (SkuIdToPartNumber), so a padded spelling is UNPRICED there: the
-        # warning must name it, shown trimmed.
+    It 'Part-number hygiene: padding and zero-width characters neither hide a price row nor reach the text, and a blank name is no SKU' {
+        # The per-user path trims every part number (UserContext splits the licence list and
+        # trims each entry before the cost and the scenarios read it), so a padded spelling of a
+        # priced SKU is priced there -- the warning reads it the same way (round-3 review).
         $zw = [string][char]0x200B
         $r = Invoke-PcCoverage -Skus @(
             (New-PcSku -Part '  TEST_PADDED_PRICED  ' -Consumed 2 -Prepaid 2)
@@ -1667,14 +1667,18 @@ Describe 'Pricing coverage warning -- only real gaps are named (2026-10-01)' {
             (New-PcSku -Part '   ' -Consumed 1 -Prepaid 1)
             (New-PcSku -Part '' -Consumed 1 -Prepaid 1)
         ) -Prices (New-PcPrices @{ TEST_PADDED_PRICED = [decimal]5.00; TEST_ZW_PRICED = [decimal]5.00 })
-        ($r.Gaps -join '; ') | Should -Be 'TEST_PADDED_PRICED (2 assigned); TEST_UNPRICED_ZW (2 assigned)'
-        # Ordinal checks: a culture-aware comparison ignores U+200B, so Should -Be alone cannot see it.
-        foreach ($g in $r.Gaps) { $g.IndexOf([char]0x200B) | Should -Be -1 }
-        $r.Gaps[0] | Should -BeExactly 'TEST_PADDED_PRICED (2 assigned)'
+        $r.Gaps.Count | Should -Be 1 -Because ($r.Gaps -join '; ')
+        $r.Gaps[0] | Should -BeExactly 'TEST_UNPRICED_ZW (2 assigned)'
+        # Ordinal check: a culture-aware comparison ignores U+200B, so Should -Be alone cannot see it.
+        $r.Gaps[0].IndexOf([char]0x200B) | Should -Be -1
         $r.NotAssessed.Count | Should -Be 0
-        # CONTROL: the money path's own lookup agrees -- the padded spelling has no price there.
-        InModuleScope SkuInventory { Get-SkuMonthlyPrice '  SPB  ' } | Should -Be 0
-        InModuleScope SkuInventory { Get-SkuMonthlyPrice 'SPB' } | Should -BeGreaterThan 0
+        # A padded known-free or Dynamics spelling is classified by its trimmed form too.
+        $p = Invoke-PcCoverage -Skus @(
+            (New-PcSku -Part '  WINDOWS_STORE' -Consumed 4 -Prepaid 4)
+            (New-PcSku -Part ' DYN365_TEST_PADDED ' -Consumed 2 -Prepaid 2)
+        ) -Prices (New-PcPrices)
+        $p.Gaps.Count | Should -Be 0 -Because ($p.Gaps -join '; ')
+        ($p.NotAssessed -join '; ') | Should -BeExactly 'DYN365_TEST_PADDED (2 assigned)'
     }
 
     It 'An unread price list (null or empty) prices nothing and supports no not-assessed claim: every paid SKU is a gap, a Dynamics app included' {
@@ -1770,6 +1774,9 @@ Describe 'Pricing coverage warning -- only real gaps are named (2026-10-01)' {
         # the assignment comes first, and nothing assigns the result again in between.
         $endBlock = $script:pcInventoryFn.Body.EndBlock
         $assign.Parent | Should -Be $endBlock
+        # The call IS the assignment's right-hand side, not a branch inside it (an if-expression
+        # or a ternary there passed the checks above -- round-3 review).
+        $calls[0].Parent | Should -Be $assign.Right
         $reports[0].Parent.Parent | Should -Be $endBlock
         $assign.Extent.StartOffset | Should -BeLessThan $reports[0].Extent.StartOffset
         @($script:pcInventoryFn.Body.FindAll({

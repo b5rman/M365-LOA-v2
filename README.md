@@ -498,8 +498,8 @@ Current: **v0.9.228** -- latest change below; the full history (233 entries) is 
   under the part number a tenant reported for it, `MICROSOFT_365_COPILOT_FOR_BUSINESS`, so its
   seats count toward spend and the dashboard's Copilot investment. Three free licences (the
   Dynamics 365 Marketing user licence, Business Central for IWs, Power Apps and Logic Flows) read
-  EUR 0.00 and leave the warning, as does a tenant-level licence; a EUR 0.00 row alone is no longer
-  read as an answer, because some are placeholders for a paid product. Paid Dynamics 365 apps appear on a
+  EUR 0.00 and leave the warning, as does a tenant-level licence; a EUR 0.00 row alone is not read
+  as an answer, because some are placeholders for a paid product. Paid Dynamics 365 apps appear on a
   separate "Not assessed" line: the assessment collects no Dynamics 365 usage, so they stay out of
   spend and savings. Gated on 8,258 tests across 50 files (0 failed, 2 skipped) on PowerShell
   7.6.4.
