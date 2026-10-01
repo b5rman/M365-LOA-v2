@@ -1618,10 +1618,12 @@ Describe 'Pricing coverage warning -- only real gaps are named (2026-10-01)' {
             (New-PcSku -Part 'd365_test_app' -Consumed 2 -Prepaid 2)
             (New-PcSku -Part 'Dynamics_365_Test_App' -Consumed 1 -Prepaid 1)
             (New-PcSku -Part 'CRMSTANDARD' -Consumed 4 -Prepaid 4)
+            # The catalogue spells seven Dynamics part numbers DYNAMICS_365_ in upper case.
+            (New-PcSku -Part 'DYNAMICS_365_TEST_UPPER' -Consumed 1 -Prepaid 1)
         )
         $r = Invoke-PcCoverage -Skus $skus -Prices (New-PcPrices)
         $r.Gaps.Count | Should -Be 0 -Because ($r.Gaps -join '; ')
-        ($r.NotAssessed -join '; ') | Should -Be 'DYN365_ENTERPRISE_SALES (3 assigned); d365_test_app (2 assigned); Dynamics_365_Test_App (1 assigned); CRMSTANDARD (4 assigned)'
+        ($r.NotAssessed -join '; ') | Should -Be 'DYN365_ENTERPRISE_SALES (3 assigned); d365_test_app (2 assigned); Dynamics_365_Test_App (1 assigned); CRMSTANDARD (4 assigned); DYNAMICS_365_TEST_UPPER (1 assigned)'
     }
 
     It 'The Dynamics test reads the part number from its start: a look-alike and a Dynamics product under another spelling stay gaps, a priced Dynamics app is neither' {
@@ -1653,7 +1655,10 @@ Describe 'Pricing coverage warning -- only real gaps are named (2026-10-01)' {
         ($r.Gaps -join '; ') | Should -Be 'TEST_WARNING_ONLY (0 assigned)'
     }
 
-    It 'Part-number hygiene: padding and zero-width characters neither hide a price row nor reach the text, and a blank name is no SKU' {
+    It 'Part-number hygiene: a zero-width character neither hides a price row nor reaches the text, padding is read as the money paths read it, and a blank name is no SKU' {
+        # Get-SkuMonthlyPrice strips zero-width characters but never trims, and the money paths
+        # keep Graph's spelling (SkuIdToPartNumber), so a padded spelling is UNPRICED there: the
+        # warning must name it, shown trimmed.
         $zw = [string][char]0x200B
         $r = Invoke-PcCoverage -Skus @(
             (New-PcSku -Part '  TEST_PADDED_PRICED  ' -Consumed 2 -Prepaid 2)
@@ -1662,11 +1667,14 @@ Describe 'Pricing coverage warning -- only real gaps are named (2026-10-01)' {
             (New-PcSku -Part '   ' -Consumed 1 -Prepaid 1)
             (New-PcSku -Part '' -Consumed 1 -Prepaid 1)
         ) -Prices (New-PcPrices @{ TEST_PADDED_PRICED = [decimal]5.00; TEST_ZW_PRICED = [decimal]5.00 })
-        $r.Gaps.Count | Should -Be 1 -Because ($r.Gaps -join '; ')
-        $r.Gaps[0] | Should -Be 'TEST_UNPRICED_ZW (2 assigned)'
-        # Ordinal check: a culture-aware comparison ignores U+200B, so Should -Be alone cannot see it.
-        $r.Gaps[0].IndexOf([char]0x200B) | Should -Be -1
+        ($r.Gaps -join '; ') | Should -Be 'TEST_PADDED_PRICED (2 assigned); TEST_UNPRICED_ZW (2 assigned)'
+        # Ordinal checks: a culture-aware comparison ignores U+200B, so Should -Be alone cannot see it.
+        foreach ($g in $r.Gaps) { $g.IndexOf([char]0x200B) | Should -Be -1 }
+        $r.Gaps[0] | Should -BeExactly 'TEST_PADDED_PRICED (2 assigned)'
         $r.NotAssessed.Count | Should -Be 0
+        # CONTROL: the money path's own lookup agrees -- the padded spelling has no price there.
+        InModuleScope SkuInventory { Get-SkuMonthlyPrice '  SPB  ' } | Should -Be 0
+        InModuleScope SkuInventory { Get-SkuMonthlyPrice 'SPB' } | Should -BeGreaterThan 0
     }
 
     It 'An unread price list (null or empty) prices nothing and supports no not-assessed claim: every paid SKU is a gap, a Dynamics app included' {
@@ -1757,6 +1765,19 @@ Describe 'Pricing coverage warning -- only real gaps are named (2026-10-01)' {
         $b = & $argsOf $reports[0]
         $b['Coverage']        | Should -Be $resultVar
         $b['SkippedWarnings'] | Should -Be 'SkippedWarnings'
+        # Both run on every call: they are top-level statements of the function body -- not
+        # inside an if, a loop or a try (round-2 review: a dead branch passed the checks above) --
+        # the assignment comes first, and nothing assigns the result again in between.
+        $endBlock = $script:pcInventoryFn.Body.EndBlock
+        $assign.Parent | Should -Be $endBlock
+        $reports[0].Parent.Parent | Should -Be $endBlock
+        $assign.Extent.StartOffset | Should -BeLessThan $reports[0].Extent.StartOffset
+        @($script:pcInventoryFn.Body.FindAll({
+            param($n)
+            $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $n.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
+            $n.Left.VariablePath.UserPath -eq $resultVar
+        }, $true)).Count | Should -Be 1
         # The report text lives in one place: no copy of either message is left in the caller.
         @($script:pcInventoryFn.Body.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -in @('Write-Log', 'Write-Host') }, $true) |
             Where-Object { $_.Extent.Text -match 'Pricing (coverage )?gaps|Not assessed' }).Count | Should -Be 0

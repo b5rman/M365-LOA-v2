@@ -523,7 +523,8 @@ function Get-LoaPricingCoverage {
         A pricing gap is a paid, user-assigned SKU that the price list gives no price above
         zero: no row, or a 0.00 row. A 0.00 row alone is not an answer -- some are placeholders
         for a paid product that has no figure yet (the Entra Suite Step-Up, BF-034; MCOPSTNC),
-        and this warning is the one place that says so. None of these is a gap:
+        and this warning names them; a Dynamics 365 one goes to the not-assessed line instead
+        (below). None of these is a gap:
           - a SKU priced above zero (the value test of the inline check this replaced);
           - a licence on the verified-free list below that carries its 0.00 row. Each was
             confirmed free on 2026-10-01. The row is what puts a SKU in FreeSkuSet, so the
@@ -541,9 +542,13 @@ function Get-LoaPricingCoverage {
         book the Dynamics licence of someone who works only in Dynamics (050-NoActivity books
         the AnnualCost). The test reads the part number only: a Dynamics product sold under
         another spelling (Dynamics 365 Guides is GUIDES_USER) stays on the warning, the side
-        that names it. An unread price list (null or empty) prices nothing and supports no
-        "not assessed" claim, so every paid SKU stays a gap, a Dynamics app included: unknown
-        must never read as covered.
+        that names it. A Dynamics 0.00 row takes the same route. The two shipped ones
+        (DYN365_BUSINESS_MARKETING, Dynamics_365_Customer_Insights) are unverified, and their
+        rows put them in FreeSkuSet -- the scenarios treat them as free, while a Dynamics app
+        with no row reads as paid. That is an open question about the rows, not this warning.
+        An unread price list (null or empty) prices nothing and supports no "not assessed"
+        claim, so every paid SKU stays a gap, a Dynamics app included: unknown must never read
+        as covered.
     .PARAMETER SubscribedSkus
         The tenant's subscribedSkus objects (SkuPartNumber, ConsumedUnits, PrepaidUnits,
         AppliesTo, ServicePlans).
@@ -568,8 +573,11 @@ function Get-LoaPricingCoverage {
     foreach ($sku in @($SubscribedSkus)) {
         if ($null -eq $sku) { continue }
         $skuRaw   = "$($sku.SkuPartNumber)"
-        $skuClean = ($skuRaw -replace '[\u200B\uFEFF]', '').Trim()
-        if (-not $skuClean) { continue }
+        # Zero-width characters stripped, NEVER trimmed: the money paths look a part number up
+        # as Graph spells it (SkuIdToPartNumber keeps the raw spelling, and Get-SkuMonthlyPrice
+        # strips zero-width only), so a padded spelling is unpriced there and must be named here.
+        $skuClean = $skuRaw -replace '[\u200B\uFEFF]', ''
+        if ([string]::IsNullOrWhiteSpace($skuClean)) { continue }
         if ($knownFreeRx.IsMatch($skuClean)) { continue }
         if ($sku.ConsumedUnits -eq 0 -and ($sku.PrepaidUnits.Enabled + $sku.PrepaidUnits.Warning) -eq 0) { continue }
         # The row is read the way Get-SkuMonthlyPrice reads it (a [decimal] cast); a value that
@@ -590,7 +598,7 @@ function Get-LoaPricingCoverage {
         $skuTags = @($sku.ServicePlans | ForEach-Object { $_.AppliesTo } | Select-Object -Unique)
         $looksLikeTrial = ($skuClean -match 'TRIAL|_FREE$|_VIRAL$|DEVELOPER|FREEFLOW') -or ($skuTags -contains 'Trial')
         if ($looksLikeTrial) { continue }
-        $entry = "$skuClean ($($sku.ConsumedUnits) assigned)"
+        $entry = "$($skuClean.Trim()) ($($sku.ConsumedUnits) assigned)"
         if ($pricesRead -and $dynamicsRx.IsMatch($skuClean)) { [void]$notAssessed.Add($entry) } else { [void]$gaps.Add($entry) }
     }
     return @{ Gaps = $gaps; NotAssessed = $notAssessed }

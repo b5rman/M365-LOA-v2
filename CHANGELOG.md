@@ -9,7 +9,7 @@ Pester test count the change was gated on. The current release is summarised in
 ### Unreleased
 
 - **The price-list warning names only prices that are really missing, and Microsoft 365 Copilot
-  Business is priced under the part number a tenant reported for it.** One run listed eight paid
+  Business is priced under the part number a tenant reported for it.** One run listed eight
   licences as missing from the price list (`M365SkuPricing.csv`); one price was really missing.
   Microsoft 365 Copilot Business was already priced (EUR 19.11/month), but under a different part
   number from the one the tenant reported, `MICROSOFT_365_COPILOT_FOR_BUSINESS`. That part number
@@ -21,9 +21,9 @@ Pester test count the change was gated on. The current release is summarised in
   is licensed by capacity and its user licence costs nothing), Dynamics 365 Business Central for
   IWs, and Power Apps and Logic Flows; a list price on the two free sign-ups would have counted
   their 10,000 unused seats as waste. The warning no longer lists those three, or a tenant-level
-  licence, whose price no figure uses. A EUR 0.00 row on its own still counts as missing: some are
-  placeholders for a paid product that has no figure yet (the Microsoft Entra Suite add-on for
-  Entra ID P2, Communications Credits), and the warning is what says so. Paid Dynamics 365 apps
+  licence, whose price no figure uses. A EUR 0.00 row on its own is no longer read as an answer:
+  some rows are placeholders for a paid product that has no figure yet (the Microsoft Entra Suite
+  add-on for Entra ID P2, Communications Credits), and those stay on the warning. Paid Dynamics 365 apps
   (Sales, Business Central, the older CRM licences) now appear on their own "Not assessed" line
   instead of as missing prices: the assessment collects no Dynamics 365 usage, so they stay out of
   spend and savings -- a price would let a finding based on Microsoft 365 activity alone count the
