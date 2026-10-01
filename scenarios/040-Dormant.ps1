@@ -548,7 +548,8 @@
         # OUTSIDE the if/else on $hasInteractiveActivity above, so it runs for interactive
         # and truly-dormant accounts alike. The two AUTOMATION_ACCOUNT branches gate on `-not
         # $ctx.HasAnyActivity` (DORMANT_ADMIN did too until 2026-10-01; it now accepts received
-        # mail on purpose -- see its branch, and do not restore the old term there), and
+        # mail on purpose, and reads $noHumanInteraction only to keep a Directory Synchronization
+        # Accounts holder that receives mail off its card -- see its branch), and
         # HasAnyActivity (UserContext.psm1:710) sums
         # Email/Teams/OneDrive/SharePoint totals plus the device-usage flags -- it never
         # references TeamsMeetingsOrganized. PR #92 folded that signal into
@@ -564,15 +565,17 @@
         # union of the workload counters AND the human-Teams signal, so it closes the gap
         # without weakening any existing gate. The SHARED_MBX_CANDIDATE branch further down
         # already carries this same term in $sharedMbxShape -- these three were the omission.
-        # (2026-10-01: DORMANT_ADMIN now gates on -not $hasInteractiveActivity alone -- see its
-        # branch. The two AUTOMATION_ACCOUNT branches keep this combined flag.)
+        # (2026-10-01: DORMANT_ADMIN now gates on -not $hasInteractiveActivity and reads this flag
+        # only to keep a Directory Synchronization Accounts holder that receives mail off its card
+        # -- see its branch. The two AUTOMATION_ACCOUNT branches keep it as their gate.)
         $noHumanInteraction = (-not $ctx.HasAnyActivity) -and (-not $hasInteractiveActivity)
 
         # Workload-history evidence for the three sub-tag branches below (AUTOMATION_ACCOUNT
         # non-admin/pattern variants, DORMANT_ADMIN) -- the first two fire only when
         # $noHumanInteraction (BF-005: zero measured Email/Teams/OneDrive/SharePoint/app-usage
         # in the report window AND no organized-meeting/call/private-chat human signal), and
-        # DORMANT_ADMIN on the same evidence except that received mail is allowed. That
+        # DORMANT_ADMIN on the same evidence except that received mail is allowed (unless the
+        # account holds the Directory Synchronization Accounts role). That
         # evidence is real but invisible on the card: the reviewer has
         # no way to tell "this account has never once shown a human workload signal" (a
         # genuine automation/service account fingerprint) apart from "this is a real user who
@@ -664,7 +667,7 @@
             if ($rec2.Savings -gt 0) { $rec2.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
             $results.Add($rec2)
         # The admin's money path. It gates on -not $hasInteractiveActivity -- the base card's own
-        # predicate, which treats RECEIVED mail as no use (:66-71) -- and NOT on
+        # predicate, which treats RECEIVED mail as no use (:66-71) -- instead of requiring
         # $noHumanInteraction, whose HasAnyActivity half counts received mail (EmailTotal = Send
         # + Receive). With $noHumanInteraction an admin receiving mail and nothing else matched
         # no branch: the base card booked 0 on the premise that this one carries the money, so

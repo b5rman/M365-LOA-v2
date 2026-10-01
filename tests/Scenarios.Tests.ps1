@@ -79902,7 +79902,7 @@ Describe '040 -- a dormant admin whose only activity is received mail takes DORM
         $da.Count | Should -Be 1
         $da[0].Savings | Should -Be 400
         $da[0].Text | Should -Match ([regex]::Escape($script:daOriginalSentence))
-        $da[0].Text | Should -Not -Match 'Mail still arrives at this mailbox'
+        $da[0].Text | Should -Not -Match 'alert or notification address' -Because 'the received-mail wording must not reach a card with no mail'
     }
 
     It 'CONTROL -- a NON-admin in the same received-only shape is the base reclaim, unchanged' {
