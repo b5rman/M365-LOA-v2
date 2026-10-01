@@ -359,11 +359,12 @@
             # protective wrapper, after which the pipeline sees the individual SKU strings.
             # ZERO-WIDTH-STRIPPED ON BOTH SIDES, like every other SKU comparison in this file (the
             # supplier census below and the prior sum further down both do it). A stamp carrying a
-            # zero-width space -- a spelling a producer read from a source that had one -- matched
-            # nothing here while the prior sum downstream matched it, so one term read the claim as
-            # absent and the other as present: the seat kept the claimed licence in its baseline AND
-            # netted the prior's figure. Pre-existing asymmetry, closed here because the increment
-            # reads both terms. The STRIPPED spelling is what gets priced and named.
+            # zero-width space -- a spelling a producer read from a source that had one -- was
+            # recognised as held here (-in is culture-aware and ignores the character) but priced at
+            # nothing (the price lookup missed the dirty spelling until 2026-10-01), while the prior
+            # sum downstream priced it: the seat kept the claimed licence in its baseline AND netted
+            # the prior's figure. Pre-existing asymmetry, closed here because the increment reads
+            # both terms. The STRIPPED spelling is what gets priced and named.
             $guestSkuListClean125 = @($ctx.SkuList | ForEach-Object { ($_ -replace '[\u200B\uFEFF]', '').Trim() } | Where-Object { $_ })
             $guestAllClaimed = Get-PriorClaimedSkus -PriorResults $priorResults
             $guestClaimedSkus = @($guestAllClaimed | ForEach-Object { ($_ -replace '[\u200B\uFEFF]', '').Trim() } |

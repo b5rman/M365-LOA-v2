@@ -426,8 +426,10 @@ function Get-SkuMonthlyPrice {
     # Retry without zero-width characters (the original script recorded that Graph sometimes
     # appends one to Cloud PC / Windows 365 part numbers). No "$clean -ne $SkuPartNumber" guard:
     # PowerShell's -ne compares culture-aware and IGNORES U+200B/U+FEFF, so that guard read the
-    # two spellings as equal and the retry never ran -- such a seat was priced at 0 (2026-10-01).
-    # Without the guard an unchanged spelling simply misses a second time.
+    # two spellings as equal and the retry never ran (fixed 2026-10-01). Hardening: no run reached
+    # it, because Get-TenantSkuInventory strips the characters when it reads the tenant's licences,
+    # before any part-number map is built. Without the guard an unchanged spelling simply misses a
+    # second time.
     $clean = $SkuPartNumber -replace '[\u200B\uFEFF]', ''
     if ($script:SkuData.MonthlyPrices.ContainsKey($clean)) { return [decimal]$script:SkuData.MonthlyPrices[$clean] }
     return [decimal]0.00
