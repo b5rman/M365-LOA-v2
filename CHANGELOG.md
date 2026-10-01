@@ -16,11 +16,11 @@ Pester test count the change was gated on. The current release is summarised in
   Server leaves the unassigned-licence waste: it is licensed per onboarded server, and onboarded
   servers do not count as assigned seats, so its "unassigned" seats are no evidence of waste. The
   summary lists it on its own line, to compare with the onboarded-server count in Microsoft
-  Defender; it also leaves the executive summary's list of unassigned licences, the dashboard's
-  licence inventory says why, and the remediation plan no longer proposes reducing it; the
-  unassigned-licence waste
-  and the estimated optimization potential drop by its price for those seats wherever a tenant
-  holds it. Amounts in the executive summary always carry two decimals (229.20, never 229.2). An
+  Defender. It no longer appears in the executive summary's list of unassigned licences, the
+  dashboard's licence inventory notes the exception, and the remediation plan no longer
+  proposes reducing it. The unassigned-licence waste and the estimated optimization potential
+  drop by its price for those seats wherever a tenant holds it. Amounts in the executive summary
+  always carry two decimals (229.20, never 229.2). An
   account with no licence now reads "No Findings - no license assigned." -- or "sign-in blocked
   and no license assigned." -- instead of "active user with matching license profile". Gated on
   8,247 tests across 50 files (0 failed, 2 skipped -- the opt-in Word refresh path

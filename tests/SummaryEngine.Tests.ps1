@@ -4501,7 +4501,10 @@ Describe 'Per-server licences leave the unassigned-seat pool (2026-10-01)' {
         @($summary | Where-Object { $_.Category -eq 'Estimated Optimization Potential' })[0].'Annual Amount (EUR)' | Should -Be $expected
         # Every tier, not only Pool: the Tier-1 "Unassigned Licenses" list is a fourth
         # unassigned-seat computation (round-1 review). CONTROL: the user licence keeps its row.
-        @($summary | Where-Object { "$($_.Category)" -match 'Defender for Endpoint Server' }).Count | Should -Be 0
+        # The name is resolved, not typed: a catalogue rename must not let the row back unseen.
+        $serverName = Resolve-SkuFriendlyName 'MDATP_Server'
+        $serverName | Should -Not -BeNullOrEmpty
+        @($summary | Where-Object { "$($_.Category)".Contains($serverName) }).Count | Should -Be 0
         @($summary | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -eq 'Unassigned Licenses: Microsoft 365 Business Premium (3/47)' }).Count | Should -Be 1
     }
 
@@ -4533,12 +4536,13 @@ Describe 'Per-server licences leave the unassigned-seat pool (2026-10-01)' {
         foreach ($s in @(
                 (New-MockSubscribedSku -SkuPartNumber 'MDATP_Server' -Enabled 0 -Consumed 0)
                 (New-MockSubscribedSku -SkuPartNumber 'MDATP_Server' -Enabled 0 -Warning 8 -Consumed 0 -CapabilityStatus 'Warning')
-                (New-MockSubscribedSku -SkuPartNumber 'MDATP_Server' -Enabled 8 -Consumed 0 -CapabilityStatus 'Suspended'))) {
+                (New-MockSubscribedSku -SkuPartNumber 'MDATP_Server' -Enabled 8 -Consumed 0 -CapabilityStatus 'Suspended')
+                (New-MockSubscribedSku -SkuPartNumber 'MDATP_Server' -Enabled 8 -Consumed 0 -AppliesTo 'Company'))) {
             $skus = @($s, (New-MockSubscribedSku -SkuPartNumber 'SPB' -Enabled 47 -Consumed 44))
             $summary = Build-ExecutiveSummary -UserRows $script:psRows -SkuInventoryData @{} -SubscribedSkus $skus
             $p = Export-OptimizationSummaryText -UserRows $script:psRows -SummaryRows $summary -OutputFolder $TestDrive -Timestamp "PERSRV3$($s.CapabilityStatus)$($s.PrepaidUnits.Enabled)" -SubscribedSkus $skus
             $t = Get-Content $p -Raw
-            $t | Should -Not -Match 'SERVER LICENSES' -Because "status $($s.CapabilityStatus), $($s.PrepaidUnits.Enabled) enabled seat(s)"
+            $t | Should -Not -Match 'SERVER LICENSES' -Because "status $($s.CapabilityStatus), applies to $($s.AppliesTo), $($s.PrepaidUnits.Enabled) enabled seat(s)"
             $t | Should -Match 'Microsoft 365 Business Premium: 3/47 unassigned' -Because 'non-vacuity: the pool block still prints'
         }
     }
