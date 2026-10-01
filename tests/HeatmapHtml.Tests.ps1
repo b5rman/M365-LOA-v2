@@ -457,6 +457,22 @@ Describe 'M365-Heatmap.ps1 -- Copilot annual investment (real cost, not a hardco
         [decimal]$roi.annualInvestment | Should -Be $expected -Because 'one holder, one Copilot SKU price -- not summed across both the Business SKU and its Enterprise-tier substring'
     }
 
+    It 'Prices a holder of the tenant spelling MICROSOFT_365_COPILOT_FOR_BUSINESS at its CSV row and shows the Copilot tab (2026-10-01)' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'SPB; MICROSOFT_365_COPILOT_FOR_BUSINESS')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'copilot-biz-tenant-spelling')
+        $m = [regex]::Match($html, 'const COPILOT_ROI\s*=\s*(\{.*\});')
+        $m.Success | Should -BeTrue
+        $roi = $m.Groups[1].Value | ConvertFrom-Json
+        $csvLine = (Get-Content (Join-Path (Split-Path $script:scriptPath) 'M365SkuPricing.csv')) | Where-Object { $_ -like 'MICROSOFT_365_COPILOT_FOR_BUSINESS,*' } | Select-Object -First 1
+        $csvLine | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the row must exist'
+        $monthly = [decimal](($csvLine -split ',')[1])
+        $monthly | Should -BeGreaterThan 0
+        [decimal]$roi.annualInvestment | Should -Be ([math]::Round($monthly * 12, 2))
+        $html | Should -Match 'id="copilot-tab-btn"' -Because 'the licence-derived tab gate reads the same spelling list'
+    }
+
     It 'Does not price a non-canonical SKU token that merely contains "Microsoft_365_Copilot" as a substring' {
         # Since the 2026-08 Copilot price correction the two real spellings are priced differently (Microsoft_365_Copilot
         # 27.30, Microsoft_365_Copilot_Business 19.11), so the test above DOES now distinguish
@@ -503,11 +519,11 @@ Describe 'M365-Heatmap.ps1 -- Copilot annual investment (real cost, not a hardco
         # require BOTH a CSV row AND a positive price before the SKU contributes to the
         # investment figure.
         $src = Get-Content -Raw $script:scriptPath
-        $src | Should -Match "\`$copilotPriceSkus = @\('Microsoft_365_Copilot', 'M365_Copilot', 'Microsoft_365_Copilot_Business'\)"
+        $src | Should -Match "\`$copilotPriceSkus = @\('Microsoft_365_Copilot', 'M365_Copilot', 'Microsoft_365_Copilot_Business', 'MICROSOFT_365_COPILOT_FOR_BUSINESS'\)"
         $src | Should -Match "copilotPrices\.ContainsKey\([^)]+\) -and \`$copilotPrices\[[^\]]+\] -gt 0"
         # And the real CSV prices every listed spelling (so the behavioural variant of this test
         # would now be vacuous -- which is WHY it became a source pin).
-        foreach ($sku in @('Microsoft_365_Copilot', 'M365_Copilot', 'Microsoft_365_Copilot_Business')) {
+        foreach ($sku in @('Microsoft_365_Copilot', 'M365_Copilot', 'Microsoft_365_Copilot_Business', 'MICROSOFT_365_COPILOT_FOR_BUSINESS')) {
             $line = (Get-Content (Join-Path (Split-Path $script:scriptPath) 'M365SkuPricing.csv')) | Where-Object { $_ -like "$sku,*" } | Select-Object -First 1
             $line | Should -Not -BeNullOrEmpty -Because "$sku must have a CSV row"
             [decimal]($line -split ',')[1] | Should -BeGreaterThan 0
