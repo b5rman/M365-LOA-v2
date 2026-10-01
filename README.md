@@ -504,6 +504,15 @@ Current: **v0.9.228** -- latest change below; the full history (233 entries) is 
   spend and savings. Gated on 8,260 tests across 50 files (0 failed, 2 skipped) on PowerShell
   7.6.4.
 
+- Four report details now say what the data shows. Disabled accounts are split into paid
+  and free-licence-only by the licences each one holds (the split was fixed at "all paid").
+  Microsoft Defender for Endpoint Server, licensed per onboarded server, leaves the
+  unassigned-licence waste and the remediation plan's licence reduction, and is listed on its own
+  line to compare with the onboarded servers in Microsoft Defender. Executive-summary amounts
+  always carry two decimals, and an account with no licence reads "No Findings - no license
+  assigned." instead of "active user with matching license profile". Gated on 8,247 tests across
+  50 files (0 failed, 2 skipped) on PowerShell 7.6.4.
+
 - Exchange Online (Plan 2) beside Business Premium gets its real reason: not "fully covered" --
   Business Premium does not include Plan 2 -- but covered by Business Premium's 100 GB mailbox
   (since July 2026) and its archiving; the check now requires a mailbox at least that large plus

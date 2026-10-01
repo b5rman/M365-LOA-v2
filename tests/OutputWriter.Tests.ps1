@@ -1162,3 +1162,33 @@ Describe 'Run 20260903_135829 finding 2 -- the released Cloud PC seat books 150s
             -Because '050 hands licensed guests to 125, which is what closed the one reachable Tier-1 co-fire with the released arm'
     }
 }
+
+Describe 'Build-UserRow -- the no-findings sentence on an account with no licence (2026-10-01)' {
+    It 'an enabled account with no licence reads "no license assigned"' {
+        $ctx = New-MinimalUserContext -IsLicensed $false -AnnualCost 0 -MonthlyCost 0 -AssignedSkus '[UNLICENSED]' -LicenseFriendly ''
+        $ctx.SkuList = @()
+        $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory 'Unlicensed' -SkuInventoryData (New-MinimalSkuInventoryData)
+        $row.Assessment | Should -BeExactly 'No Findings - no license assigned.'
+    }
+
+    It 'a sign-in-blocked account with no licence says both, never "active user"' {
+        $ctx = New-MinimalUserContext -IsLicensed $false -AnnualCost 0 -MonthlyCost 0 -AssignedSkus '[UNLICENSED]' -LicenseFriendly ''
+        $ctx.SkuList = @()
+        $ctx.IsAccountEnabled = $false
+        $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory 'Unlicensed' -SkuInventoryData (New-MinimalSkuInventoryData)
+        $row.Assessment | Should -BeExactly 'No Findings - sign-in blocked and no license assigned.'
+    }
+
+    It 'the licence-list placeholders never count as a licence' {
+        $ctx = New-MinimalUserContext -IsLicensed $false -AnnualCost 0 -MonthlyCost 0 -AssignedSkus '[UNLICENSED]' -LicenseFriendly ''
+        $ctx.SkuList = @('[UNLICENSED]', '', '[NOT IN DIRECTORY]')
+        $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory 'Unlicensed' -SkuInventoryData (New-MinimalSkuInventoryData)
+        $row.Assessment | Should -BeExactly 'No Findings - no license assigned.'
+    }
+
+    It 'CONTROL -- a licensed account with no finding keeps its sentence' {
+        $ctx = New-MinimalUserContext
+        $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory 'No Findings' -SkuInventoryData (New-MinimalSkuInventoryData)
+        $row.Assessment | Should -BeExactly 'No Findings - active user with matching license profile.'
+    }
+}

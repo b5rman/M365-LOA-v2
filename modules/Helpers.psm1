@@ -2488,6 +2488,26 @@ function Get-MailboxQuotaGB {
     return $quotaGB
 }
 
+function Test-SkuIsPerServerLicense {
+    <#
+    .SYNOPSIS
+        True for a SKU that is licensed per onboarded server, not per user.
+    .DESCRIPTION
+        Microsoft's licensing guide: Microsoft Defender for Endpoint for servers needs a
+        "Separate license required for each OSE (e.g., servers or virtual machines)". Graph lists
+        the SKU with appliesTo = User, but onboarded servers do not consume user assignments, so
+        its consumedUnits stays 0 however many servers it covers: an unassigned-seat figure on it
+        is no evidence of waste (owner decision, 2026-10-01). The three unassigned-seat pool
+        computations (SummaryEngine's exec rows and narrative summary, RemediationEngine's
+        true-down package) skip it, and the narrative summary names it on its own line.
+        Literal list on purpose: the catalogue carries no per-server flag, and no other partnumber
+        in it is a per-server product (checked 2026-10-01). Never invent one.
+    #>
+    param([AllowNull()][AllowEmptyString()][string]$Sku)
+    $clean = ("$Sku" -replace '[\u200B\uFEFF]', '').Trim()
+    return ($clean -in @('MDATP_Server'))
+}
+
 function Test-SkuKnown {
     param([string]$SkuPartNumber)
     $clean = $SkuPartNumber -replace '[\u200B\uFEFF]', ''
@@ -6441,6 +6461,7 @@ Export-ModuleMember -Function @(
     'Get-ComplianceNettingAddon',
     'Get-MailboxQuotaGB',
     'Test-SkuKnown',
+    'Test-SkuIsPerServerLicense',
     'Get-PlanCapabilities',
     'Merge-UserCapabilities',
     'Initialize-SkuData',
