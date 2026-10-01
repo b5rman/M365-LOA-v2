@@ -279,7 +279,9 @@ function Build-ExecutiveSummary {
         # those strings must not be cast to decimal.
         $amtOut = $amount
         if ($null -ne $amount -and $amount -isnot [string]) {
-            $amtOut = [math]::Round([decimal]$amount, 2)
+            # + 0.00d pads the decimal to two places: Round keeps the scale it was given, so a
+            # 229.2 rendered "229,2" in the customer exec CSV beside "705,96" (2026-10-01).
+            $amtOut = [math]::Round([decimal]$amount, 2) + 0.00d
         }
         $execRows.Add([PSCustomObject]@{
             Tier = $tier; Category = $category; Users = $users
@@ -437,6 +439,9 @@ function Build-ExecutiveSummary {
             if ($unassigned -le 0) { continue }
             if ($sku.CapabilityStatus -ne 'Enabled') { continue }
             if ($sku.AppliesTo -eq 'Company') { continue }
+            # Licensed per onboarded server: consumedUnits never counts those, so its "unassigned"
+            # seats are no evidence of waste (Test-SkuIsPerServerLicense).
+            if (Test-SkuIsPerServerLicense -Sku $sku.SkuPartNumber) { continue }
             $price = Get-SkuMonthlyPrice $sku.SkuPartNumber
             if ($price -le 0) { continue }
             $annualWaste = [math]::Round($price * 12 * $unassigned, 2)
@@ -567,10 +572,13 @@ function Build-ExecutiveSummary {
     # Unassigned licenses -- paid, enabled, per-user SKUs only. Mirrors the Pool-Waste
     # filter so the Tier 1 list does not surface free/trial/tenant-capacity SKUs as
     # "waste" (e.g. Microsoft Stream 1,000,000/1,000,000, Fabric (Free), Power Automate
-    # Free, 10k-seat developer/trial SKUs) -- those carry no list price and are noise.
+    # Free, 10k-seat developer/trial SKUs) -- those carry no list price and are noise. A
+    # licence counted per onboarded server is skipped too, as in the pool
+    # (Test-SkuIsPerServerLicense): its "unassigned" seats are not unassigned.
     foreach ($uLic in ($SubscribedSkus | Sort-Object SkuPartNumber)) {
         if ($uLic.CapabilityStatus -ne 'Enabled') { continue }
         if ($uLic.AppliesTo -eq 'Company') { continue }
+        if (Test-SkuIsPerServerLicense -Sku $uLic.SkuPartNumber) { continue }
         if ((Get-SkuMonthlyPrice $uLic.SkuPartNumber) -le 0) { continue }
         $total = $uLic.PrepaidUnits.Enabled + $uLic.PrepaidUnits.Warning
         $unassigned = $total - $uLic.ConsumedUnits
@@ -1480,8 +1488,24 @@ function Export-OptimizationSummaryText {
     $mdmMamWaste         = 0  # no dedicated scenario yet in v0.8
     $forwardingWaste     = & $tagCount @('FORWARDING_MAILBOX')
     $forwardingReview    = 0   # forward-only vs low-activity split was text-based, not tagged
-    $disabledFreeSku     = 0   # disabled-on-free-SKU was a text heuristic; no dedicated tag
-    $disabledPaid        = $disabledCount
+    # The paid / free-SKU-only split of the 'Disabled Account' primaries (2026-10-01). It
+    # used to be hard-coded (free 0, paid = all), so a tenant whose disabled accounts all held
+    # free SKUs only read "license cost is wasted" for every one of them. A row is
+    # free-SKU-only when EVERY licence it holds has an explicit 0.00 price row (FreeSkuSet). An
+    # unpriced licence counts as paid (the repo's settled reading, Get-PaidSkuStack), and an
+    # unreadable FreeSkuSet classifies nothing as free -- the previous all-paid reading.
+    # Statement form, never `$x = if (...) { $set }`: an if-EXPRESSION enumerates the HashSet into
+    # an Object[] (case-sensitive .Contains, and an empty set collapses to $null).
+    $disabledFreeSkuSet = $null
+    if ($SkuInventoryData -and $SkuInventoryData.ContainsKey('FreeSkuSet')) { $disabledFreeSkuSet = $SkuInventoryData['FreeSkuSet'] }
+    $disabledFreeSku     = 0
+    if ($null -ne $disabledFreeSkuSet) {
+        $disabledFreeSku = @($UserRows | Where-Object { $_.'Assessment Category' -eq 'Disabled Account' } | Where-Object {
+            $heldSkus = @("$($_.'Assigned Licenses')" -split ';\s*' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+            $heldSkus.Count -gt 0 -and @($heldSkus | Where-Object { -not $disabledFreeSkuSet.Contains($_) }).Count -eq 0
+        }).Count
+    }
+    $disabledPaid        = $disabledCount - $disabledFreeSku
     $phoneNoPlan         = & $tagCount @('TEAMS_PHONE')
     $callingPlanWaste    = & $tagCount @('CALLING_PLAN_SHELFWARE')
     $aiAddonOverlap      = & $tagCount @('AI_ADDON_OVERLAP')
@@ -1575,15 +1599,26 @@ function Export-OptimizationSummaryText {
     $unassignedPool = [System.Collections.Generic.List[PSCustomObject]]::new()
     [decimal]$unassignedPoolTotal = 0
     [int]$totalUnassignedSeats = 0
+    # Per-server licences (Test-SkuIsPerServerLicense) are named on their own line below the
+    # pool instead of being counted in it.
+    $serverLicenseSkus = [System.Collections.Generic.List[PSCustomObject]]::new()
     if ($SubscribedSkus) {
         foreach ($sku in $SubscribedSkus) {
             if (-not $sku) { continue }
             $total = $sku.PrepaidUnits.Enabled + $sku.PrepaidUnits.Warning
             $consumed = $sku.ConsumedUnits
-            $unassigned = $total - $consumed
-            if ($unassigned -le 0) { continue }
+            # Above the per-server branch, so the server line lists the same population the
+            # pool would have counted it in: an Enabled, per-user subscription.
             if ($sku.CapabilityStatus -ne 'Enabled') { continue }
             if ($sku.AppliesTo -eq 'Company') { continue }
+            if (Test-SkuIsPerServerLicense -Sku $sku.SkuPartNumber) {
+                if ($total -gt 0) {
+                    $serverLicenseSkus.Add([PSCustomObject]@{ FriendlyName = Resolve-SkuFriendlyName $sku.SkuPartNumber; Total = $total })
+                }
+                continue
+            }
+            $unassigned = $total - $consumed
+            if ($unassigned -le 0) { continue }
             $price = Get-SkuMonthlyPrice $sku.SkuPartNumber
             if ($price -le 0) { continue }
             $annualWaste = [math]::Round($price * 12 * $unassigned, 2)
@@ -1969,6 +2004,16 @@ function Export-OptimizationSummaryText {
         [void]$sb.AppendLine("    Pool waste total              : $E$($unassignedPoolTotal.ToString('N2'))/yr  ($poolPercentage%)")
         [void]$sb.AppendLine("    Note: Unassigned licenses are paid but unused. Consider whether to reduce")
         [void]$sb.AppendLine("    the seat count at the next renewal or assign them to users. Included in Estimated Optimization Potential total.")
+    }
+    # Kept OUT of the pool block above: M365-AssessmentDoc.ps1 parses that block for its pool
+    # table, and its line items are the ': ... EUR' lines -- this one carries no amount. The
+    # header also avoids the word the parser switches sections on ("unassigned").
+    if ($serverLicenseSkus.Count -gt 0) {
+        [void]$sb.AppendLine("")
+        [void]$sb.AppendLine("  SERVER LICENSES -- licensed per onboarded server, so not counted as waste:")
+        foreach ($sl in $serverLicenseSkus) {
+            [void]$sb.AppendLine("    $($sl.FriendlyName): $($sl.Total) license(s) -- compare with the onboarded-server count in Microsoft Defender")
+        }
     }
     [void]$sb.AppendLine("================================================================")
     [void]$sb.AppendLine("")

@@ -4402,3 +4402,158 @@ Describe 'PR C (C3) -- the Power BI capacity-trade tenant row prices the trade o
         }
     }
 }
+
+Describe 'Disabled accounts -- the paid / free-SKU-only split is counted, not hard-coded (2026-10-01)' {
+    # The split used to be hard-coded (free 0, paid = all): a tenant whose disabled accounts all
+    # held free SKUs only read "license cost is wasted" for every one of them.
+    BeforeAll {
+        $script:daFree = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        [void]$script:daFree.Add('FLOW_FREE')
+        [void]$script:daFree.Add('POWER_BI_STANDARD')
+        $script:daRows = @(
+            (New-MockUserRow -UPN 'paid@c.com' -Category 'Disabled Account' -AnnualCost 229.20 -Savings 229.20 -Licenses 'SPB; FLOW_FREE' -Tags 'DISABLED_ACCOUNT')
+            (New-MockUserRow -UPN 'free1@c.com' -Category 'Disabled Account' -Licenses 'FLOW_FREE' -Tags 'DISABLED_ACCOUNT')
+            (New-MockUserRow -UPN 'free2@c.com' -Category 'Disabled Account' -Licenses 'power_bi_standard' -Tags 'DISABLED_SHARED_MAILBOX')
+            (New-MockUserRow -UPN 'unpriced@c.com' -Category 'Disabled Account' -Licenses 'TEST_UNPRICED_PAID_SKU' -Tags 'DISABLED_ACCOUNT')
+        )
+        function script:Get-DaSummaryText {
+            param($Rows, $SkuInventoryData, [string]$Ts)
+            $summary = Build-ExecutiveSummary -UserRows $Rows -SkuInventoryData @{}
+            $p = Export-OptimizationSummaryText -UserRows $Rows -SummaryRows $summary -OutputFolder $TestDrive -Timestamp $Ts -SkuInventoryData $SkuInventoryData
+            Get-Content $p -Raw
+        }
+    }
+
+    It 'counts a disabled account as free-SKU-only only when every licence it holds is on the free list' {
+        # free2 holds the free SKU in lower case: the set is OrdinalIgnoreCase, while an array copy
+        # of it (the if-expression trap) would compare case-sensitively.
+        $t = Get-DaSummaryText -Rows $script:daRows -SkuInventoryData @{ FreeSkuSet = $script:daFree } -Ts 'DASPLIT1'
+        $t | Should -Match '\(2 paid, 2 free-SKU-only\)'
+        $t | Should -Match 'Disabled accounts \(paid SKU\) : 2 '
+        $t | Should -Match 'Disabled accounts \(free SKU\) : 2 '
+    }
+
+    It 'a disabled account with no licence in its cell counts as paid, never as free-only' {
+        # "Every licence it holds is free" is vacuously true of an empty cell. 010 never gives
+        # such a row the Disabled Account primary today (it returns on an unlicensed account),
+        # so this pins the guard for any other producer.
+        $row = New-MockUserRow -UPN 'empty@c.com' -Category 'Disabled Account' -Licenses '' -Tags 'DISABLED_ACCOUNT'
+        $t = Get-DaSummaryText -Rows @($row) -SkuInventoryData @{ FreeSkuSet = $script:daFree } -Ts 'DASPLIT4'
+        $t | Should -Match '\(1 paid, 0 free-SKU-only\)'
+    }
+
+    It 'an unpriced licence counts as paid, never as free' {
+        $t = Get-DaSummaryText -Rows @($script:daRows[3]) -SkuInventoryData @{ FreeSkuSet = $script:daFree } -Ts 'DASPLIT2'
+        $t | Should -Match '\(1 paid, 0 free-SKU-only\)'
+    }
+
+    It 'without a readable free list nothing is classified as free (the previous all-paid reading)' {
+        $t = Get-DaSummaryText -Rows $script:daRows -SkuInventoryData @{} -Ts 'DASPLIT3'
+        $t | Should -Match '\(4 paid, 0 free-SKU-only\)'
+        $t | Should -Match 'Disabled accounts \(free SKU\) : 0 '
+    }
+}
+
+Describe 'Exec CSV amounts always carry two decimals (2026-10-01)' {
+    It 'an OTHER SAVINGS of 229.2 is written 229.20, never 229.2' {
+        $rows = @( (New-MockUserRow -UPN 'other@c.com' -AnnualCost 229.2 -Savings 229.2 -Category 'Compliance Gap' -Tags 'COMPLIANCE_GAP') )
+        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $other = @($summary | Where-Object { $_.Category -like 'OTHER SAVINGS*' })[0]
+        $other | Should -Not -BeNullOrEmpty -Because 'non-vacuity: Compliance Gap savings fall to OTHER SAVINGS'
+        $other.'Annual Amount (EUR)' | Should -BeOfType [decimal]
+        $other.'Annual Amount (EUR)'.ToString([cultureinfo]::InvariantCulture) | Should -BeExactly '229.20'
+        $other.'Annual Amount (EUR)'.ToString([cultureinfo]'nl-BE') | Should -BeExactly '229,20'
+    }
+
+    It 'every numeric amount in the exec rows renders with exactly two decimals' {
+        $rows = @(
+            (New-MockUserRow -UPN 'a@c.com' -AnnualCost 100.5 -Savings 100.5 -Category 'Dormant' -Tags 'DORMANT')
+            (New-MockUserRow -UPN 'b@c.com' -AnnualCost 80 -Savings 0 -Category 'No Findings')
+            (New-MockUserRow -UPN 'c@c.com' -AnnualCost 12.3 -Savings 12.3 -Category 'Compliance Gap' -Tags 'COMPLIANCE_GAP')
+        )
+        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $amounts = @($summary | Where-Object { $_.'Annual Amount (EUR)' -is [decimal] })
+        $amounts.Count | Should -BeGreaterThan 3 -Because 'non-vacuity: the overview, tier and subtotal rows carry decimals'
+        foreach ($a in $amounts) {
+            $a.'Annual Amount (EUR)'.ToString([cultureinfo]::InvariantCulture) | Should -Match '^-?\d+\.\d{2}$' -Because "row '$($a.Category)'"
+        }
+    }
+}
+
+Describe 'Per-server licences leave the unassigned-seat pool (2026-10-01)' {
+    # Microsoft Defender for Endpoint Server is licensed per onboarded server ("Separate license
+    # required for each OSE"), so Graph's consumedUnits stays 0 whatever it covers.
+    BeforeAll {
+        $script:psSkus = @(
+            (New-MockSubscribedSku -SkuPartNumber 'MDATP_Server' -Enabled 8 -Consumed 0)
+            (New-MockSubscribedSku -SkuPartNumber 'SPB' -Enabled 47 -Consumed 44)
+        )
+        $script:psRows = @( (New-MockUserRow -UPN 'u@c.com' -AnnualCost 229.20 -Category 'No Findings' -Licenses 'SPB') )
+    }
+
+    It 'the exec pool rows and total count the user licence and never the server licence' {
+        $summary = Build-ExecutiveSummary -UserRows $script:psRows -SkuInventoryData @{} -SubscribedSkus $script:psSkus
+        $pool = @($summary | Where-Object { $_.Tier -eq 'Pool' -and $_.Category -notmatch 'TOTAL' })
+        $pool.Count | Should -Be 1
+        $pool[0].Category | Should -Match '^Microsoft 365 Business Premium \(3/47 unassigned\)$'
+        $expected = [math]::Round((Get-SkuMonthlyPrice 'SPB') * 12 * 3, 2)
+        @($summary | Where-Object { $_.Category -eq 'POOL WASTE TOTAL' })[0].'Annual Amount (EUR)' | Should -Be $expected
+        @($summary | Where-Object { $_.Category -eq 'Estimated Optimization Potential' })[0].'Annual Amount (EUR)' | Should -Be $expected
+        # Every tier, not only Pool: the Tier-1 "Unassigned Licenses" list is a fourth
+        # unassigned-seat computation (round-1 review). CONTROL: the user licence keeps its row.
+        # The name is resolved, not typed: a catalogue rename must not let the row back unseen.
+        $serverName = Resolve-SkuFriendlyName 'MDATP_Server'
+        $serverName | Should -Not -BeNullOrEmpty
+        @($summary | Where-Object { "$($_.Category)".Contains($serverName) }).Count | Should -Be 0
+        @($summary | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -eq 'Unassigned Licenses: Microsoft 365 Business Premium (3/47)' }).Count | Should -Be 1
+    }
+
+    It 'CONTROL -- a per-user licence in the same shape (8 seats, none assigned) is still booked' {
+        $skus = @( (New-MockSubscribedSku -SkuPartNumber 'MDATP_XPLAT' -Enabled 8 -Consumed 0) )
+        $summary = Build-ExecutiveSummary -UserRows $script:psRows -SkuInventoryData @{} -SubscribedSkus $skus
+        @($summary | Where-Object { $_.Tier -eq 'Pool' -and $_.Category -notmatch 'TOTAL' }).Count | Should -Be 1
+        @($summary | Where-Object { $_.Category -eq 'POOL WASTE TOTAL' })[0].'Annual Amount (EUR)' | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'MDATP_XPLAT') * 12 * 8, 2))
+    }
+
+    It 'the narrative summary keeps the server licence out of the pool and names it on its own line' {
+        $summary = Build-ExecutiveSummary -UserRows $script:psRows -SkuInventoryData @{} -SubscribedSkus $script:psSkus
+        $p = Export-OptimizationSummaryText -UserRows $script:psRows -SummaryRows $summary -OutputFolder $TestDrive -Timestamp 'PERSRV1' -SubscribedSkus $script:psSkus
+        $t = Get-Content $p -Raw
+        $t | Should -Match 'Microsoft 365 Business Premium: 3/47 unassigned'
+        $t | Should -Not -Match 'Defender for Endpoint Server: \d+/\d+ unassigned'
+        $t | Should -Match 'UNASSIGNED LICENSES \(3 seats across 1 SKU\(s\)\)'
+        $t | Should -Match 'SERVER LICENSES -- licensed per onboarded server, so not counted as waste:'
+        $t | Should -Match 'Microsoft Defender for Endpoint Server: 8 license\(s\) -- compare with the onboarded-server count in Microsoft Defender'
+        # The two properties the Word generator's narrative parser relies on (M365-AssessmentDoc.ps1):
+        # its line items carry a ': EUR' amount, and it switches sections on the word "unassigned".
+        $lines = @($t -split "`r?`n" | Where-Object { $_ -match 'SERVER LICENSES|onboarded-server count' })
+        $lines.Count | Should -Be 2
+        foreach ($l in $lines) { $l | Should -Not -Match ([regex]::Escape([string][char]0x20AC)) }
+        @($lines | Where-Object { $_ -match 'SERVER LICENSES' })[0] | Should -Not -Match '(?i)unassigned'
+    }
+
+    It 'the server line lists an Enabled subscription with units only, like the pool beside it' {
+        foreach ($s in @(
+                (New-MockSubscribedSku -SkuPartNumber 'MDATP_Server' -Enabled 0 -Consumed 0)
+                (New-MockSubscribedSku -SkuPartNumber 'MDATP_Server' -Enabled 0 -Warning 8 -Consumed 0 -CapabilityStatus 'Warning')
+                (New-MockSubscribedSku -SkuPartNumber 'MDATP_Server' -Enabled 8 -Consumed 0 -CapabilityStatus 'Suspended')
+                (New-MockSubscribedSku -SkuPartNumber 'MDATP_Server' -Enabled 8 -Consumed 0 -AppliesTo 'Company'))) {
+            $skus = @($s, (New-MockSubscribedSku -SkuPartNumber 'SPB' -Enabled 47 -Consumed 44))
+            $summary = Build-ExecutiveSummary -UserRows $script:psRows -SkuInventoryData @{} -SubscribedSkus $skus
+            $p = Export-OptimizationSummaryText -UserRows $script:psRows -SummaryRows $summary -OutputFolder $TestDrive -Timestamp "PERSRV3$($s.CapabilityStatus)$($s.PrepaidUnits.Enabled)" -SubscribedSkus $skus
+            $t = Get-Content $p -Raw
+            $t | Should -Not -Match 'SERVER LICENSES' -Because "status $($s.CapabilityStatus), applies to $($s.AppliesTo), $($s.PrepaidUnits.Enabled) enabled seat(s)"
+            $t | Should -Match 'Microsoft 365 Business Premium: 3/47 unassigned' -Because 'non-vacuity: the pool block still prints'
+        }
+    }
+
+    It 'a tenant whose only idle seats are server licences prints no pool block, only the server line' {
+        $skus = @( (New-MockSubscribedSku -SkuPartNumber 'MDATP_Server' -Enabled 8 -Consumed 0) )
+        $summary = Build-ExecutiveSummary -UserRows $script:psRows -SkuInventoryData @{} -SubscribedSkus $skus
+        @($summary | Where-Object { $_.Tier -eq 'Pool' }).Count | Should -Be 0
+        $p = Export-OptimizationSummaryText -UserRows $script:psRows -SummaryRows $summary -OutputFolder $TestDrive -Timestamp 'PERSRV2' -SubscribedSkus $skus
+        $t = Get-Content $p -Raw
+        $t | Should -Not -Match 'TENANT POOL'
+        $t | Should -Match 'Microsoft Defender for Endpoint Server: 8 license\(s\)'
+    }
+}

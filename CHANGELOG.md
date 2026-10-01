@@ -36,6 +36,24 @@ Pester test count the change was gated on. The current release is summarised in
   8,260 tests across 50 files (0 failed, 2 skipped -- the opt-in Word refresh path
   (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
 
+- **Four report details now say what the data shows.** Disabled accounts are split into
+  paid and free-licence-only by the licences each one actually holds; the split was fixed at "all
+  paid", so a tenant whose disabled accounts held only free licences read "licence cost is wasted"
+  for every one of them. An account counts as free-licence-only when every licence it holds is
+  priced at EUR 0.00; a licence with no price counts as paid. Microsoft Defender for Endpoint
+  Server leaves the unassigned-licence waste: it is licensed per onboarded server, and onboarded
+  servers do not count as assigned seats, so its "unassigned" seats are no evidence of waste. The
+  summary lists it on its own line, to compare with the onboarded-server count in Microsoft
+  Defender. It no longer appears in the executive summary's list of unassigned licences, the
+  dashboard's licence inventory notes the exception, and the remediation plan no longer
+  proposes reducing it. The unassigned-licence waste and the estimated optimization potential
+  drop by its price for those seats wherever a tenant holds it. Amounts in the executive summary
+  always carry two decimals (229.20, never 229.2). An
+  account with no licence now reads "No Findings - no license assigned." -- or "sign-in blocked
+  and no license assigned." -- instead of "active user with matching license profile". Gated on
+  8,247 tests across 50 files (0 failed, 2 skipped -- the opt-in Word refresh path
+  (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
+
 ### v0.9.228 -- The setup script says when it did not finish, keeps a log of the run, and treats an unanswered prompt as No
 
 - **A setup prompt nobody answers now counts as No.** Each Y/N prompt in the customer setup script

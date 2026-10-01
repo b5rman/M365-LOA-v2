@@ -9275,3 +9275,34 @@ Describe 'Get-SkuMonthlyPrice -- a zero-width character in the part number is pr
         Get-SkuMonthlyPrice ('TEST_UNKNOWN_SKU' + $script:zwsp) | Should -Be 0
     }
 }
+
+Describe 'Test-SkuIsPerServerLicense -- a licence counted per onboarded server, not per user (2026-10-01)' {
+    BeforeAll {
+        $null = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue
+    }
+
+    It 'is true for the per-server Defender licence, in any case and with a zero-width character' {
+        Test-SkuIsPerServerLicense -Sku 'MDATP_Server' | Should -BeTrue
+        Test-SkuIsPerServerLicense -Sku 'mdatp_server' | Should -BeTrue
+        Test-SkuIsPerServerLicense -Sku ('MDATP_Server' + [string][char]0x200B) | Should -BeTrue
+    }
+
+    It 'is false for user licences, the per-user Defender plans, a look-alike and empty input' {
+        foreach ($s in @('MDATP_XPLAT', 'SPB', 'DEFENDER_ENDPOINT_P1', 'MDATP_Server_TRIAL', '', $null)) {
+            Test-SkuIsPerServerLicense -Sku $s | Should -BeFalse -Because "'$s' is not licensed per server"
+        }
+    }
+
+    It 'names only partnumbers the catalogue knows (never an invented one)' {
+        $tokens = $null; $errs = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\modules\Helpers.psm1", [ref]$tokens, [ref]$errs)
+        $errs.Count | Should -Be 0 -Because 'an AST pin on a file that does not parse proves nothing'
+        $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Test-SkuIsPerServerLicense' }, $true)
+        $fn | Should -Not -BeNullOrEmpty
+        $array = $fn.Body.Find({ param($n) $n -is [System.Management.Automation.Language.ArrayExpressionAst] }, $true)
+        $array | Should -Not -BeNullOrEmpty
+        $listed = @($array.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value })
+        $listed.Count | Should -BeGreaterThan 0
+        foreach ($sku in $listed) { Test-SkuKnown $sku | Should -BeTrue -Because "$sku must be a catalogue partnumber" }
+    }
+}
