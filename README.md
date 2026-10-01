@@ -496,9 +496,11 @@ Current: **v0.9.228** -- latest change below; the full history (233 entries) is 
 - Exchange Online (Plan 2) beside Business Premium gets its real reason: not "fully covered" --
   Business Premium does not include Plan 2 -- but covered by Business Premium's 100 GB mailbox
   (since July 2026) and its archiving; the check now requires a mailbox at least that large plus
-  archiving, and the saving is unchanged. The Business Premium (no Teams) licences are recognised
-  as including Exchange Online Archiving, so a standalone Plan 2 or archiving add-on beside one is
-  flagged as a duplicate. Gated on 8,234 tests across 50 files (0 failed, 2 skipped) on
+  archiving, and the saving is unchanged unless an Exchange plan is switched off for the user --
+  then a Plan 2 that is the live mailbox, or one beside a 50 GB or archive-less suite, is no
+  longer put forward. The Business Premium (no Teams) licences are recognised as including
+  Exchange Online Archiving, so a standalone Plan 2 or archiving add-on beside one is flagged as a
+  duplicate. Gated on 8,239 tests across 50 files (0 failed, 2 skipped) on
   PowerShell 7.6.4.
 
 ### v0.9.228 -- The setup script says when it did not finish, keeps a log of the run, and treats an unanswered prompt as No

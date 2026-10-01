@@ -288,11 +288,11 @@
                 #     (210-ArchiveWaste reads the same token spelling for its Plan-2 check);
                 #   - EXCHANGESTANDARD + EXCHANGE_ARCHIVE together = the Plan 1 + EOA
                 #     combination Microsoft names for Inactive Mailbox. Measured against the
-                #     live catalogue (2026-08-29): SPB (Business Premium) is the ONLY row
-                #     carrying that pair without the Plan-2 token; the no-Teams BP spellings'
-                #     rows LACK the EXCHANGE_ARCHIVE token (known family-drift class,
-                #     missed-finding direction), so those holders stay on the hedged
-                #     non-qualifying branch below rather than falsely qualifying.
+                #     live catalogue (2026-10-01): SPB (Business Premium) and the three
+                #     Business Premium (no Teams) spellings are the only rows carrying that
+                #     pair without the Plan-2 token. The no-Teams rows gained EXCHANGE_ARCHIVE
+                #     on 2026-10-01 (Microsoft's service plan reference lists it); before that
+                #     their holders took the hedged non-qualifying branch below.
                 # EffectiveSkuSet filters DISABLED service plans, so a user whose archive
                 # plan is disabled correctly FAILS the conjunction (fail-closed by design).
                 # M-1 (local review): the archive half also accepts the EXCHANGEARCHIVE_ADDON
