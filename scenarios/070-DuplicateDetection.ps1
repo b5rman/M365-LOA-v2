@@ -42,6 +42,11 @@
 
         $suiteIncludes      = $tenant.SkuData.SuiteIncludes
         $skuCoverageAliases = $tenant.SkuData.SkuCoverageAliases
+        # Exchange Online (Plan 2) bought on its own: a MAILBOX licence with a 100 GB primary
+        # mailbox and archiving. Its bundle row lists only the archive, so the suite-covers-suite
+        # test below needs the rest of the reason spelled out (2026-10-01).
+        $exoPlan2Skus070    = @('EXCHANGEENTERPRISE', 'EXCHANGEENTERPRISE_FACULTY', 'EXCHANGEENTERPRISE_GOV')
+        $exoPlan2QuotaGB070 = 100
         $disabledPlans      = if ($tenant.UserDisabledPlansMap -and $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
 
         $duplicateHits  = [System.Collections.Generic.List[string]]::new()
@@ -166,8 +171,26 @@
                                 break
                             }
                         }
+                        # A suite "covers" Exchange Online (Plan 2) only if it also gives the
+                        # account a mailbox at least as large as Plan 2's: archiving alone is not a
+                        # mailbox, and a 50 GB mailbox would shrink. Business Premium qualifies
+                        # because Business mailboxes are 100 GB since July 2026 (Microsoft's SMB plan
+                        # comparison: 50 GB plus a 50 GB addition, Get-MailboxQuotaGB's override); it
+                        # does NOT include Plan 2, so the card names that reason instead of "fully
+                        # covered". A suite that bundles Plan 2 itself is the "included in" match above.
+                        $plan2QuotaGB070 = $null
+                        if ($allCovered -and $otherSku -in $exoPlan2Skus070) {
+                            $parentMailbox070 = $parentComponents.Contains('EXCHANGESTANDARD') -or $parentComponents.Contains('EXCHANGEENTERPRISE')
+                            $parentQuota070 = if ($parentComponents.Contains('EXCHANGEENTERPRISE')) { $exoPlan2QuotaGB070 } else { Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus @($sku) }
+                            if (-not $parentMailbox070 -or $parentQuota070 -lt $exoPlan2QuotaGB070) { $allCovered = $false }
+                            else { $plan2QuotaGB070 = $parentQuota070 }
+                        }
                         if ($allCovered) {
-                            $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (fully covered by $(Resolve-SkuFriendlyName $sku))")
+                            if ($null -ne $plan2QuotaGB070) {
+                                $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (covered by $(Resolve-SkuFriendlyName $sku), which already provides a $plan2QuotaGB070 GB mailbox and Exchange Online Archiving)")
+                            } else {
+                                $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (fully covered by $(Resolve-SkuFriendlyName $sku))")
+                            }
                             [void]$alreadyFlagged.Add($otherSku)
                             if ($childEnabledComponents.Count -lt $childComponents.Count) {
                                 foreach ($p in $childComponents) {

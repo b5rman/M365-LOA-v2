@@ -13,8 +13,8 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 43,260 seats
-# (103 shapes x 105 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the three
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 45,320 seats
+# (103 shapes x 110 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the three
 # nonGuestSharedMbx* shapes, six add-on stacks, two unpriced-suite stacks, the priced Teams
 # Phone twin and the mixed priced/unpriced premium stack; 2026-09-07 added the two
 # P2-bundling-suite + standalone P2 + Governance stacks, the seven guest MAILBOX-FACT
@@ -443,7 +443,18 @@
         # two landed. Microsoft 365 E5 is a premium suite (025/050 intercept some shapes);
         # EMS E5 is identity-only and reaches the shared-mailbox and no-activity shapes too.
         @('SPE_E5', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE'),
-        @('EMSPREMIUM', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')
+        @('EMSPREMIUM', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE'),
+        # 2026-10-01: standalone Exchange Online (Plan 2) beside Business Premium -- covered by
+        # its 100 GB mailbox and archiving -- and beside the no-Teams spelling, whose bundle row
+        # gained the archive that day (with an archive add-on beside it too). No stack reached
+        # this duplicate class before.
+        @('SPB', 'EXCHANGEENTERPRISE'),
+        @('Microsoft_365_Business_Premium_(no_Teams)', 'EXCHANGEENTERPRISE'),
+        @('Microsoft_365_Business_Premium_(no_Teams)', 'EXCHANGEARCHIVE_ADDON'),
+        # ...and the no-Teams spellings alone, so the archive consumers (080, 120, 125, 170, 205,
+        # 210) are swept on the corrected rows too.
+        @('Microsoft_365_Business_Premium_(no_Teams)'),
+        @('Office_365_w/o_Teams_Bundle_Business_Premium')
     )
 
     # -- removal-claim tags for the co-fire pass (lockstep with the matrix guard) --
