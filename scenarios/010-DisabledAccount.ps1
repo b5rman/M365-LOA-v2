@@ -295,6 +295,10 @@
                 #     their holders took the hedged non-qualifying branch below.
                 # EffectiveSkuSet filters DISABLED service plans, so a user whose archive
                 # plan is disabled correctly FAILS the conjunction (fail-closed by design).
+                # (Not yet for EXCHANGE_S_ARCHIVE_ADDON -- the archive plan inside Business
+                # Premium and the Exchange Online archiving add-on: it has no catalogue alias in
+                # SkuInventory's plan-name map, so a switched-off one still reads as enabled
+                # here; a pre-existing gap, filed separately.)
                 # M-1 (local review): the archive half also accepts the EXCHANGEARCHIVE_ADDON
                 # PARTNUMBER -- UserContext adds held partnumbers to EffectiveSkuSet
                 # themselves, so a Plan-1-bearing SUITE (e.g. Business Standard, whose row

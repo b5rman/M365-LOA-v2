@@ -179,7 +179,12 @@
                             # Not true of Plan 2: only its archive is in the row, and its mailbox
                             # plan is still live. Redundant only beside a mailbox at least as large
                             # whose suite carries the archive to switch back on; the caution below
-                            # names the disabled plan.
+                            # names the disabled plan. Reached today only through EXCHANGE_S_ARCHIVE
+                            # (Exchange Online Archiving for Exchange Server): Business Premium's and
+                            # the Exchange Online add-on's archive plan, EXCHANGE_S_ARCHIVE_ADDON, has
+                            # no catalogue alias in SkuInventory's plan-name map, so a switched-off
+                            # one still reads as enabled and the seat takes the covered arm below --
+                            # a pre-existing gap, filed separately.
                             if ($null -eq $plan2QuotaGB070 -or @($suiteIncludes[$sku]) -notcontains 'EXCHANGE_ARCHIVE') { continue }
                             $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (likely redundant with $(Resolve-SkuFriendlyName $sku), which provides a $plan2QuotaGB070 GB mailbox and includes Exchange Online Archiving)")
                         } else {

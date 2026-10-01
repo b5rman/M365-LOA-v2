@@ -19,10 +19,10 @@ Pester test count the change was gated on. The current release is summarised in
   large as Plan 2's 100 GB plus archiving; archiving alone, or a 50 GB mailbox, does not. Where
   every Exchange plan on the account is switched on, the saving is unchanged. Two cases now book
   nothing: when the suite's own Exchange plan is switched off for the user, the standalone Plan 2
-  is the mailbox they actually use, so it is no longer put forward; and when the archive plan is
+  is the mailbox they actually use, so it is no longer put forward; and when an archive plan is
   switched off, Plan 2 is no longer called "likely redundant" beside a suite with a 50 GB mailbox
-  or no archiving (beside Business Premium it still is, at review confidence, with a note to
-  switch the archive back on). The Business Premium (no Teams) licences were missing Exchange
+  or no archiving. Beside Business Premium the card and its saving stay. The Business Premium (no
+  Teams) licences were missing Exchange
   Online Archiving, which Microsoft's service plan reference lists for them; they now read like
   Business Premium, so a standalone Exchange Online (Plan 2) or an archiving add-on beside one is
   flagged as a duplicate, and their archive reads as the expandable one -- so the warning that a
