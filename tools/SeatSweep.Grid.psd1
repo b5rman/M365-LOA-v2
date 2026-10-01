@@ -13,8 +13,8 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 44,908 seats
-# (103 shapes x 109 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the three
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 46,968 seats
+# (103 shapes x 114 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the three
 # nonGuestSharedMbx* shapes, six add-on stacks, two unpriced-suite stacks, the priced Teams
 # Phone twin and the mixed priced/unpriced premium stack; 2026-09-07 added the two
 # P2-bundling-suite + standalone P2 + Governance stacks, the seven guest MAILBOX-FACT
@@ -458,7 +458,18 @@
         # arm instead of the hedged Tier 2) and 050 stands down on an identity-only stack.
         # Beside Business Premium they move only the FlaggedSkus stamp.
         @('EMSPREMIUM', 'POWERAPPS_INDIVIDUAL_USER'),
-        @('AAD_PREMIUM', 'D365_MARKETING_USER')
+        @('AAD_PREMIUM', 'D365_MARKETING_USER'),
+        # 2026-10-01: standalone Exchange Online (Plan 2) beside Business Premium -- covered by
+        # its 100 GB mailbox and archiving -- and beside the no-Teams spelling, whose bundle row
+        # gained the archive that day (with an archive add-on beside it too). No stack reached
+        # this duplicate class before.
+        @('SPB', 'EXCHANGEENTERPRISE'),
+        @('Microsoft_365_Business_Premium_(no_Teams)', 'EXCHANGEENTERPRISE'),
+        @('Microsoft_365_Business_Premium_(no_Teams)', 'EXCHANGEARCHIVE_ADDON'),
+        # ...and the no-Teams spellings alone, so the archive consumers (080, 120, 125, 170, 205,
+        # 210) are swept on the corrected rows too.
+        @('Microsoft_365_Business_Premium_(no_Teams)'),
+        @('Office_365_w/o_Teams_Bundle_Business_Premium')
     )
 
     # -- removal-claim tags for the co-fire pass (lockstep with the matrix guard) --

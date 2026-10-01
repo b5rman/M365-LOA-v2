@@ -42,6 +42,11 @@
 
         $suiteIncludes      = $tenant.SkuData.SuiteIncludes
         $skuCoverageAliases = $tenant.SkuData.SkuCoverageAliases
+        # Exchange Online (Plan 2) bought on its own: a MAILBOX licence with a 100 GB primary
+        # mailbox and archiving. Its bundle row lists only the archive, so the suite-covers-suite
+        # test below needs the rest of the reason spelled out (2026-10-01).
+        $exoPlan2Skus070    = @('EXCHANGEENTERPRISE', 'EXCHANGEENTERPRISE_FACULTY', 'EXCHANGEENTERPRISE_GOV')
+        $exoPlan2QuotaGB070 = 100
         $disabledPlans      = if ($tenant.UserDisabledPlansMap -and $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
 
         $duplicateHits  = [System.Collections.Generic.List[string]]::new()
@@ -147,12 +152,44 @@
                         -not $disabledPlans -or -not $disabledPlans.Contains($_)
                     })
 
+                    # A suite "covers" Exchange Online (Plan 2) only if it also gives the
+                    # account a mailbox at least as large as Plan 2's: archiving alone is not a
+                    # mailbox, and a 50 GB mailbox would shrink. Business Premium qualifies
+                    # because Business mailboxes are 100 GB since July 2026 (Microsoft's SMB plan
+                    # comparison: 50 GB plus a 50 GB addition, Get-MailboxQuotaGB's override); it
+                    # does NOT include Plan 2, so the card names that reason instead of "fully
+                    # covered". A suite that bundles Plan 2 itself is the "included in" match above.
+                    # Decided here, before the branch, because BOTH arms need it: Plan 2's row lists
+                    # only the archive, so a disabled archive plan empties it and sends a live
+                    # mailbox licence to the all-plans-disabled arm below.
+                    $plan2QuotaGB070 = $null
+                    $isPlan2Child070 = $otherSku -in $exoPlan2Skus070
+                    if ($isPlan2Child070) {
+                        $parentMailbox070 = $parentComponents.Contains('EXCHANGESTANDARD') -or $parentComponents.Contains('EXCHANGEENTERPRISE')
+                        $parentQuota070 = if ($parentComponents.Contains('EXCHANGEENTERPRISE')) { $exoPlan2QuotaGB070 } else { Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus @($sku) }
+                        if ($parentMailbox070 -and $parentQuota070 -ge $exoPlan2QuotaGB070) { $plan2QuotaGB070 = $parentQuota070 }
+                    }
+
                     if ($childEnabledComponents.Count -eq 0) {
                         # Every one of the child suite's service plans is disabled for this
                         # user -- there is no live plan left to compare, so a "fully
                         # covered" claim would be vacuous. Still surface the redundancy
                         # (that is the actionable signal), with distinct, hedged wording.
-                        $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (likely redundant with $(Resolve-SkuFriendlyName $sku) -- all of its service plans are disabled for this user)")
+                        if ($isPlan2Child070) {
+                            # Not true of Plan 2: only its archive is in the row, and its mailbox
+                            # plan is still live. Redundant only beside a mailbox at least as large
+                            # whose suite carries the archive to switch back on; the caution below
+                            # names the disabled plan. Reached today only through EXCHANGE_S_ARCHIVE
+                            # (Exchange Online Archiving for Exchange Server): Business Premium's and
+                            # the Exchange Online add-on's archive plan, EXCHANGE_S_ARCHIVE_ADDON, has
+                            # no catalogue alias in SkuInventory's plan-name map, so a switched-off
+                            # one still reads as enabled and the seat takes the covered arm below --
+                            # a pre-existing gap, filed separately.
+                            if ($null -eq $plan2QuotaGB070 -or @($suiteIncludes[$sku]) -notcontains 'EXCHANGE_ARCHIVE') { continue }
+                            $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (likely redundant with $(Resolve-SkuFriendlyName $sku), which provides a $plan2QuotaGB070 GB mailbox and includes Exchange Online Archiving)")
+                        } else {
+                            $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (likely redundant with $(Resolve-SkuFriendlyName $sku) -- all of its service plans are disabled for this user)")
+                        }
                         [void]$alreadyFlagged.Add($otherSku)
                         foreach ($p in $childComponents) { [void]$disabledPlanEvidence.Add($p) }
                         $hasVacuousChildHit = $true
@@ -166,8 +203,16 @@
                                 break
                             }
                         }
+                        # Plan 2 needs the mailbox decided above. The parent's ENABLED plans decide
+                        # it: with the suite's own Exchange plan disabled, the standalone is the
+                        # live mailbox (Pass 1's rule), so it is not put forward.
+                        if ($allCovered -and $isPlan2Child070 -and $null -eq $plan2QuotaGB070) { $allCovered = $false }
                         if ($allCovered) {
-                            $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (fully covered by $(Resolve-SkuFriendlyName $sku))")
+                            if ($null -ne $plan2QuotaGB070) {
+                                $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (covered by $(Resolve-SkuFriendlyName $sku), which already provides a $plan2QuotaGB070 GB mailbox and Exchange Online Archiving)")
+                            } else {
+                                $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (fully covered by $(Resolve-SkuFriendlyName $sku))")
+                            }
                             [void]$alreadyFlagged.Add($otherSku)
                             if ($childEnabledComponents.Count -lt $childComponents.Count) {
                                 foreach ($p in $childComponents) {

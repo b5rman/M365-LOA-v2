@@ -595,10 +595,12 @@
         # no hold or archive guard at all -- unlike its own sibling at :117, which has carried
         # exactly this gate for the O365 E3 -> E1 path since RC3. Verified against
         # M365SkuData.json: every admitted E3 source carries EXCHANGEENTERPRISE, and NO Business
-        # Premium target does; worse, the two no-Teams BP spellings do not carry EXCHANGE_ARCHIVE
-        # either (SPB does), so a held or archived mailbox moved onto one loses the archive
-        # outright. Booking a saving for a downgrade that cannot lawfully execute is the money
-        # bug; recommending it on a litigation-hold mailbox is the data-loss one.
+        # Premium target does. (The three Business Premium (no Teams) rows also lacked
+        # EXCHANGE_ARCHIVE until 2026-10-01 -- this branch targets one of them,
+        # Microsoft_365_Business_Premium_(no_Teams); they now carry it like SPB, so the guard rests
+        # on the Plan 2 -> Plan 1 step itself.) Booking a saving for a downgrade that cannot
+        # lawfully execute is the money bug; recommending it on a litigation-hold mailbox is the
+        # data-loss one.
         # Pre-existing, but BF-052's widening tripled the priced population reaching it, so it
         # is fixed here rather than left for the wider blast radius to hit. Silent exclusion
         # (not a Review card) mirrors the sibling gate byte-for-byte -- a card whose only content

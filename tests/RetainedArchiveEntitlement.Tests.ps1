@@ -94,9 +94,14 @@ Describe 'Get-RetainedArchiveEntitlement' {
         $tenant = @{ SkuData = $script:raeRealSkuData; UserDisabledPlansMap = @{ 'guest@contoso.com' = @() } }
         $variant = 'Microsoft_365_Business_Premium_(no_Teams)'
         $script:raeRealSkuData.SuiteIncludes[$variant] | Should -Contain 'EXCHANGESTANDARD'
-        $script:raeRealSkuData.SuiteIncludes[$variant] | Should -Not -Contain 'EXCHANGE_ARCHIVE'
+        # Microsoft's service plan reference lists Exchange Online Archiving in Business Premium
+        # (no Teams) too; the catalogue row lacked it until 2026-10-01, which this It used to pin
+        # (the variant then read as a 50 GB native archive). It now reads exactly like SPB.
+        $script:raeRealSkuData.SuiteIncludes[$variant] | Should -Contain 'EXCHANGE_ARCHIVE'
+        $spbState = (Get-RetainedArchiveEntitlement -Ctx $script:raeCtx -Tenant $tenant -RetainedSkus @('SPB') -SkuData $script:raeRealSkuData).State
+        $spbState | Should -BeExactly 'Expanded' -Because 'non-vacuity: SPB bundles Exchange Online Archiving'
         (Get-RetainedArchiveEntitlement -Ctx $script:raeCtx -Tenant $tenant -RetainedSkus @($variant) -SkuData $script:raeRealSkuData).State |
-            Should -BeExactly 'Native50'
+            Should -BeExactly $spbState
 
         $archiveDisabled = @{ SkuData = $script:raeRealSkuData; UserDisabledPlansMap = @{ 'guest@contoso.com' = @('EXCHANGE_ARCHIVE') } }
         $ad = Get-RetainedArchiveEntitlement -Ctx $script:raeCtx -Tenant $archiveDisabled -RetainedSkus @('SPB') -SkuData $script:raeRealSkuData

@@ -102,8 +102,8 @@
         }
         # BF-008 single-claimant rule: 070-DuplicateDetection (Priority 70, runs first)
         # already claims this add-on's euros when a held suite covers it -- EXCHANGEARCHIVE_ADDON
-        # resolves through skuCoverageAliases to EXCHANGE_ARCHIVE, which 27 suites carry in
-        # suiteIncludes, and the add-on is priced so it clears 070's own price guard. Both
+        # resolves through skuCoverageAliases to EXCHANGE_ARCHIVE, which 38 suites carry in
+        # suiteIncludes (counted 2026-10-01), and the add-on is priced so it clears 070's own price guard. Both
         # scenarios are Tier 2, so OutputWriter SUMMED them.
         #
         # Only the _ADDON spelling is a live overlap today: the legacy EXCHANGEARCHIVE has no
@@ -115,9 +115,10 @@
         # Deliberately placed ahead of BOTH branches, not just the Plan-2 one: a Business
         # Premium holder is covered by 070 (SPB carries EXCHANGE_ARCHIVE) yet fails the
         # hasExoPlan2 test below (SPB does NOT carry EXCHANGEENTERPRISE), so it lands on
-        # OVER_LICENSED_ARCHIVE -- which had the identical double-claim. SPB and
-        # EXCHANGEENTERPRISE are the only two of those 27 suites without EXCHANGEENTERPRISE,
-        # which is what makes that second path reachable at all.
+        # OVER_LICENSED_ARCHIVE -- which had the identical double-claim. SPB, the three
+        # Business Premium (no Teams) spellings and EXCHANGEENTERPRISE itself are the only five
+        # of those 38 suites without the EXCHANGEENTERPRISE token, which is what makes that
+        # second path reachable at all.
         if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE','DUPLICATE_REVIEW') -Sku $eoaSku) { return $null }
 
         # BF-114 (same-seat class a AND contradictory-advice class c): 120-ExoRightSizing
