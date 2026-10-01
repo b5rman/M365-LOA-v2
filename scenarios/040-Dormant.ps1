@@ -125,8 +125,9 @@
         # exclusion of passive EmailReceive documented above is deliberate and is NOT breached by
         # this: receiving is something done TO a mailbox, opening a message is something a person
         # DOES, so a read is exactly the "actionable sense" that comment asks for. The gate routes
-        # DORMANT (Tier 1, full AnnualCost) against STALE_SIGNIN (Tier 2, Savings 0) and guards
-        # $noHumanInteraction, which is what the three Tier-1 sub-tag branches fire on -- all four
+        # DORMANT (Tier 1, full AnnualCost) against STALE_SIGNIN (Tier 2, Savings 0) and guards the
+        # three Tier-1 sub-tag branches -- the two AUTOMATION_ACCOUNT branches through
+        # $noHumanInteraction, DORMANT_ADMIN by reading $hasInteractiveActivity itself -- all four
         # cards assert an account nobody is using.
         # Honest limitation, recorded rather than hidden: preview-pane reads are partly automatic,
         # so EmailRead is MEDIUM-strength evidence -- strong enough to block an unqualified
@@ -511,7 +512,8 @@
             # text into this base rec: an Automation verdict contradicts a "dormant, full
             # savings" card outright, and an Inconclusive/unqueried verdict has nothing to
             # add here -- both would otherwise land on the receive-only-below-thresholds
-            # shape (HasAnyActivity true blocks every sub-tag, EmailReceive below the
+            # shape (HasAnyActivity true blocks every sub-tag except DORMANT_ADMIN on an admin
+            # without a recent non-interactive sign-in, EmailReceive below the
             # SHARED_MBX_CANDIDATE gate) and on licensed dormant guests (IsGuest blocks the
             # AUTOMATION_ACCOUNT sub-tag), breaking the byte-identical-to-master contract.
             $baseRec.Text       = "No interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity).$niNote$removalNote$policyWarning$retentionNote$workloadHistoryNote$(if ($ctx.NiSignatureVerdict -eq 'UserDevice') { $ctx.NiEvidence } else { '' })$($hold.Suffix)$dataBackupNote"
