@@ -362,8 +362,8 @@
             # zero-width space -- a spelling a producer read from a source that had one -- was
             # recognised as held here (-in is culture-aware and ignores the character) but priced at
             # nothing (the price lookup missed the dirty spelling until 2026-10-01), while the prior
-            # sum downstream priced it: the seat kept the claimed licence in its baseline AND netted
-            # the prior's figure. Pre-existing asymmetry, closed here because the increment reads
+            # sum downstream matched it and netted the prior's booked Savings (it nets a figure, it
+            # prices nothing): the seat kept the claimed licence in its baseline AND netted that figure. Pre-existing asymmetry, closed here because the increment reads
             # both terms. The STRIPPED spelling is what gets priced and named.
             $guestSkuListClean125 = @($ctx.SkuList | ForEach-Object { ($_ -replace '[\u200B\uFEFF]', '').Trim() } | Where-Object { $_ })
             $guestAllClaimed = Get-PriorClaimedSkus -PriorResults $priorResults

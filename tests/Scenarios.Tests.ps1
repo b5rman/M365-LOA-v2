@@ -78124,11 +78124,11 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g[0].Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Teams_Premium_(for_Departments)')))
         }
         It 'A ZERO-WIDTH SPACE IN A STAMP IS STRIPPED ON BOTH SIDES and books like the clean stamp (the raw-stamp mutant is equivalent since the price helper was fixed, 2026-10-01)' {
-            # PRE-EXISTING ASYMMETRY, closed because the increment reads both terms. The claimed-SKU
-            # list compared the stamp RAW against the SkuList while the prior sum stripped it, so a
-            # stamp carrying a zero-width space was absent from one term and present in the other: the
-            # claimed licence stayed in the baseline AND its figure was netted. The seat then booked
-            # the whole-account route (434.04) with a 100.00 claim netted out of the row on top of it.
+            # PRE-EXISTING ASYMMETRY, closed because the increment reads both terms. A stamp carrying
+            # a zero-width space was counted in one term and not in the other: the claimed licence
+            # stayed in the baseline AND its figure was netted. The seat then booked the whole-account
+            # route (434.04) with a 100.00 claim netted out of the row on top of it. (Which half missed
+            # is set out below: the price lookup, not the membership test.)
             #
             # With both sides stripped the dirty stamp behaves exactly like the clean one, which is the
             # assertion: the same 334.04 the clean-stamp It above books.

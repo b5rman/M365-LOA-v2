@@ -1673,7 +1673,7 @@ Describe 'Pricing coverage warning -- only real gaps are named (2026-10-01)' {
         $r.Gaps[0].IndexOf([char]0x200B) | Should -Be -1
         $r.NotAssessed.Count | Should -Be 0
         # Parity with the money path, on a real priced SKU: the warning is silent on a
-        # zero-width spelling exactly because Get-SkuMonthlyPrice prices it (its zero-width retry
+        # zero-width spelling in parity with Get-SkuMonthlyPrice, which prices it (its zero-width retry
         # used to be dead; no run reached it, since Get-TenantSkuInventory strips the characters).
         $priced = Get-SkuMonthlyPrice ('SPB' + $zw)
         $priced | Should -BeGreaterThan 0
