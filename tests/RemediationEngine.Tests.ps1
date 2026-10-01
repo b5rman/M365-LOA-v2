@@ -720,6 +720,25 @@ Describe 'Build-RemediationPlan -- unassigned pool package' {
         $pool.UserCount | Should -Be 1   # one contributing SKU
     }
 
+    It 'Leaves a per-server licence out of the true-down package (2026-10-01)' {
+        $sku = @(
+            (New-SkuRow 'MDATP_Server' 'Microsoft Defender for Endpoint Server' 8 '4.12')
+            (New-SkuRow 'SPE_E3' 'Microsoft 365 E3' 5 '33.10')
+        )
+        $plan = Build-RemediationPlan -UserRows @() -SkuRows $sku -ActionData $script:actionData2 -Config $script:cfg2
+        $pool = ($plan.Phases | Where-Object Number -eq 1).Packages | Where-Object { $_.Tags -contains 'UNASSIGNED_POOL' }
+        $pool | Should -Not -BeNullOrEmpty
+        $pool.SavingsEUR | Should -Be ([decimal](5 * 33.10 * 12))
+        $pool.UserCount | Should -Be 1
+        @($pool.Users | ForEach-Object { $_.UPN }) | Should -Not -Contain 'MDATP_Server'
+    }
+
+    It 'A per-server licence alone builds no true-down package' {
+        $sku = @( (New-SkuRow 'MDATP_Server' 'Microsoft Defender for Endpoint Server' 8 '4.12') )
+        $plan = Build-RemediationPlan -UserRows @() -SkuRows $sku -ActionData $script:actionData2 -Config $script:cfg2
+        @(($plan.Phases | Where-Object Number -eq 1).Packages | Where-Object { $_.Tags -contains 'UNASSIGNED_POOL' }).Count | Should -Be 0
+    }
+
     It 'Pool SKU row seat text omits "unassigned" (moved to the modal column header, 2026-07-13)' {
         $sku = @( (New-SkuRow 'SPE_E3' 'Microsoft 365 E3' 5 '33.10') )
         $plan = Build-RemediationPlan -UserRows @() -SkuRows $sku -ActionData $script:actionData2 -Config $script:cfg2

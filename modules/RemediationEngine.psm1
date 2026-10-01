@@ -17,6 +17,10 @@
 if (-not (Get-Command Build-TargetLicenseModel -ErrorAction SilentlyContinue)) {
     Import-Module "$PSScriptRoot\TargetLicense.psm1" -DisableNameChecking
 }
+# Same guard for the per-server licence check the true-down package shares with SummaryEngine.
+if (-not (Get-Command Test-SkuIsPerServerLicense -ErrorAction SilentlyContinue)) {
+    Import-Module "$PSScriptRoot\Helpers.psm1" -DisableNameChecking
+}
 
 function ConvertTo-RemDecimal {
     # KEEP IN SYNC with Parse-Decimal in M365-Heatmap.ps1 -- same locale-robust contract:
@@ -443,6 +447,9 @@ function Build-RemediationPlan {
             $price = ConvertTo-RemDecimal $s.'Monthly Unit Price (EUR)'
             if ($avail -le 0 -or $price -le 0) { continue }
             if ("$($s.'AppliesTo')" -eq 'Company') { continue }
+            # Licensed per onboarded server: its Available count is no unassigned seat to true
+            # down (Test-SkuIsPerServerLicense, shared with SummaryEngine's pool).
+            if (Test-SkuIsPerServerLicense -Sku "$($s.'SkuPartNumber')") { continue }
             # DR-007 (PR #59 deferral): a Suspended/LockedOut/Warning subscription's SkuInventory row
             # still reports Available seats, but those seats can't be reassigned -- a "true them down"
             # instruction would be actionless. Property-guarded: a trimmed CSV lacking the column (or

@@ -64,6 +64,10 @@ function Build-UserRow {
     $taggedRecs = @(if ($Recommendations) { $Recommendations | Where-Object { $_.Tag } })
     $recommendationText = if ($taggedRecs.Count -gt 0) {
         ($taggedRecs | ForEach-Object { $_.Text }) -join " | "
+    } elseif (@($ctx.SkuList | Where-Object { $_ -and $_ -ne '[UNLICENSED]' -and $_ -ne '[NOT IN DIRECTORY]' }).Count -eq 0) {
+        # An account with no licence has nothing to assess. The licensed sentence below read as a
+        # statement about it -- "active user" on a sign-in-blocked account (2026-10-01).
+        if ($ctx.IsAccountEnabled) { "No Findings - no license assigned." } else { "No Findings - sign-in blocked and no license assigned." }
     } else {
         "No Findings - active user with matching license profile."
     }

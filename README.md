@@ -491,6 +491,17 @@ CHANGELOG.md                             # Full version history (newest first)
 Current: **v0.9.228** -- latest change below; the full history (233 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
+### Unreleased
+
+- Four report details now say what the data shows. Disabled accounts are split into paid
+  and free-licence-only by the licences each one holds (the split was fixed at "all paid").
+  Microsoft Defender for Endpoint Server, licensed per onboarded server, leaves the
+  unassigned-licence waste and the remediation plan's licence reduction, and is listed on its own
+  line to compare with the onboarded servers in Microsoft Defender. Executive-summary amounts
+  always carry two decimals, and an account with no licence reads "No Findings - no license
+  assigned." instead of "active user with matching license profile". Gated on 8,245 tests across
+  50 files (0 failed, 2 skipped) on PowerShell 7.6.4.
+
 ### v0.9.228 -- The setup script says when it did not finish, keeps a log of the run, and treats an unanswered prompt as No
 
 - A setup prompt nobody answers now counts as No. With no input to read, "Do you want to
