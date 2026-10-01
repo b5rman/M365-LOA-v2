@@ -408,7 +408,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 43,260 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 44,908 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
@@ -498,10 +498,11 @@ Current: **v0.9.228** -- latest change below; the full history (233 entries) is 
   under the part number a tenant reported for it, `MICROSOFT_365_COPILOT_FOR_BUSINESS`, so its
   seats count toward spend and the dashboard's Copilot investment. Three free licences (the
   Dynamics 365 Marketing user licence, Business Central for IWs, Power Apps and Logic Flows) read
-  EUR 0.00, a free or tenant-level licence is no longer listed, and paid Dynamics 365 apps appear
-  on a separate "Not assessed" line: the assessment collects no Dynamics 365 usage, so they stay
-  out of spend and savings. Gated on 8,248 tests across 50 files (0 failed, 2 skipped) on
-  PowerShell 7.6.4.
+  EUR 0.00 and leave the warning, as does a tenant-level licence; a EUR 0.00 row alone still counts
+  as missing, because some are placeholders for a paid product. Paid Dynamics 365 apps appear on a
+  separate "Not assessed" line: the assessment collects no Dynamics 365 usage, so they stay out of
+  spend and savings. Gated on 8,258 tests across 50 files (0 failed, 2 skipped) on PowerShell
+  7.6.4.
 
 ### v0.9.228 -- The setup script says when it did not finish, keeps a log of the run, and treats an unanswered prompt as No
 

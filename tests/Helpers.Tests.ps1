@@ -2145,7 +2145,7 @@ Describe 'Get-SkuMailboxGrant (round-5 review -- the three-state twin the guest 
         $census['Unknown'] | Should -BeGreaterThan 0
         ($census['Yes'] + $census['No'] + $census['Unknown']) | Should -Be $all.Count
         # The 'No' state is the one that LOWERS a figure, so its size is worth stating: it is a
-        # small, determined set, not the 558-spelling silence the boolean returned.
+        # small, determined set, not the 559-spelling silence the boolean returned.
         $census['No'] | Should -BeLessThan 100 -Because 'a determined negative must stay rare and evidenced'
     }
 

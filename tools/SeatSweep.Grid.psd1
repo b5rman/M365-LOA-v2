@@ -13,8 +13,8 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 44,084 seats
-# (103 shapes x 107 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the three
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 44,908 seats
+# (103 shapes x 109 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the three
 # nonGuestSharedMbx* shapes, six add-on stacks, two unpriced-suite stacks, the priced Teams
 # Phone twin and the mixed priced/unpriced premium stack; 2026-09-07 added the two
 # P2-bundling-suite + standalone P2 + Governance stacks, the seven guest MAILBOX-FACT
@@ -43,7 +43,8 @@
 # fail-closed arm is reachable; its cross-premises twin keeps recipient-only archive evidence
 # on the archive-safe Frontline path. 2026-10-01 added Business Premium beside the part number a
 # tenant reported for Microsoft 365 Copilot Business and beside the free Dynamics 365 Marketing
-# user licence (103 shapes x 107 stacks x 2 families x 2 PstnData states).
+# user licence, and an identity-only suite beside each of two licences declared free that day
+# (103 shapes x 109 stacks x 2 families x 2 PstnData states).
 # Nothing here is read by
 # the audit itself.
 #
@@ -451,7 +452,13 @@
         # generic COPILOT residual, unpriced), and the Dynamics 365 Marketing user licence,
         # free since that day (an explicit 0.00 row; before, unpriced and so read as paid).
         @('SPB', 'MICROSOFT_365_COPILOT_FOR_BUSINESS'),
-        @('SPB', 'D365_MARKETING_USER')
+        @('SPB', 'D365_MARKETING_USER'),
+        # The same day's free rows move money only beside an identity-only suite: there the free
+        # licence leaves the paid stack, so a guest's licences are all removable (125's Tier-1
+        # arm instead of the hedged Tier 2) and 050 stands down on an identity-only stack.
+        # Beside Business Premium they move only the FlaggedSkus stamp.
+        @('EMSPREMIUM', 'POWERAPPS_INDIVIDUAL_USER'),
+        @('AAD_PREMIUM', 'D365_MARKETING_USER')
     )
 
     # -- removal-claim tags for the co-fire pass (lockstep with the matrix guard) --
