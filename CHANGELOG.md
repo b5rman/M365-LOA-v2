@@ -12,14 +12,17 @@ Pester test count the change was gated on. The current release is summarised in
   The general dormant card books nothing for an administrator, because the dormant-admin card is
   the one that carries the money -- but that card treated received mail as activity. An admin who
   had not signed in for months and whose mailbox only received mail therefore matched neither:
-  the seat booked nothing, and the summary reported no dormant admin accounts, while a non-admin
-  in the same position had its whole licence put forward. Received mail is not use (the general
-  dormant card already treats it that way for everyone else), so the dormant-admin card now
-  applies: the full licence cost at high confidence (review under a litigation hold), and it asks
-  to confirm the mailbox is not an alert or notification address before acting. An admin with a
-  recent non-interactive sign-in still gets the general card at zero, since the account is still
-  refreshing tokens, and a Directory Synchronization Accounts holder stays off the dormant-admin
-  card. The seat sweep grid gains its first admin seats to measure this. Gated on 8,234 tests
+  the licence itself was never put forward, and the summary reported no dormant admin accounts,
+  while a non-admin in the same position had its whole licence put forward. Received mail is not
+  use (the general dormant card already treats it that way for everyone else), so the
+  dormant-admin card now applies, exactly as it does to an admin with no mail at all: the full
+  licence cost at high confidence -- review under a hold or when the Exchange data could not be
+  verified, and no figure on an account holding a telephony licence whose line use could not be
+  checked -- and it asks to confirm the mailbox is not an alert or notification address before
+  acting. An admin with a recent non-interactive
+  sign-in still gets the general card at zero, since the account is still refreshing tokens, and
+  a Directory Synchronization Accounts holder that receives mail keeps that general card at zero,
+  as before. The seat sweep grid gains its first admin seats to measure this. Gated on 8,236 tests
   across 50 files (0 failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and
   the symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
 

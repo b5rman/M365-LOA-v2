@@ -572,8 +572,8 @@
         # non-admin/pattern variants, DORMANT_ADMIN) -- the first two fire only when
         # $noHumanInteraction (BF-005: zero measured Email/Teams/OneDrive/SharePoint/app-usage
         # in the report window AND no organized-meeting/call/private-chat human signal), and
-        # DORMANT_ADMIN on the same evidence except that received mail is allowed,
-        # which is real evidence but invisible on the card: the reviewer has
+        # DORMANT_ADMIN on the same evidence except that received mail is allowed. That
+        # evidence is real but invisible on the card: the reviewer has
         # no way to tell "this account has never once shown a human workload signal" (a
         # genuine automation/service account fingerprint) apart from "this is a real user who
         # went dormant N months ago" (e.g. an offboarded employee whose phone still silently
@@ -671,11 +671,13 @@
         # the seat booked nothing and the summary counted no dormant admin (2026-10-01; a
         # hand-off must never be wider than its receiver). The two AUTOMATION_ACCOUNT branches
         # above keep $noHumanInteraction: theirs is a "no workload signal at all" fingerprint.
-        # A Directory Synchronization Accounts holder stays off this card: its place is the
-        # service-account path above (BF-103), which received mail closes, so it keeps the
-        # base card as before rather than advice to remove a sync role.
+        # A Directory Synchronization Accounts holder that RECEIVES MAIL stays off this card: its
+        # place is the service-account path above (BF-103), which received mail closes, so it
+        # keeps the base card at 0, as before, rather than advice to remove a sync role. Without
+        # mail ($noHumanInteraction) nothing changes for it: the service-account path takes it
+        # first, and a UserDevice verdict -- which that path skips -- still lands here, as on master.
         } elseif (-not $hasSubTag -and $ctx.IsAdmin -and -not $hasInteractiveActivity -and -not $ctx.HasRecentNonInteractive -and
-                  -not ($ctx.AdminRoles -match 'Directory Synchronization Accounts')) {
+                  ($noHumanInteraction -or -not ($ctx.AdminRoles -match 'Directory Synchronization Accounts'))) {
             $hasSubTag = $true
             $adminDisplay = if ($ctx.AdminRolesDisplay) { " ($($ctx.AdminRolesDisplay))" } else { "" }
             # RC6 ord 19: DaysSinceSignIn is INTERACTIVE-only, and HasRecentNonInteractive is
@@ -691,11 +693,12 @@
             # 256-ExoOnlyDowngrade's $annualCostNote/$suitePriceLabel -gt-0 gate); the
             # access-control-review advice is true either way and stays in both branches.
             $admSpendClause = if ($ctx.AnnualCost -gt 0) { " This represents both unused license spend ($([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr) and an opportunity to tighten access controls." } else { " This is an opportunity to tighten access controls." }
-            # Mail still arriving is the one thing to rule out first: an admin mailbox is a common
-            # alert address. Same sentence count either way; an account with no mail keeps the
-            # original sentence byte for byte.
+            # Received mail is the one thing to rule out first: an admin mailbox is a common alert
+            # address. The action stays ONE sentence opening with "Consider " -- the dashboards'
+            # closed advisory set (formatRecBody's isAdvisory), so the advice still closes the card
+            # (test-pinned); an account with no mail keeps the original sentence byte for byte.
             $admActionClause = if ([int]$ctx.EmailReceive -gt 0) {
-                " Mail still arrives at this mailbox, so first confirm it is not an alert or notification address, then consider removing the admin role or reassigning the license."
+                " Consider removing the admin role or reassigning the license once this mailbox, which received mail in the reporting period, is confirmed not to be an alert or notification address."
             } else {
                 " Consider removing the admin role or reassigning the license."
             }

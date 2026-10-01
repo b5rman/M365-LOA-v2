@@ -79874,8 +79874,11 @@ Describe '040 -- a dormant admin whose only activity is received mail takes DORM
         function script:Invoke-Da040([UserContext]$Ctx) {
             @(Invoke-Scenarios -Scenarios @($script:da040) -Context $Ctx -TenantContext $script:daTenant)
         }
-        $script:daAlertSentence = ' Mail still arrives at this mailbox, so first confirm it is not an alert or notification address, then consider removing the admin role or reassigning the license.'
+        $script:daAlertSentence = ' Consider removing the admin role or reassigning the license once this mailbox, which received mail in the reporting period, is confirmed not to be an alert or notification address.'
         $script:daOriginalSentence = ' Consider removing the admin role or reassigning the license.'
+        # The dashboards' CLOSED advisory set (formatRecBody's isAdvisory, M365-Heatmap.ps1 and
+        # M365-RemediationPlan.ps1): a matching sentence floats last, as the card's conclusion.
+        $script:daAdvisory = '^(Consider |Review |The license may be a candidate|The current license may|May be a candidate|Desktop app access may|The Cloud PC license may be a candidate)'
     }
 
     It 'THE GAP: received mail and nothing else -- DORMANT_ADMIN books the whole licence (was: nothing booked)' {
@@ -79942,5 +79945,28 @@ Describe '040 -- a dormant admin whose only activity is received mail takes DORM
 
     It 'an admin who READ mail is not reached: a read is use (BF-073)' {
         @(Invoke-Da040 (New-DaCtx -Admin -Received 30 -Read 5) | Where-Object Tag -eq 'DORMANT_ADMIN') | Should -BeNullOrEmpty
+    }
+
+    It 'the advice is the card''s one advisory sentence on both forms, so the dashboards still end the card with it' {
+        foreach ($received in 30, 0) {
+            $da = @(Invoke-Da040 (New-DaCtx -Admin -Received $received) | Where-Object Tag -eq 'DORMANT_ADMIN')
+            $da.Count | Should -Be 1
+            $sentences = @($da[0].Text -csplit '(?<=[.!?])\s+(?=[A-Z0-9])' | Where-Object { $_ })
+            $advice = @($sentences | Where-Object { $_ -cmatch $script:daAdvisory })
+            $advice.Count | Should -Be 1 -Because "received=$received"
+            $advice[0] | Should -Match 'removing the admin role or reassigning the license'
+        }
+    }
+
+    It 'a Directory Synchronization Accounts holder WITHOUT mail is unchanged: a UserDevice verdict still reaches DORMANT_ADMIN, as on master' {
+        # The service-account path skips a UserDevice verdict, so master's DORMANT_ADMIN is
+        # where that seat landed; the sync-role exclusion applies only once mail is received.
+        $ctx = New-DaCtx -Admin -Roles 'Directory Synchronization Accounts'
+        $ctx.NiSignatureVerdict = 'UserDevice'
+        $r = Invoke-Da040 $ctx
+        @($r | Where-Object Tag -eq 'AUTOMATION_ACCOUNT') | Should -BeNullOrEmpty -Because 'non-vacuity: the service-account path really is skipped'
+        $da = @($r | Where-Object Tag -eq 'DORMANT_ADMIN')
+        $da.Count | Should -Be 1
+        $da[0].Savings | Should -Be 400
     }
 }
