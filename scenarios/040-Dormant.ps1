@@ -546,8 +546,10 @@
 
         # BF-005 (2026-08-14): this reset -- and every sub-tag branch below it -- sits
         # OUTSIDE the if/else on $hasInteractiveActivity above, so it runs for interactive
-        # and truly-dormant accounts alike. All three branches gate on `-not
-        # $ctx.HasAnyActivity`, and HasAnyActivity (UserContext.psm1:644) sums
+        # and truly-dormant accounts alike. The two AUTOMATION_ACCOUNT branches gate on `-not
+        # $ctx.HasAnyActivity` (DORMANT_ADMIN did too until 2026-10-01; it now accepts received
+        # mail on purpose -- see its branch, and do not restore the old term there), and
+        # HasAnyActivity (UserContext.psm1:710) sums
         # Email/Teams/OneDrive/SharePoint totals plus the device-usage flags -- it never
         # references TeamsMeetingsOrganized. PR #92 folded that signal into
         # $hasInteractiveActivity (via Test-HasHumanTeamsSignal) but not into
