@@ -78123,7 +78123,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
                 -Because 'the netting bit on the priors FIGURE, so the card says so'
             $g[0].Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Teams_Premium_(for_Departments)')))
         }
-        It 'A ZERO-WIDTH SPACE IN A STAMP IS STRIPPED ON BOTH SIDES (mutant: compare the raw stamp and this books 434.04 on a 476.04 stack)' {
+        It 'A ZERO-WIDTH SPACE IN A STAMP IS STRIPPED ON BOTH SIDES and books like the clean stamp (the raw-stamp mutant is equivalent since the price helper was fixed, 2026-10-01)' {
             # PRE-EXISTING ASYMMETRY, closed because the increment reads both terms. The claimed-SKU
             # list compared the stamp RAW against the SkuList while the prior sum stripped it, so a
             # stamp carrying a zero-width space was absent from one term and present in the other: the
@@ -78132,17 +78132,20 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             #
             # With both sides stripped the dirty stamp behaves exactly like the clean one, which is the
             # assertion: the same 334.04 the clean-stamp It above books.
-            # AND THE MECHANISM IS THE PRICE LOOKUP, not the membership test, which is worth stating
-            # because PowerShell's own string comparison hides half of it: `-in` and `-eq` are
+            # THE MECHANISM WAS THE PRICE LOOKUP, not the membership test: `-in` and `-eq` are
             # culture-sensitive and treat a zero-width space as weightless, so the claim WAS recognised
-            # as held -- the licence left the replaced set -- while the ordinal hashtable lookup that
-            # prices it returned 0. The claimed licence was therefore in the claim list and priced at
-            # nothing, which is what let the baseline keep it and the netting take its figure too.
+            # as held -- the licence left the replaced set -- while Get-SkuMonthlyPrice priced the dirty
+            # spelling at 0: its zero-width retry sat behind a culture-aware `-ne` guard and never ran.
+            # The claimed licence was therefore in the claim list and priced at nothing, which is what
+            # let the baseline keep it and the netting take its figure too. Since 2026-10-01 the helper
+            # prices the dirty spelling like the clean one, so comparing the raw stamp here (the mutant
+            # this It was written against) now books the same 334.04 -- equivalent, recorded -- and the
+            # strip on both sides stays as belt and braces for the claim list.
             $dirty = 'SPE_E3' + [char]0x200B
             [string]::Equals($dirty, 'SPE_E3', [System.StringComparison]::Ordinal) | Should -BeFalse `
                 -Because 'non-vacuity: the two spellings really do differ, byte for byte'
-            (Get-SkuMonthlyPrice -Sku $dirty) | Should -Be 0 -Because 'the price lookup is ordinal, which is the half that bit'
-            (Get-SkuMonthlyPrice -Sku 'SPE_E3') | Should -BeGreaterThan 0 -Because 'while the clean spelling prices normally'
+            (Get-SkuMonthlyPrice -Sku 'SPE_E3') | Should -BeGreaterThan 0 -Because 'the clean spelling prices normally'
+            (Get-SkuMonthlyPrice -Sku $dirty) | Should -Be (Get-SkuMonthlyPrice -Sku 'SPE_E3') -Because 'and since the 2026-10-01 helper fix the dirty one prices the same'
             $ctx = New-R5Ctx -Skus ([string[]]@('SPE_E3'))
             $recs = @(Invoke-Scenarios -Scenarios @((New-B2wClaim 'DUPLICATE' $dirty 100), $script:r5s125) `
                             -Context $ctx -TenantContext (New-R5Tenant))

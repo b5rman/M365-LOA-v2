@@ -9250,3 +9250,44 @@ Describe 'Get-MailboxReplacementPlan -- the mailbox replacement leg prices the p
         $body | Should -Not -Match 'if \(\$null -eq \$Ctx\)' -Because 'the guard could never run: Mandatory rejects a null before the body'
     }
 }
+
+Describe 'Get-SkuMonthlyPrice -- a zero-width character in the part number is priced (2026-10-01)' {
+    # The retry that strips U+200B / U+FEFF never ran: its "$clean -ne $SkuPartNumber" guard is a
+    # culture-aware comparison that ignores those characters, so the per-user path priced such a
+    # spelling at 0 (the per-user licence list keeps Graph's spelling; Trim does not remove them).
+    BeforeAll {
+        $null = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue
+        $script:zwsp = [string][char]0x200B
+        $script:bom  = [string][char]0xFEFF
+    }
+
+    It 'prices the spelling with the character before, after or inside it like the clean one' {
+        $clean = Get-SkuMonthlyPrice 'SPB'
+        $clean | Should -BeGreaterThan 0 -Because 'non-vacuity: SPB is priced'
+        Get-SkuMonthlyPrice ('SPB' + $script:zwsp) | Should -Be $clean
+        Get-SkuMonthlyPrice ($script:bom + 'SPB')  | Should -Be $clean
+        Get-SkuMonthlyPrice ('SP' + $script:zwsp + 'B') | Should -Be $clean
+    }
+
+    It 'CONTROL -- an unknown spelling still prices 0, with or without the character' {
+        Get-SkuMonthlyPrice 'TEST_UNKNOWN_SKU' | Should -Be 0
+        Get-SkuMonthlyPrice ('TEST_UNKNOWN_SKU' + $script:zwsp) | Should -Be 0
+    }
+
+    It 'the guard that hid the retry is gone (a culture-aware comparison cannot tell the spellings apart)' {
+        ('SPB' -ne ('SPB' + $script:zwsp)) | Should -BeFalse -Because 'the reason the old guard was dead -- if this ever flips, the comment above the retry is stale'
+        $tokens = $null; $errs = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\modules\Helpers.psm1", [ref]$tokens, [ref]$errs)
+        $errs.Count | Should -Be 0
+        $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-SkuMonthlyPrice' }, $true)
+        $fn | Should -Not -BeNullOrEmpty
+        # A comparison NODE, not text: the comment above the retry quotes the old guard.
+        $cmp = @($fn.Body.FindAll({
+            param($n)
+            $n -is [System.Management.Automation.Language.BinaryExpressionAst] -and
+            @($n.Left.Extent.Text, $n.Right.Extent.Text) -contains '$clean' -and
+            @($n.Left.Extent.Text, $n.Right.Extent.Text) -contains '$SkuPartNumber'
+        }, $true))
+        $cmp.Count | Should -Be 0 -Because 'any comparison of the two spellings is culture-aware in PowerShell and blind to the character'
+    }
+}

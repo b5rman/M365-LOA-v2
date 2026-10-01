@@ -28,12 +28,14 @@ Pester test count the change was gated on. The current release is summarised in
   instead of as missing prices: the assessment collects no Dynamics 365 usage, so they stay out of
   spend and savings -- a price would let a finding based on Microsoft 365 activity alone count the
   licence of someone who works only in Dynamics 365 as removable. When the price list cannot be
-  read, every paid licence stays on the warning, Dynamics 365 included. Marking the three licences
+  read, every paid licence stays on the warning, Dynamics 365 included. A licence whose part
+  number carries an invisible zero-width character is now priced: the step that strips the
+  character before looking the price up never ran, so such a seat was priced at zero. Marking the three licences
   free also moves figures where one sits beside an identity-only suite (Enterprise Mobility +
   Security, Entra ID): a guest's remaining licences are then all removable, so the guest finding no
   longer holds back the price of a replacement mailbox plan, and the no-activity finding stands down
   because only identity licences are left; no account books more than its licences cost. Gated on
-  8,258 tests across 50 files (0 failed, 2 skipped -- the opt-in Word refresh path
+  8,261 tests across 50 files (0 failed, 2 skipped -- the opt-in Word refresh path
   (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
 
 ### v0.9.228 -- The setup script says when it did not finish, keeps a log of the run, and treats an unanswered prompt as No

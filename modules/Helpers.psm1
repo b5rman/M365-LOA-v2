@@ -423,8 +423,13 @@ function Resolve-SkuFriendlyName {
 function Get-SkuMonthlyPrice {
     param([string]$SkuPartNumber)
     if ($script:SkuData.MonthlyPrices.ContainsKey($SkuPartNumber)) { return [decimal]$script:SkuData.MonthlyPrices[$SkuPartNumber] }
+    # Retry without zero-width characters (the original script recorded that Graph sometimes
+    # appends one to Cloud PC / Windows 365 part numbers). No "$clean -ne $SkuPartNumber" guard:
+    # PowerShell's -ne compares culture-aware and IGNORES U+200B/U+FEFF, so that guard read the
+    # two spellings as equal and the retry never ran -- such a seat was priced at 0 (2026-10-01).
+    # Without the guard an unchanged spelling simply misses a second time.
     $clean = $SkuPartNumber -replace '[\u200B\uFEFF]', ''
-    if ($clean -ne $SkuPartNumber -and $script:SkuData.MonthlyPrices.ContainsKey($clean)) { return [decimal]$script:SkuData.MonthlyPrices[$clean] }
+    if ($script:SkuData.MonthlyPrices.ContainsKey($clean)) { return [decimal]$script:SkuData.MonthlyPrices[$clean] }
     return [decimal]0.00
 }
 

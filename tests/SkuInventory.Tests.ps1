@@ -1672,6 +1672,13 @@ Describe 'Pricing coverage warning -- only real gaps are named (2026-10-01)' {
         # Ordinal check: a culture-aware comparison ignores U+200B, so Should -Be alone cannot see it.
         $r.Gaps[0].IndexOf([char]0x200B) | Should -Be -1
         $r.NotAssessed.Count | Should -Be 0
+        # Parity with the money path, on a real priced SKU: the warning is silent on a
+        # zero-width spelling exactly because Get-SkuMonthlyPrice prices it (round-4 review --
+        # its zero-width retry used to be dead, so the money path priced such a spelling at 0).
+        $priced = Get-SkuMonthlyPrice ('SPB' + $zw)
+        $priced | Should -BeGreaterThan 0
+        $priced | Should -Be (Get-SkuMonthlyPrice 'SPB')
+        (Invoke-PcCoverage -Skus @(New-PcSku -Part ('SPB' + $zw) -Consumed 2 -Prepaid 2) -Prices $script:pcSkuData.MonthlyPrices).Gaps.Count | Should -Be 0
         # A padded known-free or Dynamics spelling is classified by its trimmed form too.
         $p = Invoke-PcCoverage -Skus @(
             (New-PcSku -Part '  WINDOWS_STORE' -Consumed 4 -Prepaid 4)
@@ -1775,8 +1782,11 @@ Describe 'Pricing coverage warning -- only real gaps are named (2026-10-01)' {
         $endBlock = $script:pcInventoryFn.Body.EndBlock
         $assign.Parent | Should -Be $endBlock
         # The call IS the assignment's right-hand side, not a branch inside it (an if-expression
-        # or a ternary there passed the checks above -- round-3 review).
-        $calls[0].Parent | Should -Be $assign.Right
+        # or a ternary there passed the checks above -- round-3 review) and not the first stage
+        # of a longer pipeline (`| Where-Object { $false }` passed a parent check -- round 4).
+        $assign.Right | Should -BeOfType [System.Management.Automation.Language.PipelineAst]
+        $assign.Right.PipelineElements.Count | Should -Be 1
+        $assign.Right.PipelineElements[0] | Should -Be $calls[0]
         $reports[0].Parent.Parent | Should -Be $endBlock
         $assign.Extent.StartOffset | Should -BeLessThan $reports[0].Extent.StartOffset
         @($script:pcInventoryFn.Body.FindAll({
