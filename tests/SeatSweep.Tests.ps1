@@ -428,9 +428,9 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
         $script:grid.Shapes.Count | Should -Be 108
-        $script:grid.Stacks.Count | Should -Be 105
+        $script:grid.Stacks.Count | Should -Be 114
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 45360
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 49248
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -582,6 +582,41 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         $script:grid.Traits.autoExp.AutoExpandingArchive | Should -BeTrue
         $script:grid.Traits.archive.ContainsKey('AutoExpandingArchive') | Should -BeFalse -Because 'the bounded-archive trait must not carry the auto-expanding fact'
         $script:grid.Traits.b2bInvited.IsB2BInvitedGuest | Should -BeTrue
+    }
+}
+
+Describe 'SeatSweep.Grid.psd1 -- every stack names licences the catalogue knows (2026-10-01)' {
+    # A misspelt part number in a stack raises no error: the worker prices it at 0, finds no
+    # bundle row, and the stack quietly sweeps the unknown-licence path instead of the class it
+    # was added for -- a typo in both 2026-10-01 stacks kept every structure pin above green
+    # (round-1 adversarial review). So every spelling must be a catalogue part number unless it
+    # is on the recorded list below.
+    BeforeAll {
+        Import-Module (Join-Path $script:repoRoot 'modules\Helpers.psm1') -Force -DisableNameChecking
+        $null = Initialize-SkuData -ScriptRoot $script:repoRoot -WarningAction SilentlyContinue
+        $script:skGrid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1')
+        # Spellings the catalogue does not carry, each on purpose or on record:
+        #   ZZ_TOTALLY_UNKNOWN_SUITE -- the deliberate unknown suite, alone and beside a known one;
+        #   the two EEA no-Teams spellings -- ported verbatim from the PR #255 prototype. Neither
+        #   is a catalogue part number, so those stacks sweep the unknown-licence path rather than
+        #   the no-Teams suite their neighbours describe (recorded 2026-10-01; a follow-up decides
+        #   their spelling).
+        $script:skAllowedUnknown = @('ZZ_TOTALLY_UNKNOWN_SUITE', 'Microsoft_365_E3_EEA_(no_Teams)', 'Microsoft_365_E5_EEA_(no_Teams)')
+    }
+    It 'every part number in every stack is a catalogue part number, or on the recorded list' {
+        $names = @($script:skGrid.Stacks | ForEach-Object { $_ } | Sort-Object -Unique)
+        $names.Count | Should -BeGreaterThan 40 -Because 'non-vacuity: the grid names dozens of licences'
+        $unknown = @($names | Where-Object { -not (Test-SkuKnown $_) })
+        @($unknown | Where-Object { $_ -notin $script:skAllowedUnknown }) | Should -BeNullOrEmpty -Because 'a stack naming a licence the catalogue does not know sweeps nothing of what it was added for'
+        # The list holds only spellings that are still unknown: a stale entry would let a later
+        # typo of that spelling pass.
+        foreach ($a in $script:skAllowedUnknown) { $a | Should -BeIn $unknown -Because "$a is on the list, so it must still be in the grid and unknown" }
+    }
+    It 'the 2026-10-01 stacks are in the grid by name' {
+        $keys = @($script:skGrid.Stacks | ForEach-Object { @($_) -join '+' })
+        foreach ($k in @('SPB+MICROSOFT_365_COPILOT_FOR_BUSINESS', 'SPB+D365_MARKETING_USER', 'EMSPREMIUM+POWERAPPS_INDIVIDUAL_USER', 'AAD_PREMIUM+D365_MARKETING_USER')) {
+            $keys | Should -Contain $k
+        }
     }
 }
 

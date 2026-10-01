@@ -2492,7 +2492,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
     }
 
     It 'Fires DEVICE_ACCOUNT (not DORMANT) for device-only SKU footprint' {
-        # Repro: PROTECTION UNIT control-room kiosk accounts fired DORMANT + savings.
+        # Repro: a reference tenant's control-room kiosk accounts fired DORMANT + savings.
         # Expected: DEVICE_ACCOUNT (from 028), savings=0, Confidence=Review.
         # 040-Dormant must NOT fire DORMANT or AUTOMATION_ACCOUNT for kiosks.
         $ctx = New-BaseUserContext
@@ -12250,7 +12250,7 @@ Describe 'Scenario evaluation -- 227-IntuneEnrollmentGap' {
     }
 
     It 'Does not fire when user has INTUNE_A_D (device license) and an enrolled device' {
-        # Repro: PROTECTION UNIT kiosk accounts with INTUNE_A_D were misflagged as
+        # Repro: a reference tenant's kiosk accounts with INTUNE_A_D were misflagged as
         # enrollment gap. The device IS licensed via the per-device license.
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('INTUNE_A_D','MDATP_XPLAT')
@@ -32779,6 +32779,33 @@ Describe 'Data fix -- 025/160 hold handling for rooms/equipment (BF-014, moved b
         $rec.Text | Should -Not -Match 'Potential annual savings:' -Because 'a held room never books, so it must never speak in the booking voice'
     }
 
+    It 'A held room on a Business Premium (no Teams) licence counts it as the hold''s licence, exactly like SPB (PR #320)' {
+        # The no-Teams rows lacked EXCHANGE_ARCHIVE, so 160 read the licence as unable to
+        # support the hold and told the reader a booking-only room needs no licence at all. With
+        # the archive in the row it is the hold's licence, as SPB is. Text only: both book 0 at
+        # Review, and both keep SIG-10's qualified Option 1 under the CAUTION.
+        foreach ($sku in 'SPB', 'Microsoft_365_Business_Premium_(no_Teams)') {
+            @($script:minimalSkuData.SuiteIncludes[$sku]) | Should -Contain 'EXCHANGE_ARCHIVE' -Because "non-vacuity: $sku's row is what decides"
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @($sku)
+            $null = Set-CtxEffectiveFromRows -Ctx $ctx
+            $ctx.IsAccountEnabled = $false
+            $ctx.IsSharedMailbox = $false
+            $ctx.IsRoomOrEquipment = $true
+            $ctx.MailboxType = 'RoomMailbox'
+            $ctx.MailboxSizeMB = 5000
+            $ctx.IsLitigationHold = $true
+            $rec = Invoke-Scenarios -Scenarios @($script:b2s160) -Context $ctx -TenantContext $script:b2tenant025 | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -Match 'is not counted as a removal candidate here' -Because "$sku supplies the hold"
+            $rec.Text | Should -Match 'nothing else on this account supplies one'
+            $rec.Text | Should -Not -Match 'Booking-only resource mailboxes require no license at all' -Because 'the held licence is needed for the hold'
+            $rec.Text | Should -Match 'CAUTION: this mailbox is on litigation hold' -Because 'SIG-10: the removal option stays, qualified by the CAUTION'
+        }
+    }
+
     It 'Regression: a held SHARED mailbox still returns null from 025 (020-SharedMailbox owns that population''s hold card, a second one would be redundant)' {
         $ctx = New-BaseUserContext
         $ctx.IsSharedMailbox = $true
@@ -35701,9 +35728,11 @@ Describe 'Review M1 -- 190 E3_TO_BP must not propose a downgrade that breaks a h
         foreach ($tgt in @('SPB', 'Microsoft_365_Business_Premium_(no_Teams)')) {
             @($si[$tgt]) | Should -Not -Contain 'EXCHANGEENTERPRISE' -Because "$tgt is Plan 1, so this swap is a downgrade"
         }
-        # And the no-Teams target does not even carry the archive entitlement SPB has.
+        # Both targets carry the archive entitlement: Microsoft's service plan reference lists
+        # Exchange Online Archiving in Business Premium (no Teams) as well -- the catalogue row
+        # lacked it until 2026-10-01, which this line used to pin as a fact.
         @($si['SPB']) | Should -Contain 'EXCHANGE_ARCHIVE'
-        @($si['Microsoft_365_Business_Premium_(no_Teams)']) | Should -Not -Contain 'EXCHANGE_ARCHIVE'
+        @($si['Microsoft_365_Business_Premium_(no_Teams)']) | Should -Contain 'EXCHANGE_ARCHIVE'
     }
 
     It 'Review M1: a litigation-hold mailbox gets NO E3_TO_BP recommendation' {
@@ -46080,6 +46109,37 @@ Describe 'BF-127/128/129 -- 100: unpriced picks render Review/0, Copilot Busines
             $ctx = New-Cp100IdleCtx -SkuList @('SPE_E3', 'Microsoft_365_Copilot', 'Microsoft_365_Copilot_Business')
             $results = @(Invoke-Scenarios -Scenarios @($script:cp100) -Context $ctx -TenantContext $script:cpTenant)
             @($results | Where-Object { $_.Tag -eq 'COPILOT_PREREQUISITE' }) | Should -BeNullOrEmpty
+        }
+    }
+
+    # 2026-10-01: a tenant reported Copilot Business as MICROSOFT_365_COPILOT_FOR_BUSINESS. The
+    # catalogue knew only Microsoft_365_Copilot_Business, so 100 read the seat through its generic
+    # 'COPILOT' residual: unpriced (the Review/0 card) and judged on the broad prerequisite list.
+    Context '2026-10-01 -- the tenant spelling MICROSOFT_365_COPILOT_FOR_BUSINESS is Copilot Business' {
+        It 'is listed, named and priced exactly like Microsoft_365_Copilot_Business' {
+            @($script:cpTenant.SkuData.CopilotBusinessSkus) | Should -Contain 'MICROSOFT_365_COPILOT_FOR_BUSINESS'
+            (Resolve-SkuFriendlyName 'MICROSOFT_365_COPILOT_FOR_BUSINESS') | Should -Be (Resolve-SkuFriendlyName 'Microsoft_365_Copilot_Business')
+            (Get-SkuMonthlyPrice 'MICROSOFT_365_COPILOT_FOR_BUSINESS') | Should -BeGreaterThan 0
+            (Get-SkuMonthlyPrice 'MICROSOFT_365_COPILOT_FOR_BUSINESS') | Should -Be (Get-SkuMonthlyPrice 'Microsoft_365_Copilot_Business')
+        }
+        It 'an idle holder on Business Basic gets the same priced reclaim card as the older spelling, never the unpriced Review/0 card' {
+            $old = @(Invoke-Scenarios -Scenarios @($script:cp100) -Context (New-Cp100IdleCtx -SkuList @('O365_BUSINESS_ESSENTIALS', 'Microsoft_365_Copilot_Business')) -TenantContext $script:cpTenant |
+                Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' })[0]
+            $new = @(Invoke-Scenarios -Scenarios @($script:cp100) -Context (New-Cp100IdleCtx -SkuList @('O365_BUSINESS_ESSENTIALS', 'MICROSOFT_365_COPILOT_FOR_BUSINESS')) -TenantContext $script:cpTenant |
+                Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' })[0]
+            $old | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the older spelling reaches the reclaim branch'
+            $new | Should -Not -BeNullOrEmpty
+            $new.Savings    | Should -BeGreaterThan 0
+            $new.Savings    | Should -Be $old.Savings
+            $new.Confidence | Should -Be $old.Confidence
+            $new.Text       | Should -Be $old.Text
+        }
+        It 'on an Enterprise E3 base it trips COPILOT_PREREQUISITE -- the Business-base rule applies to it' {
+            $ctx = New-Cp100IdleCtx -SkuList @('SPE_E3', 'MICROSOFT_365_COPILOT_FOR_BUSINESS')
+            $results = @(Invoke-Scenarios -Scenarios @($script:cp100) -Context $ctx -TenantContext $script:cpTenant)
+            $rec = @($results | Where-Object { $_.Tag -eq 'COPILOT_PREREQUISITE' })[0]
+            $rec | Should -Not -BeNullOrEmpty -Because 'E3 is not on the Copilot Business prerequisite list'
+            $rec.Text | Should -Match 'Business Basic, Business Standard, Business Premium or Microsoft 365 Apps for Business'
         }
     }
 }
@@ -61885,6 +61945,20 @@ Describe 'EX-03 -- 010 INACTIVE_HOLD qualifying-entitlement widening' {
         $rec.Text | Should -Not -Match 'Microsoft documentation is inconsistent' -Because 'the stale hedge sentence is deleted (F1 resolved the inconsistency)'
     }
 
+    It 'EX-03/F1: every Business Premium (no Teams) spelling qualifies like SPB now that its row carries the archive (PR #320)' {
+        # Their rows lacked EXCHANGE_ARCHIVE, so these holders took the hedged non-qualifying
+        # branch; Microsoft's service plan reference lists the archive for both products.
+        foreach ($bp in 'Microsoft_365_Business_Premium_(no_Teams)', 'Microsoft_365_ Business_ Premium_(no Teams)', 'Office_365_w/o_Teams_Bundle_Business_Premium') {
+            @($script:minimalSkuData.SuiteIncludes[$bp]) | Should -Contain 'EXCHANGE_ARCHIVE' -Because "non-vacuity: $bp's row is what decides"
+            $rec = Get-Ex03Rec -SkuList @($bp)
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Confidence | Should -Be 'High' -Because "$bp holds Plan 1 plus archiving"
+            $rec.Savings | Should -Be 300 -Because 'confidence and wording move, the figure does not'
+            $rec.Text | Should -Not -Match 'No held subscription that includes Litigation Hold'
+            $rec.Text | Should -Match 'Business Premium includes Exchange Online Archiving' -Because "$bp is a Business Premium spelling"
+        }
+    }
+
     It 'fail-closed control: SPB with the archive service plan DISABLED fails the conjunction and demotes to Review' {
         $rec = Get-Ex03Rec -SkuList @('SPB') -DisabledPlans @('EXCHANGE_ARCHIVE')
         $rec | Should -Not -BeNullOrEmpty
@@ -76272,7 +76346,7 @@ Describe '125 prices a replacement mailbox plan only when the replaced licences 
         #
         # THE PREDICATE IS Get-SkuMailboxGrant SINCE THE ROUND-5 REVIEW, not Test-SkuKnown.
         # That probe answered "has the catalogue ever heard of this spelling", which is true
-        # of all 659 of them -- including ~35 that really do bundle a mailbox without saying
+        # of all 660 of them -- including ~35 that really do bundle a mailbox without saying
         # so, whose legs it therefore dropped. Both assertions below are on the predicate the
         # code now reads, and the pair is what makes it discriminating.
         (Get-SkuMailboxGrant -Sku $script:g255Synth -SkuData $script:minimalSkuData) | Should -BeExactly 'Unknown' `
@@ -76368,8 +76442,8 @@ Describe '125 prices a replacement mailbox plan only when the replaced licences 
 Describe '125 round-5 review -- an undetermined licence keeps its replacement plan, and a claimed seat keeps its finding' {
     <#
     Round 4 gated the Exchange leg on Test-SkuKnown, so the escape only fired for spellings
-    the catalogue has never seen -- and 558 of the 659 spellings it names or prices (557 of
-    the 658 it names) read 'Unknown' from Get-SkuMailboxGrant, having no ExchangeTier, no
+    the catalogue has never seen -- and 559 of the 660 spellings it names or prices (558 of
+    the 659 it names) read 'Unknown' from Get-SkuMailboxGrant, having no ExchangeTier, no
     bundle row of their own, no EXCHANGE partnumber prefix and no standalone-Windows
     spelling, several of them real mailbox-bearing products. Those lost
     the leg and the figure rose on an ABSENCE of evidence. Round 4 also gated the Tier-1
@@ -77319,18 +77393,20 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
                 -Because 'the account HOLDS that capability, so 110 raises no gap for it and states no cost'
         }
 
-        It 'THE CENSUS this file reasons with, on both bases (658 named / 659 named-or-priced)' {
+        It 'THE CENSUS this file reasons with, on both bases (659 named / 660 named-or-priced)' {
             # R6-4. The two review passes counted different populations and both were right;
-            # the basis travels with the number wherever it appears.
+            # the basis travels with the number wherever it appears. 2026-10-01: +1 on both bases
+            # and +1 Unknown -- MICROSOFT_365_COPILOT_FOR_BUSINESS, named and priced, reads Unknown
+            # exactly like Microsoft_365_Copilot_Business.
             $named = @(($script:minimalSkuData.FriendlyNames.Keys)) | Sort-Object -Unique
             $union = @(@($script:minimalSkuData.FriendlyNames.Keys) + @($script:minimalSkuData.MonthlyPrices.Keys)) | Sort-Object -Unique
-            $named.Count | Should -Be 658
-            $union.Count | Should -Be 659
+            $named.Count | Should -Be 659
+            $union.Count | Should -Be 660
             $c = @{ Yes = 0; No = 0; Unknown = 0 }
             foreach ($s in $union) { $c[(Get-SkuMailboxGrant -Sku $s -SkuData $script:minimalSkuData)]++ }
             $c['Yes'] | Should -Be 70
             $c['No'] | Should -Be 31
-            $c['Unknown'] | Should -Be 558
+            $c['Unknown'] | Should -Be 559
         }
     }
 
@@ -77397,7 +77473,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
         }
 
         It 'R7-1: the Conditional Access half has a live spelling too -- Teams Rooms Pro, priced, profileless, and carrying Entra ID P1 in its row' {
-            # The CA twin, measured rather than synthesised: of the 659 spellings the catalogue
+            # The CA twin, measured rather than synthesised: of the 660 spellings the catalogue
             # names or prices, exactly two carry AAD_PREMIUM in a bundle row while having no
             # capability profile, and only this one is priced. Without the token term the seat
             # reads "nothing here supplies Entra ID P1", takes the whole-account arm and books
@@ -78095,26 +78171,29 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
                 -Because 'the netting bit on the priors FIGURE, so the card says so'
             $g[0].Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Teams_Premium_(for_Departments)')))
         }
-        It 'A ZERO-WIDTH SPACE IN A STAMP IS STRIPPED ON BOTH SIDES (mutant: compare the raw stamp and this books 434.04 on a 476.04 stack)' {
-            # PRE-EXISTING ASYMMETRY, closed because the increment reads both terms. The claimed-SKU
-            # list compared the stamp RAW against the SkuList while the prior sum stripped it, so a
-            # stamp carrying a zero-width space was absent from one term and present in the other: the
-            # claimed licence stayed in the baseline AND its figure was netted. The seat then booked
-            # the whole-account route (434.04) with a 100.00 claim netted out of the row on top of it.
+        It 'A ZERO-WIDTH SPACE IN A STAMP IS STRIPPED ON BOTH SIDES and books like the clean stamp (the raw-stamp mutant is equivalent since the price helper was fixed, 2026-10-01)' {
+            # PRE-EXISTING ASYMMETRY, closed because the increment reads both terms. A stamp carrying
+            # a zero-width space was counted in one term and not in the other: the claimed licence
+            # stayed in the baseline AND its figure was netted. The seat then booked the whole-account
+            # route (434.04) with a 100.00 claim netted out of the row on top of it. (Which half missed
+            # is set out below: the price lookup, not the membership test.)
             #
             # With both sides stripped the dirty stamp behaves exactly like the clean one, which is the
             # assertion: the same 334.04 the clean-stamp It above books.
-            # AND THE MECHANISM IS THE PRICE LOOKUP, not the membership test, which is worth stating
-            # because PowerShell's own string comparison hides half of it: `-in` and `-eq` are
+            # THE MECHANISM WAS THE PRICE LOOKUP, not the membership test: `-in` and `-eq` are
             # culture-sensitive and treat a zero-width space as weightless, so the claim WAS recognised
-            # as held -- the licence left the replaced set -- while the ordinal hashtable lookup that
-            # prices it returned 0. The claimed licence was therefore in the claim list and priced at
-            # nothing, which is what let the baseline keep it and the netting take its figure too.
+            # as held -- the licence left the replaced set -- while Get-SkuMonthlyPrice priced the dirty
+            # spelling at 0: its zero-width retry sat behind a culture-aware `-ne` guard and never ran.
+            # The claimed licence was therefore in the claim list and priced at nothing, which is what
+            # let the baseline keep it and the netting take its figure too. Since 2026-10-01 the helper
+            # prices the dirty spelling like the clean one, so comparing the raw stamp here (the mutant
+            # this It was written against) now books the same 334.04 -- equivalent, recorded -- and the
+            # strip on both sides stays as belt and braces for the claim list.
             $dirty = 'SPE_E3' + [char]0x200B
             [string]::Equals($dirty, 'SPE_E3', [System.StringComparison]::Ordinal) | Should -BeFalse `
                 -Because 'non-vacuity: the two spellings really do differ, byte for byte'
-            (Get-SkuMonthlyPrice -Sku $dirty) | Should -Be 0 -Because 'the price lookup is ordinal, which is the half that bit'
-            (Get-SkuMonthlyPrice -Sku 'SPE_E3') | Should -BeGreaterThan 0 -Because 'while the clean spelling prices normally'
+            (Get-SkuMonthlyPrice -Sku 'SPE_E3') | Should -BeGreaterThan 0 -Because 'the clean spelling prices normally'
+            (Get-SkuMonthlyPrice -Sku $dirty) | Should -Be (Get-SkuMonthlyPrice -Sku 'SPE_E3') -Because 'and since the 2026-10-01 helper fix the dirty one prices the same'
             $ctx = New-R5Ctx -Skus ([string[]]@('SPE_E3'))
             $recs = @(Invoke-Scenarios -Scenarios @((New-B2wClaim 'DUPLICATE' $dirty 100), $script:r5s125) `
                             -Context $ctx -TenantContext (New-R5Tenant))
@@ -79844,6 +79923,172 @@ Describe '025-NonHumanPremium -- compliance netting' {
 }
 
 # ============================================================
+# 070 -- standalone Exchange Online (Plan 2) beside a suite (2026-10-01). Plan 2's bundle row lists
+# only the archive, so "fully covered by Business Premium" rested on archiving alone and on the
+# coincidence that Business mailboxes are 100 GB since July 2026. The rule now says why: the suite
+# must give a mailbox at least as large as Plan 2's 100 GB, plus the archive.
+# ============================================================
+Describe '070 -- Exchange Online (Plan 2) beside a suite is covered only by a mailbox at least as large, plus archiving (2026-10-01)' {
+    BeforeAll {
+        $script:p2s070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $script:p2Tenant = New-TestTenantContext
+        function script:Get-P2Dup {
+            param([string[]]$Skus, [string[]]$Disabled = @())
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $Skus
+            # BF-162 fixture contract: the effective set a real holder has (cubic, PR #320).
+            $null = Set-CtxEffectiveFromRows -Ctx $ctx -DisabledPlans $Disabled
+            # A disabled plan has to reach the tenant map too -- that is what 070 reads. A fresh
+            # tenant per such call, so the shared one never carries a leftover map.
+            $tenant = $script:p2Tenant
+            if ($Disabled.Count -gt 0) {
+                $tenant = New-TestTenantContext
+                $tenant.UserDisabledPlansMap = @{ $ctx.UPN = [System.Collections.Generic.HashSet[string]]::new([string[]]$Disabled, [StringComparer]::OrdinalIgnoreCase) }
+            }
+            @(Invoke-Scenarios -Scenarios @($script:p2s070) -Context $ctx -TenantContext $tenant |
+                Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })
+        }
+    }
+
+    It 'Business Premium + Plan 2: the card names the real reason and books the Plan 2 price' {
+        $dup = Get-P2Dup -Skus @('SPB', 'EXCHANGEENTERPRISE')
+        $dup.Count | Should -Be 1
+        $dup[0].Text | Should -Match ([regex]::Escape('Exchange Online (Plan 2) (covered by Microsoft 365 Business Premium, which already provides a 100 GB mailbox and Exchange Online Archiving)'))
+        $dup[0].Text | Should -Not -Match 'fully covered by' -Because 'Business Premium does not include Plan 2'
+        $dup[0].Metadata.FlaggedSkus | Should -Contain 'EXCHANGEENTERPRISE'
+        $dup[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') * 12, 2))
+        (Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') | Should -BeGreaterThan 0 -Because 'non-vacuity: the figure is a real price'
+    }
+
+    It 'every Business Premium (no Teams) spelling includes Exchange Online Archiving: it covers Plan 2 and makes an archive add-on redundant' {
+        # Microsoft's service plan reference lists EXCHANGE_S_ARCHIVE_ADDON in both Business
+        # Premium (no Teams) products; the catalogue rows lacked it, so neither duplicate fired.
+        foreach ($bp in @('Microsoft_365_Business_Premium_(no_Teams)', 'Microsoft_365_ Business_ Premium_(no Teams)', 'Office_365_w/o_Teams_Bundle_Business_Premium')) {
+            $script:p2Tenant.SkuData.SuiteIncludes[$bp] | Should -Contain 'EXCHANGE_ARCHIVE' -Because "$bp bundles Exchange Online Archiving"
+            (Get-MailboxQuotaGB -SkuData $script:p2Tenant.SkuData -Skus @($bp)) | Should -Be 100 -Because "$bp is a Business plan"
+            $plan2 = Get-P2Dup -Skus @($bp, 'EXCHANGEENTERPRISE')
+            @($plan2 | Where-Object { $_.Metadata.FlaggedSkus -contains 'EXCHANGEENTERPRISE' }).Count | Should -Be 1 -Because "$bp + Plan 2"
+            ($plan2.Text -join ' ') | Should -Match 'which already provides a 100 GB mailbox and Exchange Online Archiving'
+            $eoa = Get-P2Dup -Skus @($bp, 'EXCHANGEARCHIVE_ADDON')
+            @($eoa | Where-Object { $_.Metadata.FlaggedSkus -contains 'EXCHANGEARCHIVE_ADDON' }).Count | Should -Be 1 -Because "$bp + Exchange Online Archiving add-on"
+        }
+    }
+
+    It 'a suite with archiving but a 50 GB mailbox does not cover Plan 2 -- the mailbox would shrink' {
+        $sd = $script:p2Tenant.SkuData
+        $hadOverride = $sd.MailboxQuotaOverrideGB.ContainsKey('TEST_SUITE_50GB_ARCHIVE')
+        try {
+            $sd.SuiteIncludes['TEST_SUITE_50GB_ARCHIVE'] = @('EXCHANGESTANDARD', 'EXCHANGE_ARCHIVE')
+            $sd.MonthlyPrices['TEST_SUITE_50GB_ARCHIVE'] = [decimal]5.00
+            $hadOverride | Should -BeFalse -Because 'non-vacuity: no override, so the quota is the 50 GB default'
+            $dup = Get-P2Dup -Skus @('TEST_SUITE_50GB_ARCHIVE', 'EXCHANGEENTERPRISE')
+            @($dup | Where-Object { $_.Metadata.FlaggedSkus -contains 'EXCHANGEENTERPRISE' }).Count | Should -Be 0
+            # Nor with the archive plan switched off: the all-plans-disabled arm applies the same
+            # size test (this row carries the archive, so only the size can stop it).
+            $dupOff = Get-P2Dup -Skus @('TEST_SUITE_50GB_ARCHIVE', 'EXCHANGEENTERPRISE') -Disabled @('EXCHANGE_ARCHIVE')
+            @($dupOff | Where-Object { $_.Metadata.FlaggedSkus -contains 'EXCHANGEENTERPRISE' }).Count | Should -Be 0
+            # CONTROL: the same suite at 100 GB covers it.
+            $sd.MailboxQuotaOverrideGB['TEST_SUITE_50GB_ARCHIVE'] = 100
+            $covered = Get-P2Dup -Skus @('TEST_SUITE_50GB_ARCHIVE', 'EXCHANGEENTERPRISE')
+            @($covered | Where-Object { $_.Metadata.FlaggedSkus -contains 'EXCHANGEENTERPRISE' }).Count | Should -Be 1
+        } finally {
+            [void]$sd.SuiteIncludes.Remove('TEST_SUITE_50GB_ARCHIVE')
+            [void]$sd.MonthlyPrices.Remove('TEST_SUITE_50GB_ARCHIVE')
+            [void]$sd.MailboxQuotaOverrideGB.Remove('TEST_SUITE_50GB_ARCHIVE')
+        }
+    }
+
+    It 'archiving alone is not a mailbox: an archive-only row never covers Plan 2 (Plan 2 still covers the archive)' {
+        $sd = $script:p2Tenant.SkuData
+        try {
+            $sd.SuiteIncludes['TEST_ARCHIVE_ONLY_ROW'] = @('EXCHANGE_ARCHIVE')
+            # Cheaper than Plan 2, so it is the first provider tried -- the order that let it
+            # "cover" Plan 2 before the rule.
+            $sd.MonthlyPrices['TEST_ARCHIVE_ONLY_ROW'] = [decimal]1.00
+            $sd.MailboxQuotaOverrideGB['TEST_ARCHIVE_ONLY_ROW'] = 100
+            $dup = Get-P2Dup -Skus @('TEST_ARCHIVE_ONLY_ROW', 'EXCHANGEENTERPRISE')
+            @($dup | Where-Object { $_.Metadata.FlaggedSkus -contains 'EXCHANGEENTERPRISE' }).Count | Should -Be 0 -Because 'removing Plan 2 would remove the mailbox'
+            @($dup | Where-Object { $_.Metadata.FlaggedSkus -contains 'TEST_ARCHIVE_ONLY_ROW' }).Count | Should -Be 1 -Because 'non-vacuity: Plan 2 does cover an archive-only licence'
+        } finally {
+            [void]$sd.SuiteIncludes.Remove('TEST_ARCHIVE_ONLY_ROW')
+            [void]$sd.MonthlyPrices.Remove('TEST_ARCHIVE_ONLY_ROW')
+            [void]$sd.MailboxQuotaOverrideGB.Remove('TEST_ARCHIVE_ONLY_ROW')
+        }
+    }
+
+    It 'a suite that bundles Plan 2 itself covers another Plan 2 spelling at 100 GB (no Business override needed)' {
+        # Reachable only through an alternate Plan 2 spelling with its own bundle row -- none has
+        # one today, so the row is synthetic: Microsoft 365 E3 bundles Plan 2, whose 100 GB is not
+        # in the Business override list, so the quota must come from the Plan 2 token itself.
+        $sd = $script:p2Tenant.SkuData
+        $had = $sd.SuiteIncludes.ContainsKey('EXCHANGEENTERPRISE_FACULTY')
+        $hadPrice = $sd.MonthlyPrices.ContainsKey('EXCHANGEENTERPRISE_FACULTY')
+        try {
+            $had | Should -BeFalse -Because 'non-vacuity: the row is synthetic'
+            $sd.SuiteIncludes['EXCHANGEENTERPRISE_FACULTY'] = @('EXCHANGE_ARCHIVE')
+            if (-not $hadPrice) { $sd.MonthlyPrices['EXCHANGEENTERPRISE_FACULTY'] = [decimal]2.00 }
+            (Get-MailboxQuotaGB -SkuData $sd -Skus @('SPE_E3')) | Should -Be 50 -Because 'non-vacuity: the override list does not know E3'
+            $dup = Get-P2Dup -Skus @('SPE_E3', 'EXCHANGEENTERPRISE_FACULTY')
+            @($dup | Where-Object { $_.Metadata.FlaggedSkus -contains 'EXCHANGEENTERPRISE_FACULTY' }).Count | Should -Be 1
+            ($dup.Text -join ' ') | Should -Match 'covered by Microsoft 365 E3, which already provides a 100 GB mailbox'
+        } finally {
+            if (-not $had) { [void]$sd.SuiteIncludes.Remove('EXCHANGEENTERPRISE_FACULTY') }
+            if (-not $hadPrice) { [void]$sd.MonthlyPrices.Remove('EXCHANGEENTERPRISE_FACULTY') }
+        }
+    }
+
+    It 'CONTROL -- a suite that bundles Plan 2 still reports it as included, unchanged' {
+        $dup = Get-P2Dup -Skus @('SPE_E3', 'EXCHANGEENTERPRISE')
+        $dup.Count | Should -Be 1
+        $dup[0].Text | Should -Match ([regex]::Escape('Exchange Online (Plan 2) (included in Microsoft 365 E3)'))
+    }
+
+    It 'a disabled archive plan does not make Plan 2 redundant beside a 50 GB or archive-less suite (PR #320 round 1)' {
+        # Plan 2's row is only the archive, so a disabled archive empties it -- and the
+        # all-plans-disabled arm used to call it "likely redundant" beside ANY suite, booking
+        # its price beside a 50 GB mailbox. Its mailbox plan is not in the row and is still live.
+        $sd = $script:p2Tenant.SkuData
+        (Get-MailboxQuotaGB -SkuData $sd -Skus @('STANDARDPACK')) | Should -Be 50 -Because 'non-vacuity: Office 365 E1 is a 50 GB mailbox'
+        (Get-MailboxQuotaGB -SkuData $sd -Skus @('O365_BUSINESS_ESSENTIALS')) | Should -Be 100 -Because 'non-vacuity: Business Basic passes the size test'
+        @($sd.SuiteIncludes['O365_BUSINESS_ESSENTIALS']) | Should -Not -Contain 'EXCHANGE_ARCHIVE' -Because 'non-vacuity: so only the archive test can stop it'
+        foreach ($suite in 'STANDARDPACK', 'O365_BUSINESS_ESSENTIALS') {
+            $dup = Get-P2Dup -Skus @($suite, 'EXCHANGEENTERPRISE') -Disabled @('EXCHANGE_ARCHIVE')
+            @($dup | Where-Object { $_.Metadata.FlaggedSkus -contains 'EXCHANGEENTERPRISE' }).Count | Should -Be 0 -Because "$suite cannot take over Plan 2's mailbox and archive"
+        }
+    }
+
+    It 'CONTROL -- beside Business Premium a disabled archive plan keeps the hedged card, and says why' {
+        $dup = Get-P2Dup -Skus @('SPB', 'EXCHANGEENTERPRISE') -Disabled @('EXCHANGE_ARCHIVE')
+        @($dup | Where-Object { $_.Metadata.FlaggedSkus -contains 'EXCHANGEENTERPRISE' }).Count | Should -Be 1
+        $dup[0].Confidence | Should -Be 'Review'
+        $dup[0].Text | Should -Match ([regex]::Escape('Exchange Online (Plan 2) (likely redundant with Microsoft 365 Business Premium, which provides a 100 GB mailbox and includes Exchange Online Archiving)'))
+        $dup[0].Text | Should -Not -Match 'all of its service plans are disabled' -Because "Plan 2's mailbox plan is live"
+        $dup[0].Text | Should -Match 'Exchange Online Archiving already shows as disabled for this user' -Because 'the caution names the disabled plan'
+        $dup[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') * 12, 2))
+    }
+
+    It "the suite's own Exchange plan disabled: the standalone Plan 2 is the live mailbox and is not put forward" {
+        # Disabling the suite's Exchange plan is how two mailbox licences are usually reconciled:
+        # the standalone then provides the mailbox, so removing it would leave none (Pass 1's
+        # rule, applied to the Plan 2 test). Before the rule both seats booked the Plan 2 price.
+        @(Get-P2Dup -Skus @('SPB', 'EXCHANGEENTERPRISE') -Disabled @('EXCHANGESTANDARD') |
+            Where-Object { $_.Metadata.FlaggedSkus -contains 'EXCHANGEENTERPRISE' }).Count | Should -Be 0
+        @($script:p2Tenant.SkuData.SuiteIncludes['SPE_E3']) | Should -Contain 'EXCHANGE_ARCHIVE' -Because 'non-vacuity: E3 would still cover the archive token'
+        @(Get-P2Dup -Skus @('SPE_E3', 'EXCHANGEENTERPRISE') -Disabled @('EXCHANGEENTERPRISE') |
+            Where-Object { $_.Metadata.FlaggedSkus -contains 'EXCHANGEENTERPRISE' }).Count | Should -Be 0
+    }
+
+    It 'every listed Plan 2 spelling is a catalogue part number' {
+        $src = Get-Content "$PSScriptRoot\..\scenarios\070-DuplicateDetection.ps1" -Raw
+        $m = [regex]::Match($src, '\$exoPlan2Skus070\s*=\s*@\(([^)]*)\)')
+        $m.Success | Should -BeTrue
+        $listed = @([regex]::Matches($m.Groups[1].Value, "'([^']+)'") | ForEach-Object { $_.Groups[1].Value })
+        $listed.Count | Should -BeGreaterThan 0
+        $listed | Should -Contain 'EXCHANGEENTERPRISE'
+        foreach ($s in $listed) { Test-SkuKnown $s | Should -BeTrue -Because "$s must be a catalogue spelling" }
+    }
+}
+
 # 040 -- a dormant admin whose only activity is RECEIVED mail (2026-10-01). The base DORMANT card
 # books 0 for an admin because DORMANT_ADMIN carries the money, but DORMANT_ADMIN gated on
 # $noHumanInteraction, whose HasAnyActivity half counts received mail (EmailTotal = Send +

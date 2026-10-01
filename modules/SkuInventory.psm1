@@ -7,7 +7,7 @@
 # coverage, not the expiry date of a disabled sub the customer no longer uses. A tenant
 # that retains a Suspended Monthly sub alongside a live Annual sub of the same SKU
 # would otherwise have the Suspended date (often in the past) win the MIN comparison
-# and produce a false "expired" alert -- repro: PROTECTION UNIT, Business Premium.
+# and produce a false "expired" alert -- repro: a reference tenant, Business Premium.
 function Add-SubscriptionToLifecycleMap {
     param(
         [Parameter(Mandatory)][hashtable]$Map,
@@ -511,6 +511,124 @@ function Invoke-LoaArchiveSizeCollection {
     return $result
 }
 
+# Private, testable boundary for the pricing-coverage warning (2026-10-01). It decides which
+# subscribed SKUs are real pricing gaps and which are Dynamics 365 apps the audit does not
+# assess; Write-LoaPricingCoverageReport prints and logs the two lists.
+function Get-LoaPricingCoverage {
+    <#
+    .SYNOPSIS
+        Splits the tenant's subscribed SKUs into pricing gaps and Dynamics 365 SKUs the audit
+        does not assess.
+    .DESCRIPTION
+        A pricing gap is a paid, user-assigned SKU that the price list gives no price above
+        zero: no row, or a 0.00 row. A 0.00 row alone is not an answer -- some are placeholders
+        for a paid product that has no figure yet (the Entra Suite Step-Up, BF-034; MCOPSTNC),
+        and this warning names them; a Dynamics 365 one goes to the not-assessed line instead
+        (below). None of these is a gap:
+          - a SKU priced above zero (the value test of the inline check this replaced);
+          - a licence on the verified-free list below that carries its 0.00 row. Each was
+            confirmed free on 2026-10-01. The row is what puts a SKU in FreeSkuSet, so the
+            same licence WITHOUT its row stays a gap: the scenarios would read it as paid;
+          - a tenant-level SKU (AppliesTo 'Company'). It never enters a per-user cost or the
+            unassigned-seat waste (SummaryEngine skips Company SKUs), so no price for it
+            changes a figure;
+          - the hard-coded free and trial SKUs (the known-free pattern and the trial-name test)
+            and a SKU with no units at all -- unchanged from the inline check. The pattern is a
+            byte-identical copy of the renewal-alert list in SummaryEngine; it is not extended
+            here, because that copy decides a different output.
+        A paid Dynamics 365 app (a DYN365_, D365_, Dynamics_365_ or CRM part number) without a
+        price is NOT ASSESSED rather than a gap. The audit collects no Dynamics usage, so
+        pricing one would let a whole-account card that rests on Microsoft 365 activity alone
+        book the Dynamics licence of someone who works only in Dynamics (050-NoActivity books
+        the AnnualCost). The test reads the part number only: a Dynamics product sold under
+        another spelling (Dynamics 365 Guides is GUIDES_USER) stays on the warning, the side
+        that names it. A Dynamics 0.00 row takes the same route. The two shipped ones
+        (DYN365_BUSINESS_MARKETING, Dynamics_365_Customer_Insights) are unverified, and their
+        rows put them in FreeSkuSet -- the scenarios treat them as free, while a Dynamics app
+        with no row reads as paid. That is an open question about the rows, not this warning.
+        An unread price list (null or empty) prices nothing and supports no "not assessed"
+        claim, so every paid SKU stays a gap, a Dynamics app included: unknown must never read
+        as covered.
+    .PARAMETER SubscribedSkus
+        The tenant's subscribedSkus objects (SkuPartNumber, ConsumedUnits, PrepaidUnits,
+        AppliesTo, ServicePlans).
+    .PARAMETER MonthlyPrices
+        SkuData.MonthlyPrices -- the price list, keyed by part number.
+    .OUTPUTS
+        Hashtable with Gaps and NotAssessed, each a List[string] of '<SKU> (<N> assigned)'.
+    #>
+    param(
+        [AllowNull()] [object[]]$SubscribedSkus,
+        [AllowNull()] [hashtable]$MonthlyPrices
+    )
+    $knownFreeRx = [regex]'(?i)^(FLOW_FREE|POWER_BI_STANDARD|POWER_BI_PRO_TRIAL|TEAMS_FREE|TEAMS_EXPLORATORY|POWERAPPS_VIRAL|FLOW_P2_VIRAL|WINDOWS_STORE|MICROSOFT_REMOTE_ASSIST|RIGHTSMANAGEMENT_ADHOC|STREAM|CCIBOTS_PRIVPREV_VIRAL|CLIPCHAMP|POWER_AUTOMATE_ATTEND_RPA_PLAN|SPZA_IW|MICROSOFT_BUSINESS_CENTER|PHONESYSTEM_VIRTUALUSER|CDS_FILE_CAPACITY|CDS_DB_CAPACITY|RMSBASIC|POWERAPPS_DEV|Microsoft_Teams_Rooms_Basic|MICROSOFT_LOOP_FREE|FORMS_PRO|CUSTOMER_VOICE_ADDON|COPILOT_.*_VIRAL)'
+    # Verified free on 2026-10-01: the Dynamics 365 Marketing user licence (Customer Insights -
+    # Journeys is licensed by capacity), Business Central for IWs and Power Apps and Logic Flows
+    # (both free sign-ups). Exact part numbers; each needs its 0.00 row in M365SkuPricing.csv.
+    $verifiedFree = @('D365_MARKETING_USER', 'PROJECT_MADEIRA_PREVIEW_IW_SKU', 'POWERAPPS_INDIVIDUAL_USER')
+    $dynamicsRx   = [regex]'(?i)^(DYN365_|D365_|Dynamics_365_|CRM)'
+    $pricesRead   = ($null -ne $MonthlyPrices -and $MonthlyPrices.Count -gt 0)
+    $gaps         = [System.Collections.Generic.List[string]]::new()
+    $notAssessed  = [System.Collections.Generic.List[string]]::new()
+    foreach ($sku in @($SubscribedSkus)) {
+        if ($null -eq $sku) { continue }
+        $skuRaw   = "$($sku.SkuPartNumber)"
+        # Zero-width characters stripped AND trimmed, the way the per-user path reads a part
+        # number: UserContext splits the user's licence list and trims every entry before the
+        # cost, FreeSkuSet and every scenario see it, so the classification below and the
+        # price lookup both use the trimmed spelling (Graph itself never pads one).
+        $skuClean = ($skuRaw -replace '[\u200B\uFEFF]', '').Trim()
+        if ([string]::IsNullOrWhiteSpace($skuClean)) { continue }
+        if ($knownFreeRx.IsMatch($skuClean)) { continue }
+        if ($sku.ConsumedUnits -eq 0 -and ($sku.PrepaidUnits.Enabled + $sku.PrepaidUnits.Warning) -eq 0) { continue }
+        # The row is read the way Get-SkuMonthlyPrice reads it (a [decimal] cast); a value that
+        # does not convert is no price, so it fails toward the warning.
+        $hasRow = $false
+        $price  = [decimal]0
+        if ($pricesRead) {
+            foreach ($key in @($skuRaw, $skuClean)) {
+                if (-not $MonthlyPrices.ContainsKey($key)) { continue }
+                $hasRow = $true
+                try { $price = [decimal]$MonthlyPrices[$key] } catch { $price = [decimal]0 }
+                break
+            }
+        }
+        if ($price -gt 0) { continue }
+        if ($hasRow -and $skuClean -in $verifiedFree) { continue }
+        if ("$($sku.AppliesTo)" -eq 'Company') { continue }
+        $skuTags = @($sku.ServicePlans | ForEach-Object { $_.AppliesTo } | Select-Object -Unique)
+        $looksLikeTrial = ($skuClean -match 'TRIAL|_FREE$|_VIRAL$|DEVELOPER|FREEFLOW') -or ($skuTags -contains 'Trial')
+        if ($looksLikeTrial) { continue }
+        $entry = "$skuClean ($($sku.ConsumedUnits) assigned)"
+        if ($pricesRead -and $dynamicsRx.IsMatch($skuClean)) { [void]$notAssessed.Add($entry) } else { [void]$gaps.Add($entry) }
+    }
+    return @{ Gaps = $gaps; NotAssessed = $notAssessed }
+}
+
+# Prints and logs what Get-LoaPricingCoverage decided (2026-10-01). A pricing gap stays a
+# counted data-collection warning: SkippedWarnings feeds the narrative summary's DATA
+# COLLECTION WARNINGS. A Dynamics 365 app the audit does not assess is an INFO line -- nothing
+# failed and no price is missing by mistake; Dynamics is outside the assessment by design.
+function Write-LoaPricingCoverageReport {
+    param(
+        [Parameter(Mandatory)] [hashtable]$Coverage,
+        [AllowNull()] [System.Collections.Generic.List[string]]$SkippedWarnings
+    )
+    $gaps = @($Coverage.Gaps | Where-Object { $_ })
+    if ($gaps.Count -gt 0) {
+        Write-Host "  Pricing gaps: $($gaps.Count) paid SKU(s) without a price in M365SkuPricing.csv" -ForegroundColor Yellow
+        foreach ($gap in $gaps) { Write-Host "    $gap" -ForegroundColor Yellow }
+        Write-Log "Pricing coverage gaps: $($gaps -join '; ')" -Level WARN
+        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("$($gaps.Count) paid SKU(s) without a price in M365SkuPricing.csv") }
+    }
+    $notAssessed = @($Coverage.NotAssessed | Where-Object { $_ })
+    if ($notAssessed.Count -gt 0) {
+        Write-Host "  Not assessed: $($notAssessed.Count) Dynamics 365 SKU(s) -- no Dynamics usage is collected, so they carry no price and add nothing to spend or savings" -ForegroundColor DarkGray
+        foreach ($na in $notAssessed) { Write-Host "    $na" -ForegroundColor DarkGray }
+        Write-Log "Not assessed (Dynamics 365 -- no Dynamics usage is collected, so no price and nothing added to spend or savings): $($notAssessed -join '; ')"
+    }
+}
+
 function Get-TenantSkuInventory {
     <#
     .SYNOPSIS
@@ -600,7 +718,7 @@ function Get-TenantSkuInventory {
     }
 
     # -- Mapping validation --
-    $suiteValidationSkipRx = [regex]'^(CPC_[EB]_|Windows_365_[SE]_|Win10_VDA|DYN365_|DYNAMICS_365_|D365_|VISIOCLIENT|Microsoft_365_Copilot|M365_Copilot|Microsoft_Security_Copilot|COPILOT_STUDIO|CCIBOTS|VIVA|SPE_E3_RPA1|PROJECTPROFESSIONAL|PROJECTPREMIUM|PROJECTESSENTIALS|EXCHANGESTANDARD|Microsoft_Teams_Premium|AAD_PREMIUM|FLOW_PER_USER|MDATP_XPLAT|PBI_PREMIUM_PER_USER|POWER_BI_PRO|Power_Virtual_Agents|PROJECT_P1|THREAT_INTELLIGENCE|VISIO_PLAN2_DEPT)'
+    $suiteValidationSkipRx = [regex]'^(CPC_[EB]_|Windows_365_[SE]_|Win10_VDA|DYN365_|DYNAMICS_365_|D365_|VISIOCLIENT|Microsoft_365_Copilot|MICROSOFT_365_COPILOT_FOR_BUSINESS|M365_Copilot|Microsoft_Security_Copilot|COPILOT_STUDIO|CCIBOTS|VIVA|SPE_E3_RPA1|PROJECTPROFESSIONAL|PROJECTPREMIUM|PROJECTESSENTIALS|EXCHANGESTANDARD|Microsoft_Teams_Premium|AAD_PREMIUM|FLOW_PER_USER|MDATP_XPLAT|PBI_PREMIUM_PER_USER|POWER_BI_PRO|Power_Virtual_Agents|PROJECT_P1|THREAT_INTELLIGENCE|VISIO_PLAN2_DEPT)'
     $unmappedSuites = [System.Collections.Generic.List[string]]::new()
     foreach ($tenantSku in $knownSkuSet) {
         if ($freeSkuSet.Contains($tenantSku)) { continue }
@@ -619,26 +737,9 @@ function Get-TenantSkuInventory {
     }
 
     # -- Pricing coverage check --
-    $_knownFreeRx = [regex]'(?i)^(FLOW_FREE|POWER_BI_STANDARD|POWER_BI_PRO_TRIAL|TEAMS_FREE|TEAMS_EXPLORATORY|POWERAPPS_VIRAL|FLOW_P2_VIRAL|WINDOWS_STORE|MICROSOFT_REMOTE_ASSIST|RIGHTSMANAGEMENT_ADHOC|STREAM|CCIBOTS_PRIVPREV_VIRAL|CLIPCHAMP|POWER_AUTOMATE_ATTEND_RPA_PLAN|SPZA_IW|MICROSOFT_BUSINESS_CENTER|PHONESYSTEM_VIRTUALUSER|CDS_FILE_CAPACITY|CDS_DB_CAPACITY|RMSBASIC|POWERAPPS_DEV|Microsoft_Teams_Rooms_Basic|MICROSOFT_LOOP_FREE|FORMS_PRO|CUSTOMER_VOICE_ADDON|COPILOT_.*_VIRAL)'
-    $_pricingGaps = [System.Collections.Generic.List[string]]::new()
-    foreach ($sku in $subscribedSkus) {
-        $skuClean = ($sku.SkuPartNumber -replace '[\u200B\uFEFF]', '').Trim()
-        if (-not $skuClean) { continue }
-        if ($_knownFreeRx.IsMatch($skuClean)) { continue }
-        if ($sku.ConsumedUnits -eq 0 -and ($sku.PrepaidUnits.Enabled + $sku.PrepaidUnits.Warning) -eq 0) { continue }
-        $price = Get-SkuMonthlyPrice $skuClean
-        if ($price -eq [decimal]0.00) {
-            $skuTags = @($sku.ServicePlans | ForEach-Object { $_.AppliesTo } | Select-Object -Unique)
-            $looksLikeTrial = ($skuClean -match 'TRIAL|_FREE$|_VIRAL$|DEVELOPER|FREEFLOW') -or ($skuTags -contains 'Trial')
-            if (-not $looksLikeTrial) { [void]$_pricingGaps.Add("$skuClean ($($sku.ConsumedUnits) assigned)") }
-        }
-    }
-    if ($_pricingGaps.Count -gt 0) {
-        Write-Host "  Pricing gaps: $($_pricingGaps.Count) paid SKU(s) missing from M365SkuPricing.csv" -ForegroundColor Yellow
-        foreach ($gap in $_pricingGaps) { Write-Host "    $gap" -ForegroundColor Yellow }
-        Write-Log "Pricing coverage gaps: $($_pricingGaps -join '; ')" -Level WARN
-        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("$($_pricingGaps.Count) paid SKU(s) missing from M365SkuPricing.csv") }
-    }
+    # Get-LoaPricingCoverage decides and Write-LoaPricingCoverageReport reports (both above).
+    $_pricingCoverage = Get-LoaPricingCoverage -SubscribedSkus $subscribedSkus -MonthlyPrices $skuMonthlyPrices
+    Write-LoaPricingCoverageReport -Coverage $_pricingCoverage -SkippedWarnings $SkippedWarnings
 
     # -- Cloud PC usage --
     $cloudPcUsageData    = [System.Collections.Generic.List[PSCustomObject]]::new()

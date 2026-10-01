@@ -408,7 +408,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 45,360 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 49,248 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
@@ -492,6 +492,36 @@ Current: **v0.9.228** -- latest change below; the full history (233 entries) is 
 [CHANGELOG.md](CHANGELOG.md).
 
 ### Unreleased
+
+- The price-list warning names only prices that are really missing. Microsoft 365 Copilot
+  Business is now priced (EUR 19.11/month), named and held to its Business-plan prerequisite
+  under the part number a tenant reported for it, `MICROSOFT_365_COPILOT_FOR_BUSINESS`, so its
+  seats count toward spend and the dashboard's Copilot investment. Three free licences (the
+  Dynamics 365 Marketing user licence, Business Central for IWs, Power Apps and Logic Flows) read
+  EUR 0.00 and leave the warning, as does a tenant-level licence; a EUR 0.00 row alone is not read
+  as an answer, because some are placeholders for a paid product. Paid Dynamics 365 apps appear on a
+  separate "Not assessed" line: the assessment collects no Dynamics 365 usage, so they stay out of
+  spend and savings. Gated on 8,260 tests across 50 files (0 failed, 2 skipped) on PowerShell
+  7.6.4.
+
+- Four report details now say what the data shows. Disabled accounts are split into paid
+  and free-licence-only by the licences each one holds (the split was fixed at "all paid").
+  Microsoft Defender for Endpoint Server, licensed per onboarded server, leaves the
+  unassigned-licence waste and the remediation plan's licence reduction, and is listed on its own
+  line to compare with the onboarded servers in Microsoft Defender. Executive-summary amounts
+  always carry two decimals, and an account with no licence reads "No Findings - no license
+  assigned." instead of "active user with matching license profile". Gated on 8,247 tests across
+  50 files (0 failed, 2 skipped) on PowerShell 7.6.4.
+
+- Exchange Online (Plan 2) beside Business Premium gets its real reason: not "fully covered" --
+  Business Premium does not include Plan 2 -- but covered by Business Premium's 100 GB mailbox
+  (since July 2026) and its archiving; the check now requires a mailbox at least that large plus
+  archiving, and the saving is unchanged unless an Exchange plan is switched off for the user --
+  then a Plan 2 that is the live mailbox, or one beside a 50 GB or archive-less suite, is no
+  longer put forward. The Business Premium (no Teams) licences are recognised as including
+  Exchange Online Archiving, so a standalone Plan 2 or archiving add-on beside one is flagged as a
+  duplicate. Gated on 8,239 tests across 50 files (0 failed, 2 skipped) on
+  PowerShell 7.6.4.
 
 - A dormant admin whose only activity is received mail is now assessed as a dormant admin, like
   an admin with no mail at all: the full licence cost, with a prompt to confirm the mailbox is not

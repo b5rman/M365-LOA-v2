@@ -196,7 +196,7 @@
         #
         # An LOA is about right-sizing and reclaim, not security upsell. The previous
         # logic fired DEFENDER_REVIEW for any user with partial Defender coverage
-        # (~658 firings in the Protection Unit tenant) and recommended adding the
+        # (~658 firings on one reference tenant) and recommended adding the
         # missing capabilities -- pure upsell framing with no number to act on.
         #
         # New logic: only fire when the user holds >=2 atomic Defender add-ons stacked

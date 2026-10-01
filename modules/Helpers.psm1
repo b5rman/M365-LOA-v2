@@ -423,8 +423,15 @@ function Resolve-SkuFriendlyName {
 function Get-SkuMonthlyPrice {
     param([string]$SkuPartNumber)
     if ($script:SkuData.MonthlyPrices.ContainsKey($SkuPartNumber)) { return [decimal]$script:SkuData.MonthlyPrices[$SkuPartNumber] }
+    # Retry without zero-width characters (the original script recorded that Graph sometimes
+    # appends one to Cloud PC / Windows 365 part numbers). No "$clean -ne $SkuPartNumber" guard:
+    # PowerShell's -ne compares culture-aware and IGNORES U+200B/U+FEFF, so that guard read the
+    # two spellings as equal and the retry never ran (fixed 2026-10-01). Hardening: no run reached
+    # it, because Get-TenantSkuInventory strips the characters when it reads the tenant's licences,
+    # before any part-number map is built. Without the guard an unchanged spelling simply misses a
+    # second time.
     $clean = $SkuPartNumber -replace '[\u200B\uFEFF]', ''
-    if ($clean -ne $SkuPartNumber -and $script:SkuData.MonthlyPrices.ContainsKey($clean)) { return [decimal]$script:SkuData.MonthlyPrices[$clean] }
+    if ($script:SkuData.MonthlyPrices.ContainsKey($clean)) { return [decimal]$script:SkuData.MonthlyPrices[$clean] }
     return [decimal]0.00
 }
 
@@ -1039,7 +1046,7 @@ function Get-CopilotCoHeldNote {
     # documented non-add-on exclusions.
     $notCopilotAddOns = @('SPE_E3_RPA1', 'MICROSOFT_COPILOT')
     $cpFullSourceSkus = if ($SkuData -and $SkuData.ContainsKey('CopilotProductivitySkus')) { @($SkuData.CopilotProductivitySkus) } else { @('MICROSOFT_COPILOT', 'Microsoft_365_Copilot', 'SPE_E3_RPA1') }
-    $cpBizSourceSkus  = if ($SkuData -and $SkuData.ContainsKey('CopilotBusinessSkus'))  { @($SkuData.CopilotBusinessSkus) }  else { @('Microsoft_365_Copilot_Business') }
+    $cpBizSourceSkus  = if ($SkuData -and $SkuData.ContainsKey('CopilotBusinessSkus'))  { @($SkuData.CopilotBusinessSkus) }  else { @('Microsoft_365_Copilot_Business', 'MICROSOFT_365_COPILOT_FOR_BUSINESS') }
     $cpFullSkus = @($cpFullSourceSkus | Where-Object { $_ -notin $notCopilotAddOns })
     $cpBizSkus  = @($cpBizSourceSkus  | Where-Object { $_ -notin $notCopilotAddOns })
 
@@ -2481,6 +2488,26 @@ function Get-MailboxQuotaGB {
     return $quotaGB
 }
 
+function Test-SkuIsPerServerLicense {
+    <#
+    .SYNOPSIS
+        True for a SKU that is licensed per onboarded server, not per user.
+    .DESCRIPTION
+        Microsoft's licensing guide: Microsoft Defender for Endpoint for servers needs a
+        "Separate license required for each OSE (e.g., servers or virtual machines)". Graph lists
+        the SKU with appliesTo = User, but onboarded servers do not consume user assignments, so
+        its consumedUnits stays 0 however many servers it covers: an unassigned-seat figure on it
+        is no evidence of waste (owner decision, 2026-10-01). The three unassigned-seat pool
+        computations (SummaryEngine's exec rows and narrative summary, RemediationEngine's
+        true-down package) skip it, and the narrative summary names it on its own line.
+        Literal list on purpose: the catalogue carries no per-server flag, and no other partnumber
+        in it is a per-server product (checked 2026-10-01). Never invent one.
+    #>
+    param([AllowNull()][AllowEmptyString()][string]$Sku)
+    $clean = ("$Sku" -replace '[\u200B\uFEFF]', '').Trim()
+    return ($clean -in @('MDATP_Server'))
+}
+
 function Test-SkuKnown {
     param([string]$SkuPartNumber)
     $clean = $SkuPartNumber -replace '[\u200B\uFEFF]', ''
@@ -2847,8 +2874,13 @@ function Initialize-SkuData {
     # product as Microsoft_365_Copilot under Microsoft's other String ID and is priced at the same
     # 27.30 since v0.9.137; 100's unpriced-pick guard (Review / Savings=0 naming the SKU) stays in
     # place for any future spelling that lacks a CSV row.
+    # 2026-10-01: MICROSOFT_365_COPILOT_FOR_BUSINESS is the String ID a tenant reported for
+    # Microsoft 365 Copilot Business; Microsoft_365_Copilot_Business (on this list since the
+    # v0.7.1 import) stays. Both carry the same CSV price, so the seat is named, priced and
+    # held to the Business-base rule whichever spelling the tenant uses. M365-Heatmap.ps1's
+    # $copilotPriceSkus mirrors this list (lockstep test in HeatmapHtml.Tests.ps1).
     $copilotProductivitySkus = @("Microsoft_365_Copilot","M365_Copilot")
-    $copilotBusinessSkus     = @("Microsoft_365_Copilot_Business")
+    $copilotBusinessSkus     = @("Microsoft_365_Copilot_Business","MICROSOFT_365_COPILOT_FOR_BUSINESS")
     $copilotSecuritySkus     = @("MICROSOFT_SECURITY_COPILOT")
     $copilotStudioSkus       = @("COPILOT_STUDIO")
 
@@ -4508,10 +4540,10 @@ function Get-SkuMailboxGrant {
         replacement Exchange Online plan for the mailbox the licences it proposes to hand
         back were supplying. There the boolean is not enough, because the leg LOWERS a booked
         figure -- so a determined "no mailbox" must drop it while an UNDETERMINED answer must
-        keep it. Test-SkuGrantsMailbox's $false conflates the two: 558 of the 659 spellings the
+        keep it. Test-SkuGrantsMailbox's $false conflates the two: 559 of the 660 spellings the
         catalogue names or prices read 'Unknown' here -- no ExchangeTier, no suiteIncludes row of
-        their own, no EXCHANGE partnumber prefix and not a standalone Windows spelling (557 of
-        the 658 it names; the one spelling in the wider basis is priced but unnamed. 576 lack a
+        their own, no EXCHANGE partnumber prefix and not a standalone Windows spelling (558 of
+        the 659 it names; the one spelling in the wider basis is priced but unnamed. 577 lack a
         tier and a row; the 18 of those that still resolve are the 13 EXCHANGE-prefixed
         partnumbers, which read 'Yes', and the 5 Windows spellings, which read 'No') -- and real
         mailbox-bearing products sit among them (Office 365 E2/E4,
@@ -6429,6 +6461,7 @@ Export-ModuleMember -Function @(
     'Get-ComplianceNettingAddon',
     'Get-MailboxQuotaGB',
     'Test-SkuKnown',
+    'Test-SkuIsPerServerLicense',
     'Get-PlanCapabilities',
     'Merge-UserCapabilities',
     'Initialize-SkuData',

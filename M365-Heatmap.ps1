@@ -1268,7 +1268,7 @@ $jsCopilotTrend = To-JsonString $copilotTrendJs
 # substring search): "Microsoft_365_Copilot" is a literal prefix of
 # "Microsoft_365_Copilot_Business", so a substring match would misattribute
 # Business-tier holders to the Enterprise-tier SKU.
-$copilotPriceSkus = @('Microsoft_365_Copilot', 'M365_Copilot', 'Microsoft_365_Copilot_Business')
+$copilotPriceSkus = @('Microsoft_365_Copilot', 'M365_Copilot', 'Microsoft_365_Copilot_Business', 'MICROSOFT_365_COPILOT_FOR_BUSINESS')
 $copilotPrices = @{}
 if (Test-Path "$PSScriptRoot\M365SkuPricing.csv") {
     foreach ($priceRow in Import-Csv "$PSScriptRoot\M365SkuPricing.csv") {
@@ -2495,7 +2495,7 @@ function renderSkuInventory() {
     + '<thead><tr><th style="text-align:left">License</th><th>Assigned / Total</th><th>Available</th><th>Utilization</th><th>&euro;/mo per seat</th><th>&euro;/yr assigned</th><th style="text-align:left">Status</th></tr></thead>'
     + section('', paid) + section(trialHeader, trialPriced) + section(freeHeader, free)
     + '</table></div>'
-    + '<p style="font-size:11px;color:var(--text-dim);margin-top:10px">Assigned-seat annual cost at list price. Unassigned paid seats also appear in the Pool Waste tile on the Overview tab.</p>'
+    + '<p style="font-size:11px;color:var(--text-dim);margin-top:10px">Assigned-seat annual cost at list price. Unassigned paid seats also appear in the Pool Waste tile on the Overview tab -- except a licence counted per onboarded server, whose seats are not unassigned.</p>'
     + '</div>';
 }
 

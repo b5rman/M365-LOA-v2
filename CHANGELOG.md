@@ -8,6 +8,77 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
+- **The price-list warning names only prices that are really missing, and Microsoft 365 Copilot
+  Business is priced under the part number a tenant reported for it.** One run listed eight
+  licences as missing from the price list (`M365SkuPricing.csv`); one price was really missing.
+  Microsoft 365 Copilot Business was already priced (EUR 19.11/month), but under a different part
+  number from the one the tenant reported, `MICROSOFT_365_COPILOT_FOR_BUSINESS`. That part number
+  now carries the same price, name and Business-plan prerequisite, so these seats count toward
+  spend, an unassigned seat counts as unassigned-licence waste, the Copilot card names the product,
+  the dashboard's Copilot investment includes it, and a duplicate-licence card on the same seat is
+  no longer held at Review for an unknown licence. Three of the eight are free and now read EUR
+  0.00: the Dynamics 365 Marketing user licence (Customer Insights - Journeys, formerly Marketing,
+  is licensed by capacity and its user licence costs nothing), Dynamics 365 Business Central for
+  IWs, and Power Apps and Logic Flows; a list price on the two free sign-ups would have counted
+  their 10,000 unused seats as waste. The warning no longer lists those three, or a tenant-level
+  licence, whose price no figure uses. A EUR 0.00 row on its own is not read as an answer:
+  some rows are placeholders for a paid product that has no figure yet (the Microsoft Entra Suite
+  add-on for Entra ID P2, Communications Credits), and those stay on the warning. Paid Dynamics 365 apps
+  (Sales, Business Central, the older CRM licences) now appear on their own "Not assessed" line
+  instead of as missing prices: the assessment collects no Dynamics 365 usage, so they stay out of
+  spend and savings -- a price would let a finding based on Microsoft 365 activity alone count the
+  licence of someone who works only in Dynamics 365 as removable. When the price list cannot be
+  read, every paid licence stays on the warning, Dynamics 365 included. Marking the three licences
+  free also moves figures where one sits beside an identity-only suite (Enterprise Mobility +
+  Security, Entra ID): a guest's remaining licences are then all removable, so the guest finding no
+  longer holds back the price of a replacement mailbox plan, and the no-activity finding stands down
+  because only identity licences are left; no account books more than its licences cost. Gated on
+  8,260 tests across 50 files (0 failed, 2 skipped -- the opt-in Word refresh path
+  (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
+
+- **Four report details now say what the data shows.** Disabled accounts are split into
+  paid and free-licence-only by the licences each one actually holds; the split was fixed at "all
+  paid", so a tenant whose disabled accounts held only free licences read "licence cost is wasted"
+  for every one of them. An account counts as free-licence-only when every licence it holds is
+  priced at EUR 0.00; a licence with no price counts as paid. Microsoft Defender for Endpoint
+  Server leaves the unassigned-licence waste: it is licensed per onboarded server, and onboarded
+  servers do not count as assigned seats, so its "unassigned" seats are no evidence of waste. The
+  summary lists it on its own line, to compare with the onboarded-server count in Microsoft
+  Defender. It no longer appears in the executive summary's list of unassigned licences, the
+  dashboard's licence inventory notes the exception, and the remediation plan no longer
+  proposes reducing it. The unassigned-licence waste and the estimated optimization potential
+  drop by its price for those seats wherever a tenant holds it. Amounts in the executive summary
+  always carry two decimals (229.20, never 229.2). An
+  account with no licence now reads "No Findings - no license assigned." -- or "sign-in blocked
+  and no license assigned." -- instead of "active user with matching license profile". Gated on
+  8,247 tests across 50 files (0 failed, 2 skipped -- the opt-in Word refresh path
+  (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
+
+- **Exchange Online (Plan 2) beside Business Premium gets its real reason, and the Business
+  Premium (no Teams) licences are recognised as including archiving.** A user holding Microsoft
+  365 Business Premium and a standalone Exchange Online (Plan 2) was told the Plan 2 is "fully
+  covered by" Business Premium. Business Premium does not include Plan 2: what covers it is
+  Business Premium's own mailbox -- 100 GB since July 2026, 50 GB plus a 50 GB addition in
+  Microsoft's plan comparison for small and medium businesses -- and its Exchange Online
+  Archiving. The duplicate finding now says so, and the check states that reason as its rule: a
+  suite covers Exchange Online (Plan 2) only when it gives the account a mailbox at least as
+  large as Plan 2's 100 GB plus archiving; archiving alone, or a 50 GB mailbox, does not. Where
+  every Exchange plan on the account is switched on, the saving is unchanged. Two cases now book
+  nothing: when the suite's own Exchange plan is switched off for the user, the standalone Plan 2
+  is the mailbox they actually use, so it is no longer put forward; and when an archive plan is
+  switched off, Plan 2 is no longer called "likely redundant" beside a suite with a 50 GB mailbox
+  or no archiving. Beside Business Premium the card and its saving stay. The Business Premium (no
+  Teams) licences were missing Exchange
+  Online Archiving, which Microsoft's service plan reference lists for them; they now read like
+  Business Premium, so a standalone Exchange Online (Plan 2) or an archiving add-on beside one is
+  flagged as a duplicate, and their archive reads as the expandable one -- so the warning that a
+  50 GB archive is filling up no longer appears on them. A disabled account holding one now gets
+  Business Premium's inactive-mailbox option at the same confidence, and on a room under
+  litigation hold it now counts as the licence that supports the hold, as Business Premium
+  does; no figure changes. Gated on 8,239 tests across 50
+  files (0 failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the
+  symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
+
 - **A dormant admin whose only activity is received mail is now assessed as a dormant admin.**
   The general dormant card books nothing for an administrator, because the dormant-admin card is
   the one that carries the money -- but that card treated received mail as activity. An admin who
