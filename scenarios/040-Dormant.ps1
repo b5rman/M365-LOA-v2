@@ -526,6 +526,10 @@
             # never claims (Savings is already 0 for admins). Tier 2 keeps the rec out of that
             # override so the money column matches the card (admins book 0 here). Non-admin is
             # unchanged: Tier 1, Savings = AnnualCost (a genuine full-removal reclaim).
+            # Since 2026-10-01 DORMANT_ADMIN takes every such admin (received mail included), so
+            # the admin leg here is left only where a recent non-interactive sign-in shows the
+            # account still refreshing tokens -- where the automation review books nothing either --
+            # and for a Directory Synchronization Accounts holder that receives mail.
             $baseRec.Tier       = if ($ctx.IsAdmin) { 2 } else { 1 }
             # Tier-1 stamping convention -- and the `-gt 0` gate does the admin split for
             # free here: Savings is already 0 for an admin (the ternary above), so only the
@@ -558,12 +562,15 @@
         # union of the workload counters AND the human-Teams signal, so it closes the gap
         # without weakening any existing gate. The SHARED_MBX_CANDIDATE branch further down
         # already carries this same term in $sharedMbxShape -- these three were the omission.
+        # (2026-10-01: DORMANT_ADMIN now gates on -not $hasInteractiveActivity alone -- see its
+        # branch. The two AUTOMATION_ACCOUNT branches keep this combined flag.)
         $noHumanInteraction = (-not $ctx.HasAnyActivity) -and (-not $hasInteractiveActivity)
 
         # Workload-history evidence for the three sub-tag branches below (AUTOMATION_ACCOUNT
-        # non-admin/pattern variants, DORMANT_ADMIN) -- all three fire only when
+        # non-admin/pattern variants, DORMANT_ADMIN) -- the first two fire only when
         # $noHumanInteraction (BF-005: zero measured Email/Teams/OneDrive/SharePoint/app-usage
-        # in the report window AND no organized-meeting/call/private-chat human signal),
+        # in the report window AND no organized-meeting/call/private-chat human signal), and
+        # DORMANT_ADMIN on the same evidence except that received mail is allowed,
         # which is real evidence but invisible on the card: the reviewer has
         # no way to tell "this account has never once shown a human workload signal" (a
         # genuine automation/service account fingerprint) apart from "this is a real user who
@@ -654,7 +661,19 @@
             # Tier-1 stamping convention -- whole AnnualCost, so the whole PAID stack.
             if ($rec2.Savings -gt 0) { $rec2.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
             $results.Add($rec2)
-        } elseif (-not $hasSubTag -and $ctx.IsAdmin -and $noHumanInteraction -and -not $ctx.HasRecentNonInteractive) {
+        # The admin's money path. It gates on -not $hasInteractiveActivity -- the base card's own
+        # predicate, which treats RECEIVED mail as no use (:66-71) -- and NOT on
+        # $noHumanInteraction, whose HasAnyActivity half counts received mail (EmailTotal = Send
+        # + Receive). With $noHumanInteraction an admin receiving mail and nothing else matched
+        # no branch: the base card booked 0 on the premise that this one carries the money, so
+        # the seat booked nothing and the summary counted no dormant admin (2026-10-01; a
+        # hand-off must never be wider than its receiver). The two AUTOMATION_ACCOUNT branches
+        # above keep $noHumanInteraction: theirs is a "no workload signal at all" fingerprint.
+        # A Directory Synchronization Accounts holder stays off this card: its place is the
+        # service-account path above (BF-103), which received mail closes, so it keeps the
+        # base card as before rather than advice to remove a sync role.
+        } elseif (-not $hasSubTag -and $ctx.IsAdmin -and -not $hasInteractiveActivity -and -not $ctx.HasRecentNonInteractive -and
+                  -not ($ctx.AdminRoles -match 'Directory Synchronization Accounts')) {
             $hasSubTag = $true
             $adminDisplay = if ($ctx.AdminRolesDisplay) { " ($($ctx.AdminRolesDisplay))" } else { "" }
             # RC6 ord 19: DaysSinceSignIn is INTERACTIVE-only, and HasRecentNonInteractive is
@@ -670,10 +689,18 @@
             # 256-ExoOnlyDowngrade's $annualCostNote/$suitePriceLabel -gt-0 gate); the
             # access-control-review advice is true either way and stays in both branches.
             $admSpendClause = if ($ctx.AnnualCost -gt 0) { " This represents both unused license spend ($([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr) and an opportunity to tighten access controls." } else { " This is an opportunity to tighten access controls." }
+            # Mail still arriving is the one thing to rule out first: an admin mailbox is a common
+            # alert address. Same sentence count either way; an account with no mail keeps the
+            # original sentence byte for byte.
+            $admActionClause = if ([int]$ctx.EmailReceive -gt 0) {
+                " Mail still arrives at this mailbox, so first confirm it is not an alert or notification address, then consider removing the admin role or reassigning the license."
+            } else {
+                " Consider removing the admin role or reassigning the license."
+            }
             $rec2 = [Recommendation]::new()
             $rec2.Tag        = 'DORMANT_ADMIN'
             $rec2.Category   = 'Dormant Admin Review'
-            $rec2.Text       = "Admin account$adminDisplay has not signed in interactively for $daysSinceSignIn days.$adminNiNote$admSpendClause Consider removing the admin role or reassigning the license.$workloadHistoryNote$($hold.Suffix)$dataBackupNote"
+            $rec2.Text       = "Admin account$adminDisplay has not signed in interactively for $daysSinceSignIn days.$adminNiNote$admSpendClause$admActionClause$workloadHistoryNote$($hold.Suffix)$dataBackupNote"
             $rec2.Savings    = $ctx.AnnualCost
             $rec2.Confidence = if ($hold.Demote) { 'Review' } else { 'High' }
             $rec2.Tier       = 1

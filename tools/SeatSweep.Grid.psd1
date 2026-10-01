@@ -13,8 +13,8 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 43,260 seats
-# (103 shapes x 105 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the three
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 45,360 seats
+# (108 shapes x 105 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the three
 # nonGuestSharedMbx* shapes, six add-on stacks, two unpriced-suite stacks, the priced Teams
 # Phone twin and the mixed priced/unpriced premium stack; 2026-09-07 added the two
 # P2-bundling-suite + standalone P2 + Governance stacks, the seven guest MAILBOX-FACT
@@ -42,7 +42,9 @@
 # adds the failed archive-size read with stale negative presence flags so the Kiosk target's
 # fail-closed arm is reachable; its cross-premises twin keeps recipient-only archive evidence
 # on the archive-safe Frontline path (103 shapes x 105 stacks x 2 families x 2 PstnData states).
-# Nothing here is read by
+# 2026-10-01 added the first ADMIN seats: five dormant member shapes (received-only mail, a
+# recent non-interactive sign-in, the Directory Synchronization Accounts role, and the two
+# controls) for 040-Dormant's DORMANT_ADMIN hand-off -- 108 shapes. Nothing here is read by
 # the audit itself.
 #
 # A TRAIT KEY THE SWEPT TREE'S CLASS DOES NOT DECLARE IS SKIPPED THERE, not fatal: the
@@ -179,6 +181,14 @@
         room      = @{ IsRoomOrEquipment = $true; MailboxType = 'RoomMailbox'; LastSignIn = ''; DaysSinceSignIn = '' }
         dropP1    = @{ _DropTokens = @('AAD_PREMIUM', 'AAD_PREMIUM_P2') }
         dropMdo   = @{ _DropTokens = @('ATP_ENTERPRISE') }
+        # 2026-10-01, the dormant-admin hand-off (040-Dormant): the grid had no admin seat at
+        # all. An admin, mail that is only RECEIVED (below 040's 100-mail conversion bar), a
+        # recent non-interactive sign-in, and the Directory Synchronization Accounts role --
+        # the four facts that decide between DORMANT_ADMIN and the admin base card.
+        admin       = @{ IsAdmin = $true; AdminRoles = 'Global Administrator'; AdminRolesDisplay = 'Global Administrator' }
+        receiveOnly = @{ EmailReceive = 30; EmailTotal = 30; HasAnyActivity = $true }
+        recentNi    = @{ HasRecentNonInteractive = $true; DaysSinceNonInteractive = 2; LastNonInteractiveSignIn = '2025-08-01' }
+        dirSyncRole = @{ IsAdmin = $true; AdminRoles = 'Directory Synchronization Accounts'; AdminRolesDisplay = 'Directory Synchronization Accounts' }
     }
 
     # -- shapes: an ordered list of traits each (the worker sorts shape names for a stable seat
@@ -287,6 +297,11 @@
         nonGuestEmailOnly  = @('emailOnly')
         nonGuestMac        = @('active', 'mac')
         nonGuestDormant    = @('dormant')
+        nonGuestDormantRecv          = @('dormant', 'receiveOnly')
+        nonGuestDormantAdmin         = @('dormant', 'admin')
+        nonGuestDormantAdminRecv     = @('dormant', 'admin', 'receiveOnly')
+        nonGuestDormantAdminRecvNi   = @('dormant', 'admin', 'receiveOnly', 'recentNi')
+        nonGuestDormantDirSyncRecv   = @('dormant', 'dirSyncRole', 'receiveOnly')
         disabledArchiveMeasured = @('disabled', 'archiveMeasured')
         neverArchiveMeasured    = @('never', 'archiveMeasured')
         dormantArchiveMeasured  = @('dormant', 'archiveMeasured')
