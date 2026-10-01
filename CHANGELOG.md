@@ -6,6 +6,29 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
+### Unreleased
+
+- **The price-list warning names only prices that are really missing, and Microsoft 365 Copilot
+  Business is priced under the part number a tenant reported for it.** One run listed eight paid
+  licences as missing from the price list (`M365SkuPricing.csv`); one price was really missing.
+  Microsoft 365 Copilot Business was already priced (EUR 19.11/month), but under a different part
+  number from the one the tenant reported, `MICROSOFT_365_COPILOT_FOR_BUSINESS`. That part number
+  now carries the same price, name and Business-plan prerequisite, so these seats count toward
+  spend, an unassigned seat counts as unassigned-licence waste, the Copilot card names the product,
+  the dashboard's Copilot investment includes it, and a duplicate-licence card on the same seat is
+  no longer held at Review for an unknown licence. Three of the eight are free and now read EUR
+  0.00: the Dynamics 365 Marketing user licence (Customer Insights - Journeys, formerly Marketing,
+  is licensed by capacity and its user licence costs nothing), Dynamics 365 Business Central for
+  IWs, and Power Apps and Logic Flows; a list price on the two free sign-ups would have counted
+  their 10,000 unused seats as waste. The warning no longer lists a licence the price list marks
+  free (EUR 0.00), or a tenant-level licence, whose price no figure uses. Paid Dynamics 365 apps
+  (Sales, Business Central) now appear on their own "Not assessed" line instead of as missing
+  prices: the assessment collects no Dynamics 365 usage, so they stay out of spend and savings -- a
+  price would let a finding based on Microsoft 365 activity alone count the licence of someone who
+  works only in Dynamics 365 as removable. Gated on 8,248 tests across 50 files (0 failed, 2
+  skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the symbolic-link probe this host
+  cannot grant) on PowerShell 7.6.4.
+
 ### v0.9.228 -- The setup script says when it did not finish, keeps a log of the run, and treats an unanswered prompt as No
 
 - **A setup prompt nobody answers now counts as No.** Each Y/N prompt in the customer setup script

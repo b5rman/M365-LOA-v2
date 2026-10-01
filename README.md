@@ -491,6 +491,18 @@ CHANGELOG.md                             # Full version history (newest first)
 Current: **v0.9.228** -- latest change below; the full history (233 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
+### Unreleased
+
+- The price-list warning names only prices that are really missing. Microsoft 365 Copilot
+  Business is now priced (EUR 19.11/month), named and held to its Business-plan prerequisite
+  under the part number a tenant reported for it, `MICROSOFT_365_COPILOT_FOR_BUSINESS`, so its
+  seats count toward spend and the dashboard's Copilot investment. Three free licences (the
+  Dynamics 365 Marketing user licence, Business Central for IWs, Power Apps and Logic Flows) read
+  EUR 0.00, a free or tenant-level licence is no longer listed, and paid Dynamics 365 apps appear
+  on a separate "Not assessed" line: the assessment collects no Dynamics 365 usage, so they stay
+  out of spend and savings. Gated on 8,248 tests across 50 files (0 failed, 2 skipped) on
+  PowerShell 7.6.4.
+
 ### v0.9.228 -- The setup script says when it did not finish, keeps a log of the run, and treats an unanswered prompt as No
 
 - A setup prompt nobody answers now counts as No. With no input to read, "Do you want to

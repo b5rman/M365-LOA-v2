@@ -1268,7 +1268,7 @@ $jsCopilotTrend = To-JsonString $copilotTrendJs
 # substring search): "Microsoft_365_Copilot" is a literal prefix of
 # "Microsoft_365_Copilot_Business", so a substring match would misattribute
 # Business-tier holders to the Enterprise-tier SKU.
-$copilotPriceSkus = @('Microsoft_365_Copilot', 'M365_Copilot', 'Microsoft_365_Copilot_Business')
+$copilotPriceSkus = @('Microsoft_365_Copilot', 'M365_Copilot', 'Microsoft_365_Copilot_Business', 'MICROSOFT_365_COPILOT_FOR_BUSINESS')
 $copilotPrices = @{}
 if (Test-Path "$PSScriptRoot\M365SkuPricing.csv") {
     foreach ($priceRow in Import-Csv "$PSScriptRoot\M365SkuPricing.csv") {

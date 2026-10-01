@@ -2492,7 +2492,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
     }
 
     It 'Fires DEVICE_ACCOUNT (not DORMANT) for device-only SKU footprint' {
-        # Repro: PROTECTION UNIT control-room kiosk accounts fired DORMANT + savings.
+        # Repro: a reference tenant's control-room kiosk accounts fired DORMANT + savings.
         # Expected: DEVICE_ACCOUNT (from 028), savings=0, Confidence=Review.
         # 040-Dormant must NOT fire DORMANT or AUTOMATION_ACCOUNT for kiosks.
         $ctx = New-BaseUserContext
@@ -12250,7 +12250,7 @@ Describe 'Scenario evaluation -- 227-IntuneEnrollmentGap' {
     }
 
     It 'Does not fire when user has INTUNE_A_D (device license) and an enrolled device' {
-        # Repro: PROTECTION UNIT kiosk accounts with INTUNE_A_D were misflagged as
+        # Repro: a reference tenant's kiosk accounts with INTUNE_A_D were misflagged as
         # enrollment gap. The device IS licensed via the per-device license.
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('INTUNE_A_D','MDATP_XPLAT')
@@ -46082,6 +46082,37 @@ Describe 'BF-127/128/129 -- 100: unpriced picks render Review/0, Copilot Busines
             @($results | Where-Object { $_.Tag -eq 'COPILOT_PREREQUISITE' }) | Should -BeNullOrEmpty
         }
     }
+
+    # 2026-10-01: a tenant reported Copilot Business as MICROSOFT_365_COPILOT_FOR_BUSINESS. The
+    # catalogue knew only Microsoft_365_Copilot_Business, so 100 read the seat through its generic
+    # 'COPILOT' residual: unpriced (the Review/0 card) and judged on the broad prerequisite list.
+    Context '2026-10-01 -- the tenant spelling MICROSOFT_365_COPILOT_FOR_BUSINESS is Copilot Business' {
+        It 'is listed, named and priced exactly like Microsoft_365_Copilot_Business' {
+            @($script:cpTenant.SkuData.CopilotBusinessSkus) | Should -Contain 'MICROSOFT_365_COPILOT_FOR_BUSINESS'
+            (Resolve-SkuFriendlyName 'MICROSOFT_365_COPILOT_FOR_BUSINESS') | Should -Be (Resolve-SkuFriendlyName 'Microsoft_365_Copilot_Business')
+            (Get-SkuMonthlyPrice 'MICROSOFT_365_COPILOT_FOR_BUSINESS') | Should -BeGreaterThan 0
+            (Get-SkuMonthlyPrice 'MICROSOFT_365_COPILOT_FOR_BUSINESS') | Should -Be (Get-SkuMonthlyPrice 'Microsoft_365_Copilot_Business')
+        }
+        It 'an idle holder on Business Basic gets the same priced reclaim card as the older spelling, never the unpriced Review/0 card' {
+            $old = @(Invoke-Scenarios -Scenarios @($script:cp100) -Context (New-Cp100IdleCtx -SkuList @('O365_BUSINESS_ESSENTIALS', 'Microsoft_365_Copilot_Business')) -TenantContext $script:cpTenant |
+                Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' })[0]
+            $new = @(Invoke-Scenarios -Scenarios @($script:cp100) -Context (New-Cp100IdleCtx -SkuList @('O365_BUSINESS_ESSENTIALS', 'MICROSOFT_365_COPILOT_FOR_BUSINESS')) -TenantContext $script:cpTenant |
+                Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' })[0]
+            $old | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the older spelling reaches the reclaim branch'
+            $new | Should -Not -BeNullOrEmpty
+            $new.Savings    | Should -BeGreaterThan 0
+            $new.Savings    | Should -Be $old.Savings
+            $new.Confidence | Should -Be $old.Confidence
+            $new.Text       | Should -Be $old.Text
+        }
+        It 'on an Enterprise E3 base it trips COPILOT_PREREQUISITE -- the Business-base rule applies to it' {
+            $ctx = New-Cp100IdleCtx -SkuList @('SPE_E3', 'MICROSOFT_365_COPILOT_FOR_BUSINESS')
+            $results = @(Invoke-Scenarios -Scenarios @($script:cp100) -Context $ctx -TenantContext $script:cpTenant)
+            $rec = @($results | Where-Object { $_.Tag -eq 'COPILOT_PREREQUISITE' })[0]
+            $rec | Should -Not -BeNullOrEmpty -Because 'E3 is not on the Copilot Business prerequisite list'
+            $rec.Text | Should -Match 'Business Basic, Business Standard, Business Premium or Microsoft 365 Apps for Business'
+        }
+    }
 }
 
 Describe 'cubic PR #167 r2 (follow-up) -- 050 precautionary MDO entitlement gate reads held-OR-canonical' {
@@ -76267,7 +76298,7 @@ Describe '125 prices a replacement mailbox plan only when the replaced licences 
         #
         # THE PREDICATE IS Get-SkuMailboxGrant SINCE THE ROUND-5 REVIEW, not Test-SkuKnown.
         # That probe answered "has the catalogue ever heard of this spelling", which is true
-        # of all 659 of them -- including ~35 that really do bundle a mailbox without saying
+        # of all 660 of them -- including ~35 that really do bundle a mailbox without saying
         # so, whose legs it therefore dropped. Both assertions below are on the predicate the
         # code now reads, and the pair is what makes it discriminating.
         (Get-SkuMailboxGrant -Sku $script:g255Synth -SkuData $script:minimalSkuData) | Should -BeExactly 'Unknown' `
@@ -76363,8 +76394,8 @@ Describe '125 prices a replacement mailbox plan only when the replaced licences 
 Describe '125 round-5 review -- an undetermined licence keeps its replacement plan, and a claimed seat keeps its finding' {
     <#
     Round 4 gated the Exchange leg on Test-SkuKnown, so the escape only fired for spellings
-    the catalogue has never seen -- and 558 of the 659 spellings it names or prices (557 of
-    the 658 it names) read 'Unknown' from Get-SkuMailboxGrant, having no ExchangeTier, no
+    the catalogue has never seen -- and 559 of the 660 spellings it names or prices (558 of
+    the 659 it names) read 'Unknown' from Get-SkuMailboxGrant, having no ExchangeTier, no
     bundle row of their own, no EXCHANGE partnumber prefix and no standalone-Windows
     spelling, several of them real mailbox-bearing products. Those lost
     the leg and the figure rose on an ABSENCE of evidence. Round 4 also gated the Tier-1
@@ -77314,18 +77345,20 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
                 -Because 'the account HOLDS that capability, so 110 raises no gap for it and states no cost'
         }
 
-        It 'THE CENSUS this file reasons with, on both bases (658 named / 659 named-or-priced)' {
+        It 'THE CENSUS this file reasons with, on both bases (659 named / 660 named-or-priced)' {
             # R6-4. The two review passes counted different populations and both were right;
-            # the basis travels with the number wherever it appears.
+            # the basis travels with the number wherever it appears. 2026-10-01: +1 on both bases
+            # and +1 Unknown -- MICROSOFT_365_COPILOT_FOR_BUSINESS, named and priced, reads Unknown
+            # exactly like Microsoft_365_Copilot_Business.
             $named = @(($script:minimalSkuData.FriendlyNames.Keys)) | Sort-Object -Unique
             $union = @(@($script:minimalSkuData.FriendlyNames.Keys) + @($script:minimalSkuData.MonthlyPrices.Keys)) | Sort-Object -Unique
-            $named.Count | Should -Be 658
-            $union.Count | Should -Be 659
+            $named.Count | Should -Be 659
+            $union.Count | Should -Be 660
             $c = @{ Yes = 0; No = 0; Unknown = 0 }
             foreach ($s in $union) { $c[(Get-SkuMailboxGrant -Sku $s -SkuData $script:minimalSkuData)]++ }
             $c['Yes'] | Should -Be 70
             $c['No'] | Should -Be 31
-            $c['Unknown'] | Should -Be 558
+            $c['Unknown'] | Should -Be 559
         }
     }
 
@@ -77392,7 +77425,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
         }
 
         It 'R7-1: the Conditional Access half has a live spelling too -- Teams Rooms Pro, priced, profileless, and carrying Entra ID P1 in its row' {
-            # The CA twin, measured rather than synthesised: of the 659 spellings the catalogue
+            # The CA twin, measured rather than synthesised: of the 660 spellings the catalogue
             # names or prices, exactly two carry AAD_PREMIUM in a bundle row while having no
             # capability profile, and only this one is priced. Without the token term the seat
             # reads "nothing here supplies Entra ID P1", takes the whole-account arm and books

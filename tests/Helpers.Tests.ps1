@@ -852,7 +852,7 @@ Describe 'ConvertTo-CsvSafeValue (CSV formula injection)' {
         ConvertTo-CsvSafeValue "`tcmd" | Should -Be "'`tcmd"
     }
     It 'Leaves ordinary text and empty/null untouched' {
-        ConvertTo-CsvSafeValue 'PROTECTION UNIT' | Should -Be 'PROTECTION UNIT'
+        ConvertTo-CsvSafeValue 'CONTOSO UNIT' | Should -Be 'CONTOSO UNIT'
         ConvertTo-CsvSafeValue 'john.doe@contoso.com' | Should -Be 'john.doe@contoso.com'
         ConvertTo-CsvSafeValue '' | Should -Be ''
     }
@@ -2038,9 +2038,9 @@ Describe 'Get-SkuMailboxGrant (round-5 review -- the three-state twin the guest 
     fails toward $true for exactly that reason. 125-GuestReview asks the opposite one -- "would
     removing THESE licences leave the mailbox unlicensed" -- where the answer LOWERS a booked
     figure, so an undetermined spelling must keep the replacement leg. The boolean cannot carry
-    that: 558 of the 659 spellings the catalogue names or prices read 'Unknown' here -- no
+    that: 559 of the 660 spellings the catalogue names or prices read 'Unknown' here -- no
     ExchangeTier, no bundle row of their own, no EXCHANGE partnumber prefix and not a standalone
-    Windows spelling (557 of the 658 it names -- the extra spelling is priced but unnamed; 576
+    Windows spelling (558 of the 659 it names -- the extra spelling is priced but unnamed; 577
     lack a tier and a row, and the 18 of those that still resolve are the 13 EXCHANGE-prefixed
     partnumbers and the 5 Windows spellings), and real mailbox-bearing products sit among them,
     so its $false conflates a determined "no mailbox" with "the catalogue does not say". Every
@@ -2865,6 +2865,41 @@ Describe 'Get-CopilotCoHeldNote (task C8, twin of Get-StandaloneEntraP1Note; fix
             $n = Get-CopilotCoHeldNote -SkuList @('SPE_E3', 'Microsoft_365_Copilot') -TargetName 'Office 365 E1'
             $n | Should -Not -Be ''
             $n | Should -Match 'remains supported on Office 365 E1'
+        }
+
+        It 'Renders for the tenant spelling MICROSOFT_365_COPILOT_FOR_BUSINESS on a Business-family target, word for word like Microsoft_365_Copilot_Business (2026-10-01)' {
+            $old = Get-CopilotCoHeldNote -SkuList @('SPB', 'Microsoft_365_Copilot_Business') -TargetSku 'O365_BUSINESS_ESSENTIALS' -TargetName 'Business Basic' -SkuData $script:cpSkuData
+            $new = Get-CopilotCoHeldNote -SkuList @('SPB', 'MICROSOFT_365_COPILOT_FOR_BUSINESS') -TargetSku 'O365_BUSINESS_ESSENTIALS' -TargetName 'Business Basic' -SkuData $script:cpSkuData
+            $old | Should -Not -Be '' -Because 'non-vacuity: the older spelling renders here'
+            $new | Should -Be $old
+        }
+
+        It 'Suppresses for the tenant spelling off the Business family, like the older spelling -- it is the Business edition, not the full one' {
+            # Guards the classification: on the FULL-edition list this spelling would render
+            # here (Office 365 E1 is on the full edition's broad list) and claim an entitlement
+            # the Business edition does not have.
+            $n = Get-CopilotCoHeldNote -SkuList @('SPE_E3', 'MICROSOFT_365_COPILOT_FOR_BUSINESS') -TargetSku 'STANDARDPACK' -TargetName 'Office 365 E1' -SkuData $script:cpSkuData
+            $n | Should -Be ''
+        }
+
+        It 'The fallback Business list (no -SkuData) names every spelling Initialize-SkuData puts on CopilotBusinessSkus' {
+            $tokens = $null; $errs = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\modules\Helpers.psm1", [ref]$tokens, [ref]$errs)
+            $errs.Count | Should -Be 0 -Because 'an AST pin on a file that does not parse proves nothing'
+            $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-CopilotCoHeldNote' }, $true)
+            $fn | Should -Not -BeNullOrEmpty
+            $assign = $fn.Body.Find({
+                param($n)
+                $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+                $n.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
+                (($n.Left.VariablePath.UserPath -replace '^(?i:script|global|local|private|variable):', '') -eq 'cpBizSourceSkus')
+            }, $true)
+            $assign | Should -Not -BeNullOrEmpty
+            $ifAst = $assign.Right.Find({ param($n) $n -is [System.Management.Automation.Language.IfStatementAst] }, $true)
+            $ifAst.ElseClause | Should -Not -BeNullOrEmpty
+            $fallback = @($ifAst.ElseClause.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value })
+            $fallback.Count | Should -BeGreaterThan 1
+            (@($fallback | Sort-Object) -join ',') | Should -Be ((@($script:cpSkuData.CopilotBusinessSkus) | Sort-Object) -join ',')
         }
     }
 
@@ -7386,6 +7421,12 @@ Describe 'Wave 3 / BF-076 -- SPE_E3_RPA1 is not a Copilot add-on in the shared S
         # Without this, the assertion above would also pass if the whole list were emptied.
         @($script:w3SkuData.CopilotProductivitySkus) | Should -Contain 'Microsoft_365_Copilot'
         @($script:w3SkuData.CopilotBusinessSkus)     | Should -Contain 'Microsoft_365_Copilot_Business'
+    }
+
+    It 'The Copilot Business list carries the tenant spelling MICROSOFT_365_COPILOT_FOR_BUSINESS beside Microsoft_365_Copilot_Business, and only that list (2026-10-01)' {
+        @($script:w3SkuData.CopilotBusinessSkus)     | Should -Contain 'MICROSOFT_365_COPILOT_FOR_BUSINESS'
+        @($script:w3SkuData.CopilotBusinessSkus)     | Should -Contain 'Microsoft_365_Copilot_Business'
+        @($script:w3SkuData.CopilotProductivitySkus) | Should -Not -Contain 'MICROSOFT_365_COPILOT_FOR_BUSINESS' -Because 'the Business edition is held to the Business-base rule, not the broad prerequisite list'
     }
 
     It 'SPE_E3_RPA1 is still absent from CopilotQualifyingSkus -- the two facts must agree' {
