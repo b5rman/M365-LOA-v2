@@ -572,10 +572,13 @@ function Build-ExecutiveSummary {
     # Unassigned licenses -- paid, enabled, per-user SKUs only. Mirrors the Pool-Waste
     # filter so the Tier 1 list does not surface free/trial/tenant-capacity SKUs as
     # "waste" (e.g. Microsoft Stream 1,000,000/1,000,000, Fabric (Free), Power Automate
-    # Free, 10k-seat developer/trial SKUs) -- those carry no list price and are noise.
+    # Free, 10k-seat developer/trial SKUs) -- those carry no list price and are noise. A
+    # licence counted per onboarded server is skipped too, as in the pool
+    # (Test-SkuIsPerServerLicense): its "unassigned" seats are not unassigned.
     foreach ($uLic in ($SubscribedSkus | Sort-Object SkuPartNumber)) {
         if ($uLic.CapabilityStatus -ne 'Enabled') { continue }
         if ($uLic.AppliesTo -eq 'Company') { continue }
+        if (Test-SkuIsPerServerLicense -Sku $uLic.SkuPartNumber) { continue }
         if ((Get-SkuMonthlyPrice $uLic.SkuPartNumber) -le 0) { continue }
         $total = $uLic.PrepaidUnits.Enabled + $uLic.PrepaidUnits.Warning
         $unassigned = $total - $uLic.ConsumedUnits
@@ -1604,6 +1607,10 @@ function Export-OptimizationSummaryText {
             if (-not $sku) { continue }
             $total = $sku.PrepaidUnits.Enabled + $sku.PrepaidUnits.Warning
             $consumed = $sku.ConsumedUnits
+            # Above the per-server branch, so the server line lists the same population the
+            # pool would have counted it in: an Enabled, per-user subscription.
+            if ($sku.CapabilityStatus -ne 'Enabled') { continue }
+            if ($sku.AppliesTo -eq 'Company') { continue }
             if (Test-SkuIsPerServerLicense -Sku $sku.SkuPartNumber) {
                 if ($total -gt 0) {
                     $serverLicenseSkus.Add([PSCustomObject]@{ FriendlyName = Resolve-SkuFriendlyName $sku.SkuPartNumber; Total = $total })
@@ -1612,8 +1619,6 @@ function Export-OptimizationSummaryText {
             }
             $unassigned = $total - $consumed
             if ($unassigned -le 0) { continue }
-            if ($sku.CapabilityStatus -ne 'Enabled') { continue }
-            if ($sku.AppliesTo -eq 'Company') { continue }
             $price = Get-SkuMonthlyPrice $sku.SkuPartNumber
             if ($price -le 0) { continue }
             $annualWaste = [math]::Round($price * 12 * $unassigned, 2)

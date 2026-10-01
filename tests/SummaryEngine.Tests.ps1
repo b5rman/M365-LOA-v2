@@ -4433,6 +4433,15 @@ Describe 'Disabled accounts -- the paid / free-SKU-only split is counted, not ha
         $t | Should -Match 'Disabled accounts \(free SKU\) : 2 '
     }
 
+    It 'a disabled account with no licence in its cell counts as paid, never as free-only' {
+        # "Every licence it holds is free" is vacuously true of an empty cell. 010 never gives
+        # such a row the Disabled Account primary today (it returns on an unlicensed account),
+        # so this pins the guard for any other producer.
+        $row = New-MockUserRow -UPN 'empty@c.com' -Category 'Disabled Account' -Licenses '' -Tags 'DISABLED_ACCOUNT'
+        $t = Get-DaSummaryText -Rows @($row) -SkuInventoryData @{ FreeSkuSet = $script:daFree } -Ts 'DASPLIT4'
+        $t | Should -Match '\(1 paid, 0 free-SKU-only\)'
+    }
+
     It 'an unpriced licence counts as paid, never as free' {
         $t = Get-DaSummaryText -Rows @($script:daRows[3]) -SkuInventoryData @{ FreeSkuSet = $script:daFree } -Ts 'DASPLIT2'
         $t | Should -Match '\(1 paid, 0 free-SKU-only\)'
@@ -4490,6 +4499,10 @@ Describe 'Per-server licences leave the unassigned-seat pool (2026-10-01)' {
         $expected = [math]::Round((Get-SkuMonthlyPrice 'SPB') * 12 * 3, 2)
         @($summary | Where-Object { $_.Category -eq 'POOL WASTE TOTAL' })[0].'Annual Amount (EUR)' | Should -Be $expected
         @($summary | Where-Object { $_.Category -eq 'Estimated Optimization Potential' })[0].'Annual Amount (EUR)' | Should -Be $expected
+        # Every tier, not only Pool: the Tier-1 "Unassigned Licenses" list is a fourth
+        # unassigned-seat computation (round-1 review). CONTROL: the user licence keeps its row.
+        @($summary | Where-Object { "$($_.Category)" -match 'Defender for Endpoint Server' }).Count | Should -Be 0
+        @($summary | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -eq 'Unassigned Licenses: Microsoft 365 Business Premium (3/47)' }).Count | Should -Be 1
     }
 
     It 'CONTROL -- a per-user licence in the same shape (8 seats, none assigned) is still booked' {
@@ -4514,6 +4527,20 @@ Describe 'Per-server licences leave the unassigned-seat pool (2026-10-01)' {
         $lines.Count | Should -Be 2
         foreach ($l in $lines) { $l | Should -Not -Match ([regex]::Escape([string][char]0x20AC)) }
         @($lines | Where-Object { $_ -match 'SERVER LICENSES' })[0] | Should -Not -Match '(?i)unassigned'
+    }
+
+    It 'the server line lists an Enabled subscription with units only, like the pool beside it' {
+        foreach ($s in @(
+                (New-MockSubscribedSku -SkuPartNumber 'MDATP_Server' -Enabled 0 -Consumed 0)
+                (New-MockSubscribedSku -SkuPartNumber 'MDATP_Server' -Enabled 0 -Warning 8 -Consumed 0 -CapabilityStatus 'Warning')
+                (New-MockSubscribedSku -SkuPartNumber 'MDATP_Server' -Enabled 8 -Consumed 0 -CapabilityStatus 'Suspended'))) {
+            $skus = @($s, (New-MockSubscribedSku -SkuPartNumber 'SPB' -Enabled 47 -Consumed 44))
+            $summary = Build-ExecutiveSummary -UserRows $script:psRows -SkuInventoryData @{} -SubscribedSkus $skus
+            $p = Export-OptimizationSummaryText -UserRows $script:psRows -SummaryRows $summary -OutputFolder $TestDrive -Timestamp "PERSRV3$($s.CapabilityStatus)$($s.PrepaidUnits.Enabled)" -SubscribedSkus $skus
+            $t = Get-Content $p -Raw
+            $t | Should -Not -Match 'SERVER LICENSES' -Because "status $($s.CapabilityStatus), $($s.PrepaidUnits.Enabled) enabled seat(s)"
+            $t | Should -Match 'Microsoft 365 Business Premium: 3/47 unassigned' -Because 'non-vacuity: the pool block still prints'
+        }
     }
 
     It 'a tenant whose only idle seats are server licences prints no pool block, only the server line' {
