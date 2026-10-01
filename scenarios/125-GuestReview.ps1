@@ -359,11 +359,12 @@
             # protective wrapper, after which the pipeline sees the individual SKU strings.
             # ZERO-WIDTH-STRIPPED ON BOTH SIDES, like every other SKU comparison in this file (the
             # supplier census below and the prior sum further down both do it). A stamp carrying a
-            # zero-width space -- a spelling a producer read from a source that had one -- matched
-            # nothing here while the prior sum downstream matched it, so one term read the claim as
-            # absent and the other as present: the seat kept the claimed licence in its baseline AND
-            # netted the prior's figure. Pre-existing asymmetry, closed here because the increment
-            # reads both terms. The STRIPPED spelling is what gets priced and named.
+            # zero-width space -- a spelling a producer read from a source that had one -- was
+            # recognised as held here (-in is culture-aware and ignores the character) but priced at
+            # nothing (the price lookup missed the dirty spelling until 2026-10-01), while the prior
+            # sum downstream matched it and netted the prior's booked Savings (it nets a figure, it
+            # prices nothing): the seat kept the claimed licence in its baseline AND netted that figure. Pre-existing asymmetry, closed here because the increment reads
+            # both terms. The STRIPPED spelling is what gets priced and named.
             $guestSkuListClean125 = @($ctx.SkuList | ForEach-Object { ($_ -replace '[\u200B\uFEFF]', '').Trim() } | Where-Object { $_ })
             $guestAllClaimed = Get-PriorClaimedSkus -PriorResults $priorResults
             $guestClaimedSkus = @($guestAllClaimed | ForEach-Object { ($_ -replace '[\u200B\uFEFF]', '').Trim() } |
@@ -483,9 +484,9 @@
             # what raises a saving (the repo rule).
             #
             # THE UNDETERMINED CLASS IS THE REAL RESIDUAL, named rather than left for the next
-            # reader to find. 558 of the 659 spellings the catalogue names or prices read 'Unknown'
+            # reader to find. 559 of the 660 spellings the catalogue names or prices read 'Unknown'
             # from Get-SkuMailboxGrant -- no ExchangeTier, no bundle row of their own, no EXCHANGE
-            # partnumber prefix, not a standalone Windows spelling (557 of the 658 it names; the one
+            # partnumber prefix, not a standalone Windows spelling (558 of the 659 it names; the one
             # spelling in the wider basis is priced but unnamed) -- and real mailbox-bearing products
             # sit among them:
             # Office 365 E2 (STANDARDWOFFPACK) and E4 (ENTERPRISEWITHSCAL), LITEPACK,
@@ -761,8 +762,8 @@
             # Kiosk where what is left is Kiosk-tier (measured -- a Kiosk-tier suite beside an
             # unplaceable spelling prices Exchange Online Kiosk at 1.73/mo, where passing that
             # spelling through would have blocked the Kiosk answer and priced Plan 1 at 3.50),
-            # and the helper's Plan 1 status quo where the filter leaves nothing at all. 557 of
-            # the catalogue's 658 partnumbers answer 'Unknown', 128 of them priced. Whether an
+            # and the helper's Plan 1 status quo where the filter leaves nothing at all. 558 of
+            # the catalogue's 659 partnumbers answer 'Unknown', 129 of them priced. Whether an
             # unplaceable GRANT should block the Kiosk answer the way an unplaceable TIER
             # already does is an open question, filed as its own PR. The hold-unverified
             # switch is the invariant the plan names: MailboxType is EXO-sourced, so a leg on an
