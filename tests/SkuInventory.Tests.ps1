@@ -1889,3 +1889,101 @@ Describe 'Pricing coverage warning -- only real gaps are named (2026-10-01)' {
         }
     }
 }
+
+Describe 'Disabled service plans -- the plan-name map and the per-user set (2026-10-01)' {
+    # Get-LoaPlanNameToStringIdMap and Get-LoaUserDisabledPlanSet are the code
+    # Get-TenantSkuInventory runs to build UserDisabledPlansMap, extracted so the seat sweep
+    # resolves a grid seat's switched-off plans with the same code (tools/SeatSweep.Worker.ps1).
+    # Both are module-private: per-It InModuleScope.
+    It 'maps a plan name to the suiteIncludes token it reads as with _S_ folded and underscores dropped' {
+        InModuleScope SkuInventory {
+            $suites = @{ ROW = @('EXCHANGE_ARCHIVE', 'EXCHANGESTANDARD', 'MCOSTANDARD') }
+            $map = Get-LoaPlanNameToStringIdMap -ServicePlanNames @('EXCHANGE_S_ARCHIVE', 'EXCHANGE_S_STANDARD', 'MCOSTANDARD', 'ZZ_S_NOTHING', $null, '', 'EXCHANGE_S_ARCHIVE') -SuiteIncludes $suites
+            $map['EXCHANGE_S_ARCHIVE'] | Should -Be 'EXCHANGE_ARCHIVE'
+            $map['EXCHANGE_S_STANDARD'] | Should -Be 'EXCHANGESTANDARD'
+            $map.ContainsKey('MCOSTANDARD') | Should -BeFalse -Because 'a plan named like a token is the token, it needs no alias'
+            $map.ContainsKey('ZZ_S_NOTHING') | Should -BeFalse
+            $map.Count | Should -Be 2
+        }
+    }
+    It 'maps the Exchange Server archive plan to the archive token on the real catalogue' {
+        InModuleScope SkuInventory -Parameters @{ Root = (Resolve-Path "$PSScriptRoot\..").Path } {
+            param($Root)
+            $suites = (Initialize-SkuData -ScriptRoot $Root).SuiteIncludes
+            (Get-LoaPlanNameToStringIdMap -ServicePlanNames @('EXCHANGE_S_ARCHIVE') -SuiteIncludes $suites)['EXCHANGE_S_ARCHIVE'] | Should -Be 'EXCHANGE_ARCHIVE'
+        }
+    }
+    It 'adds each switched-off plan under its Microsoft name and its mapped token, from assignedLicenses as Graph returns them' {
+        InModuleScope SkuInventory {
+            $plans = @{ 'sku-ex' = @([PSCustomObject]@{ ServicePlanId = 'g-arch'; ServicePlanName = 'EXCHANGE_S_ARCHIVE' }, [PSCustomObject]@{ ServicePlanId = 'g-other'; ServicePlanName = 'OTHER_PLAN' }) }
+            $set = Get-LoaUserDisabledPlanSet -AssignedLicenses @(@{ skuId = 'sku-ex'; disabledPlans = @('g-arch') }) -SkuIdToServicePlans $plans -PlanNameToStringId @{ 'EXCHANGE_S_ARCHIVE' = 'EXCHANGE_ARCHIVE' }
+            # -is, not Should -BeOfType: a pipeline would enumerate the set into its strings.
+            ($set -is [System.Collections.Generic.HashSet[string]]) | Should -BeTrue
+            ((@($set) | Sort-Object) -join ';') | Should -BeExactly 'EXCHANGE_ARCHIVE;EXCHANGE_S_ARCHIVE'
+            $set.Contains('exchange_archive') | Should -BeTrue -Because 'the scenarios test membership case-insensitively'
+        }
+    }
+    It 'returns an empty set, never $null, when nothing is off or the licence is not one subscribedSkus lists' {
+        InModuleScope SkuInventory {
+            $plans = @{ 'sku-ex' = @([PSCustomObject]@{ ServicePlanId = 'g-arch'; ServicePlanName = 'EXCHANGE_S_ARCHIVE' }) }
+            $cases = @(
+                , @(@{ skuId = 'sku-ex'; disabledPlans = @() })
+                , @(@{ skuId = 'sku-unknown'; disabledPlans = @('g-arch') })
+                , @(@{ skuId = $null; disabledPlans = @('g-arch') })
+            )
+            foreach ($assigned in $cases) {
+                $set = Get-LoaUserDisabledPlanSet -AssignedLicenses $assigned -SkuIdToServicePlans $plans -PlanNameToStringId @{ 'EXCHANGE_S_ARCHIVE' = 'EXCHANGE_ARCHIVE' }
+                ($set -is [System.Collections.Generic.HashSet[string]]) | Should -BeTrue
+                $set.Count | Should -Be 0
+            }
+        }
+    }
+    It 'is what Get-TenantSkuInventory builds both maps with -- no copy of the normaliser is left inline' {
+        $errs = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "$PSScriptRoot\..\modules\SkuInventory.psm1").Path, [ref]$null, [ref]$errs)
+        @($errs).Count | Should -Be 0 -Because 'a file with a syntax error still yields an AST'
+        $inv = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-TenantSkuInventory' }, $true))
+        $inv.Count | Should -Be 1
+        # Each map is assigned straight from its helper, and each helper is fed the variables the
+        # function builds -- not an empty literal standing in for one.
+        $calls = @{}
+        foreach ($a in $inv[0].FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true)) {
+            if ($a.Left -isnot [System.Management.Automation.Language.VariableExpressionAst]) { continue }
+            $cmd = @($a.Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true))
+            if ($cmd.Count -eq 1) { $calls[$a.Left.VariablePath.UserPath] = $cmd[0] }
+        }
+        function Get-PinArgs($Cmd) {
+            $bound = @{}
+            $els = @($Cmd.CommandElements)
+            for ($i = 1; $i -lt $els.Count - 1; $i++) {
+                if ($els[$i] -is [System.Management.Automation.Language.CommandParameterAst] -and $els[$i + 1] -is [System.Management.Automation.Language.VariableExpressionAst]) {
+                    $bound[$els[$i].ParameterName] = $els[$i + 1].VariablePath.UserPath
+                }
+            }
+            return $bound
+        }
+        $calls['planNameToStringId'].GetCommandName() | Should -Be 'Get-LoaPlanNameToStringIdMap'
+        $mapArgs = Get-PinArgs $calls['planNameToStringId']
+        $mapArgs['ServicePlanNames'] | Should -Be 'tenantPlanNames'
+        $mapArgs['SuiteIncludes'] | Should -Be 'suiteIncludes'
+        $calls['disabledPlanSet'].GetCommandName() | Should -Be 'Get-LoaUserDisabledPlanSet'
+        $setArgs = Get-PinArgs $calls['disabledPlanSet']
+        $setArgs['AssignedLicenses'] | Should -Be 'assigned'
+        $setArgs['SkuIdToServicePlans'] | Should -Be 'skuIdToServicePlans'
+        $setArgs['PlanNameToStringId'] | Should -Be 'planNameToStringId'
+        # The plan names are every subscribed SKU's ServicePlanName.
+        $namesAssign = @($inv[0].FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.Left.VariablePath.UserPath -eq 'tenantPlanNames' }, $true))
+        $namesAssign.Count | Should -Be 1
+        $members = @($namesAssign[0].Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.MemberExpressionAst] }, $true) | ForEach-Object { $_.Member.Extent.Text })
+        $members | Should -Contain 'ServicePlans'
+        $members | Should -Contain 'ServicePlanName'
+        # Every '_S_' fold in the module lives in the helper.
+        $folds = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.BinaryExpressionAst] -and $n.Operator -eq 'Ireplace' -and $n.Right.Extent.Text -match "^'_S_'" }, $true))
+        $folds.Count | Should -Be 2 -Because 'the helper folds the plan name and the token'
+        foreach ($f in $folds) {
+            $p = $f.Parent
+            while ($p -and $p -isnot [System.Management.Automation.Language.FunctionDefinitionAst]) { $p = $p.Parent }
+            $p.Name | Should -Be 'Get-LoaPlanNameToStringIdMap'
+        }
+    }
+}
