@@ -214,10 +214,15 @@
                 # through the flat set, such a seat could be booked at High for a reason that is not
                 # true -- the archiving add-on switched off beside Office 365 E3 with E3's Exchange
                 # plan off, "included in Office 365 E3" -- and the per-licence reading books it no
-                # more (review of PR #326; recorded for the owner).
+                # more (review of PR #326; recorded for the owner). The standalone's own set holds its
+                # own spellings -- its plan names and their tokens -- so it is read against those, not
+                # against the provider's match, which can be the alias: Defender for Business with its
+                # plan off read as live through Microsoft 365 E5's Defender for Endpoint (review of
+                # PR #326, round 3).
                 $standaloneOff070 = $offOf070[$otherSku]
+                $standaloneDark070 = $standaloneOff070 -and @(@($otherSku, $canonical, $canonical2) | Where-Object { $null -ne $_ -and $standaloneOff070.Contains($_) }).Count -gt 0
                 $heldMatch070 = @(@($otherSku, $canonical, $canonical2) | Where-Object { $null -ne $_ -and $parentHeldOff070.Contains($_) }) | Select-Object -First 1
-                if ($phase070 -eq 'held' -and $null -ne $heldMatch070 -and -not ($standaloneOff070 -and $standaloneOff070.Contains($heldMatch070))) {
+                if ($phase070 -eq 'held' -and $null -ne $heldMatch070 -and -not $standaloneDark070) {
                     $plans070 = & $switchOnPlanNames070 @($heldMatch070) $parentOff070
                     $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (included in $(Resolve-SkuFriendlyName $sku), whose $(& $planPhrase070 $plans070) switched off for this user)")
                     [void]$alreadyFlagged.Add($otherSku)

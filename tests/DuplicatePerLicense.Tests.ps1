@@ -35,8 +35,9 @@ BeforeAll {
         'ENTERPRISEPACK'        = @('EXCHANGE_S_ENTERPRISE', 'SHAREPOINTENTERPRISE', 'TEAMS1')
         'Microsoft_Teams_Enterprise_New' = @('TEAMS1')
         'SPE_E3'                = @('EXCHANGE_S_ENTERPRISE')
-        'SPE_E5'                = @('EXCHANGE_S_ENTERPRISE', 'AAD_PREMIUM_P2')
+        'SPE_E5'                = @('EXCHANGE_S_ENTERPRISE', 'AAD_PREMIUM_P2', 'WINDEFATP')
         'AAD_PREMIUM_P2'        = @('AAD_PREMIUM_P2')
+        'MDE_SMB'               = @('MDE_SMB')
         'SPB'                   = @('EXCHANGE_S_STANDARD', 'EXCHANGE_S_ARCHIVE_ADDON')
         'EXCHANGEARCHIVE_ADDON' = @('EXCHANGE_S_ARCHIVE_ADDON')
         'EXCHANGESTANDARD'      = @('EXCHANGE_S_STANDARD')
@@ -257,6 +258,11 @@ Describe '070 per licence -- the held path''s edges' {
         $script:plBothOffFlat = Invoke-PlSeat -Skus @('ENTERPRISEPACK', 'EXCHANGESTANDARD') -Off @{ ENTERPRISEPACK = @('EXCHANGE_S_ENTERPRISE'); EXCHANGESTANDARD = @('EXCHANGE_S_STANDARD') } -NoLicenseMap
         $script:plBothOffArchive = Invoke-PlSeat -Skus @('ENTERPRISEPACK', 'EXCHANGEARCHIVE_ADDON') -Off @{ ENTERPRISEPACK = @('EXCHANGE_S_ENTERPRISE'); EXCHANGEARCHIVE_ADDON = @('EXCHANGE_S_ARCHIVE_ADDON') }
         $script:plBothOffArchiveFlat = Invoke-PlSeat -Skus @('ENTERPRISEPACK', 'EXCHANGEARCHIVE_ADDON') -Off @{ ENTERPRISEPACK = @('EXCHANGE_S_ENTERPRISE'); EXCHANGEARCHIVE_ADDON = @('EXCHANGE_S_ARCHIVE_ADDON') } -NoLicenseMap
+        # A standalone matched through an alias whose plan is named neither like it nor like the
+        # alias: Defender for Business (plan MDE_SMB) beside Microsoft 365 E5, whose row carries
+        # Defender for Endpoint, with E5's plan off -- the standalone's own plan off too, or live.
+        $script:plBothOffAlias = Invoke-PlSeat -Skus @('SPE_E5', 'MDE_SMB') -Off @{ SPE_E5 = @('WINDEFATP'); MDE_SMB = @('MDE_SMB') }
+        $script:plHeldAlias = Invoke-PlSeat -Skus @('SPE_E5', 'MDE_SMB') -Off @{ SPE_E5 = @('WINDEFATP') }
         # A smaller licence that provides a standalone's service live, beside a bigger suite with that
         # plan switched off (review of PR #326): covered by the bigger suite (Office 365 E3) or not
         # (Business Premium), it claims the standalone live, at High when nothing else is held.
@@ -310,6 +316,11 @@ Describe '070 per licence -- the held path''s edges' {
         $flat.Count | Should -Be 1 -Because 'CONTROL: the flat set booked the add-on'
         $flat[0].Text | Should -Match ([regex]::Escape('Exchange Online Archiving for Exchange Online (included in Office 365 E3).'))
         [decimal]$flat[0].Savings | Should -Be ([math]::Round([decimal](Get-SkuMonthlyPrice 'EXCHANGEARCHIVE_ADDON') * 12, 2))
+        # Matched through the alias, the standalone's own plan read on its own spellings (round 3).
+        @(Get-PlFlagged $script:plBothOffAlias 'MDE_SMB').Count | Should -Be 0
+        $held = @(Get-PlFlagged $script:plHeldAlias 'MDE_SMB' 'Review')
+        $held.Count | Should -Be 1 -Because 'CONTROL: Defender for Business live provides the service until E5''s plan is back on'
+        $held[0].Text | Should -Match ([regex]::Escape('Switch that plan back on before removing Microsoft Defender for Business, which provides the service until then.'))
     }
     It 'lets a licence that provides the service live claim the standalone before a bigger suite with the plan switched off' {
         $card = @(Get-PlFlagged $script:plTwo 'EXCHANGESTANDARD')
