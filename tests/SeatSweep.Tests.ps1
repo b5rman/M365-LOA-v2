@@ -897,6 +897,9 @@ Describe 'Invoke-SeatSweep.ps1 -- a switched-off plan is resolved by the swept t
                 -Shapes @('nonGuestActiveDisServerArchive') -Stacks @('EXCHANGEENTERPRISE+EXCHANGEARCHIVE') -OutputDirectory (Join-Path $TestDrive 'unlisted-out') | Out-Null
         } catch { $err = $_ }
         $err | Should -Not -BeNullOrEmpty
+        # The worker renders its errors as plain text: with colour codes in the log, a wrapped
+        # line's continuation no longer starts with the "|" gutter and the fold below misses it.
+        "$err".Contains([char]27) | Should -BeFalse -Because 'the worker writes its error log without colour codes'
         # The worker's error log wraps the message at the console width ("     | licence" on
         # the next line); fold those continuation lines back before matching the sentence.
         ("$err" -replace '\r?\n\s*\|\s?', ' ') | Should -Match "'EXCHANGE_S_ARCHIVE' is switched off on 'EXCHANGEARCHIVE', but ServicePlans does not list it on that licence"

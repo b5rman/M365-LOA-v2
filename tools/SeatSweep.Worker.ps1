@@ -38,6 +38,12 @@ param(
 # orchestrator M365-LOA-v08.ps1 sets no strict mode). Version 2 is what the review prototypes ran.
 Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
+# The orchestrator reads this worker's stderr log back into its own error message. Rendered with
+# colour codes (some hosts emit them even into a redirected log), a wrapped line's continuation
+# no longer starts with the error view's "|" gutter, so the message cannot be read back in one
+# piece -- tests/SeatSweep.Tests.ps1 matched it only where no codes were written (2026-10-02).
+# $PSStyle exists from PowerShell 7.2; this script declares 7.0 and runs under strict mode.
+if (Get-Variable -Name PSStyle -Scope Global -ErrorAction SilentlyContinue) { $PSStyle.OutputRendering = 'PlainText' }
 $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 
