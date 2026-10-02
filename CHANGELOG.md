@@ -8,6 +8,21 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
+- **The Business Premium to Business Standard downgrade is no longer suggested for a mailbox that
+  needs Business Premium's archiving.** Business Standard does not include Exchange Online
+  Archiving, so it has no litigation hold, no auto-expanding archive and no cloud archive for an
+  on-premises mailbox, and its archive holds 50 GB. The downgrade card did not check for any of
+  these. A mailbox on litigation hold, with an auto-expanding archive, with a cloud archive for an
+  on-premises mailbox or with an archive of 50 GB or more now gets no downgrade card; the Defender
+  Suite and Purview Suite findings on the same account still report. Where the run could not read
+  the account's hold and archive state, or found an archive but not its size, the card stays at
+  review, books nothing, says what to confirm and shows the figure for comparison only. The E3 to
+  E1 and E3 to Business Premium downgrades already worked this way. The seat sweep gained two
+  account shapes so that it reaches every new path. Measured across 62,176 synthetic seats before
+  release: 352 seats change, 320 book less (-23,199.36) and none book more. Gated on 8,371 tests
+  across 51 files (0 failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the
+  symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
+
 - **A switched-off Exchange Online Archiving plan is now seen, and counts as switched off only where
   no other licence still provides the archive.** Microsoft 365 Business Premium, its no-Teams
   editions and the Exchange Online Archiving add-on carry archiving as one service plan, which an
