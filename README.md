@@ -488,10 +488,10 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.228** -- latest change below; the full history (233 entries) is in
+Current: **v0.9.229** -- latest change below; the full history (234 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### Unreleased
+### v0.9.229 -- Four corrections: only real price gaps are named, four report details match the data, Exchange Online (Plan 2) beside Business Premium gets its real reason, and a dormant admin who only receives mail is assessed
 
 - The price-list warning names only prices that are really missing. Microsoft 365 Copilot
   Business is now priced (EUR 19.11/month), named and held to its Business-plan prerequisite
@@ -528,6 +528,29 @@ Current: **v0.9.228** -- latest change below; the full history (233 entries) is 
   an alert address first. Before, received mail kept the dormant-admin card off while the general
   dormant card books nothing for an admin, so the licence was never put forward and the summary
   counted no dormant admins. Gated on 8,236 tests across 50 files (0 failed, 2 skipped) on PowerShell 7.6.4.
+
+- **Verified at release scale.** The full suite passed 8,301 tests with zero failures and two
+  skips, both environment-dependent. The tracked sweep over 49,248 synthetic seats against
+  v0.9.228 passed with zero scenario errors on either side and no row booking more than its
+  licence cost: 1,132 accounts book more, 214,151.76 EUR in total, none book less, and every class
+  of seat was traced to a change above and checked against the price list rather than taken from
+  the summary. 428 dormant admins whose only activity is received mail now book their full licence
+  cost (119,975.28 EUR); 28 more such admins get the dormant-admin finding with no change in the
+  booked figure -- 24 hold a telephony licence whose line use could not be checked and stay at
+  review with no figure, and 4 had already booked their full cost. 320 accounts holding Microsoft
+  365 Copilot Business under the part number a tenant reports now count its 229.32 EUR a year, 4
+  of them net of another finding (73,343.04 EUR): the Copilot finding puts the licence forward at
+  high confidence instead of holding it at review with no figure, and a finding that removes the
+  whole account now includes it. 212 accounts holding a Business Premium (no Teams) licence book
+  the standalone Exchange Online (Plan 2) or archiving add-on beside it, now flagged as a
+  duplicate -- 28 of them only up to their licence cost or net of a guest finding (11,833.44 EUR).
+  172 guest accounts beside a licence now marked free no longer have a replacement mailbox plan
+  held back -- Exchange Online Plan 1, with archiving or Plan 2 where the mailbox needs it
+  (9,000.00 EUR). The other findings on those accounts move with them, in wording or by standing
+  down where another finding now books the same licence. On 44 Business Premium (no Teams)
+  accounts the itemised breakdown now sums above the licence cost, because a whole-account finding
+  and the new duplicate both list the same licence -- the pattern the Business Premium accounts
+  beside a standalone Plan 2 already showed -- while the booked figure stays at the licence cost.
 
 ### v0.9.228 -- The setup script says when it did not finish, keeps a log of the run, and treats an unanswered prompt as No
 
@@ -1613,54 +1636,3 @@ fixture value. No behaviour change; test behaviour and assertions are unchanged.
   described above, the equal-price boundary and an unpriceable replacement) and the
   OneDrive warning on a replacement (three, two of them controls), with three reversals
   of their own.
-
-### v0.9.212 -- Each license-removal assessment now records which licenses it claims
-
-- **Every assessment that recommends taking a license away records the licenses that
-  figure covers.** Nineteen such assessments across six checks -- disabled accounts,
-  active and disabled shared mailboxes, never-signed-in and dormant accounts, automation
-  and dormant-admin accounts, zero-activity and abandoned-device accounts, and licensed
-  guests -- now name the paid licenses their figure would release. Free co-held
-  entitlements are excluded, because the figure never priced them; unpriced licenses are
-  included, because unpriced means the price is unknown rather than nothing, and the
-  removal still takes the license away. **No row total, tier or confidence value changes
-  anywhere.** Three assessments do change a figure of their own, and the reference run
-  contains none of the accounts they change it on. Where a licensed guest or an active
-  shared mailbox already has its license booked for removal, the bundle-consolidation and
-  standalone-Exchange assessments no longer book a second figure for licenses that removal
-  already takes away; and where the guest's account is also dormant, has never signed in,
-  or is a shared mailbox, the guest review now books nothing of its own. Each of those
-  cards says so in its own words. Before this release they carried a second figure the row
-  total had been discarding anyway: the report resolves a user's savings by replacing the
-  sum of the right-sizing figures with the largest full-removal figure, so only the removal
-  figure ever reached the total, while the per-assessment breakdown printed beside it could
-  add up to more than the row it belonged to. That replacement rule is only sound while a
-  removal takes the whole stack; recording the claim is what will let a future
-  partial-removal figure coexist with unrelated right-sizing figures instead of
-  discarding them.
-- **A withheld figure no longer leaves a claim behind.** When an account holds a
-  telephony license whose use this run could not measure, the dormant and
-  never-signed-in assessments withdraw their savings figure and say why. That withdrawal
-  now takes the license record with it, so a card that books nothing is never read as
-  having spoken for the seat. The same account with a real call log keeps both.
-- Right-sizing assessments record nothing, deliberately. The zero-activity check reports
-  a difference between two licenses rather than a license to release, and naming licenses
-  there would restate that difference as a claim on the whole seat.
-- Three checks needed no change: the standalone Teams and standalone Exchange assessments
-  already recorded the single license they price, and the unlicensed-data check has no
-  license to claim. All three are now pinned so they cannot drift out.
-- One other wording was watched for and did not shift: the Intune shelfware assessment
-  describes which co-held license still supplies a capability, and it reads these same
-  claim records. Measured over 728 reference seats it does not shift -- it requires the
-  record to sit under a duplicate-license or downgrade heading, which none of these
-  produce.
-- **Test coverage**: gated on 7281 tests across 33 Pester containers, measured against the
-  7199 passing on the previous release. The 82 new tests: eleven for the new paid-stack helper, nineteen
-  per-assessment tests carrying figures measured before and after the change, twenty-one
-  controls covering every arm that keeps a license on the seat, books nothing, or has its
-  figure withdrawn, a sweep over every shape these checks fire on asserting that none
-  records a claim without a figure, a guard that every finding in a full-removal
-  check writes its own tier rather than inheriting it, and twenty-three covering the seven
-  accounts where a second figure is now withdrawn -- each measured both with and without
-  the record, so the change is pinned in both directions -- plus three seat shapes added to
-  the cross-check that looks for two incompatible actions on one account.
