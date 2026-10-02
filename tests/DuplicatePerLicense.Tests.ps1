@@ -250,19 +250,25 @@ Describe '070 per licence -- the provider order reads each licence''s own switch
 
 Describe '070 per licence -- the held path''s edges' {
     BeforeAll {
-        # Both licences have the plan switched off: neither provides the service live, so there is
-        # nothing to switch on first for. Master put no card on the Plan 1 seat either; it booked
-        # the archive add-on at High as included in Office 365 E3, whose archive rides on the
-        # switched-off Exchange plan (review of PR #326, recorded for the owner).
+        # Both licences have the plan switched off: the standalone provides nothing, and the suite
+        # provides it once its plan is back on -- put forward at Review, hedged, nothing to switch on
+        # first (owner decision 2026-10-03). Master put no card on the Plan 1 seat; it booked the
+        # archive add-on at High as included in Office 365 E3, whose archive rides on the
+        # switched-off Exchange plan.
         $script:plBothOff = Invoke-PlSeat -Skus @('ENTERPRISEPACK', 'EXCHANGESTANDARD') -Off @{ ENTERPRISEPACK = @('EXCHANGE_S_ENTERPRISE'); EXCHANGESTANDARD = @('EXCHANGE_S_STANDARD') }
         $script:plBothOffFlat = Invoke-PlSeat -Skus @('ENTERPRISEPACK', 'EXCHANGESTANDARD') -Off @{ ENTERPRISEPACK = @('EXCHANGE_S_ENTERPRISE'); EXCHANGESTANDARD = @('EXCHANGE_S_STANDARD') } -NoLicenseMap
         $script:plBothOffArchive = Invoke-PlSeat -Skus @('ENTERPRISEPACK', 'EXCHANGEARCHIVE_ADDON') -Off @{ ENTERPRISEPACK = @('EXCHANGE_S_ENTERPRISE'); EXCHANGEARCHIVE_ADDON = @('EXCHANGE_S_ARCHIVE_ADDON') }
         $script:plBothOffArchiveFlat = Invoke-PlSeat -Skus @('ENTERPRISEPACK', 'EXCHANGEARCHIVE_ADDON') -Off @{ ENTERPRISEPACK = @('EXCHANGE_S_ENTERPRISE'); EXCHANGEARCHIVE_ADDON = @('EXCHANGE_S_ARCHIVE_ADDON') } -NoLicenseMap
-        # A standalone matched through an alias whose plan is named neither like it nor like the
-        # alias: Defender for Business (plan MDE_SMB) beside Microsoft 365 E5, whose row carries
-        # Defender for Endpoint, with E5's plan off -- the standalone's own plan off too, or live.
+        # A standalone matched through an alias, its plan named like its own part number, not like
+        # the token the provider's row carries: Defender for Business (plan MDE_SMB) beside Microsoft
+        # 365 E5, whose row carries Defender for Endpoint, with E5's plan off -- the standalone's own
+        # plan off too, or live (review of PR #326, round 3).
         $script:plBothOffAlias = Invoke-PlSeat -Skus @('SPE_E5', 'MDE_SMB') -Off @{ SPE_E5 = @('WINDEFATP'); MDE_SMB = @('MDE_SMB') }
         $script:plHeldAlias = Invoke-PlSeat -Skus @('SPE_E5', 'MDE_SMB') -Off @{ SPE_E5 = @('WINDEFATP') }
+        # ... and a licence that provides it live claims it first, at High.
+        $script:plBothOffLive = Invoke-PlSeat -Skus @('SPE_E5', 'SPB', 'EXCHANGESTANDARD') -Off @{ SPE_E5 = @('EXCHANGE_S_ENTERPRISE'); EXCHANGESTANDARD = @('EXCHANGE_S_STANDARD') }
+        # The standalone Entra ID P2 and the suite's both switched off, beside Governance.
+        $script:plP2GovBothOff = Invoke-PlSeat -Skus @('SPE_E5', 'AAD_PREMIUM_P2', 'Microsoft_Entra_ID_Governance') -Off @{ SPE_E5 = @('AAD_PREMIUM_P2'); AAD_PREMIUM_P2 = @('AAD_PREMIUM_P2') }
         # A smaller licence that provides a standalone's service live, beside a bigger suite with that
         # plan switched off (review of PR #326): covered by the bigger suite (Office 365 E3) or not
         # (Business Premium), it claims the standalone live, at High when nothing else is held.
@@ -308,19 +314,39 @@ Describe '070 per licence -- the held path''s edges' {
         $card[0].Text | Should -Match ([regex]::Escape('(included in Office 365 E3, whose Microsoft Teams plan is switched off for this user)'))
         $card[0].Text | Should -Not -Match 'TEAMS1'
     }
-    It 'puts no card forward when the standalone has the plan switched off too' {
-        @(Get-PlFlagged $script:plBothOff 'EXCHANGESTANDARD').Count | Should -Be 0
-        @(Get-PlFlagged $script:plBothOffFlat 'EXCHANGESTANDARD').Count | Should -Be 0 -Because 'CONTROL: master put no card here either'
-        @(Get-PlFlagged $script:plBothOffArchive 'EXCHANGEARCHIVE_ADDON').Count | Should -Be 0
+    It 'puts the standalone forward at Review, hedged, when it has the plan switched off too' {
+        foreach ($c in @(@{ Seat = $script:plBothOff; Sku = 'EXCHANGESTANDARD' }, @{ Seat = $script:plBothOffArchive; Sku = 'EXCHANGEARCHIVE_ADDON' })) {
+            $card = @(Get-PlFlagged $c.Seat $c.Sku)
+            $card.Count | Should -Be 1 -Because $c.Sku
+            $card[0].Confidence | Should -Be 'Review' -Because $c.Sku
+            [decimal]$card[0].Savings | Should -Be ([math]::Round([decimal](Get-SkuMonthlyPrice $c.Sku) * 12, 2)) -Because $c.Sku
+            $card[0].Text | Should -Match ([regex]::Escape("$(Resolve-SkuFriendlyName $c.Sku) (likely redundant with Office 365 E3 -- the service is switched off on both for this user).")) -Because $c.Sku
+            $card[0].Text | Should -Not -Match 'Switch th' -Because "$($c.Sku): nothing to switch on before removing it"
+        }
+        @(Get-PlFlagged $script:plBothOffFlat 'EXCHANGESTANDARD').Count | Should -Be 0 -Because 'CONTROL: master put no card on the Plan 1 seat'
         $flat = @(Get-PlFlagged $script:plBothOffArchiveFlat 'EXCHANGEARCHIVE_ADDON' 'High')
-        $flat.Count | Should -Be 1 -Because 'CONTROL: the flat set booked the add-on'
+        $flat.Count | Should -Be 1 -Because 'CONTROL: the flat set booked the add-on, at High'
         $flat[0].Text | Should -Match ([regex]::Escape('Exchange Online Archiving for Exchange Online (included in Office 365 E3).'))
         [decimal]$flat[0].Savings | Should -Be ([math]::Round([decimal](Get-SkuMonthlyPrice 'EXCHANGEARCHIVE_ADDON') * 12, 2))
-        # Matched through the alias, the standalone's own plan read on its own spellings (round 3).
-        @(Get-PlFlagged $script:plBothOffAlias 'MDE_SMB').Count | Should -Be 0
+        # Matched through the alias, the standalone's own plan is read on its own names (review of
+        # PR #326, round 3): switched off, the hedged card; live, the switch-on card.
+        $alias = @(Get-PlFlagged $script:plBothOffAlias 'MDE_SMB' 'Review')
+        $alias.Count | Should -Be 1
+        $alias[0].Text | Should -Match ([regex]::Escape('Microsoft Defender for Business (likely redundant with Microsoft 365 E5 -- the service is switched off on both for this user).'))
+        $alias[0].Text | Should -Not -Match 'Switch th'
+        [decimal]$alias[0].Savings | Should -Be ([math]::Round([decimal](Get-SkuMonthlyPrice 'MDE_SMB') * 12, 2))
         $held = @(Get-PlFlagged $script:plHeldAlias 'MDE_SMB' 'Review')
         $held.Count | Should -Be 1 -Because 'CONTROL: Defender for Business live provides the service until E5''s plan is back on'
         $held[0].Text | Should -Match ([regex]::Escape('Switch that plan back on before removing Microsoft Defender for Business, which provides the service until then.'))
+        # A licence that provides the service live claims the switched-off standalone first, at High.
+        $live = @(Get-PlFlagged $script:plBothOffLive 'EXCHANGESTANDARD' 'High')
+        $live.Count | Should -Be 1
+        $live[0].Text | Should -Match ([regex]::Escape('Exchange Online (Plan 1) (included in Microsoft 365 Business Premium).'))
+        # The standalone P2 switched off too: Governance's sentence still waits for the suite's plan.
+        $p2 = @(Get-PlFlagged $script:plP2GovBothOff 'AAD_PREMIUM_P2' 'Review')
+        $p2.Count | Should -Be 1
+        $p2[0].Text | Should -Match ([regex]::Escape('Microsoft Entra ID P2 (likely redundant with Microsoft 365 E5 -- the service is switched off on both for this user).'))
+        $p2[0].Text | Should -Match ([regex]::Escape('Once Microsoft 365 E5''s Microsoft Entra ID P2 plan is back on, the Microsoft Entra ID Governance license on this account keeps its Entra ID P1/P2 prerequisite through that plan, so removing the standalone P2 does not affect it.'))
     }
     It 'lets a licence that provides the service live claim the standalone before a bigger suite with the plan switched off' {
         $card = @(Get-PlFlagged $script:plTwo 'EXCHANGESTANDARD')

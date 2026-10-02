@@ -8,6 +8,25 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
+- **A licence whose plan is switched off on it and on the licence that includes it is put forward
+  for review.** Read per licence, such a pair got no duplicate card: neither licence provides the
+  service, so there was nothing to switch back on first. The standalone provides nothing, though,
+  and the licence that includes it provides the service once its plan is back on, so the card now
+  puts the standalone forward with its money at Review, hedged as on a licence whose plans are all
+  disabled: "Exchange Online Archiving for Exchange Online (likely redundant with Office 365 E3 --
+  the service is switched off on both for this user)". That books again the archiving add-on with
+  its plan off beside Office 365 E3 with E3's Exchange plan off -- put forward at High before the
+  per-licence reading, as included in E3, which holds only once that plan is back on -- and puts
+  forward, where no card stood before, a standalone switched off on both beside the suite that
+  includes it: Exchange Online (Plan 1) or (Plan 2), SharePoint (Plan 1) or Microsoft Teams
+  Enterprise beside Office 365 E3, Exchange Online (Plan 1) beside Business Premium, Defender for
+  Business beside Microsoft 365 E5. A licence that provides the service live still claims the
+  standalone first, at High. The seat sweep grid gains the archive switched off on both
+  Office 365 E3 and the add-on. Measured across 67,200 synthetic seats before release: 12 seats
+  change, 12 book more (+332.64) and none book less. Gated on 8,397 tests across 52 files (0 failed,
+  2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the symbolic-link probe this
+  host cannot grant) on PowerShell 7.6.4.
+
 - **The duplicate check now reads which licence has a plan switched off.** An administrator can
   switch off a service plan on one licence; the assessment saw only that the plan was off for the
   account, not on which licence. So a suite whose own plan is switched off still read as covering a
@@ -30,10 +49,7 @@ Pester test count the change was gated on. The current release is summarised in
   before. The other way round, a licence whose own plan is switched off beside one that provides it
   live is put forward at High at its own price -- a saving the old reading hid -- and where the
   suite put forward has the shared plan off itself, the card no longer asks the reader to check
-  which suite provides it. Where both licences have the plan switched off, neither provides it and
-  no card is put forward: the archiving add-on with its own plan off beside Office 365 E3 with E3's
-  Exchange plan off was put forward at High (31.20 a year) as included in E3, though E3 provides no
-  archive while that plan is off. A standalone Exchange Online (Plan 2)
+  which suite provides it. A standalone Exchange Online (Plan 2)
   with its own plan off beside Business Premium keeps its money at Review. A card that names a plan
   the product catalogue has no name for (Microsoft Teams, for one) uses Microsoft's service-plan
   name. Every other card reads the switched-off plans as before. The seat sweep grid gains a
