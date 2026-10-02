@@ -1945,8 +1945,12 @@ Describe 'Disabled service plans -- the plan-name map and the per-user set (2026
         InModuleScope SkuInventory -Parameters @{ Root = (Resolve-Path "$PSScriptRoot\..").Path } {
             param($Root)
             $suites = (Initialize-SkuData -ScriptRoot $Root).SuiteIncludes
-            (Get-LoaPlanNameToStringIdMap -ServicePlanNames @('EXCHANGE_S_ARCHIVE_ADDON') -SuiteIncludes $suites)['EXCHANGE_S_ARCHIVE_ADDON'] | Should -Be 'EXCHANGE_ARCHIVE'
+            # The helper's rule on a catalogue the test controls: the entry maps only to a token
+            # the catalogue carries -- the same input with and without that token.
+            (Get-LoaPlanNameToStringIdMap -ServicePlanNames @('EXCHANGE_S_ARCHIVE_ADDON') -SuiteIncludes @{ ROW = @('EXCHANGE_ARCHIVE') })['EXCHANGE_S_ARCHIVE_ADDON'] | Should -Be 'EXCHANGE_ARCHIVE'
             (Get-LoaPlanNameToStringIdMap -ServicePlanNames @('EXCHANGE_S_ARCHIVE_ADDON') -SuiteIncludes @{ ROW = @('EXCHANGESTANDARD') }).ContainsKey('EXCHANGE_S_ARCHIVE_ADDON') | Should -BeFalse -Because 'a catalogue without the token gets no entry'
+            # And the shipped catalogue, which Get-TenantSkuInventory passes, carries the token.
+            (Get-LoaPlanNameToStringIdMap -ServicePlanNames @('EXCHANGE_S_ARCHIVE_ADDON') -SuiteIncludes $suites)['EXCHANGE_S_ARCHIVE_ADDON'] | Should -Be 'EXCHANGE_ARCHIVE' -Because 'the alias means something only while the shipped catalogue carries EXCHANGE_ARCHIVE'
             (Get-LoaPlanNameToStringIdMap -ServicePlanNames @('EXCHANGE_S_ARCHIVE') -SuiteIncludes $suites).ContainsKey('EXCHANGE_S_ARCHIVE_ADDON') | Should -BeFalse -Because 'a tenant without the plan gets no entry'
         }
     }
