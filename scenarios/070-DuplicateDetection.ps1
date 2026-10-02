@@ -48,6 +48,26 @@
         $exoPlan2Skus070    = @('EXCHANGEENTERPRISE', 'EXCHANGEENTERPRISE_FACULTY', 'EXCHANGEENTERPRISE_GOV')
         $exoPlan2QuotaGB070 = 100
         $disabledPlans      = if ($tenant.UserDisabledPlansMap -and $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
+        # Per licence (2026-10-02): SkuInventory's UserLicenseOffTokensMap says WHICH held licence has
+        # what switched off -- its own plans' names and tokens, plus the tokens its row carries only
+        # through one of them (Office 365 E3's Exchange Online Plan 1 coverage and archive ride on its
+        # Plan 2 mailbox plan). Each licence is filtered by its OWN switched-off plans: a licence whose
+        # own plan is off is redundant beside one that provides it live (the flat set hid that), and
+        # a suite whose own plan is off covers a live standalone of it only once that plan is back on
+        # -- the held path below, at Review (the flat set put that live standalone, the mailbox's
+        # only plan, forward at High). A caller without the map gets the flat set for every
+        # licence, as before.
+        $offByLicense070 = $null
+        if ($tenant.ContainsKey('UserLicenseOffTokensMap') -and $null -ne $tenant.UserLicenseOffTokensMap) {
+            $offByLicense070 = @{}
+            if ($tenant.UserLicenseOffTokensMap.ContainsKey($ctx.UPN)) { $offByLicense070 = $tenant.UserLicenseOffTokensMap[$ctx.UPN] }
+        }
+        $offOf070 = @{}
+        foreach ($held070 in @($ctx.SkuList)) {
+            if ($null -eq $offByLicense070) { $offOf070[$held070] = $disabledPlans }
+            elseif ($offByLicense070.ContainsKey($held070)) { $offOf070[$held070] = $offByLicense070[$held070] }
+            else { $offOf070[$held070] = $null }
+        }
 
         $duplicateHits  = [System.Collections.Generic.List[string]]::new()
         $alreadyFlagged = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -71,8 +91,10 @@
         # never states the redundant SKU remains independently covered by the surviving
         # bigger suite. Sorting deterministically lets the bigger suite claim the direct
         # Pass-1 match first; $alreadyFlagged then prevents a removed suite from acting as a
-        # later provider. Enabled breadth accounts for this user's disabled plans, allowing
-        # the broadest durable candidate to run first. In the targeted chain this lets the
+        # later provider. Enabled breadth accounts for the plans switched off on that licence
+        # (per licence since 2026-10-02: a suite with its own Exchange plan off no longer
+        # outranks the live suite beside it), allowing the broadest durable candidate to run
+        # first. In the targeted chain this lets the
         # final survivor justify both removals directly; nested catalogue wrappers can still
         # preserve coverage transitively. Equivalent providers
         # retain the cheaper known-priced SKU. An absent price sorts after every known price
@@ -82,8 +104,9 @@
         $candidatePriceKnown = @{}
         $candidatePrice = @{}
         foreach ($_candidateSku in @($ctx.SkuList | Where-Object { $suiteIncludes.ContainsKey($_) })) {
+            $candidateOff070 = $offOf070[$_candidateSku]
             $candidateEnabledCount[$_candidateSku] = @($suiteIncludes[$_candidateSku] | Where-Object {
-                -not $disabledPlans -or -not $disabledPlans.Contains($_)
+                -not $candidateOff070 -or -not $candidateOff070.Contains($_)
             }).Count
             $candidatePriceKnown[$_candidateSku] = [bool]($tenant.SkuData.MonthlyPrices -and $tenant.SkuData.MonthlyPrices.ContainsKey($_candidateSku))
             $candidatePrice[$_candidateSku] = if ($candidatePriceKnown[$_candidateSku]) { [decimal](Get-SkuMonthlyPrice $_candidateSku) } else { [decimal]0 }
@@ -100,15 +123,55 @@
         # prerequisite sentence below.
         $p2CoveredBy070 = $null
 
+        # Held but switched off on the providing licence (per-licence map only; owner decision
+        # 2026-10-02): the licence it duplicates is still put forward -- the money is the same once
+        # the plan is back on -- but at Review, its hit names the provider's plan, and one sentence
+        # says to switch that plan back on first, because until then the licence put forward is the
+        # live one. A plan switched off is held, never missing.
+        $carried070 = Get-LoaCarriedRowTokens
+        $switchOnSkus070 = [System.Collections.Generic.List[string]]::new()
+        $switchOnPlans070 = [System.Collections.Generic.List[string]]::new()
+        # The plan(s) to switch back on for the held tokens a licence needs, by name: a token the
+        # provider's row carries through another plan names that plan (Office 365 E3's Plan 1
+        # coverage -> its Exchange Online (Plan 2)); every other token names itself.
+        $switchOnPlanNames070 = {
+            param([string[]]$Tokens, $Off)
+            $names = [System.Collections.Generic.List[string]]::new()
+            foreach ($t in $Tokens) {
+                $plan = $t
+                if ($carried070.ContainsKey($t) -and $Off -and $Off.Contains($carried070[$t])) { $plan = $carried070[$t] }
+                $n = Resolve-LoaPlanTokenName $plan
+                if (-not $names.Contains($n)) { $names.Add($n) }
+            }
+            return , $names.ToArray()
+        }
+        $planPhrase070 = {
+            param([string[]]$Names)
+            if ($Names.Count -eq 1) { return "$($Names[0]) plan is" }
+            return (($Names[0..($Names.Count - 2)] -join ', ') + " and $($Names[-1]) plans are")
+        }
+
         foreach ($sku in $suiteCandidates) {
             # A SKU already marked redundant cannot justify another removal.
             if ($alreadyFlagged.Contains($sku)) { continue }
+            $parentOff070 = $offOf070[$sku]
             $enabledComponents = @($suiteIncludes[$sku] | Where-Object {
-                -not $disabledPlans -or -not $disabledPlans.Contains($_)
+                -not $parentOff070 -or -not $parentOff070.Contains($_)
             })
-            if ($enabledComponents.Count -eq 0) { continue }
+            # Read through the flat set, a licence with nothing enabled has nothing to compare. With
+            # the per-licence map it still holds what it has switched off: it can put a licence
+            # forward on the held path (Review, switch it back on first), never live -- Exchange
+            # Online (Plan 2) with its own Exchange plan off still holds the archive an archiving
+            # add-on beside it duplicates.
+            if ($enabledComponents.Count -eq 0 -and $null -eq $offByLicense070) { continue }
             $parentComponents = [System.Collections.Generic.HashSet[string]]::new(
                 [string[]]$enabledComponents, [StringComparer]::OrdinalIgnoreCase)
+            # What this licence holds with its plan switched off (per-licence map only; the flat
+            # set cannot say which licence has it off).
+            $parentHeldOff070 = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            if ($null -ne $offByLicense070 -and $parentOff070) {
+                foreach ($heldToken070 in @($suiteIncludes[$sku])) { if ($parentOff070.Contains($heldToken070)) { [void]$parentHeldOff070.Add($heldToken070) } }
+            }
 
             foreach ($otherSku in $removalCandidates) {
                 if ($otherSku -eq $sku) { continue }
@@ -129,27 +192,41 @@
                     if ($otherSku -eq 'AAD_PREMIUM_P2') { $p2CoveredBy070 = $sku }
                     continue
                 }
+                # The suite holds it with its plan switched off, and the standalone provides it
+                # live: put forward at Review, the suite's plan to be switched back on first. A
+                # standalone with that plan switched off too provides nothing live either -- it is
+                # left as it was.
+                $standaloneOff070 = $offOf070[$otherSku]
+                $heldMatch070 = @(@($otherSku, $canonical, $canonical2) | Where-Object { $null -ne $_ -and $parentHeldOff070.Contains($_) }) | Select-Object -First 1
+                if ($null -ne $heldMatch070 -and -not ($standaloneOff070 -and $standaloneOff070.Contains($heldMatch070))) {
+                    $plans070 = & $switchOnPlanNames070 @($heldMatch070) $parentOff070
+                    $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (included in $(Resolve-SkuFriendlyName $sku), whose $(& $planPhrase070 $plans070) switched off for this user)")
+                    [void]$alreadyFlagged.Add($otherSku)
+                    $switchOnSkus070.Add($otherSku)
+                    foreach ($n in $plans070) { if (-not $switchOnPlans070.Contains($n)) { $switchOnPlans070.Add($n) } }
+                    if ($otherSku -eq 'AAD_PREMIUM_P2') { $p2CoveredBy070 = $sku }
+                    continue
+                }
 
                 # Pass 2: Suite-covers-suite
                 if ($suiteIncludes.ContainsKey($otherSku)) {
                     $childComponents = $suiteIncludes[$otherSku]
-                    # Filter the CHILD suite's components through the SAME per-user
-                    # disabled-plans set already applied to build $parentComponents above
-                    # (symmetric semantics: "every service the user actually receives from
-                    # the child is also in the parent's enabled set"). UserDisabledPlansMap
-                    # is a flat, user-level list with no per-SKU attribution -- when two
-                    # overlapping suites both grant Exchange/Teams, the duplicate service
-                    # plan on one side gets disabled so only one mailbox/Teams identity
-                    # actually provisions. Before this fix, an unfiltered child list read
-                    # that disabled duplicate plan as "the child provides a service the
-                    # parent does not cover" and silently suppressed the whole finding --
-                    # the strongest evidence OF redundancy was being read as evidence
-                    # against coverage. Pass 1 is deliberately left untouched: for a
-                    # standalone SKU, a disabled PARENT plan means the standalone IS the
-                    # live provider, so flagging it there would advise removing the user's
-                    # only active service.
+                    # Filter the CHILD suite's components by what IT has switched off (symmetric
+                    # semantics: "every service the user actually receives from the child is also
+                    # in the parent's enabled set"). When two overlapping suites both grant
+                    # Exchange/Teams, the duplicate service plan on one side gets disabled so only
+                    # one mailbox/Teams identity actually provisions; an unfiltered child list
+                    # read that disabled duplicate plan as "the child provides a service the parent
+                    # does not cover" and silently suppressed the whole finding -- the strongest
+                    # evidence OF redundancy read as evidence against coverage. With the
+                    # per-licence map each side is filtered by its own plans, so the plan
+                    # switched off on the PARENT stays a service the child provides live -- covered
+                    # only once that plan is back on (the held path, as in Pass 1). Without the map
+                    # both sides read the flat set, which cannot say which suite had it off --
+                    # hence the caution below.
+                    $childOff070 = $offOf070[$otherSku]
                     $childEnabledComponents = @($childComponents | Where-Object {
-                        -not $disabledPlans -or -not $disabledPlans.Contains($_)
+                        -not $childOff070 -or -not $childOff070.Contains($_)
                     })
 
                     # A suite "covers" Exchange Online (Plan 2) only if it also gives the
@@ -163,11 +240,22 @@
                     # only the archive, so a disabled archive plan empties it and sends a live
                     # mailbox licence to the all-plans-disabled arm below.
                     $plan2QuotaGB070 = $null
+                    $plan2HeldMailbox070 = $null
+                    $plan2HeldQuotaGB070 = $null
                     $isPlan2Child070 = $otherSku -in $exoPlan2Skus070
                     if ($isPlan2Child070) {
                         $parentMailbox070 = $parentComponents.Contains('EXCHANGESTANDARD') -or $parentComponents.Contains('EXCHANGEENTERPRISE')
                         $parentQuota070 = if ($parentComponents.Contains('EXCHANGEENTERPRISE')) { $exoPlan2QuotaGB070 } else { Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus @($sku) }
                         if ($parentMailbox070 -and $parentQuota070 -ge $exoPlan2QuotaGB070) { $plan2QuotaGB070 = $parentQuota070 }
+                        # The suite's mailbox plan held but switched off: the mailbox it gives once
+                        # that plan is back on (the held path below; per-licence map only).
+                        if ($null -eq $plan2QuotaGB070) {
+                            $plan2HeldMailbox070 = @(@('EXCHANGEENTERPRISE', 'EXCHANGESTANDARD') | Where-Object { $parentHeldOff070.Contains($_) }) | Select-Object -First 1
+                            if ($null -ne $plan2HeldMailbox070) {
+                                $heldQuota070 = if ($plan2HeldMailbox070 -eq 'EXCHANGEENTERPRISE') { $exoPlan2QuotaGB070 } else { Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus @($sku) }
+                                if ($heldQuota070 -ge $exoPlan2QuotaGB070) { $plan2HeldQuotaGB070 = $heldQuota070 } else { $plan2HeldMailbox070 = $null }
+                            }
+                        }
                     }
 
                     if ($childEnabledComponents.Count -eq 0) {
@@ -176,50 +264,62 @@
                         # covered" claim would be vacuous. Still surface the redundancy
                         # (that is the actionable signal), with distinct, hedged wording.
                         if ($isPlan2Child070) {
-                            # Not true of Plan 2: only its archive is in the row, and its mailbox
-                            # plan is still live. Redundant only beside a mailbox at least as large
-                            # whose suite carries the archive to switch back on; the caution below
-                            # names the disabled plan. Not reached from tenant data since 2026-10-01:
-                            # SkuInventory adds the archive token to the disabled-plans set only
-                            # while NO held license still provides the archive live, and a held
-                            # Plan 2 always does -- its archive rides on its own Exchange plan,
-                            # which no separate service plan can switch off. So Business Premium
-                            # with its archive switched off beside a Plan 2 takes the covered arm
-                            # below, as it did before (the duplicate is real either way: the
-                            # archive switches back on). Kept as the fail-safe for a map that says
-                            # otherwise.
+                            # Plan 2's row lists only the archive, which rides on its own mailbox
+                            # plan: with the per-licence map it empties only when the standalone's
+                            # OWN Exchange plan is switched off, and then it provides nothing --
+                            # redundant beside a live mailbox at least as large whose suite carries
+                            # the archive. Through the flat set it is not reached from tenant data:
+                            # the archive token enters only while no held licence provides the
+                            # archive live, and a held Plan 2 always does.
                             if ($null -eq $plan2QuotaGB070 -or @($suiteIncludes[$sku]) -notcontains 'EXCHANGE_ARCHIVE') { continue }
                             $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (likely redundant with $(Resolve-SkuFriendlyName $sku), which provides a $plan2QuotaGB070 GB mailbox and includes Exchange Online Archiving)")
                         } else {
                             $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (likely redundant with $(Resolve-SkuFriendlyName $sku) -- all of its service plans are disabled for this user)")
                         }
                         [void]$alreadyFlagged.Add($otherSku)
-                        foreach ($p in $childComponents) { [void]$disabledPlanEvidence.Add($p) }
+                        if ($null -eq $offByLicense070) { foreach ($p in $childComponents) { [void]$disabledPlanEvidence.Add($p) } }
                         $hasVacuousChildHit = $true
                     } else {
                         $allCovered = $true
+                        # The child's live services the parent holds only with the plan switched off.
+                        $heldNeeded070 = [System.Collections.Generic.List[string]]::new()
                         foreach ($comp in $childEnabledComponents) {
                             $compCanonical = if ($skuCoverageAliases.ContainsKey($comp)) { $skuCoverageAliases[$comp] } else { $comp }
                             $compCanonical2 = if ($compCanonical -ne $comp -and $skuCoverageAliases.ContainsKey($compCanonical)) { $skuCoverageAliases[$compCanonical] } else { $null }
-                            if (-not $parentComponents.Contains($comp) -and -not $parentComponents.Contains($compCanonical) -and ($null -eq $compCanonical2 -or -not $parentComponents.Contains($compCanonical2))) {
-                                $allCovered = $false
-                                break
-                            }
+                            if ($parentComponents.Contains($comp) -or $parentComponents.Contains($compCanonical) -or ($null -ne $compCanonical2 -and $parentComponents.Contains($compCanonical2))) { continue }
+                            $heldComp070 = @(@($comp, $compCanonical, $compCanonical2) | Where-Object { $null -ne $_ -and $parentHeldOff070.Contains($_) }) | Select-Object -First 1
+                            if ($null -ne $heldComp070) { $heldNeeded070.Add($heldComp070); continue }
+                            $allCovered = $false
+                            break
                         }
                         # Plan 2 needs the mailbox decided above. The parent's ENABLED plans decide
                         # it: with the suite's own Exchange plan disabled, the standalone is the
-                        # live mailbox (Pass 1's rule), so it is not put forward.
-                        if ($allCovered -and $isPlan2Child070 -and $null -eq $plan2QuotaGB070) { $allCovered = $false }
+                        # live mailbox (Pass 1's rule) -- put forward only on the held path, once
+                        # that plan is back on.
+                        if ($allCovered -and $isPlan2Child070 -and $null -eq $plan2QuotaGB070) {
+                            if ($null -ne $plan2HeldMailbox070) { $heldNeeded070.Add($plan2HeldMailbox070) } else { $allCovered = $false }
+                        }
                         if ($allCovered) {
-                            if ($null -ne $plan2QuotaGB070) {
+                            if ($heldNeeded070.Count -gt 0) {
+                                $plans070 = & $switchOnPlanNames070 $heldNeeded070.ToArray() $parentOff070
+                                $planText070 = & $planPhrase070 $plans070
+                                if ($isPlan2Child070) {
+                                    $quota070 = if ($null -ne $plan2QuotaGB070) { $plan2QuotaGB070 } else { $plan2HeldQuotaGB070 }
+                                    $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (covered by $(Resolve-SkuFriendlyName $sku), which provides a $quota070 GB mailbox and Exchange Online Archiving, but whose $planText070 switched off for this user)")
+                                } else {
+                                    $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (fully covered by $(Resolve-SkuFriendlyName $sku), whose $planText070 switched off for this user)")
+                                }
+                                $switchOnSkus070.Add($otherSku)
+                                foreach ($n in $plans070) { if (-not $switchOnPlans070.Contains($n)) { $switchOnPlans070.Add($n) } }
+                            } elseif ($null -ne $plan2QuotaGB070) {
                                 $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (covered by $(Resolve-SkuFriendlyName $sku), which already provides a $plan2QuotaGB070 GB mailbox and Exchange Online Archiving)")
                             } else {
                                 $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (fully covered by $(Resolve-SkuFriendlyName $sku))")
                             }
                             [void]$alreadyFlagged.Add($otherSku)
-                            if ($childEnabledComponents.Count -lt $childComponents.Count) {
+                            if ($null -eq $offByLicense070 -and $childEnabledComponents.Count -lt $childComponents.Count) {
                                 foreach ($p in $childComponents) {
-                                    if ($disabledPlans -and $disabledPlans.Contains($p)) { [void]$disabledPlanEvidence.Add($p) }
+                                    if ($childOff070 -and $childOff070.Contains($p)) { [void]$disabledPlanEvidence.Add($p) }
                                 }
                             }
                         }
@@ -234,11 +334,13 @@
         foreach ($dupSku in $alreadyFlagged) { $dupCost += Get-SkuMonthlyPrice $dupSku }
         $dupAnnualWaste = [math]::Round($dupCost * 12, 2)
 
-        # When a disabled duplicate plan contributed to a hit above, name it as evidence and
-        # add a caution: UserDisabledPlansMap has no per-SKU attribution, so this scenario
-        # cannot say WHICH of the two suites is the live provider -- only that the tenant
-        # already disabled a duplicate of one. Reviewer should confirm before acting and
-        # re-enable the retained suite's plan(s) if they turn out not to already be active.
+        # Read through the flat set alone (no per-licence map), when a disabled duplicate plan
+        # contributed to a hit above, name it as evidence and add a caution: the flat set cannot
+        # say WHICH of the two suites is the live provider -- only that the tenant already
+        # disabled a duplicate of one. Reviewer should confirm before acting and re-enable the
+        # retained suite's plan(s) if they turn out not to already be active. With the map every
+        # licence was filtered by its own plans, so the retained one provides the service live and
+        # no caution is collected.
         $disabledCaution = ''
         if ($disabledPlanEvidence.Count -gt 0) {
             $planNames = ($disabledPlanEvidence | Sort-Object | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ', '
@@ -267,18 +369,31 @@
             $govPrereqNote070 = " The $(Resolve-SkuFriendlyName $govHeld070) license on this account keeps its Entra ID P1/P2 prerequisite through the Entra ID P2 that $(Resolve-SkuFriendlyName $p2CoveredBy070) already bundles, so removing the standalone P2 does not affect it."
         }
 
+        # The held path's one sentence, right after the hits that name the plan: switch it back on
+        # before removing the licence put forward, which is the live one until then.
+        $switchOnNote070 = ''
+        if ($switchOnSkus070.Count -gt 0) {
+            $switchNames070 = @($switchOnSkus070 | ForEach-Object { Resolve-SkuFriendlyName $_ })
+            $removeList070 = if ($switchNames070.Count -eq 1) { $switchNames070[0] } else { ($switchNames070[0..($switchNames070.Count - 2)] -join ', ') + ' and ' + $switchNames070[-1] }
+            $planWord070 = if ($switchOnPlans070.Count -eq 1) { 'that plan' } else { 'those plans' }
+            $provides070 = if ($switchNames070.Count -eq 1) { 'provides' } else { 'provide' }
+            $service070 = if ($switchOnPlans070.Count -eq 1) { 'the service' } else { 'those services' }
+            $switchOnNote070 = " Switch $planWord070 back on before removing $removeList070, which $provides070 $service070 until then."
+        }
+
         $rec = [Recommendation]::new()
         if ($ctx.HasUnknownSku) {
             $rec.Tag  = 'DUPLICATE_REVIEW'
-            $rec.Text = "Likely redundant with suite: $($duplicateHits -join '; '). User also has unmapped SKU(s) -- review coverage manually before removing.$govPrereqNote070 Annual overlap cost: $([char]0x20AC)$($dupAnnualWaste.ToString('N2'))$disabledCaution$dupTerminator"
+            $rec.Text = "Likely redundant with suite: $($duplicateHits -join '; ').$switchOnNote070 User also has unmapped SKU(s) -- review coverage manually before removing.$govPrereqNote070 Annual overlap cost: $([char]0x20AC)$($dupAnnualWaste.ToString('N2'))$disabledCaution$dupTerminator"
             $rec.Confidence = 'Review'
         } else {
             $rec.Tag  = 'DUPLICATE'
-            $rec.Text = "Redundant with suite: $($duplicateHits -join '; '). The redundant SKU(s) may be candidates for removal.$govPrereqNote070 Annual overlap cost: $([char]0x20AC)$($dupAnnualWaste.ToString('N2'))$disabledCaution$dupTerminator"
+            $rec.Text = "Redundant with suite: $($duplicateHits -join '; ').$switchOnNote070 The redundant SKU(s) may be candidates for removal.$govPrereqNote070 Annual overlap cost: $([char]0x20AC)$($dupAnnualWaste.ToString('N2'))$disabledCaution$dupTerminator"
             # A vacuous-coverage hit (above) hedges with "likely redundant" rather than a
             # verified "fully covered" claim -- Confidence must match that hedge rather than
-            # stay High. A genuinely fully-covered-only rec is unaffected.
-            $rec.Confidence = if ($hasVacuousChildHit) { 'Review' } else { 'High' }
+            # stay High. So does a held-path hit: the removal is safe only once the plan is
+            # switched back on. A genuinely fully-covered-only rec is unaffected.
+            $rec.Confidence = if ($hasVacuousChildHit -or $switchOnSkus070.Count -gt 0) { 'Review' } else { 'High' }
         }
         $rec.Savings = $dupAnnualWaste
         $rec.Tier    = 2

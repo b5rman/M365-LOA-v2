@@ -1,0 +1,279 @@
+# DuplicatePerLicense.Tests.ps1 -- 070 reads WHICH held licence has a plan switched off (2026-10-02).
+#
+# The per-user disabled-plans set is flat, so a suite's own plan switched off beside a live
+# standalone of that plan read exactly like the standalone's switched off beside the suite. 070 then
+# put the live standalone -- the mailbox's or the archive's only live plan -- forward for removal at
+# High: Office 365 E3 or Microsoft 365 E3 with its Exchange plan off beside a live Exchange Online
+# (Plan 1) (the suite's row carries Plan 1 coverage only through that plan), and Business Premium
+# with its archive off beside a live archiving add-on. And it missed a standalone switched off
+# beside a suite that provides it live. SkuInventory now also hands the scenarios a per-licence map
+# (Get-LoaUserLicenseOffTokenMap), and 070 reads it: a licence put forward against a plan its
+# provider holds but has switched off keeps the card and the money at Review, and the card says to
+# switch that plan back on first (owner decision, 2026-10-02); High stays for a removal that is
+# already safe as the plans stand.
+#
+# Every seat's two maps are built by SkuInventory's OWN helpers from Microsoft plan names, its
+# EffectiveSkuSet is filtered the way UserContext.psm1 builds it, and the full scenario set runs
+# through Invoke-Scenarios, as the audit runs it. The CONTROL beside each case is the same seat with
+# every plan on, and the same seat without the per-licence map -- what 070 read before (master).
+# Every fixture is synthetic (contoso.com).
+using module ..\modules\Classes.psm1
+
+BeforeAll {
+    Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force -DisableNameChecking
+    Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
+    Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+    $script:plSku = Import-Module "$PSScriptRoot\..\modules\SkuInventory.psm1" -Force -DisableNameChecking -PassThru
+    $script:plSkuData = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
+    $script:plScenarios = @(Import-Scenarios -Path "$PSScriptRoot\..\scenarios")
+    $script:plUpn = 'per-licence@contoso.com'
+    # Microsoft's plan names on the licences these seats hold (Learn, "Product names and service
+    # plan identifiers for licensing") -- the plans that matter here, and every plan of these
+    # licences that maps to a token their row would otherwise carry through another (Business
+    # Premium's archive plan).
+    $script:plCarried = @{
+        'ENTERPRISEPACK'        = @('EXCHANGE_S_ENTERPRISE', 'SHAREPOINTENTERPRISE', 'TEAMS1')
+        'Microsoft_Teams_Enterprise_New' = @('TEAMS1')
+        'SPE_E3'                = @('EXCHANGE_S_ENTERPRISE')
+        'SPE_E5'                = @('EXCHANGE_S_ENTERPRISE')
+        'SPB'                   = @('EXCHANGE_S_STANDARD', 'EXCHANGE_S_ARCHIVE_ADDON')
+        'EXCHANGEARCHIVE_ADDON' = @('EXCHANGE_S_ARCHIVE_ADDON')
+        'EXCHANGESTANDARD'      = @('EXCHANGE_S_STANDARD')
+        'EXCHANGEENTERPRISE'    = @('EXCHANGE_S_ENTERPRISE')
+        'SHAREPOINTSTANDARD'    = @('SHAREPOINTSTANDARD')
+        'Office_365_E3_(no_Teams)' = @('EXCHANGE_S_ENTERPRISE')
+        'OFFICESUBSCRIPTION'    = @('OFFICESUBSCRIPTION')
+    }
+    # An active member who uses every workload, so no earlier scenario claims the seat.
+    $script:plActive = @{ TeamsTotal = 80; TeamsChatMsg = 40; EmailSend = 100; EmailReceive = 400; EmailRead = 200; EmailTotal = 500; ODTotal = 50; SPTotal = 50
+                          HasAnyActivity = $true; UsesDesktop = $true; UsesWeb = $true; TeamsUsesDesktop = $true }
+
+    # One seat as the audit builds it: one assignment per held licence with the named plans
+    # switched off, resolved by the inventory's own helpers into the flat set and the per-licence
+    # map. -NoLicenseMap hands the scenarios the flat set alone, as before 2026-10-02.
+    function script:Invoke-PlSeat {
+        param([string[]]$Skus, [hashtable]$Off = @{}, [switch]$NoLicenseMap)
+        $plans = @{}; $parts = @{}; $names = [System.Collections.Generic.List[string]]::new()
+        foreach ($s in $Skus) {
+            $plans[$s] = @(foreach ($n in @($script:plCarried[$s])) { if ($n) { [PSCustomObject]@{ ServicePlanId = $n; ServicePlanName = $n } } })
+            $parts[$s] = $s
+            foreach ($n in @($script:plCarried[$s])) { if ($n) { $names.Add($n) } }
+        }
+        $map = & $script:plSku { param($N, $S) Get-LoaPlanNameToStringIdMap -ServicePlanNames $N -SuiteIncludes $S } $names.ToArray() $script:plSkuData.SuiteIncludes
+        $assigned = @(foreach ($s in $Skus) { @{ skuId = $s; disabledPlans = @(if ($Off.ContainsKey($s)) { $Off[$s] }) } })
+        $set = & $script:plSku { param($A, $P, $M, $I, $S) Get-LoaUserDisabledPlanSet -AssignedLicenses $A -SkuIdToServicePlans $P -PlanNameToStringId $M -SkuIdToPartNumber $I -SuiteIncludes $S } $assigned $plans $map $parts $script:plSkuData.SuiteIncludes
+        $byLicense = & $script:plSku { param($A, $P, $M, $I, $S) Get-LoaUserLicenseOffTokenMap -AssignedLicenses $A -SkuIdToServicePlans $P -PlanNameToStringId $M -SkuIdToPartNumber $I -SuiteIncludes $S } $assigned $plans $map $parts $script:plSkuData.SuiteIncludes
+        $ctx = [UserContext]::new()
+        $base = @{
+            UPN = $script:plUpn; IsLicensed = $true; IsAccountEnabled = $true; SignInDataLoaded = $true
+            LastSignIn = '2025-03-01'; DaysSinceSignIn = 10; CaPolicies = ''; RiskPolicies = ''; MdoPolicyCoverage = ''
+            MailboxType = 'UserMailbox'; MailboxLocation = 'Cloud'; MailboxSizeMB = 1500
+            HasExchangeEntitlement = $true; HasTeamsEntitlement = $true; ForwardingTarget = ''
+        }
+        foreach ($k in $base.Keys) { $ctx.$k = $base[$k] }
+        foreach ($k in $script:plActive.Keys) { $ctx.$k = $script:plActive[$k] }
+        $ctx.SkuList = [string[]]$Skus
+        $monthly = [decimal]0
+        foreach ($s in $Skus) { $monthly += [decimal](Get-SkuMonthlyPrice $s) }
+        $ctx.MonthlyCost = [math]::Round($monthly, 2); $ctx.AnnualCost = [math]::Round($monthly * 12, 2)
+        $ctx.LicenseFriendly = ($Skus -join '+')
+        # UserContext.psm1's filter: a held SKU's own name always enters, a row token only while the
+        # flat set does not carry it.
+        $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($s in $Skus) {
+            [void]$ctx.EffectiveSkuSet.Add($s)
+            if ($script:plSkuData.SuiteIncludes.ContainsKey($s)) {
+                foreach ($inc in $script:plSkuData.SuiteIncludes[$s]) { if (-not $set.Contains($inc)) { [void]$ctx.EffectiveSkuSet.Add($inc) } }
+            }
+        }
+        $ctx.Capabilities = Merge-UserCapabilities -SkuList $ctx.SkuList
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $flat = @{}
+        if ($set.Count -gt 0) { $flat[$script:plUpn] = $set }
+        $tenant = @{
+            SkuData = $script:plSkuData; TenantFamily = 'Enterprise'
+            AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
+            ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
+            UserDisabledPlansMap = $flat; ExoConnected = $true; CaDataLoaded = $true; ManagedDevicesLoaded = $true
+            ComplianceData = @{}; E1ToBasicEligible = $true; E3ToBpEligible = $true; AppsEntToBizEligible = $true
+            BusinessFamilyConsumed = 0; Lookups = @{ Activations = @{} }
+        }
+        if (-not $NoLicenseMap) {
+            $tenant.UserLicenseOffTokensMap = @{}
+            if ($byLicense.Count -gt 0) { $tenant.UserLicenseOffTokensMap[$script:plUpn] = $byLicense }
+        }
+        $recs = @(Invoke-Scenarios -Scenarios $script:plScenarios -Context $ctx -TenantContext $tenant)
+        return @{ Recs = $recs; Dup = @($recs | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }) }
+    }
+    # The 070 card that puts $Sku forward, at the given confidence (any when $Confidence is '').
+    function script:Get-PlFlagged {
+        param($Seat, [string]$Sku, [string]$Confidence = '')
+        return @($Seat.Dup | Where-Object { @($_.Metadata.FlaggedSkus) -contains $Sku -and (-not $Confidence -or $_.Confidence -eq $Confidence) })
+    }
+}
+
+Describe '070 per licence -- a suite''s own plan switched off keeps the card at Review and says to switch it back on first' {
+    # Flat: what master read for the same seat (the flat set alone). Plan: the provider's plan the
+    # card names -- the plan that carries the capability, not the capability itself.
+    BeforeAll {
+        $script:plCases = @(
+            @{ Name = 'Office 365 E3 with its Exchange plan off beside a live Exchange Online (Plan 1)'; Skus = @('ENTERPRISEPACK', 'EXCHANGESTANDARD'); Off = @{ ENTERPRISEPACK = @('EXCHANGE_S_ENTERPRISE') }; Flagged = 'EXCHANGESTANDARD'; Provider = 'ENTERPRISEPACK'; Plan = 'Exchange Online (Plan 2)'; Flat = 'High'; Kind = 'included in' }
+            @{ Name = 'Microsoft 365 E3 with its Exchange plan off beside a live Exchange Online (Plan 1)'; Skus = @('SPE_E3', 'EXCHANGESTANDARD'); Off = @{ SPE_E3 = @('EXCHANGE_S_ENTERPRISE') }; Flagged = 'EXCHANGESTANDARD'; Provider = 'SPE_E3'; Plan = 'Exchange Online (Plan 2)'; Flat = 'High'; Kind = 'included in' }
+            @{ Name = 'Business Premium with its archive off beside a live archiving add-on'; Skus = @('SPB', 'EXCHANGEARCHIVE_ADDON'); Off = @{ SPB = @('EXCHANGE_S_ARCHIVE_ADDON') }; Flagged = 'EXCHANGEARCHIVE_ADDON'; Provider = 'SPB'; Plan = 'Exchange Online Archiving'; Flat = 'High'; Kind = 'included in' }
+            @{ Name = 'Office 365 E3 with its SharePoint plan off beside a live SharePoint (Plan 1)'; Skus = @('ENTERPRISEPACK', 'SHAREPOINTSTANDARD'); Off = @{ ENTERPRISEPACK = @('SHAREPOINTENTERPRISE') }; Flagged = 'SHAREPOINTSTANDARD'; Provider = 'ENTERPRISEPACK'; Plan = 'SharePoint Online (Plan 2)'; Flat = 'High'; Kind = 'included in' }
+            @{ Name = 'Microsoft 365 E5 with its Exchange plan off beside a live Office 365 E3'; Skus = @('SPE_E5', 'ENTERPRISEPACK'); Off = @{ SPE_E5 = @('EXCHANGE_S_ENTERPRISE') }; Flagged = 'ENTERPRISEPACK'; Provider = 'SPE_E5'; Plan = 'Exchange Online (Plan 2)'; Flat = 'High'; Kind = 'fully covered by' }
+            @{ Name = 'Business Premium with its archive off beside a live Exchange Online (Plan 2)'; Skus = @('SPB', 'EXCHANGEENTERPRISE'); Off = @{ SPB = @('EXCHANGE_S_ARCHIVE_ADDON') }; Flagged = 'EXCHANGEENTERPRISE'; Provider = 'SPB'; Plan = 'Exchange Online Archiving'; Flat = 'High'; Kind = 'covered by' }
+            # Nothing of Plan 2's bundle row is live (its archive rides on the mailbox plan): it still
+            # holds the archive the add-on duplicates.
+            @{ Name = 'Exchange Online (Plan 2) with its own Exchange plan off beside a live archiving add-on'; Skus = @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON'); Off = @{ EXCHANGEENTERPRISE = @('EXCHANGE_S_ENTERPRISE') }; Flagged = 'EXCHANGEARCHIVE_ADDON'; Provider = 'EXCHANGEENTERPRISE'; Plan = 'Exchange Online (Plan 2)'; Flat = 'High'; Kind = 'included in' }
+            # Master put no card here (#320's ruling): the shape three seats of the retained runs hold.
+            @{ Name = 'Business Premium with its Exchange plan off beside a live Exchange Online (Plan 2)'; Skus = @('SPB', 'EXCHANGEENTERPRISE'); Off = @{ SPB = @('EXCHANGE_S_STANDARD') }; Flagged = 'EXCHANGEENTERPRISE'; Provider = 'SPB'; Plan = 'Exchange Online (Plan 1)'; Flat = 'None'; Kind = 'covered by' }
+            @{ Name = 'Business Premium with its Exchange plan off beside a live Exchange Online (Plan 1)'; Skus = @('SPB', 'EXCHANGESTANDARD'); Off = @{ SPB = @('EXCHANGE_S_STANDARD') }; Flagged = 'EXCHANGESTANDARD'; Provider = 'SPB'; Plan = 'Exchange Online (Plan 1)'; Flat = 'None'; Kind = 'included in' }
+        )
+        foreach ($c in $script:plCases) {
+            $c.On = Invoke-PlSeat -Skus $c.Skus
+            $c.Seat = Invoke-PlSeat -Skus $c.Skus -Off $c.Off
+            $c.FlatSeat = Invoke-PlSeat -Skus $c.Skus -Off $c.Off -NoLicenseMap
+        }
+    }
+    It 'CONTROL: with every plan on, the licence is put forward at High' {
+        foreach ($c in $script:plCases) { @(Get-PlFlagged $c.On $c.Flagged 'High').Count | Should -Be 1 -Because $c.Name }
+    }
+    It 'CONTROL: read through the flat set alone, as before, it was put forward at High -- or, where #320 ruled, not at all' {
+        foreach ($c in $script:plCases) {
+            if ($c.Flat -eq 'High') { @(Get-PlFlagged $c.FlatSeat $c.Flagged 'High').Count | Should -Be 1 -Because "$($c.Name) -- the High removal of the live licence" }
+            else { @(Get-PlFlagged $c.FlatSeat $c.Flagged).Count | Should -Be 0 -Because "$($c.Name) -- master stood down" }
+        }
+    }
+    It 'puts it forward at Review with its own annual cost, naming the provider''s plan to switch back on' {
+        foreach ($c in $script:plCases) {
+            $card = @(Get-PlFlagged $c.Seat $c.Flagged)
+            $card.Count | Should -Be 1 -Because $c.Name
+            $card[0].Confidence | Should -Be 'Review' -Because "$($c.Name): removing it before the plan is back on takes the only live copy"
+            [decimal]$card[0].Savings | Should -Be ([math]::Round([decimal](Get-SkuMonthlyPrice $c.Flagged) * 12, 2)) -Because $c.Name
+            $card[0].Text | Should -Match ([regex]::Escape("$(Resolve-SkuFriendlyName $c.Flagged) ($($c.Kind) $(Resolve-SkuFriendlyName $c.Provider)")) -Because $c.Name
+            $card[0].Text | Should -Match ([regex]::Escape("whose $($c.Plan) plan is switched off for this user)")) -Because $c.Name
+            $card[0].Text | Should -Match ([regex]::Escape("Switch that plan back on before removing $(Resolve-SkuFriendlyName $c.Flagged), which provides the service until then.")) -Because $c.Name
+            $card[0].Text | Should -Not -Match 'verify which suite actually provides' -Because $c.Name
+        }
+    }
+}
+Describe '070 per licence -- a licence whose own plan is switched off is put forward beside one that provides it live' {
+    BeforeAll {
+        $script:plDeadCases = @(
+            @{ Name = 'a standalone Plan 1 switched off beside a live Office 365 E3'; Skus = @('ENTERPRISEPACK', 'EXCHANGESTANDARD'); Off = @{ EXCHANGESTANDARD = @('EXCHANGE_S_STANDARD') }; Flagged = 'EXCHANGESTANDARD'; Suite = 'ENTERPRISEPACK' }
+            @{ Name = 'a standalone Plan 1 switched off beside a live Business Premium'; Skus = @('SPB', 'EXCHANGESTANDARD'); Off = @{ EXCHANGESTANDARD = @('EXCHANGE_S_STANDARD') }; Flagged = 'EXCHANGESTANDARD'; Suite = 'SPB' }
+            @{ Name = 'the archiving add-on switched off beside a live Business Premium'; Skus = @('SPB', 'EXCHANGEARCHIVE_ADDON'); Off = @{ EXCHANGEARCHIVE_ADDON = @('EXCHANGE_S_ARCHIVE_ADDON') }; Flagged = 'EXCHANGEARCHIVE_ADDON'; Suite = 'SPB' }
+        )
+        foreach ($c in $script:plDeadCases) {
+            $c.Seat = Invoke-PlSeat -Skus $c.Skus -Off $c.Off
+            $c.Flat = Invoke-PlSeat -Skus $c.Skus -Off $c.Off -NoLicenseMap
+        }
+        $script:plE3OffBelowE5 = Invoke-PlSeat -Skus @('SPE_E5', 'ENTERPRISEPACK') -Off @{ ENTERPRISEPACK = @('EXCHANGE_S_ENTERPRISE') }
+        $script:plE3OffBelowE5Flat = Invoke-PlSeat -Skus @('SPE_E5', 'ENTERPRISEPACK') -Off @{ ENTERPRISEPACK = @('EXCHANGE_S_ENTERPRISE') } -NoLicenseMap
+        $script:plP2OffBesideBp = Invoke-PlSeat -Skus @('SPB', 'EXCHANGEENTERPRISE') -Off @{ EXCHANGEENTERPRISE = @('EXCHANGE_S_ENTERPRISE') }
+        $script:plP2OffBesideBpFlat = Invoke-PlSeat -Skus @('SPB', 'EXCHANGEENTERPRISE') -Off @{ EXCHANGEENTERPRISE = @('EXCHANGE_S_ENTERPRISE') } -NoLicenseMap
+    }
+    It 'puts the switched-off standalone forward at High, priced at its own annual cost, naming the suite that provides it' {
+        foreach ($c in $script:plDeadCases) {
+            $card = @(Get-PlFlagged $c.Seat $c.Flagged 'High')
+            $card.Count | Should -Be 1 -Because $c.Name
+            [decimal]$card[0].Savings | Should -Be ([math]::Round([decimal](Get-SkuMonthlyPrice $c.Flagged) * 12, 2)) -Because $c.Name
+            $card[0].Text | Should -Match ([regex]::Escape("$(Resolve-SkuFriendlyName $c.Flagged) (included in $(Resolve-SkuFriendlyName $c.Suite))")) -Because $c.Name
+        }
+    }
+    It 'CONTROL: the flat set hid the suite''s coverage of a switched-off standalone Plan 1 (a missed saving), and read the add-on right' {
+        @(Get-PlFlagged $script:plDeadCases[0].Flat 'EXCHANGESTANDARD').Count | Should -Be 0
+        @(Get-PlFlagged $script:plDeadCases[1].Flat 'EXCHANGESTANDARD').Count | Should -Be 0
+        @(Get-PlFlagged $script:plDeadCases[2].Flat 'EXCHANGEARCHIVE_ADDON' 'High').Count | Should -Be 1 -Because 'the archive was attributed per licence already (2026-10-02, the archive alone)'
+    }
+    It 'puts a smaller suite with its own Exchange plan off forward at High under a bigger suite that provides Exchange live, without the which-suite caution' {
+        $card = @(Get-PlFlagged $script:plE3OffBelowE5 'ENTERPRISEPACK' 'High')
+        $card.Count | Should -Be 1
+        $card[0].Text | Should -Not -Match 'verify which suite actually provides'
+        $flat = @(Get-PlFlagged $script:plE3OffBelowE5Flat 'ENTERPRISEPACK' 'High')
+        $flat.Count | Should -Be 1 -Because 'CONTROL: the flat set put it forward too, but could not say which suite was live'
+        $flat[0].Text | Should -Match 'verify which suite actually provides'
+    }
+    It 'puts a standalone Plan 2 with its own Exchange plan off forward beside Business Premium''s live 100 GB mailbox, hedged at Review (every plan of its row is off)' {
+        # Business Premium does not carry Plan 2 itself, so Pass 1 does not match; Plan 2's row is
+        # its archive alone, which rides on its own Exchange plan -- switched off, nothing is left.
+        $card = @(Get-PlFlagged $script:plP2OffBesideBp 'EXCHANGEENTERPRISE')
+        $card.Count | Should -Be 1
+        $card[0].Confidence | Should -Be 'Review'
+        $card[0].Text | Should -Match ([regex]::Escape('Exchange Online (Plan 2) (likely redundant with Microsoft 365 Business Premium, which provides a 100 GB mailbox and includes Exchange Online Archiving)'))
+        $card[0].Text | Should -Not -Match 'verify which suite actually provides'
+        [decimal]$card[0].Savings | Should -Be ([math]::Round([decimal](Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') * 12, 2))
+        # CONTROL: the flat set never saw the archive go with Plan 2's switched-off mailbox plan, so
+        # it read the standalone as covered, at High -- the same money, without the hedge.
+        $flat = @(Get-PlFlagged $script:plP2OffBesideBpFlat 'EXCHANGEENTERPRISE' 'High')
+        $flat.Count | Should -Be 1
+        $flat[0].Text | Should -Match ([regex]::Escape('Exchange Online (Plan 2) (covered by Microsoft 365 Business Premium, which already provides a 100 GB mailbox and Exchange Online Archiving)'))
+    }
+}
+
+Describe '070 per licence -- the provider order reads each licence''s own switched-off plans' {
+    # The biggest LIVE suite is processed first, so a standalone two suites both carry is named
+    # against the one that provides it live (PR #47's rule). Office 365 E3 with its Exchange plan
+    # off has fewer live plans of its own than Office 365 E3 (no Teams); read through the flat set,
+    # both lose the same token and E3 still looks broader. E3 then puts the no-Teams suite forward
+    # on the held path: switched back on, its Exchange plan makes the no-Teams suite redundant.
+    BeforeAll {
+        $script:plOrder = Invoke-PlSeat -Skus @('ENTERPRISEPACK', 'Office_365_E3_(no_Teams)', 'OFFICESUBSCRIPTION') -Off @{ ENTERPRISEPACK = @('EXCHANGE_S_ENTERPRISE') }
+        $script:plOrderFlat = Invoke-PlSeat -Skus @('ENTERPRISEPACK', 'Office_365_E3_(no_Teams)', 'OFFICESUBSCRIPTION') -Off @{ ENTERPRISEPACK = @('EXCHANGE_S_ENTERPRISE') } -NoLicenseMap
+    }
+    It 'names the suite whose own plans are live as the provider of the standalone both carry' {
+        $card = @(Get-PlFlagged $script:plOrder 'OFFICESUBSCRIPTION')
+        $card.Count | Should -Be 1
+        $card[0].Text | Should -Match ([regex]::Escape('Microsoft 365 Apps for Enterprise (included in Office 365 E3 (no Teams))'))
+        $card[0].Text | Should -Match ([regex]::Escape('Office 365 E3 (no Teams) (fully covered by Office 365 E3, whose Exchange Online (Plan 2) plan is switched off for this user)'))
+        $card[0].Text | Should -Match ([regex]::Escape('Switch that plan back on before removing Office 365 E3 (no Teams), which provides the service until then.'))
+        $card[0].Confidence | Should -Be 'Review'
+    }
+    It 'CONTROL: read through the flat set, Office 365 E3 provided it -- and put the live mailbox suite forward at High' {
+        $flat = @(Get-PlFlagged $script:plOrderFlat 'OFFICESUBSCRIPTION' 'High')
+        $flat.Count | Should -Be 1
+        $flat[0].Text | Should -Match ([regex]::Escape('Microsoft 365 Apps for Enterprise (included in Office 365 E3)'))
+        @(Get-PlFlagged $script:plOrderFlat 'Office_365_E3_(no_Teams)' 'High').Count | Should -Be 1
+    }
+}
+
+Describe '070 per licence -- the held path''s edges' {
+    BeforeAll {
+        # Both licences have the plan switched off: neither provides the service live, so there is
+        # nothing to switch on first for -- left as master leaves it.
+        $script:plBothOff = Invoke-PlSeat -Skus @('ENTERPRISEPACK', 'EXCHANGESTANDARD') -Off @{ ENTERPRISEPACK = @('EXCHANGE_S_ENTERPRISE'); EXCHANGESTANDARD = @('EXCHANGE_S_STANDARD') }
+        $script:plBothOffFlat = Invoke-PlSeat -Skus @('ENTERPRISEPACK', 'EXCHANGESTANDARD') -Off @{ ENTERPRISEPACK = @('EXCHANGE_S_ENTERPRISE'); EXCHANGESTANDARD = @('EXCHANGE_S_STANDARD') } -NoLicenseMap
+        # Two licences put forward against one switched-off plan.
+        $script:plTwo = Invoke-PlSeat -Skus @('SPE_E5', 'ENTERPRISEPACK', 'EXCHANGESTANDARD') -Off @{ SPE_E5 = @('EXCHANGE_S_ENTERPRISE') }
+        # A plan the catalogue (a list of products) has no name for: Teams, TEAMS1.
+        $script:plTeams = Invoke-PlSeat -Skus @('ENTERPRISEPACK', 'Microsoft_Teams_Enterprise_New') -Off @{ ENTERPRISEPACK = @('TEAMS1') }
+    }
+    It 'names every plan a card can name -- every catalogue row token -- by a name, never the bare token' {
+        $tokens = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($row in $script:plSkuData.SuiteIncludes.Values) { foreach ($t in $row) { [void]$tokens.Add($t) } }
+        $tokens.Count | Should -BeGreaterThan 30 -Because 'non-vacuity: the catalogue rows carry dozens of tokens'
+        foreach ($t in $tokens) { Resolve-LoaPlanTokenName $t | Should -Not -BeExactly $t -Because "a card would print '$t'" }
+        Resolve-LoaPlanTokenName 'TEAMS1' | Should -BeExactly 'Microsoft Teams'
+        Resolve-LoaPlanTokenName 'EXCHANGEENTERPRISE' | Should -BeExactly 'Exchange Online (Plan 2)' -Because 'the catalogue''s own name comes first'
+    }
+    It 'names Microsoft Teams when a suite''s Teams plan is switched off beside a live Teams licence' {
+        $card = @(Get-PlFlagged $script:plTeams 'Microsoft_Teams_Enterprise_New')
+        $card.Count | Should -Be 1
+        $card[0].Confidence | Should -Be 'Review'
+        $card[0].Text | Should -Match ([regex]::Escape('(included in Office 365 E3, whose Microsoft Teams plan is switched off for this user)'))
+        $card[0].Text | Should -Not -Match 'TEAMS1'
+    }
+    It 'puts no card forward when the standalone has the plan switched off too' {
+        @(Get-PlFlagged $script:plBothOff 'EXCHANGESTANDARD').Count | Should -Be 0
+        @(Get-PlFlagged $script:plBothOffFlat 'EXCHANGESTANDARD').Count | Should -Be 0 -Because 'CONTROL: master put no card here either'
+    }
+    It 'says it once for every licence put forward against the plan, in the plural' {
+        $card = @(Get-PlFlagged $script:plTwo 'ENTERPRISEPACK')
+        $card.Count | Should -Be 1
+        @($card[0].Metadata.FlaggedSkus | Sort-Object) -join ',' | Should -BeExactly 'ENTERPRISEPACK,EXCHANGESTANDARD'
+        $card[0].Confidence | Should -Be 'Review'
+        $card[0].Text | Should -Match ([regex]::Escape('Switch that plan back on before removing Office 365 E3 and Exchange Online (Plan 1), which provide the service until then.'))
+        [decimal]$card[0].Savings | Should -Be ([math]::Round(([decimal](Get-SkuMonthlyPrice 'ENTERPRISEPACK') + [decimal](Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2))
+    }
+}

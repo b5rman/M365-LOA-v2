@@ -16,8 +16,11 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 61,248 seats
-# (132 shapes x 116 stacks x 2 families x 2 PstnData states) -- 2026-10-02 added Business Premium's own
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 65,280 seats
+# (136 shapes x 120 stacks x 2 families x 2 PstnData states) -- 2026-10-02 (later) added a suite's own
+# Exchange or SharePoint plan and a standalone Plan 2's switched off (four shapes) and Office 365 E3
+# beside a standalone Plan 1, Plan 2 and SharePoint Plan 1 and under Microsoft 365 E5 (four
+# stacks), for 070's per-licence map; 2026-10-02 added Business Premium's own
 # Exchange plan switched off (one shape); 2026-10-01 added the switched-off
 # service plan (_DisabledPlans, with the ServicePlans table) on the archive plans and a standalone
 # Plan 1, its twenty-three shapes, and the archive add-on and a standalone Plan 1 beside Business
@@ -219,6 +222,15 @@
         # archive token is attributed per licence (review, 2026-10-02).
         disStandaloneP1  = @{ _DisabledPlans = @{ 'EXCHANGESTANDARD' = @('EXCHANGE_S_STANDARD') } }
         disBpExchange    = @{ _DisabledPlans = @{ 'SPB' = @('EXCHANGE_S_STANDARD') } }
+        # 2026-10-02, a SUITE's own plan switched off beside a live standalone of it or beside a
+        # second suite, and a standalone Plan 2's own -- the shapes the per-user set read alike
+        # whichever licence had the plan off (070 reads the per-licence map since). Office 365 E3
+        # and Microsoft 365 E3/E5 carry Exchange Online (Plan 1) coverage and the archive only
+        # through EXCHANGE_S_ENTERPRISE, and SharePoint (Plan 1) coverage through SHAREPOINTENTERPRISE.
+        disE3Exchange    = @{ _DisabledPlans = @{ 'ENTERPRISEPACK' = @('EXCHANGE_S_ENTERPRISE'); 'SPE_E3' = @('EXCHANGE_S_ENTERPRISE') } }
+        disE5Exchange    = @{ _DisabledPlans = @{ 'SPE_E5' = @('EXCHANGE_S_ENTERPRISE') } }
+        disE3SharePoint  = @{ _DisabledPlans = @{ 'ENTERPRISEPACK' = @('SHAREPOINTENTERPRISE') } }
+        disStandaloneP2  = @{ _DisabledPlans = @{ 'EXCHANGEENTERPRISE' = @('EXCHANGE_S_ENTERPRISE') } }
     }
 
     # -- shapes: an ordered list of traits each (the worker sorts shape names for a stable seat
@@ -367,6 +379,10 @@
         nonGuestActiveDisServerArchive = @('active', 'disServerArchive')
         nonGuestActiveDisStandaloneP1  = @('active', 'disStandaloneP1')
         nonGuestActiveDisBpExchange    = @('active', 'disBpExchange')
+        nonGuestActiveDisE3Exchange    = @('active', 'disE3Exchange')
+        nonGuestActiveDisE5Exchange    = @('active', 'disE5Exchange')
+        nonGuestActiveDisE3SharePoint  = @('active', 'disE3SharePoint')
+        nonGuestActiveDisStandaloneP2  = @('active', 'disStandaloneP2')
         disabledHold                   = @('disabled', 'hold')
         disabledHoldDisBpArchive       = @('disabled', 'hold', 'disBpArchive')
         disabledHoldDisAddonArchive    = @('disabled', 'hold', 'disAddonArchive')
@@ -549,7 +565,16 @@
         # ...and the no-Teams spellings alone, so the archive consumers (080, 120, 125, 170, 205,
         # 210) are swept on the corrected rows too.
         @('Microsoft_365_Business_Premium_(no_Teams)'),
-        @('Office_365_w/o_Teams_Bundle_Business_Premium')
+        @('Office_365_w/o_Teams_Bundle_Business_Premium'),
+        # 2026-10-02: Office 365 E3 beside a standalone of each plan it carries through another
+        # (Exchange Online Plan 1, through its Plan 2 mailbox plan; SharePoint Plan 1, through its
+        # Plan 2), beside a standalone Plan 2, and under Microsoft 365 E5 -- two suites that both
+        # carry Exchange. No stack paired them before, so a switched-off suite plan could not
+        # reach 070's duplicate test.
+        @('ENTERPRISEPACK', 'EXCHANGESTANDARD'),
+        @('ENTERPRISEPACK', 'EXCHANGEENTERPRISE'),
+        @('ENTERPRISEPACK', 'SHAREPOINTSTANDARD'),
+        @('SPE_E5', 'ENTERPRISEPACK')
     )
 
     # -- the service plans each licence carries, for the _DisabledPlans traits (2026-10-01) --
@@ -562,7 +587,12 @@
     # the archiving add-on has no catalogue row, so its plan list is how a sweep knows it still
     # provides the archive -- and the Plan 1 mailbox plan on the standalone licence the trait
     # switches it off on, and on Business Premium for the trait that switches off its own. The second no-Teams
-    # spelling is the catalogue's.
+    # spelling is the catalogue's. 2026-10-02: Exchange Online (Plan 2) is EXCHANGE_S_ENTERPRISE in
+    # Office 365 E3, Microsoft 365 E3 and E5 and the standalone, and SharePoint (Plan 2) is
+    # SHAREPOINTENTERPRISE in Office 365 E3. The per-licence map also reads a licence's LIVE plans --
+    # a live plan of its own keeps a token its row would otherwise carry through a switched-off one --
+    # so a licence with such a plan lists it too; of these licences only Business Premium has one
+    # (its archive plan).
     ServicePlans = @{
         'SPB'                                          = @('EXCHANGE_S_ARCHIVE_ADDON', 'EXCHANGE_S_STANDARD')
         'Microsoft_365_Business_Premium_(no_Teams)'    = @('EXCHANGE_S_ARCHIVE_ADDON')
@@ -570,6 +600,10 @@
         'EXCHANGEARCHIVE_ADDON'                        = @('EXCHANGE_S_ARCHIVE_ADDON')
         'EXCHANGEARCHIVE'                              = @('EXCHANGE_S_ARCHIVE')
         'EXCHANGESTANDARD'                             = @('EXCHANGE_S_STANDARD')
+        'ENTERPRISEPACK'                               = @('EXCHANGE_S_ENTERPRISE', 'SHAREPOINTENTERPRISE')
+        'SPE_E3'                                       = @('EXCHANGE_S_ENTERPRISE')
+        'SPE_E5'                                       = @('EXCHANGE_S_ENTERPRISE')
+        'EXCHANGEENTERPRISE'                           = @('EXCHANGE_S_ENTERPRISE')
     }
 
     # -- removal-claim tags for the co-fire pass (lockstep with the matrix guard) --
