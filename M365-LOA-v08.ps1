@@ -456,6 +456,9 @@ $TenantContext = @{
     AtpSpoTeamsOdbEnabled = ($ExoData.AtpSpoTeamsOdbEnabled -eq $true)
     AtpPolicyLoaded       = ($ExoData.AtpPolicyLoaded -eq $true)
     UserDisabledPlansMap = $SkuInventoryData.UserDisabledPlansMap
+    # The same switched-off plans per held licence (UPN -> part number -> set): 070 needs to know
+    # WHICH licence has a plan off, which the flat map above cannot say.
+    UserLicenseOffTokensMap = $SkuInventoryData.UserLicenseOffTokensMap
     # Per-user PSTN call profile (UPN -> @{Domestic;International;Unknown;Total}) for 106.
     # Empty @{} when PstnData was withheld -- 106 is DependsOn-gated on 'PstnData' so it
     # never reads this on a failed collection.

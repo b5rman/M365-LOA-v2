@@ -4980,6 +4980,43 @@ function Get-SwitchedOffArchiveClause {
     return "The held $list have their archive plans switched off for this account"
 }
 
+function Get-LoaCarriedRowTokens {
+    # Row tokens a licence carries only THROUGH another of its plans, each mapped to the token of
+    # the plan that carries it (2026-10-02). Office 365 E3, Microsoft 365 E3/E5 and the education
+    # A3/A5 rows list Exchange Online (Plan 1) coverage and the archive beside Plan 2, but those
+    # licences have one Exchange plan, EXCHANGE_S_ENTERPRISE, which maps to EXCHANGEENTERPRISE
+    # alone; SharePoint (Plan 1) coverage rides on SHAREPOINTENTERPRISE the same way. Switching the
+    # carrying plan off switches the carried token off ON THAT LICENCE -- unless the licence has a
+    # plan of its own for it (Business Premium's archive plan, for one). SkuInventory.psm1's
+    # per-licence map applies it, and 070 reads it to name the plan to switch back on. A new table
+    # on every call, so no caller can change another's.
+    return @{
+        'EXCHANGESTANDARD'   = 'EXCHANGEENTERPRISE'
+        'EXCHANGE_ARCHIVE'   = 'EXCHANGEENTERPRISE'
+        'SHAREPOINTSTANDARD' = 'SHAREPOINTENTERPRISE'
+    }
+}
+
+function Resolve-LoaPlanTokenName {
+    # The name a card gives a catalogue row token when it names a SERVICE PLAN (2026-10-02, 070's
+    # "whose ... plan is switched off"): the catalogue's name where it has one, else Microsoft's
+    # service-plan name for the four row tokens the catalogue (a list of products) does not name --
+    # Learn, "Product names and service plan identifiers for licensing", read 2026-10-02 -- else the
+    # token itself. tests/DuplicatePerLicense.Tests.ps1 fails when a catalogue row gains a token
+    # that resolves to neither, so no card can print a bare token.
+    param([string]$Token)
+    $name = Resolve-SkuFriendlyName $Token
+    if ($name -ne $Token) { return $name }
+    $servicePlanNames = @{
+        'TEAMS1'               = 'Microsoft Teams'
+        'MDE_LITE'             = 'Microsoft Defender for Endpoint Plan 1'
+        'ADALLOM_S_STANDALONE' = 'Microsoft Defender for Cloud Apps'
+        'UNIVERSAL_PRINT_01'   = 'Universal Print'
+    }
+    if ($servicePlanNames.ContainsKey($Token)) { return $servicePlanNames[$Token] }
+    return $Token
+}
+
 function Get-MailboxReplacementPlan {
     <#
     .SYNOPSIS
@@ -6553,6 +6590,8 @@ Export-ModuleMember -Function @(
     'Get-RetainedArchiveEntitlement',
     'Get-SwitchedOffArchiveLicenses',
     'Get-SwitchedOffArchiveClause',
+    'Get-LoaCarriedRowTokens',
+    'Resolve-LoaPlanTokenName',
     'Test-SkuInCatalogue',
     'Test-SkuGrantsPowerBiPro',
     'Test-SkuEntitlesWindowsEnterprise',
