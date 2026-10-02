@@ -8,6 +8,34 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
+- **The duplicate check now reads which licence has a plan switched off.** An administrator can
+  switch off a service plan on one licence; the assessment saw only that the plan was off for the
+  account, not on which licence. So a suite whose own plan is switched off still read as covering a
+  live standalone of that plan, and the duplicate card put the standalone forward for removal at
+  High -- the account's only live copy of the service. Office 365 E3 and Microsoft 365 E3/E5 with
+  their Exchange plan off beside a live Exchange Online (Plan 1) did this (those suites carry
+  Plan 1 coverage and the archive only through their Plan 2 mailbox plan), as did Business Premium
+  with its archive off beside a live archiving add-on or Exchange Online (Plan 2), Office 365 E3
+  with its SharePoint plan off beside a live SharePoint (Plan 1), and Office 365 E3 beside
+  Microsoft 365 E5 with E5's Exchange plan off. Each licence now counts only its own switched-on
+  plans as live. Where the covering licence holds the plan but has it switched off, the card stays,
+  with the same money, at Review: it names that plan and says to switch it back on before removing
+  the other licence, which provides the service until then. The same rule now puts forward a live
+  Exchange Online (Plan 2) beside Business Premium or Office 365 E3, and a live Exchange Online
+  (Plan 1) beside Business Premium, whose own Exchange plan is off -- there was no card there
+  before. The other way round, a licence whose own plan is switched off beside one that provides it
+  live is put forward at High at its own price -- a saving the old reading hid -- and where the
+  suite put forward has the shared plan off itself, the card no longer asks the reader to check
+  which suite provides it. A standalone Exchange Online (Plan 2)
+  with its own plan off beside Business Premium keeps its money at Review. A card that names a plan
+  the product catalogue has no name for (Microsoft Teams, for one) uses Microsoft's service-plan
+  name. Every other card reads the switched-off plans as before. The seat sweep grid gains a
+  suite's own Exchange or SharePoint plan and a standalone Plan 2's switched off, beside the
+  licences they overlap with. Measured across 65,280 synthetic seats before release: 168 seats
+  change, 24 book more (+1,242.72) and none book less. Gated on 8,376 tests across 52 files (0 failed,
+  2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the symbolic-link probe this
+  host cannot grant) on PowerShell 7.6.4.
+
 - **A switched-off Exchange Online Archiving plan is now seen, and counts as switched off only where
   no other licence still provides the archive.** Microsoft 365 Business Premium, its no-Teams
   editions and the Exchange Online Archiving add-on carry archiving as one service plan, which an
