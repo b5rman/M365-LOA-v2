@@ -60264,11 +60264,12 @@ Describe 'Owner decision 2026-08-28 -- 260 suppresses the netted-to-zero downgra
 # archive. Each exclusion It differs from the first CONTROL by exactly one fact.
 # ============================================================================
 Describe 'Opposite Exchange routes PR 2 -- a later right-sizer stands down beside a BOOKED legacy-protocol replacement, and only a booked one' {
-    # Every later right-sizer (180, 185, 190, 200, 215, 232, 250, 255, 260, and since round 1 145,
-    # 150, 175, 176, 178, 195, 220, 226) calls the one shared predicate, Helpers'
-    # Test-LegacyServiceReplacementBooked; the matrix guard's legacy-protocol shapes pin the first
-    # nine on the real scenario chain and the round-1 Describe below pins the other eight, whose
-    # stacks and tenant data the guard does not carry. This Describe pins, on one
+    # Every later right-sizer (180, 185, 190, 200, 215, 232, 250, 255, 260, since round 1 145, 150,
+    # 175, 176, 178, 195, 220, 226, and since round 2 230 and 240, with 135 keeping its card at
+    # Savings 0) calls the one shared predicate, Helpers' Test-LegacyServiceReplacementBooked; the
+    # matrix guard's legacy-protocol shapes pin the first nine on the real scenario chain and the
+    # round-1 Describe below pins the rest, whose stacks and tenant data the guard does not carry.
+    # This Describe pins, on one
     # representative consumer, the half the guard cannot see: that a 130 card booking NOTHING
     # (its hedged arms keep the stack) leaves the downgrade live.
     BeforeAll {
@@ -60328,7 +60329,7 @@ Describe 'Opposite Exchange routes PR 2 -- a later right-sizer stands down besid
 Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down beside a booked legacy-protocol replacement (real chain)' {
     BeforeAll {
         function script:New-LrCtx {
-            param([string[]]$Skus, [string]$Shape, [switch]$Modern)
+            param([string[]]$Skus, [string]$Shape, [switch]$Modern, [string[]]$Off = @())
             $ctx = New-BaseUserContext
             $ctx.SkuList = $Skus
             $m = [decimal]0
@@ -60336,7 +60337,11 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
             $ctx.MonthlyCost = $m
             $ctx.AnnualCost = [math]::Round($m * 12, 2)
             $ctx.LicenseFriendly = ($Skus -join '+')
-            $ctx = Set-CtxEffectiveFromRows -Ctx $ctx
+            # A switched-off service plan filters the suite's own token out, as UserContext does.
+            $ctx = Set-CtxEffectiveFromRows -Ctx $ctx -DisabledPlans $Off
+            # Capabilities from the held SKUs, as UserContext and the seat-sweep worker build them --
+            # 140's security card reads them and fires on none without.
+            $ctx.Capabilities = Merge-UserCapabilities -SkuList $Skus
             $ctx.MailboxType = 'UserMailbox'; $ctx.MailboxLocation = 'Cloud'; $ctx.MailboxSizeMB = 1500
             $ctx.HasExchangeEntitlement = $true; $ctx.ForwardingTarget = ''
             $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
@@ -60352,11 +60357,18 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
             switch ($Shape) {
                 'web'    { $ctx.UsesWeb = $true; $ctx.M365App = $true }
                 'device' { $ctx.ManagedDeviceCount = 1; $ctx.ManagedDeviceStaleCount = 1; $ctx.ManagedDeviceNeverSyncedCount = 0 }
+                # An external forward, forward-only, low mail (135's low-email branch).
+                'forward' { $ctx.ForwardingTarget = 'ext@partner.example'; $ctx.ForwardingIsExternal = $true; $ctx.DeliverAndForward = $false; $ctx.EmailIntensity = 'Low' }
+                # The same, on an account with no interactive sign-in for 200 days (135's dormant branch).
+                'forwardDormant' {
+                    $ctx.ForwardingTarget = 'ext@partner.example'; $ctx.ForwardingIsExternal = $true; $ctx.DeliverAndForward = $false; $ctx.EmailIntensity = 'Low'
+                    $ctx.IsDormant = $true; $ctx.LastSignIn = '2025-01-01'; $ctx.DaysSinceSignIn = 200
+                }
             }
             return $ctx
         }
         function script:New-LrTenant {
-            param([string]$Data)
+            param([string]$Data, [string[]]$Off = @())
             $t = New-TestTenantContext
             $t.ExoConnected = $true; $t.CaDataLoaded = $true; $t.ManagedDevicesLoaded = $true
             $t.ComplianceData = @{}; $t.TenantFamily = 'Business'
@@ -60375,12 +60387,23 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
                     $t.HasQualifyingPbiCapacity = $false
                     $t.PbiActivityProfile = if ($Data -eq 'pbiEvents') { @{ $upn = @{ EventCount = 5; Role = 'Viewer'; ViewedWorkspaceIds = @() } } } else { @{} }
                 }
+                # The M365 apps usage report did not download this run (145's review-only arm).
+                'noApps'   { $t.AvailableData = @($t.AvailableData | Where-Object { $_ -ne 'M365AppUsageData' }) }
+                # Power BI Premium capacity on the tenant, no activity log (175's Paths 1 and 4).
+                'capacity' { $t.HasPbiPremiumCapacity = $true }
+            }
+            # The per-user disabled-plan set SkuInventory builds (no per-licence attribution).
+            if ($Off.Count -gt 0) {
+                $set = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                foreach ($o in $Off) { [void]$set.Add($o) }
+                $t.UserDisabledPlansMap = @{ $upn = $set }
             }
             return $t
         }
         function script:Invoke-Lr {
-            param([string[]]$Skus, [string]$Shape, [string]$Data, [switch]$Modern)
-            return @(Invoke-Scenarios -Scenarios $script:allScenarios -Context (New-LrCtx -Skus $Skus -Shape $Shape -Modern:$Modern) -TenantContext (New-LrTenant -Data $Data))
+            param([string[]]$Skus, [string]$Shape, [string]$Data, [switch]$Modern, [string[]]$Off = @())
+            if ($null -eq $Off) { $Off = @() }
+            return @(Invoke-Scenarios -Scenarios $script:allScenarios -Context (New-LrCtx -Skus $Skus -Shape $Shape -Modern:$Modern -Off $Off) -TenantContext (New-LrTenant -Data $Data -Off $Off))
         }
     }
 
@@ -60396,13 +60419,19 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
         @{ Name = '195 Business Basic + Apps for business';   Tag = 'FRANKENSTEIN_BUNDLE';   Skus = @('O365_BUSINESS_ESSENTIALS', 'O365_BUSINESS');             Shape = 'plain';  Data = '' }
         @{ Name = '220 Visio beside Business Standard';       Tag = 'VISIO_SEEDED';          Skus = @('O365_BUSINESS_PREMIUM', 'VISIOONLINE_PLAN1');            Shape = 'web';    Data = '' }
         @{ Name = '226 stale per-device Intune licence';      Tag = 'INTUNE_DEVICE_STALE';   Skus = @('SPE_E3', 'INTUNE_A_D');                                  Shape = 'device'; Data = '' }
+        # Round 2 (Fable): the Defender and Power BI Pro overlaps where the add-on's plan is
+        # switched off -- 070 then claims nothing, so nothing nets the add-on before 130 -- and the
+        # forward-only mailbox, whose card stays at Savings 0 (pinned by its own It below).
+        @{ Name = '230 Defender for Office P1, plan off';     Tag = 'DEFENDER_OVERLAP';      Skus = @('SPE_E5', 'ATP_ENTERPRISE');                              Shape = 'plain';  Data = '';          Off = @('ATP_ENTERPRISE') }
+        @{ Name = '240 standalone Pro, Power BI plan off';    Tag = 'PBI_PRO_WASTE';         Skus = @('SPE_E5', 'POWER_BI_PRO');                                Shape = 'plain';  Data = 'pbiEvents'; Off = @('BI_AZURE_P2', 'POWER_BI_PRO') }
+        @{ Name = '135 forward-only mailbox';                 Tag = 'FORWARDING_MAILBOX';    Skus = @('SPE_E3');                                                Shape = 'forward'; Data = '' }
     ) {
-        $modern = Invoke-Lr -Skus $Skus -Shape $Shape -Data $Data -Modern
+        $modern = Invoke-Lr -Skus $Skus -Shape $Shape -Data $Data -Modern -Off $Off
         @($modern | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }).Count | Should -Be 0 -Because 'Outlook for Windows is a modern client, so 130 must not fire on this twin'
         @($modern | Where-Object { $_.Tag -eq $Tag -and $_.Savings -gt 0 }).Count | Should -BeGreaterThan 0 `
             -Because "$Tag must book on the twin without the legacy-protocol card, or its stand-down below is unfalsifiable"
 
-        $legacy = Invoke-Lr -Skus $Skus -Shape $Shape -Data $Data
+        $legacy = Invoke-Lr -Skus $Skus -Shape $Shape -Data $Data -Off $Off
         $booked130 = @($legacy | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' -and $_.Savings -gt 0 })
         $booked130.Count | Should -Be 1 -Because '130 must book its whole-stack replacement on the POP3 twin'
         @($legacy | Where-Object { $_.Tag -eq $Tag -and $_.Savings -gt 0 }).Count | Should -Be 0 `
@@ -60414,6 +60443,43 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
         $later | Should -BeNullOrEmpty -Because 'a later card beside a booked LEGACY_SERVICE books euros the replacement already counts'
         $tier2 = [decimal](@($legacy | Where-Object { [int]$_.Tier -eq 2 -and $_.Savings -gt 0 }) | Measure-Object -Property Savings -Sum).Sum
         $tier2 | Should -BeLessOrEqual ([decimal](New-LrCtx -Skus $Skus -Shape $Shape).AnnualCost)
+    }
+
+    It '135 keeps its forward-only card beside a booked replacement, at Savings 0 with the figure as prose -- <Branch>' -ForEach @(
+        @{ Branch = 'low-email branch'; Shape = 'forward';        Conversion = 'Converting to a free Mail Contact is' }
+        @{ Branch = 'dormant branch';   Shape = 'forwardDormant'; Conversion = 'Converting to a free Mail Contact or shared mailbox is' }
+    ) {
+        # Never a return: 256 and 140 defer on this tag's PRESENCE, so the card must stay.
+        $legacy = Invoke-Lr -Skus @('SPE_E3') -Shape $Shape -Data ''
+        @($legacy | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' -and $_.Savings -gt 0 }).Count | Should -Be 1
+        $fm = @($legacy | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' })
+        $fm.Count | Should -Be 1 -Because 'the tag must stay on the seat for the deferences that read it'
+        $fm[0].Savings | Should -Be 0
+        $fm[0].Confidence | Should -Be 'Review'
+        $annual = [decimal](New-LrCtx -Skus @('SPE_E3') -Shape $Shape).AnnualCost
+        $fm[0].Text | Should -Match ([regex]::Escape("$Conversion an option only if this account's legacy-protocol access can be retired"))
+        $fm[0].Text | Should -Match ([regex]::Escape("the licence cost the conversion would free ($([char]0x20AC)$($annual.ToString('N2'))/yr) is shown for comparison only and not booked here while that route is on the table."))
+        $fm[0].Text | Should -Not -Match 'appears to exist only to forward email' -Because 'the legacy-protocol use is evidence the mailbox does more than forward'
+        $fm[0].Text | Should -Match '(?<=[.!?])\s+The two are alternatives' -Because 'bullet-splitter contract: the comparison is its own sentence'
+    }
+
+    It '140''s security card says a separate assessment proposes converting the licence when the replacement books -- <Case>' -ForEach @(
+        @{ Case = 'POP3 only';                             Shape = 'plain' }
+        @{ Case = 'a forward-only mailbox (135 books 0)'; Shape = 'forward' }
+    ) {
+        # Round 2: 140's retention note read only the removal and conversion cards that BOOK, and
+        # beside a booked replacement 135's conversion books 0 -- so on the forward-only seats the
+        # note vanished although the replacement still proposes converting the stack.
+        $note = 'A separate assessment already proposes removing or converting this account''s license'
+        $modern = Invoke-Lr -Skus @('O365_BUSINESS_PREMIUM') -Shape 'plain' -Data '' -Modern
+        $sgModern = @($modern | Where-Object { $_.Tag -eq 'SECURITY_GAP' })
+        $sgModern.Count | Should -Be 1 -Because 'non-vacuity: the Business Standard seat carries the security card'
+        $sgModern[0].Text | Should -Not -Match ([regex]::Escape($note)) -Because 'control: nothing proposes a removal on the Outlook twin'
+        $legacy = Invoke-Lr -Skus @('O365_BUSINESS_PREMIUM') -Shape $Shape -Data ''
+        @($legacy | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' -and $_.Savings -gt 0 }).Count | Should -Be 1
+        $sg = @($legacy | Where-Object { $_.Tag -eq 'SECURITY_GAP' })
+        $sg.Count | Should -Be 1
+        $sg[0].Text | Should -Match ([regex]::Escape($note))
     }
 
     It '195 is released by 145''s stand-down and stands down itself: on the Outlook twin its figure sits on the comparison-only fork, on the POP3 twin neither card books' {
@@ -60433,6 +60499,33 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
         @($legacy | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' -and $_.Savings -gt 0 }).Count | Should -Be 1
         @($legacy | Where-Object { $_.Tag -in 'BIZ_DOWNGRADE', 'BIZ_PREMIUM_INVERSION' -and $_.Savings -gt 0 }).Count | Should -Be 0 `
             -Because '145 stands down beside the replacement, and so must 195, which 145 no longer holds on its fork'
+    }
+
+    # Round 2 (cubic): a stand-down exists to stop a double count, so a card that books nothing is
+    # left alone where the file's own rules keep it beside a competing route -- 145's two review-only
+    # arms (its 090 defer sits below them for the same reason) and 175's Path 1 role review (left
+    # ungated beside 025's whole-account claim by the BF-134 decision).
+    It '<Name>: the review-only card stays beside the booked replacement, and books nothing' -ForEach @(
+        @{ Name = '145 with no M365 apps usage data'; Tag = 'BIZ_BASIC_REVIEW'; Skus = @('O365_BUSINESS_PREMIUM');   Data = 'noApps' }
+        @{ Name = '175 Path 1 on Premium capacity';  Tag = 'PBI_REVIEW';       Skus = @('SPE_E3', 'POWER_BI_PRO'); Data = 'capacity' }
+    ) {
+        $legacy = Invoke-Lr -Skus $Skus -Shape 'plain' -Data $Data
+        @($legacy | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' -and $_.Savings -gt 0 }).Count | Should -Be 1 -Because 'the replacement must book for this to test the stand-down'
+        $card = @($legacy | Where-Object { $_.Tag -eq $Tag })
+        $card.Count | Should -Be 1 -Because "$Tag books nothing, so it double-counts nothing beside the replacement"
+        $card[0].Savings | Should -Be 0
+    }
+
+    It '175 Path 4 stands down beside a booked replacement, as it does beside 025''s whole-account claim' {
+        # Business Standard beside a Premium Per User licence, Office on the web (so 095 leaves the
+        # PPU unclaimed), Premium capacity and no activity log: Path 4's review is the only Power BI
+        # card on the Outlook twin. 175 gates it on the same terms as Paths 2 and 3.
+        $skus = @('O365_BUSINESS_PREMIUM', 'PBI_PREMIUM_PER_USER')
+        $modern = Invoke-Lr -Skus $skus -Shape 'web' -Data 'capacity' -Modern
+        @($modern | Where-Object { $_.Tag -eq 'PBI_REVIEW' }).Count | Should -Be 1 -Because 'non-vacuity: Path 4 renders without the replacement'
+        $legacy = Invoke-Lr -Skus $skus -Shape 'web' -Data 'capacity'
+        @($legacy | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' -and $_.Savings -gt 0 }).Count | Should -Be 1
+        @($legacy | Where-Object { $_.Tag -eq 'PBI_REVIEW' }).Count | Should -Be 0
     }
 }
 

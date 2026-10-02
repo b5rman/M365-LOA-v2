@@ -16,9 +16,10 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 65,824 seats
-# (136 shapes x 121 stacks x 2 families x 2 PstnData states) -- 2026-10-02 (the opposite-Exchange-
-# routes round 1) added a POP3-only account using Office on the web, one with a stale Intune device,
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 66,308 seats
+# (137 shapes x 121 stacks x 2 families x 2 PstnData states) -- 2026-10-03 (the opposite-Exchange-
+# routes round 2) added a member legacy-protocol mailbox with an external forward; 2026-10-02
+# (round 1) added a POP3-only account using Office on the web, one with a stale Intune device,
 # four Business Standard / Business Basic stacks and Microsoft 365 E3 beside a per-device Intune
 # licence; earlier that day it added a mailbox the
 # Exchange sweep did not return and a desktop user with a cloud archive for an on-premises
@@ -252,6 +253,10 @@
         # can book, so its stand-down beside 130's whole-stack replacement is visible here.
         exLegacyWeb = @('exchangeRows','webOnly','legacyPop')
         exLegacyStaleDevice = @('exchangeRows','emailOnly','legacyPop','staleDevice')
+        # 2026-10-03 (round 2): a MEMBER legacy-protocol mailbox that forwards externally -- the
+        # grid's only forward sat on a guest shape, where 125 claims first -- so 135's forward-only
+        # card meets 130's replacement here and its zero-and-demote fork is visible.
+        exLegacyForward = @('exchangeRows','emailOnly','legacyPop','b2bFwd')
         exMeasuredWeb = @('exchangeRows','webOnly')
         exMeasuredQuiet = @('exchangeRows','otherActivity')
         exMeasuredArchiveQuiet = @('exchangeRows','otherActivity','archive')

@@ -42,8 +42,12 @@
         # whose card says the license must be KEPT) -- only a prior rec that actually booked
         # savings constitutes a proposed removal/conversion, so tag presence alone must not
         # trigger the retention note.
+        # LEGACY_SERVICE (2026-10-03, the opposite-Exchange-routes follow-up, round 2): 130's
+        # booked replacement converts this account's whole stack to one Exchange plan, so the note
+        # is true beside it -- and since 135's conversion books 0 beside a booked 130 (it stays as a
+        # comparison), without this term the note vanished from 40 sweep seats where it still held.
         $dgRemovalTags = @('DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NO_ACTIVITY',
-            'BACKGROUND_SYNC', 'NEVER_SIGNED_IN', 'SHARED_MBX_CANDIDATE', 'FORWARDING_MAILBOX')
+            'BACKGROUND_SYNC', 'NEVER_SIGNED_IN', 'SHARED_MBX_CANDIDATE', 'FORWARDING_MAILBOX', 'LEGACY_SERVICE')
         $dgRemovalClaimed = $false
         foreach ($dgTag in $dgRemovalTags) {
             if ($priorResults.ContainsKey($dgTag) -and

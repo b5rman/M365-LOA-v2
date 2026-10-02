@@ -15,17 +15,20 @@ Pester test count the change was gated on. The current release is summarised in
   Standard, Business Standard to Business Basic and E1 to Business Basic downgrades, the Apps for
   enterprise arbitrage, the E5 voice-edition and Audio Conferencing swaps, the bundle consolidations
   (including the moves into Business Premium and Business Standard), the Entra ID P2 downgrade, the
-  Entra and Intune suite overlaps, the Power BI overlaps, and the Windows, Cloud PC, Power BI Pro,
-  Power BI Premium Per User, Visio and per-device Intune reclaims -- booked their own change to the
-  same licences, so a row could read the whole account as removable although every route keeps a
-  mailbox. They now stand down wherever the replacement books a saving, and the never-activated
+  Entra and Intune suite overlaps, the Defender and Power BI overlaps, and the Windows, Cloud PC,
+  Power BI Pro, Power BI Premium Per User, Visio and per-device Intune reclaims -- booked their own
+  change to the same licences, so a row could read the whole account as removable although every
+  route keeps a mailbox. They now stand down wherever the replacement books a saving; the
+  forwarding-mailbox finding stays beside it but books nothing, because a Mail Contact cannot serve
+  POP3, IMAP or SMTP access; the security-gap finding beside it says its options apply only if the
+  licence is kept; and the never-activated
   finding points at that replacement instead of listing E1 or Business Basic. Where another finding
   puts forward removing the very Exchange Online plan the replacement keeps -- a standalone plan
   flagged as a duplicate beside Business Premium -- the two are alternatives: the replacement now
   books only what its route saves beyond that removal and says so, so the row shows the better route
   once instead of both, and its stack sentence no longer lists that plan among the licences removed.
-  Measured across 65,824 synthetic seats before release: 2,758 seats change, 1,082 book less
-  (-56,335.20) and none book more; every move is on a legacy-protocol account. Gated on 8,400 tests
+  Measured across 66,308 synthetic seats before release: 3,262 seats change, 1,524 book less
+  (-75,178.56) and none book more; every move is on a legacy-protocol account. Gated on 8,410 tests
   across 51 files (0 failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the
   symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
 
