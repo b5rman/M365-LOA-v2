@@ -97,6 +97,35 @@ Pester test count the change was gated on. The current release is summarised in
   across 50 files (0 failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and
   the symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
 
+- **A switched-off Exchange Online Archiving plan is now seen, and counts as switched off only where
+  no other licence still provides the archive.** Microsoft 365 Business Premium, its no-Teams
+  editions and the Exchange Online Archiving add-on carry archiving as one service plan, which an
+  administrator can switch off for an account. The assessment did not recognise that plan, so a
+  switched-off archive read as switched on everywhere. It now reads it, with one rule: the archive
+  counts as off only when no licence the account holds still provides it. An archiving add-on
+  switched off beside Business Premium, Microsoft 365 E3/E5 or Exchange Online (Plan 2) therefore
+  keeps that licence's archive in view, and the add-on is still put forward as a duplicate. The
+  same rule applies to every switched-off plan the assessment recognises, which corrects two
+  findings: Exchange Online Archiving for Exchange Server switched off beside Exchange Online
+  (Plan 2) is booked as redundant (EUR 31.20 a year) instead of held for review, and a standalone
+  Exchange Online (Plan 1) switched off beside Business Premium is put forward as a duplicate
+  (EUR 42.00 a year) instead of as an Exchange Online Kiosk downgrade (EUR 21.24). Where the
+  archive really is switched off, the cards name the licence and say to switch it back on. A
+  disabled account on litigation hold is no longer offered Inactive Mailbox conversion as if its
+  archive were on: the card says switching the plan back on restores that option, and moves to
+  review with the same figure. The mailbox-storage warning says to switch the archive back on, and
+  an Exchange Online (Plan 1) or Office 365 E1 user with a working archiving add-on is now told to
+  enable that archive instead of "Adding Exchange Online Archiving". The archive-storage warning
+  measures a switched-off archive against the 50 GB reference and says why. A room on litigation
+  hold whose Business Premium archive is switched off still keeps that licence, and the card says
+  switching it back on is what licenses the hold. The Exchange Online Kiosk downgrade says when the
+  retained archiving add-on is switched off; its saving is unchanged. The seat sweep can now switch
+  a service plan off on a held licence and resolves it with the code the assessment runs. Measured
+  across 60,784 synthetic seats before release: 316 seats change, 8 book more (+207.84) and
+  none book less. Gated on 8,349 tests across 51 files (0 failed, 2 skipped -- the opt-in Word
+  refresh path (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant) on
+  PowerShell 7.6.4.
+
 ### v0.9.228 -- The setup script says when it did not finish, keeps a log of the run, and treats an unanswered prompt as No
 
 - **A setup prompt nobody answers now counts as No.** Each Y/N prompt in the customer setup script
