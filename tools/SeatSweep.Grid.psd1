@@ -593,6 +593,10 @@
         # Plan 2 and it stamps every priced licence on the seat, so every OTHER licence
         # there is claimed for removal. Moved out of the guard's downgrade half in the
         # round that made 230/200/232 stand down on it.
-        'NON_HUMAN_PREMIUM'
+        'NON_HUMAN_PREMIUM',
+        # 2026-10-02: 130-LegacyServiceAccount's whole-stack replacement, for the same reason --
+        # its figure is the whole stack less one Exchange Online plan -- in the round that made
+        # the later right-sizers stand down beside a booked one.
+        'LEGACY_SERVICE'
     )
 }

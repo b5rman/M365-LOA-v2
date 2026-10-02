@@ -306,7 +306,13 @@
         # this is a tag-presence defer keyed to "did another scenario already price A
         # target for this user", not a SKU-precise claim on one specific SKU, so
         # Test-SkuClaimedByPrior is not the fitting idiom here.
-        $naPriorTargetTags = @('BIZ_DOWNGRADE','E3_TO_E1','FRONTLINE_DOWNGRADE','E1_TO_BASIC','E3_TO_BP','EXO_ONLY_DOWNGRADE','STANDALONE_APPS')
+        # LEGACY_SERVICE (2026-10-02): 130 names and prices a concrete target too -- the single
+        # Exchange Online plan that replaces the whole stack -- and the E3 -> E1 / E1 -> Business
+        # Basic / Business Premium -> Business Standard cards now stand down beside a booked one
+        # (Helpers' Test-LegacyServiceReplacementBooked). Without it here, this closing reverted to
+        # the generic "E1 or Business Basic" list on 126 legacy-protocol seats of the sweep, beside
+        # a card proposing an Exchange-only plan.
+        $naPriorTargetTags = @('BIZ_DOWNGRADE','E3_TO_E1','FRONTLINE_DOWNGRADE','E1_TO_BASIC','E3_TO_BP','EXO_ONLY_DOWNGRADE','STANDALONE_APPS','LEGACY_SERVICE')
         $naPriorTarget = $false
         foreach ($naPt in $naPriorTargetTags) {
             if ($priorResults.ContainsKey($naPt) -and @($priorResults[$naPt] | Where-Object { $_.Savings -gt 0 }).Count -gt 0) { $naPriorTarget = $true; break }

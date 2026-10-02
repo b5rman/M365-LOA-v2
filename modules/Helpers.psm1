@@ -5964,6 +5964,40 @@ function Test-SharedMbxConversionClaimed {
     }).Count -gt 0)
 }
 
+function Test-LegacyServiceReplacementBooked {
+    <#
+    .SYNOPSIS
+        True when 130-LegacyServiceAccount has BOOKED its whole-stack replacement for this
+        seat (a LEGACY_SERVICE card with Savings -gt 0), so a later right-sizer must stand down.
+    .DESCRIPTION
+        130 proposes replacing the account's WHOLE licence stack with one Exchange Online plan
+        (Plan 1, or Plan 2 where a hold, an auto-expanding archive or the mailbox size rules
+        Plan 1 out) and books the stack less that plan. A later card that books its own change
+        to a licence inside that stack -- an E3 -> E1 or Business Premium -> Business Standard
+        downgrade, an E5 voice-edition swap, a bundle consolidation, an Entra P2 -> P1 or suite
+        overlap reclaim, an add-on removal -- books euros the replacement already counts, and its
+        advice is moot once the stack is replaced. Measured on master 8d15ced (2026-10-02): 952
+        later card instances co-booked beside a booked LEGACY_SERVICE on the legacy-protocol
+        grid, and an E3 + Entra ID P1 POP3 account read 365.88 + 226.56, capped at its 407.88
+        cost -- "everything is removable" -- although every route keeps a mailbox plan.
+
+        SAVINGS-AWARE, the class-(a) rule: a LEGACY_SERVICE card that books nothing (Exchange data
+        unverified, an archive of unmeasured size, measured non-email activity, an unpriced
+        target, 120's diverging archive target) keeps the stack, so a later downgrade is a live
+        alternative there, not a double count.
+
+        ONE predicate for every consumer, so a future whole-stack replacement has one place to
+        join, and the same-seat matrix guard in tests/Scenarios.Tests.ps1 classifies
+        LEGACY_SERVICE as a removal claim -- a future card that books beside it fails that guard
+        rather than relying on its author remembering this check. A null entry, or a prior with
+        no Savings value, reads as not booked (`$null -gt 0` is false; this module runs without
+        strict mode, the reading Test-SharedMbxConversionClaimed's figure test relies on too).
+    #>
+    param($priorResults)
+    if ($null -eq $priorResults -or -not $priorResults.ContainsKey('LEGACY_SERVICE')) { return $false }
+    return (@($priorResults['LEGACY_SERVICE'] | Where-Object { $_ -and $_.Savings -gt 0 }).Count -gt 0)
+}
+
 function Test-FullCostRemovalClaimed {
     <#
     .SYNOPSIS
@@ -6560,6 +6594,7 @@ Export-ModuleMember -Function @(
     'Test-ComplianceTokenSurvives',
     'Get-DesktopActivationCount',
     'Test-SharedMbxConversionClaimed',
+    'Test-LegacyServiceReplacementBooked',
     'Test-FullCostRemovalClaimed',
     'Test-AnyFullRemovalClaimed',
     'Test-ExoDataVerified',

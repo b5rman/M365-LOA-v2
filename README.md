@@ -493,6 +493,12 @@ Current: **v0.9.229** -- latest change below; the full history (234 entries) is 
 
 ### Unreleased
 
+- On an account used only through POP3, IMAP or SMTP, the findings for licences the legacy-protocol
+  replacement already covers no longer book beside it; where another finding removes the very
+  Exchange Online plan that replacement keeps, the two are alternatives and the replacement books
+  only what its route saves beyond that removal. Gated on 8,385 tests across 51 files (0 failed, 2
+  skipped) on PowerShell 7.6.4.
+
 - The Business Premium to Business Standard downgrade is no longer suggested for a mailbox on
   litigation hold, with an auto-expanding archive, with a cloud archive for an on-premises mailbox
   or with an archive of 50 GB or more -- Business Standard includes none of these. Where the run

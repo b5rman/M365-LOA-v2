@@ -192,6 +192,12 @@
             if ($priorResults.ContainsKey($wholeTag185) -and
                 (@($priorResults[$wholeTag185] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
         }
+        # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up; 72 measured seats):
+        # 130 books this whole stack against one Exchange plan, every member of either trio
+        # included, so a consolidation beside it books euros that replacement already counts.
+        # Above the E3/E5 split for the same reason as the term above. Savings-aware: a 130 card
+        # that books nothing keeps the stack, and there the consolidation is a live alternative.
+        if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
         # Skip if already has unified M365 suite or suite inversion already fired.
         # BF-115: MICROSOFT365_E5 -- the modern Microsoft 365 E5 partnumber -- was missing
         # while its E3 sibling MICROSOFT365_E3 was already listed, so an M365 E5 holder who

@@ -56,6 +56,11 @@
             if (-not $priorResults.ContainsKey($claimTag180)) { continue }
             if (@($priorResults[$claimTag180] | Where-Object { $_.Savings -gt 0 }).Count -gt 0) { return $null }
         }
+        # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up; 162 measured seats):
+        # 130 books this whole stack against one Exchange plan, so the E5 voice-edition swap
+        # books euros that replacement already counts, and 250's Audio Conferencing card (which
+        # defers to this one) stands down on the same predicate. Savings-aware.
+        if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
 
         # DR-010 (PR-2 Task 18): the three no-Teams/EEA E5 spellings that still bundle
         # MCOMEETADV join the trigger list.

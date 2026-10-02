@@ -8,6 +8,25 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
+- **On an account used only through POP3, IMAP or SMTP, the findings for licences the legacy-protocol
+  replacement already covers no longer book beside it.** That assessment proposes replacing the
+  account's whole licence stack with one Exchange Online plan and books the stack less that plan.
+  Later findings on licences inside the same stack -- the E3 to E1, Business Premium to Business
+  Standard and E1 to Business Basic downgrades, the Apps for enterprise arbitrage, the E5
+  voice-edition and Audio Conferencing swaps, the bundle consolidation, the Entra ID P2 downgrade,
+  the Entra and Intune suite overlaps, and the Windows licence reclaim -- booked their own change to
+  the same licences, so a row could read the whole account as removable although every route keeps a
+  mailbox. They now stand down wherever the replacement books a saving, and the never-activated
+  finding points at that replacement instead of listing E1 or Business Basic. Where another finding
+  puts forward removing the very Exchange Online plan the replacement keeps -- a standalone plan
+  flagged as a duplicate beside Business Premium -- the two are alternatives: the replacement now
+  books only what its route saves beyond that removal and says so, so the row shows the better route
+  once instead of both, and its stack sentence no longer lists that plan among the licences removed.
+  Measured across 62,176 synthetic seats before release: 2,252 seats change, 816 book less
+  (-43,111.44) and none book more; every move is on a legacy-protocol account. Gated on 8,385 tests
+  across 51 files (0 failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the
+  symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
+
 - **The Business Premium to Business Standard downgrade is no longer suggested for a mailbox that
   needs Business Premium's archiving.** Business Standard does not include Exchange Online
   Archiving, so it has no litigation hold, no auto-expanding archive and no cloud archive for an
