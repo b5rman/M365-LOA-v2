@@ -73864,11 +73864,13 @@ Describe 'Tier-1 stamping -- 040-Dormant names the paid stack, and the telephony
     It 'NOT STAMPED -- an admin base DORMANT card books 0 by its own ternary, so it claims nothing' {
         <#
         Reaching the BASE card on an admin needs care, and the route is the reason the
-        figure gate is enough on its own. Every sub-tag requires $noHumanInteraction
-        (040:540 -- no HasAnyActivity AND no interactive activity), so a low volume of
-        RECEIVED mail switches all of them off: EmailTotal feeds HasAnyActivity while
-        $hasInteractiveActivityExclReads (040:76) reads EmailSend, so the base card is
-        built and no sub-tag replaces it. Kept UNDER the 100-mail conversion bar so the
+        figure gate is enough on its own. The two AUTOMATION_ACCOUNT sub-tags require
+        $noHumanInteraction (no HasAnyActivity AND no interactive activity), so a low volume
+        of RECEIVED mail switches them off: EmailTotal feeds HasAnyActivity while
+        $hasInteractiveActivityExclReads (040:76) reads EmailSend. DORMANT_ADMIN accepts
+        received mail since 2026-10-01 but still requires no recent non-interactive
+        sign-in, so the recent one below is what keeps it off -- the base card is built and
+        no sub-tag replaces it. Kept UNDER the 100-mail conversion bar so the
         SHARED_MBX_CANDIDATE sub-tag does not claim the seat instead.
         #>
         $ctx = New-T1st040Ctx
@@ -73878,6 +73880,9 @@ Describe 'Tier-1 stamping -- 040-Dormant names the paid stack, and the telephony
         $ctx.EmailReceive = 50
         $ctx.EmailTotal = 50
         $ctx.HasAnyActivity = $true
+        $ctx.HasRecentNonInteractive = $true
+        $ctx.DaysSinceNonInteractive = 2
+        $ctx.LastNonInteractiveSignIn = '2025-08-01'
         $rec = @(Invoke-T1st040 -Ctx $ctx | Where-Object { $_.Tag -eq 'DORMANT' })
         $rec.Count | Should -Be 1
         $rec[0].Tier | Should -Be 2 -Because 'non-vacuity: the admin leg of the ternary must really have been taken'
@@ -80081,5 +80086,132 @@ Describe '070 -- Exchange Online (Plan 2) beside a suite is covered only by a ma
         $listed.Count | Should -BeGreaterThan 0
         $listed | Should -Contain 'EXCHANGEENTERPRISE'
         foreach ($s in $listed) { Test-SkuKnown $s | Should -BeTrue -Because "$s must be a catalogue spelling" }
+    }
+}
+
+# 040 -- a dormant admin whose only activity is RECEIVED mail (2026-10-01). The base DORMANT card
+# books 0 for an admin because DORMANT_ADMIN carries the money, but DORMANT_ADMIN gated on
+# $noHumanInteraction, whose HasAnyActivity half counts received mail (EmailTotal = Send +
+# Receive). So an admin receiving mail and nothing else booked nothing and the summary counted
+# no dormant admin, while a non-admin in the same shape booked its whole licence. DORMANT_ADMIN
+# now gates on -not $hasInteractiveActivity, the base card's own rule (receipt is not use).
+# ============================================================
+Describe '040 -- a dormant admin whose only activity is received mail takes DORMANT_ADMIN (2026-10-01)' {
+    BeforeAll {
+        # Build-UserRow below: imported here, as every Describe that books a row does, so the
+        # Describe also passes when run on its own (the mutation runner runs it that way).
+        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        $script:da040 = $script:allScenarios | Where-Object { $_._SourceFile -like '*040-Dormant.ps1' }
+        $script:daTenant = New-TestTenantContext
+        function script:New-DaCtx {
+            param([switch]$Admin, [int]$Received = 0, [int]$Read = 0, [switch]$RecentNi, [string]$Roles = 'Global Administrator')
+            $ctx = New-BaseUserContext
+            $null = Set-CtxEffectiveFromRows -Ctx $ctx
+            $ctx.IsDormant = $true
+            $ctx.LastSignIn = '2025-01-01'
+            $ctx.DaysSinceSignIn = 335
+            if ($Admin) { $ctx.IsAdmin = $true; $ctx.AdminRoles = $Roles; $ctx.AdminRolesDisplay = $Roles }
+            if ($Received -gt 0) { $ctx.EmailReceive = $Received; $ctx.EmailTotal = $Received; $ctx.HasAnyActivity = $true }
+            if ($Read -gt 0) { $ctx.EmailRead = $Read }
+            if ($RecentNi) { $ctx.HasRecentNonInteractive = $true; $ctx.DaysSinceNonInteractive = 2; $ctx.LastNonInteractiveSignIn = '2025-08-01' }
+            return $ctx
+        }
+        function script:Invoke-Da040([UserContext]$Ctx) {
+            @(Invoke-Scenarios -Scenarios @($script:da040) -Context $Ctx -TenantContext $script:daTenant)
+        }
+        $script:daAlertSentence = ' Consider removing the admin role or reassigning the license once this mailbox, which received mail in the reporting period, is confirmed not to be an alert or notification address.'
+        $script:daOriginalSentence = ' Consider removing the admin role or reassigning the license.'
+        # The dashboards' CLOSED advisory set (formatRecBody's isAdvisory, M365-Heatmap.ps1 and
+        # M365-RemediationPlan.ps1): a matching sentence floats last, as the card's conclusion.
+        $script:daAdvisory = '^(Consider |Review |The license may be a candidate|The current license may|May be a candidate|Desktop app access may|The Cloud PC license may be a candidate)'
+    }
+
+    It 'THE GAP: received mail and nothing else -- DORMANT_ADMIN books the whole licence (was: nothing booked)' {
+        $ctx = New-DaCtx -Admin -Received 30
+        $r = Invoke-Da040 $ctx
+        @($r | Where-Object Tag -eq 'DORMANT') | Should -BeNullOrEmpty -Because 'the sub-tag replaces the base card'
+        $da = @($r | Where-Object Tag -eq 'DORMANT_ADMIN')
+        $da.Count | Should -Be 1
+        $da[0].Savings | Should -Be 400
+        $da[0].Tier | Should -Be 1
+        $da[0].Confidence | Should -Be 'High' -Because 'received mail is a known non-signal, not an unknown'
+        @($da[0].Metadata['FlaggedSkus']) | Should -Contain 'SPE_E3' -Because 'a whole-stack removal claims the paid stack'
+        $da[0].Text | Should -Match ([regex]::Escape($script:daAlertSentence))
+        $da[0].Text | Should -Match '30 emails were received in the reporting period' -Because 'the receive-only workload note names the evidence'
+        $row = Build-UserRow -Context $ctx -Recommendations $r -PrimaryCategory (Get-PrimaryCategory -Results $r) -SkuInventoryData @{}
+        $row.'Estimated Annual Savings (EUR)' | Should -Be 400
+    }
+
+    It 'CONTROL -- an admin with no mail at all keeps the original card, byte for byte' {
+        $da = @(Invoke-Da040 (New-DaCtx -Admin) | Where-Object Tag -eq 'DORMANT_ADMIN')
+        $da.Count | Should -Be 1
+        $da[0].Savings | Should -Be 400
+        $da[0].Text | Should -Match ([regex]::Escape($script:daOriginalSentence))
+        $da[0].Text | Should -Not -Match 'alert or notification address' -Because 'the received-mail wording must not reach a card with no mail'
+    }
+
+    It 'CONTROL -- a NON-admin in the same received-only shape is the base reclaim, unchanged' {
+        $r = Invoke-Da040 (New-DaCtx -Received 30)
+        @($r | Where-Object Tag -eq 'DORMANT_ADMIN') | Should -BeNullOrEmpty
+        $base = @($r | Where-Object Tag -eq 'DORMANT')
+        $base.Count | Should -Be 1
+        $base[0].Savings | Should -Be 400
+        $base[0].Tier | Should -Be 1
+    }
+
+    It 'RESIDUAL -- with a recent non-interactive sign-in the admin keeps the base card at 0 (still refreshing tokens, by design)' {
+        $r = Invoke-Da040 (New-DaCtx -Admin -Received 30 -RecentNi)
+        @($r | Where-Object Tag -eq 'DORMANT_ADMIN') | Should -BeNullOrEmpty
+        @($r | Where-Object Tag -eq 'AUTOMATION_ACCOUNT') | Should -BeNullOrEmpty -Because 'received mail closes the automation fingerprint'
+        $base = @($r | Where-Object Tag -eq 'DORMANT')
+        $base.Count | Should -Be 1
+        $base[0].Savings | Should -Be 0
+        $base[0].Tier | Should -Be 2
+    }
+
+    It 'A Directory Synchronization Accounts holder that receives mail stays off DORMANT_ADMIN (BF-103), as before' {
+        $r = Invoke-Da040 (New-DaCtx -Admin -Received 30 -Roles 'Directory Synchronization Accounts')
+        @($r | Where-Object Tag -eq 'DORMANT_ADMIN') | Should -BeNullOrEmpty -Because 'removing a sync role is the wrong advice'
+        $base = @($r | Where-Object Tag -eq 'DORMANT')
+        $base.Count | Should -Be 1
+        $base[0].Savings | Should -Be 0
+        # CONTROL: the same role with no mail takes the service-account path, as pinned by BF-103.
+        @(Invoke-Da040 (New-DaCtx -Admin -Roles 'Directory Synchronization Accounts') | Where-Object Tag -eq 'AUTOMATION_ACCOUNT').Count | Should -Be 1
+    }
+
+    It 'on litigation hold the received-only admin card is demoted to Review; the figure stays' {
+        $ctx = New-DaCtx -Admin -Received 30
+        $ctx.IsLitigationHold = $true
+        $da = @(Invoke-Da040 $ctx | Where-Object Tag -eq 'DORMANT_ADMIN')
+        $da.Count | Should -Be 1
+        $da[0].Confidence | Should -Be 'Review'
+        $da[0].Savings | Should -Be 400
+    }
+
+    It 'an admin who READ mail is not reached: a read is use (BF-073)' {
+        @(Invoke-Da040 (New-DaCtx -Admin -Received 30 -Read 5) | Where-Object Tag -eq 'DORMANT_ADMIN') | Should -BeNullOrEmpty
+    }
+
+    It 'the advice is the card''s one advisory sentence on both forms, so the dashboards still end the card with it' {
+        foreach ($received in 30, 0) {
+            $da = @(Invoke-Da040 (New-DaCtx -Admin -Received $received) | Where-Object Tag -eq 'DORMANT_ADMIN')
+            $da.Count | Should -Be 1
+            $sentences = @($da[0].Text -csplit '(?<=[.!?])\s+(?=[A-Z0-9])' | Where-Object { $_ })
+            $advice = @($sentences | Where-Object { $_ -cmatch $script:daAdvisory })
+            $advice.Count | Should -Be 1 -Because "received=$received"
+            $advice[0] | Should -Match 'removing the admin role or reassigning the license'
+        }
+    }
+
+    It 'a Directory Synchronization Accounts holder WITHOUT mail is unchanged: a UserDevice verdict still reaches DORMANT_ADMIN, as on master' {
+        # The service-account path skips a UserDevice verdict, so master's DORMANT_ADMIN is
+        # where that seat landed; the sync-role exclusion applies only once mail is received.
+        $ctx = New-DaCtx -Admin -Roles 'Directory Synchronization Accounts'
+        $ctx.NiSignatureVerdict = 'UserDevice'
+        $r = Invoke-Da040 $ctx
+        @($r | Where-Object Tag -eq 'AUTOMATION_ACCOUNT') | Should -BeNullOrEmpty -Because 'non-vacuity: the service-account path really is skipped'
+        $da = @($r | Where-Object Tag -eq 'DORMANT_ADMIN')
+        $da.Count | Should -Be 1
+        $da[0].Savings | Should -Be 400
     }
 }

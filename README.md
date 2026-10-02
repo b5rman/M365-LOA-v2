@@ -408,7 +408,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 46,968 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 49,248 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
@@ -522,6 +522,12 @@ Current: **v0.9.228** -- latest change below; the full history (233 entries) is 
   Exchange Online Archiving, so a standalone Plan 2 or archiving add-on beside one is flagged as a
   duplicate. Gated on 8,239 tests across 50 files (0 failed, 2 skipped) on
   PowerShell 7.6.4.
+
+- A dormant admin whose only activity is received mail is now assessed as a dormant admin, like
+  an admin with no mail at all: the full licence cost, with a prompt to confirm the mailbox is not
+  an alert address first. Before, received mail kept the dormant-admin card off while the general
+  dormant card books nothing for an admin, so the licence was never put forward and the summary
+  counted no dormant admins. Gated on 8,236 tests across 50 files (0 failed, 2 skipped) on PowerShell 7.6.4.
 
 ### v0.9.228 -- The setup script says when it did not finish, keeps a log of the run, and treats an unanswered prompt as No
 
