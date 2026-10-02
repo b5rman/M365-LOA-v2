@@ -303,6 +303,8 @@ Describe 'Archive switched off -- only the archive is attributed per licence (re
         $script:soAttrBpOn = Get-SoRec (Invoke-SoSeat -Skus @('SPB', 'EXCHANGESTANDARD') -Traits $script:soActive) 'DUPLICATE'
         $script:soAttrE3OwnOff = Get-SoRec (Invoke-SoSeat -Skus @('ENTERPRISEPACK', 'EXCHANGEENTERPRISE') -Off @{ ENTERPRISEPACK = @('EXCHANGE_S_ENTERPRISE') } -Traits $script:soActive) 'DUPLICATE'
         $script:soAttrE3On = Get-SoRec (Invoke-SoSeat -Skus @('ENTERPRISEPACK', 'EXCHANGEENTERPRISE') -Traits $script:soActive) 'DUPLICATE'
+        $script:soAttrP1Off = Get-SoRec (Invoke-SoSeat -Skus @('SPB', 'EXCHANGESTANDARD') -Off @{ EXCHANGESTANDARD = @('EXCHANGE_S_STANDARD') } -Traits $script:soActive) 'DUPLICATE'
+        $script:soAttrP2Off = Get-SoRec (Invoke-SoSeat -Skus @('ENTERPRISEPACK', 'EXCHANGEENTERPRISE') -Off @{ EXCHANGEENTERPRISE = @('EXCHANGE_S_ENTERPRISE') } -Traits $script:soActive) 'DUPLICATE'
         $serverStack = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON', 'EXCHANGEARCHIVE')
         $addonOff = @{ EXCHANGEARCHIVE_ADDON = @('EXCHANGE_S_ARCHIVE_ADDON') }
         $script:soAttrServerHoldOff = Get-SoRec (Invoke-SoSeat -Skus $serverStack -Off $addonOff -Traits $script:soDisabledHold) 'INACTIVE_HOLD'
@@ -316,6 +318,13 @@ Describe 'Archive switched off -- only the archive is attributed per licence (re
     It 'Office 365 E3''s own Exchange plan switched off beside a live Plan 2: the standalone is not put forward' {
         $script:soAttrE3On.Count | Should -Be 1 -Because 'CONTROL: with every plan on, the standalone Plan 2 is the duplicate'
         $script:soAttrE3OwnOff.Count | Should -Be 0 -Because 'the standalone is the mailbox''s only live Exchange plan'
+    }
+    It 'the standalone''s own plan switched off beside the suite reads the same way round -- the set cannot say which licence has it off' {
+        # Here the suite's row WOULD provide the token, so only the archive-only scope keeps it in
+        # the set; withheld, 070 would put the standalone forward and could not tell this seat
+        # from the two above.
+        $script:soAttrP1Off.Count | Should -Be 0 -Because 'a standalone Plan 1 switched off beside Business Premium'
+        $script:soAttrP2Off.Count | Should -Be 0 -Because 'a standalone Plan 2 switched off beside Office 365 E3'
     }
     It 'the Exchange Server archive does not keep a switched-off archiving add-on on: 010 says switch it back on, at Review' {
         $script:soAttrServerHoldOn.Count | Should -Be 1
