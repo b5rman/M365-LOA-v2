@@ -488,7 +488,8 @@
         # unverified Exchange data, unpriced target) zero $lsaSavings inside the branch while
         # still printing a conditional amount, so this reads 0 there. That is harmless for the
         # claim note because those arms take one of the two endings that promise no figure --
-        # but it is the reason this is not called "the quoted amount".
+        # but it is the reason this is not called "the quoted amount", and the reason the
+        # opposite-route note below keys its ending on the arithmetic instead of on this value.
         #
         # The BF-065 divergence tail reads it from the other side: 0 here means this card has no
         # figure of its own left to point at, so the tail's reason sentence stands down (the card
@@ -545,10 +546,18 @@
         # claims had already taken the whole difference, the note above owns the explanation, and a
         # second cause for the same EUR 0 would be the one-card-two-reasons defect. Both endings
         # carry no label the euro badge matches.
+        #
+        # THE ENDING FOLLOWS THE ARITHMETIC, never the booked figure (round-1 review, 2026-10-02).
+        # The hedge arms -- unverified hold state, an archive of unmeasured size -- zero the figure
+        # for their OWN reason after quoting the increment as conditional prose ("If clear, would
+        # free approximately EUR 187.20/yr"), so keying this on $lsaQuoted130 told such a card that
+        # a EUR 42.00 removal "saves at least as much as this route's EUR 229.20/yr": false, and a
+        # second cause for a zero the card already explains. The claim note above keys its own
+        # "covers the whole difference" ending on the same arithmetic for the same reason.
         $lsaTargetClaimNote130 = ""
         if ($lsaTargetClaimAnnual130 -gt 0 -and $lsaBeforeTarget130 -gt 0 -and $lsaTargetPriced130) {
             $lsaTargetLead130 = " A separate assessment puts forward removing the $(Resolve-SkuFriendlyName $lsaTargetSku) this route keeps ($([char]0x20AC)$($lsaTargetClaimAnnual130.ToString('N2'))/yr)."
-            $lsaTargetClaimNote130 = if ($lsaQuoted130 -gt 0) {
+            $lsaTargetClaimNote130 = if ($lsaBeforeTarget130 -gt $lsaTargetClaimAnnual130) {
                 "$lsaTargetLead130 The two are alternatives: this route saves $([char]0x20AC)$($lsaBeforeTarget130.ToString('N2'))/yr on its own, so the figure above counts only the part beyond that removal."
             } else {
                 "$lsaTargetLead130 The two are alternatives, and that removal saves at least as much as this route's $([char]0x20AC)$($lsaBeforeTarget130.ToString('N2'))/yr, so no savings are counted here."

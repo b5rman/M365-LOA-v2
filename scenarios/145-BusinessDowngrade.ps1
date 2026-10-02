@@ -42,6 +42,14 @@
         # scenario's own measured downgrade stands.
         if ($priorResults.ContainsKey('GUEST_REVIEW') -and
             (@($priorResults['GUEST_REVIEW'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
+        # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up; found by the round-1
+        # review): 130 books this whole stack against one Exchange plan, so the Business Standard ->
+        # Business Basic delta beside it books euros that replacement already counts -- a POP3-only
+        # Business Standard account with Office-for-the-web use read 110.88 + 76.44 on a 152.88
+        # stack. Same predicate as every other later card, and 195 carries it too because this
+        # card's booked downgrade is what used to keep 195's figure on its comparison-only fork.
+        # Savings-aware.
+        if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
 
         # 2026-07-16: savings-vs-compliance fork labeling. BIZ_DOWNGRADE (this scenario) and
         # SECURITY_GAP (140, runs first at Priority 140) can both fire on the same Business

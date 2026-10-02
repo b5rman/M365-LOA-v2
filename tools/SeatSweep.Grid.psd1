@@ -16,8 +16,11 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 62,176 seats
-# (134 shapes x 116 stacks x 2 families x 2 PstnData states) -- 2026-10-02 added a mailbox the
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 65,824 seats
+# (136 shapes x 121 stacks x 2 families x 2 PstnData states) -- 2026-10-02 (the opposite-Exchange-
+# routes round 1) added a POP3-only account using Office on the web, one with a stale Intune device,
+# four Business Standard / Business Basic stacks and Microsoft 365 E3 beside a per-device Intune
+# licence; earlier that day it added a mailbox the
 # Exchange sweep did not return and a desktop user with a cloud archive for an on-premises
 # mailbox (one shape each) and Business Premium's own
 # Exchange plan switched off (one shape); 2026-10-01 added the switched-off
@@ -225,6 +228,9 @@
         # archive token is attributed per licence (review, 2026-10-02).
         disStandaloneP1  = @{ _DisabledPlans = @{ 'EXCHANGESTANDARD' = @('EXCHANGE_S_STANDARD') } }
         disBpExchange    = @{ _DisabledPlans = @{ 'SPB' = @('EXCHANGE_S_STANDARD') } }
+        # 2026-10-02: one enrolled Intune device that has not synced in 90+ days -- the evidence
+        # 226-IntuneDeviceStale needs to reclaim a per-device Intune licence.
+        staleDevice      = @{ ManagedDeviceCount = 1; ManagedDeviceStaleCount = 1; ManagedDeviceNeverSyncedCount = 0 }
     }
 
     # -- shapes: an ordered list of traits each (the worker sorts shape names for a stable seat
@@ -241,6 +247,11 @@
         exMeasuredLegacyArchiveBelow = @('exchangeRows','emailOnly','legacyPop','archiveMeasuredBelow')
         exMeasuredLegacyArchiveExact = @('exchangeRows','emailOnly','legacyPop','archiveMeasuredExact')
         exMeasuredLegacyArchiveAbove = @('exchangeRows','emailOnly','legacyPop','archiveMeasuredAbove')
+        # 2026-10-02: a POP3-only account that also uses Office on the web, and one with a stale
+        # Intune device -- the two legacy-protocol profiles on which a later card (145, 220; 226)
+        # can book, so its stand-down beside 130's whole-stack replacement is visible here.
+        exLegacyWeb = @('exchangeRows','webOnly','legacyPop')
+        exLegacyStaleDevice = @('exchangeRows','emailOnly','legacyPop','staleDevice')
         exMeasuredWeb = @('exchangeRows','webOnly')
         exMeasuredQuiet = @('exchangeRows','otherActivity')
         exMeasuredArchiveQuiet = @('exchangeRows','otherActivity','archive')
@@ -559,7 +570,19 @@
         # ...and the no-Teams spellings alone, so the archive consumers (080, 120, 125, 170, 205,
         # 210) are swept on the corrected rows too.
         @('Microsoft_365_Business_Premium_(no_Teams)'),
-        @('Office_365_w/o_Teams_Bundle_Business_Premium')
+        @('Office_365_w/o_Teams_Bundle_Business_Premium'),
+        # 2026-10-02, the opposite-Exchange-routes round 1: no stack held Business Standard, so
+        # the later cards that booked beside 130's whole-stack replacement on it -- the Business
+        # Standard -> Business Basic downgrade (on the exLegacyWeb shape), the consolidation into
+        # Business Premium, Business Basic plus Apps for business consolidated into Business
+        # Standard, and Visio beside a Business suite (exLegacyWeb again) -- were invisible here;
+        # and Microsoft 365 E3 beside a per-device Intune licence for the stale-device reclaim
+        # (the exLegacyStaleDevice shape).
+        @('O365_BUSINESS_PREMIUM'),
+        @('O365_BUSINESS_PREMIUM', 'AAD_PREMIUM', 'INTUNE_A'),
+        @('O365_BUSINESS_ESSENTIALS', 'O365_BUSINESS'),
+        @('O365_BUSINESS_PREMIUM', 'VISIOONLINE_PLAN1'),
+        @('SPE_E3', 'INTUNE_A_D')
     )
 
     # -- the service plans each licence carries, for the _DisabledPlans traits (2026-10-01) --
