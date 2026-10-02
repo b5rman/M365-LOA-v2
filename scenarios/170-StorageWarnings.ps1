@@ -60,7 +60,14 @@
                 # an add-on they already own; (b) any user who already has an archive
                 # provisioned (ctx.HasArchiveMailbox), regardless of source. 3-way phrase:
                 # buy (genuinely absent) / enable-already-bundled / move-data-to-existing.
-                $alreadyHasArchiveEntitlement = $ctx.EffectiveSkuSet.Contains("EXCHANGE_ARCHIVE")
+                # 2026-10-01, the same rule for the two shapes the token alone missed: a held
+                # license whose archive plan is SWITCHED OFF (Get-SwitchedOffArchiveLicenses) is
+                # owned, so the advice is to switch it back on; and the archiving add-on, which
+                # has no catalogue row to put the token in EffectiveSkuSet, entitles the archive
+                # whenever it is held and not switched off -- "Adding" told its holder to buy it.
+                $archiveOff170 = @(Get-SwitchedOffArchiveLicenses -Ctx $ctx -Tenant $tenant -SkuData $tenant.SkuData)
+                $heldLiveAddon170 = (@($ctx.SkuList) -contains 'EXCHANGEARCHIVE_ADDON') -and ($archiveOff170 -notcontains 'EXCHANGEARCHIVE_ADDON')
+                $alreadyHasArchiveEntitlement = $ctx.EffectiveSkuSet.Contains("EXCHANGE_ARCHIVE") -or $heldLiveAddon170
                 # RC7 self-review fix: HasArchiveMailbox (mailbox-usage report) and
                 # ArchiveStatus (separate EXO-sourced lookup) are independently populated and
                 # can disagree -- 050/130/190/205/255 all check both via the same
@@ -72,6 +79,13 @@
                     "Moving older data to the existing archive"
                 } elseif ($alreadyHasArchiveEntitlement) {
                     "Enabling the included archive (already bundled with the held license) and moving older data there"
+                } elseif ($archiveOff170.Count -gt 0) {
+                    $offNames170 = @($archiveOff170 | ForEach-Object { Resolve-SkuFriendlyName $_ })
+                    if ($offNames170.Count -eq 1) {
+                        "Switching the archive plan of the held $($offNames170[0]) back on (it is switched off for this account) and moving older data there"
+                    } else {
+                        "Switching the archive plans of the held $(($offNames170[0..($offNames170.Count - 2)] -join ', ') + ' and ' + $offNames170[-1]) back on (they are switched off for this account) and moving older data there"
+                    }
                 } else {
                     "Adding Exchange Online Archiving"
                 }
@@ -241,7 +255,12 @@
                         $rec.Text = "Archive contains $archiveDisplay170, $position170 the initial 100 GB archive allocation. The currently assigned licenses provide expanded archive capability. Other assessments may change the supporting license. Confirm archive capacity before applying those changes. 100 GB is the initial allocation, not its total entitlement ceiling. The configured archive warning and quota settings were not collected. Reviewing the archive settings and auto-expansion readiness may be worthwhile."
                     } else {
                         $position170 = if ($atReference170) { 'at or above' } else { 'near' }
-                        $rec.Text = "Archive contains $archiveDisplay170, $position170 the 50 GB native archive reference for the current assignment. Other assessments may change the supporting license. Confirm archive capacity before applying those changes. The configured archive warning and quota settings were not collected. Reviewing those settings and archive growth before changing the license may be worthwhile."
+                        # 2026-10-01: when the 50 GB reference applies because the license that
+                        # expands the archive has it switched off, the card says so.
+                        $archiveOffNote170 = ''
+                        $archiveOffSkus170 = @(Get-SwitchedOffArchiveLicenses -Ctx $ctx -Tenant $tenant -SkuData $tenant.SkuData)
+                        if ($archiveOffSkus170.Count -gt 0) { $archiveOffNote170 = " $(Get-SwitchedOffArchiveClause -Skus $archiveOffSkus170), so the expanded archive does not apply." }
+                        $rec.Text = "Archive contains $archiveDisplay170, $position170 the 50 GB native archive reference for the current assignment.$archiveOffNote170 Other assessments may change the supporting license. Confirm archive capacity before applying those changes. The configured archive warning and quota settings were not collected. Reviewing those settings and archive growth before changing the license may be worthwhile."
                     }
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                     $results.Add($rec)

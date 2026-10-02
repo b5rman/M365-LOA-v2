@@ -356,12 +356,23 @@
         }
         $roomRetainedSkus = [System.Collections.Generic.List[string]]::new()
         $roomRetainCauses = [System.Collections.Generic.List[string]]::new()
+        # 2026-10-01: a license that carries Exchange Online Archiving but has it SWITCHED OFF
+        # supplies the hold right only once it is switched back on -- the oracle above rightly
+        # reads it as no supplier today, yet it is held and paid for, and removing it would take
+        # away the one license that can license the hold. When nothing live supplies the hold,
+        # such a license is kept back as a supplier would be, and the card says why.
+        $roomArchiveOff = @(Get-SwitchedOffArchiveLicenses -Ctx $ctx -Tenant $tenant -SkuData $roomSkuDataArg)
+        $roomRetainedSwitchedOff = $false
         foreach ($right in $roomRequiredRights) {
             if ($userNonRoomSkus.Count -eq 0) { break }
             # Newly retained SKUs join the kept pool before the next right is tested, so a
             # suite already held back for the size ceiling is not held back twice.
             if (@($roomKeptSkus | Where-Object { & $roomSuppliesRight $_ $right.Tokens }).Count -gt 0) { continue }
             $roomNeedRetain = @($userNonRoomSkus | Where-Object { & $roomSuppliesRight $_ $right.Tokens })
+            if ($roomNeedRetain.Count -eq 0 -and $right.Cause -eq 'hold' -and $roomArchiveOff.Count -gt 0) {
+                $roomNeedRetain = @($userNonRoomSkus | Where-Object { $roomArchiveOff -contains $_ })
+                if ($roomNeedRetain.Count -gt 0) { $roomRetainedSwitchedOff = $true }
+            }
             if ($roomNeedRetain.Count -eq 0) { continue }
             foreach ($rs in $roomNeedRetain) {
                 if (-not $roomRetainedSkus.Contains($rs)) { [void]$roomRetainedSkus.Add($rs) }
@@ -381,6 +392,11 @@
             if ($roomRetainCauses.Contains('hold')) {
                 $roomRetainedCauseText = if ($ctx.IsLitigationHold -and $ctx.AutoExpandingArchive) { "litigation hold and auto-expanding archive" } elseif ($ctx.IsLitigationHold) { "litigation hold" } else { "auto-expanding archive" }
                 $roomRetainedNote = " The held $roomRetainedFriendly is not counted as a removal candidate here. The $roomRetainedCauseText on this mailbox requires a qualifying Exchange Online license, and nothing else on this account supplies one."
+                if ($roomRetainedSwitchedOff) {
+                    $roomOffRetained = @($roomRetainedSkus | Where-Object { $roomArchiveOff -contains $_ })
+                    $roomOffPronoun = if ($roomOffRetained.Count -eq 1) { 'it' } else { 'them' }
+                    $roomRetainedNote += " $(Get-SwitchedOffArchiveClause -Skus $roomOffRetained), and switching $roomOffPronoun back on is what licenses the $roomRetainedCauseText."
+                }
             } elseif ($null -eq $mbSizeMB) {
                 $roomRetainedNote = " The held $roomRetainedFriendly is not counted as a removal candidate here. This mailbox's size was not measured on this run, so Exchange Online Plan 2 may still be required and nothing else on this account supplies it."
             } else {

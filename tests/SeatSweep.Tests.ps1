@@ -427,10 +427,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 130
-        $script:grid.Stacks.Count | Should -Be 115
+        $script:grid.Shapes.Count | Should -Be 131
+        $script:grid.Stacks.Count | Should -Be 116
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 59800
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 60784
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -631,8 +631,8 @@ Describe 'SeatSweep.Grid.psd1 -- a switched-off service plan is stated on a lice
         $script:dpHeld = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($st in $script:dpGrid.Stacks) { foreach ($s in @($st)) { [void]$script:dpHeld.Add($s) } }
     }
-    It 'declares the three archive-plan traits and no other trait switches a plan off' {
-        $script:dpTraits | Should -Be @('disAddonArchive', 'disBpArchive', 'disServerArchive')
+    It 'declares the three archive-plan traits and the standalone Plan 1 one, and no other trait switches a plan off' {
+        $script:dpTraits | Should -Be @('disAddonArchive', 'disBpArchive', 'disServerArchive', 'disStandaloneP1')
     }
     It 'names every switched-off plan on a licence some stack holds and the ServicePlans table lists it on' {
         foreach ($t in $script:dpTraits) {
@@ -654,15 +654,18 @@ Describe 'SeatSweep.Grid.psd1 -- a switched-off service plan is stated on a lice
             @($script:dpGrid.ServicePlans[$lic]) | Should -Be @('EXCHANGE_S_ARCHIVE_ADDON') -Because $lic
         }
         @($script:dpGrid.ServicePlans['EXCHANGEARCHIVE']) | Should -Be @('EXCHANGE_S_ARCHIVE')
+        @($script:dpGrid.ServicePlans['EXCHANGESTANDARD']) | Should -Be @('EXCHANGE_S_STANDARD') -Because 'Exchange Online (Plan 1) is EXCHANGE_S_STANDARD'
     }
-    It 'holds Business Premium beside the archive add-on, where both licences carry the one archive plan' {
-        (@($script:dpGrid.Stacks | ForEach-Object { @($_) -join '+' }) -contains 'SPB+EXCHANGEARCHIVE_ADDON') | Should -BeTrue
+    It 'holds Business Premium beside the archive add-on and beside a standalone Plan 1, where both licences provide the one plan' {
+        $keys = @($script:dpGrid.Stacks | ForEach-Object { @($_) -join '+' })
+        $keys | Should -Contain 'SPB+EXCHANGEARCHIVE_ADDON'
+        $keys | Should -Contain 'SPB+EXCHANGESTANDARD'
     }
     It 'gives every shape with a switched-off plan a twin that differs from it by that trait alone' {
         $byTraits = @{}
         foreach ($s in $script:dpGrid.Shapes.Keys) { $byTraits[(@($script:dpGrid.Shapes[$s]) -join ',')] = $s }
         $withPlanOff = @($script:dpGrid.Shapes.Keys | Where-Object { @(@($script:dpGrid.Shapes[$_]) | Where-Object { $_ -in $script:dpTraits }).Count -gt 0 })
-        $withPlanOff.Count | Should -Be 18
+        $withPlanOff.Count | Should -Be 19
         foreach ($s in $withPlanOff) {
             @(@($script:dpGrid.Shapes[$s]) | Where-Object { $_ -in $script:dpTraits }).Count | Should -Be 1 -Because "$s switches one plan off"
             $twin = @(@($script:dpGrid.Shapes[$s]) | Where-Object { $_ -notin $script:dpTraits }) -join ','
@@ -671,9 +674,12 @@ Describe 'SeatSweep.Grid.psd1 -- a switched-off service plan is stated on a lice
     }
 }
 
-Describe 'SeatSweep.Compare.psm1 -- the worker copy of the pre-helper code resolves disabled plans as SkuInventory''s helpers do' {
-    # The copy resolves a tree from before Get-LoaPlanNameToStringIdMap / Get-LoaUserDisabledPlanSet;
-    # if it drifted from them, a sweep against such a baseline would report the drift as a change.
+Describe 'SeatSweep.Compare.psm1 -- the worker copy is the pre-helper code: the name rule alone, every switched-off token entering the set' {
+    # The copy resolves a tree from before Get-LoaPlanNameToStringIdMap / Get-LoaUserDisabledPlanSet,
+    # so it must keep that tree's behaviour exactly: no explicit archive entry, and every mapped
+    # token of a switched-off plan in the set whoever else provides it. The tree's helpers differ
+    # by those two rules only (tests/SkuInventory.Tests.ps1 pins them); a copy "fixed" to follow
+    # them would make a sweep against an older baseline hide the very change it measures.
     BeforeAll {
         Import-Module (Join-Path $script:repoRoot 'modules\Helpers.psm1') -Force -DisableNameChecking
         $script:wcSku = Import-Module (Join-Path $script:repoRoot 'modules\SkuInventory.psm1') -Force -DisableNameChecking -PassThru
@@ -695,47 +701,64 @@ Describe 'SeatSweep.Compare.psm1 -- the worker copy of the pre-helper code resol
             'SPB'                   = (New-WcPlans @('EXCHANGE_S_STANDARD', 'EXCHANGE_S_ARCHIVE_ADDON'))
             'EXCHANGEARCHIVE_ADDON' = (New-WcPlans @('EXCHANGE_S_ARCHIVE_ADDON'))
             'EXCHANGEARCHIVE'       = (New-WcPlans @('EXCHANGE_S_ARCHIVE'))
+            'EXCHANGEENTERPRISE'    = (New-WcPlans @('EXCHANGE_S_ENTERPRISE'))
         }
-    }
-    It 'maps every plan name to the same token' {
-        $script:wcTreeMap['EXCHANGE_S_ARCHIVE'] | Should -Be 'EXCHANGE_ARCHIVE' -Because 'the normaliser must map (non-vacuity)'
-        $script:wcTreeMap['EXCHANGE_S_STANDARD'] | Should -Be 'EXCHANGESTANDARD'
-        $script:wcCopyMap.Count | Should -Be $script:wcTreeMap.Count
-        foreach ($k in $script:wcTreeMap.Keys) { $script:wcCopyMap[$k] | Should -Be $script:wcTreeMap[$k] -Because $k }
-    }
-    It 'builds the same per-user set for plans off on one licence, on several, on an unknown one, and on none' {
-        $cases = @(
-            , @(@{ skuId = 'EXCHANGEARCHIVE'; disabledPlans = @('id-EXCHANGE_S_ARCHIVE') })
-            , @(@{ skuId = 'SPB'; disabledPlans = @('id-EXCHANGE_S_ARCHIVE_ADDON', 'id-EXCHANGE_S_STANDARD') }, @{ skuId = 'EXCHANGEARCHIVE_ADDON'; disabledPlans = @('id-EXCHANGE_S_ARCHIVE_ADDON') })
-            , @(@{ skuId = 'NOT_IN_THE_TENANT'; disabledPlans = @('id-EXCHANGE_S_ARCHIVE') }, @{ skuId = 'SPB'; disabledPlans = @() })
-        )
-        $nonEmpty = 0
-        foreach ($assigned in $cases) {
-            $tree = & $script:wcSku { param($A, $P, $M) Get-LoaUserDisabledPlanSet -AssignedLicenses $A -SkuIdToServicePlans $P -PlanNameToStringId $M } $assigned $script:wcPlans $script:wcTreeMap
-            $copy = Get-SweepLegacyDisabledPlanSet -AssignedLicenses $assigned -SkuIdToServicePlans $script:wcPlans -PlanNameToStringId $script:wcCopyMap
+        $script:wcParts = @{}
+        foreach ($k in $script:wcPlans.Keys) { $script:wcParts[$k] = $k }
+        function script:Get-WcSets {
+            param($Assigned)
+            $tree = & $script:wcSku { param($A, $P, $M, $I, $S) Get-LoaUserDisabledPlanSet -AssignedLicenses $A -SkuIdToServicePlans $P -PlanNameToStringId $M -SkuIdToPartNumber $I -SuiteIncludes $S } $Assigned $script:wcPlans $script:wcTreeMap $script:wcParts $script:wcSuites
+            $copy = Get-SweepLegacyDisabledPlanSet -AssignedLicenses $Assigned -SkuIdToServicePlans $script:wcPlans -PlanNameToStringId $script:wcCopyMap
             # -is, not Should -BeOfType: a pipeline would enumerate the set into its strings.
             ($tree -is [System.Collections.Generic.HashSet[string]]) | Should -BeTrue
             ($copy -is [System.Collections.Generic.HashSet[string]]) | Should -BeTrue
-            ((@($copy) | Sort-Object) -join ';') | Should -BeExactly ((@($tree) | Sort-Object) -join ';')
-            if ($tree.Count -gt 0) { $nonEmpty++ }
+            return @{ Tree = ((@($tree) | Sort-Object) -join ';'); Copy = ((@($copy) | Sort-Object) -join ';') }
         }
-        $nonEmpty | Should -Be 2 -Because 'two cases switch a plan off on a licence the tenant lists (non-vacuity)'
+    }
+    It 'maps what the name rule maps, the same way, and has no entry for the archive add-on''s plan' {
+        $script:wcCopyMap['EXCHANGE_S_ARCHIVE'] | Should -Be 'EXCHANGE_ARCHIVE' -Because 'the name rule must map (non-vacuity)'
+        $script:wcCopyMap['EXCHANGE_S_STANDARD'] | Should -Be 'EXCHANGESTANDARD'
+        foreach ($k in $script:wcCopyMap.Keys) { $script:wcTreeMap[$k] | Should -Be $script:wcCopyMap[$k] -Because $k }
+        $script:wcCopyMap.ContainsKey('EXCHANGE_S_ARCHIVE_ADDON') | Should -BeFalse -Because 'the explicit entry is the tree''s, not the old code''s'
+        @($script:wcTreeMap.Keys | Where-Object { -not $script:wcCopyMap.ContainsKey($_) }) | Should -Be @('EXCHANGE_S_ARCHIVE_ADDON') -Because 'the explicit archive entry is the only map difference'
+    }
+    It 'adds every switched-off plan''s token whoever else provides it -- where the tree withholds one, the old set keeps it' {
+        $cases = @(
+            @{ Name = 'Exchange Server archive off, nothing else held'; Copy = 'EXCHANGE_ARCHIVE;EXCHANGE_S_ARCHIVE'; Tree = 'EXCHANGE_ARCHIVE;EXCHANGE_S_ARCHIVE'
+               Assigned = @(@{ skuId = 'EXCHANGEARCHIVE'; disabledPlans = @('id-EXCHANGE_S_ARCHIVE') }) }
+            @{ Name = 'Exchange Server archive off beside Plan 2'; Copy = 'EXCHANGE_ARCHIVE;EXCHANGE_S_ARCHIVE'; Tree = 'EXCHANGE_S_ARCHIVE'
+               Assigned = @(@{ skuId = 'EXCHANGEENTERPRISE'; disabledPlans = @() }, @{ skuId = 'EXCHANGEARCHIVE'; disabledPlans = @('id-EXCHANGE_S_ARCHIVE') }) }
+            @{ Name = 'Business Premium archive off, alone'; Copy = 'EXCHANGE_S_ARCHIVE_ADDON'; Tree = 'EXCHANGE_ARCHIVE;EXCHANGE_S_ARCHIVE_ADDON'
+               Assigned = @(@{ skuId = 'SPB'; disabledPlans = @('id-EXCHANGE_S_ARCHIVE_ADDON') }) }
+            @{ Name = 'the add-on off beside a live Business Premium'; Copy = 'EXCHANGE_S_ARCHIVE_ADDON'; Tree = 'EXCHANGE_S_ARCHIVE_ADDON'
+               Assigned = @(@{ skuId = 'SPB'; disabledPlans = @() }, @{ skuId = 'EXCHANGEARCHIVE_ADDON'; disabledPlans = @('id-EXCHANGE_S_ARCHIVE_ADDON') }) }
+            @{ Name = 'an unknown licence beside a fully enabled one'; Copy = ''; Tree = ''
+               Assigned = @(@{ skuId = 'NOT_IN_THE_TENANT'; disabledPlans = @('id-EXCHANGE_S_ARCHIVE') }, @{ skuId = 'SPB'; disabledPlans = @() }) }
+        )
+        foreach ($c in $cases) {
+            $sets = Get-WcSets -Assigned $c.Assigned
+            $sets.Copy | Should -BeExactly $c.Copy -Because "the old code, $($c.Name)"
+            $sets.Tree | Should -BeExactly $c.Tree -Because "the tree's helper, $($c.Name)"
+        }
     }
 }
-
 Describe 'Invoke-SeatSweep.ps1 -- a switched-off plan is resolved by the swept tree''s own SkuInventory code' {
     # The seat's UserDisabledPlansMap entry and its EffectiveSkuSet filter come from the tree's
-    # plan-name map, so a change to that map is visible to a sweep. Exchange Online Archiving for
-    # Exchange Server is the control: its plan, EXCHANGE_S_ARCHIVE, maps to EXCHANGE_ARCHIVE on
-    # every tree, and switched off beside Exchange Online (Plan 2) it moves 210's card.
+    # plan-name map and its per-user set, so a change to either is visible to a sweep. Business
+    # Premium's archive plan reaches the archive token through the map's explicit entry; the same
+    # plan switched off beside a licence that still provides the archive -- and the Exchange
+    # Server archive's plan beside Exchange Online (Plan 2) -- leaves the token out, so nothing
+    # moves there; a tree from before the helpers adds it and moves 210's card.
     BeforeAll {
         $script:dpSweep = Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1'
         $script:dpOut = Join-Path $TestDrive 'disabled-plans'
         $script:dpDiff = & $script:dpSweep -BaselinePath $script:repoRoot -CandidatePath $script:repoRoot -Families 'Enterprise' -PstnData $false `
-            -Shapes @('nonGuestActive', 'nonGuestActiveDisServerArchive', 'nonGuestActiveDisBpArchive') -Stacks @('EXCHANGEENTERPRISE+EXCHANGEARCHIVE', 'SPB') `
+            -Shapes @('nonGuestActive', 'nonGuestActiveDisServerArchive', 'nonGuestActiveDisBpArchive', 'nonGuestActiveDisAddonArchive', 'disabledHold', 'disabledHoldDisBpArchive', 'nonGuestArchiveWarningNative', 'nonGuestArchiveWarningNativeDisBpArchive') `
+            -Stacks @('EXCHANGEENTERPRISE+EXCHANGEARCHIVE', 'SPB', 'SPB+EXCHANGEARCHIVE_ADDON') `
             -OutputDirectory $script:dpOut -BaselineLabel 'left' -CandidateLabel 'right' -PassThru
         $script:dpRun = Get-Content (Join-Path $script:dpOut 'run-candidate.json') -Raw | ConvertFrom-Json
         function script:Get-DpSeat { param($Run, [string]$Shape, [string]$Stack) @($Run.seats | Where-Object { $_.seat -eq "Enterprise/pstn=False/$Shape/$Stack" })[0] }
+        function script:Get-DpRecs { param($Seat) return ($Seat.recs | ConvertTo-Json -Depth 4 -Compress) }
 
         # A tree from before the helpers: the same code with both renamed away.
         $script:dpOld = Join-Path $TestDrive 'pre-helper-tree'
@@ -758,40 +781,63 @@ Describe 'Invoke-SeatSweep.ps1 -- a switched-off plan is resolved by the swept t
     }
     It 'records which code resolved the seats and how many had a plan switched off' {
         $script:dpDiff.invariants.verdict | Should -Be 'PASS'
-        $script:dpDiff.seatsCompared | Should -Be 6
+        $script:dpDiff.seatsCompared | Should -Be 24
         $script:dpRun.grid.disabledPlanResolver | Should -Be 'tree'
-        $script:dpRun.grid.disabledPlanSeats | Should -Be 2
+        $script:dpRun.grid.disabledPlanSeats | Should -Be 8
     }
-    It 'resolves the Exchange Server archive plan to the scenario token through the tree''s plan-name map' {
-        (Get-DpSeat $script:dpRun 'nonGuestActiveDisServerArchive' 'EXCHANGEENTERPRISE+EXCHANGEARCHIVE').disabledPlans | Should -BeExactly 'EXCHANGE_ARCHIVE;EXCHANGE_S_ARCHIVE'
+    It 'resolves Business Premium''s archive plan to the archive token through the tree''s explicit entry' {
+        (Get-DpSeat $script:dpRun 'nonGuestActiveDisBpArchive' 'SPB').disabledPlans | Should -BeExactly 'EXCHANGE_ARCHIVE;EXCHANGE_S_ARCHIVE_ADDON'
     }
-    It 'reaches the scenarios: switched off, the Exchange Server archive add-on is no longer booked as redundant at High' {
-        $twin = @((Get-DpSeat $script:dpRun 'nonGuestActive' 'EXCHANGEENTERPRISE+EXCHANGEARCHIVE').recs | Where-Object { $_.tag -eq 'REDUNDANT_ARCHIVE' })
-        $off = @((Get-DpSeat $script:dpRun 'nonGuestActiveDisServerArchive' 'EXCHANGEENTERPRISE+EXCHANGEARCHIVE').recs | Where-Object { $_.tag -eq 'REDUNDANT_ARCHIVE' })
+    It 'leaves the token out while another held licence still provides the archive, so no card moves' {
+        foreach ($pair in @(
+            @{ Shape = 'nonGuestActiveDisServerArchive'; Stack = 'EXCHANGEENTERPRISE+EXCHANGEARCHIVE'; Off = 'EXCHANGE_S_ARCHIVE' },
+            @{ Shape = 'nonGuestActiveDisAddonArchive';  Stack = 'SPB+EXCHANGEARCHIVE_ADDON';          Off = 'EXCHANGE_S_ARCHIVE_ADDON' },
+            @{ Shape = 'nonGuestActiveDisBpArchive';     Stack = 'SPB+EXCHANGEARCHIVE_ADDON';          Off = 'EXCHANGE_S_ARCHIVE_ADDON' }
+        )) {
+            $off = Get-DpSeat $script:dpRun $pair.Shape $pair.Stack
+            $twin = Get-DpSeat $script:dpRun 'nonGuestActive' $pair.Stack
+            $off.disabledPlans | Should -BeExactly $pair.Off -Because "$($pair.Shape) on $($pair.Stack)"
+            (Get-DpRecs $off) | Should -BeExactly (Get-DpRecs $twin) -Because "$($pair.Shape) on $($pair.Stack) still has a live archive"
+        }
+        $redundant = @((Get-DpSeat $script:dpRun 'nonGuestActiveDisServerArchive' 'EXCHANGEENTERPRISE+EXCHANGEARCHIVE').recs | Where-Object { $_.tag -eq 'REDUNDANT_ARCHIVE' })
+        $redundant.Count | Should -Be 1
+        [decimal]$redundant[0].savings | Should -BeGreaterThan 0 -Because 'the switched-off Exchange Server archive add-on is still redundant beside Plan 2 (non-vacuity of the equality above)'
+    }
+    It 'reaches the scenarios: Business Premium''s switched-off archive takes the inactive-mailbox card to Review' {
+        $twin = @((Get-DpSeat $script:dpRun 'disabledHold' 'SPB').recs | Where-Object { $_.tag -eq 'INACTIVE_HOLD' })
+        $off = @((Get-DpSeat $script:dpRun 'disabledHoldDisBpArchive' 'SPB').recs | Where-Object { $_.tag -eq 'INACTIVE_HOLD' })
         $twin.Count | Should -Be 1; $off.Count | Should -Be 1
-        [decimal]$twin[0].savings | Should -BeGreaterThan 0
         $twin[0].confidence | Should -Be 'High'
-        [decimal]$off[0].savings | Should -Be 0
         $off[0].confidence | Should -Be 'Review'
+        $off[0].textHash | Should -Not -Be $twin[0].textHash
+    }
+    It 'reaches the scenarios through the user''s disabled-plans entry too: the 50 GB archive warning appears only with the archive switched off' {
+        # The retained-archive reader 170 uses reads the raw UserDisabledPlansMap entry, not
+        # EffectiveSkuSet: with the archive on, a 45 GB archive is measured against the 100 GB
+        # initial allocation and stays silent.
+        $twin = @((Get-DpSeat $script:dpRun 'nonGuestArchiveWarningNative' 'SPB').recs | Where-Object { $_.tag -eq 'ARCHIVE_STORAGE' })
+        $off = @((Get-DpSeat $script:dpRun 'nonGuestArchiveWarningNativeDisBpArchive' 'SPB').recs | Where-Object { $_.tag -eq 'ARCHIVE_STORAGE' })
+        $twin.Count | Should -Be 0
+        $off.Count | Should -Be 1
     }
     It 'leaves a seat that holds no licence the trait names exactly as its twin' {
         $twin = Get-DpSeat $script:dpRun 'nonGuestActive' 'SPB'
         $off = Get-DpSeat $script:dpRun 'nonGuestActiveDisServerArchive' 'SPB'
         $off.disabledPlans | Should -BeExactly ''
-        ($off.recs | ConvertTo-Json -Depth 4 -Compress) | Should -BeExactly ($twin.recs | ConvertTo-Json -Depth 4 -Compress)
+        (Get-DpRecs $off) | Should -BeExactly (Get-DpRecs $twin)
     }
-    It 'records Business Premium''s switched-off archive plan under its Microsoft name' {
-        (Get-DpSeat $script:dpRun 'nonGuestActiveDisBpArchive' 'SPB').disabledPlans | Should -BeExactly 'EXCHANGE_S_ARCHIVE_ADDON'
-    }
-    It 'resolves a tree from before the helpers with the worker copy, to the same seats, and says so' {
+    It 'resolves a tree from before the helpers with the worker copy -- the old flat set -- says so, and reports the attribution as the change' {
         $base = Get-Content (Join-Path $script:dpOldOut 'run-baseline.json') -Raw | ConvertFrom-Json
         $cand = Get-Content (Join-Path $script:dpOldOut 'run-candidate.json') -Raw | ConvertFrom-Json
         $base.grid.disabledPlanResolver | Should -Be 'worker-copy'
         $cand.grid.disabledPlanResolver | Should -Be 'tree'
         (Get-DpSeat $base 'nonGuestActiveDisServerArchive' 'EXCHANGEENTERPRISE+EXCHANGEARCHIVE').disabledPlans | Should -BeExactly 'EXCHANGE_ARCHIVE;EXCHANGE_S_ARCHIVE'
+        (Get-DpSeat $cand 'nonGuestActiveDisServerArchive' 'EXCHANGEENTERPRISE+EXCHANGEARCHIVE').disabledPlans | Should -BeExactly 'EXCHANGE_S_ARCHIVE'
         $diff = @($script:dpOldDiff | Where-Object { $_ -isnot [string] -and $null -ne $_.PSObject.Properties['invariants'] })[0]
         $diff.seatsCompared | Should -Be 2
-        $diff.seatsDiffering | Should -Be 0
+        $diff.seatsDiffering | Should -Be 1
+        @($diff.rows.higher).Count | Should -Be 1 -Because 'the redundant Exchange Server archive add-on is booked again beside Plan 2'
+        @($diff.rows.lower).Count | Should -Be 0
         $md = Get-Content (Join-Path $script:dpOldOut 'seat-sweep.md') -Raw
         $md | Should -Match "NOTE: the baseline tree predates SkuInventory\.psm1's disabled-plan helpers -- its 1 seat\(s\) with a plan switched off"
         $md | Should -Not -Match 'NOTE: the candidate tree predates'

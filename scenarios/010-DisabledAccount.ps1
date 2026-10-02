@@ -295,10 +295,11 @@
                 #     their holders took the hedged non-qualifying branch below.
                 # EffectiveSkuSet filters DISABLED service plans, so a user whose archive
                 # plan is disabled correctly FAILS the conjunction (fail-closed by design).
-                # (Not yet for EXCHANGE_S_ARCHIVE_ADDON -- the archive plan inside Business
-                # Premium and the Exchange Online archiving add-on: it has no catalogue alias in
-                # SkuInventory's plan-name map, so a switched-off one still reads as enabled
-                # here; a pre-existing gap, filed separately.)
+                # (Since 2026-10-01 that includes EXCHANGE_S_ARCHIVE_ADDON, the archive plan
+                # inside Business Premium and the Exchange Online archiving add-on: an explicit
+                # entry in SkuInventory's plan-name map gives it the archive token, which enters
+                # the set only while no other held license still provides the archive live. A
+                # holder whose archive is switched off is named in the non-qualifying text.)
                 # M-1 (local review): the archive half also accepts the EXCHANGEARCHIVE_ADDON
                 # PARTNUMBER -- UserContext adds held partnumbers to EffectiveSkuSet
                 # themselves, so a Plan-1-bearing SUITE (e.g. Business Standard, whose row
@@ -436,6 +437,18 @@
                     # and the closing "Confirm reassignment terms with the licensing reseller"
                     # is where the reader is sent, so no second verify instruction is added.
                     $rec.Text = "$nqLead Option 1: consider whether upgrading to a qualifying entitlement (Enterprise E3/E5, Business Premium, Exchange Online Plan 2, or Exchange Online Plan 1 plus the Exchange Online Archiving add-on) would enable Inactive Mailbox conversion. Option 2: review with the records owner whether the hold is still required, and reclaim the license only once it is released. A single departure would normally fall under the license-reassignment termination exception rather than needing a pool. For a backlog, consider acquiring a pool of qualifying licenses sized to the batch and keeping it in inventory at least 90 days before cancelling, rather than cycling one license across accounts. Where the base already includes Exchange Online Plan 1, the Exchange Online Archiving add-on alone qualifies the mailbox. Confirm reassignment terms with the licensing reseller. Annual savings once a reclaim path is established: $([char]0x20AC)$($userAnnualCost.ToString('N2'))."
+                    # 2026-10-01: Exchange Online Archiving HELD but switched off. SkuInventory adds
+                    # the EXCHANGE_ARCHIVE token only while no held license still provides the
+                    # archive live, so a Plan-1-tier account whose archive license has it switched
+                    # off lands in this branch -- rightly at Review, but the text above told it that
+                    # nothing qualifying was held and offered an upgrade to Business Premium, or to
+                    # the add-on, which it already pays for. The license is named instead, with the
+                    # switch that restores eligibility, and the purchase advice is dropped.
+                    $offArchive010 = @(Get-SwitchedOffArchiveLicenses -Ctx $ctx -Tenant $tenant -SkuData $tenant.SkuData)
+                    if ($offArchive010.Count -gt 0 -and $null -ne $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('EXCHANGESTANDARD') -and -not $exoP1PlanDisabled010) {
+                        $offPlans010 = if ($offArchive010.Count -eq 1) { 'that plan' } else { 'those plans' }
+                        $rec.Text = "Account is disabled and on litigation hold. $(Get-SwitchedOffArchiveClause -Skus $offArchive010), so Inactive Mailbox conversion is not available as the license is assigned. Option 1: switching $offPlans010 back on restores eligibility, after which converting the mailbox to an Inactive Mailbox may be considered. Option 2: review with the records owner whether the hold is still required, and reclaim the license only once it is released. Annual savings once a reclaim path is established: $([char]0x20AC)$($userAnnualCost.ToString('N2'))."
+                    }
                 }
                 # Deleting the account converts the mailbox to a hold-protected Inactive
                 # Mailbox, but OneDrive is not covered by Litigation Hold at all (155-
@@ -700,6 +713,11 @@
             # holding could not be read either way: a measured (b) holding beside an
             # unmeasured one still keeps the archive on its own.
             $arcHedged010 = ($arcLicensingSkus010.Count -eq 0) -and ($arcUnmeasuredSkus010.Count -gt 0)
+            # 2026-10-01: a held license whose Exchange Online Archiving is switched off no longer
+            # reads as licensing the archive (its token is in the disabled-plans set); it is named
+            # in its own sentence instead of dropping silently out of the list arms (b) and (c) give.
+            $arcOffArchive010 = @(Get-SwitchedOffArchiveLicenses -Ctx $ctx -Tenant $tenant -SkuData $tenant.SkuData)
+            $arcSwitchedOff010 = if ($arcOffArchive010.Count -gt 0) { " $(Get-SwitchedOffArchiveClause -Skus $arcOffArchive010)." } else { '' }
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_SHARED_MAILBOX'
             $arcLead010 = "Account is disabled and converted to a shared mailbox ($mbDisplay) with an active in-place archive.$archiveRetentionFact010"
@@ -759,7 +777,7 @@
                     $arcHeldWord010 = if ($arcNames010.Count -eq 1) { 'license' } else { 'licenses' }
                     " Consider $($arcCheapest010.Label), which would cost about $([char]0x20AC)$(([decimal]($arcHeldCost010 - $arcCheapest010.Cost)).ToString('N2'))/mo less than the $arcHeldWord010 it holds."
                 } else { "" }
-                $rec.Text = "$arcLead010 $arcKeep010$arcOption010"
+                $rec.Text = "$arcLead010 $arcKeep010$arcSwitchedOff010$arcOption010"
             } else {
                 # (c) the stack hosts a mailbox but nothing on it licenses the archive
                 # (Exchange Online Kiosk, an F-series mailbox), or an uncatalogued SKU keeps
@@ -767,7 +785,7 @@
                 # archive-capable holdings could not be read either way, ONE hedge sentence
                 # follows and the card drops to Review -- it neither claims the held license
                 # covers the archive nor that it does not.
-                $rec.Text   = "Account is disabled and converted to a shared mailbox ($mbDisplay) with an active in-place archive.$archiveRetentionFact010 Removing the license will disable the archive. To maintain archive access, consider an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) or Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($exo1Price.ToString('N2')) + $([char]0x20AC)$($eoaPrice.ToString('N2')) = $([char]0x20AC)$($exo1PlusEoa.ToString('N2'))/mo combined)."
+                $rec.Text   = "Account is disabled and converted to a shared mailbox ($mbDisplay) with an active in-place archive.$archiveRetentionFact010 Removing the license will disable the archive. To maintain archive access, consider an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) or Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($exo1Price.ToString('N2')) + $([char]0x20AC)$($eoaPrice.ToString('N2')) = $([char]0x20AC)$($exo1PlusEoa.ToString('N2'))/mo combined).$arcSwitchedOff010"
                 if ($arcHedged010) {
                     $rec.Text += " Whether a held license already covers the archive could not be confirmed from the plan data collected."
                 }

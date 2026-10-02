@@ -133,7 +133,11 @@ function Get-SweepSeatDisabledPlans {
     }
     if (-not $anyOff) { return $null }
     if ($treeHasPlanHelpers) {
-        $set = & $skuInventoryModule { param($Assigned, $Plans, $Map) Get-LoaUserDisabledPlanSet -AssignedLicenses $Assigned -SkuIdToServicePlans $Plans -PlanNameToStringId $Map } $assigned.ToArray() $skuIdToServicePlans $planNameToStringId
+        # The partnumber IS the skuId here, and the catalogue rows are the tree's own: a
+        # switched-off plan's token enters only while no held licence still provides it.
+        $skuIdToPartNumber = @{}
+        foreach ($sku in $Skus) { $skuIdToPartNumber[$sku] = $sku }
+        $set = & $skuInventoryModule { param($Assigned, $Plans, $Map, $Parts, $Suites) Get-LoaUserDisabledPlanSet -AssignedLicenses $Assigned -SkuIdToServicePlans $Plans -PlanNameToStringId $Map -SkuIdToPartNumber $Parts -SuiteIncludes $Suites } $assigned.ToArray() $skuIdToServicePlans $planNameToStringId $skuIdToPartNumber $skuData.SuiteIncludes
     } else {
         $set = Get-SweepLegacyDisabledPlanSet -AssignedLicenses $assigned.ToArray() -SkuIdToServicePlans $skuIdToServicePlans -PlanNameToStringId $planNameToStringId
     }

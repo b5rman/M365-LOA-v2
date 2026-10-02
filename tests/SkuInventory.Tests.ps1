@@ -1916,7 +1916,7 @@ Describe 'Disabled service plans -- the plan-name map and the per-user set (2026
     It 'adds each switched-off plan under its Microsoft name and its mapped token, from assignedLicenses as Graph returns them' {
         InModuleScope SkuInventory {
             $plans = @{ 'sku-ex' = @([PSCustomObject]@{ ServicePlanId = 'g-arch'; ServicePlanName = 'EXCHANGE_S_ARCHIVE' }, [PSCustomObject]@{ ServicePlanId = 'g-other'; ServicePlanName = 'OTHER_PLAN' }) }
-            $set = Get-LoaUserDisabledPlanSet -AssignedLicenses @(@{ skuId = 'sku-ex'; disabledPlans = @('g-arch') }) -SkuIdToServicePlans $plans -PlanNameToStringId @{ 'EXCHANGE_S_ARCHIVE' = 'EXCHANGE_ARCHIVE' }
+            $set = Get-LoaUserDisabledPlanSet -AssignedLicenses @(@{ skuId = 'sku-ex'; disabledPlans = @('g-arch') }) -SkuIdToServicePlans $plans -PlanNameToStringId @{ 'EXCHANGE_S_ARCHIVE' = 'EXCHANGE_ARCHIVE' } -SkuIdToPartNumber @{ 'sku-ex' = 'SKU_EX' } -SuiteIncludes @{}
             # -is, not Should -BeOfType: a pipeline would enumerate the set into its strings.
             ($set -is [System.Collections.Generic.HashSet[string]]) | Should -BeTrue
             ((@($set) | Sort-Object) -join ';') | Should -BeExactly 'EXCHANGE_ARCHIVE;EXCHANGE_S_ARCHIVE'
@@ -1932,9 +1932,61 @@ Describe 'Disabled service plans -- the plan-name map and the per-user set (2026
                 , @(@{ skuId = $null; disabledPlans = @('g-arch') })
             )
             foreach ($assigned in $cases) {
-                $set = Get-LoaUserDisabledPlanSet -AssignedLicenses $assigned -SkuIdToServicePlans $plans -PlanNameToStringId @{ 'EXCHANGE_S_ARCHIVE' = 'EXCHANGE_ARCHIVE' }
+                $set = Get-LoaUserDisabledPlanSet -AssignedLicenses $assigned -SkuIdToServicePlans $plans -PlanNameToStringId @{ 'EXCHANGE_S_ARCHIVE' = 'EXCHANGE_ARCHIVE' } -SkuIdToPartNumber @{ 'sku-ex' = 'SKU_EX' } -SuiteIncludes @{}
                 ($set -is [System.Collections.Generic.HashSet[string]]) | Should -BeTrue
                 $set.Count | Should -Be 0
+            }
+        }
+    }
+    It 'maps Exchange Online Archiving''s own plan to the archive token by an explicit entry' {
+        # EXCHANGE_S_ARCHIVE_ADDON is the archive plan inside Business Premium, its no-Teams
+        # editions and the archiving add-on (Microsoft Learn's service plan reference); folded,
+        # it reads EXCHANGEARCHIVEADDON, which no catalogue token reads as.
+        InModuleScope SkuInventory -Parameters @{ Root = (Resolve-Path "$PSScriptRoot\..").Path } {
+            param($Root)
+            $suites = (Initialize-SkuData -ScriptRoot $Root).SuiteIncludes
+            (Get-LoaPlanNameToStringIdMap -ServicePlanNames @('EXCHANGE_S_ARCHIVE_ADDON') -SuiteIncludes $suites)['EXCHANGE_S_ARCHIVE_ADDON'] | Should -Be 'EXCHANGE_ARCHIVE'
+            (Get-LoaPlanNameToStringIdMap -ServicePlanNames @('EXCHANGE_S_ARCHIVE_ADDON') -SuiteIncludes @{ ROW = @('EXCHANGESTANDARD') }).ContainsKey('EXCHANGE_S_ARCHIVE_ADDON') | Should -BeFalse -Because 'a catalogue without the token gets no entry'
+            (Get-LoaPlanNameToStringIdMap -ServicePlanNames @('EXCHANGE_S_ARCHIVE') -SuiteIncludes $suites).ContainsKey('EXCHANGE_S_ARCHIVE_ADDON') | Should -BeFalse -Because 'a tenant without the plan gets no entry'
+        }
+    }
+    It 'adds a switched-off plan''s token only while no licence the user holds still provides it live' {
+        InModuleScope SkuInventory -Parameters @{ Root = (Resolve-Path "$PSScriptRoot\..").Path } {
+            param($Root)
+            $suites = (Initialize-SkuData -ScriptRoot $Root).SuiteIncludes
+            # Each licence's plans by Microsoft name; ServicePlanId is the name (no GUIDs needed).
+            $carried = @{
+                'SPB'                   = @('EXCHANGE_S_STANDARD', 'EXCHANGE_S_ARCHIVE_ADDON', 'AAD_PREMIUM')
+                'EXCHANGEARCHIVE_ADDON' = @('EXCHANGE_S_ARCHIVE_ADDON')
+                'EXCHANGEARCHIVE'       = @('EXCHANGE_S_ARCHIVE')
+                'EXCHANGEENTERPRISE'    = @('EXCHANGE_S_ENTERPRISE')
+                'ENTERPRISEPACK'        = @('EXCHANGE_S_ENTERPRISE')
+                'EXCHANGESTANDARD'      = @('EXCHANGE_S_STANDARD')
+                'EMS'                   = @('AAD_PREMIUM')
+            }
+            $plans = @{}; $parts = @{}; $names = [System.Collections.Generic.List[string]]::new()
+            foreach ($lic in $carried.Keys) {
+                $plans[$lic] = @(foreach ($n in $carried[$lic]) { [PSCustomObject]@{ ServicePlanId = $n; ServicePlanName = $n } })
+                $parts[$lic] = $lic
+                foreach ($n in $carried[$lic]) { $names.Add($n) }
+            }
+            $map = Get-LoaPlanNameToStringIdMap -ServicePlanNames $names.ToArray() -SuiteIncludes $suites
+            $cases = @(
+                @{ Name = 'Business Premium alone, its archive off';           Expect = 'EXCHANGE_ARCHIVE;EXCHANGE_S_ARCHIVE_ADDON'; Held = @{ SPB = @('EXCHANGE_S_ARCHIVE_ADDON') } }
+                @{ Name = 'the add-on off beside a live Business Premium';     Expect = 'EXCHANGE_S_ARCHIVE_ADDON';                  Held = @{ SPB = @(); EXCHANGEARCHIVE_ADDON = @('EXCHANGE_S_ARCHIVE_ADDON') } }
+                @{ Name = 'Business Premium off beside a live add-on';         Expect = 'EXCHANGE_S_ARCHIVE_ADDON';                  Held = @{ SPB = @('EXCHANGE_S_ARCHIVE_ADDON'); EXCHANGEARCHIVE_ADDON = @() } }
+                @{ Name = 'Business Premium and the add-on both off';          Expect = 'EXCHANGE_ARCHIVE;EXCHANGE_S_ARCHIVE_ADDON'; Held = @{ SPB = @('EXCHANGE_S_ARCHIVE_ADDON'); EXCHANGEARCHIVE_ADDON = @('EXCHANGE_S_ARCHIVE_ADDON') } }
+                @{ Name = 'the add-on off beside Exchange Online (Plan 2)';    Expect = 'EXCHANGE_S_ARCHIVE_ADDON';                  Held = @{ EXCHANGEENTERPRISE = @(); EXCHANGEARCHIVE_ADDON = @('EXCHANGE_S_ARCHIVE_ADDON') } }
+                @{ Name = 'the add-on off beside Office 365 E3';               Expect = 'EXCHANGE_S_ARCHIVE_ADDON';                  Held = @{ ENTERPRISEPACK = @(); EXCHANGEARCHIVE_ADDON = @('EXCHANGE_S_ARCHIVE_ADDON') } }
+                @{ Name = 'the Exchange Server archive off beside Plan 2';     Expect = 'EXCHANGE_S_ARCHIVE';                        Held = @{ EXCHANGEENTERPRISE = @(); EXCHANGEARCHIVE = @('EXCHANGE_S_ARCHIVE') } }
+                @{ Name = 'the add-on off beside Plan 1, which has no archive'; Expect = 'EXCHANGE_ARCHIVE;EXCHANGE_S_ARCHIVE_ADDON'; Held = @{ EXCHANGESTANDARD = @(); EXCHANGEARCHIVE_ADDON = @('EXCHANGE_S_ARCHIVE_ADDON') } }
+                @{ Name = 'a standalone Plan 1 off beside Business Premium';   Expect = 'EXCHANGE_S_STANDARD';                       Held = @{ SPB = @(); EXCHANGESTANDARD = @('EXCHANGE_S_STANDARD') } }
+                @{ Name = 'a plan named like a token enters as before';        Expect = 'AAD_PREMIUM';                               Held = @{ SPB = @(); EMS = @('AAD_PREMIUM') } }
+            )
+            foreach ($c in $cases) {
+                $assigned = @(foreach ($lic in $c.Held.Keys) { @{ skuId = $lic; disabledPlans = @($c.Held[$lic]) } })
+                $set = Get-LoaUserDisabledPlanSet -AssignedLicenses $assigned -SkuIdToServicePlans $plans -PlanNameToStringId $map -SkuIdToPartNumber $parts -SuiteIncludes $suites
+                ((@($set) | Sort-Object) -join ';') | Should -BeExactly $c.Expect -Because $c.Name
             }
         }
     }
@@ -1971,6 +2023,8 @@ Describe 'Disabled service plans -- the plan-name map and the per-user set (2026
         $setArgs['AssignedLicenses'] | Should -Be 'assigned'
         $setArgs['SkuIdToServicePlans'] | Should -Be 'skuIdToServicePlans'
         $setArgs['PlanNameToStringId'] | Should -Be 'planNameToStringId'
+        $setArgs['SkuIdToPartNumber'] | Should -Be 'skuIdToPartNumber'
+        $setArgs['SuiteIncludes'] | Should -Be 'suiteIncludes'
         # The plan names are every subscribed SKU's ServicePlanName.
         $namesAssign = @($inv[0].FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.Left.VariablePath.UserPath -eq 'tenantPlanNames' }, $true))
         $namesAssign.Count | Should -Be 1

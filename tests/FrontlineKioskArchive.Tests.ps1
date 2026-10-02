@@ -608,13 +608,27 @@ Describe 'Issue 278 Exchange Kiosk archive target and downstream ownership' {
         } finally { $prices['EXCHANGEARCHIVE_ADDON'] = $saved }
     }
 
-    It 'prices a new EOA candidate without booking a negative result, and distinguishes disabled, unknown-provenance, legacy, missing, and authored-zero components' {
+    It 'keeps a held archiving add-on whose archive plan is switched off as the retained half of the Kiosk target (2026-10-01)' {
+        # It is held and paid for: pricing a NEW add-on beside it charged the holder twice and
+        # wiped the saving. The card books the same Plan 1 -> Kiosk delta as with the plan on, and
+        # says the archive needs switching back on to stay protected.
+        $on = @(@(Invoke-Scenarios -Scenarios @($script:fka205) -Context (New-Fka205Ctx -ArchiveSizeMB 100) -TenantContext (New-Fka205Tenant)) | Where-Object Tag -eq 'EXO_KIOSK')[0]
+        $off = @(@(Invoke-Scenarios -Scenarios @($script:fka205) -Context (New-Fka205Ctx -Disabled @('EXCHANGE_ARCHIVE') -ArchiveSizeMB 100) -TenantContext (New-Fka205Tenant -Disabled @('EXCHANGE_ARCHIVE'))) | Where-Object Tag -eq 'EXO_KIOSK')[0]
+        $on | Should -Not -BeNullOrEmpty
+        $off | Should -Not -BeNullOrEmpty
+        [decimal]$on.Savings | Should -BeGreaterThan 0 -Because 'CONTROL: the add-on on is a retained archive license'
+        $off.Savings | Should -Be $on.Savings
+        $off.Confidence | Should -Be $on.Confidence
+        $off.Text | Should -Match 'Its archive plan is switched off for this account, and switching it back on is what keeps the archive protected on Exchange Kiosk\.'
+        $off.Text | Should -Not -Match 'paired with Exchange Online Archiving'
+        $on.Text | Should -Not -Match 'switched off'
+    }
+    It 'prices a new EOA candidate without booking a negative result, and distinguishes unknown-provenance, legacy, missing, and authored-zero components' {
         $prices = $script:fkaSkuData.MonthlyPrices
         $savedEoa = $prices['EXCHANGEARCHIVE_ADDON']
         try {
             foreach ($case in @(
                 @{ Ctx=New-Fka205Ctx -Skus @('EXCHANGESTANDARD') -ArchiveSizeMB 100; Tenant=New-Fka205Tenant },
-                @{ Ctx=New-Fka205Ctx -Disabled @('EXCHANGE_ARCHIVE') -ArchiveSizeMB 100; Tenant=New-Fka205Tenant -Disabled @('EXCHANGE_ARCHIVE') },
                 @{ Ctx=New-Fka205Ctx -ArchiveSizeMB 100; Tenant=New-Fka205Tenant -NoDisabledMap },
                 @{ Ctx=New-Fka205Ctx -Skus @('EXCHANGESTANDARD','EXCHANGEARCHIVE') -ArchiveSizeMB 100; Tenant=New-Fka205Tenant }
             )) {

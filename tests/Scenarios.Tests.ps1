@@ -61963,7 +61963,10 @@ Describe 'EX-03 -- 010 INACTIVE_HOLD qualifying-entitlement widening' {
         $rec = Get-Ex03Rec -SkuList @('SPB') -DisabledPlans @('EXCHANGE_ARCHIVE')
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'Review'
-        $rec.Text | Should -Match 'No held subscription that includes Litigation Hold'
+        # 2026-10-01: the archive is HELD but switched off, so the card names the license and the
+        # switch -- the no-entitlement text and its upgrade advice told a holder to buy what it has.
+        $rec.Text | Should -Match 'The held Microsoft 365 Business Premium has its archive plan switched off for this account, so Inactive Mailbox conversion is not available as the license is assigned\.'
+        $rec.Text | Should -Not -Match 'upgrading to a qualifying entitlement'
         $rec.Text | Should -Not -Match 'Business Premium includes Exchange Online Archiving'
     }
 
@@ -61978,7 +61981,9 @@ Describe 'EX-03 -- 010 INACTIVE_HOLD qualifying-entitlement widening' {
         $rec = Get-Ex03Rec -SkuList @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -DisabledPlans @('EXCHANGE_ARCHIVE')
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'Review'
-        $rec.Text | Should -Match 'No held subscription that includes Litigation Hold'
+        # 2026-10-01: held but switched off -- named, with the switch, not the no-entitlement text.
+        $rec.Text | Should -Match 'The held Exchange Online Archiving for Exchange Online has its archive plan switched off for this account'
+        $rec.Text | Should -Not -Match 'upgrading to a qualifying entitlement'
     }
 
     It 'suite leg: an E3 with EVERY Exchange plan disabled demotes to Review -- the raw leg no longer carries it alone (CodeRabbit #225)' {
@@ -68583,7 +68588,9 @@ Describe 'Run 20260903_100239 B2 -- 010 disabled shared-mailbox archive arm stat
         It 'DISABLED-PLAN AWARE (suite row): SPB with its Exchange and archive plans switched off no longer reads as licensing the archive' {
             $off = @('EXCHANGESTANDARD', 'EXCHANGE_ARCHIVE')
             $rec = Get-B2ArchiveRec (New-B2ArchiveCtx @('SPB') -Disabled $off) (New-B2ArchiveTenant -Disabled $off)
-            $rec.Text | Should -BeExactly "$(& $script:b2Lead 1000) $(& $script:b2MasterOptions)"
+            # 2026-10-01: the held Business Premium's archive is switched off, not missing -- arm (c)
+            # names it after the options instead of letting it drop silently.
+            $rec.Text | Should -BeExactly "$(& $script:b2Lead 1000) $(& $script:b2MasterOptions) The held Microsoft 365 Business Premium has its archive plan switched off for this account."
             $rec.Text | Should -Not -Match 'licenses that archive'
         }
         It 'DISABLED-PLAN AWARE (raw partnumber): a held Exchange Online Plan 1 whose plan is disabled in the map is not credited with the archive' {

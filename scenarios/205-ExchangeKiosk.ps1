@@ -120,9 +120,18 @@
             $_ -ieq 'EXCHANGEARCHIVE_ADDON' -and $_ -notin $priorClaimed205
         })
         $retainedEoa205 = $false
+        $retainedEoaSwitchedOff205 = $false
         if ($retainedEoaSkus205.Count -gt 0) {
             $retainedArchive205 = Get-RetainedArchiveEntitlement -Ctx $ctx -Tenant $tenant -RetainedSkus $retainedEoaSkus205
             $retainedEoa205 = $retainedArchive205.HasModernEoa
+            # 2026-10-01: the add-on is HELD with its archive plan switched off
+            # (Get-SwitchedOffArchiveLicenses). It is still the retained archive license --
+            # pricing a NEW one beside it charged the holder twice and wiped the saving -- so it
+            # is kept as the archive-safe half of the target, and the card says to switch it on.
+            if (-not $retainedEoa205 -and @(Get-SwitchedOffArchiveLicenses -Ctx $ctx -Tenant $tenant -SkuData $tenant.SkuData) -contains 'EXCHANGEARCHIVE_ADDON') {
+                $retainedEoa205 = $true
+                $retainedEoaSwitchedOff205 = $true
+            }
         }
         $eoaPriceKnown205 = $tenant -and $tenant.SkuData -and $tenant.SkuData.MonthlyPrices -and
             $tenant.SkuData.MonthlyPrices.ContainsKey('EXCHANGEARCHIVE_ADDON')
@@ -234,6 +243,9 @@
                 ' The retained Exchange Online Archiving add-on remains separately licensed; its price is unavailable.'
             }
         } else { '' }
+        if ($archiveProtectionRequired205 -and $retainedEoaSwitchedOff205) {
+            $retainedEoaCostDisclosure205 += ' Its archive plan is switched off for this account, and switching it back on is what keeps the archive protected on Exchange Kiosk.'
+        }
         $clientContext205 = if ($emailAppMeasured) {
             "uses OWA only, $storageDisplay storage (< 2 GB)$emailVolume, web-only access -- no Outlook desktop client observed in the report period."
         } else {
