@@ -121,6 +121,38 @@
         if ($priorResults.ContainsKey('GUEST_REVIEW') -and
             (@($priorResults['GUEST_REVIEW'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
 
+        # HOLD AND ARCHIVE (2026-10-02, the opposite-Exchange-routes follow-up). Business
+        # Premium includes Exchange Online Archiving and Business Standard does not: Microsoft's
+        # Exchange Online Archiving service description lists Business Standard among the plans
+        # that need it as an add-on for litigation hold and auto-expanding archiving, a cloud
+        # archive for an on-premises mailbox needs that licence too, and the Exchange Online
+        # limits table caps Business Standard's archive at 50 GB (Business Premium: 1.5 TB). The
+        # primary mailbox is 100 GB on both, so its size decides nothing here. This downgrade had
+        # no such check while its siblings exclude these mailboxes silently: 255 (E3 -> E1,
+        # 255:51-66) and 190 (E3 -> Business Premium, 190:619). Same silent exclusion, applied to
+        # the BASE card only: the Defender Suite and Purview Suite findings below are about
+        # co-held add-ons and still report (the netted-to-zero suppression's SCOPE rule, below).
+        #
+        # The archive bar is 130's (130:206): a bounded archive fits only when its retained
+        # measurement is strictly below 51200 MB; exactly 50 GB or more does not. Unlike 130 the
+        # two archive terms do not consult the no-cloud-mailbox determination: an archive signal
+        # on an account that determination calls mailbox-less is contradictory data, and the
+        # archive fact then wins -- the direction that never lets a saving through.
+        $archiveReading260 = Get-ArchiveSizeReading -Ctx $ctx
+        $archiveTooBig260 = ($archiveReading260.Measured -and $archiveReading260.Mb -ge 51200)
+        $needsArchiving260 = ($ctx.IsLitigationHold -or $ctx.AutoExpandingArchive -or $ctx.HasCrossPremisesArchive -or $archiveTooBig260)
+        # Unmeasured is not clear (RC2). Hold, auto-expanding archive and archive status are
+        # Exchange-sourced and read "clear" when this user's mailbox data was never collected, and
+        # an archive whose size was not read leaves the 50 GB fit open. Either way the card stays
+        # but books nothing, with the figure as conditional prose -- 190's E3 -> Business Premium
+        # shape (190:665-701), and 130's for an archive of unmeasured size (130:395-401). An
+        # account with no Exchange Online mailbox has the hold question ANSWERED (Microsoft 365
+        # cannot hold a mailbox it does not host), so it keeps the booked card, as in 190 and 255.
+        $holdUnverified260 = -not ((Test-ExoDataVerified -Tenant $tenant -Ctx $ctx) -or (Test-HoldQuestionAnswered -Ctx $ctx))
+        # Two-field archive presence, the 255/130 idiom: the mailbox-usage report and the Exchange
+        # archive status populate independently.
+        $archiveSizeOpen260 = (($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active') -and $archiveReading260.Unmeasured)
+
         $premPrice = Get-SkuMonthlyPrice $userBizPrem
 
         # BF-069: the Business Standard target was a hardcoded WITH-Teams literal while the
@@ -157,7 +189,10 @@
         # makes $delta equal $premPrice, so the card would book the ENTIRE Business Premium
         # cost as a saving. Every variant target is priced today, so this is defensive.
         $stdName260 = Resolve-SkuFriendlyName $stdSku260
-        if ($stdPrice -le 0) {
+        # Never on a mailbox that needs Business Premium's archiving: this card suggests the very
+        # downgrade the hold and archive check above rules out. Such a seat falls through to the
+        # base card's gate below, which drops the downgrade and keeps the add-on findings.
+        if ($stdPrice -le 0 -and -not $needsArchiving260) {
             $rec = [Recommendation]::new()
             $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2'))/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found. A downgrade to $stdName260 may be worth considering, but that edition is not in the current price catalogue, so the saving could not be quantified. Review once current pricing is confirmed."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
@@ -409,17 +444,37 @@
         # suppresses rests on a measured "does not pay", never on an unmeasured hedge -- and
         # an unmeasured run whose figure survives still renders in full, precaution sentence
         # included (the BF-140 / BF-162 pins).
-        if ($netAnnualSave -gt 0) {
-            $moneyLine260 = " Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
+        #
+        # HOLD AND ARCHIVE: a mailbox that needs Business Premium's archiving gets no base card
+        # (see the check above the pricing). An unverified hold or an archive of unmeasured size
+        # keeps the card at Savings 0 / Review: the figure is decided HERE, before the sentence
+        # that quotes it, so the voice and the booking agree (the zero-fork rule). The money
+        # sentence then carries no label the euro badge matches.
+        if ($netAnnualSave -gt 0 -and -not $needsArchiving260) {
+            $archiveHedged260 = ($holdUnverified260 -or $archiveSizeOpen260)
+            $archiveNote260 = if ($holdUnverified260) {
+                " Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account). Before downgrading, confirm the mailbox has no litigation hold, no auto-expanding archive and no archive of 50 GB or more, since $stdName260 supports none of these."
+            } elseif ($archiveSizeOpen260) {
+                " The archive size was not measured this run, so it is not known whether the archive fits $stdName260's 50 GB archive. Confirm its size before downgrading."
+            } else { "" }
+            $moneyLine260 = if ($holdUnverified260) {
+                " Once the hold and archive state is confirmed clear, this downgrade would be worth about $([char]0x20AC)$($netAnnualSave.ToString('N2'))/yr -- shown for comparison only, not booked here."
+            } elseif ($archiveSizeOpen260) {
+                " Once the archive is confirmed to fit, this downgrade would be worth about $([char]0x20AC)$($netAnnualSave.ToString('N2'))/yr -- shown for comparison only, not booked here."
+            } else {
+                " Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
+            }
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2'))/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found.$caStatusNote If the security and device management features are not planned, $stdName260 may provide sufficient functionality.$complianceNote$mdoPrecautionNote260$survivorNote260$spbBaseNote$moneyLine260"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2'))/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found.$caStatusNote If the security and device management features are not planned, $stdName260 may provide sufficient functionality.$complianceNote$mdoPrecautionNote260$survivorNote260$spbBaseNote$archiveNote260$moneyLine260"
             # Batch 2 judgment call (flagged in the PR body): a downgrade that would break a
             # co-held add-on's licensing prerequisite needs a human decision on the pair.
             # BF-140: this reads the TOTAL amount on purpose, so a precautionary netting demotes
             # to Review exactly as a measured one already did. Confidence is EVIDENCE STRENGTH,
             # and a figure resting on an assumed dependency is weaker evidence than one resting
             # on an observed one -- never stronger. Pinned by test.
-            $rec.Savings = $netAnnualSave; $rec.Confidence = if ($compAddon -gt 0 -or $spbBaseDependents.Count -gt 0) { 'Review' } else { 'Medium' }; $rec.Tier = 2
+            $rec.Savings = if ($archiveHedged260) { 0 } else { $netAnnualSave }
+            $rec.Confidence = if ($archiveHedged260 -or $compAddon -gt 0 -or $spbBaseDependents.Count -gt 0) { 'Review' } else { 'Medium' }
+            $rec.Tier = 2
             $results.Add($rec)
         }
 
