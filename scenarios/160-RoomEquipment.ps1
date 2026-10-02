@@ -327,11 +327,13 @@
         $roomSkuDataArg = if ($tenant -and $tenant.SkuData) { $tenant.SkuData } else { $null }
         $roomDisabledPlans = if ($tenant -and $tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap -and
                                  $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
+        # -PlansOn asks the same question with every plan switched back on (no disabled set).
         $roomSuppliesRight = {
-            param($sku, [string[]]$tokens)
+            param($sku, [string[]]$tokens, [switch]$PlansOn)
             if ([string]::IsNullOrWhiteSpace([string]$sku)) { return $false }
+            $roomOracleDisabled = if ($PlansOn) { $null } else { $roomDisabledPlans }
             foreach ($tok in $tokens) {
-                if (Test-ComplianceTokenSurvives -SkuList ([string[]]@($sku)) -RemovedSku '' -Token $tok -SkuData $roomSkuDataArg -DisabledPlans $roomDisabledPlans) { return $true }
+                if (Test-ComplianceTokenSurvives -SkuList ([string[]]@($sku)) -RemovedSku '' -Token $tok -SkuData $roomSkuDataArg -DisabledPlans $roomOracleDisabled) { return $true }
             }
             return $false
         }
@@ -360,7 +362,10 @@
         # supplies the hold right only once it is switched back on -- the oracle above rightly
         # reads it as no supplier today, yet it is held and paid for, and removing it would take
         # away the one license that can license the hold. When nothing live supplies the hold,
-        # such a license is kept back as a supplier would be, and the card says why.
+        # such a license is kept back as a supplier would be, and the card says why. "As a
+        # supplier would be" is the oracle's own answer with its plans back on: the archiving
+        # add-on has no catalogue row, so the oracle never counts it as a hold supplier even
+        # while it is on, and switching it off must not make it count either.
         $roomArchiveOff = @(Get-SwitchedOffArchiveLicenses -Ctx $ctx -Tenant $tenant -SkuData $roomSkuDataArg)
         $roomRetainedSwitchedOff = $false
         foreach ($right in $roomRequiredRights) {
@@ -370,7 +375,7 @@
             if (@($roomKeptSkus | Where-Object { & $roomSuppliesRight $_ $right.Tokens }).Count -gt 0) { continue }
             $roomNeedRetain = @($userNonRoomSkus | Where-Object { & $roomSuppliesRight $_ $right.Tokens })
             if ($roomNeedRetain.Count -eq 0 -and $right.Cause -eq 'hold' -and $roomArchiveOff.Count -gt 0) {
-                $roomNeedRetain = @($userNonRoomSkus | Where-Object { $roomArchiveOff -contains $_ })
+                $roomNeedRetain = @($userNonRoomSkus | Where-Object { ($roomArchiveOff -contains $_) -and (& $roomSuppliesRight $_ $right.Tokens -PlansOn) })
                 if ($roomNeedRetain.Count -gt 0) { $roomRetainedSwitchedOff = $true }
             }
             if ($roomNeedRetain.Count -eq 0) { continue }

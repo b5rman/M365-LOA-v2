@@ -173,6 +173,8 @@ Describe 'Archive switched off -- 160 keeps the held license a room''s hold reli
     BeforeAll {
         $script:so160Off = Get-SoRec (Invoke-SoSeat -Skus @('SPB') -Off @{ SPB = @('EXCHANGE_S_ARCHIVE_ADDON') } -Traits $script:soRoomHold) 'ROOM_EQUIPMENT'
         $script:so160On = Get-SoRec (Invoke-SoSeat -Skus @('SPB') -Traits $script:soRoomHold) 'ROOM_EQUIPMENT'
+        $script:so160AddonOff = Get-SoRec (Invoke-SoSeat -Skus @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON') -Off @{ EXCHANGEARCHIVE_ADDON = @('EXCHANGE_S_ARCHIVE_ADDON') } -Traits $script:soRoomHold) 'ROOM_EQUIPMENT'
+        $script:so160AddonOn = Get-SoRec (Invoke-SoSeat -Skus @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON') -Traits $script:soRoomHold) 'ROOM_EQUIPMENT'
     }
     It 'CONTROL: with the archive on, Business Premium is kept for the hold' {
         $script:so160On.Count | Should -Be 1
@@ -185,6 +187,13 @@ Describe 'Archive switched off -- 160 keeps the held license a room''s hold reli
         $t | Should -Match 'The held Microsoft 365 Business Premium is not counted as a removal candidate here\.'
         $t | Should -Match 'The held Microsoft 365 Business Premium has its archive plan switched off for this account, and switching it back on is what licenses the litigation hold\.'
         $script:so160Off[0].Savings | Should -Be $script:so160On[0].Savings
+    }
+    It 'the archiving add-on switched off reads as it does switched on -- 160 never counts the add-on as the hold''s license, so nothing is kept back for it' {
+        $script:so160AddonOn.Count | Should -Be 1
+        $script:so160AddonOff.Count | Should -Be 1
+        $script:so160AddonOn[0].Text | Should -Not -Match 'is not counted as a removal candidate here' -Because 'CONTROL: switched on, the add-on is not read as a hold supplier'
+        $script:so160AddonOff[0].Text | Should -BeExactly $script:so160AddonOn[0].Text
+        $script:so160AddonOff[0].Savings | Should -Be $script:so160AddonOn[0].Savings
     }
 }
 
