@@ -16,8 +16,9 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 60,784 seats
-# (131 shapes x 116 stacks x 2 families x 2 PstnData states) -- 2026-10-01 added the switched-off
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 61,248 seats
+# (132 shapes x 116 stacks x 2 families x 2 PstnData states) -- 2026-10-02 added Business Premium's own
+# Exchange plan switched off (one shape); 2026-10-01 added the switched-off
 # service plan (_DisabledPlans, with the ServicePlans table) on the archive plans and a standalone
 # Plan 1, its twenty-three shapes, and the archive add-on and a standalone Plan 1 beside Business
 # Premium; 2026-09-06 added the three
@@ -211,9 +212,13 @@
         disBpArchive     = @{ _DisabledPlans = @{ 'SPB' = @('EXCHANGE_S_ARCHIVE_ADDON'); 'Microsoft_365_Business_Premium_(no_Teams)' = @('EXCHANGE_S_ARCHIVE_ADDON'); 'Office_365_w/o_Teams_Bundle_Business_Premium' = @('EXCHANGE_S_ARCHIVE_ADDON') } }
         disAddonArchive  = @{ _DisabledPlans = @{ 'EXCHANGEARCHIVE_ADDON' = @('EXCHANGE_S_ARCHIVE_ADDON') } }
         disServerArchive = @{ _DisabledPlans = @{ 'EXCHANGEARCHIVE' = @('EXCHANGE_S_ARCHIVE') } }
-        # The same rule on a plan the name rule maps: a standalone Exchange Online (Plan 1)
-        # switched off beside Business Premium, whose own row still provides the mailbox plan.
+        # A mailbox plan, both ways round: a standalone Exchange Online (Plan 1) switched off beside
+        # Business Premium, and Business Premium's OWN Plan 1 switched off (beside a live standalone on
+        # the SPB+EXCHANGESTANDARD stack). The per-user set reads the two alike -- it cannot say which
+        # licence has the plan off -- so neither may flag the other licence for removal; only the
+        # archive token is attributed per licence (review, 2026-10-02).
         disStandaloneP1  = @{ _DisabledPlans = @{ 'EXCHANGESTANDARD' = @('EXCHANGE_S_STANDARD') } }
+        disBpExchange    = @{ _DisabledPlans = @{ 'SPB' = @('EXCHANGE_S_STANDARD') } }
     }
 
     # -- shapes: an ordered list of traits each (the worker sorts shape names for a stable seat
@@ -361,6 +366,7 @@
         nonGuestActiveDisAddonArchive  = @('active', 'disAddonArchive')
         nonGuestActiveDisServerArchive = @('active', 'disServerArchive')
         nonGuestActiveDisStandaloneP1  = @('active', 'disStandaloneP1')
+        nonGuestActiveDisBpExchange    = @('active', 'disBpExchange')
         disabledHold                   = @('disabled', 'hold')
         disabledHoldDisBpArchive       = @('disabled', 'hold', 'disBpArchive')
         disabledHoldDisAddonArchive    = @('disabled', 'hold', 'disAddonArchive')
@@ -555,10 +561,10 @@
     # switches off are listed: the archive plans on every licence of the grid that carries them --
     # the archiving add-on has no catalogue row, so its plan list is how a sweep knows it still
     # provides the archive -- and the Plan 1 mailbox plan on the standalone licence the trait
-    # switches it off on (Business Premium's row already provides that token). The second no-Teams
+    # switches it off on, and on Business Premium for the trait that switches off its own. The second no-Teams
     # spelling is the catalogue's.
     ServicePlans = @{
-        'SPB'                                          = @('EXCHANGE_S_ARCHIVE_ADDON')
+        'SPB'                                          = @('EXCHANGE_S_ARCHIVE_ADDON', 'EXCHANGE_S_STANDARD')
         'Microsoft_365_Business_Premium_(no_Teams)'    = @('EXCHANGE_S_ARCHIVE_ADDON')
         'Office_365_w/o_Teams_Bundle_Business_Premium' = @('EXCHANGE_S_ARCHIVE_ADDON')
         'EXCHANGEARCHIVE_ADDON'                        = @('EXCHANGE_S_ARCHIVE_ADDON')

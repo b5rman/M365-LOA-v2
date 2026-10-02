@@ -76,14 +76,22 @@ function Add-SubscriptionToLifecycleMap {
 # Exchange Online Archiving add-on (Microsoft Learn, "Product names and service plan identifiers
 # for licensing", read 2026-10-01); folded it reads EXCHANGEARCHIVEADDON, which no token does,
 # so a switched-off one used to leave the archive looking switched on everywhere.
+# Microsoft service plans whose catalogue token the name normaliser cannot reach, mapped
+# explicitly -- and the ONLY tokens whose switch-off Get-LoaUserDisabledPlanSet attributes per
+# licence. EXCHANGE_S_ARCHIVE_ADDON is Exchange Online Archiving inside Business Premium, its
+# no-Teams editions, the archiving add-on and the F5 compliance add-ons (Microsoft Learn's service
+# plan reference): the one archive spread across licences of different kinds, which a flat token
+# would switch off on all of them at once.
+$script:LoaExplicitPlanAliases = @{
+    'EXCHANGE_S_ARCHIVE_ADDON' = 'EXCHANGE_ARCHIVE'
+}
+
 function Get-LoaPlanNameToStringIdMap {
     param(
         [AllowEmptyCollection()][string[]]$ServicePlanNames,
         [Parameter(Mandatory)][System.Collections.IDictionary]$SuiteIncludes
     )
-    $explicitAliases = @{
-        'EXCHANGE_S_ARCHIVE_ADDON' = 'EXCHANGE_ARCHIVE'
-    }
+    $explicitAliases = $script:LoaExplicitPlanAliases
     $allSuiteIncludeValues = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($vals in $SuiteIncludes.Values) {
         foreach ($v in $vals) { [void]$allSuiteIncludeValues.Add($v) }
@@ -112,14 +120,22 @@ function Get-LoaPlanNameToStringIdMap {
 # The set is FLAT -- UserDisabledPlansMap records which plans are off for the user, never on
 # which licence -- so a TOKEN in it reads as "this capability is off" on EVERY held licence:
 # UserContext.psm1 filters each held suite's row against it, and scenarios test it directly.
-# Hence two rules:
+# Hence three rules:
 #   - a switched-off plan's Microsoft name always enters (that is also how a plan named like a
 #     token, such as AAD_PREMIUM, keeps the reading it always had);
-#   - the token it maps to enters only while NO held licence still provides that token live. A
-#     licence provides a token when its catalogue row carries it or it carries a plan named or
-#     mapped to it, and provides it live unless one of its OWN switched-off plans maps to it.
+#   - an EXPLICITLY aliased token ($script:LoaExplicitPlanAliases -- the archive) enters only
+#     while NO held licence still provides it live: a licence whose catalogue row carries it, or
+#     one carrying the explicitly aliased plan, provides it live unless one of its OWN switched-off
+#     plans maps to it. A plan the name normaliser maps to the token does not provide it: the
+#     Exchange Server archive's EXCHANGE_S_ARCHIVE archives an on-premises mailbox, and its
+#     licence has no row giving it the cloud archive;
+#   - every other token enters whenever its plan is switched off on any held licence.
 # Without the second rule the archiving add-on switched off beside Business Premium, E3 or
-# Exchange Online (Plan 2) hid that licence's live archive from every scenario (2026-10-01).
+# Exchange Online (Plan 2) hid that licence's live archive from every scenario (2026-10-01). It is
+# limited to the archive because the set cannot say WHICH licence has a plan off: a mailbox plan
+# switched off on a suite beside a live standalone of the same plan reads exactly like the
+# standalone's switched off beside the suite, so withholding EXCHANGESTANDARD or EXCHANGEENTERPRISE
+# made 070 flag the live standalone -- the mailbox's only plan -- for removal (review, 2026-10-02).
 # A licence missing from subscribedSkus contributes nothing -- there is no plan list to resolve
 # its GUIDs against.
 function Get-LoaUserDisabledPlanSet {
@@ -152,9 +168,11 @@ function Get-LoaUserDisabledPlanSet {
             }
         }
     }
+    $attributedTokens = @($script:LoaExplicitPlanAliases.Values)
     foreach ($skuId in $heldSkuIds) {
         foreach ($token in $offTokensBySku[$skuId]) {
             if ($disabledPlanSet.Contains($token)) { continue }
+            if ($attributedTokens -notcontains $token) { [void]$disabledPlanSet.Add($token); continue }
             $providedLive = $false
             foreach ($otherId in $heldSkuIds) {
                 if ($offTokensBySku[$otherId].Contains($token)) { continue }
@@ -162,7 +180,7 @@ function Get-LoaUserDisabledPlanSet {
                 if ($part -and $SuiteIncludes.Contains($part) -and @($SuiteIncludes[$part]) -contains $token) { $providedLive = $true; break }
                 foreach ($sp in @($SkuIdToServicePlans[$otherId])) {
                     if ($null -eq $sp -or -not $sp.ServicePlanName) { continue }
-                    if ($sp.ServicePlanName -eq $token -or ($PlanNameToStringId.ContainsKey($sp.ServicePlanName) -and $PlanNameToStringId[$sp.ServicePlanName] -eq $token)) {
+                    if ($script:LoaExplicitPlanAliases.ContainsKey($sp.ServicePlanName) -and $PlanNameToStringId.ContainsKey($sp.ServicePlanName) -and $PlanNameToStringId[$sp.ServicePlanName] -eq $token) {
                         $providedLive = $true; break
                     }
                 }

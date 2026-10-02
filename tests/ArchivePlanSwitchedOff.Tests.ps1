@@ -34,6 +34,7 @@ BeforeAll {
         'EXCHANGESTANDARD'      = @('EXCHANGE_S_STANDARD')
         'EXCHANGEENTERPRISE'    = @('EXCHANGE_S_ENTERPRISE')
         'EXCHANGEDESKLESS'      = @('EXCHANGE_S_DESKLESS')
+        'ENTERPRISEPACK'        = @('EXCHANGE_S_ENTERPRISE')
     }
 
     # The audit's per-user set for a seat: one assignment per held license, the named plans
@@ -287,6 +288,47 @@ Describe 'Archive switched off -- the money where another held license still pro
         $script:soServerOff.Count | Should -Be 1
         $script:soServerOff[0].Savings | Should -Be $script:soServerOn[0].Savings
         $script:soServerOff[0].Confidence | Should -Be 'High'
+    }
+}
+
+Describe 'Archive switched off -- only the archive is attributed per licence (review, 2026-10-02)' {
+    # The per-user set cannot say WHICH licence has a plan off. For the archive that is answered
+    # by the rule (a licence still providing it live keeps the token out); for a mailbox plan it
+    # cannot be: a suite's own Exchange plan off beside a live standalone reads exactly like the
+    # standalone's off beside the suite, and withholding the token made 070 flag the live
+    # standalone -- the mailbox's only plan -- for removal at High. Those tokens enter as before,
+    # which keeps #320's ruling: the suite's own Exchange plan switched off, the standalone stays.
+    BeforeAll {
+        $script:soAttrBpOwnOff = Get-SoRec (Invoke-SoSeat -Skus @('SPB', 'EXCHANGESTANDARD') -Off @{ SPB = @('EXCHANGE_S_STANDARD') } -Traits $script:soActive) 'DUPLICATE'
+        $script:soAttrBpOn = Get-SoRec (Invoke-SoSeat -Skus @('SPB', 'EXCHANGESTANDARD') -Traits $script:soActive) 'DUPLICATE'
+        $script:soAttrE3OwnOff = Get-SoRec (Invoke-SoSeat -Skus @('ENTERPRISEPACK', 'EXCHANGEENTERPRISE') -Off @{ ENTERPRISEPACK = @('EXCHANGE_S_ENTERPRISE') } -Traits $script:soActive) 'DUPLICATE'
+        $script:soAttrE3On = Get-SoRec (Invoke-SoSeat -Skus @('ENTERPRISEPACK', 'EXCHANGEENTERPRISE') -Traits $script:soActive) 'DUPLICATE'
+        $serverStack = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON', 'EXCHANGEARCHIVE')
+        $addonOff = @{ EXCHANGEARCHIVE_ADDON = @('EXCHANGE_S_ARCHIVE_ADDON') }
+        $script:soAttrServerHoldOff = Get-SoRec (Invoke-SoSeat -Skus $serverStack -Off $addonOff -Traits $script:soDisabledHold) 'INACTIVE_HOLD'
+        $script:soAttrServerHoldOn = Get-SoRec (Invoke-SoSeat -Skus $serverStack -Traits $script:soDisabledHold) 'INACTIVE_HOLD'
+        $script:soAttrServerMbxOff = Get-SoRec (Invoke-SoSeat -Skus $serverStack -Off $addonOff -Traits (Join-SoTraits $script:soExchangeWeb @{ MailboxSizeMB = 95000 })) 'MAILBOX_STORAGE'
+    }
+    It 'Business Premium''s own Exchange plan switched off beside a live standalone Plan 1: the standalone is not put forward' {
+        $script:soAttrBpOn.Count | Should -Be 1 -Because 'CONTROL: with every plan on, the standalone Plan 1 is the duplicate'
+        $script:soAttrBpOwnOff.Count | Should -Be 0 -Because 'the standalone is the mailbox''s only live Exchange plan'
+    }
+    It 'Office 365 E3''s own Exchange plan switched off beside a live Plan 2: the standalone is not put forward' {
+        $script:soAttrE3On.Count | Should -Be 1 -Because 'CONTROL: with every plan on, the standalone Plan 2 is the duplicate'
+        $script:soAttrE3OwnOff.Count | Should -Be 0 -Because 'the standalone is the mailbox''s only live Exchange plan'
+    }
+    It 'the Exchange Server archive does not keep a switched-off archiving add-on on: 010 says switch it back on, at Review' {
+        $script:soAttrServerHoldOn.Count | Should -Be 1
+        $script:soAttrServerHoldOn[0].Confidence | Should -Be 'High' -Because 'CONTROL: Plan 1 plus a live add-on qualifies'
+        $script:soAttrServerHoldOff.Count | Should -Be 1
+        $script:soAttrServerHoldOff[0].Confidence | Should -Be 'Review'
+        $script:soAttrServerHoldOff[0].Text | Should -Match 'The held Exchange Online Archiving for Exchange Online has its archive plan switched off for this account'
+        $script:soAttrServerHoldOff[0].Text | Should -Not -Match 'together support Litigation Hold'
+    }
+    It 'the Exchange Server archive does not keep a switched-off archiving add-on on: 170 says switch it back on, not enable it' {
+        $script:soAttrServerMbxOff.Count | Should -Be 1
+        $script:soAttrServerMbxOff[0].Text | Should -Match 'Switching the archive plan of the held Exchange Online Archiving for Exchange Online back on'
+        $script:soAttrServerMbxOff[0].Text | Should -Not -Match 'Enabling the archive that the held'
     }
 }
 

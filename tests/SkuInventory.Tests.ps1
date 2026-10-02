@@ -1954,7 +1954,7 @@ Describe 'Disabled service plans -- the plan-name map and the per-user set (2026
             (Get-LoaPlanNameToStringIdMap -ServicePlanNames @('EXCHANGE_S_ARCHIVE') -SuiteIncludes $suites).ContainsKey('EXCHANGE_S_ARCHIVE_ADDON') | Should -BeFalse -Because 'a tenant without the plan gets no entry'
         }
     }
-    It 'adds a switched-off plan''s token only while no licence the user holds still provides it live' {
+    It 'adds the archive token only while no licence the user holds still provides it live, and every other token as it always did' {
         InModuleScope SkuInventory -Parameters @{ Root = (Resolve-Path "$PSScriptRoot\..").Path } {
             param($Root)
             $suites = (Initialize-SkuData -ScriptRoot $Root).SuiteIncludes
@@ -1984,7 +1984,14 @@ Describe 'Disabled service plans -- the plan-name map and the per-user set (2026
                 @{ Name = 'the add-on off beside Office 365 E3';               Expect = 'EXCHANGE_S_ARCHIVE_ADDON';                  Held = @{ ENTERPRISEPACK = @(); EXCHANGEARCHIVE_ADDON = @('EXCHANGE_S_ARCHIVE_ADDON') } }
                 @{ Name = 'the Exchange Server archive off beside Plan 2';     Expect = 'EXCHANGE_S_ARCHIVE';                        Held = @{ EXCHANGEENTERPRISE = @(); EXCHANGEARCHIVE = @('EXCHANGE_S_ARCHIVE') } }
                 @{ Name = 'the add-on off beside Plan 1, which has no archive'; Expect = 'EXCHANGE_ARCHIVE;EXCHANGE_S_ARCHIVE_ADDON'; Held = @{ EXCHANGESTANDARD = @(); EXCHANGEARCHIVE_ADDON = @('EXCHANGE_S_ARCHIVE_ADDON') } }
-                @{ Name = 'a standalone Plan 1 off beside Business Premium';   Expect = 'EXCHANGE_S_STANDARD';                       Held = @{ SPB = @(); EXCHANGESTANDARD = @('EXCHANGE_S_STANDARD') } }
+                # The Exchange Server archive's plan maps to the token by name, but archives an
+                # on-premises mailbox: it does not keep the cloud archive on.
+                @{ Name = 'the add-on off beside Plan 1 and the Exchange Server archive'; Expect = 'EXCHANGE_ARCHIVE;EXCHANGE_S_ARCHIVE_ADDON'; Held = @{ EXCHANGESTANDARD = @(); EXCHANGEARCHIVE_ADDON = @('EXCHANGE_S_ARCHIVE_ADDON'); EXCHANGEARCHIVE = @() } }
+                # Not the archive: the token enters whichever licence has the plan off, as before --
+                # the set cannot say which, and withholding it flagged a live standalone for removal.
+                @{ Name = 'a standalone Plan 1 off beside Business Premium';   Expect = 'EXCHANGE_S_STANDARD;EXCHANGESTANDARD';      Held = @{ SPB = @(); EXCHANGESTANDARD = @('EXCHANGE_S_STANDARD') } }
+                @{ Name = 'Business Premium''s own Exchange plan off beside a live standalone Plan 1'; Expect = 'EXCHANGE_S_STANDARD;EXCHANGESTANDARD'; Held = @{ SPB = @('EXCHANGE_S_STANDARD'); EXCHANGESTANDARD = @() } }
+                @{ Name = 'Office 365 E3''s own Exchange plan off beside a live Plan 2'; Expect = 'EXCHANGE_S_ENTERPRISE;EXCHANGEENTERPRISE'; Held = @{ ENTERPRISEPACK = @('EXCHANGE_S_ENTERPRISE'); EXCHANGEENTERPRISE = @() } }
                 @{ Name = 'a plan named like a token enters as before';        Expect = 'AAD_PREMIUM';                               Held = @{ SPB = @(); EMS = @('AAD_PREMIUM') } }
             )
             foreach ($c in $cases) {
