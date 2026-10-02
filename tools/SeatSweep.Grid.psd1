@@ -16,8 +16,10 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 61,248 seats
-# (132 shapes x 116 stacks x 2 families x 2 PstnData states) -- 2026-10-02 added Business Premium's own
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 62,176 seats
+# (134 shapes x 116 stacks x 2 families x 2 PstnData states) -- 2026-10-02 added a mailbox the
+# Exchange sweep did not return and a desktop user with a cloud archive for an on-premises
+# mailbox (one shape each) and Business Premium's own
 # Exchange plan switched off (one shape); 2026-10-01 added the switched-off
 # service plan (_DisabledPlans, with the ServicePlans table) on the archive plans and a standalone
 # Plan 1, its twenty-three shapes, and the archive add-on and a standalone Plan 1 beside Business
@@ -177,6 +179,10 @@
         archiveMeasured = @{ ArchiveSizeMB = 1536 }
         autoExp        = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; AutoExpandingArchive = $true }
         sizeUnmeasured = @{ MailboxSizeMB = $null; MissingDataSources = @('MailboxUsage') }
+        # 2026-10-02: the Exchange mailbox sweep ran but did not return this mailbox (no
+        # mailbox type, while the mailbox-usage report shows one) -- Test-ExoDataVerified's
+        # per-user leg, so every hold and archive fact reads as unverified for this seat only.
+        exoMissed      = @{ MailboxType = '' }
         # A guest INVITED from another organisation (Graph creationType = 'Invitation'): the
         # GUEST can never sign in to the mailbox its licence provisions, so 125 prices no
         # replacement mailbox plan -- but only where that mailbox is also IDLE: no mail
@@ -243,12 +249,16 @@
         exMeasuredArchiveStaleWeb0 = @('exchangeRows','webOnly','archiveMeasuredStale0')
         exArchiveReadFailedWeb = @('exchangeRows','webOnly','archiveReadFailed')
         exCrossPremisesArchiveWeb = @('exchangeRows','webOnly','archiveCrossPremises')
+        # 2026-10-02: the same archive on a desktop user, which no Frontline downgrade claims
+        # first -- the Business Premium -> Business Standard downgrade's cross-premises exclusion.
+        exCrossPremisesArchiveActive = @('exchangeRows','active','archiveCrossPremises')
         exConfirmedArchiveAbsent = @('exchangeRows','webOnly','archiveConfirmedAbsent')
         exMeasuredArchiveWebBelow = @('exchangeRows','webOnly','archiveMeasuredBelow')
         exMeasuredArchiveWebExact = @('exchangeRows','webOnly','archiveMeasuredExact')
         exMeasuredArchiveWebAbove = @('exchangeRows','webOnly','archiveMeasuredAbove')
         exMeasuredAutoExp = @('exchangeRows','webOnly','autoExp')
         exMeasuredHold = @('exchangeRows','webOnly','hold')
+        exExoMissedWeb = @('exchangeRows','webOnly','exoMissed')
         exMeasuredCaMdo = @('exchangeRows','webOnly','ca','mdo')
         exMeasuredRead = @('exchangeRows','readOnlyEmail')
         exMeasuredDesktop = @('exchangeRows','webOnly','outlookClient')

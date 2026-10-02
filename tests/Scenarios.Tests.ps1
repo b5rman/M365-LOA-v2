@@ -32362,7 +32362,13 @@ Describe 'BF-059 -- 260-BizPremiumSecurityWaste defers to 256-ExoOnlyDowngrade S
         $exo.Confidence | Should -Be 'Review'
         $bpw = @($results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' })
         $bpw.Count | Should -Be 1 -Because 'a hedged EXO_ONLY_DOWNGRADE books no euros, so it cannot double-claim this SPB seat and must not suppress the Business Standard downgrade'
-        $bpw[0].Savings | Should -BeGreaterThan 0
+        # 2026-10-02 (opposite Exchange routes PR 1): on this same unverified run 260's own hold
+        # and archive check now holds its figure back too -- the card stays, at Savings 0 /
+        # Review, with the delta as conditional prose. The Count above is still the defer pin:
+        # a presence-based defer leaves no card at all.
+        $bpw[0].Savings | Should -Be 0
+        $bpw[0].Confidence | Should -Be 'Review'
+        $bpw[0].Text | Should -Match 'Litigation hold and archive state could not be verified this run'
     }
 }
 
@@ -60124,8 +60130,249 @@ Describe 'Owner decision 2026-08-28 -- 260 suppresses the netted-to-zero downgra
             Should -Be 0 -Because 'the suppressed card must not survive as dead prose'
         @($lines | Where-Object { $_ -match 'Potential annual savings:' -and $_ -notmatch '^\s*#' }).Count |
             Should -BeGreaterThan 0 -Because 'non-vacuity: the booked money label is still the card''s money sentence'
-        @($lines | Where-Object { $_ -match '^\s*if \(\$netAnnualSave -gt 0\) \{' }).Count |
+        # 2026-10-02: the predicate gained the hold-and-archive term (the Describe below); the
+        # netted figure is still its first operand, so a netted-to-zero seat is suppressed by the
+        # figure itself, as before.
+        @($lines | Where-Object { $_ -match '^\s*if \(\$netAnnualSave -gt 0 -and -not \$needsArchiving260\) \{' }).Count |
             Should -Be 1 -Because 'the netted figure itself is the suppression predicate'
+    }
+}
+
+# ============================================================================
+# Opposite Exchange routes, PR 1 (2026-10-02) -- 260's Business Premium -> Business Standard
+# downgrade stays away from a mailbox that needs Business Premium's archiving.
+#
+# Business Premium includes Exchange Online Archiving and Business Standard does not.
+# Microsoft's Exchange Online Archiving service description lists Business Standard among the
+# plans that need the add-on for litigation hold and auto-expanding archiving, a cloud archive
+# for an on-premises mailbox needs that licence too, and the Exchange Online limits table caps
+# Business Standard's archive at 50 GB (Business Premium: 1.5 TB; both primary mailboxes are
+# 100 GB). The siblings 255 (E3 -> E1) and 190 (E3 -> Business Premium) already exclude such
+# mailboxes silently. A hold or archive state the run did not collect keeps the card at Savings
+# 0 / Review with the figure as conditional prose, 190's shape.
+#
+# Every fixture states its mailbox facts: a cloud mailbox the Exchange sweep returned
+# (MailboxType set, so Test-ExoDataVerified's per-user leg reads it as collected), no hold, no
+# archive. Each exclusion It differs from the first CONTROL by exactly one fact.
+# ============================================================================
+Describe 'Opposite Exchange routes PR 1 -- 260 keeps Business Premium where Business Standard cannot carry the hold or archive' {
+    BeforeAll {
+        $script:hg260 = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }
+
+        function script:New-Hg260Ctx {
+            param([string[]]$SkuList = @('SPB'))
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $SkuList
+            $ctx.LicenseFriendly = 'Microsoft 365 Business Premium'
+            $ctx.MatchedScopedCaPolicy = $false
+            $ctx.ManagedDeviceCount = 0
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.MailboxLocation = 'Cloud'
+            $ctx.HasExchangeEntitlement = $true
+            $ctx.MailboxSizeMB = 1500
+            $ctx.IsLitigationHold = $false
+            $ctx.AutoExpandingArchive = $false
+            $ctx.HasCrossPremisesArchive = $false
+            $ctx.MailboxHasArchive = 'False'
+            $ctx.HasArchiveMailbox = $false
+            $ctx.ArchiveStatus = 'None'
+            $ctx.ArchiveSizeMB = $null
+            $ctx.MissingDataSources = @()
+            return (Set-CtxEffectiveFromRows -Ctx $ctx)
+        }
+
+        function script:New-Hg260Tenant {
+            # 260 suppresses wholesale unless ManagedDevicesLoaded is true (260:21-22).
+            $t = New-TestTenantContext
+            $t.ManagedDevicesLoaded = $true
+            $t.ExoConnected = $true
+            $t.ExoDataPopulated = $true
+            return $t
+        }
+
+        function script:Get-Hg260Recs {
+            param($Ctx, $Tenant)
+            if ($null -eq $Tenant) { $Tenant = New-Hg260Tenant }
+            return @(Invoke-Scenarios -Scenarios @($script:hg260) -Context $Ctx -TenantContext $Tenant)
+        }
+
+        # The base downgrade card. The Defender Suite finding carries the same tag, so it is told
+        # apart by its own opening.
+        function script:Get-Hg260Base {
+            param($Recs)
+            return @($Recs | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Text -notmatch '^User has both Business Premium and Defender Suite' })
+        }
+
+        $script:hg260Full = [math]::Round(((Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM')) * 12, 2)
+        $script:hg260HoldLead = 'Litigation hold and archive state could not be verified this run'
+        $script:hg260SizeLead = 'The archive size was not measured this run'
+        $script:hg260NotBooked = '/yr -- shown for comparison only, not booked here.'
+    }
+
+    It 'NON-VACUITY: the scenario is loaded, the delta is positive, and the base fixture is a collected cloud mailbox' {
+        $script:hg260 | Should -Not -BeNullOrEmpty
+        $script:hg260Full | Should -BeGreaterThan 0
+        $ctx = New-Hg260Ctx
+        Test-ExoDataVerified -Tenant (New-Hg260Tenant) -Ctx $ctx | Should -BeTrue -Because 'the Exchange sweep returned this mailbox'
+        Test-HoldQuestionAnswered -Ctx $ctx | Should -BeFalse -Because 'a cloud mailbox leaves the hold question to the collected fields'
+    }
+
+    It 'CONTROL: a mailbox with no hold and no archive books the full delta at Medium' {
+        $base = Get-Hg260Base (Get-Hg260Recs -Ctx (New-Hg260Ctx))
+        $base.Count | Should -Be 1
+        $base[0].Savings | Should -Be $script:hg260Full
+        $base[0].Confidence | Should -Be 'Medium'
+        $base[0].Tier | Should -Be 2
+        $base[0].Text | Should -Match 'Potential annual savings:'
+        $base[0].Text | Should -Not -Match ([regex]::Escape($script:hg260HoldLead))
+        $base[0].Text | Should -Not -Match ([regex]::Escape($script:hg260SizeLead))
+    }
+
+    It 'CONTROL: an archive measured just under 50 GB fits, and the card reads exactly as one with no archive' {
+        $ctx = New-Hg260Ctx
+        $ctx.MailboxHasArchive = 'True'; $ctx.HasArchiveMailbox = $true; $ctx.ArchiveStatus = 'Active'; $ctx.ArchiveSizeMB = [decimal]51199
+        $base = Get-Hg260Base (Get-Hg260Recs -Ctx $ctx)
+        $base.Count | Should -Be 1
+        $base[0].Savings | Should -Be $script:hg260Full
+        $base[0].Confidence | Should -Be 'Medium'
+        $plain = Get-Hg260Base (Get-Hg260Recs -Ctx (New-Hg260Ctx))
+        $base[0].Text | Should -BeExactly $plain[0].Text
+    }
+
+    It 'EXCLUDED: a mailbox on litigation hold gets no downgrade card' {
+        $ctx = New-Hg260Ctx
+        $ctx.IsLitigationHold = $true
+        @(Get-Hg260Base (Get-Hg260Recs -Ctx $ctx)).Count | Should -Be 0
+    }
+
+    It 'EXCLUDED: an auto-expanding archive gets no downgrade card, though its measured size alone would fit' {
+        $ctx = New-Hg260Ctx
+        $ctx.MailboxHasArchive = 'True'; $ctx.HasArchiveMailbox = $true; $ctx.ArchiveStatus = 'Active'; $ctx.ArchiveSizeMB = [decimal]1536
+        $ctx.AutoExpandingArchive = $true
+        @(Get-Hg260Base (Get-Hg260Recs -Ctx $ctx)).Count | Should -Be 0
+    }
+
+    It 'EXCLUDED: a cloud archive for an on-premises mailbox gets no downgrade card' {
+        $ctx = New-Hg260Ctx
+        $ctx.MailboxType = ''; $ctx.MailboxLocation = 'OnPremises'; $ctx.MailboxSizeMB = $null
+        $ctx.HasCrossPremisesArchive = $true
+        @(Get-Hg260Base (Get-Hg260Recs -Ctx $ctx)).Count | Should -Be 0
+    }
+
+    It 'CONTROL: the same on-premises mailbox without a cloud archive books the full delta -- no Exchange Online mailbox, no Microsoft 365 hold' {
+        $ctx = New-Hg260Ctx
+        $ctx.MailboxType = ''; $ctx.MailboxLocation = 'OnPremises'; $ctx.MailboxSizeMB = $null
+        Test-ExoDataVerified -Tenant (New-Hg260Tenant) -Ctx $ctx | Should -BeFalse -Because 'the sweep did not return this mailbox, so only the no-cloud-mailbox determination can answer the hold question'
+        Test-HoldQuestionAnswered -Ctx $ctx | Should -BeTrue
+        $base = Get-Hg260Base (Get-Hg260Recs -Ctx $ctx)
+        $base.Count | Should -Be 1
+        $base[0].Savings | Should -Be $script:hg260Full
+        $base[0].Confidence | Should -Be 'Medium'
+    }
+
+    It 'BOUNDARY: an archive measured at <Mb> MB does not fit Business Standard''s 50 GB archive' -ForEach @(
+        @{ Mb = 51200 }
+        @{ Mb = 51201 }
+    ) {
+        $ctx = New-Hg260Ctx
+        $ctx.MailboxHasArchive = 'True'; $ctx.HasArchiveMailbox = $true; $ctx.ArchiveStatus = 'Active'; $ctx.ArchiveSizeMB = [decimal]$Mb
+        @(Get-Hg260Base (Get-Hg260Recs -Ctx $ctx)).Count | Should -Be 0
+    }
+
+    It 'PARTIAL: a held mailbox keeps its co-held add-on findings -- only the downgrade is withheld' {
+        $ctx = New-Hg260Ctx -SkuList @('SPB', 'M365_PURVIEW_SUITE_BUSINESS', 'M365_DEFENDER_SUITE_BUSINESS')
+        $ctx.IsLitigationHold = $true
+        $tenant = New-Hg260Tenant
+        $tenant.ComplianceData = @{
+            Loaded = $true; HasAnyPurviewConfig = $false; DlpPolicyCount = 0; DlpHasE5Coverage = $false
+        }
+        $recs = Get-Hg260Recs -Ctx $ctx -Tenant $tenant
+        @(Get-Hg260Base $recs).Count | Should -Be 0
+        $purview = @($recs | Where-Object { $_.Tag -eq 'BIZ_PURVIEW_WASTE' })[0]
+        $purview | Should -Not -BeNullOrEmpty -Because 'the Purview add-on finding is independent of the downgrade'
+        $purview.Savings | Should -BeGreaterThan 0
+        @($recs | Where-Object { $_.Text -match '^User has both Business Premium and Defender Suite' }).Count | Should -Be 1
+    }
+
+    It 'UNPRICED TARGET: a held mailbox gets no "may be worth considering" card when Business Standard has no price' {
+        $prices = $script:minimalSkuData.MonthlyPrices
+        $saved = @{}
+        foreach ($sku in @('O365_BUSINESS_PREMIUM', 'M365_BUSINESS_STANDARD')) {
+            $saved[$sku] = if ($prices.ContainsKey($sku)) { $prices[$sku] } else { $null }
+        }
+        try {
+            foreach ($sku in $saved.Keys) { $prices[$sku] = [decimal]0 }
+            $held = New-Hg260Ctx
+            $held.IsLitigationHold = $true
+            @(Get-Hg260Base (Get-Hg260Recs -Ctx $held)).Count | Should -Be 0
+            # CONTROL: with no hold the same unpriced target still gets its review card.
+            $plain = Get-Hg260Base (Get-Hg260Recs -Ctx (New-Hg260Ctx))
+            $plain.Count | Should -Be 1
+            $plain[0].Text | Should -Match 'not in the current price catalogue'
+            $plain[0].Savings | Should -Be 0
+        } finally {
+            foreach ($sku in $saved.Keys) {
+                if ($null -eq $saved[$sku]) { [void]$prices.Remove($sku) } else { $prices[$sku] = $saved[$sku] }
+            }
+        }
+    }
+
+    It 'HEDGED: Exchange Online was not connected -- the card stays, books nothing at Review, and says what to confirm' {
+        $tenant = New-Hg260Tenant
+        $tenant.ExoConnected = $false
+        $base = Get-Hg260Base (Get-Hg260Recs -Ctx (New-Hg260Ctx) -Tenant $tenant)
+        $base.Count | Should -Be 1
+        $base[0].Savings | Should -Be 0
+        $base[0].Confidence | Should -Be 'Review'
+        $base[0].Tier | Should -Be 2
+        $base[0].Text | Should -Match ([regex]::Escape($script:hg260HoldLead))
+        $base[0].Text | Should -Not -Match 'Potential annual savings:'
+        $base[0].Text | Should -Match ([regex]::Escape("Once the hold and archive state is confirmed clear, this downgrade would be worth about $([char]0x20AC)$($script:hg260Full.ToString('N2'))$($script:hg260NotBooked)"))
+        (& $script:atxAmount $base[0].Text).Chip | Should -BeNullOrEmpty -Because 'a card that books nothing must not render a euro badge'
+        $sentences = @(& $script:atxSentences $base[0].Text)
+        @($sentences | Where-Object { $_.StartsWith($script:hg260HoldLead) }).Count | Should -Be 1 -Because 'the hedge is its own bullet'
+        @($sentences | Where-Object { $_.StartsWith('Before downgrading, confirm the mailbox has no litigation hold') }).Count | Should -Be 1
+    }
+
+    It 'HEDGED: connected, but the Exchange sweep did not return this mailbox -- the same unverified card' {
+        $ctx = New-Hg260Ctx
+        $ctx.MailboxType = ''
+        Test-ExoDataVerified -Tenant (New-Hg260Tenant) -Ctx $ctx | Should -BeFalse
+        $base = Get-Hg260Base (Get-Hg260Recs -Ctx $ctx)
+        $base.Count | Should -Be 1
+        $base[0].Savings | Should -Be 0
+        $base[0].Confidence | Should -Be 'Review'
+        $base[0].Text | Should -Match ([regex]::Escape($script:hg260HoldLead))
+    }
+
+    It 'HEDGED: an archive whose size was not measured (signal: <Signal>) -- the card stays at Review and books nothing' -ForEach @(
+        @{ Signal = 'mailbox-usage report'; HasArchive = $true;  Status = 'None' }
+        @{ Signal = 'Exchange archive status'; HasArchive = $false; Status = 'Active' }
+    ) {
+        $ctx = New-Hg260Ctx
+        $ctx.MailboxHasArchive = if ($HasArchive) { 'True' } else { 'False' }
+        $ctx.HasArchiveMailbox = $HasArchive; $ctx.ArchiveStatus = $Status; $ctx.ArchiveSizeMB = $null
+        $base = Get-Hg260Base (Get-Hg260Recs -Ctx $ctx)
+        $base.Count | Should -Be 1
+        $base[0].Savings | Should -Be 0
+        $base[0].Confidence | Should -Be 'Review'
+        $base[0].Text | Should -Match ([regex]::Escape($script:hg260SizeLead))
+        $base[0].Text | Should -Not -Match ([regex]::Escape($script:hg260HoldLead)) -Because 'the hold state was collected here; only the archive size is open'
+        $base[0].Text | Should -Match ([regex]::Escape("Once the archive is confirmed to fit, this downgrade would be worth about $([char]0x20AC)$($script:hg260Full.ToString('N2'))$($script:hg260NotBooked)"))
+        (& $script:atxAmount $base[0].Text).Chip | Should -BeNullOrEmpty
+    }
+
+    It 'HEDGED: the conditional figure is the netted one -- an unchecked Defender for Office 365 run still nets the MDO P1 precaution' {
+        $tenant = New-Hg260Tenant
+        $tenant.ExoConnected = $false
+        $tenant.MdoCoverageChecked = $false
+        $base = Get-Hg260Base (Get-Hg260Recs -Ctx (New-Hg260Ctx) -Tenant $tenant)
+        $base.Count | Should -Be 1
+        $base[0].Savings | Should -Be 0
+        $netted = [math]::Round($script:hg260Full - ((Get-SkuMonthlyPrice 'ATP_ENTERPRISE') * 12), 2)
+        $netted | Should -BeLessThan $script:hg260Full -Because 'non-vacuity: the precaution must move the figure'
+        $base[0].Text | Should -Match 'as a precaution'
+        $base[0].Text | Should -Match ([regex]::Escape("worth about $([char]0x20AC)$($netted.ToString('N2'))$($script:hg260NotBooked)"))
     }
 }
 

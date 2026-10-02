@@ -408,7 +408,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 61,248 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 62,176 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
@@ -492,6 +492,12 @@ Current: **v0.9.229** -- latest change below; the full history (234 entries) is 
 [CHANGELOG.md](CHANGELOG.md).
 
 ### Unreleased
+
+- The Business Premium to Business Standard downgrade is no longer suggested for a mailbox on
+  litigation hold, with an auto-expanding archive, with a cloud archive for an on-premises mailbox
+  or with an archive of 50 GB or more -- Business Standard includes none of these. Where the run
+  could not read the hold or archive state, the card stays at review and books nothing. Gated on
+  8,371 tests across 51 files (0 failed, 2 skipped) on PowerShell 7.6.4.
 
 - A switched-off Exchange Online Archiving plan (Business Premium, its no-Teams editions, the
   archiving add-on) is now seen, and counts as off only when no other licence the account holds
