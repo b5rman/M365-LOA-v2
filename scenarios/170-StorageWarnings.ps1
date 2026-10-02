@@ -65,9 +65,10 @@
                 # owned, so the advice is to switch it back on; and the archiving add-on, which
                 # has no catalogue row to put the token in EffectiveSkuSet, entitles the archive
                 # whenever it is held and not switched off -- "Adding" told its holder to buy it.
+                # It gets its own phrase: an add-on is not "bundled with the held license".
                 $archiveOff170 = @(Get-SwitchedOffArchiveLicenses -Ctx $ctx -Tenant $tenant -SkuData $tenant.SkuData)
                 $heldLiveAddon170 = (@($ctx.SkuList) -contains 'EXCHANGEARCHIVE_ADDON') -and ($archiveOff170 -notcontains 'EXCHANGEARCHIVE_ADDON')
-                $alreadyHasArchiveEntitlement = $ctx.EffectiveSkuSet.Contains("EXCHANGE_ARCHIVE") -or $heldLiveAddon170
+                $alreadyHasArchiveEntitlement = $ctx.EffectiveSkuSet.Contains("EXCHANGE_ARCHIVE")
                 # RC7 self-review fix: HasArchiveMailbox (mailbox-usage report) and
                 # ArchiveStatus (separate EXO-sourced lookup) are independently populated and
                 # can disagree -- 050/130/190/205/255 all check both via the same
@@ -79,6 +80,8 @@
                     "Moving older data to the existing archive"
                 } elseif ($alreadyHasArchiveEntitlement) {
                     "Enabling the included archive (already bundled with the held license) and moving older data there"
+                } elseif ($heldLiveAddon170) {
+                    "Enabling the archive that the held Exchange Online Archiving add-on provides and moving older data there"
                 } elseif ($archiveOff170.Count -gt 0) {
                     $offNames170 = @($archiveOff170 | ForEach-Object { Resolve-SkuFriendlyName $_ })
                     if ($offNames170.Count -eq 1) {

@@ -213,7 +213,7 @@ Describe 'Archive switched off -- 170 says switch it back on, and why the 50 GB 
     }
     It 'Plan 1 beside a live archiving add-on is told to enable the archive it holds, not to add one' {
         $script:so170LiveAddon.Count | Should -Be 1
-        $script:so170LiveAddon[0].Text | Should -Match 'Enabling the included archive \(already bundled with the held license\)'
+        $script:so170LiveAddon[0].Text | Should -Match 'Enabling the archive that the held Exchange Online Archiving add-on provides and moving older data there or upgrading to Plan 2'
         $script:so170LiveAddon[0].Text | Should -Not -Match 'Adding Exchange Online Archiving'
     }
     It 'Plan 1 beside a switched-off archiving add-on is told to switch the add-on back on' {
