@@ -107,18 +107,28 @@ Pester test count the change was gated on. The current release is summarised in
   booked figure -- 24 hold a telephony licence whose line use could not be checked and stay at
   review with no figure, and 4 had already booked their full cost. 320 accounts holding Microsoft
   365 Copilot Business under the part number a tenant reports now count its 229.32 EUR a year, 4
-  of them net of another finding (73,343.04 EUR): the Copilot finding puts the licence forward at
-  high confidence instead of holding it at review with no figure, and a finding that removes the
-  whole account now includes it. 212 accounts holding a Business Premium (no Teams) licence book
-  the standalone Exchange Online (Plan 2) or archiving add-on beside it, now flagged as a
-  duplicate -- 28 of them only up to their licence cost or net of a guest finding (11,833.44 EUR).
-  172 guest accounts beside a licence now marked free no longer have a replacement mailbox plan
-  held back -- Exchange Online Plan 1, with archiving or Plan 2 where the mailbox needs it
-  (9,000.00 EUR). The other findings on those accounts move with them, in wording or by standing
-  down where another finding now books the same licence. On 44 Business Premium (no Teams)
-  accounts the itemised breakdown now sums above the licence cost, because a whole-account finding
-  and the new duplicate both list the same licence -- the pattern the Business Premium accounts
-  beside a standalone Plan 2 already showed -- while the booked figure stays at the licence cost.
+  of them net of another finding (73,343.04 EUR): on 156 the Copilot finding puts the licence
+  forward at high confidence instead of at review with no figure, on 152 a finding that prices the
+  account's whole stack -- a removal, a guest's replacement plan, or the legacy-protocol,
+  non-human or shared-mailbox finding -- now includes it, and on 12 shared mailboxes and rooms a
+  non-human-account finding newly names it. 212 accounts holding a Business Premium (no Teams)
+  licence book the standalone Exchange Online (Plan 2) or archiving add-on beside it, now flagged
+  as a duplicate -- 28 of them only up to their licence cost or net of a guest finding (11,833.44
+  EUR). 172 guest accounts holding Enterprise Mobility + Security E5 beside a licence now marked
+  free no longer have a replacement mailbox plan held back -- Exchange Online Plan 1, with
+  archiving or Plan 2 where the mailbox needs it (9,000.00 EUR). The other findings on those
+  accounts move with them: in wording, by netting out a licence another finding now books, or by
+  standing down. One known pair is disclosed rather than fixed in this release: on 24
+  legacy-protocol accounts whose mailbox needs Plan 2 (a hold, an auto-expanding archive, a large
+  mailbox or an archive of 50 GB or more) and that hold Business Premium (no Teams) beside a
+  standalone Plan 2, the legacy-protocol finding keeps the Plan 2 that the new duplicate finding
+  removes. The two propose opposite routes, and the row now books up to the account's full licence
+  cost -- 679.20 EUR of the total -- where either route on its own saves less. The same pair
+  already stood beside Business Premium; it is filed as a follow-up. On 44 accounts the itemised
+  breakdown now sums above the licence cost: 20 are those legacy-protocol accounts, and on the
+  other 24 -- guests holding Business Premium (no Teams) beside Plan 2 or the archiving add-on --
+  a whole-account guest finding and the new duplicate list the same licence, and the booked figure
+  stays at the licence cost.
 
 ### v0.9.228 -- The setup script says when it did not finish, keeps a log of the run, and treats an unanswered prompt as No
 
