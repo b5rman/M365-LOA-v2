@@ -105,11 +105,10 @@ Pester test count the change was gated on. The current release is summarised in
   counts as off only when no licence the account holds still provides it. An archiving add-on
   switched off beside Business Premium, Microsoft 365 E3/E5 or Exchange Online (Plan 2) therefore
   keeps that licence's archive in view, and the add-on is still put forward as a duplicate. The
-  same rule applies to every switched-off plan the assessment recognises, which corrects two
-  findings: Exchange Online Archiving for Exchange Server switched off beside Exchange Online
-  (Plan 2) is booked as redundant (EUR 31.20 a year) instead of held for review, and a standalone
-  Exchange Online (Plan 1) switched off beside Business Premium is put forward as a duplicate
-  (EUR 42.00 a year) instead of as an Exchange Online Kiosk downgrade (EUR 21.24). Where the
+  same rule books Exchange Online Archiving for Exchange Server switched off beside Exchange
+  Online (Plan 2) as redundant (EUR 31.20 a year) instead of holding it for review. Exchange
+  Online Archiving for Exchange Server archives on-premises mailboxes, so it does not count as
+  keeping a switched-off cloud archive on. Every other switched-off plan reads as before. Where the
   archive really is switched off, the cards name the licence and say to switch it back on. A
   disabled account on litigation hold is no longer offered Inactive Mailbox conversion as if its
   archive were on: the card says switching the plan back on restores that option, and moves to
@@ -121,8 +120,8 @@ Pester test count the change was gated on. The current release is summarised in
   switching it back on is what licenses the hold. The Exchange Online Kiosk downgrade says when the
   retained archiving add-on is switched off; its saving is unchanged. The seat sweep can now switch
   a service plan off on a held licence and resolves it with the code the assessment runs. Measured
-  across 60,784 synthetic seats before release: 316 seats change, 8 book more (+207.84) and
-  none book less. Gated on 8,349 tests across 51 files (0 failed, 2 skipped -- the opt-in Word
+  across 61,248 synthetic seats before release: 312 seats change, 4 book more (+124.80) and
+  none book less. Gated on 8,355 tests across 51 files (0 failed, 2 skipped -- the opt-in Word
   refresh path (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant) on
   PowerShell 7.6.4.
 
