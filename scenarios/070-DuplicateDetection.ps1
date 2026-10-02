@@ -179,12 +179,15 @@
                             # Not true of Plan 2: only its archive is in the row, and its mailbox
                             # plan is still live. Redundant only beside a mailbox at least as large
                             # whose suite carries the archive to switch back on; the caution below
-                            # names the disabled plan. Reached today only through EXCHANGE_S_ARCHIVE
-                            # (Exchange Online Archiving for Exchange Server): Business Premium's and
-                            # the Exchange Online add-on's archive plan, EXCHANGE_S_ARCHIVE_ADDON, has
-                            # no catalogue alias in SkuInventory's plan-name map, so a switched-off
-                            # one still reads as enabled and the seat takes the covered arm below --
-                            # a pre-existing gap, filed separately.
+                            # names the disabled plan. Not reached from tenant data since 2026-10-01:
+                            # SkuInventory adds the archive token to the disabled-plans set only
+                            # while NO held license still provides the archive live, and a held
+                            # Plan 2 always does -- its archive rides on its own Exchange plan,
+                            # which no separate service plan can switch off. So Business Premium
+                            # with its archive switched off beside a Plan 2 takes the covered arm
+                            # below, as it did before (the duplicate is real either way: the
+                            # archive switches back on). Kept as the fail-safe for a map that says
+                            # otherwise.
                             if ($null -eq $plan2QuotaGB070 -or @($suiteIncludes[$sku]) -notcontains 'EXCHANGE_ARCHIVE') { continue }
                             $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (likely redundant with $(Resolve-SkuFriendlyName $sku), which provides a $plan2QuotaGB070 GB mailbox and includes Exchange Online Archiving)")
                         } else {

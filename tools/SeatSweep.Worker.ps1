@@ -14,7 +14,9 @@
     Per seat, in the audit's own order: the tree's Invoke-Scenarios (priority order, prior
     results, tenant context) -> Get-PrimaryCategory -> Build-UserRow. The seat is built the way
     tests/Scenarios.Tests.ps1 builds one -- New-BaseUserContext's fields, Set-CtxEffectiveFromRows's
-    SuiteIncludes expansion, Merge-UserCapabilities -- from the grid's Base and traits.
+    SuiteIncludes expansion, Merge-UserCapabilities -- from the grid's Base and traits. A trait's
+    switched-off service plans go through the swept tree's own SkuInventory helpers into the
+    seat's UserDisabledPlansMap entry and the EffectiveSkuSet filter, as the audit builds them.
 
     Alongside the seats the run records what the comparator needs to attribute a change: the
     scenario catalogue with the tags each file can emit (top-level Tag plus every rec-level .Tag
@@ -71,6 +73,77 @@ if ($allScenarios.Count -eq 0) { throw "No scenario loaded from $Root\scenarios"
 Reset-ScenarioErrorTotal
 
 $grid = Import-PowerShellDataFile -Path $GridPath
+
+# -- disabled plans: resolved by the SWEPT tree's own code --
+# A trait's _DisabledPlans names a Microsoft service plan switched off on a held licence, the way
+# Graph reports it, and the grid's ServicePlans table lists the plans each licence carries. The
+# per-user set the scenarios read (TenantContext.UserDisabledPlansMap) and the EffectiveSkuSet
+# filter come from that through SkuInventory.psm1's Get-LoaPlanNameToStringIdMap and
+# Get-LoaUserDisabledPlanSet -- module-private, so they are called through the module's own scope
+# -- which is what lets a sweep see a change to the plan-name map at all: seeding the scenario
+# tokens here would measure the grid, not the tree. A tree from before those helpers built the
+# set inline in Get-TenantSkuInventory; SeatSweep.Compare.psm1 carries that inline code for it,
+# and the run records which of the two resolved the seats (grid.disabledPlanResolver).
+$skuInventoryModule = $null
+$treeHasPlanHelpers = $false
+$skuInventoryPath = Join-Path $Root 'modules\SkuInventory.psm1'
+if (Test-Path $skuInventoryPath) {
+    $skuInventoryModule = Import-Module $skuInventoryPath -Force -DisableNameChecking -PassThru
+    $treeHasPlanHelpers = [bool](& $skuInventoryModule {
+        ($null -ne (Get-Command -Name 'Get-LoaPlanNameToStringIdMap' -CommandType Function -ErrorAction SilentlyContinue)) -and
+        ($null -ne (Get-Command -Name 'Get-LoaUserDisabledPlanSet' -CommandType Function -ErrorAction SilentlyContinue))
+    })
+}
+$disabledPlanResolver = 'worker-copy'
+if ($treeHasPlanHelpers) { $disabledPlanResolver = 'tree' }
+$gridServicePlans = @{}
+if ($grid.ContainsKey('ServicePlans')) { $gridServicePlans = $grid.ServicePlans }
+$gridPlanNames = [System.Collections.Generic.List[string]]::new()
+foreach ($lic in (@($gridServicePlans.Keys) | Sort-Object)) { foreach ($pn in @($gridServicePlans[$lic])) { $gridPlanNames.Add([string]$pn) } }
+# Statement form throughout: an if-EXPRESSION assignment would enumerate a returned HashSet.
+if ($treeHasPlanHelpers) {
+    $planNameToStringId = & $skuInventoryModule { param($Names, $Suites) Get-LoaPlanNameToStringIdMap -ServicePlanNames $Names -SuiteIncludes $Suites } $gridPlanNames.ToArray() $skuData.SuiteIncludes
+} else {
+    $planNameToStringId = Get-SweepLegacyPlanNameToStringIdMap -ServicePlanNames $gridPlanNames.ToArray() -SuiteIncludes $skuData.SuiteIncludes
+}
+$disabledPlanSeats = 0
+
+function Get-SweepSeatDisabledPlans {
+    # The seat's per-user disabled set, or $null when no held licence has a plan switched off.
+    # Graph-shaped input: one assignment per held licence (skuId = its partnumber, the sweep has
+    # no GUIDs) with the plans the shape switches off on it, and each held licence's plan list
+    # from the grid's ServicePlans (ServicePlanId = the plan's name). A plan the table does not
+    # list on that licence throws: Graph could never report it switched off there.
+    param([string[]]$Skus, [hashtable]$DisabledByLicence)
+    if ($DisabledByLicence.Count -eq 0) { return $null }
+    $assigned = [System.Collections.Generic.List[object]]::new()
+    $skuIdToServicePlans = @{}
+    $anyOff = $false
+    foreach ($sku in $Skus) {
+        $carried = @()
+        if ($gridServicePlans.ContainsKey($sku)) { $carried = @($gridServicePlans[$sku]) }
+        $skuIdToServicePlans[$sku] = @(foreach ($pn in $carried) { [PSCustomObject]@{ ServicePlanId = [string]$pn; ServicePlanName = [string]$pn } })
+        $off = @()
+        if ($DisabledByLicence.ContainsKey($sku)) { $off = @($DisabledByLicence[$sku]) }
+        foreach ($pn in $off) {
+            if ($carried -notcontains $pn) { throw "Grid: '$pn' is switched off on '$sku', but ServicePlans does not list it on that licence" }
+        }
+        if ($off.Count -gt 0) { $anyOff = $true }
+        $assigned.Add(@{ skuId = $sku; disabledPlans = $off })
+    }
+    if (-not $anyOff) { return $null }
+    if ($treeHasPlanHelpers) {
+        # The partnumber IS the skuId here, and the catalogue rows are the tree's own; the tree's
+        # helper decides which tokens enter (since 2026-10-02: the archive token only while no held
+        # licence still provides it, every other token whenever its plan is off).
+        $skuIdToPartNumber = @{}
+        foreach ($sku in $Skus) { $skuIdToPartNumber[$sku] = $sku }
+        $set = & $skuInventoryModule { param($Assigned, $Plans, $Map, $Parts, $Suites) Get-LoaUserDisabledPlanSet -AssignedLicenses $Assigned -SkuIdToServicePlans $Plans -PlanNameToStringId $Map -SkuIdToPartNumber $Parts -SuiteIncludes $Suites } $assigned.ToArray() $skuIdToServicePlans $planNameToStringId $skuIdToPartNumber $skuData.SuiteIncludes
+    } else {
+        $set = Get-SweepLegacyDisabledPlanSet -AssignedLicenses $assigned.ToArray() -SkuIdToServicePlans $skuIdToServicePlans -PlanNameToStringId $planNameToStringId
+    }
+    return , $set
+}
 
 # -- subset filters: a name that is not in the grid is a typo, never a silent empty sweep --
 function Select-GridItems {
@@ -157,11 +230,18 @@ function New-SweepContext {
     foreach ($k in $grid.Base.Keys) { $ctx.$k = $grid.Base[$k] }
     $drop = [System.Collections.Generic.List[string]]::new()
     $mac = $false
+    $disabledByLicence = @{}
     foreach ($traitName in @($grid.Shapes[$Shape])) {
         $bag = $grid.Traits[$traitName]
         foreach ($k in $bag.Keys) {
             if ($k -eq '_DropTokens') { foreach ($tok in @($bag[$k])) { $drop.Add([string]$tok) } }
             elseif ($k -eq '_MacActivation') { $mac = [bool]$bag[$k] }
+            elseif ($k -eq '_DisabledPlans') {
+                foreach ($lic in $bag[$k].Keys) {
+                    if (-not $disabledByLicence.ContainsKey($lic)) { $disabledByLicence[$lic] = [System.Collections.Generic.List[string]]::new() }
+                    foreach ($pn in @($bag[$k][$lic])) { $disabledByLicence[$lic].Add([string]$pn) }
+                }
+            }
             elseif ($k.StartsWith('_')) { throw "Unknown worker op '$k' in trait '$traitName'" }
             elseif ($null -eq $ctx.PSObject.Properties[$k]) { [void]$unsupportedTraitKeys.Add("$traitName.$k") }
             else { $ctx.$k = $bag[$k] }
@@ -173,11 +253,20 @@ function New-SweepContext {
     $ctx.MonthlyCost = [math]::Round($monthly, 2)
     $ctx.AnnualCost = [math]::Round($monthly * 12, 2)
     $ctx.LicenseFriendly = ($Skus -join '+')
+    # Statement form: an if-EXPRESSION assignment would enumerate the returned HashSet.
+    $disabledPlans = Get-SweepSeatDisabledPlans -Skus $Skus -DisabledByLicence $disabledByLicence
     $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $si = $skuData.SuiteIncludes
+    # The disabled-plan filter is UserContext.psm1's (Build-UserContext, "Effective
+    # entitlements"): a held SKU's own name always enters, a suiteIncludes token only while the
+    # user's disabled set does not carry it.
     foreach ($sku in $Skus) {
         [void]$ctx.EffectiveSkuSet.Add($sku)
-        if ($si.ContainsKey($sku)) { foreach ($inc in $si[$sku]) { [void]$ctx.EffectiveSkuSet.Add($inc) } }
+        if ($si.ContainsKey($sku)) {
+            foreach ($inc in $si[$sku]) {
+                if ($null -eq $disabledPlans -or -not $disabledPlans.Contains($inc)) { [void]$ctx.EffectiveSkuSet.Add($inc) }
+            }
+        }
     }
     foreach ($tok in $drop) { [void]$ctx.EffectiveSkuSet.Remove($tok) }
     # Capabilities come from the held SKUs' profiles, disabled plans or not -- exactly as the
@@ -186,7 +275,7 @@ function New-SweepContext {
     # EffectiveSkuSet, and a sweep that masked Capabilities here would not be the audit.
     $ctx.Capabilities = Merge-UserCapabilities -SkuList $ctx.SkuList
     $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
-    return @{ Ctx = $ctx; MacActivation = $mac }
+    return @{ Ctx = $ctx; MacActivation = $mac; DisabledPlans = $disabledPlans }
 }
 
 function Get-SweepTextHash {
@@ -211,6 +300,15 @@ foreach ($family in $families) {
                 $built = New-SweepContext -Skus $skus -Shape $shape
                 $ctx = $built.Ctx
                 $tenant = New-SweepTenant -Family $family -WithPstn $withPstn
+                # The audit keeps a UserDisabledPlansMap entry only for a user with a plan off
+                # (SkuInventory.psm1); the grid's Tenant map is cloned per seat, so this is one seat's.
+                $seatDisabled = ''
+                if ($null -ne $built.DisabledPlans -and $built.DisabledPlans.Count -gt 0) {
+                    $tenant.UserDisabledPlansMap[$ctx.UPN] = $built.DisabledPlans
+                    $offList = @($built.DisabledPlans); [array]::Sort($offList, [StringComparer]::Ordinal)
+                    $seatDisabled = $offList -join ';'
+                    $disabledPlanSeats++
+                }
                 if ($built.MacActivation) {
                     $tenant.Lookups = @{ Activations = @{ ($ctx.UPN) = @([PSCustomObject]@{
                         'Product Type' = 'Microsoft 365 Apps for enterprise'; Windows = 0; Mac = 1; iOS = 1; Android = 0 }) } }
@@ -237,6 +335,7 @@ foreach ($family in $families) {
                 $seats.Add([ordered]@{
                     seat = "$family/pstn=$withPstn/$shape/$($skus -join '+')"
                     family = $family; pstn = $withPstn; shape = $shape; stack = ($skus -join '+')
+                    disabledPlans = $seatDisabled
                     annual = [decimal]$ctx.AnnualCost
                     rowSav = [decimal]$row.'Estimated Annual Savings (EUR)'
                     rowComp = [decimal]$row.'Estimated Compliance Cost (EUR)'
@@ -264,6 +363,8 @@ $run = [ordered]@{
         path = $GridPath; families = $families; pstn = $pstnStates; shapes = $shapes.Count; stacks = $stacks.Count; seats = $seats.Count
         filtered = (($filterFamilies.Count + $filterPstn.Count + $filterShapes.Count + $filterStacks.Count) -gt 0)
         unsupportedTraitKeys = @(@($unsupportedTraitKeys) | Sort-Object)
+        disabledPlanResolver = $disabledPlanResolver
+        disabledPlanSeats = $disabledPlanSeats
     }
     scenarios = $scenarioInfo.ToArray()
     files = $files

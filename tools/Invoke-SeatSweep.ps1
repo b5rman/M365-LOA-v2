@@ -255,6 +255,14 @@ foreach ($side in @(@{ Name = 'baseline'; Run = $baselineRun }, @{ Name = 'candi
     $skipped = @()
     if ($null -ne $g -and $null -ne $g.Value -and $null -ne $g.Value.PSObject.Properties['unsupportedTraitKeys']) { $skipped = @($g.Value.unsupportedTraitKeys) }
     if ($skipped.Count -gt 0) { Write-Host "NOTE: the $($side.Name) tree's [UserContext] does not declare $($skipped -join ', ') -- those trait keys were skipped there and the property kept its class default" }
+    # A tree from before SkuInventory.psm1's disabled-plan helpers had its seats with a plan
+    # switched off resolved by the sweep's copy of that tree's inline code.
+    $resolver = ''; $offSeats = 0
+    if ($null -ne $g -and $null -ne $g.Value) {
+        if ($null -ne $g.Value.PSObject.Properties['disabledPlanResolver']) { $resolver = [string]$g.Value.disabledPlanResolver }
+        if ($null -ne $g.Value.PSObject.Properties['disabledPlanSeats']) { $offSeats = [int]$g.Value.disabledPlanSeats }
+    }
+    if ($resolver -eq 'worker-copy' -and $offSeats -gt 0) { Write-Host "NOTE: the $($side.Name) tree predates SkuInventory.psm1's disabled-plan helpers -- its $offSeats seat(s) with a plan switched off were resolved by the sweep's copy of that tree's inline code" }
 }
 Write-Host "Seat sweep: $($diff.seatsCompared) seats compared, $($diff.seatsDiffering) differing; rows higher $(@($diff.rows.higher).Count), lower $(@($diff.rows.lower).Count); recs added $(@($diff.recs.added).Count), removed $(@($diff.recs.removed).Count), changed $(@($diff.recs.changed).Count); new co-fired pairs $(@($diff.cofire.newPairs).Count)"
 Write-Host "Verdict: $($inv.verdict)"

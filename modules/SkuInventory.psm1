@@ -60,6 +60,136 @@ function Add-SubscriptionToLifecycleMap {
     }
 }
 
+# Internal helper -- the ServicePlanName -> suiteIncludes token map. Not exported; reached from
+# tests via InModuleScope and from tools/SeatSweep.Worker.ps1 through this module's own scope, so
+# the seat sweep resolves a grid seat's disabled plans with the code the audit runs.
+#
+# A disabled service plan reaches the scenarios under its Microsoft name AND, when that name is
+# not itself a suiteIncludes token, under the token it stands for: UserContext.psm1 filters each
+# held suite's suiteIncludes against the user's disabled set, so only the token takes the
+# capability out of EffectiveSkuSet. A plan name matches a token when both read the same with
+# '_S_' folded to '_' and every underscore dropped (EXCHANGE_S_ARCHIVE -> EXCHANGE_ARCHIVE).
+#
+# A plan the rule cannot place gets an EXPLICIT entry in this table, used whenever the tenant
+# carries the plan and the catalogue the token -- and the table's tokens are the ONLY ones whose
+# switch-off Get-LoaUserDisabledPlanSet attributes per licence. EXCHANGE_S_ARCHIVE_ADDON is
+# Exchange Online Archiving inside Business Premium, its no-Teams editions, the archiving add-on
+# and the Microsoft 365 F5 Security + Compliance and F5 Compliance add-ons (Microsoft Learn,
+# "Product names and service plan identifiers for licensing", read 2026-10-01/02); folded it reads
+# EXCHANGEARCHIVEADDON, which no token does, so a switched-off one used to leave the archive
+# looking switched on everywhere. It is the one archive spread across licences of different
+# kinds, which a flat token would switch off on all of them at once.
+$script:LoaExplicitPlanAliases = @{
+    'EXCHANGE_S_ARCHIVE_ADDON' = 'EXCHANGE_ARCHIVE'
+}
+
+function Get-LoaPlanNameToStringIdMap {
+    param(
+        [AllowEmptyCollection()][string[]]$ServicePlanNames,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$SuiteIncludes
+    )
+    $explicitAliases = $script:LoaExplicitPlanAliases
+    $allSuiteIncludeValues = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($vals in $SuiteIncludes.Values) {
+        foreach ($v in $vals) { [void]$allSuiteIncludeValues.Add($v) }
+    }
+    $planNameToStringId = @{}
+    foreach ($spName in $ServicePlanNames) {
+        if (-not $spName) { continue }
+        if ($allSuiteIncludeValues.Contains($spName)) { continue }
+        if ($planNameToStringId.ContainsKey($spName)) { continue }
+        if ($explicitAliases.ContainsKey($spName) -and $allSuiteIncludeValues.Contains($explicitAliases[$spName])) {
+            $planNameToStringId[$spName] = $explicitAliases[$spName]
+            continue
+        }
+        $spNorm = ($spName -replace '_S_','_' -replace '_','').ToUpperInvariant()
+        foreach ($sid in $allSuiteIncludeValues) {
+            $sidNorm = ($sid -replace '_S_','_' -replace '_','').ToUpperInvariant()
+            if ($spNorm -eq $sidNorm) { $planNameToStringId[$spName] = $sid; break }
+        }
+    }
+    return $planNameToStringId
+}
+
+# Internal helper -- one user's disabled-plans set from Graph's assignedLicenses entries (skuId
+# plus the disabledPlans GUIDs). Not exported; reached as the map is.
+#
+# The set is FLAT -- UserDisabledPlansMap records which plans are off for the user, never on
+# which licence -- so a TOKEN in it reads as "this capability is off" on EVERY held licence:
+# UserContext.psm1 filters each held suite's row against it, and scenarios test it directly.
+# Hence three rules:
+#   - a switched-off plan's Microsoft name always enters (that is also how a plan named like a
+#     token, such as AAD_PREMIUM, keeps the reading it always had);
+#   - an EXPLICITLY aliased token ($script:LoaExplicitPlanAliases -- the archive) enters only
+#     while NO held licence still provides it live: a licence whose catalogue row carries it, or
+#     one carrying the explicitly aliased plan, provides it live unless one of its OWN switched-off
+#     plans maps to it. A plan the name normaliser maps to the token does not provide it: the
+#     Exchange Server archive's EXCHANGE_S_ARCHIVE archives an on-premises mailbox, and its
+#     licence has no row giving it the cloud archive;
+#   - every other token enters whenever its plan is switched off on any held licence.
+# Without the second rule the archiving add-on switched off beside Business Premium, E3 or
+# Exchange Online (Plan 2) hid that licence's live archive from every scenario (2026-10-01). It is
+# limited to the archive because the set cannot say WHICH licence has a plan off: a mailbox plan
+# switched off on a suite beside a live standalone of the same plan reads exactly like the
+# standalone's switched off beside the suite, so withholding EXCHANGESTANDARD or EXCHANGEENTERPRISE
+# made 070 flag the live standalone -- the mailbox's only plan -- for removal (review, 2026-10-02).
+# A licence missing from subscribedSkus contributes nothing -- there is no plan list to resolve
+# its GUIDs against.
+function Get-LoaUserDisabledPlanSet {
+    param(
+        $AssignedLicenses,
+        [Parameter(Mandatory)][hashtable]$SkuIdToServicePlans,
+        [Parameter(Mandatory)][hashtable]$PlanNameToStringId,
+        [Parameter(Mandatory)][hashtable]$SkuIdToPartNumber,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$SuiteIncludes
+    )
+    $disabledPlanSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $heldSkuIds = [System.Collections.Generic.List[string]]::new()
+    $offTokensBySku = @{}
+    foreach ($al in $AssignedLicenses) {
+        $skuId = $al['skuId']
+        if (-not $skuId -or -not $SkuIdToServicePlans.ContainsKey($skuId)) { continue }
+        $offTokens = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $heldSkuIds.Add($skuId)
+        $offTokensBySku[$skuId] = $offTokens
+        $dp = $al['disabledPlans']
+        if (-not $dp) { continue }
+        $spList = $SkuIdToServicePlans[$skuId]
+        if (-not $spList) { continue }
+        foreach ($sp in $spList) {
+            if ($dp -contains $sp.ServicePlanId) {
+                [void]$disabledPlanSet.Add($sp.ServicePlanName)
+                if ($PlanNameToStringId.ContainsKey($sp.ServicePlanName)) {
+                    [void]$offTokens.Add($PlanNameToStringId[$sp.ServicePlanName])
+                }
+            }
+        }
+    }
+    $attributedTokens = @($script:LoaExplicitPlanAliases.Values)
+    foreach ($skuId in $heldSkuIds) {
+        foreach ($token in $offTokensBySku[$skuId]) {
+            if ($disabledPlanSet.Contains($token)) { continue }
+            if ($attributedTokens -notcontains $token) { [void]$disabledPlanSet.Add($token); continue }
+            $providedLive = $false
+            foreach ($otherId in $heldSkuIds) {
+                if ($offTokensBySku[$otherId].Contains($token)) { continue }
+                $part = if ($SkuIdToPartNumber.ContainsKey($otherId)) { $SkuIdToPartNumber[$otherId] } else { $null }
+                if ($part -and $SuiteIncludes.Contains($part) -and @($SuiteIncludes[$part]) -contains $token) { $providedLive = $true; break }
+                foreach ($sp in @($SkuIdToServicePlans[$otherId])) {
+                    if ($null -eq $sp -or -not $sp.ServicePlanName) { continue }
+                    if ($script:LoaExplicitPlanAliases.ContainsKey($sp.ServicePlanName) -and $PlanNameToStringId.ContainsKey($sp.ServicePlanName) -and $PlanNameToStringId[$sp.ServicePlanName] -eq $token) {
+                        $providedLive = $true; break
+                    }
+                }
+                if ($providedLive) { break }
+            }
+            if (-not $providedLive) { [void]$disabledPlanSet.Add($token) }
+        }
+    }
+    # Unary comma: an empty HashSet returned bare reaches the caller as $null.
+    return , $disabledPlanSet
+}
+
 # Internal helper -- BF-170. Returns a [datetime] for a Cloud PC report timestamp, or $null
 # when the value is absent or unparseable. Not exported; reached from tests via InModuleScope.
 #
@@ -691,25 +821,11 @@ function Get-TenantSkuInventory {
     }
 
     # -- ServicePlanName to suiteIncludes alias map --
-    $allSuiteIncludeValues = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    foreach ($vals in $suiteIncludes.Values) {
-        foreach ($v in $vals) { [void]$allSuiteIncludeValues.Add($v) }
-    }
-    $planNameToStringId = @{}
-    foreach ($sku in $subscribedSkus) {
+    $tenantPlanNames = @(foreach ($sku in $subscribedSkus) {
         if (-not $sku.ServicePlans) { continue }
-        foreach ($sp in $sku.ServicePlans) {
-            $spName = $sp.ServicePlanName
-            if (-not $spName) { continue }
-            if ($allSuiteIncludeValues.Contains($spName)) { continue }
-            if ($planNameToStringId.ContainsKey($spName)) { continue }
-            $spNorm = ($spName -replace '_S_','_' -replace '_','').ToUpperInvariant()
-            foreach ($sid in $allSuiteIncludeValues) {
-                $sidNorm = ($sid -replace '_S_','_' -replace '_','').ToUpperInvariant()
-                if ($spNorm -eq $sidNorm) { $planNameToStringId[$spName] = $sid; break }
-            }
-        }
-    }
+        foreach ($sp in $sku.ServicePlans) { $sp.ServicePlanName }
+    })
+    $planNameToStringId = Get-LoaPlanNameToStringIdMap -ServicePlanNames $tenantPlanNames -SuiteIncludes $suiteIncludes
 
     # -- Free SKU set --
     $freeSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -1280,30 +1396,12 @@ function Get-TenantSkuInventory {
     foreach ($upnKey in $lkpAssignedLicenses.Keys) {
         $assigned = $lkpAssignedLicenses[$upnKey]
         $skuParts = [System.Collections.Generic.List[string]]::new()
-        $disabledPlanSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($al in $assigned) {
             $skuId = $al['skuId']
-            if ($skuId -and $skuIdToPartNumber.ContainsKey($skuId)) {
-                $skuPart = $skuIdToPartNumber[$skuId]
-                $skuParts.Add($skuPart)
-                # Collect disabled service plans
-                $dp = $al['disabledPlans']
-                if ($dp) {
-                    $spList = $skuIdToServicePlans[$skuId]
-                    if ($spList) {
-                        foreach ($sp in $spList) {
-                            if ($dp -contains $sp.ServicePlanId) {
-                                [void]$disabledPlanSet.Add($sp.ServicePlanName)
-                                # Also add the suiteIncludes alias if mapped
-                                if ($planNameToStringId.ContainsKey($sp.ServicePlanName)) {
-                                    [void]$disabledPlanSet.Add($planNameToStringId[$sp.ServicePlanName])
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            if ($skuId -and $skuIdToPartNumber.ContainsKey($skuId)) { $skuParts.Add($skuIdToPartNumber[$skuId]) }
         }
+        # Collect disabled service plans
+        $disabledPlanSet = Get-LoaUserDisabledPlanSet -AssignedLicenses $assigned -SkuIdToServicePlans $skuIdToServicePlans -PlanNameToStringId $planNameToStringId -SkuIdToPartNumber $skuIdToPartNumber -SuiteIncludes $suiteIncludes
         if ($skuParts.Count -gt 0) {
             $userLicenseMap[$upnKey] = ($skuParts | Sort-Object) -join "; "
         } else {

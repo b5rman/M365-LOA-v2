@@ -4910,6 +4910,76 @@ function Get-RetainedArchiveEntitlement {
     return (& $result 'None' $true @($eoaProviders) 'No retained license supplies mailbox archive rights.' $false $false ($eoaProviders.Count -gt 0))
 }
 
+function Get-SwitchedOffArchiveLicenses {
+    <#
+    .SYNOPSIS
+        The held licenses that carry Exchange Online Archiving but have it switched off for this
+        user, in SkuList order; empty when the archive is not switched off.
+    .DESCRIPTION
+        SkuInventory.psm1 (Get-LoaUserDisabledPlanSet) adds the EXCHANGE_ARCHIVE token to a
+        user's disabled-plans set only while NO held license still provides the archive live, so
+        the token there means every held license that carries the archive has it switched off --
+        held and paid for, not missing. Those are the licenses returned: each held SKU whose own
+        catalogue row carries EXCHANGE_ARCHIVE (the held spelling's row, as UserContext.psm1
+        expands it) and the Exchange Online Archiving add-on, which has no row. The Exchange
+        Server archive (EXCHANGEARCHIVE) is never named: it archives an on-premises mailbox.
+        A caller uses it to say "switch it back on" where it would otherwise say "buy" or
+        "upgrade", and to keep a held license it would otherwise read as not supplying the
+        archive. FAILS CLOSED to empty -- no map, no entry for the user, no token, no catalogue --
+        which leaves every caller on the wording and figures it had before. Returns the names
+        unrolled (nothing at all when empty), so a caller wraps the call in @(...).
+    #>
+    param(
+        [Parameter(Mandatory)] $Ctx,
+        [Parameter(Mandatory)] $Tenant,
+        $SkuData
+    )
+    $disabledMap = if ($Tenant -is [System.Collections.IDictionary] -and $Tenant.Contains('UserDisabledPlansMap')) {
+        $Tenant['UserDisabledPlansMap']
+    } elseif ($Tenant.PSObject.Properties['UserDisabledPlansMap']) {
+        $Tenant.UserDisabledPlansMap
+    } else { $null }
+    if (-not ($disabledMap -is [System.Collections.IDictionary])) { return }
+    $upn = if ($Ctx -is [System.Collections.IDictionary] -and $Ctx.Contains('UPN')) {
+        "$($Ctx['UPN'])".Trim()
+    } elseif ($Ctx.PSObject.Properties['UPN']) { "$($Ctx.UPN)".Trim() } else { '' }
+    if (-not $upn -or -not $disabledMap.Contains($upn)) { return }
+    $archiveOff = @(@($disabledMap[$upn]) | Where-Object { "$_".Trim() -eq 'EXCHANGE_ARCHIVE' }).Count -gt 0
+    if (-not $archiveOff) { return }
+
+    $catalogue = if ($null -ne $SkuData) { $SkuData }
+                 elseif ($Tenant -is [System.Collections.IDictionary] -and $Tenant.Contains('SkuData')) { $Tenant['SkuData'] }
+                 elseif ($Tenant.PSObject.Properties['SkuData']) { $Tenant.SkuData }
+                 else { $script:SkuData }
+    if ($null -eq $catalogue -or -not ($catalogue -is [System.Collections.IDictionary]) -or -not $catalogue.Contains('SuiteIncludes')) { return }
+    $rows = $catalogue['SuiteIncludes']
+    if (-not ($rows -is [System.Collections.IDictionary])) { return }
+
+    $skus = if ($Ctx -is [System.Collections.IDictionary] -and $Ctx.Contains('SkuList')) { @($Ctx['SkuList']) }
+            elseif ($Ctx.PSObject.Properties['SkuList']) { @($Ctx.SkuList) } else { @() }
+    $found = [System.Collections.Generic.List[string]]::new()
+    foreach ($sku in $skus) {
+        if ([string]::IsNullOrWhiteSpace([string]$sku)) { continue }
+        $clean = (("$sku" -replace '[\u200B\uFEFF]', '').Trim())
+        $carries = ($clean -eq 'EXCHANGEARCHIVE_ADDON') -or ($rows.Contains($clean) -and @($rows[$clean]) -contains 'EXCHANGE_ARCHIVE')
+        if ($carries -and -not $found.Contains($clean)) { $found.Add($clean) }
+    }
+    return [string[]]$found.ToArray()
+}
+
+function Get-SwitchedOffArchiveClause {
+    # The one wording every card uses for Get-SwitchedOffArchiveLicenses' result: "The held
+    # <license> has its archive plan switched off for this account" -- no closing period, so a
+    # caller can continue the sentence -- or the plural for two or more. Empty for none. Names
+    # come from the catalogue, never typed.
+    param([AllowNull()][AllowEmptyCollection()][string[]]$Skus)
+    $names = @(@($Skus) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { Resolve-SkuFriendlyName $_ })
+    if ($names.Count -eq 0) { return '' }
+    if ($names.Count -eq 1) { return "The held $($names[0]) has its archive plan switched off for this account" }
+    $list = ($names[0..($names.Count - 2)] -join ', ') + ' and ' + $names[-1]
+    return "The held $list have their archive plans switched off for this account"
+}
+
 function Get-MailboxReplacementPlan {
     <#
     .SYNOPSIS
@@ -6481,6 +6551,8 @@ Export-ModuleMember -Function @(
     'Get-MailboxSizeReading',
     'Get-ArchiveSizeReading',
     'Get-RetainedArchiveEntitlement',
+    'Get-SwitchedOffArchiveLicenses',
+    'Get-SwitchedOffArchiveClause',
     'Test-SkuInCatalogue',
     'Test-SkuGrantsPowerBiPro',
     'Test-SkuEntitlesWindowsEnterprise',

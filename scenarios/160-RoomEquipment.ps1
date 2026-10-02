@@ -327,11 +327,13 @@
         $roomSkuDataArg = if ($tenant -and $tenant.SkuData) { $tenant.SkuData } else { $null }
         $roomDisabledPlans = if ($tenant -and $tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap -and
                                  $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
+        # -PlansOn asks the same question with every plan switched back on (no disabled set).
         $roomSuppliesRight = {
-            param($sku, [string[]]$tokens)
+            param($sku, [string[]]$tokens, [switch]$PlansOn)
             if ([string]::IsNullOrWhiteSpace([string]$sku)) { return $false }
+            $roomOracleDisabled = if ($PlansOn) { $null } else { $roomDisabledPlans }
             foreach ($tok in $tokens) {
-                if (Test-ComplianceTokenSurvives -SkuList ([string[]]@($sku)) -RemovedSku '' -Token $tok -SkuData $roomSkuDataArg -DisabledPlans $roomDisabledPlans) { return $true }
+                if (Test-ComplianceTokenSurvives -SkuList ([string[]]@($sku)) -RemovedSku '' -Token $tok -SkuData $roomSkuDataArg -DisabledPlans $roomOracleDisabled) { return $true }
             }
             return $false
         }
@@ -356,12 +358,26 @@
         }
         $roomRetainedSkus = [System.Collections.Generic.List[string]]::new()
         $roomRetainCauses = [System.Collections.Generic.List[string]]::new()
+        # 2026-10-01: a license that carries Exchange Online Archiving but has it SWITCHED OFF
+        # supplies the hold right only once it is switched back on -- the oracle above rightly
+        # reads it as no supplier today, yet it is held and paid for, and removing it would take
+        # away the one license that can license the hold. When nothing live supplies the hold,
+        # such a license is kept back as a supplier would be, and the card says why. "As a
+        # supplier would be" is the oracle's own answer with its plans back on: the archiving
+        # add-on has no catalogue row, so the oracle never counts it as a hold supplier even
+        # while it is on, and switching it off must not make it count either.
+        $roomArchiveOff = @(Get-SwitchedOffArchiveLicenses -Ctx $ctx -Tenant $tenant -SkuData $roomSkuDataArg)
+        $roomRetainedSwitchedOff = $false
         foreach ($right in $roomRequiredRights) {
             if ($userNonRoomSkus.Count -eq 0) { break }
             # Newly retained SKUs join the kept pool before the next right is tested, so a
             # suite already held back for the size ceiling is not held back twice.
             if (@($roomKeptSkus | Where-Object { & $roomSuppliesRight $_ $right.Tokens }).Count -gt 0) { continue }
             $roomNeedRetain = @($userNonRoomSkus | Where-Object { & $roomSuppliesRight $_ $right.Tokens })
+            if ($roomNeedRetain.Count -eq 0 -and $right.Cause -eq 'hold' -and $roomArchiveOff.Count -gt 0) {
+                $roomNeedRetain = @($userNonRoomSkus | Where-Object { ($roomArchiveOff -contains $_) -and (& $roomSuppliesRight $_ $right.Tokens -PlansOn) })
+                if ($roomNeedRetain.Count -gt 0) { $roomRetainedSwitchedOff = $true }
+            }
             if ($roomNeedRetain.Count -eq 0) { continue }
             foreach ($rs in $roomNeedRetain) {
                 if (-not $roomRetainedSkus.Contains($rs)) { [void]$roomRetainedSkus.Add($rs) }
@@ -381,6 +397,11 @@
             if ($roomRetainCauses.Contains('hold')) {
                 $roomRetainedCauseText = if ($ctx.IsLitigationHold -and $ctx.AutoExpandingArchive) { "litigation hold and auto-expanding archive" } elseif ($ctx.IsLitigationHold) { "litigation hold" } else { "auto-expanding archive" }
                 $roomRetainedNote = " The held $roomRetainedFriendly is not counted as a removal candidate here. The $roomRetainedCauseText on this mailbox requires a qualifying Exchange Online license, and nothing else on this account supplies one."
+                if ($roomRetainedSwitchedOff) {
+                    $roomOffRetained = @($roomRetainedSkus | Where-Object { $roomArchiveOff -contains $_ })
+                    $roomOffPronoun = if ($roomOffRetained.Count -eq 1) { 'it' } else { 'them' }
+                    $roomRetainedNote += " $(Get-SwitchedOffArchiveClause -Skus $roomOffRetained), and switching $roomOffPronoun back on is what licenses the $roomRetainedCauseText."
+                }
             } elseif ($null -eq $mbSizeMB) {
                 $roomRetainedNote = " The held $roomRetainedFriendly is not counted as a removal candidate here. This mailbox's size was not measured on this run, so Exchange Online Plan 2 may still be required and nothing else on this account supplies it."
             } else {

@@ -7,14 +7,21 @@
 # a bag of [UserContext] property assignments), then the derived fields: SkuList, MonthlyCost /
 # AnnualCost from the catalogue prices, EffectiveSkuSet expanded through SuiteIncludes (the
 # Set-CtxEffectiveFromRows idiom), Capabilities from Merge-UserCapabilities, the ActiveUser row.
-# Two underscore keys are worker operations rather than properties:
+# Three underscore keys are worker operations rather than properties:
 #   _DropTokens     = @(plan tokens)  removed from EffectiveSkuSet AFTER expansion (a disabled plan)
 #   _MacActivation  = $true           the tenant's Activations lookup carries a Mac/iOS row for the seat
+#   _DisabledPlans  = @{ licence = @(Microsoft plan names) }  switched off on that held licence;
+#                     the swept tree's SkuInventory code builds the seat's UserDisabledPlansMap
+#                     entry and the EffectiveSkuSet filter from them (ServicePlans lists the plans)
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 49,248 seats
-# (108 shapes x 114 stacks x 2 families x 2 PstnData states) -- 2026-09-06 added the three
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 61,248 seats
+# (132 shapes x 116 stacks x 2 families x 2 PstnData states) -- 2026-10-02 added Business Premium's own
+# Exchange plan switched off (one shape); 2026-10-01 added the switched-off
+# service plan (_DisabledPlans, with the ServicePlans table) on the archive plans and a standalone
+# Plan 1, its twenty-three shapes, and the archive add-on and a standalone Plan 1 beside Business
+# Premium; 2026-09-06 added the three
 # nonGuestSharedMbx* shapes, six add-on stacks, two unpriced-suite stacks, the priced Teams
 # Phone twin and the mixed priced/unpriced premium stack; 2026-09-07 added the two
 # P2-bundling-suite + standalone P2 + Governance stacks, the seven guest MAILBOX-FACT
@@ -142,6 +149,9 @@
         sharedMbx = @{ IsSharedMailbox = $true; MailboxType = 'SharedMailbox'; LastSignIn = ''; DaysSinceSignIn = ''; EmailReceive = 300; EmailTotal = 300; HasAnyActivity = $true }
         hold      = @{ IsLitigationHold = $true }
         bigMbx    = @{ MailboxSizeMB = 60000 }
+        # 2026-10-01: above 90% of the 100 GB Business mailbox (92,160 MB), so 170's mailbox
+        # warning fires on Business Premium too -- bigMbx sits below that line.
+        nearQuotaMbx = @{ MailboxSizeMB = 95000 }
         # 2026-09-07, the mailbox facts that choose a replacement plan (Helpers'
         # Get-MailboxReplacementPlan): a bounded archive read the two-field way 130/205
         # read it, an auto-expanding one on top of it, and a size the mailbox-usage report
@@ -192,6 +202,23 @@
         receiveOnly = @{ EmailReceive = 30; EmailTotal = 30; HasAnyActivity = $true }
         recentNi    = @{ HasRecentNonInteractive = $true; DaysSinceNonInteractive = 2; LastNonInteractiveSignIn = '2025-08-01' }
         dirSyncRole = @{ IsAdmin = $true; AdminRoles = 'Directory Synchronization Accounts'; AdminRolesDisplay = 'Directory Synchronization Accounts' }
+        # 2026-10-01, a SERVICE PLAN switched off on a held licence, named the way Graph reports
+        # it. Unlike dropP1/dropMdo, which trim scenario tokens out of EffectiveSkuSet, these go
+        # through the swept tree's own SkuInventory code (the plan-name map, then the per-user
+        # set) into both the UserDisabledPlansMap entry and the EffectiveSkuSet filter -- so a
+        # change to that code is visible to the sweep. Business Premium's own archive plan (on
+        # each of its spellings the grid holds), the archive add-on's, and the Exchange Server
+        # archive's, whose plan name already maps to EXCHANGE_ARCHIVE on every tree.
+        disBpArchive     = @{ _DisabledPlans = @{ 'SPB' = @('EXCHANGE_S_ARCHIVE_ADDON'); 'Microsoft_365_Business_Premium_(no_Teams)' = @('EXCHANGE_S_ARCHIVE_ADDON'); 'Office_365_w/o_Teams_Bundle_Business_Premium' = @('EXCHANGE_S_ARCHIVE_ADDON') } }
+        disAddonArchive  = @{ _DisabledPlans = @{ 'EXCHANGEARCHIVE_ADDON' = @('EXCHANGE_S_ARCHIVE_ADDON') } }
+        disServerArchive = @{ _DisabledPlans = @{ 'EXCHANGEARCHIVE' = @('EXCHANGE_S_ARCHIVE') } }
+        # A mailbox plan, both ways round: a standalone Exchange Online (Plan 1) switched off beside
+        # Business Premium, and Business Premium's OWN Plan 1 switched off (beside a live standalone on
+        # the SPB+EXCHANGESTANDARD stack). The per-user set reads the two alike -- it cannot say which
+        # licence has the plan off -- so neither may flag the other licence for removal; only the
+        # archive token is attributed per licence (review, 2026-10-02).
+        disStandaloneP1  = @{ _DisabledPlans = @{ 'EXCHANGESTANDARD' = @('EXCHANGE_S_STANDARD') } }
+        disBpExchange    = @{ _DisabledPlans = @{ 'SPB' = @('EXCHANGE_S_STANDARD') } }
     }
 
     # -- shapes: an ordered list of traits each (the worker sorts shape names for a stable seat
@@ -328,6 +355,37 @@
         # figure. nonGuestSharedMbxBigMdo above reaches the MDO leg alone; NOTHING on the
         # grid reached the Entra ID P1 one, so a PASS could not have been evidence for it.
         nonGuestSharedMbxBigCaMdo = @('sharedMbx', 'bigMbx', 'ca', 'mdo')
+        # 2026-10-01, the switched-off archive plan (the _DisabledPlans traits), each shape beside
+        # a twin without it, on every seat class that reads the archive token: an active member
+        # (070's duplicates, 210's archive add-on), a disabled account under a hold (010's
+        # inactive-mailbox route) and as a shared mailbox with an archive (010's archive arm), a
+        # room under a hold (160), the archive-warning thresholds, an oversized mailbox and one near its quota (170),
+        # and an archive measured empty (210's over-licensed arm). On a stack that holds no
+        # licence a trait names, the seat is its twin.
+        nonGuestActiveDisBpArchive     = @('active', 'disBpArchive')
+        nonGuestActiveDisAddonArchive  = @('active', 'disAddonArchive')
+        nonGuestActiveDisServerArchive = @('active', 'disServerArchive')
+        nonGuestActiveDisStandaloneP1  = @('active', 'disStandaloneP1')
+        nonGuestActiveDisBpExchange    = @('active', 'disBpExchange')
+        disabledHold                   = @('disabled', 'hold')
+        disabledHoldDisBpArchive       = @('disabled', 'hold', 'disBpArchive')
+        disabledHoldDisAddonArchive    = @('disabled', 'hold', 'disAddonArchive')
+        disabledHoldDisServerArchive   = @('disabled', 'hold', 'disServerArchive')
+        disabledSharedArchive               = @('disabled', 'sharedMbx', 'archive')
+        disabledSharedArchiveDisBpArchive   = @('disabled', 'sharedMbx', 'archive', 'disBpArchive')
+        disabledSharedArchiveDisAddonArchive = @('disabled', 'sharedMbx', 'archive', 'disAddonArchive')
+        roomHold                       = @('room', 'hold')
+        roomHoldDisBpArchive           = @('room', 'hold', 'disBpArchive')
+        roomHoldDisAddonArchive        = @('room', 'hold', 'disAddonArchive')
+        nonGuestArchiveWarningNativeDisBpArchive      = @('exchangeRows', 'emailOnly', 'archiveWarningNative', 'disBpArchive')
+        nonGuestArchiveWarningNativeDisAddonArchive   = @('exchangeRows', 'emailOnly', 'archiveWarningNative', 'disAddonArchive')
+        nonGuestArchiveWarningExpandedDisBpArchive    = @('exchangeRows', 'emailOnly', 'archiveWarningExpanded', 'disBpArchive')
+        nonGuestArchiveWarningExpandedDisAddonArchive = @('exchangeRows', 'emailOnly', 'archiveWarningExpanded', 'disAddonArchive')
+        exMeasuredBigDisBpArchive         = @('exchangeRows', 'webOnly', 'bigMbx', 'disBpArchive')
+        exMeasuredNearQuota               = @('exchangeRows', 'webOnly', 'nearQuotaMbx')
+        exMeasuredNearQuotaDisBpArchive   = @('exchangeRows', 'webOnly', 'nearQuotaMbx', 'disBpArchive')
+        exMeasuredNearQuotaDisAddonArchive = @('exchangeRows', 'webOnly', 'nearQuotaMbx', 'disAddonArchive')
+        exMeasuredArchiveWeb0DisAddonArchive = @('exchangeRows', 'webOnly', 'archiveMeasured0', 'disAddonArchive')
     }
 
     # -- stacks: held partnumbers per seat, in the prototype's order --
@@ -479,6 +537,13 @@
         # gained the archive that day (with an archive add-on beside it too). No stack reached
         # this duplicate class before.
         @('SPB', 'EXCHANGEENTERPRISE'),
+        # 2026-10-01: the archive add-on beside Business Premium, which carries the same archive
+        # plan -- the stack where a switched-off add-on plan and a switched-off Business Premium
+        # plan read alike to a per-user set without per-licence attribution.
+        @('SPB', 'EXCHANGEARCHIVE_ADDON'),
+        # ...and a standalone Exchange Online (Plan 1) beside it: Business Premium's own row
+        # provides the same mailbox plan when the standalone's is switched off.
+        @('SPB', 'EXCHANGESTANDARD'),
         @('Microsoft_365_Business_Premium_(no_Teams)', 'EXCHANGEENTERPRISE'),
         @('Microsoft_365_Business_Premium_(no_Teams)', 'EXCHANGEARCHIVE_ADDON'),
         # ...and the no-Teams spellings alone, so the archive consumers (080, 120, 125, 170, 205,
@@ -486,6 +551,26 @@
         @('Microsoft_365_Business_Premium_(no_Teams)'),
         @('Office_365_w/o_Teams_Bundle_Business_Premium')
     )
+
+    # -- the service plans each licence carries, for the _DisabledPlans traits (2026-10-01) --
+    # Microsoft's names, from "Product names and service plan identifiers for licensing"
+    # (learn.microsoft.com, read 2026-10-01): Exchange Online Archiving is EXCHANGE_S_ARCHIVE_ADDON
+    # in Microsoft 365 Business Premium, in its EEA (no Teams) edition and in the Exchange Online
+    # Archiving for Exchange Online add-on, and EXCHANGE_S_ARCHIVE in Exchange Online Archiving for
+    # Exchange Server; Exchange Online (Plan 1) is EXCHANGE_S_STANDARD. Only the plans a trait
+    # switches off are listed: the archive plans on every licence of the grid that carries them --
+    # the archiving add-on has no catalogue row, so its plan list is how a sweep knows it still
+    # provides the archive -- and the Plan 1 mailbox plan on the standalone licence the trait
+    # switches it off on, and on Business Premium for the trait that switches off its own. The second no-Teams
+    # spelling is the catalogue's.
+    ServicePlans = @{
+        'SPB'                                          = @('EXCHANGE_S_ARCHIVE_ADDON', 'EXCHANGE_S_STANDARD')
+        'Microsoft_365_Business_Premium_(no_Teams)'    = @('EXCHANGE_S_ARCHIVE_ADDON')
+        'Office_365_w/o_Teams_Bundle_Business_Premium' = @('EXCHANGE_S_ARCHIVE_ADDON')
+        'EXCHANGEARCHIVE_ADDON'                        = @('EXCHANGE_S_ARCHIVE_ADDON')
+        'EXCHANGEARCHIVE'                              = @('EXCHANGE_S_ARCHIVE')
+        'EXCHANGESTANDARD'                             = @('EXCHANGE_S_STANDARD')
+    }
 
     # -- removal-claim tags for the co-fire pass (lockstep with the matrix guard) --
     RemovalTags = @(

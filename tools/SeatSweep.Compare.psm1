@@ -163,6 +163,63 @@ function Get-SweepChangedFields {
 }
 
 # ---------------------------------------------------------------------------------------------
+# Disabled plans on a tree that predates SkuInventory.psm1's helpers
+# ---------------------------------------------------------------------------------------------
+# A grid seat names its disabled plans the way Graph reports them -- a Microsoft service plan
+# switched off on a held licence -- and the worker turns them into the per-user set the
+# scenarios read with the SWEPT tree's own code (SkuInventory.psm1's Get-LoaPlanNameToStringIdMap
+# and Get-LoaUserDisabledPlanSet). A tree from before those helpers (v0.9.228 and earlier) built
+# the set inline in Get-TenantSkuInventory, so for such a tree the worker runs these two
+# functions instead -- that inline code, with its loops over subscribedSkus and the user's
+# assignedLicenses taken as parameters -- and records disabledPlanResolver = 'worker-copy' in its
+# run. They ARE the old behaviour: never edit them to follow the module. tests/SeatSweep.Tests.ps1
+# pins them against the module's helpers.
+function Get-SweepLegacyPlanNameToStringIdMap {
+    param([string[]]$ServicePlanNames, [Parameter(Mandatory)][System.Collections.IDictionary]$SuiteIncludes)
+    $allSuiteIncludeValues = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($vals in $SuiteIncludes.Values) {
+        foreach ($v in $vals) { [void]$allSuiteIncludeValues.Add($v) }
+    }
+    $planNameToStringId = @{}
+    foreach ($spName in $ServicePlanNames) {
+        if (-not $spName) { continue }
+        if ($allSuiteIncludeValues.Contains($spName)) { continue }
+        if ($planNameToStringId.ContainsKey($spName)) { continue }
+        $spNorm = ($spName -replace '_S_','_' -replace '_','').ToUpperInvariant()
+        foreach ($sid in $allSuiteIncludeValues) {
+            $sidNorm = ($sid -replace '_S_','_' -replace '_','').ToUpperInvariant()
+            if ($spNorm -eq $sidNorm) { $planNameToStringId[$spName] = $sid; break }
+        }
+    }
+    return $planNameToStringId
+}
+
+function Get-SweepLegacyDisabledPlanSet {
+    param($AssignedLicenses, [Parameter(Mandatory)][hashtable]$SkuIdToServicePlans, [Parameter(Mandatory)][hashtable]$PlanNameToStringId)
+    $disabledPlanSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($al in $AssignedLicenses) {
+        $skuId = $al['skuId']
+        if ($skuId -and $SkuIdToServicePlans.ContainsKey($skuId)) {
+            $dp = $al['disabledPlans']
+            if ($dp) {
+                $spList = $SkuIdToServicePlans[$skuId]
+                if ($spList) {
+                    foreach ($sp in $spList) {
+                        if ($dp -contains $sp.ServicePlanId) {
+                            [void]$disabledPlanSet.Add($sp.ServicePlanName)
+                            if ($PlanNameToStringId.ContainsKey($sp.ServicePlanName)) {
+                                [void]$disabledPlanSet.Add($PlanNameToStringId[$sp.ServicePlanName])
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return , $disabledPlanSet
+}
+
+# ---------------------------------------------------------------------------------------------
 # Touched files
 # ---------------------------------------------------------------------------------------------
 function Get-SweepFileHash {
@@ -796,6 +853,11 @@ function Format-SeatSweepMarkdown {
     foreach ($side in @(@{ Name = 'baseline'; Meta = $m.baseline }, @{ Name = 'candidate'; Meta = $m.candidate })) {
         $skipped = @(Get-SweepProp (Get-SweepProp $side.Meta 'grid' $null) 'unsupportedTraitKeys' @())
         if ($skipped.Count -gt 0) { $o.Add("- NOTE: the $($side.Name) tree's [UserContext] does not declare $($skipped -join ', ') -- those trait keys were skipped there and the property kept its class default") }
+        # A tree from before SkuInventory.psm1's disabled-plan helpers had its seats with a plan
+        # switched off resolved by the sweep's copy of that tree's inline code (above).
+        $resolver = [string](Get-SweepProp (Get-SweepProp $side.Meta 'grid' $null) 'disabledPlanResolver' '')
+        $offSeats = [int](Get-SweepProp (Get-SweepProp $side.Meta 'grid' $null) 'disabledPlanSeats' 0)
+        if ($resolver -eq 'worker-copy' -and $offSeats -gt 0) { $o.Add("- NOTE: the $($side.Name) tree predates SkuInventory.psm1's disabled-plan helpers -- its $offSeats seat(s) with a plan switched off were resolved by the sweep's copy of that tree's inline code") }
     }
     $o.Add('')
     $inv = $Diff.invariants
@@ -885,4 +947,4 @@ function Format-SeatSweepMarkdown {
     return ($o -join $nl) + $nl
 }
 
-Export-ModuleMember -Function Compare-SeatSweepRuns, Format-SeatSweepMarkdown, Get-SweepFileHash
+Export-ModuleMember -Function Compare-SeatSweepRuns, Format-SeatSweepMarkdown, Get-SweepFileHash, Get-SweepLegacyPlanNameToStringIdMap, Get-SweepLegacyDisabledPlanSet
