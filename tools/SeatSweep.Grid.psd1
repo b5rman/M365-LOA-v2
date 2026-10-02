@@ -16,8 +16,10 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 62,176 seats
-# (134 shapes x 116 stacks x 2 families x 2 PstnData states) -- 2026-10-02 added a mailbox the
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 69,500 seats
+# (139 shapes x 125 stacks x 2 families x 2 PstnData states) -- 2026-10-03 added the frontline
+# compliance add-ons that carry Exchange Online Archiving (nine stacks) and their archive plan
+# switched off (one trait, five shapes); 2026-10-02 added a mailbox the
 # Exchange sweep did not return and a desktop user with a cloud archive for an on-premises
 # mailbox (one shape each) and Business Premium's own
 # Exchange plan switched off (one shape); 2026-10-01 added the switched-off
@@ -225,6 +227,11 @@
         # archive token is attributed per licence (review, 2026-10-02).
         disStandaloneP1  = @{ _DisabledPlans = @{ 'EXCHANGESTANDARD' = @('EXCHANGE_S_STANDARD') } }
         disBpExchange    = @{ _DisabledPlans = @{ 'SPB' = @('EXCHANGE_S_STANDARD') } }
+        # 2026-10-03: the archive plan of a frontline compliance add-on switched off. Microsoft 365
+        # F5 Compliance, F5 Security + Compliance and Security and Compliance for Firstline Workers
+        # each carry Exchange Online Archiving; beside the archiving add-on this is the mirror of
+        # disAddonArchive -- whichever licence still has the archive on is the one to keep.
+        disF5Archive     = @{ _DisabledPlans = @{ 'SPE_F5_COMP' = @('EXCHANGE_S_ARCHIVE_ADDON'); 'SPE_F5_SECCOMP' = @('EXCHANGE_S_ARCHIVE_ADDON'); 'M365_SECURITY_COMPLIANCE_FOR_FLW' = @('EXCHANGE_S_ARCHIVE_ADDON') } }
     }
 
     # -- shapes: an ordered list of traits each (the worker sorts shape names for a stable seat
@@ -396,6 +403,15 @@
         exMeasuredNearQuotaDisBpArchive   = @('exchangeRows', 'webOnly', 'nearQuotaMbx', 'disBpArchive')
         exMeasuredNearQuotaDisAddonArchive = @('exchangeRows', 'webOnly', 'nearQuotaMbx', 'disAddonArchive')
         exMeasuredArchiveWeb0DisAddonArchive = @('exchangeRows', 'webOnly', 'archiveMeasured0', 'disAddonArchive')
+        # 2026-10-03: a frontline compliance add-on's archive plan switched off, each beside its
+        # twin above: an active member (070's duplicates), a disabled account under a hold and a
+        # disabled shared mailbox with an archive (010), a room under a hold (160) and the native
+        # archive-warning threshold (170).
+        nonGuestActiveDisF5Archive               = @('active', 'disF5Archive')
+        disabledHoldDisF5Archive                 = @('disabled', 'hold', 'disF5Archive')
+        disabledSharedArchiveDisF5Archive        = @('disabled', 'sharedMbx', 'archive', 'disF5Archive')
+        roomHoldDisF5Archive                     = @('room', 'hold', 'disF5Archive')
+        nonGuestArchiveWarningNativeDisF5Archive = @('exchangeRows', 'emailOnly', 'archiveWarningNative', 'disF5Archive')
     }
 
     # -- stacks: held partnumbers per seat, in the prototype's order --
@@ -559,7 +575,23 @@
         # ...and the no-Teams spellings alone, so the archive consumers (080, 120, 125, 170, 205,
         # 210) are swept on the corrected rows too.
         @('Microsoft_365_Business_Premium_(no_Teams)'),
-        @('Office_365_w/o_Teams_Bundle_Business_Premium')
+        @('Office_365_w/o_Teams_Bundle_Business_Premium'),
+        # 2026-10-03: the frontline compliance add-ons that carry Exchange Online Archiving
+        # (Microsoft Learn, "Product names and service plan identifiers for licensing", read
+        # 2026-10-03), on Microsoft 365 F3 and its Kiosk mailbox: alone, and beside the archiving
+        # add-on (070's duplicate class). Then F5 Compliance beside Microsoft 365 F1, which has no
+        # mailbox at all; beside the Purview Suite for frontline workers, whose catalogue row was
+        # the same as F5 Compliance's until the archive; and beside a standalone Exchange Online
+        # (Plan 1), the one stack that puts the add-on's archive beside a Plan 1 mailbox.
+        @('SPE_F1', 'SPE_F5_COMP'),
+        @('SPE_F1', 'SPE_F5_SECCOMP'),
+        @('SPE_F1', 'M365_SECURITY_COMPLIANCE_FOR_FLW'),
+        @('SPE_F1', 'SPE_F5_COMP', 'EXCHANGEARCHIVE_ADDON'),
+        @('SPE_F1', 'SPE_F5_SECCOMP', 'EXCHANGEARCHIVE_ADDON'),
+        @('SPE_F1', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'EXCHANGEARCHIVE_ADDON'),
+        @('M365_F1', 'SPE_F5_COMP'),
+        @('SPE_F1', 'SPE_F5_COMP', 'PURVIEW_SUITE_FLW'),
+        @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP')
     )
 
     # -- the service plans each licence carries, for the _DisabledPlans traits (2026-10-01) --
@@ -567,7 +599,9 @@
     # (learn.microsoft.com, read 2026-10-01): Exchange Online Archiving is EXCHANGE_S_ARCHIVE_ADDON
     # in Microsoft 365 Business Premium, in its EEA (no Teams) edition and in the Exchange Online
     # Archiving for Exchange Online add-on, and EXCHANGE_S_ARCHIVE in Exchange Online Archiving for
-    # Exchange Server; Exchange Online (Plan 1) is EXCHANGE_S_STANDARD. Only the plans a trait
+    # Exchange Server; Exchange Online (Plan 1) is EXCHANGE_S_STANDARD. Read again 2026-10-03:
+    # EXCHANGE_S_ARCHIVE_ADDON is also in the Microsoft 365 F5 Compliance, F5 Security + Compliance
+    # and Security and Compliance for Firstline Workers add-ons. Only the plans a trait
     # switches off are listed: the archive plans on every licence of the grid that carries them --
     # the archiving add-on has no catalogue row, so its plan list is how a sweep knows it still
     # provides the archive -- and the Plan 1 mailbox plan on the standalone licence the trait
@@ -580,6 +614,9 @@
         'EXCHANGEARCHIVE_ADDON'                        = @('EXCHANGE_S_ARCHIVE_ADDON')
         'EXCHANGEARCHIVE'                              = @('EXCHANGE_S_ARCHIVE')
         'EXCHANGESTANDARD'                             = @('EXCHANGE_S_STANDARD')
+        'SPE_F5_COMP'                                  = @('EXCHANGE_S_ARCHIVE_ADDON')
+        'SPE_F5_SECCOMP'                               = @('EXCHANGE_S_ARCHIVE_ADDON')
+        'M365_SECURITY_COMPLIANCE_FOR_FLW'             = @('EXCHANGE_S_ARCHIVE_ADDON')
     }
 
     # -- removal-claim tags for the co-fire pass (lockstep with the matrix guard) --

@@ -427,10 +427,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 134
-        $script:grid.Stacks.Count | Should -Be 116
+        $script:grid.Shapes.Count | Should -Be 139
+        $script:grid.Stacks.Count | Should -Be 125
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 62176
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 69500
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -631,8 +631,8 @@ Describe 'SeatSweep.Grid.psd1 -- a switched-off service plan is stated on a lice
         $script:dpHeld = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($st in $script:dpGrid.Stacks) { foreach ($s in @($st)) { [void]$script:dpHeld.Add($s) } }
     }
-    It 'declares the three archive-plan traits and the two Plan 1 ones, and no other trait switches a plan off' {
-        $script:dpTraits | Should -Be @('disAddonArchive', 'disBpArchive', 'disBpExchange', 'disServerArchive', 'disStandaloneP1')
+    It 'declares the four archive-plan traits and the two Plan 1 ones, and no other trait switches a plan off' {
+        $script:dpTraits | Should -Be @('disAddonArchive', 'disBpArchive', 'disBpExchange', 'disF5Archive', 'disServerArchive', 'disStandaloneP1')
     }
     It 'names every switched-off plan on a licence some stack holds and the ServicePlans table lists it on' {
         foreach ($t in $script:dpTraits) {
@@ -649,8 +649,10 @@ Describe 'SeatSweep.Grid.psd1 -- a switched-off service plan is stated on a lice
     It 'lists Microsoft''s archive plan names on the licences that carry them' {
         # Microsoft Learn, "Product names and service plan identifiers for licensing" (read
         # 2026-10-01): Exchange Online Archiving is EXCHANGE_S_ARCHIVE_ADDON inside Business
-        # Premium and in the Exchange Online add-on, EXCHANGE_S_ARCHIVE in the Exchange Server one.
-        foreach ($lic in @('Microsoft_365_Business_Premium_(no_Teams)', 'Office_365_w/o_Teams_Bundle_Business_Premium', 'EXCHANGEARCHIVE_ADDON')) {
+        # Premium and in the Exchange Online add-on, EXCHANGE_S_ARCHIVE in the Exchange Server one;
+        # read again 2026-10-03, also in the three frontline compliance add-ons.
+        foreach ($lic in @('Microsoft_365_Business_Premium_(no_Teams)', 'Office_365_w/o_Teams_Bundle_Business_Premium', 'EXCHANGEARCHIVE_ADDON',
+                           'SPE_F5_COMP', 'SPE_F5_SECCOMP', 'M365_SECURITY_COMPLIANCE_FOR_FLW')) {
             @($script:dpGrid.ServicePlans[$lic]) | Should -Be @('EXCHANGE_S_ARCHIVE_ADDON') -Because $lic
         }
         @($script:dpGrid.ServicePlans['SPB']) | Should -Be @('EXCHANGE_S_ARCHIVE_ADDON', 'EXCHANGE_S_STANDARD') -Because 'Business Premium also carries Exchange Online (Plan 1), which disBpExchange switches off'
@@ -662,11 +664,23 @@ Describe 'SeatSweep.Grid.psd1 -- a switched-off service plan is stated on a lice
         $keys | Should -Contain 'SPB+EXCHANGEARCHIVE_ADDON'
         $keys | Should -Contain 'SPB+EXCHANGESTANDARD'
     }
+    It 'holds each frontline compliance add-on on Microsoft 365 F3 alone and beside the archiving add-on (2026-10-03)' {
+        # The add-ons carry Exchange Online Archiving, so beside the archiving add-on one of the
+        # two archives is a duplicate -- the stacks 070's card and the disF5Archive mirror need.
+        $keys = @($script:dpGrid.Stacks | ForEach-Object { @($_) -join '+' })
+        foreach ($addOn in @('SPE_F5_COMP', 'SPE_F5_SECCOMP', 'M365_SECURITY_COMPLIANCE_FOR_FLW')) {
+            $keys | Should -Contain "SPE_F1+$addOn"
+            $keys | Should -Contain "SPE_F1+$addOn+EXCHANGEARCHIVE_ADDON"
+        }
+        foreach ($k in @('M365_F1+SPE_F5_COMP', 'SPE_F1+SPE_F5_COMP+PURVIEW_SUITE_FLW', 'SPE_F1+EXCHANGESTANDARD+SPE_F5_COMP')) {
+            $keys | Should -Contain $k
+        }
+    }
     It 'gives every shape with a switched-off plan a twin that differs from it by that trait alone' {
         $byTraits = @{}
         foreach ($s in $script:dpGrid.Shapes.Keys) { $byTraits[(@($script:dpGrid.Shapes[$s]) -join ',')] = $s }
         $withPlanOff = @($script:dpGrid.Shapes.Keys | Where-Object { @(@($script:dpGrid.Shapes[$_]) | Where-Object { $_ -in $script:dpTraits }).Count -gt 0 })
-        $withPlanOff.Count | Should -Be 20
+        $withPlanOff.Count | Should -Be 25
         foreach ($s in $withPlanOff) {
             @(@($script:dpGrid.Shapes[$s]) | Where-Object { $_ -in $script:dpTraits }).Count | Should -Be 1 -Because "$s switches one plan off"
             $twin = @(@($script:dpGrid.Shapes[$s]) | Where-Object { $_ -notin $script:dpTraits }) -join ','
