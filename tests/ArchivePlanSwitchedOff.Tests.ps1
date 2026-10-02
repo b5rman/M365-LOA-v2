@@ -3,8 +3,9 @@
 #
 # EXCHANGE_S_ARCHIVE_ADDON -- the archive plan inside Business Premium, its no-Teams editions and
 # the Exchange Online Archiving add-on -- had no catalogue alias, so switching it off changed
-# nothing anywhere. SkuInventory now maps it explicitly, and a switched-off plan's token enters a
-# user's disabled-plans set only while no held license still provides it live. The cards that
+# nothing anywhere. SkuInventory now maps it explicitly, and the archive token enters a user's
+# disabled-plans set only while no held license still provides it live (every other switched-off
+# plan's token enters as it always did -- the set cannot say which licence has it off). The cards that
 # read the archive then say what is true: a held archive that is switched off is owned, so the
 # advice is to switch it back on -- never to buy or upgrade to it -- and it is still the license
 # a hold or a downgrade target relies on.

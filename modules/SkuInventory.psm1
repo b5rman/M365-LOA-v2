@@ -70,18 +70,15 @@ function Add-SubscriptionToLifecycleMap {
 # capability out of EffectiveSkuSet. A plan name matches a token when both read the same with
 # '_S_' folded to '_' and every underscore dropped (EXCHANGE_S_ARCHIVE -> EXCHANGE_ARCHIVE).
 #
-# A plan the rule cannot place gets an EXPLICIT entry, used whenever the tenant carries the plan
-# and the catalogue the token. EXCHANGE_S_ARCHIVE_ADDON is Exchange Online Archiving inside
-# Business Premium, its no-Teams editions, Microsoft 365 F5 Security + Compliance and the
-# Exchange Online Archiving add-on (Microsoft Learn, "Product names and service plan identifiers
-# for licensing", read 2026-10-01); folded it reads EXCHANGEARCHIVEADDON, which no token does,
-# so a switched-off one used to leave the archive looking switched on everywhere.
-# Microsoft service plans whose catalogue token the name normaliser cannot reach, mapped
-# explicitly -- and the ONLY tokens whose switch-off Get-LoaUserDisabledPlanSet attributes per
-# licence. EXCHANGE_S_ARCHIVE_ADDON is Exchange Online Archiving inside Business Premium, its
-# no-Teams editions, the archiving add-on and the F5 compliance add-ons (Microsoft Learn's service
-# plan reference): the one archive spread across licences of different kinds, which a flat token
-# would switch off on all of them at once.
+# A plan the rule cannot place gets an EXPLICIT entry in this table, used whenever the tenant
+# carries the plan and the catalogue the token -- and the table's tokens are the ONLY ones whose
+# switch-off Get-LoaUserDisabledPlanSet attributes per licence. EXCHANGE_S_ARCHIVE_ADDON is
+# Exchange Online Archiving inside Business Premium, its no-Teams editions, the archiving add-on
+# and the Microsoft 365 F5 Security + Compliance and F5 Compliance add-ons (Microsoft Learn,
+# "Product names and service plan identifiers for licensing", read 2026-10-01/02); folded it reads
+# EXCHANGEARCHIVEADDON, which no token does, so a switched-off one used to leave the archive
+# looking switched on everywhere. It is the one archive spread across licences of different
+# kinds, which a flat token would switch off on all of them at once.
 $script:LoaExplicitPlanAliases = @{
     'EXCHANGE_S_ARCHIVE_ADDON' = 'EXCHANGE_ARCHIVE'
 }
