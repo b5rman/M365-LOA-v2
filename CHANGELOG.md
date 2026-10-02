@@ -20,19 +20,27 @@ Pester test count the change was gated on. The current release is summarised in
   Microsoft 365 E5 with E5's Exchange plan off. Each licence now counts only its own switched-on
   plans as live. Where the covering licence holds the plan but has it switched off, the card stays,
   with the same money, at Review: it names that plan and says to switch it back on before removing
-  the other licence, which provides the service until then. The same rule now puts forward a live
+  the other licence, which provides the service until then. A licence that provides the service
+  live claims the standalone first, at High, so only what no live licence provides waits for a
+  plan to be switched back on. Where that standalone is Entra ID P2 beside an Entra ID Governance
+  licence, the card says Governance keeps its prerequisite once the suite's P2 plan is back on,
+  not that it keeps it now. The same rule now puts forward a live
   Exchange Online (Plan 2) beside Business Premium or Office 365 E3, and a live Exchange Online
   (Plan 1) beside Business Premium, whose own Exchange plan is off -- there was no card there
   before. The other way round, a licence whose own plan is switched off beside one that provides it
   live is put forward at High at its own price -- a saving the old reading hid -- and where the
   suite put forward has the shared plan off itself, the card no longer asks the reader to check
-  which suite provides it. A standalone Exchange Online (Plan 2)
+  which suite provides it. Where both licences have the plan switched off, neither provides it and
+  no card is put forward: the archiving add-on with its own plan off beside Office 365 E3 with E3's
+  Exchange plan off was put forward at High (31.20 a year) as included in E3, though E3 provides no
+  archive while that plan is off. A standalone Exchange Online (Plan 2)
   with its own plan off beside Business Premium keeps its money at Review. A card that names a plan
   the product catalogue has no name for (Microsoft Teams, for one) uses Microsoft's service-plan
   name. Every other card reads the switched-off plans as before. The seat sweep grid gains a
-  suite's own Exchange or SharePoint plan and a standalone Plan 2's switched off, beside the
-  licences they overlap with. Measured across 65,280 synthetic seats before release: 168 seats
-  change, 24 book more (+1,242.72) and none book less. Gated on 8,376 tests across 52 files (0 failed,
+  suite's own Exchange or SharePoint plan, a standalone Plan 2's, and the Exchange plans of both
+  Business Premium and a standalone Plan 1 switched off, beside the licences they overlap with.
+  Measured across 66,720 synthetic seats before release: 176 seats
+  change, 32 book more (+1,656.96) and none book less. Gated on 8,397 tests across 52 files (0 failed,
   2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the symbolic-link probe this
   host cannot grant) on PowerShell 7.6.4.
 

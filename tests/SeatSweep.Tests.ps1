@@ -427,10 +427,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 138
+        $script:grid.Shapes.Count | Should -Be 139
         $script:grid.Stacks.Count | Should -Be 120
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 66240
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 66720
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -631,8 +631,8 @@ Describe 'SeatSweep.Grid.psd1 -- a switched-off service plan is stated on a lice
         $script:dpHeld = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($st in $script:dpGrid.Stacks) { foreach ($s in @($st)) { [void]$script:dpHeld.Add($s) } }
     }
-    It 'declares the three archive-plan traits, the two Plan 1 ones and the four per-licence ones, and no other trait switches a plan off' {
-        $script:dpTraits | Should -Be @('disAddonArchive', 'disBpArchive', 'disBpExchange', 'disE3Exchange', 'disE3SharePoint', 'disE5Exchange', 'disServerArchive', 'disStandaloneP1', 'disStandaloneP2')
+    It 'declares the three archive-plan traits, the two Plan 1 ones, the four per-licence ones and the both-off one, and no other trait switches a plan off' {
+        $script:dpTraits | Should -Be @('disAddonArchive', 'disBpArchive', 'disBpExchange', 'disE3Exchange', 'disE3SharePoint', 'disE5Exchange', 'disP1Both', 'disServerArchive', 'disStandaloneP1', 'disStandaloneP2')
     }
     It 'names every switched-off plan on a licence some stack holds and the ServicePlans table lists it on' {
         foreach ($t in $script:dpTraits) {
@@ -681,7 +681,7 @@ Describe 'SeatSweep.Grid.psd1 -- a switched-off service plan is stated on a lice
         $byTraits = @{}
         foreach ($s in $script:dpGrid.Shapes.Keys) { $byTraits[(@($script:dpGrid.Shapes[$s]) -join ',')] = $s }
         $withPlanOff = @($script:dpGrid.Shapes.Keys | Where-Object { @(@($script:dpGrid.Shapes[$_]) | Where-Object { $_ -in $script:dpTraits }).Count -gt 0 })
-        $withPlanOff.Count | Should -Be 24
+        $withPlanOff.Count | Should -Be 25
         foreach ($s in $withPlanOff) {
             @(@($script:dpGrid.Shapes[$s]) | Where-Object { $_ -in $script:dpTraits }).Count | Should -Be 1 -Because "$s switches one plan off"
             $twin = @(@($script:dpGrid.Shapes[$s]) | Where-Object { $_ -notin $script:dpTraits }) -join ','
@@ -950,6 +950,32 @@ Describe 'Invoke-SeatSweep.ps1 -- a switched-off plan is resolved by the swept t
         $off[0].confidence | Should -Be 'Review' -Because 'the live standalone is the mailbox''s only live Exchange plan until E3''s is back on'
         [decimal]$off[0].savings | Should -Be ([decimal]$on[0].savings)
         $off[0].textHash | Should -Not -Be $on[0].textHash
+    }
+    It 'carries the per-licence reading through the worker in every new direction, and puts no card forward where both licences have the plan off (review, PR #326)' {
+        $out = Join-Path $TestDrive 'per-licence-directions'
+        $null = & $script:dpSweep -BaselinePath $script:repoRoot -CandidatePath $script:repoRoot -Families 'Enterprise' -PstnData $false `
+            -Shapes @('nonGuestActive', 'nonGuestActiveDisE5Exchange', 'nonGuestActiveDisE3SharePoint', 'nonGuestActiveDisStandaloneP2', 'nonGuestActiveDisP1Both') `
+            -Stacks @('SPE_E5+ENTERPRISEPACK', 'ENTERPRISEPACK+SHAREPOINTSTANDARD', 'SPB+EXCHANGEENTERPRISE', 'ENTERPRISEPACK+EXCHANGEENTERPRISE', 'SPB+EXCHANGESTANDARD') -OutputDirectory $out
+        $run = Get-Content (Join-Path $out 'run-candidate.json') -Raw | ConvertFrom-Json
+        $seatOf = { param($Shape, $Stack) @($run.seats | Where-Object { $_.shape -eq $Shape -and $_.stack -eq $Stack })[0] }
+        $dup = { param($Shape, $Stack) @((& $seatOf $Shape $Stack).recs | Where-Object { $_.tag -eq 'DUPLICATE' }) }
+        foreach ($case in @(
+            @{ Shape = 'nonGuestActiveDisE5Exchange';   Stack = 'SPE_E5+ENTERPRISEPACK';             Confidence = 'Review'; Why = 'Microsoft 365 E5 holds Exchange switched off; Office 365 E3 is the live one' }
+            @{ Shape = 'nonGuestActiveDisE3SharePoint'; Stack = 'ENTERPRISEPACK+SHAREPOINTSTANDARD'; Confidence = 'Review'; Why = 'Office 365 E3 holds SharePoint switched off; the standalone is the live one' }
+            @{ Shape = 'nonGuestActiveDisStandaloneP2'; Stack = 'SPB+EXCHANGEENTERPRISE';            Confidence = 'Review'; Why = 'every plan of Plan 2''s bundle row is off -- the hedged all-off arm' }
+            @{ Shape = 'nonGuestActiveDisStandaloneP2'; Stack = 'ENTERPRISEPACK+EXCHANGEENTERPRISE'; Confidence = 'High';   Why = 'a switched-off standalone beside a suite that provides it live' }
+        )) {
+            $control = & $dup 'nonGuestActive' $case.Stack
+            $control.Count | Should -Be 1 -Because "CONTROL: with every plan on, $($case.Stack) puts its duplicate forward"
+            $control[0].confidence | Should -Be 'High' -Because "CONTROL on $($case.Stack)"
+            $card = & $dup $case.Shape $case.Stack
+            $card.Count | Should -Be 1 -Because "$($case.Shape) on $($case.Stack)"
+            $card[0].confidence | Should -Be $case.Confidence -Because $case.Why
+            [decimal]$card[0].savings | Should -Be ([decimal]$control[0].savings) -Because "$($case.Shape) on $($case.Stack): the same money"
+        }
+        (& $dup 'nonGuestActive' 'SPB+EXCHANGESTANDARD').Count | Should -Be 1 -Because 'CONTROL: with every plan on, the standalone Plan 1 is the duplicate'
+        (& $seatOf 'nonGuestActiveDisP1Both' 'SPB+EXCHANGESTANDARD').disabledPlans | Should -BeExactly 'EXCHANGESTANDARD;EXCHANGE_S_STANDARD'
+        (& $dup 'nonGuestActiveDisP1Both' 'SPB+EXCHANGESTANDARD').Count | Should -Be 0 -Because 'both licences have Plan 1 switched off: neither provides the mailbox live'
     }
     It 'refuses a grid that switches off a plan its ServicePlans table does not list on that licence' {
         $src = [System.IO.File]::ReadAllText((Join-Path $script:toolsDir 'SeatSweep.Grid.psd1'))

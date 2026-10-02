@@ -16,9 +16,10 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 66,240 seats
-# (138 shapes x 120 stacks x 2 families x 2 PstnData states) -- 2026-10-02 (later) added a suite's own
-# Exchange or SharePoint plan and a standalone Plan 2's switched off (four shapes) and Office 365 E3
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 66,720 seats
+# (139 shapes x 120 stacks x 2 families x 2 PstnData states) -- 2026-10-02 (later) added a suite's own
+# Exchange or SharePoint plan and a standalone Plan 2's switched off (four shapes), Plan 1 switched
+# off on both Business Premium and the standalone (one shape) and Office 365 E3
 # beside a standalone Plan 1, Plan 2 and SharePoint Plan 1 and under Microsoft 365 E5 (four
 # stacks), for 070's per-licence map; 2026-10-02 also added a mailbox the Exchange sweep did not
 # return and a desktop user with a cloud archive for an on-premises mailbox (one shape each) and
@@ -237,6 +238,9 @@
         disE5Exchange    = @{ _DisabledPlans = @{ 'SPE_E5' = @('EXCHANGE_S_ENTERPRISE') } }
         disE3SharePoint  = @{ _DisabledPlans = @{ 'ENTERPRISEPACK' = @('SHAREPOINTENTERPRISE') } }
         disStandaloneP2  = @{ _DisabledPlans = @{ 'EXCHANGEENTERPRISE' = @('EXCHANGE_S_ENTERPRISE') } }
+        # Both holders of Exchange Online (Plan 1) with it switched off (review, PR #326): neither
+        # provides the mailbox live, so 070 puts neither forward -- as the flat set read it.
+        disP1Both        = @{ _DisabledPlans = @{ 'SPB' = @('EXCHANGE_S_STANDARD'); 'EXCHANGESTANDARD' = @('EXCHANGE_S_STANDARD') } }
     }
 
     # -- shapes: an ordered list of traits each (the worker sorts shape names for a stable seat
@@ -393,6 +397,7 @@
         nonGuestActiveDisE5Exchange    = @('active', 'disE5Exchange')
         nonGuestActiveDisE3SharePoint  = @('active', 'disE3SharePoint')
         nonGuestActiveDisStandaloneP2  = @('active', 'disStandaloneP2')
+        nonGuestActiveDisP1Both        = @('active', 'disP1Both')
         disabledHold                   = @('disabled', 'hold')
         disabledHoldDisBpArchive       = @('disabled', 'hold', 'disBpArchive')
         disabledHoldDisAddonArchive    = @('disabled', 'hold', 'disAddonArchive')

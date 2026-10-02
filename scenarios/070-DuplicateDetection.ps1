@@ -56,11 +56,14 @@
         # a suite whose own plan is off covers a live standalone of it only once that plan is back on
         # -- the held path below, at Review (the flat set put that live standalone, the mailbox's
         # only plan, forward at High). A caller without the map gets the flat set for every
-        # licence, as before.
+        # licence, as before -- and so does a user the map has no entry for: the inventory builds
+        # both maps from the same assignments, so that user has nothing switched off in the flat set
+        # either, and a caller whose flat set says otherwise is read through it, never as a user
+        # with nothing switched off (cubic, PR #326).
         $offByLicense070 = $null
-        if ($tenant.ContainsKey('UserLicenseOffTokensMap') -and $null -ne $tenant.UserLicenseOffTokensMap) {
-            $offByLicense070 = @{}
-            if ($tenant.UserLicenseOffTokensMap.ContainsKey($ctx.UPN)) { $offByLicense070 = $tenant.UserLicenseOffTokensMap[$ctx.UPN] }
+        if ($tenant.ContainsKey('UserLicenseOffTokensMap') -and $null -ne $tenant.UserLicenseOffTokensMap -and
+            $tenant.UserLicenseOffTokensMap.ContainsKey($ctx.UPN)) {
+            $offByLicense070 = $tenant.UserLicenseOffTokensMap[$ctx.UPN]
         }
         $offOf070 = @{}
         foreach ($held070 in @($ctx.SkuList)) {
@@ -150,7 +153,18 @@
             if ($Names.Count -eq 1) { return "$($Names[0]) plan is" }
             return (($Names[0..($Names.Count - 2)] -join ', ') + " and $($Names[-1]) plans are")
         }
+        # The plan to switch back on when the P2 above was put forward on the held path, for the
+        # Governance sentence below ($null when it was covered live).
+        $p2HeldPlans070 = $null
 
+        # Two phases with the per-licence map (review of PR #326): every provider's LIVE coverage
+        # first, so a licence that provides the service live claims it -- at High, the removal safe
+        # as the plans stand -- before a bigger suite that holds it switched off can; then the HELD
+        # path, for what no live provider claimed. A live claim is decided by the same row in both
+        # phases, so the held phase finds none the live phase left. Read through the flat set there
+        # is one phase, as before. (The provider loop's body keeps its indentation inside the phases.)
+        $phases070 = if ($null -ne $offByLicense070) { @('live', 'held') } else { @('live') }
+        foreach ($phase070 in $phases070) {
         foreach ($sku in $suiteCandidates) {
             # A SKU already marked redundant cannot justify another removal.
             if ($alreadyFlagged.Contains($sku)) { continue }
@@ -166,10 +180,11 @@
             if ($enabledComponents.Count -eq 0 -and $null -eq $offByLicense070) { continue }
             $parentComponents = [System.Collections.Generic.HashSet[string]]::new(
                 [string[]]$enabledComponents, [StringComparer]::OrdinalIgnoreCase)
-            # What this licence holds with its plan switched off (per-licence map only; the flat
-            # set cannot say which licence has it off).
+            # What this licence holds with its plan switched off. A coverage that needs it waits for
+            # the held phase, which runs with the per-licence map only: the flat set cannot say which
+            # licence has it off.
             $parentHeldOff070 = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-            if ($null -ne $offByLicense070 -and $parentOff070) {
+            if ($parentOff070) {
                 foreach ($heldToken070 in @($suiteIncludes[$sku])) { if ($parentOff070.Contains($heldToken070)) { [void]$parentHeldOff070.Add($heldToken070) } }
             }
 
@@ -193,18 +208,22 @@
                     continue
                 }
                 # The suite holds it with its plan switched off, and the standalone provides it
-                # live: put forward at Review, the suite's plan to be switched back on first. A
-                # standalone with that plan switched off too provides nothing live either -- it is
-                # left as it was.
+                # live: put forward at Review, the suite's plan to be switched back on first -- in
+                # the held phase only, once no live provider has claimed it. A standalone with that
+                # plan switched off too provides nothing live either and gets no card here. Read
+                # through the flat set, such a seat could be booked at High for a reason that is not
+                # true -- the archiving add-on switched off beside Office 365 E3 with E3's Exchange
+                # plan off, "included in Office 365 E3" -- and the per-licence reading books it no
+                # more (review of PR #326; recorded for the owner).
                 $standaloneOff070 = $offOf070[$otherSku]
                 $heldMatch070 = @(@($otherSku, $canonical, $canonical2) | Where-Object { $null -ne $_ -and $parentHeldOff070.Contains($_) }) | Select-Object -First 1
-                if ($null -ne $heldMatch070 -and -not ($standaloneOff070 -and $standaloneOff070.Contains($heldMatch070))) {
+                if ($phase070 -eq 'held' -and $null -ne $heldMatch070 -and -not ($standaloneOff070 -and $standaloneOff070.Contains($heldMatch070))) {
                     $plans070 = & $switchOnPlanNames070 @($heldMatch070) $parentOff070
                     $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (included in $(Resolve-SkuFriendlyName $sku), whose $(& $planPhrase070 $plans070) switched off for this user)")
                     [void]$alreadyFlagged.Add($otherSku)
                     $switchOnSkus070.Add($otherSku)
                     foreach ($n in $plans070) { if (-not $switchOnPlans070.Contains($n)) { $switchOnPlans070.Add($n) } }
-                    if ($otherSku -eq 'AAD_PREMIUM_P2') { $p2CoveredBy070 = $sku }
+                    if ($otherSku -eq 'AAD_PREMIUM_P2') { $p2CoveredBy070 = $sku; $p2HeldPlans070 = $plans070 }
                     continue
                 }
 
@@ -299,6 +318,9 @@
                         if ($allCovered -and $isPlan2Child070 -and $null -eq $plan2QuotaGB070) {
                             if ($null -ne $plan2HeldMailbox070) { $heldNeeded070.Add($plan2HeldMailbox070) } else { $allCovered = $false }
                         }
+                        # What needs a plan switched back on waits for the held phase, after every
+                        # live provider has had its turn.
+                        if ($heldNeeded070.Count -gt 0 -and $phase070 -eq 'live') { $allCovered = $false }
                         if ($allCovered) {
                             if ($heldNeeded070.Count -gt 0) {
                                 $plans070 = & $switchOnPlanNames070 $heldNeeded070.ToArray() $parentOff070
@@ -326,6 +348,7 @@
                     }
                 }
             }
+        }
         }
 
         if ($duplicateHits.Count -eq 0) { return $null }
@@ -365,8 +388,15 @@
         # redundant too, "does not affect it" would contradict this card's own hit list.
         $govPrereqNote070 = ''
         $govHeld070 = @($ctx.SkuList | Where-Object { $_ -in @('ENTRA_ID_GOVERNANCE', 'Microsoft_Entra_ID_Governance', 'ENTRA_ID_GOVERNANCE_P2', 'Microsoft_Entra_ID_Governance_P2') }) | Select-Object -First 1
+        # Put forward on the held path, the suite's P2 is switched off: until it is back on, removing
+        # the standalone P2 does take Governance's prerequisite, so the sentence says "once" (review
+        # of PR #326).
         if ($alreadyFlagged.Contains('AAD_PREMIUM_P2') -and $null -ne $govHeld070 -and -not $alreadyFlagged.Contains($govHeld070)) {
-            $govPrereqNote070 = " The $(Resolve-SkuFriendlyName $govHeld070) license on this account keeps its Entra ID P1/P2 prerequisite through the Entra ID P2 that $(Resolve-SkuFriendlyName $p2CoveredBy070) already bundles, so removing the standalone P2 does not affect it."
+            $govPrereqNote070 = if ($null -ne $p2HeldPlans070) {
+                " Once $(Resolve-SkuFriendlyName $p2CoveredBy070)'s $(& $planPhrase070 $p2HeldPlans070) back on, the $(Resolve-SkuFriendlyName $govHeld070) license on this account keeps its Entra ID P1/P2 prerequisite through that plan, so removing the standalone P2 does not affect it."
+            } else {
+                " The $(Resolve-SkuFriendlyName $govHeld070) license on this account keeps its Entra ID P1/P2 prerequisite through the Entra ID P2 that $(Resolve-SkuFriendlyName $p2CoveredBy070) already bundles, so removing the standalone P2 does not affect it."
+            }
         }
 
         # The held path's one sentence, right after the hits that name the plan: switch it back on
