@@ -16,10 +16,12 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 74,304 seats
-# (144 shapes x 129 stacks x 2 families x 2 PstnData states) -- 2026-10-03 added the frontline
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 75,336 seats
+# (146 shapes x 129 stacks x 2 families x 2 PstnData states) -- 2026-10-03 added the frontline
 # compliance add-ons that carry Exchange Online Archiving (nine stacks) and their archive plan
-# switched off (one trait, five shapes); 2026-10-02 (later) added a suite's own
+# switched off (one trait, five shapes), and the archive switched off on both Office 365 E3 and the
+# archive add-on, and the mailbox on both Business Premium and a standalone Plan 2 (one shape each);
+# 2026-10-02 (later) added a suite's own
 # Exchange or SharePoint plan and a standalone Plan 2's switched off (four shapes), Plan 1 switched
 # off on both Business Premium and the standalone (one shape) and Office 365 E3
 # beside a standalone Plan 1, Plan 2 and SharePoint Plan 1 and under Microsoft 365 E5 (four
@@ -245,9 +247,15 @@
         disE5Exchange    = @{ _DisabledPlans = @{ 'SPE_E5' = @('EXCHANGE_S_ENTERPRISE') } }
         disE3SharePoint  = @{ _DisabledPlans = @{ 'ENTERPRISEPACK' = @('SHAREPOINTENTERPRISE') } }
         disStandaloneP2  = @{ _DisabledPlans = @{ 'EXCHANGEENTERPRISE' = @('EXCHANGE_S_ENTERPRISE') } }
-        # Both holders of Exchange Online (Plan 1) with it switched off (review, PR #326): neither
-        # provides the mailbox live, so 070 puts neither forward -- as the flat set read it.
+        # Both holders of Exchange Online (Plan 1) with it switched off (review, PR #326), both holders
+        # of the archive -- Office 365 E3's Exchange plan, which carries its archive, and the archive
+        # add-on's own -- and both mailboxes beside a standalone Plan 2 -- Business Premium's and Plan
+        # 2's own (2026-10-03). On a stack holding both licences neither provides the service, and 070
+        # puts the standalone forward at Review, hedged (owner decision 2026-10-03); on a stack holding
+        # one of them the seat reads as that licence's single-plan shape.
         disP1Both        = @{ _DisabledPlans = @{ 'SPB' = @('EXCHANGE_S_STANDARD'); 'EXCHANGESTANDARD' = @('EXCHANGE_S_STANDARD') } }
+        disArchiveBoth   = @{ _DisabledPlans = @{ 'ENTERPRISEPACK' = @('EXCHANGE_S_ENTERPRISE'); 'EXCHANGEARCHIVE_ADDON' = @('EXCHANGE_S_ARCHIVE_ADDON') } }
+        disP2Both        = @{ _DisabledPlans = @{ 'SPB' = @('EXCHANGE_S_STANDARD'); 'EXCHANGEENTERPRISE' = @('EXCHANGE_S_ENTERPRISE') } }
     }
 
     # -- shapes: an ordered list of traits each (the worker sorts shape names for a stable seat
@@ -405,6 +413,8 @@
         nonGuestActiveDisE3SharePoint  = @('active', 'disE3SharePoint')
         nonGuestActiveDisStandaloneP2  = @('active', 'disStandaloneP2')
         nonGuestActiveDisP1Both        = @('active', 'disP1Both')
+        nonGuestActiveDisArchiveBoth   = @('active', 'disArchiveBoth')
+        nonGuestActiveDisP2Both        = @('active', 'disP2Both')
         disabledHold                   = @('disabled', 'hold')
         disabledHoldDisBpArchive       = @('disabled', 'hold', 'disBpArchive')
         disabledHoldDisAddonArchive    = @('disabled', 'hold', 'disAddonArchive')

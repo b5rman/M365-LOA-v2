@@ -408,7 +408,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 74,304 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 75,336 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
@@ -492,6 +492,11 @@ Current: **v0.9.229** -- latest change below; the full history (234 entries) is 
 [CHANGELOG.md](CHANGELOG.md).
 
 ### Unreleased
+
+- A licence whose plan is switched off on it and on the licence that includes or covers it is now
+  put forward at Review, hedged as likely redundant -- it provides nothing, and the other licence
+  provides the service once its plan is back on. Gated on 8,398 tests across 52 files (0 failed, 2
+  skipped) on PowerShell 7.6.4.
 
 - The duplicate check reads which licence has a plan switched off. A suite whose own Exchange,
   archive or SharePoint plan is off no longer puts a live standalone of it forward at High: the
