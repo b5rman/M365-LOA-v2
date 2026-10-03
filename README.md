@@ -493,10 +493,10 @@ Current: **v0.9.229** -- latest change below; the full history (234 entries) is 
 
 ### Unreleased
 
-- A licence whose plan is switched off on it and on the licence that includes it is now put
-  forward at Review, hedged as likely redundant -- it provides nothing, and the other licence
-  provides the service once its plan is back on. Gated on 8,398 tests across 52 files (0 failed,
-  2 skipped) on PowerShell 7.6.4.
+- A licence whose plan is switched off on it and on the licence that includes or covers it is now
+  put forward at Review, hedged as likely redundant -- it provides nothing, and the other licence
+  provides the service once its plan is back on. Gated on 8,398 tests across 52 files (0 failed, 2
+  skipped) on PowerShell 7.6.4.
 
 - The duplicate check reads which licence has a plan switched off. A suite whose own Exchange,
   archive or SharePoint plan is off no longer puts a live standalone of it forward at High: the
