@@ -408,7 +408,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 93,024 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 93,636 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
@@ -492,6 +492,13 @@ Current: **v0.9.229** -- latest change below; the full history (234 entries) is 
 [CHANGELOG.md](CHANGELOG.md).
 
 ### Unreleased
+
+- A held Microsoft 365 F5 Compliance, F5 Security + Compliance or Security and Compliance for
+  Firstline Workers add-on now counts as the archive an Exchange Online (Plan 1) mailbox keeps --
+  each includes Exchange Online Archiving -- so the Kiosk downgrade books its saving instead of
+  pricing a second archiving add-on, and says to switch the add-on's archive plan back on where it
+  is off. Beside Plan 1 the archive-storage warning reads against the 100 GB expanded allocation.
+  Gated on 8,535 tests across 55 files (0 failed, 2 skipped) on PowerShell 7.6.4.
 
 - Four licence bundles now match the service plans Microsoft publishes for them. Teams Rooms Pro,
   Premium and Standard include no Exchange Online plan, so a room that needs Exchange rights keeps
