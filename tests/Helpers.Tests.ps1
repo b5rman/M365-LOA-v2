@@ -6624,6 +6624,180 @@ Describe 'Test-ComplianceTokenSurvives (does another held licence still supply t
     }
 }
 
+Describe 'Get-SkuTokenSupply (one licence''s supply, counting an add-on only beside its base)' {
+    # 2026-10-03 (owner ruling). 160-RoomEquipment's per-licence supply oracle was
+    # Test-ComplianceTokenSurvives over a one-element list, which can never see the Exchange
+    # Online Archiving add-on: it has no suiteIncludes row and its partnumber is not the
+    # EXCHANGE_ARCHIVE token. Microsoft sells it as an add-on for Exchange Online Plan 1 / Kiosk
+    # (and the suites carrying them) and it adds litigation hold and auto-expanding archiving, so
+    # it supplies EXCHANGE_ARCHIVE only beside a live Plan 1 or Kiosk plan. Every other licence
+    # must read exactly as Test-ComplianceTokenSurvives reads it.
+    BeforeAll {
+        Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
+        $script:stsSkuData = & (Get-Module Helpers) { $script:SkuData }
+        $script:stsSupply = {
+            param([string]$Sku, [string]$Token, [string[]]$With = @(), $Disabled = $null, $Data = $script:stsSkuData)
+            Get-SkuTokenSupply -Sku $Sku -Token $Token -WithSkus $With -SkuData $Data -DisabledPlans $Disabled
+        }
+    }
+
+    It 'NON-VACUITY: the catalogue facts the rule reads (and the gap it closes)' {
+        $script:stsSkuData.SkuCoverageAliases['EXCHANGEARCHIVE_ADDON'] | Should -Be 'EXCHANGE_ARCHIVE'
+        $script:stsSkuData.SuiteIncludes.ContainsKey('EXCHANGEARCHIVE_ADDON') | Should -BeFalse -Because 'the add-on has no row -- which is why the per-licence read never counted it'
+        $script:stsSkuData.SkuCoverageAliases.ContainsKey('EXCHANGEARCHIVE') | Should -BeFalse -Because 'the Exchange Server archive must never read as the add-on'
+        $script:stsSkuData.SuiteIncludes['MEETING_ROOM'] | Should -Contain 'EXCHANGESTANDARD'
+        $script:stsSkuData.SuiteIncludes['STANDARDPACK'] | Should -Contain 'EXCHANGESTANDARD'
+        $script:stsSkuData.SuiteIncludes['SPE_F1'] | Should -Contain 'EXCHANGEDESKLESS'
+        $script:stsSkuData.SuiteIncludes['M365_F1'] | Should -Not -Contain 'EXCHANGESTANDARD'
+        $script:stsSkuData.SuiteIncludes['M365_F1'] | Should -Not -Contain 'EXCHANGEDESKLESS'
+        Test-ComplianceTokenSurvives -SkuList @('EXCHANGEARCHIVE_ADDON') -RemovedSku '' -Token 'EXCHANGE_ARCHIVE' -SkuData $script:stsSkuData |
+            Should -BeFalse -Because 'the gap: the old per-licence read says the add-on supplies nothing'
+    }
+
+    It 'the add-on supplies EXCHANGE_ARCHIVE beside a standalone Plan 1, and names it as the base' {
+        $r = & $script:stsSupply 'EXCHANGEARCHIVE_ADDON' 'EXCHANGE_ARCHIVE' @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')
+        $r.Supplies | Should -BeTrue
+        @($r.BaseSkus) | Should -Be @('EXCHANGESTANDARD')
+    }
+
+    It 'a Kiosk plan is a base too -- standalone or inside F3 (owner ruling: Plan 1 and Kiosk)' {
+        (& $script:stsSupply 'EXCHANGEARCHIVE_ADDON' 'EXCHANGE_ARCHIVE' @('EXCHANGEDESKLESS')).Supplies | Should -BeTrue
+        $f3 = & $script:stsSupply 'EXCHANGEARCHIVE_ADDON' 'EXCHANGE_ARCHIVE' @('SPE_F1')
+        $f3.Supplies | Should -BeTrue
+        @($f3.BaseSkus) | Should -Be @('SPE_F1')
+    }
+
+    It 'a suite carrying Plan 1 in its row is a base -- Office 365 E1, Teams Rooms Standard -- and every base present is named, in order' {
+        (& $script:stsSupply 'EXCHANGEARCHIVE_ADDON' 'EXCHANGE_ARCHIVE' @('STANDARDPACK')).Supplies | Should -BeTrue
+        $r = & $script:stsSupply 'EXCHANGEARCHIVE_ADDON' 'EXCHANGE_ARCHIVE' @('MEETING_ROOM', 'VISIOCLIENT', 'EXCHANGESTANDARD')
+        $r.Supplies | Should -BeTrue
+        @($r.BaseSkus) | Should -Be @('MEETING_ROOM', 'EXCHANGESTANDARD')
+    }
+
+    It 'WITHOUT a base the add-on supplies nothing -- alone, beside a licence with no Exchange plan, or beside itself' {
+        $alone = & $script:stsSupply 'EXCHANGEARCHIVE_ADDON' 'EXCHANGE_ARCHIVE' @()
+        $alone.Supplies | Should -BeFalse
+        @($alone.BaseSkus).Count | Should -Be 0
+        (& $script:stsSupply 'EXCHANGEARCHIVE_ADDON' 'EXCHANGE_ARCHIVE' @('M365_F1', 'VISIOCLIENT')).Supplies | Should -BeFalse
+        (& $script:stsSupply 'EXCHANGEARCHIVE_ADDON' 'EXCHANGE_ARCHIVE' @('EXCHANGEARCHIVE_ADDON', 'EXCHANGEARCHIVE_ADDON')).Supplies |
+            Should -BeFalse -Because 'a second seat of the add-on carries no Exchange plan'
+    }
+
+    It 'a licence is never its own base -- even on a catalogue that gave the add-on a Plan 1 token of its own' {
+        $si = @{}
+        foreach ($k in $script:stsSkuData.SuiteIncludes.Keys) { $si[$k] = $script:stsSkuData.SuiteIncludes[$k] }
+        $si['EXCHANGEARCHIVE_ADDON'] = @('EXCHANGE_ARCHIVE', 'EXCHANGESTANDARD')
+        $clone = @{}
+        foreach ($k in $script:stsSkuData.Keys) { $clone[$k] = $script:stsSkuData[$k] }
+        $clone['SuiteIncludes'] = $si
+        # Non-vacuity: on that catalogue the add-on reads as supplying the base token itself.
+        Test-ComplianceTokenSurvives -SkuList @('EXCHANGEARCHIVE_ADDON') -RemovedSku '' -Token 'EXCHANGESTANDARD' -SkuData $clone | Should -BeTrue
+        (& $script:stsSupply 'EXCHANGEARCHIVE_ADDON' 'EXCHANGE_ARCHIVE' @('EXCHANGEARCHIVE_ADDON') $null $clone).Supplies | Should -BeFalse
+        (& $script:stsSupply 'EXCHANGEARCHIVE_ADDON' 'EXCHANGE_ARCHIVE' @("EXCHANGEARCHIVE_ADDON$([char]0x200B)") $null $clone).Supplies |
+            Should -BeFalse -Because 'a zero-width-polluted spelling of the same licence is the same licence'
+    }
+
+    It 'the add-on supplies the archive only -- never the Plan 2 tokens, base or no base' {
+        (& $script:stsSupply 'EXCHANGEARCHIVE_ADDON' 'EXCHANGEENTERPRISE' @('EXCHANGESTANDARD')).Supplies | Should -BeFalse
+        (& $script:stsSupply 'EXCHANGEARCHIVE_ADDON' 'EXCHANGE_S_ENTERPRISE' @('EXCHANGESTANDARD')).Supplies | Should -BeFalse
+    }
+
+    It 'switched-off plans: the add-on''s own archive off, or its base''s plan off, means no supply; an unrelated plan off changes nothing' {
+        (& $script:stsSupply 'EXCHANGEARCHIVE_ADDON' 'EXCHANGE_ARCHIVE' @('EXCHANGESTANDARD') @('EXCHANGE_ARCHIVE')).Supplies | Should -BeFalse
+        (& $script:stsSupply 'EXCHANGEARCHIVE_ADDON' 'EXCHANGE_ARCHIVE' @('EXCHANGESTANDARD') @('EXCHANGESTANDARD')).Supplies | Should -BeFalse
+        (& $script:stsSupply 'EXCHANGEARCHIVE_ADDON' 'EXCHANGE_ARCHIVE' @('EXCHANGEDESKLESS') @('EXCHANGEDESKLESS')).Supplies | Should -BeFalse
+        (& $script:stsSupply 'EXCHANGEARCHIVE_ADDON' 'EXCHANGE_ARCHIVE' @('EXCHANGESTANDARD') @('INTUNE_A')).Supplies | Should -BeTrue
+        # A HashSet, as UserDisabledPlansMap carries it.
+        $set = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        [void]$set.Add('EXCHANGE_S_ARCHIVE_ADDON'); [void]$set.Add('EXCHANGE_ARCHIVE')
+        (& $script:stsSupply 'EXCHANGEARCHIVE_ADDON' 'EXCHANGE_ARCHIVE' @('EXCHANGESTANDARD') $set).Supplies | Should -BeFalse
+    }
+
+    It 'the base requirement holds even if the catalogue later gives the add-on a row of its own (the add-on leg runs first)' {
+        $si = @{}
+        foreach ($k in $script:stsSkuData.SuiteIncludes.Keys) { $si[$k] = $script:stsSkuData.SuiteIncludes[$k] }
+        $si['EXCHANGEARCHIVE_ADDON'] = @('EXCHANGE_ARCHIVE')
+        $clone = @{}
+        foreach ($k in $script:stsSkuData.Keys) { $clone[$k] = $script:stsSkuData[$k] }
+        $clone['SuiteIncludes'] = $si
+        # Non-vacuity: with that row the old read WOULD count the add-on alone.
+        Test-ComplianceTokenSurvives -SkuList @('EXCHANGEARCHIVE_ADDON') -RemovedSku '' -Token 'EXCHANGE_ARCHIVE' -SkuData $clone | Should -BeTrue
+        (& $script:stsSupply 'EXCHANGEARCHIVE_ADDON' 'EXCHANGE_ARCHIVE' @() $null $clone).Supplies | Should -BeFalse
+        (& $script:stsSupply 'EXCHANGEARCHIVE_ADDON' 'EXCHANGE_ARCHIVE' @('EXCHANGESTANDARD') $null $clone).Supplies | Should -BeTrue
+    }
+
+    It 'the add-on is read from the catalogue''s coverage alias: without it the add-on is no supplier (fail closed); the Exchange Server archive never is' {
+        $clone = @{}
+        foreach ($k in $script:stsSkuData.Keys) { $clone[$k] = $script:stsSkuData[$k] }
+        $aliases = @{}
+        foreach ($k in $script:stsSkuData.SkuCoverageAliases.Keys) { if ($k -ne 'EXCHANGEARCHIVE_ADDON') { $aliases[$k] = $script:stsSkuData.SkuCoverageAliases[$k] } }
+        $clone['SkuCoverageAliases'] = $aliases
+        (& $script:stsSupply 'EXCHANGEARCHIVE_ADDON' 'EXCHANGE_ARCHIVE' @('EXCHANGESTANDARD') $null $clone).Supplies | Should -BeFalse
+        $noAliases = @{}
+        foreach ($k in $script:stsSkuData.Keys) { if ($k -ne 'SkuCoverageAliases') { $noAliases[$k] = $script:stsSkuData[$k] } }
+        (& $script:stsSupply 'EXCHANGEARCHIVE_ADDON' 'EXCHANGE_ARCHIVE' @('EXCHANGESTANDARD') $null $noAliases).Supplies | Should -BeFalse
+        (& $script:stsSupply 'EXCHANGEARCHIVE' 'EXCHANGE_ARCHIVE' @('EXCHANGESTANDARD')).Supplies | Should -BeFalse
+    }
+
+    It 'PARITY: every catalogue licence but the add-on reads exactly as Test-ComplianceTokenSurvives reads it, with or without partners' {
+        $tokens = @('EXCHANGE_ARCHIVE', 'EXCHANGEENTERPRISE', 'EXCHANGE_S_ENTERPRISE', 'AAD_PREMIUM', 'ATP_ENTERPRISE', 'EXCHANGESTANDARD')
+        $skus = @(@($script:stsSkuData.FriendlyNames.Keys) + @($script:stsSkuData.SuiteIncludes.Keys) | Sort-Object -Unique)
+        $skus.Count | Should -BeGreaterThan 500 -Because 'non-vacuity: the sweep covers the whole catalogue'
+        $mismatch = [System.Collections.Generic.List[string]]::new()
+        $checked = 0
+        foreach ($s in $skus) {
+            if ($s -eq 'EXCHANGEARCHIVE_ADDON') { continue }
+            foreach ($t in $tokens) {
+                $old = Test-ComplianceTokenSurvives -SkuList @($s) -RemovedSku '' -Token $t -SkuData $script:stsSkuData
+                $bare = & $script:stsSupply $s $t @()
+                $paired = & $script:stsSupply $s $t @('EXCHANGESTANDARD', 'EXCHANGEDESKLESS')
+                if ($bare.Supplies -ne $old -or $paired.Supplies -ne $old -or @($bare.BaseSkus).Count -ne 0 -or @($paired.BaseSkus).Count -ne 0) { $mismatch.Add("$s/$t") }
+                $checked++
+            }
+        }
+        $checked | Should -BeGreaterThan 3000
+        @($mismatch) | Should -BeNullOrEmpty
+    }
+
+    It 'the switched-on and switched-off reads name the same add-on: Get-SwitchedOffArchiveLicenses names a rowless licence exactly when this helper counts it only beside a base' {
+        # 160 keeps a switched-off licence back only when this helper says it supplies the hold
+        # with its plans back on, and finds the switched-off licences through
+        # Get-SwitchedOffArchiveLicenses. The two must agree on WHICH licence is the add-on, or
+        # the switched-off card would drift from the switched-on one. "Only beside a base":
+        # a rowless name that supplies the token on its own through the unchanged read (the
+        # token spelled as a partnumber, a spelling whose canonical row carries it) is not the
+        # add-on and is not what this guard is about.
+        $rowless = @($script:stsSkuData.FriendlyNames.Keys | Where-Object { -not $script:stsSkuData.SuiteIncludes.ContainsKey($_) } | Sort-Object)
+        $rowless.Count | Should -BeGreaterThan 100 -Because 'non-vacuity'
+        $disagree = [System.Collections.Generic.List[string]]::new()
+        $named = 0
+        foreach ($s in $rowless) {
+            $ctx = [PSCustomObject]@{ UPN = 'sts@contoso.com'; SkuList = @($s) }
+            $tenant = @{ UserDisabledPlansMap = @{ 'sts@contoso.com' = @('EXCHANGE_ARCHIVE') }; SkuData = $script:stsSkuData }
+            $off = @(Get-SwitchedOffArchiveLicenses -Ctx $ctx -Tenant $tenant -SkuData $script:stsSkuData) -contains $s
+            $onlyBesideBase = (& $script:stsSupply $s 'EXCHANGE_ARCHIVE' @('EXCHANGESTANDARD')).Supplies -and
+                              -not (& $script:stsSupply $s 'EXCHANGE_ARCHIVE' @()).Supplies
+            if ($off) { $named++ }
+            if ($off -ne $onlyBesideBase) { $disagree.Add($s) }
+        }
+        $named | Should -Be 1 -Because 'exactly one rowless licence -- the add-on -- carries the archive'
+        @($disagree) | Should -BeNullOrEmpty
+    }
+
+    It 'blank and null input reads no supply and MUST NOT THROW (ScenarioEngine swallows Evaluate exceptions)' {
+        { Get-SkuTokenSupply -Sku $null -Token 'EXCHANGE_ARCHIVE' -WithSkus $null -SkuData $null -DisabledPlans $null } | Should -Not -Throw
+        { Get-SkuTokenSupply -Sku 'EXCHANGEARCHIVE_ADDON' -Token $null -WithSkus @('', $null) -SkuData $script:stsSkuData } | Should -Not -Throw
+        { Get-SkuTokenSupply -Sku 'EXCHANGEARCHIVE_ADDON' -Token 'EXCHANGE_ARCHIVE' -WithSkus @('', $null, 'EXCHANGESTANDARD') -SkuData $script:stsSkuData -DisabledPlans @($null) } | Should -Not -Throw
+        (Get-SkuTokenSupply -Sku '' -Token 'EXCHANGE_ARCHIVE' -WithSkus @('EXCHANGESTANDARD') -SkuData $script:stsSkuData).Supplies | Should -BeFalse
+        (Get-SkuTokenSupply -Sku 'EXCHANGEARCHIVE_ADDON' -Token 'EXCHANGE_ARCHIVE' -WithSkus @('', $null, 'EXCHANGESTANDARD') -SkuData $script:stsSkuData).Supplies | Should -BeTrue
+        (Get-SkuTokenSupply -Sku 'EXCHANGEARCHIVE_ADDON' -Token 'EXCHANGE_ARCHIVE' -WithSkus @('EXCHANGESTANDARD') -SkuData $null).Supplies | Should -BeFalse
+    }
+
+    It 'Is exported from the module (160 calls it)' {
+        (Get-Command -Module Helpers -Name 'Get-SkuTokenSupply' -ErrorAction SilentlyContinue) | Should -Not -BeNullOrEmpty
+    }
+}
+
 Describe 'Console progress policy -- the Graph SDK must not pin a banner to the console' {
     # The Graph SDK emits a Write-Progress record per request (activity
     # WriteRequestProgressActivity, "Graph Request completed. (Number of bytes processed: N)")

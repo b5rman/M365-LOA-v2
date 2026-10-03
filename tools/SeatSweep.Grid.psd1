@@ -16,8 +16,11 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 72,576 seats
-# (144 shapes x 126 stacks x 2 families x 2 PstnData states) -- 2026-10-03 (the opposite-
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 74,752 seats
+# (146 shapes x 128 stacks x 2 families x 2 PstnData states) -- 2026-10-03 (the archiving add-on
+# beside its base) added a room with an auto-expanding archive and sign-in blocked, with its
+# switched-off twin, and the add-on on Exchange Online Kiosk and on Teams Rooms Standard;
+# 2026-10-03 (the opposite-
 # Exchange-routes rounds 2-3) added a member legacy-protocol mailbox with an external forward and
 # Microsoft 365 E3 beside four standalone Defender add-ons; 2026-10-03 also added the archive
 # switched off on both Office 365 E3 and the archive add-on, and the mailbox on both Business
@@ -435,6 +438,12 @@
         roomHold                       = @('room', 'hold')
         roomHoldDisBpArchive           = @('room', 'hold', 'disBpArchive')
         roomHoldDisAddonArchive        = @('room', 'hold', 'disAddonArchive')
+        # 2026-10-03: a room with an auto-expanding archive and no hold, sign-in blocked -- the
+        # closed-negative arm that BOOKS -- beside its switched-off twin. With no such shape no
+        # seat showed 160 booking the archiving add-on and the Exchange Online plan it sits on
+        # for removal while they licensed the archive.
+        roomAutoExpDisabled                = @('room', 'autoExp', 'disabled')
+        roomAutoExpDisabledDisAddonArchive = @('room', 'autoExp', 'disabled', 'disAddonArchive')
         nonGuestArchiveWarningNativeDisBpArchive      = @('exchangeRows', 'emailOnly', 'archiveWarningNative', 'disBpArchive')
         nonGuestArchiveWarningNativeDisAddonArchive   = @('exchangeRows', 'emailOnly', 'archiveWarningNative', 'disAddonArchive')
         nonGuestArchiveWarningExpandedDisBpArchive    = @('exchangeRows', 'emailOnly', 'archiveWarningExpanded', 'disBpArchive')
@@ -632,7 +641,13 @@
         # 2026-10-03 (round 3): Microsoft 365 E3 beside four standalone Defender add-ons, the
         # stack 140's Defender consolidation arm prices -- the grid's only atomic Defender stacks
         # sat on Office 365 E3 or E5, where that arm never booked beside 130.
-        @('SPE_E3', 'MDATP_XPLAT', 'THREAT_INTELLIGENCE', 'ATA', 'ADALLOM_STANDALONE')
+        @('SPE_E3', 'MDATP_XPLAT', 'THREAT_INTELLIGENCE', 'ATA', 'ADALLOM_STANDALONE'),
+        # 2026-10-03: the archiving add-on on the two other bases it is sold for that no stack held
+        # -- Exchange Online Kiosk, and Teams Rooms Standard, whose row carries Exchange Online
+        # (Plan 1) and which 160 keeps as a room licence (its mixed card booked the add-on under a
+        # hold before).
+        @('EXCHANGEDESKLESS', 'EXCHANGEARCHIVE_ADDON'),
+        @('MEETING_ROOM', 'EXCHANGEARCHIVE_ADDON')
     )
 
     # -- the service plans each licence carries, for the _DisabledPlans traits (2026-10-01) --

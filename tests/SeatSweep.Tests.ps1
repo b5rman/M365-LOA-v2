@@ -427,10 +427,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 144
-        $script:grid.Stacks.Count | Should -Be 126
+        $script:grid.Shapes.Count | Should -Be 146
+        $script:grid.Stacks.Count | Should -Be 128
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 72576
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 74752
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -681,7 +681,9 @@ Describe 'SeatSweep.Grid.psd1 -- a switched-off service plan is stated on a lice
         $byTraits = @{}
         foreach ($s in $script:dpGrid.Shapes.Keys) { $byTraits[(@($script:dpGrid.Shapes[$s]) -join ',')] = $s }
         $withPlanOff = @($script:dpGrid.Shapes.Keys | Where-Object { @(@($script:dpGrid.Shapes[$_]) | Where-Object { $_ -in $script:dpTraits }).Count -gt 0 })
-        $withPlanOff.Count | Should -Be 27
+        # 28 since 2026-10-03: roomAutoExpDisabledDisAddonArchive, the switched-off twin of the room
+        # with an auto-expanding archive and sign-in blocked.
+        $withPlanOff.Count | Should -Be 28
         foreach ($s in $withPlanOff) {
             @(@($script:dpGrid.Shapes[$s]) | Where-Object { $_ -in $script:dpTraits }).Count | Should -Be 1 -Because "$s switches one plan off"
             $twin = @(@($script:dpGrid.Shapes[$s]) | Where-Object { $_ -notin $script:dpTraits }) -join ','

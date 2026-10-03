@@ -59,7 +59,7 @@ BeforeAll {
     }
 
     function script:Invoke-SoSeat {
-        param([string[]]$Skus, [hashtable]$Off = @{}, [hashtable]$Traits = @{})
+        param([string[]]$Skus, [hashtable]$Off = @{}, [hashtable]$Traits = @{}, [object[]]$Scenarios = $script:soScenarios)
         $set = Get-SoDisabledSet -Skus $Skus -Off $Off
         $byLicense = Get-SoDisabledSet -Skus $Skus -Off $Off -PerLicense
         $ctx = [UserContext]::new()
@@ -98,7 +98,7 @@ BeforeAll {
             BusinessFamilyConsumed = 0; Lookups = @{ Activations = @{} }; UserLicenseOffTokensMap = @{}
         }
         if ($byLicense.Count -gt 0) { $tenant.UserLicenseOffTokensMap[$script:soUpn] = $byLicense }
-        $recs = @(Invoke-Scenarios -Scenarios $script:soScenarios -Context $ctx -TenantContext $tenant)
+        $recs = @(Invoke-Scenarios -Scenarios $Scenarios -Context $ctx -TenantContext $tenant)
         return @{ Recs = $recs; Set = $set }
     }
     function script:Get-SoRec { param($Seat, [string]$Tag) return @($Seat.Recs | Where-Object { $_.Tag -eq $Tag }) }
@@ -196,12 +196,180 @@ Describe 'Archive switched off -- 160 keeps the held license a room''s hold reli
         $t | Should -Match 'The held Microsoft 365 Business Premium has its archive plan switched off for this account, and switching it back on is what licenses the litigation hold\.'
         $script:so160Off[0].Savings | Should -Be $script:so160On[0].Savings
     }
-    It 'the archiving add-on switched off reads as it does switched on -- 160 never counts the add-on as the hold''s license, so nothing is kept back for it' {
+    It 'the archiving add-on switched off is kept back exactly where it is kept switched on -- beside its Plan 1 -- and the card adds only the switch' {
+        # 2026-10-03 (owner ruling): the add-on supplies the hold beside a live Plan 1 or Kiosk
+        # plan, so 160 keeps the pair. PR #323's rule -- a switched-off licence is kept back only
+        # where the same check, plans back on, says it supplies the right -- now keeps it too.
         $script:so160AddonOn.Count | Should -Be 1
         $script:so160AddonOff.Count | Should -Be 1
-        $script:so160AddonOn[0].Text | Should -Not -Match 'is not counted as a removal candidate here' -Because 'CONTROL: switched on, the add-on is not read as a hold supplier'
-        $script:so160AddonOff[0].Text | Should -BeExactly $script:so160AddonOn[0].Text
+        $on = $script:so160AddonOn[0].Text
+        $on | Should -Match 'The held Exchange Online \(Plan 1\); Exchange Online Archiving for Exchange Online is not counted as a removal candidate here\.'
+        $on | Should -Match 'Exchange Online Archiving for Exchange Online licenses the litigation hold only together with an Exchange Online plan, which the held Exchange Online \(Plan 1\) supplies\.'
+        $on | Should -Not -Match 'switched off'
+        $clause = ' The held Exchange Online Archiving for Exchange Online has its archive plan switched off for this account, and switching it back on is what licenses the litigation hold.'
+        $off = $script:so160AddonOff[0].Text
+        $off.Contains($clause) | Should -BeTrue
+        $off.Replace($clause, '') | Should -BeExactly $on -Because 'switched off, the card is the switched-on card plus the switch'
         $script:so160AddonOff[0].Savings | Should -Be $script:so160AddonOn[0].Savings
+        $script:so160AddonOn[0].Savings | Should -Be 0
+    }
+}
+
+Describe 'Archive add-on beside its base -- 160 keeps the pair a room''s hold or auto-expanding archive relies on (2026-10-03)' {
+    # 160 decides which held licence a room's litigation hold or auto-expanding archive depends
+    # on with a per-licence supply check. The Exchange Online Archiving add-on has no catalogue
+    # row, so the check never counted it: a room on Exchange Online (Plan 1) or Kiosk plus the
+    # add-on read as holding nothing that licenses the archive, and the add-on and its Plan 1
+    # were booked for removal while they licensed it. Owner ruling 2026-10-03: the add-on
+    # supplies the hold right only beside a live Exchange Online Plan 1 or Kiosk plan (Microsoft
+    # Learn: "Exchange Online Plan 2 ... or Exchange Online Plan 1 with an Exchange Online
+    # Archiving add-on"; the add-on is sold for Plan 1, Kiosk, Business Basic/Standard, E1 and
+    # F3), and a base that is itself a removal candidate is kept with it.
+    BeforeAll {
+        $script:aoRoom = @{ IsRoomOrEquipment = $true; MailboxType = 'RoomMailbox'; LastSignIn = ''; DaysSinceSignIn = '' }
+        # Sign-in blocked: state 1, the closed-negative branch that BOOKS when nothing blocks it.
+        $script:aoBlocked = Join-SoTraits $script:aoRoom @{ IsAccountEnabled = $false }
+        $script:aoAutoExpBlocked = Join-SoTraits $script:aoBlocked @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; AutoExpandingArchive = $true }
+        $script:aoAutoExpOpen = Join-SoTraits $script:aoRoom @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; AutoExpandingArchive = $true }
+        $script:aoPrice = { param([string[]]$Skus) $m = [decimal]0; foreach ($s in $Skus) { $m += [decimal](Get-SkuMonthlyPrice $s) }; [math]::Round($m * 12, 2) }
+        $script:aoAddonOff = @{ EXCHANGEARCHIVE_ADDON = @('EXCHANGE_S_ARCHIVE_ADDON') }
+        $script:aoSeat = { param([string[]]$Skus, [hashtable]$Traits, [hashtable]$Off = @{}) Invoke-SoSeat -Skus $Skus -Off $Off -Traits $Traits }
+
+        $script:aoP1Ax      = & $script:aoSeat @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON') $script:aoAutoExpBlocked
+        $script:aoP1AxOff   = & $script:aoSeat @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON') $script:aoAutoExpBlocked $script:aoAddonOff
+        $script:aoP1Plain   = & $script:aoSeat @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON') $script:aoBlocked
+        $script:aoKioskAx   = & $script:aoSeat @('EXCHANGEDESKLESS', 'EXCHANGEARCHIVE_ADDON') $script:aoAutoExpBlocked
+        $script:aoKioskPlain = & $script:aoSeat @('EXCHANGEDESKLESS', 'EXCHANGEARCHIVE_ADDON') $script:aoBlocked
+        $script:aoE1Ax      = & $script:aoSeat @('STANDARDPACK', 'EXCHANGEARCHIVE_ADDON') $script:aoAutoExpBlocked
+        $script:aoE1Plain   = & $script:aoSeat @('STANDARDPACK', 'EXCHANGEARCHIVE_ADDON') $script:aoBlocked
+        $script:aoMrHold    = & $script:aoSeat @('MEETING_ROOM', 'EXCHANGEARCHIVE_ADDON') $script:soRoomHold
+        $script:aoMrAx      = & $script:aoSeat @('MEETING_ROOM', 'EXCHANGEARCHIVE_ADDON') $script:aoAutoExpOpen
+        $script:aoMrPlain   = & $script:aoSeat @('MEETING_ROOM', 'EXCHANGEARCHIVE_ADDON') $script:aoRoom
+        $script:aoMrP1Hold  = & $script:aoSeat @('MEETING_ROOM', 'EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON') $script:soRoomHold
+        $script:aoMrE1Hold  = & $script:aoSeat @('MEETING_ROOM', 'STANDARDPACK', 'EXCHANGEARCHIVE_ADDON') $script:soRoomHold
+        $script:aoAloneAx   = & $script:aoSeat @('EXCHANGEARCHIVE_ADDON') $script:aoAutoExpBlocked
+        $script:aoSpbAx     = & $script:aoSeat @('SPB', 'EXCHANGEARCHIVE_ADDON') $script:aoAutoExpBlocked
+        $script:aoSeatTotal = { param($Seat) $t = [decimal]0; foreach ($r in @($Seat.Recs)) { if ($r.Tier -in 1, 2) { $t += [decimal]$r.Savings } }; $t }
+    }
+
+    It 'NON-VACUITY: the CONTROLS book -- without an archive or a hold the pair is a removal candidate, so the archive is what stops it' {
+        $p1 = Get-SoRec $script:aoP1Plain 'ROOM_EQUIPMENT'
+        $p1.Count | Should -Be 1
+        $p1[0].Savings | Should -Be (& $script:aoPrice @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON'))
+        $p1[0].Savings | Should -BeGreaterThan 0
+        (Get-SoRec $script:aoKioskPlain 'ROOM_EQUIPMENT')[0].Savings | Should -Be (& $script:aoPrice @('EXCHANGEDESKLESS', 'EXCHANGEARCHIVE_ADDON'))
+        (Get-SoRec $script:aoE1Plain 'ROOM_EQUIPMENT')[0].Savings | Should -Be (& $script:aoPrice @('STANDARDPACK', 'EXCHANGEARCHIVE_ADDON'))
+        (Get-SoRec $script:aoMrPlain 'ROOM_EQUIPMENT')[0].Savings | Should -Be (& $script:aoPrice @('EXCHANGEARCHIVE_ADDON'))
+    }
+
+    It 'Plan 1 + add-on with an auto-expanding archive: both kept, nothing booked on the seat, and the card says which plan the add-on sits on' {
+        $r = Get-SoRec $script:aoP1Ax 'ROOM_EQUIPMENT'
+        $r.Count | Should -Be 1
+        $r[0].Savings | Should -Be 0
+        $r[0].Confidence | Should -Be 'Review'
+        @($r[0].Metadata.FlaggedSkus | Where-Object { $_ }).Count | Should -Be 0 -Because 'nothing booked, nothing claimed'
+        (& $script:aoSeatTotal $script:aoP1Ax) | Should -Be 0 -Because 'no other card books the pair instead'
+        $r[0].Text | Should -Match '^RoomMailbox -- resource account holds Exchange Online \(Plan 1\); Exchange Online Archiving for Exchange Online\.'
+        $r[0].Text | Should -Match 'The held Exchange Online \(Plan 1\); Exchange Online Archiving for Exchange Online is not counted as a removal candidate here\. The auto-expanding archive on this mailbox requires a qualifying Exchange Online license, and nothing else on this account supplies one\.'
+        $r[0].Text | Should -Match 'Exchange Online Archiving for Exchange Online licenses the auto-expanding archive only together with an Exchange Online plan, which the held Exchange Online \(Plan 1\) supplies\.'
+        $r[0].Text | Should -Not -Match 'Potential annual savings'
+    }
+
+    It 'the same seat with the add-on switched off: the same pair kept, the same figure, and the card adds only the switch' {
+        $on = (Get-SoRec $script:aoP1Ax 'ROOM_EQUIPMENT')[0]
+        $off = (Get-SoRec $script:aoP1AxOff 'ROOM_EQUIPMENT')[0]
+        # Non-vacuity: the seat's disabled set really carries the archive token.
+        $script:aoP1AxOff.Set.Contains('EXCHANGE_ARCHIVE') | Should -BeTrue
+        $off.Savings | Should -Be $on.Savings
+        $clause = ' The held Exchange Online Archiving for Exchange Online has its archive plan switched off for this account, and switching it back on is what licenses the auto-expanding archive.'
+        $off.Text.Contains($clause) | Should -BeTrue
+        $off.Text.Replace($clause, '') | Should -BeExactly $on.Text
+    }
+
+    It 'a Kiosk plan is a base too: Kiosk + add-on with an auto-expanding archive books nothing' {
+        $r = Get-SoRec $script:aoKioskAx 'ROOM_EQUIPMENT'
+        $r[0].Savings | Should -Be 0
+        (& $script:aoSeatTotal $script:aoKioskAx) | Should -Be 0
+        $r[0].Text | Should -Match 'Exchange Online Archiving for Exchange Online licenses the auto-expanding archive only together with an Exchange Online plan, which the held Exchange Online Kiosk supplies\.'
+    }
+
+    It 'a suite carrying Plan 1 is a base: Office 365 E1 + add-on with an auto-expanding archive books nothing' {
+        $r = Get-SoRec $script:aoE1Ax 'ROOM_EQUIPMENT'
+        $r[0].Savings | Should -Be 0
+        (& $script:aoSeatTotal $script:aoE1Ax) | Should -Be 0
+        $r[0].Text | Should -Match 'which the held Office 365 E1 supplies\.'
+    }
+
+    It 'Teams Rooms Standard carries Plan 1: its add-on is kept for a hold or an auto-expanding archive, and nothing is booked (the mixed card booked it before)' {
+        foreach ($seat in @($script:aoMrHold, $script:aoMrAx)) {
+            $r = Get-SoRec $seat 'ROOM_EQUIPMENT'
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
+            $r[0].Confidence | Should -Be 'Review'
+            (& $script:aoSeatTotal $seat) | Should -Be 0
+            $r[0].Text | Should -Match 'The held Exchange Online Archiving for Exchange Online is not counted as a removal candidate here\.'
+            $r[0].Text | Should -Match 'only together with an Exchange Online plan, which the held Microsoft Teams Rooms Standard supplies\.'
+        }
+    }
+
+    It 'a base that stays on the account is used: beside Teams Rooms Standard only the add-on is kept, and Office 365 E1 is still a removal candidate' {
+        $r = Get-SoRec $script:aoMrE1Hold 'ROOM_EQUIPMENT'
+        $r.Count | Should -Be 1
+        $r[0].Savings | Should -Be (& $script:aoPrice @('STANDARDPACK'))
+        $r[0].Savings | Should -BeGreaterThan 0
+        $r[0].Confidence | Should -Be 'Review' -Because 'the hold CAUTION demotes the mixed card'
+        @($r[0].Metadata.FlaggedSkus) | Should -Be @('STANDARDPACK')
+        $r[0].Text | Should -Match 'also carries Office 365 E1\. The non-room license\(s\) may be candidates for removal\.'
+        $r[0].Text | Should -Match 'The held Exchange Online Archiving for Exchange Online is not counted as a removal candidate here\.'
+        $r[0].Text | Should -Match 'which the held Microsoft Teams Rooms Standard supplies\.'
+        $r[0].Text | Should -Not -Match 'which the held .*Office 365 E1.* supplies' -Because 'E1 is not the base the add-on is kept on'
+    }
+
+    It 'CHAINED 070 -> 160: a standalone Plan 1 that 070 books as redundant with Teams Rooms Standard keeps its claim, and 160 keeps only the add-on' {
+        $dup = Get-SoRec $script:aoMrP1Hold 'DUPLICATE'
+        $dup.Count | Should -Be 1
+        @($dup[0].Metadata.FlaggedSkus) | Should -Be @('EXCHANGESTANDARD')
+        $dup[0].Savings | Should -Be (& $script:aoPrice @('EXCHANGESTANDARD'))
+        $r = Get-SoRec $script:aoMrP1Hold 'ROOM_EQUIPMENT'
+        $r.Count | Should -Be 1
+        $r[0].Savings | Should -Be 0
+        $r[0].Text | Should -Match 'The held Exchange Online Archiving for Exchange Online is not counted as a removal candidate here\.'
+        $r[0].Text | Should -Match 'which the held Microsoft Teams Rooms Standard supplies\.'
+        (& $script:aoSeatTotal $script:aoMrP1Hold) | Should -Be (& $script:aoPrice @('EXCHANGESTANDARD')) -Because 'the seat books the redundant Plan 1 once, and never the add-on'
+    }
+
+    It 'WITHOUT a base the add-on licenses nothing and stays a removal candidate (the ruling: never counted alone)' {
+        $r = Get-SoRec $script:aoAloneAx 'ROOM_EQUIPMENT'
+        $r.Count | Should -Be 1
+        $r[0].Savings | Should -Be (& $script:aoPrice @('EXCHANGEARCHIVE_ADDON'))
+        $r[0].Text | Should -Not -Match 'is not counted as a removal candidate here'
+    }
+
+    It 'CHAINED 070 -> 160: beside a live Business Premium, 070 books the add-on as a duplicate and 160 keeps Business Premium alone' {
+        $dup = Get-SoRec $script:aoSpbAx 'DUPLICATE'
+        $dup.Count | Should -Be 1
+        @($dup[0].Metadata.FlaggedSkus) | Should -Be @('EXCHANGEARCHIVE_ADDON')
+        $r = Get-SoRec $script:aoSpbAx 'ROOM_EQUIPMENT'
+        $r.Count | Should -Be 1
+        $r[0].Savings | Should -Be 0
+        $r[0].Text | Should -Match 'The held Microsoft 365 Business Premium is not counted as a removal candidate here\.'
+        $r[0].Text | Should -Not -Match 'Exchange Online Archiving for Exchange Online is not counted'
+        $r[0].Text | Should -Not -Match 'only together with an Exchange Online plan'
+    }
+
+    It '160 ON ITS OWN: a licence that supplies the archive alone is kept alone, and the add-on beside it stays a removal candidate -- the base route is asked only when nothing supplies alone' {
+        # In the full chain 070 claims this add-on first (above), so only 160 run by itself shows
+        # its own precedence: Business Premium's own archive makes the add-on redundant, and
+        # keeping the add-on too would hide that.
+        $only160 = @($script:soScenarios | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })
+        $only160.Count | Should -Be 1
+        $seat = Invoke-SoSeat -Skus @('SPB', 'EXCHANGEARCHIVE_ADDON') -Traits $script:aoAutoExpBlocked -Scenarios $only160
+        $r = Get-SoRec $seat 'ROOM_EQUIPMENT'
+        $r.Count | Should -Be 1
+        $r[0].Savings | Should -Be (& $script:aoPrice @('EXCHANGEARCHIVE_ADDON'))
+        @($r[0].Metadata.FlaggedSkus) | Should -Be @('EXCHANGEARCHIVE_ADDON')
+        $r[0].Text | Should -Match 'The held Microsoft 365 Business Premium is not counted as a removal candidate here\.'
+        $r[0].Text | Should -Not -Match 'only together with an Exchange Online plan'
     }
 }
 

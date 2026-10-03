@@ -8,6 +8,32 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
+- **A room whose litigation hold or auto-expanding archive is licensed by the Exchange Online
+  Archiving add-on keeps the add-on and the Exchange Online plan it sits on.** The room assessment
+  decides which held licence a hold or an auto-expanding archive depends on, and it never counted
+  the archiving add-on: the add-on has no catalogue row, so a room holding it beside Exchange Online
+  (Plan 1), Exchange Online Kiosk, Office 365 E1 or Teams Rooms Standard read as holding nothing that
+  licenses the archive. With an auto-expanding archive and sign-in blocked, the card booked the
+  add-on and its Plan 1 for removal (EUR 73.20 a year beside Plan 1, EUR 51.96 beside Kiosk,
+  EUR 135.60 with E1); beside Teams Rooms Standard it booked the add-on (EUR 31.20) even under a
+  litigation hold; and on a held room without a Teams Rooms licence it booked nothing but never said
+  which licences the hold needs. Microsoft sells the add-on for Exchange Online Plan 1 and Kiosk and
+  the suites that carry them, and it adds litigation hold and auto-expanding archiving to that plan
+  (Microsoft Learn, Exchange Online Archiving service description). So the add-on now counts as
+  licensing the hold or archive only beside a live Plan 1 or Kiosk plan: it is kept with that plan,
+  the plan is kept with it where it too was a removal candidate, and the card names the plan the
+  add-on sits on. Switched off, the add-on is kept exactly where it is kept switched on, and the
+  card also says to switch it back on. The add-on alone, or beside a licence that includes the
+  archive itself, reads as before -- beside Business Premium or E3 the duplicate card still books
+  it. One shared helper (`Get-SkuTokenSupply`) answers the question, reading the add-on from the
+  catalogue's coverage alias, and the room assessment is its only caller. The seat sweep grid gains
+  a room with an auto-expanding archive and sign-in blocked, with its switched-off twin, and the
+  add-on on Kiosk and on Teams Rooms Standard (74,752 seats). Measured across 74,752 synthetic seats
+  before release: 80 seats change, 44 book less (-2,710.08) and none book more; every move is on
+  the room card. Gated on 8,107 passing tests across 52 files on PowerShell 7.4.6 under Linux,
+  where 136 tests that fail on master for this host (Windows paths and setup-script source scans)
+  fail identically and no other test fails; 130 skipped. 18 of 18 new mutants killed.
+
 - **On an account used only through POP3, IMAP or SMTP, the findings for licences the
   legacy-protocol replacement already covers no longer book beside it.** That assessment proposes
   replacing the account's whole licence stack with one Exchange Online plan and books the stack less

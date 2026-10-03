@@ -408,7 +408,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 72,576 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 74,752 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
@@ -492,6 +492,13 @@ Current: **v0.9.229** -- latest change below; the full history (234 entries) is 
 [CHANGELOG.md](CHANGELOG.md).
 
 ### Unreleased
+
+- A room whose litigation hold or auto-expanding archive is licensed by the Exchange Online
+  Archiving add-on keeps the add-on and the Exchange Online Plan 1 or Kiosk plan it sits on, and the
+  card names that plan; it used to book them for removal (EUR 31.20 to EUR 135.60 a year). Switched
+  off, the add-on is kept the same way and the card says to switch it back on. Gated on 8,107
+  passing tests across 52 files on PowerShell 7.4.6 under Linux (the 136 host-specific failures
+  master shows there are unchanged, 130 skipped).
 
 - On an account used only through POP3, IMAP or SMTP, the findings for licences the legacy-protocol
   replacement already covers no longer book beside it; where another finding removes the very

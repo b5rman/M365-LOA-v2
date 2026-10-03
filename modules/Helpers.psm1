@@ -4240,6 +4240,125 @@ function Test-ComplianceTokenSurvives {
     return $false
 }
 
+function Get-LoaAddonBaseTokenMap {
+    # Add-ons that supply a token only ON TOP OF a base plan (2026-10-03, owner ruling): the token
+    # the add-on supplies, mapped to the tokens of the base plans it needs. The add-on itself is
+    # the partnumber whose skuCoverageAliases entry names the token -- for EXCHANGE_ARCHIVE that is
+    # Exchange Online Archiving for Exchange Online (EXCHANGEARCHIVE_ADDON) and nothing else; the
+    # Exchange Server archive (EXCHANGEARCHIVE) has no such entry. Microsoft Learn (Exchange Online
+    # Archiving service description, read 2026-10-03): the add-on is sold "as an add-on for"
+    # Exchange Online Plan 1, Exchange Online Kiosk, Business Basic and Standard, E1, A1, G1 and F3,
+    # and "adds auto-expanding archiving and In-Place Hold and Litigation Hold"; Exchange Online
+    # limits: a shared mailbox on litigation hold needs "an Exchange Online Plan 2 license or an
+    # Exchange Online Plan 1 license with an Exchange Online Archiving add-on license".
+    # EXCHANGESTANDARD is the catalogue's Plan 1 token (the standalone, and the rows of Business
+    # Basic/Standard, E1, A1 and Teams Rooms Standard), EXCHANGEDESKLESS its Kiosk token (the
+    # standalone, and F3). A new table on every call, so no caller can change another's.
+    return @{
+        'EXCHANGE_ARCHIVE' = @('EXCHANGESTANDARD', 'EXCHANGEDESKLESS')
+    }
+}
+
+function Get-SkuTokenSupply {
+    <#
+    .SYNOPSIS
+        Does ONE held licence supply $Token to this user -- on its own, or, for an add-on that
+        supplies the token only on top of a base plan, together with a base among -WithSkus?
+        Returns @{ Supplies = [bool]; BaseSkus = [string[]] }.
+    .DESCRIPTION
+        2026-10-03. 160-RoomEquipment decides which held licence a room's litigation hold or
+        auto-expanding archive depends on with a per-licence supply oracle, which used to be
+        Test-ComplianceTokenSurvives over a one-element list. That read cannot see the Exchange
+        Online Archiving add-on: the add-on has no suiteIncludes row and its partnumber is not the
+        EXCHANGE_ARCHIVE token, so a room holding Exchange Online (Plan 1) and the add-on read as
+        holding nothing that licenses its hold or archive, and the add-on, the Plan 1 beside it, or
+        both were booked for removal while they were what licensed it.
+
+        Per licence:
+          * An add-on in Get-LoaAddonBaseTokenMap (a partnumber whose skuCoverageAliases entry
+            is $Token) supplies the token only while the token is not switched off for this user
+            AND some OTHER licence in -WithSkus supplies one of the add-on's base tokens live.
+            BaseSkus names those licences, in -WithSkus order. With no base the add-on supplies
+            nothing: it adds to an Exchange Online plan and licenses nothing without one. This
+            leg runs FIRST, so a catalogue row given to the add-on later cannot let it count alone.
+          * Anything else: Test-ComplianceTokenSurvives over the one licence, unchanged (the
+            partnumber read, the held-spelling-first bundle read, the disabled-plan filter, the
+            higher-tier satisfiers). BaseSkus is empty.
+
+        -DisabledPlans is the per-user flat set and applies to every read, so a base whose plan is
+        switched off is no base, as a switched-off token is no supply. The set cannot say which
+        licence has a plan off (Test-ComplianceTokenSurvives' own note), and the archive token
+        enters it only while no held licence provides the archive live (SkuInventory.psm1), so an
+        add-on switched off beside a live archive-bearing suite still reads as a supplier -- the
+        suite supplies on its own there, which is what a caller asks first.
+
+        FAILS CLOSED to no supply, as Test-ComplianceTokenSurvives does: a blank licence or token,
+        no catalogue, no alias map. The base is the caller's to keep: a caller that keeps the
+        add-on for a right must keep a licence from BaseSkus with it.
+    .PARAMETER Sku
+        The licence asked about, in the spelling held.
+    .PARAMETER Token
+        The service-plan token (EXCHANGE_ARCHIVE, AAD_PREMIUM, ...).
+    .PARAMETER WithSkus
+        The licences that may be the add-on's base -- typically the ones that stay on the account.
+        Ignored for a licence that is not a base-bound add-on.
+    .PARAMETER SkuData
+        The tenant SkuData hashtable (SuiteIncludes, SkuCoverageAliases).
+    .PARAMETER DisabledPlans
+        The user's UserDisabledPlansMap entry, or $null for "every plan on".
+    .OUTPUTS
+        Hashtable: Supplies ([bool]), BaseSkus ([string[]]).
+    #>
+    param(
+        # Not Mandatory, blank-tolerant: the Test-ComplianceTokenSurvives contract -- ScenarioEngine
+        # swallows a throw inside Evaluate, so a bind-time rejection would delete the assessment.
+        [AllowEmptyString()] [AllowNull()] [string]$Sku,
+        [AllowEmptyString()] [AllowNull()] [string]$Token,
+        [AllowEmptyCollection()] [AllowNull()] [string[]]$WithSkus,
+        $SkuData,
+        [AllowNull()] $DisabledPlans
+    )
+    $none = @{ Supplies = $false; BaseSkus = [string[]]@() }
+    if ([string]::IsNullOrWhiteSpace($Sku) -or [string]::IsNullOrWhiteSpace($Token)) { return $none }
+    $clean = ($Sku -replace '[\u200B\uFEFF]', '').Trim()
+
+    $baseTokens = $null
+    $boundTable = Get-LoaAddonBaseTokenMap
+    if ($boundTable.ContainsKey($Token) -and $null -ne $SkuData -and $SkuData.ContainsKey('SkuCoverageAliases')) {
+        $aliases = $SkuData.SkuCoverageAliases
+        if ($null -ne $aliases -and $aliases.ContainsKey($clean) -and [string]$aliases[$clean] -eq $Token) {
+            $baseTokens = @($boundTable[$Token])
+        }
+    }
+
+    if ($null -ne $baseTokens) {
+        foreach ($p in @($DisabledPlans)) {
+            if ($null -ne $p -and ([string]$p).Trim() -eq $Token) { return $none }
+        }
+        $bases = [System.Collections.Generic.List[string]]::new()
+        foreach ($w in @($WithSkus)) {
+            if ([string]::IsNullOrWhiteSpace([string]$w)) { continue }
+            # A licence is never its own base, and a second seat of the add-on is not one either.
+            if ((([string]$w -replace '[\u200B\uFEFF]', '').Trim()) -eq $clean) { continue }
+            if ($bases.Contains([string]$w)) { continue }
+            foreach ($bt in $baseTokens) {
+                if (Test-ComplianceTokenSurvives -SkuList ([string[]]@($w)) -RemovedSku '' -Token $bt -SkuData $SkuData -DisabledPlans $DisabledPlans) {
+                    [void]$bases.Add([string]$w)
+                    break
+                }
+            }
+        }
+        if ($bases.Count -eq 0) { return $none }
+        return @{ Supplies = $true; BaseSkus = [string[]]$bases.ToArray() }
+    }
+
+    # The raw spelling, exactly as callers passed it before this helper existed.
+    if (Test-ComplianceTokenSurvives -SkuList ([string[]]@($Sku)) -RemovedSku '' -Token $Token -SkuData $SkuData -DisabledPlans $DisabledPlans) {
+        return @{ Supplies = $true; BaseSkus = [string[]]@() }
+    }
+    return $none
+}
+
 function Get-DesktopActivationCount {
     <#
     .SYNOPSIS
@@ -6633,6 +6752,7 @@ Export-ModuleMember -Function @(
     'Test-SkuEntitlesWindowsEnterprise',
     'Get-CpcPrereqSurvivors',
     'Test-ComplianceTokenSurvives',
+    'Get-SkuTokenSupply',
     'Get-DesktopActivationCount',
     'Test-SharedMbxConversionClaimed',
     'Test-LegacyServiceReplacementBooked',
