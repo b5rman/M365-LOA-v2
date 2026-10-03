@@ -27,10 +27,46 @@ Pester test count the change was gated on. The current release is summarised in
   beside Business Premium -- the two are alternatives: the replacement now books only what its route
   saves beyond that removal and says so, so the row shows the better route once instead of both, and
   its stack sentence no longer lists that plan among the licences removed. Measured across
-  66,856 synthetic seats before release: 3,306 seats change, 1,568 book less
-  (-77,760.96) and none book more; every move is on a legacy-protocol account. Gated on 8,412
-  tests across 51 files (0 failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and
+  71,568 synthetic seats before release: 3,486 seats change, 1,660 book less
+  (-83,027.52) and none book more; every move is on a legacy-protocol account. Gated on 8,438
+  tests across 52 files (0 failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and
   the symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
+
+- **The duplicate check now reads which licence has a plan switched off.** An administrator can
+  switch off a service plan on one licence; the assessment saw only that the plan was off for the
+  account, not on which licence. So a suite whose own plan is switched off still read as covering a
+  live standalone of that plan, and the duplicate card put the standalone forward for removal at
+  High -- the account's only live copy of the service. Office 365 E3 and Microsoft 365 E3/E5 with
+  their Exchange plan off beside a live Exchange Online (Plan 1) did this (those suites carry
+  Plan 1 coverage and the archive only through their Plan 2 mailbox plan), as did Business Premium
+  with its archive off beside a live archiving add-on or Exchange Online (Plan 2), Office 365 E3
+  with its SharePoint plan off beside a live SharePoint (Plan 1), and Office 365 E3 beside
+  Microsoft 365 E5 with E5's Exchange plan off. Each licence now counts only its own switched-on
+  plans as live. Where the covering licence holds the plan but has it switched off, the card stays,
+  with the same money, at Review: it names that plan and says to switch it back on before removing
+  the other licence, which provides the service until then. A licence that provides the service
+  live claims the standalone first, at High, so only what no live licence provides waits for a
+  plan to be switched back on. Where that standalone is Entra ID P2 beside an Entra ID Governance
+  licence, the card says Governance keeps its prerequisite once the suite's P2 plan is back on,
+  not that it keeps it now. The same rule now puts forward a live
+  Exchange Online (Plan 2) beside Business Premium or Office 365 E3, and a live Exchange Online
+  (Plan 1) beside Business Premium, whose own Exchange plan is off -- there was no card there
+  before. The other way round, a licence whose own plan is switched off beside one that provides it
+  live is put forward at High at its own price -- a saving the old reading hid -- and where the
+  suite put forward has the shared plan off itself, the card no longer asks the reader to check
+  which suite provides it. Where both licences have the plan switched off, neither provides it and
+  no card is put forward: the archiving add-on with its own plan off beside Office 365 E3 with E3's
+  Exchange plan off was put forward at High (31.20 a year) as included in E3, though E3 provides no
+  archive while that plan is off. A standalone Exchange Online (Plan 2)
+  with its own plan off beside Business Premium keeps its money at Review. A card that names a plan
+  the product catalogue has no name for (Microsoft Teams, for one) uses Microsoft's service-plan
+  name. Every other card reads the switched-off plans as before. The seat sweep grid gains a
+  suite's own Exchange or SharePoint plan, a standalone Plan 2's, and the Exchange plans of both
+  Business Premium and a standalone Plan 1 switched off, beside the licences they overlap with.
+  Measured across 66,720 synthetic seats before release: 176 seats
+  change, 32 book more (+1,656.96) and none book less. Gated on 8,397 tests across 52 files (0 failed,
+  2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the symbolic-link probe this
+  host cannot grant) on PowerShell 7.6.4.
 
 - **The Business Premium to Business Standard downgrade is no longer suggested for a mailbox that
   needs Business Premium's archiving.** Business Standard does not include Exchange Online

@@ -190,6 +190,55 @@ function Get-LoaUserDisabledPlanSet {
     return , $disabledPlanSet
 }
 
+# Internal helper -- one user's switched-off capabilities PER HELD LICENCE, keyed by part number:
+# what each licence does NOT provide live. Not exported; reached as the set is.
+#
+# The flat set above cannot say which licence has a plan off, and 070 needs exactly that: a suite
+# whose OWN plan is switched off does not make a live standalone of that plan redundant, while a
+# standalone whose own plan is switched off is redundant beside a suite that provides it live
+# (2026-10-02). An entry holds the switched-off plans in the flat set's two spellings (Microsoft name
+# and token) plus the tokens the licence's row carries only through a switched-off plan
+# (Get-LoaCarriedRowTokens, Helpers.psm1 -- 070 names the plan to switch back on from the same
+# table); a token another LIVE plan of the same licence maps to stays provided. A licence with nothing off has no entry, and neither does one missing from
+# subscribedSkus -- there is no plan list to resolve its GUIDs against.
+function Get-LoaUserLicenseOffTokenMap {
+    param(
+        $AssignedLicenses,
+        [Parameter(Mandatory)][hashtable]$SkuIdToServicePlans,
+        [Parameter(Mandatory)][hashtable]$PlanNameToStringId,
+        [Parameter(Mandatory)][hashtable]$SkuIdToPartNumber,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$SuiteIncludes
+    )
+    $offByLicense = @{}
+    $carriedRowTokens = Get-LoaCarriedRowTokens
+    foreach ($al in $AssignedLicenses) {
+        $skuId = $al['skuId']
+        if (-not $skuId -or -not $SkuIdToServicePlans.ContainsKey($skuId) -or -not $SkuIdToPartNumber.ContainsKey($skuId)) { continue }
+        $dp = $al['disabledPlans']
+        if (-not $dp) { continue }
+        $off = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $live = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($sp in @($SkuIdToServicePlans[$skuId])) {
+            if ($null -eq $sp -or -not $sp.ServicePlanName) { continue }
+            $spellings = @($sp.ServicePlanName)
+            if ($PlanNameToStringId.ContainsKey($sp.ServicePlanName)) { $spellings += $PlanNameToStringId[$sp.ServicePlanName] }
+            # Statement form: an if-EXPRESSION would enumerate the HashSet it picked.
+            if ($dp -contains $sp.ServicePlanId) { foreach ($s in $spellings) { [void]$off.Add($s) } }
+            else { foreach ($s in $spellings) { [void]$live.Add($s) } }
+        }
+        $off.ExceptWith($live)
+        if ($off.Count -eq 0) { continue }
+        $part = $SkuIdToPartNumber[$skuId]
+        $row = @(if ($SuiteIncludes.Contains($part)) { $SuiteIncludes[$part] })
+        foreach ($carried in $carriedRowTokens.Keys) {
+            if ($row -notcontains $carried -or $live.Contains($carried)) { continue }
+            if ($off.Contains($carriedRowTokens[$carried])) { [void]$off.Add($carried) }
+        }
+        $offByLicense[$part] = $off
+    }
+    return $offByLicense
+}
+
 # Internal helper -- BF-170. Returns a [datetime] for a Cloud PC report timestamp, or $null
 # when the value is absent or unparseable. Not exported; reached from tests via InModuleScope.
 #
@@ -1393,6 +1442,7 @@ function Get-TenantSkuInventory {
 
     # -- Build per-user license map from assigned licenses --
     $userDisabledPlansMap = @{}
+    $userLicenseOffTokensMap = @{}
     foreach ($upnKey in $lkpAssignedLicenses.Keys) {
         $assigned = $lkpAssignedLicenses[$upnKey]
         $skuParts = [System.Collections.Generic.List[string]]::new()
@@ -1409,6 +1459,11 @@ function Get-TenantSkuInventory {
         }
         if ($disabledPlanSet.Count -gt 0) {
             $userDisabledPlansMap[$upnKey] = $disabledPlanSet
+        }
+        # The same plans, per held licence (070 reads it): which licence has what switched off.
+        $licenseOffTokens = Get-LoaUserLicenseOffTokenMap -AssignedLicenses $assigned -SkuIdToServicePlans $skuIdToServicePlans -PlanNameToStringId $planNameToStringId -SkuIdToPartNumber $skuIdToPartNumber -SuiteIncludes $suiteIncludes
+        if ($licenseOffTokens.Count -gt 0) {
+            $userLicenseOffTokensMap[$upnKey] = $licenseOffTokens
         }
     }
 
@@ -1691,6 +1746,7 @@ function Get-TenantSkuInventory {
         FreeSkuSet            = $freeSkuSet
         UserLicenseMap        = $userLicenseMap
         UserDisabledPlansMap  = $userDisabledPlansMap
+        UserLicenseOffTokensMap = $userLicenseOffTokensMap
         LkpUserObj            = $lkpUserObj
         IdToUpn               = $idToUpn
         UpnToId               = $upnToId
