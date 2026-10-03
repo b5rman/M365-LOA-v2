@@ -17,6 +17,21 @@
         # SHARED_MAILBOX_HOLD carve-out is moot here (shared mailboxes already returned above).
         if (Test-DisabledForRemoval $priorResults) { return $null }
 
+        # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up; round 2, Fable): 130
+        # books this whole stack against one Exchange plan, and this card's reclaim books the same
+        # stack again -- both Tier 2, so OutputWriter sums them: a POP3-only E3 forward-only mailbox
+        # read 434.04 + 476.04 on a 476.04 stack. The two routes are also exclusive: a Mail Contact
+        # cannot sign in, so it cannot serve the POP3/IMAP/SMTP access 130 found (those protocols
+        # follow the signed-in account, which needs a licence). So the card stays and books 0 with
+        # the figure as conditional prose (the zero-and-demote fork), NEVER a return: the external
+        # forward stays visible, and this file zeroes rather than returns on every arm because 256
+        # defers on this tag's presence (see the dormant branch below). Savings-aware.
+        $legacyBooked135 = Test-LegacyServiceReplacementBooked $priorResults
+        $legacyForkClause135 = {
+            param([string]$Conversion, [decimal]$Figure)
+            "$Conversion is an option only if this account no longer needs to sign in through a legacy protocol. A separate assessment found it in use through POP3, IMAP or SMTP, which needs a licensed account to sign in, and puts forward a single Exchange Online plan instead. The two are alternatives, so the licence cost the conversion would free ($([char]0x20AC)$($Figure.ToString('N2'))/yr) is shown for comparison only and not booked here while that route is on the table."
+        }
+
         # When ForwardingTarget is a raw recipient GUID (the directory lookup
         # didn't resolve to a name/SMTP), substitute a human-readable phrase
         # rather than printing the GUID in a customer-facing rec.
@@ -99,11 +114,13 @@
             # MAX-replace never engages and this Tier-2 full-cost booking survived as the sole
             # claim on the row.
             #
-            # ZERO, never return $null: 256-ExoOnlyDowngrade:57 and 140-SecurityGap:46 both
-            # defer on the PRESENCE of the FORWARDING_MAILBOX tag, so suppressing the rec would
-            # silently disengage two deferences and let those scenarios newly fire on a
-            # forward-only mailbox. Zeroing keeps the tag and follows this file's own RC1
-            # precedent in the low-email branch below (zero, demote to Review, reword).
+            # ZERO, never return $null: 256-ExoOnlyDowngrade defers on the PRESENCE of the
+            # FORWARDING_MAILBOX tag, so suppressing the rec would silently disengage that
+            # deference and let 256 newly fire on a forward-only mailbox. (140-SecurityGap reads
+            # the tag too, but savings-aware -- only for its retention note -- so a zeroed rec
+            # already drops that note; corrected 2026-10-03.) Zeroing keeps the tag and follows
+            # this file's own RC1 precedent in the low-email branch below (zero, demote to
+            # Review, reword).
             #
             # TeamsUses* is deliberately NOT swept in: PR #161 made ChromeOS set TeamsUsesWeb,
             # so folding the client booleans in here would widen this gate onto a
@@ -152,6 +169,14 @@
                 # Split (S6 verify round, finding 4): the evidence + booking clauses rendered
                 # one 45-word bullet; the booking consequence is its own sentence now.
                 $actionClause = "This account also shows $($evidenceKinds135 -join ' and ') in the selected M365 reporting period ($($dormantEvidenceParts135 -join ', ')), which an interactive sign-in record does not capture. The license is serving more than the forwarding mailbox, so its full cost is not booked as reclaimable. $inUseAction135 Review whether the forwarding rule itself is still needed and whether the activity profile suggests right-sizing instead."
+            }
+            if ($legacyBooked135 -and $dormantSavings135 -gt 0) {
+                $actionClause = & $legacyForkClause135 'Converting to a free Mail Contact or shared mailbox' $dormantSavings135
+                $dormantSavings135 = [decimal]0
+                $dormantConfidence135 = 'Review'
+                # The legacy-protocol use is itself evidence the mailbox does more than forward,
+                # so the "exists only to forward" sentence goes, as it does for the human evidence above.
+                $forwardOnlyClause135 = [string]::Empty
             }
             $rec = [Recommendation]::new()
             $rec.Text = "Mailbox auto-forwards all mail to $fwdTargetDisplay ($fwdMode) with no interactive sign-in $daysPart.$forwardOnlyClause135 $actionClause$compWarning$holdWarning"
@@ -204,6 +229,11 @@
                 "This account also shows active non-email workloads ($($workloadParts -join ', ')) -- the license is serving more than the forwarding mailbox, so its full cost is not booked as reclaimable. Review whether the forwarding rule itself is still needed (a free Mail Contact could replace the forward function) and whether the activity profile suggests right-sizing instead."
             } else {
                 'Converting to a free Mail Contact is an option.'
+            }
+            if ($legacyBooked135 -and $branchSavings -gt 0) {
+                $actionClause = & $legacyForkClause135 'Converting to a free Mail Contact' $branchSavings
+                $branchSavings = [decimal]0
+                $branchConfidence = 'Review'
             }
             $rec = [Recommendation]::new()
             $rec.Text = "Mailbox forwards all mail to $fwdTargetDisplay (forward-only, no local delivery) with low exchange activity ($(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails')). $actionClause$compWarning$holdWarning"

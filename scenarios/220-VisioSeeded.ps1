@@ -15,6 +15,12 @@
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
+        # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up; found in round 1):
+        # 130 books this whole stack, Visio included, against one Exchange plan, so a Visio
+        # reclaim beside it books euros that replacement already counts -- Visio Plan 1 beside
+        # Business Standard on a POP3-only account using Office on the web (so 095 leaves the
+        # Visio licence unclaimed) read 162.48 + 51.60 on a 204.48 stack. Savings-aware.
+        if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
 
         $hasVisioPlan1 = @($ctx.SkuList | Where-Object { $_ -eq "VISIOONLINE_PLAN1" }).Count -gt 0
         if (-not $hasVisioPlan1) { return $null }

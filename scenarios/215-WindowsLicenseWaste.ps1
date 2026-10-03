@@ -133,6 +133,15 @@
             if ($priorResults.ContainsKey($wholeTag215) -and
                 (@($priorResults[$wholeTag215] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
         }
+        # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up): 130 books this whole
+        # stack, the Windows licence included, against one Exchange plan, so a Windows reclaim
+        # beside it books euros that replacement already counts -- and 185, whose BUNDLE stamp
+        # this card defers to on a trio, now stands down beside a booked LEGACY_SERVICE (the PR
+        # #255 released-consumer rule). No seat-sweep grid seat reaches it (the legacy-protocol
+        # shapes carry no activations, which this card needs); the matrix guard's mobile-only
+        # legacy shape does. A Mac activation would not: it is desktop Office use, which stands
+        # 130 itself down. Savings-aware.
+        if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
 
         # (185-BundleConsolidation's BUNDLE claim is deferred to further down, once this
         # scenario has resolved WHICH Windows licence it is talking about -- see BF-143 at
