@@ -5791,18 +5791,30 @@ Describe 'BF-135 / BF-144 -- aliased suite spellings all carry their own suiteIn
     It 'INVARIANT: an aliased spelling never grants MORE than the canonical family it resolves to' {
         # A variant edition is its family minus what its name drops -- never plus. This is what
         # would catch a row copied from the wrong family, or a token invented while deriving one.
-        # SPE_F5_COMP is the one documented exception and predates this change: its row names
-        # INFORMATION_PROTECTION_COMPLIANCE, which is also the partnumber of its own canonical,
-        # so the containment reads as an over-grant when it is really a self-reference.
-        $exceptions = @('SPE_F5_COMP')
+        # SPE_F5_COMP is the one documented exception, and for two tokens only -- any other extra
+        # token on it still fails. Its row names INFORMATION_PROTECTION_COMPLIANCE, which is also
+        # the partnumber of its own canonical, so the containment reads as an over-grant when it is
+        # really a self-reference (predates BF-135). And since 2026-10-03 it carries
+        # EXCHANGE_ARCHIVE, which Microsoft 365 F5 Compliance bundles and Microsoft 365 E5
+        # Compliance does not (Microsoft Learn, "Product names and service plan identifiers for
+        # licensing", read 2026-10-03: EXCHANGE_S_ARCHIVE_ADDON on the F5 add-on only) -- E5
+        # Compliance rides on a suite whose own mailbox plan archives, F5 Compliance on a Kiosk
+        # mailbox that has no archive.
+        $allowedExtra = @{ 'SPE_F5_COMP' = @('INFORMATION_PROTECTION_COMPLIANCE', 'EXCHANGE_ARCHIVE') }
+        foreach ($sku in $allowedExtra.Keys) {
+            # The allowance must still be needed, or a stale entry would let a later typo through.
+            foreach ($t in $allowedExtra[$sku]) {
+                @($script:bf135Si[$sku]) | Should -Contain $t -Because "$sku's allowance names $t, so its row must carry it"
+                @($script:bf135Si[$script:bf135Alias[$sku]]) | Should -Not -Contain $t -Because "$t is an extra only while the canonical lacks it"
+            }
+        }
         $checked = 0
         $bad = @()
         foreach ($sku in $script:bf135Alias.Keys) {
-            if ($exceptions -contains $sku) { continue }
             $canon = $script:bf135Alias[$sku]
             if (-not $script:bf135Si.ContainsKey($sku) -or -not $script:bf135Si.ContainsKey($canon)) { continue }
             $checked++
-            $extra = @(@($script:bf135Si[$sku]) | Where-Object { @($script:bf135Si[$canon]) -notcontains $_ })
+            $extra = @(@($script:bf135Si[$sku]) | Where-Object { @($script:bf135Si[$canon]) -notcontains $_ -and @($allowedExtra[$sku]) -notcontains $_ })
             if ($extra.Count -gt 0) { $bad += "$sku (+$($extra -join '/'))" }
         }
         $checked | Should -BeGreaterThan 20 -Because 'non-vacuity: a scan that skipped every spelling would pass'
