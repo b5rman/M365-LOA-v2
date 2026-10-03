@@ -490,6 +490,25 @@ Describe 'A held licence whose Exchange Online (Plan 2) plan is switched off is 
             $old[0].Confidence | Should -Be 'High'
         }
     }
+    It '010 keeps the inactive-mailbox path when another licence still has its Exchange Online (Plan 2) plan on' {
+        # PR #335 review: the flat set read the suite's switched-off Plan 2 as off on every licence,
+        # so a live standalone Plan 2 -- or a live Microsoft 365 E5 -- read as no hold-capable licence.
+        foreach ($c in @(
+            @{ Skus = @('ENTERPRISEPACK', 'EXCHANGEENTERPRISE'); Says = '*The account holds an Exchange Online Plan 2 entitlement, which supports Litigation Hold*' }
+            @{ Skus = @('SPE_E5', 'ENTERPRISEPACK'); Says = '*qualifying Enterprise / Education / Government subscription*' }
+        )) {
+            $rec = @((Invoke-EsGridSeat -Traits @('disabled', 'hold') -Skus $c.Skus -ExtraOff @{ ENTERPRISEPACK = @('EXCHANGE_S_ENTERPRISE') }) | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' })
+            $rec.Count | Should -Be 1
+            $rec[0].Confidence | Should -Be 'High' -Because ($c.Skus -join '+')
+            $rec[0].Text | Should -BeLike $c.Says
+            $rec[0].Text | Should -Not -BeLike '*switched off*'
+        }
+        $alone = @((Invoke-EsGridSeat -Traits @('disabled', 'hold') -Skus @('ENTERPRISEPACK') -ExtraOff @{ ENTERPRISEPACK = @('EXCHANGE_S_ENTERPRISE') }) | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' })
+        $alone[0].Confidence | Should -Be 'Review' -Because 'CONTROL: with nothing else providing Plan 2 the suite''s switched-off plan decides'
+    }
+    It 'Get-SwitchedOffPlanClause does not name a standalone twice' {
+        Get-SwitchedOffPlanClause -Skus @('EXCHANGEENTERPRISE') -Token 'EXCHANGEENTERPRISE' | Should -BeExactly 'The held Exchange Online (Plan 2) has its plan switched off for this account'
+    }
     It '010''s archive arm says why the suite no longer licenses the archive' {
         $rec = @((Invoke-EsGridSeat -Shape 'disabledSharedArchiveDisE3Exchange' -Skus @('ENTERPRISEPACK', 'EXCHANGEARCHIVE_ADDON')) | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' })
         $rec.Count | Should -Be 1

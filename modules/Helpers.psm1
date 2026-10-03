@@ -5179,7 +5179,11 @@ function Get-SwitchedOffPlanClause {
     $names = @(@($Skus) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { Resolve-SkuFriendlyName $_ })
     if ($names.Count -eq 0) { return '' }
     $plan = Resolve-LoaPlanTokenName $Token
-    if ($names.Count -eq 1) { return "The held $($names[0]) has its $plan plan switched off for this account" }
+    if ($names.Count -eq 1) {
+        # A standalone named like its plan (Exchange Online (Plan 2)) would read the name twice.
+        if ($names[0] -eq $plan) { return "The held $plan has its plan switched off for this account" }
+        return "The held $($names[0]) has its $plan plan switched off for this account"
+    }
     $list = ($names[0..($names.Count - 2)] -join ', ') + ' and ' + $names[-1]
     return "The held $list have their $plan plans switched off for this account"
 }
@@ -5293,8 +5297,8 @@ function Get-LoaLicenseEffectiveSet {
         2026-10-03, beside Get-LoaEffectiveSkuSet. EffectiveSkuSet is a union over the held
         licences, so it answers "does the user have X live", never "does THIS licence give X":
         with X switched off on one licence and live on another, the union still has X. A reader
-        that credits or names one licence -- 125's supplier census, 010's list of the licences
-        that license an archive -- reads this set instead. A downgrade's compliance netting does
+        that names one licence -- 010's list of the licences that license an archive -- reads this
+        set instead. A downgrade's compliance netting does
         not: it asks what the user loses, which the union answers together with the per-licence
         survivor test (Test-ComplianceTokenSurvives -LicenseOffTokens) -- the live copy on another
         licence survives unless an earlier card claims that licence.

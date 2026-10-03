@@ -176,6 +176,21 @@
                 # reading a suite-derived token needs only the not-disabled half, since its
                 # presence already survived the filter.
                 $rawPartnumberPlanOk010 = ($dpMapAvailable010 -and -not $exoP2PlanDisabled010)
+                # 2026-10-03 (PR #335 review): PER LICENCE where the inventory says which licence has
+                # a plan off. The flat set reads Exchange Online (Plan 2) switched off on ONE licence
+                # as off on every one, so a live standalone Plan 2 beside Office 365 E3 with its own
+                # Plan 2 off read as holding no hold-capable licence -- the seat had qualified only
+                # through the Plan 1 and archive tokens E3 carries through that switched-off plan,
+                # which EffectiveSkuSet (built per licence) no longer keeps. The suite and standalone
+                # Plan 2 legs below ask about the licence they name; without a per-licence entry the
+                # flat reading stands. (The token leg, $hasExoP2Token, stays flat: every row carrying
+                # Plan 2 belongs to a suite or standalone those two legs already name.)
+                $licOff010 = Get-LoaUserLicenseOffEntry -Ctx $ctx -Tenant $tenant
+                $p2LiveOn010 = {
+                    param([string]$Sku)
+                    if ($null -eq $licOff010) { return $rawPartnumberPlanOk010 }
+                    return -not ($licOff010.Contains($Sku) -and @($licOff010[$Sku]) -contains 'EXCHANGEENTERPRISE')
+                }
                 # AND THE PLAN 1 SIDE OF THE CONJUNCTION. The archive half was gated but its
                 # partner never was: a held EXCHANGESTANDARD stays in EffectiveSkuSet as a raw
                 # partnumber even with Plan 1 switched off, so "Plan 1 + Archiving" could be
@@ -207,8 +222,8 @@
                     ($_ -notin $notBaseSuiteSkus010) -and (
                         ($_ -in $expensiveHoldSkus) -or
                         ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $expensiveHoldSkus)
-                    )
-                }).Count -gt 0 -and $rawPartnumberPlanOk010
+                    ) -and (& $p2LiveOn010 $_)
+                }).Count -gt 0
                 # Detect F-series-only base for the "Inactive Mailbox not available" path.
                 # BF-147: "SPE_F3" and "M365_F3" are NOT Microsoft partnumbers -- Microsoft 365
                 # F3 is SPE_F1 and Office 365 F3 is DESKLESSPACK (Learn's
@@ -239,7 +254,7 @@
                 # Catalogue-derived LITERALS, deliberately not new alias-map entries:
                 # EXCHANGEENTERPRISE is a suiteIncludes KEY, so aliasing its variants would
                 # trip the BF-135 rowless-alias drift guard for no behavioural gain here.
-                $hasExoP2Hold = @($ctx.SkuList | Where-Object { $_ -in @('EXCHANGEENTERPRISE', 'EXCHANGEENTERPRISE_GOV', 'EXCHANGEENTERPRISE_FACULTY') }).Count -gt 0 -and $rawPartnumberPlanOk010
+                $hasExoP2Hold = @($ctx.SkuList | Where-Object { $_ -in @('EXCHANGEENTERPRISE', 'EXCHANGEENTERPRISE_GOV', 'EXCHANGEENTERPRISE_FACULTY') -and (& $p2LiveOn010 $_) }).Count -gt 0
                 # BF-147: the archive half accepted only the token 'EXCHANGE_ARCHIVE', which
                 # 210-ArchiveWaste:61-67 documents as the SERVICE-PLAN id bundled inside
                 # suites -- not a partnumber, so it can never appear in SkuList and this leg
