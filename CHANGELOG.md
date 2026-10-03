@@ -28,8 +28,8 @@ Pester test count the change was gated on. The current release is summarised in
     mailbox's archive line no longer names a Teams Rooms licence among those that license the
     archive.
   - Microsoft 365 Business Premium Donation includes every Business Premium service plan; the
-    assessment knew its name but not what it includes. It now counts as providing what Business
-    Premium provides: an Exchange Online (Plan 1), the archiving add-on, Entra ID P1 or Defender
+    assessment knew its name but not what it includes. Its bundle now lists Business Premium's
+    plans: an Exchange Online (Plan 1), the archiving add-on, Entra ID P1 or Defender
     for Office 365 P1 held beside it is put forward as a duplicate, and no Conditional Access or
     Defender compliance cost is booked against plans it includes. It has no price in the price
     list, so the downgrade and arbitrage checks do not treat it as a paid Business Premium seat,

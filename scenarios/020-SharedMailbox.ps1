@@ -53,11 +53,16 @@
         # growing the alternation forever (Get-TenantFamilyInfo precedent, PR #49).
         #
         # The remaining 3 (MEETING_ROOM, MTR_PREM, Microsoft_Teams_Rooms_Pro) are the Teams
-        # Rooms licences, which carry no Exchange plan at all (Microsoft Learn, checked
-        # 2026-10-03), and they stay OUT of scope BY DESIGN: a Teams Room resource belongs to
-        # 160-RoomEquipment / 025-NonHumanPremium, and this scenario's "convert to a free
-        # shared mailbox" advice would be wrong for a room device. A test pins that exclusion
-        # so widening it later is a deliberate call, not an accident.
+        # Rooms licences. The catalogue then gave them Exchange tokens; since 2026-10-03 their
+        # rows carry none (Microsoft Learn lists no Exchange plan in them), and they stay OUT
+        # of scope BY DESIGN: a Teams Room resource belongs to 160-RoomEquipment /
+        # 025-NonHumanPremium, and this scenario's "convert to a free shared mailbox" advice
+        # would be wrong for a room device. A test pins that exclusion so widening it later
+        # is a deliberate call, not an accident.
+        # Known gap, NOT by design: Microsoft 365 Business Premium Donation (its row equals
+        # SPB's, deliberately with no alias) bundles Exchange but misses this pattern, so a
+        # shared mailbox holding only the donation is not assessed here. It has no price, so
+        # no figure is lost; an Exchange plan held beside it enters by its own partnumber.
         $exchangeBearingPattern = '^(EXCHANGE|O365_BUSINESS|SMB_BUSINESS|SPB|SPE_E|SPE_F|M365_F|M365_BUSINESS|STANDARDPACK|DESKLESSPACK|ENTERPRISEPACK|ENTERPRISEPREMIUM|MICROSOFT365_E|DEVELOPERPACK_E|M365EDU)'
         $_skuData020 = if ($tenant) { $tenant.SkuData } else { $null }
         $hasExchangeBearingSku = @($ctx.SkuList | Where-Object {

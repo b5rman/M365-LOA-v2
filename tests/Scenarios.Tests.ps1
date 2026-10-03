@@ -33594,7 +33594,7 @@ Describe 'SKU-alias resolution -- BF-013: 020 Exchange-bearing gate' {
         # a room device account is 160-RoomEquipment / 025-NonHumanPremium territory, and
         # "convert to a free shared mailbox" would be wrong advice for a meeting-room
         # resource. Pinned so any future widening is a deliberate decision, not an accident.
-        foreach ($room in @('MEETING_ROOM', 'Microsoft_Teams_Rooms_Pro')) {
+        foreach ($room in @('MEETING_ROOM', 'MTR_PREM', 'Microsoft_Teams_Rooms_Pro')) {
             $ctx = New-B4SharedCtx -Skus @($room)
             @(Invoke-Scenarios -Scenarios @($script:b4s020) -Context $ctx -TenantContext $script:b4Tenant020).Count |
                 Should -Be 0 -Because "$room is a room-resource licence, not a shared-mailbox one"

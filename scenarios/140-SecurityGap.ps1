@@ -246,8 +246,14 @@
         # add-on euros (same bug class as PR #5's 085/140 fix). KEEP-IN-SYNC with the
         # consolidation targets this scenario recommends plus their EMS-E5 variant.
         # DEFENDER_SUITE_FLW's component list is identical to SPE_F5_SEC's (M365SkuData.json)
-        # so it is listed alongside it. M365_SECURITY_COMPLIANCE_FOR_FLW is deliberately
-        # NOT listed here -- it is only a partial cover (MDO+MDE, no Entra P2/MDI/MDCA).
+        # so it is listed alongside it. M365_SECURITY_COMPLIANCE_FOR_FLW is NOT listed yet,
+        # although since 2026-10-03 its row carries Entra ID P2, Defender for Identity and
+        # Defender for Cloud Apps beside MDO and MDE (Microsoft Learn's service plan
+        # reference): every security plan SPE_F5_SECCOMP's row carries except MDE_LITE.
+        # Listing it changes which seats get this arbitrage and waits for its own sweep.
+        # Meanwhile 070 puts a standalone Entra ID P2, Defender for Identity or Defender for
+        # Cloud Apps beside it forward as a duplicate first, and a DUPLICATE claim leaves
+        # $userAddOns above.
         $coveringSuites = @('IDENTITY_THREAT_PROTECTION', 'IDENTITY_THREAT_PROTECTION_FOR_EMS_E5',
                             'M365_DEFENDER_SUITE_BUSINESS', 'SPE_F5_SEC', 'SPE_F5_SECCOMP', 'DEFENDER_SUITE_FLW')
         $ownsCoveringSuite = @($ctx.SkuList | Where-Object { $_ -in $coveringSuites }).Count -gt 0
