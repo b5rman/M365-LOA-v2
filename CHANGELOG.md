@@ -48,13 +48,13 @@ Pester test count the change was gated on. The current release is summarised in
     service-plan list for either, so neither is read as including Exchange Online Archiving until
     it does.
   The seat sweep grid gains four room shapes and eighteen licence stacks so that every licence whose
-  bundle changed is swept. Measured across 80,040 synthetic seats before release: 7,478 seats
-  change, 2,720 book more (+121,748.64 EUR) and 1,904 book less (-101,357.28 EUR), and the
-  compliance cost falls by 46,083.84 EUR. On 76 of them the itemised breakdown sums above the
-  licence cost, because a whole-account guest finding and the new duplicate or room finding list
-  the same licence; the booked figure stays at the licence cost. Gated on 8,422 tests across 53
-  files (0 failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the
-  symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
+  bundle changed is swept. Measured across 85,248 synthetic seats before release: 7,646 seats
+  change, 2,788 book more (+123,514.08 EUR) and 1,832 book less (-97,686.72 EUR), and the
+  compliance cost falls by 46,083.84 EUR. On 88 of them the itemised breakdown sums above the
+  licence cost, because a whole-account guest or forwarding-mailbox finding and the new duplicate or
+  room finding list the same licence; the booked figure stays at the licence cost. Gated on 8,463
+  tests across 53 files (0 failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`)
+  and the symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
 
 - **On an account used only through POP3, IMAP or SMTP, the findings for licences the
   legacy-protocol replacement already covers no longer book beside it.** That assessment proposes
