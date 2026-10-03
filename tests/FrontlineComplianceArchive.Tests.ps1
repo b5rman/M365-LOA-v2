@@ -13,6 +13,11 @@
 # token must not make them mailbox licences (Helpers' Test-SkuGrantsMailbox skips it on its row
 # leg). The government spellings of F5 Compliance stay rowless by decision (see that Describe).
 #
+# 125-GuestReview asks a third question of each licence it hands back (owner decision 2026-10-03):
+# does it carry the archive the mailbox needs? Where it does, the hand-back owes a replacement, so a
+# guest mailbox on hold is never left without an archive licence. Microsoft 365 F1 seats keep their
+# wording (calendar-only, owner ruling 2026-08-17).
+#
 # Seats are built as tests/ArchivePlanSwitchedOff.Tests.ps1 builds them: the per-user disabled set
 # from Microsoft plan names through SkuInventory's own helpers, EffectiveSkuSet filtered against it
 # the way UserContext.psm1 does, and the full scenario set through Invoke-Scenarios. Seat values
@@ -85,7 +90,7 @@ BeforeAll {
     }
 
     function script:Invoke-FcSeat {
-        param([string[]]$Skus, [hashtable]$Off = @{}, [hashtable]$Traits = @{})
+        param([string[]]$Skus, [hashtable]$Off = @{}, [hashtable]$Traits = @{}, [hashtable]$TenantOverrides = @{})
         $built = New-FcCtx -Skus $Skus -Off $Off -Traits $Traits
         $map = @{}
         if ($built.Set.Count -gt 0) { $map[$script:fcUpn] = $built.Set }
@@ -97,6 +102,7 @@ BeforeAll {
             ComplianceData = @{}; E1ToBasicEligible = $true; E3ToBpEligible = $true; AppsEntToBizEligible = $true
             BusinessFamilyConsumed = 0; Lookups = @{ Activations = @{} }
         }
+        foreach ($k in $TenantOverrides.Keys) { $tenant[$k] = $TenantOverrides[$k] }
         $recs = @(Invoke-Scenarios -Scenarios $script:fcScenarios -Context $built.Ctx -TenantContext $tenant)
         return @{ Recs = $recs; Set = $built.Set; Ctx = $built.Ctx }
     }
@@ -282,5 +288,98 @@ Describe 'Frontline compliance archive -- 070 keeps the add-on that carries the 
         @($r[0].Metadata.FlaggedSkus) | Should -Be @('PURVIEW_SUITE_FLW')
         $r[0].Savings | Should -Be ([decimal]72.00)
         $r[0].Text | Should -Match ([regex]::Escape("$(Resolve-SkuFriendlyName 'PURVIEW_SUITE_FLW') (included in $(Resolve-SkuFriendlyName 'SPE_F5_COMP'))"))
+    }
+}
+
+Describe 'Frontline compliance archive -- 125 prices a replacement where the licence it hands back carries the archive the mailbox needs' {
+    BeforeAll {
+        # An invited guest in Conditional Access scope (the B2B shapes of tools/SeatSweep.Grid.psd1).
+        # 090's no-Teams swap keeps F3 (11.64) and, where the archiving add-on is held, 070 puts it
+        # forward as included in F5 Compliance (31.20), so 125's residual route hands back the
+        # frontline add-on alone. Owner decision 2026-10-03: where the mailbox needs an archive, that
+        # hand-back owes a replacement, and the whole route wins again.
+        $b2b = @{ IsGuest = $true; UserType = 'Guest'; IsGuestWithLicense = $true; CaPolicies = 'Require MFA'; MatchedScopedCaPolicy = $true
+                  IsB2BInvitedGuest = $true; ExternalUserState = 'Accepted' }
+        $hold = $b2b + @{ IsLitigationHold = $true }
+        $script:fc125Hold        = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_COMP', 'EXCHANGEARCHIVE_ADDON') -Traits $hold) 'GUEST_REVIEW'
+        $script:fc125HoldNoAddon = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_COMP') -Traits $hold) 'GUEST_REVIEW'
+        $script:fc125FlwHold     = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'M365_SECURITY_COMPLIANCE_FOR_FLW') -Traits $hold) 'GUEST_REVIEW'
+        $script:fc125Archive     = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_COMP', 'EXCHANGEARCHIVE_ADDON') -Traits ($b2b + @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active' })) 'GUEST_REVIEW'
+        # The other facts that mean the mailbox needs the archive, one seat each, on a guest created
+        # in this tenant (not invited) in Conditional Access scope. An INVITED guest with no mail
+        # activity whose only archive fact is a cross-premises archive or a measured archive size
+        # reads as an idle mailbox (that rule reads hold, archive and auto-expanding archive), and
+        # 125 drops its Exchange leg before this rule is reached -- so those seats would pass either way.
+        $internal = @{ IsGuest = $true; UserType = 'Guest'; IsGuestWithLicense = $true; CaPolicies = 'Require MFA'; MatchedScopedCaPolicy = $true }
+        $script:fc125AutoExp  = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_COMP') -Traits ($internal + @{ AutoExpandingArchive = $true })) 'GUEST_REVIEW'
+        $script:fc125Xprem    = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_COMP') -Traits ($internal + @{ HasCrossPremisesArchive = $true })) 'GUEST_REVIEW'
+        $script:fc125Sized    = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_COMP') -Traits ($internal + @{ ArchiveSizeMB = 1536 })) 'GUEST_REVIEW'
+        $script:fc125Unverif  = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_COMP') -Traits $internal -TenantOverrides @{ ExoConnected = $false }) 'GUEST_REVIEW'
+        # CONTROL: the same guest with none of those facts keeps the residual route.
+        $script:fc125IntPlain = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_COMP') -Traits $internal) 'GUEST_REVIEW'
+        # F5 Compliance with its archive plan switched off for this account: held and paid for, not
+        # missing (PR #323), so it still carries the archive the hold relies on.
+        $script:fc125HoldOff = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_COMP') -Off @{ 'SPE_F5_COMP' = @('EXCHANGE_S_ARCHIVE_ADDON') } -Traits $hold) 'GUEST_REVIEW'
+        # CONTROL: the same guest whose mailbox needs no archive -- handing F5 Compliance back loses
+        # nothing the mailbox uses, and F3 keeps the mailbox.
+        $script:fc125Plain   = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_COMP', 'EXCHANGEARCHIVE_ADDON') -Traits ($b2b + @{ EmailSend = 100; EmailReceive = 400; EmailRead = 200; EmailTotal = 500; HasAnyActivity = $true })) 'GUEST_REVIEW'
+        # CONTROL: the Purview Suite for frontline workers carries no archive, so on a hold it owes nothing.
+        $script:fc125PurHold = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'PURVIEW_SUITE_FLW') -Traits $hold) 'GUEST_REVIEW'
+        # CONTROL, Microsoft 365 F1 (calendar-only, owner ruling 2026-08-17): no licence on the seat
+        # carries a mailbox, so the archive has none to attach to and the mailbox stays a separate purchase.
+        $guest = @{ IsGuest = $true; UserType = 'Guest'; IsGuestWithLicense = $true }
+        $script:fc125F1Plain   = Get-FcRec (Invoke-FcSeat -Skus @('M365_F1', 'SPE_F5_COMP') -Traits $guest) 'GUEST_REVIEW'
+        $script:fc125F1Hold    = Get-FcRec (Invoke-FcSeat -Skus @('M365_F1', 'SPE_F5_COMP') -Traits ($guest + @{ IsLitigationHold = $true })) 'GUEST_REVIEW'
+        $script:fc125F1B2bHold = Get-FcRec (Invoke-FcSeat -Skus @('M365_F1', 'SPE_F5_COMP') -Traits $hold) 'GUEST_REVIEW'
+        $script:fcHandBackF5 = 'Handing back Microsoft 365 F5 Compliance Add-on while keeping'
+        $script:fcWholeRoute = 'Removing every license on this account outright and replacing it with Entra ID P1'
+    }
+    It 'on hold: F5 Compliance is no longer handed back unreplaced -- the whole route wins, at master''s figure' {
+        $script:fc125Hold.Count | Should -Be 1
+        $script:fc125Hold[0].Text | Should -Not -Match $script:fcHandBackF5 -Because '070 already put the archiving add-on forward, so F5 Compliance carries the only archive left'
+        $script:fc125Hold[0].Text | Should -Match $script:fcWholeRoute
+        $script:fc125Hold[0].Text | Should -Match 'the mailbox is on litigation hold, so a replacement plan is priced for it'
+        $script:fc125Hold[0].Savings | Should -Be ([decimal]36.12) -Because 'the whole route (78.96) less the 42.84 that 070 and 090 already put forward'
+    }
+    It 'on hold without the archiving add-on, and on the Security and Compliance add-on for frontline workers: the same rule' {
+        $script:fc125HoldNoAddon.Count | Should -Be 1
+        $script:fc125HoldNoAddon[0].Text | Should -Not -Match $script:fcHandBackF5
+        $script:fc125HoldNoAddon[0].Savings | Should -Be ([decimal]36.12) -Because 'the whole route (47.76) less the 11.64 that 090 already put forward'
+        $script:fc125FlwHold.Count | Should -Be 1
+        $script:fc125FlwHold[0].Text | Should -Not -Match 'Handing back Microsoft 365 Security and Compliance for Firstline Workers while keeping'
+        $script:fc125FlwHold[0].Savings | Should -Be ([decimal]127.32) -Because 'the whole route (138.96) less the 11.64 that 090 already put forward'
+    }
+    It 'with an archive, an auto-expanding archive, a cloud archive for an on-premises mailbox, a measured archive size or unverified Exchange data: the same rule' {
+        $script:fc125Archive[0].Text | Should -Match 'the mailbox has an archive mailbox attached, so a replacement plan is priced for it'
+        foreach ($r in @($script:fc125Archive, $script:fc125AutoExp, $script:fc125Xprem, $script:fc125Sized, $script:fc125Unverif)) {
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -Not -Match $script:fcHandBackF5
+            $r[0].Text | Should -Match $script:fcWholeRoute
+        }
+    }
+    It 'F5 Compliance with its archive plan switched off still carries the archive the hold relies on (PR #323: held, not missing)' {
+        $script:fc125HoldOff.Count | Should -Be 1
+        $script:fc125HoldOff[0].Text | Should -Not -Match $script:fcHandBackF5
+        $script:fc125HoldOff[0].Savings | Should -Be ([decimal]36.12)
+    }
+    It 'CONTROL: no archive needed -- F5 Compliance is still handed back with nothing priced' {
+        $script:fc125IntPlain.Count | Should -Be 1
+        $script:fc125IntPlain[0].Text | Should -Match $script:fcHandBackF5
+        $script:fc125Plain.Count | Should -Be 1
+        $script:fc125Plain[0].Text | Should -Match $script:fcHandBackF5
+    }
+    It 'CONTROL: a handed-back licence without the archive owes nothing on a hold -- the term reads the archive, not the hold' {
+        $script:fc125PurHold.Count | Should -Be 1
+        $script:fc125PurHold[0].Text | Should -Match 'Handing back Microsoft 365 Purview Suite \(FLW\) while keeping'
+    }
+    It 'CONTROL: Microsoft 365 F1 beside F5 Compliance keeps its wording -- the mailbox is a separate purchase, not a replacement' {
+        foreach ($r in @($script:fc125F1Plain, $script:fc125F1Hold)) {
+            $r.Count | Should -Be 1
+            $r[0].Tier | Should -Be 1
+            $r[0].Text | Should -Match 'The dependencies detected on this account \(a mailbox\) are not supplied by the licenses held on it'
+        }
+        $script:fc125F1B2bHold.Count | Should -Be 1
+        $script:fc125F1B2bHold[0].Text | Should -Match 'Handing back Microsoft 365 F5 Compliance Add-on while keeping what a separate assessment of Microsoft 365 F1 already puts forward'
+        $script:fc125F1B2bHold[0].Savings | Should -Be ([decimal]88.80) -Because 'master''s figure: F1 carries no mailbox for the archive to attach to'
     }
 }
