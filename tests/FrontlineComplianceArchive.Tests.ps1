@@ -44,8 +44,10 @@ BeforeAll {
         'SPE_F1'                           = @('EXCHANGE_S_DESKLESS')
     }
 
+    # The per-user disabled set, or with -PerLicense the same plans per held licence (070 reads that
+    # map since PR #326).
     function script:Get-FcDisabledSet {
-        param([string[]]$Skus, [hashtable]$Off)
+        param([string[]]$Skus, [hashtable]$Off, [switch]$PerLicense)
         $plans = @{}; $parts = @{}; $names = [System.Collections.Generic.List[string]]::new()
         foreach ($s in $Skus) {
             $plans[$s] = @(foreach ($n in @($script:fcCarried[$s])) { if ($n) { [PSCustomObject]@{ ServicePlanId = $n; ServicePlanName = $n } } })
@@ -54,6 +56,9 @@ BeforeAll {
         }
         $map = & $script:fcSku { param($N, $S) Get-LoaPlanNameToStringIdMap -ServicePlanNames $N -SuiteIncludes $S } $names.ToArray() $script:fcSkuData.SuiteIncludes
         $assigned = @(foreach ($s in $Skus) { @{ skuId = $s; disabledPlans = @(if ($Off.ContainsKey($s)) { $Off[$s] }) } })
+        if ($PerLicense) {
+            return (& $script:fcSku { param($A, $P, $M, $I, $S) Get-LoaUserLicenseOffTokenMap -AssignedLicenses $A -SkuIdToServicePlans $P -PlanNameToStringId $M -SkuIdToPartNumber $I -SuiteIncludes $S } $assigned $plans $map $parts $script:fcSkuData.SuiteIncludes)
+        }
         $set = & $script:fcSku { param($A, $P, $M, $I, $S) Get-LoaUserDisabledPlanSet -AssignedLicenses $A -SkuIdToServicePlans $P -PlanNameToStringId $M -SkuIdToPartNumber $I -SuiteIncludes $S } $assigned $plans $map $parts $script:fcSkuData.SuiteIncludes
         return , $set
     }
@@ -92,6 +97,7 @@ BeforeAll {
     function script:Invoke-FcSeat {
         param([string[]]$Skus, [hashtable]$Off = @{}, [hashtable]$Traits = @{}, [hashtable]$TenantOverrides = @{})
         $built = New-FcCtx -Skus $Skus -Off $Off -Traits $Traits
+        $byLicense = Get-FcDisabledSet -Skus $Skus -Off $Off -PerLicense
         $map = @{}
         if ($built.Set.Count -gt 0) { $map[$script:fcUpn] = $built.Set }
         $tenant = @{
@@ -100,8 +106,9 @@ BeforeAll {
             ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
             UserDisabledPlansMap = $map; ExoConnected = $true; CaDataLoaded = $true; ManagedDevicesLoaded = $true
             ComplianceData = @{}; E1ToBasicEligible = $true; E3ToBpEligible = $true; AppsEntToBizEligible = $true
-            BusinessFamilyConsumed = 0; Lookups = @{ Activations = @{} }
+            BusinessFamilyConsumed = 0; Lookups = @{ Activations = @{} }; UserLicenseOffTokensMap = @{}
         }
+        if ($byLicense.Count -gt 0) { $tenant.UserLicenseOffTokensMap[$script:fcUpn] = $byLicense }
         foreach ($k in $TenantOverrides.Keys) { $tenant[$k] = $TenantOverrides[$k] }
         $recs = @(Invoke-Scenarios -Scenarios $script:fcScenarios -Context $built.Ctx -TenantContext $tenant)
         return @{ Recs = $recs; Set = $built.Set; Ctx = $built.Ctx }
@@ -203,6 +210,12 @@ Describe 'Frontline compliance archive -- 070 puts the archiving add-on forward 
         }
         $script:fc070None = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'EXCHANGEARCHIVE_ADDON') -Traits $script:fcActive) 'DUPLICATE'
         $script:fc070AddonOff = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_COMP', 'EXCHANGEARCHIVE_ADDON') -Off @{ EXCHANGEARCHIVE_ADDON = @('EXCHANGE_S_ARCHIVE_ADDON') } -Traits $script:fcActive) 'DUPLICATE'
+        # The mirror, read through PR #326's per-licence map: the add-on's OWN archive plan switched
+        # off beside a live archiving add-on, which is then the archive's only live copy.
+        $script:fc070OwnOff = @{}
+        foreach ($s in $script:fcAddOns) {
+            $script:fc070OwnOff[$s] = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', $s, 'EXCHANGEARCHIVE_ADDON') -Off @{ $s = @('EXCHANGE_S_ARCHIVE_ADDON') } -Traits $script:fcActive) 'DUPLICATE'
+        }
     }
     It 'each add-on beside the archiving add-on: the add-on''s own archive covers it, put forward at the add-on''s price' {
         foreach ($s in $script:fcAddOns) {
@@ -221,6 +234,17 @@ Describe 'Frontline compliance archive -- 070 puts the archiving add-on forward 
         $script:fc070AddonOff.Count | Should -Be 1
         @($script:fc070AddonOff[0].Metadata.FlaggedSkus) | Should -Be @('EXCHANGEARCHIVE_ADDON')
         $script:fc070AddonOff[0].Savings | Should -Be ([decimal]31.20)
+    }
+    It 'the mirror: the add-on''s own archive plan switched off beside a live archiving add-on -- put forward at review, that plan to be switched back on first' {
+        foreach ($s in $script:fcAddOns) {
+            $r = $script:fc070OwnOff[$s]
+            $r.Count | Should -Be 1 -Because $s
+            @($r[0].Metadata.FlaggedSkus) | Should -Be @('EXCHANGEARCHIVE_ADDON') -Because $s
+            $r[0].Confidence | Should -Be 'Review' -Because "the archiving add-on is the only live archive until $s's plan is back on"
+            $r[0].Savings | Should -Be ([decimal]31.20)
+            $r[0].Text | Should -Match ([regex]::Escape("included in $(Resolve-SkuFriendlyName $s), whose Exchange Online Archiving plan is switched off for this user)"))
+            $r[0].Text | Should -Match 'Switch that plan back on before removing Exchange Online Archiving for Exchange Online, which provides the service until then\.'
+        }
     }
 }
 
