@@ -16,17 +16,20 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 71,568 seats
-# (142 shapes x 126 stacks x 2 families x 2 PstnData states) -- 2026-10-03 (the opposite-
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 72,576 seats
+# (144 shapes x 126 stacks x 2 families x 2 PstnData states) -- 2026-10-03 (the opposite-
 # Exchange-routes rounds 2-3) added a member legacy-protocol mailbox with an external forward and
-# Microsoft 365 E3 beside four standalone Defender add-ons; 2026-10-02 (its round 1) added a
-# POP3-only account using Office on the web, one with a stale Intune device, four Business Standard
-# / Business Basic stacks and Microsoft 365 E3 beside a per-device Intune licence; 2026-10-02
-# (later) added a suite's own Exchange or SharePoint plan and a standalone Plan 2's switched off
-# (four shapes), Plan 1 switched off on both Business Premium and the standalone (one shape) and
-# Office 365 E3 beside a standalone Plan 1, Plan 2 and SharePoint Plan 1 and under Microsoft 365 E5
-# (four stacks), for 070's per-licence map; 2026-10-02 also added a mailbox the Exchange sweep did
-# not return and a desktop user with a cloud archive for an on-premises mailbox (one shape each) and
+# Microsoft 365 E3 beside four standalone Defender add-ons; 2026-10-03 also added the archive
+# switched off on both Office 365 E3 and the archive add-on, and the mailbox on both Business
+# Premium and a standalone Plan 2 (one shape each); 2026-10-02 (the opposite-Exchange-routes
+# round 1) added a POP3-only account using Office on the web, one with a stale Intune device,
+# four Business Standard / Business Basic stacks and Microsoft 365 E3 beside a per-device Intune
+# licence; 2026-10-02 (later) added a suite's own Exchange or SharePoint plan and a standalone
+# Plan 2's switched off (four shapes), Plan 1 switched off on both Business Premium and the
+# standalone (one shape) and Office 365 E3 beside a standalone Plan 1, Plan 2 and SharePoint
+# Plan 1 and under Microsoft 365 E5 (four stacks), for 070's per-licence map; 2026-10-02 also
+# added a mailbox the Exchange sweep did not return and a desktop user with a cloud archive for
+# an on-premises mailbox (one shape each) and
 # Business Premium's own
 # Exchange plan switched off (one shape); 2026-10-01 added the switched-off
 # service plan (_DisabledPlans, with the ServicePlans table) on the archive plans and a standalone
@@ -242,9 +245,15 @@
         disE5Exchange    = @{ _DisabledPlans = @{ 'SPE_E5' = @('EXCHANGE_S_ENTERPRISE') } }
         disE3SharePoint  = @{ _DisabledPlans = @{ 'ENTERPRISEPACK' = @('SHAREPOINTENTERPRISE') } }
         disStandaloneP2  = @{ _DisabledPlans = @{ 'EXCHANGEENTERPRISE' = @('EXCHANGE_S_ENTERPRISE') } }
-        # Both holders of Exchange Online (Plan 1) with it switched off (review, PR #326): neither
-        # provides the mailbox live, so 070 puts neither forward -- as the flat set read it.
+        # Both holders of Exchange Online (Plan 1) with it switched off (review, PR #326), both holders
+        # of the archive -- Office 365 E3's Exchange plan, which carries its archive, and the archive
+        # add-on's own -- and both mailboxes beside a standalone Plan 2 -- Business Premium's and Plan
+        # 2's own (2026-10-03). On a stack holding both licences neither provides the service, and 070
+        # puts the standalone forward at Review, hedged (owner decision 2026-10-03); on a stack holding
+        # one of them the seat reads as that licence's single-plan shape.
         disP1Both        = @{ _DisabledPlans = @{ 'SPB' = @('EXCHANGE_S_STANDARD'); 'EXCHANGESTANDARD' = @('EXCHANGE_S_STANDARD') } }
+        disArchiveBoth   = @{ _DisabledPlans = @{ 'ENTERPRISEPACK' = @('EXCHANGE_S_ENTERPRISE'); 'EXCHANGEARCHIVE_ADDON' = @('EXCHANGE_S_ARCHIVE_ADDON') } }
+        disP2Both        = @{ _DisabledPlans = @{ 'SPB' = @('EXCHANGE_S_STANDARD'); 'EXCHANGEENTERPRISE' = @('EXCHANGE_S_ENTERPRISE') } }
         # 2026-10-02: one enrolled Intune device that has not synced in 90+ days -- the evidence
         # 226-IntuneDeviceStale needs to reclaim a per-device Intune licence.
         staleDevice      = @{ ManagedDeviceCount = 1; ManagedDeviceStaleCount = 1; ManagedDeviceNeverSyncedCount = 0 }
@@ -414,6 +423,8 @@
         nonGuestActiveDisE3SharePoint  = @('active', 'disE3SharePoint')
         nonGuestActiveDisStandaloneP2  = @('active', 'disStandaloneP2')
         nonGuestActiveDisP1Both        = @('active', 'disP1Both')
+        nonGuestActiveDisArchiveBoth   = @('active', 'disArchiveBoth')
+        nonGuestActiveDisP2Both        = @('active', 'disP2Both')
         disabledHold                   = @('disabled', 'hold')
         disabledHoldDisBpArchive       = @('disabled', 'hold', 'disBpArchive')
         disabledHoldDisAddonArchive    = @('disabled', 'hold', 'disAddonArchive')
