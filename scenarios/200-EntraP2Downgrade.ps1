@@ -142,6 +142,10 @@
             if (-not $priorResults.ContainsKey($claimTag200)) { continue }
             if (@($priorResults[$claimTag200] | Where-Object { $_.Savings -gt 0 }).Count -gt 0) { return $null }
         }
+        # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up; 108 measured seats):
+        # 130 books this whole stack against one Exchange plan, the Entra ID P2 inside it
+        # included, so a P2 -> P1 downgrade beside it books the same euros twice. Savings-aware.
+        if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
 
         # Get-SkuMonthlyPrice deliberately returns zero for both a missing row and an authored
         # zero-price row.  The loaded MonthlyPrices map preserves that distinction, which matters

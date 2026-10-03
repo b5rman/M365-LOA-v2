@@ -154,13 +154,20 @@
         $lsaHeldClean130 = @($ctx.SkuList | ForEach-Object { ($_ -replace '[\u200B\uFEFF]', '').Trim() } | Where-Object { $_ })
         $lsaClaimedHeld130 = @($lsaClaimedAll130 | ForEach-Object { ($_ -replace '[\u200B\uFEFF]', '').Trim() } |
                                Where-Object { $_ -and ($_ -in $lsaHeldClean130) } | Select-Object -Unique)
-        # THE TARGET IS NEVER NETTED, and that is not a detail: gross is (whole stack - target), so
-        # the target's own price is already cancelled out of it. Subtracting a claim on the target
-        # would remove a price that was never in the figure -- and the two cards are not counting
-        # one licence twice there, they are proposing OPPOSITE routes (a prior says remove the very
-        # plan this card keeps). That class is a stand-down question, not a netting one; it is
-        # filed separately and left exactly as master had it. Each branch therefore prices the
-        # claims MINUS its own target, once its target is chosen.
+        # THE TARGET IS NEVER NETTED AS A DUPLICATE, and that is not a detail: gross is (whole stack
+        # - target), so the target's own price is already cancelled out of it. Subtracting a claim
+        # on the target as if it were counted twice would remove a price that was never in the
+        # figure. Each branch therefore nets the claims MINUS its own target, once its target is
+        # chosen.
+        #
+        # A CLAIM ON THE TARGET IS THE OPPOSITE ROUTE (2026-10-02, the follow-up the v0.9.229
+        # release disclosed): a prior says remove the very plan this card keeps -- 070 flags a
+        # standalone Exchange Online plan as a duplicate beside a suite that covers it, while this
+        # route keeps that plan and removes the suite. Only one of the two can happen, and both
+        # booked: 82.80 + 195.36 = 278.16 on a 278.16 stack whose better route alone saves 195.36.
+        # So this card books only what its route ADDS over that removal -- 125's increment model --
+        # and the two figures then sum to this route's own saving, never to the account's cost.
+        # The target claim is priced at the target's list price, exactly as the other claims are.
         $lsaNetClaims130 = {
             param([decimal]$Gross, [string]$Target)
             $skus = @($lsaClaimedHeld130 | Where-Object { $_ -ne $Target })
@@ -174,12 +181,23 @@
             # zero -- the repo's zero-fork rule is that the figure is decided BEFORE the sentence
             # that quotes it. The residual block now only explains the result.
             if ($lsaExoNets130) { $net = [math]::Max([decimal]0, $net - $lsaExoClaimed130) }
-            return @{ Skus = $skus; Annual = $annual; Net = $net }
+            # The opposite route, last: what remains is this route's own saving beyond every other
+            # claim, and the prior's removal of the target is subtracted from THAT, so the row
+            # carries the larger of the two routes and never both.
+            $beforeTarget = $net
+            [decimal]$targetAnnual = 0
+            if ($lsaClaimedHeld130 -contains $Target) {
+                $targetAnnual = [math]::Round([decimal](Get-SkuMonthlyPrice $Target) * 12, 2)
+                $net = [math]::Max([decimal]0, $net - $targetAnnual)
+            }
+            return @{ Skus = $skus; Annual = $annual; Net = $net; TargetAnnual = $targetAnnual; BeforeTarget = $beforeTarget }
         }
         $lsaClaimedSkus130 = @()
         [decimal]$lsaClaimedAnnual130 = 0
         [decimal]$lsaGross130 = 0
         $lsaTargetPriced130 = $false
+        [decimal]$lsaTargetClaimAnnual130 = 0
+        [decimal]$lsaBeforeTarget130 = 0
 
         # RC3: neither Exchange Plan 1 nor Exchange Kiosk carry Litigation/In-Place Hold
         # support, and Plan 1's own archive is bounded (not auto-expanding) -- offering
@@ -330,6 +348,7 @@
             $lsaGross130 = $lsaSavings; $lsaTargetPriced130 = [bool]$targetPriceKnown
             $_lsaNet = & $lsaNetClaims130 $lsaSavings $lsaTargetSku
             $lsaClaimedSkus130 = @($_lsaNet.Skus); $lsaClaimedAnnual130 = [decimal]$_lsaNet.Annual
+            $lsaTargetClaimAnnual130 = [decimal]$_lsaNet.TargetAnnual; $lsaBeforeTarget130 = [decimal]$_lsaNet.BeforeTarget
             $lsaSavings = [decimal]$_lsaNet.Net
             # Ruling 5 fork: contradicted -> zero-fork conditional voice (PR #175 contract,
             # never the booking voice at 0); quiet -> the booking voice, byte-identical.
@@ -371,6 +390,7 @@
             $lsaGross130 = $lsaSavings; $lsaTargetPriced130 = [bool]$exo1PriceKnown130
             $_lsaNet = & $lsaNetClaims130 $lsaSavings $lsaTargetSku
             $lsaClaimedSkus130 = @($_lsaNet.Skus); $lsaClaimedAnnual130 = [decimal]$_lsaNet.Annual
+            $lsaTargetClaimAnnual130 = [decimal]$_lsaNet.TargetAnnual; $lsaBeforeTarget130 = [decimal]$_lsaNet.BeforeTarget
             $lsaSavings = [decimal]$_lsaNet.Net
             # Task 6 fix (mirrors 255's $mbxNote three-way rule): once the recipient sweep has
             # determined this account has no Exchange Online mailbox, the archive-size and
@@ -468,7 +488,8 @@
         # unverified Exchange data, unpriced target) zero $lsaSavings inside the branch while
         # still printing a conditional amount, so this reads 0 there. That is harmless for the
         # claim note because those arms take one of the two endings that promise no figure --
-        # but it is the reason this is not called "the quoted amount".
+        # but it is the reason this is not called "the quoted amount", and the reason the
+        # opposite-route note below keys its ending on the arithmetic instead of on this value.
         #
         # The BF-065 divergence tail reads it from the other side: 0 here means this card has no
         # figure of its own left to point at, so the tail's reason sentence stands down (the card
@@ -519,9 +540,39 @@
             # "Entire stack" is no longer true once part of it is netted: name only what is counted.
             $lsaPricedSkus = @($lsaPricedSkus | Where-Object { (($_ -replace '[\u200B\uFEFF]', '').Trim()) -notin $lsaClaimedSkus130 })
         }
+        # THE OPPOSITE ROUTE, said on the card (see the netting block above): which plan the other
+        # assessment removes, that the two are alternatives, and what this figure is. Only when
+        # that claim is what moved the figure -- a positive saving remained before it. When other
+        # claims had already taken the whole difference, the note above owns the explanation, and a
+        # second cause for the same EUR 0 would be the one-card-two-reasons defect. Both endings
+        # carry no label the euro badge matches.
+        #
+        # THE ENDING FOLLOWS THE ARITHMETIC, never the booked figure (round-1 review, 2026-10-02).
+        # The hedge arms -- unverified hold state, an archive of unmeasured size -- zero the figure
+        # for their OWN reason after quoting the increment as conditional prose ("If clear, would
+        # free approximately EUR 187.20/yr"), so keying this on $lsaQuoted130 told such a card that
+        # a EUR 42.00 removal "saves at least as much as this route's EUR 229.20/yr": false, and a
+        # second cause for a zero the card already explains. The claim note above keys its own
+        # "covers the whole difference" ending on the same arithmetic for the same reason.
+        $lsaTargetClaimNote130 = ""
+        if ($lsaTargetClaimAnnual130 -gt 0 -and $lsaBeforeTarget130 -gt 0 -and $lsaTargetPriced130) {
+            $lsaTargetLead130 = " A separate assessment puts forward removing the $(Resolve-SkuFriendlyName $lsaTargetSku) this route keeps ($([char]0x20AC)$($lsaTargetClaimAnnual130.ToString('N2'))/yr)."
+            $lsaTargetClaimNote130 = if ($lsaBeforeTarget130 -gt $lsaTargetClaimAnnual130) {
+                "$lsaTargetLead130 The two are alternatives: this route saves $([char]0x20AC)$($lsaBeforeTarget130.ToString('N2'))/yr on its own, so the figure above counts only the part beyond that removal."
+            } else {
+                "$lsaTargetLead130 The two are alternatives, and that removal saves at least as much as this route's $([char]0x20AC)$($lsaBeforeTarget130.ToString('N2'))/yr, so no savings are counted here."
+            }
+        }
+        # THE PLAN THE ROUTE KEEPS IS NOT AMONG WHAT IT REMOVES (2026-10-02). When the account
+        # already holds the target plan standalone, the figure is the rest of the stack against it,
+        # so "all of these are removed" over a list naming that plan was false -- and it now sits
+        # right after the opposite-route sentence that says this route keeps it. The count condition
+        # still reads the whole priced list, so which cards carry the note does not move; only the
+        # names, and "entire" becomes "rest of".
+        $lsaKeepsHeldTarget130 = @($lsaPricedSkus | Where-Object { (($_ -replace '[\u200B\uFEFF]', '').Trim()) -eq $lsaTargetSku }).Count -gt 0
         $lsaStackNote = if ($lsaPricedSkus.Count -ge 2) {
-            $lsaStackNames = ($lsaPricedSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
-            if ($lsaClaimApplies130) {
+            $lsaStackNames = ($lsaPricedSkus | Where-Object { (($_ -replace '[\u200B\uFEFF]', '').Trim()) -ne $lsaTargetSku } | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
+            if ($lsaClaimApplies130 -or $lsaKeepsHeldTarget130) {
                 " Any savings figure above compares the rest of the account's licensing stack ($lsaStackNames) against the single Exchange plan -- it assumes all of these are removed; retain any of them and the figure shrinks accordingly."
             } else {
                 " Any savings figure above compares the account's entire licensing stack ($lsaStackNames) against the single Exchange plan -- it assumes all of these are removed; retain any of them and the figure shrinks accordingly."
@@ -569,7 +620,7 @@
         # method, is what's "legacy" here. SMTP AUTH's own Basic-Auth retirement is on a
         # separate, still-in-progress Microsoft timeline, so no retirement date is claimed for
         # it -- OAuth-based SMTP AUTH remains a real, current channel regardless.
-        $rec.Text = "Email activity via legacy protocols only ($legacyProtos) -- no Outlook Desktop, OWA, or Mobile used. $targetNote$lsaClaimNote130$lsaStackNote$lsaWorkloadNote Note: legacy protocols are historically paired with basic authentication; since Basic Auth for POP3/IMAP4 is permanently retired in Exchange Online (and SMTP AUTH's Basic Auth is separately retiring), verify this client authenticates via OAuth -- Microsoft recommends blocking legacy authentication via Conditional Access as a safeguard.$lsaCompNote"
+        $rec.Text = "Email activity via legacy protocols only ($legacyProtos) -- no Outlook Desktop, OWA, or Mobile used. $targetNote$lsaClaimNote130$lsaTargetClaimNote130$lsaStackNote$lsaWorkloadNote Note: legacy protocols are historically paired with basic authentication; since Basic Auth for POP3/IMAP4 is permanently retired in Exchange Online (and SMTP AUTH's Basic Auth is separately retiring), verify this client authenticates via OAuth -- Microsoft recommends blocking legacy authentication via Conditional Access as a safeguard.$lsaCompNote"
         # NOTE: zero MUST be [decimal] -- a bare int 0 lets the .NET binder pick
         # Math.Max(int, int) and silently truncate the decimal result to a whole euro.
         $rec.Savings = [math]::Max([decimal]0, $lsaSavings); $rec.Confidence = $lsaConfidence; $rec.Tier = 2

@@ -107,6 +107,11 @@
         # there this measured E1 downgrade is a real, live option.
         if ($priorResults.ContainsKey('GUEST_REVIEW') -and
             (@($priorResults['GUEST_REVIEW'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
+        # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up; 108 measured seats):
+        # 130 books this whole stack against one Exchange plan, so the E3 -> E1 delta beside it
+        # books euros that replacement already counts -- an E3 + Entra ID P1 POP3 account read
+        # 365.88 + 226.56, capped at its 407.88 cost. Savings-aware.
+        if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
 
         # BF-156 -- the frontline defer, lifted out of the presence chain above. It carried
         # both of the defects this batch exists for.

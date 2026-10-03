@@ -47,6 +47,13 @@
         # which is exactly what the DISABLED note above already records for the hold case.
         if ($priorResults.ContainsKey('SHARED_MAILBOX') -and
             (@($priorResults['SHARED_MAILBOX'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
+        # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up; round 2, Fable): 130
+        # books this whole stack, the add-on included, against one Exchange plan. With the add-on's
+        # plan on, 070's duplicate claims it first and 130 nets that claim; but this file's only live
+        # member population is the switched-off-plan card (see the header), and there nothing claims
+        # the add-on before 130 -- an E5 + Defender for Office P1 seat with that plan off read
+        # 711.24 + 20.76, the 20.76 counted twice. Savings-aware.
+        if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
         if ($ctx.SkuList.Count -lt 2) { return $null }
         if (-not $tenant -or -not $tenant.SkuData) { return $null }
 

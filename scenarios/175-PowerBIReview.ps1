@@ -19,6 +19,15 @@
         # A full-cost Tier-1 removal (030/040) already claims the whole AnnualCost, PBI
         # euros included (review 2026-07 S5) -- see Test-FullCostRemovalClaimed's docstring.
         if (Test-FullCostRemovalClaimed $priorResults) { return $null }
+        # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up; found in round 1):
+        # 130 books this whole stack, Power BI included, against one Exchange plan, so the overlap
+        # paths below book euros that replacement already counts. It shows where the activity log
+        # was read and has events, because 095 then leaves the Power BI licences unclaimed: PPU
+        # beside Pro on M365 E3 read 828.84 + 145.20 on an 870.84 stack. Savings-aware.
+        # A flag, not a return (cubic, round 2): it gates Paths 2, 3 and 4 exactly where 025's
+        # whole-account claim does (via $_ppuClaimedByShelfware / $_proClaimedByDup), and leaves
+        # Path 1's Savings-0 role review alone, as the BF-134 decision below leaves it beside 025.
+        $legacyReplacementBooked175 = Test-LegacyServiceReplacementBooked $priorResults
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         $hasPbiPro = @($ctx.SkuList | Where-Object { $_ -eq 'POWER_BI_PRO' }).Count -gt 0
@@ -92,7 +101,7 @@
 
         # Path 2: PPU standalone + Pro via suite -> swap to cheaper PPU Add-On
         $hasProViaSuite = ($ctx.EffectiveSkuSet.Contains("POWER_BI_PRO") -and -not $hasPbiPro)
-        if ($hasPbiPPU -and $hasProViaSuite -and -not $_ppuClaimedByShelfware) {
+        if ($hasPbiPPU -and $hasProViaSuite -and -not $_ppuClaimedByShelfware -and -not $legacyReplacementBooked175) {
             $ppuPrice = Get-SkuMonthlyPrice $matchedPpuSku
             $ppuAddonPrice = Get-SkuMonthlyPrice "PBI_PREMIUM_PER_USER_ADDON"
             # BF-036: the old fallback INVENTED the add-on price as half the full PPU price when
@@ -148,7 +157,7 @@
         # in case that data relationship ever drifts.
         $_proClaimedByDup = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'INACTIVE_ADDON', 'NON_HUMAN_ADDON', 'NON_HUMAN_PREMIUM') -Sku 'POWER_BI_PRO'
         # -not $pbiZeroEventsComplete175: B4, see the predicate's own note above.
-        if ($hasPbiPPU -and $hasPbiPro -and -not $_proClaimedByDup -and -not $_ppuClaimedByShelfware -and -not $pbiZeroEventsComplete175) {
+        if ($hasPbiPPU -and $hasPbiPro -and -not $_proClaimedByDup -and -not $_ppuClaimedByShelfware -and -not $pbiZeroEventsComplete175 -and -not $legacyReplacementBooked175) {
             $pbiProCost = [math]::Round((Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2)
             $rec = [Recommendation]::new()
             $rec.Tag = 'PBI_OVERLAP'
@@ -179,7 +188,7 @@
         # activity log -- which workspaces the account used and whether any is a Premium Per
         # User workspace -- so when the token is present this SKU-only review would only
         # duplicate it with weaker evidence. Same reasoning as Path 1 above, same token read.
-        if ($hasPbiPPU -and $hasPbiPremiumCapacity -and -not $_ppuClaimedByShelfware -and -not $pbiActivityMeasured175 -and $results.Count -eq 0) {
+        if ($hasPbiPPU -and $hasPbiPremiumCapacity -and -not $_ppuClaimedByShelfware -and -not $pbiActivityMeasured175 -and -not $legacyReplacementBooked175 -and $results.Count -eq 0) {
             $ppuMonthly = Get-SkuMonthlyPrice $matchedPpuSku
             $ppuAnnual = [math]::Round($ppuMonthly * 12, 2)
             $rec = [Recommendation]::new()

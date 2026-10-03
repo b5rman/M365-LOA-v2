@@ -8673,6 +8673,37 @@ Describe 'Test-SharedMbxConversionClaimed' {
     }
 }
 
+Describe 'Test-LegacyServiceReplacementBooked (2026-10-02, the opposite-Exchange-routes follow-up)' {
+    # The ONE predicate every later right-sizer stands down on beside 130's booked whole-stack
+    # replacement. SAVINGS-AWARE: a LEGACY_SERVICE card that books nothing keeps the stack, so a
+    # later downgrade is a live alternative there.
+    It 'is exported from Helpers.psm1' {
+        (Get-Module Helpers).ExportedFunctions.ContainsKey('Test-LegacyServiceReplacementBooked') | Should -BeTrue
+    }
+    It 'A booked LEGACY_SERVICE card is a claim' {
+        Test-LegacyServiceReplacementBooked @{ 'LEGACY_SERVICE' = @([PSCustomObject]@{ Savings = [decimal]365.88 }) } | Should -BeTrue
+    }
+    It 'A LEGACY_SERVICE card that books nothing is NOT a claim -- the hedged arms keep the stack' {
+        Test-LegacyServiceReplacementBooked @{ 'LEGACY_SERVICE' = @([PSCustomObject]@{ Savings = [decimal]0 }) } | Should -BeFalse
+    }
+    It 'Returns true when only ONE of several LEGACY_SERVICE recs books' {
+        Test-LegacyServiceReplacementBooked @{ 'LEGACY_SERVICE' = @(
+            [PSCustomObject]@{ Savings = [decimal]0 },
+            [PSCustomObject]@{ Savings = [decimal]40.80 }
+        ) } | Should -BeTrue
+    }
+    It 'Another tag that books is not this claim' {
+        Test-LegacyServiceReplacementBooked @{ 'DUPLICATE' = @([PSCustomObject]@{ Savings = [decimal]82.80 }) } | Should -BeFalse
+    }
+    It 'Returns false for null, empty, an empty list or a null entry under the key, and a prior with no Savings property' {
+        Test-LegacyServiceReplacementBooked $null | Should -BeFalse
+        Test-LegacyServiceReplacementBooked @{} | Should -BeFalse
+        Test-LegacyServiceReplacementBooked @{ 'LEGACY_SERVICE' = @() } | Should -BeFalse
+        Test-LegacyServiceReplacementBooked @{ 'LEGACY_SERVICE' = @($null) } | Should -BeFalse
+        Test-LegacyServiceReplacementBooked @{ 'LEGACY_SERVICE' = @([PSCustomObject]@{ Tier = 2 }) } | Should -BeFalse
+    }
+}
+
 Describe 'Test-FullCostRemovalClaimed learns the shared-mailbox conversion claim (same-seat sweep 2026-09-03)' {
     # The delegation closes 070-DuplicateDetection, 095-Shelfware, 210-ArchiveWaste,
     # 230-DefenderOverlap, 232-EntraSuiteOverlap, 240-PowerBIProWaste and every other

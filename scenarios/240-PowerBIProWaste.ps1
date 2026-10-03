@@ -31,6 +31,12 @@
         # retained mailbox is still genuinely reclaimable.
         if ($priorResults.ContainsKey('SHARED_MAILBOX') -and
             (@($priorResults['SHARED_MAILBOX'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
+        # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up; round 2, Fable): 130
+        # books this whole stack, the standalone Pro included, against one Exchange plan. With the
+        # E5's Power BI plan on, 070's duplicate claims the Pro first and 130 nets it; with that plan
+        # switched off and Power BI events on a complete log (so 095 claims nothing), nothing does --
+        # it read 835.68 + 145.20 on an 877.68 stack. Savings-aware.
+        if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
         if ($ctx.SkuList.Count -lt 2) { return $null }
 
         # E5 suites that include Power BI Pro (canonical list -- verified against

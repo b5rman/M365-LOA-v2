@@ -278,6 +278,14 @@
             $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
         if ($priorResults.ContainsKey('GUEST_REVIEW') -and
             (@($priorResults['GUEST_REVIEW'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
+        # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up): 130 books this whole
+        # stack against one Exchange plan, Audio Conferencing included. Measured on the seat
+        # sweep's legacy-protocol shapes: on the PSTN-measured seats this card stood down for 180's
+        # booked E5_VOICE, and with 180 now standing down beside a booked LEGACY_SERVICE, removing
+        # this line released 162 cards booking 12,519.36 -- the same euros 180 had booked there.
+        # (On the PSTN-unmeasured seats it was already a Review/0 card.) The 180/250 pair is
+        # individually load-bearing (see above), so both carry the same predicate. Savings-aware.
+        if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
 
         $e5Name = Resolve-SkuFriendlyName $userE5
         $e5Price = Get-SkuMonthlyPrice $userE5

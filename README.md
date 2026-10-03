@@ -408,7 +408,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 75,336 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 80,460 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
@@ -500,6 +500,12 @@ Current: **v0.9.229** -- latest change below; the full history (234 entries) is 
   the three gives a mailbox, so a guest holding one still gets the Kiosk replacement where it fits,
   and the guest review prices a replacement before handing one back from a mailbox that needs its
   archive. Gated on 8,422 tests across 53 files (0 failed, 2 skipped) on PowerShell 7.6.4.
+
+- On an account used only through POP3, IMAP or SMTP, the findings for licences the legacy-protocol
+  replacement already covers no longer book beside it; where another finding removes the very
+  Exchange Online plan that replacement keeps, the two are alternatives and the replacement books
+  only what its route saves beyond that removal. Gated on 8,439 tests across 52 files (0 failed, 2
+  skipped) on PowerShell 7.6.4.
 
 - A licence whose plan is switched off on it and on the licence that includes or covers it is now
   put forward at Review, hedged as likely redundant -- it provides nothing, and the other licence
