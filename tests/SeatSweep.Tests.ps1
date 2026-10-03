@@ -427,10 +427,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 153
-        $script:grid.Stacks.Count | Should -Be 153
+        $script:grid.Shapes.Count | Should -Be 154
+        $script:grid.Stacks.Count | Should -Be 154
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 93636
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 94864
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -684,6 +684,12 @@ Describe 'SeatSweep.Grid.psd1 -- a switched-off service plan is stated on a lice
         foreach ($k in @('M365_F1+SPE_F5_COMP', 'SPE_F1+SPE_F5_COMP+PURVIEW_SUITE_FLW', 'SPE_F1+EXCHANGESTANDARD+SPE_F5_COMP')) {
             $keys | Should -Contain $k
         }
+    }
+    It 'reaches 160''s booking arms beside a kept frontline compliance add-on: a blocked room with an auto-expanding archive, and a Teams Rooms licence beside F3 and F5 Compliance (2026-10-03)' {
+        @($script:dpGrid.Shapes['roomDisabledAutoExp']) | Should -Be @('room', 'disabled', 'autoExp')
+        $keys = @($script:dpGrid.Stacks | ForEach-Object { @($_) -join '+' })
+        $keys | Should -Contain 'Microsoft_Teams_Rooms_Pro+SPE_F1+SPE_F5_COMP'
+        $keys | Should -Contain 'SPE_F1+SPE_F5_COMP' -Because 'the room shape meets the add-on on its own F3 too'
     }
     It 'holds Office 365 E3 beside a standalone of each plan it carries through another, beside Plan 2, and under Microsoft 365 E5 (2026-10-02)' {
         $keys = @($script:dpGrid.Stacks | ForEach-Object { @($_) -join '+' })

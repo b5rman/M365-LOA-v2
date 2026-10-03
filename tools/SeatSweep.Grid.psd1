@@ -16,8 +16,10 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 93,636 seats
-# (153 shapes x 153 stacks x 2 families x 2 PstnData states) -- 2026-10-03 (later) added Plan 1
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 94,864 seats
+# (154 shapes x 154 stacks x 2 families x 2 PstnData states) -- 2026-10-03 (the #329 review round)
+# added a disabled room with an auto-expanding archive (one shape) and a Teams Rooms licence beside
+# Microsoft 365 F3 and F5 Compliance (one stack); 2026-10-03 (later) added Plan 1
 # beside F5 Compliance and the archiving add-on (one stack); 2026-10-03 added a room on its own,
 # oversized, with an unmeasured size and with an auto-expanding archive (four shapes), and the
 # licences whose bundle rows were checked against Microsoft's service plan list that day: the three
@@ -457,6 +459,10 @@
         roomBig                        = @('room', 'bigMbx')
         roomSizeUnmeasured             = @('room', 'sizeUnmeasured')
         roomAutoExp                    = @('room', 'autoExp')
+        # 2026-10-03 (the #329 review round): the same archive on a room whose sign-in is blocked,
+        # the 160 arm that BOOKS the non-room licences -- where a kept frontline compliance add-on's
+        # F1 or F3 base used to be booked for removal beside it.
+        roomDisabledAutoExp            = @('room', 'disabled', 'autoExp')
         nonGuestArchiveWarningNativeDisBpArchive      = @('exchangeRows', 'emailOnly', 'archiveWarningNative', 'disBpArchive')
         nonGuestArchiveWarningNativeDisAddonArchive   = @('exchangeRows', 'emailOnly', 'archiveWarningNative', 'disAddonArchive')
         nonGuestArchiveWarningExpandedDisBpArchive    = @('exchangeRows', 'emailOnly', 'archiveWarningExpanded', 'disBpArchive')
@@ -681,6 +687,10 @@
         @('MTR_PREM', 'EXCHANGESTANDARD'),
         @('MEETING_ROOM', 'SPE_E3'),
         @('MEETING_ROOM', 'EXCHANGESTANDARD'),
+        # 2026-10-03 (the #329 review round): a Teams Rooms licence beside Microsoft 365 F3 and F5
+        # Compliance -- 160's mixed arm, which books the non-room licences while a hold or archive
+        # keeps the add-on, and so used to book the F3 the add-on is licensed on.
+        @('Microsoft_Teams_Rooms_Pro', 'SPE_F1', 'SPE_F5_COMP'),
         # Microsoft 365 Business Premium Donation, alone and beside the plans Business Premium
         # carries (a mailbox plan, the archive, Entra ID P1, Defender for Office 365 P1).
         @('Microsoft_365_Business_Premium_Donation_(Non_Profit_Pricing)'),
