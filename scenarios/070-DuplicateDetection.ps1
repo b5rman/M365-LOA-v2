@@ -79,10 +79,11 @@
         # coverage math.
         $disabledPlanEvidence = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         # True when at least one hit came from the "every one of the child suite's service
-        # plans is disabled" vacuous-coverage branch below -- Confidence is set once for the
-        # whole rec (all hit sentences share one card), so a single vacuous-coverage hit
-        # demotes the entire rec, matching that branch's own hedged "likely redundant" wording
-        # instead of leaving it at the fully-covered branch's High.
+        # plans is disabled" vacuous-coverage branch below, or from a standalone whose plan is
+        # switched off on it and on its provider alike (the held path) -- Confidence is set once
+        # for the whole rec (all hit sentences share one card), so a single such hit demotes the
+        # entire rec, matching both branches' hedged "likely redundant" wording instead of
+        # leaving it at the fully-covered branch's High.
         $hasVacuousChildHit = $false
 
         # Process the biggest enabled held suite FIRST -- a proxy
@@ -207,27 +208,32 @@
                     if ($otherSku -eq 'AAD_PREMIUM_P2') { $p2CoveredBy070 = $sku }
                     continue
                 }
-                # The suite holds it with its plan switched off, and the standalone provides it
-                # live: put forward at Review, the suite's plan to be switched back on first -- in
-                # the held phase only, once no live provider has claimed it. A standalone with that
-                # plan switched off too provides nothing live either and gets no card here. Read
-                # through the flat set, such a seat could be booked at High for a reason that is not
-                # true -- the archiving add-on switched off beside Office 365 E3 with E3's Exchange
-                # plan off, "included in Office 365 E3" -- and the per-licence reading books it no
-                # more (review of PR #326; recorded for the owner). The standalone's own set holds its
-                # own spellings -- its plan names and their tokens -- so it is read against those, not
-                # against the provider's match, which can be the alias: Defender for Business with its
-                # plan off read as live through Microsoft 365 E5's Defender for Endpoint (review of
-                # PR #326, round 3).
+                # The suite holds it with its plan switched off -- the held phase only, once no live
+                # provider has claimed it. A standalone that provides it live is put forward at
+                # Review, the suite's plan to be switched back on first. A standalone with that plan
+                # switched off too provides nothing either: it is put forward at Review, hedged
+                # "likely redundant", with nothing to switch on first (owner decision 2026-10-03).
+                # Read through the flat set, the archiving add-on switched off beside Office 365 E3
+                # with E3's Exchange plan off was booked at High as "included in Office 365 E3",
+                # which holds only once that plan is back on. Whether the standalone has it off is
+                # read in the standalone's own set against the standalone's own names -- part number,
+                # alias, alias's alias -- never against the provider's match, which can be the alias:
+                # Defender for Business with its plan off read as live through Microsoft 365 E5's
+                # Defender for Endpoint (review of PR #326, round 3).
                 $standaloneOff070 = $offOf070[$otherSku]
                 $standaloneDark070 = $standaloneOff070 -and @(@($otherSku, $canonical, $canonical2) | Where-Object { $null -ne $_ -and $standaloneOff070.Contains($_) }).Count -gt 0
                 $heldMatch070 = @(@($otherSku, $canonical, $canonical2) | Where-Object { $null -ne $_ -and $parentHeldOff070.Contains($_) }) | Select-Object -First 1
-                if ($phase070 -eq 'held' -and $null -ne $heldMatch070 -and -not $standaloneDark070) {
+                if ($phase070 -eq 'held' -and $null -ne $heldMatch070) {
                     $plans070 = & $switchOnPlanNames070 @($heldMatch070) $parentOff070
-                    $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (included in $(Resolve-SkuFriendlyName $sku), whose $(& $planPhrase070 $plans070) switched off for this user)")
+                    if ($standaloneDark070) {
+                        $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (likely redundant with $(Resolve-SkuFriendlyName $sku) -- the service is switched off on both for this user)")
+                        $hasVacuousChildHit = $true
+                    } else {
+                        $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (included in $(Resolve-SkuFriendlyName $sku), whose $(& $planPhrase070 $plans070) switched off for this user)")
+                        $switchOnSkus070.Add($otherSku)
+                        foreach ($n in $plans070) { if (-not $switchOnPlans070.Contains($n)) { $switchOnPlans070.Add($n) } }
+                    }
                     [void]$alreadyFlagged.Add($otherSku)
-                    $switchOnSkus070.Add($otherSku)
-                    foreach ($n in $plans070) { if (-not $switchOnPlans070.Contains($n)) { $switchOnPlans070.Add($n) } }
                     if ($otherSku -eq 'AAD_PREMIUM_P2') { $p2CoveredBy070 = $sku; $p2HeldPlans070 = $plans070 }
                     continue
                 }
@@ -294,9 +300,17 @@
                             # redundant beside a live mailbox at least as large whose suite carries
                             # the archive. Through the flat set it is not reached from tenant data:
                             # the archive token enters only while no held licence provides the
-                            # archive live, and a held Plan 2 always does.
-                            if ($null -eq $plan2QuotaGB070 -or @($suiteIncludes[$sku]) -notcontains 'EXCHANGE_ARCHIVE') { continue }
-                            $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (likely redundant with $(Resolve-SkuFriendlyName $sku), which provides a $plan2QuotaGB070 GB mailbox and includes Exchange Online Archiving)")
+                            # archive live, and a held Plan 2 always does. With the suite's own
+                            # mailbox plan switched off too -- a held mailbox at least as large -- the
+                            # service is off on both: put forward hedged, as Pass 1's both-off hit, in
+                            # the held phase only, so a licence that provides the mailbox live claims
+                            # it first (owner decision 2026-10-03).
+                            if (@($suiteIncludes[$sku]) -notcontains 'EXCHANGE_ARCHIVE') { continue }
+                            if ($null -ne $plan2QuotaGB070) {
+                                $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (likely redundant with $(Resolve-SkuFriendlyName $sku), which provides a $plan2QuotaGB070 GB mailbox and includes Exchange Online Archiving)")
+                            } elseif ($phase070 -eq 'held' -and $null -ne $plan2HeldQuotaGB070) {
+                                $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (likely redundant with $(Resolve-SkuFriendlyName $sku) -- the service is switched off on both for this user)")
+                            } else { continue }
                         } else {
                             $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (likely redundant with $(Resolve-SkuFriendlyName $sku) -- all of its service plans are disabled for this user)")
                         }
@@ -393,9 +407,9 @@
         # redundant too, "does not affect it" would contradict this card's own hit list.
         $govPrereqNote070 = ''
         $govHeld070 = @($ctx.SkuList | Where-Object { $_ -in @('ENTRA_ID_GOVERNANCE', 'Microsoft_Entra_ID_Governance', 'ENTRA_ID_GOVERNANCE_P2', 'Microsoft_Entra_ID_Governance_P2') }) | Select-Object -First 1
-        # Put forward on the held path, the suite's P2 is switched off: until it is back on, removing
-        # the standalone P2 does take Governance's prerequisite, so the sentence says "once" (review
-        # of PR #326).
+        # Put forward on the held path, the suite's P2 is switched off: until it is back on, the suite
+        # does not carry Governance's prerequisite (and a live standalone P2 does), so the sentence
+        # says "once" (review of PR #326) -- true too when the standalone's P2 is switched off.
         if ($alreadyFlagged.Contains('AAD_PREMIUM_P2') -and $null -ne $govHeld070 -and -not $alreadyFlagged.Contains($govHeld070)) {
             $govPrereqNote070 = if ($null -ne $p2HeldPlans070) {
                 " Once $(Resolve-SkuFriendlyName $p2CoveredBy070)'s $(& $planPhrase070 $p2HeldPlans070) back on, the $(Resolve-SkuFriendlyName $govHeld070) license on this account keeps its Entra ID P1/P2 prerequisite through that plan, so removing the standalone P2 does not affect it."
