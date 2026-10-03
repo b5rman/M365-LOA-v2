@@ -493,6 +493,14 @@ Current: **v0.9.229** -- latest change below; the full history (234 entries) is 
 
 ### Unreleased
 
+- Microsoft 365 F5 Compliance, F5 Security + Compliance and Security and Compliance for Firstline
+  Workers now count as including Exchange Online Archiving (Microsoft lists it in all three). An
+  archiving add-on held beside one is put forward as a duplicate (EUR 31.20/yr), a room on hold keeps
+  the add-on for its hold, and the archive cards no longer tell its holders to add archiving. None of
+  the three gives a mailbox, so a guest holding one still gets the Kiosk replacement where it fits,
+  and the guest review prices a replacement before handing one back from a mailbox that needs its
+  archive. Gated on 8,422 tests across 53 files (0 failed, 2 skipped) on PowerShell 7.6.4.
+
 - A licence whose plan is switched off on it and on the licence that includes or covers it is now
   put forward at Review, hedged as likely redundant -- it provides nothing, and the other licence
   provides the service once its plan is back on. Gated on 8,398 tests across 52 files (0 failed, 2
