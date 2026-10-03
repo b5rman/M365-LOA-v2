@@ -60265,8 +60265,9 @@ Describe 'Owner decision 2026-08-28 -- 260 suppresses the netted-to-zero downgra
 # ============================================================================
 Describe 'Opposite Exchange routes PR 2 -- a later right-sizer stands down beside a BOOKED legacy-protocol replacement, and only a booked one' {
     # Every later right-sizer (180, 185, 190, 200, 215, 232, 250, 255, 260, since round 1 145, 150,
-    # 175, 176, 178, 195, 220, 226, and since round 2 230 and 240, with 135 keeping its card at
-    # Savings 0) calls the one shared predicate, Helpers' Test-LegacyServiceReplacementBooked; the
+    # 175, 176, 178, 195, 220, 226, since round 2 230 and 240, with 135 keeping its card at
+    # Savings 0, and since round 3 140's Defender consolidation arm) calls the one shared
+    # predicate, Helpers' Test-LegacyServiceReplacementBooked; the
     # matrix guard's legacy-protocol shapes pin the first nine on the real scenario chain and the
     # round-1 Describe below pins the rest, whose stacks and tenant data the guard does not carry.
     # This Describe pins, on one
@@ -60425,6 +60426,8 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
         @{ Name = '230 Defender for Office P1, plan off';     Tag = 'DEFENDER_OVERLAP';      Skus = @('SPE_E5', 'ATP_ENTERPRISE');                              Shape = 'plain';  Data = '';          Off = @('ATP_ENTERPRISE') }
         @{ Name = '240 standalone Pro, Power BI plan off';    Tag = 'PBI_PRO_WASTE';         Skus = @('SPE_E5', 'POWER_BI_PRO');                                Shape = 'plain';  Data = 'pbiEvents'; Off = @('BI_AZURE_P2', 'POWER_BI_PRO') }
         @{ Name = '135 forward-only mailbox';                 Tag = 'FORWARDING_MAILBOX';    Skus = @('SPE_E3');                                                Shape = 'forward'; Data = '' }
+        # Round 3 (Fable): 140's Defender add-on consolidation arm; its SECURITY_GAP card stays.
+        @{ Name = '140 Defender add-on consolidation';        Tag = 'DEFENDER_REVIEW';       Skus = @('SPE_E3', 'MDATP_XPLAT', 'THREAT_INTELLIGENCE', 'ATA', 'ADALLOM_STANDALONE'); Shape = 'plain'; Data = '' }
     ) {
         $modern = Invoke-Lr -Skus $Skus -Shape $Shape -Data $Data -Modern -Off $Off
         @($modern | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }).Count | Should -Be 0 -Because 'Outlook for Windows is a modern client, so 130 must not fire on this twin'
@@ -60449,7 +60452,7 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
         @{ Branch = 'low-email branch'; Shape = 'forward';        Conversion = 'Converting to a free Mail Contact is' }
         @{ Branch = 'dormant branch';   Shape = 'forwardDormant'; Conversion = 'Converting to a free Mail Contact or shared mailbox is' }
     ) {
-        # Never a return: 256 and 140 defer on this tag's PRESENCE, so the card must stay.
+        # Never a return: 135 zeroes rather than returns (256 defers on the tag's presence).
         $legacy = Invoke-Lr -Skus @('SPE_E3') -Shape $Shape -Data ''
         @($legacy | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' -and $_.Savings -gt 0 }).Count | Should -Be 1
         $fm = @($legacy | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' })
@@ -60457,10 +60460,29 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
         $fm[0].Savings | Should -Be 0
         $fm[0].Confidence | Should -Be 'Review'
         $annual = [decimal](New-LrCtx -Skus @('SPE_E3') -Shape $Shape).AnnualCost
-        $fm[0].Text | Should -Match ([regex]::Escape("$Conversion an option only if this account's legacy-protocol access can be retired"))
+        $fm[0].Text | Should -Match ([regex]::Escape("$Conversion an option only if this account no longer needs to sign in through a legacy protocol."))
+        # Round 3 (Fable): the protocols follow the signed-in ACCOUNT -- a licensed account can reach
+        # a shared mailbox over IMAP -- so the card says the account needs a licence to sign in,
+        # never that the protocols work only against a licensed mailbox.
+        $fm[0].Text | Should -Match ([regex]::Escape('which needs a licensed account to sign in'))
+        $fm[0].Text | Should -Not -Match 'works only against a licensed mailbox'
         $fm[0].Text | Should -Match ([regex]::Escape("the licence cost the conversion would free ($([char]0x20AC)$($annual.ToString('N2'))/yr) is shown for comparison only and not booked here while that route is on the table."))
-        $fm[0].Text | Should -Not -Match 'appears to exist only to forward email' -Because 'the legacy-protocol use is evidence the mailbox does more than forward'
         $fm[0].Text | Should -Match '(?<=[.!?])\s+The two are alternatives' -Because 'bullet-splitter contract: the comparison is its own sentence'
+    }
+
+    It '135''s dormant branch drops "appears to exist only to forward email" beside a booked replacement, and keeps it without one' {
+        # Only the dormant branch writes that sentence (cubic, round 3: the low-email half of the old
+        # assertion could not fail), so it gets its own test, with the Outlook twin as the control.
+        $sentence = 'appears to exist only to forward email'
+        $modern = Invoke-Lr -Skus @('SPE_E3') -Shape 'forwardDormant' -Data '' -Modern
+        $fmModern = @($modern | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' })
+        $fmModern.Count | Should -Be 1
+        $fmModern[0].Text | Should -Match $sentence -Because 'control: the dormant branch writes it when nothing contradicts the forward-only premise'
+        $legacy = Invoke-Lr -Skus @('SPE_E3') -Shape 'forwardDormant' -Data ''
+        @($legacy | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' -and $_.Savings -gt 0 }).Count | Should -Be 1
+        $fm = @($legacy | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' })
+        $fm.Count | Should -Be 1
+        $fm[0].Text | Should -Not -Match $sentence -Because 'the legacy-protocol use is evidence the mailbox does more than forward'
     }
 
     It '140''s security card says a separate assessment proposes converting the licence when the replacement books -- <Case>' -ForEach @(

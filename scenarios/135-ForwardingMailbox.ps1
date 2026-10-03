@@ -21,14 +21,15 @@
         # books this whole stack against one Exchange plan, and this card's reclaim books the same
         # stack again -- both Tier 2, so OutputWriter sums them: a POP3-only E3 forward-only mailbox
         # read 434.04 + 476.04 on a 476.04 stack. The two routes are also exclusive: a Mail Contact
-        # has no mailbox, so it cannot serve the POP3/IMAP/SMTP access 130 found. So the card stays
-        # and books 0 with the figure as conditional prose (the zero-and-demote fork), NEVER a
-        # return: 256 and 140 defer on this tag's presence (see the dormant branch below), and
-        # suppressing the card would let them fire. Savings-aware.
+        # cannot sign in, so it cannot serve the POP3/IMAP/SMTP access 130 found (those protocols
+        # follow the signed-in account, which needs a licence). So the card stays and books 0 with
+        # the figure as conditional prose (the zero-and-demote fork), NEVER a return: the external
+        # forward stays visible, and this file zeroes rather than returns on every arm because 256
+        # defers on this tag's presence (see the dormant branch below). Savings-aware.
         $legacyBooked135 = Test-LegacyServiceReplacementBooked $priorResults
         $legacyForkClause135 = {
             param([string]$Conversion, [decimal]$Figure)
-            "$Conversion is an option only if this account's legacy-protocol access can be retired. A separate assessment found it in use through POP3, IMAP or SMTP, which works only against a licensed mailbox, and puts forward a single Exchange Online plan instead. The two are alternatives, so the licence cost the conversion would free ($([char]0x20AC)$($Figure.ToString('N2'))/yr) is shown for comparison only and not booked here while that route is on the table."
+            "$Conversion is an option only if this account no longer needs to sign in through a legacy protocol. A separate assessment found it in use through POP3, IMAP or SMTP, which needs a licensed account to sign in, and puts forward a single Exchange Online plan instead. The two are alternatives, so the licence cost the conversion would free ($([char]0x20AC)$($Figure.ToString('N2'))/yr) is shown for comparison only and not booked here while that route is on the table."
         }
 
         # When ForwardingTarget is a raw recipient GUID (the directory lookup
@@ -113,11 +114,13 @@
             # MAX-replace never engages and this Tier-2 full-cost booking survived as the sole
             # claim on the row.
             #
-            # ZERO, never return $null: 256-ExoOnlyDowngrade:57 and 140-SecurityGap:46 both
-            # defer on the PRESENCE of the FORWARDING_MAILBOX tag, so suppressing the rec would
-            # silently disengage two deferences and let those scenarios newly fire on a
-            # forward-only mailbox. Zeroing keeps the tag and follows this file's own RC1
-            # precedent in the low-email branch below (zero, demote to Review, reword).
+            # ZERO, never return $null: 256-ExoOnlyDowngrade defers on the PRESENCE of the
+            # FORWARDING_MAILBOX tag, so suppressing the rec would silently disengage that
+            # deference and let 256 newly fire on a forward-only mailbox. (140-SecurityGap reads
+            # the tag too, but savings-aware -- only for its retention note -- so a zeroed rec
+            # already drops that note; corrected 2026-10-03.) Zeroing keeps the tag and follows
+            # this file's own RC1 precedent in the low-email branch below (zero, demote to
+            # Review, reword).
             #
             # TeamsUses* is deliberately NOT swept in: PR #161 made ChromeOS set TeamsUsesWeb,
             # so folding the client booleans in here would widen this gate onto a

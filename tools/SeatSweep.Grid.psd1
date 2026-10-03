@@ -16,9 +16,10 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 66,308 seats
-# (137 shapes x 121 stacks x 2 families x 2 PstnData states) -- 2026-10-03 (the opposite-Exchange-
-# routes round 2) added a member legacy-protocol mailbox with an external forward; 2026-10-02
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 66,856 seats
+# (137 shapes x 122 stacks x 2 families x 2 PstnData states) -- 2026-10-03 (the opposite-Exchange-
+# routes rounds 2-3) added a member legacy-protocol mailbox with an external forward and Microsoft
+# 365 E3 beside four standalone Defender add-ons; 2026-10-02
 # (round 1) added a POP3-only account using Office on the web, one with a stale Intune device,
 # four Business Standard / Business Basic stacks and Microsoft 365 E3 beside a per-device Intune
 # licence; earlier that day it added a mailbox the
@@ -587,7 +588,11 @@
         @('O365_BUSINESS_PREMIUM', 'AAD_PREMIUM', 'INTUNE_A'),
         @('O365_BUSINESS_ESSENTIALS', 'O365_BUSINESS'),
         @('O365_BUSINESS_PREMIUM', 'VISIOONLINE_PLAN1'),
-        @('SPE_E3', 'INTUNE_A_D')
+        @('SPE_E3', 'INTUNE_A_D'),
+        # 2026-10-03 (round 3): Microsoft 365 E3 beside four standalone Defender add-ons, the
+        # stack 140's Defender consolidation arm prices -- the grid's only atomic Defender stacks
+        # sat on Office 365 E3 or E5, where that arm never booked beside 130.
+        @('SPE_E3', 'MDATP_XPLAT', 'THREAT_INTELLIGENCE', 'ATA', 'ADALLOM_STANDALONE')
     )
 
     # -- the service plans each licence carries, for the _DisabledPlans traits (2026-10-01) --
