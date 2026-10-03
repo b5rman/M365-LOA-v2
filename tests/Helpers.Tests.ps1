@@ -1908,13 +1908,29 @@ Describe 'Test-SkuGrantsMailbox (BF-047a -- planCapabilities.ExchangeTier gets i
         Test-SkuGrantsMailbox -Sku 'EMS' -SkuData $script:mgSkuData | Should -BeFalse
     }
 
-    It 'MEETING_ROOM has no capability profile and a non-Exchange NAME -- only the suiteIncludes leg can find its mailbox' {
-        # THE discriminating case for the suiteIncludes fallback. Teams Rooms Basic is not
-        # named EXCHANGE* and has no profile, so deleting that leg would silently strip a real
-        # room mailbox out of the evidence set.
-        $script:mgSkuData.PlanCapabilities.ContainsKey('MEETING_ROOM') | Should -BeFalse
-        $script:mgSkuData.SuiteIncludes['MEETING_ROOM'] | Should -Contain 'EXCHANGESTANDARD'
-        Test-SkuGrantsMailbox -Sku 'MEETING_ROOM' -SkuData $script:mgSkuData | Should -BeTrue
+    It 'Business Premium Donation has no capability profile and a non-Exchange NAME -- only the suiteIncludes leg can find its mailbox' {
+        # THE discriminating case for the suiteIncludes fallback, and since 2026-10-03 the
+        # catalogue's only one: the Donation spelling is not named EXCHANGE*, has no profile
+        # (no planCapabilities entry and no alias), and its row -- Business Premium's, which
+        # Microsoft Learn lists plan for plan -- carries Exchange Online (Plan 1). Deleting
+        # that leg would silently strip a real mailbox out of the evidence set. (The Teams
+        # Rooms rows used to be the case; Microsoft lists no Exchange plan in them.)
+        $don = 'Microsoft_365_Business_Premium_Donation_(Non_Profit_Pricing)'
+        $script:mgSkuData.PlanCapabilities.ContainsKey($don) | Should -BeFalse
+        $null -eq (Get-PlanCapabilities $don) | Should -BeTrue -Because 'no alias hop may supply a profile either'
+        $script:mgSkuData.SuiteIncludes[$don] | Should -Contain 'EXCHANGESTANDARD'
+        Test-SkuGrantsMailbox -Sku $don -SkuData $script:mgSkuData | Should -BeTrue
+    }
+
+    It 'A Teams Rooms licence grants no mailbox -- its row carries no Exchange plan (Microsoft Learn)' {
+        # The room's own resource mailbox needs no licence up to 50 GB; the Teams Rooms
+        # licence gives it none of the Exchange rights a hold, an archive or a larger mailbox
+        # need. All three rows exist, so their silence is a determination, not an unknown.
+        foreach ($room in @('Microsoft_Teams_Rooms_Pro', 'MTR_PREM', 'MEETING_ROOM')) {
+            $script:mgSkuData.SuiteIncludes.ContainsKey($room) | Should -BeTrue -Because "non-vacuity: $room must have a row for its silence to mean anything"
+            Test-SkuGrantsMailbox -Sku $room -SkuData $script:mgSkuData | Should -BeFalse -Because "$room bundles no Exchange plan"
+            Get-SkuMailboxGrant -Sku $room -SkuData $script:mgSkuData | Should -BeExactly 'No'
+        }
     }
 
     It 'An unknown SKU with no evidence at all reads $false (absence of evidence, not a determined negative)' {
@@ -1963,7 +1979,7 @@ Describe 'Test-SkuGrantsMailbox (BF-047a -- planCapabilities.ExchangeTier gets i
 
     It 'Falls back to the module-scope catalogue when -SkuData is omitted' {
         Test-SkuGrantsMailbox -Sku 'M365_F1'      | Should -BeFalse
-        Test-SkuGrantsMailbox -Sku 'MEETING_ROOM' | Should -BeTrue
+        Test-SkuGrantsMailbox -Sku 'Microsoft_365_Business_Premium_Donation_(Non_Profit_Pricing)' | Should -BeTrue
     }
 
     It 'Null, empty and whitespace SKUs return $false without throwing' {
@@ -2038,9 +2054,9 @@ Describe 'Get-SkuMailboxGrant (round-5 review -- the three-state twin the guest 
     fails toward $true for exactly that reason. 125-GuestReview asks the opposite one -- "would
     removing THESE licences leave the mailbox unlicensed" -- where the answer LOWERS a booked
     figure, so an undetermined spelling must keep the replacement leg. The boolean cannot carry
-    that: 559 of the 660 spellings the catalogue names or prices read 'Unknown' here -- no
+    that: 558 of the 660 spellings the catalogue names or prices read 'Unknown' here -- no
     ExchangeTier, no bundle row of their own, no EXCHANGE partnumber prefix and not a standalone
-    Windows spelling (558 of the 659 it names -- the extra spelling is priced but unnamed; 577
+    Windows spelling (557 of the 659 it names -- the extra spelling is priced but unnamed; 576
     lack a tier and a row, and the 18 of those that still resolve are the 13 EXCHANGE-prefixed
     partnumbers and the 5 Windows spellings), and real mailbox-bearing products sit among them,
     so its $false conflates a determined "no mailbox" with "the catalogue does not say". Every
@@ -2145,7 +2161,7 @@ Describe 'Get-SkuMailboxGrant (round-5 review -- the three-state twin the guest 
         $census['Unknown'] | Should -BeGreaterThan 0
         ($census['Yes'] + $census['No'] + $census['Unknown']) | Should -Be $all.Count
         # The 'No' state is the one that LOWERS a figure, so its size is worth stating: it is a
-        # small, determined set, not the 559-spelling silence the boolean returned.
+        # small, determined set, not the 558-spelling silence the boolean returned.
         $census['No'] | Should -BeLessThan 100 -Because 'a determined negative must stay rare and evidenced'
     }
 
@@ -5791,18 +5807,30 @@ Describe 'BF-135 / BF-144 -- aliased suite spellings all carry their own suiteIn
     It 'INVARIANT: an aliased spelling never grants MORE than the canonical family it resolves to' {
         # A variant edition is its family minus what its name drops -- never plus. This is what
         # would catch a row copied from the wrong family, or a token invented while deriving one.
-        # SPE_F5_COMP is the one documented exception and predates this change: its row names
-        # INFORMATION_PROTECTION_COMPLIANCE, which is also the partnumber of its own canonical,
-        # so the containment reads as an over-grant when it is really a self-reference.
-        $exceptions = @('SPE_F5_COMP')
+        # SPE_F5_COMP is the one documented exception, and for two tokens only -- any other extra
+        # token on it still fails. Its row names INFORMATION_PROTECTION_COMPLIANCE, which is also
+        # the partnumber of its own canonical, so the containment reads as an over-grant when it is
+        # really a self-reference (predates BF-135). And since 2026-10-03 it carries
+        # EXCHANGE_ARCHIVE, which Microsoft 365 F5 Compliance bundles and Microsoft 365 E5
+        # Compliance does not (Microsoft Learn, "Product names and service plan identifiers for
+        # licensing", read 2026-10-03: EXCHANGE_S_ARCHIVE_ADDON on the F5 add-on only) -- E5
+        # Compliance rides on a suite whose own mailbox plan archives, F5 Compliance on a Kiosk
+        # mailbox that has no archive.
+        $allowedExtra = @{ 'SPE_F5_COMP' = @('INFORMATION_PROTECTION_COMPLIANCE', 'EXCHANGE_ARCHIVE') }
+        foreach ($sku in $allowedExtra.Keys) {
+            # The allowance must still be needed, or a stale entry would let a later typo through.
+            foreach ($t in $allowedExtra[$sku]) {
+                @($script:bf135Si[$sku]) | Should -Contain $t -Because "$sku's allowance names $t, so its row must carry it"
+                @($script:bf135Si[$script:bf135Alias[$sku]]) | Should -Not -Contain $t -Because "$t is an extra only while the canonical lacks it"
+            }
+        }
         $checked = 0
         $bad = @()
         foreach ($sku in $script:bf135Alias.Keys) {
-            if ($exceptions -contains $sku) { continue }
             $canon = $script:bf135Alias[$sku]
             if (-not $script:bf135Si.ContainsKey($sku) -or -not $script:bf135Si.ContainsKey($canon)) { continue }
             $checked++
-            $extra = @(@($script:bf135Si[$sku]) | Where-Object { @($script:bf135Si[$canon]) -notcontains $_ })
+            $extra = @(@($script:bf135Si[$sku]) | Where-Object { @($script:bf135Si[$canon]) -notcontains $_ -and @($allowedExtra[$sku]) -notcontains $_ })
             if ($extra.Count -gt 0) { $bad += "$sku (+$($extra -join '/'))" }
         }
         $checked | Should -BeGreaterThan 20 -Because 'non-vacuity: a scan that skipped every spelling would pass'

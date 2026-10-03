@@ -34,6 +34,96 @@ Pester test count the change was gated on. The current release is summarised in
   where 136 tests that fail on master for this host (Windows paths and setup-script source scans)
   fail identically and no other test fails; 130 skipped. 18 of 18 new mutants killed.
 
+- **A held Microsoft 365 F5 Compliance, F5 Security + Compliance or Security and Compliance for
+  Firstline Workers add-on now counts as the archive a mailbox keeps.** The assessment recognised
+  a kept archive only through the Exchange Online Archiving add-on itself. An Exchange Online
+  (Plan 1) user who reads mail in the browser, has an archive and holds one of these add-ons was
+  therefore offered Exchange Online Kiosk paired with a new archiving add-on, which costs more than
+  Plan 1, so the card booked nothing. Kiosk alone now keeps the archive through the add-on already
+  held: the card books the Plan 1 to Kiosk saving, as it already did beside the archiving add-on,
+  and says the held add-on includes Exchange Online Archiving, so no separate archiving add-on is
+  needed. Where the add-on's own archive plan is switched off -- also beside a live archiving add-on
+  that the duplicate check puts forward -- the card says to switch it back on. Beside Exchange
+  Online (Plan 1), the archive-storage warning reads the archive against the initial 100 GB
+  allocation of an expanding archive instead of the 50 GB native reference, unless the add-on's own
+  archive plan is switched off. The seat sweep gained one licence stack (Plan 1 beside F5 Compliance
+  and the archiving add-on). Measured across 93,636 synthetic seats before release: 188 seats
+  change, 152 book more (+3,228.48) and none book less. Gated on 8,535 tests across 55
+  files (0 failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the
+  symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
+
+- **Four licence bundles now match the service plans Microsoft publishes for them.** Every licence
+  bundle the assessment knows was checked against Microsoft's list of the service plans in each
+  licence (updated 2026-09-29), and four disagreed:
+  - Teams Rooms Pro, Teams Rooms Premium and Teams Rooms Standard include no Exchange Online plan
+    (Microsoft's Teams Rooms licensing pages agree), but the assessment read all three as including
+    Exchange Online (Plan 1), and Pro and Premium also Exchange Online (Plan 2) and archiving. A
+    room on litigation hold, with an auto-expanding archive, over the 50 GB a room mailbox holds
+    without a licence, or whose size was not read, now keeps the licence that really provides those
+    rights: a Microsoft 365 E3 or an Exchange Online (Plan 2) beside a Teams Rooms licence on such a
+    room is no longer put forward for removal, and for the E3 the card says nothing else on the
+    account provides the right. An Exchange Online plan or the archiving add-on held beside a Teams
+    Rooms licence is no longer called a duplicate of it: on a room, the room card assesses it
+    instead; on a user account, an Exchange Online (Plan 1) can be put forward for Exchange Online
+    Kiosk instead. A disabled account on
+    litigation hold holding Teams Rooms Pro or Premium beside Exchange Online (Plan 1) or the
+    archiving add-on is no longer told it holds Exchange Online (Plan 2): its card says Inactive
+    Mailbox conversion is not available on the licences it holds, at Review. A disabled shared
+    mailbox's archive line no longer names a Teams Rooms licence among those that license the
+    archive.
+  - Microsoft 365 Business Premium Donation includes every Business Premium service plan; the
+    assessment knew its name but not what it includes. Its bundle now lists Business Premium's
+    plans: an Exchange Online (Plan 1), the archiving add-on, Entra ID P1 or Defender
+    for Office 365 P1 held beside it is put forward as a duplicate, and no Conditional Access or
+    Defender compliance cost is booked against plans it includes. It has no price in the price
+    list, so the downgrade and arbitrage checks do not treat it as a paid Business Premium seat,
+    and an Exchange Online (Plan 2) beside it is not called a duplicate (no Microsoft page states
+    its mailbox size). A disabled holder on litigation hold now gets the Inactive Mailbox
+    conversion card at High, and a disabled shared mailbox holding it is told the donation
+    licenses its archive.
+  - Microsoft 365 Security and Compliance for Firstline Workers includes Entra ID P2, Defender for
+    Identity and Defender for Cloud Apps, which the assessment did not know. A standalone licence
+    of any of the three beside it is now put forward as a duplicate, and a standalone Entra ID P2
+    there gets that card alone, not also a downgrade to Entra ID P1. Where a guest in Conditional
+    Access scope hands the add-on back, the guest card now prices an Entra ID P1 replacement, also
+    when the guest's Microsoft 365 F1 or F3 already provides Entra ID P1, so there the figure is
+    conservative.
+  - Microsoft Purview Suite (FLW) and Microsoft Purview Suite for Business: Microsoft publishes no
+    service-plan list for either, so neither is read as including Exchange Online Archiving until
+    it does.
+  The seat sweep grid gains four room shapes and seventeen licence stacks so that every licence whose
+  bundle changed is swept. Measured across 93,024 synthetic seats before release: 7,930 seats
+  change, 2,828 book more (+125,775.36 EUR) and 1,912 book less (-103,958.88 EUR), and the
+  compliance cost falls by 46,083.84 EUR. On 88 of them the itemised breakdown sums above the
+  licence cost, because a whole-account guest or forwarding-mailbox finding and the new duplicate or
+  room finding list the same licence; the booked figure stays at the licence cost. Gated on 8,487
+  tests across 54 files (0 failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`)
+  and the symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
+
+- **Microsoft 365 F5 Compliance, F5 Security + Compliance and Security and Compliance for
+  Firstline Workers now count as including Exchange Online Archiving.** Microsoft lists Exchange
+  Online Archiving in all three add-ons, but the assessment read them as carrying no archive. Beside
+  the standalone Exchange Online Archiving add-on, that add-on is now put forward as a duplicate
+  (EUR 31.20 a year). Where F5 Compliance is held beside the Purview Suite for frontline workers, the
+  Purview Suite is put forward instead of F5 Compliance, which also carries the archive. A room
+  mailbox on litigation hold keeps the add-on as the licence its hold relies on. A disabled shared
+  mailbox with an archive is told the add-on licenses it. Exchange Online (Plan 1) beside F5
+  Compliance now qualifies a disabled account on hold for Inactive Mailbox conversion. A Plan 1
+  mailbox near its limit is told to enable the archive it holds instead of adding one. Where the
+  add-on's own archive plan is switched off, the cards say so and say to switch it back on first;
+  the archiving add-on beside it is then put forward at review. None of the three add-ons gives an
+  account a mailbox, so a guest holding one is still offered Exchange Online Kiosk where Kiosk fits.
+  The guest review no longer hands one of these add-ons back, with nothing in its place, from a guest
+  mailbox that needs its archive (on litigation hold, with an archive, or where the run could not
+  read the hold and archive state): it prices a replacement that keeps the archive. Microsoft 365 F1
+  accounts keep their wording, because F1 gives no mailbox for the archive to attach to. The
+  US-government spellings of F5 Compliance are not changed. The seat sweep gained nine licence
+  stacks and five account shapes so that it reaches every new path. Measured across 75,336
+  synthetic seats before release: 2,308 seats change, 944 book more (+27,447.84) and 260 book less
+  (-5,659.68). Gated on 8,422 tests across 53 files (0 failed, 2 skipped -- the opt-in Word
+  refresh path (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant) on
+  PowerShell 7.6.4.
+
 - **On an account used only through POP3, IMAP or SMTP, the findings for licences the
   legacy-protocol replacement already covers no longer book beside it.** That assessment proposes
   replacing the account's whole licence stack with one Exchange Online plan and books the stack less

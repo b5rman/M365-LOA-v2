@@ -305,10 +305,14 @@
         # this file's own stated conservatism a few lines up.
         #
         # The question is a SURVIVOR question, not a flat branch gate: after the removal
-        # candidates are gone, does anything still on the account supply the right? Teams
-        # Rooms Pro's own suiteIncludes carries EXCHANGEENTERPRISE, so on a Rooms-Pro room
-        # the suite genuinely IS reclaimable and the card must keep booking it. Only where
-        # nothing survives is a candidate pulled back out of the sum.
+        # candidates are gone, does anything still on the account supply the right? A kept
+        # standalone Exchange Online Plan 2 does, so beside one the suite genuinely IS
+        # reclaimable and the card must keep booking it. A Teams Rooms licence does NOT:
+        # Teams Rooms Pro, Premium and Standard carry no Exchange plan (Microsoft Learn's
+        # service plan reference and its Teams Rooms licensing pages, checked 2026-10-03),
+        # so their catalogue rows carry no EXCHANGE* token and a Teams Rooms room that
+        # needs one of these rights keeps the licence supplying it. Only where nothing
+        # survives is a candidate pulled back out of the sum.
         #
         # Rights are kept separate because they are entitled differently: the >50 GB
         # primary-mailbox ceiling is raised by Plan 2 alone, while a litigation hold or an

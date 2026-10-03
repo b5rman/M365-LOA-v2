@@ -408,7 +408,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 74,752 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 96,100 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
@@ -499,6 +499,32 @@ Current: **v0.9.229** -- latest change below; the full history (234 entries) is 
   off, the add-on is kept the same way and the card says to switch it back on. Gated on 8,107
   passing tests across 52 files on PowerShell 7.4.6 under Linux (the 136 host-specific failures
   master shows there are unchanged, 130 skipped).
+
+- A held Microsoft 365 F5 Compliance, F5 Security + Compliance or Security and Compliance for
+  Firstline Workers add-on now counts as the archive an Exchange Online (Plan 1) mailbox keeps --
+  each includes Exchange Online Archiving -- so the Kiosk downgrade books its saving instead of
+  pricing a second archiving add-on, and says to switch the add-on's archive plan back on where it
+  is off. Beside Plan 1 the archive-storage warning reads against the 100 GB expanded allocation.
+  Gated on 8,535 tests across 55 files (0 failed, 2 skipped) on PowerShell 7.6.4.
+
+- Four licence bundles now match the service plans Microsoft publishes for them. Teams Rooms Pro,
+  Premium and Standard include no Exchange Online plan, so a room that needs Exchange rights keeps
+  the licence providing them, and an Exchange plan beside a Teams Rooms licence is no longer called
+  a duplicate. Microsoft 365 Business Premium Donation's bundle now lists Business Premium's plans,
+  so a standalone of a plan it includes, held beside it, is called a duplicate (it has no price,
+  so it is not treated as a paid Business Premium seat). Microsoft 365 Security and Compliance
+  for Firstline Workers counts as providing Entra ID P2, Defender for Identity and Defender for
+  Cloud Apps. The Purview Suite (FLW) and for Business are not read as including
+  archiving: Microsoft publishes no plan list for either. Gated on 8,487 tests across 54 files (0
+  failed, 2 skipped) on PowerShell 7.6.4.
+
+- Microsoft 365 F5 Compliance, F5 Security + Compliance and Security and Compliance for Firstline
+  Workers now count as including Exchange Online Archiving (Microsoft lists it in all three). An
+  archiving add-on held beside one is put forward as a duplicate (EUR 31.20/yr), a room on hold keeps
+  the add-on for its hold, and the archive cards no longer tell its holders to add archiving. None of
+  the three gives a mailbox, so a guest holding one still gets the Kiosk replacement where it fits,
+  and the guest review prices a replacement before handing one back from a mailbox that needs its
+  archive. Gated on 8,422 tests across 53 files (0 failed, 2 skipped) on PowerShell 7.6.4.
 
 - On an account used only through POP3, IMAP or SMTP, the findings for licences the legacy-protocol
   replacement already covers no longer book beside it; where another finding removes the very
