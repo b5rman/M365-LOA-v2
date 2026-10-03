@@ -21,8 +21,8 @@ Pester test count the change was gated on. The current release is summarised in
   Online (Plan 1), the archive-storage warning reads the archive against the initial 100 GB
   allocation of an expanding archive instead of the 50 GB native reference, unless the add-on's own
   archive plan is switched off. The seat sweep gained one licence stack (Plan 1 beside F5 Compliance
-  and the archiving add-on). Measured across 81,056 synthetic seats before release: 188 seats
-  change, 152 book more (+3,228.48) and none book less. Gated on 8,511 tests across 54
+  and the archiving add-on). Measured across 93,636 synthetic seats before release: 188 seats
+  change, 152 book more (+3,228.48) and none book less. Gated on 8,535 tests across 55
   files (0 failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the
   symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
 

@@ -498,7 +498,7 @@ Current: **v0.9.229** -- latest change below; the full history (234 entries) is 
   each includes Exchange Online Archiving -- so the Kiosk downgrade books its saving instead of
   pricing a second archiving add-on, and says to switch the add-on's archive plan back on where it
   is off. Beside Plan 1 the archive-storage warning reads against the 100 GB expanded allocation.
-  Gated on 8,511 tests across 54 files (0 failed, 2 skipped) on PowerShell 7.6.4.
+  Gated on 8,535 tests across 55 files (0 failed, 2 skipped) on PowerShell 7.6.4.
 
 - Four licence bundles now match the service plans Microsoft publishes for them. Teams Rooms Pro,
   Premium and Standard include no Exchange Online plan, so a room that needs Exchange rights keeps
