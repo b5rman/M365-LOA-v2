@@ -256,8 +256,8 @@
         # reference): every security plan SPE_F5_SECCOMP's row carries except MDE_LITE.
         # Listing it changes which seats get this arbitrage and waits for its own sweep.
         # Meanwhile 070 puts a standalone Entra ID P2, Defender for Identity or Defender for
-        # Cloud Apps beside it forward as a duplicate first, and a DUPLICATE claim leaves
-        # $userAddOns above.
+        # Cloud Apps beside it forward as a duplicate first, and the filter on $userAddOns
+        # above leaves a SKU a DUPLICATE claim names out of that array.
         $coveringSuites = @('IDENTITY_THREAT_PROTECTION', 'IDENTITY_THREAT_PROTECTION_FOR_EMS_E5',
                             'M365_DEFENDER_SUITE_BUSINESS', 'SPE_F5_SEC', 'SPE_F5_SECCOMP', 'DEFENDER_SUITE_FLW')
         $ownsCoveringSuite = @($ctx.SkuList | Where-Object { $_ -in $coveringSuites }).Count -gt 0
