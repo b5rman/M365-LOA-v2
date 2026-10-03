@@ -497,8 +497,9 @@ Current: **v0.9.229** -- latest change below; the full history (234 entries) is 
   Firstline Workers add-on now counts as the archive an Exchange Online (Plan 1) mailbox keeps --
   each includes Exchange Online Archiving -- so the Kiosk downgrade books its saving instead of
   pricing a second archiving add-on, and says to switch the add-on's archive plan back on where it
-  is off. Beside Plan 1 the archive-storage warning reads against the 100 GB expanded allocation.
-  Gated on 8,535 tests across 55 files (0 failed, 2 skipped) on PowerShell 7.6.4.
+  is off. Beside Plan 1 the archive-storage warning reads against the 100 GB expanded allocation;
+  the 50 GB reference still applies where the add-on's own archive plan is off and no other enabled
+  licence kept on the account supplies the archive. Gated on 8,535 tests across 55 files (0 failed, 2 skipped) on PowerShell 7.6.4.
 
 - Four licence bundles now match the service plans Microsoft publishes for them. Teams Rooms Pro,
   Premium and Standard include no Exchange Online plan, so a room that needs Exchange rights keeps

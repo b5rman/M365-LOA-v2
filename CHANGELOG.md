@@ -19,9 +19,10 @@ Pester test count the change was gated on. The current release is summarised in
   needed. Where the add-on's own archive plan is switched off -- also beside a live archiving add-on
   that the duplicate check puts forward -- the card says to switch it back on. Beside Exchange
   Online (Plan 1), the archive-storage warning reads the archive against the initial 100 GB
-  allocation of an expanding archive instead of the 50 GB native reference, unless the add-on's own
-  archive plan is switched off. The seat sweep gained one licence stack (Plan 1 beside F5 Compliance
-  and the archiving add-on). Measured across 93,636 synthetic seats before release: 188 seats
+  allocation of an expanding archive instead of the 50 GB native reference. The 50 GB reference
+  still applies where the add-on's own archive plan is switched off and no other enabled licence
+  kept on the account supplies the archive. The seat sweep gained one licence stack (Plan 1
+  beside F5 Compliance and the archiving add-on). Measured across 93,636 synthetic seats before release: 188 seats
   change, 152 book more (+3,228.48) and none book less. Gated on 8,535 tests across 55
   files (0 failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the
   symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
