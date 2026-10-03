@@ -16,20 +16,25 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 81,056 seats
-# (149 shapes x 136 stacks x 2 families x 2 PstnData states) -- 2026-10-03 (later) added Plan 1
-# beside F5 Compliance and the archiving add-on (one stack); 2026-10-03 added the frontline
-# compliance add-ons that carry Exchange Online Archiving (nine stacks) and their archive plan
-# switched off (one trait, five shapes); 2026-10-03 (the opposite-
-# Exchange-routes rounds 2-3) added a member legacy-protocol mailbox with an external forward and
-# Microsoft 365 E3 beside four standalone Defender add-ons; 2026-10-03 also added the archive
-# switched off on both Office 365 E3 and the archive add-on, and the mailbox on both Business
-# Premium and a standalone Plan 2 (one shape each); 2026-10-02 (the opposite-Exchange-routes
-# round 1) added a POP3-only account using Office on the web, one with a stale Intune device,
-# four Business Standard / Business Basic stacks and Microsoft 365 E3 beside a per-device Intune
-# licence; 2026-10-02 (later) added a suite's own Exchange or SharePoint plan and a standalone
-# Plan 2's switched off (four shapes), Plan 1 switched off on both Business Premium and the
-# standalone (one shape) and Office 365 E3 beside a standalone Plan 1, Plan 2 and SharePoint
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 93,636 seats
+# (153 shapes x 153 stacks x 2 families x 2 PstnData states) -- 2026-10-03 (later) added Plan 1
+# beside F5 Compliance and the archiving add-on (one stack); 2026-10-03 added a room on its own,
+# oversized, with an unmeasured size and with an auto-expanding archive (four shapes), and the
+# licences whose bundle rows were checked against Microsoft's service plan list that day: the three
+# Teams Rooms licences beside a suite and beside the Exchange plans, Microsoft 365 Business
+# Premium Donation alone and beside the plans Business Premium carries, and Microsoft 365 Security
+# and Compliance for Firstline Workers beside the security plans it carries (seventeen stacks);
+# 2026-10-03 also added the frontline compliance add-ons that carry Exchange Online Archiving
+# (nine stacks) and their archive plan switched off (one trait, five shapes); 2026-10-03 (the
+# opposite-Exchange-routes rounds 2-3) added a member legacy-protocol mailbox with an external
+# forward and Microsoft 365 E3 beside four standalone Defender add-ons; 2026-10-03 also added the
+# archive switched off on both Office 365 E3 and the archive add-on, and the mailbox on both
+# Business Premium and a standalone Plan 2 (one shape each); 2026-10-02 (the opposite-Exchange-
+# routes round 1) added a POP3-only account using Office on the web, one with a stale Intune
+# device, four Business Standard / Business Basic stacks and Microsoft 365 E3 beside a per-device
+# Intune licence; 2026-10-02 (later) added a suite's own Exchange or SharePoint plan and a
+# standalone Plan 2's switched off (four shapes), Plan 1 switched off on both Business Premium and
+# the standalone (one shape) and Office 365 E3 beside a standalone Plan 1, Plan 2 and SharePoint
 # Plan 1 and under Microsoft 365 E5 (four stacks), for 070's per-licence map; 2026-10-02 also
 # added a mailbox the Exchange sweep did not return and a desktop user with a cloud archive for
 # an on-premises mailbox (one shape each) and
@@ -443,6 +448,15 @@
         roomHold                       = @('room', 'hold')
         roomHoldDisBpArchive           = @('room', 'hold', 'disBpArchive')
         roomHoldDisAddonArchive        = @('room', 'hold', 'disAddonArchive')
+        # 2026-10-03: a member room on its own and with each mailbox fact that needs a licence
+        # to stay on it (160-RoomEquipment): past the 50 GB a room carries unlicensed, a size the
+        # report never returned, and an auto-expanding archive. Beside a Teams Rooms licence the
+        # room's other licences are removal candidates only while something kept supplies those
+        # rights -- which is what the Teams Rooms bundle rows decide.
+        roomPlain                      = @('room')
+        roomBig                        = @('room', 'bigMbx')
+        roomSizeUnmeasured             = @('room', 'sizeUnmeasured')
+        roomAutoExp                    = @('room', 'autoExp')
         nonGuestArchiveWarningNativeDisBpArchive      = @('exchangeRows', 'emailOnly', 'archiveWarningNative', 'disBpArchive')
         nonGuestArchiveWarningNativeDisAddonArchive   = @('exchangeRows', 'emailOnly', 'archiveWarningNative', 'disAddonArchive')
         nonGuestArchiveWarningExpandedDisBpArchive    = @('exchangeRows', 'emailOnly', 'archiveWarningExpanded', 'disBpArchive')
@@ -654,6 +668,33 @@
         @('ENTERPRISEPACK', 'EXCHANGEENTERPRISE'),
         @('ENTERPRISEPACK', 'SHAREPOINTSTANDARD'),
         @('SPE_E5', 'ENTERPRISEPACK'),
+        # 2026-10-03: the bundle rows checked against Microsoft Learn's "Product names and service
+        # plan identifiers for licensing" (page updated 2026-09-29). The three Teams Rooms licences
+        # (Pro, Premium and Standard) beside a suite -- whether a kept Teams Rooms licence supplies
+        # the Exchange rights a room needs (160) -- and beside the Exchange plans (070's
+        # duplicates); no stack held a Teams Rooms licence before.
+        @('Microsoft_Teams_Rooms_Pro', 'SPE_E3'),
+        @('Microsoft_Teams_Rooms_Pro', 'EXCHANGEENTERPRISE'),
+        @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD'),
+        @('Microsoft_Teams_Rooms_Pro', 'EXCHANGEARCHIVE_ADDON'),
+        @('MTR_PREM', 'SPE_E3'),
+        @('MTR_PREM', 'EXCHANGESTANDARD'),
+        @('MEETING_ROOM', 'SPE_E3'),
+        @('MEETING_ROOM', 'EXCHANGESTANDARD'),
+        # Microsoft 365 Business Premium Donation, alone and beside the plans Business Premium
+        # carries (a mailbox plan, the archive, Entra ID P1, Defender for Office 365 P1).
+        @('Microsoft_365_Business_Premium_Donation_(Non_Profit_Pricing)'),
+        @('Microsoft_365_Business_Premium_Donation_(Non_Profit_Pricing)', 'EXCHANGESTANDARD'),
+        @('Microsoft_365_Business_Premium_Donation_(Non_Profit_Pricing)', 'EXCHANGEENTERPRISE'),
+        @('Microsoft_365_Business_Premium_Donation_(Non_Profit_Pricing)', 'EXCHANGEARCHIVE_ADDON'),
+        @('Microsoft_365_Business_Premium_Donation_(Non_Profit_Pricing)', 'AAD_PREMIUM'),
+        @('Microsoft_365_Business_Premium_Donation_(Non_Profit_Pricing)', 'ATP_ENTERPRISE'),
+        # Microsoft 365 Security and Compliance for Firstline Workers beside a standalone of each
+        # security plan it carries: Entra ID P2, Defender for Identity and Defender for Cloud Apps
+        # (the add-on alone on Microsoft 365 F3 is among the archive stacks above).
+        @('M365_F1', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'AAD_PREMIUM_P2'),
+        @('SPE_F1', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'ATA'),
+        @('SPE_F1', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'ADALLOM_STANDALONE'),
         # 2026-10-02, the opposite-Exchange-routes round 1: no stack held Business Standard, so
         # the later cards that booked beside 130's whole-stack replacement on it -- the Business
         # Standard -> Business Basic downgrade (on the exLegacyWeb shape), the consolidation into
