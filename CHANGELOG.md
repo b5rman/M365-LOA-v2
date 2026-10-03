@@ -24,7 +24,12 @@ Pester test count the change was gated on. The current release is summarised in
   IMAP or SMTP access has to be retired first -- and the row shows the whole route once; the
   replacement's card names that step. Wherever the legacy-protocol finding appears, including where
   it books nothing, the forwarding finding now says the conversion needs that access retired and
-  stays at review. Measured across 75,600 synthetic seats before release:
+  stays at review. The forwarding finding also reads the same three uses itself, with or without a
+  legacy protocol: on a forward-only mailbox whose owner works in Office on the web, on a Cloud PC or
+  in Power BI, it no longer books the whole licence for a Mail Contact conversion -- which would
+  take those away with the account -- but stays at review naming the use, as it already did for
+  Teams, OneDrive and SharePoint activity, and the finding that prices that use books instead.
+  Measured across 75,600 synthetic seats before release:
   2,176 seats change, 1,154 book less (-205,112.16) and 924 book more (+39,706.56), every one a
   legacy-protocol account, and no row books above its licence cost. On 16 of those seats, which
   hold Exchange Online (Plan 1), the Kiosk downgrade still books beside the forwarding finding's

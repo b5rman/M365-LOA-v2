@@ -16,11 +16,13 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 75,600 seats
-# (150 shapes x 126 stacks x 2 families x 2 PstnData states) -- 2026-10-03 (the opposite-
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 77,616 seats
+# (154 shapes x 126 stacks x 2 families x 2 PstnData states) -- 2026-10-03 (the opposite-
 # Exchange-routes follow-up) added six POP3-only shapes: Office used on a phone only, Outlook on
 # the web only, Cloud PC connected hours, Power BI report views, Power BI events with no viewer
-# or author role, and a dormant external forward; 2026-10-03 (the opposite-
+# or author role, and a dormant external forward; then four member forward-only mailboxes for
+# 135's own activity gates: Office on the web with POP3 and with no legacy protocol, Cloud PC
+# hours, and a phone-only control; 2026-10-03 (the opposite-
 # Exchange-routes rounds 2-3) added a member legacy-protocol mailbox with an external forward and
 # Microsoft 365 E3 beside four standalone Defender add-ons; 2026-10-03 also added the archive
 # switched off on both Office 365 E3 and the archive add-on, and the mailbox on both Business
@@ -307,6 +309,14 @@
         exLegacyPbiViewer = @('exchangeRows','emailOnly','legacyPop','pbiViewer')
         exLegacyPbiUnknown = @('exchangeRows','emailOnly','legacyPop','pbiUnknown')
         exLegacyForwardDormant = @('exchangeRows','emailOnly','legacyPop','b2bFwd','dormant')
+        # 2026-10-03 (owner ruling, second step): 135's own activity gates read the same three uses
+        # as 130. Member forward-only mailboxes with Office on the web (with POP3, and with no legacy
+        # protocol at all -- the ruling's own population), with Cloud PC hours, and a phone-only
+        # control, so the sweep sees the reclaim stand down and the fitting card book instead.
+        exLegacyForwardWeb = @('exchangeRows','webOnly','legacyPop','b2bFwd')
+        exForwardWeb = @('exchangeRows','webOnly','b2bFwd')
+        exForwardCpcHours = @('exchangeRows','emailOnly','b2bFwd','cpcHours')
+        exForwardMobile = @('exchangeRows','mobileOnly','b2bFwd')
         exMeasuredWeb = @('exchangeRows','webOnly')
         exMeasuredQuiet = @('exchangeRows','otherActivity')
         exMeasuredArchiveQuiet = @('exchangeRows','otherActivity','archive')

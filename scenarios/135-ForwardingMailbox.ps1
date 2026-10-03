@@ -170,15 +170,23 @@
             # activity reports for the selected reporting period (team-feedback precedent on
             # reporting-period wording). The kind list is built from what actually fired so the
             # lead-in never announces evidence the parenthetical does not contain.
+            # Owner ruling 2026-10-03: Office on the web, Cloud PC hours and Power BI views (Helpers'
+            # Get-HumanAppUsePhrases, the builder 130 reads) are a person at work too -- a Mail
+            # Contact would remove them with the account. They come from their own reports' windows,
+            # so the lead-in drops its reporting-period claim when one of them is named.
+            $appUse135 = @(Get-HumanAppUsePhrases -Ctx $ctx -Tenant $tenant)
+            foreach ($au135 in $appUse135) { [void]$dormantEvidenceParts135.Add($au135) }
             $evidenceKinds135 = [System.Collections.Generic.List[string]]::new()
             if ($humanTeams135)   { [void]$evidenceKinds135.Add('Teams participation') }
             if ($hasMailReads135) { [void]$evidenceKinds135.Add('mailbox read activity') }
+            if ($appUse135.Count -gt 0) { [void]$evidenceKinds135.Add('app use beyond email') }
+            $evidencePeriod135 = if ($appUse135.Count -gt 0) { '' } else { ' in the selected M365 reporting period' }
 
             $dormantSavings135 = $reclaimSavings
             $dormantConfidence135 = $recConfidence
             $forwardOnlyClause135 = ' This mailbox appears to exist only to forward email.'
             $actionClause = if ($isExternalFwd) { 'Converting to a free Mail Contact or shared mailbox is an option.' } else { $internalFwdClause }
-            if ($humanTeams135 -or $hasMailReads135) {
+            if ($humanTeams135 -or $hasMailReads135 -or $appUse135.Count -gt 0) {
                 $dormantSavings135 = [decimal]0
                 $dormantConfidence135 = 'Review'
                 $forwardOnlyClause135 = ''
@@ -196,7 +204,7 @@
                 }
                 # Split (S6 verify round, finding 4): the evidence + booking clauses rendered
                 # one 45-word bullet; the booking consequence is its own sentence now.
-                $actionClause = "This account also shows $($evidenceKinds135 -join ' and ') in the selected M365 reporting period ($($dormantEvidenceParts135 -join ', ')), which an interactive sign-in record does not capture. The license is serving more than the forwarding mailbox, so its full cost is not booked as reclaimable. $inUseAction135 Review whether the forwarding rule itself is still needed and whether the activity profile suggests right-sizing instead."
+                $actionClause = "This account also shows $($evidenceKinds135 -join ' and ')$evidencePeriod135 ($($dormantEvidenceParts135 -join ', ')), which an interactive sign-in record does not capture. The license is serving more than the forwarding mailbox, so its full cost is not booked as reclaimable. $inUseAction135 Review whether the forwarding rule itself is still needed and whether the activity profile suggests right-sizing instead."
             }
             if ($legacyFired135) {
                 # The legacy-protocol use is itself evidence the mailbox does more than forward, so the
@@ -249,6 +257,9 @@
             elseif ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$workloadParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsMeetingsOrganized -Singular 'organized Teams meeting')") }
             if ($ctx.ODTotal -gt 0)      { [void]$workloadParts.Add("$(Get-LoaCountPhrase -Count $ctx.ODTotal -Singular 'OneDrive action')") }
             if ($ctx.SPTotal -gt 0)      { [void]$workloadParts.Add("$(Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'SharePoint action')") }
+            # Owner ruling 2026-10-03: Office on the web, Cloud PC hours and Power BI views (Helpers'
+            # Get-HumanAppUsePhrases, the builder 130 reads) are active work beyond email too.
+            foreach ($appUseLow135 in @(Get-HumanAppUsePhrases -Ctx $ctx -Tenant $tenant)) { [void]$workloadParts.Add($appUseLow135) }
             $hasOtherWorkloadActivity = $workloadParts.Count -gt 0
 
             $branchSavings = $reclaimSavings

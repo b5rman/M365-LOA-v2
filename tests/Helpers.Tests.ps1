@@ -8661,6 +8661,58 @@ Describe 'Test-SharedMbxConversionClaimed' {
     }
 }
 
+Describe 'Get-HumanAppUsePhrases (owner rulings 2026-10-03: the uses 130 and 135 read as a person at work)' {
+    BeforeAll {
+        function script:New-HaCtx {
+            param([bool]$UsesWeb = $false, [string[]]$WebApps = @(), $CpcUsageHours = $null, [string]$PbiRole = 'Unmeasured', $PbiEventCount = '')
+            return [PSCustomObject]@{ UsesWeb = $UsesWeb; WebApps = $WebApps; CpcUsageHours = $CpcUsageHours; PbiRole = $PbiRole; PbiEventCount = $PbiEventCount }
+        }
+    }
+    It 'is exported from Helpers.psm1' {
+        (Get-Module Helpers).ExportedFunctions.ContainsKey('Get-HumanAppUsePhrases') | Should -BeTrue
+    }
+    It 'yields nothing on a null context and on a context with nothing measured' {
+        @(Get-HumanAppUsePhrases -Ctx $null).Count | Should -Be 0
+        @(Get-HumanAppUsePhrases -Ctx (New-HaCtx)).Count | Should -Be 0
+    }
+    It 'names the web apps except Outlook, and nothing when Outlook is the only one (OWA is email)' {
+        @(Get-HumanAppUsePhrases -Ctx (New-HaCtx -UsesWeb $true -WebApps @('Outlook', 'Word', 'Excel'))) | Should -Be @('Office on the web (Word, Excel)')
+        @(Get-HumanAppUsePhrases -Ctx (New-HaCtx -UsesWeb $true -WebApps @('Outlook'))).Count | Should -Be 0
+    }
+    It 'counts web use with no app named (fails closed), and no web use without the flag' {
+        @(Get-HumanAppUsePhrases -Ctx (New-HaCtx -UsesWeb $true)) | Should -Be @('Office on the web')
+        @(Get-HumanAppUsePhrases -Ctx (New-HaCtx -UsesWeb $false -WebApps @('Word'))).Count | Should -Be 0
+    }
+    It 'reads Cloud PC hours only when measured above zero, with a singular and a floor' {
+        @(Get-HumanAppUsePhrases -Ctx (New-HaCtx -CpcUsageHours 0)).Count | Should -Be 0
+        @(Get-HumanAppUsePhrases -Ctx (New-HaCtx -CpcUsageHours '')).Count | Should -Be 0
+        @(Get-HumanAppUsePhrases -Ctx (New-HaCtx -CpcUsageHours 'n/a')).Count | Should -Be 0
+        @(Get-HumanAppUsePhrases -Ctx (New-HaCtx -CpcUsageHours 1)) | Should -Be @('1 connected hour on a Cloud PC')
+        @(Get-HumanAppUsePhrases -Ctx (New-HaCtx -CpcUsageHours 0.04)) | Should -Be @('under 0.1 connected hours on a Cloud PC')
+        @(Get-HumanAppUsePhrases -Ctx (New-HaCtx -CpcUsageHours 7.5)) | Should -Be @('7.5 connected hours on a Cloud PC')
+    }
+    It 'prints Cloud PC hours with a decimal point on a comma-decimal host' {
+        $orig = [System.Threading.Thread]::CurrentThread.CurrentCulture
+        try {
+            [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::new('nl-NL')
+            @(Get-HumanAppUsePhrases -Ctx (New-HaCtx -CpcUsageHours 7.5)) | Should -Be @('7.5 connected hours on a Cloud PC')
+        } finally {
+            [System.Threading.Thread]::CurrentThread.CurrentCulture = $orig
+        }
+    }
+    It 'reads Power BI views or authoring through Test-HasHumanPbiSignal, never events tied to no person' {
+        $t = @{ PbiActivityWindowDays = 27 }
+        @(Get-HumanAppUsePhrases -Ctx (New-HaCtx -PbiRole 'Viewer' -PbiEventCount 3) -Tenant $t) | Should -Be @('3 Power BI report views in the last 27 days')
+        @(Get-HumanAppUsePhrases -Ctx (New-HaCtx -PbiRole 'Author' -PbiEventCount 1) -Tenant $t) | Should -Be @('1 Power BI authoring event in the last 27 days')
+        @(Get-HumanAppUsePhrases -Ctx (New-HaCtx -PbiRole 'Unknown' -PbiEventCount 9) -Tenant $t).Count | Should -Be 0
+        @(Get-HumanAppUsePhrases -Ctx (New-HaCtx -PbiRole 'None' -PbiEventCount 0) -Tenant $t).Count | Should -Be 0
+    }
+    It 'returns one phrase per signal present, in a fixed order' {
+        $all = @(Get-HumanAppUsePhrases -Ctx (New-HaCtx -UsesWeb $true -WebApps @('Word') -CpcUsageHours 5 -PbiRole 'Viewer' -PbiEventCount 2) -Tenant @{ PbiActivityWindowDays = 30 })
+        $all | Should -Be @('Office on the web (Word)', '5 connected hours on a Cloud PC', '2 Power BI report views in the last 30 days')
+    }
+}
+
 Describe 'Test-LegacyServiceReplacementBooked (2026-10-02, the opposite-Exchange-routes follow-up)' {
     # The ONE predicate every later right-sizer stands down on beside 130's booked whole-stack
     # replacement. SAVINGS-AWARE: a LEGACY_SERVICE card that books nothing keeps the stack, so a

@@ -279,36 +279,11 @@
             if ($lsaActCount -gt 0) { [void]$lsaOtherWork.Add((Get-LoaCountPhrase -Count $lsaActCount -Singular 'desktop Office activation')) }
         }
         # Owner ruling (2026-10-03, the opposite-Exchange-routes follow-up): three more signals only
-        # a person produces join the list, so a POP3/IMAP reader who also works in a browser, on a
-        # Cloud PC or in Power BI is not advised down to a bare mailbox. Positives only, like the
-        # rest -- an unread report leaves each at its empty default:
-        #  - Office apps used on the web (the M365 apps report: UsesWeb, with the apps in WebApps).
-        #    Outlook is left out: on the web it is OWA, which is email and comes with every Exchange
-        #    Online plan, so it cannot contradict the Exchange-only premise. Web use with no app
-        #    named still counts (UserContext always names one, but an unnamed reading must not be
-        #    the value that lets a saving through).
-        #  - Cloud PC connected hours (CpcUsageHours, $null when unmeasured; a measured 0 is no
-        #    use -- the PR #208 IsNullOrWhiteSpace idiom, never `-ne ''`).
-        #  - Power BI report views or authoring, through 030/040's shared predicate and phrase:
-        #    events the log could not tie to a person (an 'Unknown' role -- a service principal's
-        #    refresh looks like that) do not count.
-        if ($ctx.UsesWeb) {
-            $lsaWebNamed = @($ctx.WebApps | Where-Object { $_ })
-            $lsaWebApps = @($lsaWebNamed | Where-Object { $_ -ne 'Outlook' })
-            if ($lsaWebApps.Count -gt 0) { [void]$lsaOtherWork.Add("Office on the web ($($lsaWebApps -join ', '))") }
-            elseif ($lsaWebNamed.Count -eq 0) { [void]$lsaOtherWork.Add('Office on the web') }
-        }
-        if (-not [string]::IsNullOrWhiteSpace([string]$ctx.CpcUsageHours)) {
-            [double]$lsaCpcHours = 0
-            if ([double]::TryParse([string]$ctx.CpcUsageHours, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$lsaCpcHours) -and $lsaCpcHours -gt 0) {
-                $lsaCpcRounded = [math]::Round($lsaCpcHours, 1)
-                [void]$lsaOtherWork.Add($(
-                    if ($lsaCpcRounded -lt 0.1) { 'under 0.1 connected hours on a Cloud PC' }
-                    elseif ($lsaCpcRounded -eq 1) { '1 connected hour on a Cloud PC' }
-                    else { "$($lsaCpcRounded.ToString([System.Globalization.CultureInfo]::InvariantCulture)) connected hours on a Cloud PC" }))
-            }
-        }
-        if (Test-HasHumanPbiSignal -Ctx $ctx) { [void]$lsaOtherWork.Add((Get-HumanPbiSignalPhrase -Ctx $ctx -Tenant $tenant)) }
+        # a person produces join the list -- Office apps on the web (Outlook aside), Cloud PC
+        # connected hours and Power BI report views or authoring -- so a POP3/IMAP reader who also
+        # works in a browser, on a Cloud PC or in Power BI is not advised down to a bare mailbox.
+        # Helpers' Get-HumanAppUsePhrases decides and words them; 135 reads the same builder.
+        foreach ($lsaAppUse in @(Get-HumanAppUsePhrases -Ctx $ctx -Tenant $tenant)) { [void]$lsaOtherWork.Add($lsaAppUse) }
         $lsaActivityContradicts = ($lsaOtherWork.Count -gt 0)
         # DO THE TWO CARDS DESCRIBE THE SAME MOVE? Everything this scenario says or subtracts about
         # 120 hangs off this one question, so it is asked once. 120 always proposes Plan 2 -> Plan 1.
@@ -651,7 +626,9 @@
         $lsaForwardNote130 = if (-not $lsaActivityContradicts -and
                                 -not [string]::IsNullOrWhiteSpace([string]$ctx.ForwardingTarget) -and
                                 $ctx.ForwardingIsExternal -and -not $ctx.DeliverAndForward) {
-            " This mailbox also forwards all its mail to an external address; if its legacy-protocol access can be retired, a free Mail Contact could replace even this Exchange plan."
+            # Qualified, not absent, on a held mailbox (the SIG-10 rule; 135 carries the full hold note).
+            $lsaFwdHold130 = if ($ctx.IsLitigationHold) { " Its litigation hold needs review first, since converting removes the mailbox." } else { "" }
+            " This mailbox also forwards all its mail to an external address; if its legacy-protocol access can be retired, a free Mail Contact could replace even this Exchange plan.$lsaFwdHold130"
         } else { "" }
 
         $rec = [Recommendation]::new()

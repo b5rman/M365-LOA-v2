@@ -1485,6 +1485,51 @@ function Get-HumanPbiSignalPhrase {
     return "$(Get-LoaCountPhrase -Count $count -Singular 'Power BI report view' -Plural 'Power BI report views') $window"
 }
 
+function Get-HumanAppUsePhrases {
+    <#
+    .SYNOPSIS
+        The evidence phrases for three uses only a person produces beyond email -- Office apps on
+        the web, Cloud PC connected hours, Power BI report views or authoring -- one per signal
+        present, none when nothing was measured.
+    .DESCRIPTION
+        Owner rulings 2026-10-03: 130-LegacyServiceAccount reads these as a person at work (its
+        Exchange-only replacement books nothing beside them), and 135-ForwardingMailbox's two
+        activity gates read the same three (a Mail Contact would remove them with the account).
+        ONE builder for both cards, so the signal and its words cannot drift (the twin-drift
+        class Get-HumanPbiSignalPhrase was written for).
+
+        - Web: the M365 apps report's WebApps, Outlook left out -- on the web it is OWA, which is
+          email and comes with every Exchange Online plan, so it is no work beyond email. Web use
+          with no app named still counts as 'Office on the web' (UserContext always names one; an
+          unnamed reading must not be the value that lets a saving through).
+        - Cloud PC: CpcUsageHours > 0 ($null when unmeasured; a measured 0 is no use -- the PR #208
+          IsNullOrWhiteSpace idiom, never `-ne ''`), with a singular and an 'under 0.1' floor.
+        - Power BI: Test-HasHumanPbiSignal (Viewer or Author role AND events) and its phrase --
+          events the log could not tie to a person ('Unknown') are not a person.
+
+        POSITIVES ONLY: an unread report leaves each field at its empty default and yields no
+        phrase. Emits strings to the pipeline; callers wrap the call in @(...).
+    #>
+    param($Ctx, [hashtable]$Tenant)
+    if ($null -eq $Ctx) { return }
+    if ($Ctx.UsesWeb) {
+        $webNamed = @($Ctx.WebApps | Where-Object { $_ })
+        $webApps = @($webNamed | Where-Object { $_ -ne 'Outlook' })
+        if ($webApps.Count -gt 0) { "Office on the web ($($webApps -join ', '))" }
+        elseif ($webNamed.Count -eq 0) { 'Office on the web' }
+    }
+    if (-not [string]::IsNullOrWhiteSpace([string]$Ctx.CpcUsageHours)) {
+        [double]$cpcHours = 0
+        if ([double]::TryParse([string]$Ctx.CpcUsageHours, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$cpcHours) -and $cpcHours -gt 0) {
+            $cpcRounded = [math]::Round($cpcHours, 1)
+            if ($cpcRounded -lt 0.1) { 'under 0.1 connected hours on a Cloud PC' }
+            elseif ($cpcRounded -eq 1) { '1 connected hour on a Cloud PC' }
+            else { "$($cpcRounded.ToString([System.Globalization.CultureInfo]::InvariantCulture)) connected hours on a Cloud PC" }
+        }
+    }
+    if (Test-HasHumanPbiSignal -Ctx $Ctx) { Get-HumanPbiSignalPhrase -Ctx $Ctx -Tenant $Tenant }
+}
+
 function Get-AutomationOverrideNote {
     <#
     .SYNOPSIS
@@ -6590,6 +6635,7 @@ Export-ModuleMember -Function @(
     'Test-HasHumanTeamsSignal',
     'Test-HasHumanPbiSignal',
     'Get-HumanPbiSignalPhrase',
+    'Get-HumanAppUsePhrases',
     'Get-AutomationOverrideNote',
     'Test-IdentityOnlyLicenseStack',
     'Get-CopilotActiveApps',
