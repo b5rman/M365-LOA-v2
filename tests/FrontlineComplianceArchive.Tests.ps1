@@ -147,8 +147,8 @@ Describe 'Frontline compliance archive -- the catalogue carries the archive Micr
     }
     It 'every catalogue row for a product Microsoft lists with Exchange Online Archiving carries the archive token' {
         $withRow = @($script:fcLearnArchive | Where-Object { $script:fcRows.ContainsKey($_) })
-        @($withRow | Sort-Object) | Should -Be @(@('M365_SECURITY_COMPLIANCE_FOR_FLW', 'Microsoft_365_ Business_ Premium_(no Teams)', 'Office_365_w/o_Teams_Bundle_Business_Premium', 'SPB', 'SPE_F5_COMP', 'SPE_F5_SECCOMP') | Sort-Object) `
-            -Because 'non-vacuity: Business Premium, its two no-Teams spellings Microsoft uses and the three frontline compliance add-ons have rows'
+        @($withRow | Sort-Object) | Should -Be @(@('M365_SECURITY_COMPLIANCE_FOR_FLW', 'Microsoft_365_ Business_ Premium_(no Teams)', 'Microsoft_365_Business_Premium_Donation_(Non_Profit_Pricing)', 'Office_365_w/o_Teams_Bundle_Business_Premium', 'SPB', 'SPE_F5_COMP', 'SPE_F5_SECCOMP') | Sort-Object) `
+            -Because 'non-vacuity: Business Premium, its two no-Teams spellings Microsoft uses, Business Premium Donation (a row since 2026-10-03, equal to SPB''s) and the three frontline compliance add-ons have rows'
         foreach ($s in $withRow) { $script:fcRows[$s] | Should -Contain 'EXCHANGE_ARCHIVE' -Because "$s carries Exchange Online Archiving" }
     }
     It 'the three frontline compliance add-ons carry it; the security-only F5 add-on and Microsoft 365 E5 Compliance, listed without it, do not' {
