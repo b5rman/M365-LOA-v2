@@ -111,8 +111,9 @@
 
         # Suites whose bundle carries Entra ID P2 as a component. Classification lives
         # in Helpers' Test-SkuBundlesEntraP2 (single source of truth shared with
-        # 200-EntraP2Downgrade's deference guard): planCapabilities EntraIdTier == 'P2'
-        # with prerequisite products (Entra Suite / Governance) excluded -- see the
+        # 200-EntraP2Downgrade's deference guard): planCapabilities EntraIdTier == 'P2',
+        # or for a spelling whose profile names no Entra tier its own bundle row, with
+        # prerequisite products (Entra Suite / Governance) excluded -- see the
         # helper's doc comment for the plan-comparison-PDF verification detail.
         $triggeringEntraP2 = [System.Collections.Generic.List[string]]::new()
         foreach ($heldSku in $ctx.SkuList) {

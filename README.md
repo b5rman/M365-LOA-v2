@@ -493,6 +493,15 @@ Current: **v0.9.229** -- latest change below; the full history (234 entries) is 
 
 ### Unreleased
 
+- Four licence bundles now match the service plans Microsoft publishes for them. Teams Rooms Pro,
+  Premium and Standard include no Exchange Online plan, so a room that needs Exchange rights keeps
+  the licence providing them, and an Exchange plan beside a Teams Rooms licence is no longer called
+  a duplicate. Microsoft 365 Business Premium Donation counts as providing Business Premium's plans
+  (it has no price, so it is not treated as a paid Business Premium seat). Microsoft 365 Security
+  and Compliance for Firstline Workers counts as providing Entra ID P2, Defender for Identity and
+  Defender for Cloud Apps. The Purview Suite (FLW) and for Business are not read as including
+  archiving: Microsoft publishes no plan list for either. Gated on GATE_SHORT on PowerShell 7.6.4.
+
 - The duplicate check reads which licence has a plan switched off. A suite whose own Exchange,
   archive or SharePoint plan is off no longer puts a live standalone of it forward at High: the
   card keeps its money at Review and says to switch the suite's plan back on first, unless another

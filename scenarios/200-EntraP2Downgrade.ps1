@@ -40,11 +40,13 @@
         if (-not $hasStandaloneP2) { return $null }
 
         # Defer to 230-DefenderOverlap when another held SKU BUNDLES Entra ID P2
-        # (M365 E5 family / Defender Suite / EMS E5 / F5 Security): the standalone P2
-        # is wholly redundant there, so a P2->P1 downgrade is the wrong advice (the
-        # user needs neither tier standalone) and would double-claim the euros 230
-        # books as full removal. Classification lives in Helpers'
-        # Test-SkuBundlesEntraP2 (shared with 230 -- single source of truth);
+        # (M365 E5 family / Defender Suite / EMS E5 / F5 Security / the Firstline
+        # Security and Compliance add-on): the standalone P2 is wholly redundant there,
+        # so a P2->P1 downgrade is the wrong advice (the user needs neither tier
+        # standalone) and would double-claim the euros 230 -- or 070, whose duplicate
+        # card reads the same bundle -- books as full removal. Classification lives in
+        # Helpers' Test-SkuBundlesEntraP2 (shared with 230 -- single source of truth;
+        # a spelling with no Entra tier in its profile answers from its own bundle row);
         # prerequisite products (Entra Suite, Governance) deliberately do NOT count
         # as bundlers there, see the helper's doc comment.
         foreach ($heldSku in $ctx.SkuList) {

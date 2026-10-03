@@ -52,11 +52,12 @@
         # pattern already covers, so resolving closes the family generically rather than
         # growing the alternation forever (Get-TenantFamilyInfo precedent, PR #49).
         #
-        # The remaining 3 (MEETING_ROOM, MTR_PREM, Microsoft_Teams_Rooms_Pro) bundle
-        # Exchange but have no alias entry and stay OUT of scope BY DESIGN: a Teams Room
-        # resource belongs to 160-RoomEquipment / 025-NonHumanPremium, and this scenario's
-        # "convert to a free shared mailbox" advice would be wrong for a room device. A test
-        # pins that exclusion so widening it later is a deliberate call, not an accident.
+        # The remaining 3 (MEETING_ROOM, MTR_PREM, Microsoft_Teams_Rooms_Pro) are the Teams
+        # Rooms licences, which carry no Exchange plan at all (Microsoft Learn, checked
+        # 2026-10-03), and they stay OUT of scope BY DESIGN: a Teams Room resource belongs to
+        # 160-RoomEquipment / 025-NonHumanPremium, and this scenario's "convert to a free
+        # shared mailbox" advice would be wrong for a room device. A test pins that exclusion
+        # so widening it later is a deliberate call, not an accident.
         $exchangeBearingPattern = '^(EXCHANGE|O365_BUSINESS|SMB_BUSINESS|SPB|SPE_E|SPE_F|M365_F|M365_BUSINESS|STANDARDPACK|DESKLESSPACK|ENTERPRISEPACK|ENTERPRISEPREMIUM|MICROSOFT365_E|DEVELOPERPACK_E|M365EDU)'
         $_skuData020 = if ($tenant) { $tenant.SkuData } else { $null }
         $hasExchangeBearingSku = @($ctx.SkuList | Where-Object {

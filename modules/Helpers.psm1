@@ -3801,6 +3801,18 @@ function Test-SkuBundlesEntraP2 {
         P2 is load-bearing, not redundant. AAD_PREMIUM_P2 itself is the add-on
         under test. ITP_FOR_EMS_E5 has no P2 capability entry by design (its
         mandatory EMS E5 base carries the P2 and triggers on its own).
+
+        A profile that names an EntraIdTier is the DETERMINED answer. A spelling
+        whose profile names no Entra tier -- or that has no profile at all -- answers
+        from its OWN suiteIncludes row (AAD_PREMIUM_P2 in it), the catalogue's other
+        statement of what the licence bundles and the one 070-DuplicateDetection
+        reads. Without that leg the two readers disagreed: Microsoft 365 Security and
+        Compliance for Firstline Workers has no capability profile, and once its row
+        carried Entra ID P2 (Microsoft Learn's service plan reference, checked
+        2026-10-03) 070 booked a standalone P2 beside it as redundant (109.68) while
+        200 still downgraded the same P2 (32.76) -- one licence, two treatments,
+        summed on the row. The held spelling's own row only, no alias hop: the
+        Test-SkuGrantsMailbox rule (an alias that has a profile already answered).
     #>
     param([Parameter(Mandatory)] [string]$Sku)
     $entraP2NonBundlers = @('AAD_PREMIUM_P2', 'ENTRA_SUITE', 'Microsoft_Entra_Suite',
@@ -3808,7 +3820,9 @@ function Test-SkuBundlesEntraP2 {
                             'ENTRA_ID_GOVERNANCE_P2', 'Microsoft_Entra_ID_Governance_P2')
     if ($Sku -in $entraP2NonBundlers) { return $false }
     $caps = Get-PlanCapabilities $Sku
-    return [bool]($caps -and $caps.EntraIdTier -eq 'P2')
+    if ($caps -and "$($caps.EntraIdTier)".Trim()) { return ($caps.EntraIdTier -eq 'P2') }
+    $rows = if ($script:SkuData -and $script:SkuData.ContainsKey('SuiteIncludes')) { $script:SkuData.SuiteIncludes } else { $null }
+    return [bool]($null -ne $rows -and $rows.ContainsKey($Sku) -and (@($rows[$Sku]) -contains 'AAD_PREMIUM_P2'))
 }
 
 function Resolve-SkuCanonicalBase {
@@ -4540,10 +4554,10 @@ function Get-SkuMailboxGrant {
         replacement Exchange Online plan for the mailbox the licences it proposes to hand
         back were supplying. There the boolean is not enough, because the leg LOWERS a booked
         figure -- so a determined "no mailbox" must drop it while an UNDETERMINED answer must
-        keep it. Test-SkuGrantsMailbox's $false conflates the two: 559 of the 660 spellings the
+        keep it. Test-SkuGrantsMailbox's $false conflates the two: 558 of the 660 spellings the
         catalogue names or prices read 'Unknown' here -- no ExchangeTier, no suiteIncludes row of
-        their own, no EXCHANGE partnumber prefix and not a standalone Windows spelling (558 of
-        the 659 it names; the one spelling in the wider basis is priced but unnamed. 577 lack a
+        their own, no EXCHANGE partnumber prefix and not a standalone Windows spelling (557 of
+        the 659 it names; the one spelling in the wider basis is priced but unnamed. 576 lack a
         tier and a row; the 18 of those that still resolve are the 13 EXCHANGE-prefixed
         partnumbers, which read 'Yes', and the 5 Windows spellings, which read 'No') -- and real
         mailbox-bearing products sit among them (Office 365 E2/E4,

@@ -33587,9 +33587,10 @@ Describe 'SKU-alias resolution -- BF-013: 020 Exchange-bearing gate' {
         }
     }
 
-    It 'Teams Rooms SKUs stay out of scope even though they bundle Exchange (deliberate)' {
-        # MEETING_ROOM / MTR_PREM / Microsoft_Teams_Rooms_Pro carry EXCHANGE* plans in
-        # suiteIncludes but have no alias entry, so they remain outside this gate BY DESIGN:
+    It 'Teams Rooms SKUs stay out of scope (deliberate)' {
+        # MEETING_ROOM / MTR_PREM / Microsoft_Teams_Rooms_Pro carry no Exchange plan at all
+        # (Microsoft Learn, checked 2026-10-03; their suiteIncludes rows carry no EXCHANGE*
+        # token since) and have no alias entry, so they remain outside this gate BY DESIGN:
         # a room device account is 160-RoomEquipment / 025-NonHumanPremium territory, and
         # "convert to a free shared mailbox" would be wrong advice for a meeting-room
         # resource. Pinned so any future widening is a deliberate decision, not an accident.
@@ -63021,25 +63022,52 @@ Describe 'Lane D fix round -- 160 entitlement-aware reclaim, single-claimant and
     }
 
     It 'HIGH-2: the MIXED branch shares the predicate -- a room-permitted SKU that supplies nothing does not rescue the booking' {
-        # MEETING_ROOM's suiteIncludes carries EXCHANGESTANDARD (Plan 1) only, so it is a
-        # Teams Rooms SKU that routes to the mixed branch WITHOUT supplying Plan 2.
+        # MEETING_ROOM's suiteIncludes carries no Exchange plan (Microsoft Learn lists none in
+        # Teams Rooms Standard), so it is a Teams Rooms SKU that routes to the mixed branch
+        # WITHOUT supplying Plan 2.
         $rec = @(Get-LdfRec -Ctx (New-LdfRoomCtx -SkuList @('MEETING_ROOM', 'SPE_E3') -Hold) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
         $rec | Should -Not -BeNullOrEmpty
         $rec.Savings | Should -Be 0
         $rec.Text | Should -Match 'The litigation hold on this mailbox requires a qualifying Exchange Online license'
     }
 
-    It 'HIGH-2 SURVIVOR CONTROL: Teams Rooms Pro supplies Plan 2, so a held room still books its suite' {
+    It 'HIGH-2 (2026-10-03): Teams Rooms Pro and Premium supply NO Exchange right, so a held, oversized or unsized room keeps its suite' {
+        # Microsoft Learn's service plan reference lists no Exchange plan in Teams Rooms Pro or
+        # Teams Rooms Premium, and Microsoft's Teams Rooms licensing pages list none either. The
+        # catalogue used to give both rows EXCHANGESTANDARD / EXCHANGEENTERPRISE /
+        # EXCHANGE_ARCHIVE, which read the Teams Rooms licence as the survivor supplying the
+        # room's Exchange rights and booked the E3 that actually supplies them (476.04).
+        # MUTANT: put EXCHANGEENTERPRISE back in either row and that room books the E3 again.
+        foreach ($rooms in @('Microsoft_Teams_Rooms_Pro', 'MTR_PREM')) {
+            @(@($script:minimalSkuData.SuiteIncludes[$rooms]) | Where-Object { $_ -like 'EXCHANGE*' }).Count |
+                Should -Be 0 -Because "non-vacuity: $rooms carries no Exchange plan"
+            foreach ($blocked in @(
+                @{ Name = 'hold';     Ctx = (New-LdfRoomCtx -SkuList @($rooms, 'SPE_E3') -Hold);         Cause = 'The litigation hold on this mailbox requires a qualifying Exchange Online license, and nothing else on this account supplies one\.' },
+                @{ Name = 'oversize'; Ctx = (New-LdfRoomCtx -SkuList @($rooms, 'SPE_E3') -SizeMB 60000); Cause = 'nothing else on this account supplies Exchange Online Plan 2\.' },
+                @{ Name = 'unsized';  Ctx = (New-LdfRoomCtx -SkuList @($rooms, 'SPE_E3') -SizeMB $null); Cause = 'Exchange Online Plan 2 may still be required and nothing else on this account supplies it\.' }
+            )) {
+                $rec = @(Get-LdfRec -Ctx $blocked.Ctx | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+                $rec | Should -Not -BeNullOrEmpty -Because "$rooms, $($blocked.Name): the blocked room stays visible"
+                $rec.Savings | Should -Be 0 -Because "$rooms, $($blocked.Name): the E3 is what supplies the room's Exchange right"
+                $rec.Text | Should -Match 'The held Microsoft 365 E3 is not counted as a removal candidate here\.'
+                $rec.Text | Should -Match $blocked.Cause
+                $rec.Text | Should -Not -Match 'Potential annual savings:'
+            }
+        }
+    }
+
+    It 'HIGH-2 SURVIVOR CONTROL: a kept standalone Exchange Online Plan 2 supplies the right, so a held room still books its suite' {
         # This is the distinction the entitlement read buys, and the reason the fix is a
         # survivor question rather than a flat branch gate. Owner ruling 2 (mixed-branch
-        # Review + CAUTION booking) is deliberately untouched.
-        (@($script:minimalSkuData.SuiteIncludes['Microsoft_Teams_Rooms_Pro']) -contains 'EXCHANGEENTERPRISE') |
-            Should -BeTrue -Because 'non-vacuity: the control rests on the catalogue fact'
-        $rec = @(Get-LdfRec -Ctx (New-LdfRoomCtx -SkuList @('Microsoft_Teams_Rooms_Pro', 'SPE_E3') -Hold) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+        # Review + CAUTION booking) is deliberately untouched. The hold-justified Plan 2 leaves
+        # the sum (ruling 2) AND supplies the hold right, so the E3 is a candidate again -- the
+        # control the Teams Rooms licence used to stand in for before 2026-10-03.
+        $rec = @(Get-LdfRec -Ctx (New-LdfRoomCtx -SkuList @('Microsoft_Teams_Rooms_Pro', 'EXCHANGEENTERPRISE', 'SPE_E3') -Hold) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
         $rec | Should -Not -BeNullOrEmpty
         $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'SPE_E3') * 12, 2))
         $rec.Confidence | Should -Be 'Review'
-        $rec.Text | Should -Not -Match 'not counted as a removal candidate here'
+        ([string[]]$rec.Metadata.FlaggedSkus) | Should -Be @('SPE_E3')
+        $rec.Text | Should -Not -Match 'Microsoft 365 E3 is not counted as a removal candidate'
     }
 
     It 'HIGH-2 CONTROL: a measured under-50-GB room with no hold books its suite exactly as before' {
@@ -76696,7 +76724,7 @@ Describe '125 prices a replacement mailbox plan only when the replaced licences 
 Describe '125 round-5 review -- an undetermined licence keeps its replacement plan, and a claimed seat keeps its finding' {
     <#
     Round 4 gated the Exchange leg on Test-SkuKnown, so the escape only fired for spellings
-    the catalogue has never seen -- and 559 of the 660 spellings it names or prices (558 of
+    the catalogue has never seen -- and 558 of the 660 spellings it names or prices (557 of
     the 659 it names) read 'Unknown' from Get-SkuMailboxGrant, having no ExchangeTier, no
     bundle row of their own, no EXCHANGE partnumber prefix and no standalone-Windows
     spelling, several of them real mailbox-bearing products. Those lost
@@ -77651,16 +77679,19 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             # R6-4. The two review passes counted different populations and both were right;
             # the basis travels with the number wherever it appears. 2026-10-01: +1 on both bases
             # and +1 Unknown -- MICROSOFT_365_COPILOT_FOR_BUSINESS, named and priced, reads Unknown
-            # exactly like Microsoft_365_Copilot_Business.
+            # exactly like Microsoft_365_Copilot_Business. 2026-10-03 (catalogue checked against
+            # Microsoft Learn): the three Teams Rooms rows lose their Exchange plans, Yes -> No
+            # (Yes 70 -> 67, No 31 -> 34), and Microsoft 365 Business Premium Donation gains
+            # Business Premium's row, Unknown -> Yes (Unknown 559 -> 558, Yes 67 -> 68).
             $named = @(($script:minimalSkuData.FriendlyNames.Keys)) | Sort-Object -Unique
             $union = @(@($script:minimalSkuData.FriendlyNames.Keys) + @($script:minimalSkuData.MonthlyPrices.Keys)) | Sort-Object -Unique
             $named.Count | Should -Be 659
             $union.Count | Should -Be 660
             $c = @{ Yes = 0; No = 0; Unknown = 0 }
             foreach ($s in $union) { $c[(Get-SkuMailboxGrant -Sku $s -SkuData $script:minimalSkuData)]++ }
-            $c['Yes'] | Should -Be 70
-            $c['No'] | Should -Be 31
-            $c['Unknown'] | Should -Be 559
+            $c['Yes'] | Should -Be 68
+            $c['No'] | Should -Be 34
+            $c['Unknown'] | Should -Be 558
         }
     }
 
@@ -77728,8 +77759,9 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
 
         It 'R7-1: the Conditional Access half has a live spelling too -- Teams Rooms Pro, priced, profileless, and carrying Entra ID P1 in its row' {
             # The CA twin, measured rather than synthesised: of the 660 spellings the catalogue
-            # names or prices, exactly two carry AAD_PREMIUM in a bundle row while having no
-            # capability profile, and only this one is priced. Without the token term the seat
+            # names or prices, exactly three carry AAD_PREMIUM in a bundle row while having no
+            # capability profile (the two Teams Rooms ones and, since 2026-10-03, Microsoft 365
+            # Business Premium Donation), and only this one is priced. Without the token term the seat
             # reads "nothing here supplies Entra ID P1", takes the whole-account arm and books
             # 416.40; with it the need is supplied, the shortcut stays off, and master's own
             # leg condition prices the replacement.
