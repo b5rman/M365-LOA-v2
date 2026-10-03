@@ -434,7 +434,11 @@
                 param($sku)
                 ($sku -in $roomFrontlineBases) -or ((Resolve-SkuCanonicalBase -Sku $sku -SkuData $roomSkuDataArg) -in $roomFrontlineBases)
             }
-            $roomBaseRetained = @($userNonRoomSkus | Where-Object { & $roomIsFrontlineBase $_ })
+            # One base is enough for the add-on. Where several are held (F1 beside F3), the dearest is
+            # kept and the others stay removal candidates -- the smaller booked figure (review
+            # guideline 1.4), first in SkuList order on a price tie.
+            $roomBaseCandidates = @($userNonRoomSkus | Where-Object { & $roomIsFrontlineBase $_ })
+            $roomBaseRetained = @($roomBaseCandidates | Sort-Object -Stable -Descending { [decimal](Get-SkuMonthlyPrice $_) } | Select-Object -First 1)
             if ($roomBaseRetained.Count -gt 0) {
                 $roomBaseFriendly = (@($roomBaseRetained) | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
                 $roomAddOnFriendly = (@($roomKeptFrontlineAddOns) | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "

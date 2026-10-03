@@ -326,6 +326,24 @@ Describe 'Frontline compliance archive -- 160 keeps the F1 or F3 base a kept fro
         $plan2[0].Savings | Should -Be ([math]::Round(([decimal](Get-SkuMonthlyPrice 'SPE_F1') + [decimal](Get-SkuMonthlyPrice 'SPE_F5_COMP')) * 12, 2))
     }
 
+    It 'F1 beside F3: one base is enough -- the dearer F3 is kept and F1 stays a removal candidate' {
+        # Review guideline 1.4: a pick among candidates books the smaller figure, so the dearest
+        # base is the one kept. In a full run 070 puts F1 forward as covered by F3 first, so 160
+        # never sees it (the chained CONTROL below); 160 alone shows the pick.
+        (Get-SkuMonthlyPrice 'SPE_F1') | Should -BeGreaterThan (Get-SkuMonthlyPrice 'M365_F1') -Because 'non-vacuity: F3 is the dearer base'
+        $f1Annual = [math]::Round([decimal](Get-SkuMonthlyPrice 'M365_F1') * 12, 2)
+        $r = Get-FcRec (Invoke-FcSeat -Skus @('M365_F1', 'SPE_F1', 'SPE_F5_COMP') -Traits $script:fcRoomAux -Only 'ROOM_EQUIPMENT') 'ROOM_EQUIPMENT'
+        $r.Count | Should -Be 1
+        $r[0].Savings | Should -Be $f1Annual
+        @($r[0].Metadata.FlaggedSkus) | Should -Be @('M365_F1')
+        $r[0].Text | Should -Match 'The held Microsoft 365 F3 is kept too, because the Microsoft 365 F5 Compliance Add-on is licensed as an add-on to Microsoft 365 F1 or F3\.'
+        $r[0].Text | Should -Not -Match 'The held Microsoft 365 F1[ ;]'
+        # CONTROL, chained: 070 books F1 first and 160 keeps F3 with nothing left to book.
+        $seat = Invoke-FcSeat -Skus @('M365_F1', 'SPE_F1', 'SPE_F5_COMP') -Traits $script:fcRoomAux
+        @((Get-FcRec $seat 'DUPLICATE').Metadata.FlaggedSkus) | Should -Be @('M365_F1')
+        (Get-FcRec $seat 'ROOM_EQUIPMENT')[0].Savings | Should -Be 0
+    }
+
     It 'CONTROL: Office 365 F3 is not read as the base -- the add-ons are licensed on Microsoft 365 F1 or F3' {
         $r = Get-FcRec (Invoke-FcSeat -Skus @('DESKLESSPACK', 'SPE_F5_COMP') -Traits $script:fcRoomAux) 'ROOM_EQUIPMENT'
         $r.Count | Should -Be 1

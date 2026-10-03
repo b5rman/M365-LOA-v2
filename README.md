@@ -498,7 +498,7 @@ Current: **v0.9.229** -- latest change below; the full history (234 entries) is 
   forward for removal (and, on a blocked room or beside a Teams Rooms licence, booking it). The
   archive-storage warning names a kept add-on whose own archive plan is off, and the shared-mailbox
   archive option is compared against the mailbox licence it replaces too. Release notes for the
-  two changes below are corrected. Gated on 8,557 tests across 55 files.
+  two changes below are corrected. Gated on 8,558 tests across 55 files.
 
 - A held Microsoft 365 F5 Compliance, F5 Security + Compliance or Security and Compliance for
   Firstline Workers add-on now counts as the archive an Exchange Online (Plan 1) mailbox keeps --
