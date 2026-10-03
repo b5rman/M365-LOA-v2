@@ -4784,6 +4784,52 @@ function Get-ArchiveSizeReading {
     }
 }
 
+function Test-SkuIsArchiveAddOn {
+    <#
+    .SYNOPSIS
+        Returns $true when the licence adds Exchange Online Archiving to a mailbox another
+        licence provides: the archiving add-on itself, or a licence whose own catalogue row
+        carries the archive plan and no Exchange mailbox plan.
+    .DESCRIPTION
+        2026-10-03. Microsoft 365 F5 Compliance (SPE_F5_COMP), F5 Security + Compliance
+        (SPE_F5_SECCOMP) and Security and Compliance for Firstline Workers
+        (M365_SECURITY_COMPLIANCE_FOR_FLW) carry EXCHANGE_S_ARCHIVE_ADDON -- the plan the
+        Exchange Online Archiving for Exchange Online add-on carries -- and no mailbox plan
+        (Microsoft Learn, "Product names and service plan identifiers for licensing", read
+        2026-10-03); their rows carry EXCHANGE_ARCHIVE and no other Exchange token. Held beside a
+        mailbox, each keeps the archive the add-on keeps, so the readers asking "which retained
+        licence keeps the archive" (Get-RetainedArchiveEntitlement, 205-ExchangeKiosk) ask here
+        instead of naming the add-on's part number.
+
+        The row leg reads the HELD spelling's own row with no canonical hop, as the entitlement
+        reader does: a spelling with no row makes no statement about its plans. A row carrying
+        any other Exchange token -- a mailbox plan, Kiosk included -- belongs to a mailbox
+        licence, and an EXCHANGE* part number is a mailbox plan or the Exchange Server archive
+        (EXCHANGEENTERPRISE's row is the archive alone; EXCHANGEARCHIVE archives an on-premises
+        mailbox), so neither is an add-on here. FAILS CLOSED to $false on a blank spelling and
+        on an absent catalogue -- except the add-on's own part number, which needs no row.
+    #>
+    param(
+        [AllowNull()][AllowEmptyString()][string]$Sku,
+        $SkuData
+    )
+    if ([string]::IsNullOrWhiteSpace($Sku)) { return $false }
+    $clean = ($Sku -replace '[\u200B\uFEFF]', '').Trim()
+    if ($clean -ieq 'EXCHANGEARCHIVE_ADDON') { return $true }
+    if ($clean.StartsWith('EXCHANGE', [System.StringComparison]::OrdinalIgnoreCase)) { return $false }
+    $catalogue = if ($null -ne $SkuData) { $SkuData } else { $script:SkuData }
+    if (-not ($catalogue -is [System.Collections.IDictionary]) -or -not $catalogue.Contains('SuiteIncludes')) { return $false }
+    $rows = $catalogue['SuiteIncludes']
+    if (-not ($rows -is [System.Collections.IDictionary]) -or -not $rows.Contains($clean)) { return $false }
+    $carriesArchive = $false
+    foreach ($token in @($rows[$clean])) {
+        $plan = "$token".Trim()
+        if ($plan -ieq 'EXCHANGE_ARCHIVE') { $carriesArchive = $true; continue }
+        if ($plan.StartsWith('EXCHANGE', [System.StringComparison]::OrdinalIgnoreCase)) { return $false }
+    }
+    return $carriesArchive
+}
+
 function Get-RetainedArchiveEntitlement {
     <#
     .SYNOPSIS
@@ -4795,7 +4841,10 @@ function Get-RetainedArchiveEntitlement {
         returns Unknown when catalogue or enablement evidence is incomplete. Pricing is not
         consulted. Expanded means a Plan 2 provider with its archive plan enabled, a Plan 1
         provider whose same catalogue row carries an enabled expanded-archive component, or
-        an enabled Plan 1 provider combined with the modern Exchange Online Archiving add-on.
+        an enabled Plan 1 provider combined with a modern Exchange Online Archiving provider:
+        the add-on, or a licence whose own row carries the archive plan and no mailbox plan
+        (Test-SkuIsArchiveAddOn -- the three frontline compliance add-ons, 2026-10-03, which
+        carry the add-on's own archive plan).
         HasPlan1, HasPlan2, HasModernEoa, and HasExpandedArchive are independently proved
         component facts. They remain usable when a different retained SKU leaves aggregate
         State Unknown; unknown evidence never manufactures a component or erases a proved one.
@@ -4873,7 +4922,9 @@ function Get-RetainedArchiveEntitlement {
 
         $isPlan1 = ($clean -ieq 'EXCHANGESTANDARD') -or $rowSet.Contains('EXCHANGESTANDARD') -or $rowSet.Contains('EXCHANGE_S_STANDARD')
         $isPlan2 = ($clean -ieq 'EXCHANGEENTERPRISE') -or $rowSet.Contains('EXCHANGEENTERPRISE') -or $rowSet.Contains('EXCHANGE_S_ENTERPRISE')
-        $isModernEoa = ($clean -ieq 'EXCHANGEARCHIVE_ADDON')
+        # The archiving add-on, or a licence whose row carries its archive plan and no mailbox
+        # plan (Test-SkuIsArchiveAddOn). A row with a mailbox plan takes one of the two legs above.
+        $isModernEoa = Test-SkuIsArchiveAddOn -Sku $clean -SkuData $catalogue
         $mailboxPlan = if ($isPlan2) { 'EXCHANGEENTERPRISE' } elseif ($isPlan1) { 'EXCHANGESTANDARD' } else { $null }
         $mailboxEnabled = $mailboxPlan -and -not $disabled.Contains($mailboxPlan) -and -not $disabled.Contains($clean)
 
@@ -4901,7 +4952,13 @@ function Get-RetainedArchiveEntitlement {
                 }
             } else { $unresolved = $true }
         } elseif ($isModernEoa) {
-            if (-not $disabled.Contains('EXCHANGE_ARCHIVE') -and -not $disabled.Contains($clean)) {
+            # A frontline compliance add-on's OWN archive plan can be switched off while another
+            # held licence keeps the archive live, which the per-user set shows as on; so it is read
+            # per licence too (Test-LicenseArchivePlanOff). The archiving add-on keeps the per-user
+            # reading it always had: reading it per licence would move 080's and 120's figures, a
+            # change of its own.
+            $ownArchiveOff = ($clean -ine 'EXCHANGEARCHIVE_ADDON') -and (Test-LicenseArchivePlanOff -Ctx $Ctx -Tenant $Tenant -Sku $clean)
+            if (-not $disabled.Contains('EXCHANGE_ARCHIVE') -and -not $disabled.Contains($clean) -and -not $ownArchiveOff) {
                 [void]$eoaProviders.Add($clean)
             } else { $unresolved = $true }
         } else {
@@ -4997,6 +5054,46 @@ function Get-SwitchedOffArchiveLicenses {
         if ($carries -and -not $found.Contains($clean)) { $found.Add($clean) }
     }
     return [string[]]$found.ToArray()
+}
+
+function Test-LicenseArchivePlanOff {
+    <#
+    .SYNOPSIS
+        $true when the per-licence switched-off map says this held licence has its OWN Exchange
+        Online Archiving plan switched off for this user; $false otherwise.
+    .DESCRIPTION
+        2026-10-03. The per-user set (UserDisabledPlansMap) carries the EXCHANGE_ARCHIVE token only
+        while NO held licence still provides the archive live, so a licence whose own archive plan
+        is off beside another live copy reads as on there. SkuInventory's UserLicenseOffTokensMap
+        (PR #326: UPN -> part number -> that licence's own switched-off plan names and tokens) says
+        which licence it is; this reads it for EXCHANGE_ARCHIVE or the plan name
+        EXCHANGE_S_ARCHIVE_ADDON. Answers $true only on that positive evidence: no map, or no entry
+        for the user or for the licence, returns $false and leaves the caller on its per-user
+        reading (the inventory builds both maps from the same assignments).
+    #>
+    param(
+        [Parameter(Mandatory)] $Ctx,
+        [Parameter(Mandatory)] $Tenant,
+        [AllowNull()][AllowEmptyString()][string]$Sku
+    )
+    if ([string]::IsNullOrWhiteSpace($Sku)) { return $false }
+    $map = if ($Tenant -is [System.Collections.IDictionary] -and $Tenant.Contains('UserLicenseOffTokensMap')) {
+        $Tenant['UserLicenseOffTokensMap']
+    } elseif ($Tenant.PSObject.Properties['UserLicenseOffTokensMap']) {
+        $Tenant.UserLicenseOffTokensMap
+    } else { $null }
+    if (-not ($map -is [System.Collections.IDictionary])) { return $false }
+    $upn = if ($Ctx -is [System.Collections.IDictionary] -and $Ctx.Contains('UPN')) {
+        "$($Ctx['UPN'])".Trim()
+    } elseif ($Ctx.PSObject.Properties['UPN']) { "$($Ctx.UPN)".Trim() } else { '' }
+    if (-not $upn -or -not $map.Contains($upn)) { return $false }
+    $byLicence = $map[$upn]
+    $part = $Sku.Trim()
+    if (-not ($byLicence -is [System.Collections.IDictionary]) -or -not $byLicence.Contains($part)) { return $false }
+    foreach ($spelling in @($byLicence[$part])) {
+        if ("$spelling".Trim() -in @('EXCHANGE_ARCHIVE', 'EXCHANGE_S_ARCHIVE_ADDON')) { return $true }
+    }
+    return $false
 }
 
 function Get-SwitchedOffArchiveClause {
@@ -6655,8 +6752,10 @@ Export-ModuleMember -Function @(
     'Get-MailboxReplacementPlan',
     'Get-MailboxSizeReading',
     'Get-ArchiveSizeReading',
+    'Test-SkuIsArchiveAddOn',
     'Get-RetainedArchiveEntitlement',
     'Get-SwitchedOffArchiveLicenses',
+    'Test-LicenseArchivePlanOff',
     'Get-SwitchedOffArchiveClause',
     'Get-LoaCarriedRowTokens',
     'Resolve-LoaPlanTokenName',

@@ -22,12 +22,13 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 97,968 seats
-# (157 shapes x 156 stacks x 2 families x 2 PstnData states) -- 2026-10-03 (the tenant-data op)
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 98,596 seats
+# (157 shapes x 157 stacks x 2 families x 2 PstnData states) -- 2026-10-03 (the tenant-data op)
 # added an idle and a low-use Cloud PC and a complete Power BI activity log without and with the
 # seat's view-only events (four shapes), and Microsoft 365 E3 beside a Cloud PC, Power BI Pro,
-# Premium Per User and both Power BI licences (four stacks); 2026-10-03 also added a room on its
-# own, oversized, with an unmeasured size and with an auto-expanding archive (four shapes), and the
+# Premium Per User and both Power BI licences (four stacks); 2026-10-03 (later) added Plan 1
+# beside F5 Compliance and the archiving add-on (one stack); 2026-10-03 added a room on its own,
+# oversized, with an unmeasured size and with an auto-expanding archive (four shapes), and the
 # licences whose bundle rows were checked against Microsoft's service plan list that day: the three
 # Teams Rooms licences beside a suite and beside the Exchange plans, Microsoft 365 Business
 # Premium Donation alone and beside the plans Business Premium carries, and Microsoft 365 Security
@@ -707,7 +708,7 @@
         # add-on (070's duplicate class). Then F5 Compliance beside Microsoft 365 F1, which has no
         # mailbox at all; beside the Purview Suite for frontline workers, whose catalogue row was
         # the same as F5 Compliance's until the archive; and beside a standalone Exchange Online
-        # (Plan 1), the one stack that puts the add-on's archive beside a Plan 1 mailbox.
+        # (Plan 1), which puts the add-on's archive beside a Plan 1 mailbox.
         @('SPE_F1', 'SPE_F5_COMP'),
         @('SPE_F1', 'SPE_F5_SECCOMP'),
         @('SPE_F1', 'M365_SECURITY_COMPLIANCE_FOR_FLW'),
@@ -717,6 +718,10 @@
         @('M365_F1', 'SPE_F5_COMP'),
         @('SPE_F1', 'SPE_F5_COMP', 'PURVIEW_SUITE_FLW'),
         @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP'),
+        # 2026-10-03 (later): ...and beside both F5 Compliance and the archiving add-on, so the
+        # disF5Archive and disAddonArchive shapes switch one copy's OWN archive plan off beside the
+        # other's live copy -- the state the per-user set reads as on, and 205's Kiosk target keeps.
+        @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP', 'EXCHANGEARCHIVE_ADDON'),
         # 2026-10-02: Office 365 E3 beside a standalone of each plan it carries through another
         # (Exchange Online Plan 1, through its Plan 2 mailbox plan; SharePoint Plan 1, through its
         # Plan 2), beside a standalone Plan 2, and under Microsoft 365 E5 -- two suites that both
