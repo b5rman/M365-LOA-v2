@@ -12,15 +12,20 @@ Pester test count the change was gated on. The current release is summarised in
   bundle the assessment knows was checked against Microsoft's list of the service plans in each
   licence (updated 2026-09-29), and four disagreed:
   - Teams Rooms Pro, Teams Rooms Premium and Teams Rooms Standard include no Exchange Online plan
-    (Microsoft's Teams Rooms licensing pages agree), but the assessment read them as including
-    Exchange Online (Plan 1), (Plan 2) and archiving. A room on litigation hold, with an
-    auto-expanding archive, over the 50 GB a room mailbox holds without a licence, or whose size
-    was not read, now keeps the licence that really provides those rights: a Microsoft 365 E3 or an
-    Exchange Online (Plan 2) beside a Teams Rooms licence on such a room is no longer put forward
-    for removal, and for the E3 the card says nothing else on the account provides the right. An
-    Exchange Online plan or the archiving add-on held beside a Teams Rooms licence is no longer
-    called a duplicate of it: on a room, the room card assesses it instead; on a user account, the
-    Exchange right-sizing checks do.
+    (Microsoft's Teams Rooms licensing pages agree), but the assessment read all three as including
+    Exchange Online (Plan 1), and Pro and Premium also Exchange Online (Plan 2) and archiving. A
+    room on litigation hold, with an auto-expanding archive, over the 50 GB a room mailbox holds
+    without a licence, or whose size was not read, now keeps the licence that really provides those
+    rights: a Microsoft 365 E3 or an Exchange Online (Plan 2) beside a Teams Rooms licence on such a
+    room is no longer put forward for removal, and for the E3 the card says nothing else on the
+    account provides the right. An Exchange Online plan or the archiving add-on held beside a Teams
+    Rooms licence is no longer called a duplicate of it: on a room, the room card assesses it
+    instead; on a user account, the Exchange right-sizing checks do. A disabled account on
+    litigation hold holding Teams Rooms Pro or Premium beside Exchange Online (Plan 1) or the
+    archiving add-on is no longer told it holds Exchange Online (Plan 2): its card says Inactive
+    Mailbox conversion is not available on the licences it holds, at Review. A disabled shared
+    mailbox's archive line no longer names a Teams Rooms licence among those that license the
+    archive.
   - Microsoft 365 Business Premium Donation includes every Business Premium service plan; the
     assessment knew its name but not what it includes. It now counts as providing what Business
     Premium provides: an Exchange Online (Plan 1), the archiving add-on, Entra ID P1 or Defender
@@ -28,19 +33,27 @@ Pester test count the change was gated on. The current release is summarised in
     Defender compliance cost is booked against plans it includes. It has no price in the price
     list, so the downgrade and arbitrage checks do not treat it as a paid Business Premium seat,
     and an Exchange Online (Plan 2) beside it is not called a duplicate (no Microsoft page states
-    its mailbox size).
+    its mailbox size). A disabled holder on litigation hold now gets the Inactive Mailbox
+    conversion card at High, and a disabled shared mailbox holding it is told the donation
+    licenses its archive.
   - Microsoft 365 Security and Compliance for Firstline Workers includes Entra ID P2, Defender for
     Identity and Defender for Cloud Apps, which the assessment did not know. A standalone licence
     of any of the three beside it is now put forward as a duplicate, and a standalone Entra ID P2
     there gets that card alone, not also a downgrade to Entra ID P1. Where a guest in Conditional
-    Access scope hands the add-on back, the guest card now prices an Entra ID P1 replacement; when
-    the guest's Microsoft 365 F1 or F3 also provides Entra ID P1, that figure is the lower one.
+    Access scope hands the add-on back, the guest card now prices an Entra ID P1 replacement, also
+    when the guest's Microsoft 365 F1 or F3 already provides Entra ID P1, so there the figure is
+    conservative.
   - Microsoft Purview Suite (FLW) and Microsoft Purview Suite for Business: Microsoft publishes no
     service-plan list for either, so neither is read as including Exchange Online Archiving until
     it does.
-  The seat sweep grid gains four room shapes and eighteen licence stacks so that every one of these
-  licences is swept. Measured across 80,040 synthetic seats before release: SWEEP_SUMMARY. Gated on
-  GATE_SUMMARY on PowerShell 7.6.4.
+  The seat sweep grid gains four room shapes and eighteen licence stacks so that every licence whose
+  bundle changed is swept. Measured across 80,040 synthetic seats before release: 7,478 seats
+  change, 2,720 book more (+121,748.64 EUR) and 1,904 book less (-101,357.28 EUR), and the
+  compliance cost falls by 46,083.84 EUR. On 76 of them the itemised breakdown sums above the
+  licence cost, because a whole-account guest finding and the new duplicate or room finding list
+  the same licence; the booked figure stays at the licence cost. Gated on 8,422 tests across 53
+  files (0 failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the
+  symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
 
 - **A licence whose plan is switched off on it and on the licence that includes or covers it is
   put forward for review.** Read per licence, such a pair got no duplicate card: neither licence

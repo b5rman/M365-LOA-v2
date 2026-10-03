@@ -500,7 +500,8 @@ Current: **v0.9.229** -- latest change below; the full history (234 entries) is 
   (it has no price, so it is not treated as a paid Business Premium seat). Microsoft 365 Security
   and Compliance for Firstline Workers counts as providing Entra ID P2, Defender for Identity and
   Defender for Cloud Apps. The Purview Suite (FLW) and for Business are not read as including
-  archiving: Microsoft publishes no plan list for either. Gated on GATE_SHORT on PowerShell 7.6.4.
+  archiving: Microsoft publishes no plan list for either. Gated on 8,422 tests across 53 files (0
+  failed, 2 skipped) on PowerShell 7.6.4.
 
 - A licence whose plan is switched off on it and on the licence that includes or covers it is now
   put forward at Review, hedged as likely redundant -- it provides nothing, and the other licence
