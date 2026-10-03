@@ -17,15 +17,16 @@ Pester test count the change was gated on. The current release is summarised in
   the service is switched off on both for this user)". That books again the archiving add-on with
   its plan off beside Office 365 E3 with E3's Exchange plan off -- put forward at High before the
   per-licence reading, as included in E3, which holds only once that plan is back on -- and puts
-  forward, where no card stood before, a standalone switched off on both beside the suite that
-  includes it: Exchange Online (Plan 1) or (Plan 2), SharePoint (Plan 1) or Microsoft Teams
-  Enterprise beside Office 365 E3, Exchange Online (Plan 1) beside Business Premium, Defender for
-  Business beside Microsoft 365 E5. A licence that provides the service live still claims the
-  standalone first, at High. The seat sweep grid gains the archive switched off on both
-  Office 365 E3 and the add-on. Measured across 67,200 synthetic seats before release: 12 seats
-  change, 12 book more (+332.64) and none book less. Gated on 8,397 tests across 52 files (0 failed,
-  2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the symbolic-link probe this
-  host cannot grant) on PowerShell 7.6.4.
+  forward, where no duplicate card stood before, standalones switched off on both, among them
+  Exchange Online (Plan 1) or (Plan 2), SharePoint (Plan 1) or Microsoft Teams Enterprise beside
+  Office 365 E3, Exchange Online (Plan 1) or (Plan 2) beside Business Premium, and Defender for
+  Business or Entra ID P2 beside Microsoft 365 E5. A licence that provides the service live still
+  claims the standalone first, at High. The seat sweep grid gains the archive switched off on both
+  Office 365 E3 and the add-on, and the mailbox on both Business Premium and Plan 2. Measured
+  across 67,680 synthetic seats before release: 16 seats change, 16 book more (+663.84) and none
+  book less. Gated on 8,398 tests across 52 files (0 failed, 2 skipped -- the opt-in Word refresh
+  path (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant) on PowerShell
+  7.6.4.
 
 - **The duplicate check now reads which licence has a plan switched off.** An administrator can
   switch off a service plan on one licence; the assessment saw only that the plan was off for the

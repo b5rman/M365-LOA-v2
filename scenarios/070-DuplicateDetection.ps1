@@ -300,9 +300,17 @@
                             # redundant beside a live mailbox at least as large whose suite carries
                             # the archive. Through the flat set it is not reached from tenant data:
                             # the archive token enters only while no held licence provides the
-                            # archive live, and a held Plan 2 always does.
-                            if ($null -eq $plan2QuotaGB070 -or @($suiteIncludes[$sku]) -notcontains 'EXCHANGE_ARCHIVE') { continue }
-                            $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (likely redundant with $(Resolve-SkuFriendlyName $sku), which provides a $plan2QuotaGB070 GB mailbox and includes Exchange Online Archiving)")
+                            # archive live, and a held Plan 2 always does. With the suite's own
+                            # mailbox plan switched off too -- a held mailbox at least as large -- the
+                            # service is off on both: put forward hedged, as Pass 1's both-off hit, in
+                            # the held phase only, so a licence that provides the mailbox live claims
+                            # it first (owner decision 2026-10-03).
+                            if (@($suiteIncludes[$sku]) -notcontains 'EXCHANGE_ARCHIVE') { continue }
+                            if ($null -ne $plan2QuotaGB070) {
+                                $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (likely redundant with $(Resolve-SkuFriendlyName $sku), which provides a $plan2QuotaGB070 GB mailbox and includes Exchange Online Archiving)")
+                            } elseif ($phase070 -eq 'held' -and $null -ne $plan2HeldQuotaGB070) {
+                                $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (likely redundant with $(Resolve-SkuFriendlyName $sku) -- the service is switched off on both for this user)")
+                            } else { continue }
                         } else {
                             $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (likely redundant with $(Resolve-SkuFriendlyName $sku) -- all of its service plans are disabled for this user)")
                         }

@@ -286,6 +286,14 @@ Describe '070 per licence -- the held path''s edges' {
         foreach ($k in $script:plSkuData.Keys) { $plSkuData50[$k] = $script:plSkuData[$k] }
         $plSkuData50.MailboxQuotaOverrideGB = @{}
         $script:plHeld50 = Invoke-PlSeat -Skus @('SPB', 'EXCHANGEENTERPRISE') -Off @{ SPB = @('EXCHANGE_S_STANDARD') } -SkuData $plSkuData50
+        # Exchange Online (Plan 2) beside Business Premium, both mailbox plans switched off: Business
+        # Premium covers Plan 2 by its 100 GB mailbox, not by carrying Plan 2 -- the all-plans-off arm,
+        # brought into line with the both-off hit (owner decision 2026-10-03). At the 50 GB default
+        # the held mailbox is smaller than Plan 2's; beside a live Office 365 E3, E3 claims it first.
+        $script:plBothOffP2Bp = Invoke-PlSeat -Skus @('SPB', 'EXCHANGEENTERPRISE') -Off @{ SPB = @('EXCHANGE_S_STANDARD'); EXCHANGEENTERPRISE = @('EXCHANGE_S_ENTERPRISE') }
+        $script:plBothOffP2BpFlat = Invoke-PlSeat -Skus @('SPB', 'EXCHANGEENTERPRISE') -Off @{ SPB = @('EXCHANGE_S_STANDARD'); EXCHANGEENTERPRISE = @('EXCHANGE_S_ENTERPRISE') } -NoLicenseMap
+        $script:plBothOffP2Bp50 = Invoke-PlSeat -Skus @('SPB', 'EXCHANGEENTERPRISE') -Off @{ SPB = @('EXCHANGE_S_STANDARD'); EXCHANGEENTERPRISE = @('EXCHANGE_S_ENTERPRISE') } -SkuData $plSkuData50
+        $script:plBothOffP2Live = Invoke-PlSeat -Skus @('SPB', 'ENTERPRISEPACK', 'EXCHANGEENTERPRISE') -Off @{ SPB = @('EXCHANGE_S_STANDARD'); EXCHANGEENTERPRISE = @('EXCHANGE_S_ENTERPRISE') }
         # A plan the catalogue (a list of products) has no name for: Teams, TEAMS1.
         $script:plTeams = Invoke-PlSeat -Skus @('ENTERPRISEPACK', 'Microsoft_Teams_Enterprise_New') -Off @{ ENTERPRISEPACK = @('TEAMS1') }
         # A caller whose per-licence map has no entry for this user while its flat set has
@@ -381,6 +389,20 @@ Describe '070 per licence -- the held path''s edges' {
         $live = @(Get-PlFlagged $script:plP2GovOn 'AAD_PREMIUM_P2' 'High')
         $live.Count | Should -Be 1 -Because 'CONTROL: the suite''s P2 live'
         $live[0].Text | Should -Match ([regex]::Escape('The Microsoft Entra ID Governance license on this account keeps its Entra ID P1/P2 prerequisite through the Entra ID P2 that Microsoft 365 E5 already bundles, so removing the standalone P2 does not affect it.'))
+    }
+    It 'puts Plan 2 forward at Review, hedged, beside Business Premium when both have the mailbox switched off' {
+        $card = @(Get-PlFlagged $script:plBothOffP2Bp 'EXCHANGEENTERPRISE' 'Review')
+        $card.Count | Should -Be 1
+        $card[0].Text | Should -Match ([regex]::Escape('Exchange Online (Plan 2) (likely redundant with Microsoft 365 Business Premium -- the service is switched off on both for this user).'))
+        $card[0].Text | Should -Not -Match 'Switch th'
+        [decimal]$card[0].Savings | Should -Be ([math]::Round([decimal](Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') * 12, 2))
+        @(Get-PlFlagged $script:plBothOffP2BpFlat 'EXCHANGEENTERPRISE').Count | Should -Be 0 -Because 'CONTROL: the flat set put no card here'
+        @(Get-PlFlagged $script:plBothOffP2Bp50 'EXCHANGEENTERPRISE').Count | Should -Be 0 -Because 'a 50 GB held mailbox would shrink Plan 2''s'
+        # A licence that provides the mailbox live claims Plan 2 first, at High -- though Business
+        # Premium comes before Office 365 E3 in the provider order.
+        $live = @(Get-PlFlagged $script:plBothOffP2Live 'EXCHANGEENTERPRISE' 'High')
+        $live.Count | Should -Be 1
+        $live[0].Text | Should -Match ([regex]::Escape('Exchange Online (Plan 2) (included in Office 365 E3)'))
     }
     It 'never puts Plan 2 forward against a held mailbox smaller than its own' {
         # Case 8 above is the same seat with the shipped catalogue's 100 GB Business mailbox.
