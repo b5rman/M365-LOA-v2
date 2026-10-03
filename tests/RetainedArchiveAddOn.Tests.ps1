@@ -35,8 +35,10 @@ BeforeAll {
         'SPE_F1'                           = @('EXCHANGE_S_DESKLESS')
     }
 
+    # The per-user disabled set, or with -PerLicense the same plans per held licence (SkuInventory's
+    # UserLicenseOffTokensMap, PR #326).
     function script:Get-RaDisabledSet {
-        param([string[]]$Skus, [hashtable]$Off)
+        param([string[]]$Skus, [hashtable]$Off, [switch]$PerLicense)
         $plans = @{}; $parts = @{}; $names = [System.Collections.Generic.List[string]]::new()
         foreach ($s in $Skus) {
             $plans[$s] = @(foreach ($n in @($script:raCarried[$s])) { if ($n) { [PSCustomObject]@{ ServicePlanId = $n; ServicePlanName = $n } } })
@@ -45,6 +47,9 @@ BeforeAll {
         }
         $map = & $script:raSku { param($N, $S) Get-LoaPlanNameToStringIdMap -ServicePlanNames $N -SuiteIncludes $S } $names.ToArray() $script:raSkuData.SuiteIncludes
         $assigned = @(foreach ($s in $Skus) { @{ skuId = $s; disabledPlans = @(if ($Off.ContainsKey($s)) { $Off[$s] }) } })
+        if ($PerLicense) {
+            return (& $script:raSku { param($A, $P, $M, $I, $S) Get-LoaUserLicenseOffTokenMap -AssignedLicenses $A -SkuIdToServicePlans $P -PlanNameToStringId $M -SkuIdToPartNumber $I -SuiteIncludes $S } $assigned $plans $map $parts $script:raSkuData.SuiteIncludes)
+        }
         $set = & $script:raSku { param($A, $P, $M, $I, $S) Get-LoaUserDisabledPlanSet -AssignedLicenses $A -SkuIdToServicePlans $P -PlanNameToStringId $M -SkuIdToPartNumber $I -SuiteIncludes $S } $assigned $plans $map $parts $script:raSkuData.SuiteIncludes
         return , $set
     }
@@ -52,6 +57,7 @@ BeforeAll {
     function script:New-RaSeat {
         param([string[]]$Skus, [hashtable]$Off = @{}, [hashtable]$Traits = @{})
         $set = Get-RaDisabledSet -Skus $Skus -Off $Off
+        $byLicense = Get-RaDisabledSet -Skus $Skus -Off $Off -PerLicense
         $ctx = [UserContext]::new()
         $base = @{
             UPN = $script:raUpn; IsLicensed = $true; IsAccountEnabled = $true; SignInDataLoaded = $true
@@ -85,8 +91,9 @@ BeforeAll {
             ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
             UserDisabledPlansMap = $map; ExoConnected = $true; CaDataLoaded = $true; ManagedDevicesLoaded = $true
             ComplianceData = @{}; E1ToBasicEligible = $true; E3ToBpEligible = $true; AppsEntToBizEligible = $true
-            BusinessFamilyConsumed = 0; Lookups = @{ Activations = @{} }
+            BusinessFamilyConsumed = 0; Lookups = @{ Activations = @{} }; UserLicenseOffTokensMap = @{}
         }
+        if ($byLicense.Count -gt 0) { $tenant.UserLicenseOffTokensMap[$script:raUpn] = $byLicense }
         return @{ Ctx = $ctx; Tenant = $tenant; Set = $set }
     }
     function script:Invoke-RaSeat {
@@ -98,8 +105,8 @@ BeforeAll {
     # 205 alone, with the earlier results a test hands it -- for the claim shapes a full run does not
     # produce on these stacks.
     function script:Invoke-RaKiosk {
-        param([string[]]$Skus, [hashtable]$Traits, [object[]]$Prior = @())
-        $seat = New-RaSeat -Skus $Skus -Traits $Traits
+        param([string[]]$Skus, [hashtable]$Traits, [object[]]$Prior = @(), [hashtable]$Off = @{})
+        $seat = New-RaSeat -Skus $Skus -Off $Off -Traits $Traits
         # Not $prior: PowerShell names are case-insensitive, so it would overwrite -Prior.
         $priorMap = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[Recommendation]]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($p in $Prior) {
@@ -180,6 +187,41 @@ Describe 'Retained archive add-on -- Test-SkuIsArchiveAddOn names the licences t
     }
 }
 
+Describe 'Retained archive add-on -- Test-LicenseArchivePlanOff reads which held licence has its own archive plan off' {
+    BeforeAll {
+        $script:raOffSet = { param([string[]]$Spellings) $h = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase); foreach ($s in $Spellings) { [void]$h.Add($s) }; return , $h }
+        $script:raOffTenant = { param([hashtable]$ByLicense) @{ UserLicenseOffTokensMap = @{ $script:raUpn = $ByLicense } } }
+    }
+
+    It 'is exported from Helpers' {
+        (Get-Module Helpers).ExportedFunctions.ContainsKey('Test-LicenseArchivePlanOff') | Should -BeTrue
+    }
+
+    It 'the licence''s own off set carrying the archive -- as the token or as Microsoft''s plan name -- answers yes' {
+        $token = & $script:raOffTenant @{ 'SPE_F5_COMP' = (& $script:raOffSet @('EXCHANGE_ARCHIVE')) }
+        Test-LicenseArchivePlanOff -Ctx $script:raEntitlementCtx -Tenant $token -Sku 'SPE_F5_COMP' | Should -BeTrue
+        $plan = & $script:raOffTenant @{ 'SPE_F5_COMP' = (& $script:raOffSet @('EXCHANGE_S_ARCHIVE_ADDON')) }
+        Test-LicenseArchivePlanOff -Ctx $script:raEntitlementCtx -Tenant $plan -Sku 'SPE_F5_COMP' | Should -BeTrue
+    }
+
+    It 'another licence''s archive off, or this licence''s other plans off, answers no' {
+        $other = & $script:raOffTenant @{ 'EXCHANGEARCHIVE_ADDON' = (& $script:raOffSet @('EXCHANGE_S_ARCHIVE_ADDON', 'EXCHANGE_ARCHIVE')) }
+        Test-LicenseArchivePlanOff -Ctx $script:raEntitlementCtx -Tenant $other -Sku 'SPE_F5_COMP' | Should -BeFalse
+        Test-LicenseArchivePlanOff -Ctx $script:raEntitlementCtx -Tenant $other -Sku 'EXCHANGEARCHIVE_ADDON' | Should -BeTrue -Because 'CONTROL: the same map answers yes for the licence it names'
+        $mailbox = & $script:raOffTenant @{ 'SPE_F5_COMP' = (& $script:raOffSet @('INFORMATION_PROTECTION_COMPLIANCE')) }
+        Test-LicenseArchivePlanOff -Ctx $script:raEntitlementCtx -Tenant $mailbox -Sku 'SPE_F5_COMP' | Should -BeFalse
+    }
+
+    It 'answers no without positive evidence: no map, no entry for the user, a blank spelling' {
+        Test-LicenseArchivePlanOff -Ctx $script:raEntitlementCtx -Tenant @{} -Sku 'SPE_F5_COMP' | Should -BeFalse
+        Test-LicenseArchivePlanOff -Ctx $script:raEntitlementCtx -Tenant @{ UserLicenseOffTokensMap = @{} } -Sku 'SPE_F5_COMP' | Should -BeFalse
+        $someoneElse = @{ UserLicenseOffTokensMap = @{ 'other@contoso.com' = @{ 'SPE_F5_COMP' = (& $script:raOffSet @('EXCHANGE_ARCHIVE')) } } }
+        Test-LicenseArchivePlanOff -Ctx $script:raEntitlementCtx -Tenant $someoneElse -Sku 'SPE_F5_COMP' | Should -BeFalse
+        $token = & $script:raOffTenant @{ 'SPE_F5_COMP' = (& $script:raOffSet @('EXCHANGE_ARCHIVE')) }
+        Test-LicenseArchivePlanOff -Ctx $script:raEntitlementCtx -Tenant $token -Sku '' | Should -BeFalse
+    }
+}
+
 Describe 'Retained archive add-on -- Get-RetainedArchiveEntitlement counts the add-on''s archive' {
     It '<_> alone: a verified modern archive provider that hosts no mailbox' -ForEach @('SPE_F5_COMP', 'SPE_F5_SECCOMP', 'M365_SECURITY_COMPLIANCE_FOR_FLW') {
         $e = Get-RetainedArchiveEntitlement -Ctx $script:raEntitlementCtx -Tenant (& $script:raEntitlementTenant) -RetainedSkus @($_) -SkuData $script:raSkuData
@@ -215,6 +257,27 @@ Describe 'Retained archive add-on -- Get-RetainedArchiveEntitlement counts the a
         $e.State | Should -BeExactly 'Unknown'
     }
 
+    It 'its OWN archive plan off beside a live archiving add-on: the per-user set shows the archive on, the per-licence map withholds the credit' {
+        # The archiving add-on keeps the archive live, so the per-user set carries the plan name only.
+        $own = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($s in @('EXCHANGE_S_ARCHIVE_ADDON', 'EXCHANGE_ARCHIVE')) { [void]$own.Add($s) }
+        $tenant = @{ SkuData = $script:raSkuData; UserDisabledPlansMap = @{ $script:raUpn = [string[]]@('EXCHANGE_S_ARCHIVE_ADDON') }
+                     UserLicenseOffTokensMap = @{ $script:raUpn = @{ 'SPE_F5_COMP' = $own } } }
+        $e = Get-RetainedArchiveEntitlement -Ctx $script:raEntitlementCtx -Tenant $tenant -RetainedSkus @('EXCHANGESTANDARD', 'SPE_F5_COMP') -SkuData $script:raSkuData
+        $e.HasModernEoa | Should -BeFalse
+        $e.HasExpandedArchive | Should -BeFalse
+        $e.HasPlan1 | Should -BeTrue
+        # CONTROL: without the per-licence map the per-user set alone credits it, as every caller read it before.
+        $flat = @{ SkuData = $script:raSkuData; UserDisabledPlansMap = @{ $script:raUpn = [string[]]@('EXCHANGE_S_ARCHIVE_ADDON') } }
+        (Get-RetainedArchiveEntitlement -Ctx $script:raEntitlementCtx -Tenant $flat -RetainedSkus @('EXCHANGESTANDARD', 'SPE_F5_COMP') -SkuData $script:raSkuData).HasModernEoa |
+            Should -BeTrue
+        # Deliberate: the archiving add-on keeps the per-user reading it always had.
+        $addOnOff = @{ SkuData = $script:raSkuData; UserDisabledPlansMap = @{ $script:raUpn = [string[]]@('EXCHANGE_S_ARCHIVE_ADDON') }
+                       UserLicenseOffTokensMap = @{ $script:raUpn = @{ 'EXCHANGEARCHIVE_ADDON' = $own } } }
+        (Get-RetainedArchiveEntitlement -Ctx $script:raEntitlementCtx -Tenant $addOnOff -RetainedSkus @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON') -SkuData $script:raSkuData).HasModernEoa |
+            Should -BeTrue
+    }
+
     It 'CONTROL: the security-only F5 add-on beside Plan 1 provides no archive' {
         $e = Get-RetainedArchiveEntitlement -Ctx $script:raEntitlementCtx -Tenant (& $script:raEntitlementTenant) -RetainedSkus @('EXCHANGESTANDARD', 'SPE_F5_SEC') -SkuData $script:raSkuData
         $e.HasModernEoa | Should -BeFalse
@@ -234,6 +297,65 @@ Describe 'Retained archive add-on -- 205 keeps the held add-on in the Kiosk targ
         $script:ra205Sec = Get-RaRec (Invoke-RaSeat -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_SEC') -Traits $script:raKioskArchive) 'EXO_KIOSK'
         $script:ra205AddOnStack = Get-RaRec (Invoke-RaSeat -Skus @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON') -Traits $script:raKioskArchive) 'EXO_KIOSK'
         $script:ra205NoArchive = Get-RaRec (Invoke-RaSeat -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP') -Traits $script:raExchangeWeb) 'EXO_KIOSK'
+        # F5 Compliance's OWN archive plan off beside a live archiving add-on (the adversarial
+        # review's shape): 070 puts the add-on forward, so F5 Compliance is the archive the Kiosk
+        # target keeps -- once its plan is back on.
+        $script:raOwnOffSkus = @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP', 'EXCHANGEARCHIVE_ADDON')
+        $script:ra205OwnOff = Invoke-RaSeat -Skus $script:raOwnOffSkus -Off $script:raOff -Traits $script:raKioskArchive
+        # The mirror: the archiving add-on's own plan off beside a live F5 Compliance archive.
+        $script:ra205AddOnOff = Invoke-RaSeat -Skus $script:raOwnOffSkus -Off @{ 'EXCHANGEARCHIVE_ADDON' = @('EXCHANGE_S_ARCHIVE_ADDON') } -Traits $script:raKioskArchive
+    }
+
+    It 'F5 Compliance''s own archive plan off beside a live archiving add-on that 070 puts forward: F5 Compliance is kept, and the card says to switch its plan back on' {
+        $dup = Get-RaRec $script:ra205OwnOff 'DUPLICATE'
+        $dup.Count | Should -Be 1 -Because 'non-vacuity: the archiving add-on is the copy an earlier card puts forward'
+        @($dup[0].Metadata.FlaggedSkus) | Should -Be @('EXCHANGEARCHIVE_ADDON')
+        $dup[0].Savings | Should -BeGreaterThan 0
+        $kiosk = Get-RaRec $script:ra205OwnOff 'EXO_KIOSK'
+        $kiosk.Count | Should -Be 1
+        $kiosk[0].Savings | Should -Be ([decimal]21.24)
+        $kiosk[0].Text | Should -Match 'The retained Microsoft 365 F5 Compliance Add-on includes Exchange Online Archiving, so no separate archiving add-on is needed\. Its archive plan is switched off for this account, and switching it back on is what keeps the archive protected on Exchange Kiosk\.'
+        $kiosk[0].Metadata.RequiredArchiveSkus | Should -Be @('SPE_F5_COMP')
+    }
+
+    It 'the mirror -- the archiving add-on''s own plan off beside a live F5 Compliance: F5 Compliance is kept, live, with nothing to switch on' {
+        $kiosk = Get-RaRec $script:ra205AddOnOff 'EXO_KIOSK'
+        $kiosk.Count | Should -Be 1
+        $kiosk[0].Savings | Should -Be ([decimal]21.24)
+        $kiosk[0].Text | Should -Match 'The retained Microsoft 365 F5 Compliance Add-on includes Exchange Online Archiving, so no separate archiving add-on is needed\. Savings: '
+        $kiosk[0].Text | Should -Not -Match 'switched off'
+    }
+
+    It 'without the per-licence map, the per-user token alone still keeps a switched-off F5 Compliance and says to switch it on' {
+        $seat = New-RaSeat -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP') -Off $script:raOff -Traits $script:raKioskArchive
+        @($seat.Set) | Should -Contain 'EXCHANGE_ARCHIVE' -Because 'non-vacuity: no other licence keeps the archive live, so the per-user set carries the token'
+        $seat.Tenant.Remove('UserLicenseOffTokensMap')
+        $prior = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[Recommendation]]]::new([StringComparer]::OrdinalIgnoreCase)
+        $rec = & $script:raKioskDef.Evaluate $seat.Ctx $prior $seat.Tenant
+        $rec.Savings | Should -Be ([decimal]21.24)
+        $rec.Text | Should -Match 'Its archive plan is switched off for this account, and switching it back on is what keeps the archive protected on Exchange Kiosk\.'
+    }
+
+    It 'the archiving add-on''s own plan off, the live F5 Compliance removed by an earlier card: the add-on is kept, and the card says to switch it on' {
+        $claim = [Recommendation]::new()
+        $claim.Tag = 'DUPLICATE'; $claim.Savings = 88.80; $claim.Tier = 2; $claim.Confidence = 'High'
+        $claim.Metadata = @{ FlaggedSkus = [string[]]@('SPE_F5_COMP') }
+        $rec = Invoke-RaKiosk -Skus @('EXCHANGESTANDARD', 'SPE_F5_COMP', 'EXCHANGEARCHIVE_ADDON') -Traits $script:raKioskArchive -Prior @($claim) `
+            -Off @{ 'EXCHANGEARCHIVE_ADDON' = @('EXCHANGE_S_ARCHIVE_ADDON') }
+        $rec.Savings | Should -Be ([decimal]21.24)
+        $rec.Text | Should -Match 'The retained Exchange Online Archiving add-on remains separately licensed at .{1,12}/mo\. Its archive plan is switched off for this account, and switching it back on is what keeps the archive protected on Exchange Kiosk\.'
+        $rec.Metadata.RequiredArchiveSkus | Should -Be @('EXCHANGEARCHIVE_ADDON')
+    }
+
+    It 'with both kept and no earlier claim, the live copy is the one named, whichever licence has its own plan off' {
+        $f5Off = Invoke-RaKiosk -Skus $script:raOwnOffSkus -Traits $script:raKioskArchive -Off $script:raOff
+        $f5Off.Text | Should -Match 'The retained Exchange Online Archiving add-on remains separately licensed at .{1,12}/mo\.'
+        $f5Off.Text | Should -Not -Match 'switched off'
+        $f5Off.Metadata.RequiredArchiveSkus | Should -Be @('EXCHANGEARCHIVE_ADDON')
+        $addOnOff = Invoke-RaKiosk -Skus $script:raOwnOffSkus -Traits $script:raKioskArchive -Off @{ 'EXCHANGEARCHIVE_ADDON' = @('EXCHANGE_S_ARCHIVE_ADDON') }
+        $addOnOff.Text | Should -Match 'The retained Microsoft 365 F5 Compliance Add-on includes Exchange Online Archiving, so no separate archiving add-on is needed\.'
+        $addOnOff.Text | Should -Not -Match 'switched off'
+        $addOnOff.Metadata.RequiredArchiveSkus | Should -Be @('SPE_F5_COMP')
     }
 
     It '<_> beside Plan 1 on Microsoft 365 F3, archive provisioned: Kiosk alone is the target and the Plan 1 to Kiosk saving is booked' -ForEach @('SPE_F5_COMP', 'SPE_F5_SECCOMP', 'M365_SECURITY_COMPLIANCE_FOR_FLW') {
@@ -339,6 +461,14 @@ Describe 'Retained archive add-on -- 170 reads the add-on''s archive beside Plan
         $script:ra170Expanded = Get-RaRec (Invoke-RaSeat -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP') -Traits $expanded) 'ARCHIVE_STORAGE'
         $script:ra170Off = Get-RaRec (Invoke-RaSeat -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP') -Off $script:raOff -Traits $native) 'ARCHIVE_STORAGE'
         $script:ra170Sec = Get-RaRec (Invoke-RaSeat -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_SEC') -Traits $native) 'ARCHIVE_STORAGE'
+        $script:ra170OwnOff = Invoke-RaSeat -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP', 'EXCHANGEARCHIVE_ADDON') -Off $script:raOff -Traits $native
+    }
+
+    It 'F5 Compliance''s own archive plan off beside the live archiving add-on 070 puts forward: what is kept is Plan 1''s 50 GB, so the warning stays' {
+        @(Get-RaRec $script:ra170OwnOff 'DUPLICATE').Count | Should -Be 1 -Because 'non-vacuity: the live copy is put forward'
+        $warn = Get-RaRec $script:ra170OwnOff 'ARCHIVE_STORAGE'
+        $warn.Count | Should -Be 1
+        $warn[0].Text | Should -Match '^Archive contains 45 GB, near the 50 GB native archive reference'
     }
 
     It 'a 45 GB archive on Plan 1 beside F5 Compliance raises no warning: the expanded archive starts at 100 GB' {

@@ -4938,7 +4938,13 @@ function Get-RetainedArchiveEntitlement {
                 }
             } else { $unresolved = $true }
         } elseif ($isModernEoa) {
-            if (-not $disabled.Contains('EXCHANGE_ARCHIVE') -and -not $disabled.Contains($clean)) {
+            # A frontline compliance add-on's OWN archive plan can be switched off while another
+            # held licence keeps the archive live, which the per-user set shows as on; so it is read
+            # per licence too (Test-LicenseArchivePlanOff). The archiving add-on keeps the per-user
+            # reading it always had: reading it per licence would move 080's and 120's figures, a
+            # change of its own.
+            $ownArchiveOff = ($clean -ine 'EXCHANGEARCHIVE_ADDON') -and (Test-LicenseArchivePlanOff -Ctx $Ctx -Tenant $Tenant -Sku $clean)
+            if (-not $disabled.Contains('EXCHANGE_ARCHIVE') -and -not $disabled.Contains($clean) -and -not $ownArchiveOff) {
                 [void]$eoaProviders.Add($clean)
             } else { $unresolved = $true }
         } else {
@@ -5034,6 +5040,46 @@ function Get-SwitchedOffArchiveLicenses {
         if ($carries -and -not $found.Contains($clean)) { $found.Add($clean) }
     }
     return [string[]]$found.ToArray()
+}
+
+function Test-LicenseArchivePlanOff {
+    <#
+    .SYNOPSIS
+        $true when the per-licence switched-off map says this held licence has its OWN Exchange
+        Online Archiving plan switched off for this user; $false otherwise.
+    .DESCRIPTION
+        2026-10-03. The per-user set (UserDisabledPlansMap) carries the EXCHANGE_ARCHIVE token only
+        while NO held licence still provides the archive live, so a licence whose own archive plan
+        is off beside another live copy reads as on there. SkuInventory's UserLicenseOffTokensMap
+        (PR #326: UPN -> part number -> that licence's own switched-off plan names and tokens) says
+        which licence it is; this reads it for EXCHANGE_ARCHIVE or the plan name
+        EXCHANGE_S_ARCHIVE_ADDON. Answers $true only on that positive evidence: no map, or no entry
+        for the user or for the licence, returns $false and leaves the caller on its per-user
+        reading (the inventory builds both maps from the same assignments).
+    #>
+    param(
+        [Parameter(Mandatory)] $Ctx,
+        [Parameter(Mandatory)] $Tenant,
+        [AllowNull()][AllowEmptyString()][string]$Sku
+    )
+    if ([string]::IsNullOrWhiteSpace($Sku)) { return $false }
+    $map = if ($Tenant -is [System.Collections.IDictionary] -and $Tenant.Contains('UserLicenseOffTokensMap')) {
+        $Tenant['UserLicenseOffTokensMap']
+    } elseif ($Tenant.PSObject.Properties['UserLicenseOffTokensMap']) {
+        $Tenant.UserLicenseOffTokensMap
+    } else { $null }
+    if (-not ($map -is [System.Collections.IDictionary])) { return $false }
+    $upn = if ($Ctx -is [System.Collections.IDictionary] -and $Ctx.Contains('UPN')) {
+        "$($Ctx['UPN'])".Trim()
+    } elseif ($Ctx.PSObject.Properties['UPN']) { "$($Ctx.UPN)".Trim() } else { '' }
+    if (-not $upn -or -not $map.Contains($upn)) { return $false }
+    $byLicence = $map[$upn]
+    $part = $Sku.Trim()
+    if (-not ($byLicence -is [System.Collections.IDictionary]) -or -not $byLicence.Contains($part)) { return $false }
+    foreach ($spelling in @($byLicence[$part])) {
+        if ("$spelling".Trim() -in @('EXCHANGE_ARCHIVE', 'EXCHANGE_S_ARCHIVE_ADDON')) { return $true }
+    }
+    return $false
 }
 
 function Get-SwitchedOffArchiveClause {
@@ -6695,6 +6741,7 @@ Export-ModuleMember -Function @(
     'Test-SkuIsArchiveAddOn',
     'Get-RetainedArchiveEntitlement',
     'Get-SwitchedOffArchiveLicenses',
+    'Test-LicenseArchivePlanOff',
     'Get-SwitchedOffArchiveClause',
     'Get-LoaCarriedRowTokens',
     'Resolve-LoaPlanTokenName',

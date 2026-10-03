@@ -140,16 +140,30 @@
         if ($retainedEoaSkus205.Count -gt 0) {
             $retainedArchive205 = Get-RetainedArchiveEntitlement -Ctx $ctx -Tenant $tenant -RetainedSkus $retainedEoaSkus205
             $retainedEoa205 = $retainedArchive205.HasModernEoa
+            # 2026-10-03: the held archive add-ons whose OWN archive plan is switched off, read per
+            # licence (Test-LicenseArchivePlanOff). The per-user set shows the archive on while any
+            # held licence keeps it live, so a licence it credits can still have its own plan off.
+            $ownOff205 = @($retainedEoaSkus205 | Where-Object { Test-LicenseArchivePlanOff -Ctx $ctx -Tenant $tenant -Sku $_ })
             if ($retainedEoa205) {
-                $retainedArchiveSku205 = & $pickArchiveSku205 ([string[]]@($retainedArchive205.ProviderSkus | Where-Object { $_ -in $retainedEoaSkus205 }))
+                $providers205 = [string[]]@($retainedArchive205.ProviderSkus | Where-Object { $_ -in $retainedEoaSkus205 })
+                $liveProviders205 = [string[]]@($providers205 | Where-Object { $_ -notin $ownOff205 })
+                if ($liveProviders205.Count -gt 0) {
+                    $retainedArchiveSku205 = & $pickArchiveSku205 $liveProviders205
+                } else {
+                    # Every licence the per-user set credits has its own plan off: kept as held, and
+                    # the card says to switch it back on (the 2026-10-01 rule below).
+                    $retainedArchiveSku205 = & $pickArchiveSku205 $providers205
+                    $retainedEoaSwitchedOff205 = $true
+                }
             } else {
                 # 2026-10-01: the add-on is HELD with its archive plan switched off
                 # (Get-SwitchedOffArchiveLicenses). It is still the retained archive license --
                 # pricing a NEW one beside it charged the holder twice and wiped the saving -- so
                 # it is kept as the archive-safe half of the target, and the card says to switch
-                # it on. 2026-10-03: the same for a frontline compliance add-on.
-                $switchedOff205 = @(@(Get-SwitchedOffArchiveLicenses -Ctx $ctx -Tenant $tenant -SkuData $archiveSkuData205) |
-                    Where-Object { $_ -in $retainedEoaSkus205 })
+                # it on. 2026-10-03: the same for a frontline compliance add-on, including one whose
+                # own plan is off beside a live copy an earlier card removes (read per licence).
+                $flatOff205 = @(Get-SwitchedOffArchiveLicenses -Ctx $ctx -Tenant $tenant -SkuData $archiveSkuData205)
+                $switchedOff205 = @($retainedEoaSkus205 | Where-Object { $_ -in $flatOff205 -or $_ -in $ownOff205 })
                 if ($switchedOff205.Count -gt 0) {
                     $retainedEoa205 = $true
                     $retainedEoaSwitchedOff205 = $true
