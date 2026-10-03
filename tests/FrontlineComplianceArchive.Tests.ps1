@@ -419,6 +419,17 @@ Describe 'Frontline compliance archive -- 070 keeps the add-on that carries the 
         # Microsoft's service plan reference, so whether it carries the archive is not established;
         # F5 Compliance's row now holds everything the Purview Suite's does and the archive too,
         # so the licence with the proven archive is the one kept.
+        #
+        # KNOWN LIMIT (#329 review F7, checked 2026-10-03). "Included in" rests on the catalogue
+        # rows alone. Learn's "Product names and service plan identifiers for licensing" (updated
+        # 2026-08-19) has no Purview Suite row of any kind, so it cannot confirm or refute this. The
+        # Purview service description's rights list does name "Microsoft Purview Suite/EDU/GOV/FLW"
+        # among the licenses that enable an archive and auto-expanding archive, and Microsoft calls
+        # the enterprise Purview Suite "formerly E5 Compliance": on the archive the two products are
+        # read as equivalent, which makes either one the redundant copy. Keeping F5 Compliance books
+        # the smaller of the two figures (72.00 against 88.80), the under-commit direction. A rights
+        # list is not a plan list (tests/CatalogueLearnRows.Tests.ps1), so the row stays as it is
+        # until Microsoft publishes the Purview Suite's plans.
         $r = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_COMP', 'PURVIEW_SUITE_FLW') -Traits $script:fcActive) 'DUPLICATE'
         $r.Count | Should -Be 1
         @($r[0].Metadata.FlaggedSkus) | Should -Be @('PURVIEW_SUITE_FLW')

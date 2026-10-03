@@ -408,7 +408,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 93,636 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 94,864 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
@@ -492,6 +492,13 @@ Current: **v0.9.229** -- latest change below; the full history (234 entries) is 
 [CHANGELOG.md](CHANGELOG.md).
 
 ### Unreleased
+
+- A room that keeps an F5 Compliance-type add-on for its hold or auto-expanding archive now also
+  keeps the Microsoft 365 F1 or F3 the add-on is licensed on, instead of putting that licence
+  forward for removal (and, on a blocked room or beside a Teams Rooms licence, booking it). The
+  archive-storage warning names a kept add-on whose own archive plan is off, and the shared-mailbox
+  archive option is compared against the mailbox licence it replaces too. Release notes for the
+  two changes below are corrected. Gated on 8,557 tests across 55 files.
 
 - A held Microsoft 365 F5 Compliance, F5 Security + Compliance or Security and Compliance for
   Firstline Workers add-on now counts as the archive an Exchange Online (Plan 1) mailbox keeps --

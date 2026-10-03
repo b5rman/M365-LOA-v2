@@ -8,6 +8,32 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
+- **A room keeps the F1 or F3 licence a kept compliance add-on is licensed on, and three archive
+  cards now say exactly what they compare.** A room whose litigation hold or auto-expanding
+  archive relies on a held Microsoft 365 F5 Compliance, F5 Security + Compliance or Security and
+  Compliance for Firstline Workers add-on kept the add-on but put the Microsoft 365 F1 or F3 it is
+  licensed on forward for removal. On a room whose sign-in is blocked, and beside a Teams Rooms
+  licence, the card also booked that removal (109.08 a year for F3). The F1 or F3 is now kept with
+  the add-on and named (Office 365 F3 is not read as that base); those cards book nothing, at
+  Review. On Exchange Online (Plan 1), the archive-storage warning names a kept F5 Compliance
+  whose own archive plan is switched off beside a live archiving add-on that the duplicate check
+  puts forward: it is not counted toward the expanded archive. The duplicate and Kiosk cards
+  already said so on that seat. On a disabled shared mailbox with an archive, the cheaper archive
+  option is compared against the Microsoft 365 F3 mailbox it replaces as well as the add-on that
+  licenses the archive: on F3 beside F5 Compliance it costs 10.39 a month less, not 1.30. Beside F3
+  and the archiving add-on the option is now named. That card books nothing. The release notes
+  below are corrected where they overstated: the 50 GB archive reference, the archive facts the
+  guest review reads, and when the Kiosk card's switch-back note appears. The Purview Suite (FLW)
+  is still put forward as included in F5 Compliance on the catalogue rows alone, a known limit:
+  Microsoft's service plan list has no Purview Suite row, and its Purview service description
+  lists the Purview Suite (FLW) among the licences that give the archive, so on the archive the
+  two read as equivalent and keeping F5 Compliance books the smaller figure. The seat sweep gained
+  one account shape (a blocked room with an auto-expanding archive) and one licence stack (Teams
+  Rooms Pro beside F3 and F5 Compliance). Measured across 94,864 synthetic seats before release:
+  516 seats change, none book more and 84 book less (-7,941.60). Gated on 8,557 tests across 55
+  files: on PowerShell 7.6.4 (Linux) no failure beyond the host-only ones master shows there;
+  Windows CI on the pull request.
+
 - **A held Microsoft 365 F5 Compliance, F5 Security + Compliance or Security and Compliance for
   Firstline Workers add-on now counts as the archive a mailbox keeps.** The assessment recognised
   a kept archive only through the Exchange Online Archiving add-on itself. An Exchange Online
@@ -89,9 +115,11 @@ Pester test count the change was gated on. The current release is summarised in
   the archiving add-on beside it is then put forward at review. None of the three add-ons gives an
   account a mailbox, so a guest holding one is still offered Exchange Online Kiosk where Kiosk fits.
   The guest review no longer hands one of these add-ons back, with nothing in its place, from a guest
-  mailbox that needs its archive (on litigation hold, with an archive, or where the run could not
-  read the hold and archive state): it prices a replacement that keeps the archive. Microsoft 365 F1
-  accounts keep their wording, because F1 gives no mailbox for the archive to attach to. The
+  mailbox that needs its archive (on litigation hold, with an archive, with an archive size the run
+  measured, or where the run could not read the hold and archive state): it prices a replacement
+  that keeps the archive. The rule also reads a cloud archive for an on-premises mailbox, but such
+  an account has no cloud mailbox for a replacement to host, so that fact moves no card. Microsoft
+  365 F1 accounts keep their wording, because F1 gives no mailbox for the archive to attach to. The
   US-government spellings of F5 Compliance are not changed. The seat sweep gained nine licence
   stacks and five account shapes so that it reaches every new path. Measured across 75,336
   synthetic seats before release: 2,308 seats change, 944 book more (+27,447.84) and 260 book less
