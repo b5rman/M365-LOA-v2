@@ -79461,7 +79461,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         @($code | Where-Object { $_ -match '-HoldUnverified:\(-not \$guestExoMeasured\)' }).Count | Should -Be 2 -Because 'both sites carry the hold invariant'
         @($code | Where-Object { $_ -match '\+ \$guestExoReasonSentence125 \+' }).Count | Should -Be 2 -Because 'the swap card and the increment card both splice the reason'
         @($code | Where-Object { $_ -match '\$wholeViewExchangeLeg125 = \$hasMailbox -and \$wholeStackMayGrantMailbox125 -and -not \$guestB2bDropsLeg125' }).Count | Should -Be 1
-        @($code | Where-Object { $_ -match '\$replacedMayGrantMailbox125 -and -not \$guestB2bDropsLeg125\)' }).Count | Should -Be 1
+        @($code | Where-Object { $_ -match '\$wholeStackMayGrantMailbox125 -and \$replacedOwesExchange125 -and -not \$guestB2bDropsLeg125\)' }).Count | Should -Be 1 -Because 'the residual leg: the replaced licences may grant the mailbox or, since 2026-10-03, carry the archive it needs'
         # A0: both leg predicates gate on the DROP flag, and that flag is the invitation AND an
         # idle mailbox -- never the invitation alone (which is what booked more on an active one).
         @($code | Where-Object { $_ -match '-not \$guestB2bInvited125' }) | Should -BeNullOrEmpty -Because 'no leg predicate may key on the invitation alone'
