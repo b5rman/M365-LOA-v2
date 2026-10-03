@@ -1,0 +1,363 @@
+# RetainedArchiveAddOn.Tests.ps1 -- a held frontline compliance add-on is an archive the
+# retained-entitlement reader and the Kiosk downgrade count (2026-10-03).
+#
+# Microsoft 365 F5 Compliance, F5 Security + Compliance and Security and Compliance for Firstline
+# Workers carry EXCHANGE_S_ARCHIVE_ADDON -- the plan the Exchange Online Archiving add-on carries --
+# and no Exchange mailbox plan (Microsoft Learn, "Product names and service plan identifiers for
+# licensing", read 2026-10-03); their catalogue rows carry EXCHANGE_ARCHIVE since that day.
+# Helpers' Get-RetainedArchiveEntitlement and 205-ExchangeKiosk recognised the archive only through
+# the add-on's part number, so beside one of these three a Kiosk downgrade priced a NEW archiving
+# add-on and booked nothing, and 170 read a Plan 1 archive against the 50 GB native reference.
+# Test-SkuIsArchiveAddOn is the one predicate both readers now ask.
+#
+# Seats are built as tests/FrontlineComplianceArchive.Tests.ps1 builds them: the per-user disabled
+# set from Microsoft plan names through SkuInventory's own helpers, EffectiveSkuSet filtered against
+# it the way UserContext.psm1 does, and the full scenario set through Invoke-Scenarios. Seat values
+# follow tools/SeatSweep.Grid.psd1. Every fixture is synthetic (contoso.com).
+using module ..\modules\Classes.psm1
+
+BeforeAll {
+    Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force -DisableNameChecking
+    Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
+    Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+    $script:raSku = Import-Module "$PSScriptRoot\..\modules\SkuInventory.psm1" -Force -DisableNameChecking -PassThru
+    $script:raSkuData = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
+    $script:raScenarios = @(Import-Scenarios -Path "$PSScriptRoot\..\scenarios")
+    $script:raKioskDef = @($script:raScenarios | Where-Object { $_.Tag -eq 'EXO_KIOSK' })[0]
+    $script:raUpn = 'retained-archive@contoso.com'
+    # Microsoft's plan names on every licence these seats hold -- the plans that matter here only.
+    $script:raCarried = @{
+        'SPE_F5_COMP'                      = @('EXCHANGE_S_ARCHIVE_ADDON')
+        'SPE_F5_SECCOMP'                   = @('EXCHANGE_S_ARCHIVE_ADDON')
+        'M365_SECURITY_COMPLIANCE_FOR_FLW' = @('EXCHANGE_S_ARCHIVE_ADDON')
+        'EXCHANGEARCHIVE_ADDON'            = @('EXCHANGE_S_ARCHIVE_ADDON')
+        'EXCHANGESTANDARD'                 = @('EXCHANGE_S_STANDARD')
+        'SPE_F1'                           = @('EXCHANGE_S_DESKLESS')
+    }
+
+    function script:Get-RaDisabledSet {
+        param([string[]]$Skus, [hashtable]$Off)
+        $plans = @{}; $parts = @{}; $names = [System.Collections.Generic.List[string]]::new()
+        foreach ($s in $Skus) {
+            $plans[$s] = @(foreach ($n in @($script:raCarried[$s])) { if ($n) { [PSCustomObject]@{ ServicePlanId = $n; ServicePlanName = $n } } })
+            $parts[$s] = $s
+            foreach ($n in @($script:raCarried[$s])) { if ($n) { $names.Add($n) } }
+        }
+        $map = & $script:raSku { param($N, $S) Get-LoaPlanNameToStringIdMap -ServicePlanNames $N -SuiteIncludes $S } $names.ToArray() $script:raSkuData.SuiteIncludes
+        $assigned = @(foreach ($s in $Skus) { @{ skuId = $s; disabledPlans = @(if ($Off.ContainsKey($s)) { $Off[$s] }) } })
+        $set = & $script:raSku { param($A, $P, $M, $I, $S) Get-LoaUserDisabledPlanSet -AssignedLicenses $A -SkuIdToServicePlans $P -PlanNameToStringId $M -SkuIdToPartNumber $I -SuiteIncludes $S } $assigned $plans $map $parts $script:raSkuData.SuiteIncludes
+        return , $set
+    }
+
+    function script:New-RaSeat {
+        param([string[]]$Skus, [hashtable]$Off = @{}, [hashtable]$Traits = @{})
+        $set = Get-RaDisabledSet -Skus $Skus -Off $Off
+        $ctx = [UserContext]::new()
+        $base = @{
+            UPN = $script:raUpn; IsLicensed = $true; IsAccountEnabled = $true; SignInDataLoaded = $true
+            LastSignIn = '2025-03-01'; DaysSinceSignIn = 10; CaPolicies = ''; RiskPolicies = ''; MdoPolicyCoverage = ''
+            MailboxType = 'UserMailbox'; MailboxLocation = 'Cloud'; MailboxSizeMB = 1500
+            HasExchangeEntitlement = $true; HasTeamsEntitlement = $true; ForwardingTarget = ''
+        }
+        foreach ($k in $base.Keys) { $ctx.$k = $base[$k] }
+        foreach ($k in $Traits.Keys) { $ctx.$k = $Traits[$k] }
+        $ctx.SkuList = [string[]]$Skus
+        $monthly = [decimal]0
+        foreach ($s in $Skus) { $monthly += [decimal](Get-SkuMonthlyPrice $s) }
+        $ctx.MonthlyCost = [math]::Round($monthly, 2); $ctx.AnnualCost = [math]::Round($monthly * 12, 2)
+        $ctx.LicenseFriendly = ($Skus -join '+')
+        # UserContext.psm1's filter: a held SKU's own name always enters, a row token only while
+        # the disabled set does not carry it.
+        $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($s in $Skus) {
+            [void]$ctx.EffectiveSkuSet.Add($s)
+            if ($script:raSkuData.SuiteIncludes.ContainsKey($s)) {
+                foreach ($inc in $script:raSkuData.SuiteIncludes[$s]) { if (-not $set.Contains($inc)) { [void]$ctx.EffectiveSkuSet.Add($inc) } }
+            }
+        }
+        $ctx.Capabilities = Merge-UserCapabilities -SkuList $ctx.SkuList
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $map = @{}
+        if ($set.Count -gt 0) { $map[$script:raUpn] = $set }
+        $tenant = @{
+            SkuData = $script:raSkuData; TenantFamily = 'Enterprise'
+            AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
+            ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
+            UserDisabledPlansMap = $map; ExoConnected = $true; CaDataLoaded = $true; ManagedDevicesLoaded = $true
+            ComplianceData = @{}; E1ToBasicEligible = $true; E3ToBpEligible = $true; AppsEntToBizEligible = $true
+            BusinessFamilyConsumed = 0; Lookups = @{ Activations = @{} }
+        }
+        return @{ Ctx = $ctx; Tenant = $tenant; Set = $set }
+    }
+    function script:Invoke-RaSeat {
+        param([string[]]$Skus, [hashtable]$Off = @{}, [hashtable]$Traits = @{})
+        $seat = New-RaSeat -Skus $Skus -Off $Off -Traits $Traits
+        return @(Invoke-Scenarios -Scenarios $script:raScenarios -Context $seat.Ctx -TenantContext $seat.Tenant)
+    }
+    function script:Get-RaRec { param($Recs, [string]$Tag) return @($Recs | Where-Object { $_.Tag -eq $Tag }) }
+    # 205 alone, with the earlier results a test hands it -- for the claim shapes a full run does not
+    # produce on these stacks.
+    function script:Invoke-RaKiosk {
+        param([string[]]$Skus, [hashtable]$Traits, [object[]]$Prior = @())
+        $seat = New-RaSeat -Skus $Skus -Traits $Traits
+        # Not $prior: PowerShell names are case-insensitive, so it would overwrite -Prior.
+        $priorMap = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[Recommendation]]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($p in $Prior) {
+            if (-not $priorMap.ContainsKey($p.Tag)) { $priorMap[$p.Tag] = [System.Collections.Generic.List[Recommendation]]::new() }
+            $priorMap[$p.Tag].Add($p)
+        }
+        return (& $script:raKioskDef.Evaluate $seat.Ctx $priorMap $seat.Tenant)
+    }
+    function script:Join-RaTraits { $h = @{}; foreach ($t in $args) { foreach ($k in $t.Keys) { $h[$k] = $t[$k] } }; return $h }
+
+    # Trait values, as tools/SeatSweep.Grid.psd1 spells them: exchangeRows + webOnly (+ archive).
+    $script:raExchangeWeb = @{ Mailbox = @{ 'User Principal Name' = $script:raUpn }; Email = @{ 'User Principal Name' = $script:raUpn }; EmailIntensity = 'Low'
+                               HasTeamsEntitlement = $false; UsesWeb = $true; M365App = $true; EmailSend = 20; EmailReceive = 80; EmailTotal = 100; HasAnyActivity = $true }
+    $script:raEmailRowsOnly = @{ Mailbox = @{ 'User Principal Name' = $script:raUpn }; Email = @{ 'User Principal Name' = $script:raUpn }; EmailIntensity = 'Low'
+                                 HasTeamsEntitlement = $false; EmailSend = 50; EmailReceive = 100; EmailTotal = 150; HasAnyActivity = $true }
+    $script:raKioskArchive = Join-RaTraits $script:raExchangeWeb @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 1536 }
+    $script:raOff = @{ 'SPE_F5_COMP' = @('EXCHANGE_S_ARCHIVE_ADDON') }
+    $script:raEntitlementTenant = { param([string[]]$Disabled = @()) @{ SkuData = $script:raSkuData; UserDisabledPlansMap = @{ $script:raUpn = [string[]]$Disabled } } }
+    $script:raEntitlementCtx = [PSCustomObject]@{ UPN = $script:raUpn }
+}
+
+Describe 'Retained archive add-on -- Test-SkuIsArchiveAddOn names the licences that add the archive to another licence''s mailbox' {
+    It 'is exported from Helpers' {
+        (Get-Module Helpers).ExportedFunctions.ContainsKey('Test-SkuIsArchiveAddOn') | Should -BeTrue
+    }
+
+    It 'the archiving add-on''s part number answers yes, with the catalogue and without one' {
+        Test-SkuIsArchiveAddOn -Sku 'EXCHANGEARCHIVE_ADDON' -SkuData $script:raSkuData | Should -BeTrue
+        Test-SkuIsArchiveAddOn -Sku 'EXCHANGEARCHIVE_ADDON' -SkuData @{} | Should -BeTrue -Because 'the add-on has no catalogue row; its part number is the statement'
+    }
+
+    It '<_>: its row carries the archive and no mailbox plan, so it answers yes' -ForEach @('SPE_F5_COMP', 'SPE_F5_SECCOMP', 'M365_SECURITY_COMPLIANCE_FOR_FLW') {
+        $script:raSkuData.SuiteIncludes[$_] | Should -Contain 'EXCHANGE_ARCHIVE' -Because 'non-vacuity: the catalogue row the answer rests on'
+        Test-SkuIsArchiveAddOn -Sku $_ -SkuData $script:raSkuData | Should -BeTrue
+    }
+
+    It 'across the catalogue exactly four spellings answer yes: the add-on and the three frontline compliance add-ons' {
+        $spellings = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($k in @($script:raSkuData.SuiteIncludes.Keys) + @($script:raSkuData.FriendlyNames.Keys)) { [void]$spellings.Add([string]$k) }
+        $spellings.Count | Should -BeGreaterThan 500 -Because 'non-vacuity: the census walks the whole catalogue'
+        $yes = @($spellings | Where-Object { Test-SkuIsArchiveAddOn -Sku $_ -SkuData $script:raSkuData } | Sort-Object)
+        $yes | Should -Be @('EXCHANGEARCHIVE_ADDON', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'SPE_F5_COMP', 'SPE_F5_SECCOMP')
+    }
+
+    It 'CONTROL: Exchange Online (Plan 2), whose row is the archive alone, is a mailbox plan, not an add-on' {
+        @($script:raSkuData.SuiteIncludes['EXCHANGEENTERPRISE']) | Should -Be @('EXCHANGE_ARCHIVE') -Because 'non-vacuity: only the part-number rule can tell it apart'
+        Test-SkuIsArchiveAddOn -Sku 'EXCHANGEENTERPRISE' -SkuData $script:raSkuData | Should -BeFalse
+    }
+
+    It 'CONTROL: the Exchange Server archive and a mailbox licence that carries the archive are not add-ons' {
+        Test-SkuIsArchiveAddOn -Sku 'EXCHANGEARCHIVE' -SkuData $script:raSkuData | Should -BeFalse
+        $script:raSkuData.SuiteIncludes['SPB'] | Should -Contain 'EXCHANGE_ARCHIVE'
+        Test-SkuIsArchiveAddOn -Sku 'SPB' -SkuData $script:raSkuData | Should -BeFalse
+        Test-SkuIsArchiveAddOn -Sku 'SPE_E3' -SkuData $script:raSkuData | Should -BeFalse
+    }
+
+    It 'CONTROL: the security-only F5 add-on and Microsoft 365 F3 carry no archive' {
+        Test-SkuIsArchiveAddOn -Sku 'SPE_F5_SEC' -SkuData $script:raSkuData | Should -BeFalse
+        Test-SkuIsArchiveAddOn -Sku 'SPE_F1' -SkuData $script:raSkuData | Should -BeFalse
+    }
+
+    It 'a row with the archive beside any other Exchange plan -- Kiosk included -- belongs to a mailbox licence' {
+        $data = @{ SuiteIncludes = @{ 'ZZ_KIOSK_ARCHIVE' = @('EXCHANGEDESKLESS', 'EXCHANGE_ARCHIVE'); 'ZZ_ARCHIVE_ONLY' = @('ATP_ENTERPRISE', 'EXCHANGE_ARCHIVE') } }
+        Test-SkuIsArchiveAddOn -Sku 'ZZ_KIOSK_ARCHIVE' -SkuData $data | Should -BeFalse
+        Test-SkuIsArchiveAddOn -Sku 'ZZ_ARCHIVE_ONLY' -SkuData $data | Should -BeTrue -Because 'CONTROL: the same row without the Kiosk plan is an add-on'
+    }
+
+    It 'zero-width characters and spaces around a spelling do not change the answer' {
+        Test-SkuIsArchiveAddOn -Sku ("SPE_F5_COMP" + [char]0x200B) -SkuData $script:raSkuData | Should -BeTrue
+        Test-SkuIsArchiveAddOn -Sku ([char]0xFEFF + ' EXCHANGEARCHIVE_ADDON ') -SkuData $script:raSkuData | Should -BeTrue
+    }
+
+    It 'fails closed: a blank spelling, a catalogue without rows, a spelling with no row of its own' {
+        Test-SkuIsArchiveAddOn -Sku '' -SkuData $script:raSkuData | Should -BeFalse
+        Test-SkuIsArchiveAddOn -Sku $null -SkuData $script:raSkuData | Should -BeFalse
+        Test-SkuIsArchiveAddOn -Sku 'SPE_F5_COMP' -SkuData @{ FriendlyNames = @{} } | Should -BeFalse
+        Test-SkuIsArchiveAddOn -Sku 'ZZ_NO_ROW' -SkuData $script:raSkuData | Should -BeFalse
+    }
+}
+
+Describe 'Retained archive add-on -- Get-RetainedArchiveEntitlement counts the add-on''s archive' {
+    It '<_> alone: a verified modern archive provider that hosts no mailbox' -ForEach @('SPE_F5_COMP', 'SPE_F5_SECCOMP', 'M365_SECURITY_COMPLIANCE_FOR_FLW') {
+        $e = Get-RetainedArchiveEntitlement -Ctx $script:raEntitlementCtx -Tenant (& $script:raEntitlementTenant) -RetainedSkus @($_) -SkuData $script:raSkuData
+        $e.HasModernEoa | Should -BeTrue
+        $e.Verified | Should -BeTrue
+        $e.State | Should -BeExactly 'None' -Because 'an archive add-on cannot host the mailbox by itself, exactly like the archiving add-on'
+        $e.ProviderSkus | Should -Be @($_)
+    }
+
+    It 'beside an enabled Exchange Online (Plan 1): the expanded archive, both providers named' {
+        $e = Get-RetainedArchiveEntitlement -Ctx $script:raEntitlementCtx -Tenant (& $script:raEntitlementTenant) -RetainedSkus @('EXCHANGESTANDARD', 'SPE_F5_COMP') -SkuData $script:raSkuData
+        $e.State | Should -BeExactly 'Expanded'
+        $e.Verified | Should -BeTrue
+        $e.HasPlan1 | Should -BeTrue
+        $e.HasModernEoa | Should -BeTrue
+        $e.HasExpandedArchive | Should -BeTrue
+        $e.ProviderSkus | Should -Be @('EXCHANGESTANDARD', 'SPE_F5_COMP')
+    }
+
+    It 'beside Plan 1 and Microsoft 365 F3: the aggregate stays Unknown (F3 is unplaceable) while Plan 1 and the expanded archive stay proved' {
+        $e = Get-RetainedArchiveEntitlement -Ctx $script:raEntitlementCtx -Tenant (& $script:raEntitlementTenant) -RetainedSkus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP') -SkuData $script:raSkuData
+        $e.State | Should -BeExactly 'Unknown'
+        $e.HasPlan1 | Should -BeTrue
+        $e.HasModernEoa | Should -BeTrue
+        $e.HasExpandedArchive | Should -BeTrue
+    }
+
+    It 'with its archive plan switched off it provides nothing, and the entitlement is unresolved' {
+        $e = Get-RetainedArchiveEntitlement -Ctx $script:raEntitlementCtx -Tenant (& $script:raEntitlementTenant @('EXCHANGE_ARCHIVE')) -RetainedSkus @('EXCHANGESTANDARD', 'SPE_F5_COMP') -SkuData $script:raSkuData
+        $e.HasModernEoa | Should -BeFalse
+        $e.HasExpandedArchive | Should -BeFalse
+        $e.HasPlan1 | Should -BeTrue
+        $e.State | Should -BeExactly 'Unknown'
+    }
+
+    It 'CONTROL: the security-only F5 add-on beside Plan 1 provides no archive' {
+        $e = Get-RetainedArchiveEntitlement -Ctx $script:raEntitlementCtx -Tenant (& $script:raEntitlementTenant) -RetainedSkus @('EXCHANGESTANDARD', 'SPE_F5_SEC') -SkuData $script:raSkuData
+        $e.HasModernEoa | Should -BeFalse
+        $e.HasExpandedArchive | Should -BeFalse
+        $e.State | Should -BeExactly 'Unknown'
+    }
+}
+
+Describe 'Retained archive add-on -- 205 keeps the held add-on in the Kiosk target' {
+    BeforeAll {
+        $script:ra205 = @{}
+        foreach ($addOn in @('SPE_F5_COMP', 'SPE_F5_SECCOMP', 'M365_SECURITY_COMPLIANCE_FOR_FLW')) {
+            $script:ra205[$addOn] = Get-RaRec (Invoke-RaSeat -Skus @('SPE_F1', 'EXCHANGESTANDARD', $addOn) -Traits $script:raKioskArchive) 'EXO_KIOSK'
+        }
+        $script:ra205F1 = Get-RaRec (Invoke-RaSeat -Skus @('M365_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP') -Traits $script:raKioskArchive) 'EXO_KIOSK'
+        $script:ra205Off = Get-RaRec (Invoke-RaSeat -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP') -Off $script:raOff -Traits $script:raKioskArchive) 'EXO_KIOSK'
+        $script:ra205Sec = Get-RaRec (Invoke-RaSeat -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_SEC') -Traits $script:raKioskArchive) 'EXO_KIOSK'
+        $script:ra205AddOnStack = Get-RaRec (Invoke-RaSeat -Skus @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON') -Traits $script:raKioskArchive) 'EXO_KIOSK'
+        $script:ra205NoArchive = Get-RaRec (Invoke-RaSeat -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP') -Traits $script:raExchangeWeb) 'EXO_KIOSK'
+    }
+
+    It '<_> beside Plan 1 on Microsoft 365 F3, archive provisioned: Kiosk alone is the target and the Plan 1 to Kiosk saving is booked' -ForEach @('SPE_F5_COMP', 'SPE_F5_SECCOMP', 'M365_SECURITY_COMPLIANCE_FOR_FLW') {
+        $r = $script:ra205[$_]
+        $r.Count | Should -Be 1
+        $r[0].Savings | Should -Be ([decimal]21.24)
+        $r[0].Confidence | Should -BeExactly 'Medium'
+        $r[0].Text | Should -Not -Match 'paired with Exchange Online Archiving'
+        $r[0].Text | Should -Match 'Exchange Kiosk costs .{1,12}/mo as the replacement license'
+    }
+
+    It 'the card names the held add-on and that it includes the archive -- not its price, not the archiving add-on' -ForEach @(
+        @{ Sku = 'SPE_F5_COMP'; Name = 'Microsoft 365 F5 Compliance Add-on' }
+        @{ Sku = 'SPE_F5_SECCOMP'; Name = 'Microsoft 365 F5 Security \+ Compliance Add-on' }
+        @{ Sku = 'M365_SECURITY_COMPLIANCE_FOR_FLW'; Name = 'Microsoft 365 Security and Compliance for Firstline Workers' }
+    ) {
+        $text = $script:ra205[$Sku][0].Text
+        $text | Should -Match "The retained $Name includes Exchange Online Archiving, so no separate archiving add-on is needed\. Savings: "
+        $text | Should -Not -Match 'remains separately licensed'
+        $text | Should -Not -Match 'Exchange Online Archiving add-on remains'
+    }
+
+    It 'the card''s metadata names the held add-on as the archive the target keeps' {
+        $m = $script:ra205['SPE_F5_COMP'][0].Metadata
+        $m.FlaggedSkus | Should -Be @('EXCHANGESTANDARD')
+        $m.RequiredArchiveSkus | Should -Be @('SPE_F5_COMP')
+        $m.ArchiveCapacityBasis | Should -BeExactly 'RetainedModernEoa'
+    }
+
+    It 'on Microsoft 365 F1, which carries no mailbox, the same target and saving' {
+        $script:ra205F1.Count | Should -Be 1
+        $script:ra205F1[0].Savings | Should -Be ([decimal]21.24)
+        $script:ra205F1[0].Text | Should -Match 'The retained Microsoft 365 F5 Compliance Add-on includes Exchange Online Archiving'
+    }
+
+    It 'reads exactly like the archiving add-on stack, apart from the sentence naming the licence kept' {
+        $script:ra205AddOnStack.Count | Should -Be 1
+        $f5 = $script:ra205['SPE_F5_COMP'][0]
+        $f5.Savings | Should -Be $script:ra205AddOnStack[0].Savings
+        $f5.Confidence | Should -Be $script:ra205AddOnStack[0].Confidence
+        $script:ra205AddOnStack[0].Text | Should -Match 'The retained Exchange Online Archiving add-on remains separately licensed at .{1,12}/mo\.' -Because 'CONTROL: the add-on keeps its own wording and price'
+    }
+
+    It 'with the add-on''s archive plan switched off the saving stands, and the card says to switch it back on' {
+        $script:ra205Off.Count | Should -Be 1
+        $script:ra205Off[0].Savings | Should -Be ([decimal]21.24)
+        $script:ra205Off[0].Text | Should -Match 'The retained Microsoft 365 F5 Compliance Add-on includes Exchange Online Archiving, so no separate archiving add-on is needed\. Its archive plan is switched off for this account, and switching it back on is what keeps the archive protected on Exchange Kiosk\.'
+        $script:ra205Off[0].Metadata.RequiredArchiveSkus | Should -Be @('SPE_F5_COMP')
+        $script:ra205['SPE_F5_COMP'][0].Text | Should -Not -Match 'switched off' -Because 'CONTROL: with the plan on, nothing is switched off'
+    }
+
+    It 'CONTROL: the security-only F5 add-on keeps no archive -- the target still prices a new archiving add-on and books nothing' {
+        $script:ra205Sec.Count | Should -Be 1
+        $script:ra205Sec[0].Savings | Should -Be 0
+        $script:ra205Sec[0].Confidence | Should -BeExactly 'Review'
+        $script:ra205Sec[0].Text | Should -Match 'Exchange Kiosk paired with Exchange Online Archiving costs .{1,12}/mo as a complete archive-safe target'
+    }
+
+    It 'CONTROL: with no archive on the mailbox the add-on changes nothing -- bare Kiosk, booked' {
+        $script:ra205NoArchive.Count | Should -Be 1
+        $script:ra205NoArchive[0].Savings | Should -Be ([decimal]21.24)
+        $script:ra205NoArchive[0].Text | Should -Match 'Exchange Kiosk without the Exchange Online Archiving add-on costs'
+        $script:ra205NoArchive[0].Text | Should -Not -Match 'retained'
+    }
+
+    It 'an earlier card that books removing the add-on takes it out of the target: a new archiving add-on is priced and nothing is booked' {
+        $claim = [Recommendation]::new()
+        $claim.Tag = 'DUPLICATE'; $claim.Savings = 88.80; $claim.Tier = 2; $claim.Confidence = 'High'
+        $claim.Metadata = @{ FlaggedSkus = [string[]]@('SPE_F5_COMP') }
+        $claimed = Invoke-RaKiosk -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP') -Traits $script:raKioskArchive -Prior @($claim)
+        $claimed.Savings | Should -Be 0
+        $claimed.Text | Should -Match 'Exchange Kiosk paired with Exchange Online Archiving'
+        # CONTROL: the same claim at zero is no claim, so the add-on stays the archive.
+        $zero = [Recommendation]::new()
+        $zero.Tag = 'DUPLICATE'; $zero.Savings = 0; $zero.Tier = 2; $zero.Confidence = 'Review'
+        $zero.Metadata = @{ FlaggedSkus = [string[]]@('SPE_F5_COMP') }
+        (Invoke-RaKiosk -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP') -Traits $script:raKioskArchive -Prior @($zero)).Savings |
+            Should -Be ([decimal]21.24)
+    }
+
+    It 'with both the archiving add-on and an F5 add-on kept, the archiving add-on is the one named, as before' {
+        $both = Invoke-RaKiosk -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP', 'EXCHANGEARCHIVE_ADDON') -Traits $script:raKioskArchive
+        $both.Savings | Should -Be ([decimal]21.24)
+        $both.Text | Should -Match 'The retained Exchange Online Archiving add-on remains separately licensed at .{1,12}/mo\.'
+        $both.Text | Should -Not -Match 'F5 Compliance'
+        $both.Metadata.RequiredArchiveSkus | Should -Be @('EXCHANGEARCHIVE_ADDON')
+        # With the archiving add-on claimed, the F5 add-on is the archive kept.
+        $claim = [Recommendation]::new()
+        $claim.Tag = 'DUPLICATE'; $claim.Savings = 31.20; $claim.Tier = 2; $claim.Confidence = 'High'
+        $claim.Metadata = @{ FlaggedSkus = [string[]]@('EXCHANGEARCHIVE_ADDON') }
+        $f5Kept = Invoke-RaKiosk -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP', 'EXCHANGEARCHIVE_ADDON') -Traits $script:raKioskArchive -Prior @($claim)
+        $f5Kept.Savings | Should -Be ([decimal]21.24)
+        $f5Kept.Metadata.RequiredArchiveSkus | Should -Be @('SPE_F5_COMP')
+        $f5Kept.Text | Should -Match 'The retained Microsoft 365 F5 Compliance Add-on includes Exchange Online Archiving'
+    }
+}
+
+Describe 'Retained archive add-on -- 170 reads the add-on''s archive beside Plan 1 against the expanded allocation' {
+    BeforeAll {
+        $native = Join-RaTraits $script:raEmailRowsOnly @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 46080 }
+        $expanded = Join-RaTraits $script:raEmailRowsOnly @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 92160 }
+        $script:ra170Native = Get-RaRec (Invoke-RaSeat -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP') -Traits $native) 'ARCHIVE_STORAGE'
+        $script:ra170Expanded = Get-RaRec (Invoke-RaSeat -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP') -Traits $expanded) 'ARCHIVE_STORAGE'
+        $script:ra170Off = Get-RaRec (Invoke-RaSeat -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP') -Off $script:raOff -Traits $native) 'ARCHIVE_STORAGE'
+        $script:ra170Sec = Get-RaRec (Invoke-RaSeat -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_SEC') -Traits $native) 'ARCHIVE_STORAGE'
+    }
+
+    It 'a 45 GB archive on Plan 1 beside F5 Compliance raises no warning: the expanded archive starts at 100 GB' {
+        $script:ra170Native.Count | Should -Be 0
+    }
+
+    It 'a 90 GB archive is read against the initial 100 GB allocation, not the 50 GB reference' {
+        $script:ra170Expanded.Count | Should -Be 1
+        $script:ra170Expanded[0].Text | Should -Match '^Archive contains 90 GB, approaching the initial 100 GB archive allocation\. The currently assigned licenses provide expanded archive capability\.'
+        $script:ra170Expanded[0].Savings | Should -Be 0
+    }
+
+    It 'CONTROL: with the add-on''s archive switched off the 50 GB reference applies, and the card names it switched off' {
+        $script:ra170Off.Count | Should -Be 1
+        $script:ra170Off[0].Text | Should -Match 'Archive contains 45 GB, near the 50 GB native archive reference for the current assignment\. The held Microsoft 365 F5 Compliance Add-on has its archive plan switched off for this account, so the expanded archive does not apply\.'
+    }
+
+    It 'CONTROL: the security-only F5 add-on beside Plan 1 keeps the 50 GB warning' {
+        $script:ra170Sec.Count | Should -Be 1
+        $script:ra170Sec[0].Text | Should -Match 'Archive contains 45 GB, near the 50 GB native archive reference'
+    }
+}

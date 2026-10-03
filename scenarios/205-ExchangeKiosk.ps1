@@ -112,30 +112,58 @@
             (Test-SkuInCatalogue -Sku 'EXCHANGEDESKLESS' -SkuData $tenant.SkuData) -and
             (Get-SkuMailboxGrant -Sku 'EXCHANGEDESKLESS' -SkuData $tenant.SkuData) -eq 'Yes'
 
-        # The caller owns source removal. Only a modern EOA row that survives every earlier
-        # positive claim is offered to the shared enabled-entitlement reader; raw effective
-        # membership and a legacy EXCHANGEARCHIVE assignment are not proof.
+        # The caller owns source removal. Only a held archive add-on that survives every
+        # earlier positive claim is offered to the shared enabled-entitlement reader; raw
+        # effective membership and a legacy EXCHANGEARCHIVE assignment are not proof.
+        # 2026-10-03: "archive add-on" is Test-SkuIsArchiveAddOn -- the Exchange Online
+        # Archiving add-on, or a licence whose own row carries its archive plan and no mailbox
+        # plan (Microsoft 365 F5 Compliance, F5 Security + Compliance, Security and Compliance
+        # for Firstline Workers). Those keep the archive beside Kiosk as the add-on does, so
+        # pricing a NEW add-on beside one charged the holder for an archive already held.
         $priorClaimed205 = Get-PriorClaimedSkus -PriorResults $priorResults
+        $archiveSkuData205 = if ($tenant) { $tenant.SkuData } else { $null }
         $retainedEoaSkus205 = @($ctx.SkuList | Where-Object {
-            $_ -ieq 'EXCHANGEARCHIVE_ADDON' -and $_ -notin $priorClaimed205
+            (Test-SkuIsArchiveAddOn -Sku $_ -SkuData $archiveSkuData205) -and $_ -notin $priorClaimed205
         })
         $retainedEoa205 = $false
         $retainedEoaSwitchedOff205 = $false
+        # The held licence that keeps the archive; the archiving add-on when both kinds are held,
+        # so its existing wording and price stay where it is one of them.
+        $retainedArchiveSku205 = $null
+        $pickArchiveSku205 = {
+            param([string[]]$Candidates)
+            $held = @($Candidates | Where-Object { $_ })
+            if ($held -icontains 'EXCHANGEARCHIVE_ADDON') { return 'EXCHANGEARCHIVE_ADDON' }
+            if ($held.Count -gt 0) { return [string]$held[0] }
+            return $null
+        }
         if ($retainedEoaSkus205.Count -gt 0) {
             $retainedArchive205 = Get-RetainedArchiveEntitlement -Ctx $ctx -Tenant $tenant -RetainedSkus $retainedEoaSkus205
             $retainedEoa205 = $retainedArchive205.HasModernEoa
-            # 2026-10-01: the add-on is HELD with its archive plan switched off
-            # (Get-SwitchedOffArchiveLicenses). It is still the retained archive license --
-            # pricing a NEW one beside it charged the holder twice and wiped the saving -- so it
-            # is kept as the archive-safe half of the target, and the card says to switch it on.
-            if (-not $retainedEoa205 -and @(Get-SwitchedOffArchiveLicenses -Ctx $ctx -Tenant $tenant -SkuData $tenant.SkuData) -contains 'EXCHANGEARCHIVE_ADDON') {
-                $retainedEoa205 = $true
-                $retainedEoaSwitchedOff205 = $true
+            if ($retainedEoa205) {
+                $retainedArchiveSku205 = & $pickArchiveSku205 ([string[]]@($retainedArchive205.ProviderSkus | Where-Object { $_ -in $retainedEoaSkus205 }))
+            } else {
+                # 2026-10-01: the add-on is HELD with its archive plan switched off
+                # (Get-SwitchedOffArchiveLicenses). It is still the retained archive license --
+                # pricing a NEW one beside it charged the holder twice and wiped the saving -- so
+                # it is kept as the archive-safe half of the target, and the card says to switch
+                # it on. 2026-10-03: the same for a frontline compliance add-on.
+                $switchedOff205 = @(@(Get-SwitchedOffArchiveLicenses -Ctx $ctx -Tenant $tenant -SkuData $archiveSkuData205) |
+                    Where-Object { $_ -in $retainedEoaSkus205 })
+                if ($switchedOff205.Count -gt 0) {
+                    $retainedEoa205 = $true
+                    $retainedEoaSwitchedOff205 = $true
+                    $retainedArchiveSku205 = & $pickArchiveSku205 ([string[]]$switchedOff205)
+                }
             }
         }
         $eoaPriceKnown205 = $tenant -and $tenant.SkuData -and $tenant.SkuData.MonthlyPrices -and
             $tenant.SkuData.MonthlyPrices.ContainsKey('EXCHANGEARCHIVE_ADDON')
         $eoaPrice205 = if ($eoaPriceKnown205) { Get-SkuMonthlyPrice 'EXCHANGEARCHIVE_ADDON' } else { [decimal]0 }
+        # A frontline compliance add-on keeping the archive is named as itself, without its price:
+        # it is held for its compliance features, so quoting it beside the Kiosk price would read
+        # as the cost of keeping the archive.
+        $retainedAddOn205 = ($retainedEoa205 -and $retainedArchiveSku205 -and $retainedArchiveSku205 -ine 'EXCHANGEARCHIVE_ADDON')
         $purchaseEoa205 = ($archiveProtectionRequired205 -and -not $retainedEoa205)
         $targetPriceKnown205 = ($exoKioskPriceKnown -and $kioskTargetEligible205 -and
             (-not $purchaseEoa205 -or $eoaPriceKnown205))
@@ -236,7 +264,9 @@
                 "Exchange Kiosk paired with Exchange Online Archiving"
             }
         } else { 'Exchange Kiosk without the Exchange Online Archiving add-on' }
-        $retainedEoaCostDisclosure205 = if ($archiveProtectionRequired205 -and $retainedEoa205) {
+        $retainedEoaCostDisclosure205 = if ($archiveProtectionRequired205 -and $retainedAddOn205) {
+            " The retained $(Resolve-SkuFriendlyName $retainedArchiveSku205) includes Exchange Online Archiving, so no separate archiving add-on is needed."
+        } elseif ($archiveProtectionRequired205 -and $retainedEoa205) {
             if ($eoaPriceKnown205) {
                 " The retained Exchange Online Archiving add-on remains separately licensed at $([char]0x20AC)$($eoaPrice205.ToString('N2'))/mo."
             } else {
@@ -338,7 +368,7 @@
             $rec.Metadata.FlaggedSkus = [string[]]@('EXCHANGESTANDARD')
             $rec.Metadata.ExchangeTargetSkus = [string[]]@('EXCHANGEDESKLESS')
             if ($archiveProtectionRequired205) {
-                $rec.Metadata.RequiredArchiveSkus = [string[]]@('EXCHANGEARCHIVE_ADDON')
+                $rec.Metadata.RequiredArchiveSkus = [string[]]@($(if ($retainedAddOn205) { $retainedArchiveSku205 } else { 'EXCHANGEARCHIVE_ADDON' }))
                 $rec.Metadata.ArchiveCapacityBasis = if ($retainedEoa205) { 'RetainedModernEoa' } else { 'PurchasedModernEoa' }
             }
         }
