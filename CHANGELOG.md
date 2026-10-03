@@ -8,6 +8,32 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
+- **A POP3, IMAP or SMTP account that also works in Office on the web, on a Cloud PC or in Power
+  BI is no longer advised down to one Exchange Online plan, and beside that replacement the
+  forwarding-mailbox finding now counts the rest of the licence.** The legacy-protocol assessment
+  already booked nothing, at review, where measured Teams, OneDrive or SharePoint activity,
+  organized meetings or desktop Office activations showed a person at work. Word, Excel,
+  PowerPoint or OneNote used on the web, Cloud PC connected hours, and Power BI report views or
+  authoring now count the same way and are named on the card, so the finding that prices that use
+  -- the Business Basic downgrade, the Cloud PC right-size, the Power BI overlap and the other
+  right-sizing findings -- books instead. Outlook on the web does not count (it is email, which
+  every Exchange Online plan includes), and neither do Power BI events the activity log could not
+  tie to a person. On a mailbox that forwards all its mail to an external address, a Mail Contact
+  frees the Exchange plan the replacement keeps as well, so the forwarding-mailbox finding now
+  books that remaining part of the licence beside the replacement -- at review, because the POP3,
+  IMAP or SMTP access has to be retired first -- and the row shows the whole route once; the
+  replacement's card names that step. Wherever the legacy-protocol finding appears, including where
+  it books nothing, the forwarding finding now says the conversion needs that access retired and
+  stays at review. Measured across 74,592 synthetic seats before release:
+  2,176 seats change, 1,154 book less (-205,112.16) and 924 book more (+39,706.56), every one a
+  legacy-protocol account, and no row books above its licence cost. On 16 of those seats, which
+  hold Exchange Online (Plan 1), the Kiosk downgrade still books beside the forwarding finding's
+  remainder on the same plan, so the cards add up to more than the licence while the row stays at
+  its cost -- the pairing the Kiosk downgrade already has with the forwarding finding on a
+  forward-only Plan 1 mailbox without legacy protocols. Gated on __SUITE__ tests across 52 files
+  (0 failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the symbolic-link
+  probe this host cannot grant) on PowerShell 7.6.4.
+
 - **On an account used only through POP3, IMAP or SMTP, the findings for licences the
   legacy-protocol replacement already covers no longer book beside it.** That assessment proposes
   replacing the account's whole licence stack with one Exchange Online plan and books the stack less
@@ -19,8 +45,8 @@ Pester test count the change was gated on. The current release is summarised in
   overlaps, and the Windows, Cloud PC, Power BI Pro, Power BI Premium Per User, Visio and per-device
   Intune reclaims -- booked their own change to the same licences, so a row could read the whole
   account as removable although every route keeps a mailbox. They now stand down wherever the
-  replacement books a saving; the forwarding-mailbox finding stays beside it but books nothing,
-  because a Mail Contact cannot serve POP3, IMAP or SMTP access; the security-gap finding beside it
+  replacement books a saving; the forwarding-mailbox finding stays beside it (the entry above says
+  what it now books there); the security-gap finding beside it
   says its options apply only if the licence is kept; and the never-activated finding points at that
   replacement instead of listing E1 or Business Basic. Where another finding puts forward removing
   the very Exchange Online plan the replacement keeps -- a standalone plan flagged as a duplicate

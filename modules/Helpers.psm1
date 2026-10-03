@@ -6013,9 +6013,11 @@ function Test-LegacyServiceReplacementBooked {
         to a licence inside that stack -- an E3 -> E1 or Business Premium -> Business Standard
         downgrade, an E5 voice-edition swap, a bundle consolidation, an Entra P2 -> P1 or suite
         overlap reclaim, an add-on removal, a Cloud PC, Power BI, Visio or per-device Intune
-        reclaim -- books euros the replacement already counts (135's forwarding-mailbox card reads
-        this too, but books 0 and stays visible, since its file zeroes rather than returns), and its
-        advice is moot once the stack is replaced. Measured on master 8d15ced (2026-10-02): 952
+        reclaim -- books euros the replacement already counts, and its advice is moot once the
+        stack is replaced. (135's forwarding-mailbox card is the exception: it stays visible beside
+        the replacement and books what the earlier cards leave of the licence, since the Mail
+        Contact route frees the Exchange plan 130 keeps as well -- owner ruling 2026-10-03; it reads
+        this predicate only for its wording, and LEGACY_SERVICE's presence for its caveat.) Measured on master 8d15ced (2026-10-02): 952
         later card instances co-booked beside a booked LEGACY_SERVICE on the legacy-protocol
         grid, and an E3 + Entra ID P1 POP3 account read 365.88 + 226.56, capped at its 407.88
         cost -- "everything is removable" -- although every route keeps a mailbox plan.

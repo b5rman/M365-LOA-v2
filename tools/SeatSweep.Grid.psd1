@@ -16,8 +16,11 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 71,568 seats
-# (142 shapes x 126 stacks x 2 families x 2 PstnData states) -- 2026-10-03 (the opposite-
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 74,592 seats
+# (148 shapes x 126 stacks x 2 families x 2 PstnData states) -- 2026-10-03 (the opposite-
+# Exchange-routes follow-up) added six POP3-only shapes: Office used on a phone only, Outlook on
+# the web only, Cloud PC connected hours, Power BI report views, Power BI events with no viewer
+# or author role, and a dormant external forward; 2026-10-03 (the opposite-
 # Exchange-routes rounds 2-3) added a member legacy-protocol mailbox with an external forward and
 # Microsoft 365 E3 beside four standalone Defender add-ons; 2026-10-02 (its round 1) added a
 # POP3-only account using Office on the web, one with a stale Intune device, four Business Standard
@@ -248,6 +251,18 @@
         # 2026-10-02: one enrolled Intune device that has not synced in 90+ days -- the evidence
         # 226-IntuneDeviceStale needs to reclaim a per-device Intune licence.
         staleDevice      = @{ ManagedDeviceCount = 1; ManagedDeviceStaleCount = 1; ManagedDeviceNeverSyncedCount = 0 }
+        # 2026-10-03, the opposite-Exchange-routes follow-up (owner ruling: 130 reads Office on the
+        # web, Cloud PC connected hours and Power BI report views as human use). Office used on a
+        # phone or tablet only (webOnly's twin -- not one of 130's signals), Outlook named as the
+        # only web app (OWA is email, so not one either), the per-user Cloud PC hours and Power BI
+        # role and event count the orchestrator stamps, and events with no viewer or author role
+        # (Test-HasHumanPbiSignal reads those as no human signal). The grid tenant carries no Cloud
+        # PC or Power BI collection, so these exercise 130's own arm, not 150's or 175's.
+        mobileOnly     = @{ HasTeamsEntitlement = $false; UsesMobile = $true; M365App = $true; EmailSend = 20; EmailReceive = 80; EmailTotal = 100; HasAnyActivity = $true }
+        webOutlookOnly = @{ WebApps = @('Outlook') }
+        cpcHours       = @{ CpcUsageHours = 5 }
+        pbiViewer      = @{ PbiRole = 'Viewer'; PbiEventCount = 5 }
+        pbiUnknown     = @{ PbiRole = 'Unknown'; PbiEventCount = 5 }
     }
 
     # -- shapes: an ordered list of traits each (the worker sorts shape names for a stable seat
@@ -266,13 +281,23 @@
         exMeasuredLegacyArchiveAbove = @('exchangeRows','emailOnly','legacyPop','archiveMeasuredAbove')
         # 2026-10-02: a POP3-only account that also uses Office on the web, and one with a stale
         # Intune device -- the two legacy-protocol profiles on which a later card (145, 220; 226)
-        # can book, so its stand-down beside 130's whole-stack replacement is visible here.
+        # can book, so its stand-down beside 130's whole-stack replacement is visible here. Since
+        # the 2026-10-03 follow-up the web use stops 130 booking (145 and 220 book there instead),
+        # and exLegacyMobile carries their stand-down on the Business stacks.
         exLegacyWeb = @('exchangeRows','webOnly','legacyPop')
         exLegacyStaleDevice = @('exchangeRows','emailOnly','legacyPop','staleDevice')
         # 2026-10-03 (round 2): a MEMBER legacy-protocol mailbox that forwards externally -- the
         # grid's only forward sat on a guest shape, where 125 claims first -- so 135's forward-only
-        # card meets 130's replacement here and its zero-and-demote fork is visible.
+        # card meets 130's replacement here (since the follow-up it books the remainder).
         exLegacyForward = @('exchangeRows','emailOnly','legacyPop','b2bFwd')
+        # 2026-10-03, the follow-up: the human-use signals and their controls on a POP3-only
+        # account, and the dormant forward that reaches 135's dormant branch.
+        exLegacyMobile = @('exchangeRows','mobileOnly','legacyPop')
+        exLegacyWebOutlook = @('exchangeRows','webOnly','webOutlookOnly','legacyPop')
+        exLegacyCpcHours = @('exchangeRows','emailOnly','legacyPop','cpcHours')
+        exLegacyPbiViewer = @('exchangeRows','emailOnly','legacyPop','pbiViewer')
+        exLegacyPbiUnknown = @('exchangeRows','emailOnly','legacyPop','pbiUnknown')
+        exLegacyForwardDormant = @('exchangeRows','emailOnly','legacyPop','b2bFwd','dormant')
         exMeasuredWeb = @('exchangeRows','webOnly')
         exMeasuredQuiet = @('exchangeRows','otherActivity')
         exMeasuredArchiveQuiet = @('exchangeRows','otherActivity','archive')
