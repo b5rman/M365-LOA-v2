@@ -186,6 +186,16 @@
                 (@($priorResults['TEAMS_UNBUNDLING'] | Where-Object { $_.Savings -gt 0 } |
                     ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } }) -contains $stdSku)
             if ($teamsUnbundlingClaimed) { return $null }
+            # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up; found by the round-1
+            # review): 130 books this whole stack against one Exchange plan, so the Business Standard ->
+            # Business Basic delta beside it books euros that replacement already counts -- a POP3-only
+            # Business Standard account with Office-for-the-web use read 110.88 + 76.44 on a 152.88
+            # stack. Placed HERE with the 090 defer, for the same reason (cubic, round 2): the two
+            # Review-only cards above book nothing, so they double-count nothing, and the missing
+            # app-data one bears on 130's own route too -- that route also drops the Office apps.
+            # 195 carries the same predicate because this card's booked downgrade is what used to keep
+            # 195's figure on its comparison-only fork. Savings-aware.
+            if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
 
             $annSavings = [math]::Round($savings * 12, 2)
 

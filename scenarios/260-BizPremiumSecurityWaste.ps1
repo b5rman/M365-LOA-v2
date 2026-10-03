@@ -120,6 +120,12 @@
         # unpriced-dependency arms book 0, and there the Business Standard downgrade stands.
         if ($priorResults.ContainsKey('GUEST_REVIEW') -and
             (@($priorResults['GUEST_REVIEW'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
+        # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up; 288 measured seats on
+        # master 8d15ced): 130 books this whole stack against one Exchange plan, Business Premium
+        # and any co-held Defender or Purview Suite included, so the downgrade AND the add-on
+        # findings below would book euros that replacement already counts. A whole-scenario
+        # return, unlike the base-card-only gates further down. Savings-aware.
+        if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
 
         # HOLD AND ARCHIVE (2026-10-02, the opposite-Exchange-routes follow-up). Business
         # Premium includes Exchange Online Archiving and Business Standard does not: Microsoft's

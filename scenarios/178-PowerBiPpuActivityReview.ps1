@@ -73,6 +73,12 @@
         # A full-cost Tier-1 removal (030/040) already claims the whole AnnualCost, the PPU's
         # euros included -- see Test-FullCostRemovalClaimed's docstring.
         if (Test-FullCostRemovalClaimed $priorResults) { return $null }
+        # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up; found in round 1):
+        # 130 books this whole stack, the PPU included, against one Exchange plan, so a PPU
+        # reclaim or step-down beside it books euros that replacement already counts -- a PPU
+        # with no events on a complete log beside M365 E3 read 683.64 + 249.60 on a 725.64 stack.
+        # Savings-aware.
+        if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
         # Non-human accounts: 026-NonHumanAddon owns a user-interactive add-on on a shared /
         # room / equipment / phone-resource account, and its whole-cost reclaim is the right
         # answer there. An activity verdict is meaningless for an identity nobody signs into.

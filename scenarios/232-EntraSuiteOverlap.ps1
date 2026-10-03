@@ -73,6 +73,11 @@
             if (-not $priorResults.ContainsKey($claimTag232)) { continue }
             if (@($priorResults[$claimTag232] | Where-Object { $_.Savings -gt 0 }).Count -gt 0) { return $null }
         }
+        # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up; 36 measured seats):
+        # 130 books this whole stack against one Exchange plan, every Entra and Intune licence on
+        # it included, so all three checks below would book euros that replacement already
+        # counts. Savings-aware; same placement rule as the loop above.
+        if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 

@@ -80,6 +80,11 @@
         # A full-cost Tier-1 removal (030/040) already claims the whole AnnualCost, Pro's
         # euros included (review 2026-07 S5) -- see Test-FullCostRemovalClaimed's docstring.
         if (Test-FullCostRemovalClaimed $priorResults) { return $null }
+        # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up; found in round 1):
+        # 130 books this whole stack, the standalone Pro included, against one Exchange plan, so a
+        # Pro reclaim beside it books euros that replacement already counts -- no Power BI events
+        # on a complete log beside M365 E3 read 579.24 + 145.20 on a 621.24 stack. Savings-aware.
+        if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
 
         # Standalone Power BI Pro is the only licence this scenario right-sizes.
         $hasPbiPro = @($ctx.SkuList | Where-Object { $_ -eq 'POWER_BI_PRO' }).Count -gt 0

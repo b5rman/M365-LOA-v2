@@ -16,16 +16,20 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 80,040 seats
-# (145 shapes x 138 stacks x 2 families x 2 PstnData states) -- 2026-10-03 added a room on its own,
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 85,248 seats
+# (148 shapes x 144 stacks x 2 families x 2 PstnData states) -- 2026-10-03 added a room on its own,
 # oversized, with an unmeasured size and with an auto-expanding archive (four shapes), and the
 # licences whose bundle rows were checked against Microsoft's service plan list that day: the three
 # Teams Rooms licences beside a suite and beside the Exchange plans, Microsoft 365 Business
 # Premium Donation alone and beside the plans Business Premium carries, and Microsoft 365 Security
 # and Compliance for Firstline Workers on Microsoft 365 F3 and beside the security plans it carries
-# (eighteen stacks); 2026-10-03 also added the archive switched off on both Office 365 E3 and the
+# (eighteen stacks); 2026-10-03 (the opposite-Exchange-routes rounds 2-3) also added a member
+# legacy-protocol mailbox with an external forward and Microsoft 365 E3 beside four standalone
+# Defender add-ons; 2026-10-03 also added the archive switched off on both Office 365 E3 and the
 # archive add-on, and the mailbox on both Business Premium and a standalone Plan 2 (one shape
-# each); 2026-10-02 (later) added a suite's own
+# each); 2026-10-02 (the opposite-Exchange-routes round 1) added a POP3-only account using Office
+# on the web, one with a stale Intune device, four Business Standard / Business Basic stacks and
+# Microsoft 365 E3 beside a per-device Intune licence; 2026-10-02 (later) added a suite's own
 # Exchange or SharePoint plan and a standalone Plan 2's switched off (four shapes), Plan 1 switched
 # off on both Business Premium and the standalone (one shape) and Office 365 E3
 # beside a standalone Plan 1, Plan 2 and SharePoint Plan 1 and under Microsoft 365 E5 (four
@@ -255,6 +259,9 @@
         disP1Both        = @{ _DisabledPlans = @{ 'SPB' = @('EXCHANGE_S_STANDARD'); 'EXCHANGESTANDARD' = @('EXCHANGE_S_STANDARD') } }
         disArchiveBoth   = @{ _DisabledPlans = @{ 'ENTERPRISEPACK' = @('EXCHANGE_S_ENTERPRISE'); 'EXCHANGEARCHIVE_ADDON' = @('EXCHANGE_S_ARCHIVE_ADDON') } }
         disP2Both        = @{ _DisabledPlans = @{ 'SPB' = @('EXCHANGE_S_STANDARD'); 'EXCHANGEENTERPRISE' = @('EXCHANGE_S_ENTERPRISE') } }
+        # 2026-10-02: one enrolled Intune device that has not synced in 90+ days -- the evidence
+        # 226-IntuneDeviceStale needs to reclaim a per-device Intune licence.
+        staleDevice      = @{ ManagedDeviceCount = 1; ManagedDeviceStaleCount = 1; ManagedDeviceNeverSyncedCount = 0 }
     }
 
     # -- shapes: an ordered list of traits each (the worker sorts shape names for a stable seat
@@ -271,6 +278,15 @@
         exMeasuredLegacyArchiveBelow = @('exchangeRows','emailOnly','legacyPop','archiveMeasuredBelow')
         exMeasuredLegacyArchiveExact = @('exchangeRows','emailOnly','legacyPop','archiveMeasuredExact')
         exMeasuredLegacyArchiveAbove = @('exchangeRows','emailOnly','legacyPop','archiveMeasuredAbove')
+        # 2026-10-02: a POP3-only account that also uses Office on the web, and one with a stale
+        # Intune device -- the two legacy-protocol profiles on which a later card (145, 220; 226)
+        # can book, so its stand-down beside 130's whole-stack replacement is visible here.
+        exLegacyWeb = @('exchangeRows','webOnly','legacyPop')
+        exLegacyStaleDevice = @('exchangeRows','emailOnly','legacyPop','staleDevice')
+        # 2026-10-03 (round 2): a MEMBER legacy-protocol mailbox that forwards externally -- the
+        # grid's only forward sat on a guest shape, where 125 claims first -- so 135's forward-only
+        # card meets 130's replacement here and its zero-and-demote fork is visible.
+        exLegacyForward = @('exchangeRows','emailOnly','legacyPop','b2bFwd')
         exMeasuredWeb = @('exchangeRows','webOnly')
         exMeasuredQuiet = @('exchangeRows','otherActivity')
         exMeasuredArchiveQuiet = @('exchangeRows','otherActivity','archive')
@@ -642,7 +658,23 @@
         @('SPE_F1', 'M365_SECURITY_COMPLIANCE_FOR_FLW'),
         @('M365_F1', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'AAD_PREMIUM_P2'),
         @('SPE_F1', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'ATA'),
-        @('SPE_F1', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'ADALLOM_STANDALONE')
+        @('SPE_F1', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'ADALLOM_STANDALONE'),
+        # 2026-10-02, the opposite-Exchange-routes round 1: no stack held Business Standard, so
+        # the later cards that booked beside 130's whole-stack replacement on it -- the Business
+        # Standard -> Business Basic downgrade (on the exLegacyWeb shape), the consolidation into
+        # Business Premium, Business Basic plus Apps for business consolidated into Business
+        # Standard, and Visio beside a Business suite (exLegacyWeb again) -- were invisible here;
+        # and Microsoft 365 E3 beside a per-device Intune licence for the stale-device reclaim
+        # (the exLegacyStaleDevice shape).
+        @('O365_BUSINESS_PREMIUM'),
+        @('O365_BUSINESS_PREMIUM', 'AAD_PREMIUM', 'INTUNE_A'),
+        @('O365_BUSINESS_ESSENTIALS', 'O365_BUSINESS'),
+        @('O365_BUSINESS_PREMIUM', 'VISIOONLINE_PLAN1'),
+        @('SPE_E3', 'INTUNE_A_D'),
+        # 2026-10-03 (round 3): Microsoft 365 E3 beside four standalone Defender add-ons, the
+        # stack 140's Defender consolidation arm prices -- the grid's only atomic Defender stacks
+        # sat on Office 365 E3 or E5, where that arm never booked beside 130.
+        @('SPE_E3', 'MDATP_XPLAT', 'THREAT_INTELLIGENCE', 'ATA', 'ADALLOM_STANDALONE')
     )
 
     # -- the service plans each licence carries, for the _DisabledPlans traits (2026-10-01) --
@@ -685,6 +717,10 @@
         # Plan 2 and it stamps every priced licence on the seat, so every OTHER licence
         # there is claimed for removal. Moved out of the guard's downgrade half in the
         # round that made 230/200/232 stand down on it.
-        'NON_HUMAN_PREMIUM'
+        'NON_HUMAN_PREMIUM',
+        # 2026-10-02: 130-LegacyServiceAccount's whole-stack replacement, for the same reason --
+        # its figure is the whole stack less one Exchange Online plan -- in the round that made
+        # the later right-sizers stand down beside a booked one.
+        'LEGACY_SERVICE'
     )
 }

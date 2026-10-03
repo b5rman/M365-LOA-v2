@@ -42,6 +42,11 @@
         # this term -- it runs BEFORE 125 and PR #165 designed 125 to net it.
         if ($priorResults.ContainsKey('GUEST_REVIEW') -and
             (@($priorResults['GUEST_REVIEW'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
+        # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up; 90 APPS_ARBITRAGE and
+        # 72 E1_TO_BASIC measured seats): 130 books this whole stack against one Exchange plan, so
+        # an arbitrage of any licence inside it books euros that replacement already counts, on
+        # every leg alike. Savings-aware.
+        if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         $tenantFamily = if ($tenant.ContainsKey('TenantFamily')) { $tenant.TenantFamily } else { 'Enterprise' }

@@ -45,6 +45,13 @@
         # -not IsAccountEnabled, which is strictly stronger -- a guard that cannot fire is dead
         # code), and any DEVICE_ACCOUNT check (see the note above: that co-fire is designed).
         if (Test-AnyFullRemovalClaimed -PriorResults $priorResults) { return $null }
+        # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up; found in round 1):
+        # unlike the removals above, 130 is a Tier-2 card, so OutputWriter SUMS it with this one
+        # rather than replacing both with the larger figure. It books this whole stack, the
+        # device licence included, against one Exchange plan -- a stale device licence beside
+        # M365 E3 on a POP3-only account read 455.88 + 21.84, the 21.84 counted twice.
+        # Savings-aware.
+        if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
 
         # Scope: INTUNE_A_D only. User-based Intune (E3/F3/SPB/EMS) bundled licenses
         # are not separately reclaimable, so flagging them is not actionable.

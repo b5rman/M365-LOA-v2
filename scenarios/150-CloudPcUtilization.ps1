@@ -65,7 +65,14 @@
         # finding stands.
         $guestReviewClaimed150 = $priorResults.ContainsKey('GUEST_REVIEW') -and
             (@($priorResults['GUEST_REVIEW'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
-        $deferMoneyToRemoval = (Test-FullCostRemovalClaimed $priorResults) -or $noActUnreleased150 -or $guestReviewClaimed150
+        # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up; found in round 1):
+        # 130 books this whole stack, the Cloud PC included, against one Exchange plan, so a
+        # Cloud PC reclaim beside it books euros that replacement already counts -- an idle Cloud
+        # PC beside M365 E3 on a POP3-only account read 886.44 + 452.40 on a 928.44 stack. It
+        # joins this money flag only, like the GUEST_REVIEW term: the prerequisite and data-gap
+        # notices claim nothing. Savings-aware.
+        $legacyReplacementBooked150 = Test-LegacyServiceReplacementBooked $priorResults
+        $deferMoneyToRemoval = (Test-FullCostRemovalClaimed $priorResults) -or $noActUnreleased150 -or $guestReviewClaimed150 -or $legacyReplacementBooked150
         # BF-012 (2026-08-14): twin of 100-CopilotAdoption's own flag -- see its comment for
         # the full rationale. ONBOARDING_WATCH marks a 30-59-day-old account whose zero usage
         # is expected provisioning lag; without this, a new hire whose Cloud PC has simply not

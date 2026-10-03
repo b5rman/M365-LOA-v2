@@ -26,6 +26,14 @@
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
+        # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up; found in round 1):
+        # 130 books this whole stack against one Exchange plan, so a consolidation into Business
+        # Premium or Business Standard beside it books euros that replacement already counts --
+        # Business Basic beside Apps for business on a POP3-only account read 173.04 + 62.16 on a
+        # 215.04 stack. 145, whose booked downgrade puts this file's Business Premium figure on
+        # its comparison-only fork, now stands down beside a booked LEGACY_SERVICE too, which on
+        # its own released two of these cards on the probe. Savings-aware.
+        if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         $tenantFamily = if ($tenant.ContainsKey('TenantFamily')) { $tenant.TenantFamily } else { 'Enterprise' }
