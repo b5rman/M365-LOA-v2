@@ -445,7 +445,17 @@
                     # the add-on, which it already pays for. The license is named instead, with the
                     # switch that restores eligibility, and the purchase advice is dropped.
                     $offArchive010 = @(Get-SwitchedOffArchiveLicenses -Ctx $ctx -Tenant $tenant -SkuData $tenant.SkuData)
-                    if ($offArchive010.Count -gt 0 -and $null -ne $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('EXCHANGESTANDARD') -and -not $exoP1PlanDisabled010) {
+                    # 2026-10-03: the same for Exchange Online (Plan 2), the plan Litigation Hold
+                    # rides on. EffectiveSkuSet is built per licence, so Office 365 E3, Microsoft 365
+                    # E3/E5 or a standalone Plan 2 with that plan switched off lands here -- and was
+                    # told to upgrade to the licence it holds. It is named, with the switch.
+                    $offMailbox010 = @(Get-LicensesWithPlanSwitchedOff -Ctx $ctx -Tenant $tenant -Token 'EXCHANGEENTERPRISE' -SkuData $tenant.SkuData)
+                    if ($offMailbox010.Count -gt 0) {
+                        $offMbxOne010 = $offMailbox010.Count -eq 1
+                        $offMbxProvides010 = if ($offMbxOne010) { 'That plan provides' } else { 'Those plans provide' }
+                        $offMbxPlans010 = if ($offMbxOne010) { 'that plan' } else { 'those plans' }
+                        $rec.Text = "Account is disabled and on litigation hold. $(Get-SwitchedOffPlanClause -Skus $offMailbox010 -Token 'EXCHANGEENTERPRISE'). $offMbxProvides010 Litigation Hold, so Inactive Mailbox conversion is not available as the license is assigned. Option 1: switching $offMbxPlans010 back on restores eligibility, after which converting the mailbox to an Inactive Mailbox may be considered. Option 2: review with the records owner whether the hold is still required, and reclaim the license only once it is released. Annual savings once a reclaim path is established: $([char]0x20AC)$($userAnnualCost.ToString('N2'))."
+                    } elseif ($offArchive010.Count -gt 0 -and $null -ne $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('EXCHANGESTANDARD') -and -not $exoP1PlanDisabled010) {
                         $offPlans010 = if ($offArchive010.Count -eq 1) { 'that plan' } else { 'those plans' }
                         $rec.Text = "Account is disabled and on litigation hold. $(Get-SwitchedOffArchiveClause -Skus $offArchive010), so Inactive Mailbox conversion is not available as the license is assigned. Option 1: switching $offPlans010 back on restores eligibility, after which converting the mailbox to an Inactive Mailbox may be considered. Option 2: review with the records owner whether the hold is still required, and reclaim the license only once it is released. Annual savings once a reclaim path is established: $([char]0x20AC)$($userAnnualCost.ToString('N2'))."
                     }
@@ -696,9 +706,14 @@
                 )
                 $arcRowArc010 = @($arcRow010 | Where-Object { $_ -in $arcRowTokens010 })
                 # Held row + a real EffectiveSkuSet = measured; a canonical-only row, or a
-                # hand-built context with a null set, is not.
-                $arcRowMeasured010   = $arcHeldRow010 -and ($null -ne $ctx.EffectiveSkuSet)
-                $arcRowLicenses010   = $arcRowMeasured010 -and (@($arcRowArc010 | Where-Object { $ctx.EffectiveSkuSet.Contains($_) }).Count -gt 0)
+                # hand-built context with a null set, is not. 2026-10-03: THIS licence's own part
+                # of the set when the inventory says which licence has a plan off
+                # (Get-LoaLicenseEffectiveSet) -- the union would name it as licensing an archive
+                # it has switched off whenever a co-held licence has one live.
+                $arcSet010 = Get-LoaLicenseEffectiveSet -Ctx $ctx -Tenant $tenant -Sku $arcHeld010
+                if ($null -eq $arcSet010) { $arcSet010 = $ctx.EffectiveSkuSet }
+                $arcRowMeasured010   = $arcHeldRow010 -and ($null -ne $arcSet010)
+                $arcRowLicenses010   = $arcRowMeasured010 -and (@($arcRowArc010 | Where-Object { $arcSet010.Contains($_) }).Count -gt 0)
                 $arcRowUnmeasured010 = ($arcRowArc010.Count -gt 0) -and -not $arcRowMeasured010
                 $arcRawKnown010      = $arcPartnumbers010.ContainsKey($arcHeld010)
                 $arcRawLicenses010   = $arcRawKnown010 -and $arcMapPresent010 -and ($arcDisabled010 -notcontains $arcPartnumbers010[$arcHeld010])
@@ -718,6 +733,17 @@
             # in its own sentence instead of dropping silently out of the list arms (b) and (c) give.
             $arcOffArchive010 = @(Get-SwitchedOffArchiveLicenses -Ctx $ctx -Tenant $tenant -SkuData $tenant.SkuData)
             $arcSwitchedOff010 = if ($arcOffArchive010.Count -gt 0) { " $(Get-SwitchedOffArchiveClause -Skus $arcOffArchive010)." } else { '' }
+            # 2026-10-03: likewise a held licence whose archive rides on its Exchange Online (Plan 2)
+            # plan and that plan is switched off (Office 365 E3, Microsoft 365 E3/E5) -- with
+            # EffectiveSkuSet built per licence it no longer licenses the archive, and the card says
+            # why instead of dropping it silently from arms (b) and (c).
+            $arcOffMailbox010 = @(@(Get-LicensesWithPlanSwitchedOff -Ctx $ctx -Tenant $tenant -Token 'EXCHANGEENTERPRISE' -SkuData $tenant.SkuData) | Where-Object {
+                $_ -notin $arcOffArchive010 -and $arcSuiteMap010 -and $arcSuiteMap010.ContainsKey($_) -and @($arcSuiteMap010[$_]) -contains 'EXCHANGE_ARCHIVE'
+            })
+            if ($arcOffMailbox010.Count -gt 0) {
+                $arcOffMbxVerb010 = if ($arcOffMailbox010.Count -eq 1) { 'it does' } else { 'they do' }
+                $arcSwitchedOff010 += " $(Get-SwitchedOffPlanClause -Skus $arcOffMailbox010 -Token 'EXCHANGEENTERPRISE'), so $arcOffMbxVerb010 not license the archive as assigned."
+            }
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_SHARED_MAILBOX'
             $arcLead010 = "Account is disabled and converted to a shared mailbox ($mbDisplay) with an active in-place archive.$archiveRetentionFact010"

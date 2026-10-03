@@ -525,8 +525,13 @@
                 # $claimedSkus080 / $survivorPool080 are computed once at the top of this
                 # branch (cubic PR #190 P1 reuses them for the Cloud PC dependency check);
                 # the survivor rationale and PRECISION NOTE live there.
-                $rescueSurvivesMdo = Test-ComplianceTokenSurvives -SkuList $survivorPool080 -RemovedSku $userPremiumSku -Token 'ATP_ENTERPRISE' -SkuData $tenant.SkuData -DisabledPlans $disabledPlans080
-                $rescueSurvivesCa  = Test-ComplianceTokenSurvives -SkuList $survivorPool080 -RemovedSku $userPremiumSku -Token 'AAD_PREMIUM'   -SkuData $tenant.SkuData -DisabledPlans $disabledPlans080
+                # 2026-10-03: per licence where the inventory says which licence has a plan off --
+                # EffectiveSkuSet is built per licence, so the suite's own plan switched off beside
+                # a live copy elsewhere leaves the token in conjunct (A); that copy survives here
+                # unless a prior card claims its licence.
+                $licenseOff080 = Get-LoaUserLicenseOffEntry -Ctx $ctx -Tenant $tenant
+                $rescueSurvivesMdo = Test-ComplianceTokenSurvives -SkuList $survivorPool080 -RemovedSku $userPremiumSku -Token 'ATP_ENTERPRISE' -SkuData $tenant.SkuData -DisabledPlans $disabledPlans080 -LicenseOffTokens $licenseOff080
+                $rescueSurvivesCa  = Test-ComplianceTokenSurvives -SkuList $survivorPool080 -RemovedSku $userPremiumSku -Token 'AAD_PREMIUM'   -SkuData $tenant.SkuData -DisabledPlans $disabledPlans080 -LicenseOffTokens $licenseOff080
                 $rescueBundlesMdo = [bool]($rescueSrcBundlesMdo -and -not $rescueSurvivesMdo)
                 $rescueCaInScope  = [bool]($ctx.CaPolicies -and $ctx.CaPolicies -ne '' -and $rescueSrcBundlesCa -and -not $rescueSurvivesCa)
                 $rescueMdoInScope = [bool]($rescueBundlesMdo -and ($ctx.MdoCoverageNonBuiltIn -or -not $mdoChecked080))
@@ -1024,7 +1029,10 @@
                                    $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
         $stdClaimedSkus080 = Get-PriorClaimedSkus -PriorResults $priorResults
         $stdSurvivorPool080 = @($ctx.SkuList | Where-Object { $_ -notin $stdClaimedSkus080 })
-        $stdSurvivesMdo080 = Test-ComplianceTokenSurvives -SkuList $stdSurvivorPool080 -RemovedSku $userPremiumSku -Token 'ATP_ENTERPRISE' -SkuData $tenant.SkuData -DisabledPlans $stdDisabledPlans080
+        # 2026-10-03: per licence where the inventory says which licence has a plan off, as the
+        # rescue branch reads it.
+        $stdLicenseOff080 = Get-LoaUserLicenseOffEntry -Ctx $ctx -Tenant $tenant
+        $stdSurvivesMdo080 = Test-ComplianceTokenSurvives -SkuList $stdSurvivorPool080 -RemovedSku $userPremiumSku -Token 'ATP_ENTERPRISE' -SkuData $tenant.SkuData -DisabledPlans $stdDisabledPlans080 -LicenseOffTokens $stdLicenseOff080
         # Both legs now read the same three variables so they cannot disagree with each other:
         #   $addX = $inXScope -and $srcBundlesX -and -not $survivesX
         $mdoInScope = [bool]($mdoScopedStd080 -and -not $stdSurvivesMdo080)

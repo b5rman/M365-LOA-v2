@@ -17,7 +17,8 @@
     SuiteIncludes expansion, Merge-UserCapabilities -- from the grid's Base and traits. A trait's
     switched-off service plans go through the swept tree's own SkuInventory helpers into the
     seat's UserDisabledPlansMap entry, its UserLicenseOffTokensMap entry (on a tree that has the
-    per-licence helper) and the EffectiveSkuSet filter, as the audit builds them.
+    per-licence helper) and EffectiveSkuSet (the tree's Get-LoaEffectiveSkuSet where it has one),
+    as the audit builds them; on such a seat the two entitlement flags follow the set.
 
     Alongside the seats the run records what the comparator needs to attribute a change: the
     scenario catalogue with the tags each file can emit (top-level Tag plus every rec-level .Tag
@@ -111,6 +112,12 @@ if ($null -ne $skuInventoryModule) {
 }
 $licenseOffMapResolver = 'none'
 if ($treeHasLicenseOffHelper) { $licenseOffMapResolver = 'tree' }
+# EffectiveSkuSet likewise (2026-10-03): the tree's Get-LoaEffectiveSkuSet when it has one, so a
+# change to how the set is built is measured; a tree from before it gets the inline flat filter
+# its Build-UserContext ran. The run records which (grid.effectiveSetResolver).
+$treeHasEffectiveSetHelper = $null -ne (Get-Command -Name 'Get-LoaEffectiveSkuSet' -CommandType Function -ErrorAction SilentlyContinue)
+$effectiveSetResolver = 'worker-copy'
+if ($treeHasEffectiveSetHelper) { $effectiveSetResolver = 'tree' }
 $gridServicePlans = @{}
 if ($grid.ContainsKey('ServicePlans')) { $gridServicePlans = $grid.ServicePlans }
 $gridPlanNames = [System.Collections.Generic.List[string]]::new()
@@ -294,20 +301,40 @@ function New-SweepContext {
         $disabledPlans = Get-SweepSeatDisabledPlans -Seat $seatAssignment
         $licenseOffTokens = Get-SweepSeatLicenseOffTokens -Seat $seatAssignment
     }
-    $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $si = $skuData.SuiteIncludes
-    # The disabled-plan filter is UserContext.psm1's (Build-UserContext, "Effective
-    # entitlements"): a held SKU's own name always enters, a suiteIncludes token only while the
-    # user's disabled set does not carry it.
-    foreach ($sku in $Skus) {
-        [void]$ctx.EffectiveSkuSet.Add($sku)
-        if ($si.ContainsKey($sku)) {
-            foreach ($inc in $si[$sku]) {
-                if ($null -eq $disabledPlans -or -not $disabledPlans.Contains($inc)) { [void]$ctx.EffectiveSkuSet.Add($inc) }
+    if ($treeHasEffectiveSetHelper) {
+        # The tree's own build (Helpers.psm1 Get-LoaEffectiveSkuSet, the function Build-UserContext
+        # calls): per licence when the seat has a per-licence entry -- the audit hands over the
+        # entry only for a user with a plan off -- else the flat filter.
+        $seatLicenseOff = $null
+        if ($null -ne $licenseOffTokens -and $licenseOffTokens.Count -gt 0) { $seatLicenseOff = $licenseOffTokens }
+        $ctx.EffectiveSkuSet = Get-LoaEffectiveSkuSet -SkuList $Skus -SuiteIncludes $si -DisabledPlans $disabledPlans -LicenseOffTokens $seatLicenseOff
+    } else {
+        # A tree from before the helper filtered inline (UserContext.psm1, "Effective
+        # entitlements"): a held SKU's own name always enters, a suiteIncludes token only while
+        # the user's flat disabled set does not carry it.
+        $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($sku in $Skus) {
+            [void]$ctx.EffectiveSkuSet.Add($sku)
+            if ($si.ContainsKey($sku)) {
+                foreach ($inc in $si[$sku]) {
+                    if ($null -eq $disabledPlans -or -not $disabledPlans.Contains($inc)) { [void]$ctx.EffectiveSkuSet.Add($inc) }
+                }
             }
         }
     }
     foreach ($tok in $drop) { [void]$ctx.EffectiveSkuSet.Remove($tok) }
+    # 2026-10-03: on a seat with a plan switched off, the two entitlement flags Build-UserContext
+    # reads off EffectiveSkuSet (UserContext.psm1, "Entitlement flags") follow the set the tree
+    # built, ANDed with the shape's own value so a trait that sets one false keeps it false. Without
+    # it a switched-off mailbox or Teams plan could never reach the cards gated on the flags (090,
+    # 210, 256, 280): the Base states them true for every seat. Elsewhere the Base's values stand.
+    if ($null -ne $seatAssignment) {
+        $exToken = @(@('EXCHANGESTANDARD', 'EXCHANGEENTERPRISE', 'EXCHANGEDESKLESS', 'EXCHANGE_S_DESKLESS') | Where-Object { $ctx.EffectiveSkuSet.Contains($_) }).Count -gt 0
+        $grantsMailbox = @($Skus | Where-Object { Test-SkuGrantsMailbox -Sku $_ -SkuData $skuData }).Count -gt 0
+        $ctx.HasExchangeEntitlement = [bool]($ctx.HasExchangeEntitlement -and $exToken -and $grantsMailbox)
+        $ctx.HasTeamsEntitlement = [bool]($ctx.HasTeamsEntitlement -and $ctx.EffectiveSkuSet.Contains('TEAMS1'))
+    }
     # Capabilities come from the held SKUs' profiles, disabled plans or not -- exactly as the
     # audit builds them (UserContext.psm1: Merge-UserCapabilities -SkuList; disabled plans are
     # applied to EffectiveSkuSet only). A scenario that must see a disabled plan reads
@@ -411,6 +438,7 @@ $run = [ordered]@{
         disabledPlanSeats = $disabledPlanSeats
         licenseOffMapResolver = $licenseOffMapResolver
         licenseOffMapSeats = $licenseOffMapSeats
+        effectiveSetResolver = $effectiveSetResolver
     }
     scenarios = $scenarioInfo.ToArray()
     files = $files

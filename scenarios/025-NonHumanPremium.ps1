@@ -405,8 +405,13 @@
         $survivorPool025 = @($ctx.SkuList | Where-Object {
             $_ -notin $claimedSkus025 -and $_ -notin $matchedPremium -and (Get-SkuMonthlyPrice $_) -le 0
         })
-        $survivesMdo025 = Test-ComplianceTokenSurvives -SkuList $survivorPool025 -RemovedSku '' -Token 'ATP_ENTERPRISE' -SkuData $tenant.SkuData -DisabledPlans $disabledPlans025
-        $survivesCa025  = Test-ComplianceTokenSurvives -SkuList $survivorPool025 -RemovedSku '' -Token 'AAD_PREMIUM'    -SkuData $tenant.SkuData -DisabledPlans $disabledPlans025
+        # 2026-10-03: per licence where the inventory says which licence has a plan off. The
+        # source read above is EffectiveSkuSet, built per licence, so a plan switched off on a
+        # replaced licence and live on a survivor leaves the token there; read flat, that survivor
+        # would supply nothing and the switch would be charged a replacement it never needs.
+        $licenseOff025 = Get-LoaUserLicenseOffEntry -Ctx $ctx -Tenant $tenant
+        $survivesMdo025 = Test-ComplianceTokenSurvives -SkuList $survivorPool025 -RemovedSku '' -Token 'ATP_ENTERPRISE' -SkuData $tenant.SkuData -DisabledPlans $disabledPlans025 -LicenseOffTokens $licenseOff025
+        $survivesCa025  = Test-ComplianceTokenSurvives -SkuList $survivorPool025 -RemovedSku '' -Token 'AAD_PREMIUM'    -SkuData $tenant.SkuData -DisabledPlans $disabledPlans025 -LicenseOffTokens $licenseOff025
         $addMdo025 = $inMdoScope025 -and $srcBundlesMdo025 -and -not $survivesMdo025
         $addCa025  = $inCaScope025  -and $srcBundlesCa025  -and -not $survivesCa025
         # THE PRECAUTIONS, one per leg, because each rests on a flag that reads FALSE FOR

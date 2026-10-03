@@ -4176,6 +4176,15 @@ function Test-ComplianceTokenSurvives {
         to a particular licence, and the conservative reading -- no survivor, keep the
         netting -- is the one that cannot invent a saving.
 
+        -LicenseOffTokens (2026-10-03) takes the user's UserLicenseOffTokensMap entry instead
+        (Get-LoaUserLicenseOffEntry: part number -> that licence's own switched-off plans), and
+        then the flat set is not read: a remaining licence supplies the token unless ITS OWN plan
+        is off. A caller that reads conjunct (A) from ctx.EffectiveSkuSet passes it -- since
+        that set is built per licence, a plan switched off on the source suite and live on
+        another licence leaves the token in the set, and the flat reading here would then find
+        no survivor and net a replacement the downgrade never takes away. A licence an earlier
+        card claims is still the caller's to leave out of -SkuList.
+
         Only ONE occurrence of $RemovedSku is dropped: a user can hold two seats of the same
         partnumber and the second genuinely survives the first's removal.
     .OUTPUTS
@@ -4189,7 +4198,8 @@ function Test-ComplianceTokenSurvives {
         [AllowEmptyString()] [AllowNull()] [string]$RemovedSku,
         [AllowEmptyString()] [AllowNull()] [string]$Token,
         $SkuData,
-        [AllowNull()] $DisabledPlans
+        [AllowNull()] $DisabledPlans,
+        [AllowNull()] $LicenseOffTokens
     )
     if ([string]::IsNullOrWhiteSpace($Token)) { return $false }
     if ($null -eq $SkuList -or $SkuList.Count -eq 0) { return $false }
@@ -4197,8 +4207,9 @@ function Test-ComplianceTokenSurvives {
     # Filled by foreach rather than the IEnumerable constructor: that overload throws on a
     # null collection, and this parameter must fail OPEN to "nothing disabled" (the absent
     # map is the normal case for every fixture and for a tenant with no disabled plans).
+    $perLicence = $LicenseOffTokens -is [System.Collections.IDictionary]
     $disabledSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    if ($null -ne $DisabledPlans) { foreach ($p in $DisabledPlans) { if ($p) { [void]$disabledSet.Add([string]$p) } } }
+    if (-not $perLicence -and $null -ne $DisabledPlans) { foreach ($p in $DisabledPlans) { if ($p) { [void]$disabledSet.Add([string]$p) } } }
 
     # A higher tier of the same capability satisfies the P1 token (cubic PR #188 P2): Entra
     # ID P2 supersets P1 (110's own Risk-CA rule; Test-SkuBundlesCpcPrereq already counts
@@ -4230,10 +4241,16 @@ function Test-ComplianceTokenSurvives {
 
     foreach ($s in $remaining) {
         if ([string]::IsNullOrWhiteSpace($s)) { continue }
+        # Per licence: the satisfiers this licence has not switched off itself.
+        $ownSatisfiers = $satisfiers
+        if ($perLicence -and $LicenseOffTokens.Contains($s)) {
+            $ownOff = @($LicenseOffTokens[$s])
+            $ownSatisfiers = @($satisfiers | Where-Object { $ownOff -notcontains $_ })
+        }
 
         # -- partnumber-level read: the standalone licence for the plan itself, or for a
         #    higher tier of the same capability --
-        if ($satisfiers -contains $s) { return $true }
+        if ($ownSatisfiers -contains $s) { return $true }
 
         # -- bundle read: held spelling first, canonical only when the held one is absent --
         if ($null -eq $suiteIncludes) { continue }
@@ -4246,7 +4263,7 @@ function Test-ComplianceTokenSurvives {
         }
         # An entry-less SKU contributes nothing -- the fail-closed default above stands.
         if ($null -eq $entry) { continue }
-        foreach ($sat in $satisfiers) {
+        foreach ($sat in $ownSatisfiers) {
             if ($entry -contains $sat) { return $true }
         }
     }
@@ -5109,6 +5126,64 @@ function Get-SwitchedOffArchiveClause {
     return "The held $list have their archive plans switched off for this account"
 }
 
+function Get-LicensesWithPlanSwitchedOff {
+    <#
+    .SYNOPSIS
+        The held licences that carry -Token (on their own catalogue row, or as their part number)
+        but have it switched off for this user, in SkuList order; empty when none is, or when
+        the inventory cannot say which licence has a plan off.
+    .DESCRIPTION
+        2026-10-03, beside the per-licence EffectiveSkuSet. Office 365 E3 or Microsoft 365 E3/E5
+        with its Exchange Online (Plan 2) plan switched off no longer reads as holding a mailbox
+        plan, a hold or an archive; a card that would otherwise advise buying or upgrading to
+        that capability names the held licence and the plan to switch back on instead (PR #323's
+        Get-SwitchedOffArchiveLicenses does the same for the archive). Read from the user's
+        UserLicenseOffTokensMap entry, so carried tokens count (a suite's archive is off with its
+        Exchange plan); FAILS CLOSED to empty without an entry, which leaves every caller on the
+        wording it had. Returns the part numbers unrolled, so a caller wraps the call in @(...).
+    #>
+    param(
+        [Parameter(Mandatory)] $Ctx,
+        [Parameter(Mandatory)] $Tenant,
+        [AllowNull()][AllowEmptyString()][string]$Token,
+        $SkuData
+    )
+    if ([string]::IsNullOrWhiteSpace($Token)) { return }
+    $entry = Get-LoaUserLicenseOffEntry -Ctx $Ctx -Tenant $Tenant
+    if ($null -eq $entry) { return }
+    $catalogue = if ($null -ne $SkuData) { $SkuData }
+                 elseif ($Tenant -is [System.Collections.IDictionary] -and $Tenant.Contains('SkuData')) { $Tenant['SkuData'] }
+                 elseif ($Tenant.PSObject.Properties['SkuData']) { $Tenant.SkuData }
+                 else { $script:SkuData }
+    $rows = $null
+    if ($catalogue -is [System.Collections.IDictionary] -and $catalogue.Contains('SuiteIncludes')) { $rows = $catalogue['SuiteIncludes'] }
+    $skus = if ($Ctx -is [System.Collections.IDictionary] -and $Ctx.Contains('SkuList')) { @($Ctx['SkuList']) }
+            elseif ($Ctx.PSObject.Properties['SkuList']) { @($Ctx.SkuList) } else { @() }
+    $found = [System.Collections.Generic.List[string]]::new()
+    foreach ($sku in $skus) {
+        if ([string]::IsNullOrWhiteSpace([string]$sku)) { continue }
+        $clean = (("$sku" -replace '[\u200B\uFEFF]', '').Trim())
+        $carries = ($clean -eq $Token) -or ($null -ne $rows -and $rows.Contains($clean) -and @($rows[$clean]) -contains $Token)
+        if (-not $carries -or -not $entry.Contains($clean)) { continue }
+        if (@($entry[$clean]) -contains $Token -and -not $found.Contains($clean)) { $found.Add($clean) }
+    }
+    return [string[]]$found.ToArray()
+}
+
+function Get-SwitchedOffPlanClause {
+    # Get-SwitchedOffArchiveClause's twin for a named plan: "The held <licence> has its <plan> plan
+    # switched off for this account" -- no closing period, so a caller can continue the sentence --
+    # or the plural for two or more. The plan's name is Resolve-LoaPlanTokenName's (Exchange
+    # Online (Plan 2) for EXCHANGEENTERPRISE), licence names the catalogue's. Empty for none.
+    param([AllowNull()][AllowEmptyCollection()][string[]]$Skus, [string]$Token)
+    $names = @(@($Skus) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { Resolve-SkuFriendlyName $_ })
+    if ($names.Count -eq 0) { return '' }
+    $plan = Resolve-LoaPlanTokenName $Token
+    if ($names.Count -eq 1) { return "The held $($names[0]) has its $plan plan switched off for this account" }
+    $list = ($names[0..($names.Count - 2)] -join ', ') + ' and ' + $names[-1]
+    return "The held $list have their $plan plans switched off for this account"
+}
+
 function Get-LoaCarriedRowTokens {
     # Row tokens a licence carries only THROUGH another of its plans, each mapped to the token of
     # the plan that carries it (2026-10-02). Office 365 E3, Microsoft 365 E3/E5 and the education
@@ -5124,6 +5199,135 @@ function Get-LoaCarriedRowTokens {
         'EXCHANGE_ARCHIVE'   = 'EXCHANGEENTERPRISE'
         'SHAREPOINTSTANDARD' = 'SHAREPOINTENTERPRISE'
     }
+}
+
+function Get-LoaEffectiveSkuSet {
+    <#
+    .SYNOPSIS
+        A user's live entitlements: every held part number, plus each held licence's catalogue
+        row minus what is switched off ON THAT LICENCE.
+    .DESCRIPTION
+        2026-10-03. Build-UserContext's EffectiveSkuSet, and the seat sweep's, so the two cannot
+        drift. The set is a UNION over the held licences; a row is read from the HELD spelling's
+        own suiteIncludes entry (a rowless spelling contributes its part number alone).
+
+        -LicenseOffTokens is the user's UserLicenseOffTokensMap entry (SkuInventory.psm1, PR #326:
+        part number -> that licence's switched-off plan names and tokens, plus the row tokens it
+        carries only through one of them -- Get-LoaCarriedRowTokens). Given it, a row loses only
+        what its OWN licence has off. That is the fix: Office 365 E3, Microsoft 365 E3/E5 and A3/A5
+        list Exchange Online (Plan 1) coverage and the archive beside Plan 2 but carry both
+        through their one Exchange plan, so with that plan off the flat reading below kept
+        EXCHANGESTANDARD and EXCHANGE_ARCHIVE in the set; and a plan off on one licence no longer
+        hides another licence's live copy of the same capability.
+
+        Without it (no map in the inventory, or no entry for this user), -DisabledPlans -- the
+        flat UserDisabledPlansMap entry, which cannot say which licence has a plan off -- takes a
+        token out of EVERY held row, as before. The two maps are built from the same assignments,
+        so a user with a plan off has both; the fallback serves an inventory from before the map
+        and hand-built fixtures. Never fails: a null list or catalogue yields the part numbers
+        alone, or an empty set.
+    .OUTPUTS
+        System.Collections.Generic.HashSet[string], case-insensitive.
+    #>
+    param(
+        [AllowNull()][AllowEmptyCollection()][string[]]$SkuList,
+        [AllowNull()]$SuiteIncludes,
+        [AllowNull()]$DisabledPlans,
+        [AllowNull()]$LicenseOffTokens
+    )
+    $set = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $perLicence = $LicenseOffTokens -is [System.Collections.IDictionary]
+    # Filled by foreach: the IEnumerable constructor throws on a null collection.
+    $flatOff = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    if (-not $perLicence -and $null -ne $DisabledPlans) { foreach ($p in $DisabledPlans) { if ($p) { [void]$flatOff.Add([string]$p) } } }
+    $rows = if ($SuiteIncludes -is [System.Collections.IDictionary]) { $SuiteIncludes } else { $null }
+    foreach ($sku in @($SkuList)) {
+        if ([string]::IsNullOrWhiteSpace($sku)) { continue }
+        [void]$set.Add($sku)
+        if ($null -eq $rows -or -not $rows.Contains($sku)) { continue }
+        $off = $flatOff
+        if ($perLicence) {
+            $off = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            if ($LicenseOffTokens.Contains($sku)) { foreach ($p in @($LicenseOffTokens[$sku])) { if ($p) { [void]$off.Add([string]$p) } } }
+        }
+        foreach ($inc in @($rows[$sku])) {
+            if ($inc -and -not $off.Contains([string]$inc)) { [void]$set.Add([string]$inc) }
+        }
+    }
+    # Unary comma: an empty HashSet returned bare reaches the caller as $null.
+    return , $set
+}
+
+function Get-LoaUserLicenseOffEntry {
+    # The user's UserLicenseOffTokensMap entry (SkuInventory.psm1: part number -> that licence's own
+    # switched-off plans), or $null when there is none -- no map, an inventory from before it, or a
+    # user with nothing switched off. A caller then keeps its flat reading, which with nothing off
+    # is the same answer. 2026-10-03.
+    param(
+        [Parameter(Mandatory)] $Ctx,
+        [Parameter(Mandatory)] $Tenant
+    )
+    $map = if ($Tenant -is [System.Collections.IDictionary] -and $Tenant.Contains('UserLicenseOffTokensMap')) {
+        $Tenant['UserLicenseOffTokensMap']
+    } elseif ($Tenant.PSObject.Properties['UserLicenseOffTokensMap']) {
+        $Tenant.UserLicenseOffTokensMap
+    } else { $null }
+    if (-not ($map -is [System.Collections.IDictionary])) { return $null }
+    $upn = if ($Ctx -is [System.Collections.IDictionary] -and $Ctx.Contains('UPN')) {
+        "$($Ctx['UPN'])".Trim()
+    } elseif ($Ctx.PSObject.Properties['UPN']) { "$($Ctx.UPN)".Trim() } else { '' }
+    if (-not $upn -or -not $map.Contains($upn)) { return $null }
+    $entry = $map[$upn]
+    if (-not ($entry -is [System.Collections.IDictionary])) { return $null }
+    # Unary comma: the dictionary must reach the caller as one object.
+    return , $entry
+}
+
+function Get-LoaLicenseEffectiveSet {
+    <#
+    .SYNOPSIS
+        What ONE held licence contributes to the user's EffectiveSkuSet: its part number plus its
+        own catalogue row minus what is switched off on it. $null when the inventory cannot say
+        which licence has a plan off for this user.
+    .DESCRIPTION
+        2026-10-03, beside Get-LoaEffectiveSkuSet. EffectiveSkuSet is a union over the held
+        licences, so it answers "does the user have X live", never "does THIS licence give X":
+        with X switched off on one licence and live on another, the union still has X. A reader
+        that credits or names one licence -- 125's supplier census, 010's list of the licences
+        that license an archive -- reads this set instead. A downgrade's compliance netting does
+        not: it asks what the user loses, which the union answers together with the per-licence
+        survivor test (Test-ComplianceTokenSurvives -LicenseOffTokens) -- the live copy on another
+        licence survives unless an earlier card claims that licence.
+
+        Built per licence from the user's UserLicenseOffTokensMap entry (SkuInventory.psm1), with
+        the row read from the HELD spelling as Get-LoaEffectiveSkuSet reads it (a rowless spelling
+        gives its part number alone). Returns $null when there is no entry for the user (no map,
+        an inventory from before it, or a user with nothing switched off): the caller then keeps
+        the reading it always had, which with nothing off is the same answer, and without the map
+        is the flat filter's.
+    .OUTPUTS
+        System.Collections.Generic.HashSet[string] (case-insensitive), or $null.
+    #>
+    param(
+        [Parameter(Mandatory)] $Ctx,
+        [Parameter(Mandatory)] $Tenant,
+        [AllowNull()][AllowEmptyString()][string]$Sku,
+        $SkuData
+    )
+    if ([string]::IsNullOrWhiteSpace($Sku)) { return $null }
+    $entry = Get-LoaUserLicenseOffEntry -Ctx $Ctx -Tenant $Tenant
+    if ($null -eq $entry) { return $null }
+    $catalogue = if ($null -ne $SkuData) { $SkuData }
+                 elseif ($Tenant -is [System.Collections.IDictionary] -and $Tenant.Contains('SkuData')) { $Tenant['SkuData'] }
+                 elseif ($Tenant.PSObject.Properties['SkuData']) { $Tenant.SkuData }
+                 else { $script:SkuData }
+    $rows = $null
+    if ($catalogue -is [System.Collections.IDictionary] -and $catalogue.Contains('SuiteIncludes')) { $rows = $catalogue['SuiteIncludes'] }
+    $part = $Sku.Trim()
+    $own = @{}
+    if ($entry.Contains($part)) { $own[$part] = $entry[$part] }
+    # Unary comma: the HashSet must reach the caller as one object.
+    return , (Get-LoaEffectiveSkuSet -SkuList @($part) -SuiteIncludes $rows -LicenseOffTokens $own)
 }
 
 function Resolve-LoaPlanTokenName {
@@ -6757,7 +6961,12 @@ Export-ModuleMember -Function @(
     'Get-SwitchedOffArchiveLicenses',
     'Test-LicenseArchivePlanOff',
     'Get-SwitchedOffArchiveClause',
+    'Get-LicensesWithPlanSwitchedOff',
+    'Get-SwitchedOffPlanClause',
     'Get-LoaCarriedRowTokens',
+    'Get-LoaEffectiveSkuSet',
+    'Get-LoaUserLicenseOffEntry',
+    'Get-LoaLicenseEffectiveSet',
     'Resolve-LoaPlanTokenName',
     'Test-SkuInCatalogue',
     'Test-SkuGrantsPowerBiPro',
