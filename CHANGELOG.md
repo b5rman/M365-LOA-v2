@@ -24,13 +24,13 @@ Pester test count the change was gated on. The current release is summarised in
   IMAP or SMTP access has to be retired first -- and the row shows the whole route once; the
   replacement's card names that step. Wherever the legacy-protocol finding appears, including where
   it books nothing, the forwarding finding now says the conversion needs that access retired and
-  stays at review. Measured across 74,592 synthetic seats before release:
+  stays at review. Measured across 75,600 synthetic seats before release:
   2,176 seats change, 1,154 book less (-205,112.16) and 924 book more (+39,706.56), every one a
   legacy-protocol account, and no row books above its licence cost. On 16 of those seats, which
   hold Exchange Online (Plan 1), the Kiosk downgrade still books beside the forwarding finding's
   remainder on the same plan, so the cards add up to more than the licence while the row stays at
   its cost -- the pairing the Kiosk downgrade already has with the forwarding finding on a
-  forward-only Plan 1 mailbox without legacy protocols. Gated on __SUITE__ tests across 52 files
+  forward-only Plan 1 mailbox without legacy protocols. Gated on 8,461 tests across 52 files
   (0 failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the symbolic-link
   probe this host cannot grant) on PowerShell 7.6.4.
 

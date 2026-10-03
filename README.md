@@ -500,7 +500,7 @@ Current: **v0.9.229** -- latest change below; the full history (234 entries) is 
   mail externally now books the rest of the licence at review -- a Mail Contact frees the Exchange
   plan the replacement keeps as well -- so the row shows the whole route once; wherever the
   legacy-protocol finding appears, the forwarding finding says the conversion needs that access
-  retired and stays at review. Gated on __SUITE__
+  retired and stays at review. Gated on 8,461
   tests across 52 files (0 failed, 2 skipped) on PowerShell 7.6.4.
 
 - On an account used only through POP3, IMAP or SMTP, the findings for licences the legacy-protocol
