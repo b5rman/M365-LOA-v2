@@ -354,6 +354,32 @@ Describe 'Frontline compliance archive -- the cards that read the archive token 
         $script:fc010SharedOff[0].Text | Should -Not -Match 'it holds licenses that archive'
         $script:fc010Shared[0].Savings | Should -Be 0
     }
+    It '010: the cheaper archive option is compared against the mailbox license it replaces as well as the add-on, and names both' -ForEach @(
+        @{ Base = 'SPE_F1'; AddOn = 'SPE_F5_COMP' }
+        @{ Base = 'SPE_F1'; AddOn = 'M365_SECURITY_COMPLIANCE_FOR_FLW' }
+        @{ Base = 'SPE_F1'; AddOn = 'EXCHANGEARCHIVE_ADDON' }
+    ) {
+        # The options are mailbox plans carrying the archive, so they replace the F3 mailbox too.
+        # Figures come from the price list, so a price change moves both sides of the assertion.
+        $p = { param($s) [decimal](Get-SkuMonthlyPrice $s) }
+        $cheapest = [math]::Min((& $p 'EXCHANGEENTERPRISE'), (& $p 'EXCHANGESTANDARD') + (& $p 'EXCHANGEARCHIVE_ADDON'))
+        $delta = (& $p $Base) + (& $p $AddOn) - $cheapest
+        $delta | Should -BeGreaterOrEqual ([decimal]1.00) -Because 'non-vacuity: the option clears the floor once the mailbox license is counted'
+        $r = Get-FcRec (Invoke-FcSeat -Skus @($Base, $AddOn) -Traits $script:fcDisabledSharedArchive) 'DISABLED_SHARED_MAILBOX'
+        $r.Count | Should -Be 1
+        $r[0].Text | Should -Match ([regex]::Escape("which would cost about $([char]0x20AC)$($delta.ToString('N2'))/mo less than the $(Resolve-SkuFriendlyName $Base) and $(Resolve-SkuFriendlyName $AddOn) it holds."))
+        $r[0].Savings | Should -Be 0
+    }
+
+    It '010 CONTROL: where a held mailbox plan already licenses the archive, the comparison stays on the licensing set -- the F3 beside it is not added' {
+        $p = { param($s) [decimal](Get-SkuMonthlyPrice $s) }
+        $cheapest = [math]::Min((& $p 'EXCHANGEENTERPRISE'), (& $p 'EXCHANGESTANDARD') + (& $p 'EXCHANGEARCHIVE_ADDON'))
+        $delta = (& $p 'EXCHANGESTANDARD') + (& $p 'SPE_F5_COMP') - $cheapest
+        $r = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP') -Traits $script:fcDisabledSharedArchive) 'DISABLED_SHARED_MAILBOX'
+        $r.Count | Should -Be 1
+        $r[0].Text | Should -Match ([regex]::Escape("which would cost about $([char]0x20AC)$($delta.ToString('N2'))/mo less than the licenses it holds."))
+    }
+
     It '010: Exchange Online (Plan 1) beside F5 Compliance supports Inactive Mailbox conversion, at High' {
         $script:fc010HoldNoF5.Count | Should -Be 1
         $script:fc010HoldNoF5[0].Confidence | Should -Be 'Review' -Because 'CONTROL: Plan 1 alone does not support the conversion'
