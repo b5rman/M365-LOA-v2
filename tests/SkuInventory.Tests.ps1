@@ -2052,3 +2052,137 @@ Describe 'Disabled service plans -- the plan-name map and the per-user set (2026
         }
     }
 }
+
+Describe 'Disabled service plans -- per held licence (2026-10-02)' {
+    # Get-LoaUserLicenseOffTokenMap says WHICH licence has what switched off, which the flat set
+    # cannot: 070 reads it so a suite's own switched-off plan stops making a live standalone
+    # redundant. Module-private: per-It InModuleScope. Plans are named as Microsoft lists them
+    # (Learn, "Product names and service plan identifiers for licensing"); ServicePlanId is the name.
+    It 'lists, per licence, the switched-off plans and the tokens its row carries only through them' {
+        InModuleScope SkuInventory -Parameters @{ Root = (Resolve-Path "$PSScriptRoot\..").Path } {
+            param($Root)
+            $suites = (Initialize-SkuData -ScriptRoot $Root).SuiteIncludes
+            $carried = @{
+                'ENTERPRISEPACK'        = @('EXCHANGE_S_ENTERPRISE', 'SHAREPOINTENTERPRISE')
+                'SPE_E3'                = @('EXCHANGE_S_ENTERPRISE', 'SHAREPOINTENTERPRISE')
+                'SPB'                   = @('EXCHANGE_S_STANDARD', 'EXCHANGE_S_ARCHIVE_ADDON', 'SHAREPOINTSTANDARD')
+                'EXCHANGEARCHIVE_ADDON' = @('EXCHANGE_S_ARCHIVE_ADDON')
+                'EXCHANGESTANDARD'      = @('EXCHANGE_S_STANDARD')
+                'EXCHANGEENTERPRISE'    = @('EXCHANGE_S_ENTERPRISE')
+                'EMS'                   = @('AAD_PREMIUM')
+            }
+            $plans = @{}; $parts = @{}; $names = [System.Collections.Generic.List[string]]::new()
+            foreach ($lic in $carried.Keys) {
+                $plans[$lic] = @(foreach ($n in $carried[$lic]) { [PSCustomObject]@{ ServicePlanId = $n; ServicePlanName = $n } })
+                $parts[$lic] = $lic
+                foreach ($n in $carried[$lic]) { $names.Add($n) }
+            }
+            $map = Get-LoaPlanNameToStringIdMap -ServicePlanNames $names.ToArray() -SuiteIncludes $suites
+            $cases = @(
+                @{ Name = 'Office 365 E3''s Exchange plan off beside a live Plan 1'; Held = @{ ENTERPRISEPACK = @('EXCHANGE_S_ENTERPRISE'); EXCHANGESTANDARD = @() }
+                   Expect = @{ ENTERPRISEPACK = 'EXCHANGE_ARCHIVE;EXCHANGE_S_ENTERPRISE;EXCHANGEENTERPRISE;EXCHANGESTANDARD' } }
+                @{ Name = 'Microsoft 365 E3''s Exchange plan off';                  Held = @{ SPE_E3 = @('EXCHANGE_S_ENTERPRISE') }
+                   Expect = @{ SPE_E3 = 'EXCHANGE_ARCHIVE;EXCHANGE_S_ENTERPRISE;EXCHANGEENTERPRISE;EXCHANGESTANDARD' } }
+                @{ Name = 'Office 365 E3''s SharePoint plan off';                   Held = @{ ENTERPRISEPACK = @('SHAREPOINTENTERPRISE') }
+                   Expect = @{ ENTERPRISEPACK = 'SHAREPOINTENTERPRISE;SHAREPOINTSTANDARD' } }
+                @{ Name = 'a standalone Plan 1 off beside a live Office 365 E3';   Held = @{ ENTERPRISEPACK = @(); EXCHANGESTANDARD = @('EXCHANGE_S_STANDARD') }
+                   Expect = @{ EXCHANGESTANDARD = 'EXCHANGE_S_STANDARD;EXCHANGESTANDARD' } }
+                @{ Name = 'a standalone Plan 2 off: its archive goes with its mailbox plan'; Held = @{ EXCHANGEENTERPRISE = @('EXCHANGE_S_ENTERPRISE') }
+                   Expect = @{ EXCHANGEENTERPRISE = 'EXCHANGE_ARCHIVE;EXCHANGE_S_ENTERPRISE;EXCHANGEENTERPRISE' } }
+                @{ Name = 'Business Premium''s archive off beside a live add-on';  Held = @{ SPB = @('EXCHANGE_S_ARCHIVE_ADDON'); EXCHANGEARCHIVE_ADDON = @() }
+                   Expect = @{ SPB = 'EXCHANGE_ARCHIVE;EXCHANGE_S_ARCHIVE_ADDON' } }
+                @{ Name = 'the add-on off beside a live Business Premium';         Held = @{ SPB = @(); EXCHANGEARCHIVE_ADDON = @('EXCHANGE_S_ARCHIVE_ADDON') }
+                   Expect = @{ EXCHANGEARCHIVE_ADDON = 'EXCHANGE_ARCHIVE;EXCHANGE_S_ARCHIVE_ADDON' } }
+                # Business Premium's archive is a plan of its own: its mailbox plan off leaves it on.
+                @{ Name = 'Business Premium''s Exchange plan off';                 Held = @{ SPB = @('EXCHANGE_S_STANDARD') }
+                   Expect = @{ SPB = 'EXCHANGE_S_STANDARD;EXCHANGESTANDARD' } }
+                @{ Name = 'a plan named like a token is its own token';            Held = @{ EMS = @('AAD_PREMIUM') }
+                   Expect = @{ EMS = 'AAD_PREMIUM' } }
+                @{ Name = 'nothing switched off';                                  Held = @{ ENTERPRISEPACK = @(); EXCHANGESTANDARD = @() }
+                   Expect = @{} }
+            )
+            foreach ($c in $cases) {
+                $assigned = @(foreach ($lic in $c.Held.Keys) { @{ skuId = $lic; disabledPlans = @($c.Held[$lic]) } })
+                $byLicense = Get-LoaUserLicenseOffTokenMap -AssignedLicenses $assigned -SkuIdToServicePlans $plans -PlanNameToStringId $map -SkuIdToPartNumber $parts -SuiteIncludes $suites
+                (@($byLicense.Keys) | Sort-Object) -join ';' | Should -BeExactly ((@($c.Expect.Keys) | Sort-Object) -join ';') -Because "$($c.Name): only the licence with the plan off has an entry"
+                foreach ($lic in $c.Expect.Keys) {
+                    ($byLicense[$lic] -is [System.Collections.Generic.HashSet[string]]) | Should -BeTrue -Because $c.Name
+                    ((@($byLicense[$lic]) | Sort-Object) -join ';') | Should -BeExactly $c.Expect[$lic] -Because $c.Name
+                }
+            }
+        }
+    }
+    It 'keeps a carried token provided while a live plan of the same licence maps to it' {
+        # A catalogue the test controls: the same row with and without an archive plan of its own.
+        InModuleScope SkuInventory {
+            $suites = @{ BIG = @('EXCHANGESTANDARD', 'EXCHANGEENTERPRISE', 'EXCHANGE_ARCHIVE'); BIGARCH = @('EXCHANGESTANDARD', 'EXCHANGEENTERPRISE', 'EXCHANGE_ARCHIVE') }
+            $plans = @{
+                BIG     = @([PSCustomObject]@{ ServicePlanId = 'EXCHANGE_S_ENTERPRISE'; ServicePlanName = 'EXCHANGE_S_ENTERPRISE' })
+                BIGARCH = @([PSCustomObject]@{ ServicePlanId = 'EXCHANGE_S_ENTERPRISE'; ServicePlanName = 'EXCHANGE_S_ENTERPRISE' }, [PSCustomObject]@{ ServicePlanId = 'EXCHANGE_S_ARCHIVE_ADDON'; ServicePlanName = 'EXCHANGE_S_ARCHIVE_ADDON' })
+            }
+            $parts = @{ BIG = 'BIG'; BIGARCH = 'BIGARCH' }
+            $map = Get-LoaPlanNameToStringIdMap -ServicePlanNames @('EXCHANGE_S_ENTERPRISE', 'EXCHANGE_S_ARCHIVE_ADDON') -SuiteIncludes $suites
+            $big = Get-LoaUserLicenseOffTokenMap -AssignedLicenses @(@{ skuId = 'BIG'; disabledPlans = @('EXCHANGE_S_ENTERPRISE') }) -SkuIdToServicePlans $plans -PlanNameToStringId $map -SkuIdToPartNumber $parts -SuiteIncludes $suites
+            ((@($big['BIG']) | Sort-Object) -join ';') | Should -BeExactly 'EXCHANGE_ARCHIVE;EXCHANGE_S_ENTERPRISE;EXCHANGEENTERPRISE;EXCHANGESTANDARD' -Because 'CONTROL: without a plan of its own the archive rides on the mailbox plan'
+            $own = Get-LoaUserLicenseOffTokenMap -AssignedLicenses @(@{ skuId = 'BIGARCH'; disabledPlans = @('EXCHANGE_S_ENTERPRISE') }) -SkuIdToServicePlans $plans -PlanNameToStringId $map -SkuIdToPartNumber $parts -SuiteIncludes $suites
+            ((@($own['BIGARCH']) | Sort-Object) -join ';') | Should -BeExactly 'EXCHANGE_S_ENTERPRISE;EXCHANGEENTERPRISE;EXCHANGESTANDARD' -Because 'the licence''s own archive plan is still on'
+            $both = Get-LoaUserLicenseOffTokenMap -AssignedLicenses @(@{ skuId = 'BIGARCH'; disabledPlans = @('EXCHANGE_S_ENTERPRISE', 'EXCHANGE_S_ARCHIVE_ADDON') }) -SkuIdToServicePlans $plans -PlanNameToStringId $map -SkuIdToPartNumber $parts -SuiteIncludes $suites
+            ((@($both['BIGARCH']) | Sort-Object) -join ';') | Should -BeExactly 'EXCHANGE_ARCHIVE;EXCHANGE_S_ARCHIVE_ADDON;EXCHANGE_S_ENTERPRISE;EXCHANGEENTERPRISE;EXCHANGESTANDARD'
+        }
+    }
+    It 'keeps a token provided while another live plan of the same licence maps to it' {
+        InModuleScope SkuInventory {
+            $plans = @{ 'sku-x' = @([PSCustomObject]@{ ServicePlanId = 'g-a'; ServicePlanName = 'PLAN_A' }, [PSCustomObject]@{ ServicePlanId = 'g-b'; ServicePlanName = 'PLAN_B' }) }
+            $byLicense = Get-LoaUserLicenseOffTokenMap -AssignedLicenses @(@{ skuId = 'sku-x'; disabledPlans = @('g-a') }) -SkuIdToServicePlans $plans -PlanNameToStringId @{ PLAN_A = 'TOK'; PLAN_B = 'TOK' } -SkuIdToPartNumber @{ 'sku-x' = 'SKU_X' } -SuiteIncludes @{}
+            ((@($byLicense['SKU_X']) | Sort-Object) -join ';') | Should -BeExactly 'PLAN_A'
+            $bothOff = Get-LoaUserLicenseOffTokenMap -AssignedLicenses @(@{ skuId = 'sku-x'; disabledPlans = @('g-a', 'g-b') }) -SkuIdToServicePlans $plans -PlanNameToStringId @{ PLAN_A = 'TOK'; PLAN_B = 'TOK' } -SkuIdToPartNumber @{ 'sku-x' = 'SKU_X' } -SuiteIncludes @{}
+            ((@($bothOff['SKU_X']) | Sort-Object) -join ';') | Should -BeExactly 'PLAN_A;PLAN_B;TOK' -Because 'CONTROL: with both plans off the token is off'
+        }
+    }
+    It 'returns an empty map, never $null, when nothing is off or the licence is not one subscribedSkus lists' {
+        InModuleScope SkuInventory {
+            $plans = @{ 'sku-ex' = @([PSCustomObject]@{ ServicePlanId = 'g-arch'; ServicePlanName = 'EXCHANGE_S_ARCHIVE' }) }
+            $cases = @(
+                , @(@{ skuId = 'sku-ex'; disabledPlans = @() })
+                , @(@{ skuId = 'sku-unknown'; disabledPlans = @('g-arch') })
+                , @(@{ skuId = $null; disabledPlans = @('g-arch') })
+            )
+            foreach ($assigned in $cases) {
+                $byLicense = Get-LoaUserLicenseOffTokenMap -AssignedLicenses $assigned -SkuIdToServicePlans $plans -PlanNameToStringId @{ 'EXCHANGE_S_ARCHIVE' = 'EXCHANGE_ARCHIVE' } -SkuIdToPartNumber @{ 'sku-ex' = 'SKU_EX' } -SuiteIncludes @{}
+                ($byLicense -is [hashtable]) | Should -BeTrue
+                $byLicense.Count | Should -Be 0
+            }
+        }
+    }
+    It 'is what Get-TenantSkuInventory builds the per-licence map with, and what it returns and the audit hands the scenarios' {
+        $errs = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "$PSScriptRoot\..\modules\SkuInventory.psm1").Path, [ref]$null, [ref]$errs)
+        @($errs).Count | Should -Be 0
+        $inv = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-TenantSkuInventory' }, $true))
+        $inv.Count | Should -Be 1
+        $assigns = @($inv[0].FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.Left.VariablePath.UserPath -eq 'licenseOffTokens' }, $true))
+        $assigns.Count | Should -Be 1
+        $cmd = @($assigns[0].Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true))
+        $cmd.Count | Should -Be 1
+        $cmd[0].GetCommandName() | Should -Be 'Get-LoaUserLicenseOffTokenMap'
+        $bound = @{}
+        $els = @($cmd[0].CommandElements)
+        for ($i = 1; $i -lt $els.Count - 1; $i++) {
+            if ($els[$i] -is [System.Management.Automation.Language.CommandParameterAst] -and $els[$i + 1] -is [System.Management.Automation.Language.VariableExpressionAst]) { $bound[$els[$i].ParameterName] = $els[$i + 1].VariablePath.UserPath }
+        }
+        $bound['AssignedLicenses'] | Should -Be 'assigned'
+        $bound['SkuIdToServicePlans'] | Should -Be 'skuIdToServicePlans'
+        $bound['PlanNameToStringId'] | Should -Be 'planNameToStringId'
+        $bound['SkuIdToPartNumber'] | Should -Be 'skuIdToPartNumber'
+        $bound['SuiteIncludes'] | Should -Be 'suiteIncludes'
+        # Stored per user, and returned under the key the audit copies into the tenant context.
+        $stores = @($inv[0].FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$userLicenseOffTokensMap[$upnKey]' -and $n.Right.Extent.Text -eq '$licenseOffTokens' }, $true))
+        $stores.Count | Should -Be 1
+        $ret = @($inv[0].FindAll({ param($n) $n -is [System.Management.Automation.Language.HashtableAst] -and @($n.KeyValuePairs | Where-Object { $_.Item1.Extent.Text -eq 'UserLicenseOffTokensMap' }).Count -eq 1 }, $true))
+        $ret.Count | Should -Be 1
+        $pair = @($ret[0].KeyValuePairs | Where-Object { $_.Item1.Extent.Text -eq 'UserLicenseOffTokensMap' })[0]
+        $pair.Item2.Extent.Text | Should -Be '$userLicenseOffTokensMap'
+        $main = Get-Content -Raw (Resolve-Path "$PSScriptRoot\..\M365-LOA-v08.ps1").Path
+        $main | Should -Match '(?m)^\s*UserLicenseOffTokensMap\s*=\s*\$SkuInventoryData\.UserLicenseOffTokensMap\s*$'
+    }
+}

@@ -39,9 +39,10 @@ BeforeAll {
     }
 
     # The audit's per-user set for a seat: one assignment per held license, the named plans
-    # switched off on it, resolved by the inventory's own two helpers.
+    # switched off on it, resolved by the inventory's own two helpers -- and, since 2026-10-02, the
+    # same plans per held licence (070 reads that map).
     function script:Get-SoDisabledSet {
-        param([string[]]$Skus, [hashtable]$Off)
+        param([string[]]$Skus, [hashtable]$Off, [switch]$PerLicense)
         $plans = @{}; $parts = @{}; $names = [System.Collections.Generic.List[string]]::new()
         foreach ($s in $Skus) {
             $plans[$s] = @(foreach ($n in @($script:soCarried[$s])) { if ($n) { [PSCustomObject]@{ ServicePlanId = $n; ServicePlanName = $n } } })
@@ -50,6 +51,9 @@ BeforeAll {
         }
         $map = & $script:soSku { param($N, $S) Get-LoaPlanNameToStringIdMap -ServicePlanNames $N -SuiteIncludes $S } $names.ToArray() $script:soSkuData.SuiteIncludes
         $assigned = @(foreach ($s in $Skus) { @{ skuId = $s; disabledPlans = @(if ($Off.ContainsKey($s)) { $Off[$s] }) } })
+        if ($PerLicense) {
+            return (& $script:soSku { param($A, $P, $M, $I, $S) Get-LoaUserLicenseOffTokenMap -AssignedLicenses $A -SkuIdToServicePlans $P -PlanNameToStringId $M -SkuIdToPartNumber $I -SuiteIncludes $S } $assigned $plans $map $parts $script:soSkuData.SuiteIncludes)
+        }
         $set = & $script:soSku { param($A, $P, $M, $I, $S) Get-LoaUserDisabledPlanSet -AssignedLicenses $A -SkuIdToServicePlans $P -PlanNameToStringId $M -SkuIdToPartNumber $I -SuiteIncludes $S } $assigned $plans $map $parts $script:soSkuData.SuiteIncludes
         return , $set
     }
@@ -57,6 +61,7 @@ BeforeAll {
     function script:Invoke-SoSeat {
         param([string[]]$Skus, [hashtable]$Off = @{}, [hashtable]$Traits = @{})
         $set = Get-SoDisabledSet -Skus $Skus -Off $Off
+        $byLicense = Get-SoDisabledSet -Skus $Skus -Off $Off -PerLicense
         $ctx = [UserContext]::new()
         $base = @{
             UPN = $script:soUpn; IsLicensed = $true; IsAccountEnabled = $true; SignInDataLoaded = $true
@@ -90,8 +95,9 @@ BeforeAll {
             ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
             UserDisabledPlansMap = $map; ExoConnected = $true; CaDataLoaded = $true; ManagedDevicesLoaded = $true
             ComplianceData = @{}; E1ToBasicEligible = $true; E3ToBpEligible = $true; AppsEntToBizEligible = $true
-            BusinessFamilyConsumed = 0; Lookups = @{ Activations = @{} }
+            BusinessFamilyConsumed = 0; Lookups = @{ Activations = @{} }; UserLicenseOffTokensMap = @{}
         }
+        if ($byLicense.Count -gt 0) { $tenant.UserLicenseOffTokensMap[$script:soUpn] = $byLicense }
         $recs = @(Invoke-Scenarios -Scenarios $script:soScenarios -Context $ctx -TenantContext $tenant)
         return @{ Recs = $recs; Set = $set }
     }
@@ -297,8 +303,11 @@ Describe 'Archive switched off -- only the archive is attributed per licence (re
     # by the rule (a licence still providing it live keeps the token out); for a mailbox plan it
     # cannot be: a suite's own Exchange plan off beside a live standalone reads exactly like the
     # standalone's off beside the suite, and withholding the token made 070 flag the live
-    # standalone -- the mailbox's only plan -- for removal at High. Those tokens enter as before,
-    # which keeps #320's ruling: the suite's own Exchange plan switched off, the standalone stays.
+    # standalone -- the mailbox's only plan -- for removal at High. Those tokens enter as before.
+    # Since 2026-10-02 (later) 070 reads the per-licence map, which CAN say which licence has it
+    # off: the standalone's own plan off beside the suite is put forward at High, and the suite's
+    # own plan off beside a live standalone puts the standalone forward at Review, with the suite's
+    # plan to switch back on first (owner decision; #320 stood down there).
     BeforeAll {
         $script:soAttrBpOwnOff = Get-SoRec (Invoke-SoSeat -Skus @('SPB', 'EXCHANGESTANDARD') -Off @{ SPB = @('EXCHANGE_S_STANDARD') } -Traits $script:soActive) 'DUPLICATE'
         $script:soAttrBpOn = Get-SoRec (Invoke-SoSeat -Skus @('SPB', 'EXCHANGESTANDARD') -Traits $script:soActive) 'DUPLICATE'
@@ -306,26 +315,43 @@ Describe 'Archive switched off -- only the archive is attributed per licence (re
         $script:soAttrE3On = Get-SoRec (Invoke-SoSeat -Skus @('ENTERPRISEPACK', 'EXCHANGEENTERPRISE') -Traits $script:soActive) 'DUPLICATE'
         $script:soAttrP1Off = Get-SoRec (Invoke-SoSeat -Skus @('SPB', 'EXCHANGESTANDARD') -Off @{ EXCHANGESTANDARD = @('EXCHANGE_S_STANDARD') } -Traits $script:soActive) 'DUPLICATE'
         $script:soAttrP2Off = Get-SoRec (Invoke-SoSeat -Skus @('ENTERPRISEPACK', 'EXCHANGEENTERPRISE') -Off @{ EXCHANGEENTERPRISE = @('EXCHANGE_S_ENTERPRISE') } -Traits $script:soActive) 'DUPLICATE'
+        $script:soAttrP1OffSet = Get-SoDisabledSet -Skus @('SPB', 'EXCHANGESTANDARD') -Off @{ EXCHANGESTANDARD = @('EXCHANGE_S_STANDARD') }
+        $script:soAttrP2OffSet = Get-SoDisabledSet -Skus @('ENTERPRISEPACK', 'EXCHANGEENTERPRISE') -Off @{ EXCHANGEENTERPRISE = @('EXCHANGE_S_ENTERPRISE') }
         $serverStack = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON', 'EXCHANGEARCHIVE')
         $addonOff = @{ EXCHANGEARCHIVE_ADDON = @('EXCHANGE_S_ARCHIVE_ADDON') }
         $script:soAttrServerHoldOff = Get-SoRec (Invoke-SoSeat -Skus $serverStack -Off $addonOff -Traits $script:soDisabledHold) 'INACTIVE_HOLD'
         $script:soAttrServerHoldOn = Get-SoRec (Invoke-SoSeat -Skus $serverStack -Traits $script:soDisabledHold) 'INACTIVE_HOLD'
         $script:soAttrServerMbxOff = Get-SoRec (Invoke-SoSeat -Skus $serverStack -Off $addonOff -Traits (Join-SoTraits $script:soExchangeWeb @{ MailboxSizeMB = 95000 })) 'MAILBOX_STORAGE'
     }
-    It 'Business Premium''s own Exchange plan switched off beside a live standalone Plan 1: the standalone is not put forward' {
+    It 'Business Premium''s own Exchange plan switched off beside a live standalone Plan 1: the standalone is put forward at Review, the suite''s plan to be switched back on first' {
         $script:soAttrBpOn.Count | Should -Be 1 -Because 'CONTROL: with every plan on, the standalone Plan 1 is the duplicate'
-        $script:soAttrBpOwnOff.Count | Should -Be 0 -Because 'the standalone is the mailbox''s only live Exchange plan'
+        $script:soAttrBpOn[0].Confidence | Should -Be 'High'
+        $script:soAttrBpOwnOff.Count | Should -Be 1
+        $script:soAttrBpOwnOff[0].Confidence | Should -Be 'Review' -Because 'the standalone is the mailbox''s only live Exchange plan until the suite''s is back on'
+        $script:soAttrBpOwnOff[0].Savings | Should -Be $script:soAttrBpOn[0].Savings
+        $script:soAttrBpOwnOff[0].Text | Should -Match 'Switch that plan back on before removing Exchange Online \(Plan 1\), which provides the service until then\.'
     }
-    It 'Office 365 E3''s own Exchange plan switched off beside a live Plan 2: the standalone is not put forward' {
+    It 'Office 365 E3''s own Exchange plan switched off beside a live Plan 2: the standalone is put forward at Review, the suite''s plan to be switched back on first' {
         $script:soAttrE3On.Count | Should -Be 1 -Because 'CONTROL: with every plan on, the standalone Plan 2 is the duplicate'
-        $script:soAttrE3OwnOff.Count | Should -Be 0 -Because 'the standalone is the mailbox''s only live Exchange plan'
+        $script:soAttrE3On[0].Confidence | Should -Be 'High'
+        $script:soAttrE3OwnOff.Count | Should -Be 1
+        $script:soAttrE3OwnOff[0].Confidence | Should -Be 'Review' -Because 'the standalone is the mailbox''s only live Exchange plan until the suite''s is back on'
+        $script:soAttrE3OwnOff[0].Savings | Should -Be $script:soAttrE3On[0].Savings
+        $script:soAttrE3OwnOff[0].Text | Should -Match 'Exchange Online \(Plan 2\) \(included in Office 365 E3, whose Exchange Online \(Plan 2\) plan is switched off for this user\)'
     }
-    It 'the standalone''s own plan switched off beside the suite reads the same way round -- the set cannot say which licence has it off' {
+    It 'the standalone''s own plan switched off beside the suite enters the flat set the same way round, and 070 reads the per-licence map instead' {
         # Here the suite's row WOULD provide the token, so only the archive-only scope keeps it in
-        # the set; withheld, 070 would put the standalone forward and could not tell this seat
-        # from the two above.
-        $script:soAttrP1Off.Count | Should -Be 0 -Because 'a standalone Plan 1 switched off beside Business Premium'
-        $script:soAttrP2Off.Count | Should -Be 0 -Because 'a standalone Plan 2 switched off beside Office 365 E3'
+        # the flat set (which cannot tell this seat from the two above). 070 reads which licence
+        # has it off (2026-10-02): the standalone provides nothing, the suite provides it live.
+        $script:soAttrP1OffSet | Should -Contain 'EXCHANGESTANDARD' -Because 'the flat set: a standalone Plan 1 switched off beside Business Premium'
+        $script:soAttrP2OffSet | Should -Contain 'EXCHANGEENTERPRISE' -Because 'the flat set: a standalone Plan 2 switched off beside Office 365 E3'
+        $script:soAttrP1Off.Count | Should -Be 1 -Because 'a standalone Plan 1 switched off beside Business Premium is redundant'
+        $script:soAttrP1Off[0].Confidence | Should -Be 'High'
+        $script:soAttrP1Off[0].Text | Should -Match 'Exchange Online \(Plan 1\) \(included in Microsoft 365 Business Premium\)'
+        # Office 365 E3's row carries Plan 2 itself, live here: Pass 1's direct match.
+        $script:soAttrP2Off.Count | Should -Be 1 -Because 'a standalone Plan 2 switched off beside Office 365 E3 is redundant'
+        $script:soAttrP2Off[0].Confidence | Should -Be 'High'
+        $script:soAttrP2Off[0].Text | Should -Match 'Exchange Online \(Plan 2\) \(included in Office 365 E3\)'
     }
     It 'the Exchange Server archive does not keep a switched-off archiving add-on on: 010 says switch it back on, at Review' {
         $script:soAttrServerHoldOn.Count | Should -Be 1
