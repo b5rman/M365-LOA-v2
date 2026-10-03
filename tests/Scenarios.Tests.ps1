@@ -60777,7 +60777,7 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
     }
 
     # Owner ruling 2026-10-03 (second step): 135's own activity gates read the same three uses as
-    # 130 -- through Helpers' Get-HumanAppUsePhrases -- so a forward-only mailbox whose owner works in
+    # 130 -- through Helpers' Get-HumanAppUseEvidence -- so a forward-only mailbox whose owner works in
     # Office on the web, on a Cloud PC or in Power BI is not converted to a Mail Contact: the card books
     # nothing at Review and names the use. Outlook-client seats (no legacy protocol) are the ruling's
     # own population; the POP3 twins show both cards standing aside while the fitting card books.

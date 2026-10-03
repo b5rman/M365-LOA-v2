@@ -502,8 +502,8 @@ Current: **v0.9.229** -- latest change below; the full history (234 entries) is 
   legacy-protocol finding appears, the forwarding finding says the conversion needs that access
   retired and stays at review. The forwarding finding reads the same three uses itself, so a
   forward-only mailbox whose owner works on the web, on a Cloud PC or in Power BI is no longer put
-  forward for a Mail Contact conversion of its whole licence. Gated on 8,461
-  tests across 52 files (0 failed, 2 skipped) on PowerShell 7.6.4.
+  forward for a Mail Contact conversion of its whole licence. Gated on 8,580
+  tests across 55 files (0 failed, 2 skipped) on PowerShell 7.6.4.
 
 - A held Microsoft 365 F5 Compliance, F5 Security + Compliance or Security and Compliance for
   Firstline Workers add-on now counts as the archive an Exchange Online (Plan 1) mailbox keeps --

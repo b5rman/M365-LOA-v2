@@ -171,10 +171,10 @@
             # reporting-period wording). The kind list is built from what actually fired so the
             # lead-in never announces evidence the parenthetical does not contain.
             # Owner ruling 2026-10-03: Office on the web, Cloud PC hours and Power BI views (Helpers'
-            # Get-HumanAppUsePhrases, the builder 130 reads) are a person at work too -- a Mail
+            # Get-HumanAppUseEvidence, the builder 130 reads) are a person at work too -- a Mail
             # Contact would remove them with the account. They come from their own reports' windows,
             # so the lead-in drops its reporting-period claim when one of them is named.
-            $appUse135 = @(Get-HumanAppUsePhrases -Ctx $ctx -Tenant $tenant)
+            $appUse135 = @(Get-HumanAppUseEvidence -Ctx $ctx -Tenant $tenant)
             foreach ($au135 in $appUse135) { [void]$dormantEvidenceParts135.Add($au135) }
             $evidenceKinds135 = [System.Collections.Generic.List[string]]::new()
             if ($humanTeams135)   { [void]$evidenceKinds135.Add('Teams participation') }
@@ -258,8 +258,8 @@
             if ($ctx.ODTotal -gt 0)      { [void]$workloadParts.Add("$(Get-LoaCountPhrase -Count $ctx.ODTotal -Singular 'OneDrive action')") }
             if ($ctx.SPTotal -gt 0)      { [void]$workloadParts.Add("$(Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'SharePoint action')") }
             # Owner ruling 2026-10-03: Office on the web, Cloud PC hours and Power BI views (Helpers'
-            # Get-HumanAppUsePhrases, the builder 130 reads) are active work beyond email too.
-            foreach ($appUseLow135 in @(Get-HumanAppUsePhrases -Ctx $ctx -Tenant $tenant)) { [void]$workloadParts.Add($appUseLow135) }
+            # Get-HumanAppUseEvidence, the builder 130 reads) are active work beyond email too.
+            foreach ($appUseLow135 in @(Get-HumanAppUseEvidence -Ctx $ctx -Tenant $tenant)) { [void]$workloadParts.Add($appUseLow135) }
             $hasOtherWorkloadActivity = $workloadParts.Count -gt 0
 
             $branchSavings = $reclaimSavings

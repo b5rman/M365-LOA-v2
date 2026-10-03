@@ -282,8 +282,8 @@
         # a person produces join the list -- Office apps on the web (Outlook aside), Cloud PC
         # connected hours and Power BI report views or authoring -- so a POP3/IMAP reader who also
         # works in a browser, on a Cloud PC or in Power BI is not advised down to a bare mailbox.
-        # Helpers' Get-HumanAppUsePhrases decides and words them; 135 reads the same builder.
-        foreach ($lsaAppUse in @(Get-HumanAppUsePhrases -Ctx $ctx -Tenant $tenant)) { [void]$lsaOtherWork.Add($lsaAppUse) }
+        # Helpers' Get-HumanAppUseEvidence decides and words them; 135 reads the same builder.
+        foreach ($lsaAppUse in @(Get-HumanAppUseEvidence -Ctx $ctx -Tenant $tenant)) { [void]$lsaOtherWork.Add($lsaAppUse) }
         $lsaActivityContradicts = ($lsaOtherWork.Count -gt 0)
         # DO THE TWO CARDS DESCRIBE THE SAME MOVE? Everything this scenario says or subtracts about
         # 120 hangs off this one question, so it is asked once. 120 always proposes Plan 2 -> Plan 1.

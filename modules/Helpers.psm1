@@ -1485,7 +1485,7 @@ function Get-HumanPbiSignalPhrase {
     return "$(Get-LoaCountPhrase -Count $count -Singular 'Power BI report view' -Plural 'Power BI report views') $window"
 }
 
-function Get-HumanAppUsePhrases {
+function Get-HumanAppUseEvidence {
     <#
     .SYNOPSIS
         The evidence phrases for three uses only a person produces beyond email -- Office apps on
@@ -6764,7 +6764,7 @@ Export-ModuleMember -Function @(
     'Test-HasHumanTeamsSignal',
     'Test-HasHumanPbiSignal',
     'Get-HumanPbiSignalPhrase',
-    'Get-HumanAppUsePhrases',
+    'Get-HumanAppUseEvidence',
     'Get-AutomationOverrideNote',
     'Test-IdentityOnlyLicenseStack',
     'Get-CopilotActiveApps',
