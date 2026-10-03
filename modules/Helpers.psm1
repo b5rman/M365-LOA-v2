@@ -4469,8 +4469,9 @@ function Test-SkuGrantsMailbox {
              the token is exactly what lies.
           2. Otherwise the token evidence the previous reads used: the partnumber is itself
              an Exchange plan (the real EXCHANGEDESKLESS / EXCHANGESTANDARD / ... SKUs), or
-             its own suiteIncludes entry carries an EXCHANGE* service plan. Most SKUs have no
-             capability profile at all -- only ~38 of ~70 do -- so this is the normal path.
+             its own suiteIncludes entry carries an EXCHANGE* service plan other than the
+             archive (below). Most SKUs have no capability profile at all -- only ~38 of ~70
+             do -- so this is the normal path.
 
         'CalendarOnly' AND 'None' are both determined NEGATIVES. 'None' matters: OFFICESUBSCRIPTION
         and O365_BUSINESS are Apps-only SKUs carrying it, and reading "any non-empty tier" as
@@ -4497,6 +4498,19 @@ function Test-SkuGrantsMailbox {
         evidence leg reads empty for an on-premises mailbox). The mailbox-class card
         consumers (170/210/280 via HasExchangeEntitlement) already exclude EOA-only
         holders through the four-token AND-shape, so the $true costs nothing there.
+
+        AN ARCHIVE PLAN IS NOT A MAILBOX (2026-10-03). EXCHANGE_ARCHIVE in a bundle row says
+        the licence carries Exchange Online Archiving -- an archive for a mailbox some other
+        licence provides -- so the row leg skips it. Microsoft 365 F5 Compliance, F5 Security +
+        Compliance and Security and Compliance for Firstline Workers carry that plan and no
+        Exchange mailbox plan (Microsoft Learn, "Product names and service plan identifiers for
+        licensing", read 2026-10-03), and their rows gained the token that day; read as mailbox
+        evidence, all three became mailbox licences of no known tier, which blocked the Kiosk
+        replacement 125-GuestReview prices for a Microsoft 365 F3 guest holding one of them
+        (measured on the seat sweep). Every other row with the token also carries a mailbox plan,
+        or belongs to a partnumber the prefix test answers first (EXCHANGEENTERPRISE, whose row is
+        the archive alone), so no other answer moves. The archiving add-ons above are
+        PARTNUMBERS and keep their deliberate $true.
 
         No canonical hop on the suiteIncludes leg, deliberately (contrast
         Test-SkuBundlesCpcPrereq): a spelling that reaches step 2 at all has no capability
@@ -4537,6 +4551,8 @@ function Test-SkuGrantsMailbox {
     if ($null -ne $catalogue -and $catalogue.ContainsKey('SuiteIncludes') -and
         $null -ne $catalogue.SuiteIncludes -and $catalogue.SuiteIncludes.ContainsKey($clean)) {
         foreach ($inc in $catalogue.SuiteIncludes[$clean]) {
+            # An archive plan is not a mailbox (AN ARCHIVE PLAN IS NOT A MAILBOX, above).
+            if ($inc -eq 'EXCHANGE_ARCHIVE') { continue }
             if ($inc -and $inc.StartsWith('EXCHANGE', [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
         }
     }
@@ -4568,13 +4584,15 @@ function Get-SkuMailboxGrant {
         THE RULES, in resolution order:
           'Yes'     -- Test-SkuGrantsMailbox says so: a capability profile whose ExchangeTier
                        is neither 'None' nor 'CalendarOnly', a partnumber that is itself an
-                       Exchange plan, or an EXCHANGE* token in its own suiteIncludes row.
+                       Exchange plan, or an EXCHANGE* mailbox-plan token in its own
+                       suiteIncludes row (the archive token is not one).
                        REUSED, never re-implemented -- one authority for the positive.
           'No'      -- a DETERMINED negative, and only these three:
                        * the capability profile's ExchangeTier is 'None' or 'CalendarOnly'
                          (Apps-only SKUs and Microsoft 365 F1 respectively -- BF-047a);
                        * a suiteIncludes row EXISTS for the held spelling and carries no
-                         EXCHANGE* token -- the bundle is enumerated and holds no mail plan;
+                         EXCHANGE* mailbox-plan token -- the bundle is enumerated and holds no
+                         mail plan (the frontline compliance add-ons carry the archive alone);
                        * the spelling is a standalone per-user Windows licence
                          (Get-WindowsStandaloneSkus, this repo's single source of truth for
                          those five spellings). An OS subscription carries no mail plan, and

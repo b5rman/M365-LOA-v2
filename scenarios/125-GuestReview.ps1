@@ -479,9 +479,10 @@
             # THREE-STATE, via Helpers' Get-SkuMailboxGrant, and the fail direction is the whole
             # point: the leg LOWERS the booked figure, so it is dropped ONLY when every paid
             # replaced licence is a DETERMINED 'No' -- a capability profile reading None or
-            # CalendarOnly, an enumerated bundle row with no Exchange plan, or a standalone
-            # Windows licence. Any 'Yes' or any 'Unknown' KEEPS it, because unknown is never
-            # what raises a saving (the repo rule).
+            # CalendarOnly, an enumerated bundle row with no Exchange MAILBOX plan (an archive
+            # plan alone is not one; the archive question in the census below covers it), or a
+            # standalone Windows licence. Any 'Yes' or any 'Unknown' KEEPS it, because unknown
+            # is never what raises a saving (the repo rule).
             #
             # THE UNDETERMINED CLASS IS THE REAL RESIDUAL, named rather than left for the next
             # reader to find. 558 of the 660 spellings the catalogue names or prices read 'Unknown'
@@ -563,13 +564,25 @@
             # Entra ID P1 the leg is still priced, so the saving is LOWER than it could be --
             # the under-commit direction. A survivor test (the Test-ComplianceTokenSurvives
             # class) is the closing move and is deliberately not made here.
+            #
+            # THE ARCHIVE, A THIRD QUESTION (2026-10-03, owner decision): does THIS licence carry
+            # Exchange Online Archiving -- EXCHANGE_ARCHIVE on the held spelling's own bundle row.
+            # Microsoft 365 F5 Compliance, F5 Security + Compliance and Security and Compliance for
+            # Firstline Workers carry it with NO mailbox plan, so the mailbox axis above reads them
+            # a determined 'No' (an archive plan is not a mailbox -- Test-SkuGrantsMailbox), and
+            # handing one back from a mailbox that needs its archive priced nothing. Beside the
+            # archiving add-on that 070 puts forward as included in it, the two cards then left a
+            # mailbox on hold with no archive licence at all. Only the RESIDUAL Exchange leg reads
+            # this answer -- see its gate.
             $guestP1SupplierSkus125 = [System.Collections.Generic.List[string]]::new()
             $guestMdoSupplierSkus125 = [System.Collections.Generic.List[string]]::new()
+            $guestArchiveSupplierSkus125 = [System.Collections.Generic.List[string]]::new()
             foreach ($_sSku in $guestPaidStack125) {
                 $_sClean = ($_sSku -replace '[\u200B\uFEFF]', '').Trim()
                 if (-not $_sClean) { continue }
                 $_sP1 = $false
                 $_sMdo = $false
+                $_sArc = $false
                 # Merge-UserCapabilities over ONE spelling is that spelling's own profile, and
                 # merging is a union (max EntraIdTier, OR-ed booleans), so the per-licence
                 # answers recompose to exactly what a whole-set call would have said.
@@ -592,6 +605,13 @@
                         if ($_sCanon -and $_sCanon -ne $_sClean -and $guestSiRows125.ContainsKey($_sCanon)) { $_sRow = @($guestSiRows125[$_sCanon]) }
                     }
                     if ($null -ne $_sRow) { foreach ($_sEntry in $_sRow) { if ($_sEntry) { [void]$_sTokens.Add([string]$_sEntry) } } }
+                    # The archive is read from the HELD spelling's own row (never the canonical hop:
+                    # the US-government spellings of F5 Compliance are rowless by decision) and
+                    # BEFORE the switched-off filter below, by PR #323's rule
+                    # (Get-SwitchedOffArchiveLicenses): an archive plan the tenant switched off is
+                    # held and paid for, not missing, so a licence carrying it still owes the
+                    # replacement when it is handed back from a mailbox that needs an archive.
+                    if ($guestSiRows125.ContainsKey($_sClean) -and @($guestSiRows125[$_sClean]) -contains 'EXCHANGE_ARCHIVE') { $_sArc = $true }
                 }
                 # A $null EffectiveSkuSet -- a fixture that never built one -- filters no token, so
                 # an absent set reads as "no objection" rather than as a negative and cannot be
@@ -606,11 +626,13 @@
                 }
                 if ($_sP1)  { [void]$guestP1SupplierSkus125.Add($_sSku) }
                 if ($_sMdo) { [void]$guestMdoSupplierSkus125.Add($_sSku) }
+                if ($_sArc) { [void]$guestArchiveSupplierSkus125.Add($_sSku) }
             }
             $guestWholeSuppliesP1125  = $guestP1SupplierSkus125.Count -gt 0
             $guestWholeSuppliesMdo125 = $guestMdoSupplierSkus125.Count -gt 0
             $residualSuppliesP1125  = @($guestP1SupplierSkus125  | Where-Object { $_ -in $replacedPaidSkus125 }).Count -gt 0
             $residualSuppliesMdo125 = @($guestMdoSupplierSkus125 | Where-Object { $_ -in $replacedPaidSkus125 }).Count -gt 0
+            $residualSuppliesArchive125 = @($guestArchiveSupplierSkus125 | Where-Object { $_ -in $replacedPaidSkus125 }).Count -gt 0
 
             # THE SAME QUESTION ASKED OF THE WHOLE ACCOUNT -- and the fact that decides which
             # ARM this card takes (round-6 review, the CRITICAL and its residue).
@@ -887,8 +909,26 @@
             # claimed Plan 2 suite beside a residual Kiosk plan prices the Kiosk here while the
             # whole view above priced the suite's tier. Dropped, like the whole view's, for a
             # B2B-invited guest.
+            #
+            # THE ARCHIVE TERM (2026-10-03, owner decision). The residual leg is ALSO owed where a
+            # licence this card hands back carries the archive (the census above) and the mailbox
+            # needs one: on litigation hold, an archive provisioned or auto-expanding, a cloud
+            # archive for an on-premises mailbox, an archive size this run measured, or Exchange
+            # data this run could not verify (unknown never raises a saving). Measured on the seat
+            # sweep: an invited guest on Microsoft 365 F3 + F5 Compliance + the archiving add-on,
+            # mailbox on hold, booked 131.64 -- 070 put the add-on forward as included in F5
+            # Compliance (31.20) and this card handed F5 Compliance back with nothing in its place
+            # (88.80). With the term the whole route wins again, at master's 78.96 (60 seats, 52.68
+            # less each). The whole-view term still gates it, BY DECISION: on Microsoft 365 F1
+            # (calendar-only, owner ruling 2026-08-17) no licence on the seat carries a mailbox, so
+            # the archive has none to attach to and the mailbox stays a separate purchase. Known
+            # conservatism: the leg is the plan table's whole plan (Plan 1 + archiving on a hold),
+            # not the archive alone, so the figure is the lower one -- the under-commit direction.
+            $guestNeedsArchive125 = (-not $guestExoMeasured) -or [bool]$ctx.IsLitigationHold -or $guestMailArchived125 -or
+                                    [bool]$ctx.HasCrossPremisesArchive -or [bool]$guestArchiveSizeReading125.Measured
+            $replacedOwesExchange125 = $replacedMayGrantMailbox125 -or ($residualSuppliesArchive125 -and $guestNeedsArchive125)
             $guestResidualExoLeg125 = $null
-            if ($hasMailbox -and $wholeStackMayGrantMailbox125 -and $replacedMayGrantMailbox125 -and -not $guestB2bDropsLeg125) {
+            if ($hasMailbox -and $wholeStackMayGrantMailbox125 -and $replacedOwesExchange125 -and -not $guestB2bDropsLeg125) {
                 $_rlGrant = @($replacedPaidSkus125 | Where-Object { (Get-SkuMailboxGrant -Sku $_ -SkuData $guestSkuData125) -eq 'Yes' })
                 $guestResidualExoLeg125 = Get-MailboxReplacementPlan -Ctx $ctx -Skus $_rlGrant -SkuData $guestSkuData125 -HoldUnverified:(-not $guestExoMeasured) -Tenant $tenant -RetainedSkus $guestRetainedArchiveSkus125
                 if (-not $guestResidualExoLeg125.CoveredByRetained) {

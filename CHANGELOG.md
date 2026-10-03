@@ -47,7 +47,7 @@ Pester test count the change was gated on. The current release is summarised in
   - Microsoft Purview Suite (FLW) and Microsoft Purview Suite for Business: Microsoft publishes no
     service-plan list for either, so neither is read as including Exchange Online Archiving until
     it does.
-  The seat sweep grid gains four room shapes and eighteen licence stacks so that every licence whose
+  The seat sweep grid gains four room shapes and seventeen licence stacks so that every licence whose
   bundle changed is swept. Measured across 85,248 synthetic seats before release: 7,646 seats
   change, 2,788 book more (+123,514.08 EUR) and 1,832 book less (-97,686.72 EUR), and the
   compliance cost falls by 46,083.84 EUR. On 88 of them the itemised breakdown sums above the
@@ -55,6 +55,30 @@ Pester test count the change was gated on. The current release is summarised in
   room finding list the same licence; the booked figure stays at the licence cost. Gated on 8,463
   tests across 53 files (0 failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`)
   and the symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
+
+- **Microsoft 365 F5 Compliance, F5 Security + Compliance and Security and Compliance for
+  Firstline Workers now count as including Exchange Online Archiving.** Microsoft lists Exchange
+  Online Archiving in all three add-ons, but the assessment read them as carrying no archive. Beside
+  the standalone Exchange Online Archiving add-on, that add-on is now put forward as a duplicate
+  (EUR 31.20 a year). Where F5 Compliance is held beside the Purview Suite for frontline workers, the
+  Purview Suite is put forward instead of F5 Compliance, which also carries the archive. A room
+  mailbox on litigation hold keeps the add-on as the licence its hold relies on. A disabled shared
+  mailbox with an archive is told the add-on licenses it. Exchange Online (Plan 1) beside F5
+  Compliance now qualifies a disabled account on hold for Inactive Mailbox conversion. A Plan 1
+  mailbox near its limit is told to enable the archive it holds instead of adding one. Where the
+  add-on's own archive plan is switched off, the cards say so and say to switch it back on first;
+  the archiving add-on beside it is then put forward at review. None of the three add-ons gives an
+  account a mailbox, so a guest holding one is still offered Exchange Online Kiosk where Kiosk fits.
+  The guest review no longer hands one of these add-ons back, with nothing in its place, from a guest
+  mailbox that needs its archive (on litigation hold, with an archive, or where the run could not
+  read the hold and archive state): it prices a replacement that keeps the archive. Microsoft 365 F1
+  accounts keep their wording, because F1 gives no mailbox for the archive to attach to. The
+  US-government spellings of F5 Compliance are not changed. The seat sweep gained nine licence
+  stacks and five account shapes so that it reaches every new path. Measured across 75,336
+  synthetic seats before release: 2,308 seats change, 944 book more (+27,447.84) and 260 book less
+  (-5,659.68). Gated on 8,422 tests across 53 files (0 failed, 2 skipped -- the opt-in Word
+  refresh path (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant) on
+  PowerShell 7.6.4.
 
 - **On an account used only through POP3, IMAP or SMTP, the findings for licences the
   legacy-protocol replacement already covers no longer book beside it.** That assessment proposes
