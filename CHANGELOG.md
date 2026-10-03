@@ -20,7 +20,8 @@ Pester test count the change was gated on. The current release is summarised in
     room is no longer put forward for removal, and for the E3 the card says nothing else on the
     account provides the right. An Exchange Online plan or the archiving add-on held beside a Teams
     Rooms licence is no longer called a duplicate of it: on a room, the room card assesses it
-    instead; on a user account, the Exchange right-sizing checks do. A disabled account on
+    instead; on a user account, an Exchange Online (Plan 1) can be put forward for Exchange Online
+    Kiosk instead. A disabled account on
     litigation hold holding Teams Rooms Pro or Premium beside Exchange Online (Plan 1) or the
     archiving add-on is no longer told it holds Exchange Online (Plan 2): its card says Inactive
     Mailbox conversion is not available on the licences it holds, at Review. A disabled shared
