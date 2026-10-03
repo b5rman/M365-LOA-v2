@@ -22,9 +22,9 @@ Pester test count the change was gated on. The current release is summarised in
   frees the Exchange plan the replacement keeps as well, so the forwarding-mailbox finding now
   books that remaining part of the licence beside the replacement -- at review, because the POP3,
   IMAP or SMTP access has to be retired first -- and the row shows the whole route once; the
-  replacement's card names that step. Wherever the legacy-protocol finding appears, including where
-  it books nothing, the forwarding finding now says the conversion needs that access retired and
-  stays at review. The forwarding finding also reads the same three uses itself, with or without a
+  replacement's card names that step. Wherever the legacy-protocol finding appears beside an
+  external forward, including where either card books nothing, the forwarding finding now says the
+  Mail Contact needs that access retired first and stays at review. The forwarding finding also reads the same three uses itself, with or without a
   legacy protocol: on a forward-only mailbox whose owner works in Office on the web, on a Cloud PC or
   in Power BI, it no longer books the whole licence for a Mail Contact conversion -- which would
   take those away with the account -- but stays at review naming the use, as it already did for
@@ -35,7 +35,7 @@ Pester test count the change was gated on. The current release is summarised in
   Exchange Online (Plan 1), the Kiosk downgrade still books beside the forwarding finding's
   remainder on the same plan, so the cards add up to more than the licence while the row stays at
   its cost -- the pairing the Kiosk downgrade already has with the forwarding finding on a
-  forward-only Plan 1 mailbox without legacy protocols. Gated on 8,580 tests across 55 files
+  forward-only Plan 1 mailbox without legacy protocols. Gated on 8,582 tests across 55 files
   (0 failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the symbolic-link
   probe this host cannot grant) on PowerShell 7.6.4.
 

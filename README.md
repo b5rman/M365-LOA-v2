@@ -499,10 +499,10 @@ Current: **v0.9.229** -- latest change below; the full history (234 entries) is 
   that prices that use books instead. Beside a booked replacement, a mailbox that forwards all its
   mail externally now books the rest of the licence at review -- a Mail Contact frees the Exchange
   plan the replacement keeps as well -- so the row shows the whole route once; wherever the
-  legacy-protocol finding appears, the forwarding finding says the conversion needs that access
-  retired and stays at review. The forwarding finding reads the same three uses itself, so a
+  legacy-protocol finding appears beside an external forward, the forwarding finding says the Mail
+  Contact needs that access retired first and stays at review. The forwarding finding reads the same three uses itself, so a
   forward-only mailbox whose owner works on the web, on a Cloud PC or in Power BI is no longer put
-  forward for a Mail Contact conversion of its whole licence. Gated on 8,580
+  forward for a Mail Contact conversion of its whole licence. Gated on 8,582
   tests across 55 files (0 failed, 2 skipped) on PowerShell 7.6.4.
 
 - A held Microsoft 365 F5 Compliance, F5 Security + Compliance or Security and Compliance for

@@ -60377,6 +60377,7 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
                 'webOutlook' { $ctx.UsesWeb = $true; $ctx.M365App = $true; $ctx.WebApps = [string[]]@('Outlook') }
                 'mobileUse'  { $ctx.UsesMobile = $true; $ctx.M365App = $true }
                 'hold'       { $ctx.IsLitigationHold = $true }
+                'teamsActions' { $ctx.TeamsTotal = 12; $ctx.TeamsChatMsg = 12; $ctx.HasAnyActivity = $true }
                 # An archive whose size the run could not read: 130 fires but books nothing (Review).
                 'archiveUnmeasured' {
                     $ctx.HasArchiveMailbox = $true; $ctx.ArchiveStatus = 'Active'; $ctx.MailboxHasArchive = 'True'
@@ -60790,6 +60791,9 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
         @{ Branch = 'dormant';   Shape = 'forwardDormant'; Signal = 'Power BI views';   Data = 'pbiEvents'; Client = 'Outlook'; Evidence = '5 Power BI report views in the last 30 days' }
         @{ Branch = 'low-email'; Shape = 'forward';        Signal = 'Word on the web';  Data = 'webWord';   Client = 'POP3';    Evidence = 'Office on the web (Word)' }
         @{ Branch = 'dormant';   Shape = 'forwardDormant'; Signal = 'Word on the web';  Data = 'webWord';   Client = 'POP3';    Evidence = 'Office on the web (Word)' }
+        # The activity arm this file already had (Teams use): beside the legacy card it now keeps the
+        # Mail Contact's legacy-protocol condition too (cubic, PR #334).
+        @{ Branch = 'low-email'; Shape = 'forward';        Signal = 'Teams use';        Data = 'teamsActions'; Client = 'POP3'; Evidence = '12 Teams actions' }
     ) {
         $skus = @('O365_BUSINESS_PREMIUM')
         $r = Invoke-Lr -Skus $skus -Shape $Shape -Data $Data -Modern:($Client -eq 'Outlook')
@@ -60804,13 +60808,28 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
             $fm[0].Text | Should -Not -Match 'in the selected M365 reporting period' -Because 'the app-use evidence comes from its own reports'' windows'
             $fm[0].Text | Should -Not -Match 'appears to exist only to forward email'
         }
+        $caveat = 'A separate assessment found this account in use through POP3, IMAP or SMTP, which needs a licensed account to sign in, so a Mail Contact could replace it only once that access is retired.'
         if ($Client -eq 'POP3') {
             $l130 = @($r | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
             $l130.Count | Should -Be 1
             $l130[0].Savings | Should -Be 0 -Because '130 reads the same use as a person at work'
+            $fm[0].Text | Should -Match ("(?<=[.!?])\s+" + [regex]::Escape($caveat)) -Because 'the card still names the Mail Contact, so it keeps the protocol condition, as its own sentence'
+        } else {
+            $fm[0].Text | Should -Not -Match ([regex]::Escape($caveat))
         }
         $tier2 = [decimal](@($r | Where-Object { [int]$_.Tier -le 2 -and $_.Savings -gt 0 }) | Measure-Object -Property Savings -Sum).Sum
         $tier2 | Should -BeLessOrEqual ([decimal](New-LrCtx -Skus $skus -Shape $Shape).AnnualCost)
+    }
+
+    It '135''s dormant lead-in keeps the reporting period on Teams evidence and gives app use its own clause' {
+        $skus = @('O365_BUSINESS_PREMIUM')
+        $ctx = New-LrCtx -Skus $skus -Shape 'forwardDormant' -Modern -Data 'webWord'
+        $ctx.TeamsCalls = 2; $ctx.TeamsTotal = 2
+        $r = @(Invoke-Scenarios -Scenarios $script:allScenarios -Context $ctx -TenantContext (New-LrTenant -Data 'webWord'))
+        $fm = @($r | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' })
+        $fm.Count | Should -Be 1
+        $fm[0].Savings | Should -Be 0
+        $fm[0].Text | Should -Match ([regex]::Escape('This account also shows Teams participation in the selected M365 reporting period (2 Teams calls) and app use beyond email (Office on the web (Word)), which an interactive sign-in record does not capture.'))
     }
 
     It '135 still books its figure on <Control>, which is not work beyond email -- <Branch>' -ForEach @(
