@@ -345,6 +345,8 @@ Describe 'Frontline compliance archive -- 160 keeps the F1 or F3 base a kept fro
     }
 
     It 'CONTROL: Office 365 F3 is not read as the base -- the add-ons are licensed on Microsoft 365 F1 or F3' {
+        # Product Terms, License Prerequisites (read 2026-10-03): "Microsoft 365 F1/F3; Office 365 F3
+        # and Enterprise Mobility + Security E3 (K)" -- Office 365 F3 alone does not qualify.
         $r = Get-FcRec (Invoke-FcSeat -Skus @('DESKLESSPACK', 'SPE_F5_COMP') -Traits $script:fcRoomAux) 'ROOM_EQUIPMENT'
         $r.Count | Should -Be 1
         $r[0].Text | Should -Not -Match 'is kept too'
@@ -558,6 +560,8 @@ Describe 'Frontline compliance archive -- 125 prices a replacement where the lic
         # 090: the Purview Suite (FLW), which carries no archive, is all this card hands back, so no
         # replacement is owed and the residual route wins. A rule reading every archive license on
         # the seat would price one and hand the whole route the win (19.32 instead of 72.00).
+        # LOGIC-ONLY: no full run produces this claim on this stack (070 puts the Purview Suite
+        # forward there, not F5 Compliance -- pinned above); the pin holds the scoping rule itself.
         $mk = { param([string]$Tag, [decimal]$Save, [string[]]$Skus)
             $c = [Recommendation]::new(); $c.Tag = $Tag; $c.Savings = $Save; $c.Tier = 2; $c.Confidence = 'High'
             $c.Metadata = @{ FlaggedSkus = [string[]]$Skus }; $c }

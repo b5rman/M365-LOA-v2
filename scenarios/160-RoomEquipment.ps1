@@ -416,15 +416,18 @@
         # 2026-10-03: a frontline compliance add-on kept above for the hold or archive (F5
         # Compliance, F5 Security + Compliance, Security and Compliance for Firstline Workers --
         # Test-SkuIsArchiveAddOn, the archiving add-on aside) is licensed on top of Microsoft 365
-        # F1 or F3 (Microsoft Learn's Teams add-on licensing page pairs it with "Microsoft 365
-        # F1/F3"). Removing the base the add-on rides on while keeping the add-on was advice the
-        # account cannot follow, and on the booking arms it booked that base's euros. So a held F1
-        # or F3 base that is a removal candidate stays with the kept add-on. Held-OR-canonical,
-        # so the EEA no-Teams and COMM spellings count; Office 365 F3 is not a base for these
-        # add-ons. Added to the retained list AFTER the note above is built: the note keeps naming
-        # what the right needs, and the sentence below names the base. The archiving add-on is
-        # excluded because it is not licensed on F1 or F3; the oracle above never keeps it today
-        # (it has no catalogue row), so that exclusion only keeps the sentence true if it ever does.
+        # F1 or F3: Microsoft's Product Terms (Microsoft Purview and Microsoft Defender offerings,
+        # License Prerequisites, read 2026-10-03) give "Microsoft 365 F1/F3; Office 365 F3 and
+        # Enterprise Mobility + Security E3 (K)". Removing the base the add-on rides on while
+        # keeping the add-on was advice the account cannot follow, and on the booking arms it
+        # booked that base's euros. So a held F1 or F3 base that is a removal candidate stays with
+        # the kept add-on. Held-OR-canonical, so the EEA no-Teams and COMM spellings count. Office
+        # 365 F3 alone is not a base. KNOWN LIMIT: the Office 365 F3 + EMS E3 pair the terms also
+        # accept is not read here, so such a room books both beside the kept add-on, as before.
+        # Added to the retained list AFTER the note above is built: the note keeps naming what the
+        # right needs, and the sentence below names the base. The archiving add-on is excluded
+        # because it is not licensed on F1 or F3; the oracle above never keeps it today (it has no
+        # catalogue row), so that exclusion only keeps the sentence true if it ever does.
         $roomKeptFrontlineAddOns = @($roomRetainedSkus | Where-Object {
             ($_ -ine 'EXCHANGEARCHIVE_ADDON') -and (Test-SkuIsArchiveAddOn -Sku $_ -SkuData $roomSkuDataArg)
         })

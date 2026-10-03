@@ -31,8 +31,9 @@ Pester test count the change was gated on. The current release is summarised in
   one account shape (a blocked room with an auto-expanding archive) and one licence stack (Teams
   Rooms Pro beside F3 and F5 Compliance). Measured across 94,864 synthetic seats before release:
   516 seats change, none book more and 84 book less (-7,941.60). Gated on 8,558 tests across 55
-  files on PowerShell 7.6.4 under Linux: no failure beyond the host-only ones master shows there
-  (the Windows run is the owner's, before merge).
+  files (the 8,535 above plus 23 new). Run here on PowerShell 7.6.4 under Linux, where one file
+  cannot load and host-only tests fail on master too: 8,467 tests ran, with no new failure. The
+  Windows run is the owner's, before merge.
 
 - **A held Microsoft 365 F5 Compliance, F5 Security + Compliance or Security and Compliance for
   Firstline Workers add-on now counts as the archive a mailbox keeps.** The assessment recognised

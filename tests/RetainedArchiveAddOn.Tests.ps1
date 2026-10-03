@@ -489,6 +489,8 @@ Describe 'Retained archive add-on -- 170 reads the add-on''s archive beside Plan
     }
 
     It 'two kept add-ons with their own archive plans off are both named, in the plural' {
+        # LOGIC-ONLY: in a full run 070 puts F5 Compliance forward as included in the Firstline
+        # Workers add-on, so no known stack keeps two; this pins the plural wording itself.
         $off = @{ 'SPE_F5_COMP' = @('EXCHANGE_S_ARCHIVE_ADDON'); 'M365_SECURITY_COMPLIANCE_FOR_FLW' = @('EXCHANGE_S_ARCHIVE_ADDON') }
         $warn = Invoke-Ra170 -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'EXCHANGEARCHIVE_ADDON') -Off $off -Claimed @('EXCHANGEARCHIVE_ADDON')
         $warn.Count | Should -Be 1
