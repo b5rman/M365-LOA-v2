@@ -8,6 +8,46 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
+- **A room whose litigation hold or auto-expanding archive is licensed by an archiving add-on keeps
+  the add-on and the Exchange Online plan it sits on.** The room assessment decides which held
+  licence a hold or an auto-expanding archive depends on. It never counted the Exchange Online
+  Archiving add-on, which has no catalogue row, so a room holding it beside Exchange Online
+  (Plan 1), Exchange Online Kiosk or Office 365 E1 read as holding nothing that licenses the
+  archive: with an auto-expanding archive and sign-in blocked, the card booked the add-on and the
+  plan for removal (EUR 73.20 a year beside Plan 1, EUR 51.96 beside Kiosk, EUR 135.60 with E1). It
+  did count Microsoft 365 F5 Compliance, F5 Security + Compliance and Security and Compliance for
+  Firstline Workers on their own, with no mailbox plan for their archive to attach to, so beside
+  Microsoft 365 F3 it kept the add-on and booked the F3 (EUR 109.08). Microsoft sells the archiving
+  add-on for Exchange Online Plan 1 and Kiosk and the suites that carry them, and it adds litigation
+  hold and auto-expanding archiving to that plan (Microsoft Learn, Exchange Online Archiving service
+  description). Each of these add-ons now licenses the hold or the archive only beside a live
+  Exchange Online Plan 1 or Kiosk plan, standalone or inside a suite such as E1 or F3: it is kept
+  with that plan, the plan is kept with it where it too was a removal candidate (a plan already
+  staying on the account is used first), and the card names the plan the add-on sits on. Switched
+  off, the add-on is kept exactly where it is kept switched on, and the card says to switch it back
+  on. Where the plan underneath is switched off, the pair is kept as if it were on, and the card
+  says the plan is switched off and that switching it back on is what licenses the hold or archive.
+  Each licence is read with its own switched-off plans, as the duplicate check reads them, so a live
+  Plan 1 is never named as switched off because an E1 beside it has its Exchange plan off, and
+  Business Premium with its own archive off beside a live archiving add-on is now told to switch it
+  back on. A licence that carries the archive only through its Exchange Online (Plan 2) plan --
+  Office 365 E3, Microsoft 365 E3/E5 -- with that plan switched off is kept the same way and named
+  by that plan, as the inactive-mailbox card names it; where another held licence supplies the hold
+  live, that licence is the one kept. An add-on with no such plan beside it -- alone, or beside
+  Microsoft 365 F1, which gives no mailbox -- licenses nothing on its own and is booked like the
+  archiving add-on alone; this reverses the earlier rule that a room on hold keeps F5 Compliance on
+  its own. Beside a licence that includes the archive itself the duplicate card still books the
+  add-on, and Teams Rooms licences carry no Exchange plan, so the add-on beside one is unchanged.
+  One shared helper (`Get-SkuTokenSupply`) answers the question, and the room assessment is its only
+  caller. The seat sweep grid gains four room shapes (an auto-expanding archive with sign-in
+  blocked, with the add-on's archive or the plan underneath switched off, and a hold with that plan
+  switched off), one trait and two licence stacks. Measured across 132,020 synthetic seats before
+  release: 896 seats change, all on the room card; 168 book less (-18,535.68 EUR) and 48 book more
+  (+7,545.60 EUR, the frontline add-ons beside Microsoft 365 F1), and the rest change wording only.
+  Gated on 8,324 passing tests across 56 files on PowerShell 7.4.6 under Linux, where the 135 tests
+  that fail on master for this host (Windows paths and setup-script source scans) fail identically
+  and no other test fails; 130 skipped. 26 of 28 mutants killed; the two survivors are equivalent.
+
 - **A service plan switched off on one licence no longer reads as switched off on every licence
   the account holds.** The assessment kept one list of switched-off plans for the whole account,
   and two things went wrong. Office 365 E3, Microsoft 365 E3 and E5 and the A3 and A5 education
