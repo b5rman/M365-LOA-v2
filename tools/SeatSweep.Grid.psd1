@@ -22,14 +22,16 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 108,756 seats
-# (171 shapes x 159 stacks x 2 families x 2 PstnData states) -- 2026-10-03 (the archiving add-on
-# beside its base) added a room with an auto-expanding archive and sign-in blocked, with its
-# switched-off twin, the add-on on Exchange Online Kiosk and beside Teams Rooms Standard, and the
-# base's Exchange plan switched off (one trait, two shapes); 2026-10-03 (the tenant-data op)
-# added an idle and a low-use Cloud PC and a complete Power BI activity log without and with the
-# seat's view-only events (four shapes), and Microsoft 365 E3 beside a Cloud PC, Power BI Pro,
-# Premium Per User and both Power BI licences (four stacks); 2026-10-03 (the opposite-
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 109,392 seats
+# (172 shapes x 159 stacks x 2 families x 2 PstnData states) -- 2026-10-04 named the web app on
+# the three web shapes 130 and 135 read and added an Outlook-on-the-web-only forward (one shape);
+# 2026-10-03 (the archiving add-on beside its base) added a room with an auto-expanding archive
+# and sign-in blocked, with its switched-off twin, the add-on on Exchange Online Kiosk and beside
+# Teams Rooms Standard, and the base's Exchange plan switched off (one trait, two shapes);
+# 2026-10-03 (the tenant-data op) added an idle and a low-use Cloud PC and a complete Power BI
+# activity log without and with the seat's view-only events (four shapes), and Microsoft 365 E3
+# beside a Cloud PC, Power BI Pro, Premium Per User and both Power BI licences (four stacks);
+# 2026-10-03 (the opposite-
 # Exchange-routes follow-up) added six POP3-only shapes: Office used on a phone only, Outlook on
 # the web only, Cloud PC connected hours, Power BI report views, Power BI events with no viewer
 # or author role, and a dormant external forward; then four member forward-only mailboxes for
@@ -300,6 +302,10 @@
         # PC or Power BI collection, so these exercise 130's own arm, not 150's or 175's.
         mobileOnly     = @{ HasTeamsEntitlement = $false; UsesMobile = $true; M365App = $true; EmailSend = 20; EmailReceive = 80; EmailTotal = 100; HasAnyActivity = $true }
         webOutlookOnly = @{ WebApps = @('Outlook') }
+        # 2026-10-04 (polish, PR #334 review): webOnly sets UsesWeb with no app named, an arm the
+        # shared builder covers but UserContext never produces (it names every app it counts), so
+        # the web shapes that 130 and 135 read now name one.
+        webWord        = @{ WebApps = @('Word') }
         cpcHours       = @{ CpcUsageHours = 5 }
         pbiViewer      = @{ PbiRole = 'Viewer'; PbiEventCount = 5 }
         pbiUnknown     = @{ PbiRole = 'Unknown'; PbiEventCount = 5 }
@@ -373,7 +379,7 @@
         # can book, so its stand-down beside 130's whole-stack replacement is visible here. Since
         # the 2026-10-03 follow-up the web use stops 130 booking (145 and 220 book there instead),
         # and exLegacyMobile carries their stand-down on the Business stacks.
-        exLegacyWeb = @('exchangeRows','webOnly','legacyPop')
+        exLegacyWeb = @('exchangeRows','webOnly','webWord','legacyPop')
         exLegacyStaleDevice = @('exchangeRows','emailOnly','legacyPop','staleDevice')
         # 2026-10-03 (round 2): a MEMBER legacy-protocol mailbox that forwards externally -- the
         # grid's only forward sat on a guest shape, where 125 claims first -- so 135's forward-only
@@ -391,8 +397,11 @@
         # as 130. Member forward-only mailboxes with Office on the web (with POP3, and with no legacy
         # protocol at all -- the ruling's own population), with Cloud PC hours, and a phone-only
         # control, so the sweep sees the reclaim stand down and the fitting card book instead.
-        exLegacyForwardWeb = @('exchangeRows','webOnly','legacyPop','b2bFwd')
-        exForwardWeb = @('exchangeRows','webOnly','b2bFwd')
+        exLegacyForwardWeb = @('exchangeRows','webOnly','webWord','legacyPop','b2bFwd')
+        exForwardWeb = @('exchangeRows','webOnly','webWord','b2bFwd')
+        # The production twin on an Exchange-only licence, whose apps report can name only Outlook on
+        # the web: OWA is email, so 135 books its reclaim here (the control for exForwardWeb).
+        exForwardWebOutlook = @('exchangeRows','webOnly','webOutlookOnly','b2bFwd')
         exForwardCpcHours = @('exchangeRows','emailOnly','b2bFwd','cpcHours')
         exForwardMobile = @('exchangeRows','mobileOnly','b2bFwd')
         exMeasuredWeb = @('exchangeRows','webOnly')
