@@ -298,6 +298,10 @@ Describe 'Frontline compliance archive -- 160 keeps the F1 or F3 base a kept fro
         $r.Count | Should -Be 1
         @($r[0].Metadata.FlaggedSkus) | Should -Contain 'M365_F1'
         $r[0].Text | Should -Not -Match 'is kept too'
+        # The F1's euros are in the figure: the same seat without F1 books exactly F1's year less.
+        $noF1 = Get-FcRec (Invoke-FcSeat -Skus @('EXCHANGESTANDARD', 'SPE_F5_SEC') -Traits $script:fcRoomAux) 'ROOM_EQUIPMENT'
+        $noF1.Count | Should -Be 1
+        ([decimal]$r[0].Savings - [decimal]$noF1[0].Savings) | Should -Be $script:fcF1Annual
     }
 
     It 'an F3 kept as the add-on''s Kiosk base is not added a second time: <_>' -ForEach @('SPE_F5_COMP', 'SPE_F5_SECCOMP', 'M365_SECURITY_COMPLIANCE_FOR_FLW') {
@@ -344,6 +348,7 @@ Describe 'Frontline compliance archive -- 160 keeps the F1 or F3 base a kept fro
         $alone = Get-FcRec (Invoke-FcSeat -Skus @('M365_F1', 'SPE_F5_COMP') -Traits $script:fcRoomAux) 'ROOM_EQUIPMENT'
         $alone.Count | Should -Be 1
         @($alone[0].Metadata.FlaggedSkus) | Should -Contain 'M365_F1' -Because 'the add-on pairs with no Exchange plan, so nothing is kept (#337)'
+        $alone[0].Savings | Should -Be ([math]::Round(([decimal](Get-SkuMonthlyPrice 'M365_F1') + [decimal](Get-SkuMonthlyPrice 'SPE_F5_COMP')) * 12, 2)) -Because 'both are booked, F1 included'
         $alone[0].Text | Should -Not -Match 'is kept too'
         $plan2 = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_COMP', 'EXCHANGEENTERPRISE') -Traits $script:fcRoomAux) 'ROOM_EQUIPMENT'
         $plan2.Count | Should -Be 1
