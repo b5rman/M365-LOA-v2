@@ -92,12 +92,24 @@
                 } else {
                     "Adding Exchange Online Archiving"
                 }
+                # 2026-10-03: a held licence whose own Exchange Online (Plan 2) plan is switched off
+                # -- with EffectiveSkuSet built per licence, Office 365 E3 or Microsoft 365 E3/E5
+                # with that plan off beside a live Plan 1 lands on this Plan 1 warning. The upgrade
+                # it would advise is already held: the licence is named, with the switch.
+                $offP2Skus170 = @(Get-LicensesWithPlanSwitchedOff -Ctx $ctx -Tenant $tenant -Token 'EXCHANGEENTERPRISE' -SkuData $tenant.SkuData)
+                $upgrade170 = if ($quotaGB -gt 50) { 'upgrading to an Exchange Plan 2-bearing suite' } else { 'upgrading to Plan 2' }
+                $p2Clause170 = ''
+                if ($offP2Skus170.Count -gt 0) {
+                    # Its own sentence, so the advice stays inside the dashboards' bullet budget.
+                    $p2Clause170 = " $(Get-SwitchedOffPlanClause -Skus $offP2Skus170 -Token 'EXCHANGEENTERPRISE')."
+                    $upgrade170 = if ($offP2Skus170.Count -eq 1) { 'switching that plan back on' } else { 'switching those plans back on' }
+                }
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'MAILBOX_STORAGE'; $rec.Category = 'Mailbox Storage Warning'
                 $rec.Text = if ($quotaGB -gt 50) {
-                    "Mailbox is $mbDisplay (${pctUsed}% of the ${quotaGB} GB Business mailbox limit, raised from 50 GB by Microsoft's summer 2026 packaging update)$emailCtx. Mail flow stops at ${quotaGB} GB. $archivePhrase or upgrading to an Exchange Plan 2-bearing suite may be worth considering."
+                    "Mailbox is $mbDisplay (${pctUsed}% of the ${quotaGB} GB Business mailbox limit, raised from 50 GB by Microsoft's summer 2026 packaging update)$emailCtx. Mail flow stops at ${quotaGB} GB.$p2Clause170 $archivePhrase or $upgrade170 may be worth considering."
                 } else {
-                    "Mailbox is $mbDisplay (${pctUsed}% of 50 GB Plan 1 limit)$emailCtx. Mail flow stops at 50 GB. $archivePhrase or upgrading to Plan 2 may be worth considering."
+                    "Mailbox is $mbDisplay (${pctUsed}% of 50 GB Plan 1 limit)$emailCtx. Mail flow stops at 50 GB.$p2Clause170 $archivePhrase or $upgrade170 may be worth considering."
                 }
                 $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
                 $results.Add($rec)

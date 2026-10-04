@@ -176,6 +176,21 @@
                 # reading a suite-derived token needs only the not-disabled half, since its
                 # presence already survived the filter.
                 $rawPartnumberPlanOk010 = ($dpMapAvailable010 -and -not $exoP2PlanDisabled010)
+                # 2026-10-03 (PR #335 review): PER LICENCE where the inventory says which licence has
+                # a plan off. The flat set reads Exchange Online (Plan 2) switched off on ONE licence
+                # as off on every one, so a live standalone Plan 2 beside Office 365 E3 with its own
+                # Plan 2 off read as holding no hold-capable licence -- the seat had qualified only
+                # through the Plan 1 and archive tokens E3 carries through that switched-off plan,
+                # which EffectiveSkuSet (built per licence) no longer keeps. The suite and standalone
+                # Plan 2 legs below ask about the licence they name; without a per-licence entry the
+                # flat reading stands. (The token leg, $hasExoP2Token, stays flat: every row carrying
+                # Plan 2 belongs to a suite or standalone those two legs already name.)
+                $licOff010 = Get-LoaUserLicenseOffEntry -Ctx $ctx -Tenant $tenant
+                $p2LiveOn010 = {
+                    param([string]$Sku)
+                    if ($null -eq $licOff010) { return $rawPartnumberPlanOk010 }
+                    return -not ($licOff010.Contains($Sku) -and @($licOff010[$Sku]) -contains 'EXCHANGEENTERPRISE')
+                }
                 # AND THE PLAN 1 SIDE OF THE CONJUNCTION. The archive half was gated but its
                 # partner never was: a held EXCHANGESTANDARD stays in EffectiveSkuSet as a raw
                 # partnumber even with Plan 1 switched off, so "Plan 1 + Archiving" could be
@@ -207,8 +222,8 @@
                     ($_ -notin $notBaseSuiteSkus010) -and (
                         ($_ -in $expensiveHoldSkus) -or
                         ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $expensiveHoldSkus)
-                    )
-                }).Count -gt 0 -and $rawPartnumberPlanOk010
+                    ) -and (& $p2LiveOn010 $_)
+                }).Count -gt 0
                 # Detect F-series-only base for the "Inactive Mailbox not available" path.
                 # BF-147: "SPE_F3" and "M365_F3" are NOT Microsoft partnumbers -- Microsoft 365
                 # F3 is SPE_F1 and Office 365 F3 is DESKLESSPACK (Learn's
@@ -239,7 +254,7 @@
                 # Catalogue-derived LITERALS, deliberately not new alias-map entries:
                 # EXCHANGEENTERPRISE is a suiteIncludes KEY, so aliasing its variants would
                 # trip the BF-135 rowless-alias drift guard for no behavioural gain here.
-                $hasExoP2Hold = @($ctx.SkuList | Where-Object { $_ -in @('EXCHANGEENTERPRISE', 'EXCHANGEENTERPRISE_GOV', 'EXCHANGEENTERPRISE_FACULTY') }).Count -gt 0 -and $rawPartnumberPlanOk010
+                $hasExoP2Hold = @($ctx.SkuList | Where-Object { $_ -in @('EXCHANGEENTERPRISE', 'EXCHANGEENTERPRISE_GOV', 'EXCHANGEENTERPRISE_FACULTY') -and (& $p2LiveOn010 $_) }).Count -gt 0
                 # BF-147: the archive half accepted only the token 'EXCHANGE_ARCHIVE', which
                 # 210-ArchiveWaste:61-67 documents as the SERVICE-PLAN id bundled inside
                 # suites -- not a partnumber, so it can never appear in SkuList and this leg
@@ -445,7 +460,17 @@
                     # the add-on, which it already pays for. The license is named instead, with the
                     # switch that restores eligibility, and the purchase advice is dropped.
                     $offArchive010 = @(Get-SwitchedOffArchiveLicenses -Ctx $ctx -Tenant $tenant -SkuData $tenant.SkuData)
-                    if ($offArchive010.Count -gt 0 -and $null -ne $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('EXCHANGESTANDARD') -and -not $exoP1PlanDisabled010) {
+                    # 2026-10-03: the same for Exchange Online (Plan 2), the plan Litigation Hold
+                    # rides on. EffectiveSkuSet is built per licence, so Office 365 E3, Microsoft 365
+                    # E3/E5 or a standalone Plan 2 with that plan switched off lands here -- and was
+                    # told to upgrade to the licence it holds. It is named, with the switch.
+                    $offMailbox010 = @(Get-LicensesWithPlanSwitchedOff -Ctx $ctx -Tenant $tenant -Token 'EXCHANGEENTERPRISE' -SkuData $tenant.SkuData)
+                    if ($offMailbox010.Count -gt 0) {
+                        $offMbxOne010 = $offMailbox010.Count -eq 1
+                        $offMbxProvides010 = if ($offMbxOne010) { 'That plan provides' } else { 'Those plans provide' }
+                        $offMbxPlans010 = if ($offMbxOne010) { 'that plan' } else { 'those plans' }
+                        $rec.Text = "Account is disabled and on litigation hold. $(Get-SwitchedOffPlanClause -Skus $offMailbox010 -Token 'EXCHANGEENTERPRISE'). $offMbxProvides010 Litigation Hold, so Inactive Mailbox conversion is not available as the license is assigned. Option 1: switching $offMbxPlans010 back on restores eligibility, after which converting the mailbox to an Inactive Mailbox may be considered. Option 2: review with the records owner whether the hold is still required, and reclaim the license only once it is released. Annual savings once a reclaim path is established: $([char]0x20AC)$($userAnnualCost.ToString('N2'))."
+                    } elseif ($offArchive010.Count -gt 0 -and $null -ne $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('EXCHANGESTANDARD') -and -not $exoP1PlanDisabled010) {
                         $offPlans010 = if ($offArchive010.Count -eq 1) { 'that plan' } else { 'those plans' }
                         $rec.Text = "Account is disabled and on litigation hold. $(Get-SwitchedOffArchiveClause -Skus $offArchive010), so Inactive Mailbox conversion is not available as the license is assigned. Option 1: switching $offPlans010 back on restores eligibility, after which converting the mailbox to an Inactive Mailbox may be considered. Option 2: review with the records owner whether the hold is still required, and reclaim the license only once it is released. Annual savings once a reclaim path is established: $([char]0x20AC)$($userAnnualCost.ToString('N2'))."
                     }
@@ -696,9 +721,14 @@
                 )
                 $arcRowArc010 = @($arcRow010 | Where-Object { $_ -in $arcRowTokens010 })
                 # Held row + a real EffectiveSkuSet = measured; a canonical-only row, or a
-                # hand-built context with a null set, is not.
-                $arcRowMeasured010   = $arcHeldRow010 -and ($null -ne $ctx.EffectiveSkuSet)
-                $arcRowLicenses010   = $arcRowMeasured010 -and (@($arcRowArc010 | Where-Object { $ctx.EffectiveSkuSet.Contains($_) }).Count -gt 0)
+                # hand-built context with a null set, is not. 2026-10-03: THIS licence's own part
+                # of the set when the inventory says which licence has a plan off
+                # (Get-LoaLicenseEffectiveSet) -- the union would name it as licensing an archive
+                # it has switched off whenever a co-held licence has one live.
+                $arcSet010 = Get-LoaLicenseEffectiveSet -Ctx $ctx -Tenant $tenant -Sku $arcHeld010
+                if ($null -eq $arcSet010) { $arcSet010 = $ctx.EffectiveSkuSet }
+                $arcRowMeasured010   = $arcHeldRow010 -and ($null -ne $arcSet010)
+                $arcRowLicenses010   = $arcRowMeasured010 -and (@($arcRowArc010 | Where-Object { $arcSet010.Contains($_) }).Count -gt 0)
                 $arcRowUnmeasured010 = ($arcRowArc010.Count -gt 0) -and -not $arcRowMeasured010
                 $arcRawKnown010      = $arcPartnumbers010.ContainsKey($arcHeld010)
                 $arcRawLicenses010   = $arcRawKnown010 -and $arcMapPresent010 -and ($arcDisabled010 -notcontains $arcPartnumbers010[$arcHeld010])
@@ -718,6 +748,17 @@
             # in its own sentence instead of dropping silently out of the list arms (b) and (c) give.
             $arcOffArchive010 = @(Get-SwitchedOffArchiveLicenses -Ctx $ctx -Tenant $tenant -SkuData $tenant.SkuData)
             $arcSwitchedOff010 = if ($arcOffArchive010.Count -gt 0) { " $(Get-SwitchedOffArchiveClause -Skus $arcOffArchive010)." } else { '' }
+            # 2026-10-03: likewise a held licence whose archive rides on its Exchange Online (Plan 2)
+            # plan and that plan is switched off (Office 365 E3, Microsoft 365 E3/E5) -- with
+            # EffectiveSkuSet built per licence it no longer licenses the archive, and the card says
+            # why instead of dropping it silently from arms (b) and (c).
+            $arcOffMailbox010 = @(@(Get-LicensesWithPlanSwitchedOff -Ctx $ctx -Tenant $tenant -Token 'EXCHANGEENTERPRISE' -SkuData $tenant.SkuData) | Where-Object {
+                $_ -notin $arcOffArchive010 -and $arcSuiteMap010 -and $arcSuiteMap010.ContainsKey($_) -and @($arcSuiteMap010[$_]) -contains 'EXCHANGE_ARCHIVE'
+            })
+            if ($arcOffMailbox010.Count -gt 0) {
+                $arcOffMbxVerb010 = if ($arcOffMailbox010.Count -eq 1) { 'it does' } else { 'they do' }
+                $arcSwitchedOff010 += " $(Get-SwitchedOffPlanClause -Skus $arcOffMailbox010 -Token 'EXCHANGEENTERPRISE'), so $arcOffMbxVerb010 not license the archive as assigned."
+            }
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_SHARED_MAILBOX'
             $arcLead010 = "Account is disabled and converted to a shared mailbox ($mbDisplay) with an active in-place archive.$archiveRetentionFact010"

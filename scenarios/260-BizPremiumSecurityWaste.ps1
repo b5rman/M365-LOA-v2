@@ -315,8 +315,14 @@
         # never a release on unowed grounds.
         $claimedSkus260 = Get-PriorClaimedSkus -PriorResults $priorResults
         $survivorPool260 = @($ctx.SkuList | Where-Object { $_ -notin $claimedSkus260 })
-        $survivesCa260  = Test-ComplianceTokenSurvives -SkuList $survivorPool260 -RemovedSku $userBizPrem -Token 'AAD_PREMIUM' -SkuData $tenant.SkuData -DisabledPlans $disabledPlans260
-        $survivesMdo260 = Test-ComplianceTokenSurvives -SkuList $survivorPool260 -RemovedSku $userBizPrem -Token 'ATP_ENTERPRISE' -SkuData $tenant.SkuData -DisabledPlans $disabledPlans260
+        # 2026-10-03: per licence where the inventory says which licence has a plan off. Conjunct
+        # (A) reads EffectiveSkuSet, built per licence, so Business Premium's own Entra ID P1 or
+        # Defender plan switched off beside a live EMS or Office 365 E3 leaves the token there --
+        # and the flat reading would then find no survivor and net a replacement the downgrade
+        # never takes away. Read per licence, that live copy survives unless a prior card claims it.
+        $licenseOff260 = Get-LoaUserLicenseOffEntry -Ctx $ctx -Tenant $tenant
+        $survivesCa260  = Test-ComplianceTokenSurvives -SkuList $survivorPool260 -RemovedSku $userBizPrem -Token 'AAD_PREMIUM' -SkuData $tenant.SkuData -DisabledPlans $disabledPlans260 -LicenseOffTokens $licenseOff260
+        $survivesMdo260 = Test-ComplianceTokenSurvives -SkuList $survivorPool260 -RemovedSku $userBizPrem -Token 'ATP_ENTERPRISE' -SkuData $tenant.SkuData -DisabledPlans $disabledPlans260 -LicenseOffTokens $licenseOff260
         $addCa  = $inCaScope  -and $srcBundlesCa260  -and -not $survivesCa260
         $addMdo = $inMdoScope -and $srcBundlesMdo260 -and -not $survivesMdo260
         $mdoPrecaution260 = ((-not $mdoChecked260) -and $srcBundlesMdo260 -and -not $survivesMdo260)

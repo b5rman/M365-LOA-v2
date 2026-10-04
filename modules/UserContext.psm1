@@ -649,18 +649,13 @@ function Build-UserContext {
     }
 
     # ── Effective entitlements ──
-    $effectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    # Per licence when the inventory says which licence has a plan off (2026-10-03,
+    # Get-LoaEffectiveSkuSet): a row loses only what its own licence has switched off.
     $disabledPlans = if ($SkuInventoryData.UserDisabledPlansMap.ContainsKey($upn)) { $SkuInventoryData.UserDisabledPlansMap[$upn] } else { $null }
-    foreach ($sku in $userSkuList) {
-        [void]$effectiveSkuSet.Add($sku)
-        if ($SkuData.SuiteIncludes.ContainsKey($sku)) {
-            foreach ($inc in $SkuData.SuiteIncludes[$sku]) {
-                if (-not $disabledPlans -or -not $disabledPlans.Contains($inc)) {
-                    [void]$effectiveSkuSet.Add($inc)
-                }
-            }
-        }
-    }
+    $licenseOffTokens = $null
+    $licenseOffMap = $SkuInventoryData.UserLicenseOffTokensMap
+    if ($licenseOffMap -is [System.Collections.IDictionary] -and $licenseOffMap.Contains($upn)) { $licenseOffTokens = $licenseOffMap[$upn] }
+    $effectiveSkuSet = Get-LoaEffectiveSkuSet -SkuList $userSkuList -SuiteIncludes $SkuData.SuiteIncludes -DisabledPlans $disabledPlans -LicenseOffTokens $licenseOffTokens
     $ctx.EffectiveSkuSet = $effectiveSkuSet
 
     # Entitlement flags
