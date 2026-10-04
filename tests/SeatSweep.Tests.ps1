@@ -631,7 +631,7 @@ Describe 'SeatSweep.Grid.psd1 -- a switched-off service plan is stated on a lice
         $script:dpHeld = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($st in $script:dpGrid.Stacks) { foreach ($s in @($st)) { [void]$script:dpHeld.Add($s) } }
     }
-    It 'declares the four archive-plan traits, the two Plan 1 ones, the four per-licence ones and the three both-off ones, and no other trait switches a plan off' {
+    It 'declares the four archive-plan traits, the two Plan 1 ones, the four per-licence ones, the three both-off ones and the archive add-on base one, and no other trait switches a plan off' {
         $script:dpTraits | Should -Be @('disAddonArchive', 'disArchiveAddOnBase', 'disArchiveBoth', 'disBpArchive', 'disBpExchange', 'disE3Exchange', 'disE3SharePoint', 'disE5Exchange', 'disF5Archive', 'disP1Both', 'disP2Both', 'disServerArchive', 'disStandaloneP1', 'disStandaloneP2')
     }
     It 'names every switched-off plan on a licence some stack holds and the ServicePlans table lists it on' {

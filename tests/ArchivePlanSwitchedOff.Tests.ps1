@@ -43,28 +43,29 @@ BeforeAll {
 
     # The audit's per-user set for a seat: one assignment per held license, the named plans
     # switched off on it, resolved by the inventory's own two helpers -- and, since 2026-10-02, the
-    # same plans per held licence (070 reads that map).
+    # same plans per held licence (070 reads that map). -SkuData is the catalogue the seat runs on,
+    # so a counterfactual catalogue resolves its switched-off plans against its own rows.
     function script:Get-SoDisabledSet {
-        param([string[]]$Skus, [hashtable]$Off, [switch]$PerLicense)
+        param([string[]]$Skus, [hashtable]$Off, [switch]$PerLicense, [hashtable]$SkuData = $script:soSkuData)
         $plans = @{}; $parts = @{}; $names = [System.Collections.Generic.List[string]]::new()
         foreach ($s in $Skus) {
             $plans[$s] = @(foreach ($n in @($script:soCarried[$s])) { if ($n) { [PSCustomObject]@{ ServicePlanId = $n; ServicePlanName = $n } } })
             $parts[$s] = $s
             foreach ($n in @($script:soCarried[$s])) { if ($n) { $names.Add($n) } }
         }
-        $map = & $script:soSku { param($N, $S) Get-LoaPlanNameToStringIdMap -ServicePlanNames $N -SuiteIncludes $S } $names.ToArray() $script:soSkuData.SuiteIncludes
+        $map = & $script:soSku { param($N, $S) Get-LoaPlanNameToStringIdMap -ServicePlanNames $N -SuiteIncludes $S } $names.ToArray() $SkuData.SuiteIncludes
         $assigned = @(foreach ($s in $Skus) { @{ skuId = $s; disabledPlans = @(if ($Off.ContainsKey($s)) { $Off[$s] }) } })
         if ($PerLicense) {
-            return (& $script:soSku { param($A, $P, $M, $I, $S) Get-LoaUserLicenseOffTokenMap -AssignedLicenses $A -SkuIdToServicePlans $P -PlanNameToStringId $M -SkuIdToPartNumber $I -SuiteIncludes $S } $assigned $plans $map $parts $script:soSkuData.SuiteIncludes)
+            return (& $script:soSku { param($A, $P, $M, $I, $S) Get-LoaUserLicenseOffTokenMap -AssignedLicenses $A -SkuIdToServicePlans $P -PlanNameToStringId $M -SkuIdToPartNumber $I -SuiteIncludes $S } $assigned $plans $map $parts $SkuData.SuiteIncludes)
         }
-        $set = & $script:soSku { param($A, $P, $M, $I, $S) Get-LoaUserDisabledPlanSet -AssignedLicenses $A -SkuIdToServicePlans $P -PlanNameToStringId $M -SkuIdToPartNumber $I -SuiteIncludes $S } $assigned $plans $map $parts $script:soSkuData.SuiteIncludes
+        $set = & $script:soSku { param($A, $P, $M, $I, $S) Get-LoaUserDisabledPlanSet -AssignedLicenses $A -SkuIdToServicePlans $P -PlanNameToStringId $M -SkuIdToPartNumber $I -SuiteIncludes $S } $assigned $plans $map $parts $SkuData.SuiteIncludes
         return , $set
     }
 
     function script:Invoke-SoSeat {
         param([string[]]$Skus, [hashtable]$Off = @{}, [hashtable]$Traits = @{}, [object[]]$Scenarios = $script:soScenarios, [hashtable]$SkuData = $script:soSkuData)
-        $set = Get-SoDisabledSet -Skus $Skus -Off $Off
-        $byLicense = Get-SoDisabledSet -Skus $Skus -Off $Off -PerLicense
+        $set = Get-SoDisabledSet -Skus $Skus -Off $Off -SkuData $SkuData
+        $byLicense = Get-SoDisabledSet -Skus $Skus -Off $Off -PerLicense -SkuData $SkuData
         $ctx = [UserContext]::new()
         $base = @{
             UPN = $script:soUpn; IsLicensed = $true; IsAccountEnabled = $true; SignInDataLoaded = $true
