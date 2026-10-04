@@ -35,6 +35,20 @@ Pester test count the change was gated on. The current release is summarised in
   where one file cannot load and host-only tests fail on master too, 8,530 tests ran with no new
   failure.
 
+- **Three wording details on the legacy-protocol and forwarding findings.** Where the only earlier
+  finding that counts part of the licence is the legacy-protocol replacement it names, the
+  forwarding finding now says "the assessment before this one already counts", not the plural.
+  The legacy-protocol finding's Mail Contact sentence says a Mail Contact "could replace even the
+  Exchange plan this route would keep", which reads the same on the findings that keep the stack
+  pending a check. And where the Microsoft 365 Apps usage report shows Outlook on the web for an
+  account the email apps usage report shows on POP3, IMAP or SMTP only, the legacy-protocol
+  finding says which report it reads instead of stating that Outlook on the web was not used. No
+  figure changes. The seat sweep grid names the web app on the three web shapes these findings read
+  and gains an Outlook-on-the-web-only forward (105,504 seats), and the same-seat guard now checks
+  the forwarding finding beside the legacy-protocol replacement directly. Gated on 8,599 tests
+  across 55 files (0 failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the
+  symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
+
 - **A POP3, IMAP or SMTP account that also works in Office on the web, on a Cloud PC or in Power
   BI is no longer advised down to one Exchange Online plan, and beside that replacement the
   forwarding-mailbox finding now counts the rest of the licence.** The legacy-protocol assessment
