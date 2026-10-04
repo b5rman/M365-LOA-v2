@@ -17,19 +17,52 @@
         # SHARED_MAILBOX_HOLD carve-out is moot here (shared mailboxes already returned above).
         if (Test-DisabledForRemoval $priorResults) { return $null }
 
-        # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up; round 2, Fable): 130
-        # books this whole stack against one Exchange plan, and this card's reclaim books the same
-        # stack again -- both Tier 2, so OutputWriter sums them: a POP3-only E3 forward-only mailbox
-        # read 434.04 + 476.04 on a 476.04 stack. The two routes are also exclusive: a Mail Contact
-        # cannot sign in, so it cannot serve the POP3/IMAP/SMTP access 130 found (those protocols
-        # follow the signed-in account, which needs a licence). So the card stays and books 0 with
-        # the figure as conditional prose (the zero-and-demote fork), NEVER a return: the external
-        # forward stays visible, and this file zeroes rather than returns on every arm because 256
-        # defers on this tag's presence (see the dormant branch below). Savings-aware.
-        $legacyBooked135 = Test-LegacyServiceReplacementBooked $priorResults
+        # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up; owner ruling 2026-10-03):
+        # 130 books this whole stack against one Exchange plan, and this card's reclaim booked the same
+        # stack again -- both Tier 2, so OutputWriter summed them (a POP3-only E3 forward-only mailbox
+        # read 434.04 + 476.04 on a 476.04 stack). The owner chose to count the two routes together,
+        # the increment model (125's, and 130's own over 070's claim): beside a booked replacement this
+        # card books only what the earlier cards leave of its whole-stack figure -- the Exchange plan
+        # 130 keeps, plus anything else they keep -- so the row comes to the full Mail Contact route
+        # once. Review, because that route needs the legacy-protocol access retired: a Mail Contact
+        # cannot sign in, and the protocols follow the signed-in account, which needs a licence. NEVER
+        # a return: this file zeroes rather than returns on every arm, because 256 defers on this
+        # tag's presence (see the dormant branch below).
+        # Keyed on 130 having FIRED, not on its figure: the protocol use is measured either way, and
+        # 130 also books 0 on a person at work, unverified Exchange data or an unpriced target --
+        # keyed on the booked figure, those seats lost the caveat and booked the whole licence at
+        # Medium. With nothing booked before, the increment is the whole figure.
+        $legacyFired135 = @($priorResults['LEGACY_SERVICE'] | Where-Object { $_ }).Count -gt 0
+        # What the earlier cards on this row already book: every card with Savings > 0 at Tier 2 or
+        # better (Tier 3 carries compliance cost, not savings). Read only beside the legacy card.
+        [decimal]$legacyPriorBooked135 = 0
+        if ($legacyFired135) {
+            foreach ($pv135 in $priorResults.Values) {
+                foreach ($pr135 in @($pv135)) {
+                    if ($pr135 -and $pr135.Savings -gt 0 -and [int]$pr135.Tier -le 2) { $legacyPriorBooked135 += [decimal]$pr135.Savings }
+                }
+            }
+        }
+        # The other card PUTS FORWARD its Exchange plan only where it books: at 0 (a person at work,
+        # unverified Exchange data, an unpriced target) it does not, and the lead must not say so.
+        $legacyReplacementBooked135 = Test-LegacyServiceReplacementBooked $priorResults
+        # The same caveat where the card books nothing because the account shows other activity (both
+        # branches' activity arms, which still name the Mail Contact): the protocol use stands there
+        # too, so the option keeps its condition (cubic, PR #334). External forwards only -- an
+        # internal one is told the conversion does not apply at all.
+        $legacyActivityCaveat135 = 'A separate assessment found this account in use through POP3, IMAP or SMTP, which needs a licensed account to sign in, so a Mail Contact could replace it only once that access is retired.'
         $legacyForkClause135 = {
-            param([string]$Conversion, [decimal]$Figure)
-            "$Conversion is an option only if this account no longer needs to sign in through a legacy protocol. A separate assessment found it in use through POP3, IMAP or SMTP, which needs a licensed account to sign in, and puts forward a single Exchange Online plan instead. The two are alternatives, so the licence cost the conversion would free ($([char]0x20AC)$($Figure.ToString('N2'))/yr) is shown for comparison only and not booked here while that route is on the table."
+            param([string]$Conversion, [decimal]$Figure, [decimal]$PriorBooked, [decimal]$Increment, [bool]$Proposed)
+            $eur135 = [char]0x20AC
+            $proposes135 = if ($Proposed) { ', and puts forward a single Exchange Online plan instead' } else { '' }
+            $lead135 = "$Conversion is an option only if this account no longer needs to sign in through a legacy protocol. A separate assessment found it in use through POP3, IMAP or SMTP, which needs a licensed account to sign in$proposes135."
+            if ($Increment -le 0) {
+                "$lead135 The assessments before this one already count the whole licence cost the conversion would free ($eur135$($Figure.ToString('N2'))/yr), so nothing further is counted here."
+            } elseif ($PriorBooked -gt 0) {
+                "$lead135 The two routes add up: the assessments before this one already count $eur135$($PriorBooked.ToString('N2'))/yr of the licence cost, and the conversion would also free the rest, so only that part ($eur135$($Increment.ToString('N2'))/yr of $eur135$($Figure.ToString('N2'))/yr) is counted here."
+            } else {
+                $lead135
+            }
         }
 
         # When ForwardingTarget is a raw recipient GUID (the directory lookup
@@ -142,15 +175,25 @@
             # activity reports for the selected reporting period (team-feedback precedent on
             # reporting-period wording). The kind list is built from what actually fired so the
             # lead-in never announces evidence the parenthetical does not contain.
+            # Owner ruling 2026-10-03: Office on the web, Cloud PC hours and Power BI views (Helpers'
+            # Get-HumanAppUseEvidence, the builder 130 reads) are a person at work too -- a Mail
+            # Contact would remove them with the account. They get their own clause: the Cloud PC
+            # hours and Power BI views come from their own reports' windows (Office on the web from the
+            # selected period's apps report), so that clause claims no window, while the Teams and mail
+            # evidence keeps its reporting-period claim (cubic, PR #334).
+            $appUse135 = @(Get-HumanAppUseEvidence -Ctx $ctx -Tenant $tenant)
             $evidenceKinds135 = [System.Collections.Generic.List[string]]::new()
             if ($humanTeams135)   { [void]$evidenceKinds135.Add('Teams participation') }
             if ($hasMailReads135) { [void]$evidenceKinds135.Add('mailbox read activity') }
+            $evidenceClauses135 = [System.Collections.Generic.List[string]]::new()
+            if ($evidenceKinds135.Count -gt 0) { [void]$evidenceClauses135.Add("$($evidenceKinds135 -join ' and ') in the selected M365 reporting period ($($dormantEvidenceParts135 -join ', '))") }
+            if ($appUse135.Count -gt 0) { [void]$evidenceClauses135.Add("app use beyond email ($($appUse135 -join ', '))") }
 
             $dormantSavings135 = $reclaimSavings
             $dormantConfidence135 = $recConfidence
             $forwardOnlyClause135 = ' This mailbox appears to exist only to forward email.'
             $actionClause = if ($isExternalFwd) { 'Converting to a free Mail Contact or shared mailbox is an option.' } else { $internalFwdClause }
-            if ($humanTeams135 -or $hasMailReads135) {
+            if ($humanTeams135 -or $hasMailReads135 -or $appUse135.Count -gt 0) {
                 $dormantSavings135 = [decimal]0
                 $dormantConfidence135 = 'Review'
                 $forwardOnlyClause135 = ''
@@ -168,15 +211,20 @@
                 }
                 # Split (S6 verify round, finding 4): the evidence + booking clauses rendered
                 # one 45-word bullet; the booking consequence is its own sentence now.
-                $actionClause = "This account also shows $($evidenceKinds135 -join ' and ') in the selected M365 reporting period ($($dormantEvidenceParts135 -join ', ')), which an interactive sign-in record does not capture. The license is serving more than the forwarding mailbox, so its full cost is not booked as reclaimable. $inUseAction135 Review whether the forwarding rule itself is still needed and whether the activity profile suggests right-sizing instead."
+                $actionClause = "This account also shows $($evidenceClauses135 -join ' and '), which an interactive sign-in record does not capture. The license is serving more than the forwarding mailbox, so its full cost is not booked as reclaimable. $inUseAction135 Review whether the forwarding rule itself is still needed and whether the activity profile suggests right-sizing instead."
+                if ($legacyFired135 -and $isExternalFwd) { $actionClause = "$actionClause $legacyActivityCaveat135" }
             }
-            if ($legacyBooked135 -and $dormantSavings135 -gt 0) {
-                $actionClause = & $legacyForkClause135 'Converting to a free Mail Contact or shared mailbox' $dormantSavings135
-                $dormantSavings135 = [decimal]0
-                $dormantConfidence135 = 'Review'
-                # The legacy-protocol use is itself evidence the mailbox does more than forward,
-                # so the "exists only to forward" sentence goes, as it does for the human evidence above.
+            if ($legacyFired135) {
+                # The legacy-protocol use is itself evidence the mailbox does more than forward, so the
+                # "exists only to forward" sentence goes whatever the figure (an internal forward books 0
+                # and keeps its own clause), as it does for the human evidence above.
                 $forwardOnlyClause135 = [string]::Empty
+                if ($dormantSavings135 -gt 0) {
+                    $increment135 = [math]::Max([decimal]0, [decimal]$dormantSavings135 - $legacyPriorBooked135)
+                    $actionClause = & $legacyForkClause135 'Converting to a free Mail Contact or shared mailbox' ([decimal]$dormantSavings135) $legacyPriorBooked135 $increment135 $legacyReplacementBooked135
+                    $dormantSavings135 = $increment135
+                    $dormantConfidence135 = 'Review'
+                }
             }
             $rec = [Recommendation]::new()
             $rec.Text = "Mailbox auto-forwards all mail to $fwdTargetDisplay ($fwdMode) with no interactive sign-in $daysPart.$forwardOnlyClause135 $actionClause$compWarning$holdWarning"
@@ -217,6 +265,9 @@
             elseif ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$workloadParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsMeetingsOrganized -Singular 'organized Teams meeting')") }
             if ($ctx.ODTotal -gt 0)      { [void]$workloadParts.Add("$(Get-LoaCountPhrase -Count $ctx.ODTotal -Singular 'OneDrive action')") }
             if ($ctx.SPTotal -gt 0)      { [void]$workloadParts.Add("$(Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'SharePoint action')") }
+            # Owner ruling 2026-10-03: Office on the web, Cloud PC hours and Power BI views (Helpers'
+            # Get-HumanAppUseEvidence, the builder 130 reads) are active work beyond email too.
+            foreach ($appUseLow135 in @(Get-HumanAppUseEvidence -Ctx $ctx -Tenant $tenant)) { [void]$workloadParts.Add($appUseLow135) }
             $hasOtherWorkloadActivity = $workloadParts.Count -gt 0
 
             $branchSavings = $reclaimSavings
@@ -230,10 +281,13 @@
             } else {
                 'Converting to a free Mail Contact is an option.'
             }
-            if ($legacyBooked135 -and $branchSavings -gt 0) {
-                $actionClause = & $legacyForkClause135 'Converting to a free Mail Contact' $branchSavings
-                $branchSavings = [decimal]0
+            if ($legacyFired135 -and $branchSavings -gt 0) {
+                $increment135 = [math]::Max([decimal]0, [decimal]$branchSavings - $legacyPriorBooked135)
+                $actionClause = & $legacyForkClause135 'Converting to a free Mail Contact' ([decimal]$branchSavings) $legacyPriorBooked135 $increment135 $legacyReplacementBooked135
+                $branchSavings = $increment135
                 $branchConfidence = 'Review'
+            } elseif ($legacyFired135 -and $isExternalFwd -and $hasOtherWorkloadActivity) {
+                $actionClause = "$actionClause $legacyActivityCaveat135"
             }
             $rec = [Recommendation]::new()
             $rec.Text = "Mailbox forwards all mail to $fwdTargetDisplay (forward-only, no local delivery) with low exchange activity ($(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails')). $actionClause$compWarning$holdWarning"

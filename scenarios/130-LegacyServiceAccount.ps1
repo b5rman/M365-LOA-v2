@@ -278,6 +278,12 @@
             $lsaActCount = Get-DesktopActivationCount -Lookups $tenant.Lookups -Upn $ctx.UPN
             if ($lsaActCount -gt 0) { [void]$lsaOtherWork.Add((Get-LoaCountPhrase -Count $lsaActCount -Singular 'desktop Office activation')) }
         }
+        # Owner ruling (2026-10-03, the opposite-Exchange-routes follow-up): three more signals only
+        # a person produces join the list -- Office apps on the web (Outlook aside), Cloud PC
+        # connected hours and Power BI report views or authoring -- so a POP3/IMAP reader who also
+        # works in a browser, on a Cloud PC or in Power BI is not advised down to a bare mailbox.
+        # Helpers' Get-HumanAppUseEvidence decides and words them; 135 reads the same builder.
+        foreach ($lsaAppUse in @(Get-HumanAppUseEvidence -Ctx $ctx -Tenant $tenant)) { [void]$lsaOtherWork.Add($lsaAppUse) }
         $lsaActivityContradicts = ($lsaOtherWork.Count -gt 0)
         # DO THE TWO CARDS DESCRIBE THE SAME MOVE? Everything this scenario says or subtracts about
         # 120 hangs off this one question, so it is asked once. 120 always proposes Plan 2 -> Plan 1.
@@ -508,7 +514,9 @@
         $lsaWorkloadNote = ""
         if ($lsaActivityContradicts) {
             $lsaSavings = 0
-            $lsaWorkloadNote = " This account also shows non-email workload activity in the period ($($lsaOtherWork -join ', ')) -- a working user, not just a background integration, may be behind the legacy-protocol pattern. That activity contradicts the Exchange-only premise, so no savings are booked here -- review what the account actually needs before considering an Exchange-only plan."
+            # "beyond email", not "in the period": the Cloud PC hours and Power BI events come from
+            # their own reports' windows, not the M365 reporting period the workload counters use.
+            $lsaWorkloadNote = " This account also shows activity beyond email ($($lsaOtherWork -join ', ')) -- a working user, not just a background integration, may be behind the legacy-protocol pattern. That activity contradicts the Exchange-only premise, so no savings are booked here -- review what the account actually needs before considering an Exchange-only plan."
             $lsaConfidence = 'Review'
         }
 
@@ -610,6 +618,19 @@
             $lsaCompNote = " Neither Exchange Plan 1 nor the downgrade targets above include $($compParts -join ' and '). This is a pre-existing gap the advice above does not change -- consider adding the missing license(s) or excluding the account from that policy scope."
         }
 
+        # Owner ruling (2026-10-03): the forwarding card and this one now count together (135 books
+        # what this card leaves of the whole licence, at Review), so on a mailbox that forwards all
+        # its mail externally this card names the further step too. Factual and conditional: it
+        # promises no other card (135 also needs low mail or dormancy) and books nothing here. Not on
+        # a working user: activity beyond email argues against replacing the account at all.
+        $lsaForwardNote130 = if (-not $lsaActivityContradicts -and
+                                -not [string]::IsNullOrWhiteSpace([string]$ctx.ForwardingTarget) -and
+                                $ctx.ForwardingIsExternal -and -not $ctx.DeliverAndForward) {
+            # Qualified, not absent, on a held mailbox (the SIG-10 rule; 135 carries the full hold note).
+            $lsaFwdHold130 = if ($ctx.IsLitigationHold) { " Its litigation hold needs review first, since converting removes the mailbox." } else { "" }
+            " This mailbox also forwards all its mail to an external address; if its legacy-protocol access can be retired, a free Mail Contact could replace even this Exchange plan.$lsaFwdHold130"
+        } else { "" }
+
         $rec = [Recommendation]::new()
         # RC7 ordinal 45: Basic Auth for POP3/IMAP4/SMTP AUTH-via-legacy-clients was
         # permanently retired in Exchange Online (Learn: "Deprecation of Basic authentication
@@ -620,7 +641,7 @@
         # method, is what's "legacy" here. SMTP AUTH's own Basic-Auth retirement is on a
         # separate, still-in-progress Microsoft timeline, so no retirement date is claimed for
         # it -- OAuth-based SMTP AUTH remains a real, current channel regardless.
-        $rec.Text = "Email activity via legacy protocols only ($legacyProtos) -- no Outlook Desktop, OWA, or Mobile used. $targetNote$lsaClaimNote130$lsaTargetClaimNote130$lsaStackNote$lsaWorkloadNote Note: legacy protocols are historically paired with basic authentication; since Basic Auth for POP3/IMAP4 is permanently retired in Exchange Online (and SMTP AUTH's Basic Auth is separately retiring), verify this client authenticates via OAuth -- Microsoft recommends blocking legacy authentication via Conditional Access as a safeguard.$lsaCompNote"
+        $rec.Text = "Email activity via legacy protocols only ($legacyProtos) -- no Outlook Desktop, OWA, or Mobile used. $targetNote$lsaClaimNote130$lsaTargetClaimNote130$lsaStackNote$lsaWorkloadNote$lsaForwardNote130 Note: legacy protocols are historically paired with basic authentication; since Basic Auth for POP3/IMAP4 is permanently retired in Exchange Online (and SMTP AUTH's Basic Auth is separately retiring), verify this client authenticates via OAuth -- Microsoft recommends blocking legacy authentication via Conditional Access as a safeguard.$lsaCompNote"
         # NOTE: zero MUST be [decimal] -- a bare int 0 lets the .NET binder pick
         # Math.Max(int, int) and silently truncate the decimal result to a whole euro.
         $rec.Savings = [math]::Max([decimal]0, $lsaSavings); $rec.Confidence = $lsaConfidence; $rec.Tier = 2
