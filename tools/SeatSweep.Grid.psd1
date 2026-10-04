@@ -22,13 +22,18 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 105,504 seats
-# (168 shapes x 157 stacks x 2 families x 2 PstnData states) -- 2026-10-04 named the web app on
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 127,836 seats
+# (201 shapes x 159 stacks x 2 families x 2 PstnData states) -- 2026-10-04 named the web app on
 # the three web shapes 130 and 135 read and added an Outlook-on-the-web-only forward (one shape);
-# 2026-10-03 (the tenant-data op) added an idle and a low-use Cloud PC and a complete Power BI
-# activity log without and with the seat's view-only events (four shapes), and Microsoft 365 E3
-# beside a Cloud PC, Power BI Pro, Premium Per User and both Power BI licences (four stacks);
-# 2026-10-03 (the opposite-
+# 2026-10-03 (EffectiveSkuSet per licence) added Office 365 E3 and Microsoft 365 E3/E5 with their
+# own Exchange plan off on the seat classes that read the mailbox and archive tokens (eleven
+# shapes), a plan two held licences carry switched off on one of them -- Entra ID P1, Defender for
+# Office 365, Teams (six traits, twenty-two shapes, two of them the twins) -- tenant-wide
+# Conditional Access (one trait), and Business Premium beside EMS and beside Office 365 E3 (two
+# stacks); 2026-10-03 (the tenant-data op) added an idle and a low-use Cloud PC and a complete
+# Power BI activity log without and with the seat's view-only events (four shapes), and Microsoft
+# 365 E3 beside a Cloud PC, Power BI Pro, Premium Per User and both Power BI licences (four
+# stacks); 2026-10-03 (the opposite-
 # Exchange-routes follow-up) added six POP3-only shapes: Office used on a phone only, Outlook on
 # the web only, Cloud PC connected hours, Power BI report views, Power BI events with no viewer
 # or author role, and a dormant external forward; then four member forward-only mailboxes for
@@ -283,6 +288,21 @@
         disP1Both        = @{ _DisabledPlans = @{ 'SPB' = @('EXCHANGE_S_STANDARD'); 'EXCHANGESTANDARD' = @('EXCHANGE_S_STANDARD') } }
         disArchiveBoth   = @{ _DisabledPlans = @{ 'ENTERPRISEPACK' = @('EXCHANGE_S_ENTERPRISE'); 'EXCHANGEARCHIVE_ADDON' = @('EXCHANGE_S_ARCHIVE_ADDON') } }
         disP2Both        = @{ _DisabledPlans = @{ 'SPB' = @('EXCHANGE_S_STANDARD'); 'EXCHANGEENTERPRISE' = @('EXCHANGE_S_ENTERPRISE') } }
+        # 2026-10-03, EffectiveSkuSet per licence: a plan two held licences both carry, switched off
+        # on ONE of them. The other licence's live copy now counts for the user, and a card about
+        # the licence with the plan off -- the suite a downgrade or a removal takes away -- reads
+        # that licence's own part of the set. Entra ID P1 on Microsoft 365 E3, on EMS and on
+        # Business Premium; Defender for Office 365 (Plan 1) on Office 365 E3, Microsoft 365 E3 and
+        # Business Premium; Teams on Microsoft 365 E5.
+        disE3EntraP1     = @{ _DisabledPlans = @{ 'SPE_E3' = @('AAD_PREMIUM') } }
+        disEmsEntraP1    = @{ _DisabledPlans = @{ 'EMS' = @('AAD_PREMIUM') } }
+        disBpEntraP1     = @{ _DisabledPlans = @{ 'SPB' = @('AAD_PREMIUM') } }
+        disE3Defender    = @{ _DisabledPlans = @{ 'ENTERPRISEPACK' = @('ATP_ENTERPRISE'); 'SPE_E3' = @('ATP_ENTERPRISE') } }
+        disBpDefender    = @{ _DisabledPlans = @{ 'SPB' = @('ATP_ENTERPRISE') } }
+        disE5Teams       = @{ _DisabledPlans = @{ 'SPE_E5' = @('TEAMS1') } }
+        # Conditional Access that applies to the whole tenant, not a policy scoped to this user: the
+        # state 260 nets Entra ID P1 on (the ca trait's scoped policy makes it stand down first).
+        caTenantWide     = @{ CaPolicies = 'Require MFA for all users'; MatchedScopedCaPolicy = $false }
         # 2026-10-02: one enrolled Intune device that has not synced in 90+ days -- the evidence
         # 226-IntuneDeviceStale needs to reclaim a per-device Intune licence.
         staleDevice      = @{ ManagedDeviceCount = 1; ManagedDeviceStaleCount = 1; ManagedDeviceNeverSyncedCount = 0 }
@@ -577,6 +597,52 @@
         disabledSharedArchiveDisF5Archive        = @('disabled', 'sharedMbx', 'archive', 'disF5Archive')
         roomHoldDisF5Archive                     = @('room', 'hold', 'disF5Archive')
         nonGuestArchiveWarningNativeDisF5Archive = @('exchangeRows', 'emailOnly', 'archiveWarningNative', 'disF5Archive')
+        # 2026-10-03, EffectiveSkuSet per licence. Office 365 E3 and Microsoft 365 E3/E5 with their
+        # own Exchange plan off, beside each twin above, on every seat class that reads the
+        # mailbox or archive tokens the suite carries through that plan: a disabled account under
+        # a hold and a disabled shared mailbox with an archive (010), a room under a hold (160), the
+        # archive-warning threshold, a mailbox near its quota and an oversized one (170), an archive
+        # measured empty (210), the archive-rescue seat (080) and a licensed guest (125).
+        disabledHoldDisE3Exchange                 = @('disabled', 'hold', 'disE3Exchange')
+        disabledHoldDisE5Exchange                 = @('disabled', 'hold', 'disE5Exchange')
+        disabledSharedArchiveDisE3Exchange        = @('disabled', 'sharedMbx', 'archive', 'disE3Exchange')
+        roomHoldDisE3Exchange                     = @('room', 'hold', 'disE3Exchange')
+        nonGuestArchiveWarningNativeDisE3Exchange = @('exchangeRows', 'emailOnly', 'archiveWarningNative', 'disE3Exchange')
+        nonGuestArchiveWarningNativeDisE5Exchange = @('exchangeRows', 'emailOnly', 'archiveWarningNative', 'disE5Exchange')
+        exMeasuredNearQuotaDisE3Exchange          = @('exchangeRows', 'webOnly', 'nearQuotaMbx', 'disE3Exchange')
+        exMeasuredBigDisE3Exchange                = @('exchangeRows', 'webOnly', 'bigMbx', 'disE3Exchange')
+        exMeasuredArchiveWeb0DisE3Exchange        = @('exchangeRows', 'webOnly', 'archiveMeasured0', 'disE3Exchange')
+        exMeasuredArchiveWebDisE3Exchange         = @('exchangeRows', 'webOnly', 'archive', 'disE3Exchange')
+        gMbxDisE3Exchange                         = @('guest', 'disE3Exchange')
+        # A plan two held licences carry, off on one, each beside a twin: Business Premium's
+        # downgrade (260, under tenant-wide Conditional Access and Defender for Office 365 policy),
+        # the frontline downgrade and its archive rescue (080), the non-human premium switch (025),
+        # a licensed guest (125) and a mailbox nobody uses Teams on (090).
+        nonGuestActiveCaWideMdo                   = @('active', 'caTenantWide', 'mdo')
+        nonGuestActiveCaWideMdoDisBpEntraP1       = @('active', 'caTenantWide', 'mdo', 'disBpEntraP1')
+        nonGuestActiveCaWideMdoDisEmsEntraP1      = @('active', 'caTenantWide', 'mdo', 'disEmsEntraP1')
+        nonGuestActiveCaWideMdoDisBpDefender      = @('active', 'caTenantWide', 'mdo', 'disBpDefender')
+        nonGuestActiveCaWideMdoDisE3EntraP1       = @('active', 'caTenantWide', 'mdo', 'disE3EntraP1')
+        nonGuestActiveCaWideMdoDisE3Defender      = @('active', 'caTenantWide', 'mdo', 'disE3Defender')
+        exMeasuredCaMdoDisE3EntraP1               = @('exchangeRows', 'webOnly', 'ca', 'mdo', 'disE3EntraP1')
+        exMeasuredCaMdoDisE3Defender              = @('exchangeRows', 'webOnly', 'ca', 'mdo', 'disE3Defender')
+        exMeasuredCaMdoDisEmsEntraP1              = @('exchangeRows', 'webOnly', 'ca', 'mdo', 'disEmsEntraP1')
+        exMeasuredArchiveWebCaMdo                 = @('exchangeRows', 'webOnly', 'archive', 'ca', 'mdo')
+        exMeasuredArchiveWebCaMdoDisE3EntraP1     = @('exchangeRows', 'webOnly', 'archive', 'ca', 'mdo', 'disE3EntraP1')
+        exMeasuredArchiveWebCaMdoDisE3Defender    = @('exchangeRows', 'webOnly', 'archive', 'ca', 'mdo', 'disE3Defender')
+        exMeasuredArchiveWebCaMdoDisEmsEntraP1    = @('exchangeRows', 'webOnly', 'archive', 'ca', 'mdo', 'disEmsEntraP1')
+        # Beside Business Premium nothing claims the second licence first, so these two decide on
+        # the survivor test alone: Business Premium's own Entra ID P1 off beside EMS (the archive
+        # rescue) and its own Defender off beside Office 365 E3 (the frontline downgrade).
+        exMeasuredArchiveWebCaMdoDisBpEntraP1     = @('exchangeRows', 'webOnly', 'archive', 'ca', 'mdo', 'disBpEntraP1')
+        exMeasuredCaMdoDisBpDefender              = @('exchangeRows', 'webOnly', 'ca', 'mdo', 'disBpDefender')
+        nonGuestSharedMbxBigCaMdoDisE3EntraP1     = @('sharedMbx', 'bigMbx', 'ca', 'mdo', 'disE3EntraP1')
+        nonGuestSharedMbxBigCaMdoDisE3Defender    = @('sharedMbx', 'bigMbx', 'ca', 'mdo', 'disE3Defender')
+        nonGuestSharedMbxBigCaMdoDisEmsEntraP1    = @('sharedMbx', 'bigMbx', 'ca', 'mdo', 'disEmsEntraP1')
+        gActiveCaMdoDisE3EntraP1                  = @('guest', 'active', 'ca', 'mdo', 'disE3EntraP1')
+        gActiveCaMdoDisE3Defender                 = @('guest', 'active', 'ca', 'mdo', 'disE3Defender')
+        gActiveCaMdoDisEmsEntraP1                 = @('guest', 'active', 'ca', 'mdo', 'disEmsEntraP1')
+        exMeasuredReadDisE5Teams                  = @('exchangeRows', 'readOnlyEmail', 'disE5Teams')
         # 2026-10-03, the tenant-data traits on the active member seat, each a twin of
         # nonGuestActive that differs from it by that one trait.
         nonGuestActiveCpcIdle     = @('active', 'cpcIdle')
@@ -819,6 +885,11 @@
         # stack 140's Defender consolidation arm prices -- the grid's only atomic Defender stacks
         # sat on Office 365 E3 or E5, where that arm never booked beside 130.
         @('SPE_E3', 'MDATP_XPLAT', 'THREAT_INTELLIGENCE', 'ATA', 'ADALLOM_STANDALONE'),
+        # 2026-10-03: Business Premium beside a second licence that carries its Entra ID P1 (EMS) or
+        # its Defender for Office 365 (Office 365 E3) -- the stacks where 260's downgrade loses the
+        # capability only if Business Premium's own copy is the live one.
+        @('SPB', 'EMS'),
+        @('SPB', 'ENTERPRISEPACK'),
         # 2026-10-03 (the tenant-data op): Microsoft 365 E3 beside an Enterprise Cloud PC, beside
         # Power BI Pro, beside Premium Per User and beside both. No stack held a Cloud PC or a
         # standalone Power BI licence, so 150 and 175-178 booked on no seat whatever the tenant
@@ -847,9 +918,12 @@
     # SHAREPOINTENTERPRISE in Office 365 E3. The per-licence map also reads a licence's LIVE plans --
     # a live plan of its own keeps a token its row would otherwise carry through a switched-off one --
     # so a licence with such a plan lists it too; of these licences only Business Premium has one
-    # (its archive plan).
+    # (its archive plan). 2026-10-03 (Learn, page of 2026-09-29): Entra ID P1 is AAD_PREMIUM in
+    # Microsoft 365 E3, EMS and Business Premium; Defender for Office 365 (Plan 1) is ATP_ENTERPRISE
+    # in Office 365 E3, Microsoft 365 E3 and Business Premium; Teams is TEAMS1 in Microsoft 365 E5.
     ServicePlans = @{
-        'SPB'                                          = @('EXCHANGE_S_ARCHIVE_ADDON', 'EXCHANGE_S_STANDARD')
+        'SPB'                                          = @('EXCHANGE_S_ARCHIVE_ADDON', 'EXCHANGE_S_STANDARD', 'AAD_PREMIUM', 'ATP_ENTERPRISE')
+        'EMS'                                          = @('AAD_PREMIUM')
         'Microsoft_365_Business_Premium_(no_Teams)'    = @('EXCHANGE_S_ARCHIVE_ADDON')
         'Office_365_w/o_Teams_Bundle_Business_Premium' = @('EXCHANGE_S_ARCHIVE_ADDON')
         'EXCHANGEARCHIVE_ADDON'                        = @('EXCHANGE_S_ARCHIVE_ADDON')
@@ -858,9 +932,9 @@
         'SPE_F5_COMP'                                  = @('EXCHANGE_S_ARCHIVE_ADDON')
         'SPE_F5_SECCOMP'                               = @('EXCHANGE_S_ARCHIVE_ADDON')
         'M365_SECURITY_COMPLIANCE_FOR_FLW'             = @('EXCHANGE_S_ARCHIVE_ADDON')
-        'ENTERPRISEPACK'                               = @('EXCHANGE_S_ENTERPRISE', 'SHAREPOINTENTERPRISE')
-        'SPE_E3'                                       = @('EXCHANGE_S_ENTERPRISE')
-        'SPE_E5'                                       = @('EXCHANGE_S_ENTERPRISE')
+        'ENTERPRISEPACK'                               = @('EXCHANGE_S_ENTERPRISE', 'SHAREPOINTENTERPRISE', 'ATP_ENTERPRISE')
+        'SPE_E3'                                       = @('EXCHANGE_S_ENTERPRISE', 'AAD_PREMIUM', 'ATP_ENTERPRISE')
+        'SPE_E5'                                       = @('EXCHANGE_S_ENTERPRISE', 'TEAMS1')
         'EXCHANGEENTERPRISE'                           = @('EXCHANGE_S_ENTERPRISE')
     }
 

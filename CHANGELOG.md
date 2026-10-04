@@ -8,6 +8,35 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
+- **A service plan switched off on one licence no longer reads as switched off on every licence
+  the account holds.** The assessment kept one list of switched-off plans for the whole account,
+  and two things went wrong. Office 365 E3, Microsoft 365 E3 and E5 and the A3 and A5 education
+  suites provide Exchange Online (Plan 1) coverage and the archive only through their Exchange
+  Online (Plan 2) plan, so with that plan switched off the account still read as having a mailbox
+  plan and an archive. And a plan switched off on one licence hid the same plan where another
+  licence has it switched on. Each licence now gives the account only what its own plans provide:
+  - A Business Premium downgrade, a frontline downgrade and the switch of a shared mailbox's premium
+    suite to Exchange Online (Plan 2) now net the Entra ID P1 or Defender for Office 365 (Plan 1)
+    the account would lose, and keep the full figure when a licence that stays provides it.
+  - The compliance check no longer reports a missing Entra ID P1 or Defender for Office 365 when
+    another held licence provides it.
+  - A disabled account on litigation hold whose suite has its Exchange Online (Plan 2) plan
+    switched off is no longer told its licensing supports Inactive Mailbox conversion: the card
+    names the suite and the switched-off plan and says switching it back on restores eligibility;
+    where another held licence still provides Litigation Hold, the card keeps the conversion and
+    gives that licence as the reason.
+    The disabled shared mailbox card and the mailbox storage warning name it the same way, instead
+    of crediting the suite with the archive or advising an upgrade to the plan already held.
+  - The mailbox storage warning no longer warns about the 50 GB Plan 1 limit on a suite whose
+    Exchange plan is switched off, and reads a Microsoft 365 E5 that has its plan on, held beside
+    it, at the E5's own limit.
+  The seat sweep gained six switched-off plans, tenant-wide Conditional Access, 33 account shapes
+  and two licence stacks. Measured across 127,836 synthetic seats before release: 904 seats
+  change, 76 book less (-3,738.72, the add-on a downgrade now nets) and none book more, and the
+  compliance cost falls on 136 (-9,337.92, a gap another licence already covers). Gated
+  on 8,637 tests across 56 files (0 failed, 2 skipped -- the opt-in Word refresh path
+  (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
+
 - **Three wording details on the legacy-protocol and forwarding findings.** Where the only earlier
   finding that counts part of the licence is the legacy-protocol replacement it names, the
   forwarding finding now says "the assessment before this one already counts", not the plural.
