@@ -421,6 +421,30 @@ Describe 'Frontline compliance archive -- the cards that read the archive token 
         $r[0].Savings | Should -Be 0
     }
 
+    It '010: with the archiving add-on itself held (<AddOn>), the Plan 1 option keeps it -- never a second add-on bought beside it' -ForEach @(
+        @{ Skus = @('SPE_F1', 'EXCHANGEARCHIVE_ADDON'); AddOn = 'EXCHANGEARCHIVE_ADDON' }
+        @{ Skus = @('SPE_F1', 'SPE_F5_COMP', 'EXCHANGE_ARCHIVE'); AddOn = 'EXCHANGE_ARCHIVE' }
+    ) {
+        $p = { param($s) [decimal](Get-SkuMonthlyPrice $s) }
+        $p1 = & $p 'EXCHANGESTANDARD'; $eoa = & $p 'EXCHANGE_ARCHIVE'
+        ($p1 + $eoa) | Should -BeLessThan (& $p 'EXCHANGEENTERPRISE') -Because 'non-vacuity: the Plan 1 option is the cheaper one named'
+        $r = Get-FcRec (Invoke-FcSeat -Skus $Skus -Traits $script:fcDisabledSharedArchive) 'DISABLED_SHARED_MAILBOX'
+        $r.Count | Should -Be 1
+        $r[0].Text | Should -Match ([regex]::Escape("Consider Exchange Online Plan 1 beside the $(Resolve-SkuFriendlyName $AddOn) it already holds ($([char]0x20AC)$($p1.ToString('N2')) + $([char]0x20AC)$($eoa.ToString('N2')) = $([char]0x20AC)$(($p1 + $eoa).ToString('N2'))/mo combined), which would cost about"))
+        $r[0].Text | Should -Not -Match 'Plan 1 \+ Archiving add-on'
+        $r[0].Savings | Should -Be 0
+    }
+
+    It '010 CONTROL: F5 Compliance licenses the archive but is not the archiving add-on, so the Plan 1 option still prices the add-on to buy' -ForEach @(
+        @{ AddOn = 'SPE_F5_COMP' }
+        @{ AddOn = 'M365_SECURITY_COMPLIANCE_FOR_FLW' }
+    ) {
+        $r = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', $AddOn) -Traits $script:fcDisabledSharedArchive) 'DISABLED_SHARED_MAILBOX'
+        $r.Count | Should -Be 1
+        $r[0].Text | Should -Match 'Consider Exchange Online Plan 1 \+ Archiving add-on \(' -Because 'non-vacuity: the Plan 1 option is named'
+        $r[0].Text | Should -Not -Match 'it already holds'
+    }
+
     It '010 CONTROL: where a held mailbox plan already licenses the archive, the comparison stays on the licensing set -- the F3 beside it is not added' {
         $p = { param($s) [decimal](Get-SkuMonthlyPrice $s) }
         $cheapest = [math]::Min((& $p 'EXCHANGEENTERPRISE'), (& $p 'EXCHANGESTANDARD') + (& $p 'EXCHANGEARCHIVE_ADDON'))
