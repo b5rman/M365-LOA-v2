@@ -491,7 +491,7 @@ CHANGELOG.md                             # Full version history (newest first)
 Current: **v0.9.230** -- latest change below; the full history (235 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.230 -- Switched-off plans are read per licence, archiving is credited to the licences that provide it, and the legacy-protocol replacement stops double-booking
+### v0.9.230 -- Switched-off plans are read per licence, archiving is credited to the licences that provide it, and later findings stand down beside the legacy-protocol replacement
 
 - A room that keeps a frontline compliance add-on with its Exchange Online plan also keeps a held
   Microsoft 365 F1, the add-on's licensing prerequisite. The shared-mailbox archive option is
