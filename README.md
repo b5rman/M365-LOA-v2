@@ -493,13 +493,11 @@ Current: **v0.9.229** -- latest change below; the full history (234 entries) is 
 
 ### Unreleased
 
-- A room that keeps an F5 Compliance-type add-on for its hold or auto-expanding archive now also
-  keeps the Microsoft 365 F1 or F3 the add-on is licensed on, instead of putting that licence
-  forward for removal (and, on a blocked room or beside a Teams Rooms licence, booking it). The
-  archive-storage warning names a kept add-on whose own archive plan is off, and the shared-mailbox
-  archive option is compared against the mailbox licence it replaces too. Release notes for the
-  two F5 Compliance archive changes below are corrected. Gated on 8,623 tests across 55 files
-  (0 failed, 1 skipped).
+- A room that keeps a frontline compliance add-on with its Exchange Online plan also keeps a held
+  Microsoft 365 F1 the add-on is licensed on. The shared-mailbox archive option is compared
+  against the mailbox licence it replaces too, and the archive-storage warning names a kept add-on
+  whose own archive plan is off. Release notes for the two F5 Compliance archive changes below are
+  corrected. Gated on 8,707 tests across 56 files (0 failed, 1 skipped).
 
 - A room whose litigation hold or auto-expanding archive is licensed by an archiving add-on
   (Exchange Online Archiving, or F5 Compliance and its frontline siblings) keeps the add-on together
