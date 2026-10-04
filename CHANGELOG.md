@@ -8,12 +8,12 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
-- **Three archive cards now say exactly what they compare, and a room keeps the Microsoft 365 F1
-  its compliance add-on is licensed on.** On a disabled shared mailbox with an archive, the cheaper
-  archive option is compared against the mailbox licence it replaces as well as the add-on that
-  licenses the archive, counting only a mailbox licence whose own Exchange plan is on. On F3 beside
-  F5 Compliance it costs 10.39 a month less, not 1.30, and beside F3 and the archiving add-on the
-  option is now named. That card books nothing. On Exchange Online (Plan 1), the archive-storage
+- **Three archive cards now say exactly what they compare, and a room keeps the Microsoft 365 F1 its
+  compliance add-on requires as a prerequisite.** On a disabled shared mailbox with an archive, the
+  cheaper archive option is compared against the mailbox licence it replaces as well as the add-on
+  that licenses the archive, counting only a mailbox licence whose own Exchange plan is on. On F3
+  beside F5 Compliance it costs 10.39 a month less, not 1.30, and beside F3 and the archiving add-on
+  the option is now named. That card books nothing. On Exchange Online (Plan 1), the archive-storage
   warning names a kept F5 Compliance whose own archive plan is switched off beside a live archiving
   add-on that the duplicate check puts forward: it is not counted toward the expanded archive. The
   duplicate and Kiosk cards already said so on that seat. A room that keeps a frontline compliance
@@ -23,18 +23,18 @@ Pester test count the change was gated on. The current release is summarised in
   the card names it. An F3 already stays as that Kiosk plan, and Office 365 F3 is not read as the
   base. The release notes below are corrected where they overstated: the 50 GB archive reference,
   the archive facts the guest review reads, and when the Kiosk card's switch-back note appears. The
-  Purview Suite (FLW) is still put forward as included in F5 Compliance on the catalogue rows
-  alone, a known limit: Microsoft's service plan list has no Purview Suite row, and its Purview
-  service description lists the Purview Suite (FLW) among the licences that give the archive, so on
-  the archive the two read as equivalent and keeping F5 Compliance books the smaller figure. The
-  seat sweep gained one licence stack (Teams Rooms Pro beside F3 and F5 Compliance). Measured
-  across 132,840 synthetic seats before release: 176 seats change, all wording on the shared-mailbox
-  archive and archive-storage cards, and none book more or less. No grid seat holds Microsoft 365
-  F1 beside a standalone Plan 1 or Kiosk and a frontline add-on, so the F1 rule moves no measured
+  Purview Suite (FLW) is still put forward as included in F5 Compliance on the catalogue rows alone,
+  a known limit: Microsoft's service plan list has no Purview Suite row, and its Purview service
+  description lists the Purview Suite (FLW) among the licences that give the archive, so on the
+  archive the two read as equivalent and keeping F5 Compliance books the smaller figure. The seat
+  sweep gained one licence stack (Teams Rooms Pro beside F3 and F5 Compliance). Measured across
+  132,840 synthetic seats before release: 176 seats change, all wording on the shared-mailbox
+  archive and archive-storage cards, and none book more or less. No grid seat holds Microsoft 365 F1
+  beside a standalone Plan 1 or Kiosk and a frontline add-on, so the F1 rule moves no measured
   figure; on such a room it books the F1 less (32.76 a year for Microsoft 365 F1). Gated on 8,707
-  tests across 56 files (0 failed, 1 skipped) in the Pester workflow on Windows; on PowerShell
-  7.6.4 under Linux, where one file cannot load and host-only tests fail on master too, 8,614
-  tests ran with no new failure.
+  tests across 56 files (0 failed, 1 skipped) in the Pester workflow on Windows; on PowerShell 7.6.4
+  under Linux, where one file cannot load and host-only tests fail on master too, 8,614 tests ran
+  with no new failure.
 
 - **A room whose litigation hold or auto-expanding archive is licensed by an archiving add-on keeps
   the add-on and the Exchange Online plan it sits on.** The room assessment decides which held
