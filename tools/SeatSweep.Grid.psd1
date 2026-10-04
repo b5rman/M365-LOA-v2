@@ -22,9 +22,11 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 132,020 seats
-# (205 shapes x 161 stacks x 2 families x 2 PstnData states) -- 2026-10-04 named the web app on
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 132,840 seats
+# (205 shapes x 162 stacks x 2 families x 2 PstnData states) -- 2026-10-04 named the web app on
 # the three web shapes 130 and 135 read and added an Outlook-on-the-web-only forward (one shape);
+# 2026-10-03 (the #329 review round) added a Teams Rooms licence beside Microsoft 365 F3 and F5
+# Compliance (one stack; its blocked-room shape is the roomAutoExpDisabled below);
 # 2026-10-03 (the archiving add-on beside its base) added a room with an auto-expanding archive
 # and sign-in blocked, with its switched-off twin, the add-on on Exchange Online Kiosk and beside
 # Teams Rooms Standard, and the base's Exchange plan switched off (one trait, two shapes);
@@ -870,6 +872,10 @@
         @('MTR_PREM', 'EXCHANGESTANDARD'),
         @('MEETING_ROOM', 'SPE_E3'),
         @('MEETING_ROOM', 'EXCHANGESTANDARD'),
+        # 2026-10-03 (the #329 review round): a Teams Rooms licence beside Microsoft 365 F3 and F5
+        # Compliance -- 160's mixed arm, which books the non-room licences while a hold or archive
+        # keeps the add-on, and so used to book the F3 the add-on is licensed on.
+        @('Microsoft_Teams_Rooms_Pro', 'SPE_F1', 'SPE_F5_COMP'),
         # Microsoft 365 Business Premium Donation, alone and beside the plans Business Premium
         # carries (a mailbox plan, the archive, Entra ID P1, Defender for Office 365 P1).
         @('Microsoft_365_Business_Premium_Donation_(Non_Profit_Pricing)'),

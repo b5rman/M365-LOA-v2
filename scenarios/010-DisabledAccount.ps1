@@ -798,7 +798,36 @@
                 } else {
                     "The $arcNameList010 it holds license that archive. Keeping those licenses keeps the archive."
                 }
-                $arcHeldPrices010 = @($arcLicensingSkus010 | ForEach-Object { Get-SkuMonthlyPrice $_ })
+                # 2026-10-03: an archive add-on with no mailbox plan of its own
+                # (Test-SkuIsArchiveAddOn -- the archiving add-on, F5 Compliance and its frontline
+                # siblings) licenses the archive on a mailbox another held license hosts. The
+                # options below are mailbox plans carrying the archive, so they replace that
+                # mailbox license too: where the licensing set is add-ons alone, the comparison
+                # adds the held mailbox licenses, and the sentence names what it compares against.
+                # Comparing against the add-on alone understated the delta, or hid the option.
+                # A mailbox license counts only while it hosts the mailbox: one of the four
+                # mailbox tokens Build-UserContext's HasExchangeEntitlement reads is live on
+                # THIS license's part of the set (2026-10-04, with the per-license set). Office 365
+                # E3 with its Exchange Online (Plan 2) plan switched off hosts nothing the option
+                # would replace; the arm already names that plan instead. The set keeps a held part
+                # number even with its own plan off (a standalone Plan 1 or Plan 2 is its own token),
+                # so each token is also read against that license's switched-off plans.
+                $arcAddOnOnly010 = (@($arcLicensingSkus010 | Where-Object { -not (Test-SkuIsArchiveAddOn -Sku $_ -SkuData $tenant.SkuData) }).Count -eq 0)
+                $arcHostsMailbox010 = {
+                    param($sku)
+                    $arcHostSet010 = Get-LoaLicenseEffectiveSet -Ctx $ctx -Tenant $tenant -Sku $sku
+                    if ($null -eq $arcHostSet010) { $arcHostSet010 = $ctx.EffectiveSkuSet }
+                    if ($null -eq $arcHostSet010) { return $true }
+                    foreach ($arcHostTok010 in @('EXCHANGESTANDARD', 'EXCHANGEENTERPRISE', 'EXCHANGEDESKLESS', 'EXCHANGE_S_DESKLESS')) {
+                        if ($arcHostSet010.Contains($arcHostTok010) -and
+                            (@(Get-LicensesWithPlanSwitchedOff -Ctx $ctx -Tenant $tenant -Token $arcHostTok010 -SkuData $tenant.SkuData) -notcontains $sku)) { return $true }
+                    }
+                    return $false
+                }
+                $arcCompareSkus010 = @($ctx.SkuList | Where-Object {
+                    ($arcLicensingSkus010 -contains $_) -or ($arcAddOnOnly010 -and ($arcMailboxSkus010 -contains $_) -and (& $arcHostsMailbox010 $_))
+                } | Select-Object -Unique)
+                $arcHeldPrices010 = @($arcCompareSkus010 | ForEach-Object { Get-SkuMonthlyPrice $_ })
                 $arcHeldPriced010 = (@($arcHeldPrices010 | Where-Object { $_ -le 0 }).Count -eq 0)
                 [decimal]$arcHeldCost010 = 0
                 foreach ($arcPrice010 in $arcHeldPrices010) { $arcHeldCost010 += [decimal]$arcPrice010 }
@@ -815,7 +844,10 @@
                 # no money.
                 $arcOptionFloorMonthly010 = [decimal]1.00
                 $arcOption010 = if ($arcHeldPriced010 -and $arcCheapest010 -and ($arcHeldCost010 - $arcCheapest010.Cost) -ge $arcOptionFloorMonthly010) {
-                    $arcHeldWord010 = if ($arcNames010.Count -eq 1) { 'license' } else { 'licenses' }
+                    $arcHeldWord010 = if ($arcCompareSkus010.Count -gt $arcLicensingSkus010.Count) {
+                        $arcCompareNames010 = @($arcCompareSkus010 | ForEach-Object { Resolve-SkuFriendlyName $_ })
+                        ($arcCompareNames010[0..($arcCompareNames010.Count - 2)] -join ', ') + ' and ' + $arcCompareNames010[-1]
+                    } elseif ($arcNames010.Count -eq 1) { 'license' } else { 'licenses' }
                     " Consider $($arcCheapest010.Label), which would cost about $([char]0x20AC)$(([decimal]($arcHeldCost010 - $arcCheapest010.Cost)).ToString('N2'))/mo less than the $arcHeldWord010 it holds."
                 } else { "" }
                 $rec.Text = "$arcLead010 $arcKeep010$arcSwitchedOff010$arcOption010"

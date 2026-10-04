@@ -520,6 +520,35 @@ Describe 'A held licence whose Exchange Online (Plan 2) plan is switched off is 
         $twin = @((Invoke-EsGridSeat -Shape 'disabledSharedArchive' -Skus @('ENTERPRISEPACK', 'EXCHANGEARCHIVE_ADDON')) | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' })
         $twin[0].Text | Should -Not -BeLike '*switched off*' -Because 'CONTROL: with every plan on nothing is switched off'
     }
+    It '010''s archive option compares only the mailbox licences that host the mailbox' {
+        # 2026-10-04 (#333 with the per-licence set): beside archive add-ons alone, 010's option
+        # adds the held mailbox licences to what it compares against -- only those whose own
+        # mailbox plan is live. Office 365 E3 with its Exchange Online (Plan 2) plan off hosts
+        # nothing the option would replace; the Microsoft 365 F3 beside it does.
+        $rec = @((Invoke-EsGridSeat -Shape 'disabledSharedArchiveDisE3Exchange' -Skus @('SPE_F1', 'ENTERPRISEPACK', 'EXCHANGEARCHIVE_ADDON')) | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' })
+        $rec.Count | Should -Be 1
+        $delta = ([decimal](Get-SkuMonthlyPrice 'SPE_F1') - [decimal](Get-SkuMonthlyPrice 'EXCHANGESTANDARD')).ToString('N2')
+        $rec[0].Text | Should -Match ([regex]::Escape("about $([char]0x20AC)$delta/mo less than the Microsoft 365 F3 and Exchange Online Archiving for Exchange Online it holds.") + '$')
+        $rec[0].Text | Should -Not -Match 'less than the [^.]*Office 365 E3' -Because 'E3 with its mailbox plan off is not compared against'
+        $rec[0].Savings | Should -Be 0
+    }
+    It '010''s archive option does not count a standalone Plan 1 or Plan 2 whose own plan is off' {
+        # cubic P2 on #333 (2026-10-04): a licence's own part of the set keeps its part number even
+        # with its plan off, and a standalone Exchange Online plan IS its token -- so the host check
+        # also reads that licence's switched-off plans.
+        $delta = ([decimal](Get-SkuMonthlyPrice 'SPE_F1') - [decimal](Get-SkuMonthlyPrice 'EXCHANGESTANDARD')).ToString('N2')
+        $f3Only = [regex]::Escape("about $([char]0x20AC)$delta/mo less than the Microsoft 365 F3 and Exchange Online Archiving for Exchange Online it holds.") + '$'
+        foreach ($c in @(
+            @{ Plan = 'EXCHANGEENTERPRISE'; Off = 'EXCHANGE_S_ENTERPRISE' },
+            @{ Plan = 'EXCHANGESTANDARD'; Off = 'EXCHANGE_S_STANDARD' }
+        )) {
+            $rec = @((Invoke-EsGridSeat -Shape 'disabledSharedArchive' -Skus @('SPE_F1', $c.Plan, 'EXCHANGEARCHIVE_ADDON') -ExtraOff @{ $c.Plan = @($c.Off) }) | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' })
+            $rec.Count | Should -Be 1 -Because $c.Plan
+            $rec[0].Text | Should -Match $f3Only -Because "$($c.Plan) with its own plan off hosts no mailbox"
+        }
+        $alone = @((Invoke-EsGridSeat -Shape 'disabledSharedArchive' -Skus @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON') -ExtraOff @{ EXCHANGEENTERPRISE = @('EXCHANGE_S_ENTERPRISE') }) | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' })
+        $alone[0].Text | Should -BeLike '*so it does not license the archive as assigned.' -Because 'with no live mailbox licence the add-on alone is compared, and no cheaper option exists'
+    }
     It '170 names the switched-off plan instead of an upgrade to Plan 2' {
         $rec = @((Invoke-EsGridSeat -Shape 'exMeasuredNearQuotaDisE3Exchange' -Skus @('ENTERPRISEPACK', 'EXCHANGESTANDARD')) | Where-Object { $_.Tag -eq 'MAILBOX_STORAGE' })
         $rec.Count | Should -Be 1

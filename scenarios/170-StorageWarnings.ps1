@@ -274,7 +274,27 @@
                         # expands the archive has it switched off, the card says so.
                         $archiveOffNote170 = ''
                         $archiveOffSkus170 = @(Get-SwitchedOffArchiveLicenses -Ctx $ctx -Tenant $tenant -SkuData $tenant.SkuData)
-                        if ($archiveOffSkus170.Count -gt 0) { $archiveOffNote170 = " $(Get-SwitchedOffArchiveClause -Skus $archiveOffSkus170), so the expanded archive does not apply." }
+                        if ($archiveOffSkus170.Count -gt 0) {
+                            $archiveOffNote170 = " $(Get-SwitchedOffArchiveClause -Skus $archiveOffSkus170), so the expanded archive does not apply."
+                        } else {
+                            # 2026-10-03: the per-user set shows the archive on while any held licence
+                            # keeps it live, so a KEPT frontline compliance add-on whose OWN archive plan
+                            # is off -- beside a live copy an earlier card removes -- is read per licence,
+                            # with the same predicate Get-RetainedArchiveEntitlement uses to withhold its
+                            # credit (the archiving add-on keeps its per-user reading there). 070 and 205
+                            # name it on that seat. Today the live copy still expands the archive, so the
+                            # card says only that this licence is not counted, never that the expanded
+                            # archive does not apply. Text only: every branch here books 0.
+                            $ownOffSkus170 = @($retainedSkus170 | Where-Object {
+                                ($_ -ine 'EXCHANGEARCHIVE_ADDON') -and
+                                (Test-SkuIsArchiveAddOn -Sku $_ -SkuData $tenant.SkuData) -and
+                                (Test-LicenseArchivePlanOff -Ctx $ctx -Tenant $tenant -Sku $_)
+                            })
+                            if ($ownOffSkus170.Count -gt 0) {
+                                $notCounted170 = if ($ownOffSkus170.Count -eq 1) { 'it is' } else { 'they are' }
+                                $archiveOffNote170 = " $(Get-SwitchedOffArchiveClause -Skus $ownOffSkus170), so $notCounted170 not counted toward the expanded archive."
+                            }
+                        }
                         $rec.Text = "Archive contains $archiveDisplay170, $position170 the 50 GB native archive reference for the current assignment.$archiveOffNote170 Other assessments may change the supporting license. Confirm archive capacity before applying those changes. The configured archive warning and quota settings were not collected. Reviewing those settings and archive growth before changing the license may be worthwhile."
                     }
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2

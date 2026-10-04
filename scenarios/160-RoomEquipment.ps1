@@ -544,6 +544,50 @@
             }
         }
 
+        # 2026-10-03: a frontline compliance add-on kept above for the hold or archive (F5
+        # Compliance, F5 Security + Compliance, Security and Compliance for Firstline Workers --
+        # Test-SkuIsArchiveAddOn, the archiving add-on aside) is licensed on top of Microsoft 365
+        # F1 or F3: Microsoft's Product Terms (Microsoft Purview and Microsoft Defender offerings,
+        # License Prerequisites, read 2026-10-03) give "Microsoft 365 F1/F3; Office 365 F3 and
+        # Enterprise Mobility + Security E3 (K)". Removing the base the add-on rides on while
+        # keeping the add-on was advice the account cannot follow, and on the booking arms it
+        # booked that base's euros. So a held F1 or F3 base that is a removal candidate stays with
+        # the kept add-on. Held-OR-canonical, so the EEA no-Teams and COMM spellings count. Office
+        # 365 F3 alone is not a base. KNOWN LIMIT: the Office 365 F3 + EMS E3 pair the terms also
+        # accept is not read here, so such a room books both beside the kept add-on, as before.
+        # Added to the retained list AFTER the note above is built: the note keeps naming what the
+        # right needs, and the sentence below names the base. The archiving add-on is excluded
+        # because it is not licensed on F1 or F3; the oracle above never keeps it today (it has no
+        # catalogue row), so that exclusion only keeps the sentence true if it ever does.
+        $roomKeptFrontlineAddOns = @($roomRetainedSkus | Where-Object {
+            ($_ -ine 'EXCHANGEARCHIVE_ADDON') -and (Test-SkuIsArchiveAddOn -Sku $_ -SkuData $roomSkuDataArg)
+        })
+        if ($roomKeptFrontlineAddOns.Count -gt 0) {
+            $roomFrontlineBases = @('SPE_F1', 'M365_F1')
+            $roomIsFrontlineBase = {
+                param($sku)
+                ($sku -in $roomFrontlineBases) -or ((Resolve-SkuCanonicalBase -Sku $sku -SkuData $roomSkuDataArg) -in $roomFrontlineBases)
+            }
+            # One base is enough for the add-on. Where several are held (F1 beside F3), the dearest is
+            # kept and the others stay removal candidates -- the smaller booked figure (review
+            # guideline 1.4), first in SkuList order on a price tie. 2026-10-04 (with the add-on
+            # paired to its Exchange base above): an F1 or F3 that already stays -- the F3 the
+            # pairing keeps as the add-on's Kiosk base, or one never put forward -- satisfies the
+            # terms, so no second one is kept and the card adds no sentence.
+            $roomBaseAlreadyKept = @(@($roomRetainedSkus) + @($roomKeptSkus) | Where-Object { & $roomIsFrontlineBase $_ })
+            $roomBaseCandidates = if ($roomBaseAlreadyKept.Count -gt 0) { @() } else { @($userNonRoomSkus | Where-Object { & $roomIsFrontlineBase $_ }) }
+            $roomBaseRetained = @($roomBaseCandidates | Sort-Object -Stable -Descending { [decimal](Get-SkuMonthlyPrice $_) } | Select-Object -First 1)
+            if ($roomBaseRetained.Count -gt 0) {
+                $roomBaseFriendly = (@($roomBaseRetained) | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
+                $roomAddOnFriendly = (@($roomKeptFrontlineAddOns) | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
+                $roomRetainedNote += " The held $roomBaseFriendly is kept too, because the $roomAddOnFriendly is licensed as an add-on to Microsoft 365 F1 or F3."
+                foreach ($rb in $roomBaseRetained) {
+                    if (-not $roomRetainedSkus.Contains($rb)) { [void]$roomRetainedSkus.Add($rb) }
+                }
+                $userNonRoomSkus = @($userNonRoomSkus | Where-Object { $roomBaseRetained -notcontains $_ })
+            }
+        }
+
         # Lane D (EX-12, BUGS/expert-answers-2026-08-29.md, Learn-cited): when a human USL
         # -- an enterprise/business per-user suite -- sits among the non-room SKUs, the
         # finding is a licensing POLICY question, not just over-spend: "Enterprise per user

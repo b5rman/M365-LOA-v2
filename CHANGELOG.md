@@ -8,6 +8,34 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
+- **Three archive cards now say exactly what they compare, and a room keeps the Microsoft 365 F1 its
+  compliance add-on requires as a prerequisite.** On a disabled shared mailbox with an archive, the
+  cheaper archive option is compared against the mailbox licence it replaces as well as the add-on
+  that licenses the archive, counting only a mailbox licence whose own Exchange plan is on. On F3
+  beside F5 Compliance it costs 10.39 a month less, not 1.30, and beside F3 and the archiving add-on
+  the option is now named. That card books nothing. On Exchange Online (Plan 1), the archive-storage
+  warning names a kept F5 Compliance whose own archive plan is switched off beside a live archiving
+  add-on that the duplicate check puts forward: it is not counted toward the expanded archive. The
+  duplicate and Kiosk cards already said so on that seat. A room that keeps a frontline compliance
+  add-on (F5 Compliance, F5 Security + Compliance or Security and Compliance for Firstline Workers)
+  with the Exchange Online Plan 1 or Kiosk plan it sits on also keeps a held Microsoft 365 F1, which
+  Microsoft's Product Terms list (with F3) as the add-on's prerequisite, instead of booking it, and
+  the card names it. An F3 already stays as that Kiosk plan, and Office 365 F3 is not read as the
+  base. The release notes below are corrected where they overstated: the 50 GB archive reference,
+  the archive facts the guest review reads, and when the Kiosk card's switch-back note appears. The
+  Purview Suite (FLW) is still put forward as included in F5 Compliance on the catalogue rows alone,
+  a known limit: Microsoft's service plan list has no Purview Suite row, and its Purview service
+  description lists the Purview Suite (FLW) among the licences that give the archive, so on the
+  archive the two read as equivalent and keeping F5 Compliance books the smaller figure. The seat
+  sweep gained one licence stack (Teams Rooms Pro beside F3 and F5 Compliance). Measured across
+  132,840 synthetic seats before release: 176 seats change, all wording on the shared-mailbox
+  archive and archive-storage cards, and none book more or less. No grid seat holds Microsoft 365 F1
+  beside a standalone Plan 1 or Kiosk and a frontline add-on, so the F1 rule moves no measured
+  figure; on such a room it books the F1 less (32.76 a year for Microsoft 365 F1). Gated on 8,707
+  tests across 56 files (0 failed, 1 skipped) in the Pester workflow on Windows; on PowerShell 7.6.4
+  under Linux, where one file cannot load and host-only tests fail on master too, 8,614 tests ran
+  with no new failure.
+
 - **A room whose litigation hold or auto-expanding archive is licensed by an archiving add-on keeps
   the add-on and the Exchange Online plan it sits on.** The room assessment decides which held
   licence a hold or an auto-expanding archive depends on. It never counted the Exchange Online
@@ -133,9 +161,10 @@ Pester test count the change was gated on. The current release is summarised in
   needed. Where the add-on's own archive plan is switched off -- also beside a live archiving add-on
   that the duplicate check puts forward -- the card says to switch it back on. Beside Exchange
   Online (Plan 1), the archive-storage warning reads the archive against the initial 100 GB
-  allocation of an expanding archive instead of the 50 GB native reference, unless the add-on's own
-  archive plan is switched off. The seat sweep gained one licence stack (Plan 1 beside F5 Compliance
-  and the archiving add-on). Measured across 93,636 synthetic seats before release: 188 seats
+  allocation of an expanding archive instead of the 50 GB native reference. The 50 GB reference
+  still applies where the add-on's own archive plan is switched off and no other enabled licence
+  kept on the account supplies the archive. The seat sweep gained one licence stack (Plan 1
+  beside F5 Compliance and the archiving add-on). Measured across 93,636 synthetic seats before release: 188 seats
   change, 152 book more (+3,228.48) and none book less. Gated on 8,535 tests across 55
   files (0 failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the
   symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
@@ -202,9 +231,11 @@ Pester test count the change was gated on. The current release is summarised in
   the archiving add-on beside it is then put forward at review. None of the three add-ons gives an
   account a mailbox, so a guest holding one is still offered Exchange Online Kiosk where Kiosk fits.
   The guest review no longer hands one of these add-ons back, with nothing in its place, from a guest
-  mailbox that needs its archive (on litigation hold, with an archive, or where the run could not
-  read the hold and archive state): it prices a replacement that keeps the archive. Microsoft 365 F1
-  accounts keep their wording, because F1 gives no mailbox for the archive to attach to. The
+  mailbox that needs its archive (on litigation hold, with an archive, with an archive size the run
+  measured, or where the run could not read the hold and archive state): it prices a replacement
+  that keeps the archive. The rule also reads a cloud archive for an on-premises mailbox, but such
+  an account has no cloud mailbox for a replacement to host, so that fact moves no card. Microsoft
+  365 F1 accounts keep their wording, because F1 gives no mailbox for the archive to attach to. The
   US-government spellings of F5 Compliance are not changed. The seat sweep gained nine licence
   stacks and five account shapes so that it reaches every new path. Measured across 75,336
   synthetic seats before release: 2,308 seats change, 944 book more (+27,447.84) and 260 book less

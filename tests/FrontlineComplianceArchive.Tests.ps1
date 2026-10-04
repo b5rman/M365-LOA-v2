@@ -91,8 +91,11 @@ BeforeAll {
         return @{ Ctx = $ctx; Set = $set }
     }
 
+    # With -Only, that one scenario runs alone with the earlier claims -Prior hands it, for claim
+    # shapes a full run does not produce on these stacks.
     function script:Invoke-FcSeat {
-        param([string[]]$Skus, [hashtable]$Off = @{}, [hashtable]$Traits = @{}, [hashtable]$TenantOverrides = @{})
+        param([string[]]$Skus, [hashtable]$Off = @{}, [hashtable]$Traits = @{}, [hashtable]$TenantOverrides = @{},
+              [string]$Only, [object[]]$Prior = @())
         $built = New-FcCtx -Skus $Skus -Off $Off -Traits $Traits
         $byLicense = Get-FcDisabledSet -Skus $Skus -Off $Off -PerLicense
         $map = @{}
@@ -107,6 +110,18 @@ BeforeAll {
         }
         if ($byLicense.Count -gt 0) { $tenant.UserLicenseOffTokensMap[$script:fcUpn] = $byLicense }
         foreach ($k in $TenantOverrides.Keys) { $tenant[$k] = $TenantOverrides[$k] }
+        if ($Only) {
+            $def = @($script:fcScenarios | Where-Object { $_.Tag -eq $Only })[0]
+            # Not $prior: PowerShell names are case-insensitive, so it would overwrite -Prior.
+            $priorMap = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[Recommendation]]]::new([StringComparer]::OrdinalIgnoreCase)
+            foreach ($p in $Prior) {
+                if (-not $priorMap.ContainsKey($p.Tag)) { $priorMap[$p.Tag] = [System.Collections.Generic.List[Recommendation]]::new() }
+                $priorMap[$p.Tag].Add($p)
+            }
+            # The engine stamps the tag on what a scenario returns; alone, this does.
+            $recs = @(& $def.Evaluate $built.Ctx $priorMap $tenant | Where-Object { $_ } | ForEach-Object { if (-not $_.Tag) { $_.Tag = $Only }; $_ })
+            return @{ Recs = $recs; Set = $built.Set; Ctx = $built.Ctx }
+        }
         $recs = @(Invoke-Scenarios -Scenarios $script:fcScenarios -Context $built.Ctx -TenantContext $tenant)
         return @{ Recs = $recs; Set = $built.Set; Ctx = $built.Ctx }
     }
@@ -245,6 +260,110 @@ Describe 'Frontline compliance archive -- 070 puts the archiving add-on forward 
     }
 }
 
+Describe 'Frontline compliance archive -- 160 keeps the F1 or F3 base a kept frontline compliance add-on is licensed on' {
+    # The add-ons are licensed on top of Microsoft 365 F1 or F3 (Product Terms, License Prerequisites:
+    # "Microsoft 365 F1/F3; Office 365 F3 and Enterprise Mobility + Security E3 (K)"). Since #337 the
+    # supply oracle pairs a kept add-on with the Exchange Online Plan 1 or Kiosk plan it sits on, so
+    # an F3 (its Kiosk plan) is kept as that base and named there. This rule only adds the licensing
+    # base when no F1 or F3 stays: an F1 beside a standalone Plan 1 or Kiosk plan that the add-on
+    # pairs with. Without it the room kept the add-on and booked the F1 it is licensed on.
+    BeforeAll {
+        $script:fcRoomAux = @{ IsRoomOrEquipment = $true; MailboxType = 'RoomMailbox'; LastSignIn = ''; DaysSinceSignIn = ''; AutoExpandingArchive = $true; IsAccountEnabled = $false }
+        $script:fcF3Annual = [math]::Round([decimal](Get-SkuMonthlyPrice 'SPE_F1') * 12, 2)
+        $script:fcF1Annual = [math]::Round([decimal](Get-SkuMonthlyPrice 'M365_F1') * 12, 2)
+    }
+
+    It 'an F1 beside the Plan 1 the add-on pairs with is kept too and named; nothing is booked (hold and blocked room)' {
+        foreach ($traits in @($script:fcRoomHold, $script:fcRoomAux)) {
+            $r = Get-FcRec (Invoke-FcSeat -Skus @('M365_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP') -Traits $traits) 'ROOM_EQUIPMENT'
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
+            $r[0].Text | Should -Match 'The held Microsoft 365 F1 is kept too, because the Microsoft 365 F5 Compliance Add-on is licensed as an add-on to Microsoft 365 F1 or F3\.'
+            $r[0].Text | Should -Match 'which the held Exchange Online \(Plan 1\) carries\.' -Because 'the pairing names the Exchange base; this rule names the licensing base'
+        }
+    }
+
+    It 'every F1 spelling beside an Exchange Online base counts: <_>' -ForEach @('M365_F1', 'Microsoft_365_F1_EEA_(no_Teams)') {
+        foreach ($base in @('EXCHANGESTANDARD', 'EXCHANGEDESKLESS')) {
+            $r = Get-FcRec (Invoke-FcSeat -Skus @($_, $base, 'SPE_F5_COMP') -Traits $script:fcRoomAux) 'ROOM_EQUIPMENT'
+            $r.Count | Should -Be 1 -Because $base
+            $r[0].Savings | Should -Be 0 -Because $base
+            $r[0].Text | Should -Match ([regex]::Escape("The held $(Resolve-SkuFriendlyName $_) is kept too")) -Because $base
+        }
+    }
+
+    It 'CONTROL: the same F1 beside Plan 1 is booked when nothing it licenses is kept -- F5 Security carries no archive' {
+        $script:fcF1Annual | Should -BeGreaterThan 0 -Because 'non-vacuity: F1 is priced'
+        $r = Get-FcRec (Invoke-FcSeat -Skus @('M365_F1', 'EXCHANGESTANDARD', 'SPE_F5_SEC') -Traits $script:fcRoomAux) 'ROOM_EQUIPMENT'
+        $r.Count | Should -Be 1
+        @($r[0].Metadata.FlaggedSkus) | Should -Contain 'M365_F1'
+        $r[0].Text | Should -Not -Match 'is kept too'
+        # The F1's euros are in the figure: the same seat without F1 books exactly F1's year less.
+        $noF1 = Get-FcRec (Invoke-FcSeat -Skus @('EXCHANGESTANDARD', 'SPE_F5_SEC') -Traits $script:fcRoomAux) 'ROOM_EQUIPMENT'
+        $noF1.Count | Should -Be 1
+        ([decimal]$r[0].Savings - [decimal]$noF1[0].Savings) | Should -Be $script:fcF1Annual
+    }
+
+    It 'an F3 kept as the add-on''s Kiosk base is not added a second time: <_>' -ForEach @('SPE_F5_COMP', 'SPE_F5_SECCOMP', 'M365_SECURITY_COMPLIANCE_FOR_FLW') {
+        $r = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', $_) -Traits $script:fcRoomAux) 'ROOM_EQUIPMENT'
+        $r.Count | Should -Be 1
+        $r[0].Savings | Should -Be 0
+        $r[0].Text | Should -Match ([regex]::Escape("which the held Microsoft 365 F3 carries."))
+        $r[0].Text | Should -Not -Match 'is kept too' -Because 'the F3 already stays, so this rule adds no sentence'
+    }
+
+    It 'beside a Teams Rooms license on hold the F3 stays with the add-on; CONTROL: without the add-on it is booked' {
+        $r = Get-FcRec (Invoke-FcSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'SPE_F1', 'SPE_F5_COMP') -Traits $script:fcRoomHold) 'ROOM_EQUIPMENT'
+        $r.Count | Should -Be 1
+        $r[0].Savings | Should -Be 0
+        $r[0].Text | Should -Not -Match 'is kept too'
+        $control = Get-FcRec (Invoke-FcSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'SPE_F1') -Traits $script:fcRoomHold) 'ROOM_EQUIPMENT'
+        $control.Count | Should -Be 1
+        $control[0].Savings | Should -Be $script:fcF3Annual
+    }
+
+    It 'CONTROL: the same blocked room with F3 alone still books the F3 removal' {
+        $script:fcF3Annual | Should -BeGreaterThan 0 -Because 'non-vacuity: F3 is priced'
+        $r = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1') -Traits $script:fcRoomAux) 'ROOM_EQUIPMENT'
+        $r.Count | Should -Be 1
+        $r[0].Savings | Should -Be $script:fcF3Annual
+        $r[0].Text | Should -Not -Match 'is kept too'
+    }
+
+    It 'F1 beside F3: one base is enough -- the F3 the add-on pairs with stays and F1 stays a removal candidate' {
+        # In a full run 070 puts F1 forward as covered by F3 first, so 160 never sees it (the
+        # chained CONTROL below); 160 alone shows that this rule does not add F1 beside the kept F3.
+        $r = Get-FcRec (Invoke-FcSeat -Skus @('M365_F1', 'SPE_F1', 'SPE_F5_COMP') -Traits $script:fcRoomAux -Only 'ROOM_EQUIPMENT') 'ROOM_EQUIPMENT'
+        $r.Count | Should -Be 1
+        $r[0].Savings | Should -Be $script:fcF1Annual
+        @($r[0].Metadata.FlaggedSkus) | Should -Be @('M365_F1')
+        $r[0].Text | Should -Not -Match 'is kept too'
+        # CONTROL, chained: 070 books F1 first and 160 keeps F3 with nothing left to book.
+        $seat = Invoke-FcSeat -Skus @('M365_F1', 'SPE_F1', 'SPE_F5_COMP') -Traits $script:fcRoomAux
+        @((Get-FcRec $seat 'DUPLICATE').Metadata.FlaggedSkus) | Should -Be @('M365_F1')
+        (Get-FcRec $seat 'ROOM_EQUIPMENT')[0].Savings | Should -Be 0
+    }
+
+    It 'CONTROL: an add-on that is not kept leaves the base a removal candidate -- F1 with no Exchange base, and a held Exchange Online (Plan 2) supplying the hold' {
+        $alone = Get-FcRec (Invoke-FcSeat -Skus @('M365_F1', 'SPE_F5_COMP') -Traits $script:fcRoomAux) 'ROOM_EQUIPMENT'
+        $alone.Count | Should -Be 1
+        @($alone[0].Metadata.FlaggedSkus) | Should -Contain 'M365_F1' -Because 'the add-on pairs with no Exchange plan, so nothing is kept (#337)'
+        $alone[0].Savings | Should -Be ([math]::Round(([decimal](Get-SkuMonthlyPrice 'M365_F1') + [decimal](Get-SkuMonthlyPrice 'SPE_F5_COMP')) * 12, 2)) -Because 'both are booked, F1 included'
+        $alone[0].Text | Should -Not -Match 'is kept too'
+        $plan2 = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_COMP', 'EXCHANGEENTERPRISE') -Traits $script:fcRoomAux) 'ROOM_EQUIPMENT'
+        $plan2.Count | Should -Be 1
+        $plan2[0].Text | Should -Not -Match 'is kept too'
+        $plan2[0].Savings | Should -Be ([math]::Round(([decimal](Get-SkuMonthlyPrice 'SPE_F1') + [decimal](Get-SkuMonthlyPrice 'SPE_F5_COMP')) * 12, 2))
+    }
+
+    It 'CONTROL: Office 365 F3 is not read as the base -- the add-ons are licensed on Microsoft 365 F1 or F3' {
+        # Product Terms, License Prerequisites (read 2026-10-03): "Microsoft 365 F1/F3; Office 365 F3
+        # and Enterprise Mobility + Security E3 (K)" -- Office 365 F3 alone does not qualify.
+        $r = Get-FcRec (Invoke-FcSeat -Skus @('DESKLESSPACK', 'SPE_F5_COMP') -Traits $script:fcRoomAux) 'ROOM_EQUIPMENT'
+        $r.Count | Should -Be 1
+        $r[0].Text | Should -Not -Match 'is kept too'
+    }
+}
 Describe 'Frontline compliance archive -- the cards that read the archive token see F5 Compliance''s' {
     BeforeAll {
         $script:fcF5Off = @{ SPE_F5_COMP = @('EXCHANGE_S_ARCHIVE_ADDON') }
@@ -274,6 +393,7 @@ Describe 'Frontline compliance archive -- the cards that read the archive token 
         $script:fc160Off.Count | Should -Be 1
         $script:fc160Off[0].Text | Should -Match 'The held Microsoft 365 F5 Compliance Add-on has its archive plan switched off for this account, and switching it back on is what licenses the litigation hold\.'
         $script:fc160Off[0].Savings | Should -Be $script:fc160[0].Savings
+        $script:fc160Off[0].Text | Should -Not -Match 'is kept too' -Because 'the F3 the add-on pairs with stays, plan on or off, so this rule adds no sentence'
     }
     It '010: a disabled shared mailbox with an archive names F5 Compliance as licensing it, and names it switched off when it is' {
         $script:fc010Shared.Count | Should -Be 1
@@ -284,6 +404,32 @@ Describe 'Frontline compliance archive -- the cards that read the archive token 
         $script:fc010SharedOff[0].Text | Should -Not -Match 'it holds licenses that archive'
         $script:fc010Shared[0].Savings | Should -Be 0
     }
+    It '010: the cheaper archive option is compared against the mailbox license it replaces as well as the add-on, and names both' -ForEach @(
+        @{ Base = 'SPE_F1'; AddOn = 'SPE_F5_COMP' }
+        @{ Base = 'SPE_F1'; AddOn = 'M365_SECURITY_COMPLIANCE_FOR_FLW' }
+        @{ Base = 'SPE_F1'; AddOn = 'EXCHANGEARCHIVE_ADDON' }
+    ) {
+        # The options are mailbox plans carrying the archive, so they replace the F3 mailbox too.
+        # Figures come from the price list, so a price change moves both sides of the assertion.
+        $p = { param($s) [decimal](Get-SkuMonthlyPrice $s) }
+        $cheapest = [math]::Min((& $p 'EXCHANGEENTERPRISE'), (& $p 'EXCHANGESTANDARD') + (& $p 'EXCHANGEARCHIVE_ADDON'))
+        $delta = (& $p $Base) + (& $p $AddOn) - $cheapest
+        $delta | Should -BeGreaterOrEqual ([decimal]1.00) -Because 'non-vacuity: the option clears the floor once the mailbox license is counted'
+        $r = Get-FcRec (Invoke-FcSeat -Skus @($Base, $AddOn) -Traits $script:fcDisabledSharedArchive) 'DISABLED_SHARED_MAILBOX'
+        $r.Count | Should -Be 1
+        $r[0].Text | Should -Match ([regex]::Escape("which would cost about $([char]0x20AC)$($delta.ToString('N2'))/mo less than the $(Resolve-SkuFriendlyName $Base) and $(Resolve-SkuFriendlyName $AddOn) it holds."))
+        $r[0].Savings | Should -Be 0
+    }
+
+    It '010 CONTROL: where a held mailbox plan already licenses the archive, the comparison stays on the licensing set -- the F3 beside it is not added' {
+        $p = { param($s) [decimal](Get-SkuMonthlyPrice $s) }
+        $cheapest = [math]::Min((& $p 'EXCHANGEENTERPRISE'), (& $p 'EXCHANGESTANDARD') + (& $p 'EXCHANGEARCHIVE_ADDON'))
+        $delta = (& $p 'EXCHANGESTANDARD') + (& $p 'SPE_F5_COMP') - $cheapest
+        $r = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP') -Traits $script:fcDisabledSharedArchive) 'DISABLED_SHARED_MAILBOX'
+        $r.Count | Should -Be 1
+        $r[0].Text | Should -Match ([regex]::Escape("which would cost about $([char]0x20AC)$($delta.ToString('N2'))/mo less than the licenses it holds."))
+    }
+
     It '010: Exchange Online (Plan 1) beside F5 Compliance supports Inactive Mailbox conversion, at High' {
         $script:fc010HoldNoF5.Count | Should -Be 1
         $script:fc010HoldNoF5[0].Confidence | Should -Be 'Review' -Because 'CONTROL: Plan 1 alone does not support the conversion'
@@ -308,6 +454,17 @@ Describe 'Frontline compliance archive -- 070 keeps the add-on that carries the 
         # Microsoft's service plan reference, so whether it carries the archive is not established;
         # F5 Compliance's row now holds everything the Purview Suite's does and the archive too,
         # so the licence with the proven archive is the one kept.
+        #
+        # KNOWN LIMIT (#329 review F7, checked 2026-10-03). "Included in" rests on the catalogue
+        # rows alone. Learn's "Product names and service plan identifiers for licensing" (updated
+        # 2026-08-19) has no Purview Suite row of any kind, so it cannot confirm or refute this. The
+        # Purview service description's rights list does name "Microsoft Purview Suite/EDU/GOV/FLW"
+        # among the licenses that enable an archive and auto-expanding archive, and Microsoft calls
+        # the enterprise Purview Suite "formerly E5 Compliance": on the archive the two products are
+        # read as equivalent, which makes either one the redundant copy. Keeping F5 Compliance books
+        # the smaller of the two figures (72.00 against 88.80), the under-commit direction. A rights
+        # list is not a plan list (tests/CatalogueLearnRows.Tests.ps1), so the row stays as it is
+        # until Microsoft publishes the Purview Suite's plans.
         $r = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_COMP', 'PURVIEW_SUITE_FLW') -Traits $script:fcActive) 'DUPLICATE'
         $r.Count | Should -Be 1
         @($r[0].Metadata.FlaggedSkus) | Should -Be @('PURVIEW_SUITE_FLW')
@@ -332,16 +489,33 @@ Describe 'Frontline compliance archive -- 125 prices a replacement where the lic
         $script:fc125Archive     = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_COMP', 'EXCHANGEARCHIVE_ADDON') -Traits ($b2b + @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active' })) 'GUEST_REVIEW'
         # The other facts that mean the mailbox needs the archive, one seat each, on a guest created
         # in this tenant (not invited) in Conditional Access scope. An INVITED guest with no mail
-        # activity whose only archive fact is a cross-premises archive or a measured archive size
-        # reads as an idle mailbox (that rule reads hold, archive and auto-expanding archive), and
-        # 125 drops its Exchange leg before this rule is reached -- so those seats would pass either way.
+        # activity whose only archive fact is a measured archive size reads as an idle mailbox (that
+        # rule reads hold, archive and auto-expanding archive), and 125 drops its Exchange leg before
+        # this rule is reached -- so that seat would pass either way.
+        #
+        # Each seat holds the facts UserContext.psm1 gives such a mailbox together (#329 review F3):
+        # a measured archive size arrives with the archive the same Exchange sweep reports Active,
+        # and a cloud archive for an on-premises mailbox arrives with no cloud mailbox at all. So
+        # neither fact ever stands alone on a seat with a cloud mailbox, and a mutant dropping
+        # either from the rule survives this file: equivalent on every seat a run can produce.
+        #
+        # THE MARGINS (#329 review F5). With 090's no-Teams claim on F3, the residual route without
+        # this rule beats a whole route that prices Exchange Online Kiosk by (F3 no-Teams - Entra ID
+        # P1 - Kiosk) x 12 = 0.24/yr on today's price list, whatever the add-on costs. A seat whose
+        # whole route prices Kiosk therefore proves nothing about this rule (a price move of a few
+        # cents flips it either way). Every seat here prices a dearer whole leg -- an archive, a hold,
+        # unverified data, or a mailbox past Kiosk's 1843 MB bar -- so either route wins by about 20/yr.
         $internal = @{ IsGuest = $true; UserType = 'Guest'; IsGuestWithLicense = $true; CaPolicies = 'Require MFA'; MatchedScopedCaPolicy = $true }
         $script:fc125AutoExp  = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_COMP') -Traits ($internal + @{ AutoExpandingArchive = $true })) 'GUEST_REVIEW'
-        $script:fc125Xprem    = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_COMP') -Traits ($internal + @{ HasCrossPremisesArchive = $true })) 'GUEST_REVIEW'
-        $script:fc125Sized    = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_COMP') -Traits ($internal + @{ ArchiveSizeMB = 1536 })) 'GUEST_REVIEW'
+        $script:fc125Sized    = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_COMP') -Traits ($internal + @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 1536 })) 'GUEST_REVIEW'
         $script:fc125Unverif  = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_COMP') -Traits $internal -TenantOverrides @{ ExoConnected = $false }) 'GUEST_REVIEW'
-        # CONTROL: the same guest with none of those facts keeps the residual route.
-        $script:fc125IntPlain = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_COMP') -Traits $internal) 'GUEST_REVIEW'
+        # A cloud archive for an on-premises mailbox: no cloud mailbox (HasCrossPremisesArchive is
+        # set only for an account with no Exchange Online mailbox record).
+        $script:fc125Xprem    = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_COMP') -Traits ($internal + @{ HasCrossPremisesArchive = $true; MailboxType = ''; MailboxLocation = 'OnPremises'; MailboxSizeMB = $null })) 'GUEST_REVIEW'
+        # CONTROL: the same guest with none of those facts keeps the residual route. Its mailbox sits
+        # past Kiosk's 1843 MB bar (inside Kiosk's 2 GB cap), so the whole route prices Plan 1 and
+        # the margin is about 21/yr, not 0.24.
+        $script:fc125IntPlain = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_COMP') -Traits ($internal + @{ MailboxSizeMB = 1950 })) 'GUEST_REVIEW'
         # F5 Compliance with its archive plan switched off for this account: held and paid for, not
         # missing (PR #323), so it still carries the archive the hold relies on.
         $script:fc125HoldOff = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_COMP') -Off @{ 'SPE_F5_COMP' = @('EXCHANGE_S_ARCHIVE_ADDON') } -Traits $hold) 'GUEST_REVIEW'
@@ -374,13 +548,44 @@ Describe 'Frontline compliance archive -- 125 prices a replacement where the lic
         $script:fc125FlwHold[0].Text | Should -Not -Match 'Handing back Microsoft 365 Security and Compliance for Firstline Workers while keeping'
         $script:fc125FlwHold[0].Savings | Should -Be ([decimal]127.32) -Because 'the whole route (138.96) less the 11.64 that 090 already put forward'
     }
-    It 'with an archive, an auto-expanding archive, a cloud archive for an on-premises mailbox, a measured archive size or unverified Exchange data: the same rule' {
+    It 'with an archive, an auto-expanding archive, a measured archive or unverified Exchange data: the same rule' {
         $script:fc125Archive[0].Text | Should -Match 'the mailbox has an archive mailbox attached, so a replacement plan is priced for it'
-        foreach ($r in @($script:fc125Archive, $script:fc125AutoExp, $script:fc125Xprem, $script:fc125Sized, $script:fc125Unverif)) {
+        foreach ($r in @($script:fc125Archive, $script:fc125AutoExp, $script:fc125Sized, $script:fc125Unverif)) {
             $r.Count | Should -Be 1
             $r[0].Text | Should -Not -Match $script:fcHandBackF5
             $r[0].Text | Should -Match $script:fcWholeRoute
+            $r[0].Text | Should -Not -Match 'Exchange Online Kiosk' -Because 'a mailbox that needs its archive is never replaced by Kiosk, which has none'
         }
+    }
+    It 'a measured archive under 50 GB: the whole route prices Exchange Online Plan 1, whose native archive holds it' {
+        $p = { param($s) [decimal](Get-SkuMonthlyPrice $s) }
+        $whole = [math]::Round(((& $p 'SPE_F1') + (& $p 'SPE_F5_COMP') - (& $p 'AAD_PREMIUM') - (& $p 'EXCHANGESTANDARD')) * 12, 2)
+        $script:fc125Sized[0].Text | Should -Match ([regex]::Escape("+ Exchange Online Plan 1 ($([char]0x20AC)$((& $p 'EXCHANGESTANDARD').ToString('N2'))/mo) would free $([char]0x20AC)$($whole.ToString('N2'))/yr in total."))
+    }
+    It 'a cloud archive for an on-premises mailbox: no cloud mailbox, so no Exchange Online plan is priced -- never Kiosk on a seat with an archive' {
+        # The rule's cross-premises fact cannot move this card: its Exchange leg is gated on a cloud
+        # mailbox, which such an account never has. KNOWN LIMIT, not pinned here: neither route
+        # prices a license for the cloud archive itself.
+        $script:fc125Xprem.Count | Should -Be 1
+        $script:fc125Xprem[0].Text | Should -Not -Match 'Exchange Online Kiosk'
+        $script:fc125Xprem[0].Text | Should -Not -Match 'with no archive'
+    }
+    It 'only an archive license THIS card hands back owes the replacement -- one an earlier card already claims does not' {
+        # #329 review F4. A hold, F5 Compliance (the archive) claimed by an earlier card and F3 by
+        # 090: the Purview Suite (FLW), which carries no archive, is all this card hands back, so no
+        # replacement is owed and the residual route wins. A rule reading every archive license on
+        # the seat would price one and hand the whole route the win (19.32 instead of 72.00).
+        # LOGIC-ONLY: no full run produces this claim on this stack (070 puts the Purview Suite
+        # forward there, not F5 Compliance -- pinned above); the pin holds the scoping rule itself.
+        $mk = { param([string]$Tag, [decimal]$Save, [string[]]$Skus)
+            $c = [Recommendation]::new(); $c.Tag = $Tag; $c.Savings = $Save; $c.Tier = 2; $c.Confidence = 'High'
+            $c.Metadata = @{ FlaggedSkus = [string[]]$Skus }; $c }
+        $claims = @((& $mk 'TEAMS_UNBUNDLING' 11.64 @('SPE_F1')), (& $mk 'DUPLICATE' 88.80 @('SPE_F5_COMP')))
+        $internal = @{ IsGuest = $true; UserType = 'Guest'; IsGuestWithLicense = $true; CaPolicies = 'Require MFA'; MatchedScopedCaPolicy = $true; IsLitigationHold = $true }
+        $r = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_COMP', 'PURVIEW_SUITE_FLW') -Traits $internal -Only 'GUEST_REVIEW' -Prior $claims) 'GUEST_REVIEW'
+        $r.Count | Should -Be 1
+        $r[0].Text | Should -Match 'Handing back Microsoft 365 Purview Suite \(FLW\) while keeping'
+        $r[0].Savings | Should -Be ([math]::Round([decimal](Get-SkuMonthlyPrice 'PURVIEW_SUITE_FLW') * 12, 2))
     }
     It 'F5 Compliance with its archive plan switched off still carries the archive the hold relies on (PR #323: held, not missing)' {
         $script:fc125HoldOff.Count | Should -Be 1

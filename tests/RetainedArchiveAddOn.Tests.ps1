@@ -458,13 +458,59 @@ Describe 'Retained archive add-on -- 170 reads the add-on''s archive beside Plan
         $script:ra170Off = Get-RaRec (Invoke-RaSeat -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP') -Off $script:raOff -Traits $native) 'ARCHIVE_STORAGE'
         $script:ra170Sec = Get-RaRec (Invoke-RaSeat -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_SEC') -Traits $native) 'ARCHIVE_STORAGE'
         $script:ra170OwnOff = Invoke-RaSeat -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP', 'EXCHANGEARCHIVE_ADDON') -Off $script:raOff -Traits $native
+        $script:ra170NativeTraits = $native
+        $script:ra170Def = @($script:raScenarios | Where-Object { $_.Tag -eq 'STORAGE_WARNING' })[0]
+        # 170 alone, with the earlier claims a test hands it -- for claim shapes a full run does not
+        # produce on these stacks.
+        function script:Invoke-Ra170 {
+            param([string[]]$Skus, [hashtable]$Off, [string[]]$Claimed)
+            $seat = New-RaSeat -Skus $Skus -Off $Off -Traits $script:ra170NativeTraits
+            $priorMap = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[Recommendation]]]::new([StringComparer]::OrdinalIgnoreCase)
+            $claim = [Recommendation]::new()
+            $claim.Tag = 'DUPLICATE'; $claim.Savings = 31.20; $claim.Tier = 2; $claim.Confidence = 'Review'
+            $claim.Metadata = @{ FlaggedSkus = [string[]]$Claimed }
+            $priorMap['DUPLICATE'] = [System.Collections.Generic.List[Recommendation]]::new()
+            $priorMap['DUPLICATE'].Add($claim)
+            return @(& $script:ra170Def.Evaluate $seat.Ctx $priorMap $seat.Tenant | Where-Object { $_.Tag -eq 'ARCHIVE_STORAGE' })
+        }
     }
 
-    It 'F5 Compliance''s own archive plan off beside the live archiving add-on 070 puts forward: what is kept is Plan 1''s 50 GB, so the warning stays' {
+    It 'F5 Compliance''s own archive plan off beside the live archiving add-on 070 puts forward: what is kept is Plan 1''s 50 GB, so the warning stays, and names F5 Compliance as not counted' {
         @(Get-RaRec $script:ra170OwnOff 'DUPLICATE').Count | Should -Be 1 -Because 'non-vacuity: the live copy is put forward'
         $warn = Get-RaRec $script:ra170OwnOff 'ARCHIVE_STORAGE'
         $warn.Count | Should -Be 1
+        $warn[0].Text | Should -Match '^Archive contains 45 GB, near the 50 GB native archive reference for the current assignment\. The held Microsoft 365 F5 Compliance Add-on has its archive plan switched off for this account, so it is not counted toward the expanded archive\. Other assessments may change the supporting license\.'
+        $warn[0].Text | Should -Not -Match 'the expanded archive does not apply' -Because 'the live archiving add-on still expands the archive until the removal 070 proposes is applied'
+        $warn[0].Savings | Should -Be 0
+    }
+
+    It 'two kept add-ons with their own archive plans off are both named, in the plural' {
+        # LOGIC-ONLY: in a full run 070 puts F5 Compliance forward as included in the Firstline
+        # Workers add-on, so no known stack keeps two; this pins the plural wording itself.
+        $off = @{ 'SPE_F5_COMP' = @('EXCHANGE_S_ARCHIVE_ADDON'); 'M365_SECURITY_COMPLIANCE_FOR_FLW' = @('EXCHANGE_S_ARCHIVE_ADDON') }
+        $warn = Invoke-Ra170 -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'EXCHANGEARCHIVE_ADDON') -Off $off -Claimed @('EXCHANGEARCHIVE_ADDON')
+        $warn.Count | Should -Be 1
+        $warn[0].Text | Should -Match 'The held Microsoft 365 F5 Compliance Add-on and Microsoft 365 Security and Compliance for Firstline Workers have their archive plans switched off for this account, so they are not counted toward the expanded archive\.'
+    }
+
+    It 'an add-on with its own archive plan off that an earlier card also removes is not named: only a kept licence is' {
+        $warn = Invoke-Ra170 -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP', 'EXCHANGEARCHIVE_ADDON') -Off $script:raOff -Claimed @('EXCHANGEARCHIVE_ADDON', 'SPE_F5_COMP')
+        $warn.Count | Should -Be 1 -Because 'non-vacuity: Plan 1 alone is kept, so the 50 GB reference still applies'
+        $warn[0].Text | Should -Match '^Archive contains 45 GB, near the 50 GB native archive reference for the current assignment\. Other assessments may change the supporting license\.'
+        $warn[0].Text | Should -Not -Match 'switched off'
+    }
+
+    It 'CONTROL: a kept add-on the reader withholds for another reason is not said to have its archive plan off' {
+        # Get-RetainedArchiveEntitlement also withholds credit from a licence whose part number the
+        # per-user set carries. Nothing says its archive plan is off, so the card must not say so:
+        # the clause rests on the per-licence map alone.
+        $seat = New-RaSeat -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP') -Traits $script:ra170NativeTraits
+        $seat.Tenant.UserDisabledPlansMap[$script:raUpn] = [System.Collections.Generic.HashSet[string]]::new([string[]]@('SPE_F5_COMP'), [StringComparer]::OrdinalIgnoreCase)
+        $prior = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[Recommendation]]]::new([StringComparer]::OrdinalIgnoreCase)
+        $warn = @(& $script:ra170Def.Evaluate $seat.Ctx $prior $seat.Tenant | Where-Object { $_.Tag -eq 'ARCHIVE_STORAGE' })
+        $warn.Count | Should -Be 1 -Because 'non-vacuity: with the add-on withheld, Plan 1''s 50 GB reference applies'
         $warn[0].Text | Should -Match '^Archive contains 45 GB, near the 50 GB native archive reference'
+        $warn[0].Text | Should -Not -Match 'switched off'
     }
 
     It 'a 45 GB archive on Plan 1 beside F5 Compliance raises no warning: the expanded archive starts at 100 GB' {
