@@ -731,7 +731,9 @@ Describe 'Issue 278 Exchange Kiosk archive target and downstream ownership' {
             $ctx = New-Fka205Ctx -Skus $case.Skus -ArchiveSizeMB $case.Mb
             $ctx.EmailApp = [PSCustomObject]@{ 'POP3 App'='True'; 'IMAP4 App'=$false; 'SMTP App'=$false }
             $ctx.EmailClientsStr = 'POP3'
-            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            # POP3 and nothing else: no workload counters and no Office web use (the fixture's base is an
+            # OWA user; 130 reads web Office use as a person at work since 2026-10-03).
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0; $ctx.UsesWeb = $false
             $all = @(Invoke-Scenarios -Scenarios @($script:fka070,$script:fka130,$script:fka205,$script:fka210,$script:fka278) `
                 -Context $ctx -TenantContext (New-Fka205Tenant))
             $legacy = @($all | Where-Object Tag -eq 'LEGACY_SERVICE')[0]
@@ -748,11 +750,13 @@ Describe 'Issue 278 Exchange Kiosk archive target and downstream ownership' {
             $ctx = New-Fka205Ctx -ArchiveSizeMB $mb
             $ctx.EmailApp = [PSCustomObject]@{ 'POP3 App'='True'; 'IMAP4 App'=$false; 'SMTP App'=$false }
             $ctx.EmailClientsStr = 'POP3'
-            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            # No web use either, so 130's zero below is the unmeasured-archive Review, not a person at work.
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0; $ctx.UsesWeb = $false
             $all = @(Invoke-Scenarios -Scenarios @($script:fka070,$script:fka130,$script:fka205,$script:fka210,$script:fka278) `
                 -Context $ctx -TenantContext (New-Fka205Tenant))
             $legacy = @($all | Where-Object Tag -eq 'LEGACY_SERVICE')[0]
             $legacy.Savings | Should -Be 0
+            $legacy.Text | Should -Not -Match 'activity beyond email' -Because 'the zero must come from the archive reading this test is about'
             $legacy.Metadata.ContainsKey('WholeStackRemovedSkus') | Should -BeFalse
             $kiosk = @($all | Where-Object Tag -eq 'EXO_KIOSK')[0]
             $kiosk.Savings | Should -Be ([decimal]21.24)
@@ -764,7 +768,7 @@ Describe 'Issue 278 Exchange Kiosk archive target and downstream ownership' {
         $ctx = New-Fka205Ctx -ArchiveSizeMB $null -HasArchiveMailbox $false -ArchiveStatus 'None' -MailboxHasArchive 'False'
         $ctx.EmailApp = [PSCustomObject]@{ 'POP3 App'='True'; 'IMAP4 App'=$false; 'SMTP App'=$false }
         $ctx.EmailClientsStr = 'POP3'
-        $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+        $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0; $ctx.UsesWeb = $false
         $ctx.MissingDataSources = @()
         $all = @(Invoke-Scenarios -Scenarios @($script:fka070,$script:fka130,$script:fka205,$script:fka210,$script:fka278) `
             -Context $ctx -TenantContext (New-Fka205Tenant))
