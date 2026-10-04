@@ -41,7 +41,7 @@ Pester test count the change was gated on. The current release is summarised in
   trait and two licence stacks. Measured across 109,392 synthetic seats before release: 660 seats
   change, all on the room card; 168 book less (-18,535.68 EUR) and 48 book more (+7,545.60 EUR, the
   frontline add-ons beside Microsoft 365 F1), and the rest change wording only. Gated on 8,283
-  passing tests across 55 files on PowerShell 7.4.6 under Linux, where the 136 tests that fail on
+  passing tests across 55 files on PowerShell 7.4.6 under Linux, where the 135 tests that fail on
   master for this host (Windows paths and setup-script source scans) fail identically and no other
   test fails; 130 skipped. 24 of 25 mutants killed; the survivor is equivalent.
 

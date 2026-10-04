@@ -499,7 +499,7 @@ Current: **v0.9.229** -- latest change below; the full history (234 entries) is 
   card names that plan; it used to book them for removal (EUR 51.96 to EUR 135.60 a year). With that
   plan switched off the pair is still kept and the card says to switch it back on. An add-on with no
   such plan beside it is booked, as the archiving add-on alone already was. Gated on 8,283 passing
-  tests across 55 files on PowerShell 7.4.6 under Linux (the 136 host-specific failures master shows
+  tests across 55 files on PowerShell 7.4.6 under Linux (the 135 host-specific failures master shows
   there are unchanged, 130 skipped).
 
 - Three wording details on the legacy-protocol and forwarding findings: the singular where the only
