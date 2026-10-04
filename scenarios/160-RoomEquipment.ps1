@@ -501,9 +501,28 @@
                 }
                 if ($roomRetainedSwitchedOff) {
                     $roomOffRetained = @($roomRetainedSkus | Where-Object { $roomArchiveOff -contains $_ })
+                    # 2026-10-04 (after #335): the per-licence map also lists the archive as off on a
+                    # licence that carries it only through its Exchange Online (Plan 2) plan -- Office
+                    # 365 E3, Microsoft 365 E3/E5 -- when THAT plan is off. Such a licence has no archive
+                    # plan of its own to switch on, so it is named by its Plan 2, as 010 names it
+                    # (Get-LicensesWithPlanSwitchedOff / Get-SwitchedOffPlanClause); the archive wording
+                    # stays for the licences whose own archive plan is off.
+                    $roomOffMailbox = @()
+                    if ($roomOffRetained.Count -gt 0) {
+                        $roomOffP2 = @(Get-LicensesWithPlanSwitchedOff -Ctx $ctx -Tenant $tenant -Token 'EXCHANGEENTERPRISE' -SkuData $roomSkuDataArg)
+                        $roomOffMailbox = @($roomOffRetained | Where-Object { $roomOffP2 -contains $_ })
+                        $roomOffRetained = @($roomOffRetained | Where-Object { $roomOffMailbox -notcontains $_ })
+                    }
                     if ($roomOffRetained.Count -gt 0) {
                         $roomOffPronoun = if ($roomOffRetained.Count -eq 1) { 'it' } else { 'them' }
                         $roomRetainedNote += " $(Get-SwitchedOffArchiveClause -Skus $roomOffRetained), and switching $roomOffPronoun back on is what licenses the $roomRetainedCauseText."
+                    }
+                    if ($roomOffMailbox.Count -gt 0) {
+                        $roomOffMbxPronoun = if ($roomOffMailbox.Count -eq 1) { 'it' } else { 'them' }
+                        $roomOffMbxTail = if ($roomOffRetained.Count -gt 0) { ", and $roomOffMbxPronoun must be switched back on as well." } else { ", and switching $roomOffMbxPronoun back on is what licenses the $roomRetainedCauseText." }
+                        $roomRetainedNote += " $(Get-SwitchedOffPlanClause -Skus $roomOffMailbox -Token 'EXCHANGEENTERPRISE')$roomOffMbxTail"
+                        # A base clause below continues the same list.
+                        $roomOffRetained = @($roomOffRetained) + @($roomOffMailbox)
                     }
                     # 2026-10-03: the base's own Exchange plan switched off, named the same way.
                     if ($roomBaseOff.Count -gt 0) {

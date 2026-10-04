@@ -213,6 +213,42 @@ Describe 'Archive switched off -- 160 keeps the held license a room''s hold reli
         $script:so160AddonOff[0].Savings | Should -Be $script:so160AddonOn[0].Savings
         $script:so160AddonOn[0].Savings | Should -Be 0
     }
+    It 'Office 365 E3 with its Exchange Online (Plan 2) plan switched off is kept and named by that plan, never told to switch on an archive plan it does not have (2026-10-04, after #335)' {
+        # E3 carries the archive only through its Exchange Online (Plan 2) plan, so with that plan
+        # off the per-licence map (#335) lists the archive as off on E3 too -- and 160 said "archive
+        # plan" there. It names the Plan 2, as 010 does.
+        $byLicence = Get-SoDisabledSet -Skus @('ENTERPRISEPACK') -Off @{ ENTERPRISEPACK = @('EXCHANGE_S_ENTERPRISE') } -PerLicense
+        @($byLicence['ENTERPRISEPACK']) | Should -Contain 'EXCHANGE_ARCHIVE' -Because 'non-vacuity: the per-licence map reads the archive as off on E3 with its Exchange plan off'
+        $on = Get-SoRec (Invoke-SoSeat -Skus @('ENTERPRISEPACK') -Traits $script:soRoomHold) 'ROOM_EQUIPMENT'
+        $off = Get-SoRec (Invoke-SoSeat -Skus @('ENTERPRISEPACK') -Off @{ ENTERPRISEPACK = @('EXCHANGE_S_ENTERPRISE') } -Traits $script:soRoomHold) 'ROOM_EQUIPMENT'
+        $on.Count | Should -Be 1
+        $off.Count | Should -Be 1
+        $on[0].Text | Should -Match 'The held Office 365 E3 is not counted as a removal candidate here\.'
+        $on[0].Text | Should -Not -Match 'switched off'
+        $clause = ' The held Office 365 E3 has its Exchange Online (Plan 2) plan switched off for this account, and switching it back on is what licenses the litigation hold.'
+        $off[0].Text.Contains($clause) | Should -BeTrue
+        $off[0].Text | Should -Not -Match 'archive plan'
+        $off[0].Text.Replace($clause, '') | Should -BeExactly $on[0].Text -Because 'switched off, the card is the switched-on card plus the switch'
+        $off[0].Savings | Should -Be $on[0].Savings
+    }
+    It 'the same E3 on a room with an auto-expanding archive and sign-in blocked names its Exchange Online (Plan 2) plan too' {
+        $ax = @{ IsRoomOrEquipment = $true; MailboxType = 'RoomMailbox'; LastSignIn = ''; DaysSinceSignIn = ''; IsAccountEnabled = $false; HasArchiveMailbox = $true; ArchiveStatus = 'Active'; AutoExpandingArchive = $true }
+        $off = Get-SoRec (Invoke-SoSeat -Skus @('ENTERPRISEPACK') -Off @{ ENTERPRISEPACK = @('EXCHANGE_S_ENTERPRISE') } -Traits $ax) 'ROOM_EQUIPMENT'
+        $off.Count | Should -Be 1
+        $off[0].Savings | Should -Be 0
+        $off[0].Text | Should -Match 'The held Office 365 E3 has its Exchange Online \(Plan 2\) plan switched off for this account, and switching it back on is what licenses the auto-expanding archive\.'
+        $off[0].Text | Should -Not -Match 'archive plan'
+    }
+    It '160 ON ITS OWN: Business Premium with its archive off and E3 with its Plan 2 off are each named by their own plan, the second "as well"' {
+        $only160 = @($script:soScenarios | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })
+        $r = Get-SoRec (Invoke-SoSeat -Skus @('SPB', 'ENTERPRISEPACK') -Traits $script:soRoomHold -Scenarios $only160 `
+            -Off @{ SPB = @('EXCHANGE_S_ARCHIVE_ADDON'); ENTERPRISEPACK = @('EXCHANGE_S_ENTERPRISE') }) 'ROOM_EQUIPMENT'
+        $r.Count | Should -Be 1
+        $t = $r[0].Text
+        $t | Should -Match 'The held Microsoft 365 Business Premium; Office 365 E3 is not counted as a removal candidate here\.'
+        $t | Should -Match 'The held Microsoft 365 Business Premium has its archive plan switched off for this account, and switching it back on is what licenses the litigation hold\. The held Office 365 E3 has its Exchange Online \(Plan 2\) plan switched off for this account, and it must be switched back on as well\.'
+        $t | Should -Not -Match 'Office 365 E3 has its archive plan'
+    }
 }
 
 Describe 'Archive add-on beside its base -- 160 keeps the pair a room''s hold or auto-expanding archive relies on (2026-10-03)' {
