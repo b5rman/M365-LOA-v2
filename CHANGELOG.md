@@ -18,7 +18,7 @@ Pester test count the change was gated on. The current release is summarised in
   the web was not used. No figure changes. The seat sweep grid names the web app on the three web
   shapes these findings read and gains an Outlook-on-the-web-only forward (100,368 seats), and the
   same-seat guard now checks the forwarding finding beside the legacy-protocol replacement directly.
-  Gated on 8,582 tests across 55 files (0 failed, 2 skipped -- the opt-in Word refresh path
+  Gated on 8,583 tests across 55 files (0 failed, 2 skipped -- the opt-in Word refresh path
   (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
 
 - **A POP3, IMAP or SMTP account that also works in Office on the web, on a Cloud PC or in Power

@@ -496,7 +496,7 @@ Current: **v0.9.229** -- latest change below; the full history (234 entries) is 
 - Three wording details on the legacy-protocol and forwarding findings: the singular where one
   earlier finding counts part of the licence, "the Exchange plan this route would keep" in the Mail
   Contact sentence, and the report named where the two usage reports disagree on Outlook on the web.
-  No figure changes. Gated on 8,582 tests across 55 files (0 failed, 2 skipped) on PowerShell
+  No figure changes. Gated on 8,583 tests across 55 files (0 failed, 2 skipped) on PowerShell
   7.6.4.
 
 - On an account used only through POP3, IMAP or SMTP, Office used on the web, Cloud PC connected

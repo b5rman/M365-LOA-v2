@@ -60583,6 +60583,22 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
         $fm[0].Text | Should -Not -Match 'nothing further is counted here'
     }
 
+    It '135 keeps the plural when the one booked earlier card is not 130 (130 fires at 0)' {
+        # The adversarial review's seat (PR #336): Visio beside an E3, POP3, forward-only, archive size
+        # unread. 095 reclaims the Visio, 130 fires but books 0, so the one booked earlier card is
+        # 095's -- not the assessment 135's card names -- and the singular would misattribute it.
+        $r = Invoke-Lr -Skus @('SPE_E3', 'VISIOCLIENT') -Shape 'forward' -Data 'archiveUnmeasured'
+        $l130 = @($r | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
+        $l130.Count | Should -Be 1
+        $l130[0].Savings | Should -Be 0 -Because 'non-vacuity: 130 fires but books nothing here'
+        $booked = @($r | Where-Object { [int]$_.Priority -lt 135 -and [int]$_.Tier -le 2 -and $_.Savings -gt 0 })
+        $booked.Count | Should -Be 1 -Because 'non-vacuity: exactly one other earlier card books'
+        $fm = @($r | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' })
+        $fm.Count | Should -Be 1
+        $fm[0].Text | Should -Match ([regex]::Escape("the assessments before this one already count $([char]0x20AC)$(([decimal]$booked[0].Savings).ToString('N2'))/yr of the licence cost"))
+        $fm[0].Text | Should -Not -Match 'the assessment before this one already counts'
+    }
+
     It '135 nets every earlier card that books, and only those -- <Branch>' -ForEach @(
         @{ Branch = 'low-email branch'; Shape = 'forward' }
         @{ Branch = 'dormant branch';   Shape = 'forwardDormant' }

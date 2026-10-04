@@ -56,8 +56,11 @@
             param([string]$Conversion, [decimal]$Figure, [decimal]$PriorBooked, [decimal]$Increment, [bool]$Proposed, [int]$PriorCount)
             $eur135 = [char]0x20AC
             $proposes135 = if ($Proposed) { ', and puts forward a single Exchange Online plan instead' } else { '' }
-            # One earlier card (130 alone, the usual case) reads in the singular.
-            $priorWho135 = if ($PriorCount -eq 1) { 'assessment before this one already counts' } else { 'assessments before this one already count' }
+            # The singular only where that one earlier card IS 130's booked replacement -- the one
+            # assessment this card names. Beside a 130 at 0 the one booked card is another one (an
+            # add-on reclaim, a duplicate), and the plural is the true sentence (adversarial review,
+            # PR #336).
+            $priorWho135 = if ($PriorCount -eq 1 -and $Proposed) { 'assessment before this one already counts' } else { 'assessments before this one already count' }
             $lead135 = "$Conversion is an option only if this account no longer needs to sign in through a legacy protocol. A separate assessment found it in use through POP3, IMAP or SMTP, which needs a licensed account to sign in$proposes135."
             if ($Increment -le 0) {
                 "$lead135 The $priorWho135 the whole licence cost the conversion would free ($eur135$($Figure.ToString('N2'))/yr), so nothing further is counted here."
