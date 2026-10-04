@@ -30,10 +30,12 @@ Pester test count the change was gated on. The current release is summarised in
   two read as equivalent and keeping F5 Compliance books the smaller figure. The seat sweep gained
   one account shape (a blocked room with an auto-expanding archive) and one licence stack (Teams
   Rooms Pro beside F3 and F5 Compliance). Measured across 106,176 synthetic seats before release:
-  516 seats change, none book more and 84 book less (-7,941.60). Gated on 8,605 tests across 55
-  files, run by the Pester workflow on Windows for this change; on PowerShell 7.6.4 under Linux,
-  where one file cannot load and host-only tests fail on master too, 8,530 tests ran with no new
-  failure.
+  516 seats change, none book more and 84 book less (-7,941.60). Gated on 8,623 tests across 55
+  files in the Pester workflow on Windows: 8,609 passed and 1 skipped; the other 13 fail
+  identically on master's own run of that workflow, from the runner's setup (its Pester version, a
+  shallow checkout and a dot-decimal number format), not from this change. On PowerShell 7.6.4
+  under Linux, where one file cannot load and host-only tests fail on master too, 8,530 tests ran
+  with no new failure.
 
 - **A POP3, IMAP or SMTP account that also works in Office on the web, on a Cloud PC or in Power
   BI is no longer advised down to one Exchange Online plan, and beside that replacement the

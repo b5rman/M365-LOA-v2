@@ -498,7 +498,8 @@ Current: **v0.9.229** -- latest change below; the full history (234 entries) is 
   forward for removal (and, on a blocked room or beside a Teams Rooms licence, booking it). The
   archive-storage warning names a kept add-on whose own archive plan is off, and the shared-mailbox
   archive option is compared against the mailbox licence it replaces too. Release notes for the
-  two F5 Compliance archive changes below are corrected. Gated on 8,605 tests across 55 files.
+  two F5 Compliance archive changes below are corrected. Gated on 8,623 tests across 55 files; the
+  13 that fail in the Windows workflow fail identically on master.
 
 - On an account used only through POP3, IMAP or SMTP, Office used on the web, Cloud PC connected
   hours and Power BI report views now count as a person at work, as Teams, OneDrive and SharePoint
