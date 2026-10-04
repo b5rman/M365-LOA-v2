@@ -4,21 +4,30 @@
 # as data and never runs code. The worker (tools/SeatSweep.Worker.ps1) builds every seat as
 #   Families x PstnData x Shapes x Stacks
 # from a [UserContext] seeded with Base, then the shape's traits applied in order (each trait is
-# a bag of [UserContext] property assignments), then the derived fields: SkuList, MonthlyCost /
-# AnnualCost from the catalogue prices, EffectiveSkuSet expanded through SuiteIncludes (the
-# Set-CtxEffectiveFromRows idiom), Capabilities from Merge-UserCapabilities, the ActiveUser row.
-# Three underscore keys are worker operations rather than properties:
+# a bag of [UserContext] property assignments), then the derived fields: SkuList, HasCpcEnterprise
+# (Build-UserContext's own test), MonthlyCost / AnnualCost from the catalogue prices,
+# EffectiveSkuSet expanded through SuiteIncludes (the Set-CtxEffectiveFromRows idiom),
+# Capabilities from Merge-UserCapabilities, the ActiveUser row.
+# Five underscore keys are worker operations rather than properties:
 #   _DropTokens     = @(plan tokens)  removed from EffectiveSkuSet AFTER expansion (a disabled plan)
 #   _MacActivation  = $true           the tenant's Activations lookup carries a Mac/iOS row for the seat
 #   _DisabledPlans  = @{ licence = @(Microsoft plan names) }  switched off on that held licence;
 #                     the swept tree's SkuInventory code builds the seat's UserDisabledPlansMap
 #                     entry and the EffectiveSkuSet filter from them (ServicePlans lists the plans)
+#   _Tenant         = @{ key = value } set on the seat's own tenant, every value deep-copied for that
+#                     seat (a per-user lookup is keyed by Base.UPN, as TenantWithPstn's profile is);
+#                     the keys the worker builds itself -- SkuData, TenantFamily, AvailableData,
+#                     Lookups, the two disabled-plan maps, every TenantWithPstn key -- are refused
+#   _TenantData     = @(tokens)       added to the seat's AvailableData ('PstnData' is the axis's)
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 100,368 seats
-# (164 shapes x 153 stacks x 2 families x 2 PstnData states) -- 2026-10-04 named the web app on
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 105,504 seats
+# (168 shapes x 157 stacks x 2 families x 2 PstnData states) -- 2026-10-04 named the web app on
 # the three web shapes 130 and 135 read and added an Outlook-on-the-web-only forward (one shape);
+# 2026-10-03 (the tenant-data op) added an idle and a low-use Cloud PC and a complete Power BI
+# activity log without and with the seat's view-only events (four shapes), and Microsoft 365 E3
+# beside a Cloud PC, Power BI Pro, Premium Per User and both Power BI licences (four stacks);
 # 2026-10-03 (the opposite-
 # Exchange-routes follow-up) added six POP3-only shapes: Office used on a phone only, Outlook on
 # the web only, Cloud PC connected hours, Power BI report views, Power BI events with no viewer
@@ -293,6 +302,55 @@
         cpcHours       = @{ CpcUsageHours = 5 }
         pbiViewer      = @{ PbiRole = 'Viewer'; PbiEventCount = 5 }
         pbiUnknown     = @{ PbiRole = 'Unknown'; PbiEventCount = 5 }
+        # 2026-10-03, the first traits that carry TENANT data (_Tenant / _TenantData). The seat's
+        # tenant was one per family and PstnData state, so a scenario that reads per-user data from
+        # it -- 150's Cloud PC usage, 175-178's Power BI activity log -- booked on no seat, and a
+        # sweep PASS said nothing about it. Each trait mirrors its collector's shape and sets the
+        # context fields the audit stamps from the same data, so the two never disagree.
+        # Cloud PC (SkuInventory.psm1, the usage report): hours a [double], both lookups keyed by
+        # the lower-cased UPN, the last connection in whole days; Build-UserContext copies them to
+        # CpcUsageHours / CpcDaysSinceSignIn. Idle: 0 connected hours, last connection 30 days ago
+        # -- 150's measured-zero arm (CPC_DORMANT: the machine decides the tag, the user is active).
+        # Low use: 5 hours, under 150's 10-hour line, its last connection also 30 days ago -- 150's
+        # money block needs 14 days or more, or the Cloud PC reads as recently used.
+        cpcIdle      = @{ CpcUsageHours = 0.0; CpcDaysSinceSignIn = 30
+                          _Tenant = @{ CloudPcUsageLoaded = $true; LkpCloudPcUsageHours = @{ 'testuser@contoso.com' = 0.0 }; LkpCloudPcDaysSinceSignIn = @{ 'testuser@contoso.com' = 30 } } }
+        cpcLowUse    = @{ CpcUsageHours = 5.0; CpcDaysSinceSignIn = 30
+                          _Tenant = @{ CloudPcUsageLoaded = $true; LkpCloudPcUsageHours = @{ 'testuser@contoso.com' = 5.0 }; LkpCloudPcDaysSinceSignIn = @{ 'testuser@contoso.com' = 30 } } }
+        # Power BI (PbiActivityCollection.psm1's Get-PbiData, as the orchestrator hands it on): the
+        # 'PbiActivityData' token and a log read in full -- a 27-day window drained over 28
+        # calendar days -- beside an inventory read in full: one shared workspace on an active F64
+        # capacity, hosting one semantic model. The two traits differ by the seat's profile row
+        # alone. pbiNoEvents: no row, so the orchestrator stamps the measured zero ('None', 0) --
+        # 176's and 178's shelfware arms, and on the Pro + Premium Per User stack 175 Path 3 stands
+        # down so 178 prices both. pbiLogViewer: the seat's row, view-only (12 ViewReport events
+        # in that workspace, on that model) -- 176's confirmed Fabric (Free) arm, 178's Premium Per
+        # User to Pro arm and 175 Path 3's overlap; on qualifying capacity 177 has nothing to
+        # accuse. (The follow-up's pbiViewer above stamps the context fields alone, for 130.) No
+        # last-activity date on either: the cards print its age in days, and a card text that
+        # moved with the calendar would read as a change between two sweeps.
+        pbiNoEvents  = @{ PbiRole = 'None'; PbiEventCount = 0; _TenantData = @('PbiActivityData')
+                          _Tenant = @{ PbiActivityLoaded = $true; PbiActivityComplete = $true; PbiActivityWindowDays = 27; PbiActivityDaysRead = 28
+                                       PbiActivityProfile = @{}
+                                       PbiWorkspaceMap = @{ '00000000-0000-4000-8000-0000000000a1' = @{
+                                           Name = 'Contoso Sales'; CapacityId = '00000000-0000-4000-8000-0000000000c1'; Sku = 'F64'; CapacityState = 'Active'
+                                           AllowsFreeViewers = $true; IsPpu = $false; IsTrial = $false; IsUnresolvedCapacity = $false; Type = 'Workspace'; IsShared = $true } }
+                                       PbiDatasetMap = @{ '00000000-0000-4000-8000-0000000000d1' = '00000000-0000-4000-8000-0000000000a1' }
+                                       PbiWorkspaceMapComplete = $true; HasQualifyingPbiCapacity = $true } }
+        pbiLogViewer = @{ PbiRole = 'Viewer'; PbiEventCount = 12; PbiClients = 'Power BI Web'; _TenantData = @('PbiActivityData')
+                          _Tenant = @{ PbiActivityLoaded = $true; PbiActivityComplete = $true; PbiActivityWindowDays = 27; PbiActivityDaysRead = 28
+                                       PbiActivityProfile = @{ 'testuser@contoso.com' = @{
+                                           Role = 'Viewer'; EventCount = 12; ViewerEventCount = 12; AuthorEventCount = 0; FailedEventCount = 0
+                                           ViewerOps = @('ViewReport'); AuthorOps = @(); OtherOps = @()
+                                           ViewedWorkspaceIds = @('00000000-0000-4000-8000-0000000000a1'); ViewerWorkspaceIds = @('00000000-0000-4000-8000-0000000000a1')
+                                           AuthorWorkspaceIds = @(); AllWorkspaceIds = @('00000000-0000-4000-8000-0000000000a1')
+                                           ViewedDatasetIds = @('00000000-0000-4000-8000-0000000000d1'); ViewerOpsWithoutDataset = 0
+                                           ConsumptionMethods = @('Power BI Web'); LastActivityUtc = $null } }
+                                       PbiWorkspaceMap = @{ '00000000-0000-4000-8000-0000000000a1' = @{
+                                           Name = 'Contoso Sales'; CapacityId = '00000000-0000-4000-8000-0000000000c1'; Sku = 'F64'; CapacityState = 'Active'
+                                           AllowsFreeViewers = $true; IsPpu = $false; IsTrial = $false; IsUnresolvedCapacity = $false; Type = 'Workspace'; IsShared = $true } }
+                                       PbiDatasetMap = @{ '00000000-0000-4000-8000-0000000000d1' = '00000000-0000-4000-8000-0000000000a1' }
+                                       PbiWorkspaceMapComplete = $true; HasQualifyingPbiCapacity = $true } }
     }
 
     # -- shapes: an ordered list of traits each (the worker sorts shape names for a stable seat
@@ -519,6 +577,12 @@
         disabledSharedArchiveDisF5Archive        = @('disabled', 'sharedMbx', 'archive', 'disF5Archive')
         roomHoldDisF5Archive                     = @('room', 'hold', 'disF5Archive')
         nonGuestArchiveWarningNativeDisF5Archive = @('exchangeRows', 'emailOnly', 'archiveWarningNative', 'disF5Archive')
+        # 2026-10-03, the tenant-data traits on the active member seat, each a twin of
+        # nonGuestActive that differs from it by that one trait.
+        nonGuestActiveCpcIdle     = @('active', 'cpcIdle')
+        nonGuestActiveCpcLowUse   = @('active', 'cpcLowUse')
+        nonGuestActivePbiNoEvents = @('active', 'pbiNoEvents')
+        nonGuestActivePbiViewer   = @('active', 'pbiLogViewer')
     }
 
     # -- stacks: held partnumbers per seat, in the prototype's order --
@@ -754,7 +818,16 @@
         # 2026-10-03 (round 3): Microsoft 365 E3 beside four standalone Defender add-ons, the
         # stack 140's Defender consolidation arm prices -- the grid's only atomic Defender stacks
         # sat on Office 365 E3 or E5, where that arm never booked beside 130.
-        @('SPE_E3', 'MDATP_XPLAT', 'THREAT_INTELLIGENCE', 'ATA', 'ADALLOM_STANDALONE')
+        @('SPE_E3', 'MDATP_XPLAT', 'THREAT_INTELLIGENCE', 'ATA', 'ADALLOM_STANDALONE'),
+        # 2026-10-03 (the tenant-data op): Microsoft 365 E3 beside an Enterprise Cloud PC, beside
+        # Power BI Pro, beside Premium Per User and beside both. No stack held a Cloud PC or a
+        # standalone Power BI licence, so 150 and 175-178 booked on no seat whatever the tenant
+        # said. E3 carries every Cloud PC Enterprise prerequisite (no CPC_PREREQUISITE card on its
+        # own) and bundles no Power BI Pro (240 and 175 Path 2 stay out).
+        @('SPE_E3', 'CPC_E_2C_8GB_128GB'),
+        @('SPE_E3', 'POWER_BI_PRO'),
+        @('SPE_E3', 'PBI_PREMIUM_PER_USER'),
+        @('SPE_E3', 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER')
     )
 
     # -- the service plans each licence carries, for the _DisabledPlans traits (2026-10-01) --

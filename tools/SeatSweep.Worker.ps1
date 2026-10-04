@@ -17,7 +17,10 @@
     SuiteIncludes expansion, Merge-UserCapabilities -- from the grid's Base and traits. A trait's
     switched-off service plans go through the swept tree's own SkuInventory helpers into the
     seat's UserDisabledPlansMap entry, its UserLicenseOffTokensMap entry (on a tree that has the
-    per-licence helper) and the EffectiveSkuSet filter, as the audit builds them.
+    per-licence helper) and the EffectiveSkuSet filter, as the audit builds them. A trait's tenant
+    data (_Tenant keys, _TenantData tokens) goes onto that seat's own tenant, every value deep-copied,
+    so a scenario that reads per-user data from the tenant -- 150's Cloud PC usage, 175-178's Power
+    BI activity log -- sees it on that seat and on no other.
 
     Alongside the seats the run records what the comparator needs to attribute a change: the
     scenario catalogue with the tags each file can emit (top-level Tag plus every rec-level .Tag
@@ -69,6 +72,12 @@ Import-Module (Join-Path $Root 'modules\Classes.psm1') -Force
 Import-Module (Join-Path $Root 'modules\Helpers.psm1') -Force -DisableNameChecking
 Import-Module (Join-Path $Root 'modules\ScenarioEngine.psm1') -Force -DisableNameChecking
 Import-Module (Join-Path $Root 'modules\OutputWriter.psm1') -Force -DisableNameChecking
+# The audit imports the Power BI collector before any scenario runs, and 176-178 call its helpers
+# (Resolve-PbiViewerEligibility, Get-PbiSharedConsumptionFacts, Get-PbiMapEntryValue): without it
+# every Power BI verdict past "no events" throws. A tree from before the collector has none of
+# those scenarios either.
+$pbiCollectorPath = Join-Path $Root 'modules\PbiActivityCollection.psm1'
+if (Test-Path $pbiCollectorPath) { Import-Module $pbiCollectorPath -Force -DisableNameChecking }
 Import-Module $ScannerPath -Force
 # The comparator's file hash: one definition for the worker that records a hash and the diff
 # that compares it (the worker always comes from the invoking repository's tools/).
@@ -123,6 +132,7 @@ if ($treeHasPlanHelpers) {
 }
 $disabledPlanSeats = 0
 $licenseOffMapSeats = 0
+$tenantDataSeats = 0
 
 function Get-SweepSeatAssignment {
     # One seat in Graph's shape: one assignment per held licence (skuId = its partnumber, the
@@ -224,14 +234,28 @@ foreach ($f in (Get-ChildItem -Path (Join-Path $Root 'modules') -Filter '*.psm1'
 foreach ($n in @('M365SkuData.json', 'M365SkuPricing.csv')) { $p = Join-Path $Root $n; if (Test-Path $p) { $files[$n] = & $hashOf $p } }
 
 # -- seat builders --
+function Copy-SweepTenantValue {
+    # One grid value as one seat's own copy: a hashtable (its comparer kept) and an array are
+    # copied level by level, a scalar is returned as it is. The grid's own object never reaches a
+    # scenario, so whatever a seat's scenarios do to their tenant cannot reach the next seat -- a
+    # one-level Clone() would still hand every seat the same per-user profile inside the map.
+    # Restricted-language data holds no other collection type ([ordered] is refused there).
+    param($Value)
+    if ($Value -is [hashtable]) {
+        $copy = $Value.Clone()
+        foreach ($key in @($Value.Keys)) { $copy[$key] = Copy-SweepTenantValue -Value $Value[$key] }
+        return $copy
+    }
+    # Unary comma: a function unrolls an array it returns, and an empty or one-element array
+    # would not come back as an array at all.
+    if ($Value -is [array]) { return , @(foreach ($item in $Value) { Copy-SweepTenantValue -Value $item }) }
+    return $Value
+}
+
 function New-SweepTenant {
     param([string]$Family, [bool]$WithPstn)
     $t = @{}
-    foreach ($k in $grid.Tenant.Keys) {
-        $v = $grid.Tenant[$k]
-        if ($v -is [System.Collections.IDictionary]) { $v = $v.Clone() } elseif ($v -is [array]) { $v = @($v) }
-        $t[$k] = $v
-    }
+    foreach ($k in $grid.Tenant.Keys) { $t[$k] = Copy-SweepTenantValue -Value $grid.Tenant[$k] }
     $t.SkuData = $skuData
     $t.TenantFamily = $Family
     $t.Lookups = @{ Activations = @{} }
@@ -240,14 +264,24 @@ function New-SweepTenant {
     if ($treeHasLicenseOffHelper) { $t.UserLicenseOffTokensMap = @{} }
     if ($WithPstn) {
         $t.AvailableData = @($t.AvailableData) + 'PstnData'
-        foreach ($k in $grid.TenantWithPstn.Keys) {
-            $v = $grid.TenantWithPstn[$k]
-            if ($v -is [System.Collections.IDictionary]) { $v = $v.Clone() }
-            $t[$k] = $v
-        }
+        foreach ($k in $grid.TenantWithPstn.Keys) { $t[$k] = Copy-SweepTenantValue -Value $grid.TenantWithPstn[$k] }
     }
     return $t
 }
+
+# What a trait's _Tenant may not set and its _TenantData may not add. The worker builds these per
+# seat from the swept tree's catalogue (SkuData), an axis (TenantFamily; the PstnData state's keys
+# and token) or another op (Lookups: _MacActivation; the two disabled-plan maps: _DisabledPlans),
+# and AvailableData only ever grows, through _TenantData -- a _Tenant value would REPLACE the
+# grid's tokens and quietly turn every data-gated scenario off on that seat.
+$tenantOpReservedKeys = @('SkuData', 'TenantFamily', 'AvailableData', 'Lookups', 'UserDisabledPlansMap', 'UserLicenseOffTokensMap')
+if ($grid.ContainsKey('TenantWithPstn')) { $tenantOpReservedKeys += @($grid.TenantWithPstn.Keys) }
+$tenantOpReservedTokens = @('PstnData')
+
+# Build-UserContext derives HasCpcEnterprise from the held SKUs through this helper; a tree from
+# before it (PR #135) leaves the class default, as the worker cannot reproduce that tree's own
+# inline test.
+$treeHasCpcEnterpriseTest = $null -ne (Get-Command -Name 'Test-CpcEnterpriseSku' -CommandType Function -ErrorAction SilentlyContinue)
 
 # Trait keys naming a [UserContext] property THIS tree's class does not declare. A grid is
 # written for the current class, and a baseline tree may predate a field (the b2bInvited
@@ -264,6 +298,10 @@ function New-SweepContext {
     $drop = [System.Collections.Generic.List[string]]::new()
     $mac = $false
     $disabledByLicence = @{}
+    # The shape's tenant data: keys merged across its traits (a later trait's value for the same
+    # key wins, as for a property) and tokens unioned. Applied to the seat's tenant by the loop.
+    $tenantData = @{}
+    $tenantTokens = [System.Collections.Generic.List[string]]::new()
     foreach ($traitName in @($grid.Shapes[$Shape])) {
         $bag = $grid.Traits[$traitName]
         foreach ($k in $bag.Keys) {
@@ -275,12 +313,31 @@ function New-SweepContext {
                     foreach ($pn in @($bag[$k][$lic])) { $disabledByLicence[$lic].Add([string]$pn) }
                 }
             }
+            elseif ($k -eq '_Tenant') {
+                if ($bag[$k] -isnot [hashtable]) { throw "Trait '$traitName': _Tenant must be a hashtable of tenant keys" }
+                foreach ($tk in $bag[$k].Keys) {
+                    if ($tk -in $tenantOpReservedKeys) { throw "Trait '$traitName': _Tenant may not set '$tk' -- the worker builds it for every seat (a data token goes in _TenantData)" }
+                    $tenantData[$tk] = $bag[$k][$tk]
+                }
+            }
+            elseif ($k -eq '_TenantData') {
+                foreach ($tok in @($bag[$k])) {
+                    $token = [string]$tok
+                    if ([string]::IsNullOrWhiteSpace($token)) { throw "Trait '$traitName': _TenantData names an empty token" }
+                    if ($token -in $tenantOpReservedTokens) { throw "Trait '$traitName': _TenantData may not add '$token' -- a grid axis owns it" }
+                    if ($tenantTokens -notcontains $token) { $tenantTokens.Add($token) }
+                }
+            }
             elseif ($k.StartsWith('_')) { throw "Unknown worker op '$k' in trait '$traitName'" }
             elseif ($null -eq $ctx.PSObject.Properties[$k]) { [void]$unsupportedTraitKeys.Add("$traitName.$k") }
             else { $ctx.$k = $bag[$k] }
         }
     }
     $ctx.SkuList = $Skus
+    # Build-UserContext's own derivation (UserContext.psm1, "Per-user cost"): an Enterprise Cloud PC
+    # among the held SKUs. 050's Cloud PC arm books on it and 080, 255, 256 and 265 name the Cloud PC
+    # by it, so a Cloud PC stack left at the class default would be a seat the audit never builds.
+    if ($treeHasCpcEnterpriseTest) { $ctx.HasCpcEnterprise = @($Skus | Where-Object { Test-CpcEnterpriseSku $_ }).Count -gt 0 }
     $monthly = [decimal]0
     foreach ($s in $Skus) { $monthly += [decimal](Get-SkuMonthlyPrice $s) }
     $ctx.MonthlyCost = [math]::Round($monthly, 2)
@@ -314,7 +371,8 @@ function New-SweepContext {
     # EffectiveSkuSet, and a sweep that masked Capabilities here would not be the audit.
     $ctx.Capabilities = Merge-UserCapabilities -SkuList $ctx.SkuList
     $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
-    return @{ Ctx = $ctx; MacActivation = $mac; DisabledPlans = $disabledPlans; LicenseOffTokens = $licenseOffTokens }
+    return @{ Ctx = $ctx; MacActivation = $mac; DisabledPlans = $disabledPlans; LicenseOffTokens = $licenseOffTokens
+              Tenant = $tenantData; TenantData = $tenantTokens.ToArray() }
 }
 
 function Get-SweepTextHash {
@@ -339,6 +397,16 @@ foreach ($family in $families) {
                 $built = New-SweepContext -Skus $skus -Shape $shape
                 $ctx = $built.Ctx
                 $tenant = New-SweepTenant -Family $family -WithPstn $withPstn
+                # The shape's tenant data, on this seat's tenant only and deep-copied, so nothing a
+                # scenario does to what it reads can reach another seat. Per-user lookups in it are
+                # keyed by the Base UPN, as the TenantWithPstn profile is.
+                if ($built.Tenant.Count -gt 0 -or $built.TenantData.Count -gt 0) {
+                    foreach ($tk in $built.Tenant.Keys) { $tenant[$tk] = Copy-SweepTenantValue -Value $built.Tenant[$tk] }
+                    foreach ($tok in $built.TenantData) {
+                        if (@($tenant.AvailableData) -notcontains $tok) { $tenant.AvailableData = @($tenant.AvailableData) + $tok }
+                    }
+                    $tenantDataSeats++
+                }
                 # The audit keeps a UserDisabledPlansMap entry only for a user with a plan off
                 # (SkuInventory.psm1); the grid's Tenant map is cloned per seat, so this is one seat's.
                 $seatDisabled = ''
@@ -411,6 +479,7 @@ $run = [ordered]@{
         disabledPlanSeats = $disabledPlanSeats
         licenseOffMapResolver = $licenseOffMapResolver
         licenseOffMapSeats = $licenseOffMapSeats
+        tenantDataSeats = $tenantDataSeats
     }
     scenarios = $scenarioInfo.ToArray()
     files = $files

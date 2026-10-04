@@ -17,8 +17,8 @@ Pester test count the change was gated on. The current release is summarised in
   account the email apps usage report shows on POP3, IMAP or SMTP only, the legacy-protocol
   finding says which report it reads instead of stating that Outlook on the web was not used. No
   figure changes. The seat sweep grid names the web app on the three web shapes these findings read
-  and gains an Outlook-on-the-web-only forward (100,368 seats), and the same-seat guard now checks
-  the forwarding finding beside the legacy-protocol replacement directly. Gated on 8,583 tests
+  and gains an Outlook-on-the-web-only forward (105,504 seats), and the same-seat guard now checks
+  the forwarding finding beside the legacy-protocol replacement directly. Gated on 8,599 tests
   across 55 files (0 failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the
   symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
 
