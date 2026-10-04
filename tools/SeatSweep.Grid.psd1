@@ -16,10 +16,11 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 96,100 seats
-# (155 shapes x 155 stacks x 2 families x 2 PstnData states) -- 2026-10-03 (the archiving add-on
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 97,340 seats
+# (157 shapes x 155 stacks x 2 families x 2 PstnData states) -- 2026-10-03 (the archiving add-on
 # beside its base) added a room with an auto-expanding archive and sign-in blocked, with its
-# switched-off twin, and the add-on on Exchange Online Kiosk and on Teams Rooms Standard;
+# switched-off twin, the add-on on Exchange Online Kiosk and beside Teams Rooms Standard, and the
+# base's Exchange plan switched off (one trait, two shapes);
 # 2026-10-03 (later) added Plan 1
 # beside F5 Compliance and the archiving add-on (one stack); 2026-10-03 added a room on its own,
 # oversized, with an unmeasured size and with an auto-expanding archive (four shapes), and the
@@ -252,6 +253,10 @@
         # each carry Exchange Online Archiving; beside the archiving add-on this is the mirror of
         # disAddonArchive -- whichever licence still has the archive on is the one to keep.
         disF5Archive     = @{ _DisabledPlans = @{ 'SPE_F5_COMP' = @('EXCHANGE_S_ARCHIVE_ADDON'); 'SPE_F5_SECCOMP' = @('EXCHANGE_S_ARCHIVE_ADDON'); 'M365_SECURITY_COMPLIANCE_FOR_FLW' = @('EXCHANGE_S_ARCHIVE_ADDON') } }
+        # 2026-10-03: the Exchange Online plan an archive add-on sits on, switched off on each licence that
+        # carries one (Plan 1 on the standalone and on Office 365 E1, Kiosk on the standalone and on
+        # Microsoft 365 F3) -- 160 keeps the add-on and that base, and says to switch the base back on.
+        disArchiveAddOnBase = @{ _DisabledPlans = @{ 'EXCHANGESTANDARD' = @('EXCHANGE_S_STANDARD'); 'STANDARDPACK' = @('EXCHANGE_S_STANDARD'); 'EXCHANGEDESKLESS' = @('EXCHANGE_S_DESKLESS'); 'SPE_F1' = @('EXCHANGE_S_DESKLESS') } }
         # 2026-10-02, a SUITE's own plan switched off beside a live standalone of it or beside a
         # second suite, and a standalone Plan 2's own -- the shapes the per-user set read alike
         # whichever licence had the plan off (070 reads the per-licence map since). Office 365 E3
@@ -466,6 +471,8 @@
         # for removal while they licensed the archive.
         roomAutoExpDisabled                = @('room', 'autoExp', 'disabled')
         roomAutoExpDisabledDisAddonArchive = @('room', 'autoExp', 'disabled', 'disAddonArchive')
+        roomHoldDisArchiveAddOnBase            = @('room', 'hold', 'disArchiveAddOnBase')
+        roomAutoExpDisabledDisArchiveAddOnBase = @('room', 'autoExp', 'disabled', 'disArchiveAddOnBase')
         nonGuestArchiveWarningNativeDisBpArchive      = @('exchangeRows', 'emailOnly', 'archiveWarningNative', 'disBpArchive')
         nonGuestArchiveWarningNativeDisAddonArchive   = @('exchangeRows', 'emailOnly', 'archiveWarningNative', 'disAddonArchive')
         nonGuestArchiveWarningExpandedDisBpArchive    = @('exchangeRows', 'emailOnly', 'archiveWarningExpanded', 'disBpArchive')
@@ -752,6 +759,9 @@
         'EXCHANGEARCHIVE_ADDON'                        = @('EXCHANGE_S_ARCHIVE_ADDON')
         'EXCHANGEARCHIVE'                              = @('EXCHANGE_S_ARCHIVE')
         'EXCHANGESTANDARD'                             = @('EXCHANGE_S_STANDARD')
+        'STANDARDPACK'                                 = @('EXCHANGE_S_STANDARD')
+        'EXCHANGEDESKLESS'                             = @('EXCHANGE_S_DESKLESS')
+        'SPE_F1'                                       = @('EXCHANGE_S_DESKLESS')
         'SPE_F5_COMP'                                  = @('EXCHANGE_S_ARCHIVE_ADDON')
         'SPE_F5_SECCOMP'                               = @('EXCHANGE_S_ARCHIVE_ADDON')
         'M365_SECURITY_COMPLIANCE_FOR_FLW'             = @('EXCHANGE_S_ARCHIVE_ADDON')
