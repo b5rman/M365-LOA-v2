@@ -34,6 +34,16 @@
         # its comparison-only fork, now stands down beside a booked LEGACY_SERVICE too, which on
         # its own released two of these cards on the probe. Savings-aware.
         if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
+        # GUEST_REVIEW (2026-10-04, the guest review beside the legacy-protocol replacement): 125 books
+        # replacing this whole stack and runs first, and its increment arm stamps no FlaggedSkus, so
+        # nothing nets it here. A consolidation beside it counted the same euros again -- the very
+        # 173.04 + 62.16 above, on a guest seat -- on every guest seat that reached one of these cards
+        # in the v0.9.230 release sweep (280 seats). On a guest on POP3, where 130's booked replacement
+        # used to stand this file down, 130 now books nothing beside the guest review, which released
+        # these cards there; this term stands them down on every guest seat. Savings-aware: a guest
+        # review at 0 claims nothing.
+        if ($priorResults.ContainsKey('GUEST_REVIEW') -and
+            (@($priorResults['GUEST_REVIEW'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         $tenantFamily = if ($tenant.ContainsKey('TenantFamily')) { $tenant.TenantFamily } else { 'Enterprise' }

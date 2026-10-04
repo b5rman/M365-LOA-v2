@@ -408,7 +408,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 132,840 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 136,080 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
@@ -490,6 +490,16 @@ CHANGELOG.md                             # Full version history (newest first)
 
 Current: **v0.9.230** -- latest change below; the full history (235 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
+
+### Unreleased
+
+- On a licensed guest, the guest review no longer has its saving counted a second time. On a guest
+  using POP3, IMAP or SMTP the legacy-protocol finding books nothing beside a booked guest review
+  (the third known limit of v0.9.230): it stays as a review of the protocol use and shows its own
+  figure for comparison only, and a forwarding guest still comes to its whole licence cost once. The
+  Business Premium, Business Standard and Defender add-on consolidations stand down beside a booked
+  guest review too. Measured across 136,080 synthetic seats: 1,424 book less (-78,090.72), none
+  more. Gated on 8,733 tests across 57 files (0 failed, 2 skipped).
 
 ### v0.9.230 -- Switched-off plans are read per licence, archiving is credited to the licences that provide it, and later findings stand down beside the legacy-protocol replacement
 
