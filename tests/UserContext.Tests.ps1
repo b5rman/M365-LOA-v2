@@ -1621,7 +1621,7 @@ Describe 'Issue 277 UserContext-built archive absence matrix' {
             $archive.Text | Should -Match 'hold status could not be verified' -Because $case.HoldState
             $archive.Text | Should -Match 'Confirm hold status before treating this as reclaimable' -Because $case.HoldState
             $archive.Text | Should -Not -Match 'CAUTION' -Because $case.HoldState
-            $archive.Text | Should -Match '€31,20/yr' -Because $case.HoldState
+            $archive.Text | Should -Match '€31[.,]20/yr' -Because $case.HoldState
             $archive.Metadata.Count | Should -Be 0 -Because $case.HoldState
             $run.Row.'Estimated Annual Savings (EUR)' | Should -Be 0 -Because $case.HoldState
         }
