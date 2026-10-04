@@ -805,9 +805,21 @@
                 # mailbox license too: where the licensing set is add-ons alone, the comparison
                 # adds the held mailbox licenses, and the sentence names what it compares against.
                 # Comparing against the add-on alone understated the delta, or hid the option.
+                # A mailbox license counts only while it hosts the mailbox: one of the four
+                # mailbox tokens Build-UserContext's HasExchangeEntitlement reads is live on
+                # THIS license's part of the set (2026-10-04, with the per-license set). Office 365
+                # E3 with its Exchange Online (Plan 2) plan switched off hosts nothing the option
+                # would replace; the arm already names that plan instead.
                 $arcAddOnOnly010 = (@($arcLicensingSkus010 | Where-Object { -not (Test-SkuIsArchiveAddOn -Sku $_ -SkuData $tenant.SkuData) }).Count -eq 0)
+                $arcHostsMailbox010 = {
+                    param($sku)
+                    $arcHostSet010 = Get-LoaLicenseEffectiveSet -Ctx $ctx -Tenant $tenant -Sku $sku
+                    if ($null -eq $arcHostSet010) { $arcHostSet010 = $ctx.EffectiveSkuSet }
+                    if ($null -eq $arcHostSet010) { return $true }
+                    return (@(@('EXCHANGESTANDARD', 'EXCHANGEENTERPRISE', 'EXCHANGEDESKLESS', 'EXCHANGE_S_DESKLESS') | Where-Object { $arcHostSet010.Contains($_) }).Count -gt 0)
+                }
                 $arcCompareSkus010 = @($ctx.SkuList | Where-Object {
-                    ($arcLicensingSkus010 -contains $_) -or ($arcAddOnOnly010 -and $arcMailboxSkus010 -contains $_)
+                    ($arcLicensingSkus010 -contains $_) -or ($arcAddOnOnly010 -and ($arcMailboxSkus010 -contains $_) -and (& $arcHostsMailbox010 $_))
                 } | Select-Object -Unique)
                 $arcHeldPrices010 = @($arcCompareSkus010 | ForEach-Object { Get-SkuMonthlyPrice $_ })
                 $arcHeldPriced010 = (@($arcHeldPrices010 | Where-Object { $_ -le 0 }).Count -eq 0)
