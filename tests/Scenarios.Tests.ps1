@@ -60521,7 +60521,7 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
         # never that the protocols work only against a licensed mailbox.
         $fm[0].Text | Should -Match ([regex]::Escape('which needs a licensed account to sign in, and puts forward a single Exchange Online plan instead.'))
         $fm[0].Text | Should -Not -Match 'works only against a licensed mailbox'
-        $fm[0].Text | Should -Match ([regex]::Escape("The two routes add up: the assessments before this one already count $eur$($prior.ToString('N2'))/yr of the licence cost, and the conversion would also free the rest, so only that part ($eur$(($annual - $prior).ToString('N2'))/yr of $eur$($annual.ToString('N2'))/yr) is counted here."))
+        $fm[0].Text | Should -Match ([regex]::Escape("The two routes add up: the assessment before this one already counts $eur$($prior.ToString('N2'))/yr of the licence cost, and the conversion would also free the rest, so only that part ($eur$(($annual - $prior).ToString('N2'))/yr of $eur$($annual.ToString('N2'))/yr) is counted here."))
         $fm[0].Text | Should -Match '(?<=[.!?])\s+The two routes add up' -Because 'bullet-splitter contract: the arithmetic is its own sentence'
         $fm[0].Text | Should -Not -Match 'shown for comparison only' -Because 'the remainder is booked now, so the comparison-only voice must not stay behind'
     }
@@ -60563,7 +60563,7 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
         $r.Count | Should -Be 1 -Because 'the card stays, never a return'
         $r[0].Savings | Should -Be 0
         $r[0].Confidence | Should -Be 'Review'
-        $r[0].Text | Should -Match ([regex]::Escape("The assessments before this one already count the whole licence cost the conversion would free ($([char]0x20AC)$(([decimal]$ctx.AnnualCost).ToString('N2'))/yr), so nothing further is counted here."))
+        $r[0].Text | Should -Match ([regex]::Escape("The assessment before this one already counts the whole licence cost the conversion would free ($([char]0x20AC)$(([decimal]$ctx.AnnualCost).ToString('N2'))/yr), so nothing further is counted here."))
         $r[0].Text | Should -Not -Match 'The two routes add up'
     }
 
@@ -60604,7 +60604,7 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
         $r = @(& $s135.Evaluate $ctx $priors (New-LrTenant -Data '') | Where-Object { $_ })
         $r.Count | Should -Be 1
         $r[0].Savings | Should -Be ([decimal]$ctx.AnnualCost - 130) -Because 'both booked Tier-2 cards are netted, and nothing else'
-        $r[0].Text | Should -Match ([regex]::Escape("already count $([char]0x20AC)$(([decimal]130).ToString('N2'))/yr of the licence cost"))
+        $r[0].Text | Should -Match ([regex]::Escape("the assessments before this one already count $([char]0x20AC)$(([decimal]130).ToString('N2'))/yr of the licence cost")) -Because 'two earlier cards read in the plural'
     }
 
     It '135''s dormant branch drops "appears to exist only to forward email" beside a booked replacement, and keeps it without one -- <Case>' -ForEach @(
@@ -60725,16 +60725,21 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
     It '130 still books beside <Name>' -ForEach @(
         # On the web Outlook is OWA: email, in every Exchange Online plan, so not "beyond email". A
         # Business stack, because on an Enterprise suite web-only use takes 080's Frontline card first.
-        @{ Name = 'Outlook on the web alone';                          Skus = @('O365_BUSINESS_PREMIUM'); Shape = 'webOutlook'; Data = '' }
+        # The lead then says which report it reads: the apps report names Outlook on the web while the
+        # email apps report shows POP3 only (polish, PR #334 review).
+        @{ Name = 'Outlook on the web alone';                          Skus = @('O365_BUSINESS_PREMIUM'); Shape = 'webOutlook'; Data = '';
+           Lead = 'Email activity via legacy protocols only (POP3) in the email apps usage report -- no Outlook Desktop or Mobile used there, though the Microsoft 365 Apps usage report shows Outlook on the web.' }
         # Test-HasHumanPbiSignal's rule, shared with 030 and 040: an Unknown role is real traffic
         # nobody classified as a person (a service principal's refresh looks like that).
-        @{ Name = 'Power BI events the log could not tie to a person'; Skus = @('SPE_E3');                Shape = 'plain';      Data = 'pbiUnknown' }
+        @{ Name = 'Power BI events the log could not tie to a person'; Skus = @('SPE_E3');                Shape = 'plain';      Data = 'pbiUnknown';
+           Lead = 'Email activity via legacy protocols only (POP3) -- no Outlook Desktop, OWA, or Mobile used.' }
     ) {
         $r = Invoke-Lr -Skus $Skus -Shape $Shape -Data $Data
         $r130 = @($r | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
         $r130.Count | Should -Be 1
         $r130[0].Savings | Should -BeGreaterThan 0
         $r130[0].Text | Should -Not -Match 'activity beyond email'
+        $r130[0].Text.StartsWith($Lead) | Should -BeTrue -Because "the lead reads: $Lead"
     }
 
     It '130 names Cloud PC hours as "<Phrase>" for <Hours> measured hours' -ForEach @(
@@ -60762,7 +60767,7 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
         $s130 = $script:allScenarios | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }
         $r = @(Invoke-Scenarios -Scenarios @($s130) -Context (New-LrCtx -Skus @('SPE_E3') -Shape $Shape -Data $Data) -TenantContext (New-LrTenant -Data $Data) | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
         $r.Count | Should -Be 1
-        $note = 'This mailbox also forwards all its mail to an external address; if its legacy-protocol access can be retired, a free Mail Contact could replace even this Exchange plan.'
+        $note = 'This mailbox also forwards all its mail to an external address; if its legacy-protocol access can be retired, a free Mail Contact could replace even the Exchange plan this route would keep.'
         if ($Named) {
             $r[0].Text | Should -Match ("(?<=[.!?])\s+" + [regex]::Escape($note)) -Because 'it is its own sentence for the bullet splitter'
         } else {
@@ -73242,6 +73247,13 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             #   step, so the two telescope to the whole stack less Kiosk -- the Kiosk alternative
             #   130's own card names. Allowed only while 130's card names that route. 16 pairs.
             'LEGACY_SERVICE -> EXO_KIOSK'               # 205, Priority 205
+            # - 135-ForwardingMailbox also runs AFTER 130 (2026-10-04, PR #334's increment): beside a
+            #   booked replacement it books only what the earlier cards leave of its whole-stack
+            #   figure -- the Exchange plan 130 keeps -- so the row comes to the Mail Contact route
+            #   once. Allowed only while 135's card carries that arithmetic ("The two routes add
+            #   up: ..."), so the allowance fails the moment 135 books its whole figure beside a
+            #   booked 130 again (the double count PR #327 found).
+            'LEGACY_SERVICE -> FORWARDING_MAILBOX'      # 135, Priority 135
         )
         # Keys that have LEFT the allow-list stay out: an allow key is permission, and a
         # retired one returning without an owner decision would launder the very pair its
@@ -73342,6 +73354,8 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                     # card -- the claim rec -- so the pair needs no seat context. Ordering comes from
                     # the DEFINITION priority (R4), never the rec's display Priority.
                     if ($MoneyRec.Tag -eq 'EXO_KIOSK') { return [bool]("$($ClaimRec.Text)" -match ' or Exchange Kiosk \(') }
+                    # The remainder's disclosure sits on 135's own card -- the money rec.
+                    if ($MoneyRec.Tag -eq 'FORWARDING_MAILBOX') { return [bool]("$($MoneyRec.Text)" -match 'The two routes add up: ') }
                     $defPri = & $script:ssmDefPriorityOf $MoneyRec.Tag
                     if (($null -ne $defPri) -and ([int]$defPri -lt 130) -and
                         ("$($ClaimRec.Text)" -match 'is already put forward by a separate assessment|A separate assessment puts forward removing')) { return $true }
@@ -73871,6 +73885,16 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                     $ctx.EmailApp = [PSCustomObject]@{ 'POP3 App' = 'True' }; $ctx.EmailClientsStr = 'POP3'
                     $ctx.ActivatedPlatforms = 'iOS'
                 }
+                # 2026-10-04: the POP3 mailbox that also forwards all its mail externally with low mail
+                # -- 135's low-email branch beside 130's replacement, so the guard itself (not only the
+                # chain Its) sees the LEGACY_SERVICE -> FORWARDING_MAILBOX pair and its condition.
+                'legacyPopFwd' {
+                    $ctx.HasTeamsEntitlement = $false
+                    $ctx.EmailSend = 50; $ctx.EmailReceive = 100; $ctx.EmailTotal = 150; $ctx.HasAnyActivity = $true
+                    $ctx.EmailApp = [PSCustomObject]@{ 'POP3 App' = 'True' }; $ctx.EmailClientsStr = 'POP3'
+                    $ctx.ForwardingTarget = 'ext@partner.example'; $ctx.ForwardingIsExternal = $true
+                    $ctx.DeliverAndForward = $false; $ctx.EmailIntensity = 'Low'
+                }
             }
             return $ctx
         }
@@ -73991,8 +74015,8 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             'guestMbxB2bActive', 'guestMbxB2bFwd', 'guestMbxB2bNoRow', 'guestMbxB2bHold',
             # 2026-09-07 round 3: the invitation crossed with the mailbox facts.
             'guestMbxB2bArchive', 'guestMbxB2bAutoExp', 'guestMbxB2bSizeUnmeasured', 'guestMbxB2bBig',
-            # 2026-10-02: the legacy-protocol mailbox -- see the shape arms.
-            'legacyPop', 'legacyPopHold', 'legacyPopMobileOnly')
+            # 2026-10-02: the legacy-protocol mailbox -- see the shape arms; 2026-10-04 its forward.
+            'legacyPop', 'legacyPopHold', 'legacyPopMobileOnly', 'legacyPopFwd')
         $recTotal = 0
         $offenders = [System.Collections.Generic.List[string]]::new()
         $grWholeCostBad = [System.Collections.Generic.List[string]]::new()
@@ -74015,7 +74039,7 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                           'guestMbxB2b', 'guestMbxCaB2b',
                           'guestMbxB2bActive', 'guestMbxB2bFwd', 'guestMbxB2bNoRow', 'guestMbxB2bHold',
                           'guestMbxB2bArchive', 'guestMbxB2bAutoExp', 'guestMbxB2bSizeUnmeasured', 'guestMbxB2bBig',
-                          'legacyPop', 'legacyPopHold', 'legacyPopMobileOnly')) { $newShapeBooked[$ns] = 0 }
+                          'legacyPop', 'legacyPopHold', 'legacyPopMobileOnly', 'legacyPopFwd')) { $newShapeBooked[$ns] = 0 }
         # And the same, per STACK, for the a-la-carte trio this round admitted: a stack that
         # books nothing anywhere would extend the sweep's reach by nothing, and the BUNDLE
         # entry in $ssmKnownDowngradeTags below would then be dead classification. The BUNDLE
@@ -74283,7 +74307,17 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             # That is the `-gt 0` term's live discriminator inside the sweep itself, not only
             # in the hand-built control the 256 Describe carries.
             'EXO_ONLY_DOWNGRADE',
-            'F3_TO_F1', 'FRONTLINE', 'FRONTLINE_DOWNGRADE',
+            'F3_TO_F1',
+            # 2026-10-04 (the legacyPopFwd shape): 135-ForwardingMailbox's Mail Contact conversion
+            # frees the whole licence, so in KIND it is a removal claim. It is filed here, said
+            # plainly, because the guard can check only one side of it today: as the MONEY side of
+            # LEGACY_SERVICE -> FORWARDING_MAILBOX it is allowed solely on the remainder (the allow
+            # key's condition), while the pairs it forms as a CLAIM -- 205's Kiosk step and 080's
+            # Frontline downgrade beside its reclaim -- are the filed class "downgrades beside
+            # 135's forward-only reclaim", disclosed in PR #334. Move it to $ssmRemovalTags (and
+            # the seat grid's RemovalTags) when that class is fixed.
+            'FORWARDING_MAILBOX',
+            'FRONTLINE', 'FRONTLINE_DOWNGRADE',
             'INACTIVE_ADDON', 'INTUNE_SUITE_OVERLAP', 'REDUNDANT_ARCHIVE', 'TEAMS_UNBUNDLING',
             # LANE E round 1: a standalone Windows reclaim takes ONE licence off a seat and
             # leaves the rest of the stack in place, so it belongs on the downgrade half -- not
@@ -74482,12 +74516,21 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         (& $script:ssmIsAllowedPair $kioskRoute $kiosk $false) | Should -BeTrue  -Because '130 to Plan 1 plus 205 Plan 1 -> Kiosk is the Kiosk route 130 itself names'
         (& $script:ssmIsAllowedPair $bare $kiosk $false)       | Should -BeFalse -Because 'beside a 130 card that does not name the Kiosk route the two figures are not one route'
 
-        # Structural: every LEGACY_SERVICE key is a pre-130 producer, or the one telescoping step.
+        # 135's remainder is allowed only while its own card shows the arithmetic.
+        $fwdRemainder = New-SsmPairRec -Tag 'FORWARDING_MAILBOX' -Priority 135 -Flagged $null
+        $fwdRemainder.Text = 'Mailbox forwards all mail to ext@partner.example (forward-only, no local delivery) with low exchange activity (150 emails). Converting to a free Mail Contact is an option only if this account no longer needs to sign in through a legacy protocol. The two routes add up: the assessments before this one already count EUR 434.04/yr of the licence cost, and the conversion would also free the rest, so only that part (EUR 42.00/yr of EUR 476.04/yr) is counted here.'
+        $fwdWhole = New-SsmPairRec -Tag 'FORWARDING_MAILBOX' -Priority 135 -Flagged $null
+        $fwdWhole.Text = 'Mailbox forwards all mail to ext@partner.example (forward-only, no local delivery) with low exchange activity (150 emails). Converting to a free Mail Contact is an option.'
+        (& $script:ssmIsAllowedPair $bare $fwdRemainder $false) | Should -BeTrue  -Because '135 counts only the remainder beside 130, and says so'
+        (& $script:ssmIsAllowedPair $bare $fwdWhole $false)     | Should -BeFalse -Because 'a whole-figure reclaim beside a booked replacement is the double count PR #327 found'
+
+        # Structural: every LEGACY_SERVICE key is a pre-130 producer, or one of the two later
+        # cards whose figure composes with 130's (the Kiosk step, 135's remainder).
         $legacyKeys = @($script:ssmAllow | Where-Object { $_.StartsWith('LEGACY_SERVICE -> ') })
-        $legacyKeys.Count | Should -Be 4 -Because 'non-vacuity: the four measured pair kinds'
+        $legacyKeys.Count | Should -Be 5 -Because 'non-vacuity: the five measured pair kinds'
         foreach ($k in $legacyKeys) {
             $moneyTag = $k.Substring('LEGACY_SERVICE -> '.Length)
-            if ($moneyTag -eq 'EXO_KIOSK') { continue }
+            if ($moneyTag -in 'EXO_KIOSK', 'FORWARDING_MAILBOX') { continue }
             $pri = & $script:ssmDefPriorityOf $moneyTag
             $pri | Should -Not -BeNullOrEmpty -Because "$moneyTag must resolve to a scenario definition"
             [int]$pri | Should -BeLessThan 130 -Because "$k can only ever be allowed if its producer runs before 130"

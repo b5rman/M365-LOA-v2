@@ -408,7 +408,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 99,756 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 100,368 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
@@ -492,6 +492,12 @@ Current: **v0.9.229** -- latest change below; the full history (234 entries) is 
 [CHANGELOG.md](CHANGELOG.md).
 
 ### Unreleased
+
+- Three wording details on the legacy-protocol and forwarding findings: the singular where one
+  earlier finding counts part of the licence, "the Exchange plan this route would keep" in the Mail
+  Contact sentence, and the report named where the two usage reports disagree on Outlook on the web.
+  No figure changes. Gated on 8,582 tests across 55 files (0 failed, 2 skipped) on PowerShell
+  7.6.4.
 
 - On an account used only through POP3, IMAP or SMTP, Office used on the web, Cloud PC connected
   hours and Power BI report views now count as a person at work, as Teams, OneDrive and SharePoint
