@@ -427,10 +427,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 157
+        $script:grid.Shapes.Count | Should -Be 167
         $script:grid.Stacks.Count | Should -Be 157
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 98596
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 104876
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -716,7 +716,7 @@ Describe 'SeatSweep.Grid.psd1 -- tenant data for the scenarios that read it per 
     }
     It 'declares the four tenant-data traits and no other' {
         @($script:tdGrid.Traits.Keys | Where-Object { $script:tdGrid.Traits[$_].ContainsKey('_Tenant') -or $script:tdGrid.Traits[$_].ContainsKey('_TenantData') } | Sort-Object) |
-            Should -Be @('cpcIdle', 'cpcLowUse', 'pbiNoEvents', 'pbiViewer')
+            Should -Be @('cpcIdle', 'cpcLowUse', 'pbiLogViewer', 'pbiNoEvents')
     }
     It 'gives each Cloud PC trait usage data in the collector''s shape, keyed by the Base UPN, and context fields that agree with it' {
         foreach ($case in @(@{ Trait = 'cpcIdle'; Hours = 0.0 }, @{ Trait = 'cpcLowUse'; Hours = 5.0 })) {
@@ -734,7 +734,7 @@ Describe 'SeatSweep.Grid.psd1 -- tenant data for the scenarios that read it per 
     }
     It 'gives both Power BI traits the same complete log and inventory, differing by the seat''s own profile row alone' {
         $none = $script:tdGrid.Traits.pbiNoEvents
-        $viewer = $script:tdGrid.Traits.pbiViewer
+        $viewer = $script:tdGrid.Traits.pbiLogViewer
         foreach ($bag in @($none, $viewer)) {
             @($bag._TenantData) | Should -Be @('PbiActivityData')
             $bag._Tenant.PbiActivityLoaded | Should -BeTrue
@@ -754,7 +754,7 @@ Describe 'SeatSweep.Grid.psd1 -- tenant data for the scenarios that read it per 
         $viewer.PbiEventCount | Should -Be $row.EventCount
     }
     It 'places every workspace and model the viewer touched in the inventory, on shared, active F64 capacity' {
-        $t = $script:tdGrid.Traits.pbiViewer._Tenant
+        $t = $script:tdGrid.Traits.pbiLogViewer._Tenant
         $row = $t.PbiActivityProfile[$script:tdUpn]
         @($row.ViewerWorkspaceIds) | Should -Be @($row.ViewedWorkspaceIds) -Because 'the collector fills both names from one set'
         @($row.AllWorkspaceIds).Count | Should -BeGreaterThan 0
@@ -769,11 +769,11 @@ Describe 'SeatSweep.Grid.psd1 -- tenant data for the scenarios that read it per 
         $t.HasQualifyingPbiCapacity | Should -BeTrue
     }
     It 'carries no last-activity date, so no card text moves with the calendar' {
-        $script:tdGrid.Traits.pbiViewer._Tenant.PbiActivityProfile[$script:tdUpn].LastActivityUtc | Should -BeNullOrEmpty
-        foreach ($t in @('pbiNoEvents', 'pbiViewer')) { $script:tdGrid.Traits[$t].ContainsKey('PbiLastActivityUtc') | Should -BeFalse }
+        $script:tdGrid.Traits.pbiLogViewer._Tenant.PbiActivityProfile[$script:tdUpn].LastActivityUtc | Should -BeNullOrEmpty
+        foreach ($t in @('pbiNoEvents', 'pbiLogViewer')) { $script:tdGrid.Traits[$t].ContainsKey('PbiLastActivityUtc') | Should -BeFalse }
     }
     It 'puts each trait on a twin of nonGuestActive and holds the licences its data is about' {
-        foreach ($pair in @(@('nonGuestActiveCpcIdle', 'cpcIdle'), @('nonGuestActiveCpcLowUse', 'cpcLowUse'), @('nonGuestActivePbiNoEvents', 'pbiNoEvents'), @('nonGuestActivePbiViewer', 'pbiViewer'))) {
+        foreach ($pair in @(@('nonGuestActiveCpcIdle', 'cpcIdle'), @('nonGuestActiveCpcLowUse', 'cpcLowUse'), @('nonGuestActivePbiNoEvents', 'pbiNoEvents'), @('nonGuestActivePbiViewer', 'pbiLogViewer'))) {
             @($script:tdGrid.Shapes[$pair[0]]) | Should -Be (@($script:tdGrid.Shapes.nonGuestActive) + $pair[1])
         }
         $keys = @($script:tdGrid.Stacks | ForEach-Object { @($_) -join '+' })
