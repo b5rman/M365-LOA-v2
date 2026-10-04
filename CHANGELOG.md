@@ -1,12 +1,12 @@
 # Changelog
 
-Current: **v0.9.229**
+Current: **v0.9.230**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased
+### v0.9.230 -- Switched-off plans are read per licence, archiving is credited to the licences that provide it, and the legacy-protocol replacement stops double-booking
 
 - **Three archive cards now say exactly what they compare, and a room keeps the Microsoft 365 F1 its
   compliance add-on requires as a prerequisite.** On a disabled shared mailbox with an archive, the
@@ -365,6 +365,18 @@ Pester test count the change was gated on. The current release is summarised in
   none book less. Gated on 8,355 tests across 51 files (0 failed, 2 skipped -- the opt-in Word
   refresh path (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant) on
   PowerShell 7.6.4.
+
+- **Verified at release scale.** The full suite passed 8,705 tests with zero failures and two skips,
+  both environment-dependent. The sweep over 132,840 synthetic seats against v0.9.229 passed with
+  zero scenario errors on either side and no row booking more than its licence cost: 5,894 accounts
+  book more (234,587.28 EUR in total), 8,860 book less (1,016,498.16 EUR), and compliance cost falls
+  by 94,454.40 EUR. Three known limits stand: on a forward-only Exchange
+  Online (Plan 1) mailbox the Kiosk downgrade can still book beside the forwarding finding's
+  remainder on the same plan, with the row at its cost; the Purview Suite (FLW) is still put forward
+  as included in F5 Compliance on the catalogue rows alone; and a licensed guest using POP3, IMAP or
+  SMTP who forwards outside the organisation can book both the guest review's replacement and the
+  legacy-protocol replacement, so the row reaches the licence cost where either route on its own
+  saves less.
 
 ### v0.9.229 -- Four corrections: only real price gaps are named, four report details match the data, Exchange Online (Plan 2) beside Business Premium gets its real reason, and a dormant admin who only receives mail is assessed
 
