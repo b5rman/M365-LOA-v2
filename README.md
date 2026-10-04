@@ -408,7 +408,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 109,392 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 132,020 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
@@ -501,6 +501,14 @@ Current: **v0.9.229** -- latest change below; the full history (234 entries) is 
   such plan beside it is booked, as the archiving add-on alone already was. Gated on 8,283 passing
   tests across 55 files on PowerShell 7.4.6 under Linux (the 135 host-specific failures master shows
   there are unchanged, 130 skipped).
+
+- A service plan switched off on one licence no longer reads as switched off on every licence the
+  account holds. Office 365 E3 and Microsoft 365 E3/E5 with their Exchange Online (Plan 2) plan
+  switched off no longer read as holding a mailbox plan or an archive, and the cards name the
+  switched-off plan instead of advising an upgrade to it. A downgrade nets the Entra ID P1 or
+  Defender for Office 365 it takes away only when no licence that stays provides it, and the
+  compliance check no longer reports one missing that another licence provides. Gated on 8,637
+  tests across 56 files (0 failed, 2 skipped) on PowerShell 7.6.4.
 
 - Three wording details on the legacy-protocol and forwarding findings: the singular where the only
   earlier finding counting part of the licence is the legacy-protocol replacement, "the Exchange

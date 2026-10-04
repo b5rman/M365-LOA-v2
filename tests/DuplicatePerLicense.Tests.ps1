@@ -81,15 +81,12 @@ BeforeAll {
         foreach ($s in $Skus) { $monthly += [decimal](Get-SkuMonthlyPrice $s) }
         $ctx.MonthlyCost = [math]::Round($monthly, 2); $ctx.AnnualCost = [math]::Round($monthly * 12, 2)
         $ctx.LicenseFriendly = ($Skus -join '+')
-        # UserContext.psm1's filter: a held SKU's own name always enters, a row token only while the
-        # flat set does not carry it.
-        $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-        foreach ($s in $Skus) {
-            [void]$ctx.EffectiveSkuSet.Add($s)
-            if ($script:plSkuData.SuiteIncludes.ContainsKey($s)) {
-                foreach ($inc in $script:plSkuData.SuiteIncludes[$s]) { if (-not $set.Contains($inc)) { [void]$ctx.EffectiveSkuSet.Add($inc) } }
-            }
-        }
+        # UserContext.psm1's build (Get-LoaEffectiveSkuSet): per licence when the seat's tenant hands
+        # the scenarios this user's per-licence entry, else the flat filter -- -NoLicenseMap and
+        # -LicenseMapWithoutUser are what master and an inconsistent caller would have built.
+        $offEntry = $null
+        if (-not $NoLicenseMap -and -not $LicenseMapWithoutUser -and $byLicense.Count -gt 0) { $offEntry = $byLicense }
+        $ctx.EffectiveSkuSet = Get-LoaEffectiveSkuSet -SkuList $Skus -SuiteIncludes $script:plSkuData.SuiteIncludes -DisabledPlans $set -LicenseOffTokens $offEntry
         $ctx.Capabilities = Merge-UserCapabilities -SkuList $ctx.SkuList
         $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $flat = @{}
