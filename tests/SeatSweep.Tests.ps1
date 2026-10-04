@@ -395,7 +395,7 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         foreach ($t in $script:grid.Traits.Keys) {
             foreach ($k in $script:grid.Traits[$t].Keys) {
                 if (-not $k.StartsWith('_')) { $script:ctxProps | Should -Contain $k -Because "trait $t sets $k" }
-                else { @('_DropTokens', '_MacActivation', '_DisabledPlans') | Should -Contain $k -Because "the worker knows only these ops" }
+                else { @('_DropTokens', '_MacActivation', '_DisabledPlans', '_Tenant', '_TenantData') | Should -Contain $k -Because "the worker knows only these ops" }
             }
         }
     }
@@ -427,10 +427,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 196
-        $script:grid.Stacks.Count | Should -Be 155
+        $script:grid.Shapes.Count | Should -Be 200
+        $script:grid.Stacks.Count | Should -Be 159
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 121520
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 127200
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -714,6 +714,83 @@ Describe 'SeatSweep.Grid.psd1 -- a switched-off service plan is stated on a lice
             $twin = @(@($script:dpGrid.Shapes[$s]) | Where-Object { $_ -notin $script:dpTraits }) -join ','
             $byTraits.ContainsKey($twin) | Should -BeTrue -Because "$s needs its twin ($twin)"
         }
+    }
+}
+
+Describe 'SeatSweep.Grid.psd1 -- tenant data for the scenarios that read it per user (2026-10-03)' {
+    # 150 reads Cloud PC usage and 175-178 the Power BI activity log from the TENANT, keyed by the
+    # user, and the grid built one tenant per family and PstnData state: no seat could reach them.
+    # These traits carry that data through the worker's _Tenant / _TenantData op, each in its
+    # collector's shape and keyed by the Base UPN, with the context fields the audit stamps from
+    # the same data set to agree with it.
+    BeforeAll {
+        $script:tdGrid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1')
+        $script:tdUpn = $script:tdGrid.Base.UPN
+    }
+    It 'declares the four tenant-data traits and no other' {
+        @($script:tdGrid.Traits.Keys | Where-Object { $script:tdGrid.Traits[$_].ContainsKey('_Tenant') -or $script:tdGrid.Traits[$_].ContainsKey('_TenantData') } | Sort-Object) |
+            Should -Be @('cpcIdle', 'cpcLowUse', 'pbiLogViewer', 'pbiNoEvents')
+    }
+    It 'gives each Cloud PC trait usage data in the collector''s shape, keyed by the Base UPN, and context fields that agree with it' {
+        foreach ($case in @(@{ Trait = 'cpcIdle'; Hours = 0.0 }, @{ Trait = 'cpcLowUse'; Hours = 5.0 })) {
+            $bag = $script:tdGrid.Traits[$case.Trait]
+            $bag._Tenant.CloudPcUsageLoaded | Should -BeTrue
+            $hours = $bag._Tenant.LkpCloudPcUsageHours[$script:tdUpn]
+            $hours | Should -BeOfType [double] -Because 'SkuInventory.psm1 reads TotalUsageInHour as a [double]'
+            $hours | Should -Be $case.Hours
+            $bag.CpcUsageHours | Should -Be $hours -Because 'Build-UserContext copies the lookup onto the context'
+            $days = $bag._Tenant.LkpCloudPcDaysSinceSignIn[$script:tdUpn]
+            $days | Should -BeGreaterOrEqual 14 -Because "150's money block skips a Cloud PC connected in the last 14 days"
+            $bag.CpcDaysSinceSignIn | Should -Be $days
+        }
+        $script:tdGrid.Traits.cpcLowUse._Tenant.LkpCloudPcUsageHours[$script:tdUpn] | Should -BeLessThan 10 -Because "150's low-usage line is 10 hours"
+    }
+    It 'gives both Power BI traits the same complete log and inventory, differing by the seat''s own profile row alone' {
+        $none = $script:tdGrid.Traits.pbiNoEvents
+        $viewer = $script:tdGrid.Traits.pbiLogViewer
+        foreach ($bag in @($none, $viewer)) {
+            @($bag._TenantData) | Should -Be @('PbiActivityData')
+            $bag._Tenant.PbiActivityLoaded | Should -BeTrue
+            $bag._Tenant.PbiActivityComplete | Should -BeTrue -Because 'a truncated log books nothing in 176-178'
+            $bag._Tenant.PbiWorkspaceMapComplete | Should -BeTrue
+        }
+        foreach ($k in @('PbiActivityWindowDays', 'PbiActivityDaysRead', 'PbiWorkspaceMap', 'PbiDatasetMap', 'HasQualifyingPbiCapacity')) {
+            ($none._Tenant[$k] | ConvertTo-Json -Depth 6 -Compress) | Should -Be ($viewer._Tenant[$k] | ConvertTo-Json -Depth 6 -Compress) -Because $k
+        }
+        $none._Tenant.PbiActivityProfile.ContainsKey($script:tdUpn) | Should -BeFalse -Because 'no events: the seat has no row in the log'
+        $none.PbiRole | Should -Be 'None' -Because 'the orchestrator stamps the measured zero on a complete log without a row'
+        $none.PbiEventCount | Should -Be 0
+        $row = $viewer._Tenant.PbiActivityProfile[$script:tdUpn]
+        $row.Role | Should -Be 'Viewer'
+        [int]$row.EventCount | Should -BeGreaterThan 0
+        $viewer.PbiRole | Should -Be $row.Role
+        $viewer.PbiEventCount | Should -Be $row.EventCount
+    }
+    It 'places every workspace and model the viewer touched in the inventory, on shared, active F64 capacity' {
+        $t = $script:tdGrid.Traits.pbiLogViewer._Tenant
+        $row = $t.PbiActivityProfile[$script:tdUpn]
+        @($row.ViewerWorkspaceIds) | Should -Be @($row.ViewedWorkspaceIds) -Because 'the collector fills both names from one set'
+        @($row.AllWorkspaceIds).Count | Should -BeGreaterThan 0
+        foreach ($ws in @($row.AllWorkspaceIds)) {
+            $t.PbiWorkspaceMap.ContainsKey($ws) | Should -BeTrue
+            $e = $t.PbiWorkspaceMap[$ws]
+            $e.IsShared | Should -BeTrue; $e.AllowsFreeViewers | Should -BeTrue; $e.IsPpu | Should -BeFalse
+            $e.IsTrial | Should -BeFalse; $e.IsUnresolvedCapacity | Should -BeFalse; $e.CapacityState | Should -Be 'Active'
+        }
+        @($row.ViewedDatasetIds).Count | Should -BeGreaterThan 0
+        foreach ($ds in @($row.ViewedDatasetIds)) { $t.PbiDatasetMap[$ds] | Should -BeIn @($row.ViewedWorkspaceIds) }
+        $t.HasQualifyingPbiCapacity | Should -BeTrue
+    }
+    It 'carries no last-activity date, so no card text moves with the calendar' {
+        $script:tdGrid.Traits.pbiLogViewer._Tenant.PbiActivityProfile[$script:tdUpn].LastActivityUtc | Should -BeNullOrEmpty
+        foreach ($t in @('pbiNoEvents', 'pbiLogViewer')) { $script:tdGrid.Traits[$t].ContainsKey('PbiLastActivityUtc') | Should -BeFalse }
+    }
+    It 'puts each trait on a twin of nonGuestActive and holds the licences its data is about' {
+        foreach ($pair in @(@('nonGuestActiveCpcIdle', 'cpcIdle'), @('nonGuestActiveCpcLowUse', 'cpcLowUse'), @('nonGuestActivePbiNoEvents', 'pbiNoEvents'), @('nonGuestActivePbiViewer', 'pbiLogViewer'))) {
+            @($script:tdGrid.Shapes[$pair[0]]) | Should -Be (@($script:tdGrid.Shapes.nonGuestActive) + $pair[1])
+        }
+        $keys = @($script:tdGrid.Stacks | ForEach-Object { @($_) -join '+' })
+        foreach ($k in @('SPE_E3+CPC_E_2C_8GB_128GB', 'SPE_E3+POWER_BI_PRO', 'SPE_E3+PBI_PREMIUM_PER_USER', 'SPE_E3+POWER_BI_PRO+PBI_PREMIUM_PER_USER')) { $keys | Should -Contain $k }
     }
 }
 
@@ -1225,6 +1302,217 @@ Describe 'Invoke-SeatSweep.ps1 -- the default grid reaches legacy-service and bu
         @($bundleSeat.recs|Where-Object tag -eq 'LEGACY_SERVICE').Count|Should -Be 0
         $bundle=@($bundleSeat.recs|Where-Object tag -eq 'BUNDLE_OPPORTUNITY')
         $bundle.Count|Should -Be 1; $bundle[0].savings|Should -BeGreaterThan 0
+    }
+}
+
+Describe 'Invoke-SeatSweep.ps1 -- a trait''s tenant data reaches its own seat''s tenant and no other (2026-10-03)' {
+    # A stand-in scenario writes what it read from its seat's tenant into its Category (the run
+    # records that verbatim), then changes all of it: the trait's map, the row inside it, an array
+    # inside the row, and the PSTN profile the PstnData axis adds. The shape with the trait sorts
+    # first and has two stacks, so the seat after each probe seat -- the trait's own next seat, then
+    # the first seat without the trait -- would read any change that was not confined to the seat
+    # that made it. A shared map shows as keys=2, a shared row as hits=1 or first=changed.
+    BeforeAll {
+        $script:tpSweep = Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1'
+        $script:tpTree = Join-Path $TestDrive 'tenant-probe-tree'
+        New-Item -ItemType Directory -Path $script:tpTree -Force | Out-Null
+        Copy-Item -Path (Join-Path $script:repoRoot 'modules') -Destination (Join-Path $script:tpTree 'modules') -Recurse
+        Copy-Item -Path (Join-Path $script:repoRoot 'scenarios') -Destination (Join-Path $script:tpTree 'scenarios') -Recurse
+        Copy-Item -Path (Join-Path $script:repoRoot 'M365SkuData.json') -Destination $script:tpTree
+        Copy-Item -Path (Join-Path $script:repoRoot 'M365SkuPricing.csv') -Destination $script:tpTree
+        $probe = @'
+@{
+    Tag        = 'ZZ_TENANT_PROBE'
+    Category   = 'Sweep Probe'
+    Tier       = 3
+    Confidence = 'Review'
+    Priority   = 999
+    Evaluate   = {
+        param($ctx, $priorResults, $tenant)
+        $seen = [System.Collections.Generic.List[string]]::new()
+        $has = $tenant.ContainsKey('ZzProbeMap')
+        $seen.Add("has=$([int]$has)")
+        if ($has) {
+            $row = $tenant.ZzProbeMap[$ctx.UPN]
+            $seen.Add("hits=$($row.Hits)"); $seen.Add("first=$(@($row.Seen)[0])"); $seen.Add("keys=$($tenant.ZzProbeMap.Count)")
+            $row.Hits = [int]$row.Hits + 1
+            $row.Seen[0] = 'changed'
+            $tenant.ZzProbeMap['intruder@contoso.com'] = @{ Hits = 99 }
+        }
+        $seen.Add("token=$([int](@($tenant.AvailableData) -contains 'ZzProbeData'))")
+        $pstnRow = $tenant.PstnCallProfile[$ctx.UPN]
+        $seen.Add("pstn=$($pstnRow.Total)")
+        $pstnRow.Total = [int]$pstnRow.Total + 1
+        $seen.Add("cpc=$([int][bool]$ctx.HasCpcEnterprise)")
+        $rec = [Recommendation]::new()
+        $rec.Category = 'probe:' + ($seen -join ';')
+        $rec.Text = 'Sweep probe: what this seat read from its tenant.'
+        return $rec
+    }
+}
+'@
+        [System.IO.File]::WriteAllText((Join-Path $script:tpTree 'scenarios\999-ZzTenantProbe.ps1'), $probe, [System.Text.Encoding]::ASCII)
+        $script:tpGridText = @'
+@{
+    Families = @('Enterprise')
+    PstnData = @($true)
+    Base = @{ UPN = 'testuser@contoso.com'; IsLicensed = $true; IsAccountEnabled = $true; SignInDataLoaded = $true
+              LastSignIn = '2025-03-01'; DaysSinceSignIn = 10; CaPolicies = ''; RiskPolicies = ''; MdoPolicyCoverage = ''
+              MailboxType = 'UserMailbox'; MailboxLocation = 'Cloud'; MailboxSizeMB = 1500
+              HasExchangeEntitlement = $true; HasTeamsEntitlement = $true; ForwardingTarget = '' }
+    Tenant = @{ AvailableData = @('SignInData', 'ActivityData'); ReportPeriod = 'D90'; InactiveSignInDays = 30
+                MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0; UserDisabledPlansMap = @{}; ExoConnected = $true
+                CaDataLoaded = $true; ManagedDevicesLoaded = $true; ComplianceData = @{}; BusinessFamilyConsumed = 0 }
+    TenantWithPstn = @{ PstnCallProfile = @{ 'testuser@contoso.com' = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0; Conference = 0; DirectRouting = 0 } }
+                        PstnDataComplete = $true; PstnDirectRoutingLoaded = $true; PstnDirectRoutingComplete = $true; PstnWindowDays = 90 }
+    Traits = @{
+        active = @{ TeamsTotal = 80; EmailSend = 100; EmailReceive = 400; EmailTotal = 500; HasAnyActivity = $true; UsesDesktop = $true; UsesWeb = $true }
+        probe  = @{ _Tenant = @{ ZzProbeMap = @{ 'testuser@contoso.com' = @{ Hits = 0; Seen = @('a') } } }; _TenantData = @('ZzProbeData') }
+    }
+    Shapes = @{ aProbe = @('active', 'probe'); bPlain = @('active') }
+    Stacks = @( @('SPE_E3'), @('SPE_E3', 'CPC_E_2C_8GB_128GB') )
+    RemovalTags = @('DORMANT')
+}
+'@
+        $script:tpProbeLine = "        probe  = @{ _Tenant = @{ ZzProbeMap = @{ 'testuser@contoso.com' = @{ Hits = 0; Seen = @('a') } } }; _TenantData = @('ZzProbeData') }"
+        $script:tpGridText.Contains($script:tpProbeLine) | Should -BeTrue -Because 'the refusal cases patch this line'
+        $gridPath = Join-Path $TestDrive 'tenant-probe.psd1'
+        [System.IO.File]::WriteAllText($gridPath, $script:tpGridText, [System.Text.Encoding]::ASCII)
+        $script:tpOut = Join-Path $TestDrive 'tenant-probe-out'
+        $script:tpDiff = & $script:tpSweep -BaselinePath $script:tpTree -CandidatePath $script:tpTree -GridPath $gridPath -OutputDirectory $script:tpOut -PassThru
+        $script:tpRun = Get-Content (Join-Path $script:tpOut 'run-candidate.json') -Raw | ConvertFrom-Json
+        function script:Get-TpProbe {
+            param([string]$Shape, [string]$Stack)
+            $seat = @($script:tpRun.seats | Where-Object { $_.seat -eq "Enterprise/pstn=True/$Shape/$Stack" })
+            $seat.Count | Should -Be 1 -Because "seat $Shape/$Stack"
+            $rec = @($seat[0].recs | Where-Object { $_.tag -eq 'ZZ_TENANT_PROBE' })
+            $rec.Count | Should -Be 1 -Because "the probe ran on $Shape/$Stack"
+            return [string]$rec[0].category
+        }
+    }
+    It 'runs both trees to a PASS with every seat present, no scenario error, and the data applied to the trait''s two seats' {
+        $script:tpDiff.invariants.verdict | Should -Be 'PASS'
+        $script:tpDiff.seatsCompared | Should -Be 4
+        $script:tpDiff.seatsDiffering | Should -Be 0
+        foreach ($side in @('baseline', 'candidate')) {
+            $run = Get-Content (Join-Path $script:tpOut "run-$side.json") -Raw | ConvertFrom-Json
+            $run.scenarioErrors | Should -Be 0 -Because $side
+            $run.grid.tenantDataSeats | Should -Be 2 -Because $side
+        }
+    }
+    It 'puts the trait''s keys and token on each of its seats, every seat reading its own unchanged copy' {
+        Get-TpProbe 'aProbe' 'SPE_E3' | Should -BeExactly 'probe:has=1;hits=0;first=a;keys=1;token=1;pstn=0;cpc=0'
+        Get-TpProbe 'aProbe' 'SPE_E3+CPC_E_2C_8GB_128GB' | Should -BeExactly 'probe:has=1;hits=0;first=a;keys=1;token=1;pstn=0;cpc=1' -Because 'the seat before changed its map, its row, the array in the row and the PSTN profile'
+    }
+    It 'leaks nothing to the seats of a shape without the trait' {
+        Get-TpProbe 'bPlain' 'SPE_E3' | Should -BeExactly 'probe:has=0;token=0;pstn=0;cpc=0'
+        Get-TpProbe 'bPlain' 'SPE_E3+CPC_E_2C_8GB_128GB' | Should -BeExactly 'probe:has=0;token=0;pstn=0;cpc=1'
+    }
+    It 'derives HasCpcEnterprise from the held licences, as Build-UserContext does, on every shape' {
+        foreach ($shape in @('aProbe', 'bPlain')) {
+            Get-TpProbe $shape 'SPE_E3' | Should -Match ';cpc=0$' -Because "$shape holds no Cloud PC"
+            Get-TpProbe $shape 'SPE_E3+CPC_E_2C_8GB_128GB' | Should -Match ';cpc=1$' -Because "$shape holds an Enterprise Cloud PC"
+        }
+    }
+    It 'refuses a _Tenant key the worker builds itself and a _TenantData token an axis owns, naming the trait' {
+        foreach ($case in @(
+            @{ Name = 'available-data'; Line = "        probe  = @{ _Tenant = @{ AvailableData = @('ZzProbeData') } }"; Message = "Trait 'probe': _Tenant may not set 'AvailableData'" }
+            @{ Name = 'pstn-key';       Line = "        probe  = @{ _Tenant = @{ PstnDataComplete = `$false } }";    Message = "Trait 'probe': _Tenant may not set 'PstnDataComplete'" }
+            @{ Name = 'pstn-token';     Line = "        probe  = @{ _TenantData = @('PstnData') }";                   Message = "Trait 'probe': _TenantData may not add 'PstnData'" }
+        )) {
+            $badGrid = Join-Path $TestDrive "tenant-probe-$($case.Name).psd1"
+            [System.IO.File]::WriteAllText($badGrid, $script:tpGridText.Replace($script:tpProbeLine, $case.Line), [System.Text.Encoding]::ASCII)
+            $err = $null
+            try {
+                & $script:tpSweep -BaselinePath $script:tpTree -CandidatePath $script:tpTree -GridPath $badGrid -OutputDirectory (Join-Path $TestDrive "tenant-probe-$($case.Name)-out") | Out-Null
+            } catch { $err = $_ }
+            $err | Should -Not -BeNullOrEmpty -Because $case.Name
+            # The worker's error log wraps the message at the console width ("     | ..." on the
+            # next line); fold those continuations and any colour codes back out before matching.
+            $text = ("$err" -replace "\x1b\[[0-9;]*[A-Za-z]", '' -replace '\r?\n\s*\|\s?', ' ' -replace '\s+', ' ')
+            $text.Contains($case.Message) | Should -BeTrue -Because "$($case.Name): $text"
+        }
+    }
+}
+
+Describe 'Invoke-SeatSweep.ps1 -- the default grid books Cloud PC usage and the Power BI activity log (2026-10-03)' {
+    # The four tenant-data shapes and their twin over the four stacks that hold the licences the
+    # data is about, plus Microsoft 365 E3 alone. Every figure is checked against the catalogue
+    # price it books, so a price change does not read as a broken op.
+    BeforeAll {
+        Import-Module (Join-Path $script:repoRoot 'modules\Helpers.psm1') -Force -DisableNameChecking
+        $null = Initialize-SkuData -ScriptRoot $script:repoRoot -WarningAction SilentlyContinue
+        $script:tgAnnual = @{}
+        foreach ($sku in @('CPC_E_2C_8GB_128GB', 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER')) { $script:tgAnnual[$sku] = [math]::Round([decimal](Get-SkuMonthlyPrice $sku) * 12, 2) }
+        $script:tgOut = Join-Path $TestDrive 'tenant-data-grid'
+        $script:tgDiff = & (Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1') -BaselinePath $script:repoRoot -CandidatePath $script:repoRoot `
+            -Families 'Enterprise' -PstnData $false `
+            -Shapes @('nonGuestActive', 'nonGuestActiveCpcIdle', 'nonGuestActiveCpcLowUse', 'nonGuestActivePbiNoEvents', 'nonGuestActivePbiViewer') `
+            -Stacks @('SPE_E3', 'SPE_E3+CPC_E_2C_8GB_128GB', 'SPE_E3+POWER_BI_PRO', 'SPE_E3+PBI_PREMIUM_PER_USER', 'SPE_E3+POWER_BI_PRO+PBI_PREMIUM_PER_USER') `
+            -OutputDirectory $script:tgOut -PassThru
+        $script:tgRun = Get-Content (Join-Path $script:tgOut 'run-candidate.json') -Raw | ConvertFrom-Json
+        function script:Get-TgSeat { param([string]$Shape, [string]$Stack) @($script:tgRun.seats | Where-Object { $_.shape -eq $Shape -and $_.stack -eq $Stack })[0] }
+        function script:Get-TgRecs { param([string]$Shape, [string]$Stack, [string]$Tag) @((Get-TgSeat $Shape $Stack).recs | Where-Object { $_.tag -eq $Tag }) }
+    }
+    It 'runs every seat without a scenario error and applies the data to the four shapes'' seats alone' {
+        $script:tgDiff.invariants.verdict | Should -Be 'PASS'
+        $script:tgDiff.seatsCompared | Should -Be 25
+        $script:tgRun.scenarioErrors | Should -Be 0 -Because '176-178 call the Power BI collector''s helpers, which the worker imports from the swept tree'
+        $script:tgRun.grid.tenantDataSeats | Should -Be 20
+    }
+    It 'books an idle Cloud PC whole and a low-use one at its step down, where the twin without usage data books neither' {
+        $idle = Get-TgRecs 'nonGuestActiveCpcIdle' 'SPE_E3+CPC_E_2C_8GB_128GB' 'CPC_DORMANT'
+        $idle.Count | Should -Be 1
+        [decimal]$idle[0].savings | Should -Be $script:tgAnnual['CPC_E_2C_8GB_128GB']
+        $low = Get-TgRecs 'nonGuestActiveCpcLowUse' 'SPE_E3+CPC_E_2C_8GB_128GB' 'CPC_LOW_USAGE'
+        $low.Count | Should -Be 1
+        [decimal]$low[0].savings | Should -BeGreaterThan 0
+        [decimal]$low[0].savings | Should -BeLessThan $script:tgAnnual['CPC_E_2C_8GB_128GB'] -Because 'low but real use books the step down to the smallest Enterprise configuration, not the whole Cloud PC'
+        foreach ($tag in @('CPC_DORMANT', 'CPC_LOW_USAGE')) { (Get-TgRecs 'nonGuestActive' 'SPE_E3+CPC_E_2C_8GB_128GB' $tag).Count | Should -Be 0 -Because "CONTROL: $tag" }
+        (Get-TgRecs 'nonGuestActive' 'SPE_E3+CPC_E_2C_8GB_128GB' 'DATA_GAP').Count | Should -Be 1 -Because 'CONTROL: without usage data 150 says it could not assess the Cloud PC'
+        (Get-TgRecs 'nonGuestActiveCpcIdle' 'SPE_E3+CPC_E_2C_8GB_128GB' 'CPC_PREREQUISITE').Count | Should -Be 0 -Because 'Microsoft 365 E3 carries every Cloud PC Enterprise prerequisite'
+    }
+    It 'books a Power BI licence with no events on a complete log, and both licences once where they are held together' {
+        $pro = $script:tgAnnual['POWER_BI_PRO']; $ppu = $script:tgAnnual['PBI_PREMIUM_PER_USER']
+        $shelf = Get-TgRecs 'nonGuestActivePbiNoEvents' 'SPE_E3+POWER_BI_PRO' 'PBI_SHELFWARE'
+        $shelf.Count | Should -Be 1; [decimal]$shelf[0].savings | Should -Be $pro
+        $ppuShelf = Get-TgRecs 'nonGuestActivePbiNoEvents' 'SPE_E3+PBI_PREMIUM_PER_USER' 'PBI_PPU_SHELFWARE'
+        $ppuShelf.Count | Should -Be 1; [decimal]$ppuShelf[0].savings | Should -Be $ppu
+        $both = Get-TgRecs 'nonGuestActivePbiNoEvents' 'SPE_E3+POWER_BI_PRO+PBI_PREMIUM_PER_USER' 'PBI_PPU_SHELFWARE'
+        $both.Count | Should -Be 1; [decimal]$both[0].savings | Should -Be ($pro + $ppu)
+        (Get-TgRecs 'nonGuestActivePbiNoEvents' 'SPE_E3+POWER_BI_PRO+PBI_PREMIUM_PER_USER' 'PBI_OVERLAP').Count | Should -Be 0 -Because '175 Path 3 stands down on a zero-event complete log, so 178 prices both licences once'
+        (Get-TgRecs 'nonGuestActive' 'SPE_E3+POWER_BI_PRO+PBI_PREMIUM_PER_USER' 'PBI_OVERLAP').Count | Should -Be 1 -Because 'CONTROL: without the log 175 keeps the SKU overlap'
+        foreach ($stack in @('SPE_E3+POWER_BI_PRO', 'SPE_E3+PBI_PREMIUM_PER_USER')) {
+            foreach ($tag in @('PBI_SHELFWARE', 'PBI_PPU_SHELFWARE')) { (Get-TgRecs 'nonGuestActive' $stack $tag).Count | Should -Be 0 -Because "CONTROL: 176-178 need the log ($tag on $stack)" }
+        }
+    }
+    It 'books a view-only account''s free move, its Premium Per User step down and the Pro overlap' {
+        $pro = $script:tgAnnual['POWER_BI_PRO']; $ppu = $script:tgAnnual['PBI_PREMIUM_PER_USER']
+        $free = Get-TgRecs 'nonGuestActivePbiViewer' 'SPE_E3+POWER_BI_PRO' 'PBI_VIEWER_FREE'
+        $free.Count | Should -Be 1; [decimal]$free[0].savings | Should -Be $pro
+        $free[0].confidence | Should -Be 'High' -Because 'every viewed model resolved to qualifying capacity over a complete inventory'
+        $toPro = Get-TgRecs 'nonGuestActivePbiViewer' 'SPE_E3+PBI_PREMIUM_PER_USER' 'PBI_PPU_TO_PRO'
+        $toPro.Count | Should -Be 1; [decimal]$toPro[0].savings | Should -Be ($ppu - $pro)
+        $overlap = Get-TgRecs 'nonGuestActivePbiViewer' 'SPE_E3+POWER_BI_PRO+PBI_PREMIUM_PER_USER' 'PBI_OVERLAP'
+        $overlap.Count | Should -Be 1; [decimal]$overlap[0].savings | Should -Be $pro
+        $step = Get-TgRecs 'nonGuestActivePbiViewer' 'SPE_E3+POWER_BI_PRO+PBI_PREMIUM_PER_USER' 'PBI_PPU_TO_PRO'
+        $step.Count | Should -Be 1; [decimal]$step[0].savings | Should -Be ($ppu - $pro)
+        @($script:tgRun.seats | ForEach-Object { $_.recs } | Where-Object { $_.tag -eq 'PBI_UNLICENSED_CONSUMER' }).Count | Should -Be 0 -Because 'the viewed content is on qualifying capacity, so 177 has nothing to accuse'
+    }
+    It 'leaves every seat whose stack holds no licence the data is about exactly as its twin' {
+        foreach ($case in @(
+            @{ Shapes = @('nonGuestActiveCpcIdle', 'nonGuestActiveCpcLowUse'); Stacks = @('SPE_E3', 'SPE_E3+POWER_BI_PRO', 'SPE_E3+PBI_PREMIUM_PER_USER', 'SPE_E3+POWER_BI_PRO+PBI_PREMIUM_PER_USER') }
+            @{ Shapes = @('nonGuestActivePbiNoEvents', 'nonGuestActivePbiViewer'); Stacks = @('SPE_E3', 'SPE_E3+CPC_E_2C_8GB_128GB') }
+        )) {
+            foreach ($shape in $case.Shapes) {
+                foreach ($stack in $case.Stacks) {
+                    $twin = Get-TgSeat 'nonGuestActive' $stack
+                    $seat = Get-TgSeat $shape $stack
+                    ($seat.recs | ConvertTo-Json -Depth 4 -Compress) | Should -BeExactly ($twin.recs | ConvertTo-Json -Depth 4 -Compress) -Because "$shape on $stack"
+                    $seat.rowSav | Should -Be $twin.rowSav -Because "$shape on $stack"
+                }
+            }
+        }
     }
 }
 
