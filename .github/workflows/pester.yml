@@ -13,9 +13,9 @@ jobs:
   test:
     runs-on: windows-latest
     steps:
-      # Full history: the Spec Lane B gates in tests/RemediationEngine.Tests.ps1 read an
-      # immutable base commit with `git show 3d8c8a6:...`. The default depth-1 clone does not
-      # have it, so all eight gates failed on every run.
+      # Full history: tests/RemediationEngine.Tests.ps1's byte-identity gates read the immutable
+      # base commit 3d8c8a6 through `git show`, which a shallow clone does not carry (their
+      # non-vacuity gate then fails loudly on an empty snapshot, as it should).
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -45,15 +45,18 @@ jobs:
       # install failure still fails the job after the last attempt -- deliberately, since
       # ExcelWriter.Tests.ps1 SELF-SKIPS when ImportExcel is missing, so swallowing the
       # error would silently drop that coverage instead of reporting it.
-      # Pester is pinned to the version script-analysis.yml uses. `-MinimumVersion 5.0`
-      # resolved to Pester 6, which no longer exports Assert-MockCalled and throws when a
-      # call matches none of a mock's parameter filters; the suite is written for Pester 5.
+      #
+      # Pester is pinned to the version the suite is gated on locally, 5.7.1. Left at
+      # -MinimumVersion 5.0 it floated to Pester 6.2.0, which removed Assert-MockCalled
+      # (tests/Connection.Tests.ps1) and throws on a call no mock filter matches instead of
+      # running the real command (tests/TargetLicense.Tests.ps1, 'an UNPRICED package rung');
+      # moving to Pester 6 is a change of its own, starting at those two sites.
       - name: Install Pester
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           for ($i = 1; $i -le 3; $i++) {
-            try { Install-Module -Name Pester -RequiredVersion 5.7.1 -Repository PSGallery -Force -Scope CurrentUser; break }
+            try { Install-Module -Name Pester -RequiredVersion 5.7.1 -Force -Scope CurrentUser; break }
             catch {
               if ($i -eq 3) { throw }
               Write-Host "::warning::Pester install attempt $i failed ($($_.Exception.Message)); retrying in $(10 * $i)s"
@@ -92,7 +95,8 @@ jobs:
       - name: Run Pester Tests
         shell: pwsh
         run: |
-          Import-Module Pester -RequiredVersion 5.7.1 -ErrorAction Stop
+          # Load the pinned Pester explicitly: the runner also carries Windows' inbox Pester 3.4.
+          Import-Module Pester -RequiredVersion 5.7.1
           $config = New-PesterConfiguration
           $config.Run.Path = './tests'
           $config.Output.Verbosity = 'Detailed'
