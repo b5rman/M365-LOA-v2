@@ -261,30 +261,61 @@ Describe 'Frontline compliance archive -- 070 puts the archiving add-on forward 
 }
 
 Describe 'Frontline compliance archive -- 160 keeps the F1 or F3 base a kept frontline compliance add-on is licensed on' {
-    # The add-ons are licensed on top of Microsoft 365 F1 or F3 (Microsoft Learn's Teams add-on
-    # licensing page pairs F5 Security + Compliance with "Microsoft 365 F1/F3"). Keeping the add-on
-    # for the hold or archive while booking or advising the base's removal left it on nothing.
+    # The add-ons are licensed on top of Microsoft 365 F1 or F3 (Product Terms, License Prerequisites:
+    # "Microsoft 365 F1/F3; Office 365 F3 and Enterprise Mobility + Security E3 (K)"). Since #337 the
+    # supply oracle pairs a kept add-on with the Exchange Online Plan 1 or Kiosk plan it sits on, so
+    # an F3 (its Kiosk plan) is kept as that base and named there. This rule only adds the licensing
+    # base when no F1 or F3 stays: an F1 beside a standalone Plan 1 or Kiosk plan that the add-on
+    # pairs with. Without it the room kept the add-on and booked the F1 it is licensed on.
     BeforeAll {
         $script:fcRoomAux = @{ IsRoomOrEquipment = $true; MailboxType = 'RoomMailbox'; LastSignIn = ''; DaysSinceSignIn = ''; AutoExpandingArchive = $true; IsAccountEnabled = $false }
         $script:fcF3Annual = [math]::Round([decimal](Get-SkuMonthlyPrice 'SPE_F1') * 12, 2)
+        $script:fcF1Annual = [math]::Round([decimal](Get-SkuMonthlyPrice 'M365_F1') * 12, 2)
     }
 
-    It 'a room on hold: F3 is kept with F5 Compliance, named in the lead and in its own sentence, and nothing is booked' {
-        $r = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_COMP') -Traits $script:fcRoomHold) 'ROOM_EQUIPMENT'
+    It 'an F1 beside the Plan 1 the add-on pairs with is kept too and named; nothing is booked (hold and blocked room)' {
+        foreach ($traits in @($script:fcRoomHold, $script:fcRoomAux)) {
+            $r = Get-FcRec (Invoke-FcSeat -Skus @('M365_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP') -Traits $traits) 'ROOM_EQUIPMENT'
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
+            $r[0].Text | Should -Match 'The held Microsoft 365 F1 is kept too, because the Microsoft 365 F5 Compliance Add-on is licensed as an add-on to Microsoft 365 F1 or F3\.'
+            $r[0].Text | Should -Match 'which the held Exchange Online \(Plan 1\) carries\.' -Because 'the pairing names the Exchange base; this rule names the licensing base'
+        }
+    }
+
+    It 'every F1 spelling beside an Exchange Online base counts: <_>' -ForEach @('M365_F1', 'Microsoft_365_F1_EEA_(no_Teams)') {
+        foreach ($base in @('EXCHANGESTANDARD', 'EXCHANGEDESKLESS')) {
+            $r = Get-FcRec (Invoke-FcSeat -Skus @($_, $base, 'SPE_F5_COMP') -Traits $script:fcRoomAux) 'ROOM_EQUIPMENT'
+            $r.Count | Should -Be 1 -Because $base
+            $r[0].Savings | Should -Be 0 -Because $base
+            $r[0].Text | Should -Match ([regex]::Escape("The held $(Resolve-SkuFriendlyName $_) is kept too")) -Because $base
+        }
+    }
+
+    It 'CONTROL: the same F1 beside Plan 1 is booked when nothing it licenses is kept -- F5 Security carries no archive' {
+        $script:fcF1Annual | Should -BeGreaterThan 0 -Because 'non-vacuity: F1 is priced'
+        $r = Get-FcRec (Invoke-FcSeat -Skus @('M365_F1', 'EXCHANGESTANDARD', 'SPE_F5_SEC') -Traits $script:fcRoomAux) 'ROOM_EQUIPMENT'
         $r.Count | Should -Be 1
-        $r[0].Text | Should -Match '^RoomMailbox -- resource account holds Microsoft 365 F5 Compliance Add-on; Microsoft 365 F3\.'
-        $r[0].Text | Should -Match 'The held Microsoft 365 F3 is kept too, because the Microsoft 365 F5 Compliance Add-on is licensed as an add-on to Microsoft 365 F1 or F3\. A license removal is not being recommended while the hold is active'
-        $r[0].Text | Should -Not -Match 'Booking-only resource mailboxes require no license at all' -Because 'the blocked arm: this mailbox needs the licences it keeps'
-        $r[0].Savings | Should -Be 0
-        $r[0].Confidence | Should -BeExactly 'Review'
+        @($r[0].Metadata.FlaggedSkus) | Should -Contain 'M365_F1'
+        $r[0].Text | Should -Not -Match 'is kept too'
     }
 
-    It 'a blocked room with an auto-expanding archive: the F3 removal is no longer booked beside the kept add-on' -ForEach @('SPE_F5_COMP', 'SPE_F5_SECCOMP', 'M365_SECURITY_COMPLIANCE_FOR_FLW') {
+    It 'an F3 kept as the add-on''s Kiosk base is not added a second time: <_>' -ForEach @('SPE_F5_COMP', 'SPE_F5_SECCOMP', 'M365_SECURITY_COMPLIANCE_FOR_FLW') {
         $r = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', $_) -Traits $script:fcRoomAux) 'ROOM_EQUIPMENT'
         $r.Count | Should -Be 1
         $r[0].Savings | Should -Be 0
-        $r[0].Text | Should -Match ([regex]::Escape("The held Microsoft 365 F3 is kept too, because the $(Resolve-SkuFriendlyName $_) is licensed as an add-on to Microsoft 365 F1 or F3."))
-        $r[0].Text | Should -Not -Match 'Potential annual savings'
+        $r[0].Text | Should -Match ([regex]::Escape("which the held Microsoft 365 F3 carries."))
+        $r[0].Text | Should -Not -Match 'is kept too' -Because 'the F3 already stays, so this rule adds no sentence'
+    }
+
+    It 'beside a Teams Rooms license on hold the F3 stays with the add-on; CONTROL: without the add-on it is booked' {
+        $r = Get-FcRec (Invoke-FcSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'SPE_F1', 'SPE_F5_COMP') -Traits $script:fcRoomHold) 'ROOM_EQUIPMENT'
+        $r.Count | Should -Be 1
+        $r[0].Savings | Should -Be 0
+        $r[0].Text | Should -Not -Match 'is kept too'
+        $control = Get-FcRec (Invoke-FcSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'SPE_F1') -Traits $script:fcRoomHold) 'ROOM_EQUIPMENT'
+        $control.Count | Should -Be 1
+        $control[0].Savings | Should -Be $script:fcF3Annual
     }
 
     It 'CONTROL: the same blocked room with F3 alone still books the F3 removal' {
@@ -295,50 +326,29 @@ Describe 'Frontline compliance archive -- 160 keeps the F1 or F3 base a kept fro
         $r[0].Text | Should -Not -Match 'is kept too'
     }
 
-    It 'beside a Teams Rooms license on hold: the F3 removal is no longer booked; CONTROL: without the add-on it still is' {
-        $r = Get-FcRec (Invoke-FcSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'SPE_F1', 'SPE_F5_COMP') -Traits $script:fcRoomHold) 'ROOM_EQUIPMENT'
-        $r.Count | Should -Be 1
-        $r[0].Savings | Should -Be 0
-        $r[0].Text | Should -Match 'The held Microsoft 365 F3 is kept too'
-        $control = Get-FcRec (Invoke-FcSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'SPE_F1') -Traits $script:fcRoomHold) 'ROOM_EQUIPMENT'
-        $control.Count | Should -Be 1
-        $control[0].Savings | Should -Be $script:fcF3Annual
-    }
-
-    It 'every F1 and F3 spelling counts as the base: <_>' -ForEach @('M365_F1', 'Microsoft_365_F3_EEA_(no_Teams)', 'Microsoft_365_F1_EEA_(no_Teams)') {
-        $r = Get-FcRec (Invoke-FcSeat -Skus @($_, 'SPE_F5_COMP') -Traits $script:fcRoomAux) 'ROOM_EQUIPMENT'
-        $r.Count | Should -Be 1
-        $r[0].Savings | Should -Be 0
-        $r[0].Text | Should -Match ([regex]::Escape("The held $(Resolve-SkuFriendlyName $_) is kept too"))
-    }
-
-    It 'CONTROL: an add-on that is not kept leaves the base a removal candidate -- F5 Security carries no archive, and a held Exchange Online (Plan 2) supplies the hold' {
-        $sec = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_SEC') -Traits $script:fcRoomAux) 'ROOM_EQUIPMENT'
-        $sec.Count | Should -Be 1
-        $sec[0].Savings | Should -BeGreaterThan $script:fcF3Annual -Because 'F3 and the security add-on are both booked'
-        $sec[0].Text | Should -Not -Match 'is kept too'
-        $plan2 = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_COMP', 'EXCHANGEENTERPRISE') -Traits $script:fcRoomAux) 'ROOM_EQUIPMENT'
-        $plan2.Count | Should -Be 1
-        $plan2[0].Text | Should -Not -Match 'is kept too'
-        $plan2[0].Savings | Should -Be ([math]::Round(([decimal](Get-SkuMonthlyPrice 'SPE_F1') + [decimal](Get-SkuMonthlyPrice 'SPE_F5_COMP')) * 12, 2))
-    }
-
-    It 'F1 beside F3: one base is enough -- the dearer F3 is kept and F1 stays a removal candidate' {
-        # Review guideline 1.4: a pick among candidates books the smaller figure, so the dearest
-        # base is the one kept. In a full run 070 puts F1 forward as covered by F3 first, so 160
-        # never sees it (the chained CONTROL below); 160 alone shows the pick.
-        (Get-SkuMonthlyPrice 'SPE_F1') | Should -BeGreaterThan (Get-SkuMonthlyPrice 'M365_F1') -Because 'non-vacuity: F3 is the dearer base'
-        $f1Annual = [math]::Round([decimal](Get-SkuMonthlyPrice 'M365_F1') * 12, 2)
+    It 'F1 beside F3: one base is enough -- the F3 the add-on pairs with stays and F1 stays a removal candidate' {
+        # In a full run 070 puts F1 forward as covered by F3 first, so 160 never sees it (the
+        # chained CONTROL below); 160 alone shows that this rule does not add F1 beside the kept F3.
         $r = Get-FcRec (Invoke-FcSeat -Skus @('M365_F1', 'SPE_F1', 'SPE_F5_COMP') -Traits $script:fcRoomAux -Only 'ROOM_EQUIPMENT') 'ROOM_EQUIPMENT'
         $r.Count | Should -Be 1
-        $r[0].Savings | Should -Be $f1Annual
+        $r[0].Savings | Should -Be $script:fcF1Annual
         @($r[0].Metadata.FlaggedSkus) | Should -Be @('M365_F1')
-        $r[0].Text | Should -Match 'The held Microsoft 365 F3 is kept too, because the Microsoft 365 F5 Compliance Add-on is licensed as an add-on to Microsoft 365 F1 or F3\.'
-        $r[0].Text | Should -Not -Match 'The held Microsoft 365 F1[ ;]'
+        $r[0].Text | Should -Not -Match 'is kept too'
         # CONTROL, chained: 070 books F1 first and 160 keeps F3 with nothing left to book.
         $seat = Invoke-FcSeat -Skus @('M365_F1', 'SPE_F1', 'SPE_F5_COMP') -Traits $script:fcRoomAux
         @((Get-FcRec $seat 'DUPLICATE').Metadata.FlaggedSkus) | Should -Be @('M365_F1')
         (Get-FcRec $seat 'ROOM_EQUIPMENT')[0].Savings | Should -Be 0
+    }
+
+    It 'CONTROL: an add-on that is not kept leaves the base a removal candidate -- F1 with no Exchange base, and a held Exchange Online (Plan 2) supplying the hold' {
+        $alone = Get-FcRec (Invoke-FcSeat -Skus @('M365_F1', 'SPE_F5_COMP') -Traits $script:fcRoomAux) 'ROOM_EQUIPMENT'
+        $alone.Count | Should -Be 1
+        @($alone[0].Metadata.FlaggedSkus) | Should -Contain 'M365_F1' -Because 'the add-on pairs with no Exchange plan, so nothing is kept (#337)'
+        $alone[0].Text | Should -Not -Match 'is kept too'
+        $plan2 = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_COMP', 'EXCHANGEENTERPRISE') -Traits $script:fcRoomAux) 'ROOM_EQUIPMENT'
+        $plan2.Count | Should -Be 1
+        $plan2[0].Text | Should -Not -Match 'is kept too'
+        $plan2[0].Savings | Should -Be ([math]::Round(([decimal](Get-SkuMonthlyPrice 'SPE_F1') + [decimal](Get-SkuMonthlyPrice 'SPE_F5_COMP')) * 12, 2))
     }
 
     It 'CONTROL: Office 365 F3 is not read as the base -- the add-ons are licensed on Microsoft 365 F1 or F3' {
@@ -349,7 +359,6 @@ Describe 'Frontline compliance archive -- 160 keeps the F1 or F3 base a kept fro
         $r[0].Text | Should -Not -Match 'is kept too'
     }
 }
-
 Describe 'Frontline compliance archive -- the cards that read the archive token see F5 Compliance''s' {
     BeforeAll {
         $script:fcF5Off = @{ SPE_F5_COMP = @('EXCHANGE_S_ARCHIVE_ADDON') }
@@ -379,7 +388,7 @@ Describe 'Frontline compliance archive -- the cards that read the archive token 
         $script:fc160Off.Count | Should -Be 1
         $script:fc160Off[0].Text | Should -Match 'The held Microsoft 365 F5 Compliance Add-on has its archive plan switched off for this account, and switching it back on is what licenses the litigation hold\.'
         $script:fc160Off[0].Savings | Should -Be $script:fc160[0].Savings
-        $script:fc160Off[0].Text | Should -Match 'switching it back on is what licenses the litigation hold\. The held Microsoft 365 F3 is kept too' -Because 'the base stays with the add-on whether its plan is on or off'
+        $script:fc160Off[0].Text | Should -Not -Match 'is kept too' -Because 'the F3 the add-on pairs with stays, plan on or off, so this rule adds no sentence'
     }
     It '010: a disabled shared mailbox with an archive names F5 Compliance as licensing it, and names it switched off when it is' {
         $script:fc010Shared.Count | Should -Be 1

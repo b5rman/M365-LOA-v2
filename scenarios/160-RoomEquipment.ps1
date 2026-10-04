@@ -570,8 +570,12 @@
             }
             # One base is enough for the add-on. Where several are held (F1 beside F3), the dearest is
             # kept and the others stay removal candidates -- the smaller booked figure (review
-            # guideline 1.4), first in SkuList order on a price tie.
-            $roomBaseCandidates = @($userNonRoomSkus | Where-Object { & $roomIsFrontlineBase $_ })
+            # guideline 1.4), first in SkuList order on a price tie. 2026-10-04 (with the add-on
+            # paired to its Exchange base above): an F1 or F3 that already stays -- the F3 the
+            # pairing keeps as the add-on's Kiosk base, or one never put forward -- satisfies the
+            # terms, so no second one is kept and the card adds no sentence.
+            $roomBaseAlreadyKept = @(@($roomRetainedSkus) + @($roomKeptSkus) | Where-Object { & $roomIsFrontlineBase $_ })
+            $roomBaseCandidates = if ($roomBaseAlreadyKept.Count -gt 0) { @() } else { @($userNonRoomSkus | Where-Object { & $roomIsFrontlineBase $_ }) }
             $roomBaseRetained = @($roomBaseCandidates | Sort-Object -Stable -Descending { [decimal](Get-SkuMonthlyPrice $_) } | Select-Object -First 1)
             if ($roomBaseRetained.Count -gt 0) {
                 $roomBaseFriendly = (@($roomBaseRetained) | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
