@@ -31,10 +31,10 @@ Pester test count the change was gated on. The current release is summarised in
     Exchange plan is switched off, and reads a Microsoft 365 E5 that has its plan on, held beside
     it, at the E5's own limit.
   The seat sweep gained six switched-off plans, tenant-wide Conditional Access, 33 account shapes
-  and two licence stacks. Measured across 127,200 synthetic seats before release: 904 seats
+  and two licence stacks. Measured across 127,836 synthetic seats before release: 904 seats
   change, 76 book less (-3,738.72, the add-on a downgrade now nets) and none book more, and the
   compliance cost falls on 136 (-9,337.92, a gap another licence already covers). Gated
-  on 8,636 tests across 56 files (0 failed, 2 skipped -- the opt-in Word refresh path
+  on 8,637 tests across 56 files (0 failed, 2 skipped -- the opt-in Word refresh path
   (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
 
 - **Three wording details on the legacy-protocol and forwarding findings.** Where the only earlier
