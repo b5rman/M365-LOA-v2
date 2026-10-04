@@ -809,14 +809,20 @@
                 # mailbox tokens Build-UserContext's HasExchangeEntitlement reads is live on
                 # THIS license's part of the set (2026-10-04, with the per-license set). Office 365
                 # E3 with its Exchange Online (Plan 2) plan switched off hosts nothing the option
-                # would replace; the arm already names that plan instead.
+                # would replace; the arm already names that plan instead. The set keeps a held part
+                # number even with its own plan off (a standalone Plan 1 or Plan 2 is its own token),
+                # so each token is also read against that license's switched-off plans.
                 $arcAddOnOnly010 = (@($arcLicensingSkus010 | Where-Object { -not (Test-SkuIsArchiveAddOn -Sku $_ -SkuData $tenant.SkuData) }).Count -eq 0)
                 $arcHostsMailbox010 = {
                     param($sku)
                     $arcHostSet010 = Get-LoaLicenseEffectiveSet -Ctx $ctx -Tenant $tenant -Sku $sku
                     if ($null -eq $arcHostSet010) { $arcHostSet010 = $ctx.EffectiveSkuSet }
                     if ($null -eq $arcHostSet010) { return $true }
-                    return (@(@('EXCHANGESTANDARD', 'EXCHANGEENTERPRISE', 'EXCHANGEDESKLESS', 'EXCHANGE_S_DESKLESS') | Where-Object { $arcHostSet010.Contains($_) }).Count -gt 0)
+                    foreach ($arcHostTok010 in @('EXCHANGESTANDARD', 'EXCHANGEENTERPRISE', 'EXCHANGEDESKLESS', 'EXCHANGE_S_DESKLESS')) {
+                        if ($arcHostSet010.Contains($arcHostTok010) -and
+                            (@(Get-LicensesWithPlanSwitchedOff -Ctx $ctx -Tenant $tenant -Token $arcHostTok010 -SkuData $tenant.SkuData) -notcontains $sku)) { return $true }
+                    }
+                    return $false
                 }
                 $arcCompareSkus010 = @($ctx.SkuList | Where-Object {
                     ($arcLicensingSkus010 -contains $_) -or ($arcAddOnOnly010 -and ($arcMailboxSkus010 -contains $_) -and (& $arcHostsMailbox010 $_))
