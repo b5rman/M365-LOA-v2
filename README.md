@@ -498,7 +498,7 @@ Current: **v0.9.229** -- latest change below; the full history (234 entries) is 
   switched off no longer read as holding a mailbox plan or an archive, and the cards name the
   switched-off plan instead of advising an upgrade to it. A downgrade nets the Entra ID P1 or
   Defender for Office 365 it takes away only when no licence that stays provides it, and the
-  compliance check no longer reports one missing that another licence provides. Gated on 8,571
+  compliance check no longer reports one missing that another licence provides. Gated on 8,620
   tests across 56 files (0 failed, 2 skipped) on PowerShell 7.6.4.
 
 - On an account used only through POP3, IMAP or SMTP, Office used on the web, Cloud PC connected
