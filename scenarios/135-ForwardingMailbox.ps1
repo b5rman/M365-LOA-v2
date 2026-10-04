@@ -36,10 +36,11 @@
         # What the earlier cards on this row already book: every card with Savings > 0 at Tier 2 or
         # better (Tier 3 carries compliance cost, not savings). Read only beside the legacy card.
         [decimal]$legacyPriorBooked135 = 0
+        [int]$legacyPriorCount135 = 0
         if ($legacyFired135) {
             foreach ($pv135 in $priorResults.Values) {
                 foreach ($pr135 in @($pv135)) {
-                    if ($pr135 -and $pr135.Savings -gt 0 -and [int]$pr135.Tier -le 2) { $legacyPriorBooked135 += [decimal]$pr135.Savings }
+                    if ($pr135 -and $pr135.Savings -gt 0 -and [int]$pr135.Tier -le 2) { $legacyPriorBooked135 += [decimal]$pr135.Savings; $legacyPriorCount135++ }
                 }
             }
         }
@@ -52,14 +53,19 @@
         # internal one is told the conversion does not apply at all.
         $legacyActivityCaveat135 = 'A separate assessment found this account in use through POP3, IMAP or SMTP, which needs a licensed account to sign in, so a Mail Contact could replace it only once that access is retired.'
         $legacyForkClause135 = {
-            param([string]$Conversion, [decimal]$Figure, [decimal]$PriorBooked, [decimal]$Increment, [bool]$Proposed)
+            param([string]$Conversion, [decimal]$Figure, [decimal]$PriorBooked, [decimal]$Increment, [bool]$Proposed, [int]$PriorCount)
             $eur135 = [char]0x20AC
             $proposes135 = if ($Proposed) { ', and puts forward a single Exchange Online plan instead' } else { '' }
+            # The singular only where that one earlier card IS 130's booked replacement -- the one
+            # assessment this card names. Beside a 130 at 0 the one booked card is another one (an
+            # add-on reclaim, a duplicate), and the plural is the true sentence (adversarial review,
+            # PR #336).
+            $priorWho135 = if ($PriorCount -eq 1 -and $Proposed) { 'assessment before this one already counts' } else { 'assessments before this one already count' }
             $lead135 = "$Conversion is an option only if this account no longer needs to sign in through a legacy protocol. A separate assessment found it in use through POP3, IMAP or SMTP, which needs a licensed account to sign in$proposes135."
             if ($Increment -le 0) {
-                "$lead135 The assessments before this one already count the whole licence cost the conversion would free ($eur135$($Figure.ToString('N2'))/yr), so nothing further is counted here."
+                "$lead135 The $priorWho135 the whole licence cost the conversion would free ($eur135$($Figure.ToString('N2'))/yr), so nothing further is counted here."
             } elseif ($PriorBooked -gt 0) {
-                "$lead135 The two routes add up: the assessments before this one already count $eur135$($PriorBooked.ToString('N2'))/yr of the licence cost, and the conversion would also free the rest, so only that part ($eur135$($Increment.ToString('N2'))/yr of $eur135$($Figure.ToString('N2'))/yr) is counted here."
+                "$lead135 The two routes add up: the $priorWho135 $eur135$($PriorBooked.ToString('N2'))/yr of the licence cost, and the conversion would also free the rest, so only that part ($eur135$($Increment.ToString('N2'))/yr of $eur135$($Figure.ToString('N2'))/yr) is counted here."
             } else {
                 $lead135
             }
@@ -221,7 +227,7 @@
                 $forwardOnlyClause135 = [string]::Empty
                 if ($dormantSavings135 -gt 0) {
                     $increment135 = [math]::Max([decimal]0, [decimal]$dormantSavings135 - $legacyPriorBooked135)
-                    $actionClause = & $legacyForkClause135 'Converting to a free Mail Contact or shared mailbox' ([decimal]$dormantSavings135) $legacyPriorBooked135 $increment135 $legacyReplacementBooked135
+                    $actionClause = & $legacyForkClause135 'Converting to a free Mail Contact or shared mailbox' ([decimal]$dormantSavings135) $legacyPriorBooked135 $increment135 $legacyReplacementBooked135 $legacyPriorCount135
                     $dormantSavings135 = $increment135
                     $dormantConfidence135 = 'Review'
                 }
@@ -283,7 +289,7 @@
             }
             if ($legacyFired135 -and $branchSavings -gt 0) {
                 $increment135 = [math]::Max([decimal]0, [decimal]$branchSavings - $legacyPriorBooked135)
-                $actionClause = & $legacyForkClause135 'Converting to a free Mail Contact' ([decimal]$branchSavings) $legacyPriorBooked135 $increment135 $legacyReplacementBooked135
+                $actionClause = & $legacyForkClause135 'Converting to a free Mail Contact' ([decimal]$branchSavings) $legacyPriorBooked135 $increment135 $legacyReplacementBooked135 $legacyPriorCount135
                 $branchSavings = $increment135
                 $branchConfidence = 'Review'
             } elseif ($legacyFired135 -and $isExternalFwd -and $hasOtherWorkloadActivity) {

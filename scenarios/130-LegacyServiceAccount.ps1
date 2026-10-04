@@ -628,8 +628,20 @@
                                 $ctx.ForwardingIsExternal -and -not $ctx.DeliverAndForward) {
             # Qualified, not absent, on a held mailbox (the SIG-10 rule; 135 carries the full hold note).
             $lsaFwdHold130 = if ($ctx.IsLitigationHold) { " Its litigation hold needs review first, since converting removes the mailbox." } else { "" }
-            " This mailbox also forwards all its mail to an external address; if its legacy-protocol access can be retired, a free Mail Contact could replace even this Exchange plan.$lsaFwdHold130"
+            # "the Exchange plan this route would keep", not "this Exchange plan": on the arms that keep
+            # the stack pending a check, the nearest plan named is conditional (polish, PR #334 review).
+            " This mailbox also forwards all its mail to an external address; if its legacy-protocol access can be retired, a free Mail Contact could replace even the Exchange plan this route would keep.$lsaFwdHold130"
         } else { "" }
+
+        # The lead rests on the email apps usage report. Where the Microsoft 365 Apps usage report
+        # names Outlook on the web for the same account, the two disagree on OWA, so the lead says
+        # which report it reads instead of denying OWA outright (OWA is email, so it changes nothing
+        # this card proposes; polish, PR #334 review).
+        $lsaLead130 = if (@($ctx.WebApps) -contains 'Outlook') {
+            "Email activity via legacy protocols only ($legacyProtos) in the email apps usage report -- no Outlook Desktop or Mobile used there, though the Microsoft 365 Apps usage report shows Outlook on the web."
+        } else {
+            "Email activity via legacy protocols only ($legacyProtos) -- no Outlook Desktop, OWA, or Mobile used."
+        }
 
         $rec = [Recommendation]::new()
         # RC7 ordinal 45: Basic Auth for POP3/IMAP4/SMTP AUTH-via-legacy-clients was
@@ -641,7 +653,7 @@
         # method, is what's "legacy" here. SMTP AUTH's own Basic-Auth retirement is on a
         # separate, still-in-progress Microsoft timeline, so no retirement date is claimed for
         # it -- OAuth-based SMTP AUTH remains a real, current channel regardless.
-        $rec.Text = "Email activity via legacy protocols only ($legacyProtos) -- no Outlook Desktop, OWA, or Mobile used. $targetNote$lsaClaimNote130$lsaTargetClaimNote130$lsaStackNote$lsaWorkloadNote$lsaForwardNote130 Note: legacy protocols are historically paired with basic authentication; since Basic Auth for POP3/IMAP4 is permanently retired in Exchange Online (and SMTP AUTH's Basic Auth is separately retiring), verify this client authenticates via OAuth -- Microsoft recommends blocking legacy authentication via Conditional Access as a safeguard.$lsaCompNote"
+        $rec.Text = "$lsaLead130 $targetNote$lsaClaimNote130$lsaTargetClaimNote130$lsaStackNote$lsaWorkloadNote$lsaForwardNote130 Note: legacy protocols are historically paired with basic authentication; since Basic Auth for POP3/IMAP4 is permanently retired in Exchange Online (and SMTP AUTH's Basic Auth is separately retiring), verify this client authenticates via OAuth -- Microsoft recommends blocking legacy authentication via Conditional Access as a safeguard.$lsaCompNote"
         # NOTE: zero MUST be [decimal] -- a bare int 0 lets the .NET binder pick
         # Math.Max(int, int) and silently truncate the decimal result to a whole euro.
         $rec.Savings = [math]::Max([decimal]0, $lsaSavings); $rec.Confidence = $lsaConfidence; $rec.Tier = 2
