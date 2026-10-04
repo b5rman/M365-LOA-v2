@@ -60327,11 +60327,17 @@ Describe 'Opposite Exchange routes PR 2 -- a later right-sizer stands down besid
 # Intune licence. Each case runs the WHOLE scenario set twice on one seat: with Outlook for
 # Windows (130 does not fire, so the consumer must book -- otherwise the case proves nothing)
 # and with POP3 only (130 books, and nothing after it may).
+# Follow-up (owner ruling 2026-10-03): 130 now reads Office on the web, Cloud PC connected hours
+# and Power BI report views as human use and books nothing beside them. So the seats that reached
+# 145 and 220 through web use now use Office on a phone, 175's Power BI events carry no viewer or
+# author role (events the log could not tie to a person, which 130 still books beside), the
+# low-use Cloud PC moved to the human-use tests below, and 135's forward-only card counts the
+# remainder of the licence beside the replacement (the routes add up) rather than standing down.
 # ============================================================================
 Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down beside a booked legacy-protocol replacement (real chain)' {
     BeforeAll {
         function script:New-LrCtx {
-            param([string[]]$Skus, [string]$Shape, [switch]$Modern, [string[]]$Off = @())
+            param([string[]]$Skus, [string]$Shape, [switch]$Modern, [string[]]$Off = @(), [string]$Data = '')
             $ctx = New-BaseUserContext
             $ctx.SkuList = $Skus
             $m = [decimal]0
@@ -60356,14 +60362,53 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
             } else {
                 $ctx.EmailApp = [PSCustomObject]@{ 'POP3 App' = 'True' }; $ctx.EmailClientsStr = 'POP3'
             }
+            # The account side of the tenant data, as UserContext and the orchestrator stamp it: a
+            # Cloud PC's connected hours (CpcUsageHours) and the Power BI event count (PbiEventCount,
+            # '' when the log was not read). Owner ruling 2026-10-03: 130 reads both as human use.
+            switch ($Data) {
+                'cpcIdle'    { $ctx.CpcUsageHours = 0 }
+                'cpcLow'     { $ctx.CpcUsageHours = 5 }
+                'pbiNone'    { $ctx.PbiEventCount = 0; $ctx.PbiRole = 'None' }
+                'pbiEvents'  { $ctx.PbiEventCount = 5; $ctx.PbiRole = 'Viewer' }
+                # Events the log could not tie to a person (Test-HasHumanPbiSignal's 'Unknown' role).
+                'pbiUnknown' { $ctx.PbiEventCount = 5; $ctx.PbiRole = 'Unknown' }
+                # App use on top of any shape (the forward shapes among them), and a litigation hold.
+                'webWord'    { $ctx.UsesWeb = $true; $ctx.M365App = $true; $ctx.WebApps = [string[]]@('Word') }
+                'webOutlook' { $ctx.UsesWeb = $true; $ctx.M365App = $true; $ctx.WebApps = [string[]]@('Outlook') }
+                'mobileUse'  { $ctx.UsesMobile = $true; $ctx.M365App = $true }
+                'hold'       { $ctx.IsLitigationHold = $true }
+                'teamsActions' { $ctx.TeamsTotal = 12; $ctx.TeamsChatMsg = 12; $ctx.HasAnyActivity = $true }
+                # An archive whose size the run could not read: 130 fires but books nothing (Review).
+                'archiveUnmeasured' {
+                    $ctx.HasArchiveMailbox = $true; $ctx.ArchiveStatus = 'Active'; $ctx.MailboxHasArchive = 'True'
+                    $ctx.ArchiveSizeMB = $null; $ctx.MissingDataSources = @('ArchiveSize')
+                }
+            }
             switch ($Shape) {
-                'web'    { $ctx.UsesWeb = $true; $ctx.M365App = $true }
+                'web'    { $ctx.UsesWeb = $true; $ctx.M365App = $true; $ctx.WebApps = [string[]]@('Word') }
+                # Outlook on the web only: OWA is email, so it is not one of 130's human-use signals.
+                'webOutlook' { $ctx.UsesWeb = $true; $ctx.M365App = $true; $ctx.WebApps = [string[]]@('Outlook') }
+                'webOutlookWord' { $ctx.UsesWeb = $true; $ctx.M365App = $true; $ctx.WebApps = [string[]]@('Outlook', 'Word') }
+                # Web use with no app named (UserContext always names one; the seat-sweep grid's
+                # webOnly trait does not) -- 130 counts it rather than let the saving through.
+                'webUnnamed' { $ctx.UsesWeb = $true; $ctx.M365App = $true }
+                # Office used on a phone or tablet only -- app use that is NOT one of 130's human-use
+                # signals (owner ruling 2026-10-03 names web, Cloud PC and Power BI), so the seats that
+                # need some app activity to reach a later card (145, 175, 220) still meet a booked 130.
+                'mobile' { $ctx.UsesMobile = $true; $ctx.M365App = $true }
                 'device' { $ctx.ManagedDeviceCount = 1; $ctx.ManagedDeviceStaleCount = 1; $ctx.ManagedDeviceNeverSyncedCount = 0 }
                 # An external forward, forward-only, low mail (135's low-email branch).
                 'forward' { $ctx.ForwardingTarget = 'ext@partner.example'; $ctx.ForwardingIsExternal = $true; $ctx.DeliverAndForward = $false; $ctx.EmailIntensity = 'Low' }
+                # The same forward to a recipient inside the tenant, and an external one that keeps a copy.
+                'forwardInternal' { $ctx.ForwardingTarget = 'colleague@contoso.com'; $ctx.ForwardingIsExternal = $false; $ctx.DeliverAndForward = $false; $ctx.EmailIntensity = 'Low' }
+                'forwardKeepCopy' { $ctx.ForwardingTarget = 'ext@partner.example'; $ctx.ForwardingIsExternal = $true; $ctx.DeliverAndForward = $true; $ctx.EmailIntensity = 'Low' }
                 # The same, on an account with no interactive sign-in for 200 days (135's dormant branch).
                 'forwardDormant' {
                     $ctx.ForwardingTarget = 'ext@partner.example'; $ctx.ForwardingIsExternal = $true; $ctx.DeliverAndForward = $false; $ctx.EmailIntensity = 'Low'
+                    $ctx.IsDormant = $true; $ctx.LastSignIn = '2025-01-01'; $ctx.DaysSinceSignIn = 200
+                }
+                'forwardDormantInternal' {
+                    $ctx.ForwardingTarget = 'colleague@contoso.com'; $ctx.ForwardingIsExternal = $false; $ctx.DeliverAndForward = $false; $ctx.EmailIntensity = 'Low'
                     $ctx.IsDormant = $true; $ctx.LastSignIn = '2025-01-01'; $ctx.DaysSinceSignIn = 200
                 }
             }
@@ -60381,13 +60426,17 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
                 # 0 connected hours, last connection 30 days ago -- past 150's 14-day recency guard.
                 'cpcIdle' { $t.CloudPcUsageLoaded = $true; $t.LkpCloudPcUsageHours = @{ $upn = 0 }; $t.LkpCloudPcDaysSinceSignIn = @{ $upn = 30 } }
                 'cpcLow'  { $t.CloudPcUsageLoaded = $true; $t.LkpCloudPcUsageHours = @{ $upn = 5 }; $t.LkpCloudPcDaysSinceSignIn = @{ $upn = 30 } }
-                { $_ -in 'pbiNone', 'pbiEvents' } {
+                { $_ -in 'pbiNone', 'pbiEvents', 'pbiUnknown' } {
                     $t.AvailableData = @($t.AvailableData) + 'PbiActivityData'
                     $t.PbiActivityLoaded = $true; $t.PbiActivityComplete = $true
                     $t.PbiActivityWindowDays = 30; $t.PbiActivityDaysRead = 30
                     $t.PbiWorkspaceMap = @{}; $t.PbiDatasetMap = @{}; $t.PbiWorkspaceMapComplete = $true
                     $t.HasQualifyingPbiCapacity = $false
-                    $t.PbiActivityProfile = if ($Data -eq 'pbiEvents') { @{ $upn = @{ EventCount = 5; Role = 'Viewer'; ViewedWorkspaceIds = @() } } } else { @{} }
+                    $t.PbiActivityProfile = switch ($Data) {
+                        'pbiEvents'  { @{ $upn = @{ EventCount = 5; Role = 'Viewer'; ViewedWorkspaceIds = @() } } }
+                        'pbiUnknown' { @{ $upn = @{ EventCount = 5; Role = 'Unknown'; ViewedWorkspaceIds = @() } } }
+                        default      { @{} }
+                    }
                 }
                 # The M365 apps usage report did not download this run (145's review-only arm).
                 'noApps'   { $t.AvailableData = @($t.AvailableData | Where-Object { $_ -ne 'M365AppUsageData' }) }
@@ -60405,28 +60454,26 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
         function script:Invoke-Lr {
             param([string[]]$Skus, [string]$Shape, [string]$Data, [switch]$Modern, [string[]]$Off = @())
             if ($null -eq $Off) { $Off = @() }
-            return @(Invoke-Scenarios -Scenarios $script:allScenarios -Context (New-LrCtx -Skus $Skus -Shape $Shape -Modern:$Modern -Off $Off) -TenantContext (New-LrTenant -Data $Data -Off $Off))
+            return @(Invoke-Scenarios -Scenarios $script:allScenarios -Context (New-LrCtx -Skus $Skus -Shape $Shape -Modern:$Modern -Off $Off -Data $Data) -TenantContext (New-LrTenant -Data $Data -Off $Off))
         }
     }
 
     It '<Name>: books on the Outlook twin, stands down beside the POP3 twin''s booked replacement' -ForEach @(
-        @{ Name = '145 Business Standard -> Business Basic';  Tag = 'BIZ_DOWNGRADE';         Skus = @('O365_BUSINESS_PREMIUM');                                Shape = 'web';    Data = '' }
+        @{ Name = '145 Business Standard -> Business Basic';  Tag = 'BIZ_DOWNGRADE';         Skus = @('O365_BUSINESS_PREMIUM');                                Shape = 'mobile'; Data = '' }
         @{ Name = '150 idle Cloud PC';                        Tag = 'CPC_DORMANT';           Skus = @('SPE_E3', 'CPC_E_2C_8GB_128GB');                          Shape = 'plain';  Data = 'cpcIdle' }
-        @{ Name = '150 low-use Cloud PC';                     Tag = 'CPC_LOW_USAGE';         Skus = @('SPE_E3', 'CPC_E_2C_8GB_128GB');                          Shape = 'plain';  Data = 'cpcLow' }
-        @{ Name = '175 PPU beside a standalone Pro';          Tag = 'PBI_OVERLAP';           Skus = @('SPE_E3', 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER');        Shape = 'plain';  Data = 'pbiEvents' }
-        @{ Name = '175 PPU beside a Pro-bearing suite';       Tag = 'PBI_OVERLAP';           Skus = @('SPE_E5', 'PBI_PREMIUM_PER_USER');                        Shape = 'plain';  Data = 'pbiEvents' }
+        @{ Name = '175 PPU beside a standalone Pro';          Tag = 'PBI_OVERLAP';           Skus = @('SPE_E3', 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER');        Shape = 'plain';  Data = 'pbiUnknown' }
+        @{ Name = '175 PPU beside a Pro-bearing suite';       Tag = 'PBI_OVERLAP';           Skus = @('SPE_E5', 'PBI_PREMIUM_PER_USER');                        Shape = 'plain';  Data = 'pbiUnknown' }
         @{ Name = '176 Pro with no Power BI events';          Tag = 'PBI_SHELFWARE';         Skus = @('SPE_E3', 'POWER_BI_PRO');                                Shape = 'plain';  Data = 'pbiNone' }
         @{ Name = '178 PPU with no Power BI events';          Tag = 'PBI_PPU_SHELFWARE';     Skus = @('SPE_E3', 'PBI_PREMIUM_PER_USER');                        Shape = 'plain';  Data = 'pbiNone' }
         @{ Name = '195 Business Standard + P1 + Intune';      Tag = 'BIZ_PREMIUM_INVERSION'; Skus = @('O365_BUSINESS_PREMIUM', 'AAD_PREMIUM', 'INTUNE_A');      Shape = 'plain';  Data = '' }
         @{ Name = '195 Business Basic + Apps for business';   Tag = 'FRANKENSTEIN_BUNDLE';   Skus = @('O365_BUSINESS_ESSENTIALS', 'O365_BUSINESS');             Shape = 'plain';  Data = '' }
-        @{ Name = '220 Visio beside Business Standard';       Tag = 'VISIO_SEEDED';          Skus = @('O365_BUSINESS_PREMIUM', 'VISIOONLINE_PLAN1');            Shape = 'web';    Data = '' }
+        @{ Name = '220 Visio beside Business Standard';       Tag = 'VISIO_SEEDED';          Skus = @('O365_BUSINESS_PREMIUM', 'VISIOONLINE_PLAN1');            Shape = 'mobile'; Data = '' }
         @{ Name = '226 stale per-device Intune licence';      Tag = 'INTUNE_DEVICE_STALE';   Skus = @('SPE_E3', 'INTUNE_A_D');                                  Shape = 'device'; Data = '' }
         # Round 2 (Fable): the Defender and Power BI Pro overlaps where the add-on's plan is
-        # switched off -- 070 then claims nothing, so nothing nets the add-on before 130 -- and the
-        # forward-only mailbox, whose card stays at Savings 0 (pinned by its own It below).
+        # switched off -- 070 then claims nothing, so nothing nets the add-on before 130. (The
+        # forward-only mailbox it also found now counts its remainder; its own It is below.)
         @{ Name = '230 Defender for Office P1, plan off';     Tag = 'DEFENDER_OVERLAP';      Skus = @('SPE_E5', 'ATP_ENTERPRISE');                              Shape = 'plain';  Data = '';          Off = @('ATP_ENTERPRISE') }
-        @{ Name = '240 standalone Pro, Power BI plan off';    Tag = 'PBI_PRO_WASTE';         Skus = @('SPE_E5', 'POWER_BI_PRO');                                Shape = 'plain';  Data = 'pbiEvents'; Off = @('BI_AZURE_P2', 'POWER_BI_PRO') }
-        @{ Name = '135 forward-only mailbox';                 Tag = 'FORWARDING_MAILBOX';    Skus = @('SPE_E3');                                                Shape = 'forward'; Data = '' }
+        @{ Name = '240 standalone Pro, Power BI plan off';    Tag = 'PBI_PRO_WASTE';         Skus = @('SPE_E5', 'POWER_BI_PRO');                                Shape = 'plain';  Data = 'pbiNone';   Off = @('BI_AZURE_P2', 'POWER_BI_PRO') }
         # Round 3 (Fable): 140's Defender add-on consolidation arm; its SECURITY_GAP card stays.
         @{ Name = '140 Defender add-on consolidation';        Tag = 'DEFENDER_REVIEW';       Skus = @('SPE_E3', 'MDATP_XPLAT', 'THREAT_INTELLIGENCE', 'ATA', 'ADALLOM_STANDALONE'); Shape = 'plain'; Data = '' }
     ) {
@@ -60449,37 +60496,131 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
         $tier2 | Should -BeLessOrEqual ([decimal](New-LrCtx -Skus $Skus -Shape $Shape).AnnualCost)
     }
 
-    It '135 keeps its forward-only card beside a booked replacement, at Savings 0 with the figure as prose -- <Branch>' -ForEach @(
+    It '135 counts what the replacement leaves of the licence, at Review, so the row reads the Mail Contact route once -- <Branch>' -ForEach @(
         @{ Branch = 'low-email branch'; Shape = 'forward';        Conversion = 'Converting to a free Mail Contact is' }
         @{ Branch = 'dormant branch';   Shape = 'forwardDormant'; Conversion = 'Converting to a free Mail Contact or shared mailbox is' }
     ) {
-        # Never a return: 135 zeroes rather than returns (256 defers on the tag's presence).
+        # Owner ruling 2026-10-03: the two routes count together (the increment model). Never a
+        # return: 135 keeps its card on every arm (256 defers on the tag's presence).
         $legacy = Invoke-Lr -Skus @('SPE_E3') -Shape $Shape -Data ''
         @($legacy | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' -and $_.Savings -gt 0 }).Count | Should -Be 1
         $fm = @($legacy | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' })
         $fm.Count | Should -Be 1 -Because 'the tag must stay on the seat for the deferences that read it'
-        $fm[0].Savings | Should -Be 0
-        $fm[0].Confidence | Should -Be 'Review'
         $annual = [decimal](New-LrCtx -Skus @('SPE_E3') -Shape $Shape).AnnualCost
+        $prior = [decimal](@($legacy | Where-Object { [int]$_.Priority -lt 135 -and [int]$_.Tier -le 2 -and $_.Savings -gt 0 }) | Measure-Object -Property Savings -Sum).Sum
+        $prior | Should -BeGreaterThan 0
+        $prior | Should -BeLessThan $annual -Because 'non-vacuity: 130 keeps one Exchange plan, so the conversion frees more than 130 counts'
+        $fm[0].Savings | Should -Be ($annual - $prior) -Because 'the conversion frees the whole licence, and the earlier cards already count the rest of it'
+        $fm[0].Confidence | Should -Be 'Review' -Because 'the Mail Contact route needs the legacy-protocol access retired first'
+        $row = [decimal](@($legacy | Where-Object { [int]$_.Tier -le 2 -and $_.Savings -gt 0 }) | Measure-Object -Property Savings -Sum).Sum
+        $row | Should -Be $annual -Because 'the row books the whole Mail Contact route once, and nothing after 135 adds to it'
+        $eur = [char]0x20AC
         $fm[0].Text | Should -Match ([regex]::Escape("$Conversion an option only if this account no longer needs to sign in through a legacy protocol."))
         # Round 3 (Fable): the protocols follow the signed-in ACCOUNT -- a licensed account can reach
         # a shared mailbox over IMAP -- so the card says the account needs a licence to sign in,
         # never that the protocols work only against a licensed mailbox.
-        $fm[0].Text | Should -Match ([regex]::Escape('which needs a licensed account to sign in'))
+        $fm[0].Text | Should -Match ([regex]::Escape('which needs a licensed account to sign in, and puts forward a single Exchange Online plan instead.'))
         $fm[0].Text | Should -Not -Match 'works only against a licensed mailbox'
-        $fm[0].Text | Should -Match ([regex]::Escape("the licence cost the conversion would free ($([char]0x20AC)$($annual.ToString('N2'))/yr) is shown for comparison only and not booked here while that route is on the table."))
-        $fm[0].Text | Should -Match '(?<=[.!?])\s+The two are alternatives' -Because 'bullet-splitter contract: the comparison is its own sentence'
+        $fm[0].Text | Should -Match ([regex]::Escape("The two routes add up: the assessments before this one already count $eur$($prior.ToString('N2'))/yr of the licence cost, and the conversion would also free the rest, so only that part ($eur$(($annual - $prior).ToString('N2'))/yr of $eur$($annual.ToString('N2'))/yr) is counted here."))
+        $fm[0].Text | Should -Match '(?<=[.!?])\s+The two routes add up' -Because 'bullet-splitter contract: the arithmetic is its own sentence'
+        $fm[0].Text | Should -Not -Match 'shown for comparison only' -Because 'the remainder is booked now, so the comparison-only voice must not stay behind'
     }
 
-    It '135''s dormant branch drops "appears to exist only to forward email" beside a booked replacement, and keeps it without one' {
+    It '135 keeps the caveat at Review beside a legacy-protocol card that books nothing, and counts its whole figure -- <Branch>' -ForEach @(
+        @{ Branch = 'low-email branch'; Shape = 'forward';        Conversion = 'Converting to a free Mail Contact is' }
+        @{ Branch = 'dormant branch';   Shape = 'forwardDormant'; Conversion = 'Converting to a free Mail Contact or shared mailbox is' }
+    ) {
+        # 130 fires on the measured POP3 use but books 0 here (the archive's size was not read). The
+        # protocol use is just as real, so 135 keeps the caveat and Review; with nothing booked before
+        # it the remainder is the whole figure, and it does not claim the other card puts a plan forward.
+        $r = Invoke-Lr -Skus @('SPE_E3') -Shape $Shape -Data 'archiveUnmeasured'
+        $l130 = @($r | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
+        $l130.Count | Should -Be 1 -Because 'non-vacuity: 130 must fire for the caveat to apply'
+        $l130[0].Savings | Should -Be 0
+        $fm = @($r | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' })
+        $fm.Count | Should -Be 1
+        $fm[0].Savings | Should -Be ([decimal](New-LrCtx -Skus @('SPE_E3') -Shape $Shape).AnnualCost)
+        $fm[0].Confidence | Should -Be 'Review' -Because 'the conversion still needs the legacy-protocol access retired'
+        $fm[0].Text | Should -Match ([regex]::Escape("$Conversion an option only if this account no longer needs to sign in through a legacy protocol. A separate assessment found it in use through POP3, IMAP or SMTP, which needs a licensed account to sign in."))
+        $fm[0].Text | Should -Not -Match 'puts forward a single Exchange Online plan' -Because 'a card that books nothing puts no plan forward'
+        $fm[0].Text | Should -Not -Match 'The two routes add up'
+        $fm[0].Text | Should -Not -Match 'nothing further is counted here'
+        $fm[0].Text | Should -Not -Match 'appears to exist only to forward email'
+    }
+
+    It '135 counts nothing further, and says so, when the earlier cards already count the whole licence -- <Branch>' -ForEach @(
+        @{ Branch = 'low-email branch'; Shape = 'forward' }
+        @{ Branch = 'dormant branch';   Shape = 'forwardDormant' }
+    ) {
+        # Not reachable through 130 alone (it keeps an Exchange plan), so a direct Evaluate call with
+        # a stub prior that books the whole licence pins the zero arm and its sentence.
+        $s135 = $script:allScenarios | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
+        $ctx = New-LrCtx -Skus @('SPE_E3') -Shape $Shape
+        $stub = [Recommendation]::new()
+        $stub.Tag = 'LEGACY_SERVICE'; $stub.Tier = 2; $stub.Priority = 130; $stub.Confidence = 'Medium'
+        $stub.Savings = [decimal]$ctx.AnnualCost; $stub.Text = 'stub'
+        $r = @(& $s135.Evaluate $ctx @{ 'LEGACY_SERVICE' = @($stub) } (New-LrTenant -Data '') | Where-Object { $_ })
+        $r.Count | Should -Be 1 -Because 'the card stays, never a return'
+        $r[0].Savings | Should -Be 0
+        $r[0].Confidence | Should -Be 'Review'
+        $r[0].Text | Should -Match ([regex]::Escape("The assessments before this one already count the whole licence cost the conversion would free ($([char]0x20AC)$(([decimal]$ctx.AnnualCost).ToString('N2'))/yr), so nothing further is counted here."))
+        $r[0].Text | Should -Not -Match 'The two routes add up'
+    }
+
+    It '135 keeps its own clause on an internal forward beside a booked replacement, and books nothing -- <Branch>' -ForEach @(
+        @{ Branch = 'low-email branch'; Shape = 'forwardInternal' }
+        @{ Branch = 'dormant branch';   Shape = 'forwardDormantInternal' }
+    ) {
+        # An in-tenant target frees nothing by conversion (the Mail Contact route does not apply), so
+        # there is no remainder to count: the increment runs only where 135 has a figure of its own.
+        $legacy = Invoke-Lr -Skus @('SPE_E3') -Shape $Shape -Data ''
+        @($legacy | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' -and $_.Savings -gt 0 }).Count | Should -Be 1
+        $fm = @($legacy | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' })
+        $fm.Count | Should -Be 1
+        $fm[0].Savings | Should -Be 0
+        $fm[0].Text | Should -Match ([regex]::Escape('The target is another recipient inside your tenant, so the free Mail Contact conversion does not apply'))
+        $fm[0].Text | Should -Not -Match 'no longer needs to sign in through a legacy protocol'
+        $fm[0].Text | Should -Not -Match 'nothing further is counted here'
+    }
+
+    It '135 nets every earlier card that books, and only those -- <Branch>' -ForEach @(
+        @{ Branch = 'low-email branch'; Shape = 'forward' }
+        @{ Branch = 'dormant branch';   Shape = 'forwardDormant' }
+    ) {
+        # The sum reads Savings > 0 at Tier 2 or better only: a Tier-3 compliance cost and a Savings-0
+        # card are not savings, and a booked replacement must be present for the netting to apply.
+        $s135 = $script:allScenarios | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
+        $ctx = New-LrCtx -Skus @('SPE_E3') -Shape $Shape
+        $mk = { param([string]$Tag, [int]$Tier, [decimal]$Savings)
+            $x = [Recommendation]::new(); $x.Tag = $Tag; $x.Tier = $Tier; $x.Priority = 100; $x.Confidence = 'Medium'; $x.Savings = $Savings; $x.Text = 'stub'; $x }
+        # Two booked Tier-2 cards (the replacement and an earlier duplicate claim) are both netted;
+        # a Tier-3 compliance cost and a Savings-0 card are not.
+        $priors = @{
+            'LEGACY_SERVICE' = @(& $mk 'LEGACY_SERVICE' 2 100)
+            'DUPLICATE'      = @(& $mk 'DUPLICATE' 2 30)
+            'COMPLIANCE_GAP' = @(& $mk 'COMPLIANCE_GAP' 3 50)
+            'PBI_REVIEW'     = @(& $mk 'PBI_REVIEW' 2 0)
+        }
+        $r = @(& $s135.Evaluate $ctx $priors (New-LrTenant -Data '') | Where-Object { $_ })
+        $r.Count | Should -Be 1
+        $r[0].Savings | Should -Be ([decimal]$ctx.AnnualCost - 130) -Because 'both booked Tier-2 cards are netted, and nothing else'
+        $r[0].Text | Should -Match ([regex]::Escape("already count $([char]0x20AC)$(([decimal]130).ToString('N2'))/yr of the licence cost"))
+    }
+
+    It '135''s dormant branch drops "appears to exist only to forward email" beside a booked replacement, and keeps it without one -- <Case>' -ForEach @(
+        @{ Case = 'external forward'; Shape = 'forwardDormant' }
+        # The follow-up moved the drop out of the booked-figure test: an internal forward books 0
+        # and keeps its own clause, but the legacy-protocol use contradicts "only to forward" there too.
+        @{ Case = 'internal forward'; Shape = 'forwardDormantInternal' }
+    ) {
         # Only the dormant branch writes that sentence (cubic, round 3: the low-email half of the old
         # assertion could not fail), so it gets its own test, with the Outlook twin as the control.
         $sentence = 'appears to exist only to forward email'
-        $modern = Invoke-Lr -Skus @('SPE_E3') -Shape 'forwardDormant' -Data '' -Modern
+        $modern = Invoke-Lr -Skus @('SPE_E3') -Shape $Shape -Data '' -Modern
         $fmModern = @($modern | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' })
         $fmModern.Count | Should -Be 1
         $fmModern[0].Text | Should -Match $sentence -Because 'control: the dormant branch writes it when nothing contradicts the forward-only premise'
-        $legacy = Invoke-Lr -Skus @('SPE_E3') -Shape 'forwardDormant' -Data ''
+        $legacy = Invoke-Lr -Skus @('SPE_E3') -Shape $Shape -Data ''
         @($legacy | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' -and $_.Savings -gt 0 }).Count | Should -Be 1
         $fm = @($legacy | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' })
         $fm.Count | Should -Be 1
@@ -60487,12 +60628,13 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
     }
 
     It '140''s security card says a separate assessment proposes converting the licence when the replacement books -- <Case>' -ForEach @(
-        @{ Case = 'POP3 only';                             Shape = 'plain' }
-        @{ Case = 'a forward-only mailbox (135 books 0)'; Shape = 'forward' }
+        @{ Case = 'POP3 only';               Shape = 'plain' }
+        @{ Case = 'a forward-only mailbox'; Shape = 'forward' }
     ) {
         # Round 2: 140's retention note read only the removal and conversion cards that BOOK, and
-        # beside a booked replacement 135's conversion books 0 -- so on the forward-only seats the
-        # note vanished although the replacement still proposes converting the stack.
+        # beside a booked replacement 135's conversion then booked 0 -- so on the forward-only seats
+        # the note vanished although the replacement still proposes converting the stack. (135 now
+        # books the remainder; the note must render either way, which this case keeps pinned.)
         $note = 'A separate assessment already proposes removing or converting this account''s license'
         $modern = Invoke-Lr -Skus @('O365_BUSINESS_PREMIUM') -Shape 'plain' -Data '' -Modern
         $sgModern = @($modern | Where-Object { $_.Tag -eq 'SECURITY_GAP' })
@@ -60506,19 +60648,20 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
     }
 
     It '195 is released by 145''s stand-down and stands down itself: on the Outlook twin its figure sits on the comparison-only fork, on the POP3 twin neither card books' {
-        # Business Standard beside a standalone Entra ID P1, with Office on the web: 145 books the
-        # Business Basic downgrade, which puts 195's Business Premium consolidation on its
-        # zero-and-demote fork. Beside a booked LEGACY_SERVICE 145 stands down -- and on master,
-        # without 195's own stand-down, that let the consolidation book (2 seats on the probe).
+        # Business Standard beside a standalone Entra ID P1, with Office on a phone only (web use
+        # would now stop 130 booking): 145 books the Business Basic downgrade, which puts 195's
+        # Business Premium consolidation on its zero-and-demote fork. Beside a booked LEGACY_SERVICE
+        # 145 stands down -- and on master, without 195's own stand-down, that let the
+        # consolidation book (2 seats on the probe).
         $skus = @('O365_BUSINESS_PREMIUM', 'AAD_PREMIUM')
-        $modern = Invoke-Lr -Skus $skus -Shape 'web' -Data '' -Modern
+        $modern = Invoke-Lr -Skus $skus -Shape 'mobile' -Data '' -Modern
         @($modern | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' -and $_.Savings -gt 0 }).Count | Should -Be 1
         $inv = @($modern | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_INVERSION' })
         $inv.Count | Should -Be 1 -Because 'the consolidation renders on the fork while the downgrade is booked'
         $inv[0].Savings | Should -Be 0
         $inv[0].Text | Should -Match 'shown for comparison only'
 
-        $legacy = Invoke-Lr -Skus $skus -Shape 'web' -Data ''
+        $legacy = Invoke-Lr -Skus $skus -Shape 'mobile' -Data ''
         @($legacy | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' -and $_.Savings -gt 0 }).Count | Should -Be 1
         @($legacy | Where-Object { $_.Tag -in 'BIZ_DOWNGRADE', 'BIZ_PREMIUM_INVERSION' -and $_.Savings -gt 0 }).Count | Should -Be 0 `
             -Because '145 stands down beside the replacement, and so must 195, which 145 no longer holds on its fork'
@@ -60540,15 +60683,169 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
     }
 
     It '175 Path 4 stands down beside a booked replacement, as it does beside 025''s whole-account claim' {
-        # Business Standard beside a Premium Per User licence, Office on the web (so 095 leaves the
+        # Business Standard beside a Premium Per User licence, Office on a phone (so 095 leaves the
         # PPU unclaimed), Premium capacity and no activity log: Path 4's review is the only Power BI
         # card on the Outlook twin. 175 gates it on the same terms as Paths 2 and 3.
         $skus = @('O365_BUSINESS_PREMIUM', 'PBI_PREMIUM_PER_USER')
-        $modern = Invoke-Lr -Skus $skus -Shape 'web' -Data 'capacity' -Modern
+        $modern = Invoke-Lr -Skus $skus -Shape 'mobile' -Data 'capacity' -Modern
         @($modern | Where-Object { $_.Tag -eq 'PBI_REVIEW' }).Count | Should -Be 1 -Because 'non-vacuity: Path 4 renders without the replacement'
-        $legacy = Invoke-Lr -Skus $skus -Shape 'web' -Data 'capacity'
+        $legacy = Invoke-Lr -Skus $skus -Shape 'mobile' -Data 'capacity'
         @($legacy | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' -and $_.Savings -gt 0 }).Count | Should -Be 1
         @($legacy | Where-Object { $_.Tag -eq 'PBI_REVIEW' }).Count | Should -Be 0
+    }
+
+    # Follow-up (owner ruling 2026-10-03): three more signals only a person produces contradict
+    # 130's Exchange-only premise. Each case shows 130 at Savings 0 naming the use, the card that
+    # prices that use booking instead (145 / 150 / 175 -- the cards round 1 stood down), and, as the
+    # control, the same seat without the use, where 130 books its replacement.
+    It '<Name>: 130 reads it as human use and books nothing, naming it, and the card that fits the use books' -ForEach @(
+        @{ Name = 'Word on the web';           Skus = @('O365_BUSINESS_PREMIUM');                           Shape = 'web';   Data = '';          WithoutShape = 'mobile'; WithoutData = '';        Evidence = 'Office on the web (Word)';                    Fits = 'BIZ_DOWNGRADE' }
+        @{ Name = 'Outlook and Word on the web'; Skus = @('O365_BUSINESS_PREMIUM');                         Shape = 'webOutlookWord'; Data = ''; WithoutShape = 'webOutlook'; WithoutData = '';   Evidence = 'Office on the web (Word)';                    Fits = 'BIZ_DOWNGRADE' }
+        @{ Name = 'web use with no app named'; Skus = @('O365_BUSINESS_PREMIUM');                           Shape = 'webUnnamed'; Data = '';     WithoutShape = 'mobile'; WithoutData = '';        Evidence = 'Office on the web';                           Fits = 'BIZ_DOWNGRADE' }
+        @{ Name = 'Cloud PC connected hours';  Skus = @('SPE_E3', 'CPC_E_2C_8GB_128GB');                   Shape = 'plain'; Data = 'cpcLow';    WithoutShape = 'plain';  WithoutData = 'cpcIdle'; Evidence = '5 connected hours on a Cloud PC';            Fits = 'CPC_LOW_USAGE' }
+        @{ Name = 'Power BI report views';     Skus = @('SPE_E3', 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER'); Shape = 'plain'; Data = 'pbiEvents'; WithoutShape = 'plain';  WithoutData = 'pbiNone'; Evidence = '5 Power BI report views in the last 30 days'; Fits = 'PBI_OVERLAP' }
+    ) {
+        $with = Invoke-Lr -Skus $Skus -Shape $Shape -Data $Data
+        $r130 = @($with | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
+        $r130.Count | Should -Be 1 -Because 'the card stays visible, naming the use'
+        $r130[0].Savings | Should -Be 0
+        $r130[0].Confidence | Should -Be 'Review'
+        $r130[0].Text | Should -Match ([regex]::Escape("This account also shows activity beyond email ($Evidence) -- a working user"))
+        @($with | Where-Object { $_.Tag -eq $Fits -and $_.Savings -gt 0 }).Count | Should -Be 1 -Because "$Fits prices the use 130 found, so it books once 130 does not"
+        $tier2 = [decimal](@($with | Where-Object { [int]$_.Tier -le 2 -and $_.Savings -gt 0 }) | Measure-Object -Property Savings -Sum).Sum
+        $tier2 | Should -BeLessOrEqual ([decimal](New-LrCtx -Skus $Skus -Shape $Shape).AnnualCost)
+
+        $without = Invoke-Lr -Skus $Skus -Shape $WithoutShape -Data $WithoutData
+        $b130 = @($without | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
+        $b130.Count | Should -Be 1
+        $b130[0].Savings | Should -BeGreaterThan 0 -Because 'control: without the use, 130 books its replacement'
+        $b130[0].Text | Should -Not -Match 'activity beyond email'
+    }
+
+    It '130 still books beside <Name>' -ForEach @(
+        # On the web Outlook is OWA: email, in every Exchange Online plan, so not "beyond email". A
+        # Business stack, because on an Enterprise suite web-only use takes 080's Frontline card first.
+        @{ Name = 'Outlook on the web alone';                          Skus = @('O365_BUSINESS_PREMIUM'); Shape = 'webOutlook'; Data = '' }
+        # Test-HasHumanPbiSignal's rule, shared with 030 and 040: an Unknown role is real traffic
+        # nobody classified as a person (a service principal's refresh looks like that).
+        @{ Name = 'Power BI events the log could not tie to a person'; Skus = @('SPE_E3');                Shape = 'plain';      Data = 'pbiUnknown' }
+    ) {
+        $r = Invoke-Lr -Skus $Skus -Shape $Shape -Data $Data
+        $r130 = @($r | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
+        $r130.Count | Should -Be 1
+        $r130[0].Savings | Should -BeGreaterThan 0
+        $r130[0].Text | Should -Not -Match 'activity beyond email'
+    }
+
+    It '130 names Cloud PC hours as "<Phrase>" for <Hours> measured hours' -ForEach @(
+        @{ Hours = 1;    Phrase = '1 connected hour on a Cloud PC' }
+        @{ Hours = 0.04; Phrase = 'under 0.1 connected hours on a Cloud PC' }
+        @{ Hours = 7.5;  Phrase = '7.5 connected hours on a Cloud PC' }
+    ) {
+        $s130 = $script:allScenarios | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }
+        $ctx = New-LrCtx -Skus @('SPE_E3') -Shape 'plain'
+        $ctx.CpcUsageHours = $Hours
+        $r = @(Invoke-Scenarios -Scenarios @($s130) -Context $ctx -TenantContext (New-LrTenant -Data '') | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
+        $r.Count | Should -Be 1
+        $r[0].Savings | Should -Be 0
+        $r[0].Text | Should -Match ([regex]::Escape("activity beyond email ($Phrase)"))
+    }
+
+    It '130 names the Mail Contact step only where the mailbox forwards all its mail externally and nothing contradicts the Exchange-only premise -- <Case>' -ForEach @(
+        @{ Case = 'external forward-only';                         Shape = 'forward';         Data = '';       Named = $true }
+        @{ Case = 'external forward-only on litigation hold';      Shape = 'forward';         Data = 'hold';   Named = $true; Hold = $true }
+        @{ Case = 'no forward (control)';                          Shape = 'plain';           Data = '';       Named = $false }
+        @{ Case = 'an internal forward';                           Shape = 'forwardInternal'; Data = '';       Named = $false }
+        @{ Case = 'an external forward that keeps a copy';         Shape = 'forwardKeepCopy'; Data = '';       Named = $false }
+        @{ Case = 'an external forward on a working user';         Shape = 'forward';         Data = 'cpcLow'; Named = $false }
+    ) {
+        $s130 = $script:allScenarios | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }
+        $r = @(Invoke-Scenarios -Scenarios @($s130) -Context (New-LrCtx -Skus @('SPE_E3') -Shape $Shape -Data $Data) -TenantContext (New-LrTenant -Data $Data) | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
+        $r.Count | Should -Be 1
+        $note = 'This mailbox also forwards all its mail to an external address; if its legacy-protocol access can be retired, a free Mail Contact could replace even this Exchange plan.'
+        if ($Named) {
+            $r[0].Text | Should -Match ("(?<=[.!?])\s+" + [regex]::Escape($note)) -Because 'it is its own sentence for the bullet splitter'
+        } else {
+            $r[0].Text | Should -Not -Match ([regex]::Escape('a free Mail Contact could replace'))
+        }
+        # Qualified, not absent, on a held mailbox (SIG-10): its own sentence, only there.
+        $holdSentence = 'Its litigation hold needs review first, since converting removes the mailbox.'
+        if ($Hold) {
+            $r[0].Text | Should -Match ([regex]::Escape("$note $holdSentence"))
+        } else {
+            $r[0].Text | Should -Not -Match ([regex]::Escape($holdSentence))
+        }
+    }
+
+    # Owner ruling 2026-10-03 (second step): 135's own activity gates read the same three uses as
+    # 130 -- through Helpers' Get-HumanAppUseEvidence -- so a forward-only mailbox whose owner works in
+    # Office on the web, on a Cloud PC or in Power BI is not converted to a Mail Contact: the card books
+    # nothing at Review and names the use. Outlook-client seats (no legacy protocol) are the ruling's
+    # own population; the POP3 twins show both cards standing aside while the fitting card books.
+    It '135 books nothing at Review where the owner works beyond email -- <Branch>, <Signal>, <Client>' -ForEach @(
+        @{ Branch = 'low-email'; Shape = 'forward';        Signal = 'Word on the web';  Data = 'webWord';   Client = 'Outlook'; Evidence = 'Office on the web (Word)' }
+        @{ Branch = 'low-email'; Shape = 'forward';        Signal = 'Cloud PC hours';   Data = 'cpcLow';    Client = 'Outlook'; Evidence = '5 connected hours on a Cloud PC' }
+        @{ Branch = 'low-email'; Shape = 'forward';        Signal = 'Power BI views';   Data = 'pbiEvents'; Client = 'Outlook'; Evidence = '5 Power BI report views in the last 30 days' }
+        @{ Branch = 'dormant';   Shape = 'forwardDormant'; Signal = 'Word on the web';  Data = 'webWord';   Client = 'Outlook'; Evidence = 'Office on the web (Word)' }
+        @{ Branch = 'dormant';   Shape = 'forwardDormant'; Signal = 'Cloud PC hours';   Data = 'cpcLow';    Client = 'Outlook'; Evidence = '5 connected hours on a Cloud PC' }
+        @{ Branch = 'dormant';   Shape = 'forwardDormant'; Signal = 'Power BI views';   Data = 'pbiEvents'; Client = 'Outlook'; Evidence = '5 Power BI report views in the last 30 days' }
+        @{ Branch = 'low-email'; Shape = 'forward';        Signal = 'Word on the web';  Data = 'webWord';   Client = 'POP3';    Evidence = 'Office on the web (Word)' }
+        @{ Branch = 'dormant';   Shape = 'forwardDormant'; Signal = 'Word on the web';  Data = 'webWord';   Client = 'POP3';    Evidence = 'Office on the web (Word)' }
+        # The activity arm this file already had (Teams use): beside the legacy card it now keeps the
+        # Mail Contact's legacy-protocol condition too (cubic, PR #334).
+        @{ Branch = 'low-email'; Shape = 'forward';        Signal = 'Teams use';        Data = 'teamsActions'; Client = 'POP3'; Evidence = '12 Teams actions' }
+    ) {
+        $skus = @('O365_BUSINESS_PREMIUM')
+        $r = Invoke-Lr -Skus $skus -Shape $Shape -Data $Data -Modern:($Client -eq 'Outlook')
+        $fm = @($r | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' })
+        $fm.Count | Should -Be 1 -Because 'the card stays visible, never a return'
+        $fm[0].Savings | Should -Be 0
+        $fm[0].Confidence | Should -Be 'Review'
+        if ($Branch -eq 'low-email') {
+            $fm[0].Text | Should -Match ([regex]::Escape("This account also shows active non-email workloads ($Evidence) -- the license is serving more than the forwarding mailbox"))
+        } else {
+            $fm[0].Text | Should -Match ([regex]::Escape("This account also shows app use beyond email ($Evidence), which an interactive sign-in record does not capture."))
+            $fm[0].Text | Should -Not -Match 'in the selected M365 reporting period' -Because 'the app-use evidence comes from its own reports'' windows'
+            $fm[0].Text | Should -Not -Match 'appears to exist only to forward email'
+        }
+        $caveat = 'A separate assessment found this account in use through POP3, IMAP or SMTP, which needs a licensed account to sign in, so a Mail Contact could replace it only once that access is retired.'
+        if ($Client -eq 'POP3') {
+            $l130 = @($r | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
+            $l130.Count | Should -Be 1
+            $l130[0].Savings | Should -Be 0 -Because '130 reads the same use as a person at work'
+            $fm[0].Text | Should -Match ("(?<=[.!?])\s+" + [regex]::Escape($caveat)) -Because 'the card still names the Mail Contact, so it keeps the protocol condition, as its own sentence'
+        } else {
+            $fm[0].Text | Should -Not -Match ([regex]::Escape($caveat))
+        }
+        $tier2 = [decimal](@($r | Where-Object { [int]$_.Tier -le 2 -and $_.Savings -gt 0 }) | Measure-Object -Property Savings -Sum).Sum
+        $tier2 | Should -BeLessOrEqual ([decimal](New-LrCtx -Skus $skus -Shape $Shape).AnnualCost)
+    }
+
+    It '135''s dormant lead-in keeps the reporting period on Teams evidence and gives app use its own clause' {
+        $skus = @('O365_BUSINESS_PREMIUM')
+        $ctx = New-LrCtx -Skus $skus -Shape 'forwardDormant' -Modern -Data 'webWord'
+        $ctx.TeamsCalls = 2; $ctx.TeamsTotal = 2
+        $r = @(Invoke-Scenarios -Scenarios $script:allScenarios -Context $ctx -TenantContext (New-LrTenant -Data 'webWord'))
+        $fm = @($r | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' })
+        $fm.Count | Should -Be 1
+        $fm[0].Savings | Should -Be 0
+        $fm[0].Text | Should -Match ([regex]::Escape('This account also shows Teams participation in the selected M365 reporting period (2 Teams calls) and app use beyond email (Office on the web (Word)), which an interactive sign-in record does not capture.'))
+    }
+
+    It '135 still books its figure on <Control>, which is not work beyond email -- <Branch>' -ForEach @(
+        @{ Branch = 'low-email'; Shape = 'forward';        Control = 'Outlook on the web alone';            Data = 'webOutlook' }
+        @{ Branch = 'low-email'; Shape = 'forward';        Control = 'Office on a phone only';              Data = 'mobileUse' }
+        @{ Branch = 'low-email'; Shape = 'forward';        Control = 'a measured 0 Cloud PC hours';         Data = 'cpcIdle' }
+        @{ Branch = 'low-email'; Shape = 'forward';        Control = 'Power BI events tied to no person';   Data = 'pbiUnknown' }
+        @{ Branch = 'dormant';   Shape = 'forwardDormant'; Control = 'Outlook on the web alone';            Data = 'webOutlook' }
+        @{ Branch = 'dormant';   Shape = 'forwardDormant'; Control = 'Power BI events tied to no person';   Data = 'pbiUnknown' }
+    ) {
+        $skus = @('O365_BUSINESS_PREMIUM')
+        $r = Invoke-Lr -Skus $skus -Shape $Shape -Data $Data -Modern
+        $fm = @($r | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' })
+        $fm.Count | Should -Be 1
+        $fm[0].Savings | Should -Be ([decimal](New-LrCtx -Skus $skus -Shape $Shape).AnnualCost) -Because 'nothing here is a person working beyond email'
+        $fm[0].Text | Should -Not -Match 'active non-email workloads|app use beyond email'
     }
 }
 
@@ -62542,7 +62839,7 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r = @(Invoke-Scenarios -Scenarios @($script:sb2s130) -Context $script:sb2lsa -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
             $r.Count | Should -Be 1
             $r[0].Confidence | Should -Be 'Medium'
-            $r[0].Text | Should -Not -Match 'non-email workload activity'
+            $r[0].Text | Should -Not -Match 'activity beyond email'
             $r[0].Text | Should -Not -Match 'shown for comparison only'
             $r[0].Text | Should -Match 'Potential savings:'
             $r[0].Savings | Should -Be ([math]::Round(($script:sb2lsa.MonthlyCost - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2))
