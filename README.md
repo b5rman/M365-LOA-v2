@@ -491,6 +491,14 @@ CHANGELOG.md                             # Full version history (newest first)
 Current: **v0.9.230** -- latest change below; the full history (235 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
+### Unreleased
+
+- The archive-storage warning says its 50 GB reference applies once other assessments' licence
+  changes are made, where the licences assigned today still give the expanded archive. On a
+  disabled shared mailbox, a held archiving add-on is kept in the cheaper Exchange Online (Plan 1)
+  option instead of being priced as a purchase, at the same figure. Gated on 8,713 tests across
+  56 files (0 failed, 1 skipped).
+
 ### v0.9.230 -- Switched-off plans are read per licence, archiving is credited to the licences that provide it, and later findings stand down beside the legacy-protocol replacement
 
 - A room that keeps a frontline compliance add-on with its Exchange Online plan also keeps a held
