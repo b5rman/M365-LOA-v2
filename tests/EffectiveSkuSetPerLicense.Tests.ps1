@@ -495,9 +495,12 @@ Describe 'A held licence whose Exchange Online (Plan 2) plan is switched off is 
         # so a live standalone Plan 2 -- or a live Microsoft 365 E5 -- read as no hold-capable licence.
         foreach ($c in @(
             @{ Skus = @('ENTERPRISEPACK', 'EXCHANGEENTERPRISE'); Says = '*The account holds an Exchange Online Plan 2 entitlement, which supports Litigation Hold*' }
-            @{ Skus = @('SPE_E5', 'ENTERPRISEPACK'); Says = '*qualifying Enterprise / Education / Government subscription*' }
+            @{ Skus = @('SPE_E5', 'ENTERPRISEPACK'); Says = '*qualifying Enterprise / Education / Government subscription*'; Off = @{ ENTERPRISEPACK = @('EXCHANGE_S_ENTERPRISE') } }
+            # A suite with a DIFFERENT plan off has a per-licence entry of its own; its Plan 2 is still on.
+            @{ Skus = @('SPE_E3'); Says = '*qualifying Enterprise / Education / Government subscription*'; Off = @{ SPE_E3 = @('AAD_PREMIUM') } }
         )) {
-            $rec = @((Invoke-EsGridSeat -Traits @('disabled', 'hold') -Skus $c.Skus -ExtraOff @{ ENTERPRISEPACK = @('EXCHANGE_S_ENTERPRISE') }) | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' })
+            $off = if ($c.ContainsKey('Off')) { $c.Off } else { @{ ENTERPRISEPACK = @('EXCHANGE_S_ENTERPRISE') } }
+            $rec = @((Invoke-EsGridSeat -Traits @('disabled', 'hold') -Skus $c.Skus -ExtraOff $off) | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' })
             $rec.Count | Should -Be 1
             $rec[0].Confidence | Should -Be 'High' -Because ($c.Skus -join '+')
             $rec[0].Text | Should -BeLike $c.Says
