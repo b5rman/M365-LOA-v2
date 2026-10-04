@@ -408,7 +408,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 115,320 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 121,520 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
@@ -500,6 +500,18 @@ Current: **v0.9.229** -- latest change below; the full history (234 entries) is 
   Defender for Office 365 it takes away only when no licence that stays provides it, and the
   compliance check no longer reports one missing that another licence provides. Gated on 8,571
   tests across 56 files (0 failed, 2 skipped) on PowerShell 7.6.4.
+
+- On an account used only through POP3, IMAP or SMTP, Office used on the web, Cloud PC connected
+  hours and Power BI report views now count as a person at work, as Teams, OneDrive and SharePoint
+  activity already did, so the legacy-protocol replacement books nothing there and the finding
+  that prices that use books instead. Beside a booked replacement, a mailbox that forwards all its
+  mail externally now books the rest of the licence at review -- a Mail Contact frees the Exchange
+  plan the replacement keeps as well -- so the row shows the whole route once; wherever the
+  legacy-protocol finding appears beside an external forward, the forwarding finding says the Mail
+  Contact needs that access retired first and stays at review. The forwarding finding reads the same three uses itself, so a
+  forward-only mailbox whose owner works on the web, on a Cloud PC or in Power BI is no longer put
+  forward for a Mail Contact conversion of its whole licence. Gated on 8,582
+  tests across 55 files (0 failed, 2 skipped) on PowerShell 7.6.4.
 
 - A held Microsoft 365 F5 Compliance, F5 Security + Compliance or Security and Compliance for
   Firstline Workers add-on now counts as the archive an Exchange Online (Plan 1) mailbox keeps --
