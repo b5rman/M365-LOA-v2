@@ -547,9 +547,12 @@
         # 2026-10-03: a frontline compliance add-on kept above for the hold or archive (F5
         # Compliance, F5 Security + Compliance, Security and Compliance for Firstline Workers --
         # Test-SkuIsArchiveAddOn, the archiving add-on aside) is licensed on top of Microsoft 365
-        # F1 or F3: Microsoft's Product Terms (Microsoft Purview and Microsoft Defender offerings,
-        # License Prerequisites, read 2026-10-03) give "Microsoft 365 F1/F3; Office 365 F3 and
-        # Enterprise Mobility + Security E3 (K)". Removing the base the add-on rides on while
+        # F1 or F3: Microsoft's Product Terms give "Microsoft 365 F1/F3; Office 365 F3 and
+        # Enterprise Mobility + Security E3 (K)" as the License Prerequisites of the Microsoft
+        # Purview Suite FLW row (productoffering/MicrosoftPurview) and of the Microsoft Defender
+        # Suite FLW and Defender + Purview Suite FLW rows (productoffering/MicrosoftDefender), both
+        # read 2026-10-04. The combined "Microsoft Purview and Microsoft Defender offerings" entry
+        # read on 2026-10-03 no longer resolves. Removing the base the add-on rides on while
         # keeping the add-on was advice the account cannot follow, and on the booking arms it
         # booked that base's euros. So a held F1 or F3 base that is a removal candidate stays with
         # the kept add-on. Held-OR-canonical, so the EEA no-Teams and COMM spellings count. Office
