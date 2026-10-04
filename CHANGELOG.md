@@ -30,20 +30,23 @@ Pester test count the change was gated on. The current release is summarised in
   Each licence is read with its own switched-off plans, as the duplicate check reads them, so a live
   Plan 1 is never named as switched off because an E1 beside it has its Exchange plan off, and
   Business Premium with its own archive off beside a live archiving add-on is now told to switch it
-  back on. An add-on with no such plan beside it -- alone, or beside Microsoft 365 F1, which gives
-  no mailbox -- licenses nothing on its own and is booked like the archiving add-on alone; this
-  reverses the earlier rule that a room on hold keeps F5 Compliance on its own. Beside a licence
-  that includes the archive itself the duplicate card still books the add-on, and Teams Rooms
-  licences carry no Exchange plan, so the add-on beside one is unchanged. One shared helper
-  (`Get-SkuTokenSupply`) answers the question, and the room assessment is its only caller. The seat
-  sweep grid gains four room shapes (an auto-expanding archive with sign-in blocked, with the
-  add-on's archive or the plan underneath switched off, and a hold with that plan switched off), one
-  trait and two licence stacks. Measured across 109,392 synthetic seats before release: 660 seats
-  change, all on the room card; 168 book less (-18,535.68 EUR) and 48 book more (+7,545.60 EUR, the
-  frontline add-ons beside Microsoft 365 F1), and the rest change wording only. Gated on 8,283
-  passing tests across 55 files on PowerShell 7.4.6 under Linux, where the 135 tests that fail on
-  master for this host (Windows paths and setup-script source scans) fail identically and no other
-  test fails; 130 skipped. 24 of 25 mutants killed; the survivor is equivalent.
+  back on. A licence that carries the archive only through its Exchange Online (Plan 2) plan --
+  Office 365 E3, Microsoft 365 E3/E5 -- with that plan switched off is kept the same way and named
+  by that plan, as the inactive-mailbox card names it; where another held licence supplies the hold
+  live, that licence is the one kept. An add-on with no such plan beside it -- alone, or beside
+  Microsoft 365 F1, which gives no mailbox -- licenses nothing on its own and is booked like the
+  archiving add-on alone; this reverses the earlier rule that a room on hold keeps F5 Compliance on
+  its own. Beside a licence that includes the archive itself the duplicate card still books the
+  add-on, and Teams Rooms licences carry no Exchange plan, so the add-on beside one is unchanged.
+  One shared helper (`Get-SkuTokenSupply`) answers the question, and the room assessment is its only
+  caller. The seat sweep grid gains four room shapes (an auto-expanding archive with sign-in
+  blocked, with the add-on's archive or the plan underneath switched off, and a hold with that plan
+  switched off), one trait and two licence stacks. Measured across 132,020 synthetic seats before
+  release: 896 seats change, all on the room card; 168 book less (-18,535.68 EUR) and 48 book more
+  (+7,545.60 EUR, the frontline add-ons beside Microsoft 365 F1), and the rest change wording only.
+  Gated on 8,324 passing tests across 56 files on PowerShell 7.4.6 under Linux, where the 135 tests
+  that fail on master for this host (Windows paths and setup-script source scans) fail identically
+  and no other test fails; 130 skipped. 26 of 28 mutants killed; the two survivors are equivalent.
 
 - **A service plan switched off on one licence no longer reads as switched off on every licence
   the account holds.** The assessment kept one list of switched-off plans for the whole account,
