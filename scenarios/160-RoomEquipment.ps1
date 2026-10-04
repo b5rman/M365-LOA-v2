@@ -328,18 +328,43 @@
         # disabled-service-plan filter. Re-inlining that read would be the drift class
         # BF-008 was about. It fails CLOSED to $false, which is the cautious direction on
         # the KEPT side (no survivor -> retain -> book less).
+        #
+        # 2026-10-03 (owner rulings): the oracle is Get-SkuTokenSupply, which asks that same
+        # question through Test-ComplianceTokenSurvives for every licence but the archive
+        # add-ons (Test-SkuIsArchiveAddOn: the Exchange Online Archiving add-on and the frontline
+        # compliance add-ons). An add-on adds the archive -- and with it litigation hold and
+        # auto-expanding archiving -- to an Exchange Online Plan 1 or Kiosk plan, so it supplies
+        # the hold right only BESIDE one of those: the old read never counted the add-on (no
+        # catalogue row), and a room on Plan 1 or Kiosk plus the add-on had the add-on, and the
+        # Plan 1 beside it, booked for removal while they licensed its archive; it counted a
+        # frontline compliance add-on (its row carries the archive token) on its own, with no
+        # mailbox plan to add the archive to. The oracle takes the licences that may be that base
+        # (-With) and returns the base(s) it found.
         $roomSkuDataArg = if ($tenant -and $tenant.SkuData) { $tenant.SkuData } else { $null }
         $roomDisabledPlans = if ($tenant -and $tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap -and
                                  $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
-        # -PlansOn asks the same question with every plan switched back on (no disabled set).
-        $roomSuppliesRight = {
-            param($sku, [string[]]$tokens, [switch]$PlansOn)
-            if ([string]::IsNullOrWhiteSpace([string]$sku)) { return $false }
-            $roomOracleDisabled = if ($PlansOn) { $null } else { $roomDisabledPlans }
+        # Per licence (2026-10-03): with SkuInventory's UserLicenseOffTokensMap each licence is
+        # read with its OWN switched-off plans, as 070-DuplicateDetection reads them. The flat set
+        # puts an Exchange token in whenever its plan is off on ANY licence, so a live standalone
+        # Plan 1 beside an E1 with its Exchange plan off read as switched off too, and a card naming
+        # the switched-off base would name the wrong licence. Without the map (a caller that builds
+        # none) every licence is read with the flat set, as before.
+        $roomOffByLicense = $null
+        if ($tenant -and $tenant.ContainsKey('UserLicenseOffTokensMap') -and $null -ne $tenant.UserLicenseOffTokensMap -and
+            $tenant.UserLicenseOffTokensMap.ContainsKey($ctx.UPN)) { $roomOffByLicense = $tenant.UserLicenseOffTokensMap[$ctx.UPN] }
+        # -PlansOn asks the same question with every plan switched back on (no disabled set),
+        # the base included.
+        $roomSupplyOf = {
+            param($sku, [string[]]$tokens, [string[]]$With, [switch]$PlansOn)
+            $roomNoSupply = @{ Supplies = $false; BaseSkus = [string[]]@() }
+            if ([string]::IsNullOrWhiteSpace([string]$sku)) { return $roomNoSupply }
+            $roomOracleDisabled  = if ($PlansOn) { $null } else { $roomDisabledPlans }
+            $roomOracleByLicense = if ($PlansOn) { $null } else { $roomOffByLicense }
             foreach ($tok in $tokens) {
-                if (Test-ComplianceTokenSurvives -SkuList ([string[]]@($sku)) -RemovedSku '' -Token $tok -SkuData $roomSkuDataArg -DisabledPlans $roomOracleDisabled) { return $true }
+                $roomSupply = Get-SkuTokenSupply -Sku $sku -Token $tok -WithSkus $With -SkuData $roomSkuDataArg -DisabledPlans $roomOracleDisabled -DisabledPlansByLicense $roomOracleByLicense
+                if ($roomSupply.Supplies) { return $roomSupply }
             }
-            return $false
+            return $roomNoSupply
         }
         $roomPlan2Tokens = @('EXCHANGEENTERPRISE', 'EXCHANGE_S_ENTERPRISE')
         $roomHoldTokens  = @('EXCHANGEENTERPRISE', 'EXCHANGE_S_ENTERPRISE', 'EXCHANGE_ARCHIVE')
@@ -367,22 +392,88 @@
         # reads it as no supplier today, yet it is held and paid for, and removing it would take
         # away the one license that can license the hold. When nothing live supplies the hold,
         # such a license is kept back as a supplier would be, and the card says why. "As a
-        # supplier would be" is the oracle's own answer with its plans back on: the archiving
-        # add-on has no catalogue row, so the oracle never counts it as a hold supplier even
-        # while it is on, and switching it off must not make it count either.
-        $roomArchiveOff = @(Get-SwitchedOffArchiveLicenses -Ctx $ctx -Tenant $tenant -SkuData $roomSkuDataArg)
+        # supplier would be" is the oracle's own answer with its plans back on -- so an archive
+        # add-on, which supplies the hold beside a Plan 1 or Kiosk base (2026-10-03), is kept back
+        # switched off exactly where it is kept back switched on, and nowhere else. The same holds
+        # for the BASE (owner ruling 2026-10-03): an add-on whose Plan 1 or Kiosk plan is switched
+        # off is kept back with that base, and the card says to switch the base's plan back on.
+        # Switched off per licence too (Test-LicenseArchivePlanOff, the 205 idiom): the flat set
+        # carries the archive token only while no held licence provides the archive live, so a
+        # licence whose own archive is off beside a live copy -- one a prior card claims -- is found
+        # only there.
+        $roomArchiveOff = [System.Collections.Generic.List[string]]::new()
+        foreach ($roomOffSku in @(Get-SwitchedOffArchiveLicenses -Ctx $ctx -Tenant $tenant -SkuData $roomSkuDataArg)) {
+            if (-not $roomArchiveOff.Contains($roomOffSku)) { [void]$roomArchiveOff.Add($roomOffSku) }
+        }
+        foreach ($heldSku in @($ctx.SkuList)) {
+            if ([string]::IsNullOrWhiteSpace([string]$heldSku) -or $roomArchiveOff.Contains($heldSku)) { continue }
+            if (Test-LicenseArchivePlanOff -Ctx $ctx -Tenant $tenant -Sku $heldSku) { [void]$roomArchiveOff.Add($heldSku) }
+        }
         $roomRetainedSwitchedOff = $false
+        # Which candidates to keep back for one right. First those that supply it ON THEIR OWN --
+        # the rule before 2026-10-03, asked with no partner. Only when none does, an archive
+        # add-on that supplies it beside a base is kept WITH that base: a base already staying on
+        # the account is used when there is one; otherwise every base among the candidates is kept
+        # too -- the add-on licenses nothing without one, so keeping it while booking its Plan 1
+        # for removal would contradict itself. -SwitchedOff asks with every plan back on (the rule
+        # above): a licence supplying on its own is kept only when its archive is switched off,
+        # and an add-on is paired from every candidate, base read the same way.
+        $roomPickRetain = {
+            param([string[]]$tokens, [switch]$SwitchedOff)
+            $roomPool = if ($SwitchedOff) { @($userNonRoomSkus | Where-Object { $roomArchiveOff -contains $_ }) } else { @($userNonRoomSkus) }
+            $roomAlone = @($roomPool | Where-Object { (& $roomSupplyOf $_ $tokens @() -PlansOn:$SwitchedOff).Supplies })
+            if ($roomAlone.Count -gt 0) { return @{ Retain = [string[]]$roomAlone; PairAddons = [string[]]@(); PairBases = [string[]]@() } }
+            $roomRetainList = [System.Collections.Generic.List[string]]::new()
+            $roomAddonList  = [System.Collections.Generic.List[string]]::new()
+            $roomBaseList   = [System.Collections.Generic.List[string]]::new()
+            foreach ($rc in @($userNonRoomSkus)) {
+                $roomPair = & $roomSupplyOf $rc $tokens (@($roomKeptSkus) + @($userNonRoomSkus)) -PlansOn:$SwitchedOff
+                # Only a licence that supplies BESIDE a base is paired here; one that supplies on
+                # its own with every plan on but is not switched off is not this route's to keep.
+                if (-not $roomPair.Supplies -or @($roomPair.BaseSkus).Count -eq 0) { continue }
+                $roomKeptBases = @($roomPair.BaseSkus | Where-Object { $roomKeptSkus -contains $_ })
+                $roomUseBases = if ($roomKeptBases.Count -gt 0) { $roomKeptBases } else { @($roomPair.BaseSkus) }
+                if (-not $roomRetainList.Contains($rc)) { [void]$roomRetainList.Add($rc) }
+                if (-not $roomAddonList.Contains($rc)) { [void]$roomAddonList.Add($rc) }
+                foreach ($rb in $roomUseBases) {
+                    if (-not $roomBaseList.Contains($rb)) { [void]$roomBaseList.Add($rb) }
+                    if (($userNonRoomSkus -contains $rb) -and -not $roomRetainList.Contains($rb)) { [void]$roomRetainList.Add($rb) }
+                }
+            }
+            # In held order, so the card names a base before the add-on that sits on it.
+            $roomRetainOrdered = @($userNonRoomSkus | Where-Object { $roomRetainList.Contains($_) })
+            return @{ Retain = [string[]]$roomRetainOrdered; PairAddons = [string[]]$roomAddonList.ToArray(); PairBases = [string[]]$roomBaseList.ToArray() }
+        }
+        # The add-on(s) kept beside a base, those bases, and the bases kept with their Exchange
+        # plan switched off, for the disclosure below.
+        $roomPairAddons = [System.Collections.Generic.List[string]]::new()
+        $roomPairBases  = [System.Collections.Generic.List[string]]::new()
+        $roomBaseOff    = [System.Collections.Generic.List[string]]::new()
         foreach ($right in $roomRequiredRights) {
             if ($userNonRoomSkus.Count -eq 0) { break }
             # Newly retained SKUs join the kept pool before the next right is tested, so a
-            # suite already held back for the size ceiling is not held back twice.
-            if (@($roomKeptSkus | Where-Object { & $roomSuppliesRight $_ $right.Tokens }).Count -gt 0) { continue }
-            $roomNeedRetain = @($userNonRoomSkus | Where-Object { & $roomSuppliesRight $_ $right.Tokens })
-            if ($roomNeedRetain.Count -eq 0 -and $right.Cause -eq 'hold' -and $roomArchiveOff.Count -gt 0) {
-                $roomNeedRetain = @($userNonRoomSkus | Where-Object { ($roomArchiveOff -contains $_) -and (& $roomSuppliesRight $_ $right.Tokens -PlansOn) })
-                if ($roomNeedRetain.Count -gt 0) { $roomRetainedSwitchedOff = $true }
+            # suite already held back for the size ceiling is not held back twice. The kept side is
+            # asked with no partner: an add-on is never on it before this loop (it is a removal
+            # candidate or a prior card's claim), and this loop keeps one back only for the
+            # hold, the last right asked.
+            if (@($roomKeptSkus | Where-Object { (& $roomSupplyOf $_ $right.Tokens @()).Supplies }).Count -gt 0) { continue }
+            $roomPick = & $roomPickRetain $right.Tokens
+            if ($roomPick.Retain.Count -eq 0 -and $right.Cause -eq 'hold') {
+                $roomPick = & $roomPickRetain $right.Tokens -SwitchedOff
+                if ($roomPick.Retain.Count -gt 0) {
+                    $roomRetainedSwitchedOff = $true
+                    # A base the add-on was paired with only once every plan is back on has its own
+                    # Exchange plan switched off -- the one the card says to switch back on.
+                    foreach ($rb in @($roomPick.PairBases)) {
+                        if (-not (Test-SkuCarriesArchiveAddOnBase -Sku $rb -SkuData $roomSkuDataArg -DisabledPlans $roomDisabledPlans -DisabledPlansByLicense $roomOffByLicense) -and
+                            -not $roomBaseOff.Contains($rb)) { [void]$roomBaseOff.Add($rb) }
+                    }
+                }
             }
+            $roomNeedRetain = @($roomPick.Retain)
             if ($roomNeedRetain.Count -eq 0) { continue }
+            foreach ($ra in @($roomPick.PairAddons)) { if (-not $roomPairAddons.Contains($ra)) { [void]$roomPairAddons.Add($ra) } }
+            foreach ($rb in @($roomPick.PairBases)) { if (-not $roomPairBases.Contains($rb)) { [void]$roomPairBases.Add($rb) } }
             foreach ($rs in $roomNeedRetain) {
                 if (-not $roomRetainedSkus.Contains($rs)) { [void]$roomRetainedSkus.Add($rs) }
                 if (-not $roomKeptSkus.Contains($rs)) { [void]$roomKeptSkus.Add($rs) }
@@ -401,10 +492,50 @@
             if ($roomRetainCauses.Contains('hold')) {
                 $roomRetainedCauseText = if ($ctx.IsLitigationHold -and $ctx.AutoExpandingArchive) { "litigation hold and auto-expanding archive" } elseif ($ctx.IsLitigationHold) { "litigation hold" } else { "auto-expanding archive" }
                 $roomRetainedNote = " The held $roomRetainedFriendly is not counted as a removal candidate here. The $roomRetainedCauseText on this mailbox requires a qualifying Exchange Online license, and nothing else on this account supplies one."
+                # 2026-10-03: an add-on kept for the hold is kept beside its base, and the card
+                # names that base, so a reader does not take the add-on for a licence on its own.
+                if ($roomPairAddons.Count -gt 0 -and $roomPairBases.Count -gt 0) {
+                    $roomPairAddonFriendly = (@($roomPairAddons) | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
+                    $roomPairBaseFriendly  = (@($roomPairBases) | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
+                    $roomRetainedNote += " $roomPairAddonFriendly licenses the $roomRetainedCauseText only together with an Exchange Online plan, which the held $roomPairBaseFriendly carries."
+                }
                 if ($roomRetainedSwitchedOff) {
                     $roomOffRetained = @($roomRetainedSkus | Where-Object { $roomArchiveOff -contains $_ })
-                    $roomOffPronoun = if ($roomOffRetained.Count -eq 1) { 'it' } else { 'them' }
-                    $roomRetainedNote += " $(Get-SwitchedOffArchiveClause -Skus $roomOffRetained), and switching $roomOffPronoun back on is what licenses the $roomRetainedCauseText."
+                    # 2026-10-04 (after #335): the per-licence map also lists the archive as off on a
+                    # licence that carries it only through its Exchange Online (Plan 2) plan -- Office
+                    # 365 E3, Microsoft 365 E3/E5 -- when THAT plan is off. Such a licence has no archive
+                    # plan of its own to switch on, so it is named by its Plan 2, as 010 names it
+                    # (Get-LicensesWithPlanSwitchedOff / Get-SwitchedOffPlanClause); the archive wording
+                    # stays for the licences whose own archive plan is off.
+                    $roomOffMailbox = @()
+                    if ($roomOffRetained.Count -gt 0) {
+                        $roomOffP2 = @(Get-LicensesWithPlanSwitchedOff -Ctx $ctx -Tenant $tenant -Token 'EXCHANGEENTERPRISE' -SkuData $roomSkuDataArg)
+                        $roomOffMailbox = @($roomOffRetained | Where-Object { $roomOffP2 -contains $_ })
+                        $roomOffRetained = @($roomOffRetained | Where-Object { $roomOffMailbox -notcontains $_ })
+                    }
+                    if ($roomOffRetained.Count -gt 0) {
+                        $roomOffPronoun = if ($roomOffRetained.Count -eq 1) { 'it' } else { 'them' }
+                        $roomRetainedNote += " $(Get-SwitchedOffArchiveClause -Skus $roomOffRetained), and switching $roomOffPronoun back on is what licenses the $roomRetainedCauseText."
+                    }
+                    if ($roomOffMailbox.Count -gt 0) {
+                        $roomOffMbxPronoun = if ($roomOffMailbox.Count -eq 1) { 'it' } else { 'them' }
+                        $roomOffMbxTail = if ($roomOffRetained.Count -gt 0) { ", and $roomOffMbxPronoun must be switched back on as well." } else { ", and switching $roomOffMbxPronoun back on is what licenses the $roomRetainedCauseText." }
+                        $roomRetainedNote += " $(Get-SwitchedOffPlanClause -Skus $roomOffMailbox -Token 'EXCHANGEENTERPRISE')$roomOffMbxTail"
+                        # A base clause below continues the same list.
+                        $roomOffRetained = @($roomOffRetained) + @($roomOffMailbox)
+                    }
+                    # 2026-10-03: the base's own Exchange plan switched off, named the same way.
+                    if ($roomBaseOff.Count -gt 0) {
+                        $roomBaseOffNames = @(@($roomBaseOff) | ForEach-Object { Resolve-SkuFriendlyName $_ })
+                        $roomBaseOffClause = if ($roomBaseOffNames.Count -eq 1) {
+                            "The held $($roomBaseOffNames[0]) has its Exchange Online plan switched off for this account"
+                        } else {
+                            "The held $(($roomBaseOffNames[0..($roomBaseOffNames.Count - 2)] -join ', ') + ' and ' + $roomBaseOffNames[-1]) have their Exchange Online plans switched off for this account"
+                        }
+                        $roomBaseOffPronoun = if ($roomBaseOffNames.Count -eq 1) { 'it' } else { 'them' }
+                        $roomBaseOffTail = if ($roomOffRetained.Count -gt 0) { ", and $roomBaseOffPronoun must be switched back on as well." } else { ", and switching $roomBaseOffPronoun back on is what licenses the $roomRetainedCauseText." }
+                        $roomRetainedNote += " $roomBaseOffClause$roomBaseOffTail"
+                    }
                 }
             } elseif ($null -eq $mbSizeMB) {
                 $roomRetainedNote = " The held $roomRetainedFriendly is not counted as a removal candidate here. This mailbox's size was not measured on this run, so Exchange Online Plan 2 may still be required and nothing else on this account supplies it."

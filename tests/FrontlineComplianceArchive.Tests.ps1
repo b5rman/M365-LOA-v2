@@ -365,9 +365,13 @@ Describe 'Frontline compliance archive -- the cards that read the archive token 
         $script:fc170 = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP') -Traits $nearQuota) 'MAILBOX_STORAGE'
         $script:fc170NoF5 = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'EXCHANGESTANDARD') -Traits $nearQuota) 'MAILBOX_STORAGE'
     }
-    It '160: a room on hold keeps F5 Compliance as the license its hold relies on; the security-only F5 add-on is not kept' {
+    It '160: a room on hold keeps F5 Compliance as the license its hold relies on -- with the F3 its archive sits on; the security-only F5 add-on is not kept' {
+        # 2026-10-03 (the archive add-on beside its base): F5 Compliance carries the archive and no
+        # mailbox plan, so it licenses the hold only beside an Exchange Online plan -- F3's Kiosk
+        # here -- and 160 keeps the two together and names the plan it sits on.
         $script:fc160.Count | Should -Be 1
-        $script:fc160[0].Text | Should -Match 'The held Microsoft 365 F5 Compliance Add-on is not counted as a removal candidate here\. The litigation hold on this mailbox requires a qualifying Exchange Online license, and nothing else on this account supplies one\.'
+        $script:fc160[0].Text | Should -Match 'The held Microsoft 365 F3; Microsoft 365 F5 Compliance Add-on is not counted as a removal candidate here\. The litigation hold on this mailbox requires a qualifying Exchange Online license, and nothing else on this account supplies one\.'
+        $script:fc160[0].Text | Should -Match 'Microsoft 365 F5 Compliance Add-on licenses the litigation hold only together with an Exchange Online plan, which the held Microsoft 365 F3 carries\.'
         $script:fc160Sec.Count | Should -Be 1
         $script:fc160Sec[0].Text | Should -Not -Match 'is not counted as a removal candidate here' -Because 'CONTROL: Microsoft 365 F5 Security carries no archive, so it supplies no hold'
     }
