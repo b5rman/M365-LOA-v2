@@ -498,7 +498,7 @@ Current: **v0.9.229** -- latest change below; the full history (234 entries) is 
   Exchange Online Plan 1 or Kiosk plan it sits on, standalone or in a suite such as E1 or F3, and the
   card names that plan; it used to book them for removal (EUR 51.96 to EUR 135.60 a year). With that
   plan switched off the pair is still kept and the card says to switch it back on. An add-on with no
-  such plan beside it is booked, as the archiving add-on alone already was. Gated on 8,265 passing
+  such plan beside it is booked, as the archiving add-on alone already was. Gated on 8,281 passing
   tests across 55 files on PowerShell 7.4.6 under Linux (the 136 host-specific failures master shows
   there are unchanged, 130 skipped).
 
