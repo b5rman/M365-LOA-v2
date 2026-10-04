@@ -833,14 +833,18 @@
                 foreach ($arcPrice010 in $arcHeldPrices010) { $arcHeldCost010 += [decimal]$arcPrice010 }
                 # 2026-10-04: where the archiving add-on itself is held and licenses the archive,
                 # the Plan 1 option keeps it instead of buying a second one, so the label names
-                # Plan 1 beside the add-on already held. Its two part numbers are listed as in
-                # $arcPartnumbers010 above (Resolve-SkuCanonicalBase reads the plan-capability
-                # aliases, which do not carry this add-on). EXCHANGEARCHIVE is the archive for an
-                # Exchange Server mailbox, not the add-on the option prices, so it is not listed.
-                # The figures are unchanged: the option is Plan 1 plus the add-on's price, against
-                # a held set that already includes the add-on. F5 Compliance and its siblings are
-                # not this add-on.
-                $arcHeldEoa010 = @($arcLicensingSkus010 | Where-Object { $_ -in @('EXCHANGEARCHIVE_ADDON', 'EXCHANGE_ARCHIVE') })
+                # Plan 1 beside the add-on already held. The figures are unchanged: the option is
+                # Plan 1 plus the add-on's price, against a held set that already includes the
+                # add-on. Only the EXCHANGEARCHIVE_ADDON part number: EXCHANGEARCHIVE is the archive
+                # for an Exchange Server mailbox, and the EXCHANGE_ARCHIVE spelling is not read as an
+                # archive add-on by Test-SkuIsArchiveAddOn, so the comparison above would leave out
+                # the mailbox licence it replaces. An add-on whose OWN archive plan is off (read per
+                # licence; the per-user set shows the archive on while F5 Compliance keeps it live)
+                # is not one the option can keep, so it keeps the purchase label. F5 Compliance and
+                # its siblings are not this add-on.
+                $arcHeldEoa010 = @($arcLicensingSkus010 | Where-Object {
+                    ($_ -eq 'EXCHANGEARCHIVE_ADDON') -and -not (Test-LicenseArchivePlanOff -Ctx $ctx -Tenant $tenant -Sku $_)
+                })
                 $arcPlan1Label010 = if ($arcHeldEoa010.Count -gt 0) {
                     "Exchange Online Plan 1 beside the $(Resolve-SkuFriendlyName $arcHeldEoa010[0]) it already holds ($([char]0x20AC)$($exo1Price.ToString('N2')) + $([char]0x20AC)$($eoaPrice.ToString('N2')) = $([char]0x20AC)$($exo1PlusEoa.ToString('N2'))/mo combined)"
                 } else {

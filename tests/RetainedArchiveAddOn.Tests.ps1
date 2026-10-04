@@ -480,7 +480,7 @@ Describe 'Retained archive add-on -- 170 reads the add-on''s archive beside Plan
         @(Get-RaRec $script:ra170OwnOff 'DUPLICATE').Count | Should -Be 1 -Because 'non-vacuity: the live copy is put forward'
         $warn = Get-RaRec $script:ra170OwnOff 'ARCHIVE_STORAGE'
         $warn.Count | Should -Be 1
-        $warn[0].Text | Should -Match '^Archive contains 45 GB, near the 50 GB native archive reference that applies once the license changes other assessments propose are made\. The licenses assigned today provide the expanded archive \(100 GB initial allocation\)\. The held Microsoft 365 F5 Compliance Add-on has its archive plan switched off for this account, so it is not counted toward the expanded archive\. Confirm archive capacity before applying those changes\.'
+        $warn[0].Text | Should -Match '^Archive contains 45 GB, near the 50 GB native archive reference that applies once the license changes other assessments propose are made, as long as the archive plan switched off for this account stays off\. The licenses assigned today provide the expanded archive \(100 GB initial allocation\)\. The held Microsoft 365 F5 Compliance Add-on has its archive plan switched off for this account, so it is not counted toward the expanded archive\. Confirm archive capacity before applying those changes\.' -Because '070 advises switching that plan back on before the removal, which keeps the expanded archive'
         $warn[0].Text | Should -Not -Match 'the expanded archive does not apply' -Because 'the live archiving add-on still expands the archive until the removal 070 proposes is applied'
         $warn[0].Text | Should -Not -Match 'for the current assignment' -Because 'the licenses assigned today give the expanded archive; 50 GB applies only after the removal'
         $warn[0].Text | Should -Not -Match 'Other assessments may change the supporting license' -Because 'the first sentence already says the reference follows the proposed changes'
@@ -491,7 +491,7 @@ Describe 'Retained archive add-on -- 170 reads the add-on''s archive beside Plan
         @(Get-RaRec $script:ra170OwnOff90 'DUPLICATE').Count | Should -Be 1 -Because 'non-vacuity: the live copy is put forward'
         $warn = Get-RaRec $script:ra170OwnOff90 'ARCHIVE_STORAGE'
         $warn.Count | Should -Be 1
-        $warn[0].Text | Should -Match '^Archive contains 90 GB, at or above the 50 GB native archive reference that applies once the license changes other assessments propose are made\. The licenses assigned today provide the expanded archive \(100 GB initial allocation\)\.'
+        $warn[0].Text | Should -Match '^Archive contains 90 GB, at or above the 50 GB native archive reference that applies once the license changes other assessments propose are made, as long as the archive plan switched off for this account stays off\. The licenses assigned today provide the expanded archive \(100 GB initial allocation\)\.'
         $warn[0].Text | Should -Not -Match 'for the current assignment'
         $warn[0].Savings | Should -Be 0
     }
@@ -503,12 +503,13 @@ Describe 'Retained archive add-on -- 170 reads the add-on''s archive beside Plan
         $warn = Invoke-Ra170 -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'EXCHANGEARCHIVE_ADDON') -Off $off -Claimed @('EXCHANGEARCHIVE_ADDON')
         $warn.Count | Should -Be 1
         $warn[0].Text | Should -Match 'The held Microsoft 365 F5 Compliance Add-on and Microsoft 365 Security and Compliance for Firstline Workers have their archive plans switched off for this account, so they are not counted toward the expanded archive\.'
+        $warn[0].Text | Should -Match 'propose are made, as long as the archive plans switched off for this account stay off\.'
     }
 
     It 'an add-on with its own archive plan off that an earlier card also removes is not named: only a kept licence is' {
         $warn = Invoke-Ra170 -Skus @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP', 'EXCHANGEARCHIVE_ADDON') -Off $script:raOff -Claimed @('EXCHANGEARCHIVE_ADDON', 'SPE_F5_COMP')
         $warn.Count | Should -Be 1 -Because 'non-vacuity: Plan 1 alone is kept, so the 50 GB reference still applies'
-        $warn[0].Text | Should -Match '^Archive contains 45 GB, near the 50 GB native archive reference that applies once the license changes other assessments propose are made\. The licenses assigned today provide the expanded archive \(100 GB initial allocation\)\. Confirm archive capacity before applying those changes\.'
+        $warn[0].Text | Should -Match '^Archive contains 45 GB, near the 50 GB native archive reference that applies once the license changes other assessments propose are made\. The licenses assigned today provide the expanded archive \(100 GB initial allocation\)\. Confirm archive capacity before applying those changes\.' -Because 'no kept licence has its archive plan off, so the reference carries no condition'
         $warn[0].Text | Should -Not -Match 'switched off'
     }
 
