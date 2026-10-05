@@ -32,6 +32,23 @@
         # Contact conversion frees this whole stack, Power BI included, so the same three paths stand
         # down beside a booked one. A flag beside the one above, for the same reason. Savings-aware.
         $forwardingReclaimBooked175 = Test-ForwardingReclaimBooked $priorResults
+        # GUEST_REVIEW (2026-10-05, the stand-downs beside a booked guest review): 125's guest review
+        # books replacing this whole stack, Power BI included, and runs first; its increment arm stamps
+        # no FlaggedSkus, so nothing nets it here. PPU beside Pro on M365 E3 on an active licensed guest
+        # read 828.84 + 145.20 on an 870.84 stack (52 sweep seats). A flag beside the two above, gating
+        # the same three paths, for the same reason. Savings-aware: beside a guest review that books
+        # nothing the paths stay live.
+        $guestReviewBooked175 = $priorResults.ContainsKey('GUEST_REVIEW') -and
+            (@($priorResults['GUEST_REVIEW'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
+        # SHARED_MAILBOX (2026-10-05, found by the same-seat guard on this round's Power BI stack):
+        # 020's shared-mailbox removal takes this whole stack away, Power BI included -- its Tier-1
+        # arm the whole licence, its Tier-2 arm the licence less the Defender for Office 365 P1 add-on
+        # it keeps -- and no claim check here reads it. Beside the Tier-2 arm the overlap counted the
+        # same euros again: 850.08 + 145.20 on an 870.84 stack. A flag beside the three above, for the
+        # same paths. Savings-aware, the 240 idiom: SHARED_MAILBOX_HOLD and SHARED_MAILBOX_RETAIN are
+        # separate keys where the licence stays, and a SHARED_MAILBOX card at 0 claims nothing.
+        $sharedMailboxBooked175 = $priorResults.ContainsKey('SHARED_MAILBOX') -and
+            (@($priorResults['SHARED_MAILBOX'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         $hasPbiPro = @($ctx.SkuList | Where-Object { $_ -eq 'POWER_BI_PRO' }).Count -gt 0
@@ -105,7 +122,7 @@
 
         # Path 2: PPU standalone + Pro via suite -> swap to cheaper PPU Add-On
         $hasProViaSuite = ($ctx.EffectiveSkuSet.Contains("POWER_BI_PRO") -and -not $hasPbiPro)
-        if ($hasPbiPPU -and $hasProViaSuite -and -not $_ppuClaimedByShelfware -and -not $legacyReplacementBooked175 -and -not $forwardingReclaimBooked175) {
+        if ($hasPbiPPU -and $hasProViaSuite -and -not $_ppuClaimedByShelfware -and -not $legacyReplacementBooked175 -and -not $forwardingReclaimBooked175 -and -not $guestReviewBooked175 -and -not $sharedMailboxBooked175) {
             $ppuPrice = Get-SkuMonthlyPrice $matchedPpuSku
             $ppuAddonPrice = Get-SkuMonthlyPrice "PBI_PREMIUM_PER_USER_ADDON"
             # BF-036: the old fallback INVENTED the add-on price as half the full PPU price when
@@ -161,7 +178,7 @@
         # in case that data relationship ever drifts.
         $_proClaimedByDup = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'INACTIVE_ADDON', 'NON_HUMAN_ADDON', 'NON_HUMAN_PREMIUM') -Sku 'POWER_BI_PRO'
         # -not $pbiZeroEventsComplete175: B4, see the predicate's own note above.
-        if ($hasPbiPPU -and $hasPbiPro -and -not $_proClaimedByDup -and -not $_ppuClaimedByShelfware -and -not $pbiZeroEventsComplete175 -and -not $legacyReplacementBooked175 -and -not $forwardingReclaimBooked175) {
+        if ($hasPbiPPU -and $hasPbiPro -and -not $_proClaimedByDup -and -not $_ppuClaimedByShelfware -and -not $pbiZeroEventsComplete175 -and -not $legacyReplacementBooked175 -and -not $forwardingReclaimBooked175 -and -not $guestReviewBooked175 -and -not $sharedMailboxBooked175) {
             $pbiProCost = [math]::Round((Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2)
             $rec = [Recommendation]::new()
             $rec.Tag = 'PBI_OVERLAP'
@@ -192,7 +209,7 @@
         # activity log -- which workspaces the account used and whether any is a Premium Per
         # User workspace -- so when the token is present this SKU-only review would only
         # duplicate it with weaker evidence. Same reasoning as Path 1 above, same token read.
-        if ($hasPbiPPU -and $hasPbiPremiumCapacity -and -not $_ppuClaimedByShelfware -and -not $pbiActivityMeasured175 -and -not $legacyReplacementBooked175 -and -not $forwardingReclaimBooked175 -and $results.Count -eq 0) {
+        if ($hasPbiPPU -and $hasPbiPremiumCapacity -and -not $_ppuClaimedByShelfware -and -not $pbiActivityMeasured175 -and -not $legacyReplacementBooked175 -and -not $forwardingReclaimBooked175 -and -not $guestReviewBooked175 -and -not $sharedMailboxBooked175 -and $results.Count -eq 0) {
             $ppuMonthly = Get-SkuMonthlyPrice $matchedPpuSku
             $ppuAnnual = [math]::Round($ppuMonthly * 12, 2)
             $rec = [Recommendation]::new()

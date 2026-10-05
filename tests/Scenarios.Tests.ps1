@@ -73174,6 +73174,16 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
     BeforeAll {
         $script:ssmAllow = @(
             'NO_ACTIVITY -> REDUNDANT_ARCHIVE'          # BF-051, won't-fix: the licence stays
+            # 2026-10-05, the same BF-051 class, and CONDITIONAL in $ssmIsAllowedPair: allowed only
+            # beside 050's RIGHT-SIZE card (Metadata.NoActRightsizeSave). That card keeps the base,
+            # carves every add-on out of its own figure (Microsoft 365 E3 to Office 365 E1: 371.64 on
+            # the 673.44 Defender stack, the four add-ons' 197.40 excluded) and its hatch makes the row
+            # that exact figure, so 140's consolidation of the add-ons (72.60) is no euro counted twice.
+            # A FLAT 050 removal takes the add-ons away with the licence, and 140 stands down beside it
+            # (Test-AnyFullRemovalClaimed), so that pair is never excused here. Whether the
+            # consolidation should stand down beside the right-size as well -- its Defender Suite
+            # needs the E3 base the right-size replaces -- is an open owner question, not decided here.
+            'NO_ACTIVITY -> DEFENDER_REVIEW'            # 140, Priority 140, beside a right-size only
             'GUEST_REVIEW -> FRONTLINE'                 # PR #165 netting (080, Priority 80)
             'GUEST_REVIEW -> DUPLICATE'                 # PR #165 netting (070, Priority 70)
             'GUEST_REVIEW -> INACTIVE_ADDON'            # PR #165 netting (095, Priority 95)
@@ -73403,6 +73413,11 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                     $defPri = & $script:ssmDefPriorityOf $MoneyRec.Tag
                     if (($null -ne $defPri) -and ([int]$defPri -lt 135) -and
                         ("$($ClaimRec.Text)" -match 'The two routes add up: ')) { return $true }
+                } elseif ($ClaimRec.Tag -eq 'NO_ACTIVITY' -and $MoneyRec.Tag -eq 'DEFENDER_REVIEW') {
+                    # 2026-10-05: see the allow-list entry -- beside 050's right-size card only, which
+                    # carries the hatch; a flat removal (no hatch) is a removal claim like any other.
+                    $md = $ClaimRec.PSObject.Properties['Metadata']
+                    return [bool]($md -and ($md.Value -is [System.Collections.IDictionary]) -and $md.Value.ContainsKey('NoActRightsizeSave'))
                 } else {
                     return $true
                 }
@@ -74103,7 +74118,23 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             # 130-LegacyServiceAccount's route on a legacy-protocol mailbox keeps exactly that plan
             # and removes the suite (Plan 2 on the hold shape, Plan 1 on the plain one). Without
             # these stacks the pair the v0.9.229 release disclosed could not form here at all.
-            @('SPB', 'EXCHANGEENTERPRISE'), @('SPB', 'EXCHANGESTANDARD')
+            @('SPB', 'EXCHANGEENTERPRISE'), @('SPB', 'EXCHANGESTANDARD'),
+            # 2026-10-05 (the stand-downs beside a booked whole-account route): the three stacks the
+            # seat sweep measured the class on, which no stack here held -- so the guest shapes never
+            # met 175's Power BI overlap or 220's Visio reclaim, the dormancy shapes never met 140's
+            # Defender consolidation, and every such pair was invisible to this guard. PPU beside a
+            # standalone Pro on M365 E3 (175 Path 3, 870.84), Visio Plan 1 beside Business Standard
+            # (220, 204.48), and M365 E3 with four Defender add-ons (140's consolidation, 673.44).
+            # With origin/master's 140, 175 and 220 these stacks put 136 offenders on the list:
+            # GUEST_REVIEW -> PBI_OVERLAP / VISIO_SEEDED; DORMANT / DORMANT_ADMIN / AUTOMATION_ACCOUNT
+            # / NEVER_SIGNED_IN / SHARED_MBX_CANDIDATE / BACKGROUND_SYNC -> DEFENDER_REVIEW; and three
+            # classes the stacks found on the same cards -- SHARED_MAILBOX beside all three,
+            # SHARED_MBX_CANDIDATE -> VISIO_SEEDED and NON_HUMAN_PREMIUM -> DEFENDER_REVIEW -- closed
+            # in the same round. Each stack carries a floor below, keyed on the removal claim it was
+            # added to reach.
+            @('SPE_E3', 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER'),
+            @('O365_BUSINESS_PREMIUM', 'VISIOONLINE_PLAN1'),
+            @('SPE_E3', 'MDATP_XPLAT', 'THREAT_INTELLIGENCE', 'ATA', 'ADALLOM_STANDALONE')
         )
         $shapes = @('candD', 'candDmdo', 'candN', 'sharedmbx', 'sharedmbxMdo', 'guest', 'guestA', 'guestNoTeams',
             'disabled', 'disabledHold', 'disabledShared', 'disabledNoExo', 'dormant', 'dormantAdmin',
@@ -74203,6 +74234,19 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         # which carries the "this route keeps" sentence. A stack that never produces it leaves the
         # increment unguarded here.
         $r5OppositeRoute = 0
+        # 2026-10-05: the same per-stack floor for the three stand-down stacks, keyed on the removal
+        # claim each was added to reach -- a booked GUEST_REVIEW on the Power BI and Visio stacks
+        # (125's unstamped increment arm, the claim 175 and 220 booked beside), and a booked
+        # dormancy, never-signed-in or background-sync removal on the Defender stack (the claims
+        # 140's consolidation booked beside) -- and on the card each was added to reach, booking on
+        # some other seat of the same stack. A stack that never meets its claim, or whose card never
+        # books anywhere, would guard the pair by silence. Counted per SEAT.
+        $script:ssmPbiStackKey = 'SPE_E3+POWER_BI_PRO+PBI_PREMIUM_PER_USER'
+        $script:ssmVisioStackKey = 'O365_BUSINESS_PREMIUM+VISIOONLINE_PLAN1'
+        $script:ssmDefenderStackKey = 'SPE_E3+MDATP_XPLAT+THREAT_INTELLIGENCE+ATA+ADALLOM_STANDALONE'
+        $r6PbiGuestSeats = 0; $r6PbiCardSeats = 0
+        $r6VisioGuestSeats = 0; $r6VisioCardSeats = 0
+        $r6DefenderRemovalSeats = 0; $r6DefenderCardSeats = 0
         # R8: COVERAGE, not volume. The old non-vacuity check was a REC COUNT, which a
         # sweep can satisfy while never once exercising most of the classes it claims to
         # guard -- on the previous shape set only 3 of the 15 removal tags ever appeared as
@@ -74249,6 +74293,15 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                         # stamp and the seat CROSSES like every other. Every shape crosses every
                         # stack.
                         $ctx = New-SsmCtx -Skus ([string[]]$st) -Shape $shape
+                        # 2026-10-05: 140-SecurityGap returns early without ctx.Capabilities, and
+                        # New-SsmCtx never sets it -- no stack here needed 140 before -- so the
+                        # Defender stack would reach no Defender card at all. Built from the raw
+                        # SkuList the way UserContext and the seat-sweep worker build it, and ONLY
+                        # on that stack: on the others it would wake 140, 142, 272 and 285 across
+                        # the whole matrix, a reach this round did not measure.
+                        if (($st -join '+') -eq $script:ssmDefenderStackKey) {
+                            $ctx.Capabilities = Merge-UserCapabilities -SkuList $ctx.SkuList
+                        }
                         $seatTenant = $tenant
                         # LANE E round 1: an activation-bearing shape gets its OWN tenant, built
                         # the way disabledNoExo's is -- the object above is shared across every
@@ -74309,6 +74362,21 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                         if (($st -join '+') -in @('SPB+EXCHANGEENTERPRISE', 'SPB+EXCHANGESTANDARD')) {
                             $r5OppositeRoute += @($recs | Where-Object {
                                 $_.Tag -eq 'LEGACY_SERVICE' -and $_.Savings -gt 0 -and "$($_.Text)" -match 'this route keeps' }).Count
+                        }
+                        $r6GuestBooked = @($recs | Where-Object { $_.Tag -eq 'GUEST_REVIEW' -and $_.Savings -gt 0 }).Count -gt 0
+                        if (($st -join '+') -eq $script:ssmPbiStackKey) {
+                            if ($r6GuestBooked) { $r6PbiGuestSeats++ }
+                            if (@($recs | Where-Object { $_.Tag -eq 'PBI_OVERLAP' -and $_.Savings -gt 0 }).Count -gt 0) { $r6PbiCardSeats++ }
+                        }
+                        if (($st -join '+') -eq $script:ssmVisioStackKey) {
+                            if ($r6GuestBooked) { $r6VisioGuestSeats++ }
+                            if (@($recs | Where-Object { $_.Tag -eq 'VISIO_SEEDED' -and $_.Savings -gt 0 }).Count -gt 0) { $r6VisioCardSeats++ }
+                        }
+                        if (($st -join '+') -eq $script:ssmDefenderStackKey) {
+                            if (@($recs | Where-Object {
+                                $_.Tag -in @('DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NEVER_SIGNED_IN', 'BACKGROUND_SYNC') -and
+                                $_.Savings -gt 0 }).Count -gt 0) { $r6DefenderRemovalSeats++ }
+                            if (@($recs | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' -and $_.Savings -gt 0 }).Count -gt 0) { $r6DefenderCardSeats++ }
                         }
                         if (($st -join '+') -eq 'SPE_E5_CALLINGMINUTES+MCOEV+MCOPSTN2') {
                             # ON A SHARED-MAILBOX SEAT WITH NO RIGHTSIZE: the pair this round
@@ -74446,7 +74514,15 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             # LANE E round 1: a standalone Windows reclaim takes ONE licence off a seat and
             # leaves the rest of the stack in place, so it belongs on the downgrade half -- not
             # with the whole-account removals whose own figures already contain it.
-            'WINDOWS_WASTE'
+            'WINDOWS_WASTE',
+            # 2026-10-05: four tags the stand-down stacks brought into this census. Each leaves a
+            # licence on the seat: 175's overlap drops the redundant Power BI Pro beside a Premium Per
+            # User licence, 220's reclaim drops Visio Plan 1 beside the suite's seeded web app, 140's
+            # consolidation swaps four Defender add-ons for one suite add-on, and 145's downgrade
+            # moves Business Standard to Business Basic (reached through the Visio stack's Business
+            # Standard base). The first three now stand down beside a booked guest review or full
+            # removal; none takes the account's licence away, so none is a removal claim.
+            'BIZ_DOWNGRADE', 'DEFENDER_REVIEW', 'PBI_OVERLAP', 'VISIO_SEEDED'
         )
         # BUNDLE is on the DOWNGRADE half, and it took the a-la-carte trio landing in $stacks
         # above to get here: 185-BundleConsolidation replaces three separate licences with one
@@ -74490,6 +74566,19 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         Write-Host ("    2026-10-02 opposite-route stacks: 130 increments over a claim on its own target=$r5OppositeRoute")
         $r5OppositeRoute | Should -BeGreaterThan 0 `
             -Because 'the Business Premium + standalone Exchange stacks were added to reach 130s increment over 070s claim on the plan its route keeps, and a stack that never produces it guards nothing'
+        Write-Host ("    2026-10-05 stand-down stacks (seats): PBI booked guest review=$r6PbiGuestSeats PBI_OVERLAP=$r6PbiCardSeats  Visio booked guest review=$r6VisioGuestSeats VISIO_SEEDED=$r6VisioCardSeats  Defender booked removal=$r6DefenderRemovalSeats DEFENDER_REVIEW=$r6DefenderCardSeats")
+        $r6PbiGuestSeats | Should -BeGreaterThan 0 `
+            -Because 'the Power BI stack was added to put 175s overlap beside a booked guest review, and a stack no guest review books on guards nothing'
+        $r6PbiCardSeats | Should -BeGreaterThan 0 `
+            -Because 'and 175s overlap has to book somewhere on it, or the stand-down is guarded by silence'
+        $r6VisioGuestSeats | Should -BeGreaterThan 0 `
+            -Because 'the Visio stack was added to put 220s reclaim beside a booked guest review, and a stack no guest review books on guards nothing'
+        $r6VisioCardSeats | Should -BeGreaterThan 0 `
+            -Because 'and 220s reclaim has to book somewhere on it, or the stand-down is guarded by silence'
+        $r6DefenderRemovalSeats | Should -BeGreaterThan 0 `
+            -Because 'the Defender stack was added to put 140s consolidation beside a booked full removal, and a stack no removal books on guards nothing'
+        $r6DefenderCardSeats | Should -BeGreaterThan 0 `
+            -Because 'and 140s consolidation has to book somewhere on it, or the stand-down is guarded by silence'
         $newStackBooked | Should -BeGreaterThan 0 `
             -Because 'a stack added to this guard that books nothing anywhere in the sweep extends its coverage by nothing at all'
         $newStackBundle | Should -BeGreaterThan 0 `
@@ -74706,6 +74795,21 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             $pri | Should -Not -BeNullOrEmpty -Because "$moneyTag must resolve to a scenario definition"
             [int]$pri | Should -BeLessThan 135 -Because "$k can only ever be allowed if its producer runs before 135"
         }
+    }
+
+    It 'POLICY, 140''s consolidation beside 050: allowed beside the right-size card that carries the hatch, never beside the flat removal (2026-10-05)' {
+        $consolidation = New-SsmPairRec -Tag 'DEFENDER_REVIEW' -Priority 140 -Flagged $null
+        $rightSize = New-SsmPairRec -Tag 'NO_ACTIVITY' -Priority 50 -Flagged $null
+        $rightSize.Metadata['NoActRightsizeSave'] = [decimal]371.64
+        $flat = New-SsmPairRec -Tag 'NO_ACTIVITY' -Priority 50 -Flagged $null
+        (& $script:ssmIsAllowedPair $rightSize $consolidation $false) | Should -BeTrue `
+            -Because '050 keeps the base and carves the add-ons out of its figure, and its hatch makes the row that figure'
+        (& $script:ssmIsAllowedPair $flat $consolidation $false) | Should -BeFalse `
+            -Because 'a flat removal takes the add-ons away with the licence, and 140 stands down beside it'
+        # CONTROL: the older BF-051 entry beside it stays unconditional -- the new branch must not
+        # capture another money tag.
+        $archive = New-SsmPairRec -Tag 'REDUNDANT_ARCHIVE' -Priority 210 -Flagged @('EXCHANGEARCHIVE_ADDON')
+        (& $script:ssmIsAllowedPair $flat $archive $false) | Should -BeTrue
     }
 
     It 'POLICY, clause (a): an allow-listed guest pair needs BOTH a pre-125 producer AND the disclosure' {

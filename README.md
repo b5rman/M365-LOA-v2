@@ -493,6 +493,15 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
 
 ### Unreleased
 
+- The Power BI, Visio and Defender add-on findings no longer count licences another assessment
+  already removes or replaces: on a licensed guest the Power BI Premium Per User findings and the
+  Visio reclaim stand down beside a booked guest review (the account came to its licence cost
+  instead of the guest review's route), the Defender add-on consolidation stands down beside a
+  dormant-account, never-signed-in or no-activity removal (its Savings Breakdown added past the
+  licence), and all three stand down beside a shared mailbox's licence removal, conversion or
+  premium-suite downgrade. Measured across 141,912 synthetic seats: 144 book less (-9,218.88), none
+  more. Gated on 8,890 tests across 60 files (0 failed, 2 skipped).
+
 - The Exchange Kiosk downgrade names the mail clients the email app usage report observed, instead
   of saying every such mailbox uses Outlook on the web only: a mailbox read through POP3 or SMTP is
   named as such (POP3 adds that Exchange Kiosk supports POP, though not IMAP), and a mailbox with no

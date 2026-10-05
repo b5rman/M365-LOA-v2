@@ -56,7 +56,7 @@
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
 
-        # -- exits, 176's list verbatim ---------------------------------------------------
+        # -- exits, 176's list verbatim, plus a booked guest review (2026-10-05) -----------
         if (-not $ctx.IsLicensed) { return $null }
         # 010 claimed this account for licence REMOVAL: a partial add-on reclaim on top would
         # contradict it and double-claim its savings. NOT suppressed for SHARED_MAILBOX_HOLD
@@ -83,6 +83,14 @@
         # 135's Mail Contact conversion frees this whole stack, the PPU included -- the same seat with a
         # forward in 130's place read 725.64 + 249.60 on a 725.64 stack. Savings-aware.
         if (Test-ForwardingReclaimBooked $priorResults) { return $null }
+        # GUEST_REVIEW (2026-10-05, the stand-downs beside a booked guest review): 125's guest review
+        # books replacing this whole stack, the PPU included, and runs first; its increment arm stamps no
+        # FlaggedSkus. 175's PPU overlap stands down beside it since this round, which released this file
+        # on the PPU-beside-a-suite-Pro shape: no longer netting 175's swap, it booked 104.40 beside the
+        # guest review's 940.08 on a 982.08 stack -- and it already booked beside it wherever 175 had not
+        # fired (683.64 + 249.60 on a 725.64 stack). Savings-aware: beside a guest review at 0 it stays.
+        if ($priorResults.ContainsKey('GUEST_REVIEW') -and
+            (@($priorResults['GUEST_REVIEW'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
         # Non-human accounts: 026-NonHumanAddon owns a user-interactive add-on on a shared /
         # room / equipment / phone-resource account, and its whole-cost reclaim is the right
         # answer there. An activity verdict is meaningless for an identity nobody signs into.
