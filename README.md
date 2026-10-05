@@ -493,6 +493,13 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
 
 ### Unreleased
 
+- The Exchange Kiosk downgrade names the mail clients the email app usage report observed, instead
+  of saying every such mailbox uses Outlook on the web only: a mailbox read through POP3 or SMTP is
+  named as such (POP3 adds that Exchange Kiosk supports POP, though not IMAP), and a mailbox with no
+  client observed no longer reads as web access. Wording only: across 136,080 synthetic seats 3,336
+  Kiosk cards change and none book more or less. Gated on 8,749 tests across 58 files (0 failed, 2
+  skipped).
+
 - The archive-storage warning says its 50 GB reference applies once other assessments' licence
   changes are made, where the licences assigned today still give the expanded archive. On a
   disabled shared mailbox, a held Exchange Online Archiving add-on whose own archive plan is on is
