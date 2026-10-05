@@ -8972,6 +8972,38 @@ Describe 'Test-LegacyServiceReplacementBooked (2026-10-02, the opposite-Exchange
     }
 }
 
+Describe 'Test-ForwardingReclaimBooked (2026-10-05, the downgrades beside the forward-only reclaim)' {
+    # The ONE predicate every later card stands down on beside 135's booked Mail Contact conversion.
+    # SAVINGS-AWARE: a FORWARDING_MAILBOX card that books nothing (an internal forward, activity
+    # beyond the forward, earlier cards that already count the whole licence) is not a claim.
+    It 'is exported from Helpers.psm1' {
+        (Get-Module Helpers).ExportedFunctions.ContainsKey('Test-ForwardingReclaimBooked') | Should -BeTrue
+    }
+    It 'A booked FORWARDING_MAILBOX card is a claim' {
+        Test-ForwardingReclaimBooked @{ 'FORWARDING_MAILBOX' = @([PSCustomObject]@{ Savings = [decimal]476.04 }) } | Should -BeTrue
+    }
+    It 'A FORWARDING_MAILBOX card that books nothing is NOT a claim' {
+        Test-ForwardingReclaimBooked @{ 'FORWARDING_MAILBOX' = @([PSCustomObject]@{ Savings = [decimal]0 }) } | Should -BeFalse
+    }
+    It 'Returns true when only ONE of several FORWARDING_MAILBOX recs books' {
+        Test-ForwardingReclaimBooked @{ 'FORWARDING_MAILBOX' = @(
+            [PSCustomObject]@{ Savings = [decimal]0 },
+            [PSCustomObject]@{ Savings = [decimal]42.00 }
+        ) } | Should -BeTrue
+    }
+    It 'Another tag that books is not this claim -- the legacy replacement included' {
+        Test-ForwardingReclaimBooked @{ 'LEGACY_SERVICE' = @([PSCustomObject]@{ Savings = [decimal]365.88 }) } | Should -BeFalse
+        Test-ForwardingReclaimBooked @{ 'DUPLICATE' = @([PSCustomObject]@{ Savings = [decimal]82.80 }) } | Should -BeFalse
+    }
+    It 'Returns false for null, empty, an empty list or a null entry under the key, and a prior with no Savings property' {
+        Test-ForwardingReclaimBooked $null | Should -BeFalse
+        Test-ForwardingReclaimBooked @{} | Should -BeFalse
+        Test-ForwardingReclaimBooked @{ 'FORWARDING_MAILBOX' = @() } | Should -BeFalse
+        Test-ForwardingReclaimBooked @{ 'FORWARDING_MAILBOX' = @($null) } | Should -BeFalse
+        Test-ForwardingReclaimBooked @{ 'FORWARDING_MAILBOX' = @([PSCustomObject]@{ Tier = 2 }) } | Should -BeFalse
+    }
+}
+
 Describe 'Test-FullCostRemovalClaimed learns the shared-mailbox conversion claim (same-seat sweep 2026-09-03)' {
     # The delegation closes 070-DuplicateDetection, 095-Shelfware, 210-ArchiveWaste,
     # 230-DefenderOverlap, 232-EntraSuiteOverlap, 240-PowerBIProWaste and every other

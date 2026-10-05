@@ -73270,6 +73270,23 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             #   up: ..."), so the allowance fails the moment 135 books its whole figure beside a
             #   booked 130 again (the double count PR #327 found).
             'LEGACY_SERVICE -> FORWARDING_MAILBOX'      # 135, Priority 135
+            # 2026-10-05 (the downgrades beside the forward-only reclaim): 135-ForwardingMailbox is a
+            # removal claim now -- its Mail Contact conversion frees the whole licence -- and it nets
+            # every card booked BEFORE it out of its whole figure, so the row comes to the conversion
+            # once. Each key below is a producer that runs before 135, allowed only while 135's card
+            # carries that arithmetic ("The two routes add up: ..."); the cards that run AFTER 135 stand
+            # down beside a booked one (Helpers' Test-ForwardingReclaimBooked) and have no key here.
+            'FORWARDING_MAILBOX -> DUPLICATE'               # 070, Priority 70
+            'FORWARDING_MAILBOX -> FRONTLINE'               # 080, Priority 80
+            'FORWARDING_MAILBOX -> FRONTLINE_DOWNGRADE'     # 081, Priority 81
+            'FORWARDING_MAILBOX -> INACTIVE_ADDON'          # 095, Priority 95
+            'FORWARDING_MAILBOX -> CALLING_PLAN_SHELFWARE'  # 105, Priority 105
+            'FORWARDING_MAILBOX -> GUEST_REVIEW'            # 125, Priority 125
+            'FORWARDING_MAILBOX -> LEGACY_SERVICE'          # 130, the mirror of the key above
+            # - and the guest review's own side of that pair: 125 is a removal claim too, so the same
+            #   remainder appears with the guest card as the claim. Conditional on 135's sentence, like
+            #   the legacy key above.
+            'GUEST_REVIEW -> FORWARDING_MAILBOX'            # 135, Priority 135
         )
         # Keys that have LEFT the allow-list stay out: an allow key is permission, and a
         # retired one returning without an owner decision would launder the very pair its
@@ -73345,6 +73362,9 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             $key = "$($ClaimRec.Tag) -> $($MoneyRec.Tag)"
             if ($key -in $script:ssmAllow) {
                 if ($ClaimRec.Tag -eq 'GUEST_REVIEW') {
+                    # 2026-10-05: 135 runs AFTER 125 and books only what the earlier cards leave of
+                    # its whole-licence figure; the disclosure sits on 135's own card, the money rec.
+                    if ($MoneyRec.Tag -eq 'FORWARDING_MAILBOX') { return [bool]("$($MoneyRec.Text)" -match 'The two routes add up: ') }
                     # PER PAIR, not per card: 125 can only net what ran BEFORE it, and one
                     # pre-125 producer's disclosure would otherwise cover a post-125 pair on
                     # the same seat. Ordering comes from the DEFINITION, never the rec (R4).
@@ -73375,6 +73395,14 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                     $defPri = & $script:ssmDefPriorityOf $MoneyRec.Tag
                     if (($null -ne $defPri) -and ([int]$defPri -lt 130) -and
                         ("$($ClaimRec.Text)" -match 'is already put forward by a separate assessment|A separate assessment puts forward removing')) { return $true }
+                } elseif ($ClaimRec.Tag -eq 'FORWARDING_MAILBOX') {
+                    # 2026-10-05: 135 nets every card booked BEFORE it out of its whole-licence figure,
+                    # and its card says so. Allowed only for a producer whose DEFINITION runs before 135
+                    # (R4), and only while 135's card carries the arithmetic -- so the allowance fails
+                    # the moment 135 books its whole figure beside an earlier card again.
+                    $defPri = & $script:ssmDefPriorityOf $MoneyRec.Tag
+                    if (($null -ne $defPri) -and ([int]$defPri -lt 135) -and
+                        ("$($ClaimRec.Text)" -match 'The two routes add up: ')) { return $true }
                 } else {
                     return $true
                 }
@@ -73462,10 +73490,16 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         # this guard reads as the whole stack. The later right-sizers stand down beside a booked one
         # (Helpers' Test-LegacyServiceReplacementBooked), and a future card that books beside it
         # fails here rather than relying on its author remembering that check.
+        #
+        # FORWARDING_MAILBOX (2026-10-05, the downgrades beside the forward-only reclaim): 135's Mail
+        # Contact conversion frees the whole licence. It stood on the downgrade half below until the
+        # cards that run after it stood down beside a booked one (Helpers' Test-ForwardingReclaimBooked)
+        # and it netted every card booked before it; a future card that books beside it now fails
+        # here.
         $script:ssmRemovalTags = @('GUEST_REVIEW', 'SHARED_MAILBOX', 'SHARED_MBX_CANDIDATE', 'DISABLED_ACCOUNT',
             'INACTIVE_HOLD', 'DISABLED_ACCOUNT_REVIEW', 'DISABLED_SHARED_MAILBOX', 'NEVER_SIGNED_IN', 'DORMANT',
             'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NO_ACTIVITY', 'BACKGROUND_SYNC', 'EXO_SHELFWARE',
-            'TEAMS_STANDALONE_SHELFWARE', 'NON_HUMAN_PREMIUM', 'LEGACY_SERVICE')
+            'TEAMS_STANDALONE_SHELFWARE', 'NON_HUMAN_PREMIUM', 'LEGACY_SERVICE', 'FORWARDING_MAILBOX')
 
         function script:New-SsmTenant {
             param([string]$Family)
@@ -73931,6 +73965,60 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                     $ctx.EmailApp = [PSCustomObject]@{ 'POP3 App' = 'True' }; $ctx.EmailClientsStr = 'POP3'
                     $ctx.IsLitigationHold = $true
                 }
+                # 2026-10-05 (the downgrades beside the forward-only reclaim): the MEMBER mailbox that
+                # forwards all its mail externally with low mail and nothing else at work, read on a
+                # phone or in Outlook on the web -- the seat sweep's exForwardMobile / exForwardWebOutlook.
+                # 135 books its Mail Contact conversion there, which no shape here reached without the
+                # legacy protocol, so neither the pairs 135 forms as a claim beside the cards booked
+                # before it (080's Frontline downgrade, 070's duplicate) nor the later cards it now
+                # stands down (205's Kiosk step, 190's E3 -> E1) were visible to this guard. The guest
+                # twin of 'legacyPopFwd' puts 135's remainder beside 125's guest review as well.
+                'fwdMobile' {
+                    $ctx.HasTeamsEntitlement = $false; $ctx.UsesMobile = $true; $ctx.M365App = $true
+                    $ctx.EmailSend = 20; $ctx.EmailReceive = 80; $ctx.EmailTotal = 100; $ctx.HasAnyActivity = $true
+                    $ctx.ForwardingTarget = 'ext@partner.example'; $ctx.ForwardingIsExternal = $true
+                    $ctx.DeliverAndForward = $false; $ctx.EmailIntensity = 'Low'
+                }
+                'fwdWebOutlook' {
+                    $ctx.HasTeamsEntitlement = $false; $ctx.UsesWeb = $true; $ctx.M365App = $true; $ctx.WebApps = @('Outlook')
+                    $ctx.EmailSend = 20; $ctx.EmailReceive = 80; $ctx.EmailTotal = 100; $ctx.HasAnyActivity = $true
+                    $ctx.ForwardingTarget = 'ext@partner.example'; $ctx.ForwardingIsExternal = $true
+                    $ctx.DeliverAndForward = $false; $ctx.EmailIntensity = 'Low'
+                }
+                # The email-only member forward (the seat sweep's exForwardEmailOnly), where the later
+                # Kiosk, E1, Business Standard and Entra ID cards met the conversion, and its dormant twin,
+                # where a dormancy removal books the whole licence first and 135 nets to nothing.
+                'fwdEmailOnly' {
+                    $ctx.HasTeamsEntitlement = $false
+                    $ctx.EmailSend = 50; $ctx.EmailReceive = 100; $ctx.EmailTotal = 150; $ctx.HasAnyActivity = $true
+                    $ctx.ForwardingTarget = 'ext@partner.example'; $ctx.ForwardingIsExternal = $true
+                    $ctx.DeliverAndForward = $false; $ctx.EmailIntensity = 'Low'
+                }
+                # The email-only forward with a Mac activation (the per-seat tenant below carries the
+                # row): 215's Windows reclaim, which 185's stand-down releases on a trio, beside the
+                # conversion.
+                'fwdMacOnly' {
+                    $ctx.HasTeamsEntitlement = $false
+                    $ctx.EmailSend = 50; $ctx.EmailReceive = 100; $ctx.EmailTotal = 150; $ctx.HasAnyActivity = $true
+                    $ctx.ForwardingTarget = 'ext@partner.example'; $ctx.ForwardingIsExternal = $true
+                    $ctx.DeliverAndForward = $false; $ctx.EmailIntensity = 'Low'
+                    $ctx.ActivatedPlatforms = 'Mac, iOS'
+                }
+                'fwdDormant' {
+                    $ctx.HasTeamsEntitlement = $false
+                    $ctx.EmailSend = 50; $ctx.EmailReceive = 100; $ctx.EmailTotal = 150; $ctx.HasAnyActivity = $true
+                    $ctx.ForwardingTarget = 'ext@partner.example'; $ctx.ForwardingIsExternal = $true
+                    $ctx.DeliverAndForward = $false; $ctx.EmailIntensity = 'Low'
+                    $ctx.IsDormant = $true; $ctx.LastSignIn = '2025-01-01'; $ctx.DaysSinceSignIn = 200
+                }
+                'guestLegacyPopFwd' {
+                    $ctx.IsGuest = $true; $ctx.UserType = 'Guest'; $ctx.IsGuestWithLicense = $true
+                    $ctx.HasTeamsEntitlement = $false
+                    $ctx.EmailSend = 50; $ctx.EmailReceive = 100; $ctx.EmailTotal = 150; $ctx.HasAnyActivity = $true
+                    $ctx.EmailApp = [PSCustomObject]@{ 'POP3 App' = 'True' }; $ctx.EmailClientsStr = 'POP3'
+                    $ctx.ForwardingTarget = 'ext@partner.example'; $ctx.ForwardingIsExternal = $true
+                    $ctx.DeliverAndForward = $false; $ctx.EmailIntensity = 'Low'
+                }
             }
             return $ctx
         }
@@ -74054,7 +74142,9 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             # 2026-10-02: the legacy-protocol mailbox -- see the shape arms; 2026-10-04 its forward,
             # and the licensed guest on POP3 beside 125's guest review.
             'legacyPop', 'legacyPopHold', 'legacyPopMobileOnly', 'legacyPopFwd',
-            'guestLegacyPop', 'guestLegacyPopHold')
+            'guestLegacyPop', 'guestLegacyPopHold',
+            # 2026-10-05: the member forward-only mailbox, and the guest POP3 forward -- see the shape arms.
+            'fwdMobile', 'fwdWebOutlook', 'fwdEmailOnly', 'fwdMacOnly', 'fwdDormant', 'guestLegacyPopFwd')
         $recTotal = 0
         $offenders = [System.Collections.Generic.List[string]]::new()
         $grWholeCostBad = [System.Collections.Generic.List[string]]::new()
@@ -74078,7 +74168,8 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                           'guestMbxB2bActive', 'guestMbxB2bFwd', 'guestMbxB2bNoRow', 'guestMbxB2bHold',
                           'guestMbxB2bArchive', 'guestMbxB2bAutoExp', 'guestMbxB2bSizeUnmeasured', 'guestMbxB2bBig',
                           'legacyPop', 'legacyPopHold', 'legacyPopMobileOnly', 'legacyPopFwd',
-                          'guestLegacyPop', 'guestLegacyPopHold')) { $newShapeBooked[$ns] = 0 }
+                          'guestLegacyPop', 'guestLegacyPopHold',
+                          'fwdMobile', 'fwdWebOutlook', 'fwdEmailOnly', 'fwdMacOnly', 'fwdDormant', 'guestLegacyPopFwd')) { $newShapeBooked[$ns] = 0 }
         # And the same, per STACK, for the a-la-carte trio this round admitted: a stack that
         # books nothing anywhere would extend the sweep's reach by nothing, and the BUNDLE
         # entry in $ssmKnownDowngradeTags below would then be dead classification. The BUNDLE
@@ -74347,15 +74438,9 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             # in the hand-built control the 256 Describe carries.
             'EXO_ONLY_DOWNGRADE',
             'F3_TO_F1',
-            # 2026-10-04 (the legacyPopFwd shape): 135-ForwardingMailbox's Mail Contact conversion
-            # frees the whole licence, so in KIND it is a removal claim. It is filed here, said
-            # plainly, because the guard can check only one side of it today: as the MONEY side of
-            # LEGACY_SERVICE -> FORWARDING_MAILBOX it is allowed solely on the remainder (the allow
-            # key's condition), while the pairs it forms as a CLAIM -- 205's Kiosk step and 080's
-            # Frontline downgrade beside its reclaim -- are the filed class "downgrades beside
-            # 135's forward-only reclaim", disclosed in PR #334. Move it to $ssmRemovalTags (and
-            # the seat grid's RemovalTags) when that class is fixed.
-            'FORWARDING_MAILBOX',
+            # FORWARDING_MAILBOX stood here from 2026-10-04 until 2026-10-05, when the class it was
+            # filed under ("downgrades beside 135's forward-only reclaim") was fixed; it is on
+            # $ssmRemovalTags now.
             'FRONTLINE', 'FRONTLINE_DOWNGRADE',
             'INACTIVE_ADDON', 'INTUNE_SUITE_OVERLAP', 'REDUNDANT_ARCHIVE', 'TEAMS_UNBUNDLING',
             # LANE E round 1: a standalone Windows reclaim takes ONE licence off a seat and
@@ -74377,7 +74462,8 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         # 025-NonHumanPremium's whole-account downgrade (Tier 2 at `025:305`, never Tier 1 --
         # the seat keeps Exchange Online Plan 2, which is why the figure is a delta).
         # LEGACY_SERVICE (2026-10-02) books at Tier 2 only: the seat keeps one Exchange Online plan.
-        $script:ssmTier2RemovalTags = @('EXO_SHELFWARE', 'GUEST_REVIEW', 'LEGACY_SERVICE', 'NON_HUMAN_PREMIUM', 'SHARED_MAILBOX', 'SHARED_MBX_CANDIDATE', 'TEAMS_STANDALONE_SHELFWARE')
+        # FORWARDING_MAILBOX (2026-10-05) books at Tier 2 only too: 135 has no Tier-1 arm.
+        $script:ssmTier2RemovalTags = @('EXO_SHELFWARE', 'FORWARDING_MAILBOX', 'GUEST_REVIEW', 'LEGACY_SERVICE', 'NON_HUMAN_PREMIUM', 'SHARED_MAILBOX', 'SHARED_MBX_CANDIDATE', 'TEAMS_STANDALONE_SHELFWARE')
         $observedT2Removal = @($tier2Booked.Keys | Where-Object { $_ -in $script:ssmRemovalTags } | Sort-Object)
         $observedT2Downgrade = @($tier2Booked.Keys | Where-Object { $_ -notin $script:ssmRemovalTags } | Sort-Object)
         Write-Host ("    guard coverage (booked/hatch): " + (($claimSeen.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name)=$($claimBooked[$_.Name])/$($claimHatch[$_.Name])" }) -join ' '))
@@ -74515,6 +74601,10 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         # impossible to reintroduce.
         foreach ($k in $script:ssmAllow) {
             if (-not $k.StartsWith('GUEST_REVIEW -> ')) { continue }
+            # 2026-10-05: the one later card -- 135's remainder beside the guest review -- is allowed
+            # on 135's own netting sentence instead. The forward-only reclaim's policy It pins that
+            # sentence and the ordering that makes it true: 135's definition runs after 125's.
+            if ($k -eq 'GUEST_REVIEW -> FORWARDING_MAILBOX') { continue }
             $moneyTag = $k.Substring('GUEST_REVIEW -> '.Length)
             $pri = & $script:ssmDefPriorityOf $moneyTag
             $pri | Should -Not -BeNullOrEmpty -Because "$moneyTag must resolve to a scenario definition"
@@ -74573,6 +74663,48 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             $pri = & $script:ssmDefPriorityOf $moneyTag
             $pri | Should -Not -BeNullOrEmpty -Because "$moneyTag must resolve to a scenario definition"
             [int]$pri | Should -BeLessThan 130 -Because "$k can only ever be allowed if its producer runs before 130"
+        }
+    }
+
+    It 'POLICY, the forward-only reclaim: a pre-135 pair needs 135s netting sentence, a later card is never rescued, and the guest pair reads the same sentence (2026-10-05)' {
+        $netted = New-SsmPairRec -Tag 'FORWARDING_MAILBOX' -Priority 135 -Flagged $null
+        $netted.Text = 'Mailbox forwards all mail to ext@partner.example (forward-only, no local delivery) with low exchange activity (100 emails). Converting to a free Mail Contact is an option. The two routes add up: the assessment before this one already counts EUR 302.76/yr of the licence cost, and the conversion would also free the rest, so only that part (EUR 173.28/yr of EUR 476.04/yr) is counted here.'
+        $whole = New-SsmPairRec -Tag 'FORWARDING_MAILBOX' -Priority 135 -Flagged $null
+        $whole.Text = 'Mailbox forwards all mail to ext@partner.example (forward-only, no local delivery) with low exchange activity (100 emails). Converting to a free Mail Contact is an option.'
+        $frontline = New-SsmPairRec -Tag 'FRONTLINE' -Priority 80 -Flagged @('SPE_E3')
+        (& $script:ssmIsAllowedPair $netted $frontline $false) | Should -BeTrue  -Because '080 ran before 135 and 135 says it counts only the rest of the licence'
+        (& $script:ssmIsAllowedPair $whole $frontline $false)  | Should -BeFalse -Because 'without the sentence 135 booked its whole figure beside the downgrade: the double count this round closed'
+
+        # A card that runs AFTER 135 is never rescued: 135 cannot net what had not run, and those
+        # cards stand down beside a booked one. Injected for the length of this assertion.
+        $savedAllow = $script:ssmAllow
+        try {
+            $script:ssmAllow = @($savedAllow) + 'FORWARDING_MAILBOX -> EXO_KIOSK'
+            $kiosk = New-SsmPairRec -Tag 'EXO_KIOSK' -Priority 205 -Flagged @('EXCHANGESTANDARD')
+            (& $script:ssmIsAllowedPair $netted $kiosk $false) | Should -BeFalse `
+                -Because 'the Kiosk step stands down beside a booked conversion; an allow key must not excuse it'
+        } finally {
+            $script:ssmAllow = $savedAllow
+        }
+
+        # The guest review's side of the remainder reads 135's sentence, the money rec.
+        $guest = New-SsmPairRec -Tag 'GUEST_REVIEW' -Priority 125 -Flagged $null
+        (& $script:ssmIsAllowedPair $guest $netted $true) | Should -BeTrue  -Because '135 counts only what the guest review leaves, and says so'
+        (& $script:ssmIsAllowedPair $guest $whole $true)  | Should -BeFalse -Because 'a whole-figure reclaim beside a booked guest review counts the replacement twice'
+        # That sentence nets the guest review only because 135 runs AFTER 125, and the guest pair's
+        # allowance reads the sentence alone. The R4 loop above exempts this key, so this is its
+        # ordering pin (cubic, PR #343): moved before 125, 135's remainder could not contain it.
+        [int](& $script:ssmDefPriorityOf 'FORWARDING_MAILBOX') | Should -BeGreaterThan ([int](& $script:ssmDefPriorityOf 'GUEST_REVIEW')) `
+            -Because '135 can net the guest review only when 125 has already run'
+
+        # Structural: every FORWARDING_MAILBOX key is a producer that runs before 135.
+        $fwdKeys = @($script:ssmAllow | Where-Object { $_.StartsWith('FORWARDING_MAILBOX -> ') })
+        $fwdKeys.Count | Should -Be 7 -Because 'non-vacuity: the seven measured pair kinds'
+        foreach ($k in $fwdKeys) {
+            $moneyTag = $k.Substring('FORWARDING_MAILBOX -> '.Length)
+            $pri = & $script:ssmDefPriorityOf $moneyTag
+            $pri | Should -Not -BeNullOrEmpty -Because "$moneyTag must resolve to a scenario definition"
+            [int]$pri | Should -BeLessThan 135 -Because "$k can only ever be allowed if its producer runs before 135"
         }
     }
 

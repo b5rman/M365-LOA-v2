@@ -42,6 +42,12 @@
         # unpriced-dependency arms book 0, and there this scenario's finding stands.
         if ($priorResults.ContainsKey('GUEST_REVIEW') -and
             (@($priorResults['GUEST_REVIEW'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
+        # FORWARDING_MAILBOX (2026-10-05, the downgrades beside the forward-only reclaim): 135's Mail
+        # Contact conversion frees this whole stack, the Archiving add-on included, and runs before this
+        # card, so the add-on reclaim beside it books euros the conversion already counts. Savings-aware
+        # (Helpers' Test-ForwardingReclaimBooked), and not folded into Test-AnyFullRemovalClaimed for the
+        # reasons recorded above.
+        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
 
         # BF-080 (same-seat class a): 020-SharedMailbox and 025-NonHumanPremium both price
         # the WHOLE account -- 020's netted branch books (AnnualCost - MDO P1), 025's books

@@ -22,6 +22,11 @@
         # 0, and there this card's own finding stands.
         if ($priorResults.ContainsKey('GUEST_REVIEW') -and
             (@($priorResults['GUEST_REVIEW'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
+        # FORWARDING_MAILBOX (2026-10-05, the downgrades beside the forward-only reclaim): 135 runs before
+        # this card and puts the same mailbox forward for conversion to a free Mail Contact, which frees
+        # the standalone Exchange plan this card reclaims, so both booked it. Savings-aware: an internal
+        # forward or activity beyond the forward leaves 135 at 0, and there this card's finding stands.
+        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
 
         # Only standalone Exchange Online (not part of a suite)
         $exoStandalone = @('EXCHANGESTANDARD','EXCHANGEENTERPRISE')

@@ -43,6 +43,15 @@
         # 0, and there this card's own finding stands.
         if ($priorResults.ContainsKey('GUEST_REVIEW') -and
             (@($priorResults['GUEST_REVIEW'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
+        # FORWARDING_MAILBOX (2026-10-05, the first known limit of the v0.9.230 release): 135 runs
+        # BEFORE this card and puts a forward-only mailbox forward for conversion to a free Mail
+        # Contact, which frees the Exchange plan this card would step down to Kiosk, so the Kiosk
+        # step beside it books euros the conversion already counts -- with or without 130's
+        # legacy-protocol replacement, beside which 135 books exactly the Exchange plan 130 keeps.
+        # Savings-aware (Helpers' Test-ForwardingReclaimBooked): an internal forward, measured
+        # activity beyond the forward, or earlier cards that already count the whole licence leave
+        # 135 at 0, and there the Kiosk step stays a live option.
+        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
         # Suppress when Tier-1 removal already recommended (downgrade is moot)
         if ($priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH') -or $priorResults.ContainsKey('NO_ACTIVITY') -or
             $priorResults.ContainsKey('BACKGROUND_SYNC') -or

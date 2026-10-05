@@ -72,7 +72,12 @@
         # joins this money flag only, like the GUEST_REVIEW term: the prerequisite and data-gap
         # notices claim nothing. Savings-aware.
         $legacyReplacementBooked150 = Test-LegacyServiceReplacementBooked $priorResults
-        $deferMoneyToRemoval = (Test-FullCostRemovalClaimed $priorResults) -or $noActUnreleased150 -or $guestReviewClaimed150 -or $legacyReplacementBooked150
+        # FORWARDING_MAILBOX (2026-10-05, the downgrades beside the forward-only reclaim; Fable round 1):
+        # 135's Mail Contact conversion frees this whole stack, the Cloud PC included -- an idle Cloud PC
+        # beside M365 E3 on a forward-only mailbox read 928.44 + 452.40 on a 928.44 stack. It joins this
+        # money flag only, like the two terms above. Savings-aware.
+        $forwardingReclaimBooked150 = Test-ForwardingReclaimBooked $priorResults
+        $deferMoneyToRemoval = (Test-FullCostRemovalClaimed $priorResults) -or $noActUnreleased150 -or $guestReviewClaimed150 -or $legacyReplacementBooked150 -or $forwardingReclaimBooked150
         # BF-012 (2026-08-14): twin of 100-CopilotAdoption's own flag -- see its comment for
         # the full rationale. ONBOARDING_WATCH marks a 30-59-day-old account whose zero usage
         # is expected provisioning lag; without this, a new hire whose Cloud PC has simply not

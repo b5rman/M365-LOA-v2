@@ -27,6 +27,12 @@
         # it. When 278 stays silent (Enterprise family, seat cap, no Exchange plan, price
         # guard), this informational review still fires as before.
         if ($priorResults.ContainsKey('BUNDLE_OPPORTUNITY')) { return $null }
+        # FORWARDING_MAILBOX (2026-10-05, the downgrades beside the forward-only reclaim; review round 1):
+        # 135's booked Mail Contact conversion takes the Apps licence away with the rest of the stack, so
+        # this review's downgrade note beside it is moot -- and 278, which the line above defers to, now
+        # stands down beside a booked conversion, which released this card on seats where 278 used to
+        # book (the PR #255 rule). Savings-aware (Helpers' Test-ForwardingReclaimBooked).
+        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
 
         # Single-claimant rule: defer when 070 already flagged this standalone Apps SKU as
         # duplicate-of-suite (FlaggedSkus metadata) -- e.g. a full suite (which already covers

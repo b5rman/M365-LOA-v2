@@ -286,6 +286,10 @@
         # (On the PSTN-unmeasured seats it was already a Review/0 card.) The 180/250 pair is
         # individually load-bearing (see above), so both carry the same predicate. Savings-aware.
         if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
+        # FORWARDING_MAILBOX (2026-10-05, the downgrades beside the forward-only reclaim): the same pair
+        # beside 135's Mail Contact conversion, which frees this whole stack -- 180 stands down beside a
+        # booked one, so this card carries the same predicate. Savings-aware.
+        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
 
         $e5Name = Resolve-SkuFriendlyName $userE5
         $e5Price = Get-SkuMonthlyPrice $userE5

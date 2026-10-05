@@ -196,6 +196,11 @@
             # 195 carries the same predicate because this card's booked downgrade is what used to keep
             # 195's figure on its comparison-only fork. Savings-aware.
             if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
+            # FORWARDING_MAILBOX (2026-10-05, the downgrades beside the forward-only reclaim): 135's
+            # Mail Contact conversion frees this whole stack, so the Business Standard -> Business
+            # Basic delta beside it books euros the conversion already counts. Placed with the term
+            # above, for the same reasons. Savings-aware.
+            if (Test-ForwardingReclaimBooked $priorResults) { return $null }
 
             $annSavings = [math]::Round($savings * 12, 2)
 

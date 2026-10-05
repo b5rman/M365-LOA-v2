@@ -37,6 +37,10 @@
             $priorResults.ContainsKey('AUTOMATION_ACCOUNT')) { return $null }
         if ($priorResults.ContainsKey('GUEST_REVIEW') -and
             (@($priorResults['GUEST_REVIEW'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
+        # FORWARDING_MAILBOX (2026-10-05, the downgrades beside the forward-only reclaim): 135's Mail
+        # Contact conversion frees this whole stack and runs far ahead of this card, so a consolidation of
+        # it beside the conversion counts the same source licences again. Savings-aware.
+        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
 
         # 130 replaces the user's whole current stack with an Exchange plan. When that
         # recommendation books savings, a second consolidation of the same Exchange +
