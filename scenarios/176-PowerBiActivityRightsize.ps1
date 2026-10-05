@@ -85,6 +85,11 @@
         # Pro reclaim beside it books euros that replacement already counts -- no Power BI events
         # on a complete log beside M365 E3 read 579.24 + 145.20 on a 621.24 stack. Savings-aware.
         if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
+        # FORWARDING_MAILBOX (2026-10-05, the downgrades beside the forward-only reclaim; Fable round 1):
+        # 135's Mail Contact conversion frees this whole stack, the standalone Pro included, so a Pro
+        # reclaim beside it books euros the conversion already counts -- the same seat with a forward in
+        # 130's place read 621.24 + 145.20 on a 621.24 stack. Savings-aware.
+        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
 
         # Standalone Power BI Pro is the only licence this scenario right-sizes.
         $hasPbiPro = @($ctx.SkuList | Where-Object { $_ -eq 'POWER_BI_PRO' }).Count -gt 0

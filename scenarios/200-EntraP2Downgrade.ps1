@@ -148,6 +148,10 @@
         # 130 books this whole stack against one Exchange plan, the Entra ID P2 inside it
         # included, so a P2 -> P1 downgrade beside it books the same euros twice. Savings-aware.
         if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
+        # FORWARDING_MAILBOX (2026-10-05, the downgrades beside the forward-only reclaim): 135's Mail
+        # Contact conversion frees this whole stack, the Entra ID P2 inside it included, so the
+        # downgrade beside it books the same euros twice. Savings-aware.
+        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
 
         # Get-SkuMonthlyPrice deliberately returns zero for both a missing row and an authored
         # zero-price row.  The loaded MonthlyPrices map preserves that distinction, which matters

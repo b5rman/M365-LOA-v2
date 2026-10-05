@@ -61,6 +61,11 @@
         # books euros that replacement already counts, and 250's Audio Conferencing card (which
         # defers to this one) stands down on the same predicate. Savings-aware.
         if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
+        # FORWARDING_MAILBOX (2026-10-05, the downgrades beside the forward-only reclaim): 135's Mail
+        # Contact conversion frees this whole stack, so the voice-edition swap beside it books euros the
+        # conversion already counts; 250's Audio Conferencing card carries the same predicate, since this
+        # card standing down releases it. Savings-aware.
+        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
 
         # DR-010 (PR-2 Task 18): the three no-Teams/EEA E5 spellings that still bundle
         # MCOMEETADV join the trigger list.

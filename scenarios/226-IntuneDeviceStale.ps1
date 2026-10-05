@@ -52,6 +52,11 @@
         # M365 E3 on a POP3-only account read 455.88 + 21.84, the 21.84 counted twice.
         # Savings-aware.
         if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
+        # FORWARDING_MAILBOX (2026-10-05, the downgrades beside the forward-only reclaim; Fable round 1):
+        # 135 is a Tier-2 card too, and its Mail Contact conversion frees this whole stack, the device
+        # licence included -- the same seat with a forward in 130's place read 497.88 + 21.84 on a
+        # 497.88 stack. Savings-aware.
+        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
 
         # Scope: INTUNE_A_D only. User-based Intune (E3/F3/SPB/EMS) bundled licenses
         # are not separately reclaimable, so flagging them is not actionable.

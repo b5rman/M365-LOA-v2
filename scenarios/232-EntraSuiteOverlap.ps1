@@ -78,6 +78,11 @@
         # it included, so all three checks below would book euros that replacement already
         # counts. Savings-aware; same placement rule as the loop above.
         if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
+        # FORWARDING_MAILBOX (2026-10-05, the downgrades beside the forward-only reclaim): 135's Mail
+        # Contact conversion frees this whole stack, every Entra and Intune licence on it included,
+        # so all three checks below would book euros the conversion already counts. Savings-aware;
+        # same placement rule.
+        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 

@@ -21,6 +21,10 @@
         # Business Standard on a POP3-only account using Office on the web (so 095 leaves the
         # Visio licence unclaimed) read 162.48 + 51.60 on a 204.48 stack. Savings-aware.
         if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
+        # FORWARDING_MAILBOX (2026-10-05, the downgrades beside the forward-only reclaim): 135's Mail
+        # Contact conversion frees this whole stack, Visio included, so a Visio reclaim beside it
+        # books euros the conversion already counts. Savings-aware.
+        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
 
         $hasVisioPlan1 = @($ctx.SkuList | Where-Object { $_ -eq "VISIOONLINE_PLAN1" }).Count -gt 0
         if (-not $hasVisioPlan1) { return $null }

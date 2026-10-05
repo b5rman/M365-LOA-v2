@@ -47,6 +47,10 @@
         # an arbitrage of any licence inside it books euros that replacement already counts, on
         # every leg alike. Savings-aware.
         if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
+        # FORWARDING_MAILBOX (2026-10-05, the downgrades beside the forward-only reclaim): 135's Mail
+        # Contact conversion frees this whole stack, so an arbitrage of any licence inside it books
+        # euros the conversion already counts, on every leg alike. Savings-aware.
+        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         $tenantFamily = if ($tenant.ContainsKey('TenantFamily')) { $tenant.TenantFamily } else { 'Enterprise' }

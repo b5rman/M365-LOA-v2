@@ -23,6 +23,30 @@ Pester test count the change was gated on. The current release is summarised in
   more or less. Gated on 8,749 tests across 58 files (0 failed, 2 skipped -- the opt-in Word refresh
   path (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
 
+- **A forward-only mailbox's Mail Contact conversion is counted once beside the other findings on the
+  account.** When a mailbox forwards all its mail to an external address, the forwarding finding puts
+  it forward for conversion to a free Mail Contact, which frees the whole licence. It booked that whole
+  figure beside every other finding on the account, so a Frontline, Kiosk, Office 365 E1 or Business
+  Standard downgrade, an arbitrage or a consolidation, a duplicate or idle add-on reclaim and the
+  conversion all counted the same licence: the account's total was capped at its licence cost, but the
+  Savings Breakdown added the findings up past it, and two findings advised incompatible changes. The
+  Kiosk step beside the forwarding finding was the first known limit of v0.9.230. The forwarding
+  finding now counts only the part of the licence the earlier findings leave, and says so ("The two
+  routes add up: ..."), as it already did beside the legacy-protocol replacement; where they already
+  count the whole licence -- a dormancy removal, for one -- it books nothing and becomes a review. The
+  findings that would book a further change to the same licences stand down beside a booked
+  conversion: the Kiosk, E3 -> E1, E1 -> Business Basic, Business Premium -> Business Standard,
+  Business Standard -> Business Basic, F3 -> F1, Entra ID P2 -> P1 and Apps for enterprise -> Apps for
+  business downgrades, the E5 voice-edition swap, the bundle, Business Premium, Defender, Entra and
+  Intune Suite and Exchange-plus-apps consolidations, the Cloud PC, Power BI, Visio, archive, Windows,
+  Intune device and Audio Conferencing reclaims, the standalone Exchange reclaim, the standalone-apps
+  review and the never-activated right-size suggestion. Beside an internal forward, or activity beyond
+  the forward, the conversion books nothing and those findings stay live. No account's total moves.
+  Measured across 141,912 synthetic seats before release: 5,788 seats change, none book more or less,
+  and the Savings Breakdown adds up past the licence on none of the accounts whose conversion books
+  (5,182 before). Gated on 8,831 tests across 58 files (0 failed, 2 skipped -- the opt-in Word refresh
+  path (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
+
 - **The archive-storage warning says when its 50 GB reference applies, and a held archiving add-on
   whose archive plan is on is no longer offered for purchase.** The archive-storage warning reads a
   measured archive against the archive capacity of the licences an account would keep. Where another
