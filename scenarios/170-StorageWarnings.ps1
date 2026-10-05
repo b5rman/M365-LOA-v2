@@ -273,6 +273,7 @@
                         # 2026-10-01: when the 50 GB reference applies because the license that
                         # expands the archive has it switched off, the card says so.
                         $archiveOffNote170 = ''
+                        $ownOffSkus170 = @()
                         $archiveOffSkus170 = @(Get-SwitchedOffArchiveLicenses -Ctx $ctx -Tenant $tenant -SkuData $tenant.SkuData)
                         if ($archiveOffSkus170.Count -gt 0) {
                             $archiveOffNote170 = " $(Get-SwitchedOffArchiveClause -Skus $archiveOffSkus170), so the expanded archive does not apply."
@@ -295,7 +296,28 @@
                                 $archiveOffNote170 = " $(Get-SwitchedOffArchiveClause -Skus $ownOffSkus170), so $notCounted170 not counted toward the expanded archive."
                             }
                         }
-                        $rec.Text = "Archive contains $archiveDisplay170, $position170 the 50 GB native archive reference for the current assignment.$archiveOffNote170 Other assessments may change the supporting license. Confirm archive capacity before applying those changes. The configured archive warning and quota settings were not collected. Reviewing those settings and archive growth before changing the license may be worthwhile."
+                        # 2026-10-04: the 50 GB reference is read on the licences kept after other
+                        # cards' removals. Where the licences assigned today still give the expanded
+                        # archive (an earlier card books the copy that expands it), "for the current
+                        # assignment" was false, so the card says when 50 GB applies and what today's
+                        # licences give. The full set's reference is never below the kept set's
+                        # (Get-RetainedArchiveEntitlement only adds facts per licence), so 102400 here
+                        # means a removal is proposed, and the per-user switched-off clause above
+                        # cannot be set: with no held licence keeping the archive live, today's
+                        # reference is 50 GB as well. Where a kept add-on has its own archive plan off,
+                        # 070 and 205 advise switching it back on, which keeps the expanded archive
+                        # after the removal, so the 50 GB reference is stated as holding only while
+                        # that plan stays off. Text only: every branch here books 0.
+                        $stillOff170 = if ($ownOffSkus170.Count -gt 1) {
+                            ', as long as the archive plans switched off for this account stay off'
+                        } elseif ($ownOffSkus170.Count -eq 1) {
+                            ', as long as the archive plan switched off for this account stays off'
+                        } else { '' }
+                        $rec.Text = if ($currentReference170 -eq 102400) {
+                            "Archive contains $archiveDisplay170, $position170 the 50 GB native archive reference that applies once the license changes other assessments propose are made$stillOff170. The licenses assigned today provide the expanded archive (100 GB initial allocation).$archiveOffNote170 Confirm archive capacity before applying those changes. The configured archive warning and quota settings were not collected. Reviewing those settings and archive growth before changing the license may be worthwhile."
+                        } else {
+                            "Archive contains $archiveDisplay170, $position170 the 50 GB native archive reference for the current assignment.$archiveOffNote170 Other assessments may change the supporting license. Confirm archive capacity before applying those changes. The configured archive warning and quota settings were not collected. Reviewing those settings and archive growth before changing the license may be worthwhile."
+                        }
                     }
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                     $results.Add($rec)

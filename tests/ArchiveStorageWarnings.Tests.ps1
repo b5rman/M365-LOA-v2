@@ -198,6 +198,7 @@ Describe 'Scenario 170 measured archive capacity warnings' {
         $at[0].Tier | Should -Be 2
         $at[0].Confidence | Should -Be 'Review'
         $at[0].Text | Should -Match '50 GB native archive reference for the current assignment'
+        $at[0].Text | Should -Not -Match 'assigned today' -Because 'nothing is removed, so the current assignment is what gives 50 GB'
         $at[0].Text | Should -Not -Match '%'
         $over[0].Text | Should -Match 'at or above the 50 GB native archive reference'
     }
@@ -419,7 +420,8 @@ Describe 'Scenario 170 measured archive capacity warnings' {
             $rightsize[0].Savings | Should -Be ([decimal]82.80)
             $rightsize[0].Metadata.FlaggedSkus | Should -Be @('EXCHANGEENTERPRISE')
             $archive | Should -HaveCount 1
-            $archive[0].Text | Should -Match '50 GB native archive reference for the current assignment'
+            $archive[0].Text | Should -Match '50 GB native archive reference that applies once the license changes other assessments propose are made\. The licenses assigned today provide the expanded archive \(100 GB initial allocation\)\.'
+            $archive[0].Text | Should -Not -Match 'for the current assignment' -Because 'Plan 2, assigned today, gives the expanded archive until the right-sizing is applied'
         } finally {
             $script:aswSkuData.MonthlyPrices = $prices
             $script:aswSkuData.FreeSkuSet = $freeSkus

@@ -421,6 +421,47 @@ Describe 'Frontline compliance archive -- the cards that read the archive token 
         $r[0].Savings | Should -Be 0
     }
 
+    It '010: with the archiving add-on itself held, the Plan 1 option keeps it -- never a second add-on bought beside it' {
+        $p = { param($s) [decimal](Get-SkuMonthlyPrice $s) }
+        $p1 = & $p 'EXCHANGESTANDARD'; $eoa = & $p 'EXCHANGE_ARCHIVE'
+        ($p1 + $eoa) | Should -BeLessThan (& $p 'EXCHANGEENTERPRISE') -Because 'non-vacuity: the Plan 1 option is the cheaper one named'
+        $delta = (& $p 'SPE_F1') + (& $p 'EXCHANGEARCHIVE_ADDON') - ($p1 + $eoa)
+        $r = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'EXCHANGEARCHIVE_ADDON') -Traits $script:fcDisabledSharedArchive) 'DISABLED_SHARED_MAILBOX'
+        $r.Count | Should -Be 1
+        $r[0].Text | Should -Match ([regex]::Escape("Consider Exchange Online Plan 1 beside the $(Resolve-SkuFriendlyName 'EXCHANGEARCHIVE_ADDON') it already holds ($([char]0x20AC)$($p1.ToString('N2')) + $([char]0x20AC)$($eoa.ToString('N2')) = $([char]0x20AC)$(($p1 + $eoa).ToString('N2'))/mo combined), which would cost about $([char]0x20AC)$($delta.ToString('N2'))/mo less than the $(Resolve-SkuFriendlyName 'SPE_F1') and $(Resolve-SkuFriendlyName 'EXCHANGEARCHIVE_ADDON') it holds."))
+        $r[0].Text | Should -Not -Match 'Plan 1 \+ Archiving add-on'
+        $r[0].Savings | Should -Be 0
+    }
+
+    It '010 CONTROL: an archiving add-on whose own archive plan is switched off is not one the option keeps -- the purchase label stays' {
+        # F5 Compliance keeps the archive live, so the per-user set reads it on; the add-on's own
+        # plan is read per licence.
+        $r = Get-FcRec (Invoke-FcSeat -Skus @('EXCHANGESTANDARD', 'SPE_F5_COMP', 'EXCHANGEARCHIVE_ADDON') -Off @{ EXCHANGEARCHIVE_ADDON = @('EXCHANGE_S_ARCHIVE_ADDON') } -Traits $script:fcDisabledSharedArchive) 'DISABLED_SHARED_MAILBOX'
+        $r.Count | Should -Be 1
+        $r[0].Text | Should -Match 'Consider Exchange Online Plan 1 \+ Archiving add-on \(' -Because 'non-vacuity: the Plan 1 option is named'
+        $r[0].Text | Should -Not -Match 'it already holds'
+    }
+
+    It '010 CONTROL: the EXCHANGE_ARCHIVE spelling is not read as the add-on the option keeps' {
+        # Test-SkuIsArchiveAddOn reads EXCHANGE_ARCHIVE as no archive add-on, so the comparison
+        # leaves out the mailbox licence; the label stays the purchase one rather than pairing
+        # "already holds" with that figure.
+        $r = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_COMP', 'EXCHANGE_ARCHIVE') -Traits $script:fcDisabledSharedArchive) 'DISABLED_SHARED_MAILBOX'
+        $r.Count | Should -Be 1
+        $r[0].Text | Should -Match 'Consider Exchange Online Plan 1 \+ Archiving add-on \(' -Because 'non-vacuity: the Plan 1 option is named'
+        $r[0].Text | Should -Not -Match 'it already holds'
+    }
+
+    It '010 CONTROL: F5 Compliance licenses the archive but is not the archiving add-on, so the Plan 1 option still prices the add-on to buy' -ForEach @(
+        @{ AddOn = 'SPE_F5_COMP' }
+        @{ AddOn = 'M365_SECURITY_COMPLIANCE_FOR_FLW' }
+    ) {
+        $r = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', $AddOn) -Traits $script:fcDisabledSharedArchive) 'DISABLED_SHARED_MAILBOX'
+        $r.Count | Should -Be 1
+        $r[0].Text | Should -Match 'Consider Exchange Online Plan 1 \+ Archiving add-on \(' -Because 'non-vacuity: the Plan 1 option is named'
+        $r[0].Text | Should -Not -Match 'it already holds'
+    }
+
     It '010 CONTROL: where a held mailbox plan already licenses the archive, the comparison stays on the licensing set -- the F3 beside it is not added' {
         $p = { param($s) [decimal](Get-SkuMonthlyPrice $s) }
         $cheapest = [math]::Min((& $p 'EXCHANGEENTERPRISE'), (& $p 'EXCHANGESTANDARD') + (& $p 'EXCHANGEARCHIVE_ADDON'))

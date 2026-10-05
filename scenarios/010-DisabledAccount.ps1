@@ -831,9 +831,28 @@
                 $arcHeldPriced010 = (@($arcHeldPrices010 | Where-Object { $_ -le 0 }).Count -eq 0)
                 [decimal]$arcHeldCost010 = 0
                 foreach ($arcPrice010 in $arcHeldPrices010) { $arcHeldCost010 += [decimal]$arcPrice010 }
+                # 2026-10-04: where the archiving add-on itself is held and licenses the archive,
+                # the Plan 1 option keeps it instead of buying a second one, so the label names
+                # Plan 1 beside the add-on already held. The figures are unchanged: the option is
+                # Plan 1 plus the add-on's price, against a held set that already includes the
+                # add-on. Only the EXCHANGEARCHIVE_ADDON part number: EXCHANGEARCHIVE is the archive
+                # for an Exchange Server mailbox, and the EXCHANGE_ARCHIVE spelling is not read as an
+                # archive add-on by Test-SkuIsArchiveAddOn, so the comparison above would leave out
+                # the mailbox licence it replaces. An add-on whose OWN archive plan is off (read per
+                # licence; the per-user set shows the archive on while F5 Compliance keeps it live)
+                # is not one the option can keep, so it keeps the purchase label. F5 Compliance and
+                # its siblings are not this add-on.
+                $arcHeldEoa010 = @($arcLicensingSkus010 | Where-Object {
+                    ($_ -eq 'EXCHANGEARCHIVE_ADDON') -and -not (Test-LicenseArchivePlanOff -Ctx $ctx -Tenant $tenant -Sku $_)
+                })
+                $arcPlan1Label010 = if ($arcHeldEoa010.Count -gt 0) {
+                    "Exchange Online Plan 1 beside the $(Resolve-SkuFriendlyName $arcHeldEoa010[0]) it already holds ($([char]0x20AC)$($exo1Price.ToString('N2')) + $([char]0x20AC)$($eoaPrice.ToString('N2')) = $([char]0x20AC)$($exo1PlusEoa.ToString('N2'))/mo combined)"
+                } else {
+                    "Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($exo1Price.ToString('N2')) + $([char]0x20AC)$($eoaPrice.ToString('N2')) = $([char]0x20AC)$($exo1PlusEoa.ToString('N2'))/mo combined)"
+                }
                 $arcOptions010 = @(
                     if ($exo2Price -gt 0) { @{ Cost = [decimal]$exo2Price; Label = "an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo)" } }
-                    if ($exo1Price -gt 0 -and $eoaPrice -gt 0) { @{ Cost = [decimal]$exo1PlusEoa; Label = "Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($exo1Price.ToString('N2')) + $([char]0x20AC)$($eoaPrice.ToString('N2')) = $([char]0x20AC)$($exo1PlusEoa.ToString('N2'))/mo combined)" } }
+                    if ($exo1Price -gt 0 -and $eoaPrice -gt 0) { @{ Cost = [decimal]$exo1PlusEoa; Label = $arcPlan1Label010 } }
                 )
                 $arcCheapest010 = $arcOptions010 | Sort-Object { $_.Cost } | Select-Object -First 1
                 # Option FLOOR (T4 follow-up to the B2 arm): the cheaper option is named only

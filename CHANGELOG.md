@@ -8,6 +8,30 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
+- **The archive-storage warning says when its 50 GB reference applies, and a held archiving add-on
+  whose archive plan is on is no longer offered for purchase.** The archive-storage warning reads a
+  measured archive against the archive capacity of the licences an account would keep. Where another
+  assessment puts forward the licence that expands the archive (for example the archiving add-on
+  beside Exchange Online (Plan 1), or Exchange Online (Plan 2) that the right-sizing card replaces),
+  it said the 50 GB reference applied "for the current assignment", although the licences assigned
+  today still give the expanded archive. It now says the 50 GB reference applies once the licence
+  changes other assessments propose are made, and that today's licences give the expanded archive
+  (100 GB initial allocation). Where a kept add-on has its own archive plan switched off, the
+  duplicate and Kiosk cards advise switching it back on, which keeps the expanded archive, so the
+  warning says the 50 GB reference applies only as long as that plan stays off. Every other seat
+  keeps the existing wording. On a disabled shared mailbox whose archive is licensed by a held
+  Exchange Online Archiving add-on, the cheaper option read "Exchange Online Plan 1 + Archiving
+  add-on", as if the add-on were to be bought. It now names Exchange Online (Plan 1) beside the
+  add-on already held, at the same figure. An add-on whose own archive plan is switched off, and F5
+  Compliance and its frontline siblings, keep the existing wording. The room assessment's code now
+  cites the Microsoft Purview and Microsoft Defender entries of Microsoft's Product Terms for the
+  Microsoft 365 F1/F3 prerequisite; the combined entry it cited no longer resolves. Both cards book
+  nothing. Measured across 132,840 synthetic seats before release: 168 seats change, all wording on
+  the archive-storage card (4) and the shared-mailbox archive card (164), and none book more or
+  less. Gated on 8,713 tests across 56 files (0 failed, 1 skipped) in the Pester workflow on
+  Windows; on PowerShell 7.6.4 under Linux, where one file cannot load and host-only tests fail on
+  master too, 8,620 tests ran with no new failure.
+
 - **On a licensed guest, the guest review no longer has its saving counted a second time by the
   legacy-protocol replacement or by two consolidations.** The guest review proposes replacing the
   guest's licences with what its account still needs -- for a mailbox, an Exchange Online plan. On
