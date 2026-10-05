@@ -8,6 +8,21 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
+- **The Exchange Kiosk downgrade names the mail client the usage report observed, instead of saying
+  every such mailbox is used through Outlook on the web.** The Kiosk downgrade puts forward Exchange
+  Online Kiosk for a standalone Exchange Online (Plan 1) mailbox under 2 GB that the email app usage
+  report shows with no Outlook desktop or mobile client and no IMAP. Its card said the mailbox "uses
+  OWA only ... web-only access" on every such seat: on a mailbox read only through POP3, where the
+  legacy-protocol finding on the same account says Outlook on the web was not used, and on a mailbox
+  the report observed no client for at all. The card now names the clients the report observed.
+  Outlook on the web alone keeps the existing sentence; POP3 or SMTP is named as such, and POP3 adds
+  that Exchange Kiosk supports POP, though not IMAP; with no client observed, the card states the
+  mailbox size and email volume and that no Outlook desktop client was observed. Where the email app
+  usage report was not collected, the existing hedge stays. No figure moves. Measured across 136,080
+  synthetic seats before release: 3,336 seats change, all wording on the Kiosk card, and none book
+  more or less. Gated on 8,749 tests across 58 files (0 failed, 2 skipped -- the opt-in Word refresh
+  path (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
+
 - **A forward-only mailbox's Mail Contact conversion is counted once beside the other findings on the
   account.** When a mailbox forwards all its mail to an external address, the forwarding finding puts
   it forward for conversion to a free Mail Contact, which frees the whole licence. It booked that whole
