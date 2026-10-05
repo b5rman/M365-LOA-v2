@@ -32,6 +32,27 @@ Pester test count the change was gated on. The current release is summarised in
   Windows; on PowerShell 7.6.4 under Linux, where one file cannot load and host-only tests fail on
   master too, 8,620 tests ran with no new failure.
 
+- **On a licensed guest, the guest review no longer has its saving counted a second time by the
+  legacy-protocol replacement or by two consolidations.** The guest review proposes replacing the
+  guest's licences with what its account still needs -- for a mailbox, an Exchange Online plan. On
+  a guest using POP3, IMAP or SMTP the legacy-protocol finding proposed the same move, so both booked
+  it: the third known limit of v0.9.230. The legacy-protocol finding now books nothing beside a
+  booked guest review. It stays on the account as a review of the protocol use, shows its own figure
+  for comparison only, and says the guest review already puts the licences forward. Where the guest
+  review prices the replacement more cautiously -- Exchange Online (Plan 2) beside a held archiving
+  add-on, where the legacy-protocol finding prices Plan 1 -- the account keeps the guest review's
+  figure, as the other findings that stand down beside it do. A guest whose mailbox forwards all its
+  mail to an external address still comes to its whole licence cost once: the forwarding finding
+  books the part the guest review leaves. The Business Premium and Business Standard consolidations
+  and the Defender add-on consolidation stood down beside the legacy-protocol replacement but not
+  beside the guest review, so on any licensed guest they booked a change to licences the guest review
+  already replaces; they now stand down beside it too, and the security-gap finding on a Business
+  licence says its options apply only if the licence is kept. Measured across 136,080 synthetic
+  seats before release: 4,826 seats change, 1,424 book less (-78,090.72) and none book more; every
+  move is on a licensed guest. Gated on 8,733 tests across 57 files (0 failed, 2 skipped -- the
+  opt-in Word refresh path (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant)
+  on PowerShell 7.6.4.
+
 ### v0.9.230 -- Switched-off plans are read per licence, archiving is credited to the licences that provide it, and later findings stand down beside the legacy-protocol replacement
 
 - **Three archive cards now say exactly what they compare, and a room keeps the Microsoft 365 F1 its

@@ -22,8 +22,11 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 132,840 seats
-# (205 shapes x 162 stacks x 2 families x 2 PstnData states) -- 2026-10-04 named the web app on
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 136,080 seats
+# (210 shapes x 162 stacks x 2 families x 2 PstnData states) -- 2026-10-04 (the guest review
+# beside the legacy-protocol replacement) added the licensed guest on POP3 only: plain, with an
+# external forward, on litigation hold, with an archive and using Office on the web (five shapes);
+# 2026-10-04 named the web app on
 # the three web shapes 130 and 135 read and added an Outlook-on-the-web-only forward (one shape);
 # 2026-10-03 (the #329 review round) added a Teams Rooms licence beside Microsoft 365 F3 and F5
 # Compliance (one stack; its blocked-room shape is the roomAutoExpDisabled below);
@@ -449,6 +452,16 @@
         exMeasuredDesktop = @('exchangeRows','webOnly','outlookClient')
         exMeasuredBig = @('exchangeRows','webOnly','bigMbx')
         gMbx               = @('guest')
+        # The licensed guest whose only mail client is POP3 (2026-10-04). 125-GuestReview books
+        # replacing its whole stack with the Exchange plan the mailbox needs, and 130 proposed the
+        # same move and booked it too; 130 now books nothing beside a booked guest review. The
+        # forward reaches 135's remainder beside both, the hold 130's Plan 2 reroute, the archive
+        # (size unmeasured) its hedge arm, and Office on the web its contradicted arm.
+        gLegacy            = @('guest', 'exchangeRows', 'emailOnly', 'legacyPop')
+        gLegacyFwd         = @('guest', 'exchangeRows', 'emailOnly', 'legacyPop', 'b2bFwd')
+        gLegacyHold        = @('guest', 'exchangeRows', 'emailOnly', 'legacyPop', 'hold')
+        gLegacyArchive     = @('guest', 'exchangeRows', 'emailOnly', 'legacyPop', 'archive')
+        gLegacyWeb         = @('guest', 'exchangeRows', 'webOnly', 'webWord', 'legacyPop')
         gMbxCa             = @('guest', 'ca')
         gMbxMdo            = @('guest', 'mdo')
         gMbxCaMdo          = @('guest', 'ca', 'mdo')

@@ -98,6 +98,31 @@
             }
         }
 
+        # GUEST_REVIEW (2026-10-04, the third known limit of the v0.9.230 release). 125-GuestReview runs
+        # first and, on a licensed guest, books replacing the whole stack with what the account still
+        # needs -- for a mailbox, an Exchange plan, which is the move this card proposes on a
+        # POP3/IMAP/SMTP guest. Both booked at Tier 2, so OutputWriter summed them: 31.20 + 31.20 on a
+        # 73.20 stack whose replacement saves 31.20 once. That arm stamps no FlaggedSkus -- its figure
+        # is an increment, not a claim on named licences -- so the netting below never saw it. 125's
+        # Tier-1 arms stamp the paid stack and are netted there already, which is why only an UNSTAMPED
+        # booked guest card is read here.
+        #
+        # THE MONEY STANDS DOWN, as it does in the later cards that defer to a booked guest review
+        # (savings-aware: a guest card at 0 claims nothing). Where this card's figure is the larger --
+        # the guest review prices the replacement at Plan 2 beside a held archive add-on, this card at
+        # Plan 1 -- the row keeps the guest review's figure: the smaller-of-two convention those
+        # stand-downs follow.
+        #
+        # THE CARD DOES NOT, unlike theirs. It carries the legacy-protocol and OAuth exposure the guest
+        # review never states (the BF-065 reasoning below), and 135 keys its POP3/IMAP caveat and its
+        # remainder arithmetic on this card having FIRED: without it a forwarding guest's card would
+        # book the whole licence at Medium beside the guest review, with no word about the protocol.
+        # Decided here, before any sentence quotes a figure (the zero-fork rule).
+        $lsaGuestReviewClaimed130 = @($priorResults['GUEST_REVIEW'] | Where-Object {
+            $_ -and $_.Savings -gt 0 -and
+            -not ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus') -and @($_.Metadata['FlaggedSkus']).Count -gt 0)
+        }).Count -gt 0
+
         if ($ctx.EmailTotal -eq 0) { return $null }
         if (-not $ctx.EmailApp) { return $null }
         if ($ctx.AnnualCost -le 50) { return $null }
@@ -307,8 +332,11 @@
         # than on 120's current gates so a change there cannot quietly make this card lie.
         $lsaSameMoveAs120 = $lsaExoRightsizeClaimed -and -not $lsaArchiveTargetDiverges -and -not $plan1Blocked
         # Whether 120's booked delta is netted inside the figure (see $lsaNetClaims130), read once
-        # so the arithmetic and the sentence that explains it cannot disagree.
-        $lsaExoNets130 = $lsaSameMoveAs120 -and -not $lsaActivityContradicts
+        # so the arithmetic and the sentence that explains it cannot disagree. Not beside a booked
+        # guest review either: there, as on the contradicted path, the card books nothing and shows its
+        # figure for comparison only, and the right-sizing sentence at the end says part of THAT
+        # figure is claimed by 120 -- true only while 120's delta is still inside it.
+        $lsaExoNets130 = $lsaSameMoveAs120 -and -not $lsaActivityContradicts -and -not $lsaGuestReviewClaimed130
 
         # Exchange Kiosk supports POP but not IMAP, has NO archive support at all (bounded or
         # unbounded) and no hold support, and a 2 GB cap. A mailbox size that could not be
@@ -363,6 +391,11 @@
             } elseif ($lsaSavings -gt 0) {
                 if ($lsaActivityContradicts) {
                     " Moving to Exchange Plan 2 would otherwise save about $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr -- shown for comparison only and not booked here: the non-email activity named below contradicts the Exchange-only premise."
+                } elseif ($lsaGuestReviewClaimed130) {
+                    # The guest-review stand-down's voice AND its reason, in one sentence like the
+                    # contradiction twin above; the Plan-1 arm below carries the same words. A card that
+                    # quotes no figure of its own gets the reason as a fact instead ($lsaGuestNote130).
+                    " Moving to Exchange Plan 2 would otherwise save about $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr -- shown for comparison only and not booked here: a separate guest account review already puts this account's licenses forward."
                 } elseif ($lsaArchiveTargetDiverges) {
                     # VOICE ONLY, byte-identical to the Plan-1 arm's twin below, and that is the
                     # point: the BF-065 tail always follows this arm (its own condition is a
@@ -467,6 +500,7 @@
                 # twice, since the tail follows it too. Edit them together.
                 $savingsNote = if ($lsaSavings -gt 0) {
                     if ($lsaActivityContradicts) { " Moving to Exchange Plan 1 would otherwise save about $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr -- shown for comparison only and not booked here: the non-email activity named below contradicts the Exchange-only premise." }
+                    elseif ($lsaGuestReviewClaimed130) { " Moving to Exchange Plan 1 would otherwise save about $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr -- shown for comparison only and not booked here: a separate guest account review already puts this account's licenses forward." }
                     elseif ($lsaArchiveTargetDiverges) { " The $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr whole-stack difference is shown for comparison only and is not booked here." }
                     else { " Potential savings: $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr." }
                 } else { "" }
@@ -518,6 +552,22 @@
             # their own reports' windows, not the M365 reporting period the workload counters use.
             $lsaWorkloadNote = " This account also shows activity beyond email ($($lsaOtherWork -join ', ')) -- a working user, not just a background integration, may be behind the legacy-protocol pattern. That activity contradicts the Exchange-only premise, so no savings are booked here -- review what the account actually needs before considering an Exchange-only plan."
             $lsaConfidence = 'Review'
+        }
+
+        # GUEST_REVIEW: the money, and the reason where the voice above did not give it (see
+        # $lsaGuestReviewClaimed130 at the top). The two booking arms quote the figure as comparison
+        # prose and name the guest review in that same sentence -- exactly when the card still has a
+        # figure of its own and no contradiction took the voice first. Every other arm already states
+        # its own cause for the zero (a hedge, the contradiction, claims covering the difference), so
+        # the guest review is added there as a FACT: a second cause for one EUR 0 is the one-card,
+        # two-reasons defect. ONE zeroing site, after both branches, like the contradiction's.
+        $lsaGuestNote130 = ""
+        if ($lsaGuestReviewClaimed130) {
+            $lsaSavings = 0
+            $lsaConfidence = 'Review'
+            if (-not ($lsaQuoted130 -gt 0 -and -not $lsaActivityContradicts)) {
+                $lsaGuestNote130 = " A separate guest account review already puts this account's licenses forward, so the two are alternatives rather than additions."
+            }
         }
 
         # Batch 2 (co-held disclosure): $lsaSavings compares the account's ENTIRE stack
@@ -653,7 +703,7 @@
         # method, is what's "legacy" here. SMTP AUTH's own Basic-Auth retirement is on a
         # separate, still-in-progress Microsoft timeline, so no retirement date is claimed for
         # it -- OAuth-based SMTP AUTH remains a real, current channel regardless.
-        $rec.Text = "$lsaLead130 $targetNote$lsaClaimNote130$lsaTargetClaimNote130$lsaStackNote$lsaWorkloadNote$lsaForwardNote130 Note: legacy protocols are historically paired with basic authentication; since Basic Auth for POP3/IMAP4 is permanently retired in Exchange Online (and SMTP AUTH's Basic Auth is separately retiring), verify this client authenticates via OAuth -- Microsoft recommends blocking legacy authentication via Conditional Access as a safeguard.$lsaCompNote"
+        $rec.Text = "$lsaLead130 $targetNote$lsaClaimNote130$lsaTargetClaimNote130$lsaGuestNote130$lsaStackNote$lsaWorkloadNote$lsaForwardNote130 Note: legacy protocols are historically paired with basic authentication; since Basic Auth for POP3/IMAP4 is permanently retired in Exchange Online (and SMTP AUTH's Basic Auth is separately retiring), verify this client authenticates via OAuth -- Microsoft recommends blocking legacy authentication via Conditional Access as a safeguard.$lsaCompNote"
         # NOTE: zero MUST be [decimal] -- a bare int 0 lets the .NET binder pick
         # Math.Max(int, int) and silently truncate the decimal result to a whole euro.
         $rec.Savings = [math]::Max([decimal]0, $lsaSavings); $rec.Confidence = $lsaConfidence; $rec.Tier = 2
@@ -723,12 +773,15 @@
             # enough to stop depending on a referent. The whole-stack phrasing is true wherever
             # the sentence can render: proposing Plan 1, rerouted to Plan 2, or proposing nothing
             # at all, this scenario's route is always the whole stack for one Exchange plan.
-            if ($lsaQuoted130 -gt 0) {
+            #
+            # BESIDE A BOOKED GUEST REVIEW THE FACT FORM, always: the guest review is then the cause
+            # the card already gives for its zero, so this sentence must not add a second one.
+            if ($lsaQuoted130 -gt 0 -and -not $lsaGuestReviewClaimed130) {
                 $rec.Text += " A separate Exchange right-sizing assessment preserves the enabled Exchange Online Archiving add-on beside Plan 1. This whole-stack alternative removes that provider and does not establish the same retained archive coverage or the same target, so no additional savings are booked here; this assessment still records the legacy-protocol exposure."
             } else {
                 $rec.Text += " A separate assessment on this account already proposes Exchange Plan 1 while keeping the Exchange Online Archiving add-on. Replacing this account's whole licensing stack with a single Exchange plan would remove that add-on, so the two are alternatives rather than additions."
             }
-        } elseif ($lsaSameMoveAs120 -and -not $lsaActivityContradicts) {
+        } elseif ($lsaSameMoveAs120 -and -not $lsaActivityContradicts -and -not $lsaGuestReviewClaimed130) {
             # RESIDUAL, not a flat zero (cubic PR #165). $lsaSavings compares the account's
             # WHOLE stack against the single Exchange target, while 120 books only the Plan 2
             # -> Plan 1 delta. On a standalone Plan 2 seat the two are the same number and the
@@ -755,11 +808,12 @@
                 $rec.Text += " A separate Exchange right-sizing assessment already carries this license's move to Exchange Online Plan 1, so no savings are counted here -- the two describe one change, and this assessment covers the legacy-protocol exposure that the other does not."
             }
         } elseif ($lsaSameMoveAs120) {
-            # Combined path (claim + contradiction): savings are already 0 and the workload
-            # note explains why; one clause keeps the prior-claim fact visible so a reader
-            # cannot mentally ADD this card's comparison figure to 120's booked delta --
-            # part of it is the same euros. No residual math and no Confidence write: both
-            # are already where ruling 5 put them.
+            # Combined path (claim + contradiction, or claim + a booked guest review): savings
+            # are already 0 and the workload note or the guest-review sentence explains why; one
+            # clause keeps the prior-claim fact visible so a reader cannot mentally ADD this
+            # card's comparison figure to 120's booked delta -- part of it is the same euros
+            # ($lsaExoNets130 leaves that delta inside the figure on both paths). No residual math
+            # and no Confidence write: both are already where ruling 5 or the stand-down put them.
             #
             # DIVERGES IS EXCLUDED, and that gate is the whole point of the sentence. It says
             # part of the comparison figure is already claimed by the right-sizing card, which

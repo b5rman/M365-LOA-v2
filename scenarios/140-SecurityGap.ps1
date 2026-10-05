@@ -46,8 +46,13 @@
         # booked replacement converts this account's whole stack to one Exchange plan, so the note
         # is true beside it -- and since 135's conversion books 0 beside a booked 130 (it stays as a
         # comparison), without this term the note vanished from 40 sweep seats where it still held.
+        # GUEST_REVIEW (2026-10-04): 125's guest review proposes replacing or removing this account's
+        # licences, so the note is true beside it too -- and beside a booked guest review 130 now
+        # books nothing, so on a guest using POP3, IMAP or SMTP the note had vanished with 130's
+        # booked replacement (68 sweep seats). Savings-aware like every term here.
         $dgRemovalTags = @('DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NO_ACTIVITY',
-            'BACKGROUND_SYNC', 'NEVER_SIGNED_IN', 'SHARED_MBX_CANDIDATE', 'FORWARDING_MAILBOX', 'LEGACY_SERVICE')
+            'BACKGROUND_SYNC', 'NEVER_SIGNED_IN', 'SHARED_MBX_CANDIDATE', 'FORWARDING_MAILBOX', 'LEGACY_SERVICE',
+            'GUEST_REVIEW')
         $dgRemovalClaimed = $false
         foreach ($dgTag in $dgRemovalTags) {
             if ($priorResults.ContainsKey($dgTag) -and
@@ -304,7 +309,16 @@
         # Defender add-ons read 631.44 + 72.60 on a 673.44 stack. Savings-aware, and scoped to this
         # arm for the reason above: SECURITY_GAP books nothing and stays.
         $legacyReplacementBooked140 = Test-LegacyServiceReplacementBooked $priorResults
-        if ($userAddOns.Count -ge 2 -and -not $ownsCoveringSuite -and -not $priorResults.ContainsKey('SUITE_INVERSION') -and -not $legacyReplacementBooked140) {
+        # GUEST_REVIEW (2026-10-04, the guest review beside the legacy-protocol replacement): 125 books
+        # replacing this whole stack, the Defender add-ons included, and runs first; its increment arm
+        # stamps no FlaggedSkus, so nothing nets it here. The consolidation delta beside it counted
+        # the same euros again -- the 631.44 + 72.60 above, on a guest seat -- on every guest seat the
+        # v0.9.230 release sweep put this arm on (228 seats). On a guest on POP3, 130 now books nothing
+        # beside the guest review, which released this arm there. Savings-aware and scoped to this
+        # arm, like the term above.
+        $guestReviewBooked140 = $priorResults.ContainsKey('GUEST_REVIEW') -and
+            (@($priorResults['GUEST_REVIEW'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
+        if ($userAddOns.Count -ge 2 -and -not $ownsCoveringSuite -and -not $priorResults.ContainsKey('SUITE_INVERSION') -and -not $legacyReplacementBooked140 -and -not $guestReviewBooked140) {
             # Microsoft 365 E3 family only. The E3 "Microsoft Defender Suite" add-on
             # (IDENTITY_THREAT_PROTECTION) requires Microsoft 365 E3 as its base --
             # confirmed via Microsoft Learn (Defender XDR prerequisites; "Microsoft
