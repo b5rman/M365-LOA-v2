@@ -493,7 +493,7 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
 
 ### Unreleased
 
-- The Power BI, Visio and Defender add-on findings no longer count licences another assessment
+- The Power BI Premium Per User, Visio and Defender add-on findings no longer count licences another assessment
   already removes or replaces: on a licensed guest the Power BI Premium Per User findings and the
   Visio reclaim stand down beside a booked guest review (the account came to its licence cost
   instead of the guest review's route), the Defender add-on consolidation stands down beside a

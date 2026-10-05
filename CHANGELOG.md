@@ -8,11 +8,11 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
-- **The Power BI, Visio and Defender add-on findings no longer count licences another assessment
+- **The Power BI Premium Per User, Visio and Defender add-on findings no longer count licences another assessment
   already removes or replaces.** On a licensed guest, the guest review puts the licences forward for
   replacement by what the account still needs. The Power BI Premium Per User findings -- the
-  redundant Power BI Pro beside it, the cheaper Premium Per User add-on, the capacity review and the
-  activity-log findings -- and the Visio Plan 1 reclaim booked a further change to licences the guest
+  redundant Power BI Pro beside it, the cheaper Premium Per User add-on and the activity-log
+  findings -- and the Visio Plan 1 reclaim booked a further change to licences the guest
   review already replaces, so the account came to its licence cost instead of the guest review's
   route: 42.00 higher where the replacement keeps an Exchange Online (Plan 1) mailbox, up to 139.68
   where it also keeps Entra ID P1 and Defender for Office 365 P1. The Defender add-on consolidation
