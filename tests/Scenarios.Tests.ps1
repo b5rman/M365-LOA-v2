@@ -74602,7 +74602,8 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         foreach ($k in $script:ssmAllow) {
             if (-not $k.StartsWith('GUEST_REVIEW -> ')) { continue }
             # 2026-10-05: the one later card -- 135's remainder beside the guest review -- is allowed
-            # on 135's own netting sentence instead, pinned in the forward-only reclaim's policy It.
+            # on 135's own netting sentence instead. The forward-only reclaim's policy It pins that
+            # sentence and the ordering that makes it true: 135's definition runs after 125's.
             if ($k -eq 'GUEST_REVIEW -> FORWARDING_MAILBOX') { continue }
             $moneyTag = $k.Substring('GUEST_REVIEW -> '.Length)
             $pri = & $script:ssmDefPriorityOf $moneyTag
@@ -74690,6 +74691,11 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         $guest = New-SsmPairRec -Tag 'GUEST_REVIEW' -Priority 125 -Flagged $null
         (& $script:ssmIsAllowedPair $guest $netted $true) | Should -BeTrue  -Because '135 counts only what the guest review leaves, and says so'
         (& $script:ssmIsAllowedPair $guest $whole $true)  | Should -BeFalse -Because 'a whole-figure reclaim beside a booked guest review counts the replacement twice'
+        # That sentence nets the guest review only because 135 runs AFTER 125, and the guest pair's
+        # allowance reads the sentence alone. The R4 loop above exempts this key, so this is its
+        # ordering pin (cubic, PR #343): moved before 125, 135's remainder could not contain it.
+        [int](& $script:ssmDefPriorityOf 'FORWARDING_MAILBOX') | Should -BeGreaterThan ([int](& $script:ssmDefPriorityOf 'GUEST_REVIEW')) `
+            -Because '135 can net the guest review only when 125 has already run'
 
         # Structural: every FORWARDING_MAILBOX key is a producer that runs before 135.
         $fwdKeys = @($script:ssmAllow | Where-Object { $_.StartsWith('FORWARDING_MAILBOX -> ') })
