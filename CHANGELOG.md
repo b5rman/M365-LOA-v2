@@ -23,13 +23,13 @@ Pester test count the change was gated on. The current release is summarised in
   conversion: the Kiosk, E3 -> E1, E1 -> Business Basic, Business Premium -> Business Standard,
   Business Standard -> Business Basic, F3 -> F1, Entra ID P2 -> P1 and Apps for enterprise -> Apps for
   business downgrades, the E5 voice-edition swap, the bundle, Business Premium, Defender, Entra and
-  Intune Suite and Exchange-plus-apps consolidations, the Power BI, Visio, archive, Windows and Audio
-  Conferencing reclaims, the standalone Exchange reclaim and the never-activated right-size
-  suggestion. Beside an internal forward, or activity beyond the forward, the conversion books nothing
+  Intune Suite and Exchange-plus-apps consolidations, the Cloud PC, Power BI, Visio, archive, Windows,
+  Intune device and Audio Conferencing reclaims, the standalone Exchange reclaim and the
+  never-activated right-size suggestion. Beside an internal forward, or activity beyond the forward, the conversion books nothing
   and those findings stay live. No account's total moves.
-  Measured across 139,968 synthetic seats before release: 4,510 seats change, none book more or less,
+  Measured across 141,912 synthetic seats before release: 5,788 seats change, none book more or less,
   and the Savings Breakdown adds up past the licence on none of the accounts whose conversion books
-  (4,006 before). Gated on 8,817 tests across 58 files (0 failed, 2 skipped -- the opt-in Word refresh
+  (5,182 before). Gated on 8,831 tests across 58 files (0 failed, 2 skipped -- the opt-in Word refresh
   path (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
 
 - **The archive-storage warning says when its 50 GB reference applies, and a held archiving add-on

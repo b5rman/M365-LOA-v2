@@ -58,11 +58,15 @@ BeforeAll {
         if (-not $script:frGrid.Shapes.ContainsKey($Shape)) { throw "no grid shape '$Shape'" }
         $ctx = [UserContext]::new()
         $mac = $false
+        $tenantData = @{}
+        $tenantTokens = [System.Collections.Generic.List[string]]::new()
         foreach ($k in $script:frGrid.Base.Keys) { $ctx.$k = $script:frGrid.Base[$k] }
         foreach ($tn in @($script:frGrid.Shapes[$Shape])) {
             $bag = $script:frGrid.Traits[$tn]
             foreach ($k in $bag.Keys) {
                 if ($k -eq '_MacActivation') { $mac = [bool]$bag[$k]; continue }
+                if ($k -eq '_Tenant') { foreach ($tk in $bag[$k].Keys) { $tenantData[$tk] = $bag[$k][$tk] }; continue }
+                if ($k -eq '_TenantData') { foreach ($tok in @($bag[$k])) { $tenantTokens.Add([string]$tok) }; continue }
                 if ($k.StartsWith('_')) { throw "the harness does not model $k ($tn)" }
                 $ctx.$k = $bag[$k]
             }
@@ -89,6 +93,9 @@ BeforeAll {
             $tenant.AvailableData = @($tenant.AvailableData) + 'PstnData'
             foreach ($k in $script:frGrid.TenantWithPstn.Keys) { $tenant[$k] = Copy-FrValue -Value $script:frGrid.TenantWithPstn[$k] }
         }
+        # The shape's own tenant data (the worker's _Tenant / _TenantData ops), deep-copied for this seat.
+        foreach ($tk in $tenantData.Keys) { $tenant[$tk] = Copy-FrValue -Value $tenantData[$tk] }
+        foreach ($tok in $tenantTokens) { if (@($tenant.AvailableData) -notcontains $tok) { $tenant.AvailableData = @($tenant.AvailableData) + $tok } }
         return @{ Ctx = $ctx; Tenant = $tenant }
     }
     # Every scenario on the seat, and the row Build-UserRow books from what they return.
@@ -211,7 +218,10 @@ Describe '135 nets the cards booked before it -- the real Evaluate with hand-bui
 # The cards that run AFTER 135 and booked beside its conversion on master (c67e74e), one seat each, from a
 # census of every grid shape with an external low-mail forward added. Each now stands down beside a booked
 # FORWARDING_MAILBOX. Def is the scenario definition's own Tag, Tag the card's; Fig the figure the card books
-# when the conversion does not (an internal forward). 210's archive reclaim met the conversion only where
+# when the conversion does not (an internal forward). The Cloud PC, Power BI activity and Intune device
+# rows were found by the round-1 review, not by the census: the grid carried their data only on shapes
+# whose other activity already zeroes 135, so "every shape with a forward added" could not reach them;
+# a second census (the email-only forward with each grid trait added) did. 210's archive reclaim met the conversion only where
 # no Exchange report row let 120 claim the Plan 2 first, so its seat is the grid's email-only member with
 # the forward set on top. 250's Audio Conferencing card books nothing beside an internal forward either --
 # there 180's booked voice-edition swap stands it down -- so it has no internal-forward control.
@@ -231,6 +241,10 @@ BeforeDiscovery {
         @{ Def = 'EXO_KIOSK';            Tag = 'EXO_KIOSK';             Shape = 'exForwardEmailOnly';      Stack = @('EXCHANGESTANDARD'); Family = 'Enterprise'; Pstn = $false; Fig = 21.24 }
         @{ Def = 'ARCHIVE_WASTE';        Tag = 'REDUNDANT_ARCHIVE';     Shape = 'nonGuestEmailOnly';       Stack = @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE'); Family = 'Enterprise'; Pstn = $true; Fig = 31.20; Override = $fwdOnTop }
         @{ Def = 'WINDOWS_WASTE';        Tag = 'WINDOWS_WASTE';         Shape = 'exForwardMac';            Stack = @('STANDARDPACK', 'WIN10_PRO_ENT_SUB'); Family = 'Enterprise'; Pstn = $false; Fig = 83.16 }
+        @{ Def = 'CLOUD_PC';             Tag = 'CPC_DORMANT';           Shape = 'exForwardCpcIdle';        Stack = @('SPE_E3', 'CPC_E_2C_8GB_128GB'); Family = 'Enterprise'; Pstn = $false; Fig = 452.40 }
+        @{ Def = 'PBI_SHELFWARE';        Tag = 'PBI_SHELFWARE';         Shape = 'exForwardPbiNoEvents';    Stack = @('SPE_E3', 'POWER_BI_PRO'); Family = 'Enterprise'; Pstn = $false; Fig = 145.20 }
+        @{ Def = 'PBI_PPU_SHELFWARE';    Tag = 'PBI_PPU_SHELFWARE';     Shape = 'exForwardPbiNoEvents';    Stack = @('SPE_E3', 'PBI_PREMIUM_PER_USER'); Family = 'Enterprise'; Pstn = $false; Fig = 249.60 }
+        @{ Def = 'INTUNE_DEVICE_STALE';  Tag = 'INTUNE_DEVICE_STALE';   Shape = 'exForwardStaleDevice';    Stack = @('SPE_E3', 'INTUNE_A_D'); Family = 'Enterprise'; Pstn = $false; Fig = 21.84 }
         @{ Def = 'VISIO_SEEDED';         Tag = 'VISIO_SEEDED';          Shape = 'exForwardMobile';         Stack = @('O365_BUSINESS_PREMIUM', 'VISIOONLINE_PLAN1'); Family = 'Enterprise'; Pstn = $false; Fig = 51.60 }
         @{ Def = 'ENTRA_SUITE_OVERLAP';  Tag = 'INTUNE_SUITE_OVERLAP';  Shape = 'exForwardArchiveWarning'; Stack = @('SPE_E5', 'INTUNE_SUITE'); Family = 'Enterprise'; Pstn = $false; Fig = 104.40 }
         @{ Def = 'AUDIO_CONF_SHELFWARE'; Tag = 'AUDIO_CONF_SHELFWARE';  Shape = 'exForwardArchiveWarning'; Stack = @('SPE_E5'); Family = 'Enterprise'; Pstn = $true; Fig = 0; NoInternalControl = $true }
@@ -274,6 +288,18 @@ Describe 'The cards that run after 135 stand down beside its booked conversion -
         $booked = @{ 'FORWARDING_MAILBOX' = @(New-FrPrior -Tag 'FORWARDING_MAILBOX' -Savings 1.00) }
         $recs = Invoke-FrDef -Def $def -Seat $s -Prior $booked
         @($recs | Where-Object { $_.Tag -eq $Tag -and $_.Savings -gt 0 }).Count | Should -Be 0
+    }
+
+    It '279''s standalone-apps review stands down too, beside the conversion that takes the Apps licence away (<Family>)' -ForEach @(
+        @{ Family = 'Enterprise' }
+        @{ Family = 'Business' }
+    ) {
+        $r = Invoke-FrSeat -Shape 'exForwardMobile' -Skus @('EXCHANGESTANDARD', 'O365_BUSINESS') -Family $Family
+        @(Get-FrRecs $r.Recs 'FORWARDING_MAILBOX')[0].Savings | Should -BeGreaterThan 0
+        @(Get-FrRecs $r.Recs 'STANDALONE_APPS').Count | Should -Be 0
+        @(Get-FrRecs $r.Recs 'BUNDLE_OPPORTUNITY' | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0 -Because '278 stands down beside the booked conversion as well'
+        $control = Invoke-FrSeat -Shape 'exForwardMobile' -Skus @('EXCHANGESTANDARD', 'O365_BUSINESS') -Family $Family -Override @{ ForwardingIsExternal = $false; ForwardingTarget = 'colleague@contoso.com' }
+        @(Get-FrRecs $control.Recs 'STANDALONE_APPS').Count + @(Get-FrRecs $control.Recs 'BUNDLE_OPPORTUNITY').Count | Should -BeGreaterThan 0 -Because 'beside an internal forward the conversion is off the table, and the apps card or the consolidation it defers to stays'
     }
 
     It '271''s right-size closing stands down too, beside the conversion that takes the licence away (<Shape>)' -ForEach @(

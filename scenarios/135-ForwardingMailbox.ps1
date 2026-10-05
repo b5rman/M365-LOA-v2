@@ -53,6 +53,11 @@
         }
         # The netting sentence, shared by the legacy fork below and the plain conversion arms. The
         # increment is the whole figure less what the earlier cards book, never below 0.
+        # "...is counted here" holds because OutputWriter SUMS the Tier<=2 cards and this card is Tier 2.
+        # Beside a Tier-1 card that books LESS than the whole licence (030/040/125's retained-add-on arms)
+        # OutputWriter's Tier-1 replace would keep that card's figure alone and drop this increment from
+        # the row. Not reached on the seat sweep (2026-10-05, review round 1): every Tier-1 card beside a
+        # booked conversion there books the whole licence, which nets this card to 0.
         $netTail135 = {
             param([decimal]$Figure, [decimal]$PriorBooked, [decimal]$Increment, [string]$PriorWho)
             $eur135 = [char]0x20AC

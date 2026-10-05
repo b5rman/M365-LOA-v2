@@ -22,11 +22,12 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 139,968 seats
-# (216 shapes x 162 stacks x 2 families x 2 PstnData states) -- 2026-10-05 (the downgrades
-# beside the forward-only reclaim) added mailboxes that forward all their mail externally: four
-# members (email-only, with a measured archive, dormant, with a Mac activation) and two guests (one
-# with a large mailbox; six shapes); 2026-10-04 (the guest review
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 141,912 seats
+# (219 shapes x 162 stacks x 2 families x 2 PstnData states) -- 2026-10-05 (the downgrades
+# beside the forward-only reclaim) added mailboxes that forward all their mail externally: seven
+# members (email-only, with a measured archive, dormant, with a Mac activation, an idle Cloud PC,
+# a Power BI licence with no events, a stale device) and two guests (one with a large mailbox;
+# nine shapes); 2026-10-04 (the guest review
 # beside the legacy-protocol replacement) added the licensed guest on POP3 only: plain, with an
 # external forward, on litigation hold, with an archive and using Office on the web (five shapes);
 # 2026-10-04 named the web app on
@@ -446,6 +447,12 @@
         exForwardArchiveWarning = @('exchangeRows','emailOnly','archiveWarningNative','b2bFwd')
         exForwardDormant = @('exchangeRows','b2bFwd','dormant')
         exForwardMac = @('exchangeRows','emailOnly','mac','b2bFwd')
+        # Round 1 of the review: the idle Cloud PC, the Power BI licence with no events on a complete log and
+        # the stale managed device, each on the email-only forward -- the grid carried them only on shapes
+        # whose other activity zeroes 135, so the 150 / 176 / 178 / 226 cards met the conversion nowhere.
+        exForwardCpcIdle = @('exchangeRows','emailOnly','b2bFwd','cpcIdle')
+        exForwardPbiNoEvents = @('exchangeRows','emailOnly','b2bFwd','pbiNoEvents')
+        exForwardStaleDevice = @('exchangeRows','emailOnly','b2bFwd','staleDevice')
         gMbxFwd = @('guest','exchangeRows','b2bFwd')
         gMbxBigFwd = @('guest','exchangeRows','bigMbx','b2bFwd')
         exMeasuredWeb = @('exchangeRows','webOnly')

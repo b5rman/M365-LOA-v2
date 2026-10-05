@@ -497,8 +497,8 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
   only what the earlier findings leave of the licence (nothing, as a review, beside a dormancy removal),
   and the downgrades and reclaims that would change the same licences stand down beside a booked
   conversion (the first known limit of v0.9.230). No account's total moves, and the Savings Breakdown
-  no longer adds up past the licence. Measured across 139,968 synthetic seats: 4,510 change, none book
-  more or less. Gated on 8,817 tests across 58 files (0 failed, 2 skipped).
+  no longer adds up past the licence. Measured across 141,912 synthetic seats: 5,788 change, none book
+  more or less. Gated on 8,831 tests across 58 files (0 failed, 2 skipped).
 
 - The archive-storage warning says its 50 GB reference applies once other assessments' licence
   changes are made, where the licences assigned today still give the expanded archive. On a

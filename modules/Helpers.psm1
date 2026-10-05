@@ -6584,11 +6584,11 @@ function Test-ForwardingReclaimBooked {
         the account's WHOLE licence stack, and books that stack less whatever the earlier cards on
         the row already book (the increment model, 2026-10-05). A later card that books its own
         change to a licence inside that stack -- a Kiosk, E1, Business Standard or Entra ID P1 step,
-        an arbitrage, a Power BI, Visio or suite-overlap reclaim -- books euros the conversion
+        an arbitrage, a Cloud PC, Power BI, Visio, device or suite-overlap reclaim -- books euros the conversion
         already counts, and its advice is moot once the mailbox is converted. The Kiosk step beside
         it was the first known limit of the v0.9.230 release. Measured on master c67e74e (2026-10-05)
-        over the seat sweep's 139,968 seats: 1,164 later cards booked beside a booked conversion, on
-        1,076 seats; every such row was capped at its licence cost while its Savings Breakdown
+        over the seat sweep's 141,912 seats: 2,104 later cards booked beside a booked conversion, on
+        1,932 seats; every such row was capped at its licence cost while its Savings Breakdown
         summed past it.
 
         SAVINGS-AWARE, the class-(a) rule: a FORWARDING_MAILBOX card that books nothing (an internal

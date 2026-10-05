@@ -79,6 +79,10 @@
         # with no events on a complete log beside M365 E3 read 683.64 + 249.60 on a 725.64 stack.
         # Savings-aware.
         if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
+        # FORWARDING_MAILBOX (2026-10-05, the downgrades beside the forward-only reclaim; Fable round 1):
+        # 135's Mail Contact conversion frees this whole stack, the PPU included -- the same seat with a
+        # forward in 130's place read 725.64 + 249.60 on a 725.64 stack. Savings-aware.
+        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
         # Non-human accounts: 026-NonHumanAddon owns a user-interactive add-on on a shared /
         # room / equipment / phone-resource account, and its whole-cost reclaim is the right
         # answer there. An activity verdict is meaningless for an identity nobody signs into.
