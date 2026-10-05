@@ -112,6 +112,10 @@
         # books euros that replacement already counts -- an E3 + Entra ID P1 POP3 account read
         # 365.88 + 226.56, capped at its 407.88 cost. Savings-aware.
         if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
+        # FORWARDING_MAILBOX (2026-10-05, the downgrades beside the forward-only reclaim): 135's Mail
+        # Contact conversion frees this whole stack, so the E3 -> E1 delta beside it books euros the
+        # conversion already counts. Savings-aware.
+        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
 
         # BF-156 -- the frontline defer, lifted out of the presence chain above. It carried
         # both of the defects this batch exists for.

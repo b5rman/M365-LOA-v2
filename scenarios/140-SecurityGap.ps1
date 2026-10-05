@@ -318,7 +318,12 @@
         # arm, like the term above.
         $guestReviewBooked140 = $priorResults.ContainsKey('GUEST_REVIEW') -and
             (@($priorResults['GUEST_REVIEW'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
-        if ($userAddOns.Count -ge 2 -and -not $ownsCoveringSuite -and -not $priorResults.ContainsKey('SUITE_INVERSION') -and -not $legacyReplacementBooked140 -and -not $guestReviewBooked140) {
+        # FORWARDING_MAILBOX (2026-10-05, the downgrades beside the forward-only reclaim): 135's Mail
+        # Contact conversion frees this whole stack, the Defender add-ons included, and runs first, so
+        # the consolidation delta beside it counted the same euros again. Savings-aware and scoped to
+        # this arm, like the two terms above.
+        $forwardingReclaimBooked140 = Test-ForwardingReclaimBooked $priorResults
+        if ($userAddOns.Count -ge 2 -and -not $ownsCoveringSuite -and -not $priorResults.ContainsKey('SUITE_INVERSION') -and -not $legacyReplacementBooked140 -and -not $guestReviewBooked140 -and -not $forwardingReclaimBooked140) {
             # Microsoft 365 E3 family only. The E3 "Microsoft Defender Suite" add-on
             # (IDENTITY_THREAT_PROTECTION) requires Microsoft 365 E3 as its base --
             # confirmed via Microsoft Learn (Defender XDR prerequisites; "Microsoft

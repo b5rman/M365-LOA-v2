@@ -55,6 +55,12 @@
             $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH') -or $priorResults.ContainsKey('DISABLED_ACCOUNT') -or
             $priorResults.ContainsKey('FRONTLINE') -or $priorResults.ContainsKey('FRONTLINE_RESCUE') -or
             $priorResults.ContainsKey('FRONTLINE_BLOCKED')) { return $null }
+        # FORWARDING_MAILBOX (2026-10-05, the downgrades beside the forward-only reclaim): 135's booked
+        # Mail Contact conversion takes this licence away, so right-size candidates beside it are moot.
+        # The E3 -> E1 and Business Standard cards now stand down beside it, so without this line the
+        # closing below reverted to its generic E1 / Business Basic list beside the conversion on those
+        # seats. Savings-aware (Helpers' Test-ForwardingReclaimBooked).
+        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
 
         # Check how long ago the license was assigned (if available from LastLicenseChange).
         # BF-032: this used to fail OPEN in two places -- an EMPTY LastLicenseChange skipped the

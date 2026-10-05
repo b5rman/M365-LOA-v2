@@ -126,6 +126,11 @@
         # findings below would book euros that replacement already counts. A whole-scenario
         # return, unlike the base-card-only gates further down. Savings-aware.
         if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
+        # FORWARDING_MAILBOX (2026-10-05, the downgrades beside the forward-only reclaim): 135's Mail
+        # Contact conversion frees this whole stack, Business Premium and its add-ons included, so the
+        # downgrade and the add-on findings below would book euros the conversion already counts. A
+        # whole-scenario return, like the term above. Savings-aware.
+        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
 
         # HOLD AND ARCHIVE (2026-10-02, the opposite-Exchange-routes follow-up). Business
         # Premium includes Exchange Online Archiving and Business Standard does not: Microsoft's

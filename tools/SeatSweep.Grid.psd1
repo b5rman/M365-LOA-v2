@@ -22,8 +22,11 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 136,080 seats
-# (210 shapes x 162 stacks x 2 families x 2 PstnData states) -- 2026-10-04 (the guest review
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 139,968 seats
+# (216 shapes x 162 stacks x 2 families x 2 PstnData states) -- 2026-10-05 (the downgrades
+# beside the forward-only reclaim) added mailboxes that forward all their mail externally: four
+# members (email-only, with a measured archive, dormant, with a Mac activation) and two guests (one
+# with a large mailbox; six shapes); 2026-10-04 (the guest review
 # beside the legacy-protocol replacement) added the licensed guest on POP3 only: plain, with an
 # external forward, on litigation hold, with an archive and using Office on the web (five shapes);
 # 2026-10-04 named the web app on
@@ -429,6 +432,22 @@
         exForwardWebOutlook = @('exchangeRows','webOnly','webOutlookOnly','b2bFwd')
         exForwardCpcHours = @('exchangeRows','emailOnly','b2bFwd','cpcHours')
         exForwardMobile = @('exchangeRows','mobileOnly','b2bFwd')
+        # 2026-10-05 (the downgrades beside the forward-only reclaim): 135 nets every card booked before
+        # it and the cards after it stand down beside a booked one. A census of every shape here with an
+        # external low-mail forward added showed the later cards that booked beside it; these reach them
+        # all. The email-only member forward (the Kiosk, E1, Business Standard, Entra ID P1, arbitrage,
+        # bundle, E5 voice, Defender, Intune and archive cards), the same with a measured archive (the
+        # bundle opportunity), the dormant forward with no mail (135's dormant branch beside the
+        # dormancy removal it now nets to 0), the email-only forward with a Mac activation (the Windows
+        # reclaim 185's stand-down releases), and two guest mailboxes that forward with no measured mail
+        # (the standalone Exchange and F3 -> F1 cards, and 135 beside 125's guest review without a
+        # legacy protocol).
+        exForwardEmailOnly = @('exchangeRows','emailOnly','b2bFwd')
+        exForwardArchiveWarning = @('exchangeRows','emailOnly','archiveWarningNative','b2bFwd')
+        exForwardDormant = @('exchangeRows','b2bFwd','dormant')
+        exForwardMac = @('exchangeRows','emailOnly','mac','b2bFwd')
+        gMbxFwd = @('guest','exchangeRows','b2bFwd')
+        gMbxBigFwd = @('guest','exchangeRows','bigMbx','b2bFwd')
         exMeasuredWeb = @('exchangeRows','webOnly')
         exMeasuredQuiet = @('exchangeRows','otherActivity')
         exMeasuredArchiveQuiet = @('exchangeRows','otherActivity','archive')
@@ -995,6 +1014,10 @@
         # 2026-10-02: 130-LegacyServiceAccount's whole-stack replacement, for the same reason --
         # its figure is the whole stack less one Exchange Online plan -- in the round that made
         # the later right-sizers stand down beside a booked one.
-        'LEGACY_SERVICE'
+        'LEGACY_SERVICE',
+        # 2026-10-05: 135-ForwardingMailbox's Mail Contact conversion, which frees the whole
+        # licence, in the round that made it net the cards booked before it and the cards after
+        # it stand down beside a booked one.
+        'FORWARDING_MAILBOX'
     )
 }

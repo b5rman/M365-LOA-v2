@@ -198,6 +198,11 @@
         # Above the E3/E5 split for the same reason as the term above. Savings-aware: a 130 card
         # that books nothing keeps the stack, and there the consolidation is a live alternative.
         if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
+        # FORWARDING_MAILBOX (2026-10-05, the downgrades beside the forward-only reclaim): 135's Mail
+        # Contact conversion frees this whole stack, every member of either trio included, so a
+        # consolidation beside it books euros the conversion already counts; 215 carries the same
+        # predicate, since this card standing down releases its Windows licence. Savings-aware.
+        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
         # Skip if already has unified M365 suite or suite inversion already fired.
         # BF-115: MICROSOFT365_E5 -- the modern Microsoft 365 E5 partnumber -- was missing
         # while its E3 sibling MICROSOFT365_E3 was already listed, so an M365 E5 holder who

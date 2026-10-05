@@ -34,6 +34,10 @@
         # its comparison-only fork, now stands down beside a booked LEGACY_SERVICE too, which on
         # its own released two of these cards on the probe. Savings-aware.
         if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
+        # FORWARDING_MAILBOX (2026-10-05, the downgrades beside the forward-only reclaim): 135's Mail
+        # Contact conversion frees this whole stack, so a consolidation beside it books euros the
+        # conversion already counts; 145 carries the same predicate. Savings-aware.
+        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
         # GUEST_REVIEW (2026-10-04, the guest review beside the legacy-protocol replacement): 125 books
         # replacing this whole stack and runs first, and its increment arm stamps no FlaggedSkus, so
         # nothing nets it here. A consolidation beside it counted the same euros again -- the very

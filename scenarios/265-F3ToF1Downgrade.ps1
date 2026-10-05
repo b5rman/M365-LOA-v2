@@ -50,6 +50,10 @@
         # and there the F3 -> F1 downgrade remains a real option.
         if ($priorResults.ContainsKey('GUEST_REVIEW') -and
             (@($priorResults['GUEST_REVIEW'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
+        # FORWARDING_MAILBOX (2026-10-05, the downgrades beside the forward-only reclaim): 135's Mail
+        # Contact conversion frees the whole F3 licence and runs before this card, so the F3 -> F1 delta
+        # beside it books euros the conversion already counts. Savings-aware.
+        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
 
         # Defer to 235-OneDriveKioskWaste (Priority 235, runs before this scenario at
         # Priority 265) -- OD_KIOSK_WASTE means OneDrive storage is >=1.5 GB of the 2 GB

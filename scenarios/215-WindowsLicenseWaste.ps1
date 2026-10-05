@@ -142,6 +142,10 @@
         # legacy shape does. A Mac activation would not: it is desktop Office use, which stands
         # 130 itself down. Savings-aware.
         if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
+        # FORWARDING_MAILBOX (2026-10-05, the downgrades beside the forward-only reclaim): 135's Mail
+        # Contact conversion frees this whole stack, the Windows licence included, and 185 now stands
+        # down beside a booked one, which releases this card on a trio (the PR #255 rule). Savings-aware.
+        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
 
         # (185-BundleConsolidation's BUNDLE claim is deferred to further down, once this
         # scenario has resolved WHICH Windows licence it is talking about -- see BF-143 at

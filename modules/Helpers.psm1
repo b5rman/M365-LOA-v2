@@ -6574,6 +6574,39 @@ function Test-LegacyServiceReplacementBooked {
     return (@($priorResults['LEGACY_SERVICE'] | Where-Object { $_ -and $_.Savings -gt 0 }).Count -gt 0)
 }
 
+function Test-ForwardingReclaimBooked {
+    <#
+    .SYNOPSIS
+        True when 135-ForwardingMailbox has BOOKED its Mail Contact conversion for this seat (a
+        FORWARDING_MAILBOX card with Savings -gt 0), so a later card must stand down.
+    .DESCRIPTION
+        135 puts a forward-only mailbox forward for conversion to a free Mail Contact, which frees
+        the account's WHOLE licence stack, and books that stack less whatever the earlier cards on
+        the row already book (the increment model, 2026-10-05). A later card that books its own
+        change to a licence inside that stack -- a Kiosk, E1, Business Standard or Entra ID P1 step,
+        an arbitrage, a Power BI, Visio or suite-overlap reclaim -- books euros the conversion
+        already counts, and its advice is moot once the mailbox is converted. The Kiosk step beside
+        it was the first known limit of the v0.9.230 release. Measured on master c67e74e (2026-10-05)
+        over the seat sweep's 139,968 seats: 1,164 later cards booked beside a booked conversion, on
+        1,076 seats; every such row was capped at its licence cost while its Savings Breakdown
+        summed past it.
+
+        SAVINGS-AWARE, the class-(a) rule: a FORWARDING_MAILBOX card that books nothing (an internal
+        forward, measured activity beyond the forward, or earlier cards that already count the whole
+        licence) keeps the conversion off the table or already counted, so a later card is a live
+        alternative there, not a double count. 256-ExoOnlyDowngrade keeps its older presence-based
+        defer on the tag (its standalone-Exchange swap is the conversion's opposite route).
+
+        The same-seat matrix guard in tests/Scenarios.Tests.ps1 classifies FORWARDING_MAILBOX as a
+        removal claim, so a future card that books beside it fails that guard rather than relying
+        on its author remembering this check. A null entry, or a prior with no Savings value, reads
+        as not booked, as in Test-LegacyServiceReplacementBooked.
+    #>
+    param($priorResults)
+    if ($null -eq $priorResults -or -not $priorResults.ContainsKey('FORWARDING_MAILBOX')) { return $false }
+    return (@($priorResults['FORWARDING_MAILBOX'] | Where-Object { $_ -and $_.Savings -gt 0 }).Count -gt 0)
+}
+
 function Test-FullCostRemovalClaimed {
     <#
     .SYNOPSIS
@@ -7183,6 +7216,7 @@ Export-ModuleMember -Function @(
     'Get-DesktopActivationCount',
     'Test-SharedMbxConversionClaimed',
     'Test-LegacyServiceReplacementBooked',
+    'Test-ForwardingReclaimBooked',
     'Test-FullCostRemovalClaimed',
     'Test-AnyFullRemovalClaimed',
     'Test-ExoDataVerified',
