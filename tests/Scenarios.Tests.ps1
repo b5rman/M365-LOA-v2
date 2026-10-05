@@ -73911,6 +73911,26 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                     $ctx.ForwardingTarget = 'ext@partner.example'; $ctx.ForwardingIsExternal = $true
                     $ctx.DeliverAndForward = $false; $ctx.EmailIntensity = 'Low'
                 }
+                # 2026-10-04 (the guest review beside the legacy-protocol replacement): the licensed GUEST
+                # whose only mail client is POP3 -- 'legacyPop' with the guest fields -- on 130's Plan 1
+                # route, and its litigation-hold twin on the Plan 2 reroute. 125-GuestReview books
+                # replacing the whole stack with the Exchange plan the mailbox needs, which is the move 130
+                # proposes; before 130 stood down beside a booked guest review both booked, so on a tree
+                # without that stand-down these two shapes put GUEST_REVIEW -> LEGACY_SERVICE (and its
+                # mirror) on the offender list. No allow-list entry: the pair is closed, not excused.
+                'guestLegacyPop' {
+                    $ctx.IsGuest = $true; $ctx.UserType = 'Guest'; $ctx.IsGuestWithLicense = $true
+                    $ctx.HasTeamsEntitlement = $false
+                    $ctx.EmailSend = 50; $ctx.EmailReceive = 100; $ctx.EmailTotal = 150; $ctx.HasAnyActivity = $true
+                    $ctx.EmailApp = [PSCustomObject]@{ 'POP3 App' = 'True' }; $ctx.EmailClientsStr = 'POP3'
+                }
+                'guestLegacyPopHold' {
+                    $ctx.IsGuest = $true; $ctx.UserType = 'Guest'; $ctx.IsGuestWithLicense = $true
+                    $ctx.HasTeamsEntitlement = $false
+                    $ctx.EmailSend = 50; $ctx.EmailReceive = 100; $ctx.EmailTotal = 150; $ctx.HasAnyActivity = $true
+                    $ctx.EmailApp = [PSCustomObject]@{ 'POP3 App' = 'True' }; $ctx.EmailClientsStr = 'POP3'
+                    $ctx.IsLitigationHold = $true
+                }
             }
             return $ctx
         }
@@ -74031,8 +74051,10 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             'guestMbxB2bActive', 'guestMbxB2bFwd', 'guestMbxB2bNoRow', 'guestMbxB2bHold',
             # 2026-09-07 round 3: the invitation crossed with the mailbox facts.
             'guestMbxB2bArchive', 'guestMbxB2bAutoExp', 'guestMbxB2bSizeUnmeasured', 'guestMbxB2bBig',
-            # 2026-10-02: the legacy-protocol mailbox -- see the shape arms; 2026-10-04 its forward.
-            'legacyPop', 'legacyPopHold', 'legacyPopMobileOnly', 'legacyPopFwd')
+            # 2026-10-02: the legacy-protocol mailbox -- see the shape arms; 2026-10-04 its forward,
+            # and the licensed guest on POP3 beside 125's guest review.
+            'legacyPop', 'legacyPopHold', 'legacyPopMobileOnly', 'legacyPopFwd',
+            'guestLegacyPop', 'guestLegacyPopHold')
         $recTotal = 0
         $offenders = [System.Collections.Generic.List[string]]::new()
         $grWholeCostBad = [System.Collections.Generic.List[string]]::new()
@@ -74055,7 +74077,8 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                           'guestMbxB2b', 'guestMbxCaB2b',
                           'guestMbxB2bActive', 'guestMbxB2bFwd', 'guestMbxB2bNoRow', 'guestMbxB2bHold',
                           'guestMbxB2bArchive', 'guestMbxB2bAutoExp', 'guestMbxB2bSizeUnmeasured', 'guestMbxB2bBig',
-                          'legacyPop', 'legacyPopHold', 'legacyPopMobileOnly', 'legacyPopFwd')) { $newShapeBooked[$ns] = 0 }
+                          'legacyPop', 'legacyPopHold', 'legacyPopMobileOnly', 'legacyPopFwd',
+                          'guestLegacyPop', 'guestLegacyPopHold')) { $newShapeBooked[$ns] = 0 }
         # And the same, per STACK, for the a-la-carte trio this round admitted: a stack that
         # books nothing anywhere would extend the sweep's reach by nothing, and the BUNDLE
         # entry in $ssmKnownDowngradeTags below would then be dead classification. The BUNDLE
