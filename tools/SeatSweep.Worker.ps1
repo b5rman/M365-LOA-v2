@@ -175,8 +175,9 @@ function Get-SweepSeatDisabledPlans {
     param([hashtable]$Seat)
     if ($treeHasPlanHelpers) {
         # The partnumber IS the skuId here, and the catalogue rows are the tree's own; the tree's
-        # helper decides which tokens enter (since 2026-10-02: the archive token only while no held
-        # licence still provides it, every other token whenever its plan is off).
+        # helper decides which tokens enter (since 2026-10-02: an explicitly aliased token -- the
+        # archive, and Power BI Pro since 2026-10-06 -- only while no held licence still provides
+        # it, every other token whenever its plan is off).
         $set = & $skuInventoryModule { param($Assigned, $Plans, $Map, $Parts, $Suites) Get-LoaUserDisabledPlanSet -AssignedLicenses $Assigned -SkuIdToServicePlans $Plans -PlanNameToStringId $Map -SkuIdToPartNumber $Parts -SuiteIncludes $Suites } $Seat.Assigned $Seat.Plans $planNameToStringId $Seat.Parts $skuData.SuiteIncludes
     } else {
         $set = Get-SweepLegacyDisabledPlanSet -AssignedLicenses $Seat.Assigned -SkuIdToServicePlans $Seat.Plans -PlanNameToStringId $planNameToStringId

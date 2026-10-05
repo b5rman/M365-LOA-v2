@@ -32,9 +32,13 @@
         if ($priorResults.ContainsKey('SHARED_MAILBOX') -and
             (@($priorResults['SHARED_MAILBOX'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
         # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up; round 2, Fable): 130
-        # books this whole stack, the standalone Pro included, against one Exchange plan. With the
-        # E5's Power BI plan on, 070's duplicate claims the Pro first and 130 nets it; with that plan
-        # switched off and Power BI events on a complete log (so 095 claims nothing), nothing does --
+        # books this whole stack, the standalone Pro included, against one Exchange plan, and nets
+        # the duplicate card 070 books on the Pro first -- at High while the E5 provides Power BI Pro
+        # live, and since 2026-10-06 on 070's held path, at Review, when the E5's own Power BI Pro
+        # plan is switched off (SkuInventory's per-licence map; BI_AZURE_P2 maps to POWER_BI_PRO by
+        # an explicit entry). Nothing claims the Pro before 130 only where 070 matches nothing: read
+        # through the flat set alone with the POWER_BI_PRO token in it (the plan switched off on the
+        # E5 and the standalone alike) and Power BI events on a complete log (so 095 claims nothing),
         # it read 835.68 + 145.20 on an 877.68 stack. Savings-aware.
         if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
         if ($ctx.SkuList.Count -lt 2) { return $null }
@@ -77,9 +81,12 @@
         # flat set has no per-SKU attribution, so a hit means "off SOMEWHERE on the account"
         # -- enough to demote the claim, never enough to zero the figure. Same-figure rule
         # (Batch 2): Savings unchanged, only Confidence and the claim move. The Graph plan
-        # NAME for Power BI Pro is BI_AZURE_P2 (Helpers.psm1:2475) while the suiteIncludes
-        # token is POWER_BI_PRO -- the SkuInventory normalization cannot bridge those two
-        # spellings, so the set holds the raw plan name; both are checked here.
+        # NAME for Power BI Pro is BI_AZURE_P2 while the suiteIncludes token is POWER_BI_PRO.
+        # Since 2026-10-06 SkuInventory's explicit plan entry bridges the two, but the flat set
+        # carries the plan name whenever the plan is switched off and the token only while no
+        # other held licence provides Power BI Pro live -- beside a live standalone, the plan
+        # name alone -- and an inventory built before that entry carries the plan name only.
+        # Both are checked here.
         $pbiPlanOff = $false
         if ($tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap -and $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) {
             $pbiDisabled = $tenant.UserDisabledPlansMap[$ctx.UPN]
