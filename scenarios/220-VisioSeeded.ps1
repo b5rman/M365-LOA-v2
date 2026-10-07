@@ -25,6 +25,25 @@
         # Contact conversion frees this whole stack, Visio included, so a Visio reclaim beside it
         # books euros the conversion already counts. Savings-aware.
         if (Test-ForwardingReclaimBooked $priorResults) { return $null }
+        # GUEST_REVIEW (2026-10-05, the stand-downs beside a booked guest review): 125's guest review
+        # books replacing this whole stack, Visio included, and runs first; its increment arm stamps
+        # no FlaggedSkus, so nothing nets it here. A Visio reclaim beside it counted the same euros
+        # again -- Visio Plan 1 beside Business Standard on an active licensed guest read 162.48 +
+        # 51.60 on a 204.48 stack (52 sweep seats). Savings-aware: beside a guest review that books
+        # nothing (an unpriced or dearer replacement, or licences another card already claims) the
+        # card stays live.
+        if ($priorResults.ContainsKey('GUEST_REVIEW') -and
+            (@($priorResults['GUEST_REVIEW'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
+        # SHARED_MAILBOX and SHARED_MBX_CANDIDATE (2026-10-05, found by the same-seat guard on this
+        # round's Visio stack): 020's shared-mailbox removal and 030/040's conversion to a shared
+        # mailbox each take this whole stack away, Visio included, and neither is in the list above
+        # (030 and 040 emit the conversion INSTEAD of their dormancy tags). Beside 020's Tier-2 arm,
+        # which keeps a Defender for Office 365 P1 add-on, the reclaim counted the same euros again:
+        # 183.72 + 51.60 on a 204.48 stack. Savings-aware: the 240 idiom for the first, Helpers'
+        # default reading for the second (a hedged or blocked conversion claims nothing).
+        if ($priorResults.ContainsKey('SHARED_MAILBOX') -and
+            (@($priorResults['SHARED_MAILBOX'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
+        if (Test-SharedMbxConversionClaimed $priorResults) { return $null }
 
         $hasVisioPlan1 = @($ctx.SkuList | Where-Object { $_ -eq "VISIOONLINE_PLAN1" }).Count -gt 0
         if (-not $hasVisioPlan1) { return $null }

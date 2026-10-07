@@ -8,6 +8,27 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
+- **The Power BI Premium Per User, Visio and Defender add-on findings no longer count licences another assessment
+  already removes or replaces.** On a licensed guest, the guest review puts the licences forward for
+  replacement by what the account still needs. The Power BI Premium Per User findings -- the
+  redundant Power BI Pro beside it, the cheaper Premium Per User add-on and the Premium Per User
+  activity-log review -- and the Visio Plan 1 reclaim booked a further change to licences the guest
+  review already replaces, so the account came to its licence cost instead of the guest review's
+  route: 42.00 higher where the replacement keeps an Exchange Online (Plan 1) mailbox, up to 139.68
+  where it also keeps Entra ID P1 and Defender for Office 365 P1. The Defender add-on consolidation
+  stayed beside a dormant-account, never-signed-in or no-activity removal of the whole licence: the
+  account's total was right, but the Savings Breakdown added the two past the licence cost and the
+  two findings advised incompatible changes. The same check found the three findings beside a
+  shared mailbox's licence removal, the Visio reclaim beside a conversion to a shared mailbox, and
+  the Defender consolidation counting add-ons that the premium-suite assessment of a retained shared
+  mailbox already counts. Each finding now stands down beside these when they book a saving, and
+  stays where they book nothing; the Defender consolidation stays beside the no-activity finding's
+  cheaper-plan suggestion, which keeps the add-ons and leaves them out of its own figure. Measured
+  across 141,912 synthetic seats before release: 196 seats change, 144 book less (-9,218.88) and
+  none book more, and the Savings Breakdown adds up past the licence on 168 fewer accounts. Gated on
+  8,890 tests across 60 files (0 failed, 2 skipped -- the opt-in Word refresh path
+  (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
+
 - **A standalone Power BI Pro beside a Microsoft 365 E5 whose own Power BI Pro is switched off is no
   longer put forward for removal as a confirmed duplicate.** Microsoft 365 E5 and Office 365 E5
   include Power BI Pro as a service plan, which an administrator can switch off for an account. The

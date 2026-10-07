@@ -493,6 +493,15 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
 
 ### Unreleased
 
+- The Power BI Premium Per User, Visio and Defender add-on findings no longer count licences another assessment
+  already removes or replaces: on a licensed guest the Power BI Premium Per User findings and the
+  Visio reclaim stand down beside a booked guest review (the account came to its licence cost
+  instead of the guest review's route), the Defender add-on consolidation stands down beside a
+  dormant-account, never-signed-in or no-activity removal (its Savings Breakdown added past the
+  licence), and all three stand down beside a shared mailbox's licence removal, conversion or
+  premium-suite downgrade. Measured across 141,912 synthetic seats: 144 book less (-9,218.88), none
+  more. Gated on 8,890 tests across 60 files (0 failed, 2 skipped).
+
 - A standalone Power BI Pro beside a Microsoft 365 E5 whose own Power BI Pro is switched off is put
   forward for review, with the instruction to switch the suite's plan back on first, instead of as a
   confirmed duplicate at High: the assessment now recognises that switched-off plan, and counts it

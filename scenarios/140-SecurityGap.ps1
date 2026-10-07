@@ -244,9 +244,15 @@
         # arbitrage stack booked the same euros twice AND framed a remove-as-redundant
         # SKU as consolidation material. Exclude per SKU -- mirrors 230-DefenderOverlap's
         # identical defer on the same SKU (external-review money batch, 2026-07-12).
+        # NON_HUMAN_PREMIUM (2026-10-05, found by the same-seat guard on this round's Defender
+        # stack): 025's whole-account downgrade of a retained shared mailbox to Exchange Online
+        # Plan 2 books the whole priced stack less Plan 2 and stamps every priced licence on it,
+        # these add-ons included (only on its booked arm), so consolidating them counted the
+        # same euros again -- 590.64 + 72.60 on a 673.44 stack (28 sweep seats). Per SKU, the
+        # way 230 reads the same stamp.
         $userAddOns = @($ctx.SkuList | Where-Object {
             $_ -in $atomicDefenderAddOns -and
-            -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $_)
+            -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'NON_HUMAN_PREMIUM') -Sku $_)
         })
         # Already-owns guard: a user who already holds a consolidation-target suite
         # must not be told to buy one, and 230-DefenderOverlap (Priority 230) claims
@@ -323,7 +329,36 @@
         # the consolidation delta beside it counted the same euros again. Savings-aware and scoped to
         # this arm, like the two terms above.
         $forwardingReclaimBooked140 = Test-ForwardingReclaimBooked $priorResults
-        if ($userAddOns.Count -ge 2 -and -not $ownsCoveringSuite -and -not $priorResults.ContainsKey('SUITE_INVERSION') -and -not $legacyReplacementBooked140 -and -not $guestReviewBooked140 -and -not $forwardingReclaimBooked140) {
+        # FULL REMOVAL (2026-10-05, the stand-downs beside a booked whole-account route): a booked
+        # dormancy removal (040's DORMANT, DORMANT_ADMIN or AUTOMATION_ACCOUNT, 030's NEVER_SIGNED_IN,
+        # either one's shared-mailbox conversion) or 050's flat NO_ACTIVITY / BACKGROUND_SYNC removal
+        # takes this whole stack away, the Defender add-ons included, and runs first. The Tier-1
+        # replace kept the row right (E3 + four Defender add-ons: DORMANT 673.44 beside 72.60, row
+        # 673.44), but the Savings Breakdown summed past the licence and the two cards advised
+        # incompatible things -- remove the licence, and consolidate its add-ons (40 sweep seats:
+        # beside DORMANT 24, DORMANT_ADMIN 8, NEVER_SIGNED_IN 8).
+        # Test-AnyFullRemovalClaimed rather than Test-FullCostRemovalClaimed: a flat 050 removal takes
+        # the licence away exactly like a dormancy removal. The two move the same 40 sweep seats -- no
+        # grid seat puts 050's flat removal beside this arm; the same-seat guard's background-sync
+        # shape does. 050's RIGHT-SIZE arms (Metadata.NoActRightsizeSave) keep the base and carve
+        # every add-on out of their own figure, so they are not a claim on these euros and this arm
+        # stays beside them, as before (whether it should, with the Defender Suite needing the E3
+        # base the right-size replaces, is an owner question next to the BF-051 ruling that keeps
+        # the other cards' NO_ACTIVITY defers presence-based; not decided here). Savings-aware
+        # like the terms above: an admin's base DORMANT card, 040's Savings-0 admin
+        # AUTOMATION_ACCOUNT cards and a hedged or blocked shared-mailbox conversion book 0 and leave
+        # this arm live. Scoped to this arm only; SECURITY_GAP books nothing and keeps its note.
+        $fullRemovalBooked140 = Test-AnyFullRemovalClaimed $priorResults
+        # SHARED_MAILBOX (2026-10-05, found by the same-seat guard on this round's Defender stack):
+        # 020's shared-mailbox removal takes this whole stack away, the add-ons included -- its
+        # Tier-1 arm the whole licence, its Tier-2 arm the licence less the Defender for Office 365
+        # P1 add-on it keeps -- and none of the terms above reads it. Beside the Tier-2 arm the
+        # consolidation counted the same euros again: 652.68 + 72.60 on a 673.44 stack. Savings-
+        # aware, the 230 / 240 idiom: SHARED_MAILBOX_HOLD and SHARED_MAILBOX_RETAIN are separate
+        # keys where the licence stays, and a SHARED_MAILBOX card at 0 claims nothing.
+        $sharedMailboxBooked140 = $priorResults.ContainsKey('SHARED_MAILBOX') -and
+            (@($priorResults['SHARED_MAILBOX'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
+        if ($userAddOns.Count -ge 2 -and -not $ownsCoveringSuite -and -not $priorResults.ContainsKey('SUITE_INVERSION') -and -not $legacyReplacementBooked140 -and -not $guestReviewBooked140 -and -not $forwardingReclaimBooked140 -and -not $fullRemovalBooked140 -and -not $sharedMailboxBooked140) {
             # Microsoft 365 E3 family only. The E3 "Microsoft Defender Suite" add-on
             # (IDENTITY_THREAT_PROTECTION) requires Microsoft 365 E3 as its base --
             # confirmed via Microsoft Learn (Defender XDR prerequisites; "Microsoft
