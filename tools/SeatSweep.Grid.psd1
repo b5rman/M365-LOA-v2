@@ -22,8 +22,12 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 141,912 seats
-# (219 shapes x 162 stacks x 2 families x 2 PstnData states) -- 2026-10-05 (the downgrades
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 146,288 seats
+# (223 shapes x 164 stacks x 2 families x 2 PstnData states) -- 2026-10-06 (Power BI Pro
+# switched off on Microsoft 365 E5) added the plan off on the suite and on both the suite and a
+# standalone Power BI Pro (two traits; four shapes: an active member, the same with both off, and
+# the two Power BI activity-log seats), and Microsoft 365 E5 beside Power BI Pro and beside
+# Premium Per User (two stacks); 2026-10-05 (the downgrades
 # beside the forward-only reclaim) added mailboxes that forward all their mail externally: seven
 # members (email-only, with a measured archive, dormant, with a Mac activation, an idle Cloud PC,
 # a Power BI licence with no events, a stale device) and two guests (one with a large mailbox;
@@ -316,6 +320,15 @@
         disE3Defender    = @{ _DisabledPlans = @{ 'ENTERPRISEPACK' = @('ATP_ENTERPRISE'); 'SPE_E3' = @('ATP_ENTERPRISE') } }
         disBpDefender    = @{ _DisabledPlans = @{ 'SPB' = @('ATP_ENTERPRISE') } }
         disE5Teams       = @{ _DisabledPlans = @{ 'SPE_E5' = @('TEAMS1') } }
+        # 2026-10-06: Power BI Pro switched off on Microsoft 365 E5, and on both the suite and a
+        # standalone Power BI Pro beside it. Its plan, BI_AZURE_P2, folds to no catalogue token, so
+        # SkuInventory maps it to POWER_BI_PRO by an explicit entry. The suite's own plan off is 070's
+        # held path (the standalone put forward at Review, the suite's plan to be switched back on
+        # first); both off, the hedged "likely redundant" card. Beside Premium Per User it takes the
+        # suite's Power BI Pro out of EffectiveSkuSet, which 175's swap to the PPU add-on and 178's
+        # "already holds a Power BI Pro license" wording read.
+        disE5PowerBi     = @{ _DisabledPlans = @{ 'SPE_E5' = @('BI_AZURE_P2') } }
+        disPowerBiBoth   = @{ _DisabledPlans = @{ 'SPE_E5' = @('BI_AZURE_P2'); 'POWER_BI_PRO' = @('BI_AZURE_P2') } }
         # Conditional Access that applies to the whole tenant, not a policy scoped to this user: the
         # state 260 nets Entra ID P1 on (the ca trait's scoped policy makes it stand down first).
         caTenantWide     = @{ CaPolicies = 'Require MFA for all users'; MatchedScopedCaPolicy = $false }
@@ -705,6 +718,15 @@
         nonGuestActiveCpcLowUse   = @('active', 'cpcLowUse')
         nonGuestActivePbiNoEvents = @('active', 'pbiNoEvents')
         nonGuestActivePbiViewer   = @('active', 'pbiLogViewer')
+        # 2026-10-06, Power BI Pro switched off on Microsoft 365 E5, each a twin of a shape above
+        # that differs from it by that one trait: the active member (070's held path on the E5 + Power
+        # BI Pro stack, 175's swap to the Premium Per User add-on on the E5 + PPU stack), the same with
+        # the plan off on the standalone too, and the two activity-log seats (178's shelfware and
+        # Premium Per User to Pro arms, beside 175's swap).
+        nonGuestActiveDisE5PowerBi            = @('active', 'disE5PowerBi')
+        nonGuestActiveDisPowerBiBoth          = @('active', 'disPowerBiBoth')
+        nonGuestActivePbiNoEventsDisE5PowerBi = @('active', 'pbiNoEvents', 'disE5PowerBi')
+        nonGuestActivePbiViewerDisE5PowerBi   = @('active', 'pbiLogViewer', 'disE5PowerBi')
     }
 
     # -- stacks: held partnumbers per seat, in the prototype's order --
@@ -963,7 +985,12 @@
         @('SPE_E3', 'CPC_E_2C_8GB_128GB'),
         @('SPE_E3', 'POWER_BI_PRO'),
         @('SPE_E3', 'PBI_PREMIUM_PER_USER'),
-        @('SPE_E3', 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER')
+        @('SPE_E3', 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER'),
+        # 2026-10-06: Microsoft 365 E5, which includes Power BI Pro, beside a standalone Power BI Pro
+        # (070's duplicate, which 240 defers to) and beside Premium Per User (175's swap to the PPU
+        # add-on, 178). No stack paired a Power BI licence with a suite that includes Power BI Pro.
+        @('SPE_E5', 'POWER_BI_PRO'),
+        @('SPE_E5', 'PBI_PREMIUM_PER_USER')
     )
 
     # -- the service plans each licence carries, for the _DisabledPlans traits (2026-10-01) --
@@ -986,6 +1013,11 @@
     # (its archive plan). 2026-10-03 (Learn, page of 2026-09-29): Entra ID P1 is AAD_PREMIUM in
     # Microsoft 365 E3, EMS and Business Premium; Defender for Office 365 (Plan 1) is ATP_ENTERPRISE
     # in Office 365 E3, Microsoft 365 E3 and Business Premium; Teams is TEAMS1 in Microsoft 365 E5.
+    # 2026-10-06 (Learn, read that day; its table last updated 2026-08-19): Power BI Pro is
+    # BI_AZURE_P2 (70d33638-9c74-4d01-bfd3-562de28bd4ba) in Microsoft 365 E5, in the Power BI Pro
+    # licence and in Power BI Premium Per User (beside its own BI_AZURE_P3, which no trait switches
+    # off). Neither standalone has a catalogue row, so their plan lists are how a sweep knows they
+    # still provide Power BI Pro live beside a suite with its plan switched off.
     ServicePlans = @{
         'SPB'                                          = @('EXCHANGE_S_ARCHIVE_ADDON', 'EXCHANGE_S_STANDARD', 'AAD_PREMIUM', 'ATP_ENTERPRISE')
         'EMS'                                          = @('AAD_PREMIUM')
@@ -1002,8 +1034,10 @@
         'M365_SECURITY_COMPLIANCE_FOR_FLW'             = @('EXCHANGE_S_ARCHIVE_ADDON')
         'ENTERPRISEPACK'                               = @('EXCHANGE_S_ENTERPRISE', 'SHAREPOINTENTERPRISE', 'ATP_ENTERPRISE')
         'SPE_E3'                                       = @('EXCHANGE_S_ENTERPRISE', 'AAD_PREMIUM', 'ATP_ENTERPRISE')
-        'SPE_E5'                                       = @('EXCHANGE_S_ENTERPRISE', 'TEAMS1')
+        'SPE_E5'                                       = @('EXCHANGE_S_ENTERPRISE', 'TEAMS1', 'BI_AZURE_P2')
         'EXCHANGEENTERPRISE'                           = @('EXCHANGE_S_ENTERPRISE')
+        'POWER_BI_PRO'                                 = @('BI_AZURE_P2')
+        'PBI_PREMIUM_PER_USER'                         = @('BI_AZURE_P2')
     }
 
     # -- removal-claim tags for the co-fire pass (lockstep with the matrix guard) --

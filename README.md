@@ -493,6 +493,15 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
 
 ### Unreleased
 
+- A standalone Power BI Pro beside a Microsoft 365 E5 whose own Power BI Pro is switched off is put
+  forward for review, with the instruction to switch the suite's plan back on first, instead of as a
+  confirmed duplicate at High: the assessment now recognises that switched-off plan, and counts it
+  off only where no other licence still provides Power BI Pro. Beside Premium Per User, the swap to
+  its cheaper add-on is no longer offered while the suite's Power BI Pro is off, and the Premium Per
+  User activity cards no longer say the account already holds Power BI Pro. Measured across 146,288
+  synthetic seats: 48 change, 12 book less (-1,353.60), none more. Gated on 8,865 tests across 60
+  files (0 failed, 2 skipped).
+
 - The Exchange Kiosk downgrade names the mail clients the email app usage report observed, instead
   of saying every such mailbox uses Outlook on the web only: a mailbox read through POP3 or SMTP is
   named as such (POP3 adds that Exchange Kiosk supports POP, though not IMAP), and a mailbox with no

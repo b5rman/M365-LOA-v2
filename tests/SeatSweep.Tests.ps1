@@ -427,10 +427,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 219
-        $script:grid.Stacks.Count | Should -Be 162
+        $script:grid.Shapes.Count | Should -Be 223
+        $script:grid.Stacks.Count | Should -Be 164
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 141912
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 146288
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -631,8 +631,8 @@ Describe 'SeatSweep.Grid.psd1 -- a switched-off service plan is stated on a lice
         $script:dpHeld = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($st in $script:dpGrid.Stacks) { foreach ($s in @($st)) { [void]$script:dpHeld.Add($s) } }
     }
-    It 'declares the four archive-plan traits, the two Plan 1 ones, the four per-licence ones, the three both-off ones, the archive add-on base one and the six plans two licences carry, and no other trait switches a plan off' {
-        $script:dpTraits | Should -Be @('disAddonArchive', 'disArchiveAddOnBase', 'disArchiveBoth', 'disBpArchive', 'disBpDefender', 'disBpEntraP1', 'disBpExchange', 'disE3Defender', 'disE3EntraP1', 'disE3Exchange', 'disE3SharePoint', 'disE5Exchange', 'disE5Teams', 'disEmsEntraP1', 'disF5Archive', 'disP1Both', 'disP2Both', 'disServerArchive', 'disStandaloneP1', 'disStandaloneP2')
+    It 'declares the four archive-plan traits, the two Plan 1 ones, the four per-licence ones, the three both-off ones, the archive add-on base one, the six plans two licences carry and the two Power BI Pro ones, and no other trait switches a plan off' {
+        $script:dpTraits | Should -Be @('disAddonArchive', 'disArchiveAddOnBase', 'disArchiveBoth', 'disBpArchive', 'disBpDefender', 'disBpEntraP1', 'disBpExchange', 'disE3Defender', 'disE3EntraP1', 'disE3Exchange', 'disE3SharePoint', 'disE5Exchange', 'disE5PowerBi', 'disE5Teams', 'disEmsEntraP1', 'disF5Archive', 'disP1Both', 'disP2Both', 'disPowerBiBoth', 'disServerArchive', 'disStandaloneP1', 'disStandaloneP2')
     }
     It 'names every switched-off plan on a licence some stack holds and the ServicePlans table lists it on' {
         foreach ($t in $script:dpTraits) {
@@ -670,8 +670,19 @@ Describe 'SeatSweep.Grid.psd1 -- a switched-off service plan is stated on a lice
         # and SharePoint (Plan 2) is SHAREPOINTENTERPRISE in Office 365 E3.
         @($script:dpGrid.ServicePlans['ENTERPRISEPACK']) | Should -Be @('EXCHANGE_S_ENTERPRISE', 'SHAREPOINTENTERPRISE', 'ATP_ENTERPRISE')
         @($script:dpGrid.ServicePlans['SPE_E3']) | Should -Be @('EXCHANGE_S_ENTERPRISE', 'AAD_PREMIUM', 'ATP_ENTERPRISE')
-        @($script:dpGrid.ServicePlans['SPE_E5']) | Should -Be @('EXCHANGE_S_ENTERPRISE', 'TEAMS1')
+        @($script:dpGrid.ServicePlans['SPE_E5']) | Should -Be @('EXCHANGE_S_ENTERPRISE', 'TEAMS1', 'BI_AZURE_P2')
         @($script:dpGrid.ServicePlans['EXCHANGEENTERPRISE']) | Should -Be @('EXCHANGE_S_ENTERPRISE')
+    }
+    It 'lists Microsoft''s Power BI Pro plan name on Microsoft 365 E5 and on the two Power BI licences beside it, and holds the stacks (2026-10-06)' {
+        # Microsoft Learn, "Product names and service plan identifiers for licensing" (read
+        # 2026-10-06): Power BI Pro is BI_AZURE_P2 in Microsoft 365 E5, the Power BI Pro licence and
+        # Power BI Premium Per User. The two have no catalogue row, so their plan lists are what
+        # tell the flat set that they still provide Power BI Pro live.
+        @($script:dpGrid.ServicePlans['SPE_E5']) | Should -Contain 'BI_AZURE_P2'
+        @($script:dpGrid.ServicePlans['POWER_BI_PRO']) | Should -Be @('BI_AZURE_P2')
+        @($script:dpGrid.ServicePlans['PBI_PREMIUM_PER_USER']) | Should -Be @('BI_AZURE_P2')
+        $keys = @($script:dpGrid.Stacks | ForEach-Object { @($_) -join '+' })
+        foreach ($k in @('SPE_E5+POWER_BI_PRO', 'SPE_E5+PBI_PREMIUM_PER_USER')) { $keys | Should -Contain $k }
     }
     It 'lists the Entra ID P1, Defender for Office 365 and Teams plan names a second licence of a stack also carries (2026-10-03)' {
         # Microsoft Learn, "Product names and service plan identifiers for licensing" (page of
@@ -724,8 +735,9 @@ Describe 'SeatSweep.Grid.psd1 -- a switched-off service plan is stated on a lice
         # 66 since 2026-10-03: 63 on master (the per-licence traits added 31), plus
         # roomAutoExpDisabledDisAddonArchive, the switched-off twin of the room with an auto-expanding
         # archive and sign-in blocked, and the two rooms with the archive add-on's base plan switched
-        # off.
-        $withPlanOff.Count | Should -Be 66
+        # off. 70 since 2026-10-06: the four Power BI Pro shapes (an active member, the same with
+        # the plan off on both licences, and the two Power BI activity-log seats).
+        $withPlanOff.Count | Should -Be 70
         foreach ($s in $withPlanOff) {
             @(@($script:dpGrid.Shapes[$s]) | Where-Object { $_ -in $script:dpTraits }).Count | Should -Be 1 -Because "$s switches one plan off"
             $twin = @(@($script:dpGrid.Shapes[$s]) | Where-Object { $_ -notin $script:dpTraits }) -join ','
@@ -852,12 +864,15 @@ Describe 'SeatSweep.Compare.psm1 -- the worker copy is the pre-helper code: the 
             return @{ Tree = ((@($tree) | Sort-Object) -join ';'); Copy = ((@($copy) | Sort-Object) -join ';') }
         }
     }
-    It 'maps what the name rule maps, the same way, and has no entry for the archive add-on''s plan' {
+    It 'maps what the name rule maps, the same way, and has no entry for the plans the tree maps explicitly' {
         $script:wcCopyMap['EXCHANGE_S_ARCHIVE'] | Should -Be 'EXCHANGE_ARCHIVE' -Because 'the name rule must map (non-vacuity)'
         $script:wcCopyMap['EXCHANGE_S_STANDARD'] | Should -Be 'EXCHANGESTANDARD'
         foreach ($k in $script:wcCopyMap.Keys) { $script:wcTreeMap[$k] | Should -Be $script:wcCopyMap[$k] -Because $k }
-        $script:wcCopyMap.ContainsKey('EXCHANGE_S_ARCHIVE_ADDON') | Should -BeFalse -Because 'the explicit entry is the tree''s, not the old code''s'
-        @($script:wcTreeMap.Keys | Where-Object { -not $script:wcCopyMap.ContainsKey($_) }) | Should -Be @('EXCHANGE_S_ARCHIVE_ADDON') -Because 'the explicit archive entry is the only map difference'
+        foreach ($p in @('EXCHANGE_S_ARCHIVE_ADDON', 'BI_AZURE_P2')) {
+            $script:wcCopyMap.ContainsKey($p) | Should -BeFalse -Because "the explicit entry for $p is the tree's, not the old code's"
+        }
+        # The archive's entry and, since 2026-10-06, Power BI Pro's (the grid lists BI_AZURE_P2).
+        @($script:wcTreeMap.Keys | Where-Object { -not $script:wcCopyMap.ContainsKey($_) } | Sort-Object) | Should -Be @('BI_AZURE_P2', 'EXCHANGE_S_ARCHIVE_ADDON') -Because 'the explicit entries are the only map differences'
     }
     It 'adds every switched-off plan''s token whoever else provides it -- where the tree withholds one, the old set keeps it' {
         $cases = @(
