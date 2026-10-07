@@ -117,11 +117,13 @@
             [void]$yesSuites177.Add($clean177)
         }
 
-        # SIG-03's signal, from 240-PowerBIProWaste:65-67. tenant.UserDisabledPlansMap is
-        # UPN -> a FLAT OrdinalIgnoreCase set of disabled plan names plus suiteIncludes
+        # SIG-03's signal, from 240-PowerBIProWaste's switched-off hedge. tenant.UserDisabledPlansMap
+        # is UPN -> a FLAT OrdinalIgnoreCase set of disabled plan names plus suiteIncludes
         # aliases. The Graph plan name for Power BI Pro is BI_AZURE_P2 while the
-        # suiteIncludes token is POWER_BI_PRO, and no normalization bridges the two
-        # spellings, so both are checked.
+        # suiteIncludes token is POWER_BI_PRO. Since 2026-10-06 SkuInventory's explicit plan
+        # entry bridges the two, but the set carries the plan name whenever the plan is switched
+        # off and the token only while no other held licence provides Power BI Pro live, and an
+        # inventory built before that entry carries the plan name only -- so both are checked.
         #
         # The set has NO per-SKU attribution, and this file accuses, so it may only be read
         # when the attribution is unambiguous: exactly ONE held suite answered 'Yes'. With

@@ -7,7 +7,9 @@
 # with NO service plan disabled 070-DuplicateDetection claims the add-on first on a
 # MEMBER user and the per-SKU guard in the add-on loop stands this card down. 230's only
 # live MEMBER population is therefore the disabled-service-plan one -- the SIG-03 review
-# card, where 070 skips the SKU because its covering plan is off.
+# card, where 070 skips the SKU because its covering plan is off. Since PR #326 that holds
+# only where 070 reads the flat set alone: with SkuInventory's per-licence map, 070 claims
+# the add-on on its held path, at Review, when the suite's covering plan is switched off.
 #
 # On a RETAINED shared mailbox (020 keeps the licence, 025-NonHumanPremium books the
 # whole-account downgrade to Exchange Online Plan 2) 025 owns the seat since 2026-09-06,
@@ -48,11 +50,14 @@
         if ($priorResults.ContainsKey('SHARED_MAILBOX') -and
             (@($priorResults['SHARED_MAILBOX'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
         # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up; round 2, Fable): 130
-        # books this whole stack, the add-on included, against one Exchange plan. With the add-on's
-        # plan on, 070's duplicate claims it first and 130 nets that claim; but this file's only live
-        # member population is the switched-off-plan card (see the header), and there nothing claims
-        # the add-on before 130 -- an E5 + Defender for Office P1 seat with that plan off read
-        # 711.24 + 20.76, the 20.76 counted twice. Savings-aware.
+        # books this whole stack, the add-on included, against one Exchange plan, and nets the
+        # duplicate card 070 books on the add-on first. 070 claims it whenever the suite provides it
+        # live, and -- reading SkuInventory's per-licence map (PR #326) -- on its held path, at Review,
+        # when the suite's own plan for it is switched off; the add-on loop below defers to that stamp.
+        # Nothing claims the add-on before 130 only where 070 matches nothing: read through the flat
+        # set alone, the suite's switched-off plan takes the token out of every row, and an E5 +
+        # Defender for Office P1 seat with that plan off read 711.24 + 20.76, the 20.76 counted twice.
+        # Savings-aware.
         if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
         if ($ctx.SkuList.Count -lt 2) { return $null }
         if (-not $tenant -or -not $tenant.SkuData) { return $null }

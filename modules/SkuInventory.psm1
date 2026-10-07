@@ -65,22 +65,32 @@ function Add-SubscriptionToLifecycleMap {
 # the seat sweep resolves a grid seat's disabled plans with the code the audit runs.
 #
 # A disabled service plan reaches the scenarios under its Microsoft name AND, when that name is
-# not itself a suiteIncludes token, under the token it stands for: UserContext.psm1 filters each
-# held suite's suiteIncludes against the user's disabled set, so only the token takes the
-# capability out of EffectiveSkuSet. A plan name matches a token when both read the same with
-# '_S_' folded to '_' and every underscore dropped (EXCHANGE_S_ARCHIVE -> EXCHANGE_ARCHIVE).
+# not itself a suiteIncludes token, under the token it stands for: Get-LoaEffectiveSkuSet
+# (Helpers.psm1, called by UserContext.psm1) takes from each held licence's suiteIncludes row what
+# that licence has switched off (the flat set for a user the per-licence map has no entry for), so
+# only the token takes the capability out of EffectiveSkuSet. A plan name matches a token when both
+# read the same with '_S_' folded to '_' and every underscore dropped (EXCHANGE_S_ARCHIVE ->
+# EXCHANGE_ARCHIVE).
 #
 # A plan the rule cannot place gets an EXPLICIT entry in this table, used whenever the tenant
 # carries the plan and the catalogue the token -- and the table's tokens are the ONLY ones whose
-# switch-off Get-LoaUserDisabledPlanSet attributes per licence. EXCHANGE_S_ARCHIVE_ADDON is
-# Exchange Online Archiving inside Business Premium, its no-Teams editions, the archiving add-on
-# and the Microsoft 365 F5 Security + Compliance and F5 Compliance add-ons (Microsoft Learn,
-# "Product names and service plan identifiers for licensing", read 2026-10-01/02); folded it reads
-# EXCHANGEARCHIVEADDON, which no token does, so a switched-off one used to leave the archive
-# looking switched on everywhere. It is the one archive spread across licences of different
-# kinds, which a flat token would switch off on all of them at once.
+# switch-off Get-LoaUserDisabledPlanSet attributes per licence. Each entry's plan carries a
+# capability across licences of different kinds -- a suite's row and licences with no row of
+# their own -- which a flat token would switch off on all of them at once. Microsoft Learn,
+# "Product names and service plan identifiers for licensing":
+#   - EXCHANGE_S_ARCHIVE_ADDON is Exchange Online Archiving inside Business Premium, its no-Teams
+#     editions, the archiving add-on and the Microsoft 365 F5 Security + Compliance and F5
+#     Compliance add-ons (read 2026-10-01/02). Folded it reads EXCHANGEARCHIVEADDON, which no token
+#     does, so a switched-off one used to leave the archive looking switched on everywhere.
+#   - BI_AZURE_P2 is Power BI Pro (service plan 70d33638-9c74-4d01-bfd3-562de28bd4ba) inside
+#     Microsoft 365 E5 and Office 365 E5 -- and every other catalogue row carrying POWER_BI_PRO
+#     that the page lists -- in the Power BI Pro licence and in Power BI Premium Per User (read
+#     2026-10-06; the page's table last updated 2026-08-19). Folded it reads BIAZUREP2, which no
+#     token does, so a suite's switched-off Power BI Pro still read as live, and 070 put a
+#     standalone Power BI Pro beside it forward at High though it was the only live copy.
 $script:LoaExplicitPlanAliases = @{
     'EXCHANGE_S_ARCHIVE_ADDON' = 'EXCHANGE_ARCHIVE'
+    'BI_AZURE_P2'              = 'POWER_BI_PRO'
 }
 
 function Get-LoaPlanNameToStringIdMap {
@@ -116,23 +126,26 @@ function Get-LoaPlanNameToStringIdMap {
 #
 # The set is FLAT -- UserDisabledPlansMap records which plans are off for the user, never on
 # which licence -- so a TOKEN in it reads as "this capability is off" on EVERY held licence:
-# UserContext.psm1 filters each held suite's row against it, and scenarios test it directly.
-# Hence three rules:
+# Get-LoaEffectiveSkuSet filters each held row against it for a user the per-licence map below has
+# no entry for, and scenarios test it directly. Hence three rules:
 #   - a switched-off plan's Microsoft name always enters (that is also how a plan named like a
 #     token, such as AAD_PREMIUM, keeps the reading it always had);
-#   - an EXPLICITLY aliased token ($script:LoaExplicitPlanAliases -- the archive) enters only
-#     while NO held licence still provides it live: a licence whose catalogue row carries it, or
-#     one carrying the explicitly aliased plan, provides it live unless one of its OWN switched-off
-#     plans maps to it. A plan the name normaliser maps to the token does not provide it: the
-#     Exchange Server archive's EXCHANGE_S_ARCHIVE archives an on-premises mailbox, and its
-#     licence has no row giving it the cloud archive;
+#   - an EXPLICITLY aliased token ($script:LoaExplicitPlanAliases -- the archive and Power BI Pro)
+#     enters only while NO held licence still provides it live: a licence whose catalogue row
+#     carries it, or one carrying the explicitly aliased plan, provides it live unless one of its
+#     OWN switched-off plans maps to it. A plan the name normaliser maps to the token does not
+#     provide it: the Exchange Server archive's EXCHANGE_S_ARCHIVE archives an on-premises mailbox,
+#     and its licence has no row giving it the cloud archive;
 #   - every other token enters whenever its plan is switched off on any held licence.
 # Without the second rule the archiving add-on switched off beside Business Premium, E3 or
 # Exchange Online (Plan 2) hid that licence's live archive from every scenario (2026-10-01). It is
-# limited to the archive because the set cannot say WHICH licence has a plan off: a mailbox plan
-# switched off on a suite beside a live standalone of the same plan reads exactly like the
+# limited to the table's tokens because the set cannot say WHICH licence has a plan off: a mailbox
+# plan switched off on a suite beside a live standalone of the same plan reads exactly like the
 # standalone's switched off beside the suite, so withholding EXCHANGESTANDARD or EXCHANGEENTERPRISE
 # made 070 flag the live standalone -- the mailbox's only plan -- for removal (review, 2026-10-02).
+# Power BI Pro joined the table on 2026-10-06: Microsoft 365 E5's Power BI Pro switched off beside
+# a standalone Power BI Pro or Premium Per User whose own BI_AZURE_P2 is live leaves the token
+# out, and the raw BI_AZURE_P2, which 177 and 240 test beside it, enters either way.
 # A licence missing from subscribedSkus contributes nothing -- there is no plan list to resolve
 # its GUIDs against.
 function Get-LoaUserDisabledPlanSet {

@@ -29,6 +29,28 @@ Pester test count the change was gated on. The current release is summarised in
   8,890 tests across 60 files (0 failed, 2 skipped -- the opt-in Word refresh path
   (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
 
+- **A standalone Power BI Pro beside a Microsoft 365 E5 whose own Power BI Pro is switched off is no
+  longer put forward for removal as a confirmed duplicate.** Microsoft 365 E5 and Office 365 E5
+  include Power BI Pro as a service plan, which an administrator can switch off for an account. The
+  assessment did not recognise that plan, so a suite's switched-off Power BI Pro read as switched on:
+  beside a standalone Power BI Pro, the duplicate check put the standalone forward at High as
+  included in the suite, though it was the account's only working Power BI Pro. It now reads the
+  plan, with the archive's rule: Power BI Pro counts as off only where no other licence the account
+  holds still provides it. The standalone is put forward for review at the same figure, and the card
+  names the suite's switched-off Power BI Pro plan and says to switch it back on before removing the
+  standalone; switched off on both licences, the standalone is put forward for review as likely
+  redundant. A suite whose Power BI Pro is switched off no longer counts as giving the account Power
+  BI Pro: beside Power BI Premium Per User, the swap to the cheaper Premium Per User add-on, which
+  relies on the suite's Power BI Pro, is no longer offered, and the Premium Per User activity cards
+  no longer say the account already holds a Power BI Pro license -- they name one as the option, and
+  count the whole idle licence or the step down that the withdrawn swap had partly claimed. Measured
+  across 146,288 synthetic seats before release: 48 seats change, 12 book less (-1,353.60) and none
+  book more. The rest change confidence or wording only, or move money between the two Power BI
+  cards at the same total; on 16 of them, beside Microsoft 365 E5 with Calling Minutes, the duplicate
+  card now names a standalone Entra ID P2 as included in the suite that stays. Gated on 8,865 tests
+  across 60 files (0 failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the
+  symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
+
 - **The Exchange Kiosk downgrade names the mail client the usage report observed, instead of saying
   every such mailbox is used through Outlook on the web.** The Kiosk downgrade puts forward Exchange
   Online Kiosk for a standalone Exchange Online (Plan 1) mailbox under 2 GB that the email app usage
