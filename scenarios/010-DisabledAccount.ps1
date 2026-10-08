@@ -1145,7 +1145,8 @@
             $rec.Tier       = 1
             # Tier-1 stamping convention: whole AnnualCost, so the whole PAID stack. The
             # free-SKU twin in the else below books 0 and claims nothing, so it stays
-            # unstamped -- and Get-PaidSkuStack would return an empty array there anyway.
+            # unstamped (a Savings-0 card is not a claim; Get-PaidSkuStack would still name a
+            # trial licence there, since it reads only explicit 0.00 rows as free).
             if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
             $results.Add($rec)
         } else {

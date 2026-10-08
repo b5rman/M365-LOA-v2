@@ -2626,8 +2626,9 @@ function Test-SkuRecognisedFree {
     <#
     .SYNOPSIS
         Is this licence free WITH EVIDENCE: an explicit 0.00 price row, or a trial / free
-        sign-up part number the owner does not price? The one "is this free" predicate for
-        every site that decides whether a licence costs the customer anything.
+        sign-up licence the owner does not price (its part number carries a trial marker, or
+        Microsoft's product name says Trial, Free or Viral)? The "is this free" predicate for
+        010's paid-or-free card, 125's free path and SummaryEngine's disabled-account split.
     .DESCRIPTION
         AN UNPRICED SKU IS PAID, NOT FREE (the repo's settled reading, Get-PaidSkuStack): a SKU
         with no price row is one whose price is unknown, never one that costs nothing. Free is
@@ -2654,15 +2655,23 @@ function Test-SkuRecognisedFree {
              part number alone does not say it (MS_TEAMS_IW, SMB_APPS, FORMS_PRO). Reading the
              WORDS of a name is not "a name makes it known": the mere presence of a name still
              counts for nothing (Test-SkuUnderstood), and a name without those words changes no
-             answer. Whole words only (\b), so "Freedom Suite" and "Trials Manager" do not match.
+             answer. Whole words only (\b), so "Freedom Suite" and "Trials Manager" do not match;
+             a hyphen or a slash IS a word break, so a future unpriced name such as "Toll-Free
+             Number" would read as free -- review the names tools/Update-SkuFriendlyNames.ps1
+             reports as added without a price row.
              Measured 2026-10-08: 9 unpriced named licences match and nothing else changes
              (D365_SALES_PRO_IW, DYN365_AI_SERVICE_INSIGHTS, DYN365_ENTERPRISE_P1_IW,
              DYN365_REGULATORY_SERVICE, FORMS_PRO, MS_TEAMS_IW, SMB_APPS and the faculty and
              student Fabric (Free) spellings); NO priced licence's name matches, and every
              0.00-row licence whose name matches (CCIBOTS_PRIVPREV_VIRAL, FLOW_FREE,
              FLOW_P2_VIRAL, POWER_BI_STANDARD, POWERAPPS_VIRAL, TEAMS_FREE) is already free.
-             KNOWN GAP: MICROSOFT_BUSINESS_CENTER is free but its name says neither, so it
-             reads as paid until the price list gives it a 0.00 row.
+             KNOWN GAP: a free licence whose part number and name carry neither marker reads as
+             paid until the price list gives it a 0.00 row. Measured 2026-10-09, commercially:
+             RMSBASIC (Rights Management Service Basic Content Protection),
+             MICROSOFT_BUSINESS_CENTER and Microsoft_Teams_Rooms_Basic_without_Audio_Conferencing
+             (a room licence; 010 hands rooms to 160); plus the education A1 plans
+             (STANDARDWOFFPACK_STUDENT / _FACULTY and their IW spellings), which the audit is not
+             run on. Each books nothing either way; only the card's wording differs.
           6. Anything else -> not free, a named licence without a price row included.
         NOT USED, on purpose: the prefix "known free" pattern in SkuInventory.psm1
         (Get-LoaPricingCoverage), which silences a pricing WARNING and matches paid products
@@ -2673,7 +2682,8 @@ function Test-SkuRecognisedFree {
     .PARAMETER Sku
         The partnumber, in the spelling actually held.
     .PARAMETER SkuData
-        Optional catalogue; the module-scope one otherwise. Reads MonthlyPrices and FreeSkuSet.
+        Optional catalogue; the module-scope one otherwise. Reads MonthlyPrices, FreeSkuSet and
+        FriendlyNames.
     .PARAMETER FreeSkuSet
         Optional free set that replaces the catalogue's FreeSkuSet: for a caller holding the
         run's own set but no catalogue (SummaryEngine reads the inventory's). The price list

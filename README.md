@@ -521,9 +521,10 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
   free-licence count follows the same rule. A display name alone no longer makes a licence known:
   the duplicate-licence finding puts a duplicate forward for review beside a named licence the
   catalogue holds no data for, at the same figure, and a disabled shared mailbox's archive card says
-  at Review that the effect of removing such a licence could not be confirmed. Measured across
-  SEATCOUNT synthetic seats: SEATDIFF change, none books more or less. Gated on SUITECOUNT tests
-  across 62 files (0 failed, 2 skipped).
+  at Review that the effect of removing such a licence could not be confirmed. A free licence whose
+  part number and name carry no trial or free marker reads as paid until it has a 0.00 row (it books
+  nothing either way). Measured across 158,400 synthetic seats: 2,156 change, none books more or
+  less. Gated on 9,155 tests across 62 files (0 failed, 2 skipped).
 
 - Microsoft's current Teams Premium licence (`M365_TEAMS_PREMIUM`) is recognised by the
   Teams-unbundling, Exchange-only and Copilot findings and by the licence right-sizing view; it is
