@@ -51,24 +51,33 @@
     catalogue, and the file ON DISK is read back and checked. A failed check, or a check that itself
     throws, moves the backup back over the catalogue (a move, never a rewrite in place) and throws; on
     success the backup is deleted. If that restore fails as well, the backup is KEPT and its path is in
-    the error. A run that is killed between the replace and the check leaves the backup behind the same
-    way; it holds the original bytes. A replace or a delete that Windows refuses for a moment (a
-    scanner or indexer that has just opened the file) is tried up to five times, 100 ms apart, before
-    the error counts; a missing file is never retried.
+    the error. The backup is never deleted on the strength of a flag: when the replace itself reports a
+    failure, the catalogue is read back and the backup is deleted only if the file still holds the
+    original bytes; otherwise (the move may have landed before the error, or the file cannot be read)
+    it is KEPT and the error names it and says the catalogue may hold an unchecked edit. A run that is
+    stopped between the replace and the check leaves the backup behind the same way; it holds the
+    original bytes. A replace or a delete that Windows refuses for a moment (a scanner or indexer that
+    has just opened the file) is tried up to five times, 100 ms apart, before the error counts; a
+    missing file is never retried.
 
     A part number that gains a name but has no row in the price list reads as known and free to parts
     of the audit, so every part number the tool adds (or would add) is looked up in the price list the
-    way the audit looks it up. A part number counts as priced exactly when Initialize-SkuData and
-    Get-SkuMonthlyPrice would price it: Import-Csv's raw header names and raw cells (no trimming, no
-    NO-BREAK SPACE folding), a MonthlyPriceEUR cell that parses raw as a non-negative decimal (0.00 is
-    priced, a blank cell is not), and a lookup that removes only U+200B and U+FEFF and ignores case. A
-    row that matches only after this tool's own normalisation (a trailing space, a NO-BREAK SPACE,
-    padded quotes, a padded header cell, a NO-BREAK SPACE in the price cell) is UNPRICED for the audit:
-    the part number is warned about, returned in AddedWithoutPrice and AddedPriceRowNeedsCleanup, and
-    listed in the report with that reason. Those without any row are handled the same way minus the
-    reason: add their price rows in the same change, or a 0.00 row for a genuinely free licence. This is
-    a warning, not a block: -Apply still writes. A price list that is missing, a directory or unreadable
-    is a warning too, and then every addition counts as unpriced.
+    way the audit looks it up. The reading matches the audit's (Initialize-SkuData and
+    Get-SkuMonthlyPrice): Import-Csv's raw header names and raw cells (no trimming, no NO-BREAK SPACE
+    folding), a MonthlyPriceEUR cell that parses raw as a non-negative decimal (0.00 is priced, a
+    blank cell is not), and a lookup that removes only U+200B and U+FEFF and ignores case. Where the
+    tool and the audit differ the tool warns MORE, never less: a header cell holding a quoted comma,
+    CR-only line endings and bytes that are not UTF-8 make the tool call a part number unpriced that
+    the audit would price, and so does a skuMonthlyPricesEUR block in the catalogue (the audit prices
+    from it, this tool does not look). The test file pins the agreement against Helpers'
+    Initialize-SkuData over a table of price rows. A row that matches only after this tool's own
+    normalisation (a trailing space, a NO-BREAK SPACE, padded quotes, a padded header cell, a NO-BREAK
+    SPACE in the price cell) is UNPRICED for the audit: the part number is warned about, returned in
+    AddedWithoutPrice and AddedPriceRowNeedsCleanup, and listed in the report with that reason (the
+    "no row" warning counts only the part numbers without any row, so it never asks for a duplicate
+    row). Those without any row: add their price rows in the same change, or a 0.00 row for a
+    genuinely free licence. This is a warning, not a block: -Apply still writes. A price list that is
+    missing, a directory or unreadable is a warning too, and then every addition counts as unpriced.
 
     The _meta string is left alone on purpose: the owner updates it.
 .PARAMETER CsvPath
@@ -82,16 +91,23 @@
 .PARAMETER ReportPath
     Optional. Write the report as Markdown to this file (the directory must exist). A relative path
     resolves against PowerShell's current location, like the other two. Refused, before anything is
-    written, when it is a directory or when it resolves to the CSV, the catalogue or the price list:
-    each is resolved to a full path (a trailing dot or space is dropped, as Windows does when it writes)
-    and compared ignoring case.
+    written, when it resolves to the CSV, the catalogue or the price list (each is resolved to a full
+    path, a trailing dot or space is dropped as Windows does when it writes, and the comparison ignores
+    case), when it is a directory, when the name does not end in .md (checked on the resolved full path
+    AND on the path as given, ignoring case, so a 'x.md::$DATA' stream name, a 'x.md.' spelling or the
+    catalogue reached through a device, share or junction path is refused), when it names a ':' stream
+    after the drive, or when an existing file there is a link (symbolic link, junction or hard link:
+    writing the report would write through it to another file).
 .PARAMETER PricingPath
     The price list (header SkuPartNumber,MonthlyPriceEUR) the additions are checked against. Defaults to
     M365SkuPricing.csv in the repo root. Read only. A relative path resolves against PowerShell's
     current location.
 .NOTES
     Parameters are named only (positional binding is off): a stray third argument cannot bind to
-    -ReportPath.
+    -ReportPath. None of -CsvPath, -SkuDataPath, -PricingPath and -ReportPath accepts an empty value
+    (an empty -PricingPath would otherwise drop the price list from the report-path guard).
+    A report that cannot be written after -Apply does not hide the write: the error says the catalogue
+    WAS updated and checked and that only the report failed.
 .OUTPUTS
     PSCustomObject: Added (Sku, Name), AddedWithoutPrice (string[]; the Added part numbers the audit
     would not price), AddedPriceRowNeedsCleanup (string[]; the part of AddedWithoutPrice whose price row
@@ -106,11 +122,11 @@
 #>
 [CmdletBinding(PositionalBinding = $false)]
 param(
-    [Parameter(Mandatory)][string]$CsvPath,
-    [string]$SkuDataPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'M365SkuData.json'),
+    [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$CsvPath,
+    [ValidateNotNullOrEmpty()][string]$SkuDataPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'M365SkuData.json'),
     [switch]$Apply,
-    [string]$ReportPath,
-    [string]$PricingPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'M365SkuPricing.csv')
+    [ValidateNotNullOrEmpty()][string]$ReportPath,
+    [ValidateNotNullOrEmpty()][string]$PricingPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'M365SkuPricing.csv')
 )
 
 Set-StrictMode -Version Latest
@@ -291,9 +307,11 @@ function Read-CsvGroup {
 }
 
 function Read-PricedPartNumberSet {
-    # The price list read two ways. Audit = the part numbers Initialize-SkuData keys MonthlyPrices with: Import-Csv's raw header
-    # names and raw cells (no trimming, no NO-BREAK SPACE folding), kept only when the part number and the price cell are both
-    # non-empty and the price parses raw as a non-negative decimal (0.00 is priced; a blank or 'N/A' price is not). The set is
+    # The price list read two ways. Audit = this tool's copy of the audit's reading (Initialize-SkuData keys MonthlyPrices with
+    # these): Import-Csv's raw header names and raw cells (no trimming, no NO-BREAK SPACE folding), kept only when the part number
+    # and the price cell are both non-empty and the price parses raw as a non-negative decimal (0.00 is priced; a blank or 'N/A'
+    # price is not). It is a copy, not the loader: where it differs it is more cautious, and the test file pins the agreement
+    # against the real loader over a table of rows. The set is
     # case-insensitive like the audit's hashtable. Normalised = the part numbers this tool WOULD price after its own clean-up;
     # one that is in Normalised and not in Audit is a price row the audit reads as unpriced. HeaderPadded is true when the raw
     # header lacks the exact column names (the audit then prices nothing from the file).
@@ -568,11 +586,27 @@ function Restore-CatalogueFromBackup {
     }
 }
 
+function Test-FileHasContent {
+    # True only when the file can be read and holds exactly these bytes. A missing or unreadable file answers no: the caller then
+    # keeps whatever protects the data.
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][byte[]]$Expected)
+    try {
+        $actual = [IO.File]::ReadAllBytes($Path)
+    } catch {
+        return $false
+    }
+    return $actual.Length -eq $Expected.Length -and [Convert]::ToBase64String($actual) -ceq [Convert]::ToBase64String($Expected)
+}
+
 function Write-CatalogueEdit {
     # Replaces the catalogue with the candidate text, then checks what is ON DISK. The original bytes sit in a backup file next to
     # the catalogue for the whole time; any failure of the check, a returned problem or an exception, moves that backup back over
     # the catalogue before the error surfaces. The backup is deleted on success, and kept (named in the error) when the restore
     # itself fails. Both files end in .tmp, which the repo's .gitignore already covers.
+    # The backup is NOT deleted from a finally block or on the strength of a flag. A replace that reports a failure may still have
+    # landed (a share that lost the reply, a retry that then finds the temporary file already moved), and a run that is stopped
+    # after the move never reaches the code below the try. So the only deletion on the failure path is the one that has just seen,
+    # on disk, that the catalogue still holds the original bytes; every other case keeps the backup and says so.
     param(
         [Parameter(Mandatory)][string]$Path,
         [Parameter(Mandatory)][byte[]]$OriginalBytes,
@@ -583,16 +617,23 @@ function Write-CatalogueEdit {
     $token = [guid]::NewGuid().ToString('N')
     $temporaryPath = "$Path.$token.tmp"
     $backupPath = "$Path.$token.bak.tmp"
-    $replaced = $false
+    $replaceFailure = $null
     try {
         [IO.File]::WriteAllBytes($backupPath, $OriginalBytes)
         [IO.File]::WriteAllBytes($temporaryPath, $script:Utf8Strict.GetBytes($CandidateText))
         Move-FileOverwriting -Source $temporaryPath -Destination $Path
-        $replaced = $true
+    } catch {
+        $replaceFailure = $_
     } finally {
         Clear-StrayFile -Path $temporaryPath
-        # Until the catalogue was replaced it still holds the original, so the backup has nothing to protect.
-        if (-not $replaced) { Clear-StrayFile -Path $backupPath }
+    }
+    if ($null -ne $replaceFailure) {
+        if (Test-FileHasContent -Path $Path -Expected $OriginalBytes) {
+            # The catalogue provably still holds the original, so the backup has nothing to protect.
+            Clear-StrayFile -Path $backupPath
+            throw $replaceFailure
+        }
+        throw "Replacing the catalogue failed ($($replaceFailure.Exception.Message)) and the file does not hold its original bytes (or cannot be read), so the catalogue may hold an unchecked edit. The original bytes are kept in '$backupPath': copy that file over '$Path' to undo it (or restore the catalogue from version control)."
     }
     $verdict = $null
     $detail = $null
@@ -612,6 +653,32 @@ function Write-CatalogueEdit {
         throw "Self-check $verdict after writing, the original bytes were restored: $detail"
     }
     Clear-StrayFile -Path $backupPath
+}
+
+function Get-ReportPathProblem {
+    # Why a report must not be written to this path, or $null when it may be. ReportFull and ProtectedFull arrive as full paths
+    # (see the inputs section); ReportPath is the path as the caller spelled it. Nothing is written here.
+    param(
+        [Parameter(Mandatory)][string]$ReportFull,
+        [Parameter(Mandatory)][string]$ReportPath,
+        [Parameter(Mandatory)][string[]]$ProtectedFull
+    )
+    foreach ($protectedFull in $ProtectedFull) {
+        if ([string]::Equals($ReportFull, $protectedFull, [StringComparison]::OrdinalIgnoreCase)) { return "ReportPath must not be the CSV, the catalogue or the price list: $ReportPath" }
+    }
+    if (Test-Path -LiteralPath $ReportFull -PathType Container) { return "ReportPath is a directory, not a file: $ReportPath" }
+    # The full path decides, because Windows resolves a device, share or junction spelling, a stream name ('::' + 'DATA') and a
+    # trailing dot into other names than the one typed; the spelling as typed has to agree, so 'x.md.' is refused as well.
+    $isMarkdown = $ReportFull.EndsWith('.md', [StringComparison]::OrdinalIgnoreCase) -and $ReportPath.EndsWith('.md', [StringComparison]::OrdinalIgnoreCase)
+    if (-not $isMarkdown) { return "ReportPath must end in .md: a report is Markdown, and any other name could be a data file (the catalogue, the CSV or the price list reached by another spelling): $ReportPath" }
+    if ($ReportFull.Substring([IO.Path]::GetPathRoot($ReportFull).Length).Contains(':')) { return "ReportPath must not hold a ':' after the drive (an NTFS stream name writes into another file): $ReportPath" }
+    $reportDirectory = Split-Path -Parent $ReportFull
+    if (-not (Test-Path -LiteralPath $reportDirectory -PathType Container)) { return "The directory for ReportPath does not exist: $reportDirectory" }
+    if (Test-Path -LiteralPath $ReportFull -PathType Leaf) {
+        $linkType = (Get-Item -LiteralPath $ReportFull -Force).LinkType
+        if ($linkType) { return "ReportPath is a link ($linkType) to another file; writing the report would write through it: $ReportPath" }
+    }
+    return $null
 }
 
 function ConvertTo-MarkdownCell {
@@ -637,7 +704,7 @@ function Format-MarkdownReport {
     $out.Add("## Added without a price row ($(@($Result.AddedWithoutPrice).Count))")
     $out.Add('')
     if (@($Result.AddedWithoutPrice).Count -gt 0) {
-        $out.Add('Add a price row for each (or a 0.00 row for a genuinely free licence) in the same change: a licence with a name but no price reads as known and free.')
+        $out.Add('Add a price row for each part number without one (or a 0.00 row for a genuinely free licence) in the same change, and fix a row that is marked below: a licence with a name but no price row the audit can read reads as known and free.')
         $out.Add('')
         foreach ($key in $Result.AddedWithoutPrice) {
             $reason = if (@($Result.AddedPriceRowNeedsCleanup) -contains $key) { ' -- a price row matches only after trimming/normalising; the audit reads it as unpriced' } else { '' }
@@ -692,16 +759,13 @@ $SkuDataPath = (Resolve-Path -LiteralPath $SkuDataPath).ProviderPath
 if ($ReportPath) {
     # Resolved against PowerShell's location like the paths above (GetFullPath alone would use the process directory), THEN made
     # a full path: GetFullPath drops a trailing dot or space, which Windows ignores when it writes, so 'M365SkuData.json.' IS the
-    # catalogue. All four are compared this way, ignoring case.
+    # catalogue. All four are compared this way, ignoring case; the rest of the refusals are in Get-ReportPathProblem.
     $reportFull = [IO.Path]::GetFullPath($PSCmdlet.GetUnresolvedProviderPathFromPSPath($ReportPath))
-    foreach ($protectedPath in @($CsvPath, $SkuDataPath, $PricingPath)) {
-        if (-not $protectedPath) { continue }
-        $protectedFull = [IO.Path]::GetFullPath($PSCmdlet.GetUnresolvedProviderPathFromPSPath($protectedPath))
-        if ([string]::Equals($reportFull, $protectedFull, [StringComparison]::OrdinalIgnoreCase)) { throw "ReportPath must not be the CSV, the catalogue or the price list: $ReportPath" }
-    }
-    if (Test-Path -LiteralPath $reportFull -PathType Container) { throw "ReportPath is a directory, not a file: $ReportPath" }
-    $reportDirectory = Split-Path -Parent $reportFull
-    if (-not (Test-Path -LiteralPath $reportDirectory -PathType Container)) { throw "The directory for ReportPath does not exist: $reportDirectory" }
+    $protectedFullPaths = [string[]]@(foreach ($protectedPath in @($CsvPath, $SkuDataPath, $PricingPath)) {
+            [IO.Path]::GetFullPath($PSCmdlet.GetUnresolvedProviderPathFromPSPath($protectedPath))
+        })
+    $reportProblem = Get-ReportPathProblem -ReportFull $reportFull -ReportPath $ReportPath -ProtectedFull $protectedFullPaths
+    if ($reportProblem) { throw $reportProblem }
 }
 
 $originalBytes = [IO.File]::ReadAllBytes($SkuDataPath)
@@ -795,8 +859,11 @@ if ($added.Count -gt 0) {
     }
     $addedWithoutPrice = [string[]]@($added | Where-Object { -not (Test-AuditPriceRow -PricedSet $priceList.Audit -PartNumber $_.Sku) } | ForEach-Object { $_.Sku })
     $addedPriceRowNeedsCleanup = [string[]]@($addedWithoutPrice | Where-Object { $priceList.Normalised.Contains($_) })
-    if ($addedWithoutPrice.Count -gt 0) {
-        Write-Warning "$($addedWithoutPrice.Count) added part number(s) have no row in the price list ($PricingPath). Add their price rows (or a 0.00 row for a genuinely free licence) in the same change: a licence with a name but no price reads as known and free."
+    # A part number whose row matches only after clean-up HAS a row (the audit cannot read it): it is named by the clean-up warning
+    # below, and counted here it would be told to get a second, duplicate row.
+    $addedWithoutAnyRow = [string[]]@($addedWithoutPrice | Where-Object { $addedPriceRowNeedsCleanup -cnotcontains $_ })
+    if ($addedWithoutAnyRow.Count -gt 0) {
+        Write-Warning "$($addedWithoutAnyRow.Count) added part number(s) have no row in the price list ($PricingPath). Add their price rows (or a 0.00 row for a genuinely free licence) in the same change: a licence with a name but no price reads as known and free."
     }
     if ($priceList.HeaderPadded) {
         Write-Warning "The price list header does not spell SkuPartNumber and MonthlyPriceEUR exactly (a padded or quoted header cell): the audit reads those columns as missing and prices nothing from the file. Fix the header."
@@ -830,9 +897,16 @@ $result = [pscustomobject]@{
     CsvIdCount = $csv.Groups.Count
 }
 
+# The report is written last, after the catalogue. A failure here is held back until the summary and the result have been shown,
+# and then reported for what it is: with -Apply the catalogue was already updated and checked.
+$reportFailure = $null
 if ($ReportPath) {
-    $markdown = Format-MarkdownReport -Result $result -CsvName (Split-Path -Leaf $CsvPath) -CatalogueName (Split-Path -Leaf $SkuDataPath)
-    [IO.File]::WriteAllText($reportFull, $markdown, [Text.UTF8Encoding]::new($false))
+    try {
+        $markdown = Format-MarkdownReport -Result $result -CsvName (Split-Path -Leaf $CsvPath) -CatalogueName (Split-Path -Leaf $SkuDataPath)
+        [IO.File]::WriteAllText($reportFull, $markdown, [Text.UTF8Encoding]::new($false))
+    } catch {
+        $reportFailure = $_.Exception.Message
+    }
 }
 
 $mode = if ($applied) { 'applied' } elseif ($Apply) { 'nothing to add' } else { 'report only' }
@@ -841,3 +915,12 @@ Write-Host ("  additions {0}, near-duplicates {1}, name differences {2}, multi-n
 if (-not $Apply -and $added.Count -gt 0) { Write-Host '  Re-run with -Apply to write the additions.' }
 
 $result
+
+if ($null -ne $reportFailure) {
+    if ($applied) {
+        $addedNames = @($added | Select-Object -First 20 | ForEach-Object { $_.Sku }) -join ', '
+        $addedMore = if ($added.Count -gt 20) { ", and $($added.Count - 20) more" } else { '' }
+        throw "The catalogue WAS updated and checked ($($added.Count) part number(s) added: $addedNames$addedMore); only the report failed: it could not be written to '$reportFull' ($reportFailure). Nothing needs undoing. A second -Apply would find nothing to add, so the part numbers named here are the record of this run."
+    }
+    throw "The report could not be written to '$reportFull' ($reportFailure). The catalogue was not changed."
+}

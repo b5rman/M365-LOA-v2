@@ -16,14 +16,16 @@ Pester test count the change was gated on. The current release is summarised in
   finding moves to Review at the same figure), the Copilot assessment puts the overlap with
   Copilot's Teams Intelligent Recap forward for review without a figure, because the licence has no
   price in the price list yet, and the licence right-sizing view of the remediation proposal keeps
-  such an account on a licence with Teams. Until the licence gets its catalogue name, which lands
+  such an account on a licence with Teams, so that view's opportunity no longer counts the step to a
+  no-Teams licence for it (EUR 38.88 a year on Microsoft 365 E3; the seat sweep does not run that
+  view). Until the licence gets its catalogue name, which lands
   with its price, the findings show its part number. A new tool, `tools/Update-SkuFriendlyNames.ps1`,
   adds the part numbers Microsoft's licensing list carries and the catalogue lacks. It never renames
   or removes a name -- Microsoft's downloadable list can lag its own Learn page, so a name that
   differs is only reported -- and it warns about every addition without a price row, because a named
   licence without one reads as free to parts of the audit. Measured across 148,072 synthetic seats
   before release: 912 seats change, none books more or less, and no account's primary finding
-  moves. Gated on 9,042 tests across 62 files (0 failed, 2 skipped -- the opt-in Word refresh path
+  moves. Gated on 9,059 tests across 62 files (0 failed, 2 skipped -- the opt-in Word refresh path
   (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
 
 - **The Power BI Premium Per User, Visio and Defender add-on findings no longer count licences another assessment

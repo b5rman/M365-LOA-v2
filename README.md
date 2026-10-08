@@ -514,8 +514,9 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
 
 - Microsoft's current Teams Premium licence (`M365_TEAMS_PREMIUM`) is recognised by the
   Teams-unbundling, Exchange-only and Copilot findings and by the licence right-sizing view; it is
-  not priced yet, so no figure moves (148,072 synthetic seats: 912 change, none books more or
-  less). The new `tools/Update-SkuFriendlyNames.ps1` adds the part numbers Microsoft's licensing list
+  not priced yet, so no booked figure moves (148,072 synthetic seats: 912 change, none books more
+  or less), while the right-sizing view no longer counts the step to a no-Teams licence for such an
+  account (EUR 38.88 a year on Microsoft 365 E3). The new `tools/Update-SkuFriendlyNames.ps1` adds the part numbers Microsoft's licensing list
   carries and the catalogue lacks, never renames or removes one, and warns about every addition
   without a price row.
 
