@@ -2626,7 +2626,8 @@ function Test-SkuRecognisedFree {
     <#
     .SYNOPSIS
         Is this licence free WITH EVIDENCE: an explicit 0.00 price row, or a trial / free
-        sign-up licence the owner does not price (its part number carries a trial marker, or
+        sign-up licence the owner does not price (its part number carries a trial or free
+        sign-up marker, or
         Microsoft's product name says Trial, Free or Viral)? The "is this free" predicate for
         010's paid-or-free card, 125's free path and SummaryEngine's disabled-account split.
     .DESCRIPTION
@@ -2661,17 +2662,18 @@ function Test-SkuRecognisedFree {
              reports as added without a price row.
              Measured 2026-10-08: 9 unpriced named licences match and nothing else changes
              (D365_SALES_PRO_IW, DYN365_AI_SERVICE_INSIGHTS, DYN365_ENTERPRISE_P1_IW,
-             DYN365_REGULATORY_SERVICE, FORMS_PRO, MS_TEAMS_IW, SMB_APPS and the faculty and
-             student Fabric (Free) spellings); NO priced licence's name matches, and every
+             DYN365_REGULATORY_SERVICE, FORMS_PRO, MS_TEAMS_IW, SMB_APPS and the two education
+             Fabric (Free) spellings); NO priced licence's name matches, and every
              0.00-row licence whose name matches (CCIBOTS_PRIVPREV_VIRAL, FLOW_FREE,
              FLOW_P2_VIRAL, POWER_BI_STANDARD, POWERAPPS_VIRAL, TEAMS_FREE) is already free.
              KNOWN GAP: a free licence whose part number and name carry neither marker reads as
-             paid until the price list gives it a 0.00 row. Measured 2026-10-09, commercially:
+             paid until the price list gives it a 0.00 row. Among them, checked 2026-10-09:
              RMSBASIC (Rights Management Service Basic Content Protection),
              MICROSOFT_BUSINESS_CENTER and Microsoft_Teams_Rooms_Basic_without_Audio_Conferencing
-             (a room licence; 010 hands rooms to 160); plus the education A1 plans
-             (STANDARDWOFFPACK_STUDENT / _FACULTY and their IW spellings), which the audit is not
-             run on. Each books nothing either way; only the card's wording differs.
+             (a room licence; 010 hands rooms to 160); plus the education A1 plans, which the
+             audit is not run on. Nothing is booked either way; the card's wording and
+             SummaryEngine's free-only count differ, and on a disabled shared mailbox 010's tag
+             is DISABLED_SHARED_MAILBOX instead of the free DISABLED_ACCOUNT card.
           6. Anything else -> not free, a named licence without a price row included.
         NOT USED, on purpose: the prefix "known free" pattern in SkuInventory.psm1
         (Get-LoaPricingCoverage), which silences a pricing WARNING and matches paid products
@@ -2687,7 +2689,7 @@ function Test-SkuRecognisedFree {
     .PARAMETER FreeSkuSet
         Optional free set that replaces the catalogue's FreeSkuSet: for a caller holding the
         run's own set but no catalogue (SummaryEngine reads the inventory's). The price list
-        and the trial pattern are still read from the catalogue.
+        and the display names are still read from the catalogue.
     #>
     param(
         [AllowNull()] [AllowEmptyString()] [string]$Sku,

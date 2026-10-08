@@ -22,13 +22,16 @@ Pester test count the change was gated on. The current release is summarised in
   longer makes a licence known to the audit, because names are added in bulk from Microsoft's list:
   the duplicate-licence finding puts a duplicate forward for review beside a named licence the
   catalogue holds no data for (as it already did beside an unnamed one, at the same figure), and the
-  "Has Unknown SKU" column includes such licences. The archive card of a disabled shared mailbox no
-  longer decides either way for a licence the catalogue holds no data for: it says whether removing
-  it would disable the archive could not be confirmed, at Review. Before, a named-only licence read
-  as hosting no mailbox (wrong for the 500-seat Microsoft 365 E3 spelling) and an unnamed one as
-  disabling the archive. Known limit: a free licence whose part number and name carry no trial or
-  free marker -- Rights Management Service Basic Content Protection, Microsoft Business Center --
-  reads as paid at an unknown price until it has a 0.00 row; it books nothing either way. The
+  "Has Unknown SKU" column includes such licences. Where nothing a disabled shared mailbox holds is
+  read as licensing its archive, its archive card no longer decides either way for a licence the
+  catalogue holds no data for (no price, contents or capability row): it names the licence and says,
+  at Review, that whether removing it would disable the archive could not be confirmed. Before, a
+  named-only licence read as having no mailbox (wrong for the 500-seat Microsoft 365 E3 spelling)
+  and an unnamed one as disabling the archive. Known limit: a free licence whose part number and
+  name carry no trial or free marker -- Rights Management Service Basic Content Protection,
+  Microsoft Business Center, among others -- reads as paid at an unknown price until it has a 0.00
+  row: it books nothing either way, but takes the paid card's wording and counts as paid in the
+  executive summary. The
   catalogue refresh tool's report now encodes the characters `&`, `<` and `>` in licence names, and
   the staleness warning names both of its steps. Measured across 158,400 synthetic seats before
   release: 2,156 seats change, none books more or less, and no account's primary finding moves.

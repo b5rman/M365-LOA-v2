@@ -86,7 +86,7 @@ BeforeAll {
         $parseTokens = $null
         $parseErrors = $null
         $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:repoRoot 'modules\Helpers.psm1'), [ref]$parseTokens, [ref]$parseErrors)
-        @($parseErrors).Count | Should -Be 0 -Because 'Helpers.psm1 must parse for its export list to be read'
+        @($parseErrors).Count | Should -Be 0 -Because 'Helpers.psm1 must parse for its list of exported functions to be read'
         $exportCalls = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Export-ModuleMember' }, $true))
         $exportCalls.Count | Should -BeGreaterThan 0 -Because 'a Helpers with no Export-ModuleMember would read as exporting nothing'
         $exports = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -1289,7 +1289,7 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker sets HasUnknownSku from the swept t
         $script:uskExpectedResolver = Get-ExpectedUnknownSkuResolver
         function script:New-UskTree {
             # A copy of the current tree's modules, scenarios and catalogue files whose Helpers no
-            # longer exports the named functions. -Require names the ones whose export line must
+            # longer exports the named functions. -Require names the ones whose exported-function entry must
             # have been there to remove (Test-SkuUnderstood is absent from a tree that predates it).
             param([string]$Name, [string[]]$DropExports, [string[]]$Require = @())
             $root = Join-Path $TestDrive $Name
