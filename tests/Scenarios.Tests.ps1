@@ -36232,6 +36232,9 @@ Describe 'Batch A -- price guards and MDO policy counts' {
         $script:minimalSkuData.TeamsPremiumSkus | Should -Contain 'M365_TEAMS_PREMIUM' -Because 'non-vacuity: without the set member this test pins nothing'
         $priced = [math]::Round((Get-SkuMonthlyPrice 'Microsoft_Teams_Premium') * 12, 2)
         $priced | Should -BeGreaterThan 0
+        # The booked High branch quotes the pick's monthly figure as "(EUR N2/mo)" (100-CopilotAdoption's $tpMo),
+        # so the pin is derived from the price data with the same idiom as the 58699 test, not a literal 8.70.
+        $tpMoPin = [regex]::Escape((Get-SkuMonthlyPrice 'Microsoft_Teams_Premium').ToString('N2')) + '/mo'
         $orders = @(
             @('M365_TEAMS_PREMIUM', 'Microsoft_Teams_Premium', 'Microsoft_365_Copilot'),
             @('Microsoft_Teams_Premium', 'M365_TEAMS_PREMIUM', 'Microsoft_365_Copilot'),
@@ -36248,7 +36251,7 @@ Describe 'Batch A -- price guards and MDO policy counts' {
             $rec.Savings | Should -Be $priced -Because ($skus -join ' / ')
             $rec.Confidence | Should -Be 'High' -Because ($skus -join ' / ')
             $rec.Text | Should -Not -Match 'No list price is on file' -Because ($skus -join ' / ')
-            $rec.Text | Should -Match '8[.,]70' -Because ($skus -join ' / ')
+            $rec.Text | Should -Match $tpMoPin -Because ($skus -join ' / ')
         }
     }
 

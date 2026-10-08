@@ -1152,6 +1152,16 @@ Describe 'Update-SkuFriendlyNames -- Markdown report' {
     }
 }
 
+Describe 'Update-SkuFriendlyNames -- Markdown cells are HTML-encoded before they reach the report' {
+    It 'HTML-encodes ampersand, less-than and greater-than, then escapes pipes and folds the CR LF into one space' {
+        ConvertTo-MarkdownCell "a & b <c> | d`r`ne" | Should -BeExactly 'a &amp; b &lt;c&gt; \| d e'
+    }
+
+    It 'encodes an ampersand once: an existing amp entity in the text comes out as a literal entity' {
+        ConvertTo-MarkdownCell '&amp;' | Should -BeExactly '&amp;amp;'
+    }
+}
+
 Describe 'Update-SkuFriendlyNames -- additions without a price row' {
     It 'lists an addition that has no price row (not one that has), warns with the count, and still writes under -Apply' {
         $fixture = New-Fixture -Rows @((New-CsvRow 'ALPHA' 'Alpha Product'), (New-CsvRow 'ZULU' 'Zulu Product')) -PriceCsv (New-PriceCsv 'ALPHA,1.50')

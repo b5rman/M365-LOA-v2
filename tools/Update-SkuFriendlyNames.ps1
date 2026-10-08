@@ -684,7 +684,9 @@ function Get-ReportPathProblem {
 function ConvertTo-MarkdownCell {
     param([AllowNull()][AllowEmptyString()][string]$Text)
     if ($null -eq $Text) { return '' }
-    return ($Text -replace '[\r\n]+', ' ').Replace('|', '\|')
+    # HTML-encode first, '&' before '<' and '>', so a licence name cannot inject markup into the report and no entity is encoded twice.
+    $encoded = $Text.Replace('&', '&amp;').Replace('<', '&lt;').Replace('>', '&gt;')
+    return ($encoded -replace '[\r\n]+', ' ').Replace('|', '\|')
 }
 
 function Format-MarkdownReport {
