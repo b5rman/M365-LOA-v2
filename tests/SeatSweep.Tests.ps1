@@ -81,9 +81,20 @@ BeforeAll {
         # (2026-10-08): the worker feeds HasUnknownSku from Test-SkuUnderstood where the tree
         # exports it and from Test-SkuKnown (the rule before it) where it does not, so the value
         # a run must record is a fact of the tree -- right before and after Test-SkuUnderstood lands.
-        $exports = (Import-Module (Join-Path $script:repoRoot 'modules\Helpers.psm1') -Force -DisableNameChecking -PassThru).ExportedFunctions
-        if ($exports.ContainsKey('Test-SkuUnderstood')) { return 'tree' }
-        if ($exports.ContainsKey('Test-SkuKnown')) { return 'known' }
+        # Parsed, never imported: Import-Module -Force would reset Helpers' module-scope catalogue
+        # (Initialize-SkuData) for every test that runs after it in this container.
+        $parseTokens = $null
+        $parseErrors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:repoRoot 'modules\Helpers.psm1'), [ref]$parseTokens, [ref]$parseErrors)
+        @($parseErrors).Count | Should -Be 0 -Because 'Helpers.psm1 must parse for its export list to be read'
+        $exportCalls = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Export-ModuleMember' }, $true))
+        $exportCalls.Count | Should -BeGreaterThan 0 -Because 'a Helpers with no Export-ModuleMember would read as exporting nothing'
+        $exports = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($call in $exportCalls) {
+            foreach ($literal in $call.FindAll({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true)) { [void]$exports.Add([string]$literal.Value) }
+        }
+        if ($exports.Contains('Test-SkuUnderstood')) { return 'tree' }
+        if ($exports.Contains('Test-SkuKnown')) { return 'known' }
         return 'none'
     }
     function script:Compare-Sw {
@@ -438,9 +449,9 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
         $script:grid.Shapes.Count | Should -Be 225
-        $script:grid.Stacks.Count | Should -Be 171
+        $script:grid.Stacks.Count | Should -Be 176
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 153900
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 158400
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -678,6 +689,39 @@ Describe 'SeatSweep.Grid.psd1 -- every stack names licences the catalogue knows 
             $script:skAllowedUnknown | Should -Not -Contain $sku
         }
         'TEAMS_COMMERCIAL_TRIAL' | Should -Match 'TRIAL' -Because 'the third licence is the trial-named one'
+    }
+    It 'the 2026-10-09 stacks are in the grid by name; the unpriced licences they add stay named and unpriced, the controls beside them stay priced' {
+        $keys = @($script:skGrid.Stacks | ForEach-Object { @($_) -join '+' })
+        foreach ($k in @('WIN10_VDA_E3+TEAMS_COMMERCIAL_TRIAL', 'OFFICESUBSCRIPTION+TEAMS_COMMERCIAL_TRIAL', 'SMB_APPS', 'MS_TEAMS_IW',
+                         'EXCHANGEDESKLESS+DYN365_BUSCENTRAL_TEAM_MEMBER')) {
+            $keys | Should -Contain $k
+        }
+        $sd = Initialize-SkuData -ScriptRoot $script:repoRoot -WarningAction SilentlyContinue
+        # Named, no price row, no bundle row, no capability profile or alias: the shape of a licence
+        # the catalogue holds no data for. The two new ones are there for their PRODUCT NAME (the
+        # catalogue's display name says Trial / free) while the part number carries no such marker,
+        # so a rename of the display name or a price or bundle row added later stales the stack.
+        foreach ($case in @(@{ Sku = 'SMB_APPS'; Word = 'free' }, @{ Sku = 'MS_TEAMS_IW'; Word = 'Trial' })) {
+            $sku = $case.Sku
+            $sd.FriendlyNames.ContainsKey($sku) | Should -BeTrue -Because "$sku is named, which keeps it off the recorded-unknown list"
+            $sd.FriendlyNames[$sku] | Should -Match "(?i)$($case.Word)" -Because "$sku is in the grid because its display name says $($case.Word)"
+            $sku | Should -Not -Match '(?i)(_TRIAL|vTRIAL|_VIRAL|_FREE)$' -Because "$sku is the part number a name-reading rule and a part-number rule would read differently"
+            $sd.MonthlyPrices.ContainsKey($sku) | Should -BeFalse -Because "$sku must stay unpriced"
+            $sd.SuiteIncludes.ContainsKey($sku) | Should -BeFalse -Because "$sku must stay without a bundle row"
+            $sd.PlanCapabilities.ContainsKey($sku) | Should -BeFalse -Because "$sku must stay without a capability profile"
+            $sd.PlanCapabilityAliases.ContainsKey($sku) | Should -BeFalse -Because "$sku must stay without a capability alias"
+            $script:skAllowedUnknown | Should -Not -Contain $sku
+        }
+        # The priced controls: a guest holding one beside the trial is the census class a rule that
+        # reads the trial as free would move, and the Kiosk mailbox is the licence the catalogue
+        # knows beside one it does not.
+        foreach ($sku in @('WIN10_VDA_E3', 'OFFICESUBSCRIPTION', 'EXCHANGEDESKLESS')) {
+            $sd.FriendlyNames.ContainsKey($sku) | Should -BeTrue -Because "$sku is named"
+            $sd.MonthlyPrices.ContainsKey($sku) | Should -BeTrue -Because "$sku is the priced control of its stack"
+            [decimal]$sd.MonthlyPrices[$sku] | Should -BeGreaterThan 0
+            $script:skAllowedUnknown | Should -Not -Contain $sku
+        }
+        $sd.MonthlyPrices.ContainsKey('TEAMS_COMMERCIAL_TRIAL') | Should -BeFalse -Because 'the trial beside the priced licence must stay unpriced'
     }
 }
 

@@ -293,12 +293,16 @@ $tenantOpReservedTokens = @('PstnData')
 # inline test.
 $treeHasCpcEnterpriseTest = $null -ne (Get-Command -Name 'Test-CpcEnterpriseSku' -CommandType Function -ErrorAction SilentlyContinue)
 
-# Build-UserContext derives UnknownSkus / HasUnknownSku from the held SKUs through ONE helper, and
-# 010 (the paid removal card) and 070 (DUPLICATE_REVIEW) read the flag, so a seat left at the class
-# default (false) can never reach their unknown-licence arms. The helper is the swept tree's own:
-# Test-SkuUnderstood where it has it (a price, suite or capability row for the part number), else
-# Test-SkuKnown (named OR priced, the rule before that helper), else the class default stands --
-# the run records which (grid.unknownSkuResolver). Called by name, positionally, as UserContext does.
+# Build-UserContext derives UnknownSkus / HasUnknownSku from the held SKUs through ONE helper. 070
+# reads the flag (DUPLICATE_REVIEW beside an unknown licence) and the CSV carries it as 'Has
+# Unknown SKU', so a seat left at the class default (false) can never reach 070's hedge. 010 does
+# not: it decides paid-or-free from the price rule (Test-SkuRecognisedFree), so its cards are the
+# same with or without the flag. The helper is the swept tree's own: Test-SkuUnderstood where it
+# has it (a price, suite or capability row for the part number), else Test-SkuKnown (named OR
+# priced, the rule before that helper), else the class default stands -- the run records which
+# (grid.unknownSkuResolver). The worker calls it by name with the part number as the one
+# positional argument, so it reads the catalogue the tree's own Helpers module loaded
+# (Initialize-SkuData above); that is the one form both tests accept.
 $unknownSkuTestName = $null
 $unknownSkuResolver = 'none'
 if ($null -ne (Get-Command -Name 'Test-SkuUnderstood' -CommandType Function -ErrorAction SilentlyContinue)) {
@@ -365,9 +369,8 @@ function New-SweepContext {
     # by it, so a Cloud PC stack left at the class default would be a seat the audit never builds.
     if ($treeHasCpcEnterpriseTest) { $ctx.HasCpcEnterprise = @($Skus | Where-Object { Test-CpcEnterpriseSku $_ }).Count -gt 0 }
     # Build-UserContext's own derivation too (UserContext.psm1, "Unknown SKUs"): the held SKUs the
-    # catalogue does not understand. 010 books the paid removal card on a disabled account holding one
-    # and 070 puts a duplicate forward at Review beside one, so a stack naming an unpriced licence
-    # needs the flag to reach either.
+    # catalogue does not understand. 070 puts a duplicate forward at Review beside one, so a stack
+    # naming a licence the catalogue holds no data for needs the flag to reach that hedge.
     if ($null -ne $unknownSkuTestName) {
         $ctx.UnknownSkus = @($Skus | Where-Object { -not (& $unknownSkuTestName $_) })
         $ctx.HasUnknownSku = $ctx.UnknownSkus.Count -gt 0

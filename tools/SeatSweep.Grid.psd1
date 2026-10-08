@@ -23,8 +23,16 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 153,900 seats
-# (225 shapes x 171 stacks x 2 families x 2 PstnData states) -- 2026-10-08 (the unpriced-licence
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 158,400 seats
+# (225 shapes x 176 stacks x 2 families x 2 PstnData states) -- 2026-10-09 (the classes the
+# review of the unpriced-licence fix found the grid could not see) added five stacks, no shape:
+# a priced licence beside the Teams Commercial trial, twice (Windows 10/11 Enterprise E3 and
+# Microsoft 365 Apps for enterprise: a guest holding one is the census class a rule that reads a
+# trial as free would move, and no seat held the trial beside a priced licence), the two
+# licences whose Microsoft product name says Trial / free (Microsoft Teams Trial, Business Apps
+# (free)) with no price row, and Exchange Online Kiosk beside the Team Members licence (a mailbox
+# licence the catalogue knows beside one it holds no data for: the disabled shared mailbox's
+# archive arm); 2026-10-08 (the unpriced-licence
 # class: licences the catalogue names but holds no price, suite or capability row for, which the
 # audit's unknown-licence flag reads; the worker now sets that flag) added a plain disabled
 # account and a disabled shared mailbox with no archive (two shapes: 010's paid removal card and
@@ -1020,9 +1028,11 @@
         @('SPB', 'MICROSOFT_365_COPILOT_FOR_BUSINESS', 'M365_TEAMS_PREMIUM'),
         # 2026-10-08, the unpriced-licence class. The catalogue NAMES these three licences and holds
         # no price row, suite row or capability profile for any of them (read that day), so the
-        # audit sees a licence it cannot price. That is what the unknown-licence flag is for: 010
-        # reads it on a disabled account whose licences cost nothing, and 070 reads it to put a
-        # duplicate forward at Review (DUPLICATE_REVIEW, "unmapped SKU(s)"). Business Central Team
+        # audit sees a licence it cannot price. 070 reads the unknown-licence flag the worker sets
+        # and puts a duplicate beside one forward at Review (DUPLICATE_REVIEW, "unmapped SKU(s)");
+        # 010 does not read it, it decides paid-or-free from the price rule (a licence with no price
+        # above zero that is not recognised free is paid), which is what these stacks put in front of
+        # the disabled-account shapes. Business Central Team
         # Members is an unpriced, non-trial licence; the Microsoft 365 E3 Hub spelling is a mailbox
         # suite the catalogue cannot see into (no bundle row, so no Exchange token, no Teams); the
         # Teams Commercial trial is unpriced AND trial-named, so it must not read as a paid
@@ -1033,7 +1043,26 @@
         @('Microsoft_365_E3'),
         @('TEAMS_COMMERCIAL_TRIAL'),
         @('SPE_E3', 'DYN365_BUSCENTRAL_TEAM_MEMBER'),
-        @('SPE_E3', 'EMS', 'DYN365_BUSCENTRAL_TEAM_MEMBER')
+        @('SPE_E3', 'EMS', 'DYN365_BUSCENTRAL_TEAM_MEMBER'),
+        # 2026-10-09. A priced licence beside the Teams Commercial trial (priced; the trial named,
+        # unpriced and trial-named, so a reader of the name takes it for free): a licensed guest on a
+        # small user mailbox holding one of the pair is the class whose figure moved when the paid
+        # stack was read with the free-licence predicate (GUEST_REVIEW from Tier 2 to Tier 1 at the
+        # priced licence's cost), and the shipped grid held the trial only alone. The class must
+        # show NO money move. Windows 10/11 Enterprise E3 carries no mailbox; Microsoft 365 Apps for
+        # enterprise is priced and has a capability profile.
+        @('WIN10_VDA_E3', 'TEAMS_COMMERCIAL_TRIAL'),
+        @('OFFICESUBSCRIPTION', 'TEAMS_COMMERCIAL_TRIAL'),
+        # Two licences whose Microsoft product name says free: Business Apps (free) and Microsoft
+        # Teams Trial. Both are named and unpriced, with no bundle row or profile, and neither part
+        # number carries a trial or free marker, so a rule that reads the NAME would take them for
+        # free where one that reads the part number does not.
+        @('SMB_APPS'),
+        @('MS_TEAMS_IW'),
+        # A known Kiosk mailbox beside a licence the catalogue holds no data for: on a disabled
+        # shared mailbox 010's archive arm asks what the other licence provides, and a licence with
+        # no data is the case that decides between a hedge at Review and the determinate sentence.
+        @('EXCHANGEDESKLESS', 'DYN365_BUSCENTRAL_TEAM_MEMBER')
     )
 
     # -- the service plans each licence carries, for the _DisabledPlans traits (2026-10-01) --
