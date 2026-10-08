@@ -5,7 +5,8 @@
 #   Families x PstnData x Shapes x Stacks
 # from a [UserContext] seeded with Base, then the shape's traits applied in order (each trait is
 # a bag of [UserContext] property assignments), then the derived fields: SkuList, HasCpcEnterprise
-# (Build-UserContext's own test), MonthlyCost / AnnualCost from the catalogue prices,
+# (Build-UserContext's own test), UnknownSkus / HasUnknownSku (the swept tree's own test of which
+# held licences the catalogue understands), MonthlyCost / AnnualCost from the catalogue prices,
 # EffectiveSkuSet expanded through SuiteIncludes (the Set-CtxEffectiveFromRows idiom),
 # Capabilities from Merge-UserCapabilities, the ActiveUser row.
 # Five underscore keys are worker operations rather than properties:
@@ -22,8 +23,16 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 148,072 seats
-# (223 shapes x 166 stacks x 2 families x 2 PstnData states) -- 2026-10-08 (the Teams Premium
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 153,900 seats
+# (225 shapes x 171 stacks x 2 families x 2 PstnData states) -- 2026-10-08 (the unpriced-licence
+# class: licences the catalogue names but holds no price, suite or capability row for, which the
+# audit's unknown-licence flag reads; the worker now sets that flag) added a plain disabled
+# account and a disabled shared mailbox with no archive (two shapes: 010's paid removal card and
+# its shared-mailbox twin) and five stacks: Business Central Team Members alone, the Microsoft 365
+# E3 Hub spelling alone (a mailbox suite the catalogue cannot see into), the Teams Commercial
+# trial alone (a trial-named licence), and Microsoft 365 E3 beside the Team Members licence and
+# beside Enterprise Mobility + Security and the Team Members licence (070's duplicate beside an
+# unmapped licence); 2026-10-08 (the Teams Premium
 # part number M365_TEAMS_PREMIUM) added Microsoft 365 E3 beside it and Business Premium beside
 # it and Microsoft 365 Copilot Business (two stacks, no new shape); 2026-10-06 (Power BI Pro
 # switched off on Microsoft 365 E5) added the plan off on the suite and on both the suite and a
@@ -623,6 +632,13 @@
         nonGuestActiveDisP1Both        = @('active', 'disP1Both')
         nonGuestActiveDisArchiveBoth   = @('active', 'disArchiveBoth')
         nonGuestActiveDisP2Both        = @('active', 'disP2Both')
+        # 2026-10-08, the unpriced-licence class: a disabled account with no mailbox fact, and the
+        # same as a shared mailbox with no archive and no hold, so the two cards 010 gives a
+        # disabled account holding only a licence the catalogue cannot price (the standard paid
+        # removal and the shared-mailbox one) are reached on a seat of their own. The archive and
+        # hold shapes around them reach 010's other arms first.
+        disabledPlain                  = @('disabled')
+        disabledShared                 = @('disabled', 'sharedMbx')
         disabledHold                   = @('disabled', 'hold')
         disabledHoldDisBpArchive       = @('disabled', 'hold', 'disBpArchive')
         disabledHoldDisAddonArchive    = @('disabled', 'hold', 'disAddonArchive')
@@ -1001,7 +1017,23 @@
         # Copilot Business stack reaches 100's Teams Premium + Copilot overlap on an unpriced spelling,
         # which books 0 at Review, and 090's note beside Business Premium.
         @('SPE_E3', 'M365_TEAMS_PREMIUM'),
-        @('SPB', 'MICROSOFT_365_COPILOT_FOR_BUSINESS', 'M365_TEAMS_PREMIUM')
+        @('SPB', 'MICROSOFT_365_COPILOT_FOR_BUSINESS', 'M365_TEAMS_PREMIUM'),
+        # 2026-10-08, the unpriced-licence class. The catalogue NAMES these three licences and holds
+        # no price row, suite row or capability profile for any of them (read that day), so the
+        # audit sees a licence it cannot price. That is what the unknown-licence flag is for: 010
+        # reads it on a disabled account whose licences cost nothing, and 070 reads it to put a
+        # duplicate forward at Review (DUPLICATE_REVIEW, "unmapped SKU(s)"). Business Central Team
+        # Members is an unpriced, non-trial licence; the Microsoft 365 E3 Hub spelling is a mailbox
+        # suite the catalogue cannot see into (no bundle row, so no Exchange token, no Teams); the
+        # Teams Commercial trial is unpriced AND trial-named, so it must not read as a paid
+        # licence. Microsoft 365 E3 beside the Team Members licence is a priced suite beside an
+        # unpriced one; adding Enterprise Mobility + Security gives 070 a real duplicate (the
+        # suite carries EMS's plans, as the SPE_E3 + EMS stack above) beside the unmapped licence.
+        @('DYN365_BUSCENTRAL_TEAM_MEMBER'),
+        @('Microsoft_365_E3'),
+        @('TEAMS_COMMERCIAL_TRIAL'),
+        @('SPE_E3', 'DYN365_BUSCENTRAL_TEAM_MEMBER'),
+        @('SPE_E3', 'EMS', 'DYN365_BUSCENTRAL_TEAM_MEMBER')
     )
 
     # -- the service plans each licence carries, for the _DisabledPlans traits (2026-10-01) --

@@ -14,7 +14,9 @@
     Per seat, in the audit's own order: the tree's Invoke-Scenarios (priority order, prior
     results, tenant context) -> Get-PrimaryCategory -> Build-UserRow. The seat is built the way
     tests/Scenarios.Tests.ps1 builds one -- New-BaseUserContext's fields, Set-CtxEffectiveFromRows's
-    SuiteIncludes expansion, Merge-UserCapabilities -- from the grid's Base and traits. A trait's
+    SuiteIncludes expansion, Merge-UserCapabilities -- from the grid's Base and traits, and the
+    held SKUs the catalogue does not understand (UnknownSkus / HasUnknownSku) come from the swept
+    tree's own Test-SkuUnderstood, else its Test-SkuKnown (grid.unknownSkuResolver). A trait's
     switched-off service plans go through the swept tree's own SkuInventory helpers into the
     seat's UserDisabledPlansMap entry, its UserLicenseOffTokensMap entry (on a tree that has the
     per-licence helper) and EffectiveSkuSet (the tree's Get-LoaEffectiveSkuSet where it has one),
@@ -291,6 +293,22 @@ $tenantOpReservedTokens = @('PstnData')
 # inline test.
 $treeHasCpcEnterpriseTest = $null -ne (Get-Command -Name 'Test-CpcEnterpriseSku' -CommandType Function -ErrorAction SilentlyContinue)
 
+# Build-UserContext derives UnknownSkus / HasUnknownSku from the held SKUs through ONE helper, and
+# 010 (the paid removal card) and 070 (DUPLICATE_REVIEW) read the flag, so a seat left at the class
+# default (false) can never reach their unknown-licence arms. The helper is the swept tree's own:
+# Test-SkuUnderstood where it has it (a price, suite or capability row for the part number), else
+# Test-SkuKnown (named OR priced, the rule before that helper), else the class default stands --
+# the run records which (grid.unknownSkuResolver). Called by name, positionally, as UserContext does.
+$unknownSkuTestName = $null
+$unknownSkuResolver = 'none'
+if ($null -ne (Get-Command -Name 'Test-SkuUnderstood' -CommandType Function -ErrorAction SilentlyContinue)) {
+    $unknownSkuTestName = 'Test-SkuUnderstood'
+    $unknownSkuResolver = 'tree'
+} elseif ($null -ne (Get-Command -Name 'Test-SkuKnown' -CommandType Function -ErrorAction SilentlyContinue)) {
+    $unknownSkuTestName = 'Test-SkuKnown'
+    $unknownSkuResolver = 'known'
+}
+
 # Trait keys naming a [UserContext] property THIS tree's class does not declare. A grid is
 # written for the current class, and a baseline tree may predate a field (the b2bInvited
 # trait's IsB2BInvitedGuest against v0.9.220): the property is left at its class default
@@ -346,6 +364,14 @@ function New-SweepContext {
     # among the held SKUs. 050's Cloud PC arm books on it and 080, 255, 256 and 265 name the Cloud PC
     # by it, so a Cloud PC stack left at the class default would be a seat the audit never builds.
     if ($treeHasCpcEnterpriseTest) { $ctx.HasCpcEnterprise = @($Skus | Where-Object { Test-CpcEnterpriseSku $_ }).Count -gt 0 }
+    # Build-UserContext's own derivation too (UserContext.psm1, "Unknown SKUs"): the held SKUs the
+    # catalogue does not understand. 010 books the paid removal card on a disabled account holding one
+    # and 070 puts a duplicate forward at Review beside one, so a stack naming an unpriced licence
+    # needs the flag to reach either.
+    if ($null -ne $unknownSkuTestName) {
+        $ctx.UnknownSkus = @($Skus | Where-Object { -not (& $unknownSkuTestName $_) })
+        $ctx.HasUnknownSku = $ctx.UnknownSkus.Count -gt 0
+    }
     $monthly = [decimal]0
     foreach ($s in $Skus) { $monthly += [decimal](Get-SkuMonthlyPrice $s) }
     $ctx.MonthlyCost = [math]::Round($monthly, 2)
@@ -508,6 +534,7 @@ $run = [ordered]@{
         licenseOffMapResolver = $licenseOffMapResolver
         licenseOffMapSeats = $licenseOffMapSeats
         effectiveSetResolver = $effectiveSetResolver
+        unknownSkuResolver = $unknownSkuResolver
         tenantDataSeats = $tenantDataSeats
     }
     scenarios = $scenarioInfo.ToArray()
