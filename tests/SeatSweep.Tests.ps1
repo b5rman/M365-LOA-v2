@@ -428,9 +428,9 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
         $script:grid.Shapes.Count | Should -Be 223
-        $script:grid.Stacks.Count | Should -Be 164
+        $script:grid.Stacks.Count | Should -Be 166
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 146288
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 148072
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -617,6 +617,16 @@ Describe 'SeatSweep.Grid.psd1 -- every stack names licences the catalogue knows 
         foreach ($k in @('SPB+MICROSOFT_365_COPILOT_FOR_BUSINESS', 'SPB+D365_MARKETING_USER', 'EMSPREMIUM+POWERAPPS_INDIVIDUAL_USER', 'AAD_PREMIUM+D365_MARKETING_USER')) {
             $keys | Should -Contain $k
         }
+    }
+    It 'the 2026-10-08 Teams Premium stacks are in the grid by name, and the part number they hold is in the Teams Premium set the audit reads' {
+        $keys = @($script:skGrid.Stacks | ForEach-Object { @($_) -join '+' })
+        foreach ($k in @('SPE_E3+M365_TEAMS_PREMIUM', 'SPB+MICROSOFT_365_COPILOT_FOR_BUSINESS+M365_TEAMS_PREMIUM')) {
+            $keys | Should -Contain $k
+        }
+        # Non-vacuity: a stack holding a spelling outside the set sweeps nothing of what it was
+        # added for (090's add-on note, 100's overlap), so a revert of the Helpers set fails here.
+        $set = @((Initialize-SkuData -ScriptRoot $script:repoRoot -WarningAction SilentlyContinue).TeamsPremiumSkus)
+        $set | Should -Contain 'M365_TEAMS_PREMIUM'
     }
 }
 

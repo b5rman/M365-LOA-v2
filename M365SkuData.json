@@ -1,5 +1,5 @@
 {
-  "_meta": "M365 SKU reference data for LOA (License Optimization Analyzer). Last updated: 2026-07-06.",
+  "_meta": "M365 SKU reference data for LOA (License Optimization Analyzer). Last updated: 2026-10-08.",
   "skuFriendlyNames": {
     "AAD_PREMIUM": "Microsoft Entra ID P1",
     "AAD_PREMIUM_P2": "Microsoft Entra ID P2",
@@ -659,7 +659,17 @@
     "Workload_Identities_P2": "Microsoft Entra Workload ID",
     "Workload_Identities_Premium_CN": "Microsoft Entra Workload ID Premium",
     "WORKPLACE_ANALYTICS": "Microsoft Workplace Analytics",
-    "WSFB_EDU_FACULTY": "Windows Store for Business EDU Faculty"
+    "WSFB_EDU_FACULTY": "Windows Store for Business EDU Faculty",
+    "Dynamics_365_Customer_Service_Digital_Messaging_Partner_Sandbox": "Dynamics 365 Customer Service Digital Messaging Partner Sandbox",
+    "DYN365_MARKETING_APP": "Dynamics 365 Marketing App",
+    "Microsoft 365 A3 Suite features for faculty": "Microsoft 365 A3 Suite features for faculty",
+    "Microsoft_Copilot_for_Finance_trial": "Microsoft 365 Copilot for Finance (Preview)",
+    "MCOPSTN_5": "Microsoft 365 Domestic Calling Plan (120 min)",
+    "Microsoft_Teams_Calling_Plan_pay_as_you_go_(country_zone_1)": "Microsoft Teams Calling Plan pay-as-you-go (country zone 1)",
+    "M365_TEAMS_PREMIUM": "Microsoft Teams Premium",
+    "VIDEO_INTEROP": "Skype Meeting Video Interop for Skype for Business",
+    "MICROSOFT_365_E7": "Microsoft 365 E7",
+    "AGENT_365": "Agent 365"
   },
   "suiteIncludes": {
     "DEFENDER_SUITE_FLW": ["ATP_ENTERPRISE", "THREAT_INTELLIGENCE", "MDE_LITE", "WIN_DEF_ATP", "AAD_PREMIUM_P2", "ATA", "ADALLOM_S_STANDALONE"],

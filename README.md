@@ -352,15 +352,29 @@ suite-to-service-plan mappings, plan capabilities, capability aliases, add-on bu
 premium suite lists, and coverage aliases. The main script warns if the file is older
 than 90 days. To refresh SKU friendly names:
 
-1. Download the latest CSV from [Microsoft's licensing reference](https://learn.microsoft.com/en-us/entra/identity/users/licensing-service-plan-reference)
-2. Save as `ms_licensing_reference.csv` in the script directory
-3. Run `_extract_sku_names.ps1`
+1. Download Microsoft's CSV from the [Product names and service plan identifiers for licensing](https://learn.microsoft.com/en-us/entra/identity/users/licensing-service-plan-reference)
+   page. The file can have any name and sit in any folder.
+2. Run `tools/Update-SkuFriendlyNames.ps1 -CsvPath <path to the CSV>` without `-Apply` first.
+   This run only reports what it would change. Add `-ReportPath <file.md>` to save the report.
+3. Review the report, then run the same command again with `-Apply`.
+
+What the tool does:
+
+- It adds part numbers that are missing from the catalogue's product names.
+- It never renames or removes an entry. Microsoft's CSV can lag the Learn page, so a name that
+  differs is only reported, and a licence Microsoft no longer lists can still be held by a tenant.
+- It reports near-duplicate spellings (differences in spacing or a trailing underscore) instead
+  of adding them.
+- It touches only the product names. The hand-maintained suite contents, capabilities and
+  aliases are never changed.
 
 ```powershell
-.\_extract_sku_names.ps1
-# Or specify a custom CSV path:
-.\_extract_sku_names.ps1 -CsvPath "C:\Downloads\licensing_reference.csv"
+.\tools\Update-SkuFriendlyNames.ps1 -CsvPath "$HOME\Downloads\Product names and service plan identifiers for licensing.csv"
+.\tools\Update-SkuFriendlyNames.ps1 -CsvPath "$HOME\Downloads\Product names and service plan identifiers for licensing.csv" -Apply
 ```
+
+A newly added part number still needs a price row in `M365SkuPricing.csv` (monthly EUR, excluding
+VAT, list price, annual commitment billed annually) before the audit counts its cost.
 
 ## Development checks
 

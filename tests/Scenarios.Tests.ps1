@@ -18617,6 +18617,30 @@ Describe 'Batch 2 -- 090-TeamsUnbundling STANDARDPACK/SPE_F1 coverage + header c
         $results[0].Confidence | Should -Be 'Review'
     }
 
+    It '2026-10-08 refresh: a co-held M365_TEAMS_PREMIUM adds the Teams-dependent add-on note and demotes Confidence to Review -- the booked Savings do not move' {
+        # M365_TEAMS_PREMIUM joined SkuData.TeamsPremiumSkus, which Get-TeamsDependentAddonNote reads.
+        # The swap's delta ($tuAnnualSave) is computed from the suite and its no-Teams twin alone, so
+        # the figure must equal the control seat's; only the note and the confidence label change.
+        $mk = {
+            param([string[]]$Skus)
+            $c = New-BaseUserContext
+            $c.SkuList = $Skus
+            $c.HasTeamsEntitlement = $true; $c.TeamsTotal = 0
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            return $c
+        }
+        $control = @(Invoke-Scenarios -Scenarios @($script:b2s090) -Context (& $mk @('STANDARDPACK')) -TenantContext $script:b2Tenant)
+        $held    = @(Invoke-Scenarios -Scenarios @($script:b2s090) -Context (& $mk @('STANDARDPACK', 'M365_TEAMS_PREMIUM')) -TenantContext $script:b2Tenant)
+        $control.Count | Should -Be 1
+        $control[0].Confidence | Should -Be 'Medium' -Because 'non-vacuity: the control seat must be the un-demoted shape'
+        $held.Count | Should -Be 1
+        $held[0].Text | Should -Match 'Teams-capable base license'
+        $held[0].Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'M365_TEAMS_PREMIUM')))
+        $held[0].Confidence | Should -Be 'Review'
+        $held[0].Savings | Should -BeGreaterThan 0
+        $held[0].Savings | Should -Be $control[0].Savings
+    }
+
     It 'Batch 2b: no co-held Teams add-on -- note absent, Confidence stays Medium (byte-stable control)' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('STANDARDPACK')
@@ -36135,6 +36159,94 @@ Describe 'Batch A -- price guards and MDO policy counts' {
         $a.Savings | Should -BeGreaterThan 0 -Because 'the priced spelling is present, so a figure is available'
         $a.Savings | Should -Be $b.Savings
         $a.Text    | Should -Be $b.Text
+    }
+
+    # 2026-10-08 catalogue refresh. Microsoft's licensing list names M365_TEAMS_PREMIUM "Microsoft
+    # Teams Premium" (the current part number) and Microsoft_Teams_Premium the "Introductory Pricing"
+    # SKU. M365_TEAMS_PREMIUM was missing from SkuData.TeamsPremiumSkus, so a tenant on the current
+    # product got no overlap card at all. It has no M365SkuPricing.csv row, so it behaves exactly like
+    # the other two unpriced spellings: the card is KEPT at Savings 0 / Review with no EUR figure, and
+    # a priced spelling held beside it still wins the pick. No euro figure moves anywhere.
+    It 'M365_TEAMS_PREMIUM data guard: in the Teams Premium set and UNPRICED, beside a PRICED spelling (else the M365_TEAMS_PREMIUM tests below are vacuous)' {
+        $script:minimalSkuData.TeamsPremiumSkus | Should -Contain 'M365_TEAMS_PREMIUM'
+        (Get-SkuMonthlyPrice 'M365_TEAMS_PREMIUM') | Should -Be 0 -Because 'no M365SkuPricing.csv row yet -- when one is added, re-base the unpriced-arm tests below to the priced arm (Savings = price x 12, High)'
+        $script:minimalSkuData.FreeSkuSet.Contains('M365_TEAMS_PREMIUM') | Should -BeFalse -Because 'unpriced means PAID, not free'
+        (Get-SkuMonthlyPrice 'Microsoft_Teams_Premium') | Should -BeGreaterThan 0
+    }
+
+    It 'M365_TEAMS_PREMIUM next to Copilot with 0 meetings organized fires AI_ADDON_OVERLAP at Savings 0 / Review, naming the SKU and quoting no EUR 0.00 figure' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('M365_TEAMS_PREMIUM', 'Microsoft_365_Copilot')
+        $ctx.TeamsMeetingsOrganized = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:baS100) -Context $ctx -TenantContext (New-TestTenantContext)
+        $rec = $results | Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty -Because 'the overlap with Copilot is real even though the SKU is unpriced -- the card must exist'
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Tier | Should -Be 2
+        $rec.Text | Should -Not -Match '0\.00'
+        $rec.Text | Should -Match 'No list price is on file'
+        $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'M365_TEAMS_PREMIUM')))
+    }
+
+    It 'M365_TEAMS_PREMIUM next to Copilot with meetings organized fires AI_OVERLAP_REVIEW at Savings 0 (no AI_ADDON_OVERLAP), quoting no EUR 0.00 figure' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('M365_TEAMS_PREMIUM', 'Microsoft_365_Copilot')
+        $ctx.TeamsMeetingsOrganized = 3
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:baS100) -Context $ctx -TenantContext (New-TestTenantContext)
+        $rec = $results | Where-Object { $_.Tag -eq 'AI_OVERLAP_REVIEW' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Not -Match '0\.00'
+        $rec.Text | Should -Match 'No list price is on file'
+        ($results | Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' }) | Should -BeNullOrEmpty
+    }
+
+    It 'M365_TEAMS_PREMIUM is detected like Microsoft_Teams_Premium: the same tags from 100 at 0 and at 3 meetings organized, only the figure differs' {
+        $tagsFor = {
+            param([string]$Tp, [int]$Meetings)
+            $c = New-BaseUserContext
+            $c.SkuList = @($Tp, 'Microsoft_365_Copilot')
+            $c.TeamsMeetingsOrganized = $Meetings
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            return (@(Invoke-Scenarios -Scenarios @($script:baS100) -Context $c -TenantContext (New-TestTenantContext) |
+                ForEach-Object { $_.Tag } | Sort-Object) -join ',')
+        }
+        foreach ($m in @(0, 3)) {
+            $legacy  = & $tagsFor 'Microsoft_Teams_Premium' $m
+            $current = & $tagsFor 'M365_TEAMS_PREMIUM' $m
+            $legacy  | Should -Match 'AI_(ADDON_OVERLAP|OVERLAP_REVIEW)' -Because 'non-vacuity: the priced twin must itself produce the overlap card'
+            $current | Should -Be $legacy
+        }
+    }
+
+    It 'M365_TEAMS_PREMIUM never steals the pick from a priced Teams Premium: every SkuList order books the priced figure at High' {
+        # The BF-050 pick is priced-preferred. An unpriced member must not win it however the list is
+        # ordered, or the card would drop to Savings 0 / Review on a seat that has a real price.
+        $script:minimalSkuData.TeamsPremiumSkus | Should -Contain 'M365_TEAMS_PREMIUM' -Because 'non-vacuity: without the set member this test pins nothing'
+        $priced = [math]::Round((Get-SkuMonthlyPrice 'Microsoft_Teams_Premium') * 12, 2)
+        $priced | Should -BeGreaterThan 0
+        $orders = @(
+            @('M365_TEAMS_PREMIUM', 'Microsoft_Teams_Premium', 'Microsoft_365_Copilot'),
+            @('Microsoft_Teams_Premium', 'M365_TEAMS_PREMIUM', 'Microsoft_365_Copilot'),
+            @('Microsoft_365_Copilot', 'M365_TEAMS_PREMIUM', 'Teams_Premium_(for_Departments)', 'Microsoft_Teams_Premium'),
+            @('Teams_Premium_for_Faculty', 'Microsoft_Teams_Premium', 'Microsoft_365_Copilot', 'M365_TEAMS_PREMIUM')
+        )
+        foreach ($skus in $orders) {
+            $c = New-BaseUserContext
+            $c.SkuList = [string[]]$skus
+            $c.TeamsMeetingsOrganized = 0
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            $rec = Invoke-Scenarios -Scenarios @($script:baS100) -Context $c -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty -Because ($skus -join ' / ')
+            $rec.Savings | Should -Be $priced -Because ($skus -join ' / ')
+            $rec.Confidence | Should -Be 'High' -Because ($skus -join ' / ')
+            $rec.Text | Should -Not -Match 'No list price is on file' -Because ($skus -join ' / ')
+            $rec.Text | Should -Match '8[.,]70' -Because ($skus -join ' / ')
+        }
     }
 
     It 'BF-036 (227): with the device row PRESENT, the user and device figures stay distinct (PRICED shape only -- the unpriced guard is covered by the source test below, not here)' {
@@ -78835,23 +78947,26 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
                 -Because 'the account HOLDS that capability, so 110 raises no gap for it and states no cost'
         }
 
-        It 'THE CENSUS this file reasons with, on both bases (659 named / 660 named-or-priced)' {
+        It 'THE CENSUS this file reasons with, on both bases (669 named / 670 named-or-priced)' {
             # R6-4. The two review passes counted different populations and both were right;
             # the basis travels with the number wherever it appears. 2026-10-01: +1 on both bases
             # and +1 Unknown -- MICROSOFT_365_COPILOT_FOR_BUSINESS, named and priced, reads Unknown
             # exactly like Microsoft_365_Copilot_Business. 2026-10-03 (catalogue checked against
             # Microsoft Learn): the three Teams Rooms rows lose their Exchange plans, Yes -> No
             # (Yes 70 -> 67, No 31 -> 34), and Microsoft 365 Business Premium Donation gains
-            # Business Premium's row, Unknown -> Yes (Unknown 559 -> 558, Yes 67 -> 68).
+            # Business Premium's row, Unknown -> Yes (Unknown 559 -> 558, Yes 67 -> 68). 2026-10-08
+            # (tools/Update-SkuFriendlyNames.ps1 over Microsoft's licensing CSV): +10 names on both
+            # bases, all ten Unknown -- names only, no suite row or capability profile (Microsoft 365
+            # E7 included, until it gets its own row).
             $named = @(($script:minimalSkuData.FriendlyNames.Keys)) | Sort-Object -Unique
             $union = @(@($script:minimalSkuData.FriendlyNames.Keys) + @($script:minimalSkuData.MonthlyPrices.Keys)) | Sort-Object -Unique
-            $named.Count | Should -Be 659
-            $union.Count | Should -Be 660
+            $named.Count | Should -Be 669
+            $union.Count | Should -Be 670
             $c = @{ Yes = 0; No = 0; Unknown = 0 }
             foreach ($s in $union) { $c[(Get-SkuMailboxGrant -Sku $s -SkuData $script:minimalSkuData)]++ }
             $c['Yes'] | Should -Be 68
             $c['No'] | Should -Be 34
-            $c['Unknown'] | Should -Be 558
+            $c['Unknown'] | Should -Be 568
         }
     }
 

@@ -4125,6 +4125,31 @@ Describe 'Get-TeamsDependentAddonNote (Batch 2 co-held disclosure)' {
             $note = Get-TeamsDependentAddonNote -SkuList @('STANDARDPACK', 'Teams_Premium_(for_Departments)') -SkuData $script:tdaSkuData
             $note | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Teams_Premium_(for_Departments)')))
         }
+
+        # 2026-10-08 catalogue refresh: Microsoft's licensing list names M365_TEAMS_PREMIUM
+        # "Microsoft Teams Premium" (the current part number); Microsoft_Teams_Premium is now the
+        # "Introductory Pricing" SKU. The set lacked the current one, so a tenant on it was never
+        # named here, and 090 kept Medium confidence on a swap that strips its Teams base.
+        It 'SkuData.TeamsPremiumSkus carries all four real Teams Premium partnumbers, M365_TEAMS_PREMIUM included' {
+            $tp = @($script:tdaSkuData.TeamsPremiumSkus)
+            $tp | Should -HaveCount 4
+            foreach ($sku in @('Microsoft_Teams_Premium', 'M365_TEAMS_PREMIUM', 'Teams_Premium_(for_Departments)', 'Teams_Premium_for_Faculty')) {
+                $tp | Should -Contain $sku
+            }
+        }
+
+        It 'Names a held M365_TEAMS_PREMIUM (the current Teams Premium part number) via the canonical set' {
+            $note = Get-TeamsDependentAddonNote -SkuList @('STANDARDPACK', 'M365_TEAMS_PREMIUM') -SkuData $script:tdaSkuData
+            $note | Should -Match 'Teams-capable base license'
+            $note | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'M365_TEAMS_PREMIUM')))
+        }
+
+        It 'Suppresses the M365_TEAMS_PREMIUM note when a second Teams-bundling suite (SPE_E3) keeps the base' {
+            # Non-vacuity: without the suite the same add-on IS named, so the empty string below is the suppression, not a miss.
+            Get-TeamsDependentAddonNote -SkuList @('STANDARDPACK', 'M365_TEAMS_PREMIUM') -SkuData $script:tdaSkuData -ReplacedSku 'STANDARDPACK' | Should -Match 'Teams-capable base license'
+            $note = Get-TeamsDependentAddonNote -SkuList @('STANDARDPACK', 'M365_TEAMS_PREMIUM', 'SPE_E3') -SkuData $script:tdaSkuData -ReplacedSku 'STANDARDPACK'
+            $note | Should -Be ''
+        }
     }
 
     Context 'Cubic (PR #83 round 2, Findings 5+6) -- family-prefix catch-all + resource-account exclusion' {

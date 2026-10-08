@@ -9,7 +9,6 @@ node_modules/
 ~$*
 
 # Dev tooling (not needed to run the audit)
-_extract_sku_names.ps1
 generate-rulepack-doc.js
 package.json
 package-lock.json

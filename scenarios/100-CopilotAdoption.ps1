@@ -379,8 +379,8 @@
 
             # -- Teams Premium + Copilot overlap --
             $teamsPremiumSkus = if ($tenant.SkuData -and $tenant.SkuData.ContainsKey('TeamsPremiumSkus')) { $tenant.SkuData.TeamsPremiumSkus } else { @('Microsoft_Teams_Premium') }
-            # BF-050: priced-preferred, deterministically ordered. TeamsPremiumSkus carries three
-            # spellings and only the plain one is priced, so a bare first-match let SkuList ORDER
+            # BF-050: priced-preferred, deterministically ordered. TeamsPremiumSkus carries several
+            # spellings and not all are priced, so a bare first-match let SkuList ORDER
             # decide whether this branch had a figure at all. Sorted cheapest-first with a
             # partnumber tie-break (Sort-Object is not stable), same idiom as 250/180/185/190.
             $_tpCandidates = @($ctx.SkuList | Where-Object { $_ -in $teamsPremiumSkus })
@@ -412,8 +412,8 @@
             if ($hasTeamsPremium -and ($hasCopilotProd -or $hasCopilotBusiness) -and -not $copilotClaimedByNonHuman) {
                 $tpCost = Get-SkuMonthlyPrice $matchedTeamsPremiumSku
                 $tpAnnual = [math]::Round($tpCost * 12, 2)
-                # BF-050: two of the three Teams Premium spellings have no M365SkuPricing.csv row,
-                # and the reference tenant holds one of them with a live seat. Unguarded, every
+                # BF-050: not every Teams Premium spelling has an M365SkuPricing.csv row,
+                # and the reference tenant holds an unpriced one with a live seat. Unguarded, every
                 # sentence below rendered "EUR 0.00/mo ... Annual savings: EUR 0.00" as a Tier-2
                 # HIGH-confidence finding -- a saving of nothing, asserted confidently.
                 # Convention (250): omit the price parenthetical entirely rather than print a
