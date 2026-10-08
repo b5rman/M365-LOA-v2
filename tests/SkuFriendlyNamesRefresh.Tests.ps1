@@ -1162,6 +1162,39 @@ Describe 'Update-SkuFriendlyNames -- Markdown cells are HTML-encoded before they
     }
 }
 
+Describe 'Update-SkuFriendlyNames -- part numbers inside Markdown code spans are shown as they are' {
+    It 'writes the text unchanged: no HTML entity, no pipe escape, a line break folded into one space' {
+        ConvertTo-MarkdownCodeSpan 'AMP&CO' | Should -BeExactly '`AMP&CO`'
+        ConvertTo-MarkdownCodeSpan '<X>|Y' | Should -BeExactly '`<X>|Y`'
+        ConvertTo-MarkdownCodeSpan "A`r`nB" | Should -BeExactly '`A B`'
+        ConvertTo-MarkdownCodeSpan '' | Should -BeExactly ''
+    }
+
+    It 'a backtick in the text cannot end the span: the fence is one longer than the longest run, padded when the text starts or ends with one' {
+        ConvertTo-MarkdownCodeSpan 'a`b' | Should -BeExactly '``a`b``'
+        ConvertTo-MarkdownCodeSpan 'a``b' | Should -BeExactly '```a``b```'
+        ConvertTo-MarkdownCodeSpan '`lead' | Should -BeExactly '`` `lead ``'
+        ConvertTo-MarkdownCodeSpan 'tail`' | Should -BeExactly '`` tail` ``'
+        ConvertTo-MarkdownCodeSpan '``x' | Should -BeExactly '``` ``x ```'
+    }
+
+    It 'a table cell and a code span treat the same text differently: the cell encodes, the span does not' {
+        ConvertTo-MarkdownCell 'AMP&CO' | Should -BeExactly 'AMP&amp;CO'
+        ConvertTo-MarkdownCodeSpan 'AMP&CO' | Should -BeExactly '`AMP&CO`'
+    }
+
+    It 'the report lists an added-without-price part number and a catalogue-only key in code spans, unencoded, while the Additions table cell stays encoded' {
+        $json = $script:baseJson.Replace('"BETA": "Beta Product",', '"ONLY&HERE": "Amp Only Product",' + "`n" + '    "BETA": "Beta Product",')
+        $fixture = New-Fixture -Rows @((New-CsvRow 'AMP&CO' 'Amp Product')) -Json $json
+        [void](Invoke-Tool $fixture -ReportPath $fixture.Report)
+        $report = Read-Fixture $fixture.Report
+        $report | Should -Match '(?m)^\| AMP&amp;CO \| Amp Product \|$' -Because 'plain table cells stay HTML-encoded'
+        $report | Should -Match '(?m)^- `AMP&CO`$' -Because 'the added-without-price list item is a code span with the raw text'
+        $report | Should -Match '(?m)^- `ONLY&HERE`$' -Because 'the catalogue-only list item is a code span with the raw text'
+        $report | Should -Not -Match '`[^`\r\n]*&amp;'
+    }
+}
+
 Describe 'Update-SkuFriendlyNames -- additions without a price row' {
     It 'lists an addition that has no price row (not one that has), warns with the count, and still writes under -Apply' {
         $fixture = New-Fixture -Rows @((New-CsvRow 'ALPHA' 'Alpha Product'), (New-CsvRow 'ZULU' 'Zulu Product')) -PriceCsv (New-PriceCsv 'ALPHA,1.50')

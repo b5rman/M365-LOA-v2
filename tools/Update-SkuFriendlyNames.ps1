@@ -61,7 +61,8 @@
     missing file is never retried.
 
     A part number that gains a name but has no row in the price list is read by the audit as paid at an
-    unknown price: it adds nothing to the cost or the savings reported. So every part number the tool
+    unknown price (unless its part number or product name marks it as a trial or free licence): it adds
+    nothing to the cost or the savings reported. So every part number the tool
     adds (or would add) is looked up in the price list the way the audit looks it up. The reading matches the audit's (Initialize-SkuData and
     Get-SkuMonthlyPrice): Import-Csv's raw header names and raw cells (no trimming, no NO-BREAK SPACE
     folding), a MonthlyPriceEUR cell that parses raw as a non-negative decimal (0.00 is priced, a
@@ -689,6 +690,21 @@ function ConvertTo-MarkdownCell {
     return ($encoded -replace '[\r\n]+', ' ').Replace('|', '\|')
 }
 
+# A part number listed inside a Markdown CODE SPAN. A code span shows every character as it is, so the HTML encoding
+# ConvertTo-MarkdownCell applies to plain text and table cells would print '&amp;' literally here, and a backslash escape does
+# not work in one either. The fence is one backtick longer than the longest backtick run in the text (CommonMark), with a space
+# of padding when the text starts or ends with a backtick; a line break becomes one space. Nothing here can inject markup.
+function ConvertTo-MarkdownCodeSpan {
+    param([AllowNull()][AllowEmptyString()][string]$Text)
+    if ([string]::IsNullOrEmpty($Text)) { return '' }
+    $flat = $Text -replace '[\r\n]+', ' '
+    $longestRun = 0
+    foreach ($run in [regex]::Matches($flat, '`+')) { if ($run.Length -gt $longestRun) { $longestRun = $run.Length } }
+    $fence = '`' * ($longestRun + 1)
+    $pad = if ($flat.StartsWith('`') -or $flat.EndsWith('`')) { ' ' } else { '' }
+    return "$fence$pad$flat$pad$fence"
+}
+
 function Format-MarkdownReport {
     param([Parameter(Mandatory)][object]$Result, [Parameter(Mandatory)][string]$CsvName, [Parameter(Mandatory)][string]$CatalogueName)
     $out = [Collections.Generic.List[string]]::new()
@@ -706,11 +722,11 @@ function Format-MarkdownReport {
     $out.Add("## Added without a price row ($(@($Result.AddedWithoutPrice).Count))")
     $out.Add('')
     if (@($Result.AddedWithoutPrice).Count -gt 0) {
-        $out.Add('Add a price row for each part number without one (or a 0.00 row for a genuinely free licence) in the same change, and fix a row that is marked below: a licence with a name but no price row the audit can read reads as known and free.')
+        $out.Add('Add a price row for each part number without one (or a 0.00 row for a genuinely free licence) in the same change, and fix a row that is marked below: a licence with a name but no price row the audit can read adds nothing to the cost or the savings the audit reports.')
         $out.Add('')
         foreach ($key in $Result.AddedWithoutPrice) {
             $reason = if (@($Result.AddedPriceRowNeedsCleanup) -contains $key) { ' -- a price row matches only after trimming/normalising; the audit reads it as unpriced' } else { '' }
-            $out.Add("- ``$(ConvertTo-MarkdownCell $key)``$reason")
+            $out.Add("- $(ConvertTo-MarkdownCodeSpan $key)$reason")
         }
     } else { $out.Add('None.') }
     $out.Add('')
@@ -738,7 +754,7 @@ function Format-MarkdownReport {
     $out.Add("## Catalogue keys absent from the CSV, kept ($(@($Result.CatalogueOnly).Count))")
     $out.Add('')
     if (@($Result.CatalogueOnly).Count -gt 0) {
-        foreach ($key in $Result.CatalogueOnly) { $out.Add("- ``$(ConvertTo-MarkdownCell $key)``") }
+        foreach ($key in $Result.CatalogueOnly) { $out.Add("- $(ConvertTo-MarkdownCodeSpan $key)") }
     } else { $out.Add('None.') }
     $out.Add('')
     $out.Add("## Skipped rows and names ($(@($Result.Skipped).Count))")
@@ -865,7 +881,7 @@ if ($added.Count -gt 0) {
     # below, and counted here it would be told to get a second, duplicate row.
     $addedWithoutAnyRow = [string[]]@($addedWithoutPrice | Where-Object { $addedPriceRowNeedsCleanup -cnotcontains $_ })
     if ($addedWithoutAnyRow.Count -gt 0) {
-        Write-Warning "$($addedWithoutAnyRow.Count) added part number(s) have no row in the price list ($PricingPath). Add their price rows (or a 0.00 row for a genuinely free licence) in the same change: a licence with a name but no price reads as known and free."
+        Write-Warning "$($addedWithoutAnyRow.Count) added part number(s) have no row in the price list ($PricingPath). Add their price rows (or a 0.00 row for a genuinely free licence) in the same change: a licence with a name but no price adds nothing to the cost or the savings the audit reports."
     }
     if ($priceList.HeaderPadded) {
         Write-Warning "The price list header does not spell SkuPartNumber and MonthlyPriceEUR exactly (a padded or quoted header cell): the audit reads those columns as missing and prices nothing from the file. Fix the header."

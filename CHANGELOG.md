@@ -10,22 +10,27 @@ Pester test count the change was gated on. The current release is summarised in
 
 - **A licence with no price is no longer read as free.** A licence the price list gives no price is
   now read as paid at an unknown price, unless it has an explicit 0.00 row or is a trial or free
-  sign-up licence (a part number ending in `_TRIAL`, `vTrial`, `_VIRAL` or `_FREE`). Before, a
-  disabled account holding only a licence the catalogue names but does not price -- a Dynamics 365
-  app, the 500-seat Microsoft 365 E3 spelling -- read "free SKU only, no financial waste", and the
-  guest review said the same of a guest holding any unpriced licence. Those accounts now get the
-  removal card, or the guest card, with no figure, and the card names the licences that carry no
-  list price. A removal card that books the priced licences on an account names the unpriced ones it
-  leaves out. The executive summary's count of disabled accounts with free licences only, and the
-  licences each removal card claims, follow the same rule. A display name alone no longer makes a
-  licence known to the audit, because names are added in bulk from Microsoft's list: the
-  duplicate-licence finding puts a duplicate forward for review beside a named licence the catalogue
-  holds no data for (as it already did beside an unnamed one, at the same figure), the "Has Unknown
-  SKU" column includes such licences, and the archive card of a disabled shared mailbox no longer
-  reads a named-only mailbox suite as hosting no mailbox. The catalogue refresh tool's report now
-  encodes the characters `&`, `<` and `>` in licence names, and the staleness warning names both of
-  its steps. Measured across 153,900 synthetic seats before release: 1,948 seats change, none books
-  more or less, and no account's primary finding moves. Gated on SUITECOUNT tests across 62 files
+  sign-up licence: its part number carries a trial marker (`_TRIAL` or `vTrial`, or a closing
+  `_VIRAL` or `_FREE`), or Microsoft's product name says Trial, Free or Viral (Microsoft Teams
+  Trial, Business Apps (free)). Before, a disabled account holding only a licence the catalogue
+  names but does not price -- a Dynamics 365 app, the 500-seat Microsoft 365 E3 spelling -- read
+  "free SKU only, no financial waste", and the guest review said the same of a guest whose licences
+  were all unpriced. Those accounts now get the removal card, or the guest card, with no figure, and
+  the card names the licences that carry no list price. The disabled-account removal cards that book
+  the priced licences on an account name the unpriced ones they leave out. The executive summary's
+  count of disabled accounts with free licences only follows the same rule. A display name alone no
+  longer makes a licence known to the audit, because names are added in bulk from Microsoft's list:
+  the duplicate-licence finding puts a duplicate forward for review beside a named licence the
+  catalogue holds no data for (as it already did beside an unnamed one, at the same figure), and the
+  "Has Unknown SKU" column includes such licences. The archive card of a disabled shared mailbox no
+  longer decides either way for a licence the catalogue holds no data for: it says whether removing
+  it would disable the archive could not be confirmed, at Review. Before, a named-only licence read
+  as hosting no mailbox (wrong for the 500-seat Microsoft 365 E3 spelling) and an unnamed one as
+  disabling the archive. Known limit: Microsoft Business Center is free, but its part number and
+  name say neither, so it reads as paid until it has a 0.00 row. The catalogue refresh tool's report
+  now encodes the characters `&`, `<` and `>` in licence names, and the staleness warning names both
+  of its steps. Measured across SEATCOUNT synthetic seats before release: SEATDIFF seats change, none
+  books more or less, and no account's primary finding moves. Gated on SUITECOUNT tests across 62 files
   (0 failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the symbolic-link
   probe this host cannot grant) on PowerShell 7.6.4.
 

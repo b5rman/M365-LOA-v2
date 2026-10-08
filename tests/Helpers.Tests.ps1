@@ -9167,13 +9167,7 @@ Describe 'Get-PaidSkuStack (Tier-1 stamping convention) -- what a whole-stack re
             param([string[]]$Free)
             $set = New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase)
             foreach ($s in $Free) { [void]$set.Add($s) }
-            # A FreeSkuSet only means something beside the price list it was built from (it IS the
-            # 0.00 rows of that list), and Get-PaidSkuStack reads "free" through
-            # Test-SkuRecognisedFree, whose load gate recognises nothing as free without a price
-            # list. So the fixture carries the rows: every free SKU at 0.00, plus one positive row.
-            $prices = @{ SPE_E3 = [decimal]39.67 }
-            foreach ($s in $Free) { $prices[$s] = [decimal]0 }
-            @{ SkuData = @{ FreeSkuSet = $set; MonthlyPrices = $prices } }
+            @{ SkuData = @{ FreeSkuSet = $set } }
         }
         function script:New-StackCtx {
             # PSCustomObject on purpose: this file does not import Classes.psm1 and the helper
@@ -9285,33 +9279,38 @@ Describe 'Get-PaidSkuStack (Tier-1 stamping convention) -- what a whole-stack re
         $stack | Should -Be @('SPE_E3')
     }
 
-    It 'A NAMED but unpriced SKU stays in the stack (a name is a label), while an unpriced TRIAL-named one leaves it' {
-        # Both fixtures are real catalogue spellings with no price row; the only difference is the
-        # part number. The trial-named one is free by the owner's rule (the owner does not price
-        # trial or free sign-up licences), the other is paid at an unknown price.
+    It 'A trial-named UNPRICED SKU STAYS in the paid stack: the claim keeps every licence without an explicit 0.00 row' {
+        # Test-SkuRecognisedFree frees these two (010's card, 125's free path and the summary use it);
+        # the FlaggedSkus claim deliberately does not. 125's mailbox census reads this stack and its
+        # rule is "an Unknown mailbox grant KEEPS the replacement leg": a trial-named licence dropped
+        # from it moved a guest from Tier 2 (139.44) to Tier 1 (181.44) -- pinned in Scenarios.Tests.
         $real = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue
-        foreach ($s in @('DYN365_BUSCENTRAL_TEAM_MEMBER', 'TEAMS_COMMERCIAL_TRIAL')) {
+        foreach ($s in @('TEAMS_COMMERCIAL_TRIAL', 'MS_TEAMS_IW')) {
             $real.FriendlyNames.ContainsKey($s) | Should -BeTrue -Because "non-vacuity: $s must be a named part number"
             $real.MonthlyPrices.ContainsKey($s) | Should -BeFalse -Because "non-vacuity: $s must have no price row"
+            Test-SkuRecognisedFree -Sku $s -SkuData $real | Should -BeTrue -Because "non-vacuity: the predicate frees $s, so keeping it here is a choice"
         }
-        $stack = Get-PaidSkuStack -Ctx (New-StackCtx -SkuList @('SPE_E3', 'DYN365_BUSCENTRAL_TEAM_MEMBER', 'TEAMS_COMMERCIAL_TRIAL')) `
+        $stack = Get-PaidSkuStack -Ctx (New-StackCtx -SkuList @('SPE_E3', 'TEAMS_COMMERCIAL_TRIAL', 'MS_TEAMS_IW')) `
+                                  -Tenant @{ SkuData = $real }
+        $stack | Should -Be @('SPE_E3', 'TEAMS_COMMERCIAL_TRIAL', 'MS_TEAMS_IW')
+    }
+
+    It 'An explicit 0.00 row is dropped from the stack, on the real catalogue' {
+        $real = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue
+        $real.MonthlyPrices['TEAMS_EXPLORATORY'] | Should -Be 0 -Because 'non-vacuity: TEAMS_EXPLORATORY carries an explicit 0.00 row'
+        $real.FreeSkuSet.Contains('TEAMS_EXPLORATORY') | Should -BeTrue
+        $stack = Get-PaidSkuStack -Ctx (New-StackCtx -SkuList @('SPE_E3', 'TEAMS_EXPLORATORY')) `
+                                  -Tenant @{ SkuData = $real }
+        $stack | Should -Be @('SPE_E3')
+    }
+
+    It 'A NAMED but unpriced SKU stays in the stack (a name is a label)' {
+        $real = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue
+        $real.FriendlyNames.ContainsKey('DYN365_BUSCENTRAL_TEAM_MEMBER') | Should -BeTrue -Because 'non-vacuity: a named part number'
+        $real.MonthlyPrices.ContainsKey('DYN365_BUSCENTRAL_TEAM_MEMBER') | Should -BeFalse -Because 'non-vacuity: no price row'
+        $stack = Get-PaidSkuStack -Ctx (New-StackCtx -SkuList @('SPE_E3', 'DYN365_BUSCENTRAL_TEAM_MEMBER')) `
                                   -Tenant @{ SkuData = $real }
         $stack | Should -Be @('SPE_E3', 'DYN365_BUSCENTRAL_TEAM_MEMBER')
-    }
-
-    It 'A trial-looking name never frees a SKU the price list prices above zero' {
-        $stack = Get-PaidSkuStack -Ctx (New-StackCtx -SkuList @('PAID_TRIAL_SKU')) `
-                                  -Tenant @{ SkuData = @{
-                                      FreeSkuSet = (New-StackTenant -Free @('PAID_TRIAL_SKU')).SkuData.FreeSkuSet
-                                      MonthlyPrices = @{ PAID_TRIAL_SKU = [decimal]5.00 } } }
-        $stack | Should -Be @('PAID_TRIAL_SKU')
-    }
-
-    It 'With a FreeSkuSet but no price list nothing is free (the load gate): the whole stack is paid' {
-        $set = (New-StackTenant -Free @('FLOW_FREE')).SkuData.FreeSkuSet
-        $stack = Get-PaidSkuStack -Ctx (New-StackCtx -SkuList @('SPE_E3', 'FLOW_FREE')) `
-                                  -Tenant @{ SkuData = @{ FreeSkuSet = $set } }
-        $stack | Should -Be @('SPE_E3', 'FLOW_FREE')
     }
 }
 
@@ -9405,10 +9404,10 @@ Describe 'Test-SkuRecognisedFree -- free is a finding, not the absence of a pric
     BeforeAll {
         $script:nfReal = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue
         function script:New-NfCatalogue {
-            param([hashtable]$Prices = @{ ANCHOR_PRICED = [decimal]1.00 }, [string[]]$Free = @())
+            param([hashtable]$Prices = @{ ANCHOR_PRICED = [decimal]1.00 }, [string[]]$Free = @(), [hashtable]$Names = @{})
             $set = New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase)
             foreach ($s in $Free) { [void]$set.Add($s) }
-            @{ MonthlyPrices = $Prices; FreeSkuSet = $set }
+            @{ MonthlyPrices = $Prices; FreeSkuSet = $set; FriendlyNames = $Names }
         }
     }
 
@@ -9478,6 +9477,60 @@ Describe 'Test-SkuRecognisedFree -- free is a finding, not the absence of a pric
         }
         Test-SkuRecognisedFree -Sku $null -SkuData $script:nfReal | Should -BeFalse
         Test-SkuRecognisedFree -Sku ([string][char]0x200B) -SkuData $script:nfReal | Should -BeFalse
+    }
+
+    It 'a licence whose product NAME says Trial or Free is free, though its part number says neither (the nine real ones)' {
+        $nine = @('D365_SALES_PRO_IW', 'DYN365_AI_SERVICE_INSIGHTS', 'DYN365_ENTERPRISE_P1_IW', 'DYN365_REGULATORY_SERVICE',
+                  'FORMS_PRO', 'MS_TEAMS_IW', 'POWER_BI_STANDARD_FACULTY', 'POWER_BI_STANDARD_STUDENT', 'SMB_APPS')
+        foreach ($s in $nine) {
+            $script:nfReal.FriendlyNames.ContainsKey($s) | Should -BeTrue -Because "non-vacuity: $s is a named part number"
+            $script:nfReal.MonthlyPrices.ContainsKey($s) | Should -BeFalse -Because "non-vacuity: $s has no price row"
+            $s | Should -Not -Match '(?i)_TRIAL|vTRIAL|_VIRAL$|_FREE$' -Because "non-vacuity: the part number of $s says nothing"
+            "$($script:nfReal.FriendlyNames[$s])" | Should -Match '(?i)\btrial\b|\bfree\b|\bviral\b' -Because "non-vacuity: the name of $s says Trial or Free"
+            Test-SkuRecognisedFree -Sku $s -SkuData $script:nfReal | Should -BeTrue -Because "$s is named '$($script:nfReal.FriendlyNames[$s])'"
+        }
+        Test-SkuRecognisedFree -Sku ('MS_TEAMS_IW' + [char]0x200B) -SkuData $script:nfReal | Should -BeTrue
+        Test-SkuRecognisedFree -Sku 'ms_teams_iw' -SkuData $script:nfReal | Should -BeTrue
+    }
+
+    It 'no PRICED licence in the real catalogue is freed by its name, and the known gap stays a gap' {
+        $named = @($script:nfReal.FriendlyNames.Keys | Where-Object { "$($script:nfReal.FriendlyNames[$_])" -match '(?i)\btrial\b|\bfree\b|\bviral\b' })
+        $named.Count | Should -BeGreaterThan 0 -Because 'non-vacuity: the catalogue has names with those words'
+        foreach ($s in @($named | Where-Object { $script:nfReal.MonthlyPrices.ContainsKey($_) })) {
+            [decimal]$script:nfReal.MonthlyPrices[$s] | Should -Be 0 -Because "$s is priced, so its name may only agree with a 0.00 row"
+        }
+        # MICROSOFT_BUSINESS_CENTER is free but its name says neither word: it reads as paid until
+        # the price list gives it a 0.00 row (the documented gap).
+        $script:nfReal.FriendlyNames.ContainsKey('MICROSOFT_BUSINESS_CENTER') | Should -BeTrue
+        $script:nfReal.MonthlyPrices.ContainsKey('MICROSOFT_BUSINESS_CENTER') | Should -BeFalse
+        Test-SkuRecognisedFree -Sku 'MICROSOFT_BUSINESS_CENTER' -SkuData $script:nfReal | Should -BeFalse
+    }
+
+    It 'a PRICED licence named "... Trial" stays not free: the positive price rule comes first' {
+        $cat = New-NfCatalogue -Prices @{ ANCHOR_PRICED = [decimal]1.00; SYN_PAID_X = [decimal]5.00 } -Names @{ SYN_PAID_X = 'Contoso Suite Trial' }
+        Test-SkuRecognisedFree -Sku 'SYN_PAID_X' -SkuData $cat | Should -BeFalse
+        # and the same name on an UNPRICED licence is free -- the contrast that makes the pin bite
+        $unpriced = New-NfCatalogue -Names @{ SYN_UNPRICED_X = 'Contoso Suite Trial' }
+        Test-SkuRecognisedFree -Sku 'SYN_UNPRICED_X' -SkuData $unpriced | Should -BeTrue
+    }
+
+    It 'the name leg reads whole words only: "Freedom Suite", "Trials Manager" and "Freeform" are not free' {
+        $names = @{ SYN_A = 'Freedom Suite'; SYN_B = 'Trials Manager'; SYN_C = 'Contoso Freeform'; SYN_D = 'Virality Pack'; SYN_E = 'Contoso Plan' }
+        $cat = New-NfCatalogue -Names $names
+        foreach ($k in $names.Keys) { Test-SkuRecognisedFree -Sku $k -SkuData $cat | Should -BeFalse -Because "'$($names[$k])' holds no whole word Trial, Free or Viral" }
+        $words = @{ SYN_F = 'Contoso (free)'; SYN_G = 'Contoso TRIAL'; SYN_H = 'Contoso Viral Offer'; SYN_I = 'Contoso Fabric (Free) for faculty' }
+        $cat2 = New-NfCatalogue -Names $words
+        foreach ($k in $words.Keys) { Test-SkuRecognisedFree -Sku $k -SkuData $cat2 | Should -BeTrue -Because "'$($words[$k])' holds a whole word" }
+    }
+
+    It 'the name leg sits behind the load gate and reads the names of the catalogue GIVEN' {
+        # an empty price list: a "Trial" name is not free
+        $empty = @{ MonthlyPrices = @{}; FreeSkuSet = (New-NfCatalogue).FreeSkuSet; FriendlyNames = $script:nfReal.FriendlyNames }
+        Test-SkuRecognisedFree -Sku 'MS_TEAMS_IW' -SkuData $empty | Should -BeFalse
+        # a catalogue without the name: not free, though the module-scope catalogue names it
+        Test-SkuRecognisedFree -Sku 'MS_TEAMS_IW' | Should -BeTrue -Because 'non-vacuity: the module-scope catalogue frees it by name'
+        Test-SkuRecognisedFree -Sku 'MS_TEAMS_IW' -SkuData (New-NfCatalogue) | Should -BeFalse
+        Test-SkuRecognisedFree -Sku 'MS_TEAMS_IW' -SkuData @{ MonthlyPrices = @{ ANCHOR_PRICED = [decimal]1.00 }; FriendlyNames = 'nonsense' } | Should -BeFalse
     }
 
     It 'reads only the catalogue it was GIVEN (the module-scope free set is not mixed in)' {
@@ -9551,6 +9604,40 @@ Describe 'Get-UnpricedLicenseClause -- the sentence naming licences with no list
         Get-UnpricedLicenseClause -Skus @('', '  ') -NothingPriced $true | Should -BeExactly ''
         Get-UnpricedLicenseClause -Skus @('', $script:ucSkus[0]) -NothingPriced $true |
             Should -BeExactly " No list price is on file for $($script:ucNames[0]), so no saving is counted for it."
+    }
+}
+
+Describe 'Format-LicenseNameList -- the one list join behind the unpriced-licence clause and 010''s unknown-licence sentence' {
+    BeforeAll {
+        $script:flReal = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue
+        $script:flSkus = @('DYN365_BUSCENTRAL_TEAM_MEMBER', 'Microsoft_365_E3', 'Forms_Pro_USL', 'STREAM_STORAGE', 'Clipchamp_Premium_Add_on')
+        $script:flNames = @($script:flSkus | ForEach-Object { $script:flReal.FriendlyNames[$_] })
+    }
+
+    It 'lists one, two and three names as "A", "A and B" and "A, B and C"' {
+        Format-LicenseNameList -Skus @($script:flSkus[0]) | Should -BeExactly $script:flNames[0]
+        Format-LicenseNameList -Skus $script:flSkus[0..1] | Should -BeExactly "$($script:flNames[0]) and $($script:flNames[1])"
+        Format-LicenseNameList -Skus $script:flSkus[0..2] | Should -BeExactly "$($script:flNames[0]), $($script:flNames[1]) and $($script:flNames[2])"
+    }
+
+    It 'from four on lists three names and counts the rest' {
+        Format-LicenseNameList -Skus $script:flSkus[0..3] | Should -BeExactly "$($script:flNames[0]), $($script:flNames[1]), $($script:flNames[2]) and 1 more"
+        Format-LicenseNameList -Skus $script:flSkus | Should -BeExactly "$($script:flNames[0]), $($script:flNames[1]), $($script:flNames[2]) and 2 more"
+    }
+
+    It 'shows a part number the catalogue does not name as the part number, and gives an empty string for nothing' {
+        Format-LicenseNameList -Skus @('ZZ_NOT_IN_THE_CATALOGUE_AT_ALL') | Should -BeExactly 'ZZ_NOT_IN_THE_CATALOGUE_AT_ALL'
+        Format-LicenseNameList -Skus @() | Should -BeExactly ''
+        Format-LicenseNameList -Skus $null | Should -BeExactly ''
+        Format-LicenseNameList -Skus @('', '  ', $script:flSkus[0]) | Should -BeExactly $script:flNames[0]
+    }
+
+    It 'is exactly the list the unpriced-licence clause carries (one join, two callers)' {
+        foreach ($count in 1..5) {
+            $skus = $script:flSkus[0..($count - 1)]
+            $clause = Get-UnpricedLicenseClause -Skus $skus -NothingPriced $true
+            $clause | Should -BeLike " No list price is on file for $(Format-LicenseNameList -Skus $skus), so no saving is counted for *"
+        }
     }
 }
 

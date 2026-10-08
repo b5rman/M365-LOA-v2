@@ -378,8 +378,9 @@ What the tool does:
 
 Add each new part number's price row to `M365SkuPricing.csv` in the same change (monthly EUR,
 excluding VAT, list price, annual commitment billed annually; `0.00` only for a genuinely free
-licence). A licence without a price row is read as paid at an unknown price: it adds nothing to the
-cost or the savings the audit reports, so the tool warns about every addition that has none.
+licence). A licence without a price row is read as paid at an unknown price, unless its part number
+or product name marks it as a trial or free licence: either way it adds nothing to the cost or the
+savings the audit reports, so the tool warns about every addition that has none.
 
 ## Development checks
 
@@ -513,14 +514,16 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
 ### Unreleased
 
 - A licence with no price is no longer read as free: unless it has an explicit 0.00 row or is a
-  trial or free sign-up licence, it is paid at an unknown price. A disabled account or a guest
-  holding only such a licence (a Dynamics 365 app, the 500-seat Microsoft 365 E3 spelling) no
-  longer reads "free SKU only, no financial waste"; its card names the licences with no list price
-  and books nothing for them, and the executive summary's free-licence count follows the same rule.
-  A display name alone no longer makes a licence known: the duplicate-licence finding puts a
-  duplicate forward for review beside a named licence the catalogue holds no data for, at the same
-  figure. Measured across 153,900 synthetic seats: 1,948 change, none books more or less. Gated on
-  SUITECOUNT tests across 62 files (0 failed, 2 skipped).
+  trial or free sign-up licence (by its part number or Microsoft's product name), it is paid at an
+  unknown price. A disabled account or a guest holding only such a licence (a Dynamics 365 app, the
+  500-seat Microsoft 365 E3 spelling) no longer reads "free SKU only, no financial waste"; its card
+  names the licences with no list price and books nothing for them, and the executive summary's
+  free-licence count follows the same rule. A display name alone no longer makes a licence known:
+  the duplicate-licence finding puts a duplicate forward for review beside a named licence the
+  catalogue holds no data for, at the same figure, and a disabled shared mailbox's archive card says
+  at Review that the effect of removing such a licence could not be confirmed. Measured across
+  SEATCOUNT synthetic seats: SEATDIFF change, none books more or less. Gated on SUITECOUNT tests
+  across 62 files (0 failed, 2 skipped).
 
 - Microsoft's current Teams Premium licence (`M365_TEAMS_PREMIUM`) is recognised by the
   Teams-unbundling, Exchange-only and Copilot findings and by the licence right-sizing view; it is

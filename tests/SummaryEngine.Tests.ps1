@@ -4496,6 +4496,21 @@ Describe 'Disabled accounts -- a name is a label: named-but-unpriced is paid, tr
         $t | Should -Match '\(1 paid, 3 free-SKU-only\)'
     }
 
+    It 'a licence whose product NAME says Trial or Free counts as free-SKU-only (SMB_APPS, MS_TEAMS_IW), and a name without those words does not' {
+        foreach ($s in @('SMB_APPS', 'MS_TEAMS_IW')) {
+            $script:nfCat.FriendlyNames[$s] | Should -Match '(?i)\btrial\b|\bfree\b' -Because "non-vacuity: the product name of $s says so"
+            $script:nfCat.MonthlyPrices.ContainsKey($s) | Should -BeFalse -Because "non-vacuity: $s has no price row"
+            $script:nfFree.Contains($s) | Should -BeFalse -Because "non-vacuity: $s is not in the inventory free set, only its name frees it"
+        }
+        $rows = @(
+            (New-NfRow -Upn 'apps@c.com' -Licenses 'SMB_APPS')
+            (New-NfRow -Upn 'teams@c.com' -Licenses 'MS_TEAMS_IW')
+            (New-NfRow -Upn 'named@c.com' -Licenses 'DYN365_BUSCENTRAL_TEAM_MEMBER')
+        )
+        $t = Get-NfSummaryText -Rows $rows -SkuInventoryData @{ FreeSkuSet = $script:nfFree } -Ts 'NFSPLIT9'
+        $t | Should -Match '\(1 paid, 2 free-SKU-only\)'
+    }
+
     It 'a positive price beats a free-set entry: a paid suite wrongly listed as free is still paid' {
         $wrong = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         [void]$wrong.Add('SPE_E3')

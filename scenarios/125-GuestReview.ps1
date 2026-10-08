@@ -51,7 +51,9 @@
             $rec = [Recommendation]::new()
             if ($unpricedPaid125.Count -gt 0) {
                 $unpricedClause125 = Get-UnpricedLicenseClause -Skus $unpricedPaid125 -NothingPriced $true
-                $rec.Text = "Guest user with a license assigned.$unpricedClause125 Review whether the license assignment is intentional."
+                $heldCount125 = @($ctx.SkuList | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }).Count
+                $assignedLead125 = if ($heldCount125 -gt 1) { 'Guest user with licenses assigned.' } else { 'Guest user with a license assigned.' }
+                $rec.Text = "$assignedLead125$unpricedClause125 Review whether the license assignment is intentional."
             } else {
                 $rec.Text = "Guest user with free SKU only -- no financial waste but review whether the license assignment is intentional."
             }

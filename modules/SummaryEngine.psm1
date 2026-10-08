@@ -1492,10 +1492,11 @@ function Export-OptimizationSummaryText {
     # used to be hard-coded (free 0, paid = all), so a tenant whose disabled accounts all held
     # free SKUs only read "license cost is wasted" for every one of them. A row is
     # free-SKU-only when EVERY licence it holds is recognised free (Test-SkuRecognisedFree: an
-    # explicit 0.00 price row, or a trial / free sign-up part number -- the same predicate 010's
-    # card and Get-PaidSkuStack use, so the count and the cards cannot disagree). An unpriced
-    # licence counts as paid (the repo's settled reading), and an unreadable FreeSkuSet classifies
-    # nothing as free -- the previous all-paid reading.
+    # explicit 0.00 price row, a trial / free sign-up part number, or a product name that says
+    # Trial / Free / Viral -- the same predicate 010's card and 125's free path use, so the count
+    # and those cards cannot disagree; Get-PaidSkuStack's FlaggedSkus claim deliberately does not
+    # use it). An unpriced licence counts as paid (the repo's settled reading), and an unreadable
+    # FreeSkuSet classifies nothing as free -- the previous all-paid reading.
     # Statement form, never `$x = if (...) { $set }`: an if-EXPRESSION enumerates the HashSet into
     # an Object[] (case-sensitive .Contains, and an empty set collapses to $null).
     $disabledFreeSkuSet = $null
