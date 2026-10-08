@@ -2560,6 +2560,141 @@ function Test-SkuKnown {
             $script:SkuData.MonthlyPrices.ContainsKey($SkuPartNumber) -or $script:SkuData.MonthlyPrices.ContainsKey($clean))
 }
 
+function Test-SkuUnderstood {
+    <#
+    .SYNOPSIS
+        Does the catalogue hold DATA about this part number -- a price row, a suite-contents
+        row or a capability profile? A display name alone never makes a SKU understood.
+    .DESCRIPTION
+        THREE predicates, three jobs; pick by the question being asked:
+          * Test-SkuKnown -- "the catalogue lists it at all" (a display name OR a price row).
+            Left exactly as it was: tests and the seat-sweep grid guard read it that way.
+          * Test-SkuUnderstood (this) -- "the catalogue holds data about it". The test for
+            anything that words a card or books a figure on the strength of "we know what
+            this licence is".
+          * Test-SkuRecognisedFree -- "it costs nothing, with evidence".
+
+        WHY A NAME IS A LABEL, NOT KNOWLEDGE. Of the 659 part numbers the catalogue names, 428
+        have no price row, and 412 of those have no suite row and no capability profile either:
+        the audit knows what Microsoft CALLS them and nothing about what they provide or cost.
+        Names are added in bulk from Microsoft's own licensing list
+        (tools/Update-SkuFriendlyNames.ps1), so a rule keyed on a name would change its answer
+        every time that tool ran. Reading a name as understanding let a Dynamics 365 app, or the
+        500-seat Microsoft 365 E3 spelling, pass for a licence the audit had a view on.
+
+        TRUE when ANY of: the part number (raw or zero-width-stripped spelling) has a row in
+        MonthlyPrices (a 0.00 row counts: it states a price), a row in SuiteIncludes, or a
+        capability profile -- a PlanCapabilities row of its own, or a PlanCapabilityAliases
+        entry whose target has one. Every section is read from the catalogue GIVEN, so a passed
+        catalogue is never mixed with the module-scope one. FAILS CLOSED to $false: a blank
+        spelling, and a catalogue that is absent or not a dictionary, read "not understood".
+    .PARAMETER Sku
+        The partnumber, in the spelling actually held.
+    .PARAMETER SkuData
+        Optional catalogue; the module-scope one otherwise.
+    #>
+    param(
+        [AllowNull()] [AllowEmptyString()] [string]$Sku,
+        $SkuData
+    )
+    if ([string]::IsNullOrWhiteSpace($Sku)) { return $false }
+    $clean = ($Sku -replace '[\u200B\uFEFF]', '').Trim()
+    if ([string]::IsNullOrEmpty($clean)) { return $false }
+    $cat = $null
+    if ($null -ne $SkuData) { $cat = $SkuData } else { $cat = $script:SkuData }
+    if ($null -eq $cat -or -not ($cat -is [System.Collections.IDictionary])) { return $false }
+    foreach ($section in @('MonthlyPrices', 'SuiteIncludes', 'PlanCapabilities')) {
+        if (-not $cat.Contains($section)) { continue }
+        $rows = $cat[$section]
+        if ($rows -is [System.Collections.IDictionary] -and ($rows.Contains($Sku) -or $rows.Contains($clean))) { return $true }
+    }
+    if ($cat.Contains('PlanCapabilityAliases') -and $cat.Contains('PlanCapabilities')) {
+        $aliases = $cat['PlanCapabilityAliases']
+        $profiles = $cat['PlanCapabilities']
+        if ($aliases -is [System.Collections.IDictionary] -and $profiles -is [System.Collections.IDictionary]) {
+            foreach ($key in @($Sku, $clean)) {
+                if (-not $aliases.Contains($key)) { continue }
+                $target = "$($aliases[$key])"
+                if ($target -and $profiles.Contains($target)) { return $true }
+            }
+        }
+    }
+    return $false
+}
+
+function Test-SkuRecognisedFree {
+    <#
+    .SYNOPSIS
+        Is this licence free WITH EVIDENCE: an explicit 0.00 price row, or a trial / free
+        sign-up part number the owner does not price? The one "is this free" predicate for
+        every site that decides whether a licence costs the customer anything.
+    .DESCRIPTION
+        AN UNPRICED SKU IS PAID, NOT FREE (the repo's settled reading, Get-PaidSkuStack): a SKU
+        with no price row is one whose price is unknown, never one that costs nothing. Free is
+        therefore a positive finding, in this order:
+          1. LOAD GATE -- a catalogue with no MonthlyPrices, or an empty one, recognises
+             nothing as free. An unread price list proves nothing, and a trial-looking name is
+             only a hint while the price list that could contradict it was not read.
+          2. A price row (raw or stripped spelling) above 0 -> not free. A positive price
+             always wins, over a free-set entry and over a trial-looking name alike. A row that
+             does not convert to a decimal is no price and fails toward not free.
+          3. In FreeSkuSet (raw or stripped spelling) -> free: the explicit 0.00 rows.
+          4. Else the part number carries a trial or free sign-up marker (_TRIAL, vTRIAL,
+             _VIRAL at the end, _FREE at the end) -> free. The owner does not price trial or
+             free sign-up licences. The pattern matches every trial-named licence the
+             catalogue lists, e.g. TEAMS_COMMERCIAL_TRIAL, Dynamics_365_Guides_vTrial and
+             Dynamics_365_Sales_Premium_Viral_Trial.
+          5. Anything else -> not free, a named licence without a price row included.
+        NOT USED, on purpose: the prefix "known free" pattern in SkuInventory.psm1
+        (Get-LoaPricingCoverage), which silences a pricing WARNING and matches paid products
+        too (MICROSOFT_REMOTE_ASSIST_HOLOLENS, Clipchamp_Premium_Add_on, Forms_Pro_USL,
+        STREAM_STORAGE); the substrings DEVELOPER and FREEFLOW, which match paid developer
+        packs; and Graph's subscription IsTrial flag, which is sticky per SKU (one trial
+        subscription marks a SKU that also has paid seats).
+    .PARAMETER Sku
+        The partnumber, in the spelling actually held.
+    .PARAMETER SkuData
+        Optional catalogue; the module-scope one otherwise. Reads MonthlyPrices and FreeSkuSet.
+    .PARAMETER FreeSkuSet
+        Optional free set that replaces the catalogue's FreeSkuSet: for a caller holding the
+        run's own set but no catalogue (SummaryEngine reads the inventory's). The price list
+        and the trial pattern are still read from the catalogue.
+    #>
+    param(
+        [AllowNull()] [AllowEmptyString()] [string]$Sku,
+        $SkuData,
+        [AllowNull()] $FreeSkuSet
+    )
+    if ([string]::IsNullOrWhiteSpace($Sku)) { return $false }
+    $clean = ($Sku -replace '[\u200B\uFEFF]', '').Trim()
+    if ([string]::IsNullOrEmpty($clean)) { return $false }
+    $cat = $null
+    if ($null -ne $SkuData) { $cat = $SkuData } else { $cat = $script:SkuData }
+    if ($null -eq $cat -or -not ($cat -is [System.Collections.IDictionary])) { return $false }
+
+    $prices = $null
+    if ($cat.Contains('MonthlyPrices')) { $prices = $cat['MonthlyPrices'] }
+    if (-not ($prices -is [System.Collections.IDictionary]) -or $prices.Count -eq 0) { return $false }
+    foreach ($key in @($Sku, $clean)) {
+        if (-not $prices.Contains($key)) { continue }
+        # The cast Get-SkuMonthlyPrice uses: lossless for a decimal, culture-invariant for text.
+        try { $price = [decimal]$prices[$key] } catch { return $false }
+        if ($price -gt 0) { return $false }
+    }
+
+    # Statement form, never `$x = if (...) { $set }`: an if-EXPRESSION enumerates a HashSet.
+    $free = $null
+    if ($null -ne $FreeSkuSet) { $free = $FreeSkuSet }
+    elseif ($cat.Contains('FreeSkuSet')) { $free = $cat['FreeSkuSet'] }
+    if ($free -is [System.Collections.Generic.HashSet[string]]) {
+        if ($free.Contains($Sku) -or $free.Contains($clean)) { return $true }
+    } elseif ($null -ne $free -and $free -isnot [string] -and $free -isnot [System.Collections.IDictionary] -and $free -is [System.Collections.IEnumerable]) {
+        if (($free -contains $Sku) -or ($free -contains $clean)) { return $true }
+    }
+
+    return ($clean -match '(?i)_TRIAL|vTRIAL|_VIRAL$|_FREE$')
+}
+
 function Get-PlanCapabilities {
     param([string]$SkuPartNumber)
     if ($script:SkuData.PlanCapabilities.ContainsKey($SkuPartNumber)) { return $script:SkuData.PlanCapabilities[$SkuPartNumber] }
@@ -3685,9 +3820,9 @@ function Get-PriorClaimedSkus {
 function Get-PaidSkuStack {
     <#
     .SYNOPSIS
-        The PAID SKUs on a seat: the user's SkuList minus the tenant's free ones. This is
-        what a whole-stack removal assessment actually claims, and the value its
-        Metadata.FlaggedSkus stamp carries.
+        The PAID SKUs on a seat: the user's SkuList minus the ones Test-SkuRecognisedFree
+        reads as free. This is what a whole-stack removal assessment actually claims, and the
+        value its Metadata.FlaggedSkus stamp carries.
     .DESCRIPTION
         Written for the Tier-1 stamping convention (tracker
         2026-09-01-tier1-supersede-vs-partial-claim, documented at OutputWriter.psm1's
@@ -3697,24 +3832,31 @@ function Get-PaidSkuStack {
         ones. Naming a free co-held SKU (a viral Flow/Teams Exploratory entitlement) would
         claim euros the seat never paid and could shrink a downstream consumer's residual.
 
-        AN UNPRICED SKU IS PAID, NOT FREE. FreeSkuSet is built at SkuInventory.psm1:135-138
-        exclusively from pricing rows that read EXACTLY 0.00, so a SKU with no pricing row
-        at all is absent from the set and stays in the result here. That is the repo's
-        settled reading (PR #207): an unpriced SKU is one whose price is unknown, and
-        excluding it would silently drop a licence the removal genuinely takes away.
+        AN UNPRICED SKU IS PAID, NOT FREE. "Free" is Test-SkuRecognisedFree, read from the
+        tenant's own catalogue: an explicit 0.00 price row (FreeSkuSet is built at
+        SkuInventory.psm1:135-138 exclusively from rows that read EXACTLY 0.00) or a trial /
+        free sign-up part number, and never a display name -- a NAMED SKU with no pricing row
+        is absent from both and stays in the result here. That is the repo's settled reading
+        (PR #207): an unpriced SKU is one whose price is unknown, and excluding it would
+        silently drop a licence the removal genuinely takes away. The same predicate decides
+        010's paid-or-free card, 125's free path and SummaryEngine's disabled-account split,
+        so the card, the stamp and the count cannot disagree.
 
         PROPERTY-GUARDED, failing OPEN to the whole SkuList: a tenant hashtable with no
         SkuData, or SkuData with no FreeSkuSet, means "the free set could not be read", and
         the conservative answer for a CLAIM is the wider one -- a claim that names one SKU
         too many can only make a downstream consumer defer, while a claim that names one too
-        few lets a second card re-book the same licence. The guard also matters because this
-        runs inside a scenario Evaluate block, where ScenarioEngine SWALLOWS exceptions: a
-        throw here would delete the user's whole assessment, not just the stamp.
+        few lets a second card re-book the same licence. (A catalogue with a free set but no
+        price list reads nothing as free too: Test-SkuRecognisedFree's load gate.) The guard
+        also matters because this runs inside a scenario Evaluate block, where ScenarioEngine
+        SWALLOWS exceptions: a throw here would delete the user's whole assessment, not just
+        the stamp.
     .PARAMETER Ctx
         The [UserContext] (untyped -- Helpers.psm1 carries no 'using module Classes.psm1';
         only .SkuList is read).
     .PARAMETER Tenant
-        The tenant context hashtable; only .SkuData.FreeSkuSet is read.
+        The tenant context hashtable; only .SkuData is read (its FreeSkuSet gates the
+        fail-open above, then Test-SkuRecognisedFree reads its MonthlyPrices and FreeSkuSet).
     .OUTPUTS
         System.String[] -- the paid SkuList entries in SkuList order. Empty array (never
         $null) when the seat holds nothing, or nothing paid. The leading-comma return keeps
@@ -3732,12 +3874,56 @@ function Get-PaidSkuStack {
     # -is [IDictionary] before ContainsKey, the orchestrator's own idiom: ContainsKey THROWS
     # on a PSCustomObject, and a throw here costs the user their whole assessment.
     $free = $null
+    $sd = $null
     if ($Tenant -is [System.Collections.IDictionary] -and $Tenant.Contains('SkuData')) {
         $sd = $Tenant['SkuData']
         if ($sd -is [System.Collections.IDictionary] -and $sd.Contains('FreeSkuSet')) { $free = $sd['FreeSkuSet'] }
     }
     if ($null -eq $free) { return , [string[]]$skus }
-    return , [string[]]@($skus | Where-Object { -not $free.Contains($_) })
+    return , [string[]]@($skus | Where-Object { -not (Test-SkuRecognisedFree -Sku $_ -SkuData $sd) })
+}
+
+function Get-UnpricedLicenseClause {
+    <#
+    .SYNOPSIS
+        The one sentence a card adds when licences it holds carry no list price, so the reader
+        knows which licences the figure does not cover. Empty when there is none.
+    .DESCRIPTION
+        An unpriced licence is PAID, not free (Test-SkuRecognisedFree), but it adds nothing to
+        the account's cost, so a card that books the account's cost silently leaves it out. The
+        clause names it. Two forms, by whether anything else on the account IS priced:
+          * -NothingPriced $true:  " No list price is on file for <names>, so no saving is
+            counted for it." (".. for them." for 2 or more licences)
+          * -NothingPriced $false: " No list price is on file for <names>, so it is not counted
+            in this figure." (".. so they are not counted in this figure.")
+        Names come from Resolve-SkuFriendlyName, which returns the part number itself for one the
+        catalogue does not name. At most three are listed, then "and N more": "A", "A and B",
+        "A, B and C", "A, B, C and 2 more". The sentence carries a LEADING SPACE so a caller
+        splices it straight after a full stop, and it holds no amount, so the dashboards' euro
+        badge extractor never lifts it.
+    .PARAMETER Skus
+        The held part numbers with no price; blank entries are skipped.
+    .PARAMETER NothingPriced
+        $true when no licence on the account has a price (the account's cost is 0).
+    #>
+    param(
+        [AllowNull()] [string[]]$Skus,
+        [bool]$NothingPriced
+    )
+    $held = @($Skus | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($held.Count -eq 0) { return '' }
+    $names = @($held | ForEach-Object { Resolve-SkuFriendlyName $_ })
+    $list = if ($names.Count -eq 1) { $names[0] }
+            elseif ($names.Count -eq 2) { "$($names[0]) and $($names[1])" }
+            elseif ($names.Count -eq 3) { "$($names[0]), $($names[1]) and $($names[2])" }
+            else { "$($names[0]), $($names[1]), $($names[2]) and $($names.Count - 3) more" }
+    $plural = ($held.Count -gt 1)
+    if ($NothingPriced) {
+        $tail = if ($plural) { 'so no saving is counted for them.' } else { 'so no saving is counted for it.' }
+    } else {
+        $tail = if ($plural) { 'so they are not counted in this figure.' } else { 'so it is not counted in this figure.' }
+    }
+    return " No list price is on file for $list, $tail"
 }
 
 function Test-SkuIsNoTeams {
@@ -5180,13 +5366,17 @@ function Get-RetainedArchiveEntitlement {
                 [void]$eoaProviders.Add($clean)
             } else { $unresolved = $true }
         } else {
-            # A catalogue-known non-Exchange SKU is positive evidence that this retained
-            # item is unrelated; it cannot erase archive components proved by other rows.
+            # A non-Exchange SKU the catalogue holds DATA about is positive evidence that this
+            # retained item is unrelated; it cannot erase archive components proved by other
+            # rows. The evidence is a price row or a capability profile (Test-SkuUnderstood) --
+            # a display name alone is not: the name list is extended in bulk from Microsoft's
+            # list and says nothing about what a licence provides, so a named-only SKU stays
+            # unresolved here like an unnamed one.
             # The legacy Exchange Server archive SKU is also a known non-provider: it cannot
             # prove modern online archive rights, but its known meaning is not uncertainty.
             # Unknown spellings and other unresolved Exchange products remain conservative.
             $knownUnrelated = ($clean -ieq 'EXCHANGEARCHIVE') -or
-                              ((Test-SkuInCatalogue -Sku $clean -SkuData $catalogue) -and
+                              ((Test-SkuUnderstood -Sku $clean -SkuData $catalogue) -and
                                $clean -notmatch '(?i)^EXCHANGE' -and $rowSet.Count -eq 0)
             if (-not $knownUnrelated) { $unresolved = $true }
         }
@@ -7178,6 +7368,8 @@ Export-ModuleMember -Function @(
     'Get-ComplianceNettingAddon',
     'Get-MailboxQuotaGB',
     'Test-SkuKnown',
+    'Test-SkuUnderstood',
+    'Test-SkuRecognisedFree',
     'Test-SkuIsPerServerLicense',
     'Get-PlanCapabilities',
     'Merge-UserCapabilities',
@@ -7189,6 +7381,7 @@ Export-ModuleMember -Function @(
     'Get-WinningRecommendation',
     'Get-PriorClaimedSkus',
     'Get-PaidSkuStack',
+    'Get-UnpricedLicenseClause',
     'Test-SkuBundlesEntraP2',
     'Test-SkuIsNoTeams',
     'Test-SkuBundlesCpcPrereq',

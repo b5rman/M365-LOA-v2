@@ -81776,3 +81776,365 @@ Describe '040 -- a dormant admin whose only activity is received mail takes DORM
         $da[0].Savings | Should -Be 400
     }
 }
+
+# ============================================================
+# A name is a label, never knowledge (root fix) -- the catalogue NAMES 659 part numbers but
+# prices 232; 428 named ones have no price row and 412 of those no suite row or capability
+# profile either. 010 and 125 used to read "no AnnualCost" as "free" unless the catalogue did
+# not even list the SKU (HasUnknownSku), so a disabled account or a guest holding only a
+# named-but-unpriced licence (a Dynamics 365 app, the 500-seat Microsoft 365 E3 spelling)
+# read "free SKU only, no financial waste". Free is now a FINDING (Test-SkuRecognisedFree:
+# an explicit 0.00 row, or a trial / free sign-up part number), an unpriced licence is PAID at
+# an unknown price, and the card names it (Get-UnpricedLicenseClause).
+# ============================================================
+Describe 'A name is a label -- 010, 125 and 070 read a licence with no list price as PAID, and free as a finding' {
+    BeforeAll {
+        $script:nu010 = $script:allScenarios | Where-Object { $_._SourceFile -like '*010-DisabledAccount.ps1' }
+        $script:nu125 = $script:allScenarios | Where-Object { $_.Tag -eq 'GUEST_REVIEW' }
+        $script:nu070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $script:nu010 | Should -Not -BeNullOrEmpty -Because 'non-vacuity: several assertions here are ABSENCE assertions'
+        $script:nu125 | Should -Not -BeNullOrEmpty
+        $script:nu070 | Should -Not -BeNullOrEmpty
+        # Real catalogue spellings. DYN365_BUSCENTRAL_TEAM_MEMBER and Microsoft_365_E3 (the HUB
+        # spelling) are NAMED, unpriced and unrowed; TEAMS_COMMERCIAL_TRIAL is named, unpriced
+        # and trial-named; TEAMS_EXPLORATORY carries an explicit 0.00 row.
+        $script:nuDyn   = 'DYN365_BUSCENTRAL_TEAM_MEMBER'
+        $script:nuHub   = 'Microsoft_365_E3'
+        $script:nuTrial = 'TEAMS_COMMERCIAL_TRIAL'
+        $script:nuZero  = 'TEAMS_EXPLORATORY'
+        $script:nuDynName = Resolve-SkuFriendlyName $script:nuDyn
+        $script:nuHubName = Resolve-SkuFriendlyName $script:nuHub
+
+        # A seat with EXACTLY these licences (New-T1StampCtx appends two extras of its own),
+        # priced and flagged the way Build-UserContext does it: AnnualCost from the price list,
+        # UnknownSkus from Test-SkuUnderstood -- never HasUnknownSku by hand.
+        function script:New-NuCtx {
+            param([string[]]$Skus, [switch]$Guest, [switch]$Shared, [switch]$Enabled)
+            $ctx = New-T1StampCtx -Trigger $Skus
+            $ctx.SkuList = [string[]]$Skus
+            $monthly = [decimal]0
+            foreach ($s in $Skus) { $monthly += [decimal](Get-SkuMonthlyPrice -Sku $s) }
+            $ctx.MonthlyCost = $monthly
+            $ctx.AnnualCost = [math]::Round($monthly * 12, 2)
+            $ctx = Set-CtxEffectiveFromRows -Ctx $ctx
+            $ctx.UnknownSkus = [string[]]@($Skus | Where-Object { -not (Test-SkuUnderstood -Sku $_ -SkuData $script:minimalSkuData) })
+            $ctx.HasUnknownSku = $ctx.UnknownSkus.Count -gt 0
+            if (-not $Enabled) {
+                $ctx.IsAccountEnabled = $false
+                $ctx.LastSignIn = '2025-01-01'
+                $ctx.DaysSinceSignIn = 200
+            }
+            if ($Shared) { $ctx.IsSharedMailbox = $true; $ctx.MailboxType = 'SharedMailbox' }
+            if ($Guest) {
+                $ctx.IsGuest = $true; $ctx.UserType = 'Guest'; $ctx.IsGuestWithLicense = $true
+                $ctx.MailboxType = 'None'; $ctx.MailboxSizeMB = 0
+            }
+            return $ctx
+        }
+        function script:Invoke-Nu010 {
+            param($Ctx, [hashtable]$Tenant)
+            if (-not $Tenant) { $Tenant = New-TestTenantContext }
+            return @(Invoke-Scenarios -Scenarios @($script:nu010) -Context $Ctx -TenantContext $Tenant)
+        }
+        function script:Invoke-Nu125 {
+            param($Ctx, [hashtable]$Tenant)
+            if (-not $Tenant) { $Tenant = New-TestTenantContext }
+            return @(Invoke-Scenarios -Scenarios @($script:nu125) -Context $Ctx -TenantContext $Tenant |
+                Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+        }
+        # A tenant whose catalogue carries NO price list: the load gate recognises nothing as free.
+        function script:New-NuUnreadPriceListTenant {
+            $t = New-TestTenantContext
+            $cat = $script:minimalSkuData.Clone()
+            $cat.MonthlyPrices = @{}
+            $t.SkuData = $cat
+            return $t
+        }
+    }
+
+    It 'the fixtures are what the tests say: named-only, trial-named and 0.00-row spellings of the real catalogue' {
+        $cat = $script:minimalSkuData
+        foreach ($s in @($script:nuDyn, $script:nuHub, $script:nuTrial)) {
+            $cat.FriendlyNames.ContainsKey($s) | Should -BeTrue -Because "$s must be a NAMED part number"
+            $cat.MonthlyPrices.ContainsKey($s) | Should -BeFalse -Because "$s must have no price row"
+            $cat.SuiteIncludes.ContainsKey($s) | Should -BeFalse
+            $cat.PlanCapabilities.ContainsKey($s) | Should -BeFalse
+            $cat.PlanCapabilityAliases.ContainsKey($s) | Should -BeFalse
+            Test-SkuUnderstood -Sku $s -SkuData $cat | Should -BeFalse
+            Test-SkuKnown $s | Should -BeTrue -Because 'the OLD predicate read the name as known -- the defect'
+        }
+        $cat.MonthlyPrices[$script:nuZero] | Should -Be 0
+        $cat.FreeSkuSet.Contains($script:nuZero) | Should -BeTrue
+        Test-SkuRecognisedFree -Sku $script:nuTrial -SkuData $cat | Should -BeTrue
+        Test-SkuRecognisedFree -Sku $script:nuDyn -SkuData $cat | Should -BeFalse
+    }
+
+    Context '010 DISABLED_ACCOUNT' {
+        It 'a disabled account holding ONLY a named-but-unpriced licence gets the PAID card, books 0, names the licence, and never says "free SKU only"' {
+            foreach ($sku in @($script:nuDyn, $script:nuHub)) {
+                $name = Resolve-SkuFriendlyName $sku
+                $ctx = New-NuCtx -Skus @($sku)
+                $ctx.AnnualCost | Should -Be 0 -Because 'non-vacuity: nothing on the account is priced'
+                $rec = @(Invoke-Nu010 -Ctx $ctx | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' })
+                $rec.Count | Should -Be 1
+                $rec[0].Tier | Should -Be 1
+                $rec[0].Savings | Should -Be 0
+                $rec[0].Confidence | Should -Be 'High'
+                $rec[0].Text | Should -Not -BeLike '*free SKU only*'
+                $rec[0].Text | Should -Not -BeLike '*No financial waste*'
+                $rec[0].Text | Should -BeLike "*Review whether the license can be removed to reduce costs. No list price is on file for $name, so no saving is counted for it.*"
+                (Get-T1Stamp $rec[0]) | Should -Be '<none>' -Because 'a card that books nothing claims nothing'
+            }
+        }
+
+        It 'the paid card does not depend on HasUnknownSku (forced false, the named licence is still unpriced and paid)' {
+            $ctx = New-NuCtx -Skus @($script:nuDyn)
+            $ctx.HasUnknownSku = $false
+            $rec = @(Invoke-Nu010 -Ctx $ctx | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' })
+            $rec.Count | Should -Be 1
+            $rec[0].Text | Should -Not -BeLike '*free SKU only*'
+            $rec[0].Text | Should -BeLike '*No list price is on file for*'
+        }
+
+        It 'a disabled account holding only an explicit 0.00-row licence gets the FREE card' {
+            $ctx = New-NuCtx -Skus @($script:nuZero)
+            $ctx.HasUnknownSku | Should -BeFalse -Because 'non-vacuity: the 0.00 row makes it understood'
+            $rec = @(Invoke-Nu010 -Ctx $ctx | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' })
+            $rec.Count | Should -Be 1
+            $rec[0].Text | Should -BeLike '*free SKU only*'
+            $rec[0].Text | Should -Not -BeLike '*No list price*'
+            $rec[0].Savings | Should -Be 0
+        }
+
+        It 'a disabled account holding only a TRIAL-named licence gets the FREE card, though the catalogue does not understand it' {
+            $ctx = New-NuCtx -Skus @($script:nuTrial)
+            $ctx.HasUnknownSku | Should -BeTrue -Because 'non-vacuity: the trial licence is named only, so it IS an unknown SKU -- and HasUnknownSku no longer decides paid'
+            $rec = @(Invoke-Nu010 -Ctx $ctx | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' })
+            $rec.Count | Should -Be 1
+            $rec[0].Text | Should -BeLike '*free SKU only*'
+            $rec[0].Savings | Should -Be 0
+            $rec[0].Text | Should -Not -BeLike '*No list price*'
+        }
+
+        It 'a priced suite beside the unpriced licence books the whole AnnualCost, stamps both, and uses the MIXED clause' {
+            $ctx = New-NuCtx -Skus @('SPE_E3', $script:nuDyn)
+            $ctx.AnnualCost | Should -Be 476.04
+            $rec = @(Invoke-Nu010 -Ctx $ctx | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' })
+            $rec.Count | Should -Be 1
+            $rec[0].Savings | Should -Be $ctx.AnnualCost
+            $rec[0].Tier | Should -Be 1
+            $rec[0].Confidence | Should -Be 'High'
+            (Get-T1Stamp $rec[0]) | Should -Be "SPE_E3,$($script:nuDyn)"
+            $rec[0].Text | Should -BeLike "*Review whether the license can be removed to reduce costs. No list price is on file for $($script:nuDynName), so it is not counted in this figure.*"
+            $rec[0].Text | Should -Not -BeLike '*no saving is counted*'
+        }
+
+        It 'free licences beside a priced one are not named: only the unpriced-PAID ones are' {
+            foreach ($free in @($script:nuZero, $script:nuTrial)) {
+                $ctx = New-NuCtx -Skus @('SPE_E3', $free)
+                $rec = @(Invoke-Nu010 -Ctx $ctx | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' })
+                $rec.Count | Should -Be 1
+                $rec[0].Text | Should -Not -BeLike '*No list price*' -Because "$free is free, not unpriced-paid"
+            }
+        }
+
+        It 'the clause sits right after the removal sentence, ahead of the policy note, and the IMPORTANT callout stays last' {
+            $ctx = New-NuCtx -Skus @($script:nuDyn)
+            $ctx.CaPolicies = 'Require MFA'
+            $ctx.MailboxSizeMB = 2000
+            $rec = @(Invoke-Nu010 -Ctx $ctx | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' })
+            $rec.Count | Should -Be 1
+            $clauseAt = $rec[0].Text.IndexOf('No list price is on file')
+            $noteAt = $rec[0].Text.IndexOf('Note: this account is')
+            $importantAt = $rec[0].Text.IndexOf('IMPORTANT:')
+            $clauseAt | Should -BeGreaterThan 0 -Because 'non-vacuity: the clause is present'
+            $noteAt | Should -BeGreaterThan $clauseAt -Because 'non-vacuity: the policy note is present, after the clause'
+            $importantAt | Should -BeGreaterThan $noteAt -Because 'the data-backup callout stays last'
+        }
+
+        It 'LOAD GATE: with no price list read, no account reads free -- a 0.00-row and a trial-named licence alike' {
+            foreach ($sku in @($script:nuZero, $script:nuTrial)) {
+                $ctx = New-NuCtx -Skus @($sku)
+                $rec = @(Invoke-Nu010 -Ctx $ctx -Tenant (New-NuUnreadPriceListTenant) | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' })
+                $rec.Count | Should -Be 1
+                $rec[0].Text | Should -Not -BeLike '*free SKU only*' -Because "'$sku' cannot be called free while the price list is unread"
+                $rec[0].Text | Should -BeLike '*No list price is on file for*'
+                $rec[0].Savings | Should -Be 0
+                # non-vacuity: the same seat reads free once the price list is read.
+                $read = @(Invoke-Nu010 -Ctx $ctx | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' })
+                $read[0].Text | Should -BeLike '*free SKU only*'
+            }
+        }
+    }
+
+    Context '010 DISABLED_SHARED_MAILBOX (the full-cost twin)' {
+        It 'an unpriced-only shared mailbox gets the paid card, books 0, and the clause follows "consider removing the paid license."' {
+            $ctx = New-NuCtx -Skus @($script:nuDyn) -Shared
+            $rec = @(Invoke-Nu010 -Ctx $ctx | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' })
+            $rec.Count | Should -Be 1
+            $rec[0].Tier | Should -Be 1
+            $rec[0].Savings | Should -Be 0
+            $rec[0].Text | Should -BeLike "*consider removing the paid license. No list price is on file for $($script:nuDynName), so no saving is counted for it.*"
+            $rec[0].Text.IndexOf('No list price') | Should -BeLessThan $rec[0].Text.IndexOf('IMPORTANT:') -Because 'the callout stays last'
+            (Get-T1Stamp $rec[0]) | Should -Be '<none>'
+        }
+
+        It 'a priced suite beside the unpriced licence books the whole AnnualCost with the MIXED clause' {
+            $ctx = New-NuCtx -Skus @('SPE_E3', $script:nuDyn) -Shared
+            $rec = @(Invoke-Nu010 -Ctx $ctx | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' })
+            $rec.Count | Should -Be 1
+            $rec[0].Savings | Should -Be 476.04
+            (Get-T1Stamp $rec[0]) | Should -Be "SPE_E3,$($script:nuDyn)"
+            $rec[0].Text | Should -BeLike "*consider removing the paid license. No list price is on file for $($script:nuDynName), so it is not counted in this figure.*"
+        }
+
+        It 'the paid shared-mailbox card does not depend on HasUnknownSku (forced false, the named licence is still unpriced and paid)' {
+            $ctx = New-NuCtx -Skus @($script:nuDyn) -Shared
+            $ctx.HasUnknownSku = $false
+            $rec = @(Invoke-Nu010 -Ctx $ctx | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' })
+            $rec.Count | Should -Be 1
+            $rec[0].Text | Should -BeLike '*No list price is on file for*'
+            $rec[0].Savings | Should -Be 0
+        }
+
+        It 'a shared mailbox holding only a TRIAL-named licence takes the free account card, though HasUnknownSku is true' {
+            $ctx = New-NuCtx -Skus @($script:nuTrial) -Shared
+            $ctx.HasUnknownSku | Should -BeTrue -Because 'non-vacuity: the trial licence is named only, so it IS an unknown SKU'
+            $all = Invoke-Nu010 -Ctx $ctx
+            @($all | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' }).Count | Should -Be 0
+            $rec = @($all | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' })
+            $rec.Count | Should -Be 1
+            $rec[0].Text | Should -BeLike '*free SKU only*'
+        }
+
+        It 'a shared mailbox holding only a 0.00-row licence takes the free account card, as before' {
+            $ctx = New-NuCtx -Skus @($script:nuZero) -Shared
+            $all = Invoke-Nu010 -Ctx $ctx
+            @($all | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' }).Count | Should -Be 0
+            $rec = @($all | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' })
+            $rec.Count | Should -Be 1
+            $rec[0].Text | Should -BeLike '*free SKU only*'
+        }
+    }
+
+    Context '010 shared mailbox with an archive -- arm (a) "nothing held hosts a mailbox"' {
+        BeforeAll {
+            function script:New-NuArchiveCtx {
+                param([string[]]$Skus)
+                $c = New-BaseUserContext
+                $c.SkuList = [string[]]$Skus
+                $c = Set-CtxEffectiveFromRows -Ctx $c
+                $c.IsAccountEnabled = $false; $c.IsLicensed = $true
+                $c.IsSharedMailbox = $true; $c.MailboxType = 'SharedMailbox'; $c.MailboxLocation = 'Cloud'
+                $c.IsLitigationHold = $false; $c.ArchiveStatus = 'Active'; $c.MailboxSizeMB = 1000
+                $c.MdoSharedDomainOk = $true
+                return $c
+            }
+            function script:Get-NuArchiveRec {
+                param($Ctx)
+                $t = New-TestTenantContext
+                $t.ExoConnected = $true; $t.ExoDataPopulated = $true
+                $t.UserDisabledPlansMap = @{ 'testuser@contoso.com' = @() }
+                $recs = @(Invoke-Scenarios -Scenarios @($script:nu010) -Context $Ctx -TenantContext $t | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' })
+                $recs.Count | Should -Be 1
+                return $recs[0]
+            }
+        }
+
+        It 'a NAMED-only mailbox suite (the 500-seat Microsoft 365 E3) is an unknown holding: the card does not claim it hosts no mailbox' {
+            $rec = Get-NuArchiveRec (New-NuArchiveCtx @($script:nuHub))
+            $rec.Text | Should -Not -Match 'None of its licenses hosts a mailbox'
+            $rec.Text | Should -Match 'Removing the license will disable the archive'
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 2
+        }
+
+        It 'CONTROL: a priced standalone that hosts no mailbox (Power BI Pro) keeps today''s arm (a) answer' {
+            $rec = Get-NuArchiveRec (New-NuArchiveCtx @('POWER_BI_PRO'))
+            $rec.Text | Should -Match 'None of its licenses hosts a mailbox'
+            $rec.Text | Should -Not -Match 'Removing the license will disable the archive'
+        }
+    }
+
+    Context '125 GUEST_REVIEW' {
+        It 'a guest holding ONLY a named-but-unpriced licence gets the card naming it, at the free path''s values' {
+            $ctx = New-NuCtx -Skus @($script:nuDyn) -Guest -Enabled
+            $ctx.AnnualCost | Should -Be 0 -Because 'non-vacuity: nothing on the account is priced'
+            $rec = @(Invoke-Nu125 -Ctx $ctx)
+            $rec.Count | Should -Be 1
+            $rec[0].Text | Should -BeExactly "Guest user with a license assigned. No list price is on file for $($script:nuDynName), so no saving is counted for it. Review whether the license assignment is intentional."
+            $rec[0].Savings | Should -Be 0
+            $rec[0].Tier | Should -Be 1
+            $rec[0].Confidence | Should -Be 'High'
+        }
+
+        It 'two unpriced licences use the plural form' {
+            $ctx = New-NuCtx -Skus @($script:nuDyn, $script:nuHub) -Guest -Enabled
+            $rec = @(Invoke-Nu125 -Ctx $ctx)
+            $rec.Count | Should -Be 1
+            $rec[0].Text | Should -BeExactly "Guest user with a license assigned. No list price is on file for $($script:nuDynName) and $($script:nuHubName), so no saving is counted for them. Review whether the license assignment is intentional."
+        }
+
+        It 'a guest holding only an explicit 0.00-row licence, or only a trial-named one, keeps the FREE path text' {
+            foreach ($sku in @($script:nuZero, $script:nuTrial)) {
+                $ctx = New-NuCtx -Skus @($sku) -Guest -Enabled
+                $rec = @(Invoke-Nu125 -Ctx $ctx)
+                $rec.Count | Should -Be 1
+                $rec[0].Text | Should -BeExactly 'Guest user with free SKU only -- no financial waste but review whether the license assignment is intentional.'
+                $rec[0].Savings | Should -Be 0
+            }
+        }
+
+        It 'LOAD GATE: with no price list read a 0.00-row guest licence is not called free' {
+            $ctx = New-NuCtx -Skus @($script:nuZero) -Guest -Enabled
+            $rec = @(Invoke-Nu125 -Ctx $ctx -Tenant (New-NuUnreadPriceListTenant))
+            $rec.Count | Should -Be 1
+            $rec[0].Text | Should -BeLike 'Guest user with a license assigned. No list price is on file for*'
+        }
+
+        It 'a MIXED guest (priced + unpriced) keeps the paid path untouched' {
+            $ctx = New-NuCtx -Skus @('SPE_E3', $script:nuDyn) -Guest -Enabled
+            $ctx.AnnualCost | Should -BeGreaterThan 0 -Because 'non-vacuity: the suite is priced'
+            $rec = @(Invoke-Nu125 -Ctx $ctx)
+            $rec.Count | Should -Be 1
+            $rec[0].Text | Should -Not -BeLike '*No list price is on file*'
+            $rec[0].Text | Should -Not -BeLike '*free SKU only*'
+        }
+    }
+
+    Context '070 DUPLICATE -> DUPLICATE_REVIEW follows the unknown-SKU flag the way Build-UserContext sets it' {
+        BeforeAll {
+            function script:Get-Nu070Rec {
+                param([string[]]$Skus)
+                $ctx = New-BaseUserContext
+                $ctx.SkuList = [string[]]$Skus
+                $ctx.UnknownSkus = [string[]]@($Skus | Where-Object { -not (Test-SkuUnderstood -Sku $_ -SkuData $script:minimalSkuData) })
+                $ctx.HasUnknownSku = $ctx.UnknownSkus.Count -gt 0
+                $recs = @(Invoke-Scenarios -Scenarios @($script:nu070) -Context $ctx -TenantContext (New-TestTenantContext) |
+                    Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })
+                return @{ Ctx = $ctx; Recs = $recs }
+            }
+        }
+
+        It 'SPE_E3 + EMS is a duplicate pair; a named-but-unpriced licence beside it hedges it to DUPLICATE_REVIEW at the SAME saving' {
+            $base = Get-Nu070Rec @('SPE_E3', 'EMS')
+            $base.Ctx.HasUnknownSku | Should -BeFalse
+            $base.Recs.Count | Should -Be 1
+            $base.Recs[0].Tag | Should -Be 'DUPLICATE' -Because 'non-vacuity: the pair really is a duplicate on its own'
+            $base.Recs[0].Savings | Should -BeGreaterThan 0
+
+            $withDyn = Get-Nu070Rec @('SPE_E3', 'EMS', $script:nuDyn)
+            $withDyn.Ctx.HasUnknownSku | Should -BeTrue
+            $withDyn.Recs.Count | Should -Be 1
+            $withDyn.Recs[0].Tag | Should -Be 'DUPLICATE_REVIEW'
+            $withDyn.Recs[0].Savings | Should -Be $base.Recs[0].Savings
+        }
+
+        It 'a priced standalone the catalogue understands (Power BI Pro) does NOT widen the hedge: the pair stays DUPLICATE' {
+            $withPbi = Get-Nu070Rec @('SPE_E3', 'EMS', 'POWER_BI_PRO')
+            $withPbi.Ctx.HasUnknownSku | Should -BeFalse
+            $withPbi.Recs.Count | Should -Be 1
+            $withPbi.Recs[0].Tag | Should -Be 'DUPLICATE'
+        }
+    }
+}

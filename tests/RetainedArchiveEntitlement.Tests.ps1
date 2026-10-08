@@ -136,6 +136,30 @@ Describe 'Get-RetainedArchiveEntitlement' {
         $disabled.State | Should -BeExactly 'Unknown'
     }
 
+    It 'a NAMED-only retained SKU leaves the entitlement unknown; a priced non-Exchange one is known-unrelated (a name is a label)' {
+        $tenant = @{ SkuData = $script:raeRealSkuData; UserDisabledPlansMap = @{ 'guest@contoso.com' = @() } }
+        # Non-vacuity, on the real catalogue: named, and neither priced, rowed nor profiled.
+        foreach ($named in @('DYN365_BUSCENTRAL_TEAM_MEMBER', 'Microsoft_365_E3')) {
+            $script:raeRealSkuData.FriendlyNames.ContainsKey($named) | Should -BeTrue
+            $script:raeRealSkuData.MonthlyPrices.ContainsKey($named) | Should -BeFalse
+            $script:raeRealSkuData.SuiteIncludes.ContainsKey($named) | Should -BeFalse
+            $script:raeRealSkuData.PlanCapabilities.ContainsKey($named) | Should -BeFalse
+            Test-SkuInCatalogue -Sku $named -SkuData $script:raeRealSkuData | Should -BeTrue -Because 'the OLD known-unrelated test read the name'
+
+            $e = Get-RetainedArchiveEntitlement -Ctx $script:raeCtx -Tenant $tenant -RetainedSkus @('EXCHANGEARCHIVE_ADDON', $named) -SkuData $script:raeRealSkuData
+            $e.Verified | Should -BeFalse -Because "$named is only a label: nothing says it provides no archive rights"
+            $e.State | Should -BeExactly 'Unknown'
+            $e.HasModernEoa | Should -BeTrue -Because 'the independently proved add-on evidence is kept'
+        }
+        # CONTROL: a priced standalone beside the same base keeps today's answer.
+        $script:raeRealSkuData.MonthlyPrices.ContainsKey('POWER_BI_PRO') | Should -BeTrue
+        $script:raeRealSkuData.SuiteIncludes.ContainsKey('POWER_BI_PRO') | Should -BeFalse
+        $control = Get-RetainedArchiveEntitlement -Ctx $script:raeCtx -Tenant $tenant -RetainedSkus @('EXCHANGEARCHIVE_ADDON', 'POWER_BI_PRO') -SkuData $script:raeRealSkuData
+        $control.Verified | Should -BeTrue
+        $control.State | Should -BeExactly 'None'
+        $control.ProviderSkus | Should -Be @('EXCHANGEARCHIVE_ADDON')
+    }
+
     It 'keeps proved primary and expanded components while an unrelated retained SKU leaves aggregate state unknown' {
         $tenant = @{ SkuData = $script:raeRealSkuData; UserDisabledPlansMap = @{ 'guest@contoso.com' = @() } }
 

@@ -107,6 +107,51 @@ BeforeAll {
     }
 }
 
+Describe 'Build-UserContext -- UnknownSkus means the catalogue holds no DATA, not no name' {
+    BeforeAll {
+        function script:Get-UnknownCtx {
+            param([string]$Licenses, $SkuData = $script:minimalSkuData)
+            $sku = New-MockSkuInventoryData
+            $sku.UserLicenseMap = @{ 'user@contoso.com' = $Licenses }
+            Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData $sku -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $SkuData -Thresholds (New-MockThresholds)
+        }
+    }
+
+    It 'a named-but-unpriced, unrowed licence is UNKNOWN; a priced standalone and a rowed suite are not' {
+        $cat = $script:minimalSkuData
+        foreach ($named in @('DYN365_BUSCENTRAL_TEAM_MEMBER', 'Microsoft_365_E3')) {
+            $cat.FriendlyNames.ContainsKey($named) | Should -BeTrue -Because "non-vacuity: $named is named"
+            $cat.MonthlyPrices.ContainsKey($named) | Should -BeFalse -Because "non-vacuity: $named has no price row"
+            $cat.SuiteIncludes.ContainsKey($named) | Should -BeFalse
+            $cat.PlanCapabilities.ContainsKey($named) | Should -BeFalse
+        }
+        $cat.MonthlyPrices.ContainsKey('POWER_BI_PRO') | Should -BeTrue -Because 'non-vacuity: the control is a priced standalone'
+        $ctx = Get-UnknownCtx -Licenses 'SPE_E3; POWER_BI_PRO; DYN365_BUSCENTRAL_TEAM_MEMBER; Microsoft_365_E3'
+        @($ctx.UnknownSkus) | Should -Be @('DYN365_BUSCENTRAL_TEAM_MEMBER', 'Microsoft_365_E3')
+        $ctx.HasUnknownSku | Should -BeTrue
+    }
+
+    It 'a stack whose every licence the catalogue holds data about has no unknown SKU' {
+        $ctx = Get-UnknownCtx -Licenses 'SPE_E3; POWER_BI_PRO; FLOW_FREE'
+        @($ctx.UnknownSkus).Count | Should -Be 0
+        $ctx.HasUnknownSku | Should -BeFalse
+    }
+
+    It 'a part number the catalogue does not list at all is still unknown' {
+        $ctx = Get-UnknownCtx -Licenses 'SPE_E3; ZZ_NOT_IN_THE_CATALOGUE_AT_ALL'
+        @($ctx.UnknownSkus) | Should -Be @('ZZ_NOT_IN_THE_CATALOGUE_AT_ALL')
+    }
+
+    It 'reads the catalogue the caller passes (not the module-scope one)' {
+        $thin = $script:minimalSkuData.Clone()
+        $thin.MonthlyPrices = @{ SPE_E3 = [decimal]39.67 }
+        $ctx = Get-UnknownCtx -Licenses 'SPE_E3; POWER_BI_PRO' -SkuData $thin
+        @($ctx.UnknownSkus) | Should -Be @('POWER_BI_PRO') -Because 'POWER_BI_PRO has no row in the PASSED catalogue'
+    }
+}
+
 Describe 'Build-UserContext' {
     Context 'Basic user creation' {
         It 'Returns a UserContext for a valid licensed user' {

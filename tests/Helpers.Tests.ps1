@@ -9167,7 +9167,13 @@ Describe 'Get-PaidSkuStack (Tier-1 stamping convention) -- what a whole-stack re
             param([string[]]$Free)
             $set = New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase)
             foreach ($s in $Free) { [void]$set.Add($s) }
-            @{ SkuData = @{ FreeSkuSet = $set } }
+            # A FreeSkuSet only means something beside the price list it was built from (it IS the
+            # 0.00 rows of that list), and Get-PaidSkuStack reads "free" through
+            # Test-SkuRecognisedFree, whose load gate recognises nothing as free without a price
+            # list. So the fixture carries the rows: every free SKU at 0.00, plus one positive row.
+            $prices = @{ SPE_E3 = [decimal]39.67 }
+            foreach ($s in $Free) { $prices[$s] = [decimal]0 }
+            @{ SkuData = @{ FreeSkuSet = $set; MonthlyPrices = $prices } }
         }
         function script:New-StackCtx {
             # PSCustomObject on purpose: this file does not import Classes.psm1 and the helper
@@ -9277,6 +9283,274 @@ Describe 'Get-PaidSkuStack (Tier-1 stamping convention) -- what a whole-stack re
         $stack = Get-PaidSkuStack -Ctx (New-StackCtx -SkuList @('SPE_E3', 'flow_free')) `
                                   -Tenant (New-StackTenant -Free @('FLOW_FREE'))
         $stack | Should -Be @('SPE_E3')
+    }
+
+    It 'A NAMED but unpriced SKU stays in the stack (a name is a label), while an unpriced TRIAL-named one leaves it' {
+        # Both fixtures are real catalogue spellings with no price row; the only difference is the
+        # part number. The trial-named one is free by the owner's rule (the owner does not price
+        # trial or free sign-up licences), the other is paid at an unknown price.
+        $real = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue
+        foreach ($s in @('DYN365_BUSCENTRAL_TEAM_MEMBER', 'TEAMS_COMMERCIAL_TRIAL')) {
+            $real.FriendlyNames.ContainsKey($s) | Should -BeTrue -Because "non-vacuity: $s must be a named part number"
+            $real.MonthlyPrices.ContainsKey($s) | Should -BeFalse -Because "non-vacuity: $s must have no price row"
+        }
+        $stack = Get-PaidSkuStack -Ctx (New-StackCtx -SkuList @('SPE_E3', 'DYN365_BUSCENTRAL_TEAM_MEMBER', 'TEAMS_COMMERCIAL_TRIAL')) `
+                                  -Tenant @{ SkuData = $real }
+        $stack | Should -Be @('SPE_E3', 'DYN365_BUSCENTRAL_TEAM_MEMBER')
+    }
+
+    It 'A trial-looking name never frees a SKU the price list prices above zero' {
+        $stack = Get-PaidSkuStack -Ctx (New-StackCtx -SkuList @('PAID_TRIAL_SKU')) `
+                                  -Tenant @{ SkuData = @{
+                                      FreeSkuSet = (New-StackTenant -Free @('PAID_TRIAL_SKU')).SkuData.FreeSkuSet
+                                      MonthlyPrices = @{ PAID_TRIAL_SKU = [decimal]5.00 } } }
+        $stack | Should -Be @('PAID_TRIAL_SKU')
+    }
+
+    It 'With a FreeSkuSet but no price list nothing is free (the load gate): the whole stack is paid' {
+        $set = (New-StackTenant -Free @('FLOW_FREE')).SkuData.FreeSkuSet
+        $stack = Get-PaidSkuStack -Ctx (New-StackCtx -SkuList @('SPE_E3', 'FLOW_FREE')) `
+                                  -Tenant @{ SkuData = @{ FreeSkuSet = $set } }
+        $stack | Should -Be @('SPE_E3', 'FLOW_FREE')
+    }
+}
+
+Describe 'Test-SkuUnderstood -- a name is a label, never knowledge' {
+    BeforeAll {
+        $script:nuReal = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue
+        function script:Assert-NamedOnlySku {
+            param($Cat, [string]$Sku)
+            $Cat.FriendlyNames.ContainsKey($Sku) | Should -BeTrue -Because "non-vacuity: $Sku must be a NAMED part number"
+            $Cat.MonthlyPrices.ContainsKey($Sku) | Should -BeFalse -Because "non-vacuity: $Sku must have no price row"
+            $Cat.SuiteIncludes.ContainsKey($Sku) | Should -BeFalse -Because "non-vacuity: $Sku must have no suite row"
+            $Cat.PlanCapabilities.ContainsKey($Sku) | Should -BeFalse -Because "non-vacuity: $Sku must have no capability profile"
+            $Cat.PlanCapabilityAliases.ContainsKey($Sku) | Should -BeFalse -Because "non-vacuity: $Sku must have no capability alias"
+        }
+        function script:New-NuCatalogue {
+            param([hashtable]$Prices = @{ ANCHOR_PRICED = [decimal]1.00 }, [hashtable]$Suites = @{}, [hashtable]$Profiles = @{}, [hashtable]$Aliases = @{})
+            @{ FriendlyNames = @{}; MonthlyPrices = $Prices; SuiteIncludes = $Suites; PlanCapabilities = $Profiles; PlanCapabilityAliases = $Aliases }
+        }
+    }
+
+    It 'a NAMED part number with no price row, no suite row and no capability profile is NOT understood' {
+        foreach ($s in @('DYN365_BUSCENTRAL_TEAM_MEMBER', 'Microsoft_365_E3')) {
+            Assert-NamedOnlySku -Cat $script:nuReal -Sku $s
+            Test-SkuKnown $s | Should -BeTrue -Because 'non-vacuity: the OLD predicate (name OR price) called it known -- that is the defect'
+            Test-SkuUnderstood -Sku $s -SkuData $script:nuReal | Should -BeFalse -Because "$s is only a label"
+        }
+    }
+
+    It 'Test-SkuKnown is left exactly as it was: a name alone still reads known' {
+        Test-SkuKnown 'DYN365_BUSCENTRAL_TEAM_MEMBER' | Should -BeTrue
+        Test-SkuKnown 'ZZ_NOT_IN_THE_CATALOGUE_AT_ALL' | Should -BeFalse
+    }
+
+    It 'a price row makes a SKU understood -- an explicit 0.00 row included' {
+        # POWER_BI_PRO: priced, and no suite row or profile of its own -- so the price row is the evidence.
+        $script:nuReal.MonthlyPrices.ContainsKey('POWER_BI_PRO') | Should -BeTrue
+        $script:nuReal.SuiteIncludes.ContainsKey('POWER_BI_PRO') | Should -BeFalse -Because 'non-vacuity: only the price row can make it understood'
+        $script:nuReal.PlanCapabilities.ContainsKey('POWER_BI_PRO') | Should -BeFalse
+        Test-SkuUnderstood -Sku 'POWER_BI_PRO' -SkuData $script:nuReal | Should -BeTrue
+        $script:nuReal.MonthlyPrices['FLOW_FREE'] | Should -Be 0 -Because 'non-vacuity: FLOW_FREE carries an explicit 0.00 row'
+        Test-SkuUnderstood -Sku 'FLOW_FREE' -SkuData $script:nuReal | Should -BeTrue
+    }
+
+    It 'a suite row alone makes a SKU understood' {
+        $cat = New-NuCatalogue -Suites @{ SYN_SUITE_ONLY = @('EXCHANGESTANDARD') }
+        $cat.MonthlyPrices.ContainsKey('SYN_SUITE_ONLY') | Should -BeFalse
+        Test-SkuUnderstood -Sku 'SYN_SUITE_ONLY' -SkuData $cat | Should -BeTrue
+        Test-SkuUnderstood -Sku 'SYN_NO_ROW' -SkuData $cat | Should -BeFalse
+    }
+
+    It 'a capability profile makes a SKU understood -- of its own and through an alias -- but an alias to nothing does not' {
+        $cat = New-NuCatalogue -Profiles @{ SYN_PROFILE = @{ ExchangeTier = 'None' } } `
+                               -Aliases @{ SYN_ALIAS = 'SYN_PROFILE'; SYN_DANGLING = 'SYN_NO_SUCH_PROFILE' }
+        Test-SkuUnderstood -Sku 'SYN_PROFILE' -SkuData $cat | Should -BeTrue
+        Test-SkuUnderstood -Sku 'SYN_ALIAS' -SkuData $cat | Should -BeTrue
+        Test-SkuUnderstood -Sku 'SYN_DANGLING' -SkuData $cat | Should -BeFalse -Because 'an alias whose target has no profile is no capability data'
+        # The real catalogue: MICROSOFT365_E3 is understood through its alias to SPE_E3's profile.
+        $script:nuReal.PlanCapabilityAliases.ContainsKey('MICROSOFT365_E3') | Should -BeTrue
+        Test-SkuUnderstood -Sku 'MICROSOFT365_E3' -SkuData $script:nuReal | Should -BeTrue
+    }
+
+    It 'blank, null and an unknown spelling are not understood; zero-width characters are stripped before the lookup' {
+        $zw = [string][char]0x200B
+        Test-SkuUnderstood -Sku '' -SkuData $script:nuReal | Should -BeFalse
+        Test-SkuUnderstood -Sku $null -SkuData $script:nuReal | Should -BeFalse
+        Test-SkuUnderstood -Sku '   ' -SkuData $script:nuReal | Should -BeFalse
+        Test-SkuUnderstood -Sku $zw -SkuData $script:nuReal | Should -BeFalse
+        Test-SkuUnderstood -Sku 'ZZ_NOT_IN_THE_CATALOGUE_AT_ALL' -SkuData $script:nuReal | Should -BeFalse
+        Test-SkuUnderstood -Sku ('POWER_BI_PRO' + $zw) -SkuData $script:nuReal | Should -BeTrue
+        Test-SkuUnderstood -Sku ($zw + 'POWER_BI_PRO ') -SkuData $script:nuReal | Should -BeTrue
+        Test-SkuUnderstood -Sku ('DYN365_BUSCENTRAL_TEAM_MEMBER' + $zw) -SkuData $script:nuReal | Should -BeFalse
+    }
+
+    It 'reads only the catalogue it was GIVEN, never a mix with the module-scope one' {
+        # The module catalogue understands POWER_BI_PRO; the passed one does not -> false.
+        Test-SkuUnderstood -Sku 'POWER_BI_PRO' | Should -BeTrue -Because 'non-vacuity: with no catalogue passed the module-scope one is read'
+        Test-SkuUnderstood -Sku 'POWER_BI_PRO' -SkuData (New-NuCatalogue) | Should -BeFalse
+        # And the reverse: a row only the passed catalogue holds.
+        Test-SkuUnderstood -Sku 'SYN_ONLY_HERE' | Should -BeFalse
+        Test-SkuUnderstood -Sku 'SYN_ONLY_HERE' -SkuData (New-NuCatalogue -Prices @{ SYN_ONLY_HERE = [decimal]2.00 }) | Should -BeTrue
+    }
+
+    It 'fails closed on a catalogue that is not a dictionary, and tolerates a catalogue missing sections' {
+        Test-SkuUnderstood -Sku 'POWER_BI_PRO' -SkuData 'nonsense' | Should -BeFalse
+        Test-SkuUnderstood -Sku 'POWER_BI_PRO' -SkuData @{} | Should -BeFalse
+        Test-SkuUnderstood -Sku 'POWER_BI_PRO' -SkuData @{ MonthlyPrices = @{ POWER_BI_PRO = [decimal]12.10 } } | Should -BeTrue
+    }
+}
+
+Describe 'Test-SkuRecognisedFree -- free is a finding, not the absence of a price' {
+    BeforeAll {
+        $script:nfReal = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue
+        function script:New-NfCatalogue {
+            param([hashtable]$Prices = @{ ANCHOR_PRICED = [decimal]1.00 }, [string[]]$Free = @())
+            $set = New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase)
+            foreach ($s in $Free) { [void]$set.Add($s) }
+            @{ MonthlyPrices = $Prices; FreeSkuSet = $set }
+        }
+    }
+
+    It 'LOAD GATE: with an empty or missing price list nothing is free -- a trial name and a free-set member alike' {
+        $set = (New-NfCatalogue -Free @('FLOW_FREE', 'SYN_ZERO_ROW')).FreeSkuSet
+        $empty = @{ MonthlyPrices = @{}; FreeSkuSet = $set }
+        $absent = @{ FreeSkuSet = $set }
+        foreach ($cat in @($empty, $absent)) {
+            Test-SkuRecognisedFree -Sku 'TEAMS_COMMERCIAL_TRIAL' -SkuData $cat | Should -BeFalse
+            Test-SkuRecognisedFree -Sku 'FLOW_FREE' -SkuData $cat | Should -BeFalse
+            Test-SkuRecognisedFree -Sku 'SYN_ZERO_ROW' -SkuData $cat | Should -BeFalse
+        }
+        # non-vacuity: the same two SKUs ARE free once the price list is read.
+        $read = New-NfCatalogue -Prices @{ SYN_ZERO_ROW = [decimal]0; ANCHOR_PRICED = [decimal]1.00 } -Free @('SYN_ZERO_ROW')
+        Test-SkuRecognisedFree -Sku 'TEAMS_COMMERCIAL_TRIAL' -SkuData $read | Should -BeTrue
+        Test-SkuRecognisedFree -Sku 'SYN_ZERO_ROW' -SkuData $read | Should -BeTrue
+    }
+
+    It 'every explicit 0.00 row of the real catalogue is free (raw and zero-width spellings)' {
+        $script:nfReal.FreeSkuSet.Count | Should -BeGreaterThan 0 -Because 'non-vacuity: the catalogue carries 0.00 rows'
+        foreach ($s in @($script:nfReal.FreeSkuSet)) {
+            $script:nfReal.MonthlyPrices[$s] | Should -Be 0
+            Test-SkuRecognisedFree -Sku $s -SkuData $script:nfReal | Should -BeTrue -Because "$s has an explicit 0.00 row"
+        }
+        Test-SkuRecognisedFree -Sku ('TEAMS_EXPLORATORY' + [char]0x200B) -SkuData $script:nfReal | Should -BeTrue
+        Test-SkuRecognisedFree -Sku 'teams_exploratory' -SkuData $script:nfReal | Should -BeTrue
+    }
+
+    It 'a trial or free sign-up part number with no price row is free, in each form' {
+        $cat = New-NfCatalogue
+        foreach ($s in @('SYN_PRODUCT_TRIAL', 'Syn_Product_vTrial', 'Syn_Product_viral_trial', 'SYN_PRODUCT_VIRAL', 'SYN_PRODUCT_FREE', 'syn_product_trial')) {
+            $cat.MonthlyPrices.ContainsKey($s) | Should -BeFalse -Because "non-vacuity: $s has no price row"
+            Test-SkuRecognisedFree -Sku $s -SkuData $cat | Should -BeTrue -Because "$s is trial / free sign-up named"
+        }
+        # The real catalogue's own trial-named, unpriced licences.
+        foreach ($s in @('TEAMS_COMMERCIAL_TRIAL', 'Dynamics_365_Guides_vTrial', 'Dynamics_365_Sales_Premium_Viral_Trial')) {
+            $script:nfReal.FriendlyNames.ContainsKey($s) | Should -BeTrue -Because "non-vacuity: $s is a named part number"
+            $script:nfReal.MonthlyPrices.ContainsKey($s) | Should -BeFalse -Because "non-vacuity: $s has no price row"
+            Test-SkuRecognisedFree -Sku $s -SkuData $script:nfReal | Should -BeTrue
+        }
+    }
+
+    It 'a positive price beats a trial-looking name AND a free-set entry' {
+        $cat = New-NfCatalogue -Prices @{ ANCHOR_PRICED = [decimal]1.00; PAID_TRIAL_SKU = [decimal]5.00 } -Free @('PAID_TRIAL_SKU')
+        Test-SkuRecognisedFree -Sku 'PAID_TRIAL_SKU' -SkuData $cat | Should -BeFalse
+        Test-SkuRecognisedFree -Sku ('PAID_TRIAL_SKU' + [char]0xFEFF) -SkuData $cat | Should -BeFalse
+        # a row that does not convert to a decimal is no price: it fails toward not-free
+        $bad = New-NfCatalogue -Prices @{ ANCHOR_PRICED = [decimal]1.00; BAD_TRIAL_ROW = 'N/A' }
+        Test-SkuRecognisedFree -Sku 'BAD_TRIAL_ROW' -SkuData $bad | Should -BeFalse
+    }
+
+    It 'DEVELOPER and FREEFLOW part numbers are not free, nor are the four paid products the pricing-warning pattern would silence' {
+        $cat = New-NfCatalogue
+        foreach ($s in @('SYN_DEVELOPER_PACK', 'FREEFLOW_SYN', 'DEVELOPERPACK_E5')) {
+            Test-SkuRecognisedFree -Sku $s -SkuData $cat | Should -BeFalse -Because "$s must not match the trial pattern"
+        }
+        foreach ($s in @('MICROSOFT_REMOTE_ASSIST_HOLOLENS', 'Clipchamp_Premium_Add_on', 'Forms_Pro_USL', 'STREAM_STORAGE')) {
+            $script:nfReal.FriendlyNames.ContainsKey($s) | Should -BeTrue -Because "non-vacuity: $s is a named part number"
+            $script:nfReal.MonthlyPrices.ContainsKey($s) | Should -BeFalse -Because "non-vacuity: $s has no price row"
+            Test-SkuRecognisedFree -Sku $s -SkuData $script:nfReal | Should -BeFalse -Because "$s is a paid product at an unknown price"
+        }
+    }
+
+    It 'a named but unpriced licence, a priced one and a blank are not free' {
+        foreach ($s in @('DYN365_BUSCENTRAL_TEAM_MEMBER', 'Microsoft_365_E3', 'SPE_E3', 'POWER_BI_PRO', '', '   ')) {
+            Test-SkuRecognisedFree -Sku $s -SkuData $script:nfReal | Should -BeFalse -Because "'$s' is not recognised free"
+        }
+        Test-SkuRecognisedFree -Sku $null -SkuData $script:nfReal | Should -BeFalse
+        Test-SkuRecognisedFree -Sku ([string][char]0x200B) -SkuData $script:nfReal | Should -BeFalse
+    }
+
+    It 'reads only the catalogue it was GIVEN (the module-scope free set is not mixed in)' {
+        Test-SkuRecognisedFree -Sku 'TEAMS_EXPLORATORY' | Should -BeTrue -Because 'non-vacuity: with no catalogue passed the module-scope one is read'
+        Test-SkuRecognisedFree -Sku 'TEAMS_EXPLORATORY' -SkuData (New-NfCatalogue) | Should -BeFalse
+        Test-SkuRecognisedFree -Sku 'TEAMS_EXPLORATORY' -SkuData 'nonsense' | Should -BeFalse
+    }
+
+    It '-FreeSkuSet replaces the catalogue free set, and a null one falls back to it' {
+        $cat = New-NfCatalogue -Prices @{ ANCHOR_PRICED = [decimal]1.00; SYN_ZERO_ROW = [decimal]0 } -Free @('SYN_ZERO_ROW')
+        $own = (New-NfCatalogue -Free @('SYN_OTHER_ZERO')).FreeSkuSet
+        Test-SkuRecognisedFree -Sku 'SYN_OTHER_ZERO' -SkuData $cat -FreeSkuSet $own | Should -BeTrue
+        Test-SkuRecognisedFree -Sku 'SYN_ZERO_ROW' -SkuData $cat -FreeSkuSet $own | Should -BeFalse -Because 'the override REPLACES the catalogue free set'
+        Test-SkuRecognisedFree -Sku 'SYN_ZERO_ROW' -SkuData $cat -FreeSkuSet $null | Should -BeTrue
+        # the load gate and the positive-price test still read the catalogue
+        Test-SkuRecognisedFree -Sku 'SYN_OTHER_ZERO' -SkuData @{ MonthlyPrices = @{} } -FreeSkuSet $own | Should -BeFalse
+        Test-SkuRecognisedFree -Sku 'ANCHOR_PRICED' -SkuData $cat -FreeSkuSet (New-NfCatalogue -Free @('ANCHOR_PRICED')).FreeSkuSet | Should -BeFalse
+    }
+}
+
+Describe 'Get-UnpricedLicenseClause -- the sentence naming licences with no list price' {
+    BeforeAll {
+        $script:ucReal = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue
+        # Four real named, unpriced spellings; the names below come from the catalogue itself.
+        $script:ucSkus = @('DYN365_BUSCENTRAL_TEAM_MEMBER', 'Microsoft_365_E3', 'Forms_Pro_USL', 'STREAM_STORAGE', 'Clipchamp_Premium_Add_on')
+        $script:ucNames = @($script:ucSkus | ForEach-Object { $script:ucReal.FriendlyNames[$_] })
+    }
+
+    It 'the fixtures are real named part numbers with no price row' {
+        foreach ($s in $script:ucSkus) {
+            $script:ucReal.FriendlyNames.ContainsKey($s) | Should -BeTrue
+            $script:ucReal.MonthlyPrices.ContainsKey($s) | Should -BeFalse
+        }
+    }
+
+    It 'nothing priced, one licence: singular, "no saving is counted for it"' {
+        Get-UnpricedLicenseClause -Skus @($script:ucSkus[0]) -NothingPriced $true |
+            Should -BeExactly " No list price is on file for $($script:ucNames[0]), so no saving is counted for it."
+    }
+
+    It 'nothing priced, two licences: "A and B", plural "for them"' {
+        Get-UnpricedLicenseClause -Skus @($script:ucSkus[0], $script:ucSkus[1]) -NothingPriced $true |
+            Should -BeExactly " No list price is on file for $($script:ucNames[0]) and $($script:ucNames[1]), so no saving is counted for them."
+    }
+
+    It 'something else priced, one licence: "so it is not counted in this figure"' {
+        Get-UnpricedLicenseClause -Skus @($script:ucSkus[0]) -NothingPriced $false |
+            Should -BeExactly " No list price is on file for $($script:ucNames[0]), so it is not counted in this figure."
+    }
+
+    It 'something else priced, three licences: "A, B and C", plural "they are not counted in this figure"' {
+        Get-UnpricedLicenseClause -Skus $script:ucSkus[0..2] -NothingPriced $false |
+            Should -BeExactly " No list price is on file for $($script:ucNames[0]), $($script:ucNames[1]) and $($script:ucNames[2]), so they are not counted in this figure."
+    }
+
+    It 'four or more licences list three names, then "and N more"' {
+        Get-UnpricedLicenseClause -Skus $script:ucSkus[0..3] -NothingPriced $true |
+            Should -BeExactly " No list price is on file for $($script:ucNames[0]), $($script:ucNames[1]), $($script:ucNames[2]) and 1 more, so no saving is counted for them."
+        Get-UnpricedLicenseClause -Skus $script:ucSkus -NothingPriced $false |
+            Should -BeExactly " No list price is on file for $($script:ucNames[0]), $($script:ucNames[1]), $($script:ucNames[2]) and 2 more, so they are not counted in this figure."
+    }
+
+    It 'a part number the catalogue does not name is shown as the part number itself' {
+        Get-UnpricedLicenseClause -Skus @('ZZ_NOT_IN_THE_CATALOGUE_AT_ALL') -NothingPriced $true |
+            Should -BeExactly ' No list price is on file for ZZ_NOT_IN_THE_CATALOGUE_AT_ALL, so no saving is counted for it.'
+    }
+
+    It 'an empty list, a null list and blank entries give an empty string; blank entries do not count toward the plural' {
+        Get-UnpricedLicenseClause -Skus @() -NothingPriced $true | Should -BeExactly ''
+        Get-UnpricedLicenseClause -Skus $null -NothingPriced $false | Should -BeExactly ''
+        Get-UnpricedLicenseClause -Skus @('', '  ') -NothingPriced $true | Should -BeExactly ''
+        Get-UnpricedLicenseClause -Skus @('', $script:ucSkus[0]) -NothingPriced $true |
+            Should -BeExactly " No list price is on file for $($script:ucNames[0]), so no saving is counted for it."
     }
 }
 

@@ -552,8 +552,11 @@ function Build-UserContext {
         $ctx.LicenseFriendly = $assignedSkus
     }
 
-    # Unknown SKUs
-    $ctx.UnknownSkus  = @($userSkuList | Where-Object { -not (Test-SkuKnown $_) })
+    # Unknown SKUs: the catalogue holds no DATA about them (a price row, a suite row or a capability
+    # profile -- Test-SkuUnderstood). A display name alone does not count: 428 named part numbers have
+    # no price row and 412 of those no suite row or profile either, so a name says what Microsoft
+    # calls a licence and nothing about what it costs or provides.
+    $ctx.UnknownSkus  = @($userSkuList | Where-Object { -not (Test-SkuUnderstood -Sku $_ -SkuData $SkuData) })
     $ctx.HasUnknownSku = $ctx.UnknownSkus.Count -gt 0
 
     # ── License assignment path & overlap detection ──

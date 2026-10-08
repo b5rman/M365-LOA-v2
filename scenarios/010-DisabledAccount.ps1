@@ -735,7 +735,11 @@
                 $arcRawUnmeasured010 = $arcRawKnown010 -and -not $arcMapPresent010
                 if ($arcRowLicenses010 -or $arcRawLicenses010) { $arcLicensingSkus010.Add($arcHeld010) }
                 elseif ($arcRowUnmeasured010 -or $arcRawUnmeasured010) { $arcUnmeasuredSkus010.Add($arcHeld010) }
-                if (-not $arcHeldRow010 -and -not $arcCanonRow010 -and $null -eq (Get-PlanCapabilities $arcHeld010) -and -not (Test-SkuKnown $arcHeld010)) {
+                # Unknown = the catalogue holds no data about it (Test-SkuUnderstood: a price row, a
+                # suite row or a capability profile). A name alone does not make a licence known: a
+                # named-only mailbox suite (the 500-seat Microsoft 365 E3 spelling) would otherwise
+                # read as "hosts no mailbox" and the card would claim the archive is unlicensed.
+                if (-not $arcHeldRow010 -and -not $arcCanonRow010 -and $null -eq (Get-PlanCapabilities $arcHeld010) -and -not (Test-SkuUnderstood -Sku $arcHeld010 -SkuData $tenant.SkuData)) {
                     $arcUnknownSkus010.Add($arcHeld010)
                 }
             }
@@ -969,8 +973,26 @@
             return $results.ToArray()
         }
 
+        # Is the licence cost real? ONE reading for both cards below. A held licence is
+        # unpriced-PAID when the price list gives it no price above zero and it is not recognised
+        # free (Test-SkuRecognisedFree: an explicit 0.00 row, or a trial / free sign-up part
+        # number) -- the repo's settled reading, an unpriced SKU is paid, not free (Get-PaidSkuStack,
+        # SummaryEngine's disabled-account split). HasUnknownSku stood in for this and is true only
+        # when the catalogue lists NOTHING about the licence, so a named but unpriced one (a
+        # Dynamics 365 app, the 500-seat Microsoft 365 E3 spelling) read as free: the card said
+        # "free SKU only, no financial waste". Savings, tier, confidence and the FlaggedSkus stamp
+        # of the paid cards are unchanged; an unpriced-only account still books 0.
+        $unpricedPaid010 = @($ctx.SkuList | Where-Object {
+            -not [string]::IsNullOrWhiteSpace($_) -and
+            (Get-SkuMonthlyPrice $_) -le 0 -and
+            -not (Test-SkuRecognisedFree -Sku $_ -SkuData $tenant.SkuData)
+        })
+        # The clause naming them, spliced right after the card's removal sentence (before the
+        # IMPORTANT data-backup callout, which stays last).
+        $unpricedClause010 = Get-UnpricedLicenseClause -Skus $unpricedPaid010 -NothingPriced ($userAnnualCost -le 0)
+
         # Disabled shared mailbox without MDO concern
-        if ($ctx.IsSharedMailbox -and ($userAnnualCost -gt 0 -or $ctx.HasUnknownSku)) {
+        if ($ctx.IsSharedMailbox -and ($userAnnualCost -gt 0 -or $unpricedPaid010.Count -gt 0)) {
             # BF-148: this branch is the fall-through for "MdoCoverageNonBuiltIn is false" --
             # which is ALSO what a failed MDO policy collection (or a -SkipEXO run) looks like
             # for EVERY user in the tenant, since the flag is EXO-policy-sourced. The card then
@@ -991,7 +1013,7 @@
             } else { "" }
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_SHARED_MAILBOX'
-            $rec.Text       = "Account is disabled and converted to a shared mailbox. Shared mailboxes typically do not require a user license (under 50 GB). If the mailbox is still actively delegated, consider removing the paid license.$dsmMdoWarning010$dataBackupNote"
+            $rec.Text       = "Account is disabled and converted to a shared mailbox. Shared mailboxes typically do not require a user license (under 50 GB). If the mailbox is still actively delegated, consider removing the paid license.$unpricedClause010$dsmMdoWarning010$dataBackupNote"
             $rec.Savings    = $userAnnualCost
             $rec.Confidence = 'High'
             $rec.Tier       = 1
@@ -1004,7 +1026,7 @@
         }
 
         # Standard disabled account with paid license
-        if ($userAnnualCost -gt 0 -or $ctx.HasUnknownSku) {
+        if ($userAnnualCost -gt 0 -or $unpricedPaid010.Count -gt 0) {
             # Build compliance dependency note
             # CA policies are irrelevant for disabled accounts (sign-in is blocked, CA can't enforce)
             # MDO policies protect the mailbox regardless of sign-in state (inbound email still flows)
@@ -1100,7 +1122,7 @@
             }
             # $daMdoWarning010 sits before $dataBackupNote: both dashboards eject the IMPORTANT
             # callout from the bullet list, so it must stay last.
-            $rec.Text       = "$daHoldLead Review whether the license can be removed to reduce costs.$compWarning$daSignInNote$daWorkloadNote$daMailboxNote$daMdoWarning010$dataBackupNote"
+            $rec.Text       = "$daHoldLead Review whether the license can be removed to reduce costs.$unpricedClause010$compWarning$daSignInNote$daWorkloadNote$daMailboxNote$daMdoWarning010$dataBackupNote"
             $rec.Savings    = $userAnnualCost
             $rec.Confidence = 'High'
             $rec.Tier       = 1
