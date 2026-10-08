@@ -8,6 +8,27 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
+- **A licence with no price is no longer read as free.** A licence the price list gives no price is
+  now read as paid at an unknown price, unless it has an explicit 0.00 row or is a trial or free
+  sign-up licence (a part number ending in `_TRIAL`, `vTrial`, `_VIRAL` or `_FREE`). Before, a
+  disabled account holding only a licence the catalogue names but does not price -- a Dynamics 365
+  app, the 500-seat Microsoft 365 E3 spelling -- read "free SKU only, no financial waste", and the
+  guest review said the same of a guest holding any unpriced licence. Those accounts now get the
+  removal card, or the guest card, with no figure, and the card names the licences that carry no
+  list price. A removal card that books the priced licences on an account names the unpriced ones it
+  leaves out. The executive summary's count of disabled accounts with free licences only, and the
+  licences each removal card claims, follow the same rule. A display name alone no longer makes a
+  licence known to the audit, because names are added in bulk from Microsoft's list: the
+  duplicate-licence finding puts a duplicate forward for review beside a named licence the catalogue
+  holds no data for (as it already did beside an unnamed one, at the same figure), the "Has Unknown
+  SKU" column includes such licences, and the archive card of a disabled shared mailbox no longer
+  reads a named-only mailbox suite as hosting no mailbox. The catalogue refresh tool's report now
+  encodes the characters `&`, `<` and `>` in licence names, and the staleness warning names both of
+  its steps. Measured across 153,900 synthetic seats before release: 1,948 seats change, none books
+  more or less, and no account's primary finding moves. Gated on SUITECOUNT tests across 62 files
+  (0 failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the symbolic-link
+  probe this host cannot grant) on PowerShell 7.6.4.
+
 - **Microsoft's current Teams Premium licence is recognised.** Microsoft now sells Teams Premium
   under the part number `M365_TEAMS_PREMIUM`; the older `Microsoft_Teams_Premium` is its
   introductory-pricing offer. The assessment knew only the older spellings, so an account on the
@@ -24,8 +45,8 @@ Pester test count the change was gated on. The current release is summarised in
   A new tool, `tools/Update-SkuFriendlyNames.ps1`, adds the part numbers Microsoft's licensing list
   carries and the catalogue lacks. It never renames or removes a name -- Microsoft's downloadable
   list can lag its own Learn page, so a name that differs is only reported -- and it warns about
-  every addition without a price row, because a named licence without one reads as free to parts
-  of the audit. Measured across 148,072 synthetic seats before release: 912 seats change, none books
+  every addition without a price row, because a licence without one adds nothing to the cost or
+  the savings the audit reports. Measured across 148,072 synthetic seats before release: 912 seats change, none books
   more or less, and no account's primary finding moves. Gated on 9,059 tests across 62 files
   (0 failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the symbolic-link
   probe this host cannot grant) on PowerShell 7.6.4.

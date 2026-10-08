@@ -60,9 +60,9 @@
     has just opened the file) is tried up to five times, 100 ms apart, before the error counts; a
     missing file is never retried.
 
-    A part number that gains a name but has no row in the price list reads as known and free to parts
-    of the audit, so every part number the tool adds (or would add) is looked up in the price list the
-    way the audit looks it up. The reading matches the audit's (Initialize-SkuData and
+    A part number that gains a name but has no row in the price list is read by the audit as paid at an
+    unknown price: it adds nothing to the cost or the savings reported. So every part number the tool
+    adds (or would add) is looked up in the price list the way the audit looks it up. The reading matches the audit's (Initialize-SkuData and
     Get-SkuMonthlyPrice): Import-Csv's raw header names and raw cells (no trimming, no NO-BREAK SPACE
     folding), a MonthlyPriceEUR cell that parses raw as a non-negative decimal (0.00 is priced, a
     blank cell is not), and a lookup that removes only U+200B and U+FEFF and ignores case. Where the
@@ -841,7 +841,7 @@ foreach ($group in $csv.Groups) {
 $catalogueOnly = [string[]]@($block.Lines | Where-Object { -not $matchedKeys.Contains($_.Key) } | ForEach-Object { $_.Key })
 
 # --- price rows ---------------------------------------------------------------------------------
-# A part number that gains a NAME but has no PRICE ROW reads as known and free to parts of the audit. A warning, never a block.
+# A part number that gains a NAME but has no PRICE ROW adds nothing to the audit's cost or savings. A warning, never a block.
 # "Has a price row" means what the audit means by it (see Read-PricedPartNumberSet): a row this tool can only match after its own
 # clean-up is unpriced for the audit, and is reported as such.
 $addedWithoutPrice = [string[]]@()
