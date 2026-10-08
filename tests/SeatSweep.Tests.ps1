@@ -604,7 +604,8 @@ Describe 'SeatSweep.Grid.psd1 -- every stack names licences the catalogue knows 
         #   M365_TEAMS_PREMIUM -- Microsoft's current Teams Premium part number (2026-10-08). It is
         #   in the audit's Teams Premium set, which is what its two stacks sweep, but by owner
         #   decision it gets its catalogue name together with its price row: a named licence with
-        #   no price reads as free to parts of the audit. Comes off this list when it is named.
+        #   no price reads as free to parts of the audit. Comes off this list when it is named or
+        #   priced (Test-SkuKnown reads either), which the stale-entry assertion below enforces.
         $script:skAllowedUnknown = @('ZZ_TOTALLY_UNKNOWN_SUITE', 'Microsoft_365_E3_EEA_(no_Teams)', 'Microsoft_365_E5_EEA_(no_Teams)', 'M365_TEAMS_PREMIUM')
     }
     It 'every part number in every stack is a catalogue part number, or on the recorded list' {

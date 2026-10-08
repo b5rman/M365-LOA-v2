@@ -357,6 +357,9 @@ than 90 days. To refresh SKU friendly names:
 2. Run `tools/Update-SkuFriendlyNames.ps1 -CsvPath <path to the CSV>` without `-Apply` first.
    This run only reports what it would change. Add `-ReportPath <file.md>` to save the report.
 3. Review the report, then run the same command again with `-Apply`.
+4. Once the names are in and the prices reviewed, update the `Last updated` date in the `_meta`
+   line of `M365SkuData.json`. The 90-day staleness warning reads that date; the tool leaves it
+   alone.
 
 What the tool does:
 
@@ -508,6 +511,13 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
 [CHANGELOG.md](CHANGELOG.md).
 
 ### Unreleased
+
+- Microsoft's current Teams Premium licence (`M365_TEAMS_PREMIUM`) is recognised by the
+  Teams-unbundling, Exchange-only and Copilot findings and by the licence right-sizing view; it is
+  not priced yet, so no figure moves (148,072 synthetic seats: 912 change, none books more or
+  less). The new `tools/Update-SkuFriendlyNames.ps1` adds the part numbers Microsoft's licensing list
+  carries and the catalogue lacks, never renames or removes one, and warns about every addition
+  without a price row.
 
 - The Power BI Premium Per User, Visio and Defender add-on findings no longer count licences another assessment
   already removes or replaces: on a licensed guest the Power BI Premium Per User findings and the

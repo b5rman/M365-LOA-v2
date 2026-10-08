@@ -2709,7 +2709,7 @@ function Initialize-SkuData {
                 $skuDataDate = [datetime]::ParseExact($Matches['skuDate'], 'yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture)
                 $skuDataAge  = [int](New-TimeSpan -Start $skuDataDate -End (Get-Date)).TotalDays
                 if ($skuDataAge -gt $SkuStalenessDays) {
-                    Write-Warning "M365SkuData.json is $skuDataAge days old (threshold: ${SkuStalenessDays}d). Refresh it with tools/Update-SkuFriendlyNames.ps1 -CsvPath <Microsoft licensing CSV>."
+                    Write-Warning "M365SkuData.json is $skuDataAge days old (threshold: ${SkuStalenessDays}d). Refresh the names with tools/Update-SkuFriendlyNames.ps1 -CsvPath <Microsoft licensing CSV>, review the prices, then update the 'Last updated' date in its _meta line."
                 }
             }
             $skuNameCount  = if ($jsonData.PSObject.Properties['skuFriendlyNames']) { @($jsonData.skuFriendlyNames.PSObject.Properties).Count } else { 0 }
@@ -2731,7 +2731,7 @@ function Initialize-SkuData {
         elseif ($skuDataAge -lt 0)         { $abortReason = "M365SkuData.json has no 'Last updated' date in _meta." }
         elseif ($skuDataAge -gt $SkuStalenessDays) { $abortReason = "SKU data is ${skuDataAge}d old (threshold: ${SkuStalenessDays}d)." }
         if ($abortReason) {
-            throw "ABORT (-ForceSkuRefresh): $abortReason Refresh it with tools/Update-SkuFriendlyNames.ps1 -CsvPath <Microsoft licensing CSV>."
+            throw "ABORT (-ForceSkuRefresh): $abortReason Refresh the names with tools/Update-SkuFriendlyNames.ps1 -CsvPath <Microsoft licensing CSV>, review the prices, then update the 'Last updated' date in its _meta line."
         }
     }
 

@@ -20,13 +20,17 @@
     NOT added; the catalogue key it matches counts as present in the CSV, so it is not listed as
     catalogue-only. A String_Id carrying more than one display name is reported; an addition takes the
     first usable name in file order. Header cells are trimmed (surrounding spaces and quotes), so a
-    column spelled 'String_Id ' reads as String_Id.
+    column spelled 'String_Id ' reads as String_Id. A header that names one column twice after that
+    trimming (or an empty cell, read as ColumnN, that collides with a real ColumnN) is refused with a
+    message that names the file and the cells.
 
-    An id or a display name that still holds a control character after that normalisation (CR, LF, tab
-    inside the text, ESC, NUL and the rest of Unicode category Cc) is never written: a row whose id has
-    one is skipped, a name that has one is dropped, a warning names it (control characters shown as
-    \uXXXX) and the Skipped list and the report's Skipped section carry it. An id left with no usable
-    display name is listed there too.
+    An id or a display name that still holds a control or invisible formatting character after that
+    normalisation is never written. Unicode categories Cc (CR, LF, tab inside the text, ESC, NUL and
+    the rest of the controls), Cf (bidirectional overrides such as U+202E, zero-width joiners, the soft
+    hyphen, tag characters), Zl and Zp (U+2028, U+2029) all count. A row whose id has one is skipped, a
+    name that has one is dropped, a warning names it (those characters shown as \uXXXX) and the
+    Skipped list and the report's "Skipped rows and names" section carry it. An id left with no usable
+    display name is listed there too, and so is a name dropped from an id that was added or matched.
 
     Additions are written textually into the skuFriendlyNames block, so everything else in the file is
     byte-identical. The block's own line ending is kept (the one on its entry lines, not a guess from
@@ -38,19 +42,33 @@
     the file read back from disk). Every pre-existing entry must be unchanged, every other top-level
     key must serialise identically, every added key must be present with its name, the JSON parser and
     the text must see the same number of entries in the block, every inserted line must be pure ASCII,
-    and the only textual difference may be the inserted lines plus at most one comma fix. A failed
-    check restores the original bytes and throws; so does a check that itself throws after the file was
-    replaced. A block whose last entry carries a trailing comma is refused before anything is written
-    when a new key would land before that entry (the edit would have to drop the comma).
+    and the only textual difference may be the inserted lines plus at most one comma fix. A block whose
+    last entry carries a trailing comma is refused before anything is written when a new key would land
+    before that entry (the edit would have to drop the comma).
+
+    The write keeps a backup. The original bytes go to <catalogue>.<guid>.bak.tmp and the candidate to
+    <catalogue>.<guid>.tmp (both match the repo's *.tmp ignore rule), the candidate is moved over the
+    catalogue, and the file ON DISK is read back and checked. A failed check, or a check that itself
+    throws, moves the backup back over the catalogue (a move, never a rewrite in place) and throws; on
+    success the backup is deleted. If that restore fails as well, the backup is KEPT and its path is in
+    the error. A run that is killed between the replace and the check leaves the backup behind the same
+    way; it holds the original bytes. A replace or a delete that Windows refuses for a moment (a
+    scanner or indexer that has just opened the file) is tried up to five times, 100 ms apart, before
+    the error counts; a missing file is never retried.
 
     A part number that gains a name but has no row in the price list reads as known and free to parts
     of the audit, so every part number the tool adds (or would add) is looked up in the price list the
-    way ids are matched (normalised, case-insensitive). Those without a row are warned about, returned
-    in AddedWithoutPrice and listed in the report: add their price rows in the same change, or a 0.00 row
-    for a genuinely free licence. A row counts as a price the way the audit's own loader counts it (a
-    MonthlyPriceEUR that parses as a non-negative decimal, so 0.00 is priced and a blank cell is not).
-    This is a warning, not a block: -Apply still writes. A price list that is missing or unreadable is a
-    warning too, and then every addition counts as unpriced.
+    way the audit looks it up. A part number counts as priced exactly when Initialize-SkuData and
+    Get-SkuMonthlyPrice would price it: Import-Csv's raw header names and raw cells (no trimming, no
+    NO-BREAK SPACE folding), a MonthlyPriceEUR cell that parses raw as a non-negative decimal (0.00 is
+    priced, a blank cell is not), and a lookup that removes only U+200B and U+FEFF and ignores case. A
+    row that matches only after this tool's own normalisation (a trailing space, a NO-BREAK SPACE,
+    padded quotes, a padded header cell, a NO-BREAK SPACE in the price cell) is UNPRICED for the audit:
+    the part number is warned about, returned in AddedWithoutPrice and AddedPriceRowNeedsCleanup, and
+    listed in the report with that reason. Those without any row are handled the same way minus the
+    reason: add their price rows in the same change, or a 0.00 row for a genuinely free licence. This is
+    a warning, not a block: -Apply still writes. A price list that is missing, a directory or unreadable
+    is a warning too, and then every addition counts as unpriced.
 
     The _meta string is left alone on purpose: the owner updates it.
 .PARAMETER CsvPath
@@ -63,23 +81,30 @@
     Write the additions. Without it the tool reports and writes nothing.
 .PARAMETER ReportPath
     Optional. Write the report as Markdown to this file (the directory must exist). A relative path
-    resolves against PowerShell's current location, like the other two.
+    resolves against PowerShell's current location, like the other two. Refused, before anything is
+    written, when it is a directory or when it resolves to the CSV, the catalogue or the price list:
+    each is resolved to a full path (a trailing dot or space is dropped, as Windows does when it writes)
+    and compared ignoring case.
 .PARAMETER PricingPath
     The price list (header SkuPartNumber,MonthlyPriceEUR) the additions are checked against. Defaults to
     M365SkuPricing.csv in the repo root. Read only. A relative path resolves against PowerShell's
     current location.
+.NOTES
+    Parameters are named only (positional binding is off): a stray third argument cannot bind to
+    -ReportPath.
 .OUTPUTS
-    PSCustomObject: Added (Sku, Name), AddedWithoutPrice (string[]; the Added part numbers with no
-    price row), NearDuplicates (CsvId, CatalogueKey), NameDifferences (Sku,
-    Catalogue, Csv), MultiNameIds (Sku, Names), CatalogueOnly (string[]), Skipped (Sku, Reason; Sku
-    shows control characters as \uXXXX), Applied (bool; true only when the file was written), plus
-    CsvRowCount and CsvIdCount.
+    PSCustomObject: Added (Sku, Name), AddedWithoutPrice (string[]; the Added part numbers the audit
+    would not price), AddedPriceRowNeedsCleanup (string[]; the part of AddedWithoutPrice whose price row
+    matches only after trimming or normalising), NearDuplicates (CsvId, CatalogueKey), NameDifferences
+    (Sku, Catalogue, Csv), MultiNameIds (Sku, Names), CatalogueOnly (string[]), Skipped (Sku, Reason;
+    rows and names left out; Sku shows control and invisible characters as \uXXXX), Applied (bool; true
+    only when the file was written), plus CsvRowCount and CsvIdCount.
 .EXAMPLE
     pwsh -NoProfile -File ./tools/Update-SkuFriendlyNames.ps1 -CsvPath ./licensing.csv -ReportPath ./refresh.md
 .EXAMPLE
     pwsh -NoProfile -File ./tools/Update-SkuFriendlyNames.ps1 -CsvPath ./licensing.csv -Apply
 #>
-[CmdletBinding()]
+[CmdletBinding(PositionalBinding = $false)]
 param(
     [Parameter(Mandatory)][string]$CsvPath,
     [string]$SkuDataPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'M365SkuData.json'),
@@ -102,8 +127,17 @@ $script:EntryPattern = [regex]::new(
     '\A(?<body>[ \t]*"(?<key>(?:[^"\\\r\n]|\\.)*)"[ \t]*:[ \t]*"(?<value>(?:[^"\\\r\n]|\\.)*)")(?<comma>,?)(?<trail>[ \t]*)(?<eol>\r?\n)?\z')
 $script:ClosePattern = [regex]::new('\A[ \t]*\},?[ \t]*\r?\n?\z')
 $script:OpenPattern = [regex]::new('(?m)^(?<indent>[ \t]*)"skuFriendlyNames"[ \t]*:[ \t]*\{[ \t]*(?<eol>\r\n|\n)')
-$script:ControlPattern = [regex]::new('\p{Cc}')
+# Categories that never belong in an id or a display name: controls (Cc), invisible formatting such as bidi overrides (Cf), line and paragraph separators (Zl, Zp).
+$script:InvisibleCategories = [Globalization.UnicodeCategory[]]@(
+    [Globalization.UnicodeCategory]::Control,
+    [Globalization.UnicodeCategory]::Format,
+    [Globalization.UnicodeCategory]::LineSeparator,
+    [Globalization.UnicodeCategory]::ParagraphSeparator)
 $script:NonAsciiPattern = [regex]::new('[^\x00-\x7F]')
+# Windows can refuse to replace or delete a file for a moment while a scanner or indexer has just opened it ("Access to the path is
+# denied"): a file operation is tried this many times, this far apart, before the error is allowed through.
+$script:FileRetryAttempts = 5
+$script:FileRetryDelayMilliseconds = 100
 
 function ConvertTo-CleanText {
     # NO-BREAK SPACE -> space, zero-width space / BOM removed, trimmed. Null and empty read as ''.
@@ -114,10 +148,31 @@ function ConvertTo-CleanText {
 }
 
 function Get-VisibleText {
-    # Control characters shown as \uXXXX, so a hostile CSV cell cannot drive the console or break a report table.
+    # Control and invisible formatting characters shown as \uXXXX (astral ones as their surrogate pair), so a hostile CSV cell
+    # cannot drive the console, flip the text direction of a report or break a report table.
     param([AllowNull()][AllowEmptyString()][string]$Text)
     if ([string]::IsNullOrEmpty($Text)) { return '' }
-    return $script:ControlPattern.Replace($Text, { param($match) '\u' + ([int][char]$match.Value).ToString('X4') })
+    $builder = [Text.StringBuilder]::new($Text.Length)
+    $index = 0
+    while ($index -lt $Text.Length) {
+        $isPair = [char]::IsHighSurrogate($Text[$index]) -and $index + 1 -lt $Text.Length -and [char]::IsLowSurrogate($Text[$index + 1])
+        $width = if ($isPair) { 2 } else { 1 }
+        $unit = $Text.Substring($index, $width)
+        if ($script:InvisibleCategories -contains [Globalization.CharUnicodeInfo]::GetUnicodeCategory($Text, $index)) {
+            foreach ($char in $unit.ToCharArray()) { [void]$builder.Append($script:Backslash).Append('u').Append(([int]$char).ToString('X4')) }
+        } else {
+            [void]$builder.Append($unit)
+        }
+        $index += $width
+    }
+    return $builder.ToString()
+}
+
+function Test-InvisibleCharacter {
+    # True when the text holds a control or invisible formatting character (see $script:InvisibleCategories). Get-VisibleText only
+    # ever rewrites those characters, so the text differs from its visible form exactly when it holds one.
+    param([AllowNull()][AllowEmptyString()][string]$Text)
+    return (Get-VisibleText $Text) -cne $(if ($null -eq $Text) { '' } else { $Text })
 }
 
 function Get-FoldKey {
@@ -164,16 +219,25 @@ function ConvertFrom-JsonStringBody {
 
 function Read-CsvTable {
     # CSV -> trimmed header names plus the data rows as objects. The trimmed header names ARE the property names of every row,
-    # so a column spelled 'String_Id ' reads as String_Id.
+    # so a column spelled 'String_Id ' reads as String_Id. A name that two cells share after trimming (ignoring case), or that an
+    # empty cell (read as ColumnN) shares with a real ColumnN, is refused here with the file named: ConvertFrom-Csv would
+    # otherwise fail with 'The member ... is already present'.
     param([Parameter(Mandatory)][string]$Path)
     $text = [IO.File]::ReadAllText($Path, $script:Utf8Strict)
     if ([string]::IsNullOrWhiteSpace($text)) { throw "The CSV is empty: $Path" }
     $parts = $text.TrimStart($script:ByteOrderMark) -split '\r?\n', 2
     $cells = @($parts[0] -split ',')
-    $columns = [string[]]@(for ($c = 0; $c -lt $cells.Count; $c++) {
-            $cell = ConvertTo-CleanText ($cells[$c].Trim().Trim('"'))
-            if ($cell -eq '') { "Column$($c + 1)" } else { $cell }
-        })
+    $cleaned = [string[]]@(for ($c = 0; $c -lt $cells.Count; $c++) { ConvertTo-CleanText ($cells[$c].Trim().Trim('"')) })
+    $columns = [string[]]@(for ($c = 0; $c -lt $cleaned.Count; $c++) { if ($cleaned[$c] -eq '') { "Column$($c + 1)" } else { $cleaned[$c] } })
+    $firstCell = [Collections.Generic.Dictionary[string, int]]::new([StringComparer]::OrdinalIgnoreCase)
+    for ($c = 0; $c -lt $columns.Count; $c++) {
+        $first = 0
+        if ($firstCell.TryGetValue($columns[$c], [ref]$first)) {
+            $blankNote = if ($cleaned[$first] -eq '' -or $cleaned[$c] -eq '') { " (an empty header cell is read as 'ColumnN', N being its position)" } else { '' }
+            throw "The CSV header names the column '$($columns[$c])' twice (cells $($first + 1) and $($c + 1))${blankNote}: $Path. Rename or remove one of the two cells."
+        }
+        $firstCell[$columns[$c]] = $c
+    }
     $body = if ($parts.Count -gt 1) { $parts[1] } else { '' }
     $rows = @(if (-not [string]::IsNullOrWhiteSpace($body)) { $body | ConvertFrom-Csv -Header $columns })
     return [pscustomobject]@{ Columns = $columns; Rows = $rows }
@@ -181,7 +245,7 @@ function Read-CsvTable {
 
 function Read-CsvGroup {
     # CSV -> ordered groups: normalised id (first spelling wins, case-insensitive) with its distinct names in file order,
-    # plus the rows or names left out because they hold a control character.
+    # plus the rows or names left out because they hold a control or invisible formatting character.
     param([Parameter(Mandatory)][string]$Path)
     $table = Read-CsvTable -Path $Path
     $columns = $table.Columns
@@ -200,10 +264,11 @@ function Read-CsvGroup {
         if ($id -eq '') { continue }
         $name = ConvertTo-CleanText $row.Product_Display_Name
         $reason = $null
-        if ($script:ControlPattern.IsMatch($id)) {
-            $reason = 'the id holds a control character'
-        } elseif ($script:ControlPattern.IsMatch($name)) {
-            $reason = 'a display name holds a control character and was dropped'
+        $idIsInvisible = Test-InvisibleCharacter $id
+        if ($idIsInvisible) {
+            $reason = 'the id holds a control or invisible formatting character'
+        } elseif (Test-InvisibleCharacter $name) {
+            $reason = 'a display name holds a control or invisible formatting character and was dropped'
         }
         if ($reason) {
             $shown = Get-VisibleText $id
@@ -211,7 +276,7 @@ function Read-CsvGroup {
                 Write-Warning "Skipping CSV id '$shown': $reason."
                 $skipped.Add([pscustomobject]@{ Sku = $shown; Reason = $reason })
             }
-            if ($script:ControlPattern.IsMatch($id)) { continue }
+            if ($idIsInvisible) { continue }
             $name = ''
         }
         $group = $null
@@ -226,9 +291,12 @@ function Read-CsvGroup {
 }
 
 function Read-PricedPartNumberSet {
-    # Normalised part numbers (case-insensitive) with a usable row in the price list. A row counts the way the audit's own
-    # loader counts it: a part number plus a MonthlyPriceEUR that parses as a non-negative decimal. A 0.00 row is priced;
-    # a blank or 'N/A' price is not.
+    # The price list read two ways. Audit = the part numbers Initialize-SkuData keys MonthlyPrices with: Import-Csv's raw header
+    # names and raw cells (no trimming, no NO-BREAK SPACE folding), kept only when the part number and the price cell are both
+    # non-empty and the price parses raw as a non-negative decimal (0.00 is priced; a blank or 'N/A' price is not). The set is
+    # case-insensitive like the audit's hashtable. Normalised = the part numbers this tool WOULD price after its own clean-up;
+    # one that is in Normalised and not in Audit is a price row the audit reads as unpriced. HeaderPadded is true when the raw
+    # header lacks the exact column names (the audit then prices nothing from the file).
     param([Parameter(Mandatory)][string]$Path)
     $table = Read-CsvTable -Path $Path
     foreach ($required in @('SkuPartNumber', 'MonthlyPriceEUR')) {
@@ -236,14 +304,34 @@ function Read-PricedPartNumberSet {
             throw "the price list header has no '$required' column (found: $($table.Columns -join ', '))"
         }
     }
-    $priced = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $normalised = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($row in $table.Rows) {
         $part = ConvertTo-CleanText $row.SkuPartNumber
         $price = [decimal]0
         $parsed = [decimal]::TryParse((ConvertTo-CleanText $row.MonthlyPriceEUR), [Globalization.NumberStyles]::Number, [Globalization.CultureInfo]::InvariantCulture, [ref]$price)
-        if ($part -ne '' -and $parsed -and $price -ge 0) { [void]$priced.Add($part) }
+        if ($part -ne '' -and $parsed -and $price -ge 0) { [void]$normalised.Add($part) }
     }
-    return , $priced
+    $audit = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $headerPadded = $false
+    # The warning Import-Csv raises for an empty header cell is the audit's to show; this tool names such a header itself.
+    foreach ($row in @(Import-Csv -LiteralPath $Path -WarningAction SilentlyContinue)) {
+        $partProperty = $row.PSObject.Properties['SkuPartNumber']
+        $priceProperty = $row.PSObject.Properties['MonthlyPriceEUR']
+        if ($null -eq $partProperty -or $null -eq $priceProperty) { $headerPadded = $true; break }
+        $part = [string]$partProperty.Value
+        $cell = [string]$priceProperty.Value
+        if (-not $part -or -not $cell) { continue }
+        $price = [decimal]0
+        if ([decimal]::TryParse($cell, [Globalization.NumberStyles]::Number, [Globalization.CultureInfo]::InvariantCulture, [ref]$price) -and $price -ge 0) { [void]$audit.Add($part) }
+    }
+    return [pscustomobject]@{ Audit = $audit; Normalised = $normalised; HeaderPadded = $headerPadded }
+}
+
+function Test-AuditPriceRow {
+    # Get-SkuMonthlyPrice's lookup: the part number as given, then with only U+200B and U+FEFF removed. The set is case-insensitive.
+    param([Parameter(Mandatory)][object]$PricedSet, [Parameter(Mandatory)][AllowEmptyString()][string]$PartNumber)
+    if ($PricedSet.Contains($PartNumber)) { return $true }
+    return $PricedSet.Contains($PartNumber.Replace([string]$script:ZeroWidthSpace, '').Replace([string]$script:ByteOrderMark, ''))
 }
 
 function Read-FriendlyNameBlock {
@@ -433,18 +521,58 @@ function Test-CatalogueEdit {
     return $problems.ToArray()
 }
 
-function Restore-CatalogueContent {
-    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][byte[]]$Bytes, [Parameter(Mandatory)][string]$Reason)
+function Invoke-WithFileRetry {
+    # Runs a file operation again, a few times, when Windows refuses it for a moment: a scanner or indexer that has just opened the
+    # file makes a replace or a delete fail with IOException or UnauthorizedAccessException ("Access to the path is denied").
+    # A missing file or directory is permanent and is not retried; neither is any other kind of error.
+    param([Parameter(Mandatory)][scriptblock]$Operation, [object[]]$ArgumentList = @())
+    for ($attempt = 1; ; $attempt++) {
+        try {
+            & $Operation @ArgumentList
+            return
+        } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] {
+            throw
+        } catch [IO.IOException], [UnauthorizedAccessException] {
+            if ($attempt -ge $script:FileRetryAttempts) { throw }
+            Start-Sleep -Milliseconds $script:FileRetryDelayMilliseconds
+        }
+    }
+}
+
+function Move-FileOverwriting {
+    # The one place a finished file replaces another. A function of its own so a test can stand in for the disk.
+    param([Parameter(Mandatory)][string]$Source, [Parameter(Mandatory)][string]$Destination)
+    Invoke-WithFileRetry -Operation { param($from, $to) [IO.File]::Move($from, $to, $true) } -ArgumentList $Source, $Destination
+}
+
+function Clear-StrayFile {
+    # Deletes a temporary or backup file this tool made. A failure is a warning that names the file, never a second error that
+    # would mask the one being reported.
+    param([Parameter(Mandatory)][string]$Path)
+    if (-not (Test-Path -LiteralPath $Path)) { return }
     try {
-        [IO.File]::WriteAllBytes($Path, $Bytes)
+        Invoke-WithFileRetry -Operation { param($target) Remove-Item -LiteralPath $target -Force -ErrorAction Stop } -ArgumentList $Path
     } catch {
-        throw "$Reason RESTORING THE ORIGINAL BYTES FAILED TOO ($($_.Exception.Message)); check '$Path' and restore it from version control."
+        Write-Warning "Could not delete the leftover file '$Path' ($($_.Exception.Message)); delete it by hand."
+    }
+}
+
+function Restore-CatalogueFromBackup {
+    # Moves the backup over the catalogue (a replace, never a rewrite in place). If that fails too, the backup stays where it is
+    # and the error names it.
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$BackupPath, [Parameter(Mandatory)][string]$Reason)
+    try {
+        Move-FileOverwriting -Source $BackupPath -Destination $Path
+    } catch {
+        throw "$Reason RESTORING THE ORIGINAL BYTES FAILED TOO ($($_.Exception.Message)). The original bytes are kept in '$BackupPath': copy that file over '$Path' (or restore the catalogue from version control)."
     }
 }
 
 function Write-CatalogueEdit {
-    # Replaces the catalogue with the candidate text, then checks what is on disk. Any failure of that check, a returned problem
-    # or an exception, puts the original bytes back before the error surfaces.
+    # Replaces the catalogue with the candidate text, then checks what is ON DISK. The original bytes sit in a backup file next to
+    # the catalogue for the whole time; any failure of the check, a returned problem or an exception, moves that backup back over
+    # the catalogue before the error surfaces. The backup is deleted on success, and kept (named in the error) when the restore
+    # itself fails. Both files end in .tmp, which the repo's .gitignore already covers.
     param(
         [Parameter(Mandatory)][string]$Path,
         [Parameter(Mandatory)][byte[]]$OriginalBytes,
@@ -452,25 +580,38 @@ function Write-CatalogueEdit {
         [Parameter(Mandatory)][string]$CandidateText,
         [Parameter(Mandatory)][object[]]$Added
     )
-    $temporaryPath = "$Path.tmp-$([guid]::NewGuid().ToString('N'))"
+    $token = [guid]::NewGuid().ToString('N')
+    $temporaryPath = "$Path.$token.tmp"
+    $backupPath = "$Path.$token.bak.tmp"
+    $replaced = $false
     try {
+        [IO.File]::WriteAllBytes($backupPath, $OriginalBytes)
         [IO.File]::WriteAllBytes($temporaryPath, $script:Utf8Strict.GetBytes($CandidateText))
-        [IO.File]::Move($temporaryPath, $Path, $true)
+        Move-FileOverwriting -Source $temporaryPath -Destination $Path
+        $replaced = $true
     } finally {
-        if (Test-Path -LiteralPath $temporaryPath) { Remove-Item -LiteralPath $temporaryPath -Force }
+        Clear-StrayFile -Path $temporaryPath
+        # Until the catalogue was replaced it still holds the original, so the backup has nothing to protect.
+        if (-not $replaced) { Clear-StrayFile -Path $backupPath }
     }
+    $verdict = $null
+    $detail = $null
     try {
         $writtenText = $script:Utf8Strict.GetString([IO.File]::ReadAllBytes($Path))
         $problems = @(Test-CatalogueEdit -OldText $OriginalText -NewText $writtenText -Added $Added)
+        if ($problems.Count -gt 0) {
+            $verdict = 'failed'
+            $detail = $problems -join '; '
+        }
     } catch {
-        $failure = $_.Exception.Message
-        Restore-CatalogueContent -Path $Path -Bytes $OriginalBytes -Reason "Self-check threw after writing ($failure)."
-        throw "Self-check threw after writing, the original bytes were restored: $failure"
+        $verdict = 'threw'
+        $detail = $_.Exception.Message
     }
-    if ($problems.Count -gt 0) {
-        Restore-CatalogueContent -Path $Path -Bytes $OriginalBytes -Reason "Self-check failed after writing ($($problems -join '; '))."
-        throw "Self-check failed after writing, the original bytes were restored: $($problems -join '; ')"
+    if ($verdict) {
+        Restore-CatalogueFromBackup -Path $Path -BackupPath $backupPath -Reason "Self-check $verdict after writing ($detail)."
+        throw "Self-check $verdict after writing, the original bytes were restored: $detail"
     }
+    Clear-StrayFile -Path $backupPath
 }
 
 function ConvertTo-MarkdownCell {
@@ -498,7 +639,10 @@ function Format-MarkdownReport {
     if (@($Result.AddedWithoutPrice).Count -gt 0) {
         $out.Add('Add a price row for each (or a 0.00 row for a genuinely free licence) in the same change: a licence with a name but no price reads as known and free.')
         $out.Add('')
-        foreach ($key in $Result.AddedWithoutPrice) { $out.Add("- ``$(ConvertTo-MarkdownCell $key)``") }
+        foreach ($key in $Result.AddedWithoutPrice) {
+            $reason = if (@($Result.AddedPriceRowNeedsCleanup) -contains $key) { ' -- a price row matches only after trimming/normalising; the audit reads it as unpriced' } else { '' }
+            $out.Add("- ``$(ConvertTo-MarkdownCell $key)``$reason")
+        }
     } else { $out.Add('None.') }
     $out.Add('')
     $out.Add("## Near-duplicate ids, not added ($(@($Result.NearDuplicates).Count))")
@@ -528,9 +672,11 @@ function Format-MarkdownReport {
         foreach ($key in $Result.CatalogueOnly) { $out.Add("- ``$(ConvertTo-MarkdownCell $key)``") }
     } else { $out.Add('None.') }
     $out.Add('')
-    $out.Add("## Skipped, not added ($(@($Result.Skipped).Count))")
+    $out.Add("## Skipped rows and names ($(@($Result.Skipped).Count))")
     $out.Add('')
     if (@($Result.Skipped).Count -gt 0) {
+        $out.Add('Rows left out of the comparison, and display names dropped from ids that were added or matched anyway.')
+        $out.Add('')
         $out.Add('| String_Id | Reason |'); $out.Add('| --- | --- |')
         foreach ($item in $Result.Skipped) { $out.Add("| $(ConvertTo-MarkdownCell $item.Sku) | $(ConvertTo-MarkdownCell $item.Reason) |") }
     } else { $out.Add('None.') }
@@ -544,9 +690,16 @@ if (-not (Test-Path -LiteralPath $SkuDataPath -PathType Leaf)) { throw "Catalogu
 $CsvPath = (Resolve-Path -LiteralPath $CsvPath).ProviderPath
 $SkuDataPath = (Resolve-Path -LiteralPath $SkuDataPath).ProviderPath
 if ($ReportPath) {
-    # Against PowerShell's location like the two paths above; [IO.Path]::GetFullPath would use the process directory.
-    $reportFull = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($ReportPath)
-    if ($reportFull -ieq $CsvPath -or $reportFull -ieq $SkuDataPath) { throw "ReportPath must not be the CSV or the catalogue: $ReportPath" }
+    # Resolved against PowerShell's location like the paths above (GetFullPath alone would use the process directory), THEN made
+    # a full path: GetFullPath drops a trailing dot or space, which Windows ignores when it writes, so 'M365SkuData.json.' IS the
+    # catalogue. All four are compared this way, ignoring case.
+    $reportFull = [IO.Path]::GetFullPath($PSCmdlet.GetUnresolvedProviderPathFromPSPath($ReportPath))
+    foreach ($protectedPath in @($CsvPath, $SkuDataPath, $PricingPath)) {
+        if (-not $protectedPath) { continue }
+        $protectedFull = [IO.Path]::GetFullPath($PSCmdlet.GetUnresolvedProviderPathFromPSPath($protectedPath))
+        if ([string]::Equals($reportFull, $protectedFull, [StringComparison]::OrdinalIgnoreCase)) { throw "ReportPath must not be the CSV, the catalogue or the price list: $ReportPath" }
+    }
+    if (Test-Path -LiteralPath $reportFull -PathType Container) { throw "ReportPath is a directory, not a file: $ReportPath" }
     $reportDirectory = Split-Path -Parent $reportFull
     if (-not (Test-Path -LiteralPath $reportDirectory -PathType Container)) { throw "The directory for ReportPath does not exist: $reportDirectory" }
 }
@@ -582,7 +735,7 @@ $nameDifferences = [Collections.Generic.List[object]]::new()
 $multiNameIds = [Collections.Generic.List[object]]::new()
 $skipped = [Collections.Generic.List[object]]::new()
 $skipped.AddRange([object[]]@($csv.Skipped))
-$matchedKeys =[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+$matchedKeys = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 $addedFolds = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
 
 foreach ($group in $csv.Groups) {
@@ -623,18 +776,33 @@ $catalogueOnly = [string[]]@($block.Lines | Where-Object { -not $matchedKeys.Con
 
 # --- price rows ---------------------------------------------------------------------------------
 # A part number that gains a NAME but has no PRICE ROW reads as known and free to parts of the audit. A warning, never a block.
+# "Has a price row" means what the audit means by it (see Read-PricedPartNumberSet): a row this tool can only match after its own
+# clean-up is unpriced for the audit, and is reported as such.
 $addedWithoutPrice = [string[]]@()
+$addedPriceRowNeedsCleanup = [string[]]@()
 if ($added.Count -gt 0) {
-    $pricedSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $priceList = [pscustomobject]@{
+        Audit = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        Normalised = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        HeaderPadded = $false
+    }
     try {
+        if (Test-Path -LiteralPath $PricingPath -PathType Container) { throw "$PricingPath is a directory, not a price list file" }
         if (-not (Test-Path -LiteralPath $PricingPath -PathType Leaf)) { throw "not found: $PricingPath" }
-        $pricedSet = Read-PricedPartNumberSet -Path (Resolve-Path -LiteralPath $PricingPath).ProviderPath
+        $priceList = Read-PricedPartNumberSet -Path (Resolve-Path -LiteralPath $PricingPath).ProviderPath
     } catch {
         Write-Warning "The price list could not be read ($($_.Exception.Message)); every addition is reported as having no price row."
     }
-    $addedWithoutPrice = [string[]]@($added | Where-Object { -not $pricedSet.Contains($_.Sku) } | ForEach-Object { $_.Sku })
+    $addedWithoutPrice = [string[]]@($added | Where-Object { -not (Test-AuditPriceRow -PricedSet $priceList.Audit -PartNumber $_.Sku) } | ForEach-Object { $_.Sku })
+    $addedPriceRowNeedsCleanup = [string[]]@($addedWithoutPrice | Where-Object { $priceList.Normalised.Contains($_) })
     if ($addedWithoutPrice.Count -gt 0) {
         Write-Warning "$($addedWithoutPrice.Count) added part number(s) have no row in the price list ($PricingPath). Add their price rows (or a 0.00 row for a genuinely free licence) in the same change: a licence with a name but no price reads as known and free."
+    }
+    if ($priceList.HeaderPadded) {
+        Write-Warning "The price list header does not spell SkuPartNumber and MonthlyPriceEUR exactly (a padded or quoted header cell): the audit reads those columns as missing and prices nothing from the file. Fix the header."
+    }
+    if ($addedPriceRowNeedsCleanup.Count -gt 0) {
+        Write-Warning "$($addedPriceRowNeedsCleanup.Count) added part number(s) have a price row that matches only after trimming/normalising ($($addedPriceRowNeedsCleanup -join ', ')): the audit reads that row as unpriced (a trailing space, a NO-BREAK SPACE, padded quotes or a NO-BREAK SPACE in the price cell). Fix the row in $PricingPath."
     }
 }
 
@@ -651,6 +819,7 @@ if ($Apply -and $added.Count -gt 0) {
 $result = [pscustomobject]@{
     Added = [object[]]$added.ToArray()
     AddedWithoutPrice = $addedWithoutPrice
+    AddedPriceRowNeedsCleanup = $addedPriceRowNeedsCleanup
     NearDuplicates = [object[]]$nearDuplicates.ToArray()
     NameDifferences = [object[]]$nameDifferences.ToArray()
     MultiNameIds = [object[]]$multiNameIds.ToArray()
@@ -668,7 +837,7 @@ if ($ReportPath) {
 
 $mode = if ($applied) { 'applied' } elseif ($Apply) { 'nothing to add' } else { 'report only' }
 Write-Host ("skuFriendlyNames refresh ({0}): {1} CSV rows, {2} ids; catalogue {3} names" -f $mode, $csv.RowCount, $csv.Groups.Count, $catalogue.Count)
-Write-Host ("  additions {0}, near-duplicates {1}, name differences {2}, multi-name ids {3}, catalogue-only {4}, skipped {5}, added without a price row {6}" -f $added.Count, $nearDuplicates.Count, $nameDifferences.Count, $multiNameIds.Count, $catalogueOnly.Count, $skipped.Count, $addedWithoutPrice.Count)
+Write-Host ("  additions {0}, near-duplicates {1}, name differences {2}, multi-name ids {3}, catalogue-only {4}, skipped rows and names {5}, added without a price row {6}" -f $added.Count, $nearDuplicates.Count, $nameDifferences.Count, $multiNameIds.Count, $catalogueOnly.Count, $skipped.Count, $addedWithoutPrice.Count)
 if (-not $Apply -and $added.Count -gt 0) { Write-Host '  Re-run with -Apply to write the additions.' }
 
 $result

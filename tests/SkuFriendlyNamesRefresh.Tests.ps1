@@ -8,21 +8,33 @@
 #   - NO-BREAK SPACE ids/names match their space spelling; a typo'd twin (same fold key) is reported,
 #     not added, and its catalogue key is not listed as catalogue-only; ids differing only by case are
 #     one id; a multi-name id takes its first name and is reported; a catalogue name is compared as the
-#     block's own text (a date-like name is not a DateTime); an id or name holding a control character
-#     is skipped and reported, never written; header cells are trimmed;
+#     block's own text (a date-like name is not a DateTime); an id or name holding a control or
+#     invisible formatting character (categories Cc, Cf, Zl, Zp) is skipped and reported, never
+#     written; header cells are trimmed, and a header that names a column twice is refused with the
+#     file named;
 #   - additions are written textually: sorted block -> sorted position, otherwise before the closing
 #     brace, commas right, the block's own line ending kept, new text ASCII (\uXXXX escapes);
-#   - every part number added (or that would be) is looked up in the price list: those with no row are
-#     warned about, returned as AddedWithoutPrice and reported, never blocked; a 0.00 row is priced; a
-#     missing or unreadable price list is a warning and leaves every addition unpriced;
+#   - every part number added (or that would be) is looked up in the price list the way the AUDIT does
+#     it (Initialize-SkuData's loader + Get-SkuMonthlyPrice: raw header names, raw cells, only U+200B /
+#     U+FEFF stripped from the query, case-insensitive): those the audit would not price are warned
+#     about, returned as AddedWithoutPrice and reported, never blocked; a row that matches only after
+#     the tool's own clean-up is unpriced AND flagged in AddedPriceRowNeedsCleanup; a 0.00 row is
+#     priced; a missing, directory or unreadable price list is a warning and leaves every addition
+#     unpriced;
 #   - relative CsvPath / SkuDataPath / PricingPath / ReportPath resolve against PowerShell's location;
+#     ReportPath may be neither the CSV, the catalogue, the price list (compared as full paths, so a
+#     trailing dot or space or another letter case is the same file) nor a directory; parameters are
+#     named only;
 #   - -Apply is idempotent. Its self-check (Test-CatalogueEdit) can actually fail: the tool's own
 #     pre-write check refuses a block whose last entry carries a trailing comma when a key would land
 #     before it (pinned through the tool), a block that the text and the JSON parser read differently
 #     is refused, and every other bad edit is exercised directly with a crafted candidate. The write
-#     itself (Write-CatalogueEdit) puts the original bytes back when the read-back check returns problems
-#     OR throws; that check is replaced by a Mock, because no fixture makes a correct candidate read back
-#     wrong.
+#     itself (Write-CatalogueEdit) keeps a backup file next to the catalogue, checks the file ON DISK,
+#     and moves the backup back over the catalogue when that check returns problems OR throws (the
+#     check is replaced by a Mock where no fixture makes a correct candidate read back wrong; a Mock of
+#     the move stands in for a disk that holds something else); a failed restore keeps the backup and
+#     names it; success and an early failure leave no temporary file. An AST pin proves the catalogue
+#     path is written only through Write-CatalogueEdit.
 # Pester 5.7.1.
 
 BeforeAll {
@@ -132,6 +144,17 @@ BeforeAll {
         return @(Get-ChildItem -LiteralPath $Directory -File | Where-Object { $_.Name -notin @('M365SkuData.json', 'licensing.csv', 'M365SkuPricing.csv') })
     }
     function Get-Line { param([string]$Text) return @([regex]::Split($Text, '(?<=\n)') | Where-Object { $_ -ne '' }) }
+    function Get-ThrownMessage {
+        # The message of the first terminating error the script block raises, or $null when it completes.
+        param([Parameter(Mandatory)][scriptblock]$Script)
+        try { & $Script | Out-Null; return $null } catch { return $_.Exception.Message }
+    }
+    function Test-RawInvisible {
+        # Independent oracle for the tests: a control, format, line/paragraph separator or surrogate half. A line feed is allowed (the report joins lines with it).
+        param([AllowNull()][string]$Text)
+        if ([string]::IsNullOrEmpty($Text)) { return $false }
+        return [regex]::IsMatch($Text.Replace("`n", ''), '[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]')
+    }
 
     # The tool's own functions and $script: constants, loaded by AST so its self-check can be called directly.
     $tokens = $null
@@ -575,6 +598,61 @@ Describe 'Update-SkuFriendlyNames -- input checks' {
         Get-Hash $fixture.Json | Should -Be $jsonBefore
     }
 
+    It 'refuses a ReportPath that names the catalogue or the CSV with a trailing dot or space (Windows ignores them when it writes), leaving both untouched' {
+        $fixture = New-Fixture -Rows @((New-CsvRow 'ALPHA' 'Alpha Product'))
+        $csvBefore = Get-Hash $fixture.Csv
+        $jsonBefore = Get-Hash $fixture.Json
+        $spellings = @(
+            (Join-Path $fixture.Dir 'M365SkuData.json.'),
+            (Join-Path $fixture.Dir 'M365SkuData.json '),
+            (Join-Path $fixture.Dir 'M365SkuData.json. '),
+            (Join-Path $fixture.Dir 'licensing.csv.'),
+            (Join-Path $fixture.Dir 'M365SKUDATA.JSON.'))
+
+        foreach ($spelling in $spellings) {
+            { Invoke-Tool $fixture -Apply -ReportPath $spelling } | Should -Throw -ExpectedMessage '*must not be*' -Because "'$spelling' is the same file"
+        }
+
+        Get-Hash $fixture.Json | Should -Be $jsonBefore
+        Get-Hash $fixture.Csv | Should -Be $csvBefore
+    }
+
+    It 'refuses a ReportPath that is the price list, in any spelling, leaving it untouched' {
+        $fixture = New-Fixture -Rows @((New-CsvRow 'ALPHA' 'Alpha Product'))
+        $pricingBefore = Get-Hash $fixture.Pricing
+
+        { Invoke-Tool $fixture -ReportPath $fixture.Pricing } | Should -Throw -ExpectedMessage '*must not be*price list*'
+        { Invoke-Tool $fixture -ReportPath (Join-Path $fixture.Dir 'm365skupricing.CSV.') } | Should -Throw -ExpectedMessage '*must not be*'
+
+        Get-Hash $fixture.Pricing | Should -Be $pricingBefore
+    }
+
+    It 'refuses a ReportPath that is an existing directory before anything is written: -Apply has not touched the catalogue' {
+        $fixture = New-Fixture -Rows @((New-CsvRow 'ALPHA' 'Alpha Product'))
+        $subDirectory = Join-Path $fixture.Dir 'reports'
+        [void](New-Item -ItemType Directory -Path $subDirectory)
+        $before = Get-Hash $fixture.Json
+
+        { Invoke-Tool $fixture -Apply -ReportPath $subDirectory } | Should -Throw -ExpectedMessage '*is a directory*'
+        { Invoke-Tool $fixture -Apply -ReportPath $fixture.Dir } | Should -Throw -ExpectedMessage '*is a directory*'
+
+        Get-Hash $fixture.Json | Should -Be $before -Because 'the catalogue must not be rewritten when the report cannot be'
+        @(Get-StrayFile $fixture.Dir).Count | Should -Be 0
+    }
+
+    It 'takes named parameters only: a stray third argument cannot bind to -ReportPath, nothing is written' {
+        $fixture = New-Fixture -Rows @((New-CsvRow 'ALPHA' 'Alpha Product'))
+        $strayReport = Join-Path $fixture.Dir 'stray-report.md'
+        $before = Get-Hash $fixture.Json
+
+        { & $script:toolPath -CsvPath $fixture.Csv -SkuDataPath $fixture.Json -PricingPath $fixture.Pricing -Apply $strayReport 6>$null } |
+            Should -Throw -ExpectedMessage '*positional parameter*'
+        { & $script:toolPath $fixture.Csv $fixture.Json 6>$null } | Should -Throw -ExpectedMessage '*positional parameter*'
+
+        Test-Path -LiteralPath $strayReport | Should -BeFalse
+        Get-Hash $fixture.Json | Should -Be $before
+    }
+
     It 'resolves relative CsvPath, SkuDataPath, PricingPath and ReportPath against PowerShell''s location, not the process directory' {
         $fixture = New-Fixture -Rows @((New-CsvRow 'ALPHA' 'Alpha Product')) -PriceCsv ('SkuPartNumber,MonthlyPriceEUR' + "`r`n" + 'ALPHA,1.00' + "`r`n")
         $subDirectory = Join-Path $fixture.Dir 'sub'
@@ -606,6 +684,52 @@ Describe 'Update-SkuFriendlyNames -- input checks' {
         $result.Added[0].Sku | Should -Be 'ALPHA'
         $result.Added[0].Name | Should -Be 'Alpha Product'
         $result.CatalogueOnly | Should -Not -Contain 'BETA'
+    }
+
+    It 'a header that names a column twice after trimming is refused with the file and the cells named, not PowerShell''s own "already present"' {
+        $fixture = New-Fixture -RawCsv ('Product_Display_Name,String_Id,String_Id ' + "`r`n" + 'Beta Product,BETA,BETA' + "`r`n")
+        $before = Get-Hash $fixture.Json
+
+        $message = Get-ThrownMessage { Invoke-Tool $fixture -Apply }
+
+        $message | Should -Not -BeNullOrEmpty
+        $message | Should -BeLike "*names the column 'String_Id' twice (cells 2 and 3)*"
+        $message.Contains($fixture.Csv) | Should -BeTrue -Because 'the message must name the CSV'
+        $message | Should -Not -BeLike '*already present*'
+        Get-Hash $fixture.Json | Should -Be $before
+    }
+
+    It 'a header that repeats a name in another letter case is the same refusal' {
+        $fixture = New-Fixture -RawCsv ('Product_Display_Name,String_Id,string_id' + "`r`n" + 'Beta Product,BETA,BETA' + "`r`n")
+        Get-ThrownMessage { Invoke-Tool $fixture } | Should -BeLike "*names the column 'string_id' twice (cells 2 and 3)*"
+    }
+
+    It 'an empty header cell (read as ColumnN) that collides with a real ColumnN is refused and says so' {
+        $fixture = New-Fixture -RawCsv ('Product_Display_Name,String_Id,,Column3' + "`r`n" + 'Beta Product,BETA,x,y' + "`r`n")
+
+        $message = Get-ThrownMessage { Invoke-Tool $fixture }
+
+        $message | Should -BeLike "*names the column 'Column3' twice (cells 3 and 4)*empty header cell*"
+        $message.Contains($fixture.Csv) | Should -BeTrue
+        $message | Should -Not -BeLike '*already present*'
+    }
+
+    It 'control: one empty trailing header cell is still fine (it is just a Column3 nobody reads)' {
+        $fixture = New-Fixture -RawCsv ('Product_Display_Name,String_Id,' + "`r`n" + 'Alpha Product,ALPHA,' + "`r`n")
+        $result = Invoke-Tool $fixture
+        @($result.Added).Count | Should -Be 1
+        $result.Added[0].Sku | Should -Be 'ALPHA'
+    }
+
+    It 'the same duplicate-header refusal reaches the price list as a warning that names the price list file' {
+        $fixture = New-Fixture -Rows @((New-CsvRow 'ALPHA' 'Alpha Product')) -PriceCsv ('SkuPartNumber,SkuPartNumber ,MonthlyPriceEUR' + "`r`n" + 'ALPHA,ALPHA,1.00' + "`r`n")
+
+        $run = Invoke-ToolWithWarnings $fixture
+
+        $warning = @($run.Warnings | Where-Object { $_ -like '*price list could not be read*twice*' })
+        $warning.Count | Should -Be 1
+        $warning[0].Contains($fixture.Pricing) | Should -BeTrue
+        (@($run.Result.AddedWithoutPrice) -join '|') | Should -BeExactly 'ALPHA'
     }
 
     It 'a block whose last entry carries a trailing comma is refused before anything is written when a key would land before that entry' {
@@ -682,13 +806,13 @@ Describe 'Update-SkuFriendlyNames -- control characters are never written' {
         $run.Result.Applied | Should -BeTrue
         (@($run.Result.Added | ForEach-Object { "$($_.Sku)=$($_.Name)" }) -join '|') | Should -BeExactly 'TAB_NAME_OK=Clean Name|ALPHA=Alpha Product'
         $skipped = @($run.Result.Skipped | ForEach-Object { "$($_.Sku) :: $($_.Reason)" })
-        $skipped | Should -Contain ('LINE' + $script:bs + 'u000ABREAK :: the id holds a control character')
-        $skipped | Should -Contain ('BELL' + $script:bs + 'u0007ID :: the id holds a control character')
-        $skipped | Should -Contain 'TAB_NAME :: a display name holds a control character and was dropped'
+        $skipped | Should -Contain ('LINE' + $script:bs + 'u000ABREAK :: the id holds a control or invisible formatting character')
+        $skipped | Should -Contain ('BELL' + $script:bs + 'u0007ID :: the id holds a control or invisible formatting character')
+        $skipped | Should -Contain 'TAB_NAME :: a display name holds a control or invisible formatting character and was dropped'
         $skipped | Should -Contain 'TAB_NAME :: the CSV carries no usable display name for it'
-        $skipped | Should -Contain 'CR_NAME :: a display name holds a control character and was dropped'
-        $skipped | Should -Contain 'ESC_NAME :: a display name holds a control character and was dropped'
-        $skipped | Should -Contain 'TAB_NAME_OK :: a display name holds a control character and was dropped'
+        $skipped | Should -Contain 'CR_NAME :: a display name holds a control or invisible formatting character and was dropped'
+        $skipped | Should -Contain 'ESC_NAME :: a display name holds a control or invisible formatting character and was dropped'
+        $skipped | Should -Contain 'TAB_NAME_OK :: a display name holds a control or invisible formatting character and was dropped'
         @($run.Result.Skipped | Where-Object { $_.Reason -like '*no usable display name*' }).Count | Should -Be 3
         $text = Read-Fixture $fixture.Json
         foreach ($leftOut in 'LINE', 'BELL', 'TAB_NAME"', 'CR_NAME', 'ESC_NAME', 'Bad') { $text.Contains($leftOut) | Should -BeFalse -Because "'$leftOut' must not be written" }
@@ -705,9 +829,36 @@ Describe 'Update-SkuFriendlyNames -- control characters are never written' {
         [void](Invoke-ToolWithWarnings $fixture -ReportPath $fixture.Report)
 
         $report = Read-Fixture $fixture.Report
-        $report | Should -Match '## Skipped, not added \(9\)'
-        $report.Contains('| LINE' + $script:bs + 'u000ABREAK | the id holds a control character |') | Should -BeTrue
+        $report | Should -Match '## Skipped rows and names \(9\)'
+        $report | Should -Not -Match 'Skipped, not added'
+        $report.Contains('| LINE' + $script:bs + 'u000ABREAK | the id holds a control or invisible formatting character |') | Should -BeTrue
         [regex]::IsMatch($report, '[\x00-\x09\x0B-\x1F\x7F]') | Should -BeFalse
+    }
+
+    It 'says in the report that the section also lists names dropped from ids that were added or matched (J)' {
+        $fixture = New-Fixture -Rows $script:controlRows
+
+        [void](Invoke-ToolWithWarnings $fixture -ReportPath $fixture.Report)
+
+        Read-Fixture $fixture.Report | Should -Match 'display names dropped from ids that were added or matched'
+    }
+
+    It 'lists a skipped id once however many rows repeat it, in the result, the warnings and the report (MX7)' {
+        $fixture = New-Fixture -Rows @(
+            (New-CsvRow ('BELL' + [char]0x07 + 'ID') 'Bell One'),
+            (New-CsvRow ('BELL' + [char]0x07 + 'ID') 'Bell Two'),
+            (New-CsvRow ('BELL' + [char]0x07 + 'ID') 'Bell Three'),
+            (New-CsvRow 'TAB_NAME' ('Tab' + "`t" + 'Bad')),
+            (New-CsvRow 'TAB_NAME' ('Tab' + "`t" + 'Bad')),
+            (New-CsvRow 'ALPHA' 'Alpha Product'))
+
+        $run = Invoke-ToolWithWarnings $fixture -ReportPath $fixture.Report
+
+        @($run.Result.Skipped | Where-Object { $_.Sku -ceq ('BELL' + $script:bs + 'u0007ID') }).Count | Should -Be 1
+        @($run.Result.Skipped | Where-Object { $_.Sku -ceq 'TAB_NAME' -and $_.Reason -like '*dropped' }).Count | Should -Be 1
+        @($run.Warnings | Where-Object { $_.Contains('BELL' + $script:bs + 'u0007ID') }).Count | Should -Be 1
+        $report = Read-Fixture $fixture.Report
+        [regex]::Matches($report, [regex]::Escape('| BELL' + $script:bs + 'u0007ID |')).Count | Should -Be 1
     }
 
     It 'a catalogue entry whose CSV name holds a control character is still matched: not catalogue-only, not a name difference' {
@@ -718,6 +869,85 @@ Describe 'Update-SkuFriendlyNames -- control characters are never written' {
         $run.Result.CatalogueOnly | Should -Not -Contain 'GAMMA'
         @($run.Result.NameDifferences).Count | Should -Be 0
         @($run.Result.Skipped).Count | Should -Be 1
+    }
+}
+
+Describe 'Update-SkuFriendlyNames -- invisible formatting characters are never written either (Cf, Zl, Zp)' {
+    BeforeAll {
+        $script:tagA = [char]::ConvertFromUtf32(0xE0041)
+        $script:invisibleRows = @(
+            (New-CsvRow ('RLO' + [char]0x202E + 'ID') 'Rlo Product'),
+            (New-CsvRow ('SEP' + [char]0x2028 + 'ID') 'Line Separator Product'),
+            (New-CsvRow ('ZWJ' + [char]0x200D + 'ID') 'Joiner Product'),
+            (New-CsvRow ('TAG' + $script:tagA + 'ID') 'Tag Product'),
+            (New-CsvRow 'PARA_NAME' ('Para' + [char]0x2029 + 'Bad')),
+            (New-CsvRow 'PARA_NAME' 'Para Clean'),
+            (New-CsvRow 'SOFT_NAME' ('Soft' + [char]0x00AD + 'Hyphen')),
+            (New-CsvRow 'TAGGED_NAME' ('Tagged' + $script:tagA)),
+            (New-CsvRow 'ALPHA' 'Alpha Product'))
+    }
+
+    It 'skips an id holding a bidi override, a line separator, a joiner or a tag character, and drops a name holding a paragraph separator, a soft hyphen or a tag character' {
+        $fixture = New-Fixture -Rows $script:invisibleRows
+
+        $run = Invoke-ToolWithWarnings $fixture -Apply
+
+        $run.Result.Applied | Should -BeTrue
+        (@($run.Result.Added | ForEach-Object { "$($_.Sku)=$($_.Name)" }) -join '|') | Should -BeExactly 'PARA_NAME=Para Clean|ALPHA=Alpha Product'
+        $skipped = @($run.Result.Skipped | ForEach-Object { "$($_.Sku) :: $($_.Reason)" })
+        $idReason = 'the id holds a control or invisible formatting character'
+        $nameReason = 'a display name holds a control or invisible formatting character and was dropped'
+        $skipped | Should -Contain ('RLO' + $script:bs + 'u202EID :: ' + $idReason)
+        $skipped | Should -Contain ('SEP' + $script:bs + 'u2028ID :: ' + $idReason)
+        $skipped | Should -Contain ('ZWJ' + $script:bs + 'u200DID :: ' + $idReason)
+        $skipped | Should -Contain ('TAG' + $script:bs + 'uDB40' + $script:bs + 'uDC41ID :: ' + $idReason) -Because 'an astral tag character is shown as its two UTF-16 escapes'
+        $skipped | Should -Contain ('PARA_NAME :: ' + $nameReason)
+        $skipped | Should -Contain ('SOFT_NAME :: ' + $nameReason)
+        $skipped | Should -Contain ('TAGGED_NAME :: ' + $nameReason)
+        $skipped | Should -Contain 'SOFT_NAME :: the CSV carries no usable display name for it'
+        $skipped | Should -Contain 'TAGGED_NAME :: the CSV carries no usable display name for it'
+        $skipped | Should -Not -Contain 'PARA_NAME :: the CSV carries no usable display name for it'
+        $skipped.Count | Should -Be 9
+        $text = Read-Fixture $fixture.Json
+        $names = $text | ConvertFrom-Json -AsHashtable
+        $names['skuFriendlyNames']['PARA_NAME'] | Should -BeExactly 'Para Clean'
+        $names['skuFriendlyNames'].Count | Should -Be 9 -Because 'seven catalogue entries plus PARA_NAME and ALPHA'
+        foreach ($leftOut in 'RLO', 'SEP', 'ZWJ', 'TAG', 'SOFT', 'Tagged', 'Para Bad') { $text.Contains($leftOut) | Should -BeFalse -Because "'$leftOut' must not be written" }
+        @([IO.File]::ReadAllBytes($fixture.Json) | Where-Object { $_ -gt 127 }).Count | Should -Be 0
+    }
+
+    It 'neither the warnings nor the Markdown report carry a raw invisible character: they are all shown as escapes' {
+        $fixture = New-Fixture -Rows $script:invisibleRows
+
+        $run = Invoke-ToolWithWarnings $fixture -ReportPath $fixture.Report
+
+        $run.Warnings.Count | Should -BeGreaterThan 0
+        foreach ($warning in $run.Warnings) { Test-RawInvisible $warning | Should -BeFalse -Because "warning '$warning' must show the characters as escapes" }
+        $report = Read-Fixture $fixture.Report
+        Test-RawInvisible $report | Should -BeFalse
+        $report | Should -Match '## Skipped rows and names \(9\)'
+        $report.Contains('| RLO' + $script:bs + 'u202EID |') | Should -BeTrue
+    }
+
+    It 'Get-VisibleText / Test-InvisibleCharacter: Cc, Cf, Zl, Zp (BMP and astral) are escaped, an accent, a NO-BREAK SPACE and an emoji are not' {
+        $emoji = [char]::ConvertFromUtf32(0x1F600)
+        $plain = 'Caf' + [char]0x00E9 + ' ' + $script:nbsp + $emoji
+        Get-VisibleText $plain | Should -BeExactly $plain
+        Test-InvisibleCharacter $plain | Should -BeFalse
+        Test-InvisibleCharacter $null | Should -BeFalse
+        Test-InvisibleCharacter '' | Should -BeFalse
+
+        $cases = @(
+            @{ Text = 'a' + [char]0x202E + 'b'; Shown = 'a' + $script:bs + 'u202Eb' },
+            @{ Text = 'a' + [char]0x2028 + 'b'; Shown = 'a' + $script:bs + 'u2028b' },
+            @{ Text = 'a' + [char]0x2029 + 'b'; Shown = 'a' + $script:bs + 'u2029b' },
+            @{ Text = 'a' + [char]0x00AD + 'b'; Shown = 'a' + $script:bs + 'u00ADb' },
+            @{ Text = 'a' + [char]0x0085 + 'b'; Shown = 'a' + $script:bs + 'u0085b' },
+            @{ Text = 'a' + $script:tagA + 'b'; Shown = 'a' + $script:bs + 'uDB40' + $script:bs + 'uDC41b' })
+        foreach ($case in $cases) {
+            Test-InvisibleCharacter $case.Text | Should -BeTrue
+            Get-VisibleText $case.Text | Should -BeExactly $case.Shown
+        }
     }
 }
 
@@ -746,6 +976,22 @@ Describe 'Update-SkuFriendlyNames -- Markdown report' {
         $report.Contains('Gamma Product / Gamma Other') | Should -BeTrue
         $report.Contains('- `ONLY_HERE`') | Should -BeTrue
         $result.Applied | Should -BeFalse
+    }
+
+    It 'states "Applied: no" for a report-only run and "Applied: yes" once -Apply wrote the file, on the summary line (MX6)' {
+        $fixture = New-Fixture -Rows @((New-CsvRow 'ALPHA' 'Alpha Product'))
+
+        [void](Invoke-Tool $fixture -ReportPath $fixture.Report)
+        $reportOnly = Read-Fixture $fixture.Report
+        [void](Invoke-Tool $fixture -Apply -ReportPath $fixture.Report)
+        $applied = Read-Fixture $fixture.Report
+        [void](Invoke-Tool $fixture -Apply -ReportPath $fixture.Report)
+        $nothingToAdd = Read-Fixture $fixture.Report
+
+        $reportOnly.Contains('CSV: `licensing.csv` (1 rows, 1 distinct String_Id). Catalogue: `M365SkuData.json`. Applied: no.') | Should -BeTrue
+        $applied.Contains('CSV: `licensing.csv` (1 rows, 1 distinct String_Id). Catalogue: `M365SkuData.json`. Applied: yes.') | Should -BeTrue
+        $nothingToAdd | Should -Match 'Applied: no\.'
+        $nothingToAdd | Should -Not -Match 'Applied: yes'
     }
 }
 
@@ -789,14 +1035,75 @@ Describe 'Update-SkuFriendlyNames -- additions without a price row' {
         Read-Fixture $fixture.Report | Should -Match '## Added without a price row \(0\)'
     }
 
-    It 'matches the price row the way ids are matched: case-insensitively and after the same normalisation' {
-        $fixture = New-Fixture -Rows @((New-CsvRow 'ALPHA' 'Alpha Product'), (New-CsvRow 'ZULU' 'Zulu Product'), (New-CsvRow ('NEW' + $script:nbsp + 'ID') 'New Id')) `
-            -PriceCsv (New-PriceCsv 'alpha,2.00', ('ZULU' + $script:nbsp + ',3.00'), 'NEW ID,4.00')
+    It 'matches the price row the way the AUDIT does: case-insensitively on the raw part number, and an id that was normalised on its way in finds the row spelled the same' {
+        $fixture = New-Fixture -Rows @((New-CsvRow 'ALPHA' 'Alpha Product'), (New-CsvRow ('NEW' + $script:nbsp + 'ID') 'New Id')) `
+            -PriceCsv (New-PriceCsv 'alpha,2.00', 'NEW ID,4.00')
 
         $run = Invoke-ToolWithWarnings $fixture
 
-        @($run.Result.Added).Count | Should -Be 3
+        @($run.Result.Added).Count | Should -Be 2
         @($run.Result.AddedWithoutPrice).Count | Should -Be 0
+        @($run.Result.AddedPriceRowNeedsCleanup).Count | Should -Be 0
+        @($run.Warnings).Count | Should -Be 0
+    }
+
+    It 'a price row that matches only after trimming or normalising is UNPRICED, like the audit reads it: trailing space, NO-BREAK SPACE, padded quotes, a NO-BREAK SPACE in the price cell' {
+        $fixture = New-Fixture -Rows @((New-CsvRow 'ZULU' 'Zulu Product'), (New-CsvRow 'YANK' 'Yank Product'), (New-CsvRow 'XRAY' 'Xray Product'), (New-CsvRow 'WHIS' 'Whis Product'), (New-CsvRow 'VICT' 'Vict Product')) `
+            -PriceCsv (New-PriceCsv ('ZULU' + $script:nbsp + ',3.00'), 'YANK ,4.00', '" XRAY ",5.00', ('WHIS,6.00' + $script:nbsp), 'VICT,7.00')
+
+        $run = Invoke-ToolWithWarnings $fixture -ReportPath $fixture.Report
+
+        (@($run.Result.Added | ForEach-Object { $_.Sku }) -join '|') | Should -BeExactly 'ZULU|YANK|XRAY|WHIS|VICT'
+        (@($run.Result.AddedWithoutPrice) -join '|') | Should -BeExactly 'ZULU|YANK|XRAY|WHIS'
+        (@($run.Result.AddedPriceRowNeedsCleanup) -join '|') | Should -BeExactly 'ZULU|YANK|XRAY|WHIS'
+        ($run.Result.AddedPriceRowNeedsCleanup -is [string[]]) | Should -BeTrue
+        @($run.Warnings | Where-Object { $_ -like '*4 added part number(s) have no row in the price list*' }).Count | Should -Be 1
+        $cleanupWarning = @($run.Warnings | Where-Object { $_ -like '*4 added part number(s) have a price row that matches only after trimming/normalising (ZULU, YANK, XRAY, WHIS)*the audit reads that row as unpriced*' })
+        $cleanupWarning.Count | Should -Be 1
+        $markdown = Read-Fixture $fixture.Report
+        $markdown | Should -Match '## Added without a price row \(4\)'
+        foreach ($sku in 'ZULU', 'YANK', 'XRAY', 'WHIS') {
+            $markdown.Contains('- `' + $sku + '` -- a price row matches only after trimming/normalising; the audit reads it as unpriced') | Should -BeTrue -Because "$sku has a row the audit cannot use"
+        }
+        $markdown.Contains('- `VICT`') | Should -BeFalse -Because 'VICT has an exact row'
+    }
+
+    It 'a part number with no row at all is unpriced WITHOUT the clean-up reason' {
+        $fixture = New-Fixture -Rows @((New-CsvRow 'ZULU' 'Zulu Product'), (New-CsvRow 'YANK' 'Yank Product')) -PriceCsv (New-PriceCsv 'YANK ,4.00')
+
+        $run = Invoke-ToolWithWarnings $fixture -ReportPath $fixture.Report
+
+        (@($run.Result.AddedWithoutPrice) -join '|') | Should -BeExactly 'ZULU|YANK'
+        (@($run.Result.AddedPriceRowNeedsCleanup) -join '|') | Should -BeExactly 'YANK'
+        $markdown = Read-Fixture $fixture.Report
+        ([regex]::IsMatch($markdown, '- `ZULU`\n')) | Should -BeTrue
+        ([regex]::IsMatch($markdown, '- `ZULU` --')) | Should -BeFalse
+        ([regex]::IsMatch($markdown, '- `YANK` -- a price row matches only after')) | Should -BeTrue
+    }
+
+    It 'a padded price list header makes the audit read the columns as missing: every addition is unpriced, flagged for clean-up, and the header is named' {
+        $fixture = New-Fixture -Rows @((New-CsvRow 'ALPHA' 'Alpha Product')) -PriceCsv ('SkuPartNumber ,MonthlyPriceEUR' + "`r`n" + 'ALPHA,1.00' + "`r`n")
+
+        $run = Invoke-ToolWithWarnings $fixture
+
+        (@($run.Result.AddedWithoutPrice) -join '|') | Should -BeExactly 'ALPHA'
+        (@($run.Result.AddedPriceRowNeedsCleanup) -join '|') | Should -BeExactly 'ALPHA'
+        @($run.Warnings | Where-Object { $_ -like '*price list header does not spell SkuPartNumber and MonthlyPriceEUR exactly*' }).Count | Should -Be 1
+    }
+
+    It 'Test-AuditPriceRow is Get-SkuMonthlyPrice''s lookup: it strips only U+200B and U+FEFF from the query, never folds a NO-BREAK SPACE, and ignores case' {
+        $set = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        [void]$set.Add('ABC')
+        [void]$set.Add('X' + $script:nbsp + 'Y')
+        [void]$set.Add('P' + [char]0x200B + 'Q')
+
+        Test-AuditPriceRow -PricedSet $set -PartNumber 'abc' | Should -BeTrue
+        Test-AuditPriceRow -PricedSet $set -PartNumber ('A' + [char]0x200B + 'BC') | Should -BeTrue
+        Test-AuditPriceRow -PricedSet $set -PartNumber ('AB' + [char]0xFEFF + 'C') | Should -BeTrue
+        Test-AuditPriceRow -PricedSet $set -PartNumber 'X Y' | Should -BeFalse -Because 'the audit does not fold a NO-BREAK SPACE'
+        Test-AuditPriceRow -PricedSet $set -PartNumber ('X' + $script:nbsp + 'Y') | Should -BeTrue
+        Test-AuditPriceRow -PricedSet $set -PartNumber 'ABC ' | Should -BeFalse -Because 'the audit does not trim'
+        Test-AuditPriceRow -PricedSet $set -PartNumber 'PQ' | Should -BeFalse -Because 'the zero-width character is stripped from the QUERY only'
     }
 
     It 'treats a blank, unparseable or negative price as no price (the audit''s own loader skips such a row), and lists only the unpriced' {
@@ -848,8 +1155,25 @@ Describe 'Update-SkuFriendlyNames -- additions without a price row' {
 
         $priced = Read-PricedPartNumberSet -Path $repoPricing
 
-        $priced.Contains('spe_e3') | Should -BeTrue
-        $priced.Count | Should -BeGreaterThan 100
+        $priced.Audit.Contains('spe_e3') | Should -BeTrue
+        $priced.Audit.Count | Should -BeGreaterThan 100
+        $priced.HeaderPadded | Should -BeFalse
+        $cleanupOnly = @($priced.Normalised | Where-Object { -not (Test-AuditPriceRow -PricedSet $priced.Audit -PartNumber $_) })
+        $cleanupOnly.Count | Should -Be 0 -Because "the shipped price list must not hold rows the audit cannot read: $($cleanupOnly -join ', ')"
+    }
+
+    It 'a PricingPath that is a directory is called a directory, not "not found": same warning, every addition unpriced' {
+        $fixture = New-Fixture -Rows @((New-CsvRow 'ALPHA' 'Alpha Product'))
+        $fixture.Pricing = $fixture.Dir
+
+        $run = Invoke-ToolWithWarnings $fixture -Apply
+
+        $run.Result.Applied | Should -BeTrue
+        (@($run.Result.AddedWithoutPrice) -join '|') | Should -BeExactly 'ALPHA'
+        $unreadable = @($run.Warnings | Where-Object { $_ -like '*price list could not be read*' })
+        $unreadable.Count | Should -Be 1
+        $unreadable[0] | Should -BeLike '*is a directory, not a price list file*'
+        $unreadable[0] | Should -Not -BeLike '*not found*'
     }
 }
 
@@ -975,7 +1299,11 @@ Describe 'Update-SkuFriendlyNames -- the self-check can fail (Test-CatalogueEdit
     }
 }
 
-Describe 'Update-SkuFriendlyNames -- the written file is read back, and undone when that check fails or throws' {
+Describe 'Update-SkuFriendlyNames -- the written file is read back, and undone from a backup when that check fails or throws' {
+    BeforeAll {
+        function ConvertTo-Base64 { param([byte[]]$Bytes) return [Convert]::ToBase64String($Bytes) }
+    }
+
     BeforeEach {
         $fixture = New-Fixture
         $script:target = $fixture.Json
@@ -983,39 +1311,358 @@ Describe 'Update-SkuFriendlyNames -- the written file is read back, and undone w
         $script:originalBytes = [IO.File]::ReadAllBytes($fixture.Json)
         $script:originalText = [Text.UTF8Encoding]::new($false, $true).GetString($script:originalBytes)
         $script:candidate = $script:originalText.Replace('    "ZETA": "Zeta Product"', '    "ZETA": "Zeta Product",' + $script:crlf + '    "ZULU": "Zulu Product"')
+        $script:tamperedBytes = [Text.UTF8Encoding]::new($false).GetBytes($script:candidate.Replace('Zulu Product', 'Zulu Tampered'))
         $script:onDiskDuringCheck = $null
+        $script:textSeenByCheck = $null
+        $script:diskTextDuringCheck = $null
+        $script:backupDuringCheck = $null
+        $script:moves = [Collections.Generic.List[object]]::new()
         $script:zuluOnly = @([pscustomobject]@{ Sku = 'ZULU'; Name = 'Zulu Product' })
+        $script:write = { Write-CatalogueEdit -Path $script:target -OriginalBytes $script:originalBytes -OriginalText $script:originalText -CandidateText $script:candidate -Added $script:zuluOnly }
     }
 
-    It 'control: a good candidate is written, verified and kept, and no temporary file is left' {
-        Write-CatalogueEdit -Path $script:target -OriginalBytes $script:originalBytes -OriginalText $script:originalText -CandidateText $script:candidate -Added $script:zuluOnly
+    It 'control: a good candidate is written, verified and kept, and neither a temporary nor a backup file is left' {
+        & $script:write
 
         Read-Fixture $script:target | Should -BeExactly $script:candidate
         @(Get-StrayFile $script:targetDirectory).Count | Should -Be 0
     }
 
-    It 'puts the original bytes back when the read-back check returns problems' {
-        Mock Test-CatalogueEdit { $script:onDiskDuringCheck = [IO.File]::ReadAllBytes($script:target); return @('simulated problem') }
+    It 'the check receives exactly the text that is ON DISK at that moment, and the original bytes already sit in a backup file next to the catalogue (E)' {
+        Mock Test-CatalogueEdit {
+            $script:textSeenByCheck = $NewText
+            $script:diskTextDuringCheck = [Text.UTF8Encoding]::new($false).GetString([IO.File]::ReadAllBytes($script:target))
+            $script:backupDuringCheck = @(Get-ChildItem -LiteralPath $script:targetDirectory -Filter '*.tmp' | ForEach-Object { [pscustomobject]@{ Name = $_.Name; Bytes = [IO.File]::ReadAllBytes($_.FullName) } })
+            return @()
+        }
 
-        { Write-CatalogueEdit -Path $script:target -OriginalBytes $script:originalBytes -OriginalText $script:originalText -CandidateText $script:candidate -Added $script:zuluOnly } |
-            Should -Throw -ExpectedMessage '*Self-check failed after writing, the original bytes were restored*simulated problem*'
+        & $script:write
 
         Should -Invoke Test-CatalogueEdit -Times 1 -Exactly
-        [Convert]::ToBase64String($script:onDiskDuringCheck) | Should -Not -Be ([Convert]::ToBase64String($script:originalBytes)) -Because 'the candidate was on disk when the check ran'
-        [Convert]::ToBase64String([IO.File]::ReadAllBytes($script:target)) | Should -Be ([Convert]::ToBase64String($script:originalBytes))
+        $script:textSeenByCheck | Should -BeExactly $script:diskTextDuringCheck
+        $script:textSeenByCheck | Should -BeExactly $script:candidate
+        $script:diskTextDuringCheck | Should -Not -BeExactly $script:originalText -Because 'the candidate replaced the original before the check ran'
+        @($script:backupDuringCheck).Count | Should -Be 1 -Because 'only the backup is next to the catalogue while the check runs (the temporary file was moved)'
+        $script:backupDuringCheck[0].Name | Should -Match '^M365SkuData\.json\.[0-9a-f]{32}\.bak\.tmp$'
+        ConvertTo-Base64 $script:backupDuringCheck[0].Bytes | Should -Be (ConvertTo-Base64 $script:originalBytes)
+        @(Get-StrayFile $script:targetDirectory).Count | Should -Be 0 -Because 'the backup is deleted once the check passed'
+    }
+
+    It 'a disk that holds something else than the candidate is caught by the check and undone: the check reads the FILE, not the candidate text (MX4)' {
+        # The move that replaces the catalogue is replaced by one that leaves tampered bytes behind (a disk fault, a scanner rewriting the file).
+        Mock Move-FileOverwriting {
+            [IO.File]::WriteAllBytes($Destination, $script:tamperedBytes)
+            [IO.File]::Delete($Source)
+        } -ParameterFilter { $Source -notlike '*.bak.tmp' }
+
+        $message = Get-ThrownMessage $script:write
+
+        $message | Should -BeLike "*Self-check failed after writing, the original bytes were restored*added entry 'ZULU' has the wrong name*"
+        Should -Invoke Move-FileOverwriting -Times 1 -Exactly -ParameterFilter { $Source -notlike '*.bak.tmp' }
+        ConvertTo-Base64 ([IO.File]::ReadAllBytes($script:target)) | Should -Be (ConvertTo-Base64 $script:originalBytes)
         @(Get-StrayFile $script:targetDirectory).Count | Should -Be 0
+    }
+
+    It 'puts the original bytes back when the read-back check returns problems: the backup is MOVED over the catalogue, nothing is left behind' {
+        Mock Test-CatalogueEdit { $script:onDiskDuringCheck = [IO.File]::ReadAllBytes($script:target); return @('simulated problem') }
+        Mock Move-FileOverwriting {
+            $script:moves.Add([pscustomobject]@{ Source = $Source; Destination = $Destination })
+            [IO.File]::Move($Source, $Destination, $true)
+        }
+
+        { & $script:write } | Should -Throw -ExpectedMessage '*Self-check failed after writing, the original bytes were restored*simulated problem*'
+
+        Should -Invoke Test-CatalogueEdit -Times 1 -Exactly
+        ConvertTo-Base64 $script:onDiskDuringCheck | Should -Not -Be (ConvertTo-Base64 $script:originalBytes) -Because 'the candidate was on disk when the check ran'
+        ConvertTo-Base64 ([IO.File]::ReadAllBytes($script:target)) | Should -Be (ConvertTo-Base64 $script:originalBytes)
+        @(Get-StrayFile $script:targetDirectory).Count | Should -Be 0
+        $script:moves.Count | Should -Be 2 -Because 'one move replaces the catalogue, one moves the backup back'
+        $script:moves[0].Source | Should -Match '[\\/]M365SkuData\.json\.[0-9a-f]{32}\.tmp$'
+        $script:moves[1].Source | Should -Match '[\\/]M365SkuData\.json\.[0-9a-f]{32}\.bak\.tmp$'
+        foreach ($move in $script:moves) { $move.Destination | Should -Be $script:target }
+        ($script:moves[0].Source -replace '\.tmp$', '') | Should -Be (($script:moves[1].Source -replace '\.bak\.tmp$', ''))
     }
 
     It 'puts the original bytes back when the read-back check throws' {
         Mock Test-CatalogueEdit { $script:onDiskDuringCheck = [IO.File]::ReadAllBytes($script:target); throw 'simulated check failure' }
 
-        { Write-CatalogueEdit -Path $script:target -OriginalBytes $script:originalBytes -OriginalText $script:originalText -CandidateText $script:candidate -Added $script:zuluOnly } |
-            Should -Throw -ExpectedMessage '*Self-check threw after writing, the original bytes were restored*simulated check failure*'
+        { & $script:write } | Should -Throw -ExpectedMessage '*Self-check threw after writing, the original bytes were restored*simulated check failure*'
 
         Should -Invoke Test-CatalogueEdit -Times 1 -Exactly
-        [Convert]::ToBase64String($script:onDiskDuringCheck) | Should -Not -Be ([Convert]::ToBase64String($script:originalBytes)) -Because 'the candidate was on disk when the check ran'
-        [Convert]::ToBase64String([IO.File]::ReadAllBytes($script:target)) | Should -Be ([Convert]::ToBase64String($script:originalBytes))
+        ConvertTo-Base64 $script:onDiskDuringCheck | Should -Not -Be (ConvertTo-Base64 $script:originalBytes) -Because 'the candidate was on disk when the check ran'
+        ConvertTo-Base64 ([IO.File]::ReadAllBytes($script:target)) | Should -Be (ConvertTo-Base64 $script:originalBytes)
         @(Get-StrayFile $script:targetDirectory).Count | Should -Be 0
+    }
+
+    It 'when the restore fails as well after a failed check, the backup is KEPT with the original bytes and the error names it (MX2)' {
+        Mock Test-CatalogueEdit { return @('simulated problem') }
+        Mock Move-FileOverwriting { throw 'simulated: disk full' } -ParameterFilter { $Source -like '*.bak.tmp' }
+
+        $message = Get-ThrownMessage $script:write
+
+        $message | Should -BeLike '*Self-check failed after writing (simulated problem).*FAILED TOO (simulated: disk full)*'
+        $backups = @(Get-ChildItem -LiteralPath $script:targetDirectory -Filter '*.bak.tmp')
+        $backups.Count | Should -Be 1
+        $message.Contains($backups[0].FullName) | Should -BeTrue -Because 'the error must name the backup'
+        ConvertTo-Base64 ([IO.File]::ReadAllBytes($backups[0].FullName)) | Should -Be (ConvertTo-Base64 $script:originalBytes)
+        @(Get-ChildItem -LiteralPath $script:targetDirectory -Filter '*.tmp').Count | Should -Be 1 -Because 'only the backup is left, the temporary file is gone'
+        Read-Fixture $script:target | Should -BeExactly $script:candidate -Because 'the failed restore leaves the candidate where it is, which is why the backup is kept'
+    }
+
+    It 'when the restore fails as well after a check that threw, the same: backup kept, error names it, FAILED TOO (MX2)' {
+        Mock Test-CatalogueEdit { throw 'simulated check failure' }
+        Mock Move-FileOverwriting { throw 'simulated: access denied' } -ParameterFilter { $Source -like '*.bak.tmp' }
+
+        $message = Get-ThrownMessage $script:write
+
+        $message | Should -BeLike '*Self-check threw after writing (simulated check failure).*FAILED TOO (simulated: access denied)*'
+        $backups = @(Get-ChildItem -LiteralPath $script:targetDirectory -Filter '*.bak.tmp')
+        $backups.Count | Should -Be 1
+        $message.Contains($backups[0].FullName) | Should -BeTrue
+        ConvertTo-Base64 ([IO.File]::ReadAllBytes($backups[0].FullName)) | Should -Be (ConvertTo-Base64 $script:originalBytes)
+    }
+
+    It 'when the replace itself fails, the catalogue is untouched and neither the temporary file nor the backup is left behind (MX1)' {
+        Mock Move-FileOverwriting { throw 'simulated: sharing violation' }
+
+        $message = Get-ThrownMessage $script:write
+
+        $message | Should -BeLike '*simulated: sharing violation*'
+        ConvertTo-Base64 ([IO.File]::ReadAllBytes($script:target)) | Should -Be (ConvertTo-Base64 $script:originalBytes)
+        @(Get-StrayFile $script:targetDirectory).Count | Should -Be 0
+    }
+
+    It 'a backup that cannot be deleted after a good write is a warning that names it, not a failure' {
+        Mock Remove-Item { throw 'simulated: file in use' } -ParameterFilter { $LiteralPath -like '*.bak.tmp' }
+
+        $output = @(& $script:write 3>&1)
+
+        Read-Fixture $script:target | Should -BeExactly $script:candidate
+        $warnings = @($output | Where-Object { $_ -is [Management.Automation.WarningRecord] } | ForEach-Object { $_.Message })
+        $warnings.Count | Should -Be 1
+        $warnings[0] | Should -BeLike '*Could not delete the leftover file*.bak.tmp*simulated: file in use*'
+        $backups = @(Get-ChildItem -LiteralPath $script:targetDirectory -Filter '*.bak.tmp')
+        $backups.Count | Should -Be 1
+        ConvertTo-Base64 ([IO.File]::ReadAllBytes($backups[0].FullName)) | Should -Be (ConvertTo-Base64 $script:originalBytes)
+    }
+}
+
+Describe 'Update-SkuFriendlyNames -- a file operation Windows refuses for a moment is tried again' {
+    BeforeEach {
+        # A test run once hit "Access to the path is denied" on the replace of a freshly written file: a scanner or indexer holding it for a moment.
+        $script:attempts = 0
+        $script:hold = $null
+        Mock Start-Sleep {}
+    }
+
+    AfterEach {
+        if ($null -ne $script:hold) { $script:hold.Dispose(); $script:hold = $null }
+    }
+
+    It 'retries an IOException and an UnauthorizedAccessException, pausing between attempts, and succeeds on the first free attempt' {
+        Invoke-WithFileRetry -Operation {
+            $script:attempts++
+            if ($script:attempts -eq 1) { throw [IO.IOException]::new('simulated: sharing violation') }
+            if ($script:attempts -eq 2) { throw [UnauthorizedAccessException]::new('simulated: access denied') }
+        }
+
+        $script:attempts | Should -Be 3
+        Should -Invoke Start-Sleep -Times 2 -Exactly -ParameterFilter { $Milliseconds -eq $script:FileRetryDelayMilliseconds }
+    }
+
+    It 'gives up after the configured number of attempts and lets the LAST error through' {
+        $message = Get-ThrownMessage { Invoke-WithFileRetry -Operation { $script:attempts++; throw [IO.IOException]::new("simulated: attempt $($script:attempts)") } }
+
+        $script:attempts | Should -Be $script:FileRetryAttempts
+        $message | Should -BeLike "*simulated: attempt $($script:FileRetryAttempts)"
+        Should -Invoke Start-Sleep -Times ($script:FileRetryAttempts - 1) -Exactly
+    }
+
+    It 'never retries a missing file or directory, nor any other kind of error' {
+        foreach ($failure in @([IO.FileNotFoundException]::new('missing file'), [IO.DirectoryNotFoundException]::new('missing directory'), [ArgumentException]::new('bad argument'))) {
+            $script:attempts = 0
+            $thrown = $failure
+            $message = Get-ThrownMessage { Invoke-WithFileRetry -Operation { $script:attempts++; throw $thrown } }
+            $message | Should -Be $failure.Message
+            $script:attempts | Should -Be 1 -Because "$($failure.GetType().Name) is permanent"
+        }
+        Should -Invoke Start-Sleep -Times 0 -Exactly
+    }
+
+    It 'a replace that fails while the destination is held succeeds once the hold is released (real files; the pause is where the hold ends)' {
+        $fixture = New-Fixture
+        $source = Join-Path $fixture.Dir 'moving.tmp'
+        $destination = Join-Path $fixture.Dir 'target.txt'
+        [IO.File]::WriteAllText($source, 'new')
+        [IO.File]::WriteAllText($destination, 'old')
+        $script:hold = [IO.File]::Open($destination, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+        Mock Start-Sleep { $script:hold.Dispose() }
+
+        Move-FileOverwriting -Source $source -Destination $destination
+
+        [IO.File]::ReadAllText($destination) | Should -Be 'new'
+        Test-Path -LiteralPath $source | Should -BeFalse
+        Should -Invoke Start-Sleep -Times 1 -Exactly
+    }
+
+    It 'a delete that fails while the file is held succeeds once the hold is released, without a warning' {
+        $fixture = New-Fixture
+        $leftover = Join-Path $fixture.Dir 'leftover.bak.tmp'
+        [IO.File]::WriteAllText($leftover, 'x')
+        $script:hold = [IO.File]::Open($leftover, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+        Mock Start-Sleep { $script:hold.Dispose() }
+
+        $output = @(Clear-StrayFile -Path $leftover 3>&1)
+
+        Test-Path -LiteralPath $leftover | Should -BeFalse
+        @($output | Where-Object { $_ -is [Management.Automation.WarningRecord] }).Count | Should -Be 0
+        Should -Invoke Start-Sleep -Times 1 -Exactly
+    }
+
+    It 'a delete that stays refused ends as ONE warning that names the file, after every attempt' {
+        $fixture = New-Fixture
+        $leftover = Join-Path $fixture.Dir 'leftover.bak.tmp'
+        [IO.File]::WriteAllText($leftover, 'x')
+        $script:hold = [IO.File]::Open($leftover, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+
+        $output = @(Clear-StrayFile -Path $leftover 3>&1)
+
+        $warnings = @($output | Where-Object { $_ -is [Management.Automation.WarningRecord] } | ForEach-Object { $_.Message })
+        $warnings.Count | Should -Be 1
+        $warnings[0].Contains($leftover) | Should -BeTrue
+        $warnings[0] | Should -BeLike '*Could not delete the leftover file*'
+        Should -Invoke Start-Sleep -Times ($script:FileRetryAttempts - 1) -Exactly
+        $script:hold.Dispose()
+        $script:hold = $null
+        Test-Path -LiteralPath $leftover | Should -BeTrue
+    }
+
+    It 'Move-FileOverwriting and Clear-StrayFile go through the retry helper (a Mock of it swallows the operation)' {
+        $fixture = New-Fixture
+        $source = Join-Path $fixture.Dir 'stays.tmp'
+        $destination = Join-Path $fixture.Dir 'never-created.txt'
+        [IO.File]::WriteAllText($source, 'x')
+        Mock Invoke-WithFileRetry {}
+
+        Move-FileOverwriting -Source $source -Destination $destination
+        Clear-StrayFile -Path $source
+
+        Should -Invoke Invoke-WithFileRetry -Times 2 -Exactly
+        Test-Path -LiteralPath $source | Should -BeTrue
+        Test-Path -LiteralPath $destination | Should -BeFalse
+    }
+}
+
+Describe 'Update-SkuFriendlyNames -- the catalogue path is written only through Write-CatalogueEdit (AST pin)' {
+    BeforeAll {
+        $script:writeTypes = @('IO.File', 'System.IO.File', 'IO.Directory', 'System.IO.Directory')
+        $script:writeStatics = @('WriteAllBytes', 'WriteAllText', 'WriteAllLines', 'AppendAllText', 'AppendAllLines', 'Move', 'Copy', 'Delete', 'Replace', 'Create', 'CreateText', 'AppendText', 'Open', 'OpenWrite', 'SetAttributes', 'CreateDirectory')
+        $script:writeCommands = @('Set-Content', 'Add-Content', 'Out-File', 'Clear-Content', 'Move-Item', 'Copy-Item', 'Remove-Item', 'Rename-Item', 'New-Item', 'Set-ItemProperty', 'Tee-Object', 'Export-Csv', 'Export-Clixml',
+            'sc', 'ac', 'clc', 'mi', 'mv', 'move', 'cpi', 'cp', 'copy', 'ri', 'rm', 'rd', 'del', 'erase', 'rni', 'ren', 'ni', 'sp')
+        # The functions allowed to touch files at all, and the only functions allowed to CALL the two generic file helpers.
+        $script:writeAllowed = @('Write-CatalogueEdit', 'Move-FileOverwriting', 'Clear-StrayFile')
+        $script:helperCallers = @('Write-CatalogueEdit', 'Restore-CatalogueFromBackup')
+
+        function Get-EnclosingFunction {
+            param([Parameter(Mandatory)]$Node)
+            for ($current = $Node.Parent; $null -ne $current; $current = $current.Parent) {
+                if ($current -is [Management.Automation.Language.FunctionDefinitionAst]) { return $current.Name }
+            }
+            return ''
+        }
+
+        function Get-WriteSite {
+            # Every place the script text can write, move, copy or delete a file: static [IO.File]/[IO.Directory] calls, file cmdlets (and their aliases), file redirections.
+            param([Parameter(Mandatory)][string]$ScriptText)
+            $parsed = [Management.Automation.Language.Parser]::ParseInput($ScriptText, [ref]$null, [ref]$null)
+            $nodes = $parsed.FindAll({
+                    param($node)
+                    if ($node -is [Management.Automation.Language.InvokeMemberExpressionAst]) {
+                        return ($node.Static -and $node.Expression -is [Management.Automation.Language.TypeExpressionAst] -and $node.Expression.TypeName.Name -in $script:writeTypes -and $node.Member.Extent.Text -in $script:writeStatics)
+                    }
+                    if ($node -is [Management.Automation.Language.CommandAst]) { return ($node.GetCommandName() -in $script:writeCommands) }
+                    if ($node -is [Management.Automation.Language.FileRedirectionAst]) { return ($node.Location.Extent.Text -ne '$null') }
+                    return $false
+                }, $true)
+            return @(foreach ($node in $nodes) {
+                    [pscustomobject]@{ Line = $node.Extent.StartLineNumber; Text = $node.Extent.Text; Function = (Get-EnclosingFunction $node) }
+                })
+        }
+
+        function Get-WriteViolation {
+            # A write site outside the allowed functions, unless it is the script-level report write ($reportFull, never the catalogue path);
+            # and a call to a generic file helper from a function that is not the write/restore pair.
+            param([Parameter(Mandatory)][string]$ScriptText)
+            $violations = [Collections.Generic.List[string]]::new()
+            foreach ($site in @(Get-WriteSite $ScriptText)) {
+                if ($site.Function -in $script:writeAllowed) { continue }
+                if ($site.Function -eq '' -and $site.Text.Contains('$reportFull') -and -not $site.Text.Contains('SkuDataPath')) { continue }
+                $violations.Add("line $($site.Line) in '$($site.Function)': $($site.Text)")
+            }
+            $parsed = [Management.Automation.Language.Parser]::ParseInput($ScriptText, [ref]$null, [ref]$null)
+            $helperCalls = $parsed.FindAll({ param($node) $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -in @('Move-FileOverwriting', 'Clear-StrayFile') }, $true)
+            foreach ($call in $helperCalls) {
+                $caller = Get-EnclosingFunction $call
+                if ($caller -notin $script:helperCallers) { $violations.Add("line $($call.Extent.StartLineNumber): '$($call.Extent.Text)' called from '$caller'") }
+            }
+            return $violations.ToArray()
+        }
+
+        $script:toolText = [IO.File]::ReadAllText((Resolve-Path $script:toolPath).Path)
+    }
+
+    It 'the tool has no write site outside Write-CatalogueEdit and its two file helpers, except the one report write, which targets $reportFull' {
+        $violations = @(Get-WriteViolation $script:toolText)
+        $violations.Count | Should -Be 0 -Because ($violations -join ' // ')
+
+        $sites = @(Get-WriteSite $script:toolText)
+        @($sites | Where-Object { $_.Function -eq 'Write-CatalogueEdit' }).Count | Should -BeGreaterOrEqual 2 -Because 'the pin must be able to see the real writes (non-vacuous)'
+        @($sites | Where-Object { $_.Function -eq 'Move-FileOverwriting' }).Count | Should -Be 1
+        $scriptLevel = @($sites | Where-Object { $_.Function -eq '' })
+        $scriptLevel.Count | Should -Be 1
+        $scriptLevel[0].Text | Should -BeLike '*WriteAllText($reportFull,*'
+    }
+
+    It 'Write-CatalogueEdit is called exactly once, from the script body, with -Path $SkuDataPath' {
+        $parsed = [Management.Automation.Language.Parser]::ParseInput($script:toolText, [ref]$null, [ref]$null)
+        $calls = @($parsed.FindAll({ param($node) $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Write-CatalogueEdit' }, $true))
+        $calls.Count | Should -Be 1
+        (Get-EnclosingFunction $calls[0]) | Should -Be ''
+        $calls[0].Extent.Text | Should -Match '-Path \$SkuDataPath\b'
+    }
+
+    It 'negative controls: the pin does flag a direct write to the catalogue path, however it is spelled' {
+        $rogue = @(
+            '[IO.File]::WriteAllBytes($SkuDataPath, $bytes)',
+            '[System.IO.File]::WriteAllText($SkuDataPath, $text)',
+            'Set-Content -LiteralPath $SkuDataPath -Value $text',
+            '$text | Out-File $SkuDataPath',
+            '$text | Out-File -LiteralPath $SkuDataPath',
+            "'x' > `$SkuDataPath",
+            '[IO.File]::Move($temp, $SkuDataPath, $true)',
+            'Move-Item $temp $SkuDataPath',
+            'Remove-Item -LiteralPath $SkuDataPath',
+            '$target = $SkuDataPath; [IO.File]::WriteAllBytes($target, $bytes)',
+            'Move-FileOverwriting -Source $temp -Destination $SkuDataPath',
+            'function Merge-Anything { [IO.File]::Move($a, $SkuDataPath, $true) }',
+            'function Merge-Anything { Move-FileOverwriting -Source $a -Destination $b }',
+            'function Write-Elsewhere { Clear-StrayFile -Path $a }')
+        foreach ($snippet in $rogue) {
+            @(Get-WriteViolation $snippet).Count | Should -BeGreaterThan 0 -Because "'$snippet' writes the catalogue and must be flagged"
+        }
+    }
+
+    It 'negative controls: the allowed shapes pass (the report write, a write inside Write-CatalogueEdit, the helpers called from the write/restore pair)' {
+        $allowed = @(
+            '[IO.File]::WriteAllText($reportFull, $markdown, $encoding)',
+            'function Write-CatalogueEdit { [IO.File]::WriteAllBytes($temporaryPath, $bytes); Move-FileOverwriting -Source $a -Destination $Path; Clear-StrayFile -Path $a }',
+            'function Restore-CatalogueFromBackup { Move-FileOverwriting -Source $BackupPath -Destination $Path }',
+            'function Move-FileOverwriting { [IO.File]::Move($Source, $Destination, $true) }',
+            '$value = [IO.File]::ReadAllBytes($SkuDataPath)',
+            '$report | Write-Host 6>$null')
+        foreach ($snippet in $allowed) {
+            @(Get-WriteViolation $snippet).Count | Should -Be 0 -Because "'$snippet' must not be flagged"
+        }
     }
 }
 
