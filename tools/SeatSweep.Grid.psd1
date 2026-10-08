@@ -22,8 +22,10 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 146,288 seats
-# (223 shapes x 164 stacks x 2 families x 2 PstnData states) -- 2026-10-06 (Power BI Pro
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 148,072 seats
+# (223 shapes x 166 stacks x 2 families x 2 PstnData states) -- 2026-10-08 (the Teams Premium
+# part number M365_TEAMS_PREMIUM) added Microsoft 365 E3 beside it and Business Premium beside
+# it and Microsoft 365 Copilot Business (two stacks, no new shape); 2026-10-06 (Power BI Pro
 # switched off on Microsoft 365 E5) added the plan off on the suite and on both the suite and a
 # standalone Power BI Pro (two traits; four shapes: an active member, the same with both off, and
 # the two Power BI activity-log seats), and Microsoft 365 E5 beside Power BI Pro and beside
@@ -990,7 +992,16 @@
         # (070's duplicate, which 240 defers to) and beside Premium Per User (175's swap to the PPU
         # add-on, 178). No stack paired a Power BI licence with a suite that includes Power BI Pro.
         @('SPE_E5', 'POWER_BI_PRO'),
-        @('SPE_E5', 'PBI_PREMIUM_PER_USER')
+        @('SPE_E5', 'PBI_PREMIUM_PER_USER'),
+        # 2026-10-08: M365_TEAMS_PREMIUM, the current Microsoft Teams Premium part number, joined the
+        # Teams Premium set (Helpers' $teamsPremiumSkus). It has no price row, and no stack held any
+        # Teams Premium spelling, so its readers booked on no seat here. Microsoft 365 E3 beside it
+        # reaches 090's no-Teams swap, whose Teams-dependent add-on note (Get-TeamsDependentAddonNote)
+        # and Review demotion read the set (256's standalone-Exchange swap reads it the same way); the
+        # Copilot Business stack reaches 100's Teams Premium + Copilot overlap on an unpriced spelling,
+        # which books 0 at Review, and 090's note beside Business Premium.
+        @('SPE_E3', 'M365_TEAMS_PREMIUM'),
+        @('SPB', 'MICROSOFT_365_COPILOT_FOR_BUSINESS', 'M365_TEAMS_PREMIUM')
     )
 
     # -- the service plans each licence carries, for the _DisabledPlans traits (2026-10-01) --

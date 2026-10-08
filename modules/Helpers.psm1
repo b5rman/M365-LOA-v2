@@ -1194,7 +1194,7 @@ function Get-TeamsDependentAddonNote {
         SkuData's canonical TeamsPhoneSkus/CallingPlanSkus HashSets (Initialize-SkuData)
         plus the static add-ons those sets deliberately exclude (MCOMEETADV, MCOEVSMB_1
         -- partnumbers verified against M365SkuPricing.csv 2026-07-17) and the Teams
-        Premium canonical set (SkuData.TeamsPremiumSkus -- all 3 real partnumbers per
+        Premium canonical set (SkuData.TeamsPremiumSkus -- all 4 real partnumbers per
         licensing-service-plan-reference, falling back to the single legacy
         'Microsoft_Teams_Premium' literal when SkuData lacks the set).
         Cubic (PR #83 round 2, Finding 6): the canonical sets above miss documented
@@ -2709,7 +2709,7 @@ function Initialize-SkuData {
                 $skuDataDate = [datetime]::ParseExact($Matches['skuDate'], 'yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture)
                 $skuDataAge  = [int](New-TimeSpan -Start $skuDataDate -End (Get-Date)).TotalDays
                 if ($skuDataAge -gt $SkuStalenessDays) {
-                    Write-Warning "M365SkuData.json is $skuDataAge days old (threshold: ${SkuStalenessDays}d). Re-run _extract_sku_names.ps1 to refresh."
+                    Write-Warning "M365SkuData.json is $skuDataAge days old (threshold: ${SkuStalenessDays}d). Refresh the names with tools/Update-SkuFriendlyNames.ps1 -CsvPath <Microsoft licensing CSV>, review the prices, then update the 'Last updated' date in its _meta line."
                 }
             }
             $skuNameCount  = if ($jsonData.PSObject.Properties['skuFriendlyNames']) { @($jsonData.skuFriendlyNames.PSObject.Properties).Count } else { 0 }
@@ -2731,7 +2731,7 @@ function Initialize-SkuData {
         elseif ($skuDataAge -lt 0)         { $abortReason = "M365SkuData.json has no 'Last updated' date in _meta." }
         elseif ($skuDataAge -gt $SkuStalenessDays) { $abortReason = "SKU data is ${skuDataAge}d old (threshold: ${SkuStalenessDays}d)." }
         if ($abortReason) {
-            throw "ABORT (-ForceSkuRefresh): $abortReason Re-run _extract_sku_names.ps1 to refresh."
+            throw "ABORT (-ForceSkuRefresh): $abortReason Refresh the names with tools/Update-SkuFriendlyNames.ps1 -CsvPath <Microsoft licensing CSV>, review the prices, then update the 'Last updated' date in its _meta line."
         }
     }
 
@@ -3040,8 +3040,11 @@ function Initialize-SkuData {
         ),
         [StringComparer]::OrdinalIgnoreCase)
 
-    # -- Teams Premium (3 real partnumbers per licensing-service-plan-reference) --
-    $teamsPremiumSkus = @("Microsoft_Teams_Premium","Teams_Premium_(for_Departments)","Teams_Premium_for_Faculty")
+    # -- Teams Premium (4 real partnumbers per licensing-service-plan-reference) --
+    # M365_TEAMS_PREMIUM is the current "Microsoft Teams Premium" part number on Microsoft's
+    # 2026-10-08 licensing list; Microsoft_Teams_Premium is the introductory-pricing SKU
+    # ("Microsoft Teams Premium Introductory Pricing"). Tenants hold either, so both are listed.
+    $teamsPremiumSkus = @("Microsoft_Teams_Premium","M365_TEAMS_PREMIUM","Teams_Premium_(for_Departments)","Teams_Premium_for_Faculty")
 
     # -- Microsoft 365 E5-family suites (packaging 2026: Intune Plan 2/Remote Help/Advanced
     # Analytics/EPM/Cloud PKI/Enterprise App Management + Security Copilot inclusion) --

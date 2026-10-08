@@ -352,15 +352,34 @@ suite-to-service-plan mappings, plan capabilities, capability aliases, add-on bu
 premium suite lists, and coverage aliases. The main script warns if the file is older
 than 90 days. To refresh SKU friendly names:
 
-1. Download the latest CSV from [Microsoft's licensing reference](https://learn.microsoft.com/en-us/entra/identity/users/licensing-service-plan-reference)
-2. Save as `ms_licensing_reference.csv` in the script directory
-3. Run `_extract_sku_names.ps1`
+1. Download Microsoft's CSV from the [Product names and service plan identifiers for licensing](https://learn.microsoft.com/en-us/entra/identity/users/licensing-service-plan-reference)
+   page. The file can have any name and sit in any folder.
+2. Run `tools/Update-SkuFriendlyNames.ps1 -CsvPath <path to the CSV>` without `-Apply` first.
+   This run only reports what it would change. Add `-ReportPath <file.md>` to save the report.
+3. Review the report, then run the same command again with `-Apply`.
+4. Once the names are in and the prices reviewed, update the `Last updated` date in the `_meta`
+   line of `M365SkuData.json`. The 90-day staleness warning reads that date; the tool leaves it
+   alone.
+
+What the tool does:
+
+- It adds part numbers that are missing from the catalogue's product names.
+- It never renames or removes an entry. Microsoft's CSV can lag the Learn page, so a name that
+  differs is only reported, and a licence Microsoft no longer lists can still be held by a tenant.
+- It reports near-duplicate spellings (differences in spacing or a trailing underscore) instead
+  of adding them.
+- It touches only the product names. The hand-maintained suite contents, capabilities and
+  aliases are never changed.
 
 ```powershell
-.\_extract_sku_names.ps1
-# Or specify a custom CSV path:
-.\_extract_sku_names.ps1 -CsvPath "C:\Downloads\licensing_reference.csv"
+.\tools\Update-SkuFriendlyNames.ps1 -CsvPath "$HOME\Downloads\Product names and service plan identifiers for licensing.csv"
+.\tools\Update-SkuFriendlyNames.ps1 -CsvPath "$HOME\Downloads\Product names and service plan identifiers for licensing.csv" -Apply
 ```
+
+Add each new part number's price row to `M365SkuPricing.csv` in the same change (monthly EUR,
+excluding VAT, list price, annual commitment billed annually; `0.00` only for a genuinely free
+licence). A named licence without a price row reads as free to parts of the audit, so the tool
+warns about every addition that has none.
 
 ## Development checks
 
@@ -408,7 +427,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 136,080 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 148,072 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
@@ -492,6 +511,17 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
 [CHANGELOG.md](CHANGELOG.md).
 
 ### Unreleased
+
+- Microsoft's current Teams Premium licence (`M365_TEAMS_PREMIUM`) is recognised by the
+  Teams-unbundling, Exchange-only and Copilot findings and by the licence right-sizing view; it is
+  not priced yet, so no booked figure moves (148,072 synthetic seats: 912 change, none books more
+  or less). The right-sizing view no longer counts the step to a no-Teams licence for such an
+  account, so its opportunity drops by an amount that depends on the licence and how the account
+  uses it -- EUR 38.88 a year on a Microsoft 365 E3 seat that uses the desktop apps, between
+  EUR 11.64 and EUR 93.48 a year on the licences measured. The new
+  `tools/Update-SkuFriendlyNames.ps1` adds the part numbers Microsoft's licensing list carries and
+  the catalogue lacks, never renames or removes one, and warns about every addition without a
+  price row.
 
 - The Power BI Premium Per User, Visio and Defender add-on findings no longer count licences another assessment
   already removes or replaces: on a licensed guest the Power BI Premium Per User findings and the

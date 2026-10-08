@@ -1831,6 +1831,30 @@ Describe 'Build-TargetLicenseModel (money model + Appendix A -- spec 3.0/3.1/3.3
         $m.DeltaBaseMonthlyEUR | Should -Be ([decimal]0)
         $m.DeltaBaseAnnualEUR  | Should -Be ([decimal]0)
     }
+    It '2026-10-08 refresh: a held M365_TEAMS_PREMIUM pins the Teams base like the other Teams Premium spellings -- the no-Teams twin delta it used to book is gone' {
+        # M365_TEAMS_PREMIUM (Microsoft's current "Microsoft Teams Premium" part number) joined
+        # SkuData.TeamsPremiumSkus, which Get-TeamsDependentAddonNote reads, so the A2 floor now engages
+        # for it. The same desktop E3 seat with measured-zero Teams counters books a real no-Teams twin
+        # delta with no add-on (the control) and ZERO with either Teams Premium spelling: a euro figure
+        # in this view moves DOWN for a seat holding the current part number, on purpose.
+        $over = @{ 'Uses Desktop Apps'='Yes'; 'No Desktop Apps'='No'
+                   'Teams: Team Chat'='0'; 'Teams: Private Chat'='0'; 'Teams: Calls'='0'; 'Teams: Meetings'='0' }
+        $model = {
+            param([string]$Lic)
+            Build-TargetLicenseModel -UserRow (New-URow ($over + @{ 'Assigned Licenses'=$Lic })) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        }
+        $control = & $model 'SPE_E3'
+        $legacy  = & $model 'SPE_E3; Microsoft_Teams_Premium'
+        $current = & $model 'SPE_E3; M365_TEAMS_PREMIUM'
+        $control.DeltaBaseAnnualEUR | Should -BeGreaterThan ([decimal]0) -Because 'non-vacuity: with no add-on the seat really books the no-Teams twin delta'
+        $control.DependencyHeld     | Should -BeFalse
+        $legacy.DependencyHeld      | Should -BeTrue -Because 'non-vacuity: the older spelling already pins the base'
+        $legacy.DeltaBaseAnnualEUR  | Should -Be ([decimal]0)
+        $current.BlockCodes         | Should -Contain 'TEAMS_ADDON_DEPENDENCY'
+        $current.DependencyHeld     | Should -BeTrue
+        $current.DeltaBaseAnnualEUR | Should -Be ([decimal]0)
+        $current.TargetBaseSku      | Should -Be $current.CurrentBaseSku
+    }
     It 'A genuine no-change inversion WITHOUT the force keeps CorrectlySized + High (the reclassification is scoped)' {
         # Same clamp arm, no Teams-dependent add-on: nothing forced the stay, so the row really is
         # validated. If this went Review/DependencyHeld too, the new cohort would just be the old
