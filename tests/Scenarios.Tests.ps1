@@ -36166,7 +36166,10 @@ Describe 'Batch A -- price guards and MDO policy counts' {
     # SKU. M365_TEAMS_PREMIUM was missing from SkuData.TeamsPremiumSkus, so a tenant on the current
     # product got no overlap card at all. It has no M365SkuPricing.csv row, so it behaves exactly like
     # the other two unpriced spellings: the card is KEPT at Savings 0 / Review with no EUR figure, and
-    # a priced spelling held beside it still wins the pick. No euro figure moves anywhere.
+    # a priced spelling held beside it still wins the pick. No figure on this card moves (the
+    # remediation proposal's right-sizing opportunity can only go down -- TargetLicense.Tests). When
+    # a price row lands, 095-Shelfware's literal Microsoft_Teams_Premium check and Helpers'
+    # ExpensiveStandalone map must gain this spelling too, or 100 books it with no idle-seat defer.
     It 'M365_TEAMS_PREMIUM data guard: in the Teams Premium set and UNPRICED, beside a PRICED spelling (else the M365_TEAMS_PREMIUM tests below are vacuous)' {
         $script:minimalSkuData.TeamsPremiumSkus | Should -Contain 'M365_TEAMS_PREMIUM'
         (Get-SkuMonthlyPrice 'M365_TEAMS_PREMIUM') | Should -Be 0 -Because 'no M365SkuPricing.csv row yet -- when one is added, re-base the unpriced-arm tests below to the priced arm (Savings = price x 12, High)'
@@ -78947,26 +78950,23 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
                 -Because 'the account HOLDS that capability, so 110 raises no gap for it and states no cost'
         }
 
-        It 'THE CENSUS this file reasons with, on both bases (669 named / 670 named-or-priced)' {
+        It 'THE CENSUS this file reasons with, on both bases (659 named / 660 named-or-priced)' {
             # R6-4. The two review passes counted different populations and both were right;
             # the basis travels with the number wherever it appears. 2026-10-01: +1 on both bases
             # and +1 Unknown -- MICROSOFT_365_COPILOT_FOR_BUSINESS, named and priced, reads Unknown
             # exactly like Microsoft_365_Copilot_Business. 2026-10-03 (catalogue checked against
             # Microsoft Learn): the three Teams Rooms rows lose their Exchange plans, Yes -> No
             # (Yes 70 -> 67, No 31 -> 34), and Microsoft 365 Business Premium Donation gains
-            # Business Premium's row, Unknown -> Yes (Unknown 559 -> 558, Yes 67 -> 68). 2026-10-08
-            # (tools/Update-SkuFriendlyNames.ps1 over Microsoft's licensing CSV): +10 names on both
-            # bases, all ten Unknown -- names only, no suite row or capability profile (Microsoft 365
-            # E7 included, until it gets its own row).
+            # Business Premium's row, Unknown -> Yes (Unknown 559 -> 558, Yes 67 -> 68).
             $named = @(($script:minimalSkuData.FriendlyNames.Keys)) | Sort-Object -Unique
             $union = @(@($script:minimalSkuData.FriendlyNames.Keys) + @($script:minimalSkuData.MonthlyPrices.Keys)) | Sort-Object -Unique
-            $named.Count | Should -Be 669
-            $union.Count | Should -Be 670
+            $named.Count | Should -Be 659
+            $union.Count | Should -Be 660
             $c = @{ Yes = 0; No = 0; Unknown = 0 }
             foreach ($s in $union) { $c[(Get-SkuMailboxGrant -Sku $s -SkuData $script:minimalSkuData)]++ }
             $c['Yes'] | Should -Be 68
             $c['No'] | Should -Be 34
-            $c['Unknown'] | Should -Be 568
+            $c['Unknown'] | Should -Be 558
         }
     }
 

@@ -373,8 +373,10 @@ What the tool does:
 .\tools\Update-SkuFriendlyNames.ps1 -CsvPath "$HOME\Downloads\Product names and service plan identifiers for licensing.csv" -Apply
 ```
 
-A newly added part number still needs a price row in `M365SkuPricing.csv` (monthly EUR, excluding
-VAT, list price, annual commitment billed annually) before the audit counts its cost.
+Add each new part number's price row to `M365SkuPricing.csv` in the same change (monthly EUR,
+excluding VAT, list price, annual commitment billed annually; `0.00` only for a genuinely free
+licence). A named licence without a price row reads as free to parts of the audit, so the tool
+warns about every addition that has none.
 
 ## Development checks
 
@@ -422,7 +424,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 136,080 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 148,072 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
