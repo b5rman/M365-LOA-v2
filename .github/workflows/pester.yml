@@ -9,14 +9,32 @@ on:
   # green-looking with no test run at all until each retargeted to master at merge time.
   pull_request:
 
+# One run per branch or pull request: a newer push cancels the run still going for the same
+# ref, so superseded pushes do not queue up behind each other on the single self-hosted
+# machine.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
+    # Defence in depth: a pull request from a FORK never runs on the owner's machine, because
+    # it would execute untrusted code there. Fork pull-request workflows are also switched off
+    # in the repository settings today, so this condition only matters if that setting ever
+    # changes; a push to master and a pull request from this repository are unaffected.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     # GitHub-hosted jobs are refused for this private repository since 2026-10-05 (failed
     # account payments / spending limit), so the suite runs on the repository owner's own
-    # Windows machine, installed as a Windows service under its own service account. The
-    # repository is private, so only collaborators can trigger a run. The machine needs
-    # PowerShell 7 (pwsh) and git on its system PATH.
+    # Windows machine, installed as a Windows service under NT AUTHORITY\NETWORK SERVICE (a
+    # built-in account). The repository is private, so only collaborators can trigger a run.
+    # The machine needs PowerShell 7 (pwsh) and git on its system PATH. The job installs the
+    # pinned PowerShell modules it uses (Pester, PSScriptAnalyzer, ImportExcel and the two
+    # Microsoft Graph SDK modules the suite mocks) itself, so it does not rely on a
+    # preinstalled image.
     runs-on: [self-hosted, Windows, X64]
+    # The suite itself takes about 7 minutes on the runner; the cap leaves room for the
+    # installs and stops a hang from holding the only runner for the 360-minute default.
+    timeout-minutes: 30
     steps:
       # Full history: tests/RemediationEngine.Tests.ps1's byte-identity gates read the immutable
       # base commit 3d8c8a6 through `git show`, which a shallow clone does not carry (their
@@ -40,11 +58,14 @@ jobs:
       # the produced document parts; it self-skips when node_modules/docx is absent, so this
       # install is what keeps that coverage running on a fresh runner (package.json is not
       # tracked, hence the explicit package name; the pin matches the wrappers' own).
+      # --ignore-scripts keeps every package lifecycle script (preinstall/install/postinstall)
+      # off the owner's machine; nothing is lost, since none of docx 9.6.1's dependencies
+      # declares one (checked).
       - name: Install docx (Word deliverable renderer)
         shell: pwsh
-        run: npm install --no-save docx@^9.6.1
+        run: npm install --no-save --ignore-scripts docx@^9.6.1
 
-      # Both installs retry: the PowerShell Gallery is intermittently unreachable
+      # Each module install retries: the PowerShell Gallery is intermittently unreachable
       # ("Unable to resolve package source 'https://www.powershellgallery.com/api/v2'"),
       # which reds an otherwise-passing build. Retrying survives that blip, but a genuine
       # install failure still fails the job after the last attempt -- deliberately, since
@@ -84,12 +105,32 @@ jobs:
             }
           }
 
+      # The suite mocks Microsoft Graph SDK cmdlets and Pester can only mock a command that
+      # exists; the hosted image had Graph preinstalled, a self-hosted runner does not. Pester
+      # finds these two modules by module auto-load, so the run step imports nothing extra.
+      - name: Install Microsoft Graph SDK modules (the suite mocks their cmdlets)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          for ($i = 1; $i -le 3; $i++) {
+            try {
+              Install-Module -Name Microsoft.Graph.Authentication -RequiredVersion 2.36.1 -Scope CurrentUser -Repository PSGallery -Force
+              Install-Module -Name Microsoft.Graph.Identity.DirectoryManagement -RequiredVersion 2.36.1 -Scope CurrentUser -Repository PSGallery -Force
+              break
+            } catch {
+              if ($i -eq 3) { throw }
+              Write-Host "::warning::Microsoft Graph SDK install attempt $i failed ($($_.Exception.Message)); retrying in $(10 * $i)s"
+              Start-Sleep -Seconds (10 * $i)
+            }
+          }
+
+      # Pinned to the version the suite is gated on locally, like the modules above.
       - name: Install ImportExcel (optional dependency -- ExcelWriter.Tests.ps1 self-skips without it)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           for ($i = 1; $i -le 3; $i++) {
-            try { Install-Module -Name ImportExcel -Force -Scope CurrentUser; break }
+            try { Install-Module -Name ImportExcel -RequiredVersion 7.8.10 -Force -Scope CurrentUser; break }
             catch {
               if ($i -eq 3) { throw }
               Write-Host "::warning::ImportExcel install attempt $i failed ($($_.Exception.Message)); retrying in $(10 * $i)s"
