@@ -13,23 +13,23 @@ Pester test count the change was gated on. The current release is summarised in
   sign-up licence: its part number carries a trial marker (`_TRIAL` or `vTrial`, or a closing
   `_VIRAL` or `_FREE`), or Microsoft's product name says Trial, Free or Viral (Microsoft Teams
   Trial, Business Apps (free)). Before, a disabled account holding only a licence the catalogue
-  names but does not price -- a Dynamics 365 app, the 500-seat Microsoft 365 E3 spelling -- read
-  "free SKU only, no financial waste", and the guest review said the same of a guest whose licences
-  were all unpriced. Those accounts now get the removal card, or the guest card, with no figure, and
-  the card names the licences that carry no list price. The disabled-account removal cards that book
-  the priced licences on an account name the unpriced ones they leave out. The executive summary's
-  count of disabled accounts with free licences only follows the same rule. An unpriced trial is
-  free in what a card claims too, and cannot keep a paid licence in a plan: the guest review no
-  longer keeps a replacement mailbox licence in its figure because a trial beside the paid licences
-  might host the mailbox, so a guest with a mailbox holding Windows 10/11 Enterprise E3 or Microsoft
-  365 Apps for enterprise beside an unpriced trial is now put forward for removal at the licences'
-  full cost (Tier 1), as it already was beside a free licence with an explicit 0.00 row. A display
-  name alone no longer makes a licence known to the audit, because names are added in bulk from
-  Microsoft's list: the duplicate-licence finding puts a duplicate forward for review beside a named
-  licence the catalogue holds no data for (as it already did beside an unnamed one, at the same
-  figure) but not beside a trial, and the "Has Unknown SKU" column includes such licences. Where
-  nothing a disabled shared mailbox holds is read as licensing its archive, its archive card no
-  longer decides either way for a licence the
+  names but does not price -- a Dynamics 365 app, the 500-seat Microsoft 365 E3 spelling -- read as
+  holding a "free SKU only" with no financial waste, and the guest review said the same of a guest
+  whose licences were all unpriced. Those accounts now get the removal card, or the guest card, with
+  no figure, and the card names the licences that carry no list price. The disabled-account removal
+  cards that book the priced licences on an account name the unpriced ones they leave out. The
+  executive summary's count of disabled accounts with free licences only follows the same rule. An
+  unpriced trial is free in what a card claims too, and cannot keep a paid licence in a plan: the
+  guest review no longer keeps a replacement mailbox licence in its figure because a trial beside
+  the paid licences might host the mailbox, so a guest with a mailbox holding, for example, Windows
+  10/11 Enterprise E3 or Microsoft 365 Apps for enterprise beside an unpriced trial is now put
+  forward for removal at the licences' full cost (Tier 1), as it already was beside a free licence
+  with an explicit 0.00 row. A display name alone no longer makes a licence known to the audit,
+  because names are added in bulk from Microsoft's list: the duplicate-licence finding puts a
+  duplicate forward for review beside a named licence the catalogue holds no data for (as it already
+  did beside an unnamed one, at the same figure) but not beside a trial, named or not, and the "Has
+  Unknown SKU" column includes such licences. Where nothing a disabled shared mailbox holds is read
+  as licensing its archive, its archive card no longer decides either way for a licence the
   catalogue holds no data for (no price, contents or capability row): it names the licence and says,
   at Review, that whether removing it would disable the archive could not be confirmed. Before, a
   named-only licence read as having no mailbox (wrong for the 500-seat Microsoft 365 E3 spelling)
@@ -39,17 +39,18 @@ Pester test count the change was gated on. The current release is summarised in
   row: it adds no cost and no saving of its own, but takes the paid card's wording, counts as paid
   in the executive summary, still keeps the guest review's replacement mailbox as before, and now
   has the duplicate finding put a duplicate beside it forward for review at the same figure, like
-  any licence the catalogue holds no data for. Known limit: the no-activity, never-signed-in,
-  dormant and usage-observation checks of identity-only licences and the phone-resource test still
-  read an unpriced trial as paid, as before this change (a no-activity account holding Enterprise
-  Mobility + Security and Entra ID P1 beside a trial can take a no-activity card that makes the
-  duplicate finding stand down). The catalogue refresh tool's report now encodes the characters
-  `&`, `<` and `>` in licence names, and the staleness warning names both of its steps. Measured
-  across 159,300 synthetic seats before release: 2,968 seats change; 408 book more (+21,187.20, all
-  guests with a mailbox holding one of the two licences above beside a trial, whose guest review
-  moves from Tier 2 to Tier 1), none books less, and no account's primary finding moves. Gated on
-  9,163 tests across 62 files (0 failed, 2 skipped -- the opt-in Word refresh path
-  (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
+  any other paid licence the catalogue holds no data for. Known limit: the no-activity,
+  never-signed-in, dormant and usage-observation checks of identity-only licences and the
+  phone-resource test still read an unpriced trial as paid, as before this change (a no-activity
+  account holding Enterprise Mobility + Security and Entra ID P1 beside a trial can take a
+  no-activity card that makes the duplicate finding stand down). The catalogue refresh tool's report
+  now encodes the characters `&`, `<` and `>` in licence names, and the staleness warning names both
+  of its steps. Measured across 159,300 synthetic seats before release: 2,968 seats change; 408 book
+  more (+21,187.20, all guests with a mailbox holding one of the two licences above beside a trial
+  -- the only such stacks the grid holds -- whose guest review moves from Tier 2 to Tier 1), none
+  books less, and no account's primary finding moves. Gated on 9,163 tests across 62 files (0
+  failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the symbolic-link probe
+  this host cannot grant) on PowerShell 7.6.4.
 
 - **Microsoft's current Teams Premium licence is recognised.** Microsoft now sells Teams Premium
   under the part number `M365_TEAMS_PREMIUM`; the older `Microsoft_Teams_Premium` is its

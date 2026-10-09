@@ -2678,7 +2678,7 @@ function Test-SkuRecognisedFree {
              MICROSOFT_BUSINESS_CENTER and Microsoft_Teams_Rooms_Basic_without_Audio_Conferencing
              (a room licence; 010 hands rooms to 160); plus the education A1 plans, which the
              audit is not run on. Such a licence adds no cost and no saving of its own, but it
-             keeps the effects the ruling removes for a recognised trial: it stays in
+             has the effects the ruling removes for a recognised trial: it stays in
              Get-PaidSkuStack's claim, so 125's mailbox census lets its unknown mailbox grant keep
              the replacement leg (a guest with a mailbox holding WIN10_VDA_E3 + RMSBASIC books
              Tier 2 139.44, where the same guest beside a recognised trial books Tier 1 181.44 --
