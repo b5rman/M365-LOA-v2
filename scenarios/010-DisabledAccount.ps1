@@ -517,7 +517,8 @@
                 # out), so "FlaggedSkus present implies Savings > 0" must hold on every rec
                 # these files emit. It is reachable here and in the DISABLED_ACCOUNT arm
                 # below: an account whose only licence is UNPRICED has AnnualCost 0 while
-                # Get-PaidSkuStack still returns that licence, since unpriced means paid.
+                # Get-PaidSkuStack still returns that licence, since unpriced means paid
+                # (unless Test-SkuRecognisedFree reads it as a trial or free licence).
                 if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
                 $results.Add($rec)
             }
@@ -1147,8 +1148,8 @@
             $rec.Tier       = 1
             # Tier-1 stamping convention: whole AnnualCost, so the whole PAID stack. The
             # free-SKU twin in the else below books 0 and claims nothing, so it stays
-            # unstamped (a Savings-0 card is not a claim; Get-PaidSkuStack would return an empty
-            # stack there anyway, every licence being recognised free).
+            # unstamped (a Savings-0 card is not a claim; on a readable catalogue Get-PaidSkuStack
+            # would return an empty stack there anyway, every licence being recognised free).
             if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
             $results.Add($rec)
         } else {

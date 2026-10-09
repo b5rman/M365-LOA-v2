@@ -2636,8 +2636,11 @@ function Test-SkuRecognisedFree {
         therefore a positive finding, in this order. OWNER RULING (2026-10-09): "In LOA
         reporting and partner incentive claims, an unpriced trial must be counted as $0 / free,
         and it cannot be used to justify paid license claims." Every caller above reads that
-        trial through this one predicate, so the card, the claim stamp, the summary count and
-        the unknown-licence flag cannot disagree:
+        trial through this one predicate, so among them the card, the claim stamp, the summary
+        count and the unknown-licence flag agree. Other "is this free" readers still read the raw
+        FreeSkuSet (Test-IdentityOnlyLicenseStack and its 030/040/050/280 callers, 274's residual
+        test, UserContext's IsPhoneResource, the Power BI entitlement helper), so they read a trial
+        as paid until they move onto this predicate (a filed follow-up). The order:
           1. LOAD GATE -- a catalogue with no MonthlyPrices, or an empty one, recognises
              nothing as free. An unread price list proves nothing, and a trial-looking name is
              only a hint while the price list that could contradict it was not read.
@@ -2673,9 +2676,15 @@ function Test-SkuRecognisedFree {
              RMSBASIC (Rights Management Service Basic Content Protection),
              MICROSOFT_BUSINESS_CENTER and Microsoft_Teams_Rooms_Basic_without_Audio_Conferencing
              (a room licence; 010 hands rooms to 160); plus the education A1 plans, which the
-             audit is not run on. Nothing is booked either way; the card's wording and
-             SummaryEngine's free-only count differ, and on a disabled shared mailbox 010's tag
-             is DISABLED_SHARED_MAILBOX instead of the free DISABLED_ACCOUNT card.
+             audit is not run on. Such a licence adds no cost and no saving of its own, but it
+             keeps the effects the ruling removes for a recognised trial: it stays in
+             Get-PaidSkuStack's claim, so 125's mailbox census lets its unknown mailbox grant keep
+             the replacement leg (a guest with a mailbox holding WIN10_VDA_E3 + RMSBASIC books
+             Tier 2 139.44, where the same guest beside a recognised trial books Tier 1 181.44 --
+             master books 139.44 there too); it is in Get-LoaUnknownSkus, so 070 hedges a
+             duplicate beside it at Review; and the card's wording and SummaryEngine's free-only
+             count read it as paid (on a disabled shared mailbox 010's tag is
+             DISABLED_SHARED_MAILBOX instead of the free DISABLED_ACCOUNT card).
           6. Anything else -> not free, a named licence without a price row included.
         NOT USED, on purpose: the prefix "known free" pattern in SkuInventory.psm1
         (Get-LoaPricingCoverage), which silences a pricing WARNING and matches paid products

@@ -518,14 +518,17 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
   unknown price. A disabled account or a guest holding only such a licence (a Dynamics 365 app, the
   500-seat Microsoft 365 E3 spelling) no longer reads "free SKU only, no financial waste"; its card
   names the licences with no list price and books nothing for them, and the executive summary's
-  free-licence count follows the same rule. A display name alone no longer makes a licence known:
-  the duplicate-licence finding puts a duplicate forward for review beside a named licence the
-  catalogue holds no data for, at the same figure, and where nothing a disabled shared mailbox holds
-  licenses its archive, the archive card says at Review that the effect of removing such a licence
-  could not be confirmed. A free licence whose part number and name carry no trial or free marker
-  reads as paid until it has a 0.00 row (it books nothing either way). Measured across 158,400
-  synthetic seats: 2,156 change, none books more or less. Gated on 9,155 tests across 62 files
-  (0 failed, 2 skipped).
+  free-licence count follows the same rule. An unpriced trial is free in what a card claims too and
+  cannot keep a paid licence in a plan: a guest with a mailbox whose paid licences sit beside a
+  trial is put forward for removal at their full cost, as beside a 0.00-row free licence. A display
+  name alone no longer makes a licence known: the duplicate-licence finding puts a duplicate forward
+  for review beside a named licence the catalogue holds no data for (not beside a trial), at the
+  same figure, and where nothing a disabled shared mailbox holds is read as licensing its archive,
+  the archive card says at Review that the effect of removing such a licence could not be confirmed.
+  A free licence whose part number and name carry no trial or free marker reads as paid until it has
+  a 0.00 row, and a few checks of identity-only licences still read a trial as paid. Measured across
+  159,300 synthetic seats: 2,968 change, 408 book more (+21,187.20, those guests), none less. Gated
+  on 9,163 tests across 62 files (0 failed, 2 skipped).
 
 - Microsoft's current Teams Premium licence (`M365_TEAMS_PREMIUM`) is recognised by the
   Teams-unbundling, Exchange-only and Copilot findings and by the licence right-sizing view; it is
