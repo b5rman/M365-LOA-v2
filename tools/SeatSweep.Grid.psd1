@@ -23,8 +23,13 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 159,300 seats
-# (225 shapes x 177 stacks x 2 families x 2 PstnData states) -- 2026-10-09 (the owner's ruling
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 162,840 seats
+# (230 shapes x 177 stacks x 2 families x 2 PstnData states) -- 2026-10-09 (the guest review beside
+# the Power BI activity cards) added one trait and five shapes, no stack: an author-only activity
+# log, and the licensed guest with a mailbox and a view-only log, with no events and with an
+# author-only log, the mailbox-less guest with the view-only log, and the member author (no grid
+# seat was a guest with an activity log, so no sweep saw the Power BI Pro reclaim book beside a
+# booked guest review on Microsoft 365 E3 + Power BI Pro); 2026-10-09 (the owner's ruling
 # that an unpriced trial counts as free) added one stack, no shape: Microsoft 365 E3 beside
 # Enterprise Mobility + Security and the Teams Commercial trial, 070's duplicate beside a trial,
 # which must stay a plain DUPLICATE at High because a trial is not an unknown licence;
@@ -392,7 +397,7 @@
         # Power BI (PbiActivityCollection.psm1's Get-PbiData, as the orchestrator hands it on): the
         # 'PbiActivityData' token and a log read in full -- a 27-day window drained over 28
         # calendar days -- beside an inventory read in full: one shared workspace on an active F64
-        # capacity, hosting one semantic model. The two traits differ by the seat's profile row
+        # capacity, with one semantic model. The two traits differ by the seat's profile row
         # alone. pbiNoEvents: no row, so the orchestrator stamps the measured zero ('None', 0) --
         # 176's and 178's shelfware arms, and on the Pro + Premium Per User stack 175 Path 3 stands
         # down so 178 prices both. pbiLogViewer: the seat's row, view-only (12 ViewReport events
@@ -417,6 +422,26 @@
                                            ViewedWorkspaceIds = @('00000000-0000-4000-8000-0000000000a1'); ViewerWorkspaceIds = @('00000000-0000-4000-8000-0000000000a1')
                                            AuthorWorkspaceIds = @(); AllWorkspaceIds = @('00000000-0000-4000-8000-0000000000a1')
                                            ViewedDatasetIds = @('00000000-0000-4000-8000-0000000000d1'); ViewerOpsWithoutDataset = 0
+                                           ConsumptionMethods = @('Power BI Web'); LastActivityUtc = $null } }
+                                       PbiWorkspaceMap = @{ '00000000-0000-4000-8000-0000000000a1' = @{
+                                           Name = 'Contoso Sales'; CapacityId = '00000000-0000-4000-8000-0000000000c1'; Sku = 'F64'; CapacityState = 'Active'
+                                           AllowsFreeViewers = $true; IsPpu = $false; IsTrial = $false; IsUnresolvedCapacity = $false; Type = 'Workspace'; IsShared = $true } }
+                                       PbiDatasetMap = @{ '00000000-0000-4000-8000-0000000000d1' = '00000000-0000-4000-8000-0000000000a1' }
+                                       PbiWorkspaceMapComplete = $true; HasQualifyingPbiCapacity = $true } }
+        # 2026-10-09, pbiLogViewer's creator twin: the same log and inventory, the seat's row author-only
+        # (6 EditReport events in that workspace). 176 gives an author no card -- the Pro stays,
+        # silently -- so on a standalone Pro it books nothing with or without a guest review beside it.
+        # 177 reads the author rule, which ignores AllowsFreeViewers: creating content owes a licence on
+        # any capacity, so an account holding no Power BI licence owes one for publishing in this F64
+        # workspace ("author on qualifying capacity only"), and a guest never reaches the card.
+        pbiLogAuthor = @{ PbiRole = 'Author'; PbiEventCount = 6; PbiClients = 'Power BI Web'; _TenantData = @('PbiActivityData')
+                          _Tenant = @{ PbiActivityLoaded = $true; PbiActivityComplete = $true; PbiActivityWindowDays = 27; PbiActivityDaysRead = 28
+                                       PbiActivityProfile = @{ 'testuser@contoso.com' = @{
+                                           Role = 'Author'; EventCount = 6; ViewerEventCount = 0; AuthorEventCount = 6; FailedEventCount = 0
+                                           ViewerOps = @(); AuthorOps = @('EditReport'); OtherOps = @()
+                                           ViewedWorkspaceIds = @(); ViewerWorkspaceIds = @()
+                                           AuthorWorkspaceIds = @('00000000-0000-4000-8000-0000000000a1'); AllWorkspaceIds = @('00000000-0000-4000-8000-0000000000a1')
+                                           ViewedDatasetIds = @(); ViewerOpsWithoutDataset = 0
                                            ConsumptionMethods = @('Power BI Web'); LastActivityUtc = $null } }
                                        PbiWorkspaceMap = @{ '00000000-0000-4000-8000-0000000000a1' = @{
                                            Name = 'Contoso Sales'; CapacityId = '00000000-0000-4000-8000-0000000000c1'; Sku = 'F64'; CapacityState = 'Active'
@@ -757,6 +782,19 @@
         nonGuestActiveDisPowerBiBoth          = @('active', 'disPowerBiBoth')
         nonGuestActivePbiNoEventsDisE5PowerBi = @('active', 'pbiNoEvents', 'disE5PowerBi')
         nonGuestActivePbiViewerDisE5PowerBi   = @('active', 'pbiLogViewer', 'disE5PowerBi')
+        # 2026-10-09, the guest review beside the Power BI activity cards. No grid seat was a licensed
+        # guest with an activity log, so no sweep saw 176 book its Pro reclaim beside a booked
+        # GUEST_REVIEW (Microsoft 365 E3 + Power BI Pro: 579.24 and 145.20 on a 621.24 stack). The
+        # active guest with a mailbox and a view-only log, the same with no events (shelfware) and with
+        # an author-only log (176 gives an author no card: the control); the mailbox-less guest with the
+        # view-only log, where the guest review is the whole-account Tier-1 arm instead of the increment;
+        # and the member author, the twin on which 177 accuses an account with no Power BI licence that
+        # the guest twin is outside of.
+        gActivePbiViewer        = @('guest', 'active', 'pbiLogViewer')
+        gActivePbiNoEvents      = @('guest', 'active', 'pbiNoEvents')
+        gActivePbiAuthor        = @('guest', 'active', 'pbiLogAuthor')
+        gNoMbxPbiViewer         = @('guest', 'noMbx', 'pbiLogViewer')
+        nonGuestActivePbiAuthor = @('active', 'pbiLogAuthor')
     }
 
     # -- stacks: held partnumbers per seat, in the prototype's order --

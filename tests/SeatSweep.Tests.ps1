@@ -451,10 +451,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 225
+        $script:grid.Shapes.Count | Should -Be 230
         $script:grid.Stacks.Count | Should -Be 177
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 159300
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 162840
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -872,9 +872,9 @@ Describe 'SeatSweep.Grid.psd1 -- tenant data for the scenarios that read it per 
         $script:tdGrid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1')
         $script:tdUpn = $script:tdGrid.Base.UPN
     }
-    It 'declares the four tenant-data traits and no other' {
+    It 'declares the five tenant-data traits and no other' {
         @($script:tdGrid.Traits.Keys | Where-Object { $script:tdGrid.Traits[$_].ContainsKey('_Tenant') -or $script:tdGrid.Traits[$_].ContainsKey('_TenantData') } | Sort-Object) |
-            Should -Be @('cpcIdle', 'cpcLowUse', 'pbiLogViewer', 'pbiNoEvents')
+            Should -Be @('cpcIdle', 'cpcLowUse', 'pbiLogAuthor', 'pbiLogViewer', 'pbiNoEvents')
     }
     It 'gives each Cloud PC trait usage data in the collector''s shape, keyed by the Base UPN, and context fields that agree with it' {
         foreach ($case in @(@{ Trait = 'cpcIdle'; Hours = 0.0 }, @{ Trait = 'cpcLowUse'; Hours = 5.0 })) {
@@ -928,14 +928,58 @@ Describe 'SeatSweep.Grid.psd1 -- tenant data for the scenarios that read it per 
     }
     It 'carries no last-activity date, so no card text moves with the calendar' {
         $script:tdGrid.Traits.pbiLogViewer._Tenant.PbiActivityProfile[$script:tdUpn].LastActivityUtc | Should -BeNullOrEmpty
-        foreach ($t in @('pbiNoEvents', 'pbiLogViewer')) { $script:tdGrid.Traits[$t].ContainsKey('PbiLastActivityUtc') | Should -BeFalse }
+        $script:tdGrid.Traits.pbiLogAuthor._Tenant.PbiActivityProfile[$script:tdUpn].LastActivityUtc | Should -BeNullOrEmpty
+        foreach ($t in @('pbiNoEvents', 'pbiLogViewer', 'pbiLogAuthor')) { $script:tdGrid.Traits[$t].ContainsKey('PbiLastActivityUtc') | Should -BeFalse }
+    }
+    It 'gives the author trait the viewer''s complete log and inventory, with the seat''s own row author-only and in the collector''s classification' {
+        $viewer = $script:tdGrid.Traits.pbiLogViewer
+        $author = $script:tdGrid.Traits.pbiLogAuthor
+        @($author._TenantData) | Should -Be @('PbiActivityData')
+        foreach ($k in @('PbiActivityLoaded', 'PbiActivityComplete', 'PbiActivityWindowDays', 'PbiActivityDaysRead', 'PbiWorkspaceMap', 'PbiDatasetMap', 'PbiWorkspaceMapComplete', 'HasQualifyingPbiCapacity')) {
+            ($author._Tenant[$k] | ConvertTo-Json -Depth 6 -Compress) | Should -Be ($viewer._Tenant[$k] | ConvertTo-Json -Depth 6 -Compress) -Because $k
+        }
+        $row = $author._Tenant.PbiActivityProfile[$script:tdUpn]
+        $row.Role | Should -Be 'Author'
+        $author.PbiRole | Should -Be $row.Role
+        $author.PbiEventCount | Should -Be $row.EventCount
+        [int]$row.AuthorEventCount | Should -Be ([int]$row.EventCount) -Because 'an author-only row: every event is an authoring one'
+        [int]$row.ViewerEventCount | Should -Be 0
+        @($row.ViewerOps).Count | Should -Be 0
+        @($row.ViewerWorkspaceIds).Count | Should -Be 0 -Because 'the workspace the author wrote in is an author workspace, never a viewed one'
+        @($row.AuthorWorkspaceIds).Count | Should -BeGreaterThan 0
+        @($row.AllWorkspaceIds) | Should -Be @($row.AuthorWorkspaceIds)
+        foreach ($ws in @($row.AuthorWorkspaceIds)) { $author._Tenant.PbiWorkspaceMap.ContainsKey($ws) | Should -BeTrue }
+        # The collector's own classification of the same events: a hand-shaped row keeps passing after the
+        # collector's shape moves, a row built by ConvertTo-PbiUserProfile does not.
+        Import-Module (Join-Path $script:repoRoot 'modules\PbiActivityCollection.psm1') -Force -DisableNameChecking
+        # (The getter returns the vocabulary behind a leading comma; assigned, it stays one string[].)
+        $authorVocabulary = Get-PbiAuthorOperations
+        $authorVocabulary.Count | Should -BeGreaterThan 5 -Because 'non-vacuity: the vocabulary has to be read'
+        foreach ($op in @($row.AuthorOps)) { $op | Should -BeIn $authorVocabulary -Because 'the trait names an operation the collector classes as authoring' }
+        $ws1 = @($row.AuthorWorkspaceIds)[0]
+        $rows = @(1..[int]$row.EventCount | ForEach-Object { [PSCustomObject]@{ UserId = $script:tdUpn; Activity = @($row.AuthorOps)[0]; WorkspaceId = $ws1; CreationTime = '2026-08-20T10:00:00Z' } })
+        $built = (ConvertTo-PbiUserProfile -Rows $rows)[$script:tdUpn]
+        $built.Role | Should -Be $row.Role
+        [int]$built.EventCount | Should -Be ([int]$row.EventCount)
+        [int]$built.AuthorEventCount | Should -Be ([int]$row.AuthorEventCount)
+        @($built.AuthorWorkspaceIds) | Should -Be @($row.AuthorWorkspaceIds)
+        @($built.ViewedWorkspaceIds).Count | Should -Be 0
     }
     It 'puts each trait on a twin of nonGuestActive and holds the licences its data is about' {
-        foreach ($pair in @(@('nonGuestActiveCpcIdle', 'cpcIdle'), @('nonGuestActiveCpcLowUse', 'cpcLowUse'), @('nonGuestActivePbiNoEvents', 'pbiNoEvents'), @('nonGuestActivePbiViewer', 'pbiLogViewer'))) {
+        foreach ($pair in @(@('nonGuestActiveCpcIdle', 'cpcIdle'), @('nonGuestActiveCpcLowUse', 'cpcLowUse'), @('nonGuestActivePbiNoEvents', 'pbiNoEvents'), @('nonGuestActivePbiViewer', 'pbiLogViewer'), @('nonGuestActivePbiAuthor', 'pbiLogAuthor'))) {
             @($script:tdGrid.Shapes[$pair[0]]) | Should -Be (@($script:tdGrid.Shapes.nonGuestActive) + $pair[1])
         }
         $keys = @($script:tdGrid.Stacks | ForEach-Object { @($_) -join '+' })
         foreach ($k in @('SPE_E3+CPC_E_2C_8GB_128GB', 'SPE_E3+POWER_BI_PRO', 'SPE_E3+PBI_PREMIUM_PER_USER', 'SPE_E3+POWER_BI_PRO+PBI_PREMIUM_PER_USER')) { $keys | Should -Contain $k }
+    }
+    It 'puts a licensed guest beside each Power BI log: gActive plus the trait, and the mailbox-less guest with the view-only log' {
+        # 2026-10-09: no grid seat was a guest with an activity log, so no sweep saw 176 book beside a booked
+        # guest review. Each shape differs from its guest twin by that one trait.
+        foreach ($pair in @(@('gActivePbiViewer', 'pbiLogViewer'), @('gActivePbiNoEvents', 'pbiNoEvents'), @('gActivePbiAuthor', 'pbiLogAuthor'))) {
+            @($script:tdGrid.Shapes[$pair[0]]) | Should -Be (@($script:tdGrid.Shapes.gActive) + $pair[1])
+        }
+        @($script:tdGrid.Shapes.gNoMbxPbiViewer) | Should -Be (@($script:tdGrid.Shapes.gNoMbx) + 'pbiLogViewer')
+        @($script:tdGrid.Traits.guest.IsGuest, $script:tdGrid.Traits.guest.IsGuestWithLicense) | Should -Be @($true, $true)
     }
 }
 
@@ -1855,6 +1899,86 @@ Describe 'Invoke-SeatSweep.ps1 -- the default grid books Cloud PC usage and the 
                     $seat.rowSav | Should -Be $twin.rowSav -Because "$shape on $stack"
                 }
             }
+        }
+    }
+}
+
+Describe 'Invoke-SeatSweep.ps1 -- the default grid puts a licensed guest with a Power BI activity log beside the Power BI cards (2026-10-09)' {
+    # 176 books its Pro reclaim from the activity log and 125's guest review replaces a licensed guest's whole
+    # stack, the standalone Power BI Pro included. No grid seat was a guest with a log, so no sweep saw the pair.
+    # The guest shapes, their member twins and the author seats are swept over Microsoft 365 E3 alone and beside a
+    # standalone Power BI Pro, on the current tree twice; every figure is read back from the catalogue price it
+    # books, so a price change does not read as a broken op.
+    BeforeAll {
+        Import-Module (Join-Path $script:repoRoot 'modules\Helpers.psm1') -Force -DisableNameChecking
+        $null = Initialize-SkuData -ScriptRoot $script:repoRoot -WarningAction SilentlyContinue
+        $script:gsPro = [math]::Round([decimal](Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2)
+        $script:gsOut = Join-Path $TestDrive 'guest-pbi-grid'
+        $script:gsDiff = & (Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1') -BaselinePath $script:repoRoot -CandidatePath $script:repoRoot `
+            -Families 'Enterprise' -PstnData $false `
+            -Shapes @('gActive', 'gActivePbiViewer', 'gActivePbiNoEvents', 'gActivePbiAuthor', 'gNoMbxPbiViewer', 'nonGuestActive', 'nonGuestActivePbiViewer', 'nonGuestActivePbiNoEvents', 'nonGuestActivePbiAuthor') `
+            -Stacks @('SPE_E3', 'SPE_E3+POWER_BI_PRO') -OutputDirectory $script:gsOut -PassThru
+        $script:gsRun = Get-Content (Join-Path $script:gsOut 'run-candidate.json') -Raw | ConvertFrom-Json
+        function script:Get-GsSeat { param([string]$Shape, [string]$Stack) @($script:gsRun.seats | Where-Object { $_.shape -eq $Shape -and $_.stack -eq $Stack })[0] }
+        function script:Get-GsRecs { param([string]$Shape, [string]$Stack, [string]$Tag) @((Get-GsSeat $Shape $Stack).recs | Where-Object { $_.tag -eq $Tag }) }
+        function script:Get-GsPbiCards { param([string]$Shape, [string]$Stack) @((Get-GsSeat $Shape $Stack).recs | Where-Object { $_.tag -like 'PBI_*' }) }
+    }
+    It 'runs every seat without a scenario error and applies the log to the seven Power BI shapes'' seats alone' {
+        $script:gsDiff.invariants.verdict | Should -Be 'PASS'
+        $script:gsDiff.seatsCompared | Should -Be 18
+        $script:gsRun.scenarioErrors | Should -Be 0 -Because '176-178 call the Power BI collector''s helpers, which the worker imports from the swept tree'
+        $script:gsRun.grid.tenantDataSeats | Should -Be 14
+    }
+    It 'books the guest review once and no Power BI card beside it: <Shape>, <Arm>' -ForEach @(
+        @{ Shape = 'gActivePbiViewer';   Arm = 'a view-only log, the increment arm';           Tier = 2 }
+        @{ Shape = 'gActivePbiNoEvents'; Arm = 'no events, the increment arm';                 Tier = 2 }
+        @{ Shape = 'gNoMbxPbiViewer';    Arm = 'a view-only log, the mailbox-less Tier-1 arm'; Tier = 1 }
+    ) {
+        $seat = Get-GsSeat $Shape 'SPE_E3+POWER_BI_PRO'
+        $guestRecs = @(Get-GsRecs $Shape 'SPE_E3+POWER_BI_PRO' 'GUEST_REVIEW')
+        $guestRecs.Count | Should -Be 1
+        $guestRecs[0].tier | Should -Be $Tier
+        [decimal]$guestRecs[0].savings | Should -BeGreaterThan 0
+        (Get-GsPbiCards $Shape 'SPE_E3+POWER_BI_PRO').Count | Should -Be 0 -Because '176 stands down beside a booked guest review'
+        [string]$seat.breakdown | Should -Not -BeLike '*PBI_*'
+        if ($Tier -eq 1) { [decimal]$guestRecs[0].savings | Should -Be ([decimal]$seat.annual) -Because 'the whole-account arm books the account' }
+        else { [decimal]$seat.rowSav | Should -Be ([decimal]$guestRecs[0].savings) -Because 'the row is the guest review''s own route, not that route plus the Pro' }
+        [decimal]$seat.rowSav | Should -BeLessOrEqual ([decimal]$seat.annual)
+    }
+    It 'CONTROL (the member twins): with no guest review the same logs book the Pro reclaim whole' {
+        $viewer = @(Get-GsRecs 'nonGuestActivePbiViewer' 'SPE_E3+POWER_BI_PRO' 'PBI_VIEWER_FREE')
+        $viewer.Count | Should -Be 1
+        [decimal]$viewer[0].savings | Should -Be $script:gsPro
+        $idle = @(Get-GsRecs 'nonGuestActivePbiNoEvents' 'SPE_E3+POWER_BI_PRO' 'PBI_SHELFWARE')
+        $idle.Count | Should -Be 1
+        [decimal]$idle[0].savings | Should -Be $script:gsPro
+        foreach ($shape in @('nonGuestActivePbiViewer', 'nonGuestActivePbiNoEvents')) {
+            (Get-GsRecs $shape 'SPE_E3+POWER_BI_PRO' 'GUEST_REVIEW').Count | Should -Be 0
+            [decimal](Get-GsSeat $shape 'SPE_E3+POWER_BI_PRO').rowSav | Should -Be $script:gsPro
+        }
+    }
+    It 'CONTROL (an author): 176 gives an author no card, so the guest review is the whole row' {
+        (Get-GsPbiCards 'gActivePbiAuthor' 'SPE_E3+POWER_BI_PRO').Count | Should -Be 0
+        (Get-GsPbiCards 'nonGuestActivePbiAuthor' 'SPE_E3+POWER_BI_PRO').Count | Should -Be 0
+        $guestRecs = @(Get-GsRecs 'gActivePbiAuthor' 'SPE_E3+POWER_BI_PRO' 'GUEST_REVIEW')
+        $guestRecs.Count | Should -Be 1
+        [decimal](Get-GsSeat 'gActivePbiAuthor' 'SPE_E3+POWER_BI_PRO').rowSav | Should -Be ([decimal]$guestRecs[0].savings)
+    }
+    It '177 is outside a guest: the member author with no Power BI licence is accused at the Pro price, the guest twin beside its guest review is not' {
+        $member = @(Get-GsRecs 'nonGuestActivePbiAuthor' 'SPE_E3' 'PBI_UNLICENSED_CONSUMER')
+        $member.Count | Should -Be 1
+        $member[0].tier | Should -Be 3
+        [decimal]$member[0].complianceCost | Should -Be $script:gsPro
+        (Get-GsRecs 'gActivePbiAuthor' 'SPE_E3' 'GUEST_REVIEW' | Where-Object { [decimal]$_.savings -gt 0 }).Count | Should -Be 1 -Because 'non-vacuity: the guest seat carries a booked guest review'
+        (Get-GsRecs 'gActivePbiAuthor' 'SPE_E3' 'PBI_UNLICENSED_CONSUMER').Count | Should -Be 0
+        [decimal](Get-GsSeat 'gActivePbiAuthor' 'SPE_E3').rowComp | Should -Be ([decimal]0)
+    }
+    It 'leaves every guest seat whose stack holds no Power BI licence exactly as its guest twin' {
+        $twin = Get-GsSeat 'gActive' 'SPE_E3'
+        foreach ($shape in @('gActivePbiViewer', 'gActivePbiNoEvents', 'gActivePbiAuthor')) {
+            $seat = Get-GsSeat $shape 'SPE_E3'
+            ($seat.recs | ConvertTo-Json -Depth 4 -Compress) | Should -BeExactly ($twin.recs | ConvertTo-Json -Depth 4 -Compress) -Because "$shape on SPE_E3"
+            $seat.rowSav | Should -Be $twin.rowSav -Because "$shape on SPE_E3"
         }
     }
 }

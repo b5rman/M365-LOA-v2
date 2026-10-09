@@ -90,6 +90,15 @@
         # reclaim beside it books euros the conversion already counts -- the same seat with a forward in
         # 130's place read 621.24 + 145.20 on a 621.24 stack. Savings-aware.
         if (Test-ForwardingReclaimBooked $priorResults) { return $null }
+        # GUEST_REVIEW (2026-10-09, the stand-downs beside a booked guest review; found when the sweep grid gained a
+        # guest with an activity log): 125's guest review books replacing this whole stack, the standalone Pro
+        # included, and runs first. Its increment arm stamps no FlaggedSkus, and its Tier-1 arm stamps the paid
+        # stack under a tag the SKU-precise defer below does not name, so that defer cannot see either. A guest
+        # with a mailbox on M365 E3 + Power BI Pro read 579.24 beside 145.20 on a 621.24 stack, and the mailbox-less
+        # guest 621.24 beside 145.20. Savings-aware, like 175, 178 and 220: beside a guest review at 0 this card
+        # stays. The return withdraws every arm, the Savings-0 ones included.
+        if ($priorResults.ContainsKey('GUEST_REVIEW') -and
+            (@($priorResults['GUEST_REVIEW'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
 
         # Standalone Power BI Pro is the only licence this scenario right-sizes.
         $hasPbiPro = @($ctx.SkuList | Where-Object { $_ -eq 'POWER_BI_PRO' }).Count -gt 0
