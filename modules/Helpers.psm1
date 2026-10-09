@@ -2636,11 +2636,12 @@ function Test-SkuRecognisedFree {
         therefore a positive finding, in this order. OWNER RULING (2026-10-09): "In LOA
         reporting and partner incentive claims, an unpriced trial must be counted as $0 / free,
         and it cannot be used to justify paid license claims." Every caller above reads that
-        trial through this one predicate, so among them the card, the claim stamp, the summary
-        count and the unknown-licence flag agree. Other "is this free" readers still read the raw
-        FreeSkuSet (Test-IdentityOnlyLicenseStack and its 030/040/050/280 callers, 274's residual
-        test, UserContext's IsPhoneResource, the Power BI entitlement helper), so they read a trial
-        as paid until they move onto this predicate (a filed follow-up). The order:
+        trial through this one predicate, so on a readable catalogue the card, the claim stamp, the
+        summary count and the unknown-licence flag agree. Other "is this free" readers still read
+        the raw FreeSkuSet (Test-IdentityOnlyLicenseStack and its 030/040/050/280 callers,
+        UserContext's IsPhoneResource, the Power BI entitlement helper), so they read a trial as
+        paid until they move onto this predicate (a follow-up). 274's residual test is an allowlist
+        plus a 0.00 price by design, so a trial changes nothing there. The order:
           1. LOAD GATE -- a catalogue with no MonthlyPrices, or an empty one, recognises
              nothing as free. An unread price list proves nothing, and a trial-looking name is
              only a hint while the price list that could contradict it was not read.
@@ -2681,7 +2682,7 @@ function Test-SkuRecognisedFree {
              Get-PaidSkuStack's claim, so 125's mailbox census lets its unknown mailbox grant keep
              the replacement leg (a guest with a mailbox holding WIN10_VDA_E3 + RMSBASIC books
              Tier 2 139.44, where the same guest beside a recognised trial books Tier 1 181.44 --
-             master books 139.44 there too); it is in Get-LoaUnknownSkus, so 070 hedges a
+             master books 139.44 for both); it is in Get-LoaUnknownSkus, so 070 hedges a
              duplicate beside it at Review; and the card's wording and SummaryEngine's free-only
              count read it as paid (on a disabled shared mailbox 010's tag is
              DISABLED_SHARED_MAILBOX instead of the free DISABLED_ACCOUNT card).
