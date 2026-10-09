@@ -106,8 +106,18 @@ function script:Invoke-LoaNodeTestFile {
         # the argument as a module path and dies with "Cannot find module" (measured on
         # Node 24) -- and the reporter is pinned to tap so the parse below never depends
         # on TTY detection.
+        #
+        # The path is wrapped in double quotes by hand because Start-Process joins an
+        # -ArgumentList ARRAY with single spaces and quotes nothing: a path with a space in
+        # it (a checkout under "D:\Some Folder\...", as the self-hosted CI runner's work
+        # folder is) reached node as two arguments, and node answered "Could not find
+        # '<first half>, <second half>'". Quoted, node's own argument parsing reads it back
+        # as ONE argument. Plain wrapping is a complete quoting here: this is always a FILE
+        # path, which never ends in a backslash, and a Windows path cannot hold a double
+        # quote.
+        $quotedPath = '"{0}"' -f $Path
         $p = Start-Process -FilePath 'node' `
-            -ArgumentList @('--test', '--test-reporter=tap', $Path) `
+            -ArgumentList @('--test', '--test-reporter=tap', $quotedPath) `
             -WorkingDirectory $Root -NoNewWindow -PassThru `
             -RedirectStandardOutput $outFile -RedirectStandardError $errFile
 
@@ -302,5 +312,49 @@ Describe "tests/js -- the wrapper's own prerequisite and tracking guards" {
             Test-Path -LiteralPath (Join-Path $script:ctx.Dir (Join-Path 'helpers' $h)) |
                 Should -BeTrue -Because "tests/js/helpers/$h is required by the test files"
         }
+    }
+
+    It 'runs a node test file whose path contains a space' -Skip:(-not $script:jsDiscovery.NodeOk) {
+        # Regression guard for the quoting in Invoke-LoaNodeTestFile. Start-Process joins an
+        # -ArgumentList array with single spaces and quotes nothing, so before the path was
+        # wrapped in double quotes any checkout under a folder with a space in its name (the
+        # self-hosted CI runner's work folder is one) handed node the two halves of the path
+        # as two files, and every file in tests/js failed with "Could not find".
+        #
+        # Gated on NodeOk, not only HasNode: `node --test` is the Node 18+ runner, so on an
+        # older node this would fail for a reason that has nothing to do with quoting (the
+        # Node suite's own CanRun gate makes the same cut). It needs no docx, so unlike that
+        # suite it also runs on a fresh clone.
+        #
+        # The folder is the TestDrive's, with a space in its NAME, and it is the working
+        # directory too -- the runner's situation exactly. The probe file asserts on its OWN
+        # path, so the fixture cannot quietly lose its space and turn this into a test of
+        # nothing; the Should -Match below checks the same thing from this side.
+        $spaceDir = Join-Path $TestDrive 'folder with a space'
+        New-Item -ItemType Directory -Path $spaceDir -Force | Out-Null
+        $spaceDir | Should -Match ' ' -Because 'the fixture folder must contain a space or this tests nothing'
+
+        $probeName = 'node was handed the whole path of a file in a folder whose name has a space'
+        $spaceFile = Join-Path $spaceDir 'spaced-path.test.js'
+        $probeLines = @(
+            "'use strict';"
+            "const test = require('node:test');"
+            "const assert = require('node:assert');"
+            "test('$probeName', () => {"
+            "  assert.ok(__filename.includes(' '), 'expected a path with a space, got: ' + __filename);"
+            "});"
+        )
+        Set-Content -LiteralPath $spaceFile -Value $probeLines -Encoding ascii
+
+        $r = Invoke-LoaNodeTestFile -Path $spaceFile -Root $spaceDir -TimeoutMs $script:ctx.TimeoutMs
+        $r.TimedOut | Should -BeFalse -Because 'a one-test probe must finish well inside the timeout'
+        $r.ExitCode | Should -Be 0 -Because "node must find and run the file at a path with a space. TAP output:`n$($r.Output)"
+        $r.Fail | Should -Be 0 -Because "the probe must pass. TAP output:`n$($r.Output)"
+        $r.Pass | Should -Be 1 -Because "exactly the one probe test must have run. TAP output:`n$($r.Output)"
+        # The pass count alone cannot show that the probe's own test ran: node's TAP reporter
+        # reports a file that registers no test at all as ONE passing test named after the
+        # FILE (measured), which would satisfy every assertion above. The probe's test name is
+        # what proves its assertion on the path actually executed.
+        $r.Output | Should -Match ('(?m)^\s*ok \d+ - ' + [regex]::Escape($probeName)) -Because "the probe's own test must appear as passed. TAP output:`n$($r.Output)"
     }
 }
