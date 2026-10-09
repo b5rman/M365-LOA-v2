@@ -11,7 +11,12 @@ on:
 
 jobs:
   test:
-    runs-on: windows-latest
+    # GitHub-hosted jobs are refused for this private repository since 2026-10-05 (failed
+    # account payments / spending limit), so the suite runs on the repository owner's own
+    # Windows machine, installed as a Windows service under its own service account. The
+    # repository is private, so only collaborators can trigger a run. The machine needs
+    # PowerShell 7 (pwsh) and git on its system PATH.
+    runs-on: [self-hosted, Windows, X64]
     steps:
       # Full history: tests/RemediationEngine.Tests.ps1's byte-identity gates read the immutable
       # base commit 3d8c8a6 through `git show`, which a shallow clone does not carry (their
@@ -24,7 +29,7 @@ jobs:
       # Required by the emitted-JavaScript syntax guard in tests/HeatmapHtml.Tests.ps1
       # and tests/RemediationPlanHtml.Tests.ps1 (node --check on every inline <script>
       # block). Those Describe blocks self-skip when node isn't on PATH, so without
-      # this step the guard's coverage would silently depend on windows-latest
+      # this step the guard's coverage would silently depend on the runner
       # happening to ship node rather than running unconditionally on every build.
       - name: Set up Node.js
         uses: actions/setup-node@v4

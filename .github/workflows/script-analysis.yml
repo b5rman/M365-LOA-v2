@@ -10,7 +10,13 @@ permissions:
 
 jobs:
   analyze:
-    runs-on: windows-latest
+    # GitHub-hosted jobs are refused for this private repository since 2026-10-05 (failed
+    # account payments / spending limit), so the gate runs on the repository owner's own
+    # Windows machine, installed as a Windows service under its own service account. The
+    # repository is private, so only collaborators can trigger a run. The machine needs
+    # PowerShell 7 (pwsh) and git on its system PATH, and no junction or symbolic link may
+    # sit anywhere in the runner folder's path (the analyzer refuses reparse points).
+    runs-on: [self-hosted, Windows, X64]
     steps:
       - uses: actions/checkout@v4
         with:
