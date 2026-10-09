@@ -77,10 +77,12 @@ BeforeAll {
     )
     $script:swRemoval = @('GUEST_REVIEW', 'DORMANT', 'NO_ACTIVITY')
     function script:Get-ExpectedUnknownSkuResolver {
-        # Which unknown-licence test the CURRENT tree carries, read from its own Helpers exports
-        # (2026-10-08): the worker feeds HasUnknownSku from Test-SkuUnderstood where the tree
-        # exports it and from Test-SkuKnown (the rule before it) where it does not, so the value
-        # a run must record is a fact of the tree -- right before and after Test-SkuUnderstood lands.
+        # Which unknown-licence helper the CURRENT tree carries, read from its own Helpers exports
+        # (2026-10-08, extended 2026-10-09): the worker feeds HasUnknownSku from Get-LoaUnknownSkus
+        # where the tree exports it ('tree': understood by the catalogue AND not recognised free),
+        # else from Test-SkuUnderstood ('understood'), else from Test-SkuKnown ('known', the rule
+        # before those), so the value a run must record is a fact of the tree -- right before and
+        # after each helper lands.
         # Parsed, never imported: Import-Module -Force would reset Helpers' module-scope catalogue
         # (Initialize-SkuData) for every test that runs after it in this container.
         $parseTokens = $null
@@ -93,7 +95,8 @@ BeforeAll {
         foreach ($call in $exportCalls) {
             foreach ($literal in $call.FindAll({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true)) { [void]$exports.Add([string]$literal.Value) }
         }
-        if ($exports.Contains('Test-SkuUnderstood')) { return 'tree' }
+        if ($exports.Contains('Get-LoaUnknownSkus')) { return 'tree' }
+        if ($exports.Contains('Test-SkuUnderstood')) { return 'understood' }
         if ($exports.Contains('Test-SkuKnown')) { return 'known' }
         return 'none'
     }
@@ -449,9 +452,9 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
         $script:grid.Shapes.Count | Should -Be 225
-        $script:grid.Stacks.Count | Should -Be 176
+        $script:grid.Stacks.Count | Should -Be 177
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 158400
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 159300
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -693,7 +696,7 @@ Describe 'SeatSweep.Grid.psd1 -- every stack names licences the catalogue knows 
     It 'the 2026-10-09 stacks are in the grid by name; the unpriced licences they add stay named and unpriced, the controls beside them stay priced' {
         $keys = @($script:skGrid.Stacks | ForEach-Object { @($_) -join '+' })
         foreach ($k in @('WIN10_VDA_E3+TEAMS_COMMERCIAL_TRIAL', 'OFFICESUBSCRIPTION+TEAMS_COMMERCIAL_TRIAL', 'SMB_APPS', 'MS_TEAMS_IW',
-                         'EXCHANGEDESKLESS+DYN365_BUSCENTRAL_TEAM_MEMBER')) {
+                         'EXCHANGEDESKLESS+DYN365_BUSCENTRAL_TEAM_MEMBER', 'SPE_E3+EMS+TEAMS_COMMERCIAL_TRIAL')) {
             $keys | Should -Contain $k
         }
         $sd = Initialize-SkuData -ScriptRoot $script:repoRoot -WarningAction SilentlyContinue
@@ -712,9 +715,10 @@ Describe 'SeatSweep.Grid.psd1 -- every stack names licences the catalogue knows 
             $sd.PlanCapabilityAliases.ContainsKey($sku) | Should -BeFalse -Because "$sku must stay without a capability alias"
             $script:skAllowedUnknown | Should -Not -Contain $sku
         }
-        # The priced controls: a guest holding one beside the trial is the census class a rule that
-        # reads the trial as free would move, and the Kiosk mailbox is the licence the catalogue
-        # knows beside one it does not.
+        # The priced controls: a guest holding one beside the trial is the census class the owner's
+        # ruling of 2026-10-09 (an unpriced trial counts as free) moves, Tier 2 to Tier 1 at the
+        # priced licence's cost, and the Kiosk mailbox is the licence the catalogue knows beside one
+        # it does not.
         foreach ($sku in @('WIN10_VDA_E3', 'OFFICESUBSCRIPTION', 'EXCHANGEDESKLESS')) {
             $sd.FriendlyNames.ContainsKey($sku) | Should -BeTrue -Because "$sku is named"
             $sd.MonthlyPrices.ContainsKey($sku) | Should -BeTrue -Because "$sku is the priced control of its stack"
@@ -722,6 +726,13 @@ Describe 'SeatSweep.Grid.psd1 -- every stack names licences the catalogue knows 
             $script:skAllowedUnknown | Should -Not -Contain $sku
         }
         $sd.MonthlyPrices.ContainsKey('TEAMS_COMMERCIAL_TRIAL') | Should -BeFalse -Because 'the trial beside the priced licence must stay unpriced'
+        # The 2026-10-09 ruling stack (070's duplicate beside the trial): the pair is a real duplicate, and
+        # the trial must stay a licence the catalogue holds no data for that is nevertheless recognised
+        # free -- the one state in which the unknown-licence flag must NOT be set.
+        $sd.SuiteIncludes['SPE_E3'] | Should -Contain 'AAD_PREMIUM' -Because 'non-vacuity: Microsoft 365 E3 carries the plans of Enterprise Mobility + Security, so the pair is a duplicate'
+        $sd.MonthlyPrices.ContainsKey('EMS') | Should -BeTrue
+        Test-SkuUnderstood -Sku 'TEAMS_COMMERCIAL_TRIAL' -SkuData $sd | Should -BeFalse -Because 'the trial must stay a licence the catalogue holds no data for'
+        Test-SkuRecognisedFree -Sku 'TEAMS_COMMERCIAL_TRIAL' -SkuData $sd | Should -BeTrue -Because 'and recognised free, which is what keeps it off the unknown list'
     }
 }
 
@@ -1056,7 +1067,8 @@ Describe 'Invoke-SeatSweep.ps1 -- a switched-off plan is resolved by the swept t
         $script:dpRun.grid.effectiveSetResolver | Should -Be 'tree'
         # And the unknown-licence flag from the tree's own test (2026-10-08).
         $script:dpRun.grid.unknownSkuResolver | Should -Be $script:dpExpectedUnknownResolver
-        $script:dpExpectedUnknownResolver | Should -BeIn @('tree', 'known') -Because 'the current tree must carry one of the two tests, or the worker would feed no seat the flag'
+        $script:dpExpectedUnknownResolver | Should -BeIn @('tree', 'understood', 'known') -Because 'the current tree must carry one of the unknown-licence helpers, or the worker would feed no seat the flag'
+        $script:dpExpectedUnknownResolver | Should -Be 'tree' -Because 'the current tree exports Get-LoaUnknownSkus, the helper Build-UserContext itself calls'
     }
     It 'resolves Business Premium''s archive plan to the archive token through the tree''s explicit entry' {
         (Get-DpSeat $script:dpRun 'nonGuestActiveDisBpArchive' 'SPB').disabledPlans | Should -BeExactly 'EXCHANGE_ARCHIVE;EXCHANGE_S_ARCHIVE_ADDON'
@@ -1271,7 +1283,10 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker sets HasUnknownSku from the swept t
     # Build-UserContext sets UnknownSkus / HasUnknownSku from the held SKUs. The worker left it at the
     # class default, so no seat reached the arms that read it. The test is the swept tree's own:
     # Test-SkuUnderstood where it exports it, Test-SkuKnown where it does not, nothing (the class
-    # default) where it has neither -- recorded as grid.unknownSkuResolver.
+    # default) where it has neither -- recorded as grid.unknownSkuResolver. Since the owner's
+    # ruling of 2026-10-09 (an unpriced trial counts as free) the newest helper is Get-LoaUnknownSkus
+    # ('tree': not understood AND not recognised free), then Test-SkuUnderstood ('understood'), then
+    # Test-SkuKnown ('known'), then nothing ('none').
     #
     # What reads the flag is 070, which puts a duplicate beside an unknown licence forward as
     # DUPLICATE_REVIEW (and the 'Has Unknown SKU' column): that is the observable proof the worker
@@ -1279,11 +1294,13 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker sets HasUnknownSku from the swept t
     # fix): it holds a licence with no price above zero that is not recognised free
     # (Test-SkuRecognisedFree) to be paid, so its cards are the same on every tree, flag or no flag.
     #
-    # Three trees, all copies of the current modules: 'none' with both tests unexported from Helpers
-    # (it still exports Test-SkuRecognisedFree and Get-UnpricedLicenseClause, which 010 calls, and
-    # calls Test-SkuKnown inside the module), 'known' with only Test-SkuUnderstood unexported (a plain
-    # copy before that helper exists), and the current tree. The grid copy adds two stacks holding the
-    # deliberate unknown suite, which is unnamed AND unpriced, so BOTH tests call it unknown.
+    # Four trees, all copies of the current modules: 'none' with the three helpers unexported from
+    # Helpers (it still exports Test-SkuRecognisedFree and Get-UnpricedLicenseClause, which 010 calls,
+    # and calls Test-SkuKnown inside the module), 'known' with Get-LoaUnknownSkus and Test-SkuUnderstood
+    # unexported (a plain copy before those helpers exist), 'understood' with only Get-LoaUnknownSkus
+    # unexported (the tree as it stood before the ruling), and the current tree. The grid copy adds two
+    # stacks holding the deliberate unknown suite, which is unnamed AND unpriced, so every test calls it
+    # unknown.
     BeforeAll {
         $script:uskSweep = Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1'
         $script:uskExpectedResolver = Get-ExpectedUnknownSkuResolver
@@ -1306,8 +1323,9 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker sets HasUnknownSku from the swept t
             [System.IO.File]::WriteAllText($helpersPath, $text, [System.Text.UTF8Encoding]::new($false))
             return $root
         }
-        $script:uskNone = New-UskTree -Name 'unknown-sku-none' -DropExports @('Test-SkuKnown', 'Test-SkuUnderstood') -Require @('Test-SkuKnown')
-        $script:uskKnown = New-UskTree -Name 'unknown-sku-known' -DropExports @('Test-SkuUnderstood')
+        $script:uskNone = New-UskTree -Name 'unknown-sku-none' -DropExports @('Test-SkuKnown', 'Test-SkuUnderstood', 'Get-LoaUnknownSkus') -Require @('Test-SkuKnown', 'Get-LoaUnknownSkus')
+        $script:uskKnown = New-UskTree -Name 'unknown-sku-known' -DropExports @('Test-SkuUnderstood', 'Get-LoaUnknownSkus') -Require @('Get-LoaUnknownSkus')
+        $script:uskUnderstood = New-UskTree -Name 'unknown-sku-understood' -DropExports @('Get-LoaUnknownSkus') -Require @('Get-LoaUnknownSkus')
 
         $gridText = [System.IO.File]::ReadAllText((Join-Path $script:toolsDir 'SeatSweep.Grid.psd1'))
         $anchor = '    Stacks = @('
@@ -1319,7 +1337,7 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker sets HasUnknownSku from the swept t
         # The copy's two stacks and three of the grid's unpriced-licence ones: a named but unpriced
         # licence, its duplicate beside the suite, and the trial-named licence 010 reads as free. The
         # sweep's own verdict is not asserted: the trees differ in Helpers by construction.
-        $script:uskStacks = @('ZZ_TOTALLY_UNKNOWN_SUITE', 'SPE_E3+EMS+ZZ_TOTALLY_UNKNOWN_SUITE', 'DYN365_BUSCENTRAL_TEAM_MEMBER', 'SPE_E3+EMS+DYN365_BUSCENTRAL_TEAM_MEMBER', 'TEAMS_COMMERCIAL_TRIAL')
+        $script:uskStacks = @('ZZ_TOTALLY_UNKNOWN_SUITE', 'SPE_E3+EMS+ZZ_TOTALLY_UNKNOWN_SUITE', 'DYN365_BUSCENTRAL_TEAM_MEMBER', 'SPE_E3+EMS+DYN365_BUSCENTRAL_TEAM_MEMBER', 'TEAMS_COMMERCIAL_TRIAL', 'SPE_E3+EMS+TEAMS_COMMERCIAL_TRIAL')
         $script:uskOut = Join-Path $TestDrive 'unknown-sku-none-vs-current'
         $null = & $script:uskSweep -BaselinePath $script:uskNone -CandidatePath $script:repoRoot -GridPath $script:uskGrid -Families 'Enterprise' -PstnData $false `
             -Shapes @('disabledPlain', 'disabledShared', 'nonGuestActive') -Stacks $script:uskStacks -OutputDirectory $script:uskOut -BaselineLabel 'none' -CandidateLabel 'current' 6>&1
@@ -1329,19 +1347,25 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker sets HasUnknownSku from the swept t
         $null = & $script:uskSweep -BaselinePath $script:uskNone -CandidatePath $script:uskKnown -GridPath $script:uskGrid -Families 'Enterprise' -PstnData $false `
             -Shapes @('disabledPlain', 'disabledShared', 'nonGuestActive') -Stacks $script:uskStacks -OutputDirectory $script:uskKnownOut -BaselineLabel 'none' -CandidateLabel 'known' 6>&1
         $script:uskKnownRun = Get-Content (Join-Path $script:uskKnownOut 'run-candidate.json') -Raw | ConvertFrom-Json
+        $script:uskUnderstoodOut = Join-Path $TestDrive 'unknown-sku-understood'
+        $null = & $script:uskSweep -BaselinePath $script:uskNone -CandidatePath $script:uskUnderstood -GridPath $script:uskGrid -Families 'Enterprise' -PstnData $false `
+            -Shapes @('disabledPlain', 'disabledShared', 'nonGuestActive') -Stacks $script:uskStacks -OutputDirectory $script:uskUnderstoodOut -BaselineLabel 'none' -CandidateLabel 'understood' 6>&1
+        $script:uskUndRun = Get-Content (Join-Path $script:uskUnderstoodOut 'run-candidate.json') -Raw | ConvertFrom-Json
         function script:Get-UskSeat { param($Run, [string]$Shape, [string]$Stack) @($Run.seats | Where-Object { $_.seat -eq "Enterprise/pstn=False/$Shape/$Stack" })[0] }
     }
-    It 'records which test fed the flag: none, known, and whichever the current tree carries' {
+    It 'records which helper fed the flag: none, known, understood, and whichever the current tree carries' {
         $script:uskBase.grid.unknownSkuResolver | Should -Be 'none'
         $script:uskKnownRun.grid.unknownSkuResolver | Should -Be 'known'
+        $script:uskUndRun.grid.unknownSkuResolver | Should -Be 'understood'
         $script:uskCand.grid.unknownSkuResolver | Should -Be $script:uskExpectedResolver
+        $script:uskExpectedResolver | Should -Be 'tree' -Because 'the current tree exports Get-LoaUnknownSkus, which the worker must prefer over Test-SkuUnderstood'
     }
     It '010 does not read the flag: on every tree the unknown suite gets the paid cards, the shared mailbox one at Savings 0 and the plain one with the same text' {
         # 010 holds a licence with no price above zero that is not recognised free to be paid, so the
         # worker's flag changes nothing here. A thrown Evaluate is swallowed by the engine and would
         # silently drop the card (a tree whose surgery hid a helper 010 calls would read as a pass
         # of nothing), so each run must show no scenario error AND the card itself.
-        $runs = [ordered]@{ none = $script:uskBase; known = $script:uskKnownRun; current = $script:uskCand }
+        $runs = [ordered]@{ none = $script:uskBase; known = $script:uskKnownRun; understood = $script:uskUndRun; current = $script:uskCand }
         $plainHash = @{}
         $trialHash = @{}
         foreach ($name in $runs.Keys) {
@@ -1364,8 +1388,10 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker sets HasUnknownSku from the swept t
             $trialHash[$name] = @($trial.recs)[0].textHash
         }
         $plainHash['known'] | Should -BeExactly $plainHash['none'] -Because 'the flag is the only difference between these trees, and 010 does not read it'
+        $plainHash['understood'] | Should -BeExactly $plainHash['none']
         $plainHash['current'] | Should -BeExactly $plainHash['none']
         $trialHash['known'] | Should -BeExactly $trialHash['none']
+        $trialHash['understood'] | Should -BeExactly $trialHash['none']
         $trialHash['current'] | Should -BeExactly $trialHash['none']
         $plainHash['none'] | Should -Not -Be $trialHash['none'] -Because 'CONTROL: the paid card is not the free-licence card 010 still gives a trial-named licence'
     }
@@ -1376,7 +1402,7 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker sets HasUnknownSku from the swept t
         $control[0].tag | Should -BeExactly 'DUPLICATE' -Because 'CONTROL: with the flag at its class default the same pair is a plain duplicate'
         $control[0].confidence | Should -Be 'High'
         $control[0].flaggedSkus | Should -BeExactly 'EMS' -Because 'Microsoft 365 E3 carries Enterprise Mobility + Security: this is a real duplicate pair'
-        foreach ($run in @($script:uskKnownRun, $script:uskCand)) {
+        foreach ($run in @($script:uskKnownRun, $script:uskUndRun, $script:uskCand)) {
             $fed = @((Get-UskSeat $run 'nonGuestActive' $stack).recs | Where-Object { $_.tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })
             $fed.Count | Should -Be 1
             $fed[0].tag | Should -BeExactly 'DUPLICATE_REVIEW' -Because "the worker set the flag on the $($run.label) tree"
@@ -1384,22 +1410,49 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker sets HasUnknownSku from the swept t
             [decimal]$fed[0].savings | Should -Be ([decimal]$control[0].savings)
         }
     }
-    It 'reads a named but unpriced licence as unknown only through Test-SkuUnderstood: the known tree keeps the plain duplicate' {
+    It 'reads a named but unpriced licence as unknown only through the helpers that read data: the known tree keeps the plain duplicate' {
         # Test-SkuKnown (named OR priced) calls the Team Members licence known; Test-SkuUnderstood (a
-        # price, suite or capability row) does not. So the same seat is DUPLICATE on the known tree and
-        # DUPLICATE_REVIEW on a tree that exports Test-SkuUnderstood -- which also kills a worker that
-        # prefers Test-SkuKnown when both exist.
+        # price, suite or capability row) and Get-LoaUnknownSkus (which wraps it) do not. So the same
+        # seat is DUPLICATE on the known tree and DUPLICATE_REVIEW on a tree that exports either --
+        # which also kills a worker that prefers Test-SkuKnown when it has the others.
         $stack = 'SPE_E3+EMS+DYN365_BUSCENTRAL_TEAM_MEMBER'
         $dupOf = { param($Run) @((Get-UskSeat $Run 'nonGuestActive' $stack).recs | Where-Object { $_.tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }) }
         $viaNone = @(& $dupOf $script:uskBase)
         $viaKnown = @(& $dupOf $script:uskKnownRun)
+        $viaUnderstood = @(& $dupOf $script:uskUndRun)
         $viaCurrent = @(& $dupOf $script:uskCand)
-        foreach ($set in @($viaNone, $viaKnown, $viaCurrent)) { $set.Count | Should -Be 1 }
+        foreach ($set in @($viaNone, $viaKnown, $viaUnderstood, $viaCurrent)) { $set.Count | Should -Be 1 }
         $viaNone[0].tag | Should -BeExactly 'DUPLICATE'
         $viaKnown[0].tag | Should -BeExactly 'DUPLICATE' -Because 'named, so known'
+        $viaUnderstood[0].tag | Should -BeExactly 'DUPLICATE_REVIEW' -Because 'a named-only paid licence is not understood'
         $expectTag = 'DUPLICATE'
-        if ($script:uskExpectedResolver -eq 'tree') { $expectTag = 'DUPLICATE_REVIEW' }
+        if ($script:uskExpectedResolver -in @('tree', 'understood')) { $expectTag = 'DUPLICATE_REVIEW' }
         $viaCurrent[0].tag | Should -BeExactly $expectTag -Because "the current tree's resolver is $($script:uskExpectedResolver)"
+    }
+    It 'a TRIAL is not an unknown licence: beside the duplicate pair it stays a plain DUPLICATE at High on the current tree, while a tree that feeds Test-SkuUnderstood alone hedges it' {
+        # Owner ruling 2026-10-09: an unpriced trial counts as free. TEAMS_COMMERCIAL_TRIAL is not in
+        # UnknownSkus on the current tree (Get-LoaUnknownSkus), so it does not set the flag that makes
+        # 070 hedge; DYN365_BUSCENTRAL_TEAM_MEMBER, a paid licence the catalogue holds no data for, does
+        # (the previous It). The 'understood' tree is the tree as it stood before the ruling: it reads
+        # the trial as unknown and hedges -- which is what kills a worker that prefers Test-SkuUnderstood
+        # when Get-LoaUnknownSkus exists. The 'known' and 'none' trees keep the plain duplicate (the
+        # trial is named, so known).
+        $trialStack = 'SPE_E3+EMS+TEAMS_COMMERCIAL_TRIAL'
+        $dupOf = { param($Run, $Stack) @((Get-UskSeat $Run 'nonGuestActive' $Stack).recs | Where-Object { $_.tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }) }
+        $control = @(& $dupOf $script:uskBase 'SPE_E3+EMS+ZZ_TOTALLY_UNKNOWN_SUITE')
+        $control.Count | Should -Be 1 -Because 'non-vacuity: the same pair beside the unnamed suite on the none tree is the plain duplicate to compare money with'
+        foreach ($case in @(@{ Run = $script:uskBase; Label = 'none'; Tag = 'DUPLICATE' }, @{ Run = $script:uskKnownRun; Label = 'known'; Tag = 'DUPLICATE' },
+                            @{ Run = $script:uskUndRun; Label = 'understood'; Tag = 'DUPLICATE_REVIEW' }, @{ Run = $script:uskCand; Label = 'current'; Tag = 'DUPLICATE' })) {
+            $dup = @(& $dupOf $case.Run $trialStack)
+            $dup.Count | Should -Be 1 -Because "the $($case.Label) tree"
+            $dup[0].tag | Should -BeExactly $case.Tag -Because "the $($case.Label) tree"
+            $dup[0].flaggedSkus | Should -BeExactly 'EMS'
+            [decimal]$dup[0].savings | Should -Be ([decimal]$control[0].savings) -Because "the hedge moves no money ($($case.Label) tree)"
+        }
+        (@(& $dupOf $script:uskCand $trialStack))[0].confidence | Should -Be 'High' -Because 'unhedged'
+        (@(& $dupOf $script:uskUndRun $trialStack))[0].confidence | Should -Be 'Review'
+        # CONTROL on the current tree: the paid Team Members licence beside the same pair does hedge it
+        (@(& $dupOf $script:uskCand 'SPE_E3+EMS+DYN365_BUSCENTRAL_TEAM_MEMBER'))[0].tag | Should -BeExactly 'DUPLICATE_REVIEW'
     }
     It 'gives the grid''s own unpriced-licence stack a real duplicate pair for 070 to put forward' {
         # Microsoft 365 E3 + Enterprise Mobility + Security + the Team Members licence: whatever the

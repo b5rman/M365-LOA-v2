@@ -9167,7 +9167,14 @@ Describe 'Get-PaidSkuStack (Tier-1 stamping convention) -- what a whole-stack re
             param([string[]]$Free)
             $set = New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase)
             foreach ($s in $Free) { [void]$set.Add($s) }
-            @{ SkuData = @{ FreeSkuSet = $set } }
+            # A FreeSkuSet only means something beside the price list it was built from (it IS the
+            # 0.00 rows of that list), and Get-PaidSkuStack reads "free" through
+            # Test-SkuRecognisedFree, whose load gate recognises nothing as free without a price
+            # list. So the fixture carries the rows: every free SKU at 0.00, plus one positive row.
+            # (The one fixture changed for the owner's ruling of 2026-10-09; no assertion changed.)
+            $prices = @{ SPE_E3 = [decimal]39.67 }
+            foreach ($s in $Free) { $prices[$s] = [decimal]0 }
+            @{ SkuData = @{ FreeSkuSet = $set; MonthlyPrices = $prices } }
         }
         function script:New-StackCtx {
             # PSCustomObject on purpose: this file does not import Classes.psm1 and the helper
@@ -9279,20 +9286,34 @@ Describe 'Get-PaidSkuStack (Tier-1 stamping convention) -- what a whole-stack re
         $stack | Should -Be @('SPE_E3')
     }
 
-    It 'A trial-named UNPRICED SKU STAYS in the paid stack: the claim keeps every licence without an explicit 0.00 row' {
-        # Test-SkuRecognisedFree frees these two (010's card, 125's free path and the summary use it);
-        # the FlaggedSkus claim deliberately does not. 125's mailbox census reads this stack and its
-        # rule is "an Unknown mailbox grant KEEPS the replacement leg": a trial-named licence dropped
-        # from it moved a guest from Tier 2 (139.44) to Tier 1 (181.44) -- pinned in Scenarios.Tests.
+    It 'An unpriced TRIAL is DROPPED from the paid stack (owner ruling 2026-10-09): by part number and by the words of its product name' {
+        # "In LOA reporting and partner incentive claims, an unpriced trial must be counted as $0 /
+        # free, and it cannot be used to justify paid license claims." The claim and the stamp read
+        # the same predicate as 010's card, 125's free path and the summary. This INVERTS round 1's
+        # pin, which kept the trial in the claim so 125's mailbox census would see it.
         $real = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue
         foreach ($s in @('TEAMS_COMMERCIAL_TRIAL', 'MS_TEAMS_IW')) {
             $real.FriendlyNames.ContainsKey($s) | Should -BeTrue -Because "non-vacuity: $s must be a named part number"
             $real.MonthlyPrices.ContainsKey($s) | Should -BeFalse -Because "non-vacuity: $s must have no price row"
-            Test-SkuRecognisedFree -Sku $s -SkuData $real | Should -BeTrue -Because "non-vacuity: the predicate frees $s, so keeping it here is a choice"
+            Test-SkuRecognisedFree -Sku $s -SkuData $real | Should -BeTrue -Because "non-vacuity: the predicate frees $s"
         }
+        'MS_TEAMS_IW' | Should -Not -Match '(?i)_TRIAL|vTRIAL|_VIRAL$|_FREE$' -Because 'non-vacuity: only the product name ("Microsoft Teams Trial") frees MS_TEAMS_IW'
         $stack = Get-PaidSkuStack -Ctx (New-StackCtx -SkuList @('SPE_E3', 'TEAMS_COMMERCIAL_TRIAL', 'MS_TEAMS_IW')) `
                                   -Tenant @{ SkuData = $real }
-        $stack | Should -Be @('SPE_E3', 'TEAMS_COMMERCIAL_TRIAL', 'MS_TEAMS_IW')
+        $stack | Should -Be @('SPE_E3')
+    }
+
+    It 'A PRICED licence is never dropped for a trial-looking name, and the load gate keeps everything when the price list is unread' {
+        $priced = @{ SkuData = @{
+            FreeSkuSet = (New-StackTenant -Free @('PAID_TRIAL_SKU')).SkuData.FreeSkuSet
+            MonthlyPrices = @{ PAID_TRIAL_SKU = [decimal]5.00 }
+            FriendlyNames = @{ PAID_TRIAL_SKU = 'Contoso Suite Trial' } } }
+        # ASSIGN, then compare: piping the helper's leading-comma array nests it (the PR #165 contract).
+        $pricedStack = Get-PaidSkuStack -Ctx (New-StackCtx -SkuList @('PAID_TRIAL_SKU')) -Tenant $priced
+        $pricedStack | Should -Be @('PAID_TRIAL_SKU')
+        $set = (New-StackTenant -Free @('FLOW_FREE')).SkuData.FreeSkuSet
+        $unreadStack = Get-PaidSkuStack -Ctx (New-StackCtx -SkuList @('SPE_E3', 'FLOW_FREE')) -Tenant @{ SkuData = @{ FreeSkuSet = $set } }
+        $unreadStack | Should -Be @('SPE_E3', 'FLOW_FREE') -Because 'a free set with no price list reads nothing as free'
     }
 
     It 'An explicit 0.00 row is dropped from the stack, on the real catalogue' {
@@ -9638,6 +9659,54 @@ Describe 'Format-LicenseNameList -- the one list join behind the unpriced-licenc
             $clause = Get-UnpricedLicenseClause -Skus $skus -NothingPriced $true
             $clause | Should -BeLike " No list price is on file for $(Format-LicenseNameList -Skus $skus), so no saving is counted for *"
         }
+    }
+}
+
+Describe 'Get-LoaUnknownSkus -- unknown means no data AND not free (owner ruling 2026-10-09)' {
+    BeforeAll {
+        $script:luReal = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue
+        function script:New-LuCatalogue {
+            param([hashtable]$Prices = @{ ANCHOR_PRICED = [decimal]1.00 }, [hashtable]$Names = @{}, [string[]]$Free = @())
+            $set = New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase)
+            foreach ($s in $Free) { [void]$set.Add($s) }
+            @{ FriendlyNames = $Names; MonthlyPrices = $Prices; SuiteIncludes = @{}; PlanCapabilities = @{}; PlanCapabilityAliases = @{}; FreeSkuSet = $set }
+        }
+    }
+
+    It 'a trial, a licence whose product name says Trial, an explicit 0.00 row and a priced licence are NOT unknown' {
+        foreach ($s in @('TEAMS_COMMERCIAL_TRIAL', 'MS_TEAMS_IW', 'TEAMS_EXPLORATORY', 'POWER_BI_PRO', 'SPE_E3')) {
+            $script:luReal.FriendlyNames.ContainsKey($s) | Should -BeTrue -Because "non-vacuity: $s is named"
+        }
+        # non-vacuity: the trial and the name-word licence ARE not understood -- only the free leg saves them
+        Test-SkuUnderstood -Sku 'TEAMS_COMMERCIAL_TRIAL' -SkuData $script:luReal | Should -BeFalse
+        Test-SkuUnderstood -Sku 'MS_TEAMS_IW' -SkuData $script:luReal | Should -BeFalse
+        $unknown = @(Get-LoaUnknownSkus -SkuList @('TEAMS_COMMERCIAL_TRIAL', 'MS_TEAMS_IW', 'TEAMS_EXPLORATORY', 'POWER_BI_PRO', 'SPE_E3') -SkuData $script:luReal)
+        $unknown.Count | Should -Be 0
+    }
+
+    It 'a named-but-unpriced PAID licence and an unnamed one ARE unknown, in held order' {
+        foreach ($s in @('DYN365_BUSCENTRAL_TEAM_MEMBER', 'Microsoft_365_E3')) {
+            $script:luReal.FriendlyNames.ContainsKey($s) | Should -BeTrue -Because "non-vacuity: $s is named"
+            $script:luReal.MonthlyPrices.ContainsKey($s) | Should -BeFalse
+        }
+        $unknown = @(Get-LoaUnknownSkus -SkuList @('SPE_E3', 'DYN365_BUSCENTRAL_TEAM_MEMBER', 'TEAMS_COMMERCIAL_TRIAL', 'ZZ_NOT_IN_THE_CATALOGUE_AT_ALL', 'Microsoft_365_E3') -SkuData $script:luReal)
+        $unknown | Should -Be @('DYN365_BUSCENTRAL_TEAM_MEMBER', 'ZZ_NOT_IN_THE_CATALOGUE_AT_ALL', 'Microsoft_365_E3')
+    }
+
+    It 'skips blank and null entries, and gives nothing for an empty or null list' {
+        @(Get-LoaUnknownSkus -SkuList @('', '   ', $null, 'DYN365_BUSCENTRAL_TEAM_MEMBER') -SkuData $script:luReal) | Should -Be @('DYN365_BUSCENTRAL_TEAM_MEMBER')
+        @(Get-LoaUnknownSkus -SkuList @() -SkuData $script:luReal).Count | Should -Be 0
+        @(Get-LoaUnknownSkus -SkuList $null -SkuData $script:luReal).Count | Should -Be 0
+    }
+
+    It 'reads one catalogue for both tests: the passed catalogue is not mixed with the module-scope one' {
+        # In the module catalogue the trial is free and POWER_BI_PRO is understood; in this thin one
+        # neither is, and a synthetic trial-named licence is free only by the thin catalogue's own name.
+        $thin = New-LuCatalogue -Names @{ SYN_TRIAL_BY_NAME = 'Contoso Trial Offer' }
+        Get-LoaUnknownSkus -SkuList @('POWER_BI_PRO', 'TEAMS_COMMERCIAL_TRIAL') | Should -BeNullOrEmpty -Because 'non-vacuity: the module-scope catalogue knows both'
+        @(Get-LoaUnknownSkus -SkuList @('POWER_BI_PRO', 'SYN_TRIAL_BY_NAME') -SkuData $thin) | Should -Be @('POWER_BI_PRO')
+        # a thin catalogue with no price list recognises nothing as free (the load gate), so the trial is unknown there
+        @(Get-LoaUnknownSkus -SkuList @('TEAMS_COMMERCIAL_TRIAL') -SkuData @{ MonthlyPrices = @{}; FriendlyNames = @{} }) | Should -Be @('TEAMS_COMMERCIAL_TRIAL')
     }
 }
 

@@ -23,8 +23,12 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 158,400 seats
-# (225 shapes x 176 stacks x 2 families x 2 PstnData states) -- 2026-10-09 (the classes the
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 159,300 seats
+# (225 shapes x 177 stacks x 2 families x 2 PstnData states) -- 2026-10-09 (the owner's ruling
+# that an unpriced trial counts as free) added one stack, no shape: Microsoft 365 E3 beside
+# Enterprise Mobility + Security and the Teams Commercial trial, 070's duplicate beside a trial,
+# which must stay a plain DUPLICATE at High because a trial is not an unknown licence;
+# 2026-10-09 (the classes the
 # review of the unpriced-licence fix found the grid could not see) added five stacks, no shape:
 # a priced licence beside the Teams Commercial trial, twice (Windows 10/11 Enterprise E3 and
 # Microsoft 365 Apps for enterprise: a guest holding one is the census class a rule that reads a
@@ -1044,13 +1048,24 @@
         @('TEAMS_COMMERCIAL_TRIAL'),
         @('SPE_E3', 'DYN365_BUSCENTRAL_TEAM_MEMBER'),
         @('SPE_E3', 'EMS', 'DYN365_BUSCENTRAL_TEAM_MEMBER'),
+        # 2026-10-09 (the owner's ruling that an unpriced trial counts as free). 070's duplicate
+        # beside the Teams Commercial trial: the trial is recognised free, so it is not an unknown
+        # licence and must not hedge the duplicate, which stays a plain DUPLICATE at High at the
+        # same money as Microsoft 365 E3 beside Enterprise Mobility + Security alone (the stack
+        # above does hedge it, the Team Members licence being a paid licence the catalogue holds
+        # no data for).
+        @('SPE_E3', 'EMS', 'TEAMS_COMMERCIAL_TRIAL'),
         # 2026-10-09. A priced licence beside the Teams Commercial trial (priced; the trial named,
         # unpriced and trial-named, so a reader of the name takes it for free): a licensed guest on a
         # small user mailbox holding one of the pair is the class whose figure moved when the paid
         # stack was read with the free-licence predicate (GUEST_REVIEW from Tier 2 to Tier 1 at the
-        # priced licence's cost), and the shipped grid held the trial only alone. The class must
-        # show NO money move. Windows 10/11 Enterprise E3 carries no mailbox; Microsoft 365 Apps for
-        # enterprise is priced and has a capability profile.
+        # priced licence's cost), and the shipped grid held the trial only alone. By the owner's
+        # ruling (2026-10-09: an unpriced trial counts as $0 / free and cannot justify a paid
+        # claim) that move IS the intended reading, so a sweep against master shows it on this
+        # class, and only on this class, as higher GUEST_REVIEW rows -- the same Tier-1 card master
+        # already gives a guest holding an explicit 0.00-row free licence. Windows 10/11 Enterprise
+        # E3 carries no mailbox; Microsoft 365 Apps for enterprise is priced and has a capability
+        # profile.
         @('WIN10_VDA_E3', 'TEAMS_COMMERCIAL_TRIAL'),
         @('OFFICESUBSCRIPTION', 'TEAMS_COMMERCIAL_TRIAL'),
         # Two licences whose Microsoft product name says free: Business Apps (free) and Microsoft

@@ -81822,7 +81822,7 @@ Describe 'A name is a label -- 010, 125 and 070 read a licence with no list pric
 
         # A seat with EXACTLY these licences (New-T1StampCtx appends two extras of its own),
         # priced and flagged the way Build-UserContext does it: AnnualCost from the price list,
-        # UnknownSkus from Test-SkuUnderstood -- never HasUnknownSku by hand.
+        # UnknownSkus from Get-LoaUnknownSkus -- never HasUnknownSku by hand.
         function script:New-NuCtx {
             param([string[]]$Skus, [switch]$Guest, [switch]$Shared, [switch]$Enabled)
             $ctx = New-T1StampCtx -Trigger $Skus
@@ -81832,7 +81832,7 @@ Describe 'A name is a label -- 010, 125 and 070 read a licence with no list pric
             $ctx.MonthlyCost = $monthly
             $ctx.AnnualCost = [math]::Round($monthly * 12, 2)
             $ctx = Set-CtxEffectiveFromRows -Ctx $ctx
-            $ctx.UnknownSkus = [string[]]@($Skus | Where-Object { -not (Test-SkuUnderstood -Sku $_ -SkuData $script:minimalSkuData) })
+            $ctx.UnknownSkus = [string[]]@(Get-LoaUnknownSkus -SkuList $Skus -SkuData $script:minimalSkuData)
             $ctx.HasUnknownSku = $ctx.UnknownSkus.Count -gt 0
             if (-not $Enabled) {
                 $ctx.IsAccountEnabled = $false
@@ -81936,7 +81936,8 @@ Describe 'A name is a label -- 010, 125 and 070 read a licence with no list pric
 
         It 'a disabled account holding only a TRIAL-named licence gets the FREE card, though the catalogue does not understand it' {
             $ctx = New-NuCtx -Skus @($script:nuTrial)
-            $ctx.HasUnknownSku | Should -BeTrue -Because 'non-vacuity: the trial licence is named only, so it IS an unknown SKU -- and HasUnknownSku no longer decides paid'
+            Test-SkuUnderstood -Sku $script:nuTrial -SkuData $script:minimalSkuData | Should -BeFalse -Because 'non-vacuity: the catalogue holds no data about the trial licence'
+            $ctx.HasUnknownSku | Should -BeFalse -Because 'a recognised-free trial is not an unknown licence (owner ruling 2026-10-09)'
             $rec = @(Invoke-Nu010 -Ctx $ctx | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' })
             $rec.Count | Should -Be 1
             $rec[0].Text | Should -BeLike '*free SKU only*'
@@ -82025,9 +82026,10 @@ Describe 'A name is a label -- 010, 125 and 070 read a licence with no list pric
             $rec[0].Savings | Should -Be 0
         }
 
-        It 'a shared mailbox holding only a TRIAL-named licence takes the free account card, though HasUnknownSku is true' {
+        It 'a shared mailbox holding only a TRIAL-named licence takes the free account card, though the catalogue does not understand it' {
             $ctx = New-NuCtx -Skus @($script:nuTrial) -Shared
-            $ctx.HasUnknownSku | Should -BeTrue -Because 'non-vacuity: the trial licence is named only, so it IS an unknown SKU'
+            Test-SkuUnderstood -Sku $script:nuTrial -SkuData $script:minimalSkuData | Should -BeFalse -Because 'non-vacuity: the catalogue holds no data about the trial licence'
+            $ctx.HasUnknownSku | Should -BeFalse -Because 'a recognised-free trial is not an unknown licence (owner ruling 2026-10-09)'
             $all = Invoke-Nu010 -Ctx $ctx
             @($all | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' }).Count | Should -Be 0
             $rec = @($all | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' })
@@ -82194,23 +82196,33 @@ Describe 'A name is a label -- 010, 125 and 070 read a licence with no list pric
             $rec[0].Savings | Should -Be 0
         }
 
-        It 'THE CLAIM KEEPS THE TRIAL LICENCE: a guest on a 1.5 GB user mailbox holding Windows VDA E3 + a trial licence stays Tier 2 at Review (the mailbox census sees the unpriced licence)' {
-            # Get-PaidSkuStack feeds 125's mailbox census, whose rule is "an Unknown mailbox grant KEEPS
-            # the replacement leg". Dropping the unpriced trial-named licence from that stack hid it
-            # from the rule and the card became a Tier-1 full removal at the whole AnnualCost.
-            $ctx = New-NuCtx -Skus @('WIN10_VDA_E3', $script:nuTrial) -Guest -Enabled
-            $ctx.MailboxType = 'UserMailbox'; $ctx.MailboxSizeMB = 1536; $ctx.MailboxLocation = 'Cloud'
-            $tenant = New-TestTenantContext
-            $claim = Get-PaidSkuStack -Ctx $ctx -Tenant $tenant
-            $claim | Should -Contain $script:nuTrial -Because 'non-vacuity: the claim keeps the trial licence'
-            Test-SkuRecognisedFree -Sku $script:nuTrial -SkuData $script:minimalSkuData | Should -BeTrue -Because 'non-vacuity: the predicate WOULD free it -- that is the trap'
-            $expected = [math]::Round(((Get-SkuMonthlyPrice 'WIN10_VDA_E3') - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2)
-            $expected | Should -BeLessThan $ctx.AnnualCost -Because 'non-vacuity: the Tier-1 figure would be the whole AnnualCost'
-            $rec = @(Invoke-Nu125 -Ctx $ctx -Tenant $tenant)
-            $rec.Count | Should -Be 1
-            $rec[0].Tier | Should -Be 2
-            $rec[0].Confidence | Should -Be 'Review'
-            $rec[0].Savings | Should -Be $expected
+        It 'THE CLAIM DROPS THE TRIAL (owner ruling 2026-10-09): a guest on a 1.5 GB user mailbox holding a priced licence + a trial books Tier 1 at the whole cost, as it does beside an explicit 0.00-row licence' {
+            # "An unpriced trial must be counted as $0 / free, and it cannot be used to justify paid
+            # license claims." Get-PaidSkuStack feeds 125's mailbox census, whose rule is "an Unknown
+            # mailbox grant KEEPS the replacement leg"; a recognised-free trial no longer reaches it,
+            # so the card is a Tier-1 full removal at the whole AnnualCost with the priced licence the
+            # only one stamped -- the card master already gives the same guest beside TEAMS_EXPLORATORY.
+            # (Round 1 pinned the reverse, Tier 2 at 139.44; the ruling inverts it.)
+            Test-SkuRecognisedFree -Sku $script:nuTrial -SkuData $script:minimalSkuData | Should -BeTrue -Because 'non-vacuity: the trial is recognised free'
+            $script:minimalSkuData.MonthlyPrices.ContainsKey($script:nuTrial) | Should -BeFalse -Because 'non-vacuity: the trial is unpriced'
+            foreach ($priced in @('WIN10_VDA_E3', 'OFFICESUBSCRIPTION')) {
+                $annual = [math]::Round((Get-SkuMonthlyPrice $priced) * 12, 2)
+                foreach ($free in @($script:nuTrial, $script:nuZero)) {
+                    $ctx = New-NuCtx -Skus @($priced, $free) -Guest -Enabled
+                    $ctx.MailboxType = 'UserMailbox'; $ctx.MailboxSizeMB = 1536; $ctx.MailboxLocation = 'Cloud'
+                    $ctx.AnnualCost | Should -Be $annual -Because 'non-vacuity: the free licence adds nothing to the cost'
+                    $tenant = New-TestTenantContext
+                    $claim = Get-PaidSkuStack -Ctx $ctx -Tenant $tenant
+                    $claim | Should -Not -Contain $free -Because "the claim drops $free"
+                    $claim | Should -Contain $priced
+                    $rec = @(Invoke-Nu125 -Ctx $ctx -Tenant $tenant)
+                    $rec.Count | Should -Be 1 -Because "$priced + $free"
+                    $rec[0].Tier | Should -Be 1 -Because "$priced + $free"
+                    $rec[0].Savings | Should -Be $annual -Because "$priced + $free"
+                    $rec[0].Text | Should -Match 'not supplied by the licenses held on it' -Because "$priced + $free"
+                    @([string[]]$rec[0].Metadata['FlaggedSkus']) | Should -Be @($priced) -Because "the stamp names the priced licence only ($priced + $free)"
+                }
+            }
         }
 
         It 'a guest holding only an explicit 0.00-row licence, or only a trial-named one, keeps the FREE path text' {
@@ -82246,7 +82258,7 @@ Describe 'A name is a label -- 010, 125 and 070 read a licence with no list pric
                 param([string[]]$Skus)
                 $ctx = New-BaseUserContext
                 $ctx.SkuList = [string[]]$Skus
-                $ctx.UnknownSkus = [string[]]@($Skus | Where-Object { -not (Test-SkuUnderstood -Sku $_ -SkuData $script:minimalSkuData) })
+                $ctx.UnknownSkus = [string[]]@(Get-LoaUnknownSkus -SkuList $Skus -SkuData $script:minimalSkuData)
                 $ctx.HasUnknownSku = $ctx.UnknownSkus.Count -gt 0
                 $recs = @(Invoke-Scenarios -Scenarios @($script:nu070) -Context $ctx -TenantContext (New-TestTenantContext) |
                     Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })
@@ -82266,6 +82278,19 @@ Describe 'A name is a label -- 010, 125 and 070 read a licence with no list pric
             $withDyn.Recs.Count | Should -Be 1
             $withDyn.Recs[0].Tag | Should -Be 'DUPLICATE_REVIEW'
             $withDyn.Recs[0].Savings | Should -Be $base.Recs[0].Savings
+        }
+
+        It 'a TRIAL beside the pair does not hedge it: a recognised-free licence is not unknown, so it stays DUPLICATE at High at the same saving' {
+            Test-SkuUnderstood -Sku $script:nuTrial -SkuData $script:minimalSkuData | Should -BeFalse -Because 'non-vacuity: the catalogue holds no data about the trial'
+            $base = Get-Nu070Rec @('SPE_E3', 'EMS')
+            $withTrial = Get-Nu070Rec @('SPE_E3', 'EMS', $script:nuTrial)
+            $withTrial.Ctx.HasUnknownSku | Should -BeFalse
+            $withTrial.Recs.Count | Should -Be 1
+            $withTrial.Recs[0].Tag | Should -Be 'DUPLICATE'
+            $withTrial.Recs[0].Confidence | Should -Be 'High'
+            $withTrial.Recs[0].Savings | Should -Be $base.Recs[0].Savings
+            # CONTROL: the paid Dynamics licence beside the same pair still hedges it
+            (Get-Nu070Rec @('SPE_E3', 'EMS', $script:nuDyn)).Recs[0].Tag | Should -Be 'DUPLICATE_REVIEW'
         }
 
         It 'a priced standalone the catalogue understands (Power BI Pro) does NOT widen the hedge: the pair stays DUPLICATE' {

@@ -988,17 +988,19 @@
         # unpriced-PAID when the price list gives it no price above zero and it is not recognised
         # free (Test-SkuRecognisedFree: an explicit 0.00 row, a trial / free sign-up part number,
         # or a product name that says Trial / Free / Viral) -- the repo's settled reading, an
-        # unpriced SKU is paid, not free. SummaryEngine's disabled-account split and 125's free
-        # path read it the same way; Get-PaidSkuStack, which builds the FlaggedSkus stamp below,
-        # deliberately does NOT (it keeps every licence without an explicit 0.00 row).
+        # unpriced SKU is paid, not free, bar an unpriced trial (owner ruling 2026-10-09: it counts
+        # as $0 / free and cannot justify a paid claim). SummaryEngine's disabled-account split,
+        # 125's free path and Get-PaidSkuStack, which builds the FlaggedSkus stamp below, read it
+        # the same way.
         # HasUnknownSku stood in for this and answers a different question: whether the catalogue
         # holds DATA about a licence (a price row, a suite row or a profile). Before this change it
         # was true only when the catalogue listed NOTHING about the licence, so a named but unpriced
         # one (a Dynamics 365 app, the 500-seat Microsoft 365 E3 spelling) read as free: the card
         # said "free SKU only, no financial waste". It is now true for a named-only licence too, but
-        # it no longer decides this test (an unknown trial-named licence is free). Savings, tier,
-        # confidence and the FlaggedSkus stamp of the paid cards are unchanged; an unpriced-only
-        # account still books 0.
+        # it no longer decides this test (a trial is free, and no longer unknown either). Savings,
+        # tier and confidence of the paid cards are unchanged; the FlaggedSkus stamp names the paid
+        # stack, so it now leaves out a recognised-free trial; an unpriced-only account still
+        # books 0.
         $unpricedPaid010 = @($ctx.SkuList | Where-Object {
             -not [string]::IsNullOrWhiteSpace($_) -and
             (Get-SkuMonthlyPrice $_) -le 0 -and
@@ -1145,8 +1147,8 @@
             $rec.Tier       = 1
             # Tier-1 stamping convention: whole AnnualCost, so the whole PAID stack. The
             # free-SKU twin in the else below books 0 and claims nothing, so it stays
-            # unstamped (a Savings-0 card is not a claim; Get-PaidSkuStack would still name a
-            # trial licence there, since it reads only explicit 0.00 rows as free).
+            # unstamped (a Savings-0 card is not a claim; Get-PaidSkuStack would return an empty
+            # stack there anyway, every licence being recognised free).
             if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
             $results.Add($rec)
         } else {

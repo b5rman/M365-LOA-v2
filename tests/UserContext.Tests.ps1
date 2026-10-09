@@ -133,6 +133,21 @@ Describe 'Build-UserContext -- UnknownSkus means the catalogue holds no DATA, no
         $ctx.HasUnknownSku | Should -BeTrue
     }
 
+    It 'a recognised-free trial is NOT unknown (owner ruling 2026-10-09), by part number and by product name; a paid named-only licence is' {
+        $cat = $script:minimalSkuData
+        foreach ($s in @('TEAMS_COMMERCIAL_TRIAL', 'MS_TEAMS_IW')) {
+            $cat.FriendlyNames.ContainsKey($s) | Should -BeTrue -Because "non-vacuity: $s is named"
+            $cat.MonthlyPrices.ContainsKey($s) | Should -BeFalse -Because "non-vacuity: $s has no price row"
+            Test-SkuUnderstood -Sku $s -SkuData $cat | Should -BeFalse -Because "non-vacuity: the catalogue holds no data about $s, so only the free leg keeps it off the list"
+        }
+        $ctx = Get-UnknownCtx -Licenses 'SPE_E3; TEAMS_COMMERCIAL_TRIAL; MS_TEAMS_IW; DYN365_BUSCENTRAL_TEAM_MEMBER'
+        @($ctx.UnknownSkus) | Should -Be @('DYN365_BUSCENTRAL_TEAM_MEMBER')
+        $ctx.HasUnknownSku | Should -BeTrue
+        $trialOnly = Get-UnknownCtx -Licenses 'SPE_E3; TEAMS_COMMERCIAL_TRIAL'
+        @($trialOnly.UnknownSkus).Count | Should -Be 0
+        $trialOnly.HasUnknownSku | Should -BeFalse
+    }
+
     It 'a stack whose every licence the catalogue holds data about has no unknown SKU' {
         $ctx = Get-UnknownCtx -Licenses 'SPE_E3; POWER_BI_PRO; FLOW_FREE'
         @($ctx.UnknownSkus).Count | Should -Be 0
