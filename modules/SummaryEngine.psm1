@@ -1491,18 +1491,29 @@ function Export-OptimizationSummaryText {
     # The paid / free-SKU-only split of the 'Disabled Account' primaries (2026-10-01). It
     # used to be hard-coded (free 0, paid = all), so a tenant whose disabled accounts all held
     # free SKUs only read "license cost is wasted" for every one of them. A row is
-    # free-SKU-only when EVERY licence it holds has an explicit 0.00 price row (FreeSkuSet). An
-    # unpriced licence counts as paid (the repo's settled reading, Get-PaidSkuStack), and an
-    # unreadable FreeSkuSet classifies nothing as free -- the previous all-paid reading.
+    # free-SKU-only when EVERY licence it holds is recognised free (Test-SkuRecognisedFree: an
+    # explicit 0.00 price row, a trial / free sign-up part number, or a product name that says
+    # Trial / Free / Viral -- the same predicate 010's card, 125's free path and Get-PaidSkuStack's
+    # FlaggedSkus claim use, so the count, those cards and the claim agree). Any other unpriced
+    # licence counts as paid (the repo's settled reading; an unpriced trial is free by the owner's
+    # 2026-10-09 ruling), and an unreadable FreeSkuSet classifies nothing as free -- the previous
+    # all-paid reading.
     # Statement form, never `$x = if (...) { $set }`: an if-EXPRESSION enumerates the HashSet into
     # an Object[] (case-sensitive .Contains, and an empty set collapses to $null).
     $disabledFreeSkuSet = $null
     if ($SkuInventoryData -and $SkuInventoryData.ContainsKey('FreeSkuSet')) { $disabledFreeSkuSet = $SkuInventoryData['FreeSkuSet'] }
+    # The price list the predicate's load gate and positive-price test read. The inventory
+    # Get-TenantSkuInventory returns carries only the free set, no catalogue, so unless a caller
+    # supplies one (a trimmed fixture) the predicate falls back to Helpers' module catalogue -- the
+    # object the orchestrator initialised and the inventory's free set was built from. The run's own
+    # free set is passed through, so it stays the free list this count reads.
+    $disabledCatalogue = $null
+    if ($SkuInventoryData -and $SkuInventoryData.ContainsKey('SkuData') -and $SkuInventoryData['SkuData'] -is [System.Collections.IDictionary]) { $disabledCatalogue = $SkuInventoryData['SkuData'] }
     $disabledFreeSku     = 0
     if ($null -ne $disabledFreeSkuSet) {
         $disabledFreeSku = @($UserRows | Where-Object { $_.'Assessment Category' -eq 'Disabled Account' } | Where-Object {
             $heldSkus = @("$($_.'Assigned Licenses')" -split ';\s*' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-            $heldSkus.Count -gt 0 -and @($heldSkus | Where-Object { -not $disabledFreeSkuSet.Contains($_) }).Count -eq 0
+            $heldSkus.Count -gt 0 -and @($heldSkus | Where-Object { -not (Test-SkuRecognisedFree -Sku $_ -SkuData $disabledCatalogue -FreeSkuSet $disabledFreeSkuSet) }).Count -eq 0
         }).Count
     }
     $disabledPaid        = $disabledCount - $disabledFreeSku

@@ -8,6 +8,37 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
+- **A licence with no price is no longer read as free.** On a licence with no price above zero, free
+  means an explicit 0.00 price row, a trial or free marker in the part number (`_TRIAL` or `vTrial`,
+  or a closing `_VIRAL` or `_FREE`), or Microsoft's product name saying Trial, Free or Viral (for
+  example Microsoft Teams Trial, Business Apps (free)). Any other licence with no price is read as
+  paid at an unknown price. Where the disabled-account card read "free SKU only" for an account
+  holding a paid licence with no list price (a Dynamics 365 app, for example), it now names that
+  licence and books nothing for it. The guest review's free card likewise names such a licence
+  instead of calling the assignment free. Owner ruling: an unpriced trial counts as free in what a
+  card claims and cannot keep a paid licence in a figure. Measured effect: guests with a mailbox
+  holding, for example, Windows 10/11 Enterprise E3 or Microsoft 365 Apps for enterprise beside
+  an unpriced trial are now put forward for removal at the licences' full cost, as already
+  happened beside a licence with an explicit 0.00 row. The duplicate-licence finding puts a
+  duplicate forward for review, at the same figure, beside a named licence the catalogue holds no
+  data for (no price, contents or capability row), but not beside a trial or free licence (as
+  defined above). On a disabled shared mailbox with an archive, where nothing it holds is read as
+  licensing the archive, its archive card now names a licence the catalogue holds no data for (a
+  trial included) and says, at Review, that whether removing it would disable the archive could
+  not be confirmed. Known limits: some free licences carry no marker (for example Rights
+  Management Service Basic Content Protection) and read as paid until they get a 0.00 price row;
+  a few other checks still read an unpriced trial as paid; and the never-signed-in card still
+  says "No financial impact" where no licence on the account has a list price (follow-ups). In the
+  catalogue refresh tool's report tables, a licence name or part number is now shown as its own
+  text: `&`, `<` and `>` are encoded and every other ASCII punctuation character gets a backslash
+  (checked in PowerShell's Markdown renderer over a fixed list of names built to inject markup); the
+  two file names on its summary line are code spans a backtick cannot close early. The audit's
+  catalogue-staleness warning names both of the tool's steps. Measured across 159,300 synthetic
+  seats before release: 2,968 seats change, 408 book more (+21,187.20, the guests described above),
+  none books less, and no account's primary category changes. Gated on 9,173 tests across 62 files
+  (0 failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the symbolic-link
+  probe this host cannot grant) on PowerShell 7.6.4.
+
 - **Microsoft's current Teams Premium licence is recognised.** Microsoft now sells Teams Premium
   under the part number `M365_TEAMS_PREMIUM`; the older `Microsoft_Teams_Premium` is its
   introductory-pricing offer. The assessment knew only the older spellings, so an account on the
@@ -24,8 +55,8 @@ Pester test count the change was gated on. The current release is summarised in
   A new tool, `tools/Update-SkuFriendlyNames.ps1`, adds the part numbers Microsoft's licensing list
   carries and the catalogue lacks. It never renames or removes a name -- Microsoft's downloadable
   list can lag its own Learn page, so a name that differs is only reported -- and it warns about
-  every addition without a price row, because a named licence without one reads as free to parts
-  of the audit. Measured across 148,072 synthetic seats before release: 912 seats change, none books
+  every addition without a price row, because a licence without one adds nothing to the cost or
+  the savings the audit reports. Measured across 148,072 synthetic seats before release: 912 seats change, none books
   more or less, and no account's primary finding moves. Gated on 9,059 tests across 62 files
   (0 failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the symbolic-link
   probe this host cannot grant) on PowerShell 7.6.4.

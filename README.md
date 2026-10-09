@@ -378,8 +378,9 @@ What the tool does:
 
 Add each new part number's price row to `M365SkuPricing.csv` in the same change (monthly EUR,
 excluding VAT, list price, annual commitment billed annually; `0.00` only for a genuinely free
-licence). A named licence without a price row reads as free to parts of the audit, so the tool
-warns about every addition that has none.
+licence). A licence without a price row is read as paid at an unknown price, unless its part number
+or product name marks it as a trial or free licence: either way it adds nothing to the cost or the
+savings the audit reports, so the tool warns about every addition that has none.
 
 ## Development checks
 
@@ -427,7 +428,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 148,072 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 159,300 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
@@ -511,6 +512,27 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
 [CHANGELOG.md](CHANGELOG.md).
 
 ### Unreleased
+
+- On a licence with no price above zero, free means an explicit 0.00 price row, a trial or free
+  marker in the part number (`_TRIAL` or `vTrial`, or a closing `_VIRAL` or `_FREE`), or Microsoft's
+  product name saying Trial, Free or Viral (for example Microsoft Teams Trial, Business Apps
+  (free)). Any other licence with no price is read as paid at an unknown price. Where the
+  disabled-account card read "free SKU only" for an account holding a paid licence with no list
+  price, it now names that licence and books nothing for it, and the guest review's free card names
+  such a licence instead of calling the assignment free. By owner ruling, an unpriced trial counts
+  as free in what a card claims and cannot keep a paid licence in a figure: guests with a mailbox
+  holding, for example, Windows 10/11 Enterprise E3 beside an unpriced trial are now put forward for
+  removal at the licences' full cost, as already happened beside a licence with an explicit 0.00
+  row. The duplicate-licence finding puts a duplicate forward for review, at the same figure, beside
+  a named licence the catalogue holds no data for, but not beside a trial or free licence (as
+  defined above); on a disabled shared mailbox with an archive, where nothing it holds is read as
+  licensing the archive, its archive card now names a licence the catalogue holds no data for (a
+  trial included) and says, at Review, that whether removing it would disable the archive could
+  not be confirmed. Known limits: some free licences carry no marker and read as paid until they
+  get a 0.00 price row; a few other checks still read an unpriced trial as paid; and the
+  never-signed-in card still says "No financial impact" where no licence on the account has a
+  list price (follow-ups). Measured across 159,300 synthetic seats: 2,968 change, 408 book more
+  (+21,187.20), none less. Gated on 9,173 tests across 62 files (0 failed, 2 skipped).
 
 - Microsoft's current Teams Premium licence (`M365_TEAMS_PREMIUM`) is recognised by the
   Teams-unbundling, Exchange-only and Copilot findings and by the licence right-sizing view; it is

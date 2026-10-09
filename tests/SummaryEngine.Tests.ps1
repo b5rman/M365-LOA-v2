@@ -4454,6 +4454,104 @@ Describe 'Disabled accounts -- the paid / free-SKU-only split is counted, not ha
     }
 }
 
+Describe 'Disabled accounts -- a name is a label: named-but-unpriced is paid, trial-named is free (free-SKU-only count)' {
+    # The count reads "free" through Test-SkuRecognisedFree, the predicate 010's card and
+    # Get-PaidSkuStack use, so the summary line and the cards cannot disagree. Real catalogue
+    # spellings; non-vacuity asserted below.
+    BeforeAll {
+        $script:nfCat = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue
+        foreach ($s in @('DYN365_BUSCENTRAL_TEAM_MEMBER', 'TEAMS_COMMERCIAL_TRIAL')) {
+            $script:nfCat.FriendlyNames.ContainsKey($s) | Should -BeTrue -Because "non-vacuity: $s is a named part number"
+            $script:nfCat.MonthlyPrices.ContainsKey($s) | Should -BeFalse -Because "non-vacuity: $s has no price row"
+        }
+        $script:nfCat.MonthlyPrices['TEAMS_EXPLORATORY'] | Should -Be 0 -Because 'non-vacuity: TEAMS_EXPLORATORY carries an explicit 0.00 row'
+        $script:nfFree = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($s in @($script:nfCat.FreeSkuSet)) { [void]$script:nfFree.Add($s) }
+        function script:Get-NfSummaryText {
+            param($Rows, $SkuInventoryData, [string]$Ts)
+            $summary = Build-ExecutiveSummary -UserRows $Rows -SkuInventoryData @{}
+            $outFile = Export-OptimizationSummaryText -UserRows $Rows -SummaryRows $summary -OutputFolder $TestDrive -Timestamp $Ts -SkuInventoryData $SkuInventoryData
+            Get-Content $outFile -Raw
+        }
+        function script:New-NfRow {
+            param([string]$Upn, [string]$Licenses)
+            New-MockUserRow -UPN $Upn -Category 'Disabled Account' -Licenses $Licenses -Tags 'DISABLED_ACCOUNT'
+        }
+    }
+
+    It 'a named licence with no price row counts as PAID, never free-SKU-only' {
+        $rows = @(New-NfRow -Upn 'named@c.com' -Licenses 'DYN365_BUSCENTRAL_TEAM_MEMBER')
+        $t = Get-NfSummaryText -Rows $rows -SkuInventoryData @{ FreeSkuSet = $script:nfFree } -Ts 'NFSPLIT1'
+        $t | Should -Match '\(1 paid, 0 free-SKU-only\)'
+    }
+
+    It 'a trial-named licence and an explicit 0.00 row count as free-SKU-only' {
+        $rows = @(
+            (New-NfRow -Upn 'trial@c.com' -Licenses 'TEAMS_COMMERCIAL_TRIAL')
+            (New-NfRow -Upn 'zero@c.com' -Licenses 'TEAMS_EXPLORATORY')
+            (New-NfRow -Upn 'both@c.com' -Licenses 'TEAMS_COMMERCIAL_TRIAL; TEAMS_EXPLORATORY')
+            (New-NfRow -Upn 'mixed@c.com' -Licenses 'TEAMS_COMMERCIAL_TRIAL; DYN365_BUSCENTRAL_TEAM_MEMBER')
+        )
+        $t = Get-NfSummaryText -Rows $rows -SkuInventoryData @{ FreeSkuSet = $script:nfFree } -Ts 'NFSPLIT2'
+        $t | Should -Match '\(1 paid, 3 free-SKU-only\)'
+    }
+
+    It 'a licence whose product NAME says Trial or Free counts as free-SKU-only (SMB_APPS, MS_TEAMS_IW), and a name without those words does not' {
+        foreach ($s in @('SMB_APPS', 'MS_TEAMS_IW')) {
+            $script:nfCat.FriendlyNames[$s] | Should -Match '(?i)\btrial\b|\bfree\b' -Because "non-vacuity: the product name of $s says so"
+            $script:nfCat.MonthlyPrices.ContainsKey($s) | Should -BeFalse -Because "non-vacuity: $s has no price row"
+            $script:nfFree.Contains($s) | Should -BeFalse -Because "non-vacuity: $s is not in the inventory free set, only its name frees it"
+        }
+        $rows = @(
+            (New-NfRow -Upn 'apps@c.com' -Licenses 'SMB_APPS')
+            (New-NfRow -Upn 'teams@c.com' -Licenses 'MS_TEAMS_IW')
+            (New-NfRow -Upn 'named@c.com' -Licenses 'DYN365_BUSCENTRAL_TEAM_MEMBER')
+        )
+        $t = Get-NfSummaryText -Rows $rows -SkuInventoryData @{ FreeSkuSet = $script:nfFree } -Ts 'NFSPLIT9'
+        $t | Should -Match '\(1 paid, 2 free-SKU-only\)'
+    }
+
+    It 'a positive price beats a free-set entry: a paid suite wrongly listed as free is still paid' {
+        $wrong = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        [void]$wrong.Add('SPE_E3')
+        $rows = @(New-NfRow -Upn 'e3@c.com' -Licenses 'SPE_E3')
+        $t = Get-NfSummaryText -Rows $rows -SkuInventoryData @{ FreeSkuSet = $wrong } -Ts 'NFSPLIT3'
+        $t | Should -Match '\(1 paid, 0 free-SKU-only\)'
+    }
+
+    It 'the run''s OWN free set stays the free list: a 0.00-row licence the inventory does not list counts as paid' {
+        $small = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        [void]$small.Add('FLOW_FREE')
+        $script:nfFree.Contains('TEAMS_EXPLORATORY') | Should -BeTrue -Because 'non-vacuity: the full set lists it'
+        $rows = @(New-NfRow -Upn 'zero@c.com' -Licenses 'TEAMS_EXPLORATORY')
+        $t = Get-NfSummaryText -Rows $rows -SkuInventoryData @{ FreeSkuSet = $small } -Ts 'NFSPLIT7'
+        $t | Should -Match '\(1 paid, 0 free-SKU-only\)'
+        $t2 = Get-NfSummaryText -Rows $rows -SkuInventoryData @{ FreeSkuSet = $script:nfFree } -Ts 'NFSPLIT8'
+        $t2 | Should -Match '\(0 paid, 1 free-SKU-only\)'
+    }
+
+    It 'an unreadable free set classifies nothing as free, a trial name included' {
+        $rows = @(
+            (New-NfRow -Upn 'trial@c.com' -Licenses 'TEAMS_COMMERCIAL_TRIAL')
+            (New-NfRow -Upn 'zero@c.com' -Licenses 'TEAMS_EXPLORATORY')
+        )
+        $t = Get-NfSummaryText -Rows $rows -SkuInventoryData @{} -Ts 'NFSPLIT4'
+        $t | Should -Match '\(2 paid, 0 free-SKU-only\)'
+    }
+
+    It 'an inventory catalogue with no price list recognises nothing as free (the load gate, reached through the summary)' {
+        $rows = @(
+            (New-NfRow -Upn 'trial@c.com' -Licenses 'TEAMS_COMMERCIAL_TRIAL')
+            (New-NfRow -Upn 'zero@c.com' -Licenses 'TEAMS_EXPLORATORY')
+        )
+        $t = Get-NfSummaryText -Rows $rows -SkuInventoryData @{ FreeSkuSet = $script:nfFree; SkuData = @{ MonthlyPrices = @{} } } -Ts 'NFSPLIT5'
+        $t | Should -Match '\(2 paid, 0 free-SKU-only\)'
+        # non-vacuity: the same rows read free once the price list is the real one
+        $t2 = Get-NfSummaryText -Rows $rows -SkuInventoryData @{ FreeSkuSet = $script:nfFree; SkuData = $script:nfCat } -Ts 'NFSPLIT6'
+        $t2 | Should -Match '\(0 paid, 2 free-SKU-only\)'
+    }
+}
+
 Describe 'Exec CSV amounts always carry two decimals (2026-10-01)' {
     It 'an OTHER SAVINGS of 229.2 is written 229.20, never 229.2' {
         $rows = @( (New-MockUserRow -UPN 'other@c.com' -AnnualCost 229.2 -Savings 229.2 -Category 'Compliance Gap' -Tags 'COMPLIANCE_GAP') )
