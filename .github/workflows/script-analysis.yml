@@ -8,9 +8,30 @@ on:
 permissions:
   contents: read
 
+# One run per branch or pull request: a newer push cancels the run still going for the same
+# ref, so superseded pushes do not queue up behind each other on the single self-hosted
+# machine.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   analyze:
-    runs-on: windows-latest
+    # Defence in depth: a pull request from a FORK never runs on the owner's machine, because
+    # it would execute untrusted code there. Fork pull-request workflows are also switched off
+    # in the repository settings today, so this condition only matters if that setting ever
+    # changes; a push to master and a pull request from this repository are unaffected.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # GitHub-hosted jobs are refused for this private repository since 2026-10-05 (failed
+    # account payments / spending limit), so the gate runs on the repository owner's own
+    # Windows machine, installed as a Windows service under NT AUTHORITY\NETWORK SERVICE (a
+    # built-in account). The repository is private, so only collaborators can trigger a run.
+    # The machine needs PowerShell 7 (pwsh) and git on its system PATH, and no junction or
+    # symbolic link may sit anywhere in the runner folder's path (the analyzer refuses
+    # reparse points).
+    runs-on: [self-hosted, Windows, X64]
+    # A hang must not hold the only runner for the 360-minute default.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
