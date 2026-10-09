@@ -517,7 +517,8 @@
                 # out), so "FlaggedSkus present implies Savings > 0" must hold on every rec
                 # these files emit. It is reachable here and in the DISABLED_ACCOUNT arm
                 # below: an account whose only licence is UNPRICED has AnnualCost 0 while
-                # Get-PaidSkuStack still returns that licence, since unpriced means paid.
+                # Get-PaidSkuStack still returns that licence, since unpriced means paid
+                # (unless Test-SkuRecognisedFree reads it as a trial or free licence).
                 if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
                 $results.Add($rec)
             }
@@ -678,10 +679,13 @@
             #     or a hand-built context with a null set is UNMEASURED: such a holding never
             #     reads as licensing the archive, and when nothing measured does, the card
             #     takes (c) with a hedge sentence at Review (see $arcHedged010 below).
-            #   UNKNOWN: a SKU the catalogue does not know at all (no name, no price -- so
-            #     paid by the SkuInventory rule -- no row held-or-canonical, no capability
-            #     profile) blocks the no-mailbox determination: unknown never accuses and
-            #     never releases, so such a stack lands on (c), today's wording.
+            #   UNKNOWN: a SKU the catalogue holds no DATA about (no price row, no row held-or-
+            #     canonical, no capability profile; a display name alone does not count, so a
+            #     named Dynamics 365 app is unknown too) blocks the no-mailbox determination:
+            #     unknown never accuses and never releases. Such a stack lands on (c) with a
+            #     sentence saying the archive question could not be confirmed and the card at
+            #     Review (see $arcHedged010 below) -- never on (a)'s "hosts a mailbox" claim and
+            #     never on (c)'s determinate "will disable the archive".
             $arcSuiteMap010  = if ($tenant -and $tenant.SkuData -and $tenant.SkuData.SuiteIncludes) { $tenant.SkuData.SuiteIncludes } else { $null }
             $arcRowTokens010 = @('EXCHANGESTANDARD', 'EXCHANGEENTERPRISE', 'EXCHANGE_ARCHIVE')
             # Archive-licensing PARTNUMBERS -> the service plan the disabled-plans map names
@@ -735,14 +739,19 @@
                 $arcRawUnmeasured010 = $arcRawKnown010 -and -not $arcMapPresent010
                 if ($arcRowLicenses010 -or $arcRawLicenses010) { $arcLicensingSkus010.Add($arcHeld010) }
                 elseif ($arcRowUnmeasured010 -or $arcRawUnmeasured010) { $arcUnmeasuredSkus010.Add($arcHeld010) }
-                if (-not $arcHeldRow010 -and -not $arcCanonRow010 -and $null -eq (Get-PlanCapabilities $arcHeld010) -and -not (Test-SkuKnown $arcHeld010)) {
+                # Unknown = the catalogue holds no data about it (Test-SkuUnderstood: a price row, a
+                # suite row or a capability profile). A name alone does not make a licence known: a
+                # named-only mailbox suite (the 500-seat Microsoft 365 E3 spelling) would otherwise
+                # read as "hosts no mailbox" and the card would claim the archive is unlicensed.
+                if (-not $arcHeldRow010 -and -not $arcCanonRow010 -and $null -eq (Get-PlanCapabilities $arcHeld010) -and -not (Test-SkuUnderstood -Sku $arcHeld010 -SkuData $tenant.SkuData)) {
                     $arcUnknownSkus010.Add($arcHeld010)
                 }
             }
             # The hedge fires only when NOTHING measured licenses the archive and at least one
-            # holding could not be read either way: a measured (b) holding beside an
-            # unmeasured one still keeps the archive on its own.
-            $arcHedged010 = ($arcLicensingSkus010.Count -eq 0) -and ($arcUnmeasuredSkus010.Count -gt 0)
+            # holding could not be read either way -- an UNMEASURED one (its archive plan state was
+            # not collected) or an UNKNOWN one (the catalogue holds no data about it): a measured
+            # (b) holding beside either still keeps the archive on its own.
+            $arcHedged010 = ($arcLicensingSkus010.Count -eq 0) -and ($arcUnmeasuredSkus010.Count -gt 0 -or $arcUnknownSkus010.Count -gt 0)
             # 2026-10-01: a held license whose Exchange Online Archiving is switched off no longer
             # reads as licensing the archive (its token is in the disabled-plans set); it is named
             # in its own sentence instead of dropping silently out of the list arms (b) and (c) give.
@@ -871,14 +880,21 @@
                 } else { "" }
                 $rec.Text = "$arcLead010 $arcKeep010$arcSwitchedOff010$arcOption010"
             } else {
-                # (c) the stack hosts a mailbox but nothing on it licenses the archive
-                # (Exchange Online Kiosk, an F-series mailbox), or an uncatalogued SKU keeps
-                # the question open: the pre-existing wording, byte-identical. When the only
-                # archive-capable holdings could not be read either way, ONE hedge sentence
-                # follows and the card drops to Review -- it neither claims the held license
-                # covers the archive nor that it does not.
-                $rec.Text   = "Account is disabled and converted to a shared mailbox ($mbDisplay) with an active in-place archive.$archiveRetentionFact010 Removing the license will disable the archive. To maintain archive access, consider an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) or Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($exo1Price.ToString('N2')) + $([char]0x20AC)$($eoaPrice.ToString('N2')) = $([char]0x20AC)$($exo1PlusEoa.ToString('N2'))/mo combined).$arcSwitchedOff010"
-                if ($arcHedged010) {
+                # (c) the stack hosts a mailbox but nothing on it licenses the archive (Exchange
+                # Online Kiosk, an F-series mailbox): the pre-existing wording, byte-identical, at
+                # High. Where the stack also holds a licence the catalogue has no plan data for,
+                # the card does NOT state that removing the license disables the archive -- it has
+                # no data for that licence either way -- but says so and drops to Review. When the
+                # archive-capable holdings could not be read either way (UNMEASURED), ONE more
+                # hedge sentence follows. The card neither claims a held license covers the archive
+                # nor that it does not.
+                $arcRemoval010 = ' Removing the license will disable the archive.'
+                if ($arcUnknownSkus010.Count -gt 0) {
+                    $arcUnknownPronoun010 = if ($arcUnknownSkus010.Count -eq 1) { 'it' } else { 'them' }
+                    $arcRemoval010 = " The catalogue holds no plan data for $(Format-LicenseNameList -Skus $arcUnknownSkus010), so whether removing $arcUnknownPronoun010 would disable the archive could not be confirmed."
+                }
+                $rec.Text   = "Account is disabled and converted to a shared mailbox ($mbDisplay) with an active in-place archive.$archiveRetentionFact010$arcRemoval010 To maintain archive access, consider an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) or Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($exo1Price.ToString('N2')) + $([char]0x20AC)$($eoaPrice.ToString('N2')) = $([char]0x20AC)$($exo1PlusEoa.ToString('N2'))/mo combined).$arcSwitchedOff010"
+                if ($arcHedged010 -and $arcUnmeasuredSkus010.Count -gt 0) {
                     $rec.Text += " Whether a held license already covers the archive could not be confirmed from the plan data collected."
                 }
             }
@@ -969,8 +985,34 @@
             return $results.ToArray()
         }
 
+        # Is the licence cost real? ONE reading for both cards below. A held licence is
+        # unpriced-PAID when the price list gives it no price above zero and it is not recognised
+        # free (Test-SkuRecognisedFree: an explicit 0.00 row, a trial / free sign-up part number,
+        # or a product name that says Trial / Free / Viral) -- the repo's settled reading, an
+        # unpriced SKU is paid, not free, bar an unpriced trial (owner ruling 2026-10-09: it counts
+        # as $0 / free and cannot justify a paid claim). SummaryEngine's disabled-account split,
+        # 125's free path and Get-PaidSkuStack, which builds the FlaggedSkus stamp below, read it
+        # the same way.
+        # HasUnknownSku stood in for this and answers a different question: whether the catalogue
+        # holds DATA about a licence (a price row, a suite row or a profile). Before this change it
+        # was true only when the catalogue listed NOTHING about the licence, so a named but unpriced
+        # one (a Dynamics 365 app, the 500-seat Microsoft 365 E3 spelling) read as free: the card
+        # said "free SKU only, no financial waste". It is now true for a named-only licence too, but
+        # it no longer decides this test (a trial is free, and no longer unknown either). Savings,
+        # tier and confidence of the paid cards are unchanged; the FlaggedSkus stamp names the paid
+        # stack, so it now leaves out a recognised-free trial; an unpriced-only account still
+        # books 0.
+        $unpricedPaid010 = @($ctx.SkuList | Where-Object {
+            -not [string]::IsNullOrWhiteSpace($_) -and
+            (Get-SkuMonthlyPrice $_) -le 0 -and
+            -not (Test-SkuRecognisedFree -Sku $_ -SkuData $tenant.SkuData)
+        })
+        # The clause naming them, spliced right after the card's removal sentence (before the
+        # IMPORTANT data-backup callout, which stays last).
+        $unpricedClause010 = Get-UnpricedLicenseClause -Skus $unpricedPaid010 -NothingPriced ($userAnnualCost -le 0)
+
         # Disabled shared mailbox without MDO concern
-        if ($ctx.IsSharedMailbox -and ($userAnnualCost -gt 0 -or $ctx.HasUnknownSku)) {
+        if ($ctx.IsSharedMailbox -and ($userAnnualCost -gt 0 -or $unpricedPaid010.Count -gt 0)) {
             # BF-148: this branch is the fall-through for "MdoCoverageNonBuiltIn is false" --
             # which is ALSO what a failed MDO policy collection (or a -SkipEXO run) looks like
             # for EVERY user in the tenant, since the flag is EXO-policy-sourced. The card then
@@ -991,7 +1033,7 @@
             } else { "" }
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_SHARED_MAILBOX'
-            $rec.Text       = "Account is disabled and converted to a shared mailbox. Shared mailboxes typically do not require a user license (under 50 GB). If the mailbox is still actively delegated, consider removing the paid license.$dsmMdoWarning010$dataBackupNote"
+            $rec.Text       = "Account is disabled and converted to a shared mailbox. Shared mailboxes typically do not require a user license (under 50 GB). If the mailbox is still actively delegated, consider removing the paid license.$unpricedClause010$dsmMdoWarning010$dataBackupNote"
             $rec.Savings    = $userAnnualCost
             $rec.Confidence = 'High'
             $rec.Tier       = 1
@@ -1004,7 +1046,7 @@
         }
 
         # Standard disabled account with paid license
-        if ($userAnnualCost -gt 0 -or $ctx.HasUnknownSku) {
+        if ($userAnnualCost -gt 0 -or $unpricedPaid010.Count -gt 0) {
             # Build compliance dependency note
             # CA policies are irrelevant for disabled accounts (sign-in is blocked, CA can't enforce)
             # MDO policies protect the mailbox regardless of sign-in state (inbound email still flows)
@@ -1100,13 +1142,14 @@
             }
             # $daMdoWarning010 sits before $dataBackupNote: both dashboards eject the IMPORTANT
             # callout from the bullet list, so it must stay last.
-            $rec.Text       = "$daHoldLead Review whether the license can be removed to reduce costs.$compWarning$daSignInNote$daWorkloadNote$daMailboxNote$daMdoWarning010$dataBackupNote"
+            $rec.Text       = "$daHoldLead Review whether the license can be removed to reduce costs.$unpricedClause010$compWarning$daSignInNote$daWorkloadNote$daMailboxNote$daMdoWarning010$dataBackupNote"
             $rec.Savings    = $userAnnualCost
             $rec.Confidence = 'High'
             $rec.Tier       = 1
             # Tier-1 stamping convention: whole AnnualCost, so the whole PAID stack. The
             # free-SKU twin in the else below books 0 and claims nothing, so it stays
-            # unstamped -- and Get-PaidSkuStack would return an empty array there anyway.
+            # unstamped (a Savings-0 card is not a claim; on a readable catalogue Get-PaidSkuStack
+            # would return an empty stack there anyway, every licence being recognised free).
             if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
             $results.Add($rec)
         } else {

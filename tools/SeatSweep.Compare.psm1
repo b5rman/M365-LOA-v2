@@ -498,7 +498,8 @@ function Get-SweepByTag {
 # ---------------------------------------------------------------------------------------------
 function Get-SweepInvariantCensus {
     # One run's violations: rows above the AnnualCost, breakdowns over-summing it, Tier-1
-    # GUEST_REVIEW figures that are not it.
+    # GUEST_REVIEW figures that are not it, Tier-1 figures below it (a census) and Tier-1 zeros
+    # without the hatch on a seat that costs something.
     param($SeatMap, [decimal]$Tolerance)
     $rows = [System.Collections.Generic.List[object]]::new()
     $breakdown = [System.Collections.Generic.List[object]]::new()
@@ -520,8 +521,11 @@ function Get-SweepInvariantCensus {
             if ($sav -le 0) {
                 # Build-UserRow re-inflates a Tier-1 rec with Savings 0 to the FULL AnnualCost
                 # unless the NoActRightsizeSave hatch is stamped -- so "just zeroing" a Tier-1
-                # figure leaves the row at the cost and slips past every other check here.
-                if (-not (Test-SweepHatch $r)) { $tier1Zero.Add([PSCustomObject]@{ seat = $id; tag = $tag; annual = $annual; key = "$id|$tag" }) }
+                # figure leaves the row at the cost and slips past every other check here. Only a
+                # seat that costs something is censused: on one whose AnnualCost is within the
+                # tolerance of 0 there is nothing to re-inflate (the disabled shared mailbox that
+                # holds only unpriced licences is the case that showed it).
+                if ($annual -gt $Tolerance -and -not (Test-SweepHatch $r)) { $tier1Zero.Add([PSCustomObject]@{ seat = $id; tag = $tag; annual = $annual; key = "$id|$tag" }) }
                 continue
             }
             if ($tag -ceq 'GUEST_REVIEW') {
@@ -874,7 +878,7 @@ function Format-SeatSweepMarkdown {
     $o.Add("| Savings Breakdown above AnnualCost | $(@($inv.breakdownAboveAnnualCost.baseline).Count) | $(@($inv.breakdownAboveAnnualCost.candidate).Count) | $(@($inv.breakdownAboveAnnualCost.newOnCandidate).Count) |")
     $o.Add("| Tier-1 GUEST_REVIEW figure != AnnualCost | $(@($inv.tier1GuestNotAnnualCost.baseline).Count) | $(@($inv.tier1GuestNotAnnualCost.candidate).Count) | $(@($inv.tier1GuestNotAnnualCost.newOnCandidate).Count) |")
     $o.Add("| Tier-1 figures below AnnualCost (other producers, review) | $(@($inv.tier1BelowAnnualCost.baseline).Count) | $(@($inv.tier1BelowAnnualCost.candidate).Count) | $(@($inv.tier1BelowAnnualCost.newOnCandidate).Count) |")
-    $o.Add("| Tier-1 figures at zero without the hatch (re-inflated by the row builder) | $(@($inv.tier1ZeroNoHatch.baseline).Count) | $(@($inv.tier1ZeroNoHatch.candidate).Count) | $(@($inv.tier1ZeroNoHatch.newOnCandidate).Count) |")
+    $o.Add("| Tier-1 figures at zero without the hatch, on a seat that costs something (re-inflated by the row builder) | $(@($inv.tier1ZeroNoHatch.baseline).Count) | $(@($inv.tier1ZeroNoHatch.candidate).Count) | $(@($inv.tier1ZeroNoHatch.newOnCandidate).Count) |")
     $o.Add("| Scenario errors | $($inv.scenarioErrors.baseline) | $($inv.scenarioErrors.candidate) | - |")
     $o.Add("| Tags changed outside the touched scenarios | - | $(@($inv.changesOutsideTouched).Count) | - |")
     $o.Add("| Tags changed downstream of a touched scenario (review) | - | $(@($inv.changesDownstream).Count) | - |")

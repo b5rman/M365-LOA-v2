@@ -60,9 +60,10 @@
     has just opened the file) is tried up to five times, 100 ms apart, before the error counts; a
     missing file is never retried.
 
-    A part number that gains a name but has no row in the price list reads as known and free to parts
-    of the audit, so every part number the tool adds (or would add) is looked up in the price list the
-    way the audit looks it up. The reading matches the audit's (Initialize-SkuData and
+    A part number that gains a name but has no row in the price list is read by the audit as paid at an
+    unknown price (unless its part number or product name marks it as a trial or free licence): it adds
+    nothing to the cost or the savings reported. So every part number the tool
+    adds (or would add) is looked up in the price list the way the audit looks it up. The reading matches the audit's (Initialize-SkuData and
     Get-SkuMonthlyPrice): Import-Csv's raw header names and raw cells (no trimming, no NO-BREAK SPACE
     folding), a MonthlyPriceEUR cell that parses raw as a non-negative decimal (0.00 is priced, a
     blank cell is not), and a lookup that removes only U+200B and U+FEFF and ignores case. Where the
@@ -681,10 +682,43 @@ function Get-ReportPathProblem {
     return $null
 }
 
+# One licence name, part number or reason as the text of a Markdown table cell. A name or part number can come from the CSV, which is
+# untrusted input, and a viewer acts on any Markdown or HTML it reads: a link or an image, a code span, emphasis, and the syntax that
+# renderer extensions build on punctuation (an attribute block '{...}' that reaches the whole table, '~~' strike, '~' and '^' sub and
+# superscript, '==' mark, '++' insert, '$' math, ':name:' emoji, typographic quotes and dashes). So EVERY ASCII punctuation character
+# except '&', '<' and '>' gets a backslash: CommonMark renders a backslash before any ASCII punctuation character as that character,
+# which closes the whole class without a list of syntaxes that has to be kept complete. '&', '<' and '>' are HTML-encoded instead, so no
+# tag, no <...> autolink and no entity can form; a line break becomes one space. MEASURED, in PowerShell's ConvertFrom-Markdown only: a
+# fixed list of hostile names (see the test) each render as exactly their own text, under a bare <table> tag with no tag added. That
+# renderer converts neither emoji nor typographic quotes and dashes, so for those two the CommonMark rule is the only guarantee. NOT
+# covered: a viewer that links bare web and e-mail addresses (GitHub-style) may still link one; its visible text is the address itself,
+# so it conceals nothing and fetches nothing. NOT measured: how GitHub treats a backslash before ':' in an emoji shortcode.
 function ConvertTo-MarkdownCell {
     param([AllowNull()][AllowEmptyString()][string]$Text)
     if ($null -eq $Text) { return '' }
-    return ($Text -replace '[\r\n]+', ' ').Replace('|', '\|')
+    # ONE pass over 0x21-0x7E without letters, digits, '&', '<' and '>' (29 characters), so every one gets exactly one backslash and a
+    # backslash this adds is never escaped again (escaping the backslash AFTER the others would turn '\[' into '\\[': a literal
+    # backslash and a live bracket).
+    $escaped = [regex]::Replace($Text, '[!-%''-/:;=?-@\[-`{-~]', '\$0')
+    # The entities come AFTER that pass because their own ';' is in the class (encoded first, '<' would end as '&lt\;'). '&' first, so no
+    # entity is encoded twice.
+    $encoded = $escaped.Replace('&', '&amp;').Replace('<', '&lt;').Replace('>', '&gt;')
+    return ($encoded -replace '[\r\n]+', ' ')
+}
+
+# A part number listed inside a Markdown CODE SPAN. A code span shows every character as it is, so the HTML encoding
+# ConvertTo-MarkdownCell applies to plain text and table cells would print '&amp;' literally here, and a backslash escape does
+# not work in one either. The fence is one backtick longer than the longest backtick run in the text (CommonMark), with a space
+# of padding when the text starts or ends with a backtick; a line break becomes one space. Nothing here can inject markup.
+function ConvertTo-MarkdownCodeSpan {
+    param([AllowNull()][AllowEmptyString()][string]$Text)
+    if ([string]::IsNullOrEmpty($Text)) { return '' }
+    $flat = $Text -replace '[\r\n]+', ' '
+    $longestRun = 0
+    foreach ($run in [regex]::Matches($flat, '`+')) { if ($run.Length -gt $longestRun) { $longestRun = $run.Length } }
+    $fence = '`' * ($longestRun + 1)
+    $pad = if ($flat.StartsWith('`') -or $flat.EndsWith('`')) { ' ' } else { '' }
+    return "$fence$pad$flat$pad$fence"
 }
 
 function Format-MarkdownReport {
@@ -692,7 +726,7 @@ function Format-MarkdownReport {
     $out = [Collections.Generic.List[string]]::new()
     $out.Add('# skuFriendlyNames refresh')
     $out.Add('')
-    $out.Add("CSV: ``$CsvName`` ($($Result.CsvRowCount) rows, $($Result.CsvIdCount) distinct String_Id). Catalogue: ``$CatalogueName``. Applied: $(if ($Result.Applied) { 'yes' } else { 'no' }).")
+    $out.Add("CSV: $(ConvertTo-MarkdownCodeSpan $CsvName) ($($Result.CsvRowCount) rows, $($Result.CsvIdCount) distinct String_Id). Catalogue: $(ConvertTo-MarkdownCodeSpan $CatalogueName). Applied: $(if ($Result.Applied) { 'yes' } else { 'no' }).")
     $out.Add('')
     $out.Add("## Additions ($(@($Result.Added).Count))")
     $out.Add('')
@@ -704,11 +738,11 @@ function Format-MarkdownReport {
     $out.Add("## Added without a price row ($(@($Result.AddedWithoutPrice).Count))")
     $out.Add('')
     if (@($Result.AddedWithoutPrice).Count -gt 0) {
-        $out.Add('Add a price row for each part number without one (or a 0.00 row for a genuinely free licence) in the same change, and fix a row that is marked below: a licence with a name but no price row the audit can read reads as known and free.')
+        $out.Add('Add a price row for each part number without one (or a 0.00 row for a genuinely free licence) in the same change, and fix a row that is marked below: a licence with a name but no price row the audit can read adds nothing to the cost or the savings the audit reports.')
         $out.Add('')
         foreach ($key in $Result.AddedWithoutPrice) {
             $reason = if (@($Result.AddedPriceRowNeedsCleanup) -contains $key) { ' -- a price row matches only after trimming/normalising; the audit reads it as unpriced' } else { '' }
-            $out.Add("- ``$(ConvertTo-MarkdownCell $key)``$reason")
+            $out.Add("- $(ConvertTo-MarkdownCodeSpan $key)$reason")
         }
     } else { $out.Add('None.') }
     $out.Add('')
@@ -736,7 +770,7 @@ function Format-MarkdownReport {
     $out.Add("## Catalogue keys absent from the CSV, kept ($(@($Result.CatalogueOnly).Count))")
     $out.Add('')
     if (@($Result.CatalogueOnly).Count -gt 0) {
-        foreach ($key in $Result.CatalogueOnly) { $out.Add("- ``$(ConvertTo-MarkdownCell $key)``") }
+        foreach ($key in $Result.CatalogueOnly) { $out.Add("- $(ConvertTo-MarkdownCodeSpan $key)") }
     } else { $out.Add('None.') }
     $out.Add('')
     $out.Add("## Skipped rows and names ($(@($Result.Skipped).Count))")
@@ -839,7 +873,7 @@ foreach ($group in $csv.Groups) {
 $catalogueOnly = [string[]]@($block.Lines | Where-Object { -not $matchedKeys.Contains($_.Key) } | ForEach-Object { $_.Key })
 
 # --- price rows ---------------------------------------------------------------------------------
-# A part number that gains a NAME but has no PRICE ROW reads as known and free to parts of the audit. A warning, never a block.
+# A part number that gains a NAME but has no PRICE ROW adds nothing to the audit's cost or savings. A warning, never a block.
 # "Has a price row" means what the audit means by it (see Read-PricedPartNumberSet): a row this tool can only match after its own
 # clean-up is unpriced for the audit, and is reported as such.
 $addedWithoutPrice = [string[]]@()
@@ -863,7 +897,7 @@ if ($added.Count -gt 0) {
     # below, and counted here it would be told to get a second, duplicate row.
     $addedWithoutAnyRow = [string[]]@($addedWithoutPrice | Where-Object { $addedPriceRowNeedsCleanup -cnotcontains $_ })
     if ($addedWithoutAnyRow.Count -gt 0) {
-        Write-Warning "$($addedWithoutAnyRow.Count) added part number(s) have no row in the price list ($PricingPath). Add their price rows (or a 0.00 row for a genuinely free licence) in the same change: a licence with a name but no price reads as known and free."
+        Write-Warning "$($addedWithoutAnyRow.Count) added part number(s) have no row in the price list ($PricingPath). Add their price rows (or a 0.00 row for a genuinely free licence) in the same change: a licence with a name but no price adds nothing to the cost or the savings the audit reports."
     }
     if ($priceList.HeaderPadded) {
         Write-Warning "The price list header does not spell SkuPartNumber and MonthlyPriceEUR exactly (a padded or quoted header cell): the audit reads those columns as missing and prices nothing from the file. Fix the header."

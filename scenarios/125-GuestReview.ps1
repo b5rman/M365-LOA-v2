@@ -36,10 +36,27 @@
 
         $b2bGuestsCovered = if ($tenant -and $tenant.ContainsKey('B2bGuestsCovered')) { $tenant.B2bGuestsCovered } else { $false }
 
-        # Free SKU path - no financial waste
+        # Free SKU path - no financial waste. "Free" is a finding, not the absence of a price
+        # (Test-SkuRecognisedFree): a held licence the price list gives no price above zero and that
+        # is not recognised free is PAID at an unknown price -- a named Dynamics 365 app, say. That
+        # guest used to read "free SKU only -- no financial waste" because AnnualCost was 0; it now
+        # gets a card that says a licence is assigned and names what has no price. Savings, tier and
+        # confidence are the free path's: nothing is counted for a licence with no price.
         if ($ctx.AnnualCost -le 0) {
+            $unpricedPaid125 = @($ctx.SkuList | Where-Object {
+                -not [string]::IsNullOrWhiteSpace($_) -and
+                (Get-SkuMonthlyPrice $_) -le 0 -and
+                -not (Test-SkuRecognisedFree -Sku $_ -SkuData $tenant.SkuData)
+            })
             $rec = [Recommendation]::new()
-            $rec.Text = "Guest user with free SKU only -- no financial waste but review whether the license assignment is intentional."
+            if ($unpricedPaid125.Count -gt 0) {
+                $unpricedClause125 = Get-UnpricedLicenseClause -Skus $unpricedPaid125 -NothingPriced $true
+                $heldCount125 = @($ctx.SkuList | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }).Count
+                $assignedLead125 = if ($heldCount125 -gt 1) { 'Guest user with licenses assigned.' } else { 'Guest user with a license assigned.' }
+                $rec.Text = "$assignedLead125$unpricedClause125 Review whether the license assignment is intentional."
+            } else {
+                $rec.Text = "Guest user with free SKU only -- no financial waste but review whether the license assignment is intentional."
+            }
             $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 1
             return $rec
         }

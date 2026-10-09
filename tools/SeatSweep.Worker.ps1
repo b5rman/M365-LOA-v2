@@ -14,7 +14,10 @@
     Per seat, in the audit's own order: the tree's Invoke-Scenarios (priority order, prior
     results, tenant context) -> Get-PrimaryCategory -> Build-UserRow. The seat is built the way
     tests/Scenarios.Tests.ps1 builds one -- New-BaseUserContext's fields, Set-CtxEffectiveFromRows's
-    SuiteIncludes expansion, Merge-UserCapabilities -- from the grid's Base and traits. A trait's
+    SuiteIncludes expansion, Merge-UserCapabilities -- from the grid's Base and traits, and the
+    held SKUs the catalogue does not understand (UnknownSkus / HasUnknownSku) come from the swept
+    tree's own Get-LoaUnknownSkus, else its Test-SkuUnderstood, else its Test-SkuKnown
+    (grid.unknownSkuResolver). A trait's
     switched-off service plans go through the swept tree's own SkuInventory helpers into the
     seat's UserDisabledPlansMap entry, its UserLicenseOffTokensMap entry (on a tree that has the
     per-licence helper) and EffectiveSkuSet (the tree's Get-LoaEffectiveSkuSet where it has one),
@@ -291,6 +294,31 @@ $tenantOpReservedTokens = @('PstnData')
 # inline test.
 $treeHasCpcEnterpriseTest = $null -ne (Get-Command -Name 'Test-CpcEnterpriseSku' -CommandType Function -ErrorAction SilentlyContinue)
 
+# Build-UserContext derives UnknownSkus / HasUnknownSku from the held SKUs through ONE helper. 070
+# reads the flag (DUPLICATE_REVIEW beside an unknown licence) and the CSV carries it as 'Has
+# Unknown SKU', so a seat left at the class default (false) can never reach 070's hedge. 010 does
+# not: it decides paid-or-free from the price rule (Test-SkuRecognisedFree), so its cards are the
+# same with or without the flag. The helper is the swept tree's own, the newest the tree has:
+# Get-LoaUnknownSkus (understood by the catalogue AND not recognised free: an unpriced trial is
+# free by the owner's ruling of 2026-10-09, so it is not unknown) -> resolver 'tree'; else
+# Test-SkuUnderstood (a price, suite or capability row for the part number) -> 'understood'; else
+# Test-SkuKnown (named OR priced, the rule before that helper) -> 'known'; else the class default
+# stands -> 'none'. The run records which (grid.unknownSkuResolver). The worker calls the two
+# per-SKU tests by name with the part number as the one positional argument, and Get-LoaUnknownSkus
+# with the held list, so each reads the catalogue the tree's own Helpers module loaded
+# (Initialize-SkuData above).
+$unknownSkuTestName = $null
+$unknownSkuResolver = 'none'
+if ($null -ne (Get-Command -Name 'Get-LoaUnknownSkus' -CommandType Function -ErrorAction SilentlyContinue)) {
+    $unknownSkuResolver = 'tree'
+} elseif ($null -ne (Get-Command -Name 'Test-SkuUnderstood' -CommandType Function -ErrorAction SilentlyContinue)) {
+    $unknownSkuTestName = 'Test-SkuUnderstood'
+    $unknownSkuResolver = 'understood'
+} elseif ($null -ne (Get-Command -Name 'Test-SkuKnown' -CommandType Function -ErrorAction SilentlyContinue)) {
+    $unknownSkuTestName = 'Test-SkuKnown'
+    $unknownSkuResolver = 'known'
+}
+
 # Trait keys naming a [UserContext] property THIS tree's class does not declare. A grid is
 # written for the current class, and a baseline tree may predate a field (the b2bInvited
 # trait's IsB2BInvitedGuest against v0.9.220): the property is left at its class default
@@ -346,6 +374,17 @@ function New-SweepContext {
     # among the held SKUs. 050's Cloud PC arm books on it and 080, 255, 256 and 265 name the Cloud PC
     # by it, so a Cloud PC stack left at the class default would be a seat the audit never builds.
     if ($treeHasCpcEnterpriseTest) { $ctx.HasCpcEnterprise = @($Skus | Where-Object { Test-CpcEnterpriseSku $_ }).Count -gt 0 }
+    # Build-UserContext's own derivation too (UserContext.psm1, "Unknown SKUs"): the held SKUs the
+    # catalogue holds no data for that are not recognised free. 070 puts a duplicate forward at
+    # Review beside one, so a stack naming a licence the catalogue holds no data for needs the flag
+    # to reach that hedge, and a stack naming only a trial must not set it.
+    if ($unknownSkuResolver -eq 'tree') {
+        $ctx.UnknownSkus = @(Get-LoaUnknownSkus -SkuList $Skus)
+        $ctx.HasUnknownSku = $ctx.UnknownSkus.Count -gt 0
+    } elseif ($null -ne $unknownSkuTestName) {
+        $ctx.UnknownSkus = @($Skus | Where-Object { -not (& $unknownSkuTestName $_) })
+        $ctx.HasUnknownSku = $ctx.UnknownSkus.Count -gt 0
+    }
     $monthly = [decimal]0
     foreach ($s in $Skus) { $monthly += [decimal](Get-SkuMonthlyPrice $s) }
     $ctx.MonthlyCost = [math]::Round($monthly, 2)
@@ -508,6 +547,7 @@ $run = [ordered]@{
         licenseOffMapResolver = $licenseOffMapResolver
         licenseOffMapSeats = $licenseOffMapSeats
         effectiveSetResolver = $effectiveSetResolver
+        unknownSkuResolver = $unknownSkuResolver
         tenantDataSeats = $tenantDataSeats
     }
     scenarios = $scenarioInfo.ToArray()
