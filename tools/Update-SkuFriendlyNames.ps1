@@ -683,19 +683,25 @@ function Get-ReportPathProblem {
 }
 
 # One licence name, part number or reason as the text of a Markdown table cell. A name or part number can come from the CSV, which is
-# untrusted input, and a viewer acts on any Markdown or HTML it reads, so nothing that starts either is left live: '[', ']' and '!' (a
-# link, or with the '!' an image, which the viewer would fetch or follow), a backtick (a code span), '*' and '_' (emphasis), '|' (the
-# end of the cell) and the backslash itself are backslash-escaped, which CommonMark shows as that character; '&', '<' and '>' are
-# HTML-encoded, so no tag, no <...> autolink and no entity can form; a line break becomes one space. NOT covered: a viewer that links
-# bare web and e-mail addresses (GitHub-style) still links one, but its visible text is the address itself, so it conceals nothing and
-# fetches nothing.
+# untrusted input, and a viewer acts on any Markdown or HTML it reads: a link or an image, a code span, emphasis, and the syntax that
+# renderer extensions build on punctuation (an attribute block '{...}' that reaches the whole table, '~~' strike, '~' and '^' sub and
+# superscript, '==' mark, '++' insert, '$' math, ':name:' emoji, typographic quotes and dashes). So EVERY ASCII punctuation character
+# except '&', '<' and '>' gets a backslash: CommonMark renders a backslash before any ASCII punctuation character as that character,
+# which closes the whole class without a list of syntaxes that has to be kept complete. '&', '<' and '>' are HTML-encoded instead, so no
+# tag, no <...> autolink and no entity can form; a line break becomes one space. MEASURED, in PowerShell's ConvertFrom-Markdown only: a
+# fixed list of hostile names (see the test) each render as exactly their own text, under a bare <table> tag with no tag added. That
+# renderer converts neither emoji nor typographic quotes and dashes, so for those two the CommonMark rule is the only guarantee. NOT
+# covered: a viewer that links bare web and e-mail addresses (GitHub-style) may still link one; its visible text is the address itself,
+# so it conceals nothing and fetches nothing. NOT measured: how GitHub treats a backslash before ':' in an emoji shortcode.
 function ConvertTo-MarkdownCell {
     param([AllowNull()][AllowEmptyString()][string]$Text)
     if ($null -eq $Text) { return '' }
-    # ONE pass, so every such character gets exactly one backslash and a backslash this adds is never escaped again (escaping the
-    # backslash AFTER the brackets would turn '\[' into '\\[': a literal backslash and a live bracket).
-    $escaped = [regex]::Replace($Text, '[\\\[\]!`*_|]', '\$0')
-    # '&' first, so no entity is encoded twice. The entities hold none of the characters above, so the two steps never act on each other.
+    # ONE pass over 0x21-0x7E without letters, digits, '&', '<' and '>' (29 characters), so every one gets exactly one backslash and a
+    # backslash this adds is never escaped again (escaping the backslash AFTER the others would turn '\[' into '\\[': a literal
+    # backslash and a live bracket).
+    $escaped = [regex]::Replace($Text, '[!-%''-/:;=?-@\[-`{-~]', '\$0')
+    # The entities come AFTER that pass because their own ';' is in the class (encoded first, '<' would end as '&lt\;'). '&' first, so no
+    # entity is encoded twice.
     $encoded = $escaped.Replace('&', '&amp;').Replace('<', '&lt;').Replace('>', '&gt;')
     return ($encoded -replace '[\r\n]+', ' ')
 }

@@ -28,16 +28,16 @@ Pester test count the change was gated on. The current release is summarised in
   not be confirmed. Known limits: some free licences carry no marker (for example Rights
   Management Service Basic Content Protection) and read as paid until they get a 0.00 price row;
   a few other checks still read an unpriced trial as paid; and the never-signed-in card still
-  says "No financial impact" where no licence on the account has a list price (follow-ups). The
-  catalogue refresh tool's report now shows each licence name and part number as plain text: in its
-  tables it encodes `&`, `<` and `>` and backslash-escapes the characters that would start a
-  Markdown link, image, emphasis or code span, and the file names on its summary line are code spans
-  a backtick cannot close early. The audit's catalogue-staleness warning names both of the tool's
-  steps. Measured across
-  159,300 synthetic seats before release: 2,968 seats change, 408 book more (+21,187.20, the
-  guests described above), none books less, and no account's primary category changes. Gated on
-  9,172 tests across 62 files (0 failed, 2 skipped -- the opt-in Word refresh path
-  (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
+  says "No financial impact" where no licence on the account has a list price (follow-ups). In the
+  catalogue refresh tool's report tables, a licence name or part number is now shown as its own
+  text: `&`, `<` and `>` are encoded and every other ASCII punctuation character gets a backslash
+  (checked in PowerShell's Markdown renderer over a fixed list of names built to inject markup); the
+  two file names on its summary line are code spans a backtick cannot close early. The audit's
+  catalogue-staleness warning names both of the tool's steps. Measured across 159,300 synthetic
+  seats before release: 2,968 seats change, 408 book more (+21,187.20, the guests described above),
+  none books less, and no account's primary category changes. Gated on 9,173 tests across 62 files
+  (0 failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the symbolic-link
+  probe this host cannot grant) on PowerShell 7.6.4.
 
 - **Microsoft's current Teams Premium licence is recognised.** Microsoft now sells Teams Premium
   under the part number `M365_TEAMS_PREMIUM`; the older `Microsoft_Teams_Premium` is its

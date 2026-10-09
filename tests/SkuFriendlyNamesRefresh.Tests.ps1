@@ -1088,7 +1088,7 @@ Describe 'Update-SkuFriendlyNames -- Markdown report' {
         $report.Contains('| ALPHA | Alpha \| Product |') | Should -BeTrue
         $report.Contains('| MULTI\_APP\_ | MULTI\_APP |') | Should -BeTrue -Because 'an underscore in a part number is backslash-escaped in a table cell'
         $report.Contains('| DELTA | Delta Product | Delta Renamed |') | Should -BeTrue
-        $report.Contains('Gamma Product / Gamma Other') | Should -BeTrue
+        $report.Contains('Gamma Product \/ Gamma Other') | Should -BeTrue -Because 'the separator the tool writes between names goes through the cell function, and a slash is ASCII punctuation like any other character'
         $report.Contains('- `ONLY_HERE`') | Should -BeTrue
         $result.Applied | Should -BeFalse
     }
@@ -1162,14 +1162,20 @@ Describe 'Update-SkuFriendlyNames -- Markdown report' {
     }
 }
 
-Describe 'Update-SkuFriendlyNames -- Markdown cells cannot carry markup: HTML-encoded, and every character that starts inline syntax backslash-escaped' {
+Describe 'Update-SkuFriendlyNames -- Markdown cells cannot carry markup: ampersand and angle brackets HTML-encoded, every other ASCII punctuation character backslash-escaped' {
     BeforeAll {
+        # The characters, derived from the code points and never from the tool's pattern. 0x21-0x7E without letters and digits is the 32
+        # ASCII punctuation characters; '&', '<' and '>' are HTML-encoded and the other 29 get a backslash.
+        $script:punctuation = @(0x21..0x7E | Where-Object { -not [char]::IsLetterOrDigit([char]$_) } | ForEach-Object { [string][char]$_ })
+        $script:escapedCharacters = @(0x21..0x7E | Where-Object { -not [char]::IsLetterOrDigit([char]$_) -and $_ -notin 0x26, 0x3C, 0x3E } | ForEach-Object { [string][char]$_ })
+        $script:htmlEncoded = [ordered]@{ '&' = '&amp;'; '<' = '&lt;'; '>' = '&gt;' }
+
         # Two readers of a cell, written from the CommonMark rules and not from the tool's code. Read-MarkdownCell reads a cell the
         # way a renderer does, one pass from left to right: a backslash before an ASCII punctuation character is that character, and
         # the three entities the tool writes are '&', '<' and '>' again. Test-InertMarkdownCell says whether anything in a cell is
-        # still live: it may hold only an escaped punctuation character, one of those three entities or a character that is not
-        # syntax, so a bare backslash, bracket, bang, backtick, star, underscore, pipe, angle bracket or ampersand, or a line break,
-        # fails it.
+        # still live: it may hold only a backslash-escaped ASCII punctuation character, one of those three entities, or a character
+        # that is neither ASCII punctuation nor a line break, so any bare punctuation character (a bracket, a brace, a tilde, a dollar,
+        # a colon, a dot, an ampersand, an angle bracket ...) or line break fails it.
         function Read-MarkdownCell {
             param([Parameter(Mandatory)][AllowEmptyString()][string]$Cell)
             return [regex]::Replace($Cell, '\\(?<escaped>[!-/:-@\[-`{-~])|&(?<entity>lt|gt|amp);', {
@@ -1181,7 +1187,26 @@ Describe 'Update-SkuFriendlyNames -- Markdown cells cannot carry markup: HTML-en
         }
         function Test-InertMarkdownCell {
             param([Parameter(Mandatory)][AllowEmptyString()][string]$Cell)
-            return [regex]::IsMatch($Cell, '\A(?:\\[!-/:-@\[-`{-~]|&(?:lt|gt|amp);|[^\\\[\]!`*_|<>&\r\n])*\z')
+            return [regex]::IsMatch($Cell, '\A(?:\\[!-/:-@\[-`{-~]|&(?:lt|gt|amp);|[^!-/:-@\[-`{-~\r\n])*\z')
+        }
+
+        # The cells the tool writes for some names, handed to PowerShell's own renderer in ONE table (so a name can reach a row or the
+        # table tag it does not belong to). Returns the HTML and, per name, the cells of its row with their entities decoded.
+        function Get-RenderedNameRow {
+            param([Parameter(Mandatory)][string[]]$Name, [Parameter(Mandatory)][string]$Directory)
+            $lines = [Collections.Generic.List[string]]::new()
+            $lines.Add('| String_Id | Name |')
+            $lines.Add('| --- | --- |')
+            for ($index = 0; $index -lt $Name.Count; $index++) { $lines.Add('| ID' + $index + ' | ' + (ConvertTo-MarkdownCell $Name[$index]) + ' |') }
+            $markdownPath = Join-Path $Directory ([guid]::NewGuid().ToString('N') + '.md')
+            [IO.File]::WriteAllText($markdownPath, ($lines -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
+            $html = (ConvertFrom-Markdown -LiteralPath $markdownPath).Html
+            $body = [regex]::Match($html, '(?s)<tbody>(.*?)</tbody>')
+            if (-not $body.Success) { throw "The renderer made no table body from: $html" }
+            $rows = foreach ($row in ($body.Groups[1].Value -split '</tr>' | Where-Object { $_ -match '<td' })) {
+                [pscustomobject]@{ Cells = [string[]]@([regex]::Matches($row, '(?s)<td>(.*?)</td>') | ForEach-Object { [Net.WebUtility]::HtmlDecode($_.Groups[1].Value) }) }
+            }
+            return [pscustomobject]@{ Html = $html; Rows = @($rows) }
         }
     }
 
@@ -1189,15 +1214,21 @@ Describe 'Update-SkuFriendlyNames -- Markdown cells cannot carry markup: HTML-en
         ConvertTo-MarkdownCell "a & b <c> | d`r`ne" | Should -BeExactly 'a &amp; b &lt;c&gt; \| d e'
     }
 
-    It 'encodes an ampersand once: an existing amp entity in the text comes out as a literal entity' {
-        ConvertTo-MarkdownCell '&amp;' | Should -BeExactly '&amp;amp;'
+    It 'encodes an ampersand once: an existing amp entity in the text comes out as literal text, its semicolon backslash-escaped like any punctuation' {
+        ConvertTo-MarkdownCell '&amp;' | Should -BeExactly '&amp;amp\;'
+        ConvertTo-MarkdownCell '&lt;' | Should -BeExactly '&amp;lt\;'
     }
 
-    It 'a Markdown image or link in a name comes out as literal text: the bang and both brackets are backslash-escaped, so nothing is fetched or linked' {
-        ConvertTo-MarkdownCell '![x](https://host/pixel)' | Should -BeExactly '\!\[x\](https://host/pixel)'
-        ConvertTo-MarkdownCell '[a](https://h)' | Should -BeExactly '\[a\](https://h)'
+    It 'a Markdown link, an image or an attribute block in a name comes out as literal text: its punctuation is backslash-escaped, so nothing is fetched, linked, styled or scripted' {
+        ConvertTo-MarkdownCell '![x](https://host/pixel)' | Should -BeExactly '\!\[x\]\(https\:\/\/host\/pixel\)'
+        ConvertTo-MarkdownCell '[a](https://h)' | Should -BeExactly '\[a\]\(https\:\/\/h\)'
         ConvertTo-MarkdownCell '![x][ref]' | Should -BeExactly '\!\[x\]\[ref\]'
-        ConvertTo-MarkdownCell '<img src="https://host/pixel"> <https://h/x>' | Should -BeExactly '&lt;img src="https://host/pixel"&gt; &lt;https://h/x&gt;'
+        ConvertTo-MarkdownCell '<img src="https://host/pixel"> <https://h/x>' | Should -BeExactly '&lt;img src\=\"https\:\/\/host\/pixel\"&gt; &lt;https\:\/\/h\/x&gt;'
+        ConvertTo-MarkdownCell 'Beta {style="display:none"}' | Should -BeExactly 'Beta \{style\=\"display\:none\"\}'
+        ConvertTo-MarkdownCell 'Name {onclick="alert(1)"}' | Should -BeExactly 'Name \{onclick\=\"alert\(1\)\"\}'
+        ConvertTo-MarkdownCell '{.cls}' | Should -BeExactly '\{\.cls\}'
+        ConvertTo-MarkdownCell '~~struck~~' | Should -BeExactly '\~\~struck\~\~'
+        ConvertTo-MarkdownCell 'H~2~O ^sup^ ==mark== ++ins++ $x$' | Should -BeExactly 'H\~2\~O \^sup\^ \=\=mark\=\= \+\+ins\+\+ \$x\$'
     }
 
     It 'a backslash in the name is escaped once, and before anything else: the backslash added for a later character is never doubled' {
@@ -1207,56 +1238,71 @@ Describe 'Update-SkuFriendlyNames -- Markdown cells cannot carry markup: HTML-en
         ConvertTo-MarkdownCell '\[' | Should -BeExactly '\\\['
         ConvertTo-MarkdownCell '\|' | Should -BeExactly '\\\|'
         ConvertTo-MarkdownCell '\&' | Should -BeExactly '\\&amp;'
+        ConvertTo-MarkdownCell '\{' | Should -BeExactly '\\\{'
         ConvertTo-MarkdownCell ('LINE' + $script:bs + 'u000ABREAK') | Should -BeExactly ('LINE' + $script:bs + $script:bs + 'u000ABREAK')
     }
 
-    It 'each character that starts Markdown inline syntax gets its own backslash: the backslash, both brackets, the bang, the backtick, the star, the underscore and the pipe' {
-        $cases = @(
-            @{ Char = '\'; Escaped = '\\' }, @{ Char = '['; Escaped = '\[' }, @{ Char = ']'; Escaped = '\]' }, @{ Char = '!'; Escaped = '\!' },
-            @{ Char = '`'; Escaped = '\`' }, @{ Char = '*'; Escaped = '\*' }, @{ Char = '_'; Escaped = '\_' }, @{ Char = '|'; Escaped = '\|' })
-        foreach ($case in $cases) {
-            ConvertTo-MarkdownCell ('a' + $case.Char + 'b') | Should -BeExactly ('a' + $case.Escaped + 'b') -Because "'$($case.Char)' starts inline syntax or ends a cell"
+    It 'each of the 29 ASCII punctuation characters other than ampersand, less-than and greater-than gets its own backslash, and those three are HTML-encoded instead' {
+        $script:punctuation.Count | Should -Be 32 -Because '0x21-0x7E is 94 characters, 62 of them letters and digits'
+        $script:escapedCharacters.Count | Should -Be 29 -Because 'the 32 punctuation characters without ampersand, less-than and greater-than'
+        foreach ($char in $script:escapedCharacters) {
+            ConvertTo-MarkdownCell ('a' + $char + 'b') | Should -BeExactly ('a' + $script:bs + $char + 'b') -Because "'$char' is ASCII punctuation"
         }
-        $cases.Count | Should -Be 8 -Because 'the table must really be there'
+        foreach ($char in $script:htmlEncoded.Keys) {
+            ConvertTo-MarkdownCell ('a' + $char + 'b') | Should -BeExactly ('a' + $script:htmlEncoded[$char] + 'b') -Because "'$char' is HTML-encoded, not backslash-escaped"
+        }
         ConvertTo-MarkdownCell '`code` *bold* _em_' | Should -BeExactly '\`code\` \*bold\* \_em\_'
     }
 
-    It 'an ordinary licence name stays readable: spaces, parentheses, digits, dots, slashes and hyphens are untouched, and only an underscore gets a backslash' {
-        ConvertTo-MarkdownCell 'Microsoft 365 E3 (500 seats min)_HUB' | Should -BeExactly 'Microsoft 365 E3 (500 seats min)\_HUB'
-        ConvertTo-MarkdownCell 'Business Apps (free)' | Should -BeExactly 'Business Apps (free)'
-        ConvertTo-MarkdownCell 'Office 365 E3 - EEA (no Teams) v1.0/yr' | Should -BeExactly 'Office 365 E3 - EEA (no Teams) v1.0/yr'
-        ConvertTo-MarkdownCell 'SPE_E3' | Should -BeExactly 'SPE\_E3'
-        ConvertTo-MarkdownCell 'O365_w/o Teams Bundle_M3' | Should -BeExactly 'O365\_w/o Teams Bundle\_M3'
+    It 'an ordinary licence name stays readable: letters, digits and spaces are untouched, and the rendered text is the name' {
+        $plain = -join @(0x30..0x39 + 0x41..0x5A + 0x61..0x7A + 0x20 | ForEach-Object { [char]$_ })
+        ConvertTo-MarkdownCell $plain | Should -BeExactly $plain
+        ConvertTo-MarkdownCell 'Microsoft 365 E3 Business Standard' | Should -BeExactly 'Microsoft 365 E3 Business Standard'
         ConvertTo-MarkdownCell '' | Should -BeExactly ''
         ConvertTo-MarkdownCell $null | Should -BeExactly ''
+        ConvertTo-MarkdownCell 'Microsoft 365 E3 (500 seats min)_HUB' | Should -BeExactly 'Microsoft 365 E3 \(500 seats min\)\_HUB' -Because 'raw readability is traded for an exact rendered text'
+
+        $names = @('Microsoft 365 E3 (500 seats min)_HUB', 'Business Apps (free)', 'Office 365 E3 - EEA (no Teams) v1.0/yr', 'SPE_E3', 'O365_w/o Teams Bundle_M3')
+        $rendered = Get-RenderedNameRow -Name $names -Directory $TestDrive
+        $rendered.Rows.Count | Should -Be $names.Count -Because 'every name is one table row'
+        for ($index = 0; $index -lt $names.Count; $index++) {
+            $rendered.Rows[$index].Cells[1] | Should -BeExactly $names[$index] -Because 'the renderer must show the name itself'
+        }
     }
 
     It 'the two readers can fail, and they agree with the tool: they reject live syntax and a misplaced backslash, and accept and read back the cell the tool makes from a hostile name' {
-        Test-InertMarkdownCell '\!\[x\](https://h)' | Should -BeTrue
-        Test-InertMarkdownCell 'a\\b &amp; &lt;c&gt; \| d' | Should -BeTrue
-        foreach ($live in '![x](https://h)', '[a]', 'a\', '\\[', '*b*', 'a_b', '`c`', 'a | b', '<b>', '&', '&copy;', "a`nb") {
+        Test-InertMarkdownCell '\!\[x\]\(https\:\/\/h\)' | Should -BeTrue
+        Test-InertMarkdownCell 'a\\b &amp; &lt;c&gt; \| d \{\}\~\$\:' | Should -BeTrue
+        foreach ($char in $script:punctuation) {
+            Test-InertMarkdownCell ('a' + $char + 'b') | Should -BeFalse -Because "a bare '$char' is live syntax or the start of an entity"
+            Test-InertMarkdownCell ('a' + $script:bs + $char + 'b') | Should -BeTrue -Because "a backslash-escaped '$char' is inert"
+        }
+        foreach ($live in '![x](https://h)', '[a]', 'a\', '\\[', '*b*', 'a_b', '`c`', 'a | b', '<b>', '&', '&copy;', '{x}', '~~s~~', 'a:b', "a`nb") {
             Test-InertMarkdownCell $live | Should -BeFalse -Because "[$live] holds live syntax"
         }
-        Read-MarkdownCell '\!\[x\]\[ref\] \\ \| &amp;lt;' | Should -BeExactly '![x][ref] \ | &lt;'
+        Read-MarkdownCell '\!\[x\]\[ref\] \\ \| &amp;lt\;' | Should -BeExactly '![x][ref] \ | &lt;'
 
-        $hostile = '![x](https://host/pixel) [a](https://h) `c` *b* _e_ a|b \'
+        $hostile = '![x](https://host/pixel) [a](https://h) `c` *b* _e_ a|b {x="y"} ~~s~~ $m$ \'
         $cell = ConvertTo-MarkdownCell $hostile
         Test-InertMarkdownCell $cell | Should -BeTrue -Because "the tool left live syntax in [$cell]"
         Read-MarkdownCell $cell | Should -BeExactly $hostile
     }
 
-    It 'over every string of up to three characters drawn from the characters that matter: the cell reads back as the original text and nothing live is left in it' {
+    It 'over every string of up to two characters from the punctuation, a letter, a digit, a space and a line break, and of up to three from the ten that interact: the cell reads back as the original text and nothing live is left in it' {
         $named = @(
-            '![x](https://host/pixel)', '[a](https://h)', '![x][ref]', '<img src="https://host/pixel">', '<https://h/x>', '&lt;b&gt;', '&amp;', '&#60;',
-            '\&amp;', '\&lt;', '`code`', '**bold**', '__bold__', 'a | b | c', 'a\|b', '\\|', 'tail\', "two`r`nlines", "x`n`ny")
-        $alphabet = [string[]]@('\', '[', ']', '!', '`', '*', '_', '|', '&', '<', '>', ';', 'a', ' ', "`n")
-        $inputs = [Collections.Generic.List[string]]::new()
-        $inputs.AddRange([string[]]$named)
-        foreach ($first in $alphabet) {
-            $inputs.Add($first)
-            foreach ($second in $alphabet) {
-                $inputs.Add($first + $second)
-                foreach ($third in $alphabet) { $inputs.Add($first + $second + $third) }
+            '![x](https://host/pixel)', '[a](https://h)', '![x][ref]', '<img src="https://host/pixel">', '<https://h/x>', '&lt;b&gt;', '&amp;', '&#60;', '&#x3C;', '&copy;',
+            '\&amp;', '\&lt;', '`code`', '**bold**', '__bold__', 'a | b | c', 'a\|b', '\\|', 'tail\', "two`r`nlines", "x`n`ny",
+            'Beta {style="display:none"}', '~~struck~~', 'H~2~O ^sup^ ==mark== ++ins++ $x$', ':smile: -- "q" ''s''', '[^1] *[HTML]: x')
+        $wide = [string[]]@($script:punctuation + 'a' + '1' + ' ' + "`n")
+        $narrow = [string[]]@('\', '&', ';', '<', '>', '|', '[', 'a', ' ', "`n")
+        $inputs = [Collections.Generic.HashSet[string]]::new([string[]]$named)
+        foreach ($first in $wide) {
+            [void]$inputs.Add($first)
+            foreach ($second in $wide) { [void]$inputs.Add($first + $second) }
+        }
+        foreach ($first in $narrow) {
+            foreach ($second in $narrow) {
+                foreach ($third in $narrow) { [void]$inputs.Add($first + $second + $third) }
             }
         }
         $failures = [Collections.Generic.List[string]]::new()
@@ -1267,38 +1313,41 @@ Describe 'Update-SkuFriendlyNames -- Markdown cells cannot carry markup: HTML-en
             elseif ((Read-MarkdownCell $cell) -cne $expected) { $failures.Add("reads back differently: [$sample] -> [$cell]") }
         }
 
-        $inputs.Count | Should -BeGreaterThan 3000 -Because 'the table must really be there'
+        $inputs.Count | Should -BeGreaterThan 2000 -Because 'the table must really be there'
         @($failures).Count | Should -Be 0 -Because ('first failures: ' + (($failures | Select-Object -First 5) -join ' ; '))
     }
 
-    It 'a real renderer (PowerShell''s own ConvertFrom-Markdown) shows every hostile name as the text it is: no image, no link, no emphasis, no code, and every row keeps its two cells' {
-        # Relative targets on purpose: a bare http(s) address is auto-linked by a GitHub-style renderer whatever the cell does (the one
-        # case the cell function says it does not cover), which would hide whether the image or link SYNTAX is live.
-        $names = @('![x](pixel.png)', '[click](page.html)', '![x][ref]', '*bold* and _em_ and `code`', 'a | b', 'a\|b', 'tail\', '\[', '<img src="pixel.png"> &amp; <b>x</b>',
-            'Microsoft 365 E3 (500 seats min)_HUB', 'O365_w/o Teams Bundle_M3')
-        $lines = [Collections.Generic.List[string]]::new()
-        $lines.Add('| String_Id | Name |')
-        $lines.Add('| --- | --- |')
-        for ($index = 0; $index -lt $names.Count; $index++) { $lines.Add('| ID' + $index + ' | ' + (ConvertTo-MarkdownCell $names[$index]) + ' |') }
-        $markdownPath = Join-Path $TestDrive 'render.md'
-        [IO.File]::WriteAllText($markdownPath, ($lines -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
+    It 'a real renderer (PowerShell''s own ConvertFrom-Markdown) shows each name of a FIXED list of hostile names as the text it is: a bare table tag, no tag added, and every row keeps its two cells' {
+        # A fixed list, not a sweep: the names of the finding (an attribute block in a middle row, strike, sub and superscript, mark,
+        # insert, math, emoji and typographic text, footnote and abbreviation syntax), the image and link names of the first round, and
+        # plain names before and after. Bare web addresses are left out on purpose: the cell function documents them as not covered.
+        $names = @(
+            'Alpha', 'Beta {style="display:none"}', '~~struck~~', 'H~2~O ^sup^ ==mark== ++ins++ $x$', '{.cls}', 'Name {onclick="alert(1)"}',
+            ':smile: -- "q" ''s''', '![x](p.png) [a](b) *b* _e_ `c` a|b tail\', 'Microsoft 365 E3 (500 seats min)_HUB', '---', '&#60;b&#62; <b>x</b> &amp;',
+            '[^1] *[HTML]: x', 'a\|b', '\\', '![x](pixel.png)', '[click](page.html)', '![x][ref]', '*bold* and _em_ and `code`', 'a | b', 'tail\', '\[',
+            '<img src="pixel.png"> &amp; <b>x</b>', 'O365_w/o Teams Bundle_M3', 'Zeta')
 
-        $html = (ConvertFrom-Markdown -LiteralPath $markdownPath).Html
+        $rendered = Get-RenderedNameRow -Name $names -Directory $TestDrive
 
-        foreach ($live in '<img', '<a ', '<a>', '<em>', '<strong>', '<code>') { $html.Contains($live) | Should -BeFalse -Because "$live would mean a name became live Markdown" }
-        $bodyRows = @([regex]::Matches($html, '(?s)<tbody>(.*?)</tbody>')[0].Groups[1].Value -split '</tr>' | Where-Object { $_ -match '<td' })
-        $bodyRows.Count | Should -Be $names.Count -Because 'every name is one table row'
+        [regex]::Match($rendered.Html, '<table[^>]*>').Value | Should -BeExactly '<table>' -Because 'an attribute block in a name must not reach the table'
+        foreach ($tag in 'img', 'a', 'em', 'strong', 'code', 'del', 'sub', 'sup', 'mark', 'ins', 'span') {
+            [regex]::IsMatch($rendered.Html, '<' + $tag + '\b') | Should -BeFalse -Because "<$tag> would mean a name became live Markdown"
+        }
+        $markup = @([regex]::Matches($rendered.Html, '<[^>]+>') | ForEach-Object { $_.Value } | Where-Object { $_ -notmatch '^</?(table|thead|tbody|tr|th|td)>$' })
+        $markup.Count | Should -Be 0 -Because ('the renderer added markup beyond the bare table tags: ' + (($markup | Select-Object -Unique) -join ' '))
+        $rendered.Rows.Count | Should -Be $names.Count -Because 'every name is one table row'
         for ($index = 0; $index -lt $names.Count; $index++) {
-            $cells = @([regex]::Matches($bodyRows[$index], '(?s)<td>(.*?)</td>') | ForEach-Object { [Net.WebUtility]::HtmlDecode($_.Groups[1].Value) })
+            $cells = $rendered.Rows[$index].Cells
             $cells.Count | Should -Be 2 -Because "[$($names[$index])] must stay in one cell"
             $cells[1] | Should -BeExactly $names[$index] -Because 'the renderer must show the name itself'
         }
     }
 
-    It 'the report shows a name that is Markdown syntax as plain text in every table: the escaping reaches the additions, near-duplicate, name-difference, multi-name and skipped rows' {
+    It 'the report shows a name that is Markdown syntax as plain text in every table: the escaping reaches the additions, near-duplicate, name-difference, multi-name and skipped rows, and a real renderer adds nothing to the tables' {
         $json = $script:baseJson.Replace('"DELTA": "Delta Product",', '"DELTA": "Delta [old](https://c)",').Replace('    "ZETA": "Zeta Product"', '    "ZED*[1]": "Zed Product",' + "`n" + '    "ZETA": "Zeta Product"')
         $fixture = New-Fixture -Json $json -Rows @(
             (New-CsvRow 'ALPHA' '![x](https://host/pixel)'),
+            (New-CsvRow 'BRAVO' 'Bravo {style="display:none"}'),
             (New-CsvRow 'DELTA' '[a](https://h)'),
             (New-CsvRow 'ZED*[1]_' 'Zed Product'),
             (New-CsvRow 'NEWID' 'First *bold*'),
@@ -1308,10 +1357,15 @@ Describe 'Update-SkuFriendlyNames -- Markdown cells cannot carry markup: HTML-en
         [void](Invoke-Tool $fixture -ReportPath $fixture.Report)
 
         $report = Read-Fixture $fixture.Report
-        $report.Contains('| ALPHA | \!\[x\](https://host/pixel) |') | Should -BeTrue -Because 'the additions table'
+        $report.Contains('| ALPHA | \!\[x\]\(https\:\/\/host\/pixel\) |') | Should -BeTrue -Because 'the additions table'
+        $report.Contains('| BRAVO | Bravo \{style\=\"display\:none\"\} |') | Should -BeTrue -Because 'an attribute block in a middle row of the additions table'
+        $alphaAt = $report.IndexOf('| ALPHA |', [StringComparison]::Ordinal)
+        $bravoAt = $report.IndexOf('| BRAVO |', [StringComparison]::Ordinal)
+        $newIdAt = $report.IndexOf('| NEWID |', [StringComparison]::Ordinal)
+        ($alphaAt -ge 0 -and $alphaAt -lt $bravoAt -and $bravoAt -lt $newIdAt) | Should -BeTrue -Because 'BRAVO must be a middle row of the additions table'
         $report.Contains('| ZED\*\[1\]\_ | ZED\*\[1\] |') | Should -BeTrue -Because 'the near-duplicate table'
-        $report.Contains('| DELTA | Delta \[old\](https://c) | \[a\](https://h) |') | Should -BeTrue -Because 'the name-difference table'
-        $report.Contains('| NEWID | First \*bold\* / Second \`code\` |') | Should -BeTrue -Because 'the multi-name table'
+        $report.Contains('| DELTA | Delta \[old\]\(https\:\/\/c\) | \[a\]\(https\:\/\/h\) |') | Should -BeTrue -Because 'the name-difference table'
+        $report.Contains('| NEWID | First \*bold\* \/ Second \`code\` |') | Should -BeTrue -Because 'the multi-name table'
         $report.Contains('| LINE' + $script:bs + $script:bs + 'u000ABREAK |') | Should -BeTrue -Because 'the skipped table'
         $report.Contains('![x]') | Should -BeFalse -Because 'no image syntax is left in the report'
         $report.Contains('[a](') | Should -BeFalse -Because 'no link syntax is left in the report'
@@ -1326,6 +1380,14 @@ Describe 'Update-SkuFriendlyNames -- Markdown cells cannot carry markup: HTML-en
         $cells.Count | Should -BeGreaterThan 10 -Because 'the check must really have read the table cells'
         $liveCells = @($cells | Where-Object { -not (Test-InertMarkdownCell $_) })
         $liveCells.Count | Should -Be 0 -Because ('a cell left live syntax in the report: ' + ($liveCells -join ' ; '))
+
+        $reportHtml = (ConvertFrom-Markdown -LiteralPath $fixture.Report).Html
+        $tableTags = @([regex]::Matches($reportHtml, '<table[^>]*>') | ForEach-Object { $_.Value })
+        $tableTags.Count | Should -BeGreaterThan 3 -Because 'the report holds several tables'
+        @($tableTags | Where-Object { $_ -ne '<table>' }).Count | Should -Be 0 -Because 'no name may put an attribute on a table'
+        foreach ($tag in 'img', 'a', 'del', 'sub', 'sup', 'mark', 'ins', 'span') {
+            [regex]::IsMatch($reportHtml, '<' + $tag + '\b') | Should -BeFalse -Because "<$tag> would mean a name became live Markdown in the rendered report"
+        }
     }
 }
 

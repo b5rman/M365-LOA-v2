@@ -532,7 +532,7 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
   get a 0.00 price row; a few other checks still read an unpriced trial as paid; and the
   never-signed-in card still says "No financial impact" where no licence on the account has a
   list price (follow-ups). Measured across 159,300 synthetic seats: 2,968 change, 408 book more
-  (+21,187.20), none less. Gated on 9,172 tests across 62 files (0 failed, 2 skipped).
+  (+21,187.20), none less. Gated on 9,173 tests across 62 files (0 failed, 2 skipped).
 
 - Microsoft's current Teams Premium licence (`M365_TEAMS_PREMIUM`) is recognised by the
   Teams-unbundling, Exchange-only and Copilot findings and by the licence right-sizing view; it is
