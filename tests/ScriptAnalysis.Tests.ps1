@@ -229,20 +229,35 @@ Describe 'Invoke-LoaScriptAnalysis contract' {
         (Get-Content -LiteralPath $stale -Raw) | Should -Match '"stale":true'
     }
 
-    It 'resolves a relative output from the PowerShell location rather than native process cwd' {
+    It 'resolves a relative output from the PowerShell location rather than native process cwd (<Label>)' -ForEach @(
+        @{ Label = 'plain folder'; FolderName = '' }
+        @{ Label = 'folder name with a space'; FolderName = 'folder with a space' }
+    ) {
         $case = New-ExplicitCase -Source 'param()'
-        $native = Join-Path $case.Root 'native'
-        $location = Join-Path $case.Root 'powershell-location'
+        # The second case is the regression guard for the quoting of the wrapper path below: the
+        # whole case then lives under a folder with a space in its NAME, which is how the
+        # self-hosted CI runner's work folder is spelled. Start-Process joins an -ArgumentList
+        # array with single spaces and quotes nothing, so an unquoted path with a space reached
+        # pwsh as two arguments: -File took the first half as the script name and the run died
+        # before the wrapper started.
+        $root = if ($FolderName) { Join-Path $case.Root $FolderName } else { $case.Root }
+        $native = Join-Path $root 'native'
+        $location = Join-Path $root 'powershell-location'
         [void](New-Item -ItemType Directory -Path $native)
         [void](New-Item -ItemType Directory -Path $location)
-        $wrapper = Join-Path $case.Root 'invoke-relative.ps1'
+        $wrapper = Join-Path $root 'invoke-relative.ps1'
+        if ($FolderName) { $wrapper | Should -Match ' ' -Because 'the fixture folder must contain a space or this tests nothing' }
         @"
 [Environment]::CurrentDirectory = '$($native.Replace("'", "''"))'
 Set-Location -LiteralPath '$($location.Replace("'", "''"))'
 & '$($script:analysisRunner.Replace("'", "''"))' -Path '$($case.Fixture.Replace("'", "''"))' -OutputDirectory 'relative-report'
 exit `$LASTEXITCODE
 "@ | Set-Content -LiteralPath $wrapper -Encoding utf8NoBOM
-        $process = Start-Process -FilePath $script:pwsh -ArgumentList @('-NoProfile', '-NonInteractive', '-File', $wrapper) -Wait -PassThru -NoNewWindow
+        # Wrapped in double quotes by hand, for the reason above. Plain wrapping is a complete
+        # quoting here: this is always a FILE path, which never ends in a backslash, and a
+        # Windows path cannot hold a double quote.
+        $quotedWrapper = '"{0}"' -f $wrapper
+        $process = Start-Process -FilePath $script:pwsh -ArgumentList @('-NoProfile', '-NonInteractive', '-File', $quotedWrapper) -Wait -PassThru -NoNewWindow
 
         $process.ExitCode | Should -Be 0
         Test-Path -LiteralPath (Join-Path $location 'relative-report/script-analysis.json') | Should -BeTrue

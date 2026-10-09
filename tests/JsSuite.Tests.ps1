@@ -334,8 +334,14 @@ Describe "tests/js -- the wrapper's own prerequisite and tracking guards" {
         New-Item -ItemType Directory -Path $spaceDir -Force | Out-Null
         $spaceDir | Should -Match ' ' -Because 'the fixture folder must contain a space or this tests nothing'
 
+        # The probe is a .cjs file, not .js: node reads a .js file as CommonJS or as an ES
+        # module according to the nearest package.json above it, and the TestDrive sits under
+        # TEMP, so a stray package.json with "type": "module" in or above TEMP would turn a
+        # .js probe into an ES module, where require() and __filename do not exist, and this
+        # test would fail for a reason that has nothing to do with quoting. .cjs is CommonJS
+        # whatever any package.json says.
         $probeName = 'node was handed the whole path of a file in a folder whose name has a space'
-        $spaceFile = Join-Path $spaceDir 'spaced-path.test.js'
+        $spaceFile = Join-Path $spaceDir 'spaced-path.test.cjs'
         $probeLines = @(
             "'use strict';"
             "const test = require('node:test');"
