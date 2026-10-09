@@ -9,12 +9,17 @@ on:
   # green-looking with no test run at all until each retargeted to master at merge time.
   pull_request:
 
-# One run per branch or pull request: a newer push cancels the run still going for the same
-# ref, so superseded pushes do not queue up behind each other on the single self-hosted
-# machine.
+permissions:
+  contents: read
+
+# One run per pull request: a newer push cancels the run still going for the same pull
+# request, so superseded pushes do not queue up behind each other on the self-hosted
+# machine. A push to master gets a group of its own (its run id), so every master commit
+# runs to its own result: nothing cancels it, and no later push replaces it while it waits
+# (GitHub keeps only one waiting run per group, which a shared master group would lose).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -30,16 +35,18 @@ jobs:
     # The machine needs PowerShell 7 (pwsh) and git on its system PATH. The job installs the
     # pinned PowerShell modules it uses (Pester, PSScriptAnalyzer, ImportExcel and the two
     # Microsoft Graph SDK modules the suite mocks) itself, so it does not rely on a
-    # preinstalled image.
+    # preinstalled image. Two runner services run on this machine, both under that account,
+    # so this job and the analysis job can run at the same time and share the account's
+    # CurrentUser module folder and TEMP (see the module install step).
     runs-on: [self-hosted, Windows, X64]
     # The suite itself takes about 7 minutes on the runner; the cap leaves room for the
-    # installs and stops a hang from holding the only runner for the 360-minute default.
+    # installs and stops a hang from holding a runner for the 360-minute default.
     timeout-minutes: 30
     steps:
       # Full history: tests/RemediationEngine.Tests.ps1's byte-identity gates read the immutable
       # base commit 3d8c8a6 through `git show`, which a shallow clone does not carry (their
       # non-vacuity gate then fails loudly on an empty snapshot, as it should).
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -50,99 +57,149 @@ jobs:
       # this step the guard's coverage would silently depend on the runner
       # happening to ship node rather than running unconditionally on every build.
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 'lts/*'
 
       # tests/DocxBrand.Tests.ps1 renders both Word deliverables through node and asserts on
       # the produced document parts; it self-skips when node_modules/docx is absent, so this
       # install is what keeps that coverage running on a fresh runner (package.json is not
-      # tracked, hence the explicit package name; the pin matches the wrappers' own).
-      # --ignore-scripts keeps every package lifecycle script (preinstall/install/postinstall)
-      # off the owner's machine; nothing is lost, since none of docx 9.6.1's dependencies
-      # declares one (checked).
+      # tracked, hence the explicit package name). The version is pinned EXACTLY, to 9.6.1:
+      # the wrappers' own range is `docx@^9.6.1`, so this is the lowest version they accept,
+      # and the suite runs against one known build instead of whichever 9.x is newest on the
+      # day. --ignore-scripts keeps every package lifecycle script (preinstall/install/
+      # postinstall) off the owner's machine; nothing is lost, since none of docx 9.6.1's
+      # dependencies declares one (checked).
       - name: Install docx (Word deliverable renderer)
         shell: pwsh
-        run: npm install --no-save --ignore-scripts docx@^9.6.1
+        run: npm install --no-save --ignore-scripts docx@9.6.1
 
-      # Each module install retries: the PowerShell Gallery is intermittently unreachable
+      # Every Install-Module in this repository's workflows runs inside ONE machine-wide named
+      # lock (the same one in script-analysis.yml) and installs a module only when that exact
+      # version is missing. The two runner services on this machine share one CurrentUser
+      # module folder and one TEMP, and a push starts this job and the analysis job together:
+      # two `Install-Module -Force` calls at once would overwrite a module folder another job
+      # has already loaded. Installing only what is missing means a warm machine installs
+      # nothing and holds the lock for seconds, and a version that is installed is never
+      # written again. Waiting more than 10 minutes for the lock fails the step (this job's
+      # cap is 30). A holder that is killed leaves the lock abandoned; the next job takes it.
+      #
+      # Each install retries: the PowerShell Gallery is intermittently unreachable
       # ("Unable to resolve package source 'https://www.powershellgallery.com/api/v2'"),
       # which reds an otherwise-passing build. Retrying survives that blip, but a genuine
       # install failure still fails the job after the last attempt -- deliberately, since
       # ExcelWriter.Tests.ps1 SELF-SKIPS when ImportExcel is missing, so swallowing the
       # error would silently drop that coverage instead of reporting it.
       #
-      # Pester is pinned to the version the suite is gated on locally, 5.7.1. Left at
-      # -MinimumVersion 5.0 it floated to Pester 6.2.0, which removed Assert-MockCalled
-      # (tests/Connection.Tests.ps1) and throws on a call no mock filter matches instead of
-      # running the real command (tests/TargetLicense.Tests.ps1, 'an UNPRICED package rung');
-      # moving to Pester 6 is a change of its own, starting at those two sites.
-      - name: Install Pester
+      # What is installed, and why each is pinned:
+      #  - Pester 5.7.1, the version the suite is gated on locally. Left at -MinimumVersion 5.0
+      #    it floated to Pester 6.2.0, which removed Assert-MockCalled (tests/Connection.Tests.ps1)
+      #    and throws on a call no mock filter matches instead of running the real command
+      #    (tests/TargetLicense.Tests.ps1, 'an UNPRICED package rung'); moving to Pester 6 is a
+      #    change of its own, starting at those two sites.
+      #  - PSScriptAnalyzer 1.25.0: ScriptAnalysis.Tests.ps1 is a required contract suite.
+      #    Pinning the analyzer here prevents that coverage from becoming a local-machine-only
+      #    dependency.
+      #  - Microsoft.Graph.Authentication and Microsoft.Graph.Identity.DirectoryManagement 2.36.1:
+      #    the suite mocks Microsoft Graph SDK cmdlets and Pester can only mock a command that
+      #    exists; the hosted image had Graph preinstalled, a self-hosted runner does not.
+      #    Authentication goes first because DirectoryManagement requires it.
+      #  - ImportExcel 7.8.10, the version the suite is gated on locally. ExcelWriter.Tests.ps1
+      #    and SummaryXLS.Tests.ps1 self-skip without it.
+      - name: Install pinned PowerShell modules
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          for ($i = 1; $i -le 3; $i++) {
-            try { Install-Module -Name Pester -RequiredVersion 5.7.1 -Force -Scope CurrentUser; break }
-            catch {
-              if ($i -eq 3) { throw }
-              Write-Host "::warning::Pester install attempt $i failed ($($_.Exception.Message)); retrying in $(10 * $i)s"
-              Start-Sleep -Seconds (10 * $i)
-            }
+
+          # Installs one module at one exact version, and only when that version is not already
+          # on the machine. Call it only while the lock below is held.
+          function Install-PinnedModule {
+              param([string]$Name, [string]$Version)
+              $present = @(Get-Module -ListAvailable -Name $Name | Where-Object Version -eq ([version]$Version))
+              if ($present.Count -gt 0) {
+                  Write-Host "$Name $Version already present"
+                  return
+              }
+              for ($i = 1; $i -le 3; $i++) {
+                  try {
+                      Install-Module -Name $Name -RequiredVersion $Version -Scope CurrentUser -Repository PSGallery -Force
+                      break
+                  } catch {
+                      if ($i -eq 3) { throw }
+                      Write-Host "::warning::$Name install attempt $i failed ($($_.Exception.Message)); retrying in $(10 * $i)s"
+                      Start-Sleep -Seconds (10 * $i)
+                  }
+              }
+              Write-Host "$Name $Version installed"
           }
 
-      # ScriptAnalysis.Tests.ps1 is a required contract suite. Pinning the analyzer here
-      # prevents that coverage from becoming a local-machine-only dependency.
-      - name: Install PSScriptAnalyzer
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          for ($i = 1; $i -le 3; $i++) {
-            try { Install-Module -Name PSScriptAnalyzer -RequiredVersion 1.25.0 -Force -Scope CurrentUser; break }
-            catch {
-              if ($i -eq 3) { throw }
-              Write-Host "::warning::PSScriptAnalyzer install attempt $i failed ($($_.Exception.Message)); retrying in $(10 * $i)s"
-              Start-Sleep -Seconds (10 * $i)
-            }
-          }
-
-      # The suite mocks Microsoft Graph SDK cmdlets and Pester can only mock a command that
-      # exists; the hosted image had Graph preinstalled, a self-hosted runner does not. Pester
-      # finds these two modules by module auto-load, so the run step imports nothing extra.
-      - name: Install Microsoft Graph SDK modules (the suite mocks their cmdlets)
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          for ($i = 1; $i -le 3; $i++) {
-            try {
-              Install-Module -Name Microsoft.Graph.Authentication -RequiredVersion 2.36.1 -Scope CurrentUser -Repository PSGallery -Force
-              Install-Module -Name Microsoft.Graph.Identity.DirectoryManagement -RequiredVersion 2.36.1 -Scope CurrentUser -Repository PSGallery -Force
-              break
-            } catch {
-              if ($i -eq 3) { throw }
-              Write-Host "::warning::Microsoft Graph SDK install attempt $i failed ($($_.Exception.Message)); retrying in $(10 * $i)s"
-              Start-Sleep -Seconds (10 * $i)
-            }
-          }
-
-      # Pinned to the version the suite is gated on locally, like the modules above.
-      - name: Install ImportExcel (optional dependency -- ExcelWriter.Tests.ps1 self-skips without it)
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          for ($i = 1; $i -le 3; $i++) {
-            try { Install-Module -Name ImportExcel -RequiredVersion 7.8.10 -Force -Scope CurrentUser; break }
-            catch {
-              if ($i -eq 3) { throw }
-              Write-Host "::warning::ImportExcel install attempt $i failed ($($_.Exception.Message)); retrying in $(10 * $i)s"
-              Start-Sleep -Seconds (10 * $i)
-            }
+          # The lock. A Mutex belongs to the thread that took it and must be released from that
+          # same thread; this whole script runs on one thread, so the finally block below does.
+          $lock = [System.Threading.Mutex]::new($false, 'Global\LOA-CI-ModuleInstall')
+          $held = $false
+          try {
+              try { $held = $lock.WaitOne([TimeSpan]::FromMinutes(10)) }
+              catch [System.Threading.AbandonedMutexException] {
+                  # The holder died without releasing (a cancelled run); the lock is ours now.
+                  $held = $true
+                  Write-Host '::warning::The previous holder of the module-install lock ended without releasing it (a cancelled job?); the lock is taken over. A module it was installing may be incomplete: if one fails to load, delete its version folder.'
+              }
+              if (-not $held) {
+                  throw 'Gave up after 10 minutes waiting for the module-install lock (Global\LOA-CI-ModuleInstall): another job is installing modules, or one was left hung.'
+              }
+              Install-PinnedModule -Name Pester -Version 5.7.1
+              Install-PinnedModule -Name PSScriptAnalyzer -Version 1.25.0
+              Install-PinnedModule -Name Microsoft.Graph.Authentication -Version 2.36.1
+              Install-PinnedModule -Name Microsoft.Graph.Identity.DirectoryManagement -Version 2.36.1
+              Install-PinnedModule -Name ImportExcel -Version 7.8.10
+          } finally {
+              if ($held) { $lock.ReleaseMutex() }
+              $lock.Dispose()
           }
 
       - name: Run Pester Tests
         shell: pwsh
         run: |
-          # Load the pinned Pester explicitly: the runner also carries Windows' inbox Pester 3.4.
-          Import-Module Pester -RequiredVersion 5.7.1
+          $ErrorActionPreference = 'Stop'
+
+          # The pinning below runs in a script block: the imports stay loaded for the whole
+          # session, but its variables ($pins, $name, $newer) do not become globals that every
+          # test scope can read.
+          & {
+              # Load every module the suite uses at the exact version pinned above. The runner
+              # also carries Windows' inbox Pester 3.4, and a long-lived profile can hold several
+              # versions of the others; command auto-load takes the highest. With these loaded
+              # first, the Graph cmdlets the suite mocks are found already loaded, so nothing
+              # auto-loads another copy. Authentication comes first because DirectoryManagement
+              # requires it.
+              $pins = [ordered]@{
+                  'Pester'                                       = '5.7.1'
+                  'Microsoft.Graph.Authentication'               = '2.36.1'
+                  'Microsoft.Graph.Identity.DirectoryManagement' = '2.36.1'
+                  'ImportExcel'                                  = '7.8.10'
+              }
+              foreach ($name in $pins.Keys) {
+                  Import-Module -Name $name -RequiredVersion $pins[$name] -DisableNameChecking -ErrorAction Stop
+                  Write-Host "$name $($pins[$name]) loaded"
+              }
+
+              # A pin is NOT enough against a newer copy for code that imports a module BY NAME:
+              # with a lower version already loaded, `Import-Module ImportExcel` (plain or -Force)
+              # loads the highest version on the module path as well, and the importing code then
+              # uses that one (measured on PowerShell 7.6 with two installed versions).
+              # modules/ExcelWriter.psm1, tests/ExcelWriter.Tests.ps1 and tests/SummaryXLS.Tests.ps1
+              # all import ImportExcel that way, and child pwsh processes start with nothing loaded.
+              # So the pin holds only while it is also the newest copy visible; fail loudly when it
+              # is not, instead of quietly testing another version. (Graph needs no such guard: its
+              # cmdlets are only reached through the commands loaded above, and the one by-name
+              # import of it, in modules/Connection.psm1, is mocked by tests/Connection.Tests.ps1.)
+              $newer = @(Get-Module -ListAvailable -Name ImportExcel | Where-Object Version -gt ([version]$pins['ImportExcel']))
+              if ($newer.Count -gt 0) {
+                  throw ("ImportExcel $($newer[0].Version) at $($newer[0].ModuleBase) is newer than the pinned $($pins['ImportExcel']). " +
+                      'The code under test imports ImportExcel by name and would load the newer copy instead of the pin. Uninstall the newer copy, or move the pin in this workflow.')
+              }
+          }
+
           $config = New-PesterConfiguration
           $config.Run.Path = './tests'
           $config.Output.Verbosity = 'Detailed'
@@ -153,7 +210,7 @@ jobs:
           Invoke-Pester -Configuration $config
 
       - name: Upload Test Results
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: test-results

@@ -8,12 +8,14 @@ on:
 permissions:
   contents: read
 
-# One run per branch or pull request: a newer push cancels the run still going for the same
-# ref, so superseded pushes do not queue up behind each other on the single self-hosted
-# machine.
+# One run per pull request: a newer push cancels the run still going for the same pull
+# request, so superseded pushes do not queue up behind each other on the self-hosted
+# machine. A push to master gets a group of its own (its run id), so every master commit
+# runs to its own result: nothing cancels it, and no later push replaces it while it waits
+# (GitHub keeps only one waiting run per group, which a shared master group would lose).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   analyze:
@@ -28,29 +30,75 @@ jobs:
     # built-in account). The repository is private, so only collaborators can trigger a run.
     # The machine needs PowerShell 7 (pwsh) and git on its system PATH, and no junction or
     # symbolic link may sit anywhere in the runner folder's path (the analyzer refuses
-    # reparse points).
+    # reparse points). Two runner services run on this machine, both under that account, so
+    # this job and the Pester job can run at the same time and share the account's
+    # CurrentUser module folder and TEMP (see the module install step).
     runs-on: [self-hosted, Windows, X64]
-    # A hang must not hold the only runner for the 360-minute default.
+    # A hang must not hold a runner for the 360-minute default.
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
+      # Every Install-Module in this repository's workflows runs inside ONE machine-wide named
+      # lock (the same one in pester.yml) and installs a module only when that exact version
+      # is missing. The two runner services on this machine share one CurrentUser module
+      # folder and one TEMP, and a push starts this job and the Pester job together: two
+      # `Install-Module -Force` calls at once would overwrite a module folder another job has
+      # already loaded. Installing only what is missing means a warm machine installs nothing
+      # and holds the lock for seconds, and a version that is installed is never written
+      # again. Waiting more than 5 minutes for the lock fails the step -- half of this job's
+      # 10-minute cap, so the step fails with its own message before the cap does. A holder
+      # that is killed leaves the lock abandoned; the next job takes it.
       - name: Install pinned PowerShell test dependencies
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          for ($i = 1; $i -le 3; $i++) {
-            try {
-              Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser -Repository PSGallery -Force
-              Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Repository PSGallery -Force
-              break
-            } catch {
-              if ($i -eq 3) { throw }
-              Write-Host "::warning::Dependency install attempt $i failed ($($_.Exception.Message)); retrying in $(10 * $i)s"
-              Start-Sleep -Seconds (10 * $i)
-            }
+
+          # Installs one module at one exact version, and only when that version is not already
+          # on the machine. Call it only while the lock below is held. Each install retries: the
+          # PowerShell Gallery is intermittently unreachable, which reds an otherwise-passing
+          # build, but a genuine install failure still fails the job after the last attempt.
+          function Install-PinnedModule {
+              param([string]$Name, [string]$Version)
+              $present = @(Get-Module -ListAvailable -Name $Name | Where-Object Version -eq ([version]$Version))
+              if ($present.Count -gt 0) {
+                  Write-Host "$Name $Version already present"
+                  return
+              }
+              for ($i = 1; $i -le 3; $i++) {
+                  try {
+                      Install-Module -Name $Name -RequiredVersion $Version -Scope CurrentUser -Repository PSGallery -Force
+                      break
+                  } catch {
+                      if ($i -eq 3) { throw }
+                      Write-Host "::warning::$Name install attempt $i failed ($($_.Exception.Message)); retrying in $(10 * $i)s"
+                      Start-Sleep -Seconds (10 * $i)
+                  }
+              }
+              Write-Host "$Name $Version installed"
+          }
+
+          # The lock. A Mutex belongs to the thread that took it and must be released from that
+          # same thread; this whole script runs on one thread, so the finally block below does.
+          $lock = [System.Threading.Mutex]::new($false, 'Global\LOA-CI-ModuleInstall')
+          $held = $false
+          try {
+              try { $held = $lock.WaitOne([TimeSpan]::FromMinutes(5)) }
+              catch [System.Threading.AbandonedMutexException] {
+                  # The holder died without releasing (a cancelled run); the lock is ours now.
+                  $held = $true
+                  Write-Host '::warning::The previous holder of the module-install lock ended without releasing it (a cancelled job?); the lock is taken over. A module it was installing may be incomplete: if one fails to load, delete its version folder.'
+              }
+              if (-not $held) {
+                  throw 'Gave up after 5 minutes waiting for the module-install lock (Global\LOA-CI-ModuleInstall): another job is installing modules, or one was left hung.'
+              }
+              Install-PinnedModule -Name PSScriptAnalyzer -Version 1.25.0
+              Install-PinnedModule -Name Pester -Version 5.7.1
+          } finally {
+              if ($held) { $lock.ReleaseMutex() }
+              $lock.Dispose()
           }
 
       - name: Analyze Git-visible PowerShell
@@ -74,7 +122,7 @@ jobs:
 
       - name: Upload analysis report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: powershell-static-analysis
           path: output/script-analysis/
