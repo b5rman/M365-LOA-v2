@@ -8,15 +8,15 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
-- **A licence with no price is no longer read as free.** Free means an explicit 0.00 price row, a
-  trial or free marker in the part number (`_TRIAL` or `vTrial`, or a closing `_VIRAL` or
-  `_FREE`), or Microsoft's product name saying Trial, Free or Viral (for example Microsoft Teams
-  Trial, Business Apps (free)). Any other licence with no price is read as paid at an unknown
-  price. Where the disabled-account card read "free SKU only" for an account holding a paid
-  licence with no list price (a Dynamics 365 app, for example), it now names that licence and
-  books nothing for it. The guest review's free card likewise names such a licence instead of
-  calling the assignment free. Owner ruling: an unpriced trial counts as free in what a card
-  claims and cannot keep a paid licence in a figure. Measured effect: guests with a mailbox
+- **A licence with no price is no longer read as free.** On a licence with no price above zero, free
+  means an explicit 0.00 price row, a trial or free marker in the part number (`_TRIAL` or `vTrial`,
+  or a closing `_VIRAL` or `_FREE`), or Microsoft's product name saying Trial, Free or Viral (for
+  example Microsoft Teams Trial, Business Apps (free)). Any other licence with no price is read as
+  paid at an unknown price. Where the disabled-account card read "free SKU only" for an account
+  holding a paid licence with no list price (a Dynamics 365 app, for example), it now names that
+  licence and books nothing for it. The guest review's free card likewise names such a licence
+  instead of calling the assignment free. Owner ruling: an unpriced trial counts as free in what a
+  card claims and cannot keep a paid licence in a figure. Measured effect: guests with a mailbox
   holding, for example, Windows 10/11 Enterprise E3 or Microsoft 365 Apps for enterprise beside
   an unpriced trial are now put forward for removal at the licences' full cost, as already
   happened beside a licence with an explicit 0.00 row. The duplicate-licence finding puts a
@@ -29,11 +29,14 @@ Pester test count the change was gated on. The current release is summarised in
   Management Service Basic Content Protection) and read as paid until they get a 0.00 price row;
   a few other checks still read an unpriced trial as paid; and the never-signed-in card still
   says "No financial impact" where no licence on the account has a list price (follow-ups). The
-  catalogue refresh tool's report now encodes the characters `&`, `<` and `>` in licence names,
-  and the audit's catalogue-staleness warning names both of the tool's steps. Measured across
+  catalogue refresh tool's report now shows each licence name and part number as plain text: in its
+  tables it encodes `&`, `<` and `>` and backslash-escapes the characters that would start a
+  Markdown link, image, emphasis or code span, and the file names on its summary line are code spans
+  a backtick cannot close early. The audit's catalogue-staleness warning names both of the tool's
+  steps. Measured across
   159,300 synthetic seats before release: 2,968 seats change, 408 book more (+21,187.20, the
   guests described above), none books less, and no account's primary category changes. Gated on
-  9,163 tests across 62 files (0 failed, 2 skipped -- the opt-in Word refresh path
+  9,172 tests across 62 files (0 failed, 2 skipped -- the opt-in Word refresh path
   (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
 
 - **Microsoft's current Teams Premium licence is recognised.** Microsoft now sells Teams Premium

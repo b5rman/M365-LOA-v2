@@ -682,12 +682,22 @@ function Get-ReportPathProblem {
     return $null
 }
 
+# One licence name, part number or reason as the text of a Markdown table cell. A name or part number can come from the CSV, which is
+# untrusted input, and a viewer acts on any Markdown or HTML it reads, so nothing that starts either is left live: '[', ']' and '!' (a
+# link, or with the '!' an image, which the viewer would fetch or follow), a backtick (a code span), '*' and '_' (emphasis), '|' (the
+# end of the cell) and the backslash itself are backslash-escaped, which CommonMark shows as that character; '&', '<' and '>' are
+# HTML-encoded, so no tag, no <...> autolink and no entity can form; a line break becomes one space. NOT covered: a viewer that links
+# bare web and e-mail addresses (GitHub-style) still links one, but its visible text is the address itself, so it conceals nothing and
+# fetches nothing.
 function ConvertTo-MarkdownCell {
     param([AllowNull()][AllowEmptyString()][string]$Text)
     if ($null -eq $Text) { return '' }
-    # HTML-encode first, '&' before '<' and '>', so a licence name cannot inject markup into the report and no entity is encoded twice.
-    $encoded = $Text.Replace('&', '&amp;').Replace('<', '&lt;').Replace('>', '&gt;')
-    return ($encoded -replace '[\r\n]+', ' ').Replace('|', '\|')
+    # ONE pass, so every such character gets exactly one backslash and a backslash this adds is never escaped again (escaping the
+    # backslash AFTER the brackets would turn '\[' into '\\[': a literal backslash and a live bracket).
+    $escaped = [regex]::Replace($Text, '[\\\[\]!`*_|]', '\$0')
+    # '&' first, so no entity is encoded twice. The entities hold none of the characters above, so the two steps never act on each other.
+    $encoded = $escaped.Replace('&', '&amp;').Replace('<', '&lt;').Replace('>', '&gt;')
+    return ($encoded -replace '[\r\n]+', ' ')
 }
 
 # A part number listed inside a Markdown CODE SPAN. A code span shows every character as it is, so the HTML encoding
@@ -710,7 +720,7 @@ function Format-MarkdownReport {
     $out = [Collections.Generic.List[string]]::new()
     $out.Add('# skuFriendlyNames refresh')
     $out.Add('')
-    $out.Add("CSV: ``$CsvName`` ($($Result.CsvRowCount) rows, $($Result.CsvIdCount) distinct String_Id). Catalogue: ``$CatalogueName``. Applied: $(if ($Result.Applied) { 'yes' } else { 'no' }).")
+    $out.Add("CSV: $(ConvertTo-MarkdownCodeSpan $CsvName) ($($Result.CsvRowCount) rows, $($Result.CsvIdCount) distinct String_Id). Catalogue: $(ConvertTo-MarkdownCodeSpan $CatalogueName). Applied: $(if ($Result.Applied) { 'yes' } else { 'no' }).")
     $out.Add('')
     $out.Add("## Additions ($(@($Result.Added).Count))")
     $out.Add('')
