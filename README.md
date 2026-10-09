@@ -520,7 +520,7 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
   579.24 + 145.20 on a 621.24 stack; the row came to 621.24 where the guest review's own figure is
   579.24, and it now reads 579.24. The reclaim stands down only where the guest review books a
   saving; beside one that books nothing, it stays. Measured across 162,840 synthetic seats: 12
-  change, 8 book less (-336.00), none more. Gated on 9,198 tests across 62 files (0 failed, 2
+  seats change, 8 book less (-336.00), none more. Gated on 9,198 tests across 62 files (0 failed, 2
   skipped).
 
 - On a licence with no price above zero, free means an explicit 0.00 price row, a trial or free
