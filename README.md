@@ -513,22 +513,25 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
 
 ### Unreleased
 
-- A licence with no price is read as paid at an unknown price unless it is free: it has an
-  explicit 0.00 price row, a trial or free marker in its part number (`_TRIAL` or `vTrial`, or a
-  closing `_VIRAL` or `_FREE`), or a Microsoft product name saying Trial, Free or Viral. Where
-  the disabled-account card read "free SKU only" for an account holding a paid licence with no
-  list price, it now names that licence and books nothing for it, and the guest review's free
-  card names such a licence instead of calling the assignment free. An unpriced trial counts as
-  free in what a card claims and cannot keep a paid licence in a figure: guests with a mailbox
-  holding, for example, Windows 10/11 Enterprise E3 beside a trial are now put forward for
-  removal at the licences' full cost, as already happened beside a licence with an explicit 0.00
-  row. The duplicate-licence finding puts a duplicate forward for review, at the same figure,
-  beside a named licence the catalogue holds no data for; on a disabled shared mailbox with an
-  archive, where nothing it holds is read as licensing the archive, a licence the catalogue holds
-  no data for is now named and the card says, at Review, that whether removing it would disable
-  the archive could not be confirmed. Known limits: some free licences carry no marker and read
-  as paid until they get a 0.00 price row, and a few other checks still read an unpriced trial as
-  paid (a follow-up). Measured across 159,300 synthetic seats: 2,968 change, 408 book more
+- Free means an explicit 0.00 price row, a trial or free marker in the part number (`_TRIAL` or
+  `vTrial`, or a closing `_VIRAL` or `_FREE`), or Microsoft's product name saying Trial, Free or
+  Viral (for example Microsoft Teams Trial, Business Apps (free)). Any other licence with no
+  price is read as paid at an unknown price. Where the disabled-account card read "free SKU only"
+  for an account holding a paid licence with no list price, it now names that licence and books
+  nothing for it, and the guest review's free card names such a licence instead of calling the
+  assignment free. By owner ruling, an unpriced trial counts as free in what a card claims and
+  cannot keep a paid licence in a figure: guests with a mailbox holding, for example, Windows
+  10/11 Enterprise E3 beside an unpriced trial are now put forward for removal at the licences'
+  full cost, as already happened beside a licence with an explicit 0.00 row. The
+  duplicate-licence finding puts a duplicate forward for review, at the same figure, beside a
+  named licence the catalogue holds no data for, but not beside a trial or free licence (as
+  defined above); on a disabled shared mailbox with an archive, where nothing it holds is read as
+  licensing the archive, its archive card now names a licence the catalogue holds no data for (a
+  trial included) and says, at Review, that whether removing it would disable the archive could
+  not be confirmed. Known limits: some free licences carry no marker and read as paid until they
+  get a 0.00 price row; a few other checks still read an unpriced trial as paid; and the
+  never-signed-in card still says "No financial impact" where no licence on the account has a
+  list price (follow-ups). Measured across 159,300 synthetic seats: 2,968 change, 408 book more
   (+21,187.20), none less. Gated on 9,163 tests across 62 files (0 failed, 2 skipped).
 
 - Microsoft's current Teams Premium licence (`M365_TEAMS_PREMIUM`) is recognised by the
