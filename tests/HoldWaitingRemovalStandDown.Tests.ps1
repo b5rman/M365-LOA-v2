@@ -551,7 +551,8 @@ Describe 'Every card that opted in reads the stamp -- the real Evaluate with han
     # that holds the Archiving add-on). Its remedy removes the add-on that authorises the hold on a Plan 1-tier mailbox, so it is NOT
     # hold-safe and keeps the bare Get-PriorClaimedSkus, which reads a hold-waiting removal's stack as a claim: the card stays
     # withdrawn beside it. (Measured on this seat: with -HoldSafe there the retained Plan 1 would count, the route would turn eligible
-    # and the card would reappear at Savings 0 with the hold caution beside the stamped removal -- mutant HB-24.)
+    # and the card would reappear at Savings 0 with the hold caution beside the stamped removal -- mutant HB-24. Since fix round 1 the
+    # whole Plan 1 branch also stands down at its entry, so the bare read is belt-and-braces; the next two Its pin the entry.)
     It 'EXCEPTION: 210 OVER_LICENSED_ARCHIVE (the Plan 1 empty-archive route) stays withdrawn beside a stamped removal, and alone on the same hold seat it shows its caution' {
         $archiveState = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = [decimal]0; MailboxHasArchive = 'True'; AutoExpandingArchive = $false; MailboxSizeMB = [decimal]100 }
         $seat = @{ Traits = @('dormant', 'hold'); Skus = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON'); Override = $archiveState }
@@ -560,6 +561,52 @@ Describe 'Every card that opted in reads the stamp -- the real Evaluate with han
         $alone[0].Savings | Should -Be ([decimal]0)
         $stamped = @{ 'DORMANT' = @(New-HbPrior -Tag 'DORMANT' -Tier 1 -Stamped -Flagged $seat.Skus) }
         @(Get-HbCard -Def 'ARCHIVE_WASTE' -Tags @('OVER_LICENSED_ARCHIVE') -SeatArgs $seat -Prior $stamped -IncludeUnbooked).Count | Should -Be 0 -Because 'a card whose remedy drops the hold entitlement must not be revived by the release'
+    }
+
+    # FIX ROUND 1, F2. The two top gates of 210 read a removal that waits on a hold as no claim (-HoldSafe), because its
+    # REDUNDANT_ARCHIVE route is hold-safe. The Plan 1 branch is not -- its remedy drops the add-on that maintains the hold -- and its
+    # archive-ABSENT route reads no prior claim of its own, so without the entry gate (the DEFAULT readings of Test-AnyFullRemovalClaimed
+    # and Test-ForwardingReclaimBooked) the card reappeared at Savings 0 beside every hold-stamped producer. The seat is the reviewer's:
+    # the hold shape's traits plus confirmed-absent archive facts and Exchange rows, an Office 365 E1 with the Archiving add-on,
+    # a 5,000 MB mailbox. The control without the hold has the unstamped removal alone, as on master.
+    It 'EXCEPTION (the archive-absent route): 210 OVER_LICENSED_ARCHIVE is absent beside the stamped <Claim> on <Shape>, and the same seat without the hold has the unstamped removal alone' -ForEach @(
+        @{ Claim = 'DORMANT';            Shape = 'nonGuestDormantHold' }
+        @{ Claim = 'DORMANT_ADMIN';      Shape = 'nonGuestDormantAdminHold' }
+        @{ Claim = 'NEVER_SIGNED_IN';    Shape = 'nonGuestNeverHold' }
+        @{ Claim = 'FORWARDING_MAILBOX'; Shape = 'exForwardEmailOnlyHold' }
+    ) {
+        $skus = @('STANDARDPACK', 'EXCHANGEARCHIVE_ADDON')
+        $absent = @{ MailboxSizeMB = [decimal]5000 }
+        $traits = @((Get-HbTraits $Shape) + 'exchangeRows' + 'archiveConfirmedAbsent' | Select-Object -Unique)
+        $hold = Invoke-HbSeat -Traits $traits -Skus $skus -Override $absent
+        $removal = @(Get-HbBooked $hold.Recs $Claim)
+        $removal.Count | Should -Be 1 -Because 'non-vacuity: the seat has to put the stamped removal forward for this to prove anything'
+        (Test-HbStamped $removal[0]) | Should -BeTrue
+        @(Get-HbRecs $hold.Recs 'OVER_LICENSED_ARCHIVE').Count | Should -Be 0 -Because 'the Plan 1 routes drop the add-on that maintains the hold: a removal that waits on the hold stands the branch down, as before the ruling'
+        (Get-HbRowSavings $hold.Row) | Should -Be $hold.Annual -Because 'the removal is the row: the licence once'
+        $twin = Invoke-HbSeat -Traits (Remove-HbHold $traits) -Skus $skus -Override $absent
+        $plain = @(Get-HbBooked $twin.Recs $Claim)
+        $plain.Count | Should -Be 1
+        (Test-HbStamped $plain[0]) | Should -BeFalse
+        @(Get-HbRecs $twin.Recs 'OVER_LICENSED_ARCHIVE').Count | Should -Be 0 -Because 'the control: an ordinary removal stands the card down, as on master'
+        (Get-HbRowSavings $twin.Row) | Should -Be (Get-HbRowSavings $hold.Row) -Because 'no row total moves'
+    }
+
+    # The control that makes the absences above mean something: the same facts on an ACTIVE mailbox, where nothing claims the seat,
+    # reach the archive-absent route. With the hold it shows its caution (Savings 0, Review); without it, the ordinary reclaim.
+    It 'CONTROL (the archive-absent route is reachable): on an active mailbox with the hold 210 OVER_LICENSED_ARCHIVE shows its caution alone, and without the hold it books the add-on' {
+        $skus = @('STANDARDPACK', 'EXCHANGEARCHIVE_ADDON')
+        $absent = @{ MailboxSizeMB = [decimal]5000 }
+        $traits = @('active', 'hold', 'exchangeRows', 'archiveConfirmedAbsent')
+        $hold = Invoke-HbSeat -Traits $traits -Skus $skus -Override $absent
+        $card = @(Get-HbRecs $hold.Recs 'OVER_LICENSED_ARCHIVE')
+        $card.Count | Should -Be 1 -Because 'nothing before it: the route shows its hold caution'
+        $card[0].Savings | Should -Be ([decimal]0)
+        $card[0].Confidence | Should -Be 'Review'
+        $free = Invoke-HbSeat -Traits (Remove-HbHold $traits) -Skus $skus -Override $absent
+        $booked = @(Get-HbBooked $free.Recs 'OVER_LICENSED_ARCHIVE')
+        $booked.Count | Should -Be 1 -Because 'without the hold the same facts book the add-on'
+        $booked[0].Savings | Should -Be ([decimal]31.20)
     }
 
     # The closed class, read off the sources with the PowerShell parser (a comment that merely names a helper is not a call, and a

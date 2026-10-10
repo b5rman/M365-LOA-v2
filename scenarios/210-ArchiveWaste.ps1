@@ -237,6 +237,14 @@
 
         # Over-licensed archive (small mailbox, no archive provisioned)
         if ($ctx.HasExchangeEntitlement -and -not $ctx.EffectiveSkuSet.Contains("EXCHANGEENTERPRISE")) {
+            # Hold ruling, fix round 1 (2026-10-10): the two top gates read a removal that waits on a litigation hold (Metadata.HoldBlocked)
+            # as no claim, because the REDUNDANT_ARCHIVE route above is hold-safe -- it reclaims an add-on that a retained Plan 2 makes
+            # redundant. THIS branch is not: on a Plan 1-tier mailbox the Archiving add-on is the entitlement that authorises a hold, so
+            # the remedy of both its routes (archive absent, archive measured empty) drops it. The DEFAULT readings apply here: a booked
+            # removal or a booked Mail Contact conversion, stamped or not, stands the whole branch down, exactly as before the ruling.
+            # (The archive-absent route below reads no prior claim of its own, so without this line the card came back at Savings 0
+            # beside a hold-stamped removal.)
+            if ((Test-AnyFullRemovalClaimed $priorResults) -or (Test-ForwardingReclaimBooked $priorResults)) { return $null }
             # A positive whole-stack legacy-service card has already removed this held add-on.
             # Unlike the Plan 2 redundancy path, this Plan 1 route has no independent archive
             # question left to present once its exact candidate is owned elsewhere.
@@ -293,9 +301,10 @@
                 # Keep the confirmed-absence route separate: an actual absence does not
                 # conflict with a Kiosk downgrade of the same Plan 1 provider.
                 # Deliberately NOT -HoldSafe (hold ruling follow-on, 2026-10-10): this is the Plan 1 tier, where the Archiving add-on is the
-                # entitlement that authorises a hold, so this card's remedy is not hold-safe. A hold-waiting removal's stack stays a claim
-                # here and the card stays withdrawn beside it. With the switch the retained Plan 1 would count, the route would turn eligible
-                # and the card (Savings 0, hold caution) would reappear beside the removal -- measured on a Plan 1 + Archiving seat.
+                # entitlement that authorises a hold, so this card's remedy is not hold-safe. Belt-and-braces since fix round 1: the branch
+                # entry above already stands down on a booked removal or conversion, stamped or not, so no stamped rec reaches this read. It
+                # stays bare so that a hold-waiting removal's stack would still be a claim here if that entry were ever loosened; with the
+                # switch the retained Plan 1 would count and the card (Savings 0, hold caution) would reappear beside the removal.
                 $emptyPriorClaimed210 = Get-PriorClaimedSkus -PriorResults $priorResults
                 $retained210 = @($ctx.SkuList | Where-Object { $_ -ine $eoaSku -and $_ -notin $emptyPriorClaimed210 })
                 $emptyEntitlement210 = Get-RetainedArchiveEntitlement -Ctx $ctx -Tenant $tenant -RetainedSkus $retained210

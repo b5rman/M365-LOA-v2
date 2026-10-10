@@ -466,12 +466,35 @@ Describe '215 keeps one card beside a booked route: the virtual-desktop caveat, 
         @(Invoke-IbDef -DefTag 'WINDOWS_WASTE' -Seat $seat -Prior @{ 'FORWARDING_MAILBOX' = @($held) }).Count | Should -Be 1 -Because 'a conversion that waits on a litigation hold does not stand the money arms down'
     }
 
-    It 'CONTROL (dormancy): a booked dormancy removal still stands the card down whole -- those cards carry their own notes' {
+    It 'CONTROL (dormancy, UNSTAMPED): a booked dormancy removal that does not wait on a hold still stands the card down whole -- those cards carry their own notes' {
         $r = Invoke-IbSeat -Traits @('dormant', 'mac') -Skus $script:ibVdaSkus
         @(Get-IbBooked $r.Recs 'DORMANT').Count | Should -Be 1
         @(Get-IbRecs $r.Recs 'WINDOWS_WASTE').Count | Should -Be 0
         $c = Invoke-IbSeat -Traits @('active', 'mac') -Skus $script:ibVdaSkus
         @(Get-IbRecs $c.Recs 'WINDOWS_WASTE').Count | Should -Be 1 -Because 'the premise: without the dormancy removal the same licence gets its hedge'
+    }
+
+    # The twin of the control above. A dormancy removal that waits on a confirmed litigation hold (Metadata.HoldBlocked) passes the
+    # dormancy gate (-HoldSafe) and is a ROUTE for the caveat (Test-WholeAccountRouteBooked has no hold-safe reading), exactly like the
+    # hold-blocked conversion pinned below: the caveat is worded beside it, and the row stays the removal alone.
+    It 'a dormancy removal that waits on a litigation hold is a route: the caveat is worded beside it (four bullets) and the row is the removal alone' {
+        $r = Invoke-IbSeat -Traits @('dormant', 'hold', 'mac') -Skus $script:ibVdaSkus
+        $removal = @(Get-IbBooked $r.Recs 'DORMANT')
+        $removal.Count | Should -Be 1 -Because 'the seat has to put the removal forward for this to prove anything'
+        $removal[0].Metadata['HoldBlocked'] | Should -BeTrue -Because 'the removal waits on the confirmed hold'
+        $w = @(Get-IbRecs $r.Recs 'WINDOWS_WASTE')
+        $w.Count | Should -Be 1 -Because 'the dormancy gate lets a removal that waits on a hold through, and the route predicate counts it'
+        [string]$w[0].Text | Should -BeExactly (Get-IbCaveat -Name $script:ibVdaName -Rights $script:ibVdaRights) -Because 'the caveat reads the predicate with no hold-safe reading'
+        @(Get-IbBullets ([string]$w[0].Text)).Count | Should -Be 4
+        $w[0].Savings | Should -Be 0
+        $w[0].Confidence | Should -Be 'Review'
+        $w[0].Tier | Should -Be 2
+        $w[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'the caveat claims nothing: the removal books the money'
+        (Get-IbRowSavings $r.Row) | Should -Be $r.Annual -Because 'the Tier-1 removal replaces the row sum: the licence stack once'
+        (Get-IbRowSavings $r.Row) | Should -Be ([decimal]657.48)
+        $c = Invoke-IbSeat -Traits @('dormant', 'mac') -Skus $script:ibVdaSkus
+        @(Get-IbRecs $c.Recs 'WINDOWS_WASTE').Count | Should -Be 0 -Because 'the control: without the hold the unstamped removal stands the card down whole'
+        (Get-IbRowSavings $c.Row) | Should -Be (Get-IbRowSavings $r.Row) -Because 'no row total moves'
     }
 
     It 'a conversion that waits on a litigation hold keeps the money arm live and is still worded onto: the two gates compose' {

@@ -18,8 +18,10 @@
         if (Test-FullCostRemovalClaimed $priorResults -HoldSafe) { return $null }
         # 2026-10-09 route ruling: the virtual-desktop caveat added further down is worded onto the routes that remove a
         # licence STACK (the guest review, the legacy-protocol replacement, the forward-only conversion, the shared-mailbox
-        # and non-human removals). Beside a booked dormancy removal -- the line above -- this card still stands down whole:
-        # those cards carry their own data-backup and hold notes.
+        # and non-human removals, and a dormancy removal that waits on a confirmed litigation hold). Beside an UNSTAMPED
+        # booked dormancy removal -- the line above -- this card still stands down whole: those cards carry their own
+        # data-backup and hold notes. A removal that waits on a hold (Metadata.HoldBlocked) passes the line above (-HoldSafe)
+        # and is a route like the others, so the caveat renders beside it ($routeBooked215 below has no hold-safe reading).
         # Same-seat class (a) (2026-09-04, surfaced when 185-BundleConsolidation's stand-down
         # on these two tags released this scenario on the very seats it targeted): 020's
         # MDO-netted SHARED_MAILBOX arm and 125's netted GUEST_REVIEW arm each replace the
