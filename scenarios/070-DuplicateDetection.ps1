@@ -23,7 +23,8 @@
         # so a partial duplicate-removal rec on the same row would be contradictory.
         # STALE_SIGNIN is deliberately excluded from this check -- see
         # Test-FullCostRemovalClaimed's docstring.
-        if (Test-FullCostRemovalClaimed $priorResults) { return $null }
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if (Test-FullCostRemovalClaimed $priorResults -HoldSafe) { return $null }
         # BF-015: 020-SharedMailbox (its Tier-2 netted / oversize / archive branches) and
         # 025-NonHumanPremium (MonthlyCost minus Exchange Online Plan 2) both price the WHOLE
         # account, which already absorbs the cost of any standalone SKU this scenario would
@@ -197,7 +198,8 @@
                 # (Copilot/Visio/Power BI Pro/Project) on non-human accounts first, so e.g. a
                 # standalone POWER_BI_PRO next to an E5 shared mailbox isn't also counted here
                 # as suite-covered.
-                if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('NON_HUMAN_ADDON') -Sku $otherSku) { continue }
+                # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+                if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('NON_HUMAN_ADDON') -Sku $otherSku -HoldSafe) { continue }
 
                 # Pass 1: Direct standalone match (with chained alias resolution)
                 $canonical = if ($skuCoverageAliases.ContainsKey($otherSku)) { $skuCoverageAliases[$otherSku] } else { $otherSku }

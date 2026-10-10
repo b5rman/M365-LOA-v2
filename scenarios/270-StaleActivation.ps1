@@ -45,6 +45,8 @@
             $priorResults.ContainsKey('STALE_SIGNIN') -or $priorResults.ContainsKey('DEVICE_ACCOUNT') -or
             $priorResults.ContainsKey('FRONTLINE') -or $priorResults.ContainsKey('FRONTLINE_RESCUE') -or
             $priorResults.ContainsKey('FRONTLINE_BLOCKED')) { return $null }
+        # 2026-10-09 route ruling: advice about using or fitting a licence that a booked whole-account route removes is void (Helpers' Test-WholeAccountRouteBooked: savings-aware, no hold-safe reading).
+        if (Test-WholeAccountRouteBooked $priorResults) { return $null }
 
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
         # Normalize semicolon-joined platform list to natural English so multi-platform

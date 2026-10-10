@@ -35,7 +35,8 @@
         # already claims the user's entire AnnualCost, so a partial add-on-removal rec on
         # the same row would be contradictory. Since the 2026-09-03 same-seat sweep this
         # also covers SHARED_MBX_CANDIDATE, which 040/030 emit instead of the dormancy tags.
-        if (Test-FullCostRemovalClaimed $priorResults) { return $null }
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if (Test-FullCostRemovalClaimed $priorResults -HoldSafe) { return $null }
 
         # SHARED_MAILBOX (2026-09-03 same-seat sweep, 4 measured seats): 020-SharedMailbox
         # removes the licence on its safe-removal arm (Tier 1, whole stack) and on its
@@ -251,7 +252,8 @@
                 # not unconditional: 025 books only when the suite it replaces is priced
                 # (its unpriced-source arm claims nothing), which is exactly the seat where
                 # this add-on's own reclaim can be the larger of the two figures.
-                if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'NON_HUMAN_PREMIUM') -Sku $sku) { continue }
+                # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+                if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'NON_HUMAN_PREMIUM') -Sku $sku -HoldSafe) { continue }
                 $addOnName = Resolve-SkuFriendlyName $sku
                 $addOnPrice = Get-SkuMonthlyPrice $sku
                 $addOnAnnual = [math]::Round($addOnPrice * 12, 2)

@@ -13,7 +13,10 @@
 #   - 175 (its three Premium Per User paths) and 220 stand down beside a booked guest review, and so
 #     does 178, the consumer 175's stand-down released (the PR #255 rule);
 #   - 140's consolidation arm stands down beside a booked full removal (Helpers'
-#     Test-AnyFullRemovalClaimed), scoped to that arm;
+#     Test-AnyFullRemovalClaimed), scoped to that arm, and (2026-10-09, owner ruling C) beside a
+#     booked 050 right-size whose target (Metadata.RightSizeTargetSku) is not an E3-family base --
+#     the Office 365 E1 arm replaces the base the Defender Suite attaches to; the Cloud PC arm's E3
+#     target and a right-size that books nothing leave it;
 #   - found by the same-seat guard's new stacks and closed in the same round: the three cards beside
 #     020's shared-mailbox removal, 220 beside 030/040's conversion to a shared mailbox, and 140
 #     beside 025's whole-account downgrade of a retained shared mailbox;
@@ -267,9 +270,11 @@ Describe '175 and 220 read the guest review savings-aware -- the real Evaluate w
 
 # 140's consolidation arm reads Helpers' Test-AnyFullRemovalClaimed: the four dormancy tags and a booked
 # shared-mailbox conversion (Test-FullCostRemovalClaimed) plus 050's FLAT removal, told apart from
-# 050's right-size arms by Metadata.NoActRightsizeSave. The seat is an active member, so every
-# earlier card here is hand-built; the grid Describe below runs the real removal cards.
-Describe '140''s Defender consolidation reads a booked full removal -- the real Evaluate with hand-built earlier cards' {
+# 050's right-size arms by Metadata.NoActRightsizeSave. It also reads 050's right-size arms itself
+# (2026-10-09, owner ruling C): a BOOKED one stamps the licence it proposes in
+# Metadata.RightSizeTargetSku, and the arm stands down unless that is an E3-family base. The seat is an
+# active member, so every earlier card here is hand-built; the grid Describe below runs the real cards.
+Describe '140''s Defender consolidation reads a booked full removal and a booked right-size that replaces its base -- the real Evaluate with hand-built earlier cards' {
     BeforeAll {
         $script:gd140Seat = New-GdSeat -Shape 'nonGuestActive' -Skus $script:gdDefenderStack
         function script:Get-Gd140Defender {
@@ -311,14 +316,42 @@ Describe '140''s Defender consolidation reads a booked full removal -- the real 
         $card[0].Savings | Should -Be ([decimal]72.60)
     }
 
-    It 'the helper choice, pinned: beside 050''s RIGHT-SIZE card (<Why>) the consolidation stays at 72.60' -ForEach @(
-        @{ Savings = 371.64; Why = 'M365 E3 to Office 365 E1, the add-ons carved out of its figure' }
-        @{ Savings = 0;      Why = 'a right-size blocked by an archive, exact-zero hatch' }
+    # Ruling C. Test-AnyFullRemovalClaimed reads a NO_ACTIVITY card carrying Metadata.NoActRightsizeSave as a
+    # right-size, not a removal (pinned in Helpers.Tests.ps1): a cheaper base stays and 050 excludes every add-on
+    # from its figure, so none of the consolidation's euros are inside it. 140's own term then asks which base
+    # stays: the Defender Suite attaches to an E3-family base only.
+    It 'ruling C: beside 050''s BOOKED right-size to <Target> the consolidation stands down (<Why>)' -ForEach @(
+        @{ Target = 'STANDARDPACK';             Why = 'M365 E3 to Office 365 E1, the add-ons carved out of its figure' }
+        @{ Target = 'Office_365_E1_(no_Teams)'; Why = 'the same step on the no-Teams edition' }
+        @{ Target = 'ENTERPRISEPACK';           Why = 'Office 365 E3 is no Defender Suite base: the match is an exact list, not a family or an alias hop' }
     ) {
-        # Test-AnyFullRemovalClaimed reads a NO_ACTIVITY card carrying Metadata.NoActRightsizeSave as
-        # a right-size, not a removal: the base licence stays, and 050 excludes every add-on from its
-        # figure, so the consolidation's euros are not inside it.
-        $prior = @{ 'NO_ACTIVITY' = @(New-GdPrior -Tag 'NO_ACTIVITY' -Savings $Savings -Tier 1 -Meta @{ NoActRightsizeSave = [decimal]$Savings }) }
+        $prior = @{ 'NO_ACTIVITY' = @(New-GdPrior -Tag 'NO_ACTIVITY' -Savings 371.64 -Tier 1 -Meta @{ NoActRightsizeSave = [decimal]371.64; RightSizeTargetSku = $Target }) }
+        @(Get-Gd140Defender -Prior $prior).Count | Should -Be 0
+    }
+
+    It 'ruling C, fail closed: a booked right-size that stamps NO target reads as replacing the base, so the consolidation stands down' {
+        $prior = @{ 'NO_ACTIVITY' = @(New-GdPrior -Tag 'NO_ACTIVITY' -Savings 371.64 -Tier 1 -Meta @{ NoActRightsizeSave = [decimal]371.64 }) }
+        @(Get-Gd140Defender -Prior $prior).Count | Should -Be 0
+    }
+
+    It 'ruling C CONTROL: beside 050''s Cloud PC right-size (target <Target>) the consolidation stays at 72.60, the suite still fits an E3 base' -ForEach @(
+        @{ Target = 'SPE_E3' }
+        @{ Target = 'Microsoft_365_E3_(no_Teams)' }
+    ) {
+        $prior = @{ 'NO_ACTIVITY' = @(New-GdPrior -Tag 'NO_ACTIVITY' -Savings 100.00 -Tier 1 -Meta @{ NoActRightsizeSave = [decimal]100.00; RightSizeTargetSku = $Target }) }
+        $card = @(Get-Gd140Defender -Prior $prior)
+        $card.Count | Should -Be 1
+        $card[0].Savings | Should -Be ([decimal]72.60)
+    }
+
+    It 'ruling C CONTROL (savings-aware): beside a right-size that books nothing (<Why>) the consolidation stays at 72.60' -ForEach @(
+        @{ Target = 'STANDARDPACK'; Why = 'a right-size to Office 365 E1 blocked by an archive, exact-zero hatch' }
+        @{ Target = 'SPE_E3';       Why = 'a Cloud PC seat with no cheaper suite to offer' }
+        @{ Target = '';             Why = 'nothing stamped: the Savings test comes before the target is read' }
+    ) {
+        $meta = @{ NoActRightsizeSave = [decimal]0 }
+        if ($Target) { $meta['RightSizeTargetSku'] = $Target }
+        $prior = @{ 'NO_ACTIVITY' = @(New-GdPrior -Tag 'NO_ACTIVITY' -Savings 0 -Tier 1 -Meta $meta) }
         $card = @(Get-Gd140Defender -Prior $prior)
         $card.Count | Should -Be 1
         $card[0].Savings | Should -Be ([decimal]72.60)
@@ -337,7 +370,7 @@ Describe '140''s Defender consolidation reads a booked full removal -- the real 
     }
 }
 
-Describe '140''s Defender consolidation stands down beside a booked full removal -- grid seats through every scenario' {
+Describe '140''s Defender consolidation stands down beside a booked full removal and a booked right-size to Office 365 E1 -- grid seats through every scenario' {
     It 'beside <Claim> on <Shape> the row stays at 673.44 and the Savings Breakdown no longer lists the consolidation' -ForEach @(
         @{ Shape = 'dormantArchiveMeasured'; Claim = 'DORMANT' }
         @{ Shape = 'gDormant';               Claim = 'DORMANT' }
@@ -362,14 +395,75 @@ Describe '140''s Defender consolidation stands down beside a booked full removal
         $card[0].Savings | Should -Be ([decimal]72.60)
     }
 
-    It 'PIN (the helper choice): beside 050''s right-size card the consolidation stays, and the row is the right-size''s exact figure' {
+    It 'PIN (ruling C): beside 050''s booked right-size to Office 365 E1 the consolidation stands down, and the row is the right-size''s exact figure' {
         $r = Invoke-GdSeat -Shape 'nonGuestNoAct' -Skus $script:gdDefenderStack
         $noAct = @(Get-GdRecs $r.Recs 'NO_ACTIVITY')
         $noAct.Count | Should -Be 1
         $noAct[0].Metadata.ContainsKey('NoActRightsizeSave') | Should -BeTrue -Because 'non-vacuity: this is the right-size arm, not the flat removal'
         $noAct[0].Savings | Should -Be ([decimal]371.64)
-        @(Get-GdBooked $r.Recs 'DEFENDER_REVIEW')[0].Savings | Should -Be ([decimal]72.60)
+        $noAct[0].Metadata['RightSizeTargetSku'] | Should -Be 'STANDARDPACK' -Because 'the stamp is what 140 reads to tell a base the Defender Suite still sits on from one it cannot'
+        @(Get-GdRecs $r.Recs 'DEFENDER_REVIEW').Count | Should -Be 0 -Because 'the Defender Suite attaches to the E3 base this right-size replaces; the card used to book 72.60 beside it'
         (Get-GdRowSavings $r.Row) | Should -Be ([decimal]371.64)
+        [string]$r.Row.'Savings Breakdown' | Should -Not -BeLike '*DEFENDER_REVIEW*'
+    }
+
+    It 'CONTROL (a right-size that books nothing): with an archive blocking the Office 365 E1 step the consolidation stays at 72.60' {
+        $r = Invoke-GdSeat -Shape 'nonGuestNoAct' -Skus $script:gdDefenderStack -Override @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active' }
+        $noAct = @(Get-GdRecs $r.Recs 'NO_ACTIVITY')
+        $noAct.Count | Should -Be 1
+        $noAct[0].Savings | Should -Be ([decimal]0) -Because 'non-vacuity: the archive blocks the step, so this right-size books nothing'
+        [decimal]$noAct[0].Metadata['NoActRightsizeSave'] | Should -Be ([decimal]0)
+        $noAct[0].Metadata['RightSizeTargetSku'] | Should -Be 'STANDARDPACK' -Because 'it still names the licence it would have proposed, which the booked check comes before'
+        $card = @(Get-GdBooked $r.Recs 'DEFENDER_REVIEW')
+        $card.Count | Should -Be 1
+        $card[0].Savings | Should -Be ([decimal]72.60)
+    }
+}
+
+# 050's right-size arms stamp the licence they propose (2026-10-09, owner ruling C), on EVERY arm that stamps the
+# hatch -- the Office 365 E1 step (booked, blocked, apps report unread, hold unverifiable, target unpriced) and the
+# Cloud PC step (booked, apps report unread, no cheaper suite to offer) -- and 140 reads the stamp. Each case is the
+# real NO_ACTIVITY Evaluate on a grid shape; the Cloud PC stacks are not grid stacks (the grid holds one, whose
+# step books nothing), so the case builds the seat from the shape and its own stack.
+Describe '050''s right-size arms stamp the licence they propose, and 140 reads the real stamp -- grid shape, the real Evaluate' {
+    It '<Arm>: the card stamps <Target> (books money: <Books>)' -ForEach @(
+        @{ Arm = 'Office 365 E1 step, booked';                       Skus = @('SPE_E3');                           Archive = $false; NoApps = $false; NoExo = $false; Unpriced = @();               Target = 'STANDARDPACK';            Books = $true }
+        @{ Arm = 'Office 365 E1 step, no-Teams edition, booked';     Skus = @('Microsoft_365_E3_(no_Teams)');      Archive = $false; NoApps = $false; NoExo = $false; Unpriced = @();               Target = 'Office_365_E1_(no_Teams)'; Books = $true }
+        @{ Arm = 'Office 365 E1 step, blocked by an archive';        Skus = @('SPE_E3');                           Archive = $true;  NoApps = $false; NoExo = $false; Unpriced = @();               Target = 'STANDARDPACK';            Books = $false }
+        @{ Arm = 'Office 365 E1 step, Microsoft 365 Apps report unread'; Skus = @('SPE_E3');                       Archive = $false; NoApps = $true;  NoExo = $false; Unpriced = @();               Target = 'STANDARDPACK';            Books = $false }
+        @{ Arm = 'Office 365 E1 step, hold unverifiable';            Skus = @('SPE_E3');                           Archive = $false; NoApps = $false; NoExo = $true;  Unpriced = @();               Target = 'STANDARDPACK';            Books = $false }
+        @{ Arm = 'Office 365 E1 step, target unpriced';              Skus = @('SPE_E3');                           Archive = $false; NoApps = $false; NoExo = $false; Unpriced = @('STANDARDPACK'); Target = 'STANDARDPACK';            Books = $false }
+        @{ Arm = 'Cloud PC step, booked';                            Skus = @('SPE_E5', 'CPC_E_2C_8GB_128GB');     Archive = $false; NoApps = $false; NoExo = $false; Unpriced = @();               Target = 'SPE_E3';                  Books = $true }
+        @{ Arm = 'Cloud PC step, Microsoft 365 Apps report unread';  Skus = @('SPE_E5', 'CPC_E_2C_8GB_128GB');     Archive = $false; NoApps = $true;  NoExo = $false; Unpriced = @();               Target = 'SPE_E3';                  Books = $false }
+        @{ Arm = 'Cloud PC step, no cheaper suite to offer';         Skus = @('SPE_E3', 'CPC_E_2C_8GB_128GB');     Archive = $false; NoApps = $false; NoExo = $false; Unpriced = @();               Target = 'SPE_E3';                  Books = $false }
+    ) {
+        $override = @{}
+        if ($Archive) { $override['HasArchiveMailbox'] = $true; $override['ArchiveStatus'] = 'Active' }
+        $seat = New-GdSeat -Shape 'nonGuestNoAct' -Skus $Skus -Override $override
+        if ($NoApps) { $seat.Tenant.AvailableData = @($seat.Tenant.AvailableData | Where-Object { $_ -ne 'M365AppUsageData' }) }
+        if ($NoExo) { $seat.Tenant.ExoConnected = $false }
+        $evaluate = { @(Invoke-GdDef -DefTag 'NO_ACTIVITY' -Seat $seat -Prior @{} | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }) }
+        $cards = if (@($Unpriced).Count -gt 0) { Invoke-GdWithoutPrices -Skus $Unpriced -Body $evaluate } else { & $evaluate }
+        @($cards).Count | Should -Be 1
+        $cards[0].Metadata.ContainsKey('NoActRightsizeSave') | Should -BeTrue -Because 'non-vacuity: this is a right-size arm, not the flat removal'
+        $cards[0].Metadata['RightSizeTargetSku'] | Should -Be $Target
+        if ($Books) {
+            $cards[0].Savings | Should -BeGreaterThan 0
+            [decimal]$cards[0].Metadata['NoActRightsizeSave'] | Should -Be $cards[0].Savings
+        } else {
+            $cards[0].Savings | Should -Be 0
+        }
+    }
+
+    It 'the stamp as the Cloud PC arm really writes it is one 140 reads as an E3 base: the consolidation stays beside the real card' {
+        $cpcSeat = New-GdSeat -Shape 'nonGuestNoAct' -Skus @('SPE_E5', 'CPC_E_2C_8GB_128GB')
+        $realCard = @(Invoke-GdDef -DefTag 'NO_ACTIVITY' -Seat $cpcSeat -Prior @{} | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+        $realCard.Count | Should -Be 1
+        $realCard[0].Savings | Should -BeGreaterThan 0 -Because 'non-vacuity: the card has to be a booked right-size'
+        $defenderSeat = New-GdSeat -Shape 'nonGuestActive' -Skus $script:gdDefenderStack
+        $card = @(Invoke-GdDef -DefTag 'SECURITY_GAP' -Seat $defenderSeat -Prior @{ 'NO_ACTIVITY' = $realCard } | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' })
+        $card.Count | Should -Be 1
+        $card[0].Savings | Should -Be ([decimal]72.60)
     }
 }
 

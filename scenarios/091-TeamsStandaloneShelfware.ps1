@@ -33,10 +33,10 @@
         # NO_ACTIVITY/BACKGROUND_SYNC cover 050's right-size hatch, which REPLACES the row total
         # in OutputWriter, so this list is not rewritten onto Test-FullCostRemovalClaimed /
         # Test-AnyFullRemovalClaimed -- neither carries those tags.
-        if ($priorResults.ContainsKey('DORMANT') -or $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH') -or
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if ((Test-DormancyRemovalPresent $priorResults -HoldSafe) -or $priorResults.ContainsKey('ONBOARDING_WATCH') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
-            $priorResults.ContainsKey('DISABLED_ACCOUNT') -or
-            $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT')) { return $null }
+            $priorResults.ContainsKey('DISABLED_ACCOUNT')) { return $null }
 
         $teamsStandaloneSkus = @('Microsoft_Teams_EEA_New', 'Microsoft_Teams_Enterprise_New')
         $tsSku = $ctx.SkuList | Where-Object { $_ -in $teamsStandaloneSkus } | Select-Object -First 1
@@ -44,7 +44,8 @@
         # Defer when 070-DuplicateDetection already claimed this SKU's cost (a suite
         # co-hold makes the standalone Teams SKU redundant coverage, priced there
         # instead) -- single-claimant rule, same idiom as 095/100/175/240.
-        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $tsSku) { return $null }
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $tsSku -HoldSafe) { return $null }
         # BF-057 -- the zero-Teams premise reads EVERY Teams signal, not just TeamsTotal.
         # Identical expression to 090-TeamsUnbundling.ps1 and 256-ExoOnlyDowngrade.ps1:184-188,
         # and the stakes here are higher: the branch below books TIER 1 full removal of the

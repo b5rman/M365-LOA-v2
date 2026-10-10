@@ -72,7 +72,8 @@
         if ($priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
         # A full-cost Tier-1 removal (030/040) already claims the whole AnnualCost, the PPU's
         # euros included -- see Test-FullCostRemovalClaimed's docstring.
-        if (Test-FullCostRemovalClaimed $priorResults) { return $null }
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if (Test-FullCostRemovalClaimed $priorResults -HoldSafe) { return $null }
         # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up; found in round 1):
         # 130 books this whole stack, the PPU included, against one Exchange plan, so a PPU
         # reclaim or step-down beside it books euros that replacement already counts -- a PPU
@@ -82,7 +83,8 @@
         # FORWARDING_MAILBOX (2026-10-05, the downgrades beside the forward-only reclaim; Fable round 1):
         # 135's Mail Contact conversion frees this whole stack, the PPU included -- the same seat with a
         # forward in 130's place read 725.64 + 249.60 on a 725.64 stack. Savings-aware.
-        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if (Test-ForwardingReclaimBooked $priorResults -HoldSafe) { return $null }
         # GUEST_REVIEW (2026-10-05, the stand-downs beside a booked guest review): 125's guest review
         # books replacing this whole stack, the PPU included, and runs first; its increment arm stamps no
         # FlaggedSkus. 175's PPU overlap stands down beside it since this round, which released this file

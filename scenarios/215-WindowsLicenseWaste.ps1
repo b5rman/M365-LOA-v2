@@ -14,7 +14,12 @@
         # so a partial Windows-license removal rec is never offered alongside a rec that
         # already removes the whole license stack.
         if (Test-DisabledForRemoval $priorResults) { return $null }
-        if (Test-FullCostRemovalClaimed $priorResults) { return $null }
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if (Test-FullCostRemovalClaimed $priorResults -HoldSafe) { return $null }
+        # 2026-10-09 route ruling: the virtual-desktop caveat added further down is worded onto the routes that remove a
+        # licence STACK (the guest review, the legacy-protocol replacement, the forward-only conversion, the shared-mailbox
+        # and non-human removals). Beside a booked dormancy removal -- the line above -- this card still stands down whole:
+        # those cards carry their own data-backup and hold notes.
         # Same-seat class (a) (2026-09-04, surfaced when 185-BundleConsolidation's stand-down
         # on these two tags released this scenario on the very seats it targeted): 020's
         # MDO-netted SHARED_MAILBOX arm and 125's netted GUEST_REVIEW arm each replace the
@@ -129,9 +134,16 @@
         # discriminator and a real-chain control It runs one. 020's retain arms are NOT what
         # makes it live: they emit SHARED_MAILBOX_RETAIN / SHARED_MAILBOX_HOLD, which this tag
         # list never names, so the filter is not what protects them.
+        #
+        # 2026-10-09 route ruling (this gate, the legacy-protocol gate and the forwarding gate below): beside a booked
+        # route this card no longer returns outright. $routeClaimsMoney215 records that one of the three gates fired,
+        # and the MONEY arms -- the confident reclaim, both Cloud PC hedges and the all-Business arm -- stand down
+        # exactly as before (see the block before the arm chain). Only the two virtualization hedges change: they are
+        # worded onto the route there instead.
+        $routeClaimsMoney215 = $false
         foreach ($wholeTag215 in @('SHARED_MAILBOX', 'GUEST_REVIEW')) {
             if ($priorResults.ContainsKey($wholeTag215) -and
-                (@($priorResults[$wholeTag215] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
+                (@($priorResults[$wholeTag215] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { $routeClaimsMoney215 = $true }
         }
         # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up): 130 books this whole
         # stack, the Windows licence included, against one Exchange plan, so a Windows reclaim
@@ -141,11 +153,12 @@
         # shapes carry no activations, which this card needs); the matrix guard's mobile-only
         # legacy shape does. A Mac activation would not: it is desktop Office use, which stands
         # 130 itself down. Savings-aware.
-        if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
+        if (Test-LegacyServiceReplacementBooked $priorResults) { $routeClaimsMoney215 = $true }
         # FORWARDING_MAILBOX (2026-10-05, the downgrades beside the forward-only reclaim): 135's Mail
         # Contact conversion frees this whole stack, the Windows licence included, and 185 now stands
         # down beside a booked one, which releases this card on a trio (the PR #255 rule). Savings-aware.
-        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if (Test-ForwardingReclaimBooked $priorResults -HoldSafe) { $routeClaimsMoney215 = $true }
 
         # (185-BundleConsolidation's BUNDLE claim is deferred to further down, once this
         # scenario has resolved WHICH Windows licence it is talking about -- see BF-143 at
@@ -276,7 +289,8 @@
         # It is kept for consistency with the BUNDLE guard directly above -- which IS live,
         # because 185 prices three named licences rather than the account (BF-143) -- and as
         # a landmine should 025's stamp ever narrow to the suite it actually names.
-        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('NON_HUMAN_PREMIUM') -Sku $winSku) { return $null }
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('NON_HUMAN_PREMIUM') -Sku $winSku -HoldSafe) { return $null }
         $winCost = [math]::Round((Get-SkuMonthlyPrice $winSku) * 12, 2)
         # Price guard for every arm below, including BOTH booked arms (the no-CPC arm and
         # E2's Business-only arm): an unpriced Windows pick never renders a zero-priced
@@ -317,6 +331,33 @@
         # mislabeling it a VDA-channel SKU. NOTE: WIN10_PRO_ENT_SUB (E3) keeps the
         # confident path pending Bruno's explicit call on the E3 twin question.
         $isE5ProductTermsVirt = $winSku -eq 'WIN_ENT_E5'
+
+        # 2026-10-09 route ruling (owner): beside a booked whole-account route (Helpers' Test-WholeAccountRouteBooked:
+        # savings-aware, NO hold-safe reading) the two virtualization hedges are not advice about this licence's fit --
+        # the route is already removing it -- but a RISK OF THE ROUTE: the licence may be serving an on-premises virtual
+        # desktop that no report this assessment collects can see, and the route would take it away. That one caveat
+        # stays, worded onto the route: Savings 0, Review, no figure (the route books the money, and a figure here would
+        # be lifted by the dashboards' amount extractor), no FlaggedSkus (it claims nothing). The two Cloud PC hedges are
+        # NOT a route risk -- 150 keeps its own card beside every route and states the Cloud PC facts -- and take
+        # precedence in the chain below exactly as before, so a seat that reaches one gets no caveat. The confident
+        # reclaim and the all-Business arm are money and stay stood down.
+        #
+        # HOW THE TWO GATES COMPOSE. The money arms read $routeClaimsMoney215: the three route gates above, with the
+        # forwarding one still -HoldSafe, so a conversion that waits on a litigation hold does not stand the money arms
+        # down. The caveat reads the hold-agnostic predicate, so it is worded onto that conversion as well.
+        $routeBooked215 = Test-WholeAccountRouteBooked $priorResults
+        $cpcHedgeFirst215 = ($cpcActivelyUsed -or $cpcUnverifiedGap) -and -not $cpcAllBusiness215
+        if ($routeBooked215 -and -not $cpcHedgeFirst215 -and ($isE5ProductTermsVirt -or $isVdaChannelSku)) {
+            $virtLicense215 = if ($isE5ProductTermsVirt) {
+                'carries Windows virtualization use rights'
+            } else {
+                'is a VDA-channel license, designed for Windows access from a non-Windows endpoint'
+            }
+            $rec.Text = "A separate assessment puts this account's licenses forward for removal or replacement, which would also remove $(Resolve-SkuFriendlyName $winSku). The license $virtLicense215, and this account shows no Windows activation (user only active on: $($ctx.ActivatedPlatforms)). No report this assessment collects can see an on-premises virtual desktop (RDS, Citrix or VMware), so the license may be serving one. Verify that no virtual desktop depends on it before acting on that route."
+            $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+            return $rec
+        }
+        if ($routeClaimsMoney215) { return $null }
 
         if ($cpcActivelyUsed -and -not $cpcAllBusiness215) {
             # E2: the Business-only stack no longer reaches this arm -- Windows 365 Business

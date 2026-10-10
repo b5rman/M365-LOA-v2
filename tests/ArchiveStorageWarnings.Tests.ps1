@@ -311,7 +311,7 @@ Describe 'Scenario 170 measured archive capacity warnings' {
         $archive[0].Savings | Should -Be ([decimal]0)
     }
 
-    It 'uses size-only Review after a real legacy whole-stack proposal, but retains the reference when measured other activity zeroes that proposal' {
+    It 'stands down beside a real legacy whole-stack proposal, but retains the reference when measured other activity zeroes that proposal' {
         $bookedCtx = New-AswPipelineContext -Skus @('EXCHANGEENTERPRISE', 'AAD_PREMIUM')
         $bookedCtx.EmailApp = [PSCustomObject]@{ 'POP3 App' = 'true'; 'IMAP4 App' = 'False'; 'SMTP App' = 'False' }
         $booked = Invoke-AswPipeline $bookedCtx
@@ -321,8 +321,7 @@ Describe 'Scenario 170 measured archive capacity warnings' {
         $bookedLegacy | Should -HaveCount 1
         $bookedLegacy[0].Savings | Should -BeGreaterThan 0
         $bookedLegacy[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
-        $bookedArchive | Should -HaveCount 1
-        $bookedArchive[0].Text | Should -Match 'Another assessment proposes license changes'
+        $bookedArchive | Should -HaveCount 0 -Because 'a booked legacy-protocol replacement removes the stack this warning advises on (2026-10-09 route ruling)'
 
         $reviewCtx = New-AswPipelineContext -Skus @('EXCHANGEENTERPRISE', 'AAD_PREMIUM')
         $reviewCtx.EmailApp = [PSCustomObject]@{ 'POP3 App' = 'true'; 'IMAP4 App' = 'False'; 'SMTP App' = 'False' }
@@ -337,7 +336,7 @@ Describe 'Scenario 170 measured archive capacity warnings' {
         $reviewArchive[0].Text | Should -Match 'initial 100 GB archive allocation'
     }
 
-    It 'retains a free expanded archive provider when real Guest Review flags only the paid Entra source' {
+    It 'stands down beside a real Guest Review that flags only the paid Entra source, and keeps the free expanded archive provider without it' {
         $prices = $script:aswSkuData.MonthlyPrices
         $freeSkus = $script:aswSkuData.FreeSkuSet
         try {
@@ -345,29 +344,37 @@ Describe 'Scenario 170 measured archive capacity warnings' {
             $script:aswSkuData.FreeSkuSet = [System.Collections.Generic.HashSet[string]]::new([string[]]@($freeSkus), [StringComparer]::OrdinalIgnoreCase)
             $script:aswSkuData.MonthlyPrices['EXCHANGEENTERPRISE'] = [decimal]0
             [void]$script:aswSkuData.FreeSkuSet.Add('EXCHANGEENTERPRISE')
-            $ctx = New-AswPipelineContext -Skus @('EXCHANGEENTERPRISE','AAD_PREMIUM')
-            $ctx.IsGuest = $true; $ctx.IsGuestWithLicense = $true; $ctx.UserType = 'Guest'
-            $ctx.MonthlyCost = [decimal]6.41; $ctx.AnnualCost = [decimal]76.92
-            $ctx.Mailbox = [PSCustomObject]@{ 'Has Archive' = 'True'; 'Storage Used (Byte)' = 52428800000 }
-            $ctx.Email = [PSCustomObject]@{ 'Send Count' = 1 }; $ctx.HasArchiveMailbox = $true; $ctx.ArchiveStatus = 'Active'
-            $ctx.MailboxLocation = 'Cloud'; $ctx.MailboxType = 'UserMailbox'; $ctx.MissingDataSources = @()
-            $results = Invoke-AswPipeline $ctx
+            $build = {
+                $ctx = New-AswPipelineContext -Skus @('EXCHANGEENTERPRISE','AAD_PREMIUM')
+                $ctx.IsGuest = $true; $ctx.IsGuestWithLicense = $true; $ctx.UserType = 'Guest'
+                $ctx.MonthlyCost = [decimal]6.41; $ctx.AnnualCost = [decimal]76.92
+                $ctx.Mailbox = [PSCustomObject]@{ 'Has Archive' = 'True'; 'Storage Used (Byte)' = 52428800000 }
+                $ctx.Email = [PSCustomObject]@{ 'Send Count' = 1 }; $ctx.HasArchiveMailbox = $true; $ctx.ArchiveStatus = 'Active'
+                $ctx.MailboxLocation = 'Cloud'; $ctx.MailboxType = 'UserMailbox'; $ctx.MissingDataSources = @()
+                return $ctx
+            }
+            $results = Invoke-AswPipeline (& $build)
             $guest = @($results | Where-Object Tag -eq 'GUEST_REVIEW')
             $archive = @($results | Where-Object Tag -eq 'ARCHIVE_STORAGE')
 
             $guest | Should -HaveCount 1
             $guest[0].Savings | Should -Be ([decimal]76.92)
             $guest[0].Metadata.FlaggedSkus | Should -Be @('AAD_PREMIUM')
-            $archive | Should -HaveCount 1
-            $archive[0].Text | Should -Match 'initial 100 GB archive allocation'
-            $archive[0].Text | Should -Not -Match 'Another assessment proposes'
+            $archive | Should -HaveCount 0 -Because 'a booked guest review removes the stack this warning advises on (2026-10-09 route ruling)'
+
+            # The control: the same seat without the guest review keeps the free expanded provider and the warning.
+            $withoutRoute = @(Invoke-Scenarios -Scenarios @($script:aswAllScenarios | Where-Object { $_.Tag -ne 'GUEST_REVIEW' }) -Context (& $build) -TenantContext (New-AswPipelineTenant))
+            $control = @($withoutRoute | Where-Object Tag -eq 'ARCHIVE_STORAGE')
+            $control | Should -HaveCount 1
+            $control[0].Text | Should -Match 'initial 100 GB archive allocation'
+            $control[0].Text | Should -Not -Match 'Another assessment proposes'
         } finally {
             $script:aswSkuData.MonthlyPrices = $prices
             $script:aswSkuData.FreeSkuSet = $freeSkus
         }
     }
 
-    It 'retains a free expanded archive provider when real Non-Human Premium flags only the paid suite' {
+    It 'stands down beside a real Non-Human Premium that flags only the paid suite, and keeps the free expanded archive provider without it' {
         $prices = $script:aswSkuData.MonthlyPrices
         $freeSkus = $script:aswSkuData.FreeSkuSet
         try {
@@ -375,12 +382,15 @@ Describe 'Scenario 170 measured archive capacity warnings' {
             $script:aswSkuData.FreeSkuSet = [System.Collections.Generic.HashSet[string]]::new([string[]]@($freeSkus), [StringComparer]::OrdinalIgnoreCase)
             $script:aswSkuData.MonthlyPrices['EXCHANGE_S_ENTERPRISE'] = [decimal]0
             [void]$script:aswSkuData.FreeSkuSet.Add('EXCHANGE_S_ENTERPRISE')
-            $ctx = New-AswPipelineContext -Skus @('SPB','EXCHANGE_S_ENTERPRISE')
-            $ctx.IsSharedMailbox = $true; $ctx.MailboxType = 'SharedMailbox'; $ctx.MailboxSizeMB = [decimal]20000
-            $ctx.MonthlyCost = Get-SkuMonthlyPrice 'SPB'; $ctx.AnnualCost = $ctx.MonthlyCost * 12
-            $ctx.HasArchiveMailbox = $true; $ctx.ArchiveStatus = 'Active'; $ctx.Mailbox = [PSCustomObject]@{ 'Has Archive' = 'True'; 'Storage Used (Byte)' = 20971520000 }
-            $ctx.Email = [PSCustomObject]@{ 'Send Count' = 1 }; $ctx.MailboxLocation = 'Cloud'; $ctx.MissingDataSources = @()
-            $results = Invoke-AswPipeline $ctx
+            $build = {
+                $ctx = New-AswPipelineContext -Skus @('SPB','EXCHANGE_S_ENTERPRISE')
+                $ctx.IsSharedMailbox = $true; $ctx.MailboxType = 'SharedMailbox'; $ctx.MailboxSizeMB = [decimal]20000
+                $ctx.MonthlyCost = Get-SkuMonthlyPrice 'SPB'; $ctx.AnnualCost = $ctx.MonthlyCost * 12
+                $ctx.HasArchiveMailbox = $true; $ctx.ArchiveStatus = 'Active'; $ctx.Mailbox = [PSCustomObject]@{ 'Has Archive' = 'True'; 'Storage Used (Byte)' = 20971520000 }
+                $ctx.Email = [PSCustomObject]@{ 'Send Count' = 1 }; $ctx.MailboxLocation = 'Cloud'; $ctx.MissingDataSources = @()
+                return $ctx
+            }
+            $results = Invoke-AswPipeline (& $build)
             $retain = @($results | Where-Object Tag -eq 'SHARED_MAILBOX_RETAIN')
             $premium = @($results | Where-Object Tag -eq 'NON_HUMAN_PREMIUM')
             $archive = @($results | Where-Object Tag -eq 'ARCHIVE_STORAGE')
@@ -390,9 +400,14 @@ Describe 'Scenario 170 measured archive capacity warnings' {
             $premium | Should -HaveCount 1
             $premium[0].Savings | Should -Be ([decimal]146.40)
             $premium[0].Metadata.FlaggedSkus | Should -Be @('SPB')
-            $archive | Should -HaveCount 1
-            $archive[0].Text | Should -Match 'initial 100 GB archive allocation'
-            $archive[0].Text | Should -Not -Match 'Another assessment proposes'
+            $archive | Should -HaveCount 0 -Because 'a booked non-human removal takes the stack this warning advises on (2026-10-09 route ruling)'
+
+            # The control: the same seat without the non-human removal keeps the free expanded provider and the warning.
+            $withoutRoute = @(Invoke-Scenarios -Scenarios @($script:aswAllScenarios | Where-Object { $_.Tag -ne 'NON_HUMAN_PREMIUM' }) -Context (& $build) -TenantContext (New-AswPipelineTenant))
+            $control = @($withoutRoute | Where-Object Tag -eq 'ARCHIVE_STORAGE')
+            $control | Should -HaveCount 1
+            $control[0].Text | Should -Match 'initial 100 GB archive allocation'
+            $control[0].Text | Should -Not -Match 'Another assessment proposes'
         } finally {
             $script:aswSkuData.MonthlyPrices = $prices
             $script:aswSkuData.FreeSkuSet = $freeSkus

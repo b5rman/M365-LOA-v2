@@ -31361,10 +31361,10 @@ Describe 'Task C7 -- 271-NeverActivated resolved-name closing, price guard, prio
         }
 
         It 'the gate fires for every savings-bearing tag in the prior-target list' {
-            # LEGACY_SERVICE (2026-10-02): 130 names and prices its single Exchange plan, and the
-            # E3/E1 downgrade cards now stand down beside a booked one -- without this term the
-            # generic E1/Business Basic list came back beside a card proposing an Exchange-only plan.
-            foreach ($tag in @('BIZ_DOWNGRADE','E3_TO_E1','FRONTLINE_DOWNGRADE','E1_TO_BASIC','E3_TO_BP','EXO_ONLY_DOWNGRADE','LEGACY_SERVICE')) {
+            # LEGACY_SERVICE (2026-10-02) was the seventh tag here: 130 names and prices its single Exchange plan,
+            # and the closing deferred to it. Since the 2026-10-09 route ruling a booked replacement stands the whole
+            # card down instead (the next It), so the term can no longer trip and the loop covers the other six.
+            foreach ($tag in @('BIZ_DOWNGRADE','E3_TO_E1','FRONTLINE_DOWNGRADE','E1_TO_BASIC','E3_TO_BP','EXO_ONLY_DOWNGRADE')) {
                 $ctx = New-C7BaseCtx
                 $result = & $script:c7s271.Evaluate $ctx @{ $tag = @( (New-C7StubRec $tag 50) ) } $script:c7Tenant
                 $rec = if ($result -is [array]) { $result[0] } else { $result }
@@ -31372,6 +31372,17 @@ Describe 'Task C7 -- 271-NeverActivated resolved-name closing, price guard, prio
                 $rec.Text | Should -Match 'assessed separately on this user' -Because "tag $tag should trip the prior-target gate"
                 $rec.Savings | Should -Be 0
             }
+        }
+
+        It 'LEGACY_SERVICE (2026-10-09 route ruling): a booked replacement stands the whole card down, one that books nothing leaves the generic closing' {
+            $booked = & $script:c7s271.Evaluate (New-C7BaseCtx) @{ 'LEGACY_SERVICE' = @( (New-C7StubRec 'LEGACY_SERVICE' 50) ) } $script:c7Tenant
+            @($booked | Where-Object { $_ }).Count | Should -Be 0 -Because 'advice about right-sizing a licence the replacement removes is void'
+            $hedged = & $script:c7s271.Evaluate (New-C7BaseCtx) @{ 'LEGACY_SERVICE' = @( (New-C7StubRec 'LEGACY_SERVICE' 0) ) } $script:c7Tenant
+            $rec = if ($hedged -is [array]) { $hedged[0] } else { $hedged }
+            $rec | Should -Not -BeNullOrEmpty -Because 'a replacement that books nothing is no route'
+            $rec.Text | Should -Not -Match 'assessed separately on this user'
+            $rec.Text | Should -Match ([regex]::Escape($script:c7E1Name))
+            $rec.Savings | Should -Be 0
         }
     }
 
@@ -59814,10 +59825,30 @@ Describe 'PR-D B2 -- a survivor claim never credits a licence another card remov
     }
 
     It 'B2 NETTING IS NOT REMOVAL: a booked claim under a non-removal tag leaves the survivor standing' {
-        # Grok r1 HIGH: Get-PriorClaimedSkus answers "whose euros are booked", which includes
-        # 125-GuestReview's netting -- where the licence STAYS on the seat and therefore still
-        # supplies the capability. The filter is scoped to removal tags for exactly this reason.
+        # Grok r1 HIGH: Get-PriorClaimedSkus answers "whose euros are booked", which includes a netting --
+        # where the licence STAYS on the seat and therefore still supplies the capability. The filter is
+        # scoped to removal tags for exactly this reason. The stub was a booked GUEST_REVIEW (125's netting)
+        # until the 2026-10-09 route ruling, which stands this whole card down beside ANY booked guest
+        # review (the next It); it is a booked BUNDLE now -- the same shape, under a tag that is not a route.
         $nettingStub = @{
+            Tag = 'BUNDLE'; Category = 'Bundle Consolidation'; Tier = 2; Confidence = 'High'; Priority = 185
+            Evaluate = {
+                param($c,$p,$t)
+                $r = [Recommendation]::new()
+                $r.Tag = 'BUNDLE'; $r.Text = 'stub'; $r.Tier = 2; $r.Confidence = 'High'
+                $r.Savings = 104.40
+                $r.Metadata = @{ FlaggedSkus = [string[]]@('AAD_PREMIUM') }
+                return $r
+            }
+        }
+        $rec = Get-PdIntuneRec @($nettingStub, $script:pd225)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'would survive removal of the suite' `
+            -Because 'a netted licence is still held and still supplies the capability'
+    }
+
+    It 'B2 (2026-10-09 route ruling): a booked guest review stands the whole card down, whatever it nets' {
+        $guestStub = @{
             Tag = 'GUEST_REVIEW'; Category = 'Guest Review'; Tier = 2; Confidence = 'High'; Priority = 125
             Evaluate = {
                 param($c,$p,$t)
@@ -59828,10 +59859,8 @@ Describe 'PR-D B2 -- a survivor claim never credits a licence another card remov
                 return $r
             }
         }
-        $rec = Get-PdIntuneRec @($nettingStub, $script:pd225)
-        $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match 'would survive removal of the suite' `
-            -Because 'a netted licence is still held and still supplies the capability'
+        Get-PdIntuneRec @($guestStub, $script:pd225) | Should -BeNullOrEmpty -Because 'the guest review puts the whole licence stack forward, so advice on the stack is void'
+        Get-PdIntuneRec @($script:pd225) | Should -Not -BeNullOrEmpty -Because 'the control: without the guest review the card renders'
     }
 
     It 'B2 CLOSINGS: a claimed-out capability never reads as "no replacement detected"' {
@@ -73658,15 +73687,21 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         $script:ssmAllow = @(
             'NO_ACTIVITY -> REDUNDANT_ARCHIVE'          # BF-051, won't-fix: the licence stays
             # 2026-10-05, the same BF-051 class, and CONDITIONAL in $ssmIsAllowedPair: allowed only
-            # beside 050's RIGHT-SIZE card (Metadata.NoActRightsizeSave). That card keeps the base,
-            # carves every add-on out of its own figure (Microsoft 365 E3 to Office 365 E1: 371.64 on
-            # the 673.44 Defender stack, the four add-ons' 197.40 excluded) and its hatch makes the row
-            # that exact figure, so 140's consolidation of the add-ons (72.60) is no euro counted twice.
-            # A FLAT 050 removal takes the add-ons away with the licence, and 140 stands down beside it
-            # (Test-AnyFullRemovalClaimed), so that pair is never excused here. Whether the
-            # consolidation should stand down beside the right-size as well -- its Defender Suite
-            # needs the E3 base the right-size replaces -- is an open owner question, not decided here.
-            'NO_ACTIVITY -> DEFENDER_REVIEW'            # 140, Priority 140, beside a right-size only
+            # beside 050's RIGHT-SIZE card (Metadata.NoActRightsizeSave), whose hatch makes the row that
+            # exact figure with every add-on carved out of it, so 140's consolidation of the add-ons
+            # (72.60 on the 673.44 Defender stack) is no euro counted twice. 2026-10-09, owner ruling C,
+            # narrowed the condition: 140 stands down beside a BOOKED right-size whose target
+            # (Metadata.RightSizeTargetSku) is not an E3-family base -- the Office 365 E1 arm replaces
+            # the base the Defender Suite attaches to -- so that pair is an offender again. Still
+            # allowed: a right-size that books nothing (the hatch at 0 keeps the base) and the Cloud PC
+            # arm, whose target is an E3 spelling the suite still fits. A FLAT 050 removal takes the
+            # add-ons away with the licence, and 140 stands down beside it (Test-AnyFullRemovalClaimed),
+            # so that pair is never excused here either. The E3 list is $ssmDefenderE3Bases, pinned
+            # equal to 140's own by the policy It below. On this guard's seats the pair now forms only
+            # on the blocked Office 365 E1 arm (the noactArchive shape on the Defender stack, 4 seats:
+            # claim at 0, hatch at 0); the Cloud PC arm has no stack here, so the policy It below is
+            # what proves its clause.
+            'NO_ACTIVITY -> DEFENDER_REVIEW'            # 140, Priority 140, beside a right-size that keeps its base
             'GUEST_REVIEW -> FRONTLINE'                 # PR #165 netting (080, Priority 80)
             'GUEST_REVIEW -> DUPLICATE'                 # PR #165 netting (070, Priority 70)
             'GUEST_REVIEW -> INACTIVE_ADDON'            # PR #165 netting (095, Priority 95)
@@ -73789,6 +73824,60 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             'NON_HUMAN_PREMIUM -> GUEST_REVIEW',
             'GUEST_REVIEW -> NON_HUMAN_ADDON'
         )
+        # 2026-10-09, owner ruling C: the Microsoft 365 E3 bases 140's Defender Suite attaches to -- a copy of 140's
+        # $e3DefenderSuiteBases, read by the NO_ACTIVITY -> DEFENDER_REVIEW clause of $ssmIsAllowedPair. A copy on purpose
+        # (the guard judges 140 from outside); the policy It below reads 140's list off its AST and asserts the two equal.
+        $script:ssmDefenderE3Bases = @(
+            'SPE_E3', 'MICROSOFT365_E3', 'Microsoft_365_E3',
+            'Microsoft_365_E3_(no_Teams)', 'Microsoft_365_E3_EEA_(no_Teams)_Unattended_License',
+            'O365_w/o Teams Bundle_M3', 'O365_w/o Teams Bundle_M3_(500_seats_min)_HUB',
+            'SPE_E3_RPA1'
+        )
+        # 2026-10-09 hold ruling. 030, 040 and 135 stamp Metadata.HoldBlocked on a removal that books its figure but
+        # WAITS ON A CONFIRMED LITIGATION HOLD, and the cards whose remedy keeps every Exchange plan and archive add-on on
+        # the account (Helpers' -HoldSafe / Test-DormancyRemovalPresent -HoldSafe) book beside it. This is the CLOSED set of
+        # tags those cards emit -- the only money tags $ssmIsAllowedPair's hold clause admits beside a stamped claim -- one
+        # line per consumer. It is NOT a per-key allow list (a per-key entry would be dead permission on every shape that
+        # does not reach it); the policy It below derives each consumer's tags from the scenario source and fails when a
+        # consumer grows a tag that is not listed here, when a listed tag is no longer emitted, when a scenario that did NOT
+        # opt in emits one of these names, and when a scenario outside this list passes -HoldSafe.
+        $script:ssmHoldSafeConsumers = [ordered]@{
+            '070-DuplicateDetection'          = @('DUPLICATE', 'DUPLICATE_NOTE', 'DUPLICATE_REVIEW')   # removes a licence a held suite already covers; the suite keeps its Exchange plan and archive
+            '085-SuiteInversion'              = @('E5_CONSOLIDATION', 'SUITE_INVERSION')               # E3 plus E5 add-ons into the E5 suite, which carries the same Exchange plan
+            '090-TeamsUnbundling'             = @('TEAMS_UNBUNDLING')                                  # the no-Teams edition of the same suite
+            '091-TeamsStandaloneShelfware'    = @('TEAMS_STANDALONE_SHELFWARE')                        # a standalone Teams licence
+            '095-Shelfware'                   = @('INACTIVE_ADDON')                                    # an idle Visio, Project, Power BI, Teams Premium or Audio Conferencing add-on
+            '100-CopilotAdoption'             = @('AI_ADDON_OVERLAP', 'AI_OVERLAP_REVIEW', 'COPILOT', 'COPILOT_ACTIVE', 'COPILOT_PREREQUISITE', 'COPILOT_RECLAIM', 'COPILOT_SECURITY', 'COPILOT_STUDIO', 'COPILOT_WATCHLIST')   # Copilot add-ons
+            '105-TeamsPhone'                  = @('CALLING_PLAN_SHELFWARE', 'TEAMS_PHONE', 'TEAMS_PHONE_RIGHTSIZE')   # phone licences
+            '106-PstnCallingPlanRightsize'    = @('PSTN_RIGHTSIZE')                                    # a calling plan step-down
+            '140-SecurityGap'                 = @('DEFENDER_REVIEW', 'SECURITY_GAP')                   # Defender add-ons into the Defender Suite on the same base; the gap card books nothing
+            '150-CloudPcUtilization'          = @('CLOUD_PC', 'CPC_DORMANT', 'CPC_LOW_USAGE', 'CPC_NEVER_SIGNED_IN', 'CPC_PREREQUISITE', 'DATA_GAP')   # a Cloud PC licence
+            '175-PowerBIReview'               = @('PBI_OVERLAP', 'PBI_REVIEW')                         # Power BI licences
+            '176-PowerBiActivityRightsize'    = @('PBI_SHELFWARE', 'PBI_VIEWER_BLOCKED', 'PBI_VIEWER_FREE')   # the standalone Power BI Pro
+            '178-PowerBiPpuActivityReview'    = @('PBI_PPU_SHELFWARE', 'PBI_PPU_TO_PRO', 'PBI_PPU_UNRESOLVED')   # Power BI Premium Per User
+            '180-E5VoiceShelfware'            = @('E5_VOICE')                                          # the no-voice twin of the same E5 suite
+            '185-BundleConsolidation'         = @('BUNDLE')                                            # an a-la-carte trio into one suite that carries the same Exchange plan
+            '195-FrankensteinSuite'           = @('BIZ_PREMIUM_INVERSION', 'FRANKENSTEIN', 'FRANKENSTEIN_BUNDLE', 'FRANKENSTEIN_FRONTLINE')   # consolidations onto a Business plan with the same Exchange plan; the Frontline arm books 0
+            '200-EntraP2Downgrade'            = @('ENTRA_P2_DOWNGRADE')                                # Entra ID P2 to P1
+            '210-ArchiveWaste'                = @('ARCHIVE_WASTE', 'OVER_LICENSED_ARCHIVE', 'REDUNDANT_ARCHIVE')   # an archive add-on beside Exchange Online Plan 2 (the ruling's example); the Plan 1 arm books 0 on a confirmed hold
+            '215-WindowsLicenseWaste'         = @('WINDOWS_WASTE')                                     # a standalone Windows licence
+            '220-VisioSeeded'                 = @('VISIO_SEEDED')                                      # Visio Plan 1 beside the seeded web app
+            '226-IntuneDeviceStale'           = @('INTUNE_DEVICE_NEVER_SYNCED', 'INTUNE_DEVICE_STALE') # a per-device Intune licence
+            '230-DefenderOverlap'             = @('DEFENDER_OVERLAP')                                  # a redundant Defender add-on
+            '232-EntraSuiteOverlap'           = @('ENTRA_BUNDLE', 'ENTRA_SUITE_OVERLAP', 'INTUNE_SUITE_OVERLAP')   # Entra and Intune suite overlaps
+            '240-PowerBIProWaste'             = @('PBI_PRO_WASTE')                                     # a redundant Power BI Pro
+            '250-AudioConfShelfware'          = @('AUDIO_CONF_SHELFWARE')                              # the no-audio-conferencing twin of the same E5 suite
+        }
+        $script:ssmHoldSafeMoneyTags = @($script:ssmHoldSafeConsumers.Values | ForEach-Object { $_ } | Sort-Object -Unique)
+        $script:ssmScannerPath = "$PSScriptRoot\ScenarioTagScanner.psm1"
+        # The stamp as the guard reads it, independently of Helpers' reader: a PSCustomObject or trimmed rec without a
+        # Metadata property is no stamp, and a value other than $true is no stamp.
+        $script:ssmHoldStampOf = {
+            param($Rec)
+            $mdProp = $Rec.PSObject.Properties['Metadata']
+            return [bool]($mdProp -and ($mdProp.Value -is [System.Collections.IDictionary]) -and
+                          $mdProp.Value.ContainsKey('HoldBlocked') -and $mdProp.Value['HoldBlocked'] -eq $true)
+        }
         # R4: clause (a) asks "did the co-fired producer run BEFORE 125", and the REC's own
         # Priority is the wrong place to read that -- this repo mutates it for display
         # (110 re-ranks its unlicensed-CA card to 109, 150's DATA_GAP to 282, 050's released
@@ -73852,6 +73941,16 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         # pair would launder it. So the clause is proven by the policy tests below instead.
         $script:ssmIsAllowedPair = {
             param($ClaimRec, $MoneyRec, [bool]$GuestDisclosed)
+            # 2026-10-09 hold ruling, the FIRST clause: a removal that waits on a CONFIRMED litigation hold carries
+            # Metadata.HoldBlocked and books its figure all the same, and a card whose remedy keeps the Exchange plan and
+            # archive (the closed set $ssmHoldSafeMoneyTags) is meant to book beside it. BOTH halves are required: the
+            # stamp on one rec and a hold-safe tag on the OTHER -- a card outside the set (E3 to E1, Business Premium to
+            # Business Standard, Kiosk, a standalone Exchange removal) beside a stamped removal is still an offender. A stamp
+            # of $false is not a stamp. Symmetric, because 091's TEAMS_STANDALONE_SHELFWARE is BOTH a removal-class claim tag
+            # and a closed-set card: the guard forms that pair with each card in turn as the claim (the allow list's
+            # GUEST_REVIEW pair with it has the same two orientations).
+            if (((& $script:ssmHoldStampOf $ClaimRec) -and ($MoneyRec.Tag -in $script:ssmHoldSafeMoneyTags)) -or
+                ((& $script:ssmHoldStampOf $MoneyRec) -and ($ClaimRec.Tag -in $script:ssmHoldSafeMoneyTags))) { return $true }
             $key = "$($ClaimRec.Tag) -> $($MoneyRec.Tag)"
             if ($key -in $script:ssmAllow) {
                 if ($ClaimRec.Tag -eq 'GUEST_REVIEW') {
@@ -73899,8 +73998,15 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                 } elseif ($ClaimRec.Tag -eq 'NO_ACTIVITY' -and $MoneyRec.Tag -eq 'DEFENDER_REVIEW') {
                     # 2026-10-05: see the allow-list entry -- beside 050's right-size card only, which
                     # carries the hatch; a flat removal (no hatch) is a removal claim like any other.
+                    # 2026-10-09 (owner ruling C): and only while that right-size leaves the Defender Suite
+                    # its base -- it books 0 (blocked, hedged), or its target is an E3 spelling (the Cloud PC
+                    # arm). A booked right-size with any other target, or with none stamped, replaces the
+                    # base and 140 stands down beside it, so that pair is an offender.
                     $md = $ClaimRec.PSObject.Properties['Metadata']
-                    return [bool]($md -and ($md.Value -is [System.Collections.IDictionary]) -and $md.Value.ContainsKey('NoActRightsizeSave'))
+                    if (-not ($md -and ($md.Value -is [System.Collections.IDictionary]) -and $md.Value.ContainsKey('NoActRightsizeSave'))) { return $false }
+                    if (-not ([decimal]$ClaimRec.Savings -gt 0)) { return $true }
+                    $rsTarget = if ($md.Value.ContainsKey('RightSizeTargetSku')) { [string]$md.Value['RightSizeTargetSku'] } else { '' }
+                    return [bool]($rsTarget -in $script:ssmDefenderE3Bases)
                 } else {
                     return $true
                 }
@@ -73948,6 +74054,17 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                 return (-not (@($ea | Where-Object { $eb.Contains($_) }).Count -gt 0))
             }
             return $false
+        }
+
+        # A copy of a rec WITHOUT its Metadata.HoldBlocked key (everything else equal), so the guard can ask whether the hold
+        # clause is the thing that admits a pair.
+        function script:New-SsmUnstampedRec {
+            param($Rec)
+            $copy = [Recommendation]::new()
+            $copy.Tag = $Rec.Tag; $copy.Category = $Rec.Category; $copy.Text = $Rec.Text; $copy.Savings = $Rec.Savings
+            $copy.ComplianceCost = $Rec.ComplianceCost; $copy.Confidence = $Rec.Confidence; $copy.Tier = $Rec.Tier; $copy.Priority = $Rec.Priority
+            foreach ($mdKey in @($Rec.Metadata.Keys)) { if ($mdKey -ne 'HoldBlocked') { $copy.Metadata[$mdKey] = $Rec.Metadata[$mdKey] } }
+            return $copy
         }
 
         # A minimal stand-in rec for the policy tests: the decision reads Tag, Priority and
@@ -74540,6 +74657,43 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                     $ctx.DeliverAndForward = $false; $ctx.EmailIntensity = 'Low'
                     $ctx.IsDormant = $true; $ctx.LastSignIn = '2025-01-01'; $ctx.DaysSinceSignIn = 200
                 }
+                # 2026-10-10 (the hold rulings): the member removals and the forward-only conversion on a mailbox under
+                # litigation hold -- the seat sweep's nonGuestDormantHold, nonGuestDormantAdminHold, nonGuestNeverHold,
+                # exForwardEmailOnlyHold and exForwardDormantHold. 040's DORMANT and DORMANT_ADMIN, 030's NEVER_SIGNED_IN and
+                # 135's two arms each book their figure at Review there and stamp Metadata.HoldBlocked, so the cards that stay
+                # actionable under the hold book beside them: those pairs are admitted by the hold clause of
+                # $ssmIsAllowedPair, and every other pair beside the stamped claim is still an offender. No guard shape held a
+                # litigation hold on an enabled member that was not a shared mailbox, so no pair beside a hold-waiting removal
+                # was visible here. Each arm is its non-hold sibling ('dormant', 'dormantAdmin', 'never', 'fwdEmailOnly',
+                # 'fwdDormant') plus the hold.
+                'dormantHold' {
+                    $ctx.IsDormant = $true; $ctx.LastSignIn = '2025-01-01'; $ctx.DaysSinceSignIn = 200
+                    $ctx.IsLitigationHold = $true
+                }
+                'dormantAdminHold' {
+                    $ctx.IsDormant = $true; $ctx.IsAdmin = $true; $ctx.LastSignIn = '2025-01-01'; $ctx.DaysSinceSignIn = 200
+                    $ctx.AdminRoles = 'Global Administrator'; $ctx.AdminRolesDisplay = 'Global Administrator'
+                    $ctx.IsLitigationHold = $true
+                }
+                'neverHold' {
+                    $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''; $ctx.DaysSinceAccountCreated = 400
+                    $ctx.IsLitigationHold = $true
+                }
+                'fwdEmailOnlyHold' {
+                    $ctx.HasTeamsEntitlement = $false
+                    $ctx.EmailSend = 50; $ctx.EmailReceive = 100; $ctx.EmailTotal = 150; $ctx.HasAnyActivity = $true
+                    $ctx.ForwardingTarget = 'ext@partner.example'; $ctx.ForwardingIsExternal = $true
+                    $ctx.DeliverAndForward = $false; $ctx.EmailIntensity = 'Low'
+                    $ctx.IsLitigationHold = $true
+                }
+                'fwdDormantHold' {
+                    $ctx.HasTeamsEntitlement = $false
+                    $ctx.EmailSend = 50; $ctx.EmailReceive = 100; $ctx.EmailTotal = 150; $ctx.HasAnyActivity = $true
+                    $ctx.ForwardingTarget = 'ext@partner.example'; $ctx.ForwardingIsExternal = $true
+                    $ctx.DeliverAndForward = $false; $ctx.EmailIntensity = 'Low'
+                    $ctx.IsDormant = $true; $ctx.LastSignIn = '2025-01-01'; $ctx.DaysSinceSignIn = 200
+                    $ctx.IsLitigationHold = $true
+                }
                 'guestLegacyPopFwd' {
                     $ctx.IsGuest = $true; $ctx.UserType = 'Guest'; $ctx.IsGuestWithLicense = $true
                     $ctx.HasTeamsEntitlement = $false
@@ -74736,7 +74890,9 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             # 2026-10-05: the member forward-only mailbox, and the guest POP3 forward -- see the shape arms.
             'fwdMobile', 'fwdWebOutlook', 'fwdEmailOnly', 'fwdMacOnly', 'fwdDormant', 'guestLegacyPopFwd',
             # 2026-10-09: the licensed guest with a Power BI activity log, and the two member twins.
-            'guestPbiViewer', 'guestPbiNoEvents', 'guestNoMbxPbiViewer', 'memberPbiViewer', 'memberPbiNoEvents')
+            'guestPbiViewer', 'guestPbiNoEvents', 'guestNoMbxPbiViewer', 'memberPbiViewer', 'memberPbiNoEvents',
+            # 2026-10-10 (the hold rulings): the member removals and the forward-only conversion on a litigation hold -- see the shape arms.
+            'dormantHold', 'dormantAdminHold', 'neverHold', 'fwdEmailOnlyHold', 'fwdDormantHold')
         $recTotal = 0
         $offenders = [System.Collections.Generic.List[string]]::new()
         $grWholeCostBad = [System.Collections.Generic.List[string]]::new()
@@ -74762,7 +74918,8 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                           'legacyPop', 'legacyPopHold', 'legacyPopMobileOnly', 'legacyPopFwd',
                           'guestLegacyPop', 'guestLegacyPopHold',
                           'fwdMobile', 'fwdWebOutlook', 'fwdEmailOnly', 'fwdMacOnly', 'fwdDormant', 'guestLegacyPopFwd',
-                          'guestPbiViewer', 'guestPbiNoEvents', 'guestNoMbxPbiViewer', 'memberPbiViewer', 'memberPbiNoEvents')) { $newShapeBooked[$ns] = 0 }
+                          'guestPbiViewer', 'guestPbiNoEvents', 'guestNoMbxPbiViewer', 'memberPbiViewer', 'memberPbiNoEvents',
+                          'dormantHold', 'dormantAdminHold', 'neverHold', 'fwdEmailOnlyHold', 'fwdDormantHold')) { $newShapeBooked[$ns] = 0 }
         # And the same, per STACK, for the a-la-carte trio this round admitted: a stack that
         # books nothing anywhere would extend the sweep's reach by nothing, and the BUNDLE
         # entry in $ssmKnownDowngradeTags below would then be dead classification. The BUNDLE
@@ -74816,6 +74973,14 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         $r8PbiGuestBooked = @{ guestPbiViewer = 0; guestPbiNoEvents = 0; guestNoMbxPbiViewer = 0 }
         $r8PbiGuestTier1 = 0
         $r8PbiCards = @{ PBI_VIEWER_FREE = 0; PBI_SHELFWARE = 0 }
+        # 2026-10-09 hold ruling: how often the hold clause of $ssmIsAllowedPair is the thing that admits a pair. SEEN = a
+        # stamped claim beside a card whose tag is in the closed set; NEEDED = the same pair would be an offender if the claim
+        # carried no stamp (a copy of the rec without the key is judged by the same function), so a clause that never decides
+        # a pair is dead permission. Counted per shape and per pair kind.
+        $holdClauseSeen = 0
+        $holdClauseNeeded = 0
+        $holdNeededShapes = @{}
+        $holdNeededPairs = @{}
         # R8: COVERAGE, not volume. The old non-vacuity check was a REC COUNT, which a
         # sweep can satisfy while never once exercising most of the classes it claims to
         # guard -- on the previous shape set only 3 of the 15 removal tags ever appeared as
@@ -75032,6 +75197,19 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                                 $key = "$($a.Tag) -> $($b.Tag)"
                                 if ($keySeen.ContainsKey($key)) { $keySeen[$key]++ }
                                 $allowed = [bool](& $script:ssmIsAllowedPair $a $b $grDisclosed)
+                                $holdOnClaim = (& $script:ssmHoldStampOf $a) -and ($b.Tag -in $script:ssmHoldSafeMoneyTags)
+                                $holdOnMoney = (& $script:ssmHoldStampOf $b) -and ($a.Tag -in $script:ssmHoldSafeMoneyTags)
+                                if ($holdOnClaim -or $holdOnMoney) {
+                                    $holdClauseSeen++
+                                    # The same pair with the stamp taken off the rec that carries it (the claim first; the money side where only it does).
+                                    $withoutStamp = if ($holdOnClaim) { [bool](& $script:ssmIsAllowedPair (New-SsmUnstampedRec -Rec $a) $b $grDisclosed) }
+                                                    else { [bool](& $script:ssmIsAllowedPair $a (New-SsmUnstampedRec -Rec $b) $grDisclosed) }
+                                    if (-not $withoutStamp) {
+                                        $holdClauseNeeded++
+                                        $holdNeededShapes[$shape] = 1 + [int]$holdNeededShapes[$shape]
+                                        $holdNeededPairs["$($a.Tag) -> $($b.Tag)"] = 1 + [int]$holdNeededPairs["$($a.Tag) -> $($b.Tag)"]
+                                    }
+                                }
                                 if (-not $allowed) {
                                     $offenders.Add("$fam/pstn=$withPstn/$shape/$($st -join '+'): $key ($($a.Savings) beside $($b.Savings) P$($b.Priority))")
                                 }
@@ -75065,7 +75243,8 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         $script:ssmKnownDowngradeTags = @(
             'APPS_ARBITRAGE', 'BIZ_PREMIUM_WASTE', 'BUNDLE', 'CALLING_PLAN_SHELFWARE',
             'COPILOT_RECLAIM', 'DUPLICATE', 'E1_TO_BASIC', 'E3_TO_BP', 'E3_TO_E1', 'E5_VOICE',
-            'ENTRA_P2_DOWNGRADE', 'EXO_KIOSK',
+            # 2026-10-10, the hold shapes: 232's Entra Suite consolidation leaves a licence on the seat, like INTUNE_SUITE_OVERLAP and BUNDLE
+            'ENTRA_BUNDLE', 'ENTRA_P2_DOWNGRADE', 'EXO_KIOSK',
             # LANE E, the increment model: a tag this census reached for the first time with
             # the oversized guest shared mailbox. 026-NonHumanAddon removes ONE add-on a shared
             # mailbox can never launch and leaves the rest of the stack in place -- the
@@ -75184,6 +75363,13 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             $r8PbiCards[$r8Tag] | Should -BeGreaterThan 0 `
                 -Because "and 176s $r8Tag card has to book somewhere on the stack (the member twins), or the stand-down is guarded by silence"
         }
+        Write-Host ("    2026-10-09 hold clause: stamped-claim pairs beside a closed-set card=$holdClauseSeen  decided by the clause (offenders without it)=$holdClauseNeeded  by shape: " + (($holdNeededShapes.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ' ') + "  by pair: " + (($holdNeededPairs.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join '; '))
+        $holdClauseNeeded | Should -BeGreaterThan 0 `
+            -Because 'the hold shapes (dormantHold, dormantAdminHold, neverHold, fwdEmailOnlyHold, fwdDormantHold) were added to put hold-safe cards beside a stamped removal, and a clause that never decides a pair is dead permission'
+        foreach ($holdShape in @('dormantHold', 'dormantAdminHold', 'neverHold', 'fwdEmailOnlyHold', 'fwdDormantHold')) {
+            [int]$holdNeededShapes[$holdShape] | Should -BeGreaterThan 0 `
+                -Because "the $holdShape shape has to meet a hold-safe card beside its stamped removal, or the hold clause is unguarded on the removal it was added for"
+        }
         $newStackBooked | Should -BeGreaterThan 0 `
             -Because 'a stack added to this guard that books nothing anywhere in the sweep extends its coverage by nothing at all'
         $newStackBundle | Should -BeGreaterThan 0 `
@@ -75219,6 +75405,81 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         @($script:ssmRetiredAllow).Count | Should -Be 3 -Because 'an empty retired list guards nothing'
         foreach ($k in $script:ssmRetiredAllow) {
             $script:ssmAllow | Should -Not -Contain $k -Because "'$k' was retired when the guest mailbox leg started pricing the plan the mailbox needs; re-admitting it needs an owner decision and an edit of `$ssmRetiredAllow, not a new allow-list line"
+        }
+    }
+
+    It 'POLICY (2026-10-09 hold ruling): the hold clause admits a STAMPED claim beside a closed-set card and nothing else' {
+        # The stamped claim is 040's DORMANT as it really is: it stamps the whole paid stack, the Archiving add-on included, so
+        # without the hold clause it overlaps the archive reclaim and is an offender.
+        $stack = @('SPE_E3', 'EXCHANGEARCHIVE_ADDON')
+        $stamped = New-SsmPairRec -Tag 'DORMANT' -Priority 40 -Flagged $stack
+        $stamped.Metadata['HoldBlocked'] = $true
+        $archive = New-SsmPairRec -Tag 'REDUNDANT_ARCHIVE' -Priority 210 -Flagged @('EXCHANGEARCHIVE_ADDON')
+        $e3ToE1 = New-SsmPairRec -Tag 'E3_TO_E1' -Priority 255 -Flagged @('SPE_E3')
+        ('REDUNDANT_ARCHIVE' -in $script:ssmHoldSafeMoneyTags) | Should -BeTrue -Because 'non-vacuity: the ruling''s own example is in the closed set'
+        ('E3_TO_E1' -in $script:ssmHoldSafeMoneyTags) | Should -BeFalse -Because 'and a card that changes the mailbox plan is not'
+
+        (& $script:ssmIsAllowedPair $stamped $archive $false) | Should -BeTrue -Because 'the archive add-on beside Exchange Plan 2 is safe under the hold'
+        (& $script:ssmIsAllowedPair $stamped $e3ToE1 $false) | Should -BeFalse -Because 'E3 to E1 changes the mailbox plan, so it is no hold-safe card and stays an offender beside the stamped removal'
+
+        $unstamped = New-SsmPairRec -Tag 'DORMANT' -Priority 40 -Flagged $stack
+        (& $script:ssmIsAllowedPair $unstamped $archive $false) | Should -BeFalse -Because 'the same removal WITHOUT the stamp is an ordinary claim over the add-on it names'
+
+        $falseStamp = New-SsmPairRec -Tag 'DORMANT' -Priority 40 -Flagged $stack
+        $falseStamp.Metadata['HoldBlocked'] = $false
+        (& $script:ssmIsAllowedPair $falseStamp $archive $false) | Should -BeFalse -Because 'a stamp of $false is not a stamp'
+
+        # Both halves are required, and the clause is not a per-key allow entry.
+        @($script:ssmAllow | Where-Object { $_ -like '* -> REDUNDANT_ARCHIVE' -and $_ -notlike 'NO_ACTIVITY -> *' }).Count | Should -Be 0 -Because 'no per-key entry may excuse a hold pair: it would be dead permission on every shape that does not reach it'
+        $stampedMoney = New-SsmPairRec -Tag 'REDUNDANT_ARCHIVE' -Priority 210 -Flagged @('EXCHANGEARCHIVE_ADDON')
+        $stampedMoney.Metadata['HoldBlocked'] = $true
+        $plainClaim = New-SsmPairRec -Tag 'DORMANT' -Priority 40 -Flagged $stack
+        (& $script:ssmIsAllowedPair $plainClaim $stampedMoney $false) | Should -BeFalse -Because 'a stamped hold-safe card beside an ORDINARY removal is the double count the guard exists for: the stamp frees a card only beside the removal that carries it'
+
+        # The mirror orientation: 091's TEAMS_STANDALONE_SHELFWARE is a removal-class tag AND a closed-set card, so the guard also
+        # forms the pair with it as the claim and the stamped removal as the money rec. Allowed for the same reason -- and only
+        # for a closed-set tag on the claim side.
+        $teams = New-SsmPairRec -Tag 'TEAMS_STANDALONE_SHELFWARE' -Priority 91 -Flagged @('Microsoft_Teams_EEA_New')
+        $stampedTeamsStack = New-SsmPairRec -Tag 'DORMANT' -Priority 40 -Flagged @('Microsoft_Teams_EEA_New')
+        $stampedTeamsStack.Metadata['HoldBlocked'] = $true
+        $plainTeamsStack = New-SsmPairRec -Tag 'DORMANT' -Priority 40 -Flagged @('Microsoft_Teams_EEA_New')
+        ('TEAMS_STANDALONE_SHELFWARE' -in $script:ssmHoldSafeMoneyTags) | Should -BeTrue -Because 'non-vacuity: the tag the mirror pair rests on is in the closed set'
+        (& $script:ssmIsAllowedPair $teams $stampedTeamsStack $false) | Should -BeTrue -Because 'the Teams licence reclaim stays actionable beside the stamped removal, from either side'
+        (& $script:ssmIsAllowedPair $teams $plainTeamsStack $false) | Should -BeFalse -Because 'beside an ordinary removal of the same licence it is the double claim'
+        $e3Claim = New-SsmPairRec -Tag 'EXO_SHELFWARE' -Priority 275 -Flagged $null
+        (& $script:ssmIsAllowedPair $e3Claim $stampedTeamsStack $false) | Should -BeFalse -Because 'a claim whose tag is outside the closed set is not freed by a stamp on the other rec'
+    }
+
+    It 'POLICY (2026-10-09 hold ruling): $ssmHoldSafeMoneyTags is exactly what the cards that opted in emit, nobody else emits those names, and nobody else opts in' {
+        Import-Module $script:ssmScannerPath -Force
+        $emitted = @{}
+        $optedInCodeLines = @{}
+        foreach ($file in (Get-ChildItem $script:scenarioDir -Filter '*.ps1')) {
+            $lines = @(Get-Content $file.FullName)
+            $set = [System.Collections.Generic.SortedSet[string]]::new()
+            foreach ($line in $lines) { foreach ($cand in (Get-ScenarioTagCandidatesInLine -Line $line)) { [void]$set.Add($cand) } }
+            $top = Get-ScenarioTopLevelTag -Lines $lines
+            if ($top) { [void]$set.Add($top) }
+            $emitted[$file.BaseName] = @($set)
+            # A CODE line that passes the switch or calls the presence helper with it (a comment that merely names it does not count).
+            $optedInCodeLines[$file.BaseName] = @($lines | Where-Object {
+                $_.TrimStart() -notlike '#*' -and $_ -match '\b(Test-FullCostRemovalClaimed|Test-AnyFullRemovalClaimed|Test-ForwardingReclaimBooked|Test-DormancyRemovalPresent)\b[^#]*-HoldSafe'
+            }).Count
+        }
+        $emitted.Count | Should -BeGreaterThan 60 -Because 'non-vacuity: the scenario sources must actually have been scanned'
+        $script:ssmHoldSafeConsumers.Count | Should -Be 25 -Because 'the closed set names the 25 cards of the ruling'
+        foreach ($consumer in $script:ssmHoldSafeConsumers.Keys) {
+            $emitted.ContainsKey($consumer) | Should -BeTrue -Because "$consumer must be a scenario file"
+            (@($emitted[$consumer] | Sort-Object) -join ' ') | Should -Be ((@($script:ssmHoldSafeConsumers[$consumer]) | Sort-Object) -join ' ') `
+                -Because "$consumer emits tags that the guard's closed set does not list (or lists tags it no longer emits): a new tag there must be classified, not silently excused or silently made an offender"
+            $optedInCodeLines[$consumer] | Should -BeGreaterThan 0 -Because "$consumer is listed as a hold-safe consumer, so its source must actually pass -HoldSafe"
+        }
+        foreach ($name in ($emitted.Keys | Sort-Object)) {
+            if ($script:ssmHoldSafeConsumers.Contains($name)) { continue }
+            @($emitted[$name] | Where-Object { $_ -in $script:ssmHoldSafeMoneyTags }).Count | Should -Be 0 `
+                -Because "$name did not opt in, so none of its tags may sit in the closed set (that would excuse a card the ruling does not cover)"
+            $optedInCodeLines[$name] | Should -Be 0 `
+                -Because "$name passes -HoldSafe but is not in the guard's closed set: add it to `$ssmHoldSafeConsumers with its tags, or remove the switch"
         }
     }
 
@@ -75402,19 +75663,59 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         }
     }
 
-    It 'POLICY, 140''s consolidation beside 050: allowed beside the right-size card that carries the hatch, never beside the flat removal (2026-10-05)' {
+    It 'POLICY, 140''s consolidation beside 050: allowed beside a right-size that keeps its base, never beside the flat removal, a booked Office 365 E1 right-size or an unstamped one (2026-10-09 ruling C)' {
         $consolidation = New-SsmPairRec -Tag 'DEFENDER_REVIEW' -Priority 140 -Flagged $null
-        $rightSize = New-SsmPairRec -Tag 'NO_ACTIVITY' -Priority 50 -Flagged $null
-        $rightSize.Metadata['NoActRightsizeSave'] = [decimal]371.64
-        $flat = New-SsmPairRec -Tag 'NO_ACTIVITY' -Priority 50 -Flagged $null
-        (& $script:ssmIsAllowedPair $rightSize $consolidation $false) | Should -BeTrue `
-            -Because '050 keeps the base and carves the add-ons out of its figure, and its hatch makes the row that figure'
-        (& $script:ssmIsAllowedPair $flat $consolidation $false) | Should -BeFalse `
+        # One 050 card as its arms write it: the figure it books, the hatch (absent on the flat removal) and the target it stamps.
+        $noAct = {
+            param([decimal]$Savings, $Hatch, [string]$Target)
+            $card = New-SsmPairRec -Tag 'NO_ACTIVITY' -Priority 50 -Flagged $null
+            $card.Savings = $Savings
+            if ($null -ne $Hatch) { $card.Metadata['NoActRightsizeSave'] = [decimal]$Hatch }
+            if ($Target) { $card.Metadata['RightSizeTargetSku'] = $Target }
+            return $card
+        }
+        # Allowed: the base stays under the Defender Suite.
+        (& $script:ssmIsAllowedPair (& $noAct 120 120 'SPE_E3') $consolidation $false) | Should -BeTrue `
+            -Because 'the Cloud PC arm books a right-size to an E3 spelling, which the Defender Suite still sits on'
+        (& $script:ssmIsAllowedPair (& $noAct 120 120 'Microsoft_365_E3_(no_Teams)') $consolidation $false) | Should -BeTrue `
+            -Because 'the same on the no-Teams edition'
+        (& $script:ssmIsAllowedPair (& $noAct 0 0 'STANDARDPACK') $consolidation $false) | Should -BeTrue `
+            -Because 'a right-size that books nothing (blocked by an archive, hold or quota, hedged, no figure) leaves the base in place whatever it proposes'
+        (& $script:ssmIsAllowedPair (& $noAct 0 0 '') $consolidation $false) | Should -BeTrue `
+            -Because 'and the Savings-0 reading comes before the target is read'
+        # Not allowed: the consolidation stands down beside these, so a pair here is an offender.
+        (& $script:ssmIsAllowedPair (& $noAct 371.64 371.64 'STANDARDPACK') $consolidation $false) | Should -BeFalse `
+            -Because 'a booked right-size to Office 365 E1 replaces the E3 base the Defender Suite attaches to (the pair 140 now stands down on)'
+        (& $script:ssmIsAllowedPair (& $noAct 371.64 371.64 'Office_365_E1_(no_Teams)') $consolidation $false) | Should -BeFalse `
+            -Because 'the no-Teams edition of the same step'
+        (& $script:ssmIsAllowedPair (& $noAct 371.64 371.64 '') $consolidation $false) | Should -BeFalse `
+            -Because 'a booked right-size that stamps no target reads as replacing the base (fail closed), exactly as 140 reads it'
+        (& $script:ssmIsAllowedPair (& $noAct 673.44 $null '') $consolidation $false) | Should -BeFalse `
             -Because 'a flat removal takes the add-ons away with the licence, and 140 stands down beside it'
         # CONTROL: the older BF-051 entry beside it stays unconditional -- the new branch must not
         # capture another money tag.
         $archive = New-SsmPairRec -Tag 'REDUNDANT_ARCHIVE' -Priority 210 -Flagged @('EXCHANGEARCHIVE_ADDON')
-        (& $script:ssmIsAllowedPair $flat $archive $false) | Should -BeTrue
+        (& $script:ssmIsAllowedPair (& $noAct 673.44 $null '') $archive $false) | Should -BeTrue
+        (& $script:ssmIsAllowedPair (& $noAct 371.64 371.64 'STANDARDPACK') $archive $false) | Should -BeTrue
+    }
+
+    It 'POLICY (2026-10-09 ruling C): $ssmDefenderE3Bases is exactly 140''s $e3DefenderSuiteBases, read off 140''s AST, and 140 defines that list once' {
+        $parseErrors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:scenarioDir '140-SecurityGap.ps1'), [ref]$null, [ref]$parseErrors)
+        @($parseErrors).Count | Should -Be 0 -Because 'non-vacuity: 140 has to parse, or the lists below are read from nothing'
+        $assigns = @($ast.FindAll({
+            $args[0] -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $args[0].Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
+            $args[0].Left.VariablePath.UserPath -eq 'e3DefenderSuiteBases'
+        }, $true))
+        $assigns.Count | Should -Be 1 -Because 'one definition: a second list would let the right-size stand-down and the arm disagree about which bases the suite sits on'
+        $literals = @($assigns[0].Right.FindAll({ $args[0] -is [System.Management.Automation.Language.ArrayLiteralAst] }, $true))
+        $literals.Count | Should -Be 1 -Because 'the list is one array literal of partnumbers'
+        $fromSource = @($literals[0].Elements | ForEach-Object { [string]$_.Value } | Sort-Object)
+        $fromSource.Count | Should -BeGreaterThan 5 -Because 'non-vacuity: the literal has to have been read'
+        $fromSource | Should -Contain 'SPE_E3'
+        (@($script:ssmDefenderE3Bases | Sort-Object) -join '|') | Should -Be ($fromSource -join '|') `
+            -Because 'the guard judges 140 from outside with a copy of its list, so a base added to or dropped from one and not the other must fail here'
     }
 
     It 'POLICY, clause (a): an allow-listed guest pair needs BOTH a pre-125 producer AND the disclosure' {
@@ -77792,7 +78093,7 @@ Describe '215 stands down on a booked whole-account replacement (2026-09-04 same
         $src = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\215-WindowsLicenseWaste.ps1" -Raw
         $src.Length | Should -BeGreaterThan 5000 -Because 'non-vacuity: 215 must actually have been read'
         $tagDefer = $src.IndexOf("foreach (" + '$' + "wholeTag215 in @('SHARED_MAILBOX', 'GUEST_REVIEW'))")
-        $fullCost = $src.IndexOf('if (Test-FullCostRemovalClaimed $priorResults)')
+        $fullCost = $src.IndexOf('if (Test-FullCostRemovalClaimed $priorResults -HoldSafe)')
         $pick = $src.IndexOf('$winSku = ($ctx.SkuList')
         $nhDefer = $src.IndexOf("-Tags @('NON_HUMAN_PREMIUM') -Sku " + '$winSku')
         $tagDefer | Should -BeGreaterThan 0 -Because 'the tag-level stand-down must be present, spelled as the tests above assume'

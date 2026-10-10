@@ -28,7 +28,8 @@
         # SHARED_MBX_CANDIDATE is covered by Test-FullCostRemovalClaimed since the
         # 2026-09-03 same-seat sweep -- 040/030 emit that tag instead of the four dormancy
         # tags, and the helper now delegates it to Test-SharedMbxConversionClaimed.
-        if ((Test-FullCostRemovalClaimed $priorResults) -or
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if ((Test-FullCostRemovalClaimed $priorResults -HoldSafe) -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
 
@@ -93,7 +94,8 @@
             # to 025 on exactly that whole-account premise, so on this population it emits no
             # claim of its own. Savings-awareness lives on the producer side -- 025 stamps only
             # when it books euros, so its Savings=0 held-room card leaves this reclaim alive.
-            if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'NON_HUMAN_ADDON', 'NON_HUMAN_PREMIUM', 'SUITE_INVERSION', 'E5_CONSOLIDATION') -Sku $sku) { continue }
+            # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+            if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'NON_HUMAN_ADDON', 'NON_HUMAN_PREMIUM', 'SUITE_INVERSION', 'E5_CONSOLIDATION') -Sku $sku -HoldSafe) { continue }
 
             # Teams Premium: organizer-driven. TP also carries genuine attendee-level
             # features (AI-generated chapters, personalized timeline markers, live-

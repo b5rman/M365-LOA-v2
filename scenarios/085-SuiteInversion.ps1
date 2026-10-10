@@ -24,7 +24,8 @@
         # BACKGROUND_SYNC/ONBOARDING_WATCH stay blanket ContainsKey checks -- a separate,
         # deliberate convention (050-NoActivity's own removal claim and the never-signed-in
         # grace-band watch), untouched by this fix.
-        if ((Test-FullCostRemovalClaimed $priorResults) -or
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if ((Test-FullCostRemovalClaimed $priorResults -HoldSafe) -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
         # E3Suites (tenant.SkuData) includes EDU SKUs (M365EDU_A3_FACULTY/M365EDU_A3_STUDENT).
@@ -75,9 +76,10 @@
         # the consolidation delta below, or the same euros get booked twice. Excluding it
         # here recomputes every downstream figure; if nothing unclaimed remains, the
         # scenario stands down entirely (the Count gate below).
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
         $paidAddons = @($matchedAddons | Where-Object {
             (Get-SkuMonthlyPrice $_) -gt 0 -and
-            -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'NON_HUMAN_ADDON') -Sku $_)
+            -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'NON_HUMAN_ADDON') -Sku $_ -HoldSafe)
         })
         if ($paidAddons.Count -lt 1) { return $null }
 
@@ -178,7 +180,8 @@
             $canonicalHeld = if ($aliases085.ContainsKey($heldSku)) { $aliases085[$heldSku] } else { $null }
             if (($targetIncludes -contains $heldSku) -or ($canonicalHeld -and $targetIncludes -contains $canonicalHeld)) {
                 # Covered standalone: same fate as a superseded suite, same 070 deference.
-                if (-not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'NON_HUMAN_ADDON') -Sku $heldSku)) {
+                # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+                if (-not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'NON_HUMAN_ADDON') -Sku $heldSku -HoldSafe)) {
                     [void]$supersededCoHeld.Add((Resolve-SkuFriendlyName $heldSku))
                 }
                 continue
@@ -196,7 +199,8 @@
                     if (-not (($targetIncludes -contains $comp) -or ($compCanonical -and $targetIncludes -contains $compCanonical))) { $allCovered = $false; break }
                 }
                 if ($allCovered) {
-                    if (-not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'NON_HUMAN_ADDON') -Sku $heldSku)) {
+                    # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+                    if (-not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'NON_HUMAN_ADDON') -Sku $heldSku -HoldSafe)) {
                         [void]$supersededCoHeld.Add((Resolve-SkuFriendlyName $heldSku))
                     }
                     continue

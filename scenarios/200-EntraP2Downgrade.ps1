@@ -95,8 +95,9 @@
         # live ALTERNATIVE, not void advice -- suppressing it deleted a measured EUR 32.76/yr
         # saving in favour of a card that offers none. Same reading as 026/decision D3 and
         # 070/BF-015: a prior that books 0 is a retain, not a claim.
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
         if (Test-SkuClaimedByPrior -PriorResults $priorResults `
-                -Tags @('SUITE_INVERSION', 'E5_CONSOLIDATION') -Sku 'AAD_PREMIUM_P2') { return $null }
+                -Tags @('SUITE_INVERSION', 'E5_CONSOLIDATION') -Sku 'AAD_PREMIUM_P2' -HoldSafe) { return $null }
 
         # Suppress when a Tier-1 removal/dormancy rec already covers this user -- a P2->P1
         # downgrade on a license being recommended for removal is contradictory noise.
@@ -108,11 +109,11 @@
         # conversion to an unlicensed shared mailbox also received this downgrade. The
         # helper's SAVINGS-AWARE default applies: a hedged candidate books nothing and leaves
         # this downgrade live -- see its docstring.
-        if ($priorResults.ContainsKey('DORMANT') -or
-            $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if ((Test-DormancyRemovalPresent $priorResults -HoldSafe) -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             (Test-SharedMbxConversionClaimed $priorResults) -or
-            $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
+            $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
 
         # SHARED_MAILBOX (2026-09-03 same-seat sweep, 4 measured seats) and GUEST_REVIEW
         # (2 seats): two more whole-account removal claims on this seat that the dormancy
@@ -151,7 +152,8 @@
         # FORWARDING_MAILBOX (2026-10-05, the downgrades beside the forward-only reclaim): 135's Mail
         # Contact conversion frees this whole stack, the Entra ID P2 inside it included, so the
         # downgrade beside it books the same euros twice. Savings-aware.
-        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if (Test-ForwardingReclaimBooked $priorResults -HoldSafe) { return $null }
 
         # Get-SkuMonthlyPrice deliberately returns zero for both a missing row and an authored
         # zero-price row.  The loaded MonthlyPrices map preserves that distinction, which matters

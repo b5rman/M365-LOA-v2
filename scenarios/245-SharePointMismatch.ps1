@@ -27,6 +27,8 @@
             $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH') -or
             $priorResults.ContainsKey('FRONTLINE') -or $priorResults.ContainsKey('FRONTLINE_RESCUE') -or
             $priorResults.ContainsKey('FRONTLINE_BLOCKED')) { return $null }
+        # 2026-10-09 route ruling: advice about using or fitting a licence that a booked whole-account route removes is void (Helpers' Test-WholeAccountRouteBooked: savings-aware, no hold-safe reading).
+        if (Test-WholeAccountRouteBooked $priorResults) { return $null }
 
         # Suppress when user is anchored to E5 by active E5-exclusive workloads
         # In these cases "zero SharePoint" is noise — the user needs E5 regardless

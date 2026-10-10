@@ -727,11 +727,16 @@
                     $rec.Text = "No email, Teams, OneDrive or SharePoint activity was recorded, but $noActEvidenceClause050. Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so whether the current suite is oversized for this account cannot be established -- no saving is claimed on this evidence. If app usage is confirmed absent, $e3TargetName ($([char]0x20AC)$($e3Price.ToString('N2'))/mo, meets Cloud PC prerequisites) would free approximately $([char]0x20AC)$($netSave.ToString('N2'))/yr.$cpcRetainedNote050$addonRetainedNote050$storageWarning$powerPlatNote$copilotNote"
                     $rec.Savings = 0
                     $rec.Metadata['NoActRightsizeSave'] = [decimal]0
+                    # 2026-10-09 ruling C: the target the right-size proposes, read by
+                    # 140-SecurityGap to tell a base the Defender Suite can still sit on (an E3
+                    # spelling) from one it cannot (E1).
+                    $rec.Metadata['RightSizeTargetSku'] = $e3TargetSku
                     $rsAppsUnmeasured050 = $true
                 } elseif ($netSave -gt 0) {
                     $rec.Text = "No M365 workload activity detected, but $noActEvidenceClause050. Current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider $e3TargetName ($([char]0x20AC)$($e3Price.ToString('N2'))/mo, meets Cloud PC prerequisites).$cpcRetainedNote050$addonRetainedNote050$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$($netSave.ToString('N2'))/yr."
                     $rec.Savings = $netSave
                     $rec.Metadata['NoActRightsizeSave'] = $netSave
+                    $rec.Metadata['RightSizeTargetSku'] = $e3TargetSku
                 } else {
                     # BF-132 made this arm reachable by a stack whose only paid SKUs are Cloud
                     # PCs: with the Cloud PC subtracted, residual-minus-E3 goes non-positive and
@@ -760,6 +765,7 @@
                     }
                     $rec.Savings = 0
                     $rec.Metadata['NoActRightsizeSave'] = [decimal]0
+                    $rec.Metadata['RightSizeTargetSku'] = $e3TargetSku
                     # Run 20260903_135829: this arm has no cheaper prerequisite-carrying suite
                     # to offer (E3 costs more than the held suite, or the target is unpriced),
                     # so it books nothing -- yet at Tier 1 / Priority 50 it (a) made
@@ -919,6 +925,10 @@
                     $rec.Text = "$e1BlockedLead050 A downgrade to $e1TargetName is not viable: $($blockers -join '; '). Review whether resolving the blocker(s) first, or $e1AltTarget050$e1AltExample050, would open a downgrade path.$storageWarning$powerPlatNote$copilotNote"
                     $rec.Savings = 0
                     $rec.Metadata['NoActRightsizeSave'] = [decimal]0
+                    # 2026-10-09 ruling C: the target the right-size proposes, read by
+                    # 140-SecurityGap to tell a base the Defender Suite can still sit on (an E3
+                    # spelling) from one it cannot (E1).
+                    $rec.Metadata['RightSizeTargetSku'] = $e1TargetSku
                     $e1ReviewOnly = $true
                 } else {
                     # Standard path: suggest E1 with compliance add-on costs
@@ -1093,6 +1103,7 @@
                         $rec.Text = "No email, Teams, OneDrive or SharePoint activity was recorded, but $noActEvidenceClause050. Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so whether basic web/mobile access would cover this account cannot be established -- no saving is claimed on this evidence. If app usage is confirmed absent, replacing the current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) with $e1TargetName ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) would free approximately $([char]0x20AC)$($netSave.ToString('N2'))/yr.$noActCompNote$holdUnverifiedNote$cpcRetainedNote050$addonRetainedNote050$storageWarning$powerPlatNote$copilotNote"
                         $rec.Savings = 0
                         $rec.Metadata['NoActRightsizeSave'] = [decimal]0
+                        $rec.Metadata['RightSizeTargetSku'] = $e1TargetSku
                         $rsAppsUnmeasured050 = $true
                     } elseif ($netSave -gt 0) {
                         # Task 7 mandatory check: this sub-branch IS reachable for a
@@ -1121,6 +1132,7 @@
                             $rec.Savings = 0
                         }
                         $rec.Metadata['NoActRightsizeSave'] = $rec.Savings
+                        $rec.Metadata['RightSizeTargetSku'] = $e1TargetSku
                     } else {
                         # Task 7: text-only per the brief (Savings stays 0 regardless of hold
                         # state on this branch -- there is no positive netSave to book either
@@ -1140,6 +1152,7 @@
                         }
                         $rec.Savings = 0
                         $rec.Metadata['NoActRightsizeSave'] = [decimal]0
+                        $rec.Metadata['RightSizeTargetSku'] = $e1TargetSku
                     }
                 }
             }

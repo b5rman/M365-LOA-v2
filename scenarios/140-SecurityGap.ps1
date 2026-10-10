@@ -250,9 +250,10 @@
         # these add-ons included (only on its booked arm), so consolidating them counted the
         # same euros again -- 590.64 + 72.60 on a 673.44 stack (28 sweep seats). Per SKU, the
         # way 230 reads the same stamp.
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
         $userAddOns = @($ctx.SkuList | Where-Object {
             $_ -in $atomicDefenderAddOns -and
-            -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'NON_HUMAN_PREMIUM') -Sku $_)
+            -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'NON_HUMAN_PREMIUM') -Sku $_ -HoldSafe)
         })
         # Already-owns guard: a user who already holds a consolidation-target suite
         # must not be told to buy one, and 230-DefenderOverlap (Priority 230) claims
@@ -328,7 +329,8 @@
         # Contact conversion frees this whole stack, the Defender add-ons included, and runs first, so
         # the consolidation delta beside it counted the same euros again. Savings-aware and scoped to
         # this arm, like the two terms above.
-        $forwardingReclaimBooked140 = Test-ForwardingReclaimBooked $priorResults
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        $forwardingReclaimBooked140 = Test-ForwardingReclaimBooked $priorResults -HoldSafe
         # FULL REMOVAL (2026-10-05, the stand-downs beside a booked whole-account route): a booked
         # dormancy removal (040's DORMANT, DORMANT_ADMIN or AUTOMATION_ACCOUNT, 030's NEVER_SIGNED_IN,
         # either one's shared-mailbox conversion) or 050's flat NO_ACTIVITY / BACKGROUND_SYNC removal
@@ -340,15 +342,46 @@
         # Test-AnyFullRemovalClaimed rather than Test-FullCostRemovalClaimed: a flat 050 removal takes
         # the licence away exactly like a dormancy removal. The two move the same 40 sweep seats -- no
         # grid seat puts 050's flat removal beside this arm; the same-seat guard's background-sync
-        # shape does. 050's RIGHT-SIZE arms (Metadata.NoActRightsizeSave) keep the base and carve
-        # every add-on out of their own figure, so they are not a claim on these euros and this arm
-        # stays beside them, as before (whether it should, with the Defender Suite needing the E3
-        # base the right-size replaces, is an owner question next to the BF-051 ruling that keeps
-        # the other cards' NO_ACTIVITY defers presence-based; not decided here). Savings-aware
-        # like the terms above: an admin's base DORMANT card, 040's Savings-0 admin
-        # AUTOMATION_ACCOUNT cards and a hedged or blocked shared-mailbox conversion book 0 and leave
-        # this arm live. Scoped to this arm only; SECURITY_GAP books nothing and keeps its note.
-        $fullRemovalBooked140 = Test-AnyFullRemovalClaimed $priorResults
+        # shape does. 050's RIGHT-SIZE arms (Metadata.NoActRightsizeSave) keep a cheaper base and
+        # carve every add-on out of their own figure, so they are not a claim on these euros and
+        # Test-AnyFullRemovalClaimed reads them as no claim. Whether this arm stands down beside one
+        # was decided 2026-10-09 (owner ruling C; the BF-051 ruling that keeps the other cards'
+        # NO_ACTIVITY defers presence-based is unchanged): it does, through $rightSizeReplacesBase140
+        # below, beside a BOOKED right-size whose target (Metadata.RightSizeTargetSku) is not an
+        # E3-family base, because the Defender Suite this arm proposes attaches to the base that
+        # right-size replaces. The Cloud PC arm's target is an E3 spelling, so the suite still fits
+        # and this arm stays beside it; a right-size that books nothing keeps the base; an absent
+        # target stamp reads as replacing the base (fail closed: suppress). Savings-aware like the
+        # terms above: an admin's base DORMANT card, 040's Savings-0 admin AUTOMATION_ACCOUNT cards
+        # and a hedged or blocked shared-mailbox conversion book 0 and leave this arm live. Scoped
+        # to this arm only; SECURITY_GAP books nothing and keeps its note.
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        $fullRemovalBooked140 = Test-AnyFullRemovalClaimed $priorResults -HoldSafe
+        # RIGHT-SIZE (2026-10-09, owner ruling C): the Microsoft 365 E3 bases the E3 Defender Suite
+        # attaches to, hoisted here from the arm below (its BF-054 note explains why the list is
+        # exact and literal) so the stand-down term reads the very list the arm tests its base with.
+        $e3DefenderSuiteBases = @(
+            'SPE_E3', 'MICROSOFT365_E3', 'Microsoft_365_E3',
+            'Microsoft_365_E3_(no_Teams)', 'Microsoft_365_E3_EEA_(no_Teams)_Unattended_License',
+            'O365_w/o Teams Bundle_M3', 'O365_w/o Teams Bundle_M3_(500_seats_min)_HUB',
+            'SPE_E3_RPA1'
+        )
+        # A booked 050 right-size (Savings above 0 with the hatch) stamps the licence it proposes in
+        # Metadata.RightSizeTargetSku. A flat removal carries no hatch and is $fullRemovalBooked140's;
+        # a right-size that books 0 (blocked, hedged, no figure) leaves the base in place. Exact,
+        # case-insensitive membership in the list above, never an alias hop; an absent stamp reads as
+        # a target outside it, so the unknown case suppresses.
+        $rightSizeReplacesBase140 = $false
+        foreach ($rsTag140 in 'NO_ACTIVITY', 'BACKGROUND_SYNC') {
+            if (-not $priorResults.ContainsKey($rsTag140)) { continue }
+            foreach ($rs140 in @($priorResults[$rsTag140])) {
+                $rsMeta140 = $rs140.PSObject.Properties['Metadata']
+                $isRightSize140 = ($rsMeta140 -and ($rsMeta140.Value -is [System.Collections.IDictionary]) -and $rsMeta140.Value.ContainsKey('NoActRightsizeSave'))
+                if (-not $isRightSize140 -or -not ($rs140.Savings -gt 0)) { continue }
+                $rsTarget140 = if ($rsMeta140.Value.ContainsKey('RightSizeTargetSku')) { [string]$rsMeta140.Value['RightSizeTargetSku'] } else { '' }
+                if ($rsTarget140 -notin $e3DefenderSuiteBases) { $rightSizeReplacesBase140 = $true }
+            }
+        }
         # SHARED_MAILBOX (2026-10-05, found by the same-seat guard on this round's Defender stack):
         # 020's shared-mailbox removal takes this whole stack away, the add-ons included -- its
         # Tier-1 arm the whole licence, its Tier-2 arm the licence less the Defender for Office 365
@@ -358,7 +391,7 @@
         # keys where the licence stays, and a SHARED_MAILBOX card at 0 claims nothing.
         $sharedMailboxBooked140 = $priorResults.ContainsKey('SHARED_MAILBOX') -and
             (@($priorResults['SHARED_MAILBOX'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
-        if ($userAddOns.Count -ge 2 -and -not $ownsCoveringSuite -and -not $priorResults.ContainsKey('SUITE_INVERSION') -and -not $legacyReplacementBooked140 -and -not $guestReviewBooked140 -and -not $forwardingReclaimBooked140 -and -not $fullRemovalBooked140 -and -not $sharedMailboxBooked140) {
+        if ($userAddOns.Count -ge 2 -and -not $ownsCoveringSuite -and -not $priorResults.ContainsKey('SUITE_INVERSION') -and -not $legacyReplacementBooked140 -and -not $guestReviewBooked140 -and -not $forwardingReclaimBooked140 -and -not $rightSizeReplacesBase140 -and -not $fullRemovalBooked140 -and -not $sharedMailboxBooked140) {
             # Microsoft 365 E3 family only. The E3 "Microsoft Defender Suite" add-on
             # (IDENTITY_THREAT_PROTECTION) requires Microsoft 365 E3 as its base --
             # confirmed via Microsoft Learn (Defender XDR prerequisites; "Microsoft
@@ -393,12 +426,8 @@
             # EDU, while missing the HUB and RPA1 spellings entirely.
             # Matching is now exact rather than by prefix; PowerShell's -in is
             # case-insensitive for strings, so the old pattern's case tolerance is preserved.
-            $e3DefenderSuiteBases = @(
-                'SPE_E3', 'MICROSOFT365_E3', 'Microsoft_365_E3',
-                'Microsoft_365_E3_(no_Teams)', 'Microsoft_365_E3_EEA_(no_Teams)_Unattended_License',
-                'O365_w/o Teams Bundle_M3', 'O365_w/o Teams Bundle_M3_(500_seats_min)_HUB',
-                'SPE_E3_RPA1'
-            )
+            # The list itself ($e3DefenderSuiteBases) is defined above this arm's gate since
+            # 2026-10-09, where the right-size stand-down reads it too.
             # Held members kept (not just a boolean): the BF-083 guard below has to know
             # WHICH base this arm rests on before it can ask whether 080 claimed that base.
             $e3BasesHeld140 = @($ctx.SkuList | Where-Object { $_ -in $e3DefenderSuiteBases })

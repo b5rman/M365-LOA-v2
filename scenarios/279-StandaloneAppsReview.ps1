@@ -32,7 +32,11 @@
         # this review's downgrade note beside it is moot -- and 278, which the line above defers to, now
         # stands down beside a booked conversion, which released this card on seats where 278 used to
         # book (the PR #255 rule). Savings-aware (Helpers' Test-ForwardingReclaimBooked).
-        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
+        # 2026-10-09 route ruling: the same stand-down now covers every booked whole-account route through the one
+        # predicate (Helpers' Test-WholeAccountRouteBooked: the guest review, the legacy-protocol replacement, the
+        # forward-only conversion, the shared-mailbox and non-human removals, the dormancy removals), because a
+        # downgrade note on a licence the route removes is void.
+        if (Test-WholeAccountRouteBooked $priorResults) { return $null }
 
         # Single-claimant rule: defer when 070 already flagged this standalone Apps SKU as
         # duplicate-of-suite (FlaggedSkus metadata) -- e.g. a full suite (which already covers

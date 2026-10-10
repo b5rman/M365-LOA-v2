@@ -28,7 +28,8 @@
         # account whose entire license stack prices to zero -- and there the archive add-on is
         # unpriced too, so the card this now lets through books EUR 0 either way. No money
         # moves in the one case the two forms disagree.
-        if (Test-AnyFullRemovalClaimed $priorResults) { return $null }
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if (Test-AnyFullRemovalClaimed $priorResults -HoldSafe) { return $null }
 
         # GUEST_REVIEW (2026-09-03 same-seat sweep, 2 measured seats): 125-GuestReview books
         # the guest's residual whole stack, which contains the standalone Archiving add-on
@@ -47,7 +48,8 @@
         # card, so the add-on reclaim beside it books euros the conversion already counts. Savings-aware
         # (Helpers' Test-ForwardingReclaimBooked), and not folded into Test-AnyFullRemovalClaimed for the
         # reasons recorded above.
-        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if (Test-ForwardingReclaimBooked $priorResults -HoldSafe) { return $null }
 
         # BF-080 (same-seat class a): 020-SharedMailbox and 025-NonHumanPremium both price
         # the WHOLE account -- 020's netted branch books (AnnualCost - MDO P1), 025's books
@@ -125,7 +127,8 @@
         # Business Premium (no Teams) spellings and EXCHANGEENTERPRISE itself are the only five
         # of those 38 suites without the EXCHANGEENTERPRISE token, which is what makes that
         # second path reachable at all.
-        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE','DUPLICATE_REVIEW') -Sku $eoaSku) { return $null }
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE','DUPLICATE_REVIEW') -Sku $eoaSku -HoldSafe) { return $null }
 
         # BF-114 (same-seat class a AND contradictory-advice class c): 120-ExoRightSizing
         # (Priority 120, runs first) proposes moving this seat from Exchange Online Plan 2 down
@@ -164,7 +167,8 @@
         if ($hasExoPlan2) {
             $exoRightsizeClaimed210 = $priorResults.ContainsKey('EXO_RIGHTSIZE') -and
                 (@($priorResults['EXO_RIGHTSIZE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
-            $priorClaimed210 = Get-PriorClaimedSkus -PriorResults $priorResults
+            # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+            $priorClaimed210 = Get-PriorClaimedSkus -PriorResults $priorResults -HoldSafe
             $retained210 = @($ctx.SkuList | Where-Object { $_ -ine $eoaSku -and $_ -notin $priorClaimed210 })
             $retainedEntitlement210 = Get-RetainedArchiveEntitlement -Ctx $ctx -Tenant $tenant -RetainedSkus $retained210
             # Component facts remain valid when an unrelated retained SKU leaves the aggregate
@@ -288,6 +292,10 @@
                 # that every co-held archive provider survives an earlier positive claim.
                 # Keep the confirmed-absence route separate: an actual absence does not
                 # conflict with a Kiosk downgrade of the same Plan 1 provider.
+                # Deliberately NOT -HoldSafe (hold ruling follow-on, 2026-10-10): this is the Plan 1 tier, where the Archiving add-on is the
+                # entitlement that authorises a hold, so this card's remedy is not hold-safe. A hold-waiting removal's stack stays a claim
+                # here and the card stays withdrawn beside it. With the switch the retained Plan 1 would count, the route would turn eligible
+                # and the card (Savings 0, hold caution) would reappear beside the removal -- measured on a Plan 1 + Archiving seat.
                 $emptyPriorClaimed210 = Get-PriorClaimedSkus -PriorResults $priorResults
                 $retained210 = @($ctx.SkuList | Where-Object { $_ -ine $eoaSku -and $_ -notin $emptyPriorClaimed210 })
                 $emptyEntitlement210 = Get-RetainedArchiveEntitlement -Ctx $ctx -Tenant $tenant -RetainedSkus $retained210

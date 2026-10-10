@@ -48,6 +48,8 @@
         'GuideCoverage.Tests.ps1' = 2.9
         'HeatmapHtml.Tests.ps1' = 25.6
         'Helpers.Tests.ps1' = 10.0
+        'HoldWaitingRemovalStandDown.Tests.ps1' = 6.2
+        'InformationalBesideRoute.Tests.ps1' = 4.1
         'JsSuite.Tests.ps1' = 32.7
         'KioskClientWording.Tests.ps1' = 3.6
         'LoaSuite.Tests.ps1' = 12.0

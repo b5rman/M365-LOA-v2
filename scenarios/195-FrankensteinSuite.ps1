@@ -22,10 +22,10 @@
         # produces an "upgrade to E3" rec on an identity that should be unlicensed.
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
         # Suppress if already flagged for removal by Tier 1
-        if ($priorResults.ContainsKey('DORMANT') -or
-            $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if ((Test-DormancyRemovalPresent $priorResults -HoldSafe) -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
-            $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
+            $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
         # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up; found in round 1):
         # 130 books this whole stack against one Exchange plan, so a consolidation into Business
         # Premium or Business Standard beside it books euros that replacement already counts --
@@ -37,7 +37,8 @@
         # FORWARDING_MAILBOX (2026-10-05, the downgrades beside the forward-only reclaim): 135's Mail
         # Contact conversion frees this whole stack, so a consolidation beside it books euros the
         # conversion already counts; 145 carries the same predicate. Savings-aware.
-        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if (Test-ForwardingReclaimBooked $priorResults -HoldSafe) { return $null }
         # GUEST_REVIEW (2026-10-04, the guest review beside the legacy-protocol replacement): 125 books
         # replacing this whole stack and runs first, and its increment arm stamps no FlaggedSkus, so
         # nothing nets it here. A consolidation beside it counted the same euros again -- the very
@@ -439,7 +440,8 @@
             # deleting this scenario's whole assessment for the user rather than skipping one
             # branch. Unreachable with today's catalogue (every Business Basic spelling is
             # priced) and cheap insurance against the day one is not.
-            if ($basicSku -and (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE','DUPLICATE_REVIEW') -Sku $basicSku)) { $basicSku = $null }
+            # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+            if ($basicSku -and (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE','DUPLICATE_REVIEW') -Sku $basicSku -HoldSafe)) { $basicSku = $null }
 
             # A SEPARATE condition from the 070 defer above, answering a different question.
             # The 070 check asks "have these euros already been booked elsewhere?"; this one

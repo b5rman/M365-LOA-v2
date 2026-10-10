@@ -61,7 +61,8 @@
         # population. Measured before the guard: DUPLICATE 104.40 plus this card's 74.40 on one
         # Teams Phone licence. The room/equipment branch below is deliberately untouched -- it
         # books nothing and gives no downgrade advice.
-        $mcoevClaimedByPrior105 = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku 'MCOEV'
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        $mcoevClaimedByPrior105 = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku 'MCOEV' -HoldSafe
         if ($hasStandaloneMcoev -and $ctx.IsSharedMailbox -and -not $sharedMailboxClaimed -and -not $nonHumanPremiumClaimed -and -not $mcoevClaimedByPrior105) {
             $mcoevPrice  = Get-SkuMonthlyPrice "MCOEV"
             $sharedPrice = Get-SkuMonthlyPrice "MCOCAP"
@@ -267,10 +268,10 @@
         # the calling plan sits inside the stack the conversion removes, so booking its cost
         # again is the same double-claim this list already exists to prevent -- 6 measured
         # seats. (No GUEST_REVIEW term: see the note beside $hasTeamsPhone above.)
-        $suppressCallingPlanShelfware = $priorResults.ContainsKey('DORMANT') -or
-            $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        $suppressCallingPlanShelfware = (Test-DormancyRemovalPresent $priorResults -HoldSafe) -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
-            $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH') -or
+            $priorResults.ContainsKey('ONBOARDING_WATCH') -or
             (Test-SharedMbxConversionClaimed $priorResults)
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
         $userCallingPlanSkus = @($ctx.SkuList | Where-Object { $callingPlanSkus.Contains($_) -and $_ -ne "MCOPSTNC" })

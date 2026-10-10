@@ -13,6 +13,8 @@
         # 040-Dormant's DEVICE_ACCOUNT sub-tag already speaks to per-device-licensed
         # kiosks with no enrolled device -- no need for a redundant shelfware finding.
         if ($priorResults.ContainsKey('DEVICE_ACCOUNT')) { return $null }
+        # 2026-10-09 route ruling: advice about using or fitting a licence that a booked whole-account route removes is void (Helpers' Test-WholeAccountRouteBooked: savings-aware, no hold-safe reading).
+        if (Test-WholeAccountRouteBooked $priorResults) { return $null }
 
         # Only check STANDALONE Intune/EMS SKUs. Task D3: centralized in Helpers.psm1's
         # Get-IntuneStandaloneSkus (single source of truth shared with 227-

@@ -47,9 +47,9 @@
         # Defer to 105's zero-calls shelfware tag and to any Tier-1 removal already claiming
         # this user's full license cost (mirrors 105-TeamsPhone's suppression set) so the
         # calling-plan euros are never double-claimed.
-        if ($priorResults.ContainsKey('DORMANT') -or $priorResults.ContainsKey('DORMANT_ADMIN') -or
-            $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or $priorResults.ContainsKey('NO_ACTIVITY') -or
-            $priorResults.ContainsKey('BACKGROUND_SYNC') -or $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH') -or
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if ((Test-DormancyRemovalPresent $priorResults -HoldSafe) -or $priorResults.ContainsKey('NO_ACTIVITY') -or
+            $priorResults.ContainsKey('BACKGROUND_SYNC') -or $priorResults.ContainsKey('ONBOARDING_WATCH') -or
             $priorResults.ContainsKey('CALLING_PLAN_SHELFWARE')) { return $null }
 
         # BF-079 (same-seat class a, twin of 105's own BF-106 guard): 020-SharedMailbox and

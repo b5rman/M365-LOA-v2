@@ -99,6 +99,8 @@
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('STALE_SIGNIN') -or $priorResults.ContainsKey('DORMANT_ADMIN') -or
             $priorResults.ContainsKey('AUTOMATION_ACCOUNT')) { return $null }
+        # 2026-10-09 route ruling: advice about using or fitting a licence that a booked whole-account route removes is void (Helpers' Test-WholeAccountRouteBooked: savings-aware, no hold-safe reading).
+        if (Test-WholeAccountRouteBooked $priorResults) { return $null }
 
         # Membership: a held SKU is "unattended" when its zero-width-stripped partnumber
         # matches (?i)(unattended|_RPA1(_|$)). Verified on 2026-08-29 against every SKU key

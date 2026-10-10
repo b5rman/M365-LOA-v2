@@ -60,7 +60,13 @@
         # The E3 -> E1 and Business Standard cards now stand down beside it, so without this line the
         # closing below reverted to its generic E1 / Business Basic list beside the conversion on those
         # seats. Savings-aware (Helpers' Test-ForwardingReclaimBooked).
-        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
+        # 2026-10-09 route ruling: the same stand-down now covers every booked whole-account route through the one
+        # predicate (Helpers' Test-WholeAccountRouteBooked: the guest review, the legacy-protocol replacement, the
+        # forward-only conversion, the shared-mailbox and non-human removals, the dormancy removals), because advice
+        # about right-sizing a licence the route removes is void. The LEGACY_SERVICE term of the closing's target list
+        # below needs a booked card, which this gate has already stood the whole card down on, so it can no longer trip;
+        # it stays in the list unchanged.
+        if (Test-WholeAccountRouteBooked $priorResults) { return $null }
 
         # Check how long ago the license was assigned (if available from LastLicenseChange).
         # BF-032: this used to fail OPEN in two places -- an EMPTY LastLicenseChange skipped the

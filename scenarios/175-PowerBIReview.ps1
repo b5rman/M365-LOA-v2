@@ -18,7 +18,8 @@
         if ($priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC')) { return $null }
         # A full-cost Tier-1 removal (030/040) already claims the whole AnnualCost, PBI
         # euros included (review 2026-07 S5) -- see Test-FullCostRemovalClaimed's docstring.
-        if (Test-FullCostRemovalClaimed $priorResults) { return $null }
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if (Test-FullCostRemovalClaimed $priorResults -HoldSafe) { return $null }
         # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up; found in round 1):
         # 130 books this whole stack, Power BI included, against one Exchange plan, so the overlap
         # paths below book euros that replacement already counts. It shows where the activity log
@@ -31,7 +32,8 @@
         # FORWARDING_MAILBOX (2026-10-05, the downgrades beside the forward-only reclaim): 135's Mail
         # Contact conversion frees this whole stack, Power BI included, so the same three paths stand
         # down beside a booked one. A flag beside the one above, for the same reason. Savings-aware.
-        $forwardingReclaimBooked175 = Test-ForwardingReclaimBooked $priorResults
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        $forwardingReclaimBooked175 = Test-ForwardingReclaimBooked $priorResults -HoldSafe
         # GUEST_REVIEW (2026-10-05, the stand-downs beside a booked guest review): 125's guest review
         # books replacing this whole stack, Power BI included, and runs first; its increment arm stamps
         # no FlaggedSkus, so nothing nets it here. PPU beside Pro on M365 E3 on an active licensed guest
@@ -62,7 +64,8 @@
         # right-size paths below would double-claim the same euros.
         $_ppuClaimedByShelfware = $false
         if ($hasPbiPPU) {
-            $_ppuClaimedByShelfware = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('INACTIVE_ADDON', 'NON_HUMAN_ADDON', 'NON_HUMAN_PREMIUM') -Sku $matchedPpuSku
+            # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+            $_ppuClaimedByShelfware = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('INACTIVE_ADDON', 'NON_HUMAN_ADDON', 'NON_HUMAN_PREMIUM') -Sku $matchedPpuSku -HoldSafe
         }
 
         # Path 1: Pro + tenant has Premium Capacity - consumers can use Free
@@ -176,7 +179,8 @@
         # gate that covers the PPU ($_ppuClaimedByShelfware above), but the euros
         # claimed here are the Pro's, not the PPU's, so guard the Pro SKU explicitly
         # in case that data relationship ever drifts.
-        $_proClaimedByDup = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'INACTIVE_ADDON', 'NON_HUMAN_ADDON', 'NON_HUMAN_PREMIUM') -Sku 'POWER_BI_PRO'
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        $_proClaimedByDup = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'INACTIVE_ADDON', 'NON_HUMAN_ADDON', 'NON_HUMAN_PREMIUM') -Sku 'POWER_BI_PRO' -HoldSafe
         # -not $pbiZeroEventsComplete175: B4, see the predicate's own note above.
         if ($hasPbiPPU -and $hasPbiPro -and -not $_proClaimedByDup -and -not $_ppuClaimedByShelfware -and -not $pbiZeroEventsComplete175 -and -not $legacyReplacementBooked175 -and -not $forwardingReclaimBooked175 -and -not $guestReviewBooked175 -and -not $sharedMailboxBooked175) {
             $pbiProCost = [math]::Round((Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2)

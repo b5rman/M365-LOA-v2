@@ -2231,6 +2231,55 @@ Describe 'Test-FullCostRemovalClaimed' {
     It 'Returns false when only unrelated tags are present' {
         Test-FullCostRemovalClaimed @{ 'NO_ACTIVITY' = @(); 'PBI_PRO_WASTE' = @() } | Should -BeFalse
     }
+
+    # -HoldSafe (owner ruling 2026-10-09): a removal that WAITS ON A CONFIRMED LITIGATION HOLD is stamped
+    # Metadata.HoldBlocked by its producer (030/040) and still books its figure. A card whose remedy keeps the
+    # Exchange plan and archive passes -HoldSafe, and a stamped rec is then NOT a claim against it. The DEFAULT
+    # is unchanged: without the switch the stamp is ignored, the fail-closed direction for a suppression guard.
+    Context '-HoldSafe (2026-10-09 hold ruling)' {
+        It 'a stamped rec is NOT a claim with the switch, for each of the four tags' {
+            foreach ($t in 'DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NEVER_SIGNED_IN') {
+                $prior = @{ $t = @([PSCustomObject]@{ Savings = [decimal]100; Metadata = @{ HoldBlocked = $true } }) }
+                Test-FullCostRemovalClaimed $prior -HoldSafe | Should -BeFalse -Because "$t waits on the hold, and a card passing -HoldSafe keeps the Exchange plan and archive"
+            }
+        }
+        It 'the DEFAULT is unchanged: the same stamped rec IS a claim without the switch' {
+            foreach ($t in 'DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NEVER_SIGNED_IN') {
+                $prior = @{ $t = @([PSCustomObject]@{ Savings = [decimal]100; Metadata = @{ HoldBlocked = $true } }) }
+                Test-FullCostRemovalClaimed $prior | Should -BeTrue -Because "a consumer that has not declared its remedy hold-safe keeps standing down beside $t"
+            }
+        }
+        It 'a stamp of $false is not a stamp: still a claim with the switch' {
+            $prior = @{ 'DORMANT' = @([PSCustomObject]@{ Savings = [decimal]100; Metadata = @{ HoldBlocked = $false } }) }
+            Test-FullCostRemovalClaimed $prior -HoldSafe | Should -BeTrue
+        }
+        It 'a booked rec with no stamp is a claim with the switch' {
+            $prior = @{ 'DORMANT' = @([PSCustomObject]@{ Savings = [decimal]100; Metadata = @{} }) }
+            Test-FullCostRemovalClaimed $prior -HoldSafe | Should -BeTrue
+        }
+        It 'a PSCustomObject prior with no Metadata property at all is a claim with the switch (property-guarded, fails closed)' {
+            $prior = @{ 'DORMANT' = @([PSCustomObject]@{ Savings = [decimal]100 }) }
+            Test-FullCostRemovalClaimed $prior -HoldSafe | Should -BeTrue
+        }
+        It 'two recs under one tag, one stamped and one not, are a claim with the switch' {
+            $prior = @{ 'DORMANT' = @(
+                [PSCustomObject]@{ Savings = [decimal]100; Metadata = @{ HoldBlocked = $true } },
+                [PSCustomObject]@{ Savings = [decimal]100; Metadata = @{} }
+            ) }
+            Test-FullCostRemovalClaimed $prior -HoldSafe | Should -BeTrue
+        }
+        It 'a stamped rec that books nothing is no claim either way (the savings test still applies first)' {
+            $prior = @{ 'DORMANT' = @([PSCustomObject]@{ Savings = [decimal]0; Metadata = @{ HoldBlocked = $true } }) }
+            Test-FullCostRemovalClaimed $prior | Should -BeFalse
+            Test-FullCostRemovalClaimed $prior -HoldSafe | Should -BeFalse
+        }
+        It 'the switch is scoped to the four tags: a booked shared-mailbox conversion stays a claim with it' {
+            # 030/040 emit the conversion only off a hold, so the helper keeps asking Test-SharedMbxConversionClaimed
+            # unchanged; a stamp on that tag is not read.
+            $prior = @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]229.20; Metadata = @{ HoldBlocked = $true } }) }
+            Test-FullCostRemovalClaimed $prior -HoldSafe | Should -BeTrue
+        }
+    }
 }
 
 Describe 'Test-AnyFullRemovalClaimed' {
@@ -2279,6 +2328,43 @@ Describe 'Test-AnyFullRemovalClaimed' {
     It 'Returns false for empty or null priorResults' {
         Test-AnyFullRemovalClaimed @{} | Should -BeFalse
         Test-AnyFullRemovalClaimed $null | Should -BeFalse
+    }
+
+    # -HoldSafe (owner ruling 2026-10-09; see Test-FullCostRemovalClaimed): passed through to the four dormancy
+    # tags and applied to 050's flat NO_ACTIVITY / BACKGROUND_SYNC loop. 050 stamps nothing today, so the flat
+    # cases feed a SYNTHETIC stamped rec -- the helper is already right when 050 stamps.
+    Context '-HoldSafe (2026-10-09 hold ruling)' {
+        It 'passes the switch through: a stamped dormancy rec is NOT a claim with it and IS one without' {
+            foreach ($t in 'DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NEVER_SIGNED_IN') {
+                $prior = @{ $t = @([PSCustomObject]@{ Savings = [decimal]100; Metadata = @{ HoldBlocked = $true } }) }
+                Test-AnyFullRemovalClaimed $prior -HoldSafe | Should -BeFalse -Because "$t is stamped as waiting on the hold"
+                Test-AnyFullRemovalClaimed $prior | Should -BeTrue -Because "the default reads the stamp as nothing"
+            }
+        }
+        It 'applies it to the flat NO_ACTIVITY and BACKGROUND_SYNC removals too (a synthetic stamped rec)' {
+            foreach ($t in 'NO_ACTIVITY', 'BACKGROUND_SYNC') {
+                $prior = @{ $t = @([PSCustomObject]@{ Savings = [decimal]430.20; Metadata = @{ HoldBlocked = $true } }) }
+                Test-AnyFullRemovalClaimed $prior -HoldSafe | Should -BeFalse -Because "$t stamped as hold-blocked is no claim against a hold-safe card"
+                Test-AnyFullRemovalClaimed $prior | Should -BeTrue -Because "and without the switch it is a flat removal like any other"
+            }
+        }
+        It 'a flat NO_ACTIVITY with a stamp of $false, no stamp, or no Metadata property is still a claim with the switch' {
+            Test-AnyFullRemovalClaimed @{ 'NO_ACTIVITY' = @([PSCustomObject]@{ Savings = [decimal]430.20; Metadata = @{ HoldBlocked = $false } }) } -HoldSafe | Should -BeTrue
+            Test-AnyFullRemovalClaimed @{ 'NO_ACTIVITY' = @([PSCustomObject]@{ Savings = [decimal]430.20; Metadata = @{} }) } -HoldSafe | Should -BeTrue
+            Test-AnyFullRemovalClaimed @{ 'NO_ACTIVITY' = @([PSCustomObject]@{ Savings = [decimal]430.20 }) } -HoldSafe | Should -BeTrue
+        }
+        It 'two NO_ACTIVITY recs, one stamped and one not, are a claim with the switch' {
+            $prior = @{ 'NO_ACTIVITY' = @(
+                [PSCustomObject]@{ Savings = [decimal]430.20; Metadata = @{ HoldBlocked = $true } },
+                [PSCustomObject]@{ Savings = [decimal]430.20; Metadata = @{} }
+            ) }
+            Test-AnyFullRemovalClaimed $prior -HoldSafe | Should -BeTrue
+        }
+        It 'the RIGHT-SIZE reading is untouched: a NoActRightsizeSave card is no claim with or without the switch' {
+            $prior = @{ 'NO_ACTIVITY' = @([PSCustomObject]@{ Savings = [decimal]280.00; Metadata = @{ 'NoActRightsizeSave' = [decimal]280.00 } }) }
+            Test-AnyFullRemovalClaimed $prior | Should -BeFalse
+            Test-AnyFullRemovalClaimed $prior -HoldSafe | Should -BeFalse
+        }
     }
 }
 
@@ -7192,6 +7278,71 @@ Describe 'Get-PriorClaimedSkus (BF-101) -- which SKUs on this seat are already s
         $claimed[1] | Should -Be 'SPE_E3'
     }
 
+    Context '-HoldSafe (2026-10-09 hold ruling)' {
+        BeforeAll {
+            # A removal that waits on a confirmed litigation hold, as 030 and 040 leave it: it books its figure, names its whole
+            # paid stack in FlaggedSkus and carries the stamp beside it.
+            function script:New-HeldRemoval {
+                param([string[]]$Stack, [decimal]$Savings = 114.00, [switch]$Unstamped)
+                $rec = New-ClaimRec -Savings $Savings -FlaggedSkus $Stack
+                if (-not $Unstamped) { $rec.Metadata['HoldBlocked'] = $true }
+                return $rec
+            }
+        }
+
+        It 'a stamped removal names no SKU with the switch: the stack of a removal that waits on the hold is not a claim' {
+            $prior = @{ DORMANT = @((New-HeldRemoval -Stack @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE'))) }
+            $claimed = Get-PriorClaimedSkus -PriorResults $prior -HoldSafe
+            $claimed.Count | Should -Be 0
+        }
+
+        It 'the DEFAULT is unchanged: the same stamped removal claims its whole stack without the switch' {
+            $prior = @{ DORMANT = @((New-HeldRemoval -Stack @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE'))) }
+            $claimed = Get-PriorClaimedSkus -PriorResults $prior
+            $claimed | Should -HaveCount 2
+            $claimed | Should -Contain 'EXCHANGEENTERPRISE'
+            $claimed | Should -Contain 'EXCHANGEARCHIVE'
+        }
+
+        It 'an unstamped claim beside a stamped one still claims with the switch: only the stamped rec drops out' {
+            $prior = @{
+                DORMANT   = @((New-HeldRemoval -Stack @('SPE_E3', 'VISIOCLIENT')))
+                DUPLICATE = @((New-ClaimRec -Savings 88.80 -FlaggedSkus @('VISIOCLIENT', 'TEAMS1')))
+            }
+            $claimed = Get-PriorClaimedSkus -PriorResults $prior -HoldSafe
+            $claimed | Should -HaveCount 2
+            $claimed[0] | Should -Be 'VISIOCLIENT' -Because 'the unstamped DUPLICATE still names it'
+            $claimed[1] | Should -Be 'TEAMS1'
+            $claimed | Should -Not -Contain 'SPE_E3' -Because 'only the stamped removal named it'
+        }
+
+        It 'two recs under one tag, the stamped first: the unstamped one after it still claims' {
+            $prior = @{ DORMANT = @(
+                (New-HeldRemoval -Stack @('SPE_E3')),
+                (New-HeldRemoval -Stack @('VISIOCLIENT') -Unstamped)
+            ) }
+            $claimed = Get-PriorClaimedSkus -PriorResults $prior -HoldSafe
+            $claimed | Should -HaveCount 1
+            $claimed[0] | Should -Be 'VISIOCLIENT'
+        }
+
+        It 'a stamp of $false is not a stamp, and a rec without the key or without Metadata reads as no stamp' {
+            $unset = New-ClaimRec -Savings 114 -FlaggedSkus @('SPE_E3'); $unset.Metadata['HoldBlocked'] = $false
+            $absent = New-ClaimRec -Savings 114 -FlaggedSkus @('EMS')
+            $noMetadata = [PSCustomObject]@{ Savings = 114; Metadata = $null }
+            $prior = @{ DORMANT = @($unset); DUPLICATE = @($absent); NEVER_SIGNED_IN = @($noMetadata) }
+            $claimed = Get-PriorClaimedSkus -PriorResults $prior -HoldSafe
+            $claimed | Should -HaveCount 2
+            $claimed | Should -Contain 'SPE_E3'
+            $claimed | Should -Contain 'EMS'
+        }
+
+        It 'the Savings gate still applies with the switch: an unstamped Savings=0 stamp is not a claim' {
+            $prior = @{ FRONTLINE = @((New-HeldRemoval -Stack @('SPE_E3') -Savings 0 -Unstamped)) }
+            (Get-PriorClaimedSkus -PriorResults $prior -HoldSafe).Count | Should -Be 0
+        }
+    }
+
     # ------------------------------------------------------------------
     # THE ORDER IS A CONTRACT (2026-09-22). $PriorResults is a
     # Dictionary[string, List[Recommendation]] and .NET randomises string hashing PER
@@ -7402,6 +7553,61 @@ Describe 'Get-PriorClaimedSkus (BF-101) -- which SKUs on this seat are already s
     It 'Is exported from the module (the consumer is a separate scenario file)' {
         (Get-Command -Module Helpers -Name 'Get-PriorClaimedSkus' -ErrorAction SilentlyContinue) |
             Should -Not -BeNullOrEmpty
+    }
+}
+
+Describe 'Test-SkuClaimedByPrior -HoldSafe (2026-10-09 hold ruling) -- the whole-stack stamp of a removal that waits on a hold is not a claim' {
+    BeforeAll {
+        function script:New-NamedRec {
+            param([string[]]$Skus, [switch]$Stamped, [bool]$StampValue = $true)
+            $rec = [PSCustomObject]@{ Savings = [decimal]114; Metadata = @{ FlaggedSkus = [string[]]$Skus } }
+            if ($Stamped) { $rec.Metadata['HoldBlocked'] = $StampValue }
+            return $rec
+        }
+    }
+
+    It 'a stamped removal is no claimant with the switch, for every SKU it names' {
+        $prior = @{ DORMANT = @((New-NamedRec -Skus @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE') -Stamped)) }
+        foreach ($sku in @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE')) {
+            Test-SkuClaimedByPrior -PriorResults $prior -Tags @('DORMANT') -Sku $sku -HoldSafe | Should -BeFalse -Because "$sku is on the seat while the hold stands"
+        }
+    }
+
+    It 'the DEFAULT is unchanged: the same stamped removal claims each SKU it names without the switch' {
+        $prior = @{ DORMANT = @((New-NamedRec -Skus @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE') -Stamped)) }
+        foreach ($sku in @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE')) {
+            Test-SkuClaimedByPrior -PriorResults $prior -Tags @('DORMANT') -Sku $sku | Should -BeTrue
+        }
+    }
+
+    It 'an unstamped rec beside a stamped one under the same tag still claims with the switch, and the stamped one alone does not' {
+        $prior = @{ DORMANT = @(
+            (New-NamedRec -Skus @('SPE_E3', 'VISIOCLIENT') -Stamped),
+            (New-NamedRec -Skus @('VISIOCLIENT', 'TEAMS1'))
+        ) }
+        Test-SkuClaimedByPrior -PriorResults $prior -Tags @('DORMANT') -Sku 'VISIOCLIENT' -HoldSafe | Should -BeTrue -Because 'the unstamped rec names it'
+        Test-SkuClaimedByPrior -PriorResults $prior -Tags @('DORMANT') -Sku 'TEAMS1' -HoldSafe | Should -BeTrue
+        Test-SkuClaimedByPrior -PriorResults $prior -Tags @('DORMANT') -Sku 'SPE_E3' -HoldSafe | Should -BeFalse -Because 'only the stamped removal names it'
+    }
+
+    It 'an unstamped rec under another asked-for tag still claims with the switch' {
+        $prior = @{
+            DORMANT   = @((New-NamedRec -Skus @('SPE_E3') -Stamped))
+            DUPLICATE = @((New-NamedRec -Skus @('SPE_E3')))
+        }
+        Test-SkuClaimedByPrior -PriorResults $prior -Tags @('DORMANT', 'DUPLICATE') -Sku 'SPE_E3' -HoldSafe | Should -BeTrue
+    }
+
+    It 'a stamp of $false is not a stamp, and a rec without Metadata reads as no stamp without throwing' {
+        $prior = @{ DORMANT = @((New-NamedRec -Skus @('SPE_E3') -Stamped -StampValue $false)) }
+        Test-SkuClaimedByPrior -PriorResults $prior -Tags @('DORMANT') -Sku 'SPE_E3' -HoldSafe | Should -BeTrue
+        $bare = @{ DORMANT = @([PSCustomObject]@{ Savings = 114 }) }
+        Test-SkuClaimedByPrior -PriorResults $bare -Tags @('DORMANT') -Sku 'SPE_E3' -HoldSafe | Should -BeFalse
+    }
+
+    It 'the tag scope is unchanged: a stamped or unstamped rec under a tag that was not asked for is never read' {
+        $prior = @{ DUPLICATE = @((New-NamedRec -Skus @('SPE_E3'))) }
+        Test-SkuClaimedByPrior -PriorResults $prior -Tags @('DORMANT') -Sku 'SPE_E3' -HoldSafe | Should -BeFalse
     }
 }
 
@@ -9026,6 +9232,231 @@ Describe 'Test-ForwardingReclaimBooked (2026-10-05, the downgrades beside the fo
         Test-ForwardingReclaimBooked @{ 'FORWARDING_MAILBOX' = @() } | Should -BeFalse
         Test-ForwardingReclaimBooked @{ 'FORWARDING_MAILBOX' = @($null) } | Should -BeFalse
         Test-ForwardingReclaimBooked @{ 'FORWARDING_MAILBOX' = @([PSCustomObject]@{ Tier = 2 }) } | Should -BeFalse
+    }
+
+    # -HoldSafe (owner ruling 2026-10-09): 135 stamps Metadata.HoldBlocked on a conversion that books its figure while
+    # the mailbox is on a confirmed litigation hold. A card passing -HoldSafe keeps the Exchange plan and archive, so a
+    # stamped card is no claim against it; the default is unchanged.
+    It '-HoldSafe: a stamped booked card is NOT a claim with the switch and IS one without it' {
+        $prior = @{ 'FORWARDING_MAILBOX' = @([PSCustomObject]@{ Savings = [decimal]476.04; Metadata = @{ HoldBlocked = $true } }) }
+        Test-ForwardingReclaimBooked $prior -HoldSafe | Should -BeFalse
+        Test-ForwardingReclaimBooked $prior | Should -BeTrue
+    }
+    It '-HoldSafe: a stamp of $false, no stamp, and no Metadata property at all are each still a claim with the switch' {
+        Test-ForwardingReclaimBooked @{ 'FORWARDING_MAILBOX' = @([PSCustomObject]@{ Savings = [decimal]476.04; Metadata = @{ HoldBlocked = $false } }) } -HoldSafe | Should -BeTrue
+        Test-ForwardingReclaimBooked @{ 'FORWARDING_MAILBOX' = @([PSCustomObject]@{ Savings = [decimal]476.04; Metadata = @{} }) } -HoldSafe | Should -BeTrue
+        Test-ForwardingReclaimBooked @{ 'FORWARDING_MAILBOX' = @([PSCustomObject]@{ Savings = [decimal]476.04 }) } -HoldSafe | Should -BeTrue
+    }
+    It '-HoldSafe: two cards, one stamped and one not, are a claim with the switch' {
+        Test-ForwardingReclaimBooked @{ 'FORWARDING_MAILBOX' = @(
+            [PSCustomObject]@{ Savings = [decimal]476.04; Metadata = @{ HoldBlocked = $true } },
+            [PSCustomObject]@{ Savings = [decimal]42.00; Metadata = @{} }
+        ) } -HoldSafe | Should -BeTrue
+    }
+    It '-HoldSafe: a stamped card that books nothing is no claim either way' {
+        $prior = @{ 'FORWARDING_MAILBOX' = @([PSCustomObject]@{ Savings = [decimal]0; Metadata = @{ HoldBlocked = $true } }) }
+        Test-ForwardingReclaimBooked $prior | Should -BeFalse
+        Test-ForwardingReclaimBooked $prior -HoldSafe | Should -BeFalse
+    }
+}
+
+Describe 'Test-DormancyRemovalPresent (2026-10-09 hold ruling -- the presence reading of the four dormancy tags)' {
+    # The PRESENCE-based counterpart of Test-FullCostRemovalClaimed, for the cards that stand down on the TAG
+    # itself: it replaces the four inline ContainsKey terms and reads every input that carries no hold stamp
+    # exactly as those did. With -HoldSafe, a tag whose recs are ALL stamped Metadata.HoldBlocked reads absent.
+    It 'is exported from Helpers.psm1, and the private stamp reader is not' {
+        (Get-Module Helpers).ExportedFunctions.ContainsKey('Test-DormancyRemovalPresent') | Should -BeTrue
+        (Get-Module Helpers).ExportedFunctions.ContainsKey('Test-LoaHoldBlockedRec') | Should -BeFalse
+    }
+    It 'counts each of the four tags by presence, whatever the rec books' {
+        foreach ($t in 'DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NEVER_SIGNED_IN') {
+            Test-DormancyRemovalPresent @{ $t = @([PSCustomObject]@{ Savings = [decimal]100 }) } | Should -BeTrue -Because "$t at Savings 100"
+            Test-DormancyRemovalPresent @{ $t = @([PSCustomObject]@{ Savings = [decimal]0 }) } | Should -BeTrue -Because "$t at Savings 0 still counts: the later card's advice is void either way"
+        }
+    }
+    It 'reads null, an empty prior set and unrelated tags as not present' {
+        Test-DormancyRemovalPresent $null | Should -BeFalse
+        Test-DormancyRemovalPresent @{} | Should -BeFalse
+        Test-DormancyRemovalPresent @{ 'STALE_SIGNIN' = @([PSCustomObject]@{ Savings = [decimal]0 }); 'ONBOARDING_WATCH' = @([PSCustomObject]@{ Savings = [decimal]0 }); 'NO_ACTIVITY' = @([PSCustomObject]@{ Savings = [decimal]100 }) } | Should -BeFalse
+    }
+    It 'keeps the ContainsKey reading of a key with an empty list, with and without the switch (the existing fixtures build "DORMANT already fired" this way)' {
+        Test-DormancyRemovalPresent @{ 'DORMANT' = @() } | Should -BeTrue
+        Test-DormancyRemovalPresent @{ 'DORMANT' = @() } -HoldSafe | Should -BeTrue
+        Test-DormancyRemovalPresent @{ 'NEVER_SIGNED_IN' = @($null) } -HoldSafe | Should -BeTrue
+    }
+    It 'reads a single rec stored without an array wrapper' {
+        Test-DormancyRemovalPresent @{ 'DORMANT' = [PSCustomObject]@{ Savings = [decimal]100; Metadata = @{ HoldBlocked = $true } } } | Should -BeTrue
+        Test-DormancyRemovalPresent @{ 'DORMANT' = [PSCustomObject]@{ Savings = [decimal]100; Metadata = @{ HoldBlocked = $true } } } -HoldSafe | Should -BeFalse
+    }
+
+    Context '-HoldSafe' {
+        It 'a tag whose only rec is stamped reads absent with the switch, for each of the four tags' {
+            foreach ($t in 'DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NEVER_SIGNED_IN') {
+                $prior = @{ $t = @([PSCustomObject]@{ Savings = [decimal]100; Metadata = @{ HoldBlocked = $true } }) }
+                Test-DormancyRemovalPresent $prior -HoldSafe | Should -BeFalse -Because "$t is a removal that waits on the hold"
+            }
+        }
+        It 'WITHOUT the switch the stamp is ignored: the same priors read present' {
+            foreach ($t in 'DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NEVER_SIGNED_IN') {
+                $prior = @{ $t = @([PSCustomObject]@{ Savings = [decimal]100; Metadata = @{ HoldBlocked = $true } }) }
+                Test-DormancyRemovalPresent $prior | Should -BeTrue -Because "a consumer that has not declared its remedy hold-safe keeps standing down beside $t"
+            }
+        }
+        It 'a stamp of $false, no stamp and no Metadata property each still read present with the switch' {
+            Test-DormancyRemovalPresent @{ 'DORMANT' = @([PSCustomObject]@{ Savings = [decimal]100; Metadata = @{ HoldBlocked = $false } }) } -HoldSafe | Should -BeTrue
+            Test-DormancyRemovalPresent @{ 'DORMANT' = @([PSCustomObject]@{ Savings = [decimal]100; Metadata = @{} }) } -HoldSafe | Should -BeTrue
+            Test-DormancyRemovalPresent @{ 'DORMANT' = @([PSCustomObject]@{ Savings = [decimal]100 }) } -HoldSafe | Should -BeTrue
+        }
+        It 'two recs under one tag, one stamped and one not, read present with the switch' {
+            $prior = @{ 'DORMANT' = @(
+                [PSCustomObject]@{ Savings = [decimal]100; Metadata = @{ HoldBlocked = $true } },
+                [PSCustomObject]@{ Savings = [decimal]0; Metadata = @{} }
+            ) }
+            Test-DormancyRemovalPresent $prior -HoldSafe | Should -BeTrue
+        }
+        It 'a stamped tag beside an unstamped OTHER dormancy tag still reads present with the switch' {
+            $prior = @{
+                'DORMANT'            = @([PSCustomObject]@{ Savings = [decimal]100; Metadata = @{ HoldBlocked = $true } })
+                'AUTOMATION_ACCOUNT' = @([PSCustomObject]@{ Savings = [decimal]0; Metadata = @{} })
+            }
+            Test-DormancyRemovalPresent $prior -HoldSafe | Should -BeTrue
+        }
+    }
+
+    Context '-Tags' {
+        It 'tests only the tags it is given: a subset does not see a tag outside it' {
+            $prior = @{ 'DORMANT_ADMIN' = @([PSCustomObject]@{ Savings = [decimal]0 }) }
+            Test-DormancyRemovalPresent $prior | Should -BeTrue
+            Test-DormancyRemovalPresent $prior -Tags 'DORMANT', 'NEVER_SIGNED_IN' | Should -BeFalse
+            Test-DormancyRemovalPresent $prior -Tags 'DORMANT', 'DORMANT_ADMIN' | Should -BeTrue
+        }
+        It 'the switch applies inside a subset too' {
+            $prior = @{ 'NEVER_SIGNED_IN' = @([PSCustomObject]@{ Savings = [decimal]100; Metadata = @{ HoldBlocked = $true } }) }
+            Test-DormancyRemovalPresent $prior -Tags 'DORMANT', 'NEVER_SIGNED_IN' | Should -BeTrue
+            Test-DormancyRemovalPresent $prior -Tags 'DORMANT', 'NEVER_SIGNED_IN' -HoldSafe | Should -BeFalse
+        }
+    }
+}
+
+Describe 'Get-HoldDisclosure carries Confirmed -- true only for a hold READ from Exchange Online (2026-10-09 hold ruling)' {
+    # Producers (030, 040) stamp Metadata.HoldBlocked from this flag. An unverified hold is a check still to make,
+    # not a hold to wait on, so it is deliberately NOT Confirmed -- on a -SkipEXO run every mailbox account's removal is
+    # hold-unverified, and stamping those would release the later cards on every dormant seat of such a run.
+    It 'a confirmed hold on a verified mailbox: Confirmed and Demote' {
+        $result = Get-HoldDisclosure -Ctx @{ IsLitigationHold = $true; MailboxType = 'UserMailbox' } -Tenant @{ ExoConnected = $true; ExoDataPopulated = $true }
+        $result.Confirmed | Should -BeTrue
+        $result.Demote | Should -BeTrue
+        $result.Suffix | Should -BeLike '*CAUTION*'
+    }
+    It 'Exchange Online unverified (not connected, with mailbox evidence): demoted but NOT Confirmed' {
+        $result = Get-HoldDisclosure -Ctx @{ IsLitigationHold = $false; MailboxSizeMB = 500 } -Tenant @{ ExoConnected = $false }
+        $result.Demote | Should -BeTrue
+        $result.Confirmed | Should -BeFalse
+        $result.Suffix | Should -BeLike '*NOTE*'
+    }
+    It 'Exchange Online unverified wins over a stale IsLitigationHold = true: still NOT Confirmed' {
+        $result = Get-HoldDisclosure -Ctx @{ IsLitigationHold = $true; MailboxSizeMB = 500 } -Tenant @{ ExoConnected = $false }
+        $result.Demote | Should -BeTrue
+        $result.Confirmed | Should -BeFalse
+    }
+    It 'this mailbox missed by the sweep on a populated tenant (the hybrid case): NOT Confirmed even with the hold flag set' {
+        $result = Get-HoldDisclosure -Ctx @{ IsLitigationHold = $true; MailboxType = ''; EffectiveSkuSet = @('EXCHANGE_S_STANDARD') } -Tenant @{ ExoConnected = $true; ExoDataPopulated = $true }
+        $result.Demote | Should -BeTrue
+        $result.Confirmed | Should -BeFalse
+        $result.Suffix | Should -BeLike '*could not be verified*'
+    }
+    It 'the cross-premises archive NOTE: demoted but NOT Confirmed' {
+        $result = Get-HoldDisclosure -Ctx @{ IsLitigationHold = $false; MailboxType = ''; EffectiveSkuSet = @('EXCHANGE_S_STANDARD'); MailboxLocation = 'OnPremises'; HasCrossPremisesArchive = $true } -Tenant @{ ExoConnected = $true; ExoDataPopulated = $true }
+        $result.Demote | Should -BeTrue
+        $result.Confirmed | Should -BeFalse
+        $result.Suffix | Should -BeLike '*cloud-resident*'
+    }
+    It 'the clean case: nothing to disclose, nothing Confirmed' {
+        $result = Get-HoldDisclosure -Ctx @{ IsLitigationHold = $false } -Tenant @{ ExoConnected = $true }
+        $result.Demote | Should -BeFalse
+        $result.Confirmed | Should -BeFalse
+        $result.Suffix | Should -Be ''
+    }
+    It 'every silent return carries the key too: no cloud mailbox, and unverified with no mailbox evidence at all' {
+        $none = Get-HoldDisclosure -Ctx @{ IsLitigationHold = $false; MailboxType = ''; EffectiveSkuSet = @('EXCHANGE_S_STANDARD'); MailboxLocation = 'OnPremises'; HasCrossPremisesArchive = $false } -Tenant @{ ExoConnected = $true; ExoDataPopulated = $true }
+        $none.ContainsKey('Confirmed') | Should -BeTrue
+        $none.Confirmed | Should -BeFalse
+        $silent = Get-HoldDisclosure -Ctx @{ IsLitigationHold = $false } -Tenant @{ ExoConnected = $false }
+        $silent.ContainsKey('Confirmed') | Should -BeTrue
+        $silent.Confirmed | Should -BeFalse
+        $silent.Demote | Should -BeFalse
+    }
+}
+
+Describe 'Test-WholeAccountRouteBooked (2026-10-09 route ruling -- a Savings-0 card beside a booked whole-account route is void)' {
+    # ONE predicate for the route question the informational cards ask: GUEST_REVIEW, LEGACY_SERVICE, FORWARDING_MAILBOX,
+    # SHARED_MAILBOX and NON_HUMAN_PREMIUM at Savings > 0, and Test-AnyFullRemovalClaimed's dormancy removals. Savings-aware
+    # throughout (a route that books nothing leaves the licence on the account), and with NO hold-safe reading: a removal that
+    # waits on a litigation hold is still a route to a card that advises on USING the licence.
+    It 'is exported, takes the prior results alone, and has no -HoldSafe switch' {
+        (Get-Module Helpers).ExportedFunctions.ContainsKey('Test-WholeAccountRouteBooked') | Should -BeTrue
+        $names = @((Get-Command Test-WholeAccountRouteBooked).Parameters.Keys | Where-Object { $_ -notin [System.Management.Automation.PSCmdlet]::CommonParameters })
+        $names | Should -Be @('priorResults')
+    }
+
+    It '<Tag> at Savings > 0 is a booked route' -ForEach @(
+        @{ Tag = 'GUEST_REVIEW' }, @{ Tag = 'LEGACY_SERVICE' }, @{ Tag = 'FORWARDING_MAILBOX' }, @{ Tag = 'SHARED_MAILBOX' }, @{ Tag = 'NON_HUMAN_PREMIUM' }
+        @{ Tag = 'DORMANT' }, @{ Tag = 'DORMANT_ADMIN' }, @{ Tag = 'AUTOMATION_ACCOUNT' }, @{ Tag = 'NEVER_SIGNED_IN' }
+        @{ Tag = 'SHARED_MBX_CANDIDATE' }, @{ Tag = 'NO_ACTIVITY' }, @{ Tag = 'BACKGROUND_SYNC' }
+    ) {
+        Test-WholeAccountRouteBooked @{ $Tag = @([PSCustomObject]@{ Savings = [decimal]100 }) } | Should -BeTrue
+    }
+
+    It '<Tag> at Savings 0 is not a route: the licence stays on the account and the later card is a live alternative' -ForEach @(
+        @{ Tag = 'GUEST_REVIEW' }, @{ Tag = 'LEGACY_SERVICE' }, @{ Tag = 'FORWARDING_MAILBOX' }, @{ Tag = 'SHARED_MAILBOX' }, @{ Tag = 'NON_HUMAN_PREMIUM' }
+        @{ Tag = 'DORMANT' }, @{ Tag = 'DORMANT_ADMIN' }, @{ Tag = 'AUTOMATION_ACCOUNT' }, @{ Tag = 'NEVER_SIGNED_IN' }
+        @{ Tag = 'SHARED_MBX_CANDIDATE' }, @{ Tag = 'NO_ACTIVITY' }, @{ Tag = 'BACKGROUND_SYNC' }
+    ) {
+        Test-WholeAccountRouteBooked @{ $Tag = @([PSCustomObject]@{ Savings = [decimal]0 }) } | Should -BeFalse
+    }
+
+    It 'a shared mailbox that keeps its licence is no route, at any Savings: SHARED_MAILBOX_HOLD and SHARED_MAILBOX_RETAIN are separate keys' {
+        foreach ($t in 'SHARED_MAILBOX_HOLD', 'SHARED_MAILBOX_RETAIN') {
+            Test-WholeAccountRouteBooked @{ $t = @([PSCustomObject]@{ Savings = [decimal]0 }) } | Should -BeFalse
+            Test-WholeAccountRouteBooked @{ $t = @([PSCustomObject]@{ Savings = [decimal]500 }) } | Should -BeFalse -Because "$t keeps the licence on the mailbox"
+        }
+    }
+
+    It 'a blocked or hedged shared-mailbox conversion is no route, and a booked one is' {
+        Test-WholeAccountRouteBooked @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]100; Metadata = @{ ConversionBlocked = $true } }) } | Should -BeFalse
+        Test-WholeAccountRouteBooked @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]0; Metadata = @{} }) } | Should -BeFalse
+        Test-WholeAccountRouteBooked @{ 'SHARED_MBX_CANDIDATE' = @([PSCustomObject]@{ Savings = [decimal]100; Metadata = @{} }) } | Should -BeTrue
+    }
+
+    It '050''s right-size is no route (it keeps a cheaper licence), its flat removal is' -ForEach @(
+        @{ Tag = 'NO_ACTIVITY' }, @{ Tag = 'BACKGROUND_SYNC' }
+    ) {
+        Test-WholeAccountRouteBooked @{ $Tag = @([PSCustomObject]@{ Savings = [decimal]100; Metadata = @{ NoActRightsizeSave = $true } }) } | Should -BeFalse
+        Test-WholeAccountRouteBooked @{ $Tag = @([PSCustomObject]@{ Savings = [decimal]100; Metadata = @{} }) } | Should -BeTrue
+    }
+
+    It 'a removal that waits on a litigation hold (Metadata.HoldBlocked) is still a route -- there is NO hold-safe reading here' -ForEach @(
+        @{ Tag = 'DORMANT' }, @{ Tag = 'DORMANT_ADMIN' }, @{ Tag = 'AUTOMATION_ACCOUNT' }, @{ Tag = 'NEVER_SIGNED_IN' }, @{ Tag = 'FORWARDING_MAILBOX' }, @{ Tag = 'NO_ACTIVITY' }
+    ) {
+        $prior = @{ $Tag = @([PSCustomObject]@{ Savings = [decimal]100; Metadata = @{ HoldBlocked = $true } }) }
+        Test-WholeAccountRouteBooked $prior | Should -BeTrue -Because 'an informational card about using a licence is void beside a removal that merely waits on a hold'
+        Test-FullCostRemovalClaimed $prior -HoldSafe | Should -Not -Be $true -Because 'the control: the claim helpers'' -HoldSafe reading would have let a hold-safe money card through'
+    }
+
+    It 'reads null, an empty prior set, unrelated tags and malformed entries as not booked' {
+        Test-WholeAccountRouteBooked $null | Should -BeFalse
+        Test-WholeAccountRouteBooked @{} | Should -BeFalse
+        Test-WholeAccountRouteBooked @{ 'STALE_SIGNIN' = @([PSCustomObject]@{ Savings = [decimal]100 }); 'ONBOARDING_WATCH' = @([PSCustomObject]@{ Savings = [decimal]100 })
+                                         'E3_TO_E1' = @([PSCustomObject]@{ Savings = [decimal]100 }); 'DUPLICATE' = @([PSCustomObject]@{ Savings = [decimal]100 }) } | Should -BeFalse
+        Test-WholeAccountRouteBooked @{ 'GUEST_REVIEW' = @($null) } | Should -BeFalse
+        Test-WholeAccountRouteBooked @{ 'GUEST_REVIEW' = @([PSCustomObject]@{ Text = 'no Savings value' }) } | Should -BeFalse
+        Test-WholeAccountRouteBooked @{ 'FORWARDING_MAILBOX' = @() } | Should -BeFalse
+    }
+
+    It 'one booked rec among several at 0 is enough, and a single rec stored without an array wrapper reads the same' {
+        Test-WholeAccountRouteBooked @{ 'GUEST_REVIEW' = @([PSCustomObject]@{ Savings = [decimal]0 }, [PSCustomObject]@{ Savings = [decimal]5 }) } | Should -BeTrue
+        Test-WholeAccountRouteBooked @{ 'GUEST_REVIEW' = [PSCustomObject]@{ Savings = [decimal]5 } } | Should -BeTrue
+        Test-WholeAccountRouteBooked @{ 'GUEST_REVIEW' = [PSCustomObject]@{ Savings = [decimal]0 } } | Should -BeFalse
     }
 }
 
