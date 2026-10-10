@@ -66004,6 +66004,35 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
         $rec.Tag | Should -Be 'PBI_SHELFWARE'
     }
 
+    It 'Defers to a booked GUEST_REVIEW on every arm (savings-aware), and fires on the same fixtures with no guest review or one at 0' {
+        # 125's guest review books replacing the whole stack, the standalone Pro included, and its increment arm
+        # stamps no FlaggedSkus -- so the SKU-precise defer above cannot see it. Savings-aware like 175, 178 and 220:
+        # beside a guest review that books nothing the card stays. Every arm is withdrawn beside a booked one (the
+        # house pattern beside a whole-stack route), the Savings-0 ones included.
+        $booked = New-Pbi176Prior -Tag 'GUEST_REVIEW' -Savings 579.24
+        $zero   = New-Pbi176Prior -Tag 'GUEST_REVIEW' -Savings 0
+        $arms = @(
+            @{ Tag = 'PBI_VIEWER_FREE';    Savings = $script:pbiProAnnual; Tenant = (New-Pbi176FreeViewerTenant) }
+            @{ Tag = 'PBI_SHELFWARE';      Savings = $script:pbiProAnnual; Tenant = (New-Pbi176Tenant) }
+            @{ Tag = 'PBI_SHELFWARE';      Savings = 0;                    Tenant = (New-Pbi176Tenant -Complete $false) }
+            @{ Tag = 'PBI_VIEWER_BLOCKED'; Savings = 0;                    Tenant = (New-Pbi176Tenant -Rows @(
+                    (New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-pro')
+                ) -WorkspaceMap @{ 'ws-pro' = (New-Pbi176Ws -Name 'Sales Shared') }) }
+        )
+        $arms.Count | Should -Be 4 -Because 'non-vacuity: the loop below has to visit all four arms'
+        foreach ($arm in $arms) {
+            $ctx = New-Pbi176Ctx -SkuList @('SPE_E3', 'POWER_BI_PRO')
+            $ctx.IsGuest = $true; $ctx.UserType = 'Guest'; $ctx.IsGuestWithLicense = $true
+            foreach ($prior in @(@{}, $zero)) {
+                $rec = & $script:s176.Evaluate $ctx $prior $arm.Tenant
+                $rec | Should -Not -BeNullOrEmpty -Because "$($arm.Tag) is live with no guest review or one that books nothing"
+                $rec.Tag | Should -Be $arm.Tag
+                $rec.Savings | Should -Be $arm.Savings
+            }
+            & $script:s176.Evaluate $ctx $booked $arm.Tenant | Should -BeNullOrEmpty -Because "$($arm.Tag) stands down beside a booked guest review"
+        }
+    }
+
     It 'Stays silent for a PPU co-hold -- 175 and 178 own every Premium Per User question' {
         # B3 (code-reviewer, HIGH): the ADD-ON spelling is in the list too. Without it a
         # Pro + add-on holder with zero events got this file's "remove Pro" card AND 178's
@@ -73658,6 +73687,37 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             return $t
         }
 
+        # 2026-10-09 (the guest review beside the Power BI activity cards): the per-seat tenant data 176-178 read.
+        # The 'PbiActivityData' token and a log read in full beside an inventory read in full (one shared
+        # workspace on an active F64 capacity, with one semantic model). The profile is built by the
+        # collector's own ConvertTo-PbiUserProfile from activity rows, so it cannot drift from the shape the
+        # scenarios read, and a seat with no events has no row, as the collector leaves it. The collector module
+        # is imported here: 176 calls its helpers, Invoke-Scenarios swallows an Evaluate that throws, and a
+        # Describe run alone would otherwise see "no card" where the card threw.
+        Import-Module "$PSScriptRoot\..\modules\PbiActivityCollection.psm1" -Force -DisableNameChecking
+        function script:Set-SsmPbiTenant {
+            param([hashtable]$Tenant, [string]$Upn, [string]$Role)
+            $wsId = '00000000-0000-4000-8000-0000000000a1'
+            $dsId = '00000000-0000-4000-8000-0000000000d1'
+            $rows = @()
+            if ($Role -eq 'Viewer') {
+                $rows = @(1..12 | ForEach-Object {
+                    [PSCustomObject]@{ UserId = $Upn; Activity = 'ViewReport'; WorkspaceId = $wsId; DatasetId = $dsId; CreationTime = '2026-08-20T10:00:00Z' } })
+            }
+            $Tenant.AvailableData = @($Tenant.AvailableData) + 'PbiActivityData'
+            $Tenant.PbiActivityLoaded = $true
+            $Tenant.PbiActivityComplete = $true
+            $Tenant.PbiActivityWindowDays = 27
+            $Tenant.PbiActivityDaysRead = 28
+            $Tenant.PbiActivityProfile = ConvertTo-PbiUserProfile -Rows $rows
+            $Tenant.PbiWorkspaceMap = @{ $wsId = @{
+                Name = 'Contoso Sales'; CapacityId = '00000000-0000-4000-8000-0000000000c1'; Sku = 'F64'; CapacityState = 'Active'
+                AllowsFreeViewers = $true; IsPpu = $false; IsTrial = $false; IsUnresolvedCapacity = $false; Type = 'Workspace'; IsShared = $true } }
+            $Tenant.PbiDatasetMap = @{ $dsId = $wsId }
+            $Tenant.PbiWorkspaceMapComplete = $true
+            $Tenant.HasQualifyingPbiCapacity = $true
+        }
+
         function script:New-SsmCtx {
             param([string[]]$Skus, [string]$Shape)
             $ctx = New-BaseUserContext
@@ -74161,6 +74221,43 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                     $ctx.ForwardingTarget = 'ext@partner.example'; $ctx.ForwardingIsExternal = $true
                     $ctx.DeliverAndForward = $false; $ctx.EmailIntensity = 'Low'
                 }
+                # 2026-10-09 (the guest review beside the Power BI activity cards): the licensed guest with a
+                # Power BI activity log -- a view-only one, one with no events, and the mailbox-less guest with a
+                # view-only log (125's whole-account Tier-1 arm instead of the increment) -- and the member twins
+                # of the view-only and no-events guests, the seats on which 176's Pro reclaim books at all. No shape here
+                # carried a Power BI log, so 176 booking beside a booked guest review (212.28 beside 145.20 on
+                # Microsoft 365 E3 + Power BI Pro, 621.24 beside 145.20 on the mailbox-less guest) went unseen; the
+                # per-seat tenant data is set where the seat's tenant is built, below. The activity is guestA's, so
+                # no dormancy or no-activity card claims the seat first.
+                'guestPbiViewer' {
+                    $ctx.IsGuest = $true; $ctx.UserType = 'Guest'; $ctx.IsGuestWithLicense = $true
+                    $ctx.EmailSend = 20; $ctx.EmailReceive = 200; $ctx.EmailTotal = 220
+                    $ctx.SPTotal = 40; $ctx.HasAnyActivity = $true; $ctx.UsesWeb = $true
+                    $ctx.PbiRole = 'Viewer'; $ctx.PbiEventCount = 12; $ctx.PbiClients = 'Power BI Web'
+                }
+                'guestPbiNoEvents' {
+                    $ctx.IsGuest = $true; $ctx.UserType = 'Guest'; $ctx.IsGuestWithLicense = $true
+                    $ctx.EmailSend = 20; $ctx.EmailReceive = 200; $ctx.EmailTotal = 220
+                    $ctx.SPTotal = 40; $ctx.HasAnyActivity = $true; $ctx.UsesWeb = $true
+                    $ctx.PbiRole = 'None'; $ctx.PbiEventCount = 0
+                }
+                'guestNoMbxPbiViewer' {
+                    $ctx.IsGuest = $true; $ctx.UserType = 'Guest'; $ctx.IsGuestWithLicense = $true
+                    $ctx.MailboxType = 'None'; $ctx.MailboxLocation = 'None'
+                    $ctx.MailboxSizeMB = 0; $ctx.HasExchangeEntitlement = $false
+                    $ctx.EmailSend = 0; $ctx.EmailReceive = 0; $ctx.EmailRead = 0; $ctx.EmailTotal = 0
+                    $ctx.PbiRole = 'Viewer'; $ctx.PbiEventCount = 12; $ctx.PbiClients = 'Power BI Web'
+                }
+                'memberPbiViewer' {
+                    $ctx.EmailSend = 20; $ctx.EmailReceive = 200; $ctx.EmailTotal = 220
+                    $ctx.SPTotal = 40; $ctx.HasAnyActivity = $true; $ctx.UsesWeb = $true
+                    $ctx.PbiRole = 'Viewer'; $ctx.PbiEventCount = 12; $ctx.PbiClients = 'Power BI Web'
+                }
+                'memberPbiNoEvents' {
+                    $ctx.EmailSend = 20; $ctx.EmailReceive = 200; $ctx.EmailTotal = 220
+                    $ctx.SPTotal = 40; $ctx.HasAnyActivity = $true; $ctx.UsesWeb = $true
+                    $ctx.PbiRole = 'None'; $ctx.PbiEventCount = 0
+                }
             }
             return $ctx
         }
@@ -74261,7 +74358,15 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             # added to reach.
             @('SPE_E3', 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER'),
             @('O365_BUSINESS_PREMIUM', 'VISIOONLINE_PLAN1'),
-            @('SPE_E3', 'MDATP_XPLAT', 'THREAT_INTELLIGENCE', 'ATA', 'ADALLOM_STANDALONE')
+            @('SPE_E3', 'MDATP_XPLAT', 'THREAT_INTELLIGENCE', 'ATA', 'ADALLOM_STANDALONE'),
+            # 2026-10-09 (the guest review beside the Power BI activity cards): Microsoft 365 E3 beside a
+            # STANDALONE Power BI Pro and nothing else -- the stack 176 books on. The stacks above that hold a
+            # Pro cannot: the PPU one hands the seat to 175 and 178 (176 exits on a Premium Per User co-hold)
+            # and the Microsoft 365 E5 one to 240 (a Pro-bearing suite). With the Power BI shapes below it puts
+            # 176's PBI_VIEWER_FREE and PBI_SHELFWARE beside a booked guest review (212.28 on the guests with a
+            # mailbox, the Tier-1 621.24 on the mailbox-less one, each beside 145.20); on origin/master's 176 it
+            # fails this It with those twelve offenders (three guest shapes x family x PstnData).
+            @('SPE_E3', 'POWER_BI_PRO')
         )
         $shapes = @('candD', 'candDmdo', 'candN', 'sharedmbx', 'sharedmbxMdo', 'guest', 'guestA', 'guestNoTeams',
             'disabled', 'disabledHold', 'disabledShared', 'disabledNoExo', 'dormant', 'dormantAdmin',
@@ -74302,7 +74407,9 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             'legacyPop', 'legacyPopHold', 'legacyPopMobileOnly', 'legacyPopFwd',
             'guestLegacyPop', 'guestLegacyPopHold',
             # 2026-10-05: the member forward-only mailbox, and the guest POP3 forward -- see the shape arms.
-            'fwdMobile', 'fwdWebOutlook', 'fwdEmailOnly', 'fwdMacOnly', 'fwdDormant', 'guestLegacyPopFwd')
+            'fwdMobile', 'fwdWebOutlook', 'fwdEmailOnly', 'fwdMacOnly', 'fwdDormant', 'guestLegacyPopFwd',
+            # 2026-10-09: the licensed guest with a Power BI activity log, and the two member twins.
+            'guestPbiViewer', 'guestPbiNoEvents', 'guestNoMbxPbiViewer', 'memberPbiViewer', 'memberPbiNoEvents')
         $recTotal = 0
         $offenders = [System.Collections.Generic.List[string]]::new()
         $grWholeCostBad = [System.Collections.Generic.List[string]]::new()
@@ -74327,7 +74434,8 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                           'guestMbxB2bArchive', 'guestMbxB2bAutoExp', 'guestMbxB2bSizeUnmeasured', 'guestMbxB2bBig',
                           'legacyPop', 'legacyPopHold', 'legacyPopMobileOnly', 'legacyPopFwd',
                           'guestLegacyPop', 'guestLegacyPopHold',
-                          'fwdMobile', 'fwdWebOutlook', 'fwdEmailOnly', 'fwdMacOnly', 'fwdDormant', 'guestLegacyPopFwd')) { $newShapeBooked[$ns] = 0 }
+                          'fwdMobile', 'fwdWebOutlook', 'fwdEmailOnly', 'fwdMacOnly', 'fwdDormant', 'guestLegacyPopFwd',
+                          'guestPbiViewer', 'guestPbiNoEvents', 'guestNoMbxPbiViewer', 'memberPbiViewer', 'memberPbiNoEvents')) { $newShapeBooked[$ns] = 0 }
         # And the same, per STACK, for the a-la-carte trio this round admitted: a stack that
         # books nothing anywhere would extend the sweep's reach by nothing, and the BUNDLE
         # entry in $ssmKnownDowngradeTags below would then be dead classification. The BUNDLE
@@ -74374,6 +74482,13 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         $r6PbiGuestSeats = 0; $r6PbiCardSeats = 0
         $r6VisioGuestSeats = 0; $r6VisioCardSeats = 0
         $r6DefenderRemovalSeats = 0; $r6DefenderCardSeats = 0
+        # 2026-10-09: the same floor for the Power BI activity stack, per SEAT SHAPE. Each of the three guest
+        # shapes has to meet a booked guest review on it (the Tier-1 arm on the mailbox-less one, the increment
+        # on the others), and the member twin has to make 176 book there, or the stand-down is guarded by silence.
+        $script:ssmPbiProStackKey = 'SPE_E3+POWER_BI_PRO'
+        $r8PbiGuestBooked = @{ guestPbiViewer = 0; guestPbiNoEvents = 0; guestNoMbxPbiViewer = 0 }
+        $r8PbiGuestTier1 = 0
+        $r8PbiCards = @{ PBI_VIEWER_FREE = 0; PBI_SHELFWARE = 0 }
         # R8: COVERAGE, not volume. The old non-vacuity check was a REC COUNT, which a
         # sweep can satisfy while never once exercising most of the classes it claims to
         # guard -- on the previous shape set only 3 of the 15 removal tags ever appeared as
@@ -74457,6 +74572,16 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                             }
                             $seatTenant.ExoConnected = $false
                         }
+                        # 2026-10-09: the Power BI shapes carry the activity log on their OWN tenant, for the
+                        # reason the activation shapes above do -- the shared object would hand it to every seat.
+                        if ($shape -like '*Pbi*') {
+                            $seatTenant = New-SsmTenant -Family $fam
+                            if (-not $withPstn) {
+                                $seatTenant.AvailableData = @($seatTenant.AvailableData | Where-Object { $_ -ne 'PstnData' })
+                                $seatTenant.Remove('PstnCallProfile')
+                            }
+                            Set-SsmPbiTenant -Tenant $seatTenant -Upn $ctx.UPN -Role $ctx.PbiRole
+                        }
                         $recs = @(Invoke-Scenarios -Scenarios $script:allScenarios -Context $ctx -TenantContext $seatTenant)
                         $recTotal += $recs.Count
                         # LANE B round 1 non-vacuity, counted BEFORE the claims early-exit
@@ -74504,6 +74629,14 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                                 $_.Tag -in @('DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NEVER_SIGNED_IN', 'BACKGROUND_SYNC') -and
                                 $_.Savings -gt 0 }).Count -gt 0) { $r6DefenderRemovalSeats++ }
                             if (@($recs | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' -and $_.Savings -gt 0 }).Count -gt 0) { $r6DefenderCardSeats++ }
+                        }
+                        if (($st -join '+') -eq $script:ssmPbiProStackKey) {
+                            if ($r8PbiGuestBooked.ContainsKey($shape) -and $r6GuestBooked) { $r8PbiGuestBooked[$shape]++ }
+                            if ($shape -eq 'guestNoMbxPbiViewer' -and
+                                @($recs | Where-Object { $_.Tag -eq 'GUEST_REVIEW' -and [int]$_.Tier -eq 1 -and $_.Savings -gt 0 }).Count -gt 0) { $r8PbiGuestTier1++ }
+                            foreach ($r8Tag in @($r8PbiCards.Keys)) {
+                                if (@($recs | Where-Object { $_.Tag -eq $r8Tag -and $_.Savings -gt 0 }).Count -gt 0) { $r8PbiCards[$r8Tag]++ }
+                            }
                         }
                         if (($st -join '+') -eq 'SPE_E5_CALLINGMINUTES+MCOEV+MCOPSTN2') {
                             # ON A SHARED-MAILBOX SEAT WITH NO RIGHTSIZE: the pair this round
@@ -74649,7 +74782,14 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             # moves Business Standard to Business Basic (reached through the Visio stack's Business
             # Standard base). The first three now stand down beside a booked guest review or full
             # removal; none takes the account's licence away, so none is a removal claim.
-            'BIZ_DOWNGRADE', 'DEFENDER_REVIEW', 'PBI_OVERLAP', 'VISIO_SEEDED'
+            'BIZ_DOWNGRADE', 'DEFENDER_REVIEW', 'PBI_OVERLAP', 'VISIO_SEEDED',
+            # 2026-10-09: four tags the Power BI activity shapes brought into this census. 176's reclaim
+            # (PBI_VIEWER_FREE for a view-only account on qualifying capacity, PBI_SHELFWARE for one with no
+            # events) takes the standalone Power BI Pro off the seat and leaves the suite, 178's step down
+            # (PBI_PPU_TO_PRO) moves Premium Per User to Pro and its shelfware card (PBI_PPU_SHELFWARE)
+            # takes the Premium Per User licence off the seat, so each leaves a licence on the seat and none
+            # is a removal claim. Both stand down beside a booked guest review.
+            'PBI_PPU_SHELFWARE', 'PBI_PPU_TO_PRO', 'PBI_SHELFWARE', 'PBI_VIEWER_FREE'
         )
         # BUNDLE is on the DOWNGRADE half, and it took the a-la-carte trio landing in $stacks
         # above to get here: 185-BundleConsolidation replaces three separate licences with one
@@ -74706,6 +74846,17 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             -Because 'the Defender stack was added to put 140s consolidation beside a booked full removal, and a stack no removal books on guards nothing'
         $r6DefenderCardSeats | Should -BeGreaterThan 0 `
             -Because 'and 140s consolidation has to book somewhere on it, or the stand-down is guarded by silence'
+        Write-Host ("    2026-10-09 Power BI activity stack (seats): booked guest review by guest shape " + (($r8PbiGuestBooked.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ' ') + "  Tier-1 guest review on the mailbox-less guest=$r8PbiGuestTier1  176 cards booked: " + (($r8PbiCards.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ' '))
+        foreach ($r8Shape in @($r8PbiGuestBooked.Keys | Sort-Object)) {
+            $r8PbiGuestBooked[$r8Shape] | Should -BeGreaterThan 0 `
+                -Because "the Power BI Pro stack was added to put 176s card beside a booked guest review on the $r8Shape shape, and a shape no guest review books on guards nothing"
+        }
+        $r8PbiGuestTier1 | Should -BeGreaterThan 0 `
+            -Because 'the mailbox-less guest is there to put 176s card beside 125s whole-account Tier-1 arm, not only its increment'
+        foreach ($r8Tag in @($r8PbiCards.Keys | Sort-Object)) {
+            $r8PbiCards[$r8Tag] | Should -BeGreaterThan 0 `
+                -Because "and 176s $r8Tag card has to book somewhere on the stack (the member twins), or the stand-down is guarded by silence"
+        }
         $newStackBooked | Should -BeGreaterThan 0 `
             -Because 'a stack added to this guard that books nothing anywhere in the sweep extends its coverage by nothing at all'
         $newStackBundle | Should -BeGreaterThan 0 `

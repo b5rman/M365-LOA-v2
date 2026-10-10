@@ -515,3 +515,115 @@ Describe '178 -- the consumer 175''s stand-down released -- stands down beside a
         @(Invoke-GdDef -DefTag 'PBI_PPU_SHELFWARE' -Seat $s -Prior @{ 'GUEST_REVIEW' = @(New-GdPrior -Tag 'GUEST_REVIEW' -Savings 1.00) }).Count | Should -Be 0
     }
 }
+
+# 176-PowerBiActivityRightsize books its Pro reclaim from the activity log (PBI_VIEWER_FREE for a view-only
+# account on qualifying capacity, PBI_SHELFWARE for one with no events), and 125's guest review books
+# replacing a licensed guest's whole stack, the standalone Power BI Pro included. The guest review's
+# increment arm stamps no FlaggedSkus, so 176's SKU-precise defer never saw it: on Microsoft 365 E3 + Power BI
+# Pro a guest with a mailbox read 579.24 beside 145.20 on a 621.24 stack (the row capped at the licence cost,
+# 42.00 above the guest review's own route, the Exchange Online (Plan 1) mailbox it keeps), and the mailbox-less
+# guest read the card beside the Tier-1 whole-account 621.24 (the Savings Breakdown summed past the row). The
+# grid held no guest with an activity log, so no sweep saw it. 176 now stands down beside a booked guest review,
+# savings-aware, like 175, 178 and 220. 177 needs no such term: it exits on a guest (the second Describe below).
+Describe '176 -- the Power BI Pro reclaim -- stands down beside a booked guest review' {
+    It '<Log> on Microsoft 365 E3 + Power BI Pro: the guest review is booked once, no 176 card, and the row is its route, <Row>' -ForEach @(
+        @{ Log = 'a guest with a mailbox and a view-only log'; Traits = @('guest', 'active', 'pbiLogViewer'); Tier = 2; Guest = 579.24; Row = 579.24 }
+        @{ Log = 'a guest with a mailbox and no events';       Traits = @('guest', 'active', 'pbiNoEvents');  Tier = 2; Guest = 579.24; Row = 579.24 }
+        @{ Log = 'a mailbox-less guest with a view-only log';  Traits = @('guest', 'noMbx', 'pbiLogViewer');  Tier = 1; Guest = 621.24; Row = 621.24 }
+    ) {
+        $r = Invoke-GdSeat -Traits $Traits -Skus @('SPE_E3', 'POWER_BI_PRO')
+        $guestRecs = @(Get-GdBooked $r.Recs 'GUEST_REVIEW')
+        $guestRecs.Count | Should -Be 1
+        $guestRecs[0].Tier | Should -Be $Tier
+        $guestRecs[0].Savings | Should -Be ([decimal]$Guest)
+        @($r.Recs | Where-Object { $_.Tag -like 'PBI_*' }).Count | Should -Be 0
+        $r.Annual | Should -Be ([decimal]621.24)
+        (Get-GdRowSavings $r.Row) | Should -Be ([decimal]$Row)
+        [string]$r.Row.'Savings Breakdown' | Should -Not -BeLike '*PBI_*'
+        [string]$r.Row.'Savings Breakdown' | Should -BeLike "*$(Format-GdSlice 'GUEST_REVIEW' $Guest)*"
+    }
+
+    It 'CONTROL (the member twin): with no guest review the same log books the card, <Card> at 145.20' -ForEach @(
+        @{ Traits = @('active', 'pbiLogViewer'); Card = 'PBI_VIEWER_FREE' }
+        @{ Traits = @('active', 'pbiNoEvents');  Card = 'PBI_SHELFWARE' }
+    ) {
+        $r = Invoke-GdSeat -Traits $Traits -Skus @('SPE_E3', 'POWER_BI_PRO')
+        @(Get-GdRecs $r.Recs 'GUEST_REVIEW').Count | Should -Be 0
+        # Not $card: PowerShell names are case-insensitive, and that would overwrite $Card above.
+        $cardRecs = @(Get-GdBooked $r.Recs $Card)
+        $cardRecs.Count | Should -Be 1
+        $cardRecs[0].Savings | Should -Be ([decimal]145.20)
+        (Get-GdRowSavings $r.Row) | Should -Be ([decimal]145.20)
+    }
+
+    It 'CONTROL (an author): 176 gives an author no card, so the guest review is the whole row with or without the stand-down' {
+        $r = Invoke-GdSeat -Traits @('guest', 'active', 'pbiLogAuthor') -Skus @('SPE_E3', 'POWER_BI_PRO')
+        $guestRecs = @(Get-GdBooked $r.Recs 'GUEST_REVIEW')
+        $guestRecs.Count | Should -Be 1
+        $guestRecs[0].Savings | Should -Be ([decimal]579.24)
+        @($r.Recs | Where-Object { $_.Tag -like 'PBI_*' }).Count | Should -Be 0
+        (Get-GdRowSavings $r.Row) | Should -Be ([decimal]579.24)
+    }
+
+    It 'savings-aware: every arm books with no guest review and beside one at 0, and stands down beside a booked one (<Arm>)' -ForEach @(
+        @{ Arm = 'a view-only account on F64';        Traits = @('guest', 'active', 'pbiLogViewer'); Card = 'PBI_VIEWER_FREE';    Savings = 145.20; Truncate = $false; Shared = $false }
+        @{ Arm = 'no events on a complete log';       Traits = @('guest', 'active', 'pbiNoEvents');  Card = 'PBI_SHELFWARE';      Savings = 145.20; Truncate = $false; Shared = $false }
+        @{ Arm = 'no events on a truncated log';      Traits = @('guest', 'active', 'pbiNoEvents');  Card = 'PBI_SHELFWARE';      Savings = 0;      Truncate = $true;  Shared = $false }
+        @{ Arm = 'a viewer of a shared workspace';    Traits = @('guest', 'active', 'pbiLogViewer'); Card = 'PBI_VIEWER_BLOCKED'; Savings = 0;      Truncate = $false; Shared = $true }
+    ) {
+        $s = New-GdSeat -Traits $Traits -Skus @('SPE_E3', 'POWER_BI_PRO')
+        # The grid's workspace allows free viewers (qualifying capacity); the blocked arm needs the
+        # viewer's workspace to be shared capacity instead, and the truncated arm an incomplete log.
+        if ($Shared) { foreach ($ws in @($s.Tenant.PbiWorkspaceMap.Keys)) { $s.Tenant.PbiWorkspaceMap[$ws].AllowsFreeViewers = $false; $s.Tenant.PbiWorkspaceMap[$ws].Sku = 'Pro' } }
+        if ($Truncate) { $s.Tenant.PbiActivityComplete = $false }
+        $zero = @{ 'GUEST_REVIEW' = @(New-GdPrior -Tag 'GUEST_REVIEW' -Savings 0) }
+        foreach ($prior in @(@{}, $zero)) {
+            # Not $card: PowerShell names are case-insensitive, and that would overwrite $Card above.
+            $armRecs = @(Invoke-GdDef -DefTag 'PBI_SHELFWARE' -Seat $s -Prior $prior)
+            $armRecs.Count | Should -Be 1 -Because 'non-vacuity: the arm has to be live for the stand-down to mean anything'
+            $armRecs[0].Tag | Should -Be $Card
+            $armRecs[0].Savings | Should -Be ([decimal]$Savings)
+        }
+        @(Invoke-GdDef -DefTag 'PBI_SHELFWARE' -Seat $s -Prior @{ 'GUEST_REVIEW' = @(New-GdPrior -Tag 'GUEST_REVIEW' -Savings 1.00) }).Count |
+            Should -Be 0 -Because 'a booked guest review stands every arm down, the Savings-0 ones included'
+    }
+}
+
+# 177-PowerBiUnlicensedConsumer accuses an enabled human account that consumed Power BI content without a
+# Power BI licence, and books a compliance cost -- but it exits on a guest (a guest's Pro can come from its
+# home tenant, which this audit cannot see; guests are counted in a tenant row instead), and 125 is the guest
+# scenario (it exits on a non-guest), so the two never meet on one seat. These pins fail if the exit goes:
+# the licence-gap card would then sit beside a guest review's removal of the very licence stack it asks the
+# reader to add to.
+Describe '177 -- the Power BI licence-gap card exits on a guest, so it never sits beside a guest review' {
+    It 'a guest author holding no Power BI licence: the guest review books and the licence-gap card is not raised' {
+        $r = Invoke-GdSeat -Traits @('guest', 'active', 'pbiLogAuthor') -Skus @('SPE_E3')
+        $guestRecs = @(Get-GdBooked $r.Recs 'GUEST_REVIEW')
+        $guestRecs.Count | Should -Be 1 -Because 'non-vacuity: the seat has to carry a booked guest review'
+        @(Get-GdRecs $r.Recs 'PBI_UNLICENSED_CONSUMER').Count | Should -Be 0
+        [decimal]$r.Row.'Estimated Compliance Cost (EUR)' | Should -Be ([decimal]0) -Because 'no compliance cost is put forward beside the removal of the licence stack'
+    }
+
+    It 'CONTROL (the member twin): the same log raises the card, Tier 3, at the Pro price as a compliance cost' {
+        $r = Invoke-GdSeat -Traits @('active', 'pbiLogAuthor') -Skus @('SPE_E3')
+        $card = @(Get-GdRecs $r.Recs 'PBI_UNLICENSED_CONSUMER')
+        $card.Count | Should -Be 1
+        $card[0].Tier | Should -Be 3
+        $card[0].Savings | Should -Be ([decimal]0)
+        $card[0].ComplianceCost | Should -Be ([decimal]145.20)
+    }
+
+    It 'the real Evaluate: a guest is outside it whatever the earlier cards say, and the member is accused on the same fixture' {
+        $guestSeat = New-GdSeat -Traits @('guest', 'active', 'pbiLogAuthor') -Skus @('SPE_E3')
+        $memberSeat = New-GdSeat -Traits @('active', 'pbiLogAuthor') -Skus @('SPE_E3')
+        $priors = @(
+            @{}
+            @{ 'GUEST_REVIEW' = @(New-GdPrior -Tag 'GUEST_REVIEW' -Savings 0) }
+            @{ 'GUEST_REVIEW' = @(New-GdPrior -Tag 'GUEST_REVIEW' -Savings 579.24) }
+        )
+        foreach ($prior in $priors) {
+            @(Invoke-GdDef -DefTag 'PBI_UNLICENSED_CONSUMER' -Seat $guestSeat -Prior $prior).Count | Should -Be 0
+            @(Invoke-GdDef -DefTag 'PBI_UNLICENSED_CONSUMER' -Seat $memberSeat -Prior $prior).Count | Should -Be 1 -Because 'the exit is the guest field, not the log or the earlier cards'
+        }
+    }
+}

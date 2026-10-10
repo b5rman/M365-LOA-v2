@@ -428,7 +428,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 159,300 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 162,840 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
@@ -512,6 +512,16 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
 [CHANGELOG.md](CHANGELOG.md).
 
 ### Unreleased
+
+- On a licensed guest with a Power BI activity log, the Power BI Pro reclaim (the checks that put a
+  standalone Power BI Pro forward because its holder only views content, or shows no activity) was
+  put forward beside a guest review that already books handing back the whole licence stack, the
+  Power BI Pro included. Example: a guest with a mailbox on Microsoft 365 E3 + Power BI Pro read
+  579.24 + 145.20 on a 621.24 stack; the row came to 621.24 where the guest review's own figure is
+  579.24, and it now reads 579.24. The reclaim stands down only where the guest review books a
+  saving; beside one that books nothing, it stays. Measured across 162,840 synthetic seats: 12
+  seats change, 8 book less (-336.00), none more. Gated on 9,198 tests across 62 files (0 failed, 2
+  skipped).
 
 - On a licence with no price above zero, free means an explicit 0.00 price row, a trial or free
   marker in the part number (`_TRIAL` or `vTrial`, or a closing `_VIRAL` or `_FREE`), or Microsoft's
