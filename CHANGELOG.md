@@ -8,6 +8,18 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
+- **The Power BI Pro reclaim stands down beside a booked guest review.** On a licensed guest with a
+  Power BI activity log, the Power BI Pro reclaim (the checks that put a standalone Power BI Pro
+  forward because its holder only views content, or shows no activity) was put forward beside a
+  guest review that already books handing back the whole licence stack, the Power BI Pro included.
+  Example: a guest with a mailbox on Microsoft 365 E3 + Power BI Pro read 579.24 + 145.20 on a
+  621.24 stack; the row came to 621.24 where the guest review's own figure is 579.24, and it now
+  reads 579.24. The reclaim stands down only where the guest review books a saving; beside one that
+  books nothing, it stays. Measured across 162,840 synthetic seats before release: 12 seats change,
+  8 book less (-336.00), none book more. Gated on 9,198 tests across 62 files (0 failed, 2 skipped
+  -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the symbolic-link probe this host cannot
+  grant) on PowerShell 7.6.4.
+
 - **A licence with no price is no longer read as free.** On a licence with no price above zero, free
   means an explicit 0.00 price row, a trial or free marker in the part number (`_TRIAL` or `vTrial`,
   or a closing `_VIRAL` or `_FREE`), or Microsoft's product name saying Trial, Free or Viral (for
