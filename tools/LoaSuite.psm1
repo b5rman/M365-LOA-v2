@@ -282,13 +282,14 @@ function Get-ContainerCountFailure {
 
 function Get-SuiteTotal {
     param([Parameter(Mandatory)][object[]]$Shard)
-    $total = [ordered]@{ Passed = 0; Failed = 0; Skipped = 0; NotRun = 0; Total = 0; Containers = 0 }
+    $total = [ordered]@{ Passed = 0; Failed = 0; Skipped = 0; NotRun = 0; Inconclusive = 0; Total = 0; Containers = 0 }
     foreach ($shardRun in $Shard) {
         if ($null -eq $shardRun.Result) { continue }
         $total.Passed += $shardRun.Result.Passed
         $total.Failed += $shardRun.Result.Failed
         $total.Skipped += $shardRun.Result.Skipped
         $total.NotRun += $shardRun.Result.NotRun
+        $total.Inconclusive += $shardRun.Result.Inconclusive
         $total.Total += $shardRun.Result.Total
         $total.Containers += $shardRun.Result.Containers.Count
     }
@@ -352,7 +353,7 @@ function Get-SuiteResultDocument {
     )
     return [ordered]@{
         Verdict = $(if ($Failure.Count -eq 0) { 'PASS' } else { 'FAIL' })
-        Passed = $Total.Passed; Failed = $Total.Failed; Skipped = $Total.Skipped; NotRun = $Total.NotRun
+        Passed = $Total.Passed; Failed = $Total.Failed; Skipped = $Total.Skipped; NotRun = $Total.NotRun; Inconclusive = $Total.Inconclusive
         Total = $Total.Total; Containers = $Total.Containers; Files = $FileCount
         Shards = $Shard.Count
         Seconds = [math]::Round($WallSeconds, 1)
@@ -374,8 +375,8 @@ function Format-SuiteSummary {
         [Parameter(Mandatory)][AllowEmptyCollection()][double[]]$ShardSeconds
     )
     $perShard = (@($ShardSeconds | ForEach-Object { Format-Duration $_ })) -join ','
-    return ('Passed={0} Failed={1} Skipped={2} NotRun={3} Total={4} Containers={5} Shards={6} Seconds={7} ShardSeconds={8}' -f
-        $Total.Passed, $Total.Failed, $Total.Skipped, $Total.NotRun, $Total.Total, $Total.Containers, $ShardCount, (Format-Duration $WallSeconds), $perShard)
+    return ('Passed={0} Failed={1} Skipped={2} NotRun={3} Inconclusive={4} Total={5} Containers={6} Shards={7} Seconds={8} ShardSeconds={9}' -f
+        $Total.Passed, $Total.Failed, $Total.Skipped, $Total.NotRun, $Total.Inconclusive, $Total.Total, $Total.Containers, $ShardCount, (Format-Duration $WallSeconds), $perShard)
 }
 
 # -- the timings file --------------------------------------------------------------------------

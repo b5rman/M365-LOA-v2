@@ -55,18 +55,27 @@ jobs:
           fetch-depth: 0
 
       # A change that touches Markdown files only cannot change what the suite measures, so this step
-      # lets the rest of the job be skipped -- but only when BOTH hold: every file THIS event changed ends
-      # in .md, AND the check run of this same job on the previous head commit (github.event.before)
-      # concluded `success`, which the step reads from the checks API with the token below. It then writes
-      # docs_only=true, and every later step, carrying `if: steps.scope.outputs.docs_only != 'true'`, is
-      # skipped: the job still ends green (a required status check stays satisfied) in seconds.
+      # lets the rest of the job be skipped -- but only when ALL of these hold: every file THIS event
+      # changed ends in .md; on a pull request update, the base branch the run was merged with (the first
+      # parent of the merge commit in github.sha) has gained no file that is not Markdown since the
+      # previous head left it, read as a log over merge-base..base (merge commits' own changes
+      # included) so that a change made and then reverted counts; and the check run of this same job on
+      # the previous head commit (github.event.before) concluded `success`, which the step reads from the
+      # checks API with the token below. It then writes docs_only=true, and every later step, carrying
+      # `if: steps.scope.outputs.docs_only != 'true'`, is skipped: the job still ends green (a required
+      # status check stays satisfied) in seconds.
       # Unknown never skips: an opened or reopened pull request, an all-zero or missing `before` commit,
-      # a git error, an empty list of files, no token, an API error, no check run, or any conclusion but
-      # success (failure, cancelled, still running, ...) runs the whole job, so a Markdown-only push can
-      # never turn a failing, cancelled or never-run pull request green. The rules and their tests are in
-      # tools/Get-CiChangeScope.ps1 and tests/CiChangeScope.Tests.ps1. The check run is named after the
-      # job id (no job here sets a name:), and GITHUB_JOB and GITHUB_REPOSITORY name the job and the
-      # repository to look up.
+      # a git error, an empty list of files, a merge commit without two parents, no token, an API error,
+      # no check run, or any conclusion but success (failure, cancelled, still running, ...) runs the
+      # whole job, so a Markdown-only push can never turn a failing, cancelled or never-run pull request
+      # green. The rules and their tests are in tools/Get-CiChangeScope.ps1 and
+      # tests/CiChangeScope.Tests.ps1. The check run is named after the job id (no job here sets a
+      # name:), and GITHUB_JOB and GITHUB_REPOSITORY name the job and the repository to look up.
+      # The step first prints the event, the action and the before / after / sha values it received;
+      # that line shows whether GitHub sends before and after on a pull request update (if they are empty,
+      # every pull request run is a full one). For a Markdown-only update it then prints a `Base side:`
+      # line, whichever way the base check ends: the merge commit, its parents, the merge base and the
+      # number of files in the range.
       #
       # A previous run that was itself a skip concluded `success` too, so a chain of Markdown-only pushes
       # keeps skipping; that is acceptable only because the first link of every chain was a real run
@@ -74,11 +83,8 @@ jobs:
       # commit, which is what `before` names on a synchronize (not confirmed from GitHub's own docs); if
       # not, the lookup finds nothing and the job simply always runs in full.
       #
-      # The trade-off that remains, accepted: a skipped run does not re-test the pull request against a
-      # master that has moved since the previous run. The push to master after the merge does: every
-      # master push has a run of its own that nothing cancels (the concurrency group above), and it is
-      # skipped only when the merged change itself touched Markdown only and the previous master commit
-      # passed.
+      # What is left of the moved-master question: nothing on a base that moved by Markdown only; a base
+      # that gained code runs the job in full.
       - name: Detect a documentation-only change
         id: scope
         shell: pwsh

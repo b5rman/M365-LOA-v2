@@ -186,8 +186,8 @@ function Write-ShardReport {
         return
     }
     $result = $Shard.Result
-    Write-Host ("{0} {1} files, {2} s: Passed={3} Failed={4} Skipped={5} NotRun={6} Containers={7}" -f `
-            $label, $Shard.Plan.Files.Count, (Format-Duration $Shard.Seconds), $result.Passed, $result.Failed, $result.Skipped, $result.NotRun, $result.Containers.Count)
+    Write-Host ("{0} {1} files, {2} s: Passed={3} Failed={4} Skipped={5} NotRun={6} Inconclusive={7} Containers={8}" -f `
+            $label, $Shard.Plan.Files.Count, (Format-Duration $Shard.Seconds), $result.Passed, $result.Failed, $result.Skipped, $result.NotRun, $result.Inconclusive, $result.Containers.Count)
     foreach ($line in $result.Failures) { Write-Host "  $label $line" }
 }
 

@@ -17,7 +17,13 @@
 #      it is told to write, or none, and two never get as far as a shard.
 # Every fixture is synthetic; nothing identifies a customer.
 
+# Pester 5 runs a file's top-level code at discovery only; the code that runs the tests (BeforeAll,
+# BeforeEach, It, the helpers below) sees strict mode only if it is set inside the file-level BeforeAll
+# (measured: a Set-StrictMode at file scope alone does not reach it). Both are set.
+Set-StrictMode -Version Latest
+
 BeforeAll {
+    Set-StrictMode -Version Latest
     $script:repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
     $script:testsDir = $PSScriptRoot
     $script:toolsDir = Join-Path $script:repoRoot 'tools'
@@ -591,12 +597,13 @@ Describe 'LoaSuite judging -- the containers and the totals' {
         $found[0].Message | Should -BeLike '*no container for: f1.Tests.ps1, f2.Tests.ps1, f3.Tests.ps1, f4.Tests.ps1, f5.Tests.ps1 (+2 more)*'
     }
 
-    It 'sums every figure over the shards, a shard without a result adding nothing' {
-        $first = New-ParsedResult -Passed 11 -Failed 1 -Skipped 2 -NotRun 3 -Containers @((New-ContainerEntry), (New-ContainerEntry))
-        $second = New-ParsedResult -Passed 100 -Failed 20 -Skipped 30 -NotRun 40 -Containers @(New-ContainerEntry)
+    It 'sums every figure over the shards, a shard without a result adding nothing, so that the parts add up to the total' {
+        $first = New-ParsedResult -Passed 11 -Failed 1 -Skipped 2 -NotRun 3 -Inconclusive 5 -Containers @((New-ContainerEntry), (New-ContainerEntry))
+        $second = New-ParsedResult -Passed 100 -Failed 20 -Skipped 30 -NotRun 40 -Inconclusive 60 -Containers @(New-ContainerEntry)
         $total = Get-SuiteTotal -Shard @((New-ShardRun -Shard 1 -Result $first), (New-ShardRun -Shard 2 -Result $second), (New-ShardRun -Shard 3 -NoResult))
 
-        "$($total.Passed) $($total.Failed) $($total.Skipped) $($total.NotRun) $($total.Total) $($total.Containers)" | Should -Be '111 21 32 43 207 3'
+        "$($total.Passed) $($total.Failed) $($total.Skipped) $($total.NotRun) $($total.Inconclusive) $($total.Total) $($total.Containers)" | Should -Be '111 21 32 43 65 272 3'
+        ($total.Passed + $total.Failed + $total.Skipped + $total.NotRun + $total.Inconclusive) | Should -Be $total.Total
     }
 
     It 'takes the seconds Pester measured per file, keyed by the file name, ignoring a container it did not plan' {
@@ -941,7 +948,7 @@ Describe 'LoaSuite run files and report' {
     }
 
     It 'Get-SuiteResultDocument: says PASS only without a failure, and carries the totals, the shards and the failures' {
-        $result = New-ParsedResult -Passed 4
+        $result = New-ParsedResult -Passed 4 -Inconclusive 2
         $shards = @(
             [pscustomobject]@{ Shard = 1; Plan = [pscustomobject]@{ Files = @(1, 2) }; Seconds = 3.04; ExitCode = 0; TimedOut = $false; Result = $result },
             [pscustomobject]@{ Shard = 2; Plan = [pscustomobject]@{ Files = @(3) }; Seconds = 1.5; ExitCode = 7; TimedOut = $false; Result = $null })
@@ -952,7 +959,7 @@ Describe 'LoaSuite run files and report' {
 
         $pass.Verdict | Should -Be 'PASS'
         $fail.Verdict | Should -Be 'FAIL'
-        "$($fail.Passed) $($fail.Failed) $($fail.Total) $($fail.Containers) $($fail.Files) $($fail.Shards)" | Should -Be '4 0 4 1 3 2'
+        "$($fail.Passed) $($fail.Failed) $($fail.Inconclusive) $($fail.Total) $($fail.Containers) $($fail.Files) $($fail.Shards)" | Should -Be '4 0 2 6 1 3 2'
         $fail.Seconds | Should -Be 12.3
         "$($fail.ShardResults[0].Shard) $($fail.ShardResults[0].Files) $($fail.ShardResults[0].ExitCode) $($fail.ShardResults[0].HasResult)" | Should -Be '1 2 0 True'
         $fail.ShardResults[0].Seconds | Should -Be 3
@@ -961,8 +968,31 @@ Describe 'LoaSuite run files and report' {
         @($pass.Failures).Count | Should -Be 0
     }
 
+    It 'Passed, Failed, Skipped, NotRun and Inconclusive add up to Total in the sum, the result document and the summary line' {
+        # Inconclusive tests are judged failures (TestsNotRun), so they have to be counted wherever Total counts them.
+        $shards = @(
+            [pscustomobject]@{ Shard = 1; Plan = [pscustomobject]@{ Files = @(1) }; Seconds = 1.0; ExitCode = 0; TimedOut = $false; Result = (New-ParsedResult -Passed 7 -Failed 1 -Skipped 2 -NotRun 3 -Inconclusive 4) },
+            [pscustomobject]@{ Shard = 2; Plan = [pscustomobject]@{ Files = @(2) }; Seconds = 1.0; ExitCode = 0; TimedOut = $false; Result = (New-ParsedResult -Passed 70 -Failed 10 -Skipped 20 -NotRun 30 -Inconclusive 40) })
+        $total = Get-SuiteTotal -Shard $shards
+        $document = Get-SuiteResultDocument -Total $total -Shard $shards -Failure @() -WallSeconds 1 -FileCount 2
+        $line = Format-SuiteSummary -Total $total -ShardCount 2 -WallSeconds 1 -ShardSeconds @(1, 1)
+        $fromLine = [regex]::Match($line, '^Passed=(\d+) Failed=(\d+) Skipped=(\d+) NotRun=(\d+) Inconclusive=(\d+) Total=(\d+) ')
+
+        $fromLine.Success | Should -BeTrue -Because $line
+        $parts = [pscustomobject]@{
+            Sum = @($total.Passed, $total.Failed, $total.Skipped, $total.NotRun, $total.Inconclusive, $total.Total)
+            Document = @($document.Passed, $document.Failed, $document.Skipped, $document.NotRun, $document.Inconclusive, $document.Total)
+            Line = @($fromLine.Groups[1..6] | ForEach-Object { [int]$_.Value })
+        }
+        foreach ($name in 'Sum', 'Document', 'Line') {
+            $figure = $parts.$name
+            ($figure -join ' ') | Should -Be '77 11 22 33 44 187' -Because $name
+            ($figure[0] + $figure[1] + $figure[2] + $figure[3] + $figure[4]) | Should -Be $figure[5] -Because "$name adds up"
+        }
+    }
+
     It 'Format-SuiteSummary: one line with the totals and the seconds, with a decimal point whatever the culture' {
-        $total = [ordered]@{ Passed = 9; Failed = 0; Skipped = 2; NotRun = 0; Total = 11; Containers = 4 }
+        $total = [ordered]@{ Passed = 9; Failed = 1; Skipped = 2; NotRun = 1; Inconclusive = 3; Total = 16; Containers = 4 }
         $thread = [System.Threading.Thread]::CurrentThread
         $saved = $thread.CurrentCulture
         try {
@@ -972,7 +1002,7 @@ Describe 'LoaSuite run files and report' {
         } finally {
             $thread.CurrentCulture = $saved
         }
-        $line | Should -Be 'Passed=9 Failed=0 Skipped=2 NotRun=0 Total=11 Containers=4 Shards=3 Seconds=12.3 ShardSeconds=1.5,2.0,3.5'
+        $line | Should -Be 'Passed=9 Failed=1 Skipped=2 NotRun=1 Inconclusive=3 Total=16 Containers=4 Shards=3 Seconds=12.3 ShardSeconds=1.5,2.0,3.5'
         $duration | Should -Be '1.5'
     }
 }
@@ -1034,9 +1064,13 @@ Describe 'Invoke-LoaSuite -- the runner as a process' {
         }
         function script:Get-SummaryTotals {
             param([Parameter(Mandatory)][string]$Output)
-            $match = [regex]::Match($Output, '(?m)^Passed=(\d+) Failed=(\d+) Skipped=(\d+) NotRun=(\d+) Total=(\d+) Containers=(\d+) Shards=(\d+) Seconds=[\d.]+ ShardSeconds=[\d.,]+\s*$')
+            $match = [regex]::Match($Output, '(?m)^Passed=(\d+) Failed=(\d+) Skipped=(\d+) NotRun=(\d+) Inconclusive=(\d+) Total=(\d+) Containers=(\d+) Shards=(\d+) Seconds=[\d.]+ ShardSeconds=[\d.,]+\s*$')
             if (-not $match.Success) { return 'no summary line' }
-            ($match.Groups[1..7] | ForEach-Object { $_.Value }) -join ' '
+            $value = @($match.Groups[1..8] | ForEach-Object { [int]$_.Value })
+            $line = $value -join ' '
+            # Passed, Failed, Skipped, NotRun and Inconclusive must add up to Total, in every run.
+            if (($value[0] + $value[1] + $value[2] + $value[3] + $value[4]) -ne $value[5]) { $line += ' (the parts do not add up to the total)' }
+            $line
         }
 
         # A worker that writes the result its test file's entry in stand-in.json asks for -- or crashes, or writes nothing, or never
@@ -1053,9 +1087,10 @@ $role = if ($mine.PSObject.Properties['Role']) { $mine.Role } else { 'pass' }
 if ($role -eq 'crash') { Write-Output 'stand-in crash marker'; exit 7 }
 if ($role -eq 'sleep') { Start-Sleep -Seconds 120; exit 0 }
 $containers = @($job.Files | ForEach-Object { [ordered]@{ Path = $_; Result = 'Passed'; Seconds = [double]$mine.Seconds; ErrorCount = 0; Error = '' } })
+$inconclusive = if ($mine.PSObject.Properties['Inconclusive']) { [int]$mine.Inconclusive } else { 0 }
 $result = [ordered]@{
-    Shard = [int]$job.Shard; Result = 'Passed'; Passed = [int]$mine.Passed; Failed = 0; Skipped = [int]$mine.Skipped; NotRun = 0; Inconclusive = 0
-    Total = [int]$mine.Passed + [int]$mine.Skipped; Containers = $containers; Failures = @()
+    Shard = [int]$job.Shard; Result = 'Passed'; Passed = [int]$mine.Passed; Failed = 0; Skipped = [int]$mine.Skipped; NotRun = 0; Inconclusive = $inconclusive
+    Total = [int]$mine.Passed + [int]$mine.Skipped + $inconclusive; Containers = $containers; Failures = @()
 }
 ($result | ConvertTo-Json -Depth 5) | Set-Content -LiteralPath $job.ResultPath
 exit 0
@@ -1112,7 +1147,7 @@ Describe 'throws after it registered its tests' {
 
         $script:fail = New-StandInCase -Behavior @{
             'a.Tests.ps1' = @{ Passed = 11; Skipped = 1; Seconds = 2.5 }
-            'b.Tests.ps1' = @{ Passed = 100; Skipped = 20; Seconds = 7.25 }
+            'b.Tests.ps1' = @{ Passed = 100; Skipped = 20; Inconclusive = 4; Seconds = 7.25 }
             'c.Tests.ps1' = @{ Role = 'crash' }
         }
         # A result an earlier run left behind, valid and passing, for the shard that will write nothing; and files of other kinds.
@@ -1174,7 +1209,7 @@ Describe 'throws after it registered its tests' {
     It 'real Pester shards: sums the files, fails each file that did not pass although Pester counted no failed test for it, names the one test that failed, and loads Pester 5.7.1 and the pinned module before any file runs' {
         $run = $script:processRun.real
         $run.ExitCode | Should -Be 1 -Because $run.Output
-        Get-SummaryTotals $run.Output | Should -Be '3 1 1 0 5 5 2' -Because 'Passed Failed Skipped NotRun Total Containers Shards: the only failed test is the one in a-fail, so the test that calls the pinned module passed'
+        Get-SummaryTotals $run.Output | Should -Be '3 1 1 0 0 5 5 2' -Because 'Passed Failed Skipped NotRun Inconclusive Total Containers Shards: the only failed test is the one in a-fail, so the test that calls the pinned module passed'
 
         $plan = Read-Document $script:real 'suite-plan.json'
         (@($plan.Plan | ForEach-Object { @($_.Files | ForEach-Object { $_.File }) -join ',' }) -join '|') | Should -Be 'a-fail.Tests.ps1,b-parse.Tests.ps1,e-empty.Tests.ps1|c-before.Tests.ps1,d-late.Tests.ps1' -Because 'the seconds listed in the timings file balance the shards'
@@ -1212,11 +1247,14 @@ Describe 'throws after it registered its tests' {
     It 'stand-in worker, a failing run: sums the shards that reported, fails the one that crashed, and never reads a stale result' {
         $run = $script:processRun.fail
         $run.ExitCode | Should -Be 1 -Because $run.Output
-        Get-SummaryTotals $run.Output | Should -Be '111 0 21 0 132 2 3' -Because 'only the two shards that wrote a result add to the figures'
+        Get-SummaryTotals $run.Output | Should -Be '111 0 21 0 4 136 2 3' -Because 'only the two shards that wrote a result add to the figures, the 4 inconclusive tests of one of them included'
 
         $document = Read-Document $script:fail
         $document.Verdict | Should -Be 'FAIL' -Because 'the earlier suite-result.json said PASS'
-        (Get-FailureChecks $script:fail) | Should -Be 'ContainerCount,ShardExit,ShardResult'
+        $document.Inconclusive | Should -Be 4 -Because 'the suite result carries the count that its total includes'
+        (Get-FailureChecks $script:fail) | Should -Be 'ContainerCount,ShardExit,ShardResult,TestsNotRun'
+        @($document.Failures | Where-Object { $_.Check -eq 'TestsNotRun' })[0].Message | Should -BeLike '*4 test(s) have no result (NotRun=0, Inconclusive=4)*'
+        $run.Output | Should -BeLike '*Passed=100 Failed=0 Skipped=20 NotRun=0 Inconclusive=4 Containers=1*' -Because 'the line of each shard carries it too'
         $failures = @($document.Failures)
         $exit = @($failures | Where-Object { $_.Check -eq 'ShardExit' })
         $exit[0].Message | Should -BeLike '*exited with code 7*'
@@ -1238,7 +1276,7 @@ Describe 'throws after it registered its tests' {
         $run.ExitCode | Should -Be 0 -Because $run.Output
         $run.Output | Should -BeLike '*Only 2 test file(s): running 2 shard(s), not 5.*'
         $run.Output | Should -BeLike '*Suite passed.*'
-        Get-SummaryTotals $run.Output | Should -Be '7 0 1 0 8 2 2'
+        Get-SummaryTotals $run.Output | Should -Be '7 0 1 0 0 8 2 2'
         $document = Read-Document $script:pass
         $document.Verdict | Should -Be 'PASS'
         $document.Shards | Should -Be 2

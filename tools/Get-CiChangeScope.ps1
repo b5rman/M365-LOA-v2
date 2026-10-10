@@ -1,16 +1,21 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    Says whether a CI run may end green without testing: only Markdown changed AND the previous head's run of this job passed.
+    Says whether a CI run may end green without testing: only Markdown changed, the base is quiet AND the previous head's run of this job passed.
 .DESCRIPTION
     The first step after checkout in .github/workflows/pester.yml and script-analysis.yml. It writes
-    docs_only=true to the step output only when BOTH of these hold, and docs_only=false otherwise:
+    docs_only=true to the step output only when ALL of these hold, and docs_only=false otherwise:
 
-      1. every file THIS event changed ends in .md (any letter case); and
-      2. the check run of the SAME job on the previous head commit concluded 'success'.
+      1. every file THIS event changed ends in .md (any letter case);
+      2. on a pull request update, the base the run was merged with has gained no file that is not
+         Markdown since the previous head left it (below); and
+      3. the check run of the SAME job on the previous head commit concluded 'success'.
 
     Every later step of the job runs unless the output is exactly 'true', so a missing or empty output
-    also runs the job in full.
+    also runs the job in full. The first thing the script prints is the event, the action and the
+    before / after / sha values it was given, empty ones as (empty), so a log shows what GitHub sent.
+    On a pull request update that changed Markdown only it then prints a 'Base side:' line, whichever way
+    the base check ends: the merge commit, its parents, the merge base and the number of files in the range.
 
     What THIS event changed, and which commit is the previous head:
       pull_request, action synchronize   changed: the files that differ between the pull request's head
@@ -21,7 +26,20 @@
     Any other event or action -- a pull request that is opened or reopened, a manual run -- is tested in
     full, so the first run of every pull request is a real one.
 
-    The second condition is read from the GitHub REST API with GITHUB_TOKEN (the token needs
+    The base side (pull request updates only). A pull_request run tests the MERGE commit in github.sha:
+    its first parent is the base branch as it is now, its second parent the new head. The previous run,
+    on github.event.before, tested that head merged into the base of ITS time, so a base that has moved
+    since has not been tested with this head. The base counts as quiet when, with F = git merge-base
+    <before> <first parent>, every file that
+    `git log --format= --name-only --no-renames -c F..<first parent>` lists ends in .md, or the range is
+    empty. It is a log and not a diff: a change made and then reverted inside the range leaves no net
+    difference and still counts, because the previous run may have seen it. -c adds what a merge commit
+    in the range changed by itself, which a plain log leaves out.
+    The merge commit must have exactly two parents and the second must be github.event.after; a merge
+    commit that does not look like that, and any git failure, run the job in full. A push needs none of
+    this: it compares github.event.before with github.sha exactly.
+
+    The third condition is read from the GitHub REST API with GITHUB_TOKEN (the token needs
     'checks: read'): GET /repos/{owner}/{repo}/commits/{sha}/check-runs?check_name=<job name>. A job's
     check run is named after the job, which is the job id here (neither workflow sets a name:). The call
     is made only when every changed file is Markdown, so a code change never depends on the API. GitHub
@@ -33,7 +51,9 @@
     Unknown never skips. docs_only=false is what each of these produces, with the reason printed: an
     all-zero before (the first push of a branch); a commit this clone does not have (the old head after a
     force-push, or any commit in a shallow clone); a value that is not a lower-case commit id; a git
-    failure; an empty list of files; no token; an API error; no check run of that name from GitHub
+    failure; an empty list of files; a merge commit without exactly two parents, or whose second parent
+    is not the new head; a base that gained a file that is not Markdown; no token; an API error; no
+    check run of that name from GitHub
     Actions; a check run that is not completed with the conclusion 'success' (failure, cancelled,
     skipped, neutral, timed out, still running, no conclusion yet); several check runs of which any is
     not a success; an answer that lists fewer check runs than it counts. The script catches everything,
@@ -46,11 +66,8 @@
     first run and every run after a code change are real, and a failed, cancelled or never-run link
     breaks the chain and makes the next run real again.
 
-    The trade-off that remains, accepted: a skipped run does not re-test the pull request against a
-    master that has moved since the previous run. The push to master after a merge does: every master
-    push has its own run, which nothing cancels (the concurrency group of a master push is its run id),
-    and that run is itself skipped only when the merged change touched Markdown only and the previous
-    master commit passed.
+    What is left of the moved-master question: nothing on a base that moved by Markdown only, which
+    cannot change what the suite or the analyzer measures; a base that gained code runs the job in full.
 .PARAMETER EventName
     github.event_name.
 .PARAMETER Action
@@ -60,7 +77,8 @@
 .PARAMETER After
     github.event.after (pull_request synchronize only).
 .PARAMETER Sha
-    github.sha (push only).
+    github.sha: the pushed commit on a push, the merge commit of the new head into the base on a pull
+    request update.
 .PARAMETER RepositoryRoot
     The clone to ask. Defaults to the current directory.
 .PARAMETER OutputFile
@@ -134,8 +152,16 @@ function Invoke-Git {
     return [pscustomobject]@{ ExitCode = $process.ExitCode; Output = $stdoutTask.GetAwaiter().GetResult(); Error = $stderrTask.GetAwaiter().GetResult() }
 }
 
+function Invoke-GitChecked {
+    # Runs git and throws, in git's own words, when it does not exit 0.
+    param([Parameter(Mandatory)][string]$Repository, [Parameter(Mandatory)][string[]]$Argument)
+    $result = Invoke-Git -Repository $Repository -Argument $Argument
+    if ($result.ExitCode -ne 0) { throw "git $($Argument[0]) exited with $($result.ExitCode): $($result.Error.Trim())" }
+    return $result
+}
+
 function Get-CommitRange {
-    # Returns the two commit ids to compare, or the reason this event is not compared.
+    # Returns the two commit ids to compare (and, for a pull request update, the merge commit), or the reason this event is not compared.
     param(
         [AllowEmptyString()][string]$EventName, [AllowEmptyString()][string]$Action,
         [AllowEmptyString()][string]$Before, [AllowEmptyString()][string]$After, [AllowEmptyString()][string]$Sha
@@ -144,18 +170,20 @@ function Get-CommitRange {
     $isUpdate = $EventName -eq 'pull_request' -and $Action -eq 'synchronize'
     if (-not $isPush -and -not $isUpdate) {
         $what = if ($Action) { "'$EventName' ($Action)" } else { "'$EventName'" }
-        return [pscustomobject]@{ Base = ''; Head = ''; Why = "event $what is always tested in full" }
+        return [pscustomobject]@{ Base = ''; Head = ''; Merge = ''; Why = "event $what is always tested in full" }
     }
     $head = if ($isPush) { $Sha } else { $After }
-    foreach ($id in @($Before, $head)) {
+    $ids = @($Before, $head)
+    if ($isUpdate) { $ids += $Sha }
+    foreach ($id in $ids) {
         if ($id -cnotmatch '^[0-9a-f]{40}([0-9a-f]{24})?$') {
-            return [pscustomobject]@{ Base = ''; Head = ''; Why = "'$id' is not a commit id" }
+            return [pscustomobject]@{ Base = ''; Head = ''; Merge = ''; Why = "'$id' is not a commit id" }
         }
     }
     if ($Before -cmatch '^0+$') {
-        return [pscustomobject]@{ Base = ''; Head = ''; Why = 'the before commit is all zeros (the first push of a branch)' }
+        return [pscustomobject]@{ Base = ''; Head = ''; Merge = ''; Why = 'the before commit is all zeros (the first push of a branch)' }
     }
-    return [pscustomobject]@{ Base = $Before; Head = $head; Why = '' }
+    return [pscustomobject]@{ Base = $Before; Head = $head; Merge = $(if ($isUpdate) { $Sha } else { '' }); Why = '' }
 }
 
 function Get-ChangedFile {
@@ -167,9 +195,55 @@ function Get-ChangedFile {
     }
     # --no-renames lists a rename as the deletion of the old path and the addition of the new one, so
     # a .ps1 renamed to .md still shows its .ps1; -z keeps unusual file names intact.
-    $diff = Invoke-Git -Repository $Repository -Argument @('diff', '--name-only', '--no-renames', '-z', $Base, $Head, '--')
-    if ($diff.ExitCode -ne 0) { throw "git diff exited with $($diff.ExitCode): $($diff.Error.Trim())" }
+    $diff = Invoke-GitChecked -Repository $Repository -Argument @('diff', '--name-only', '--no-renames', '-z', $Base, $Head, '--')
     return @($diff.Output.Split([char]0, [System.StringSplitOptions]::RemoveEmptyEntries))
+}
+
+function Get-BaseSideChange {
+    # A pull_request run tests the merge commit in github.sha: its first parent is the base as it is now, its
+    # second the new head. The previous run, on Before, tested that head merged into the base of its own time, so
+    # what the base has gained since then (here: since the fork point F, which is at or before that time) has not
+    # been tested with this head. Every file the base gained in F..base must be Markdown. The range is read as
+    # a log, not a diff: a change made and then reverted inside it has no net difference and still counts. -c
+    # makes the log list what a merge commit in the range changed by itself too (a plain log lists nothing for
+    # a merge commit, and a file added in a conflict resolution belongs to no commit it merges).
+    param(
+        [Parameter(Mandatory)][string]$Repository, [Parameter(Mandatory)][string]$Before,
+        [Parameter(Mandatory)][string]$MergeCommit, [Parameter(Mandatory)][string]$Head
+    )
+    $merge = $MergeCommit.Substring(0, 8)
+    $detail = "merge commit $merge"
+    try {
+        $listing = (Invoke-GitChecked -Repository $Repository -Argument @('rev-list', '--parents', '-n', '1', $MergeCommit)).Output
+        $parents = @(@($listing -split '\s+' | Where-Object { $_ }) | Select-Object -Skip 1)
+        $detail += ", parents: $(@($parents | ForEach-Object { $_.Substring(0, [math]::Min(8, $_.Length)) }) -join ' ')"
+        if ($parents.Count -ne 2) {
+            return [pscustomobject]@{ Clean = $false; Why = "the merge commit $merge has $($parents.Count) parent(s), not two"; Note = '' }
+        }
+        foreach ($id in $parents) {
+            if ($id -cnotmatch '^[0-9a-f]{40}([0-9a-f]{24})?$') { throw "git rev-list printed '$id' as a parent of $merge" }
+        }
+        if ($parents[1] -cne $Head) {
+            return [pscustomobject]@{ Clean = $false; Why = "the second parent of the merge commit $merge is not the new head $($Head.Substring(0, 8))"; Note = '' }
+        }
+        $tip = $parents[0]
+        $fork = (Invoke-GitChecked -Repository $Repository -Argument @('merge-base', $Before, $tip)).Output.Trim()
+        if ($fork -cnotmatch '^[0-9a-f]{40}([0-9a-f]{24})?$') { throw "git merge-base printed '$fork'" }
+        $detail += "; merge base $($fork.Substring(0, 8))"
+        $log = Invoke-GitChecked -Repository $Repository -Argument @('log', '--format=', '--name-only', '--no-renames', '-c', '-z', "$fork..$tip", '--')
+        $files = @($log.Output.Split([char]0, [System.StringSplitOptions]::RemoveEmptyEntries) | Select-Object -Unique)
+        $detail += "; $($files.Count) file(s) in that range"
+        $between = "$($fork.Substring(0, 8)) and $($tip.Substring(0, 8))"
+        $others = @($files | Where-Object { $_ -notmatch '\.md\z' })
+        if ($others.Count -gt 0) {
+            return [pscustomobject]@{ Clean = $false; Why = "the base gained $($others.Count) file(s) that are not Markdown between $between (for example $($others[0]))"; Note = '' }
+        }
+        $note = if ($files.Count -eq 0) { 'the base has not moved since the previous head left it' } else { "the base moved by Markdown only ($($files.Count) file(s) between $between)" }
+        return [pscustomobject]@{ Clean = $true; Why = ''; Note = $note }
+    } finally {
+        # Printed whichever way this ends, so a log shows how far the base side got and what the merge commit looked like.
+        Write-Host "Base side: $detail"
+    }
 }
 
 function Get-Field {
@@ -242,16 +316,32 @@ function Get-Verdict {
     if ($others.Count -gt 0) {
         return [pscustomobject]@{ DocsOnly = $false; Reason = "$($others.Count) of $($files.Count) changed file(s) are not Markdown"; Files = $files }
     }
-    # Only Markdown changed. The code is still only as good as the run that last tested it.
-    $previous = Get-PreviousRunState -Sha $range.Base -GitHubRepository $GitHubRepository -JobName $JobName -Token $Token -ApiUrl $ApiUrl
-    if (-not $previous.Succeeded) {
-        return [pscustomobject]@{ DocsOnly = $false; Reason = "all $($files.Count) changed file(s) are Markdown, but $($previous.Why)"; Files = $files }
+    # Only Markdown changed on the head side. A pull request update was tested merged into a base: that base counts too.
+    $baseNote = ''
+    if ($range.Merge) {
+        $base = Get-BaseSideChange -Repository $Repository -Before $range.Base -MergeCommit $range.Merge -Head $range.Head
+        if (-not $base.Clean) {
+            return [pscustomobject]@{ DocsOnly = $false; Reason = "all $($files.Count) changed file(s) are Markdown, but $($base.Why)"; Files = $files }
+        }
+        $baseNote = $base.Note
     }
-    return [pscustomobject]@{ DocsOnly = $true; Reason = "all $($files.Count) changed file(s) are Markdown and $($previous.Why)"; Files = $files }
+    # The code is still only as good as the run that last tested it.
+    $previous = Get-PreviousRunState -Sha $range.Base -GitHubRepository $GitHubRepository -JobName $JobName -Token $Token -ApiUrl $ApiUrl
+    $lead = "all $($files.Count) changed file(s) are Markdown"
+    if ($baseNote) { $lead = "$lead, $baseNote" }
+    if (-not $previous.Succeeded) {
+        return [pscustomobject]@{ DocsOnly = $false; Reason = "$lead, but $($previous.Why)"; Files = $files }
+    }
+    $join = if ($baseNote) { ', and' } else { ' and' }
+    return [pscustomobject]@{ DocsOnly = $true; Reason = "$lead$join $($previous.Why)"; Files = $files }
 }
 
 if ([string]::IsNullOrWhiteSpace($ApiUrl)) { $ApiUrl = 'https://api.github.com' }
 $script:CheckRunReader = if ($null -ne $CheckRunReader) { $CheckRunReader } else { ${function:Invoke-CheckRunLookup} }
+
+# What GitHub sent, before anything is judged: a log then shows whether before / after / sha arrive on a pull request update.
+$received = @{ event = $EventName; action = $Action; before = $Before; after = $After; sha = $Sha }
+Write-Host ('Scope inputs: ' + ((@('event', 'action', 'before', 'after', 'sha') | ForEach-Object { '{0}={1}' -f $_, $(if ([string]::IsNullOrEmpty($received[$_])) { '(empty)' } else { $received[$_] }) }) -join ' '))
 
 $verdict = [pscustomobject]@{ DocsOnly = $false; Reason = 'not decided'; Files = @() }
 try {

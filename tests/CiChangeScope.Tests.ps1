@@ -2,19 +2,29 @@
 # .github/workflows/pester.yml and script-analysis.yml.
 #
 # The step decides whether the rest of the job may be skipped: only when every file THIS event changed
-# is Markdown AND the check run of the same job on the previous head commit concluded 'success'. A wrong
-# "skip" lets code through untested -- or turns a failing pull request green -- so the rule is that
-# unknown never skips: everything below that is not a clean yes must come out as docs_only=false.
+# is Markdown, on a pull request update the base the run was merged with has gained nothing but Markdown
+# since the previous head left it, AND the check run of the same job on the previous head commit concluded
+# 'success'. A wrong "skip" lets code through untested -- or turns a failing pull request green -- so the
+# rule is that unknown never skips: everything below that is not a clean yes must come out as
+# docs_only=false.
 #
 # The script takes its two outside dependencies as seams, git and the GitHub API, so almost every case
 # here is a fast in-process call with a canned answer; no network is used. The few things a canned
 # answer cannot prove run for real: one scratch git repository (rename detection, NUL-separated names,
-# a commit the clone does not have) and one request against a loopback socket (the URL, the headers and
-# the token handling of the real API call). The last Describe pins the workflow wiring that no other
-# test would notice losing: the step id, the gate on every later step, the permission and the token.
+# a commit the clone does not have, and the base side of real merge commits, where a change made and
+# reverted has to count) and one request against a loopback socket (the URL, the headers and the token
+# handling of the real API call). Two Describes at the end pin what no other test would notice losing:
+# the workflow wiring (the step id, the gate on every later step, the permission and the token) and the
+# fact the whole skip rests on, that no code reads a tracked Markdown file.
 # Every fixture is synthetic; nothing identifies a customer.
 
+# Pester 5 runs this file's top-level code at discovery only; the code that runs the tests (BeforeAll,
+# BeforeEach, It, the helpers below) sees strict mode only if it is set inside the file-level BeforeAll
+# (measured: a Set-StrictMode at file scope alone does not reach it). Both are set.
+Set-StrictMode -Version Latest
+
 BeforeAll {
+    Set-StrictMode -Version Latest
     $script:repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
     $script:scopeScript = Join-Path $script:repoRoot 'tools/Get-CiChangeScope.ps1'
     $script:workflowDir = Join-Path $script:repoRoot '.github/workflows'
@@ -23,25 +33,51 @@ BeforeAll {
     $script:previous = 'b' * 40
     $script:current = 'c' * 40
     $script:stranger = 'd' * 40
+    # A pull request update the way GitHub shows it to the job: github.sha is a merge commit whose first
+    # parent is the base branch as it is now and whose second parent is the new head; the base and the old
+    # head have a merge base of their own.
+    $script:mergeCommit = 'e' * 40
+    $script:baseTip = 'a' * 40
+    $script:fork = 'f' * 40
 
     function script:New-FakeGit {
-        # Stands in for git: knows the commits in -Known, answers a diff with the NUL-separated -Changed,
-        # and records every call so a test can say what was asked.
-        param([string[]]$Known = @($script:previous, $script:current), [string[]]$Changed = @('README.md'), [int]$DiffExitCode = 0, [string]$FailWith = '')
+        # Stands in for git: knows the commits in -Known, answers a diff with the NUL-separated -Changed and,
+        # for the base side of a pull request update, a merge commit with the parents -Parent, a merge base
+        # -MergeBase and a log that lists -BaseChanged. The -*Exit parameters make that one command fail.
+        # Every call is recorded so a test can say what was asked.
+        param(
+            [string[]]$Known = @($script:previous, $script:current), [string[]]$Changed = @('README.md'), [int]$DiffExitCode = 0, [string]$FailWith = '',
+            [string[]]$Parent = @($script:baseTip, $script:current), [string]$MergeBase = $script:fork, [string[]]$BaseChanged = @(),
+            [int]$RevListExit = 0, [int]$MergeBaseExit = 0, [int]$LogExit = 0
+        )
         $calls = [System.Collections.Generic.List[object]]::new()
         $runner = {
             param($Root, $Argument)
             $calls.Add([pscustomobject]@{ Root = $Root; Argument = @($Argument) })
             if ($FailWith) { throw $FailWith }
-            if ($Argument[0] -eq 'cat-file') {
-                $commit = $Argument[2] -replace '\^\{commit\}$', ''
-                return [pscustomobject]@{ ExitCode = $(if ($commit -in $Known) { 0 } else { 1 }); Output = ''; Error = '' }
+            switch ($Argument[0]) {
+                'cat-file' {
+                    $commit = $Argument[2] -replace '\^\{commit\}$', ''
+                    return [pscustomobject]@{ ExitCode = $(if ($commit -in $Known) { 0 } else { 1 }); Output = ''; Error = '' }
+                }
+                'diff' {
+                    $names = @($Changed | ForEach-Object { $_ + [char]0 }) -join ''
+                    return [pscustomobject]@{ ExitCode = $DiffExitCode; Output = $names; Error = $(if ($DiffExitCode -ne 0) { 'fatal: bad object' } else { '' }) }
+                }
+                'rev-list' {
+                    if ($RevListExit -ne 0) { return [pscustomobject]@{ ExitCode = $RevListExit; Output = ''; Error = 'fatal: simulated failure' } }
+                    return [pscustomobject]@{ ExitCode = 0; Output = (@($Argument[-1]) + $Parent) -join ' '; Error = '' }
+                }
+                'merge-base' {
+                    if ($MergeBaseExit -ne 0) { return [pscustomobject]@{ ExitCode = $MergeBaseExit; Output = ''; Error = 'fatal: simulated failure' } }
+                    return [pscustomobject]@{ ExitCode = 0; Output = $MergeBase + "`n"; Error = '' }
+                }
+                'log' {
+                    if ($LogExit -ne 0) { return [pscustomobject]@{ ExitCode = $LogExit; Output = ''; Error = 'fatal: simulated failure' } }
+                    return [pscustomobject]@{ ExitCode = 0; Output = (@($BaseChanged | ForEach-Object { $_ + [char]0 }) -join ''); Error = '' }
+                }
+                default { throw "unexpected git call: $($Argument -join ' ')" }
             }
-            if ($Argument[0] -eq 'diff') {
-                $names = @($Changed | ForEach-Object { $_ + [char]0 }) -join ''
-                return [pscustomobject]@{ ExitCode = $DiffExitCode; Output = $names; Error = $(if ($DiffExitCode -ne 0) { 'fatal: bad object' } else { '' }) }
-            }
-            throw "unexpected git call: $($Argument -join ' ')"
         }.GetNewClosure()
         [pscustomobject]@{ Runner = $runner; Calls = $calls }
     }
@@ -80,9 +116,14 @@ BeforeAll {
         }
         & $script:scopeScript @arguments 6>$null
     }
-    function script:Get-DiffCall {
-        param([Parameter(Mandatory)]$Git)
-        @($Git.Calls | Where-Object { $_.Argument[0] -eq 'diff' })
+    function script:Get-UpdateScope {
+        # A pull request update the way GitHub sends it: before = the old head, after = the new head, sha = the merge commit.
+        param($Git = $null, $Reader = $null, [string]$Before = $script:previous, [string]$After = $script:current, [string]$Sha = $script:mergeCommit)
+        Get-Scope -EventName 'pull_request' -Action 'synchronize' -Before $Before -After $After -Sha $Sha -Git $Git -Reader $Reader
+    }
+    function script:Get-GitCall {
+        param([Parameter(Mandatory)]$Git, [Parameter(Mandatory)][string]$Verb)
+        @($Git.Calls | Where-Object { $_.Argument[0] -eq $Verb })
     }
 }
 
@@ -125,7 +166,7 @@ Describe 'Get-CiChangeScope -- what changed' {
         $scope.DocsOnly | Should -BeTrue
         @($scope.Files) | Should -Contain 'docs/my notes.md'
         @($scope.Files) | Should -Contain "docs/uber-$([char]0x00FC).md"
-        $diff = @(Get-DiffCall -Git $git)
+        $diff = @(Get-GitCall -Git $git -Verb diff)
         $diff.Count | Should -Be 1
         ($diff[0].Argument -join ' ') | Should -Be "diff --name-only --no-renames -z $($script:previous) $($script:current) --"
     }
@@ -181,19 +222,20 @@ Describe 'Get-CiChangeScope -- unknown never skips' {
 }
 
 Describe 'Get-CiChangeScope -- which event is compared' {
-    It 'compares a pull request update from before to after, and ignores the merge commit in github.sha' {
+    It 'compares a pull request update from before to after, and reads only the base side from the merge commit in github.sha' {
         $git = New-FakeGit -Known @($script:previous, $script:current)
-        $scope = Get-Scope -EventName 'pull_request' -Action 'synchronize' -Before $script:previous -After $script:current -Sha $script:stranger -Git $git
-        $scope.DocsOnly | Should -BeTrue -Because 'github.sha is the merge commit of a pull request and plays no part'
-        $diff = @(Get-DiffCall -Git $git)
-        ($diff[0].Argument[4], $diff[0].Argument[5]) -join ' ' | Should -Be "$($script:previous) $($script:current)"
+        $scope = Get-UpdateScope -Git $git
+        $scope.DocsOnly | Should -BeTrue -Because $scope.Reason
+        $diff = @(Get-GitCall -Git $git -Verb diff)
+        ($diff[0].Argument[4], $diff[0].Argument[5]) -join ' ' | Should -Be "$($script:previous) $($script:current)" -Because 'the files changed are the head before against the head after, never the merge commit'
+        @(Get-GitCall -Git $git -Verb 'rev-list')[0].Argument[-1] | Should -Be $script:mergeCommit
     }
 
     It 'compares a push from before to github.sha, and ignores the after field' {
         $git = New-FakeGit -Known @($script:previous, $script:current)
         $scope = Get-Scope -EventName 'push' -Before $script:previous -After $script:stranger -Sha $script:current -Git $git
         $scope.DocsOnly | Should -BeTrue
-        $diff = @(Get-DiffCall -Git $git)
+        $diff = @(Get-GitCall -Git $git -Verb diff)
         ($diff[0].Argument[4], $diff[0].Argument[5]) -join ' ' | Should -Be "$($script:previous) $($script:current)"
     }
 
@@ -211,6 +253,105 @@ Describe 'Get-CiChangeScope -- which event is compared' {
         }
         $git.Calls.Count | Should -Be 0
         $reader.Calls.Count | Should -Be 0
+    }
+}
+
+Describe 'Get-CiChangeScope -- a pull request update also needs a quiet base' {
+    It 'skips when the base has not moved, and asks git for the parents, the merge base and the log of the range, in that order' {
+        $git = New-FakeGit
+        $reader = New-FakeReader -Answer (New-Answer -Run @(New-CheckRun))
+        $scope = Get-UpdateScope -Git $git -Reader $reader
+
+        $scope.DocsOnly | Should -BeTrue -Because $scope.Reason
+        $scope.Reason | Should -BeLike "*all 1 changed file(s) are Markdown, the base has not moved since the previous head left it, and the previous run of 'test' on bbbbbbbb succeeded*"
+        $asked = @($git.Calls | Where-Object { $_.Argument[0] -in 'rev-list', 'merge-base', 'log' } | ForEach-Object { $_.Argument -join ' ' })
+        $asked | Should -Be @(
+            "rev-list --parents -n 1 $($script:mergeCommit)",
+            "merge-base $($script:previous) $($script:baseTip)",
+            "log --format= --name-only --no-renames -c -z $($script:fork)..$($script:baseTip) --")
+        $reader.Calls[0].Sha | Should -Be $script:previous
+    }
+
+    It 'skips when the base moved by Markdown only' {
+        $scope = Get-UpdateScope -Git (New-FakeGit -BaseChanged 'README.md', 'docs/Guide.MD', 'docs/deep/notes.md')
+        $scope.DocsOnly | Should -BeTrue -Because $scope.Reason
+        $scope.Reason | Should -BeLike '*the base moved by Markdown only (3 file(s) between ffffffff and aaaaaaaa)*'
+    }
+
+    It 'runs when the base gained a file that is not Markdown, says which, and never calls the API' {
+        $reader = New-FakeReader -Answer (New-Answer -Run @(New-CheckRun))
+        $scope = Get-UpdateScope -Git (New-FakeGit -BaseChanged 'README.md', 'src/tool.ps1', 'src/tool.ps1') -Reader $reader
+        $scope.DocsOnly | Should -BeFalse
+        $scope.Reason | Should -BeLike '*all 1 changed file(s) are Markdown, but the base gained 1 file(s) that are not Markdown between ffffffff and aaaaaaaa (for example src/tool.ps1)*'
+        foreach ($name in 'notes.md.ps1', 'guide.mdx', 'readmemd') {
+            (Get-UpdateScope -Git (New-FakeGit -BaseChanged $name)).DocsOnly | Should -BeFalse -Because $name
+        }
+        $reader.Calls.Count | Should -Be 0 -Because 'the base is checked before the API is asked'
+    }
+
+    It 'runs, with git''s own words, when the parents, the merge base or the log cannot be read' {
+        $revList = Get-UpdateScope -Git (New-FakeGit -RevListExit 128)
+        $mergeBase = Get-UpdateScope -Git (New-FakeGit -MergeBaseExit 1)
+        $log = Get-UpdateScope -Git (New-FakeGit -LogExit 128)
+        foreach ($scope in $revList, $mergeBase, $log) { $scope.DocsOnly | Should -BeFalse }
+        $revList.Reason | Should -BeLike '*could not decide (git rev-list exited with 128: fatal: simulated failure)*'
+        $mergeBase.Reason | Should -BeLike '*could not decide (git merge-base exited with 1: fatal: simulated failure)*'
+        $log.Reason | Should -BeLike '*could not decide (git log exited with 128: fatal: simulated failure)*'
+    }
+
+    It 'runs when the merge commit does not have exactly two parents' {
+        $none = Get-UpdateScope -Git (New-FakeGit -Parent @())
+        $one = Get-UpdateScope -Git (New-FakeGit -Parent @($script:current))
+        $three = Get-UpdateScope -Git (New-FakeGit -Parent @($script:baseTip, $script:current, $script:stranger))
+        foreach ($scope in $none, $one, $three) { $scope.DocsOnly | Should -BeFalse }
+        $none.Reason | Should -BeLike '*the merge commit eeeeeeee has 0 parent(s), not two*'
+        $one.Reason | Should -BeLike '*the merge commit eeeeeeee has 1 parent(s), not two*'
+        $three.Reason | Should -BeLike '*the merge commit eeeeeeee has 3 parent(s), not two*'
+    }
+
+    It 'runs when the second parent of the merge commit is not the new head' {
+        $git = New-FakeGit -Parent @($script:baseTip, $script:stranger)
+        $scope = Get-UpdateScope -Git $git
+        $scope.DocsOnly | Should -BeFalse
+        $scope.Reason | Should -BeLike '*the second parent of the merge commit eeeeeeee is not the new head cccccccc*'
+        @(Get-GitCall -Git $git -Verb 'merge-base').Count | Should -Be 0 -Because 'a merge commit that is not this head says nothing about this head'
+    }
+
+    It 'runs when git prints something that is not a commit id as a parent or as the merge base' {
+        $parent = Get-UpdateScope -Git (New-FakeGit -Parent @('--output=evil', $script:current))
+        $mergeBase = Get-UpdateScope -Git (New-FakeGit -MergeBase 'no merge base')
+        $parent.DocsOnly | Should -BeFalse
+        $parent.Reason | Should -BeLike "*git rev-list printed '--output=evil' as a parent*"
+        $mergeBase.DocsOnly | Should -BeFalse
+        $mergeBase.Reason | Should -BeLike "*git merge-base printed 'no merge base'*"
+    }
+
+    It 'runs, asking git and the API nothing, when the merge commit in github.sha is not a commit id' {
+        $git = New-FakeGit
+        $reader = New-FakeReader -Answer (New-Answer -Run @(New-CheckRun))
+        foreach ($bad in '', 'HEAD', 'abc') {
+            $scope = Get-UpdateScope -Sha $bad -Git $git -Reader $reader
+            $scope.DocsOnly | Should -BeFalse -Because "sha '$bad'"
+            $scope.Reason | Should -BeLike '*is not a commit id*' -Because "sha '$bad'"
+        }
+        $git.Calls.Count | Should -Be 0
+        $reader.Calls.Count | Should -Be 0
+    }
+
+    It 'looks at the base for a pull request update that is Markdown only, and for nothing else: not for a push, not for a change of code' {
+        $push = New-FakeGit
+        $null = Get-Scope -Git $push
+        (@($push.Calls | ForEach-Object { $_.Argument[0] }) -join ',') | Should -Be 'cat-file,cat-file,diff'
+        $code = New-FakeGit -Changed 'src/tool.ps1'
+        $null = Get-UpdateScope -Git $code
+        (@($code.Calls | ForEach-Object { $_.Argument[0] }) -join ',') | Should -Be 'cat-file,cat-file,diff'
+    }
+
+    It 'names both the base and the previous run when it does not skip' {
+        $reader = New-FakeReader -Answer (New-Answer -Run @(New-CheckRun -Conclusion 'failure'))
+        $scope = Get-UpdateScope -Git (New-FakeGit) -Reader $reader
+        $scope.DocsOnly | Should -BeFalse
+        $scope.Reason | Should -BeLike "*all 1 changed file(s) are Markdown, the base has not moved since the previous head left it, but the previous run of 'test' on bbbbbbbb is completed (failure)*"
     }
 }
 
@@ -266,11 +407,17 @@ Describe 'Get-CiChangeScope -- the previous run must have passed' {
         foreach ($result in @($otherJob, $otherApp, $noApp)) { $result.Scope.DocsOnly | Should -BeFalse }
     }
 
-    It 'runs when several check runs of that name disagree, and skips when they agree' {
-        $disagree = Get-ScopeWith -Answer (New-Answer -Run @((New-CheckRun -Conclusion 'success'), (New-CheckRun -Conclusion 'failure')))
-        $agree = Get-ScopeWith -Answer (New-Answer -Run @((New-CheckRun -Conclusion 'success'), (New-CheckRun -Conclusion 'success')))
-        $disagree.Scope.DocsOnly | Should -BeFalse
-        $agree.Scope.DocsOnly | Should -BeTrue
+    It 'runs when several check runs of that name disagree, in whatever order they are listed, and skips when they agree' {
+        $success = New-CheckRun -Conclusion 'success'
+        $failure = New-CheckRun -Conclusion 'failure'
+        $orders = @{
+            'success, failure' = @($success, $failure); 'failure, success' = @($failure, $success)
+            'success, failure, success' = @($success, $failure, $success); 'failure, success, success' = @($failure, $success, $success)
+        }
+        foreach ($label in $orders.Keys) {
+            (Get-ScopeWith -Answer (New-Answer -Run $orders[$label])).Scope.DocsOnly | Should -BeFalse -Because "the runs are listed as: $label"
+        }
+        (Get-ScopeWith -Answer (New-Answer -Run @($success, $success))).Scope.DocsOnly | Should -BeTrue
     }
 
     It 'runs when the API call throws, with the reason' {
@@ -342,6 +489,35 @@ Describe 'Get-CiChangeScope -- the environment GitHub sets' {
         $scope = Invoke-ScopeWithEnvironment -Reader $silent -Environment @{ GITHUB_REPOSITORY = 'acme/widgets'; GITHUB_JOB = 'test'; GITHUB_TOKEN = $null; GITHUB_API_URL = $null; GITHUB_OUTPUT = $null }
         $scope.DocsOnly | Should -BeFalse
         $silent.Calls.Count | Should -Be 0
+    }
+}
+
+Describe 'Get-CiChangeScope -- what it logs' {
+    It 'prints the event, the action and the before / after / sha values it received before it judges anything, empty ones as (empty)' {
+        $arguments = @{
+            EventName = 'pull_request'; Action = 'synchronize'; Before = $script:previous; After = ''; Sha = $script:mergeCommit; RepositoryRoot = 'C:\fake'; OutputFile = ''
+            GitHubRepository = 'acme/widgets'; JobName = 'test'; Token = 'token'; GitRunner = (New-FakeGit).Runner; CheckRunReader = (New-FakeReader).Block
+        }
+        $lines = @(& $script:scopeScript @arguments 6>&1 | ForEach-Object { [string]$_ })
+        $lines[0] | Should -Be "Scope inputs: event=pull_request action=synchronize before=$($script:previous) after=(empty) sha=$($script:mergeCommit)"
+        $lines[1] | Should -BeLike "Not a documentation-only change: '' is not a commit id*" -Because 'the inputs are printed first, then the verdict'
+
+        $push = @(& $script:scopeScript -EventName push -Before $script:previous -Sha $script:current -RepositoryRoot 'C:\fake' -OutputFile '' -GitRunner (New-FakeGit).Runner -CheckRunReader (New-FakeReader).Block 6>&1 | ForEach-Object { [string]$_ })
+        $push[0] | Should -Be "Scope inputs: event=push action=(empty) before=$($script:previous) after=(empty) sha=$($script:current)"
+    }
+
+    It 'prints what the merge commit looked like and how far the base side got, whichever way it ended' {
+        $print = {
+            param($Git)
+            @(& $script:scopeScript -EventName pull_request -Action synchronize -Before $script:previous -After $script:current -Sha $script:mergeCommit -RepositoryRoot 'C:\fake' -OutputFile '' `
+                    -GitHubRepository acme/widgets -JobName test -Token token -GitRunner $Git.Runner -CheckRunReader (New-FakeReader -Answer (New-Answer -Run @(New-CheckRun))).Block 6>&1 | ForEach-Object { [string]$_ })
+        }
+        $whole = & $print (New-FakeGit -BaseChanged 'README.md', 'docs/a.md')
+        $whole | Should -Contain 'Base side: merge commit eeeeeeee, parents: aaaaaaaa cccccccc; merge base ffffffff; 2 file(s) in that range'
+        $oneParent = & $print (New-FakeGit -Parent @($script:current))
+        $oneParent | Should -Contain 'Base side: merge commit eeeeeeee, parents: cccccccc'
+        $failed = & $print (New-FakeGit -LogExit 128)
+        $failed | Should -Contain 'Base side: merge commit eeeeeeee, parents: aaaaaaaa cccccccc; merge base ffffffff'
     }
 }
 
@@ -446,41 +622,114 @@ Describe 'Get-CiChangeScope -- the real GitHub request' {
 }
 
 Describe 'Get-CiChangeScope -- with real git' {
-    It 'reads a Markdown-only range, a rename of code to .md, a missing commit and an empty range from a real repository' {
+    BeforeAll {
+        # One scratch repository, built by a single git fast-import (one process for every commit):
+        #   master:  c0 -- d1 (README.md) -- d2 (src/tool.ps1 changed) -- d3 (src/tool.ps1 changed back)
+        #   pr:      c0 -- p1 -- p2 (docs only: README.md and three files under docs/, one with a space, one with a umlaut)
+        #   rename:  p2 -- p3 (src/tool.ps1 renamed to src/tool.md)
+        #   side:    c0 -- s1 (docs/side.md); e1 = a merge of s1 into d1 that adds src/evil.ps1 by itself
+        #   merge commits shaped like GitHub's refs/pull/N/merge, first parent the base, second parent the head p2:
+        #   (d1, p2), (d3, p2) and (e1, p2).
+        function script:Add-ImportCommit {
+            param(
+                [Parameter(Mandatory)][System.Text.StringBuilder]$Stream, [Parameter(Mandatory)][string]$Ref, [Parameter(Mandatory)][int]$Mark,
+                [int]$From = 0, [int]$Merge = 0, [hashtable]$Write = @{}, [hashtable]$Rename = @{}
+            )
+            $message = "commit $Mark"
+            [void]$Stream.Append("commit $Ref`nmark :$Mark`ncommitter Scratch <scratch@example.invalid> $(1700000000 + $Mark) +0000`ndata $($message.Length)`n$message`n")
+            if ($From -gt 0) { [void]$Stream.Append("from :$From`n") }
+            if ($Merge -gt 0) { [void]$Stream.Append("merge :$Merge`n") }
+            foreach ($path in $Write.Keys) {
+                $text = [string]$Write[$path]
+                [void]$Stream.Append("M 100644 inline $path`ndata $($text.Length)`n$text`n")
+            }
+            foreach ($old in $Rename.Keys) { [void]$Stream.Append("R $old $($Rename[$old])`n") }
+            [void]$Stream.Append("`n")
+        }
+        function script:Invoke-FastImport {
+            param([Parameter(Mandatory)][string]$Repository, [Parameter(Mandatory)][string]$Stream, [Parameter(Mandatory)][string]$MarksFile)
+            $start = [System.Diagnostics.ProcessStartInfo]::new()
+            $start.FileName = (Get-Command git -ErrorAction Stop).Source
+            $start.UseShellExecute = $false
+            $start.RedirectStandardInput = $true
+            $start.RedirectStandardOutput = $true
+            $start.RedirectStandardError = $true
+            foreach ($item in '-C', $Repository, 'fast-import', '--quiet', "--export-marks=$MarksFile") { [void]$start.ArgumentList.Add($item) }
+            $process = [System.Diagnostics.Process]::new()
+            $process.StartInfo = $start
+            [void]$process.Start()
+            $out = $process.StandardOutput.ReadToEndAsync()
+            $err = $process.StandardError.ReadToEndAsync()
+            $bytes = [System.Text.UTF8Encoding]::new($false).GetBytes($Stream)
+            $process.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
+            $process.StandardInput.Close()
+            if (-not $process.WaitForExit(60000)) { $process.Kill($true); throw 'git fast-import did not finish' }
+            if ($process.ExitCode -ne 0) { throw "git fast-import exited with $($process.ExitCode): $($err.Result) $($out.Result)" }
+        }
+    }
+
+    It 'reads a Markdown-only range, a rename, a missing commit, an empty range and the base side of real merge commits, a change made and reverted and a file added by a merge itself included' {
         $repo = Join-Path $TestDrive ('repo-' + [guid]::NewGuid().ToString('N'))
         [void](New-Item -ItemType Directory -Path $repo -Force)
         & git -C $repo init -q 2>&1 | Out-Null
-        function Add-Commit {
-            param([hashtable]$Write = @{}, [hashtable]$Rename = @{})
-            foreach ($name in $Write.Keys) {
-                $full = Join-Path $repo $name
-                [void](New-Item -ItemType Directory -Path (Split-Path -Parent $full) -Force)
-                [System.IO.File]::WriteAllText($full, [string]$Write[$name], $script:utf8NoBom)
-            }
-            foreach ($from in $Rename.Keys) { Move-Item -LiteralPath (Join-Path $repo $from) -Destination (Join-Path $repo $Rename[$from]) }
-            & git -C $repo add -A 2>&1 | Out-Null
-            & git -C $repo -c user.name=Scratch -c user.email=scratch@example.invalid -c commit.gpgsign=false commit -q -m fixture 2>&1 | Out-Null
-            ([string](& git -C $repo rev-parse HEAD)).Trim()
-        }
         $unicode = "docs/uber-$([char]0x00FC).md"
-        $base = Add-Commit -Write @{ 'src/tool.ps1' = '# code'; 'README.md' = 'readme' }
-        $docs = Add-Commit -Write @{ 'README.md' = 'changed'; 'docs/Guide.MD' = 'upper'; 'docs/my notes.md' = 'space'; $unicode = 'unicode' }
-        $renamed = Add-Commit -Rename @{ 'src/tool.ps1' = 'src/tool.md' }
-        $reader = New-FakeReader -Answer (New-Answer -Run @(New-CheckRun))
-        $scope = { param($Before, $Sha) & $script:scopeScript -EventName push -Before $Before -Sha $Sha -RepositoryRoot $repo -OutputFile '' -GitHubRepository acme/widgets -JobName test -Token token -CheckRunReader $reader.Block -PassThru 6>$null }
+        $stream = [System.Text.StringBuilder]::new()
+        Add-ImportCommit -Stream $stream -Ref refs/heads/master -Mark 1 -Write @{ 'src/tool.ps1' = '# code'; 'README.md' = 'readme' }
+        Add-ImportCommit -Stream $stream -Ref refs/heads/pr -Mark 2 -From 1 -Write @{ 'README.md' = 'pr one' }
+        Add-ImportCommit -Stream $stream -Ref refs/heads/pr -Mark 3 -From 2 -Write @{ 'README.md' = 'pr two'; 'docs/Guide.MD' = 'upper'; 'docs/my notes.md' = 'space'; $unicode = 'unicode' }
+        Add-ImportCommit -Stream $stream -Ref refs/heads/rename -Mark 4 -From 3 -Rename @{ 'src/tool.ps1' = 'src/tool.md' }
+        Add-ImportCommit -Stream $stream -Ref refs/heads/master -Mark 5 -From 1 -Write @{ 'README.md' = 'master docs' }
+        Add-ImportCommit -Stream $stream -Ref refs/heads/master -Mark 6 -From 5 -Write @{ 'src/tool.ps1' = '# code changed' }
+        Add-ImportCommit -Stream $stream -Ref refs/heads/master -Mark 7 -From 6 -Write @{ 'src/tool.ps1' = '# code' }
+        Add-ImportCommit -Stream $stream -Ref refs/heads/merge-docs -Mark 8 -From 5 -Merge 3
+        Add-ImportCommit -Stream $stream -Ref refs/heads/merge-reverted -Mark 9 -From 7 -Merge 3
+        Add-ImportCommit -Stream $stream -Ref refs/heads/side -Mark 10 -From 1 -Write @{ 'docs/side.md' = 'side' }
+        Add-ImportCommit -Stream $stream -Ref refs/heads/master-evil -Mark 11 -From 5 -Merge 10 -Write @{ 'src/evil.ps1' = '# added by the merge commit itself' }
+        Add-ImportCommit -Stream $stream -Ref refs/heads/merge-evil -Mark 12 -From 11 -Merge 3
+        $marks = Join-Path $TestDrive ('marks-' + [guid]::NewGuid().ToString('N') + '.txt')
+        Invoke-FastImport -Repository $repo -Stream $stream.ToString() -MarksFile $marks
+        $id = @{}
+        foreach ($line in [System.IO.File]::ReadAllLines($marks)) {
+            $pair = $line.Split(' ')
+            $id[[int]$pair[0].TrimStart(':')] = $pair[1]
+        }
 
-        $docsOnly = & $scope $base $docs
+        $reader = New-FakeReader -Answer (New-Answer -Run @(New-CheckRun))
+        $push = { param($Before, $Tip) & $script:scopeScript -EventName push -Before $Before -Sha $Tip -RepositoryRoot $repo -OutputFile '' -GitHubRepository acme/widgets -JobName test -Token token -CheckRunReader $reader.Block -PassThru 6>$null }
+        $update = { param($MergeCommit) & $script:scopeScript -EventName pull_request -Action synchronize -Before $id[2] -After $id[3] -Sha $MergeCommit -RepositoryRoot $repo -OutputFile '' -GitHubRepository acme/widgets -JobName test -Token token -CheckRunReader $reader.Block -PassThru 6>$null }
+
+        $docsOnly = & $push $id[1] $id[3]
         $docsOnly.DocsOnly | Should -BeTrue -Because $docsOnly.Reason
         $docsOnly.Files.Count | Should -Be 4
         foreach ($name in 'README.md', 'docs/Guide.MD', 'docs/my notes.md', $unicode) { @($docsOnly.Files) | Should -Contain $name }
 
-        $rename = & $scope $docs $renamed
+        $rename = & $push $id[3] $id[4]
         $rename.DocsOnly | Should -BeFalse -Because 'git would list only src/tool.md if renames were detected'
         $rename.Files.Count | Should -Be 2
         foreach ($name in 'src/tool.md', 'src/tool.ps1') { @($rename.Files) | Should -Contain $name }
 
-        (& $scope ('ab' * 20) $docs).Reason | Should -BeLike '*is not in this clone*'
-        (& $scope $docs $docs).Reason | Should -BeLike '*lists no changed file*'
+        (& $push ('ab' * 20) $id[3]).Reason | Should -BeLike '*is not in this clone*'
+        (& $push $id[3] $id[3]).Reason | Should -BeLike '*lists no changed file*'
+
+        # The base moved from c0 to d1 (Markdown only): the pull request update can still skip.
+        $quiet = & $update $id[8]
+        $quiet.DocsOnly | Should -BeTrue -Because $quiet.Reason
+        $quiet.Reason | Should -BeLike '*the base moved by Markdown only (1 file(s) between*'
+
+        # The base moved from c0 to d3, which changed src/tool.ps1 and changed it back: no net difference, and still a run.
+        @(& git -C $repo diff --name-only $id[1] $id[7]) | Should -Be @('README.md') -Because 'the net difference of the base is Markdown only, which is why the range is read as a log'
+        $reverted = & $update $id[9]
+        $reverted.DocsOnly | Should -BeFalse -Because 'the previous run may have tested the base between the change and its reversal'
+        $reverted.Reason | Should -BeLike '*the base gained 1 file(s) that are not Markdown between*(for example src/tool.ps1)*'
+
+        # The base moved from c0 to a merge commit that added src/evil.ps1 by itself. The commits it merges are Markdown only and
+        # a plain log lists no file for a merge commit, so only git log -c sees the code.
+        $plain = @(& git -C $repo log --format= --name-only --no-renames "$($id[1])..$($id[11])" | Where-Object { $_ })
+        $plain | Should -Contain 'docs/side.md'
+        $plain | Should -Not -Contain 'src/evil.ps1' -Because 'a plain log lists nothing for a merge commit, which is why the base log is asked with -c'
+        $evil = & $update $id[12]
+        $evil.DocsOnly | Should -BeFalse -Because 'the merge commit in the base added code that no commit it merges has'
+        $evil.Reason | Should -BeLike '*the base gained 1 file(s) that are not Markdown between*(for example src/evil.ps1)*'
     }
 }
 
@@ -557,5 +806,38 @@ Describe 'The workflows use the scope step' {
         }
         $upload = @(Get-WorkflowStep -Name 'pester.yml' | Where-Object { $_ -like '*actions/upload-artifact@*' })
         $upload[0] | Should -BeLike '*path: output/test-shards/*'
+    }
+}
+
+Describe 'The Markdown-only skip rests on no code reading a tracked Markdown file' {
+    It 'finds no code that names a tracked .md file or globs *.md, outside the fixtures of this file' {
+        # A Markdown-only change skips the suite, which is only sound while nothing the suite runs reads a Markdown file
+        # that is tracked. The names come from git when there is a repository (a mutation harness copies files only).
+        $listed = @(& git -C $script:repoRoot ls-files '*.md' 2>$null)
+        $names = if ($LASTEXITCODE -eq 0 -and $listed.Count -gt 0) { @($listed | ForEach-Object { [System.IO.Path]::GetFileName($_) }) } else { @('README.md', 'CHANGELOG.md', 'SCENARIOS.md', 'REVIEW-GUIDELINES.md') }
+        $alternatives = @($names | Sort-Object -Unique | ForEach-Object { [regex]::Escape($_) }) + '\*\.md'
+        $pattern = [regex]::new('(?<![\w.-])(?:' + ($alternatives -join '|') + ')(?![\w])', [System.Text.RegularExpressions.RegexOptions]'IgnoreCase, Multiline, Compiled')
+
+        $files = @(foreach ($directory in 'tests', 'tools', 'modules', 'scenarios', 'remediation') {
+                $full = Join-Path $script:repoRoot $directory
+                if (Test-Path -LiteralPath $full) { Get-ChildItem -LiteralPath $full -File -Recurse | Where-Object { $_.Extension -in '.ps1', '.psm1', '.psd1', '.js' } }
+            }
+            Get-ChildItem -LiteralPath $script:repoRoot -File | Where-Object { $_.Extension -in '.ps1', '.psm1', '.psd1', '.js' })
+        $mentions = [System.Collections.Generic.List[string]]::new()
+        foreach ($file in $files) {
+            $text = [System.IO.File]::ReadAllText($file.FullName)
+            foreach ($match in $pattern.Matches($text)) {
+                $start = $text.LastIndexOf("`n", $match.Index) + 1
+                $end = $text.IndexOf("`n", $match.Index)
+                if ($end -lt 0) { $end = $text.Length }
+                if ($text.Substring($start, $end - $start) -match '^\s*(#|//|\*)') { continue }
+                $mentions.Add([System.IO.Path]::GetRelativePath($script:repoRoot, $file.FullName).Replace('\', '/') + ':' + ($text.Substring(0, $match.Index).Split("`n").Count))
+            }
+        }
+
+        $files.Count | Should -BeGreaterThan 40 -Because 'the search has to have looked at the code'
+        @($mentions | Where-Object { $_ -like 'tests/CiChangeScope.Tests.ps1:*' }).Count | Should -BeGreaterThan 0 -Because 'it finds the fixtures of this very file, so finding nothing elsewhere means something'
+        $elsewhere = @($mentions | Where-Object { $_ -notlike 'tests/CiChangeScope.Tests.ps1:*' })
+        $elsewhere | Should -BeNullOrEmpty -Because "a Markdown-only change does not run the suite, so nothing may read a tracked Markdown file (or take every *.md): $($elsewhere -join ', ')"
     }
 }
