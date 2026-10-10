@@ -9626,6 +9626,51 @@ Describe 'Get-UnpricedLicenseClause -- the sentence naming licences with no list
         Get-UnpricedLicenseClause -Skus @('', $script:ucSkus[0]) -NothingPriced $true |
             Should -BeExactly " No list price is on file for $($script:ucNames[0]), so no saving is counted for it."
     }
+
+    # -Inline: the same words as a parenthetical, spliced after the figure it qualifies and ahead of
+    # that sentence's own full stop (010's hold card, whose money sentence has no sentence to spare).
+    It '-Inline, nothing priced: one licence and two licences' {
+        Get-UnpricedLicenseClause -Skus @($script:ucSkus[0]) -NothingPriced $true -Inline |
+            Should -BeExactly " (no list price is on file for $($script:ucNames[0]), so no saving is counted for it)"
+        Get-UnpricedLicenseClause -Skus @($script:ucSkus[0], $script:ucSkus[1]) -NothingPriced $true -Inline |
+            Should -BeExactly " (no list price is on file for $($script:ucNames[0]) and $($script:ucNames[1]), so no saving is counted for them)"
+    }
+
+    It '-Inline, something else priced: one licence, three licences and "and N more"' {
+        Get-UnpricedLicenseClause -Skus @($script:ucSkus[0]) -NothingPriced $false -Inline |
+            Should -BeExactly " (no list price is on file for $($script:ucNames[0]), so it is not counted in this figure)"
+        Get-UnpricedLicenseClause -Skus $script:ucSkus[0..2] -NothingPriced $false -Inline |
+            Should -BeExactly " (no list price is on file for $($script:ucNames[0]), $($script:ucNames[1]) and $($script:ucNames[2]), so they are not counted in this figure)"
+        Get-UnpricedLicenseClause -Skus $script:ucSkus -NothingPriced $true -Inline |
+            Should -BeExactly " (no list price is on file for $($script:ucNames[0]), $($script:ucNames[1]), $($script:ucNames[2]) and 2 more, so no saving is counted for them)"
+    }
+
+    It '-Inline of nothing is an empty string, not an empty pair of brackets' {
+        Get-UnpricedLicenseClause -Skus @() -NothingPriced $true -Inline | Should -BeExactly ''
+        Get-UnpricedLicenseClause -Skus $null -NothingPriced $false -Inline | Should -BeExactly ''
+        Get-UnpricedLicenseClause -Skus @('', '  ') -NothingPriced $true -Inline | Should -BeExactly ''
+    }
+
+    It '-Inline is the sentence form''s own words: the same text with a lower-case lead, brackets, and the full stop left to the caller' {
+        foreach ($count in 1..5) {
+            $skus = $script:ucSkus[0..($count - 1)]
+            foreach ($nothingPriced in @($true, $false)) {
+                $sentence = Get-UnpricedLicenseClause -Skus $skus -NothingPriced $nothingPriced
+                $inline = Get-UnpricedLicenseClause -Skus $skus -NothingPriced $nothingPriced -Inline
+                $core = $sentence.Trim()
+                $core | Should -BeLike 'No list price is on file for *.' -Because 'non-vacuity: the sentence form is the one under comparison'
+                $inline | Should -BeExactly (' (' + 'n' + $core.Substring(1, $core.Length - 2) + ')') -Because "$count licence(s), nothing priced = $nothingPriced"
+                $inline | Should -Not -Match '\.\)?$' -Because 'the caller closes the sentence'
+                $inline | Should -Match '^ \(' -Because 'a leading space, so it splices straight after a figure'
+            }
+        }
+    }
+
+    It '-Inline carries no amount, so the dashboards'' euro badge extractor has nothing to lift' {
+        $inline = Get-UnpricedLicenseClause -Skus $script:ucSkus[0..2] -NothingPriced $false -Inline
+        $inline | Should -Not -Match ([regex]::Escape([string][char]0x20AC))
+        $inline | Should -Not -Match '/(mo|yr)'
+    }
 }
 
 Describe 'Format-LicenseNameList -- the one list join behind the unpriced-licence clause and 010''s unknown-licence sentence' {
@@ -9766,7 +9811,7 @@ Describe 'Get-LoaUnpricedPaidSkus -- the held licences that are paid at an unkno
     }
 }
 
-Describe 'Test-ActivityReportRowAbsent -- an account the usage report has no row for is not a measured zero' {
+Describe 'Test-ActivityReportRowAbsent -- tells an account the usage report has no row for from one whose row reads zero' {
     BeforeAll {
         $script:arRow = [PSCustomObject]@{ 'User Principal Name' = 'a@contoso.com' }
         function script:New-ArCtx {
@@ -9775,7 +9820,7 @@ Describe 'Test-ActivityReportRowAbsent -- an account the usage report has no row
         }
     }
 
-    It 'a row and no marker is present: the counters are measured, a zero among them' {
+    It 'a row and no marker is present: the counters come from that row, a zero among them' {
         Test-ActivityReportRowAbsent -Ctx (New-ArCtx -Email $script:arRow -Missing @()) -Source Email | Should -BeFalse
         Test-ActivityReportRowAbsent -Ctx (New-ArCtx -Email $script:arRow -Missing $null) -Source Email | Should -BeFalse
         Test-ActivityReportRowAbsent -Ctx (New-ArCtx -Email $script:arRow -Missing @('MailboxUsage', 'TeamsActivity')) -Source Email | Should -BeFalse
@@ -9812,7 +9857,7 @@ Describe 'Test-ActivityReportRowAbsent -- an account the usage report has no row
         }
     }
 
-    It 'unknown never reads as a measured zero: a null context, and a context without the properties, are absent; none of them throws' {
+    It 'with nothing to read there is no row to find: a null context, and a context without the properties, are absent; none of them throws' {
         Test-ActivityReportRowAbsent -Ctx $null -Source Email | Should -BeTrue
         Test-ActivityReportRowAbsent -Ctx ([PSCustomObject]@{ Other = 1 }) -Source SharePoint | Should -BeTrue
         Test-ActivityReportRowAbsent -Ctx ([PSCustomObject]@{ Email = $script:arRow }) -Source Email | Should -BeFalse -Because 'a row, and no MissingDataSources property at all'

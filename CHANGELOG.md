@@ -19,7 +19,7 @@ Pester test count the change was gated on. The current release is summarised in
   and Visio Plan 1 cards say the report holds no row when it has none; positive counts keep their
   words. Known and not changed: the forward-only mailbox card still books its saving when the email
   activity report has no row for the mailbox (filed for an owner decision). Measured across 168,504
-  synthetic seats before release: 5,032 seats change wording, no figure moves. Gated on 9,417 tests
+  synthetic seats before release: 5,032 seats change wording, no figure moves. Gated on 9,469 tests
   across 65 files (0 failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the
   symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
 

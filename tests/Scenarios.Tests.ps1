@@ -18016,16 +18016,22 @@ Describe '220-VisioSeeded -- the SharePoint sentence words the three states of t
         $rec.Tier | Should -Be 2
     }
 
-    It 'an ABSENT row says the report holds no row, draws no suggestion from a count that does not exist, and ends on the money sentence: <Name>' -ForEach @(
+    It 'an ABSENT row says only that the report holds no row, draws no suggestion from a count, and ends on the money sentence: <Name>' -ForEach @(
         @{ Name = 'no row and the stage''s marker';             Row = $false; Missing = @('SharePointActivity') }
         @{ Name = 'no row and no marker (a bare fixture)';       Row = $false; Missing = @() }
         @{ Name = 'a row but the marker (one signal is enough)'; Row = $true;  Missing = @('SharePointActivity') }
     ) {
         $ctx = if ($Row) { New-Fc220Ctx -Viewed 0 -Row -Missing $Missing } else { New-Fc220Ctx -Viewed 0 -Missing $Missing }
         $rec = Get-Fc220Rec $ctx
-        $rec.Text | Should -BeExactly "$script:fcHead The SharePoint activity report holds no row for this account, so its file activity could not be measured. $(& $script:fcCover 'a') $script:fcTail"
+        $rec.Text | Should -BeExactly "$script:fcHead The SharePoint activity report holds no row for this account. $(& $script:fcCover 'a') $script:fcTail"
         $rec.Text | Should -Not -BeLike '*suggests the seeded web app may be sufficient*'
         $rec.Text | Should -Not -BeLike '*0 files*'
+        # The repo reads an absent row two ways (a user absent from a report that DID load is a
+        # measured zero; UserContext stamps the SharePointActivity marker for the same case), so the
+        # card states the fact and claims neither reading.
+        $rec.Text | Should -Not -BeLike '*could not be measured*' -Because 'that is the unmeasured reading'
+        $rec.Text | Should -Not -BeLike '*No SharePoint files were viewed*' -Because 'that is the measured-zero reading'
+        $rec.Text | Should -BeLike '*which a SharePoint-only count does not cover*' -Because 'with no count in the lead the OneDrive sentence cannot say "this" count'
         $rec.Text | Should -BeLike "*Annual savings: $script:fcEur$($script:fcAnnual.ToString('N2'))" -Because 'the money sentence stays LAST so the euro chip renders'
         $rec.Savings | Should -Be $script:fcAnnual
         $rec.Confidence | Should -Be 'Review'
@@ -24919,10 +24925,15 @@ Describe '135-ForwardingMailbox -- the low-email card words the three states of 
     ) {
         $ctx = if ($Row) { New-Mv135Ctx -Total 0 -Row -Missing $Missing } else { New-Mv135Ctx -Total 0 -Missing $Missing }
         $rec = Get-Mv135Rec $ctx
-        $rec.Text | Should -BeExactly "$script:mvLead, and the email activity report holds no row for the mailbox, so its mail volume could not be measured. $script:mvAction"
+        $rec.Text | Should -BeExactly "$script:mvLead, and the email activity report holds no row for the mailbox. $script:mvAction"
         $rec.Text | Should -Not -BeLike '*low exchange activity*'
         $rec.Text | Should -Not -BeLike '*0 emails*'
-        $rec.Text | Should -Not -BeLike '*no email was sent or received*' -Because 'that is a measured-zero claim and nothing was measured'
+        # The repo reads an absent row two ways (a user absent from a report that DID load is a
+        # measured zero; UserContext stamps the EmailActivity marker for the same case), so the card
+        # states the fact and claims neither reading.
+        $rec.Text | Should -Not -BeLike '*no email was sent or received*' -Because 'that is the measured-zero reading'
+        $rec.Text | Should -Not -BeLike '*could not be measured*' -Because 'that is the unmeasured reading'
+        $rec.Text | Should -Not -BeLike '*mail volume*' -Because 'the card draws no conclusion about the volume'
         # the wording is the only thing the state decides: the figure, tier and confidence are the measured-zero card's
         $rec.Savings | Should -Be 200
         $rec.Confidence | Should -Be 'Medium'
@@ -24935,7 +24946,7 @@ Describe '135-ForwardingMailbox -- the low-email card words the three states of 
         $zero = Get-Mv135Rec (New-Mv135Ctx -Total 0 -Row -Internal)
         $zero.Text | Should -BeExactly "$lead, and no email was sent or received in the report period. $internal"
         $none = Get-Mv135Rec (New-Mv135Ctx -Total 0 -Internal)
-        $none.Text | Should -BeExactly "$lead, and the email activity report holds no row for the mailbox, so its mail volume could not be measured. $internal"
+        $none.Text | Should -BeExactly "$lead, and the email activity report holds no row for the mailbox. $internal"
         foreach ($rec in @($zero, $none)) { $rec.Savings | Should -Be 0; $rec.Confidence | Should -Be 'Review'; $rec.Tier | Should -Be 2 }
     }
 
@@ -82868,30 +82879,42 @@ Describe 'A name is a label -- 010, 125 and 070 read a licence with no list pric
                 $recs.Count | Should -Be 1 -Because "$Card on $($Skus -join '+')"
                 return $recs[0]
             }
+            # The disclosure as each card words it. INACTIVE_HOLD has no sentence to spare (its money
+            # sentence is already the seventh rendered bullet of the card), so it carries the words as a
+            # parenthetical INSIDE that sentence; the other two cards add a sentence of their own. The
+            # case differs (lower in the parenthetical, capital as a sentence), so the comparisons that
+            # use this are case-sensitive.
+            function script:Get-Nu010Disclosure {
+                param([bool]$Folded, [string]$List, [string]$Tail)
+                if ($Folded) { return "(no list price is on file for $List, $Tail)." }
+                return "No list price is on file for $List, $Tail."
+            }
             $script:nuMdoAnnual = [math]::Round((Get-SkuMonthlyPrice 'ATP_ENTERPRISE') * 12, 2)
         }
 
         It 'an unpriced-ONLY seat: <Card> names the licence, says "no saving is counted for it" and books what it booked' -ForEach @(
-            @{ Card = 'hold';     Tier = 1; Confidence = 'Review' }
-            @{ Card = 'review';   Tier = 1; Confidence = 'Review' }
-            @{ Card = 'defender'; Tier = 2; Confidence = 'High' }
+            @{ Card = 'hold';     Tier = 1; Confidence = 'Review'; Folded = $true }
+            @{ Card = 'review';   Tier = 1; Confidence = 'Review'; Folded = $false }
+            @{ Card = 'defender'; Tier = 2; Confidence = 'High';   Folded = $false }
         ) {
             $rec = Get-Nu010Card -Card $Card -Skus @($script:nuDyn)
-            $rec.Text | Should -BeLike "*No list price is on file for $($script:nuDynName), so no saving is counted for it.*"
+            $rec.Text | Should -BeLikeExactly "*$(Get-Nu010Disclosure -Folded $Folded -List $script:nuDynName -Tail 'so no saving is counted for it')*"
             $rec.Text | Should -Not -BeLike '*not counted in this figure*'
+            # exactly one form per card: the hold card has no sentence of its own for it, the others no parenthetical
+            if ($Folded) { $rec.Text | Should -Not -BeLikeExactly '*No list price is on file*' } else { $rec.Text | Should -Not -BeLikeExactly '*(no list price is on file*' }
             $rec.Savings | Should -Be 0
             $rec.Tier | Should -Be $Tier
             $rec.Confidence | Should -Be $Confidence
             (Get-T1Stamp $rec) | Should -Be '<none>' -Because 'a card that books nothing claims nothing'
         }
 
-        It 'a priced suite beside the unpriced licence: <Card> uses the MIXED clause and still books the whole figure' -ForEach @(
-            @{ Card = 'hold';     Tier = 1; Confidence = 'High';   Stamped = $true }
-            @{ Card = 'review';   Tier = 1; Confidence = 'Review'; Stamped = $true }
-            @{ Card = 'defender'; Tier = 2; Confidence = 'High';   Stamped = $false }
+        It 'a priced suite beside the unpriced licence: <Card> uses the MIXED wording and still books the whole figure' -ForEach @(
+            @{ Card = 'hold';     Tier = 1; Confidence = 'High';   Stamped = $true;  Folded = $true }
+            @{ Card = 'review';   Tier = 1; Confidence = 'Review'; Stamped = $true;  Folded = $false }
+            @{ Card = 'defender'; Tier = 2; Confidence = 'High';   Stamped = $false; Folded = $false }
         ) {
             $rec = Get-Nu010Card -Card $Card -Skus @('SPE_E3', $script:nuDyn)
-            $rec.Text | Should -BeLike "*No list price is on file for $($script:nuDynName), so it is not counted in this figure.*"
+            $rec.Text | Should -BeLikeExactly "*$(Get-Nu010Disclosure -Folded $Folded -List $script:nuDynName -Tail 'so it is not counted in this figure')*"
             $rec.Text | Should -Not -BeLike '*no saving is counted*'
             $expected = if ($Card -eq 'defender') { [math]::Max([decimal]0, $script:nuE3Annual - $script:nuMdoAnnual) } else { $script:nuE3Annual }
             $rec.Savings | Should -Be $expected
@@ -82916,10 +82939,10 @@ Describe 'A name is a label -- 010, 125 and 070 read a licence with no list pric
             }
         }
 
-        It 'the clause follows the card''s own sentence and sits ahead of every note and callout: <Card>' -ForEach @(
-            @{ Card = 'hold';     Tier = 1; Confidence = 'High';   Lead = 'Annual savings if conversion proceeds:'; Notes = @('IMPORTANT:') }
-            @{ Card = 'review';   Tier = 1; Confidence = 'Review'; Lead = 'to avoid data loss.';                    Notes = @('Note: MDO policy scope was not evaluated', 'IMPORTANT:') }
-            @{ Card = 'defender'; Tier = 2; Confidence = 'High';   Lead = 'Consider replacing with a standalone';   Notes = @('Note: This mailbox', 'IMPORTANT:') }
+        It 'the disclosure follows the card''s own sentence and sits ahead of every note and callout: <Card>' -ForEach @(
+            @{ Card = 'hold';     Tier = 1; Confidence = 'High';   Lead = 'Annual savings if conversion proceeds:'; Needle = '(no list price is on file'; Notes = @('IMPORTANT:') }
+            @{ Card = 'review';   Tier = 1; Confidence = 'Review'; Lead = 'to avoid data loss.';                    Needle = 'No list price is on file';  Notes = @('Note: MDO policy scope was not evaluated', 'IMPORTANT:') }
+            @{ Card = 'defender'; Tier = 2; Confidence = 'High';   Lead = 'Consider replacing with a standalone';   Needle = 'No list price is on file';  Notes = @('Note: This mailbox', 'IMPORTANT:') }
         ) {
             $rec = Get-Nu010Card -Card $Card -Skus @('SPE_E3', $script:nuDyn) -Data -MdoUnchecked:($Card -eq 'review')
             $expected = if ($Card -eq 'defender') { [math]::Max([decimal]0, $script:nuE3Annual - $script:nuMdoAnnual) } else { $script:nuE3Annual }
@@ -82927,26 +82950,53 @@ Describe 'A name is a label -- 010, 125 and 070 read a licence with no list pric
             $rec.Tier | Should -Be $Tier
             $rec.Confidence | Should -Be $Confidence
             $text = $rec.Text
-            $clauseAt = $text.IndexOf('No list price is on file')
-            $clauseAt | Should -BeGreaterThan 0 -Because 'non-vacuity: the clause is present'
-            $text.IndexOf($Lead) | Should -BeGreaterThan -1 -Because "non-vacuity: '$Lead' is present"
-            $text.IndexOf($Lead) | Should -BeLessThan $clauseAt -Because 'the clause follows the card''s own sentence'
+            $clauseAt = $text.IndexOf($Needle, [StringComparison]::Ordinal)
+            $clauseAt | Should -BeGreaterThan 0 -Because 'non-vacuity: the disclosure is present'
+            $text.IndexOf($Lead, [StringComparison]::Ordinal) | Should -BeGreaterThan -1 -Because "non-vacuity: '$Lead' is present"
+            $text.IndexOf($Lead, [StringComparison]::Ordinal) | Should -BeLessThan $clauseAt -Because 'the disclosure follows the card''s own sentence'
             foreach ($note in $Notes) {
-                $noteAt = $text.IndexOf($note)
+                $noteAt = $text.IndexOf($note, [StringComparison]::Ordinal)
                 $noteAt | Should -BeGreaterThan -1 -Because "non-vacuity: '$note' is present"
-                $noteAt | Should -BeGreaterThan $clauseAt -Because "'$note' stays after the clause"
+                $noteAt | Should -BeGreaterThan $clauseAt -Because "'$note' stays after the disclosure"
             }
         }
 
-        It 'LOAD GATE: with no price list read, no licence reads free on <Card> -- a 0.00-row licence takes the clause' -ForEach @(
-            @{ Card = 'hold';     Tier = 1; Confidence = 'Review' }
-            @{ Card = 'review';   Tier = 1; Confidence = 'Review' }
-            @{ Card = 'defender'; Tier = 2; Confidence = 'High' }
+        It 'INACTIVE_HOLD carries the disclosure INSIDE its money sentence: one sentence that still ends in a full stop, the callout after it, and no sentence added' {
+            $eur = [char]0x20AC
+            $rec = Get-Nu010Card -Card hold -Skus @('SPE_E3', $script:nuDyn) -Data
+            $alone = Get-Nu010Card -Card hold -Skus @('SPE_E3') -Data
+            $sentences = @(& $script:atxSentences $rec.Text)
+            $money = @($sentences | Where-Object { $_ -cmatch '^Annual savings if conversion proceeds:' })
+            $money.Count | Should -Be 1 -Because 'the money line is one sentence'
+            $money[0] | Should -BeExactly "Annual savings if conversion proceeds: $eur$($script:nuE3Annual.ToString('N2')) (no list price is on file for $($script:nuDynName), so it is not counted in this figure)."
+            @($sentences | Where-Object { $_ -cmatch '^IMPORTANT:' }).Count | Should -BeGreaterOrEqual 1 -Because 'the full stop is what keeps the callout out of the money line'
+            @($sentences | Where-Object { $_ -match 'list price' }).Count | Should -Be 1 -Because 'no sentence of its own carries the disclosure'
+            $sentences.Count | Should -Be @(& $script:atxSentences $alone.Text).Count -Because 'the disclosure adds no sentence to the card'
+            # the conditional label never chips, with or without the parenthetical
+            & $script:atxChip (& $script:atxRendered $rec.Text) | Should -BeNullOrEmpty
+        }
+
+        It 'INACTIVE_HOLD adds no sentence on the branches that have no hold-capable licence either: <Name>' -ForEach @(
+            @{ Name = 'a generic base (Exchange Online Plan 1)'; Base = 'EXCHANGESTANDARD' }
+            @{ Name = 'an F-series base';                         Base = 'SPE_F1' }
+        ) {
+            $rec = Get-Nu010Card -Card hold -Skus @($Base, $script:nuDyn) -Data
+            $alone = Get-Nu010Card -Card hold -Skus @($Base) -Data
+            $rec.Text | Should -BeLikeExactly "*(no list price is on file for $($script:nuDynName), so it is not counted in this figure).*"
+            $rec.Text | Should -Not -BeLikeExactly '*No list price is on file*'
+            @(& $script:atxSentences $rec.Text).Count | Should -Be @(& $script:atxSentences $alone.Text).Count -Because 'the disclosure adds no sentence to the card'
+            $rec.Text | Should -BeLike '*Annual savings once a reclaim path is established: *' -Because 'non-vacuity: this is the non-qualifying money line'
+        }
+
+        It 'LOAD GATE: with no price list read, no licence reads free on <Card> -- a 0.00-row licence takes the disclosure' -ForEach @(
+            @{ Card = 'hold';     Tier = 1; Confidence = 'Review'; Folded = $true }
+            @{ Card = 'review';   Tier = 1; Confidence = 'Review'; Folded = $false }
+            @{ Card = 'defender'; Tier = 2; Confidence = 'High';   Folded = $false }
         ) {
             $tenant = New-Nu010Tenant -ExoUnverified:($Card -eq 'review')
             $tenant.SkuData = (New-NuUnreadPriceListTenant).SkuData
             $rec = Get-Nu010Card -Card $Card -Skus @($script:nuZero) -Tenant $tenant
-            $rec.Text | Should -BeLike "*No list price is on file for $(Resolve-SkuFriendlyName $script:nuZero), so no saving is counted for it.*"
+            $rec.Text | Should -BeLikeExactly "*$(Get-Nu010Disclosure -Folded $Folded -List (Resolve-SkuFriendlyName $script:nuZero) -Tail 'so no saving is counted for it')*"
             $rec.Savings | Should -Be 0
             $rec.Tier | Should -Be $Tier
             $rec.Confidence | Should -Be $Confidence

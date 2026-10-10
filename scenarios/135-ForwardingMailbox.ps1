@@ -335,14 +335,18 @@
             # 0 both when the account's row of the email activity report reads 0 and when the report
             # has no row for the account at all (UserContext writes "if ($em) { .. } else { 0 }"), so a
             # zero was printed as a count where nothing may have been counted. Named from the data:
-            # a positive total keeps the old words; a measured zero says nothing was sent or received
-            # in the report period; an absent row says the report holds no row, so no volume was
-            # measured. The total is sent + received and reads are not in it, so the zero sentence
-            # says "sent or received". Text only: the figure, tier and confidence above do not read this.
+            # a positive total keeps the old words; a zero from the account's own row says nothing was sent
+            # or received in the report period; an absent row says only that the report holds no row.
+            # The absent-row sentence states the fact and draws no conclusion from it, because the repo
+            # reads that case two ways (a user absent from a report that DID load is a measured zero, and
+            # UserContext stamps the EmailActivity marker for the same case), so the card claims neither
+            # "nothing was sent" nor "it could not be measured". The total is sent + received and reads are
+            # not in it, so the zero sentence says "sent or received". Text only: the figure, tier and
+            # confidence above do not read this.
             $mailVolume135 = if ($ctx.EmailTotal -gt 0) {
                 " with low exchange activity ($(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails'))"
             } elseif (Test-ActivityReportRowAbsent -Ctx $ctx -Source Email) {
-                ', and the email activity report holds no row for the mailbox, so its mail volume could not be measured'
+                ', and the email activity report holds no row for the mailbox'
             } else {
                 ', and no email was sent or received in the report period'
             }

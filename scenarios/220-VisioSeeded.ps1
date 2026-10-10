@@ -89,15 +89,18 @@
         # right words for only the first: the file count is 0 both when the account's row of the
         # SharePoint activity report reads 0 and when the report has no row for the account at all
         # (UserContext starts the counters at 0 and fills them only "if ($sp)"). A positive count
-        # keeps the old words; a measured zero says nothing was viewed or edited; an absent row says
-        # the report holds no row, so the count the suggestion rests on does not exist. Text only: the
-        # figure, tier and confidence are set below and do not read this. The money sentence stays
-        # LAST (its chip).
+        # keeps the old words; a zero from the account's own row says nothing was viewed or edited; an
+        # absent row says only that the report holds no row, and draws no conclusion from it (the repo
+        # reads that case two ways -- a user absent from a report that DID load is a measured zero, and
+        # UserContext stamps the SharePointActivity marker for the same case -- so the card claims
+        # neither). With no count in the lead, the OneDrive sentence says "a SharePoint-only count"
+        # rather than "this" one. Text only: the figure, tier and confidence are set below and do not
+        # read this. The money sentence stays LAST (its chip).
         $spRowAbsent220 = ($ctx.SPViewed -le 0) -and (Test-ActivityReportRowAbsent -Ctx $ctx -Source SharePoint)
         $spLead220 = if ($ctx.SPViewed -gt 0) {
             "Low SharePoint activity ($(Get-LoaCountPhrase -Count $ctx.SPViewed -Singular 'file') in the last $rpDays days) suggests the seeded web app may be sufficient."
         } elseif ($spRowAbsent220) {
-            'The SharePoint activity report holds no row for this account, so its file activity could not be measured.'
+            'The SharePoint activity report holds no row for this account.'
         } else {
             "No SharePoint files were viewed or edited in the last $rpDays days, which suggests the seeded web app may be sufficient."
         }

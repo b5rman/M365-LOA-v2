@@ -4064,25 +4064,37 @@ function Get-UnpricedLicenseClause {
         carries a LEADING SPACE so a caller
         splices it straight after a full stop, and it holds no amount, so the dashboards' euro
         badge extractor never lifts it.
+
+        -Inline gives the same words as a parenthetical, for a card with no sentence to spare:
+        " (no list price is on file for <names>, so it is not counted in this figure)". It has a
+        leading space and no closing period, so a caller splices it straight after the figure it
+        qualifies and ahead of that sentence's own full stop. 010's hold card (INACTIVE_HOLD) is
+        that caller: its money sentence is the seventh rendered bullet of the card, so a sentence of
+        its own would be an eighth. Like the sentence it holds no amount, so the dashboards' euro
+        badge extractor never lifts it.
     .PARAMETER Skus
         The held part numbers with no price; blank entries are skipped.
     .PARAMETER NothingPriced
         $true when no licence on the account has a price (the account's cost is 0).
+    .PARAMETER Inline
+        Return the parenthetical form (no capital, no closing period) instead of the sentence.
     #>
     param(
         [AllowNull()] [string[]]$Skus,
-        [bool]$NothingPriced
+        [bool]$NothingPriced,
+        [switch]$Inline
     )
     $held = @($Skus | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
     if ($held.Count -eq 0) { return '' }
     $list = Format-LicenseNameList -Skus $held
     $plural = ($held.Count -gt 1)
     if ($NothingPriced) {
-        $tail = if ($plural) { 'so no saving is counted for them.' } else { 'so no saving is counted for it.' }
+        $tail = if ($plural) { 'so no saving is counted for them' } else { 'so no saving is counted for it' }
     } else {
-        $tail = if ($plural) { 'so they are not counted in this figure.' } else { 'so it is not counted in this figure.' }
+        $tail = if ($plural) { 'so they are not counted in this figure' } else { 'so it is not counted in this figure' }
     }
-    return " No list price is on file for $list, $tail"
+    if ($Inline) { return " (no list price is on file for $list, $tail)" }
+    return " No list price is on file for $list, $tail."
 }
 
 function Test-SkuIsNoTeams {
@@ -5355,21 +5367,26 @@ function Test-ActivityReportRowAbsent {
     .DESCRIPTION
         UserContext reads each per-user usage report into one row and writes every counter from it
         with "if ($row) { .. } else { 0 }", so an account the report has no row for carries
-        counters of 0 that look measured. Get-Intensity puts a total of 0 in 'Low', and a card that
-        prints "(0 emails)" or "Low SharePoint activity (0 files)" reads as a count where nothing was
-        counted. The same stage stamps '<Source>Activity' into MissingDataSources on exactly that
-        condition (EmailActivity, TeamsActivity, OneDriveActivity, SharePointActivity).
+        counters of 0 that the counters alone cannot tell from a row that reads 0. Get-Intensity
+        puts a total of 0 in 'Low', and a card that prints "(0 emails)" or "Low SharePoint
+        activity (0 files)" presents that zero as a count. The same stage stamps
+        '<Source>Activity' into MissingDataSources on exactly that condition (EmailActivity,
+        TeamsActivity, OneDriveActivity, SharePointActivity).
 
         This is the ONE reading of that difference, so a card can word the three states it meets
-        -- a positive count, a MEASURED zero (the account has a row and it reads 0) and an absent
-        row -- instead of printing the first form for the other two. It says nothing about
-        whether the report was downloaded at all: that is the tenant-level 'ActivityData' token,
-        which the scenarios that call this declare in DependsOn.
+        -- a positive count, a zero from a row (the account has a row and it reads 0) and an absent
+        row -- instead of printing the first form for the other two. It reports whether the row
+        exists and nothing about what its absence means: the repo reads that case two ways (a
+        user absent from a report that DID load is a measured zero; UserContext stamps the
+        marker above), so a card that calls this states the fact -- the report holds no row --
+        and claims neither reading. It also says nothing about whether the report was downloaded
+        at all: that is the tenant-level 'ActivityData' token, which the scenarios that call this
+        declare in DependsOn.
 
         BOTH signals are read, the row and the marker, because a hand-built fixture may set one
         and not the other (Get-MailboxFlowRecencyNote reads both for the same question): a row
-        that is $null, or a marker that is present, is an absent row. Unknown never reads as a
-        measured zero, so a $null context is an absent row.
+        that is $null, or a marker that is present, is an absent row. With nothing to read there
+        is no row to find, so a $null context is an absent row.
     .PARAMETER Ctx
         The [UserContext] (untyped -- Helpers.psm1 carries no using-module for Classes.psm1);
         only the row property and MissingDataSources are read, each property-guarded, so a

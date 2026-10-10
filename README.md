@@ -527,7 +527,7 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
   it has none; positive counts keep their words. Known and not changed: the forward-only mailbox
   card still books its saving when the email activity report has no row for the mailbox (filed for
   an owner decision). Measured across 168,504 synthetic seats: 5,032 change wording, no figure
-  moves. Gated on 9,417 tests across 65 files (0 failed, 2 skipped).
+  moves. Gated on 9,469 tests across 65 files (0 failed, 2 skipped).
 
 - On a licensed guest with a Power BI activity log, the Power BI Pro reclaim (the checks that put a
   standalone Power BI Pro forward because its holder only views content, or shows no activity) was
