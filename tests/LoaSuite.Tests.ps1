@@ -1,0 +1,1299 @@
+# LoaSuite.Tests.ps1 -- the sharded suite runner: tools/Invoke-LoaSuite.ps1, its module tools/LoaSuite.psm1
+# and its worker tools/LoaSuite.Worker.ps1.
+#
+# Why the runner judges the results itself: Pester 5.7.1 reports FailedCount = 0 for a test file that does
+# not parse and for a Describe that throws while it is being discovered, and it calls a Describe that
+# throws AFTER its tests were registered a Passed container with the failure only in its error record.
+# A green count proves nothing, so the runner fails on anything that is not a clean pass.
+#
+# This file runs inside the suite it speeds up, so it is built to be quick. Two layers:
+#   1. in-process, on the module, with hand-built objects shaped like the ones Pester 5.7.1 produced:
+#      planning, timings, the result files, judging each kind of failure (one anomaly per case, so a check
+#      that is removed or loosened leaves its own case red), waiting for processes (stand-in process
+#      objects, so no real limit has to pass), the shard side (what the worker writes) and the report;
+#   2. the runner as a process: seven runs are started TOGETHER in one BeforeAll and each It reads one of
+#      them. One run starts real Pester shards over throwaway test files (the only place that happens;
+#      the real suite is never run from here), four go around a stand-in worker that writes the result
+#      it is told to write, or none, and two never get as far as a shard.
+# Every fixture is synthetic; nothing identifies a customer.
+
+BeforeAll {
+    $script:repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+    $script:testsDir = $PSScriptRoot
+    $script:toolsDir = Join-Path $script:repoRoot 'tools'
+    $script:runner = Join-Path $script:toolsDir 'Invoke-LoaSuite.ps1'
+    $script:shippedTimings = Join-Path $script:toolsDir 'LoaSuite.Timings.psd1'
+    $script:pwshPath = [System.Environment]::ProcessPath
+    $script:utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+    Import-Module (Join-Path $script:toolsDir 'LoaSuite.psm1') -Force -DisableNameChecking
+
+    # -- builders for the planning and judging layers --
+    function script:New-PlanFile {
+        # Files in the order Get-SuiteTestFile would hand them over: the position is the Order.
+        param([Parameter(Mandatory)][string[]]$Name, [int[]]$Bytes)
+        for ($index = 0; $index -lt $Name.Count; $index++) {
+            $size = if ($Bytes) { $Bytes[$index] } else { 100 }
+            [pscustomobject]@{ Key = $Name[$index]; FullPath = "C:\suite\tests\$($Name[$index])"; Bytes = $size; Order = $index }
+        }
+    }
+    function script:New-PlanTiming {
+        param([hashtable]$Seconds = @{}, [double]$PerKilobyte = 0.032, [double]$Minimum = 1.0)
+        $table = [hashtable]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($key in $Seconds.Keys) { $table[$key] = [double]$Seconds[$key] }
+        [pscustomobject]@{ Seconds = $table; SecondsPerKilobyte = $PerKilobyte; MinimumSeconds = $Minimum; Problem = '' }
+    }
+    function script:Get-ShardMembers {
+        param([Parameter(Mandatory)]$Plan)
+        (@($Plan | ForEach-Object { (@($_.Files | ForEach-Object { $_.Key })) -join ',' })) -join '|'
+    }
+    function script:New-ContainerEntry {
+        param([string]$Path = 'C:\suite\tests\a.Tests.ps1', [string]$Result = 'Passed', [int]$ErrorCount = 0, [string]$Error = '', [double]$Seconds = 1.5)
+        [pscustomobject]@{ Path = $Path; Result = $Result; Seconds = $Seconds; ErrorCount = $ErrorCount; Error = $Error }
+    }
+    function script:New-ParsedResult {
+        # What Read-ShardResult returns. Everything defaults to a clean pass.
+        param(
+            [string]$Verdict = 'Passed', [int]$Passed = 2, [int]$Failed = 0, [int]$Skipped = 0, [int]$NotRun = 0, [int]$Inconclusive = 0,
+            [object[]]$Containers = $null, [string[]]$Failures = @()
+        )
+        if ($null -eq $Containers) { $Containers = @(New-ContainerEntry) }
+        [pscustomobject]@{
+            Result = $Verdict; Passed = $Passed; Failed = $Failed; Skipped = $Skipped; NotRun = $NotRun
+            Total = $Passed + $Failed + $Skipped + $NotRun + $Inconclusive; Inconclusive = $Inconclusive
+            Failures = $Failures; Containers = @($Containers)
+        }
+    }
+    function script:New-ShardRun {
+        param(
+            [int]$Shard = 1, [object]$Result = $null, [switch]$NoResult, [object]$ExitCode = 0, [bool]$TimedOut = $false,
+            [string]$Problem = 'wrote no result file'
+        )
+        $parsed = if ($NoResult) { $null } elseif ($null -ne $Result) { $Result } else { New-ParsedResult }
+        [pscustomobject]@{
+            Shard = $Shard; TimedOut = $TimedOut; ExitCode = $ExitCode; Result = $parsed
+            Problem = $(if ($NoResult) { $Problem } else { '' }); ResultPath = "C:\suite\out\shard-$Shard.json"
+        }
+    }
+    function script:Get-CheckList {
+        param($Failure)
+        (@($Failure | ForEach-Object { $_.Check })) -join ','
+    }
+    function script:Get-ShardChecks {
+        param($Shard, [int]$Limit = 60)
+        $found = @(Get-ShardFailure -Shard $Shard -TestRoot 'C:\suite\tests' -TimeoutSeconds $Limit)
+        , $found
+    }
+
+    # -- fakes of what Pester hands the worker: the members the worker reads, in the shapes Pester 5.7.1 gave them --
+    function script:New-FakeErrorRecord {
+        param([Parameter(Mandatory)][string]$Message)
+        [System.Management.Automation.ErrorRecord]::new([System.Exception]::new($Message), 'LoaSuiteFixture', [System.Management.Automation.ErrorCategory]::NotSpecified, $null)
+    }
+    function script:New-FakeContainer {
+        param(
+            [string]$Path = 'C:\suite\tests\a.Tests.ps1', [string]$Result = 'Passed', [object[]]$ErrorRecord = @(), [double]$DurationSeconds = 1.5,
+            [int]$Passed = 2, [int]$Failed = 0, [int]$Skipped = 0
+        )
+        [pscustomobject]@{
+            Item = [System.IO.FileInfo]::new($Path); Name = [System.IO.Path]::GetFileName($Path); Result = $Result; ErrorRecord = $ErrorRecord
+            Duration = [System.TimeSpan]::FromSeconds($DurationSeconds); PassedCount = $Passed; FailedCount = $Failed; SkippedCount = $Skipped
+        }
+    }
+    function script:New-FakeRun {
+        param(
+            [string]$Result = 'Passed', [int]$Passed = 0, [int]$Failed = 0, [int]$Skipped = 0, [int]$NotRun = 0, [int]$Inconclusive = 0, [int]$FailedBlocksCount = 0,
+            [int]$FailedContainersCount = 0, [double]$DurationSeconds = 3.5, [object[]]$Container = @(),
+            [object[]]$FailedTest = @(), [object[]]$FailedBlock = @(), [object[]]$FailedContainer = @()
+        )
+        [pscustomobject]@{
+            Result = $Result; PassedCount = $Passed; FailedCount = $Failed; SkippedCount = $Skipped; NotRunCount = $NotRun; InconclusiveCount = $Inconclusive
+            TotalCount = $Passed + $Failed + $Skipped + $NotRun + $Inconclusive; FailedBlocksCount = $FailedBlocksCount; FailedContainersCount = $FailedContainersCount
+            Duration = [System.TimeSpan]::FromSeconds($DurationSeconds); Containers = $Container
+            Failed = $FailedTest; FailedBlocks = $FailedBlock; FailedContainers = $FailedContainer
+        }
+    }
+    function script:New-FakeFailure {
+        # A failed test or block is named by its ExpandedPath, a failed container by its Name.
+        param([Parameter(Mandatory)][string]$Path, [string]$Message = '', [switch]$Container)
+        $records = if ($Message) { @(New-FakeErrorRecord -Message $Message) } else { @() }
+        if ($Container) { return [pscustomobject]@{ Name = $Path; ErrorRecord = $records } }
+        [pscustomobject]@{ ExpandedPath = $Path; ErrorRecord = $records }
+    }
+    function script:New-FakePinModule {
+        # A module at an exact version in a folder of its own, for a PSModulePath that finds it. -Decoy names commands
+        # it also exports that throw: a module that is loaded when it should not have been announces itself.
+        param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Version, [string[]]$Decoy = @())
+        $folder = Join-Path (Join-Path $Root $Name) $Version
+        [void](New-Item -ItemType Directory -Path $folder -Force)
+        $body = "function Get-$Name { 'pinned-$Version' }`r`n"
+        foreach ($command in $Decoy) { $body += "function $command { throw 'the decoy module $Name $Version was loaded' }`r`n" }
+        $export = (@("Get-$Name") + $Decoy | ForEach-Object { "'$_'" }) -join ', '
+        [System.IO.File]::WriteAllText((Join-Path $folder "$Name.psm1"), $body, $script:utf8NoBom)
+        [System.IO.File]::WriteAllText((Join-Path $folder "$Name.psd1"), "@{ RootModule = '$Name.psm1'; ModuleVersion = '$Version'; GUID = '$([guid]::NewGuid())'; FunctionsToExport = @($export) }`r`n", $script:utf8NoBom)
+    }
+}
+
+Describe 'LoaSuite planning' {
+    It 'puts the longest file first and each file on the shard with the least time so far' {
+        $files = New-PlanFile -Name 'a.Tests.ps1', 'b.Tests.ps1', 'c.Tests.ps1', 'd.Tests.ps1', 'e.Tests.ps1', 'f.Tests.ps1'
+        $timing = New-PlanTiming -Seconds @{ 'a.Tests.ps1' = 10; 'b.Tests.ps1' = 9; 'c.Tests.ps1' = 8; 'd.Tests.ps1' = 7; 'e.Tests.ps1' = 6; 'f.Tests.ps1' = 5 }
+        $plan = @(Get-SuitePlan -File $files -Timing $timing -ShardCount 3)
+
+        Get-ShardMembers $plan | Should -Be 'a.Tests.ps1,f.Tests.ps1|b.Tests.ps1,e.Tests.ps1|c.Tests.ps1,d.Tests.ps1'
+        (@($plan | ForEach-Object { $_.EstimatedSeconds }) -join ',') | Should -Be '15,15,15'
+        (@($plan | ForEach-Object { $_.Shard }) -join ',') | Should -Be '1,2,3'
+    }
+
+    It 'gives the same split on every call' {
+        $files = New-PlanFile -Name 'a.Tests.ps1', 'b.Tests.ps1', 'c.Tests.ps1', 'd.Tests.ps1', 'e.Tests.ps1'
+        $timing = New-PlanTiming -Seconds @{ 'a.Tests.ps1' = 4; 'b.Tests.ps1' = 4; 'c.Tests.ps1' = 3; 'd.Tests.ps1' = 3; 'e.Tests.ps1' = 1 }
+        $first = Get-ShardMembers (Get-SuitePlan -File $files -Timing $timing -ShardCount 2)
+        $second = Get-ShardMembers (Get-SuitePlan -File $files -Timing $timing -ShardCount 2)
+        $second | Should -Be $first
+    }
+
+    It 'runs the files of a shard in name order, not in the order they were placed' {
+        $files = New-PlanFile -Name 'a.Tests.ps1', 'b.Tests.ps1', 'c.Tests.ps1', 'd.Tests.ps1'
+        # The shard that gets a and c is filled b first (20 s), then a, then c, but it runs a, b, c.
+        $timing = New-PlanTiming -Seconds @{ 'a.Tests.ps1' = 1; 'b.Tests.ps1' = 20; 'c.Tests.ps1' = 1; 'd.Tests.ps1' = 30 }
+        Get-ShardMembers (Get-SuitePlan -File $files -Timing $timing -ShardCount 2) | Should -Be 'd.Tests.ps1|a.Tests.ps1,b.Tests.ps1,c.Tests.ps1'
+    }
+
+    It 'breaks a tie toward the lowest shard and keeps files of equal length in name order, past 16 files' {
+        $names = 1..20 | ForEach-Object { 'x{0:D2}.Tests.ps1' -f $_ }
+        $seconds = @{}
+        foreach ($name in $names) { $seconds[$name] = 5 }
+        $plan = @(Get-SuitePlan -File (New-PlanFile -Name $names) -Timing (New-PlanTiming -Seconds $seconds) -ShardCount 4)
+
+        # Round robin in name order: stable sort, and every tie goes to the lowest-numbered shard.
+        $expected = foreach ($shard in 0..3) { (@(foreach ($position in ($shard..19 | Where-Object { ($_ % 4) -eq $shard })) { $names[$position] })) -join ',' }
+        Get-ShardMembers $plan | Should -Be ($expected -join '|')
+    }
+
+    It 'estimates a file with no timing from its size, never below the floor, and prefers a listed timing' {
+        $files = New-PlanFile -Name 'big.Tests.ps1', 'listed.Tests.ps1', 'small.Tests.ps1' -Bytes 10240, 999999, 100
+        $timing = New-PlanTiming -Seconds @{ 'listed.Tests.ps1' = 2 } -PerKilobyte 0.5 -Minimum 1.5
+        $plan = @(Get-SuitePlan -File $files -Timing $timing -ShardCount 1)
+        $byKey = @{}
+        foreach ($file in $plan[0].Files) { $byKey[$file.Key] = $file }
+
+        $byKey['big.Tests.ps1'].Seconds | Should -Be 5 -Because '10 KB at 0.5 s per KB'
+        $byKey['big.Tests.ps1'].Source | Should -Be 'size'
+        $byKey['small.Tests.ps1'].Seconds | Should -Be 1.5 -Because 'about 0.05 s from its size, raised to the floor'
+        $byKey['small.Tests.ps1'].Source | Should -Be 'size'
+        $byKey['listed.Tests.ps1'].Seconds | Should -Be 2 -Because 'a listed file never looks at its size'
+        $byKey['listed.Tests.ps1'].Source | Should -Be 'timings'
+    }
+
+    It 'never leaves a shard empty, even when every file is listed at zero seconds' {
+        $files = New-PlanFile -Name 'a.Tests.ps1', 'b.Tests.ps1', 'c.Tests.ps1'
+        $timing = New-PlanTiming -Seconds @{ 'a.Tests.ps1' = 0; 'b.Tests.ps1' = 0; 'c.Tests.ps1' = 0 }
+        $plan = @(Get-SuitePlan -File $files -Timing $timing -ShardCount 3)
+
+        $plan.Count | Should -Be 3
+        Get-ShardMembers $plan | Should -Be 'a.Tests.ps1|b.Tests.ps1|c.Tests.ps1' -Because 'a shard with no file would start a worker that has nothing to run'
+    }
+
+    It 'plans no more shards than there are files, and refuses a shard count below 1' {
+        $files = New-PlanFile -Name 'a.Tests.ps1', 'b.Tests.ps1'
+        $plan = @(Get-SuitePlan -File $files -Timing (New-PlanTiming) -ShardCount 5)
+        $plan.Count | Should -Be 2 -Because 'a shard with no file would start a worker that has nothing to run'
+        Get-ShardMembers $plan | Should -Be 'a.Tests.ps1|b.Tests.ps1'
+        { Get-SuitePlan -File $files -Timing (New-PlanTiming) -ShardCount 0 } | Should -Throw '*at least 1*'
+    }
+
+    It 'places every real test file on exactly one shard, for one to four shards, with the shipped timings' {
+        $files = @(Get-SuiteTestFile -Directory $script:testsDir)
+        $timing = Get-SuiteTiming -TimingsFile $script:shippedTimings
+        $files.Count | Should -BeGreaterThan 50
+        @($files | ForEach-Object { $_.Key }) | Should -Contain 'LoaSuite.Tests.ps1'
+        foreach ($count in 1..4) {
+            $plan = @(Get-SuitePlan -File $files -Timing $timing -ShardCount $count)
+            $placed = @($plan | ForEach-Object { $_.Files } | ForEach-Object { $_.Key })
+            $placed.Count | Should -Be $files.Count
+            @($placed | Sort-Object -Unique).Count | Should -Be $files.Count
+        }
+    }
+}
+
+Describe 'LoaSuite test files' {
+    BeforeEach {
+        $script:fileCase = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        [void](New-Item -ItemType Directory -Path (Join-Path $script:fileCase 'sub') -Force)
+    }
+
+    It 'finds *.Tests.ps1 below the directory, in a culture-free name order, and nothing else' {
+        foreach ($name in 'B.tests.ps1', 'a.Tests.ps1', 'sub\c.Tests.ps1', 'notatest.ps1', 'x.Tests.psm1', 'd.Tests.ps1.bak') {
+            [System.IO.File]::WriteAllText((Join-Path $script:fileCase $name), '# fixture', $script:utf8NoBom)
+        }
+        $found = @(Get-SuiteTestFile -Directory $script:fileCase)
+
+        (@($found | ForEach-Object { $_.Key }) -join '|') | Should -Be 'a.Tests.ps1|B.tests.ps1|sub/c.Tests.ps1'
+        (@($found | ForEach-Object { $_.Order }) -join ',') | Should -Be '0,1,2'
+        $found[0].Bytes | Should -Be 9
+        $found[0].FullPath | Should -Be (Join-Path $script:fileCase 'a.Tests.ps1')
+    }
+
+    It 'refuses a directory without test files and a directory that does not exist' {
+        { Get-SuiteTestFile -Directory $script:fileCase } | Should -Throw '*empty suite is not a pass*'
+        { Get-SuiteTestFile -Directory (Join-Path $script:fileCase 'missing') } | Should -Throw '*not found*'
+    }
+}
+
+Describe 'LoaSuite timings' {
+    BeforeEach {
+        $script:timingCase = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        [void](New-Item -ItemType Directory -Path $script:timingCase -Force)
+        function script:Write-TimingFile {
+            param([string]$Text)
+            $file = Join-Path $script:timingCase 'timings.psd1'
+            [System.IO.File]::WriteAllText($file, $Text, $script:utf8NoBom)
+            $file
+        }
+    }
+
+    It 'reads the seconds, the rate and the floor, and matches a file name in any letter case' {
+        $file = Write-TimingFile "@{ Version = 1; EstimateSecondsPerKilobyte = 0.5; MinimumSeconds = 2.5; Seconds = @{ 'Alpha.Tests.ps1' = 12; 'beta.Tests.ps1' = 3.25 } }"
+        $timing = Get-SuiteTiming -TimingsFile $file
+
+        $timing.Problem | Should -Be ''
+        $timing.SecondsPerKilobyte | Should -Be 0.5
+        $timing.MinimumSeconds | Should -Be 2.5
+        $timing.Seconds['alpha.tests.ps1'] | Should -Be 12
+        $timing.Seconds['BETA.TESTS.PS1'] | Should -Be 3.25
+    }
+
+    It 'ignores an entry that is not a non-negative number, names it, and keeps the others' {
+        $file = Write-TimingFile "@{ Seconds = @{ 'ok.Tests.ps1' = 5; 'negative.Tests.ps1' = -1; 'text.Tests.ps1' = 'soon'; 'nothing.Tests.ps1' = `$null; 'zero.Tests.ps1' = 0 } }"
+        $timing = Get-SuiteTiming -TimingsFile $file
+
+        $timing.Seconds['ok.Tests.ps1'] | Should -Be 5
+        $timing.Seconds['zero.Tests.ps1'] | Should -Be 0 -Because 'zero is a legal timing'
+        $timing.Seconds.ContainsKey('negative.Tests.ps1') | Should -BeFalse
+        $timing.Seconds.ContainsKey('text.Tests.ps1') | Should -BeFalse
+        $timing.Seconds.ContainsKey('nothing.Tests.ps1') | Should -BeFalse
+        $timing.Problem | Should -BeLike '*negative.Tests.ps1*'
+        $timing.Problem | Should -BeLike '*text.Tests.ps1*'
+        $timing.Problem | Should -BeLike '*nothing.Tests.ps1*'
+    }
+
+    It 'falls back to the built-in rate and floor, and says so, when the file is missing, does not parse or is not a hashtable' {
+        $missing = Get-SuiteTiming -TimingsFile (Join-Path $script:timingCase 'missing.psd1')
+        $broken = Get-SuiteTiming -TimingsFile (Write-TimingFile '@{ Seconds = ')
+        $notATable = Get-SuiteTiming -TimingsFile (Write-TimingFile '@(1, 2, 3)')
+
+        foreach ($timing in @($missing, $broken, $notATable)) {
+            $timing.Seconds.Count | Should -Be 0
+            $timing.SecondsPerKilobyte | Should -Be 0.032
+            $timing.MinimumSeconds | Should -Be 1
+            $timing.Problem | Should -Not -BeNullOrEmpty
+        }
+        $missing.Problem | Should -BeLike '*not found*'
+        $broken.Problem | Should -BeLike '*cannot be read*'
+        $notATable.Problem | Should -BeLike '*cannot be read*' -Because 'a data file must be a hashtable at the root, and Import-PowerShellDataFile refuses anything else'
+    }
+
+    It 'rewrites to text that reads back exactly, in name order, with a quote in a name doubled and CR LF line ends' {
+        $measured = @{ 'zeta.Tests.ps1' = 0.04; "it's.Tests.ps1" = 1; 'Alpha.Tests.ps1' = 3.25 }
+        # A hashtable's key order is not stable from one process to the next: enough keys that a missing sort cannot pass by luck.
+        foreach ($index in 1..12) { $measured[('file{0:D2}.Tests.ps1' -f $index)] = $index }
+        $timing = New-PlanTiming -PerKilobyte 0.032 -Minimum 1
+        $text = Format-SuiteTiming -Measured $measured -Timing $timing -ShardCount 3 -Date '2026-10-09'
+        $file = Write-TimingFile $text
+        $back = Import-PowerShellDataFile -LiteralPath $file
+
+        $back.Version | Should -Be 1
+        $back.EstimateSecondsPerKilobyte | Should -Be 0.032
+        $back.MinimumSeconds | Should -Be 1
+        $back.Seconds.Count | Should -Be 15
+        $back.Seconds['Alpha.Tests.ps1'] | Should -Be 3.3 -Because 'one decimal'
+        $back.Seconds["it's.Tests.ps1"] | Should -Be 1
+        $back.Seconds['file12.Tests.ps1'] | Should -Be 12
+        $listed = @([regex]::Matches($text, "(?m)^        '((?:[^']|'')+)' = ") | ForEach-Object { $_.Groups[1].Value.Replace("''", "'") })
+        [string[]]$expectedOrder = @($measured.Keys)
+        [Array]::Sort($expectedOrder, [System.StringComparer]::OrdinalIgnoreCase)
+        ($listed -join '|') | Should -Be ($expectedOrder -join '|')
+        $text | Should -BeLike "*'it''s.Tests.ps1' = 1.0*"
+        $text | Should -BeLike '*2026-10-09*3 shard(s)*'
+        @($text -split "`n" | Where-Object { $_ -ne '' -and -not $_.EndsWith("`r") }).Count | Should -Be 0
+    }
+
+    It 'writes the header with the date, the shard count and the machine, and leaves the machine out when it is not known' {
+        $timing = New-PlanTiming
+        $with = Format-SuiteTiming -Measured @{ 'a.Tests.ps1' = 1 } -Timing $timing -ShardCount 3 -Date '2026-10-10' -LogicalCpu 6
+        $without = Format-SuiteTiming -Measured @{ 'a.Tests.ps1' = 1 } -Timing $timing -ShardCount 3 -Date '2026-10-10'
+        $with | Should -BeLike '*Measured on 2026-10-10 by Invoke-LoaSuite.ps1 -UpdateTimings: 1 test files in 3 shard(s),*every check passed. Machine: 6 logical CPUs. Each value*'
+        $without | Should -BeLike '*3 shard(s),*every check passed. Each value*'
+        $without | Should -Not -BeLike '*Machine:*'
+    }
+
+    It 'saves a run in which every check passed, keeps the rate and the floor, and leaves no temporary file' {
+        $file = Join-Path $script:timingCase 'new folder\timings.psd1'
+        $timing = New-PlanTiming -PerKilobyte 0.5 -Minimum 2
+        $saved = Save-SuiteTiming -TimingsFile $file -Measured @{ 'a.Tests.ps1' = 2.5; 'b.Tests.ps1' = 7 } -Timing $timing -ShardCount 2 -FailureCount 0 -Date '2026-10-10' -LogicalCpu 6
+
+        $saved | Should -BeTrue
+        $back = Import-PowerShellDataFile -LiteralPath $file
+        (@($back.Seconds.Keys | Sort-Object) -join '|') | Should -Be 'a.Tests.ps1|b.Tests.ps1'
+        $back.EstimateSecondsPerKilobyte | Should -Be 0.5
+        $back.MinimumSeconds | Should -Be 2
+        Test-Path -LiteralPath "$file.tmp" | Should -BeFalse
+        [System.IO.File]::ReadAllText($file) | Should -BeLike '*2 test files in 2 shard(s),*every check passed. Machine: 6 logical CPUs.*'
+    }
+
+    It 'saves nothing after a run in which a check failed: the old file stays as it was, and a missing file stays missing' {
+        $kept = Write-TimingFile '@{ Seconds = @{ ''old.Tests.ps1'' = 9 } }'
+        $before = (Get-FileHash -LiteralPath $kept -Algorithm SHA256).Hash
+        $timing = New-PlanTiming
+        (Save-SuiteTiming -TimingsFile $kept -Measured @{ 'a.Tests.ps1' = 0 } -Timing $timing -ShardCount 2 -FailureCount 1 -Date '2026-10-10') | Should -BeFalse
+        (Get-FileHash -LiteralPath $kept -Algorithm SHA256).Hash | Should -Be $before
+
+        $absent = Join-Path $script:timingCase 'absent.psd1'
+        (Save-SuiteTiming -TimingsFile $absent -Measured @{ 'a.Tests.ps1' = 0 } -Timing $timing -ShardCount 2 -FailureCount 3 -Date '2026-10-10') | Should -BeFalse
+        Test-Path -LiteralPath $absent | Should -BeFalse
+    }
+
+    It 'reads the shipped timings file without a problem, as positive numbers' {
+        $timing = Get-SuiteTiming -TimingsFile $script:shippedTimings
+        $timing.Problem | Should -Be ''
+        $timing.SecondsPerKilobyte | Should -BeGreaterThan 0
+        $timing.MinimumSeconds | Should -BeGreaterThan 0
+        $timing.Seconds.Count | Should -BeGreaterThan 5
+        foreach ($name in $timing.Seconds.Keys) { $timing.Seconds[$name] | Should -BeGreaterThan 0 }
+    }
+}
+
+Describe 'LoaSuite result files' {
+    BeforeEach {
+        $script:resultCase = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        [void](New-Item -ItemType Directory -Path $script:resultCase -Force)
+        function script:Write-ResultFile {
+            param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
+            $file = Join-Path $script:resultCase 'shard-1.json'
+            [System.IO.File]::WriteAllText($file, $Text, $script:utf8NoBom)
+            $file
+        }
+    }
+
+    It 'reads a complete result with its containers and failures' {
+        $document = [ordered]@{
+            Shard = 1; Pester = '5.7.1'; Result = 'Failed'; Passed = 5; Failed = 1; Skipped = 2; NotRun = 0; Inconclusive = 0; Total = 8
+            FailedBlocks = 0; FailedContainers = 1; Seconds = 9.5
+            Containers = @(
+                [ordered]@{ Path = 'C:\suite\tests\a.Tests.ps1'; Result = 'Failed'; Seconds = 4.25; Passed = 5; Failed = 1; Skipped = 0; ErrorCount = 0; Error = '' },
+                [ordered]@{ Path = 'C:\suite\tests\b.Tests.ps1'; Result = 'Passed'; Seconds = 1.5; Passed = 0; Failed = 0; Skipped = 2; ErrorCount = 1; Error = 'late throw' }
+            )
+            Failures = @('test: a.one -- Expected 2, but got 1.')
+        }
+        $read = Read-ShardResult -ResultPath (Write-ResultFile ($document | ConvertTo-Json -Depth 6))
+
+        $read.Problem | Should -Be ''
+        $read.Result.Result | Should -Be 'Failed'
+        "$($read.Result.Passed) $($read.Result.Failed) $($read.Result.Skipped) $($read.Result.NotRun) $($read.Result.Total)" | Should -Be '5 1 2 0 8'
+        $read.Result.Containers.Count | Should -Be 2
+        $read.Result.Containers[0].Seconds | Should -Be 4.25
+        $read.Result.Containers[1].ErrorCount | Should -Be 1
+        $read.Result.Containers[1].Error | Should -Be 'late throw'
+        $read.Result.Failures | Should -Be 'test: a.one -- Expected 2, but got 1.'
+    }
+
+    It 'defaults what a result may leave out, and nothing else' {
+        $text = '{"Result":"Passed","Passed":1,"Failed":0,"Skipped":0,"NotRun":0,"Total":1,"Containers":[{"Path":"C:\\x.Tests.ps1","Result":"Passed"}]}'
+        $read = Read-ShardResult -ResultPath (Write-ResultFile $text)
+
+        $read.Problem | Should -Be ''
+        $read.Result.Inconclusive | Should -Be 0
+        @($read.Result.Failures).Count | Should -Be 0
+        $read.Result.Containers[0].ErrorCount | Should -Be 0
+        $read.Result.Containers[0].Seconds | Should -Be 0
+    }
+
+    It 'returns no result, with the reason, for a file that is missing, empty, not JSON, not an object or incomplete' {
+        $cases = @(
+            @{ Label = 'missing'; Text = $null; Expect = 'wrote no result file' },
+            @{ Label = 'empty'; Text = ''; Expect = 'is not a JSON object' },
+            @{ Label = 'not JSON'; Text = 'this is not json'; Expect = 'is not valid JSON' },
+            @{ Label = 'an array'; Text = '[1, 2, 3]'; Expect = 'is not a JSON object' },
+            @{ Label = 'no Containers'; Text = '{"Result":"Passed","Passed":1,"Failed":0,"Skipped":0,"NotRun":0,"Total":1}'; Expect = 'wrote a result without: Containers' },
+            @{ Label = 'a count that is not a number'; Text = '{"Result":"Passed","Passed":"many","Failed":0,"Skipped":0,"NotRun":0,"Total":1,"Containers":[]}'; Expect = 'missing or invalid field' },
+            @{ Label = 'a container without a Path'; Text = '{"Result":"Passed","Passed":1,"Failed":0,"Skipped":0,"NotRun":0,"Total":1,"Containers":[{"Result":"Passed"}]}'; Expect = 'missing or invalid field' }
+        )
+        foreach ($case in $cases) {
+            $path = if ($null -eq $case.Text) { Join-Path $script:resultCase 'never-written.json' } else { Write-ResultFile $case.Text }
+            $read = Read-ShardResult -ResultPath $path
+            $read.Result | Should -BeNullOrEmpty -Because $case.Label
+            $read.Problem | Should -BeLike "*$($case.Expect)*" -Because $case.Label
+        }
+    }
+}
+
+Describe 'LoaSuite judging -- a shard' {
+    It 'finds nothing wrong with a clean shard, a Skipped container and skipped tests included' {
+        $result = New-ParsedResult -Passed 3 -Skipped 1 -Containers @(
+            (New-ContainerEntry -Path 'C:\suite\tests\a.Tests.ps1'),
+            (New-ContainerEntry -Path 'C:\suite\tests\b.Tests.ps1' -Result 'Skipped'))
+        $found = Get-ShardChecks (New-ShardRun -Result $result)
+        $found.Count | Should -Be 0
+    }
+
+    It 'ShardExit: a shard process that exited with a non-zero code fails, with the code' {
+        $found = Get-ShardChecks (New-ShardRun -ExitCode 7)
+        Get-CheckList $found | Should -Be 'ShardExit'
+        $found[0].Message | Should -BeLike '*shard 1 exited with code 7*'
+        (Get-ShardChecks (New-ShardRun -ExitCode $null))[0].Message | Should -BeLike '*exited with code unknown*'
+    }
+
+    It 'ShardTimeout: a shard that was stopped is a timeout, named with the limit, and not also an exit code' {
+        $found = Get-ShardChecks (New-ShardRun -TimedOut $true -ExitCode -1) -Limit 90
+        Get-CheckList $found | Should -Be 'ShardTimeout'
+        $found[0].Message | Should -BeLike '*after 90 s*'
+    }
+
+    It 'ShardResult: a shard that left no usable result fails, with the reason and the file' {
+        $found = Get-ShardChecks (New-ShardRun -NoResult -Problem 'wrote a result that is not valid JSON (boom)')
+        Get-CheckList $found | Should -Be 'ShardResult'
+        $found[0].Message | Should -BeLike '*not valid JSON (boom)*'
+        $found[0].Message | Should -BeLike '*shard-1.json*'
+    }
+
+    It 'PesterVerdict: Pester calling the run Failed fails it even when no count and no container shows it' {
+        $found = Get-ShardChecks (New-ShardRun -Result (New-ParsedResult -Verdict 'Failed'))
+        Get-CheckList $found | Should -Be 'PesterVerdict'
+        $found[0].Message | Should -BeLike "*reported the run as 'Failed'*"
+    }
+
+    It 'ContainerNotPassed: a container whose result is Failed fails (a Describe whose AfterAll threw: tests passed, block failed)' {
+        $result = New-ParsedResult -Containers @(New-ContainerEntry -Path 'C:\suite\tests\afterall.Tests.ps1' -Result 'Failed')
+        $found = Get-ShardChecks (New-ShardRun -Result $result)
+        Get-CheckList $found | Should -Be 'ContainerNotPassed'
+        $found[0].Message | Should -BeLike '*afterall.Tests.ps1 did not pass (result Failed)*'
+    }
+
+    It 'ContainerNotPassed: a container in which no test was found fails (result NotRun)' {
+        $result = New-ParsedResult -Containers @(New-ContainerEntry -Path 'C:\suite\tests\empty.Tests.ps1' -Result 'NotRun')
+        $found = Get-ShardChecks (New-ShardRun -Result $result)
+        Get-CheckList $found | Should -Be 'ContainerNotPassed'
+        $found[0].Message | Should -BeLike '*empty.Tests.ps1 did not pass (result NotRun)*'
+    }
+
+    It 'ContainerNotPassed: a Passed container that carries an error record fails (a Describe that threw after its tests were registered)' {
+        $result = New-ParsedResult -Containers @(New-ContainerEntry -Path 'C:\suite\tests\late.Tests.ps1' -Result 'Passed' -ErrorCount 1 -Error 'late discovery throw')
+        $found = Get-ShardChecks (New-ShardRun -Result $result)
+        Get-CheckList $found | Should -Be 'ContainerNotPassed'
+        $found[0].Message | Should -BeLike '*late.Tests.ps1 did not pass (result Passed; 1 error record(s), the first: late discovery throw)*'
+    }
+
+    It 'ContainerNotPassed: a Skipped container with an error record fails too' {
+        $result = New-ParsedResult -Containers @(New-ContainerEntry -Result 'Skipped' -ErrorCount 2 -Error 'boom')
+        Get-CheckList (Get-ShardChecks (New-ShardRun -Result $result)) | Should -Be 'ContainerNotPassed'
+    }
+
+    It 'ContainerNotPassed: names every container that did not pass and none that did' {
+        $result = New-ParsedResult -Containers @(
+            (New-ContainerEntry -Path 'C:\suite\tests\good.Tests.ps1'),
+            (New-ContainerEntry -Path 'C:\suite\tests\bad1.Tests.ps1' -Result 'Failed'),
+            (New-ContainerEntry -Path 'C:\suite\tests\bad2.Tests.ps1' -Result 'NotRun'))
+        $found = Get-ShardChecks (New-ShardRun -Result $result)
+        Get-CheckList $found | Should -Be 'ContainerNotPassed,ContainerNotPassed'
+        ($found | ForEach-Object { $_.Message }) -join ' ' | Should -Not -BeLike '*good.Tests.ps1*'
+    }
+
+    It 'ContainerNotPassed: names a file below the test root by its relative path, and one outside it (beside it, or on another drive) by its full path' {
+        $result = New-ParsedResult -Containers @(
+            (New-ContainerEntry -Path 'C:\suite\tests\sub\inner.Tests.ps1' -Result 'Failed'),
+            (New-ContainerEntry -Path 'C:\suite\other\beside.Tests.ps1' -Result 'Failed'),
+            (New-ContainerEntry -Path 'D:\elsewhere\outer.Tests.ps1' -Result 'Failed'))
+        $found = Get-ShardChecks (New-ShardRun -Result $result)
+        $found[0].Message | Should -BeLike 'shard 1: sub/inner.Tests.ps1 did not pass*'
+        $found[1].Message | Should -BeLike 'shard 1: C:\suite\other\beside.Tests.ps1 did not pass*'
+        $found[2].Message | Should -BeLike 'shard 1: D:\elsewhere\outer.Tests.ps1 did not pass*'
+    }
+
+    It 'TestsFailed: a failed test fails the shard, with the count' {
+        $found = Get-ShardChecks (New-ShardRun -Result (New-ParsedResult -Failed 3))
+        Get-CheckList $found | Should -Be 'TestsFailed'
+        $found[0].Message | Should -BeLike '*3 test(s) failed*'
+    }
+
+    It 'TestsNotRun: a test with no result fails the shard, whether it was not run or inconclusive' {
+        $notRun = Get-ShardChecks (New-ShardRun -Result (New-ParsedResult -NotRun 2))
+        $inconclusive = Get-ShardChecks (New-ShardRun -Result (New-ParsedResult -Inconclusive 1))
+        Get-CheckList $notRun | Should -Be 'TestsNotRun'
+        Get-CheckList $inconclusive | Should -Be 'TestsNotRun'
+        $notRun[0].Message | Should -BeLike '*2 test(s) have no result (NotRun=2, Inconclusive=0)*'
+        $inconclusive[0].Message | Should -BeLike '*1 test(s) have no result (NotRun=0, Inconclusive=1)*'
+    }
+
+    It 'reports every problem of a shard that has several, each under its own check' {
+        $result = New-ParsedResult -Verdict 'Failed' -Failed 1 -Containers @(New-ContainerEntry -Result 'Failed')
+        $found = Get-ShardChecks (New-ShardRun -Result $result -ExitCode 1)
+        Get-CheckList $found | Should -Be 'ShardExit,PesterVerdict,ContainerNotPassed,TestsFailed'
+    }
+
+    It 'carries the shard number on every failure, so a report can say which shard' {
+        $found = Get-ShardChecks (New-ShardRun -Shard 3 -ExitCode 2 -NoResult)
+        (@($found | ForEach-Object { $_.Shard }) | Sort-Object -Unique) -join ',' | Should -Be '3'
+        $found[0].Message | Should -BeLike 'shard 3 *'
+    }
+}
+
+Describe 'LoaSuite judging -- the containers and the totals' {
+    BeforeAll {
+        $script:expectedFiles = @(New-PlanFile -Name 'a.Tests.ps1', 'b.Tests.ps1', 'c.Tests.ps1')
+        function script:New-RunWith {
+            param([int]$Shard, [string[]]$Name, [switch]$NoResult)
+            $containers = @($Name | ForEach-Object { New-ContainerEntry -Path "C:\suite\tests\$_" })
+            if ($NoResult) { return New-ShardRun -Shard $Shard -NoResult }
+            return New-ShardRun -Shard $Shard -Result (New-ParsedResult -Containers $containers)
+        }
+        function script:Get-CountFailure {
+            param([object[]]$Shard)
+            $found = @(Get-ContainerCountFailure -Shard $Shard -File $script:expectedFiles -TestRoot 'C:\suite\tests')
+            , $found
+        }
+    }
+
+    It 'passes when every file comes back as exactly one container, whatever the letter case of the path' {
+        $shards = @((New-RunWith -Shard 1 -Name 'a.Tests.ps1', 'c.Tests.ps1'), (New-RunWith -Shard 2 -Name 'B.TESTS.ps1'))
+        (Get-CountFailure $shards).Count | Should -Be 0
+    }
+
+    It 'ContainerCount: a file with no container fails, and is named' {
+        $found = Get-CountFailure @((New-RunWith -Shard 1 -Name 'a.Tests.ps1', 'b.Tests.ps1'))
+        Get-CheckList $found | Should -Be 'ContainerCount'
+        $found[0].Message | Should -BeLike '*reported 2 container(s) for 3 test file(s)*'
+        $found[0].Message | Should -BeLike '*no container for: c.Tests.ps1*'
+    }
+
+    It 'ContainerCount: a file reported twice fails even when the numbers add up (one file missing, another doubled)' {
+        $found = Get-CountFailure @((New-RunWith -Shard 1 -Name 'a.Tests.ps1', 'a.Tests.ps1'), (New-RunWith -Shard 2 -Name 'b.Tests.ps1'))
+        Get-CheckList $found | Should -Be 'ContainerCount'
+        $found[0].Message | Should -BeLike '*reported 3 container(s) for 3 test file(s)*'
+        $found[0].Message | Should -BeLike '*no container for: c.Tests.ps1*'
+        $found[0].Message | Should -BeLike '*reported more than once: a.Tests.ps1*'
+    }
+
+    It 'ContainerCount: a container for a file that was not part of the run fails' {
+        $found = Get-CountFailure @((New-RunWith -Shard 1 -Name 'a.Tests.ps1', 'b.Tests.ps1', 'c.Tests.ps1', 'stranger.Tests.ps1'))
+        Get-CheckList $found | Should -Be 'ContainerCount'
+        $found[0].Message | Should -BeLike '*not part of the run: stranger.Tests.ps1*'
+    }
+
+    It 'ContainerCount: the files of a shard that left no result count as missing' {
+        $found = Get-CountFailure @((New-RunWith -Shard 1 -Name 'a.Tests.ps1', 'b.Tests.ps1'), (New-RunWith -Shard 2 -NoResult))
+        Get-CheckList $found | Should -Be 'ContainerCount'
+        $found[0].Message | Should -BeLike '*no container for: c.Tests.ps1*'
+    }
+
+    It 'ContainerCount: names the first five missing files and counts the rest' {
+        $many = @(New-PlanFile -Name (1..7 | ForEach-Object { 'f{0}.Tests.ps1' -f $_ }))
+        $found = @(Get-ContainerCountFailure -Shard @((New-ShardRun -NoResult)) -File $many -TestRoot 'C:\suite\tests')
+        $found[0].Message | Should -BeLike '*no container for: f1.Tests.ps1, f2.Tests.ps1, f3.Tests.ps1, f4.Tests.ps1, f5.Tests.ps1 (+2 more)*'
+    }
+
+    It 'sums every figure over the shards, a shard without a result adding nothing' {
+        $first = New-ParsedResult -Passed 11 -Failed 1 -Skipped 2 -NotRun 3 -Containers @((New-ContainerEntry), (New-ContainerEntry))
+        $second = New-ParsedResult -Passed 100 -Failed 20 -Skipped 30 -NotRun 40 -Containers @(New-ContainerEntry)
+        $total = Get-SuiteTotal -Shard @((New-ShardRun -Shard 1 -Result $first), (New-ShardRun -Shard 2 -Result $second), (New-ShardRun -Shard 3 -NoResult))
+
+        "$($total.Passed) $($total.Failed) $($total.Skipped) $($total.NotRun) $($total.Total) $($total.Containers)" | Should -Be '111 21 32 43 207 3'
+    }
+
+    It 'takes the seconds Pester measured per file, keyed by the file name, ignoring a container it did not plan' {
+        $result = New-ParsedResult -Containers @(
+            (New-ContainerEntry -Path 'C:\suite\tests\a.Tests.ps1' -Seconds 3.5),
+            (New-ContainerEntry -Path 'C:\suite\tests\C.tests.ps1' -Seconds 8),
+            (New-ContainerEntry -Path 'C:\suite\tests\stranger.Tests.ps1' -Seconds 99))
+        $measured = Get-MeasuredDuration -Shard @((New-ShardRun -Result $result), (New-ShardRun -Shard 2 -NoResult)) -File $script:expectedFiles
+
+        (@($measured.Keys | Sort-Object) -join '|') | Should -Be 'a.Tests.ps1|c.Tests.ps1'
+        $measured['a.Tests.ps1'] | Should -Be 3.5
+        $measured['c.Tests.ps1'] | Should -Be 8
+    }
+}
+
+Describe 'LoaSuite waiting for shards' {
+    BeforeAll {
+        # The poll interval is a module setting; nothing here should sleep a quarter of a second per turn.
+        $script:suiteModule = Get-Module -Name LoaSuite
+        & $script:suiteModule { $script:PollMilliseconds = 5 }
+
+        function script:New-FakeProcess {
+            # What the two functions touch of a process: Id, HasExited, ExitCode, Kill($tree) and WaitForExit([ms]).
+            # HasExited reads $false the first -ExitsAfterReads times and $true after that (-1: until it is killed).
+            param([int]$ExitCode = 0, [int]$ExitsAfterReads = 0, [switch]$KillFails, [switch]$ExitCodeThrows)
+            $state = [pscustomobject]@{
+                Reads = 0; Exited = $false; ExitsAfter = $ExitsAfterReads; Code = $ExitCode; KillCalls = 0; KillArgument = $null
+                WaitCalls = 0; KillFails = [bool]$KillFails; CodeThrows = [bool]$ExitCodeThrows
+            }
+            $process = [pscustomobject]@{ Id = 4242; State = $state }
+            $process | Add-Member -MemberType ScriptProperty -Name HasExited -Value {
+                $this.State.Reads++
+                return ($this.State.Exited -or ($this.State.ExitsAfter -ge 0 -and $this.State.Reads -gt $this.State.ExitsAfter))
+            }
+            $process | Add-Member -MemberType ScriptProperty -Name ExitCode -Value {
+                if ($this.State.CodeThrows) { throw 'no exit code is available' }
+                return $this.State.Code
+            }
+            $process | Add-Member -MemberType ScriptMethod -Name Kill -Value {
+                param($Tree)
+                $this.State.KillCalls++
+                $this.State.KillArgument = $Tree
+                $this.State.Exited = $true
+                if ($this.State.KillFails) { throw 'access is denied' }
+            }
+            $process | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value {
+                param($Milliseconds)
+                $this.State.WaitCalls++
+                return $true
+            }
+            return $process
+        }
+        function script:New-FakeShard {
+            param([int]$Shard = 1, [Parameter(Mandatory)]$Process, [double]$StartedSecondsAgo = 2)
+            [pscustomobject]@{ Shard = $Shard; Process = $Process; Started = [DateTime]::UtcNow.AddSeconds(-$StartedSecondsAgo); Seconds = 0.0; ExitCode = $null; TimedOut = $false }
+        }
+    }
+    AfterAll {
+        & $script:suiteModule { $script:PollMilliseconds = 250 }
+    }
+
+    It 'records the exit code and the time of a shard that has exited, and does not stop it' {
+        $process = New-FakeProcess -ExitCode 3
+        $shard = New-FakeShard -Shard 2 -Process $process
+        $said = Wait-SuiteShard -Running @($shard) -Limit 60 6>&1 | Out-String
+
+        $shard.ExitCode | Should -Be 3
+        $shard.TimedOut | Should -BeFalse
+        $shard.Seconds | Should -BeGreaterOrEqual 2 -Because 'it started two seconds ago'
+        $process.State.KillCalls | Should -Be 0
+        $process.State.WaitCalls | Should -Be 1 -Because 'the output streams of an exited process are drained by waiting for it'
+        $said | Should -BeLike '*[[]shard 2] exited with code 3,*'
+    }
+
+    It 'keeps waiting for a shard that is still running, and stops when it has exited' {
+        $process = New-FakeProcess -ExitsAfterReads 3 -ExitCode 0
+        $shard = New-FakeShard -Process $process -StartedSecondsAgo 0
+        Wait-SuiteShard -Running @($shard) -Limit 60 6>$null
+
+        $process.State.Reads | Should -BeGreaterOrEqual 4
+        $shard.TimedOut | Should -BeFalse
+        $shard.ExitCode | Should -Be 0
+        $process.State.KillCalls | Should -Be 0
+    }
+
+    It 'stops a shard that is still running after the limit, with its whole process tree, and reports the timeout' {
+        $process = New-FakeProcess -ExitsAfterReads -1 -ExitCode -1
+        $shard = New-FakeShard -Process $process -StartedSecondsAgo 5
+        $said = Wait-SuiteShard -Running @($shard) -Limit 1 6>&1 | Out-String
+
+        $shard.TimedOut | Should -BeTrue
+        $process.State.KillCalls | Should -Be 1
+        $process.State.KillArgument | Should -BeTrue -Because 'a shard is a pwsh with children of its own'
+        $process.State.WaitCalls | Should -BeGreaterOrEqual 1 -Because 'the stop is waited for'
+        $shard.ExitCode | Should -Be -1
+        $said | Should -BeLike '*[[]shard 1] stopped after the 1 s limit*'
+    }
+
+    It 'measures the limit from the start of each shard: one is stopped while another, inside its limit, is waited for' {
+        $late = New-FakeProcess -ExitsAfterReads -1
+        $quick = New-FakeProcess -ExitsAfterReads 2 -ExitCode 0
+        $stopped = New-FakeShard -Shard 1 -Process $late -StartedSecondsAgo 10
+        $waited = New-FakeShard -Shard 2 -Process $quick -StartedSecondsAgo 0
+        Wait-SuiteShard -Running @($stopped, $waited) -Limit 5 6>$null
+
+        $stopped.TimedOut | Should -BeTrue
+        $waited.TimedOut | Should -BeFalse
+        $waited.ExitCode | Should -Be 0
+        $quick.State.KillCalls | Should -Be 0
+    }
+
+    It 'records an exit code it cannot read as unknown, not as zero' {
+        # A property getter that throws reads as $null in PowerShell, for a script property as for a Process.
+        $shard = New-FakeShard -Process (New-FakeProcess -ExitCodeThrows)
+        Wait-SuiteShard -Running @($shard) -Limit 60 6>$null
+        $shard.ExitCode | Should -BeNullOrEmpty
+        $shard.TimedOut | Should -BeFalse
+    }
+
+    It 'Close-SuiteShard: stops a running process, leaves an exited one alone, and warns instead of throwing when it cannot stop one' {
+        $running = New-FakeProcess -ExitsAfterReads -1
+        Close-SuiteShard -Shard (New-FakeShard -Process $running)
+        $running.State.KillCalls | Should -Be 1
+        $running.State.KillArgument | Should -BeTrue
+        $running.State.WaitCalls | Should -Be 1
+
+        $done = New-FakeProcess -ExitsAfterReads 0
+        Close-SuiteShard -Shard (New-FakeShard -Process $done)
+        $done.State.KillCalls | Should -Be 0
+
+        $stuck = New-FakeProcess -ExitsAfterReads -1 -KillFails
+        $warning = Close-SuiteShard -Shard (New-FakeShard -Shard 4 -Process $stuck) 3>&1 | Out-String
+        $warning | Should -BeLike '*[[]shard 4] could not stop pid 4242:*access is denied*'
+    }
+}
+
+Describe 'LoaSuite shard side' {
+    Context 'what a container becomes' {
+        It 'keeps the path, result, seconds and counts of a container that passed' {
+            $entry = ConvertTo-ContainerEntry -Container (New-FakeContainer -Path 'C:\suite\tests\a.Tests.ps1' -DurationSeconds 1.234 -Passed 4 -Failed 1 -Skipped 2)
+            $entry.Path | Should -Be 'C:\suite\tests\a.Tests.ps1'
+            $entry.Result | Should -Be 'Passed'
+            $entry.Seconds | Should -Be 1.23
+            "$($entry.Passed) $($entry.Failed) $($entry.Skipped)" | Should -Be '4 1 2'
+            $entry.ErrorCount | Should -Be 0
+            $entry.Error | Should -Be ''
+        }
+
+        It 'carries the error record of a container that still says Passed (a Describe that threw after its tests were registered)' {
+            $entry = ConvertTo-ContainerEntry -Container (New-FakeContainer -Result 'Passed' -ErrorRecord @(New-FakeErrorRecord -Message 'late throw'))
+            $entry.Result | Should -Be 'Passed'
+            $entry.ErrorCount | Should -Be 1
+            $entry.Error | Should -Be 'late throw'
+        }
+
+        It 'counts every error record, quotes only the first, and puts a multi-line message on one line' {
+            $records = @((New-FakeErrorRecord -Message "first line`r`n    second line"), (New-FakeErrorRecord -Message 'another'))
+            $entry = ConvertTo-ContainerEntry -Container (New-FakeContainer -Result 'Failed' -ErrorRecord $records)
+            $entry.ErrorCount | Should -Be 2
+            $entry.Error | Should -Be 'first line second line'
+        }
+
+        It 'cuts a very long message to 400 characters and marks the cut' {
+            $entry = ConvertTo-ContainerEntry -Container (New-FakeContainer -Result 'Failed' -ErrorRecord @(New-FakeErrorRecord -Message ('x' * 1000)))
+            $entry.Error.Length | Should -Be 403
+            $entry.Error | Should -Be (('x' * 400) + '...')
+        }
+
+        It 'reads a container that lacks the members Pester usually sets, and skips empty error entries' {
+            $bare = ConvertTo-ContainerEntry -Container ([pscustomobject]@{ Name = 'C:\suite\tests\odd.Tests.ps1' })
+            $bare.Path | Should -Be 'C:\suite\tests\odd.Tests.ps1'
+            $bare.Result | Should -Be ''
+            $bare.Seconds | Should -Be 0
+            "$($bare.Passed) $($bare.Failed) $($bare.Skipped) $($bare.ErrorCount)" | Should -Be '0 0 0 0'
+            (ConvertTo-ContainerEntry -Container (New-FakeContainer -ErrorRecord @($null))).ErrorCount | Should -Be 0
+        }
+    }
+
+    Context 'the failure lines' {
+        It 'names tests, then blocks, then containers, each with its first error' {
+            $run = New-FakeRun -Result 'Failed' -FailedTest @(New-FakeFailure -Path 'Block.one' -Message 'Expected 2, but got 1.') `
+                -FailedBlock @(New-FakeFailure -Path 'Block' -Message 'AfterAll failed') `
+                -FailedContainer @(New-FakeFailure -Path 'C:\suite\tests\bad.Tests.ps1' -Message 'Missing closing brace' -Container)
+            $lines = @(Get-ShardFailureLine -Run $run)
+            $lines | Should -Be @('test: Block.one -- Expected 2, but got 1.', 'block: Block -- AfterAll failed', 'container: C:\suite\tests\bad.Tests.ps1 -- Missing closing brace')
+        }
+
+        It 'still names a failure that has no error record, and returns nothing for a run with no failure' {
+            @(Get-ShardFailureLine -Run (New-FakeRun -FailedTest @(New-FakeFailure -Path 'Block.bare'))) | Should -Be @('test: Block.bare -- ')
+            @(Get-ShardFailureLine -Run (New-FakeRun)).Count | Should -Be 0
+            @(Get-ShardFailureLine -Run ([pscustomobject]@{ Result = 'Passed' })).Count | Should -Be 0
+        }
+
+        It 'stops at 40 lines' {
+            $many = @(1..60 | ForEach-Object { New-FakeFailure -Path "Block.test$_" -Message 'boom' })
+            $lines = @(Get-ShardFailureLine -Run (New-FakeRun -FailedTest $many))
+            $lines.Count | Should -Be 40
+            $lines[39] | Should -Be 'test: Block.test40 -- boom'
+        }
+    }
+
+    Context 'the result file' {
+        It 'writes what the runner reads back, and what the runner judges from it' {
+            $path = Join-Path $TestDrive ('shard-2-' + [guid]::NewGuid().ToString('N') + '.json')
+            $containers = @(
+                (New-FakeContainer -Path 'C:\suite\tests\ok.Tests.ps1' -DurationSeconds 3.5 -Passed 3),
+                (New-FakeContainer -Path 'C:\suite\tests\parse.Tests.ps1' -Result 'Failed' -Passed 0 -ErrorRecord @(New-FakeErrorRecord -Message 'Missing closing brace')),
+                (New-FakeContainer -Path 'C:\suite\tests\late.Tests.ps1' -Result 'Passed' -Passed 2 -ErrorRecord @(New-FakeErrorRecord -Message 'late throw')))
+            $run = New-FakeRun -Result 'Failed' -Passed 5 -Failed 1 -Skipped 2 -NotRun 3 -Inconclusive 4 -FailedBlocksCount 1 -FailedContainersCount 2 -DurationSeconds 12.5 -Container $containers `
+                -FailedTest @(New-FakeFailure -Path 'ok.one' -Message 'Expected 1')
+            Write-ShardResult -Job ([pscustomobject]@{ Shard = 2; ResultPath = $path }) -Run $run
+
+            $bytes = [System.IO.File]::ReadAllBytes($path)
+            ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) | Should -BeFalse -Because 'no byte order mark'
+            $raw = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+            "$($raw.Shard) $($raw.Pester) $($raw.FailedBlocks) $($raw.FailedContainers)" | Should -Be '2 5.7.1 1 2'
+            $raw.Seconds | Should -Be 12.5
+
+            $read = Read-ShardResult -ResultPath $path
+            $read.Problem | Should -Be ''
+            "$($read.Result.Result) $($read.Result.Passed) $($read.Result.Failed) $($read.Result.Skipped) $($read.Result.NotRun) $($read.Result.Inconclusive) $($read.Result.Total) $($read.Result.Containers.Count)" | Should -Be 'Failed 5 1 2 3 4 15 3'
+            $read.Result.Failures | Should -Be 'test: ok.one -- Expected 1'
+            $judged = @(Get-ShardFailure -Shard ([pscustomobject]@{ Shard = 2; TimedOut = $false; ExitCode = 0; Result = $read.Result; Problem = ''; ResultPath = $path }) -TestRoot 'C:\suite\tests' -TimeoutSeconds 60)
+            Get-CheckList $judged | Should -Be 'PesterVerdict,ContainerNotPassed,ContainerNotPassed,TestsFailed,TestsNotRun'
+            $judged[1].Message | Should -BeLike '*parse.Tests.ps1 did not pass (result Failed; 1 error record(s), the first: Missing closing brace)*'
+            $judged[2].Message | Should -BeLike '*late.Tests.ps1 did not pass (result Passed; 1 error record(s), the first: late throw)*'
+            $judged[4].Message | Should -BeLike '*7 test(s) have no result (NotRun=3, Inconclusive=4)*'
+        }
+
+        It 'writes a run with no container and no duration as an empty, readable result' {
+            $path = Join-Path $TestDrive ('shard-3-' + [guid]::NewGuid().ToString('N') + '.json')
+            $run = [pscustomobject]@{
+                Result = 'Passed'; PassedCount = 0; FailedCount = 0; SkippedCount = 0; NotRunCount = 0; InconclusiveCount = 0; TotalCount = 0
+                FailedBlocksCount = 0; FailedContainersCount = 0; Containers = $null
+            }
+            Write-ShardResult -Job ([pscustomobject]@{ Shard = 3; ResultPath = $path }) -Run $run
+            $read = Read-ShardResult -ResultPath $path
+            $read.Problem | Should -Be ''
+            $read.Result.Containers.Count | Should -Be 0
+            @($read.Result.Failures).Count | Should -Be 0
+        }
+    }
+
+    Context 'the Pester configuration' {
+        It 'asks for the shard files, a result object that is returned rather than an exit, plain text and an NUnit file' {
+            $job = [pscustomobject]@{ Files = @('C:\suite\tests\a.Tests.ps1', 'C:\suite\tests\b.Tests.ps1'); XmlPath = 'C:\suite\out\shard-1.xml' }
+            $configuration = Get-ShardConfiguration -Job $job
+            (@($configuration.Run.Path.Value) -join '|') | Should -Be 'C:\suite\tests\a.Tests.ps1|C:\suite\tests\b.Tests.ps1'
+            $configuration.Run.PassThru.Value | Should -BeTrue -Because 'the worker reads the result object'
+            $configuration.Run.Exit.Value | Should -BeFalse -Because 'an exit inside Invoke-Pester would end the worker before it wrote its result'
+            $configuration.Output.Verbosity.Value | Should -Be 'Detailed'
+            $configuration.Output.RenderMode.Value | Should -Be 'Plaintext'
+            $configuration.TestResult.Enabled.Value | Should -BeTrue
+            $configuration.TestResult.OutputPath.Value | Should -Be 'C:\suite\out\shard-1.xml'
+            $configuration.TestResult.OutputFormat.Value | Should -Be 'NUnitXml'
+        }
+    }
+
+    Context 'the pinned modules' {
+        BeforeAll {
+            $script:pinSavedPath = $env:PSModulePath
+            $script:pinRoot = Join-Path $TestDrive 'pin-modules'
+            New-FakePinModule -Root $script:pinRoot -Name 'LoaSuiteFakePinA' -Version '1.2.3'
+            New-FakePinModule -Root $script:pinRoot -Name 'LoaSuiteFakePinA' -Version '1.9.0'
+            New-FakePinModule -Root $script:pinRoot -Name 'LoaSuiteFakePinB' -Version '2.0.0'
+            $env:PSModulePath = $script:pinRoot + [System.IO.Path]::PathSeparator + $env:PSModulePath
+        }
+        AfterAll {
+            $env:PSModulePath = $script:pinSavedPath
+            Remove-Module -Name LoaSuiteFakePinA, LoaSuiteFakePinB -Force -ErrorAction SilentlyContinue
+        }
+
+        It 'imports each pinned module at its exact version (not the newest), globally, and leaves Pester at 5.7.1' {
+            $job = [pscustomobject]@{ PinnedModules = @([pscustomobject]@{ Name = 'LoaSuiteFakePinA'; Version = '1.2.3' }, [pscustomobject]@{ Name = 'LoaSuiteFakePinB'; Version = '2.0.0' }) }
+            Import-ShardModule -Job $job
+
+            (Get-Module -Name LoaSuiteFakePinA).Version.ToString() | Should -Be '1.2.3'
+            (Get-Module -Name LoaSuiteFakePinB).Version.ToString() | Should -Be '2.0.0'
+            (Get-Module -Name Pester).Version.ToString() | Should -Be '5.7.1'
+            & { Get-LoaSuiteFakePinA } | Should -Be 'pinned-1.2.3' -Because 'the pinned commands are visible outside the module that imported them'
+        }
+
+        It 'throws for a pinned module that is missing or only available at another version' {
+            { Import-ShardModule -Job ([pscustomobject]@{ PinnedModules = @([pscustomobject]@{ Name = 'LoaSuiteFakeNoSuchModule'; Version = '1.0.0' }) }) } | Should -Throw
+            { Import-ShardModule -Job ([pscustomobject]@{ PinnedModules = @([pscustomobject]@{ Name = 'LoaSuiteFakePinA'; Version = '9.9.9' }) }) } | Should -Throw
+        }
+
+        It 'accepts a job that pins nothing' {
+            { Import-ShardModule -Job ([pscustomobject]@{ Shard = 1 }) } | Should -Not -Throw
+            { Import-ShardModule -Job ([pscustomobject]@{ PinnedModules = @() }) } | Should -Not -Throw
+        }
+    }
+}
+
+Describe 'LoaSuite run files and report' {
+    It 'ConvertTo-PinList: reads Name=Version, splits a comma-joined list, and trims' {
+        $pins = @(ConvertTo-PinList -Spec 'ImportExcel=7.8.10', ' Microsoft.Graph.Authentication=2.36.1 , Pester=5.7.1')
+        (@($pins | ForEach-Object { "$($_.Name)@$($_.Version)" }) -join '|') | Should -Be 'ImportExcel@7.8.10|Microsoft.Graph.Authentication@2.36.1|Pester@5.7.1'
+        @(ConvertTo-PinList).Count | Should -Be 0
+        @(ConvertTo-PinList -Spec @()).Count | Should -Be 0
+        @(ConvertTo-PinList -Spec '', ' ').Count | Should -Be 0
+    }
+
+    It 'ConvertTo-PinList: refuses anything that is not Name=Version, and quotes it' {
+        foreach ($bad in 'ImportExcel', 'ImportExcel=', '=7.8.10', 'ImportExcel=7', 'ImportExcel=7.8.10.1.2', 'ImportExcel=latest', 'Import Excel=7.8.10', 'ImportExcel = 7.8.10') {
+            { ConvertTo-PinList -Spec $bad } | Should -Throw "*Name=Version*'$bad'*" -Because $bad
+        }
+    }
+
+    It 'Assert-SuiteRequest: refuses -UpdateTimings together with -PlanOnly, and nothing else' {
+        { Assert-SuiteRequest -UpdateTimings -PlanOnly } | Should -Throw '*cannot be combined with -PlanOnly*'
+        { Assert-SuiteRequest -UpdateTimings } | Should -Not -Throw
+        { Assert-SuiteRequest -PlanOnly } | Should -Not -Throw
+        { Assert-SuiteRequest } | Should -Not -Throw
+    }
+
+    It 'Clear-SuiteOutput: deletes the runner''s own files of an earlier run and nothing else' {
+        $folder = Join-Path $TestDrive ('clear-' + [guid]::NewGuid().ToString('N'))
+        [void](New-Item -ItemType Directory -Path $folder -Force)
+        $mine = 'shard-1.json', 'shard-12.xml', 'shard-3.log', 'shard-3.err.log', 'shard-3.pid', 'shard-3.job.json', 'suite-plan.json', 'suite-result.json'
+        $others = 'shard-notes.txt', 'shard-1.json.bak', 'notes.json', 'shard-x.json', 'my-suite-result.json'
+        foreach ($name in ($mine + $others)) { [System.IO.File]::WriteAllText((Join-Path $folder $name), 'x', $script:utf8NoBom) }
+        Clear-SuiteOutput -Directory $folder
+
+        (@(Get-ChildItem -LiteralPath $folder -File | ForEach-Object { $_.Name } | Sort-Object)) -join '|' | Should -Be ((@($others) | Sort-Object) -join '|')
+    }
+
+    It 'Get-SuitePlanDocument: records the split, the figures to one decimal, and where each figure came from' {
+        $files = New-PlanFile -Name 'a.Tests.ps1', 'b.Tests.ps1', 'c.Tests.ps1' -Bytes 100, 100, 2048
+        $timing = New-PlanTiming -Seconds @{ 'a.Tests.ps1' = 10.26; 'b.Tests.ps1' = 4 } -PerKilobyte 0.5 -Minimum 1
+        $document = Get-SuitePlanDocument -Plan @(Get-SuitePlan -File $files -Timing $timing -ShardCount 2) -TimingsFile 'C:\suite\timings.psd1'
+
+        "$($document.Shards) $($document.Files) $($document.TimingsPath)" | Should -Be '2 3 C:\suite\timings.psd1'
+        $document.Plan[0].Shard | Should -Be 1
+        $document.Plan[0].EstimatedSeconds | Should -Be 10.3
+        $document.Plan[0].Files[0].File | Should -Be 'a.Tests.ps1'
+        $document.Plan[0].Files[0].Seconds | Should -Be 10.3
+        $document.Plan[0].Files[0].Source | Should -Be 'timings'
+        $document.Plan[1].Files[1].File | Should -Be 'c.Tests.ps1'
+        $document.Plan[1].Files[1].Source | Should -Be 'size'
+        $document.Plan[1].EstimatedSeconds | Should -Be 5
+    }
+
+    It 'Get-SuiteResultDocument: says PASS only without a failure, and carries the totals, the shards and the failures' {
+        $result = New-ParsedResult -Passed 4
+        $shards = @(
+            [pscustomobject]@{ Shard = 1; Plan = [pscustomobject]@{ Files = @(1, 2) }; Seconds = 3.04; ExitCode = 0; TimedOut = $false; Result = $result },
+            [pscustomobject]@{ Shard = 2; Plan = [pscustomobject]@{ Files = @(3) }; Seconds = 1.5; ExitCode = 7; TimedOut = $false; Result = $null })
+        $total = Get-SuiteTotal -Shard $shards
+        $pass = Get-SuiteResultDocument -Total $total -Shard $shards -Failure @() -WallSeconds 12.34 -FileCount 3
+        $failure = [pscustomobject]@{ Check = 'ShardExit'; Shard = 2; Message = 'shard 2 exited with code 7' }
+        $fail = Get-SuiteResultDocument -Total $total -Shard $shards -Failure @($failure) -WallSeconds 12.34 -FileCount 3
+
+        $pass.Verdict | Should -Be 'PASS'
+        $fail.Verdict | Should -Be 'FAIL'
+        "$($fail.Passed) $($fail.Failed) $($fail.Total) $($fail.Containers) $($fail.Files) $($fail.Shards)" | Should -Be '4 0 4 1 3 2'
+        $fail.Seconds | Should -Be 12.3
+        "$($fail.ShardResults[0].Shard) $($fail.ShardResults[0].Files) $($fail.ShardResults[0].ExitCode) $($fail.ShardResults[0].HasResult)" | Should -Be '1 2 0 True'
+        $fail.ShardResults[0].Seconds | Should -Be 3
+        "$($fail.ShardResults[1].HasResult) $($fail.ShardResults[1].ExitCode)" | Should -Be 'False 7'
+        "$($fail.Failures[0].Check) $($fail.Failures[0].Shard) $($fail.Failures[0].Message)" | Should -Be 'ShardExit 2 shard 2 exited with code 7'
+        @($pass.Failures).Count | Should -Be 0
+    }
+
+    It 'Format-SuiteSummary: one line with the totals and the seconds, with a decimal point whatever the culture' {
+        $total = [ordered]@{ Passed = 9; Failed = 0; Skipped = 2; NotRun = 0; Total = 11; Containers = 4 }
+        $thread = [System.Threading.Thread]::CurrentThread
+        $saved = $thread.CurrentCulture
+        try {
+            $thread.CurrentCulture = [System.Globalization.CultureInfo]::new('nl-BE')
+            $line = Format-SuiteSummary -Total $total -ShardCount 3 -WallSeconds 12.34 -ShardSeconds @(1.5, 2, 3.54)
+            $duration = Format-Duration 1.5
+        } finally {
+            $thread.CurrentCulture = $saved
+        }
+        $line | Should -Be 'Passed=9 Failed=0 Skipped=2 NotRun=0 Total=11 Containers=4 Shards=3 Seconds=12.3 ShardSeconds=1.5,2.0,3.5'
+        $duration | Should -Be '1.5'
+    }
+}
+
+Describe 'Invoke-LoaSuite -- the runner as a process' {
+    BeforeAll {
+        # Seven runs are started together and each It reads one of them: what takes time here is starting pwsh,
+        # not running anything, and the runs share nothing (each has a directory of its own).
+        function script:Start-RunnerProcess {
+            param([Parameter(Mandatory)][string[]]$Argument, [string]$ModulePath)
+            $start = [System.Diagnostics.ProcessStartInfo]::new()
+            $start.FileName = $script:pwshPath
+            $start.UseShellExecute = $false
+            $start.RedirectStandardOutput = $true
+            $start.RedirectStandardError = $true
+            if ($ModulePath) { $start.Environment['PSModulePath'] = $ModulePath + [System.IO.Path]::PathSeparator + $env:PSModulePath }
+            foreach ($item in (@('-NoProfile', '-NonInteractive', '-File', $script:runner) + $Argument)) { [void]$start.ArgumentList.Add($item) }
+            $process = [System.Diagnostics.Process]::new()
+            $process.StartInfo = $start
+            [void]$process.Start()
+            [pscustomobject]@{ Process = $process; Stdout = $process.StandardOutput.ReadToEndAsync(); Stderr = $process.StandardError.ReadToEndAsync(); Argument = $Argument }
+        }
+        function script:Wait-RunnerProcess {
+            # The output is awaited for a bounded time only: a process the runner left behind would hold the pipe open.
+            param([Parameter(Mandatory)]$Handle, [int]$LimitSeconds = 240)
+            if (-not $Handle.Process.WaitForExit($LimitSeconds * 1000)) {
+                $Handle.Process.Kill($true)
+                $Handle.Process.WaitForExit()
+                throw "The runner did not finish within $LimitSeconds s: $($Handle.Argument -join ' ')"
+            }
+            $drained = [System.Threading.Tasks.Task]::WaitAll([System.Threading.Tasks.Task[]]@($Handle.Stdout, $Handle.Stderr), 15000)
+            $text = if ($drained) { $Handle.Stdout.Result + "`n" + $Handle.Stderr.Result } else { '(output incomplete: a process the runner started still holds its output pipe)' }
+            [pscustomobject]@{ ExitCode = $Handle.Process.ExitCode; Output = $text }
+        }
+        function script:New-RunnerCase {
+            # A directory of test files, a timings file and an output directory with a space in its name (the job path handed to the worker is quoted).
+            param([Parameter(Mandatory)][hashtable]$File, [string]$TimingText = "@{ Version = 1; EstimateSecondsPerKilobyte = 0.5; MinimumSeconds = 2; Seconds = @{ 'old.Tests.ps1' = 99 } }`r`n")
+            $root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+            $tests = Join-Path $root 'tests'
+            [void](New-Item -ItemType Directory -Path $tests -Force)
+            foreach ($name in $File.Keys) { [System.IO.File]::WriteAllText((Join-Path $tests $name), $File[$name], $script:utf8NoBom) }
+            $timingsFile = Join-Path $root 'timings.psd1'
+            [System.IO.File]::WriteAllText($timingsFile, $TimingText, $script:utf8NoBom)
+            [pscustomobject]@{ Root = $root; Tests = $tests; Output = (Join-Path $root 'out put'); Timings = $timingsFile; Worker = (Join-Path $root 'stand in.ps1') }
+        }
+        function script:Get-CaseArgument {
+            param([Parameter(Mandatory)]$Case, [string[]]$Extra = @(), [switch]$StandIn)
+            $arguments = @('-Path', $Case.Tests, '-OutputDirectory', $Case.Output, '-TimingsPath', $Case.Timings)
+            if ($StandIn) { $arguments += @('-WorkerPath', $Case.Worker) }
+            $arguments + $Extra
+        }
+        function script:Read-Document {
+            param([Parameter(Mandatory)]$Case, [string]$Name = 'suite-result.json')
+            Get-Content -LiteralPath (Join-Path $Case.Output $Name) -Raw | ConvertFrom-Json
+        }
+        function script:Get-FailureChecks {
+            param([Parameter(Mandatory)]$Case)
+            (@((Read-Document $Case).Failures | ForEach-Object { $_.Check } | Sort-Object)) -join ','
+        }
+        function script:Get-SummaryTotals {
+            param([Parameter(Mandatory)][string]$Output)
+            $match = [regex]::Match($Output, '(?m)^Passed=(\d+) Failed=(\d+) Skipped=(\d+) NotRun=(\d+) Total=(\d+) Containers=(\d+) Shards=(\d+) Seconds=[\d.]+ ShardSeconds=[\d.,]+\s*$')
+            if (-not $match.Success) { return 'no summary line' }
+            ($match.Groups[1..7] | ForEach-Object { $_.Value }) -join ' '
+        }
+
+        # A worker that writes the result its test file's entry in stand-in.json asks for -- or crashes, or writes nothing, or never
+        # ends -- and nothing else: no Pester starts. It echoes the pins it was given so a test can see them arrive.
+        $script:standInSource = @'
+param([Parameter(Mandatory)][string]$JobPath)
+$job = Get-Content -Raw -LiteralPath $JobPath | ConvertFrom-Json
+$plan = Get-Content -Raw -LiteralPath (Join-Path (Split-Path -Parent $PSCommandPath) 'stand-in.json') | ConvertFrom-Json
+$mine = $plan.PSObject.Properties[(Split-Path -Leaf @($job.Files)[0])].Value
+$pins = (@($job.PinnedModules) | ForEach-Object { "$($_.Name)=$($_.Version)" }) -join ','
+Write-Output "stand-in shard $($job.Shard): $(@($job.Files).Count) file(s), pins=$pins"
+if ($mine.PSObject.Properties['Marker']) { Set-Content -LiteralPath $mine.Marker -Value 'started' }
+$role = if ($mine.PSObject.Properties['Role']) { $mine.Role } else { 'pass' }
+if ($role -eq 'crash') { Write-Output 'stand-in crash marker'; exit 7 }
+if ($role -eq 'sleep') { Start-Sleep -Seconds 120; exit 0 }
+$containers = @($job.Files | ForEach-Object { [ordered]@{ Path = $_; Result = 'Passed'; Seconds = [double]$mine.Seconds; ErrorCount = 0; Error = '' } })
+$result = [ordered]@{
+    Shard = [int]$job.Shard; Result = 'Passed'; Passed = [int]$mine.Passed; Failed = 0; Skipped = [int]$mine.Skipped; NotRun = 0; Inconclusive = 0
+    Total = [int]$mine.Passed + [int]$mine.Skipped; Containers = $containers; Failures = @()
+}
+($result | ConvertTo-Json -Depth 5) | Set-Content -LiteralPath $job.ResultPath
+exit 0
+'@
+        function script:New-StandInCase {
+            param([Parameter(Mandatory)][hashtable]$Behavior)
+            $files = @{}
+            foreach ($name in $Behavior.Keys) { $files[$name] = '# not run: the stand-in worker does not start Pester' }
+            $case = New-RunnerCase -File $files
+            [System.IO.File]::WriteAllText($case.Worker, $script:standInSource, $script:utf8NoBom)
+            [System.IO.File]::WriteAllText((Join-Path $case.Root 'stand-in.json'), ($Behavior | ConvertTo-Json -Depth 5), $script:utf8NoBom)
+            return $case
+        }
+
+        # -- the cases --
+        # Starting Pester costs a second or more per test file that runs a test, so only two of these five do: one passes,
+        # skips and fails a test, the other throws after registering its own. The other three never run a test.
+        # The run pins a module (two versions of it are on the path of the shards); the passing test calls a command only
+        # that module has, at that version. A newer 'Pester' that throws is on the path too, as the Windows image's newer
+        # Pester is on the runner's: a shard that does not import Pester 5.7.1 by version would find that one.
+        $script:realPins = Join-Path $TestDrive 'real-pins'
+        New-FakePinModule -Root $script:realPins -Name 'LoaSuiteFakePinA' -Version '1.2.3'
+        New-FakePinModule -Root $script:realPins -Name 'LoaSuiteFakePinA' -Version '1.9.0'
+        New-FakePinModule -Root $script:realPins -Name 'Pester' -Version '9.9.9' -Decoy 'Invoke-Pester', 'New-PesterConfiguration'
+        $realFiles = @{
+            'a-fail.Tests.ps1' = @'
+Describe 'one failing test' {
+    It 'passes' { Get-LoaSuiteFakePinA | Should -Be 'pinned-1.2.3' }
+    It 'is skipped on purpose' -Skip { 1 | Should -Be 2 }
+    It 'fails with a marker' { 'actual-marker' | Should -Be 'expected-marker' }
+}
+'@
+            'b-parse.Tests.ps1' = @'
+Describe 'does not parse' {
+    It 'is never reached' { 1 | Should -Be 1 }
+'@
+            'c-before.Tests.ps1' = @'
+Describe 'throws before it registers a test' {
+    throw 'discovery-marker-before'
+    It 'is never registered' { 1 | Should -Be 1 }
+}
+'@
+            'd-late.Tests.ps1' = @'
+Describe 'throws after it registered its tests' {
+    It 'passes' { 1 | Should -Be 1 }
+    It 'also passes' { 2 | Should -Be 2 }
+    throw 'discovery-marker-after'
+}
+'@
+            'e-empty.Tests.ps1' = '# a test file in which no test is found'
+        }
+        $realTimings = "@{ Version = 1; Seconds = @{ 'a-fail.Tests.ps1' = 3; 'd-late.Tests.ps1' = 3; 'b-parse.Tests.ps1' = 0.5; 'c-before.Tests.ps1' = 0.5; 'e-empty.Tests.ps1' = 0.5 } }`r`n"
+        $script:real = New-RunnerCase -File $realFiles -TimingText $realTimings
+
+        $script:fail = New-StandInCase -Behavior @{
+            'a.Tests.ps1' = @{ Passed = 11; Skipped = 1; Seconds = 2.5 }
+            'b.Tests.ps1' = @{ Passed = 100; Skipped = 20; Seconds = 7.25 }
+            'c.Tests.ps1' = @{ Role = 'crash' }
+        }
+        # A result an earlier run left behind, valid and passing, for the shard that will write nothing; and files of other kinds.
+        [void](New-Item -ItemType Directory -Path $script:fail.Output -Force)
+        $failPlan = @(Get-SuitePlan -File @(Get-SuiteTestFile -Directory $script:fail.Tests) -Timing (Get-SuiteTiming -TimingsFile $script:fail.Timings) -ShardCount 3)
+        foreach ($shardPlan in $failPlan) {
+            if ((Split-Path -Leaf $shardPlan.Files[0].FullPath) -ne 'c.Tests.ps1') { continue }
+            $stale = [ordered]@{
+                Result = 'Passed'; Passed = 5; Failed = 0; Skipped = 0; NotRun = 0; Total = 5
+                Containers = @([ordered]@{ Path = $shardPlan.Files[0].FullPath; Result = 'Passed'; Seconds = 1; ErrorCount = 0; Error = '' })
+            }
+            [System.IO.File]::WriteAllText((Join-Path $script:fail.Output "shard-$($shardPlan.Shard).json"), ($stale | ConvertTo-Json -Depth 5), $script:utf8NoBom)
+        }
+        [System.IO.File]::WriteAllText((Join-Path $script:fail.Output 'suite-result.json'), '{"Verdict":"PASS"}', $script:utf8NoBom)
+        [System.IO.File]::WriteAllText((Join-Path $script:fail.Output 'shard-9.log'), 'old log', $script:utf8NoBom)
+        [System.IO.File]::WriteAllText((Join-Path $script:fail.Output 'shard-notes.txt'), 'not one of the runner files', $script:utf8NoBom)
+        $script:failTimingsBefore = (Get-FileHash -LiteralPath $script:fail.Timings -Algorithm SHA256).Hash
+
+        $script:pass = New-StandInCase -Behavior @{
+            'a.Tests.ps1' = @{ Passed = 3; Skipped = 0; Seconds = 2.5 }
+            'b.Tests.ps1' = @{ Passed = 4; Skipped = 1; Seconds = 7.25 }
+        }
+
+        $script:marker = Join-Path $TestDrive ('marker-' + [guid]::NewGuid().ToString('N'))
+        $script:plan = New-StandInCase -Behavior @{ 'a.Tests.ps1' = @{ Marker = $script:marker }; 'b.Tests.ps1' = @{ Marker = $script:marker } }
+
+        $script:empty = New-RunnerCase -File @{}
+        $script:refuse = New-StandInCase -Behavior @{ 'a.Tests.ps1' = @{ Passed = 1; Skipped = 0; Seconds = 1 } }
+        $script:sleeper = New-StandInCase -Behavior @{ 'a.Tests.ps1' = @{ Role = 'sleep' } }
+
+        $started = [ordered]@{
+            real = Start-RunnerProcess -ModulePath $script:realPins -Argument (Get-CaseArgument $script:real -Extra '-Shards', '2', '-PinnedModule', 'LoaSuiteFakePinA=1.2.3')
+            fail = Start-RunnerProcess -Argument (Get-CaseArgument $script:fail -StandIn -Extra '-Shards', '3', '-UpdateTimings')
+            pass = Start-RunnerProcess -Argument (Get-CaseArgument $script:pass -StandIn -Extra '-Shards', '5', '-PinnedModule', 'LoaSuiteFakeA=1.2.3,LoaSuiteFakeB=2.0', '-UpdateTimings')
+            plan = Start-RunnerProcess -Argument (Get-CaseArgument $script:plan -StandIn -Extra '-Shards', '2', '-PlanOnly')
+            empty = Start-RunnerProcess -Argument (Get-CaseArgument $script:empty -Extra '-Shards', '2')
+            refuse = Start-RunnerProcess -Argument (Get-CaseArgument $script:refuse -StandIn -Extra '-PlanOnly', '-UpdateTimings')
+            sleeper = Start-RunnerProcess -Argument (Get-CaseArgument $script:sleeper -StandIn -Extra '-Shards', '1', '-TimeoutSeconds', '1')
+        }
+        $script:processRun = @{}
+        try {
+            foreach ($name in @($started.Keys)) { $script:processRun[$name] = Wait-RunnerProcess -Handle $started[$name] -LimitSeconds 240 }
+        } finally {
+            foreach ($handle in $started.Values) {
+                try { if (-not $handle.Process.HasExited) { $handle.Process.Kill($true) } }
+                catch { Write-Warning "Could not stop a runner left running: $($_.Exception.Message)" }
+            }
+        }
+    }
+    AfterAll {
+        # A runner that failed to stop its sleeping stand-in would leave it for two minutes.
+        $pidFile = if ($null -ne $script:sleeper) { Join-Path $script:sleeper.Output 'shard-1.pid' } else { '' }
+        if ($pidFile -and (Test-Path -LiteralPath $pidFile)) {
+            $leftOver = [int](Get-Content -LiteralPath $pidFile -Raw)
+            Stop-Process -Id $leftOver -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'real Pester shards: sums the files, fails each file that did not pass although Pester counted no failed test for it, names the one test that failed, and loads Pester 5.7.1 and the pinned module before any file runs' {
+        $run = $script:processRun.real
+        $run.ExitCode | Should -Be 1 -Because $run.Output
+        Get-SummaryTotals $run.Output | Should -Be '3 1 1 0 5 5 2' -Because 'Passed Failed Skipped NotRun Total Containers Shards: the only failed test is the one in a-fail, so the test that calls the pinned module passed'
+
+        $plan = Read-Document $script:real 'suite-plan.json'
+        (@($plan.Plan | ForEach-Object { @($_.Files | ForEach-Object { $_.File }) -join ',' }) -join '|') | Should -Be 'a-fail.Tests.ps1,b-parse.Tests.ps1,e-empty.Tests.ps1|c-before.Tests.ps1,d-late.Tests.ps1' -Because 'the seconds listed in the timings file balance the shards'
+        @($plan.Plan | ForEach-Object { $_.Files } | ForEach-Object { $_.Source } | Sort-Object -Unique) | Should -Be @('timings')
+
+        $failures = @((Read-Document $script:real).Failures)
+        $notPassed = (@($failures | Where-Object { $_.Check -eq 'ContainerNotPassed' } | ForEach-Object { $_.Message }) | Sort-Object) -join "`n"
+        @($failures | Where-Object { $_.Check -eq 'ContainerNotPassed' }).Count | Should -Be 5 -Because 'a-fail has a failed test, and the other four have none'
+        $notPassed | Should -BeLike '*a-fail.Tests.ps1 did not pass (result Failed)*'
+        $notPassed | Should -BeLike '*b-parse.Tests.ps1 did not pass (result Failed; 1 error record(s)*Missing closing*'
+        $notPassed | Should -BeLike '*c-before.Tests.ps1 did not pass (result Failed; 1 error record(s), the first: discovery-marker-before)*'
+        $notPassed | Should -BeLike '*d-late.Tests.ps1 did not pass (result Passed; 1 error record(s), the first: discovery-marker-after)*'
+        $notPassed | Should -BeLike '*e-empty.Tests.ps1 did not pass (result NotRun)*'
+        (Get-FailureChecks $script:real) | Should -Not -BeLike '*Shard*' -Because 'both shards ran to the end and wrote a result; no check about the processes or the result files fired'
+        (Get-FailureChecks $script:real) | Should -Not -BeLike '*ContainerCount*'
+        @($failures | Where-Object { $_.Check -eq 'TestsFailed' }).Count | Should -Be 1
+
+        # What Pester itself counted for the four files that have no failed test: none, whatever the file did.
+        $byName = @{}
+        foreach ($shard in 1..2) {
+            foreach ($container in @((Get-Content -LiteralPath (Join-Path $script:real.Output "shard-$shard.json") -Raw | ConvertFrom-Json).Containers)) { $byName[(Split-Path -Leaf $container.Path)] = $container }
+        }
+        foreach ($name in 'b-parse.Tests.ps1', 'c-before.Tests.ps1', 'd-late.Tests.ps1', 'e-empty.Tests.ps1') { $byName[$name].Failed | Should -Be 0 -Because $name }
+        $byName['d-late.Tests.ps1'].Result | Should -Be 'Passed' -Because 'Pester 5.7.1 calls a Describe that throws after its tests were registered Passed'
+        $byName['d-late.Tests.ps1'].Passed | Should -Be 2
+
+        $run.Output | Should -BeLike '*one failing test.fails with a marker*'
+        $run.Output | Should -BeLike '*expected-marker*'
+        $run.Output | Should -BeLike '*Suite FAILED*'
+        $testCases = 0
+        foreach ($shard in 1..2) { $testCases += @(([xml](Get-Content -LiteralPath (Join-Path $script:real.Output "shard-$shard.xml") -Raw)).SelectNodes('//test-case')).Count }
+        $testCases | Should -Be 5 -Because 'the NUnit files together carry every test that ran, the skipped one included'
+    }
+
+    It 'stand-in worker, a failing run: sums the shards that reported, fails the one that crashed, and never reads a stale result' {
+        $run = $script:processRun.fail
+        $run.ExitCode | Should -Be 1 -Because $run.Output
+        Get-SummaryTotals $run.Output | Should -Be '111 0 21 0 132 2 3' -Because 'only the two shards that wrote a result add to the figures'
+
+        $document = Read-Document $script:fail
+        $document.Verdict | Should -Be 'FAIL' -Because 'the earlier suite-result.json said PASS'
+        (Get-FailureChecks $script:fail) | Should -Be 'ContainerCount,ShardExit,ShardResult'
+        $failures = @($document.Failures)
+        $exit = @($failures | Where-Object { $_.Check -eq 'ShardExit' })
+        $exit[0].Message | Should -BeLike '*exited with code 7*'
+        $noResult = @($failures | Where-Object { $_.Check -eq 'ShardResult' })
+        $noResult[0].Message | Should -BeLike '*wrote no result file*' -Because 'the stale shard-N.json was deleted before the shard started'
+        $noResult[0].Shard | Should -Be $exit[0].Shard
+        (@($failures | Where-Object { $_.Check -eq 'ContainerCount' })[0]).Message | Should -BeLike '*reported 2 container(s) for 3 test file(s)*no container for: c.Tests.ps1*'
+
+        $run.Output | Should -BeLike '*no result; the end of its output follows*'
+        $run.Output | Should -BeLike '*stand-in crash marker*' -Because 'the end of a dead shard''s output is what says why it died'
+        Test-Path -LiteralPath (Join-Path $script:fail.Output 'shard-9.log') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:fail.Output 'shard-notes.txt') | Should -BeTrue -Because 'only the runner''s own file names are deleted'
+        $run.Output | Should -BeLike '*Timings NOT updated*'
+        (Get-FileHash -LiteralPath $script:fail.Timings -Algorithm SHA256).Hash | Should -Be $script:failTimingsBefore
+    }
+
+    It 'stand-in worker, a passing run: exits 0, runs no more shards than files, hands the pins to every shard, and rewrites the timings' {
+        $run = $script:processRun.pass
+        $run.ExitCode | Should -Be 0 -Because $run.Output
+        $run.Output | Should -BeLike '*Only 2 test file(s): running 2 shard(s), not 5.*'
+        $run.Output | Should -BeLike '*Suite passed.*'
+        Get-SummaryTotals $run.Output | Should -Be '7 0 1 0 8 2 2'
+        $document = Read-Document $script:pass
+        $document.Verdict | Should -Be 'PASS'
+        $document.Shards | Should -Be 2
+        foreach ($shard in 1..2) {
+            (Get-Content -LiteralPath (Join-Path $script:pass.Output "shard-$shard.log") -Raw) | Should -BeLike '*pins=LoaSuiteFakeA=1.2.3,LoaSuiteFakeB=2.0*'
+        }
+
+        $run.Output | Should -BeLike '*Timings written:*'
+        $back = Import-PowerShellDataFile -LiteralPath $script:pass.Timings
+        (@($back.Seconds.Keys | Sort-Object) -join '|') | Should -Be 'a.Tests.ps1|b.Tests.ps1' -Because 'the old entry for a file that is not there is gone'
+        $back.Seconds['a.Tests.ps1'] | Should -Be 2.5
+        $back.Seconds['b.Tests.ps1'] | Should -Be 7.3 -Because 'one decimal'
+        $back.EstimateSecondsPerKilobyte | Should -Be 0.5
+        $back.MinimumSeconds | Should -Be 2
+        Test-Path -LiteralPath "$($script:pass.Timings).tmp" | Should -BeFalse
+    }
+
+    It '-PlanOnly writes and prints the split, starts nothing, and leaves no shard file behind' {
+        $run = $script:processRun.plan
+        $run.ExitCode | Should -Be 0 -Because $run.Output
+        $run.Output | Should -BeLike '*Suite plan: 2 test files in 2 shard(s)*'
+        Test-Path -LiteralPath $script:marker | Should -BeFalse -Because 'no worker may start'
+        @(Get-ChildItem -LiteralPath $script:plan.Output -Filter 'shard-*').Count | Should -Be 0
+        Test-Path -LiteralPath (Join-Path $script:plan.Output 'suite-result.json') | Should -BeFalse
+        $document = Read-Document $script:plan 'suite-plan.json'
+        $document.Shards | Should -Be 2
+        $document.Files | Should -Be 2
+        (@($document.Plan | ForEach-Object { @($_.Files | ForEach-Object { $_.File }) -join ',' }) -join '|') | Should -Be 'a.Tests.ps1|b.Tests.ps1'
+    }
+
+    It 'refuses a directory without test files with exit code 1, and says why' {
+        $run = $script:processRun.empty
+        $run.ExitCode | Should -Be 1 -Because $run.Output
+        $run.Output | Should -BeLike '*No *.Tests.ps1 files*'
+        Test-Path -LiteralPath (Join-Path $script:empty.Output 'suite-result.json') | Should -BeFalse
+    }
+
+    It 'refuses -UpdateTimings together with -PlanOnly with exit code 1, before it writes anything' {
+        $run = $script:processRun.refuse
+        $run.ExitCode | Should -Be 1 -Because $run.Output
+        $run.Output | Should -BeLike '*cannot be combined with -PlanOnly*'
+        Test-Path -LiteralPath $script:refuse.Output | Should -BeFalse
+    }
+
+    It 'stops a shard that outlives -TimeoutSeconds, fails the run for it, and leaves no process behind' {
+        $run = $script:processRun.sleeper
+        $run.ExitCode | Should -Be 1 -Because $run.Output
+        (Get-FailureChecks $script:sleeper) | Should -Be 'ContainerCount,ShardResult,ShardTimeout' -Because 'a stopped shard is a timeout, not also an exit code'
+        $timeout = @((Read-Document $script:sleeper).Failures | Where-Object { $_.Check -eq 'ShardTimeout' })
+        $timeout[0].Message | Should -BeLike '*still running after 1 s*'
+        $shardPid = [int](Get-Content -LiteralPath (Join-Path $script:sleeper.Output 'shard-1.pid') -Raw)
+        try {
+            Get-Process -Id $shardPid -ErrorAction SilentlyContinue | Should -BeNullOrEmpty -Because 'the stopped shard must not keep running after the runner has returned'
+        } finally {
+            Stop-Process -Id $shardPid -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
