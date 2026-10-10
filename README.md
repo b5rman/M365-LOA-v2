@@ -517,6 +517,41 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
 
 ### Unreleased
 
+- **A confirmed litigation hold no longer stands down the later assessments that leave the
+  mailbox plan alone, and informational cards stand down beside a booked removal or replacement of
+  the whole licence.** The dormant-account, never-signed-in and forwarding-mailbox assessments on
+  such a mailbox still put the whole licence forward for removal at Review, since the removal waits
+  on the hold. Before this change every later assessment on the same account stood down; now one
+  whose change leaves the mailbox plan and archive untouched stays visible beside it: a duplicate
+  licence, an idle add-on, a Teams, phone, Copilot, Cloud PC, Power BI, Visio, Windows, Entra or
+  Defender licence, a suite consolidation, or a redundant archive add-on beside Exchange Online
+  Plan 2. Assessments that change the mailbox plan (E3 to E1, Business Premium to Standard, Kiosk,
+  standalone Exchange or F3 to F1) still stand down, and an unverified hold, with no Exchange data
+  for the account, changes nothing. The row totals do not move, but the per-user Savings Breakdown
+  can now list more than the licence cost on such an account; for example, a redundant archive
+  add-on beside Exchange Online Plan 2 books EUR 31.20 beside the held removal. Beside an
+  assessment that already puts the whole licence forward for removal or replacement (a guest
+  review, a legacy-protocol replacement, a Mail Contact conversion, a shared-mailbox removal, a
+  premium-suite downgrade, or a dormant-account, never-signed-in or no-activity removal), these
+  informational cards no longer render: compliance coverage review, mailbox and archive storage
+  warnings, Intune shelfware, OneDrive Kiosk risk, SharePoint underutilization, stale app
+  activation, never activated, unattended licence review, standalone Apps review, usage
+  observations and Purview underutilization. The Intune shelfware card also no longer renders
+  beside a dormant or never-signed-in removal. The Windows licence review keeps one caveat beside
+  such a route: a VDA-channel or Windows Enterprise E5 licence with no Windows activation may serve
+  an on-premises virtual desktop that no report shows, so the card says the route would remove that
+  licence and asks the reader to verify before acting; it states no figure. The Defender Suite
+  consolidation no longer renders beside a booked move of an inactive account to Office 365 E1,
+  because the suite needs the Microsoft 365 E3 base that move replaces; it still renders beside the
+  Cloud PC right-size, which keeps an E3 base, and beside a right-size that is blocked. Known and
+  not changed: on a held mailbox a no-activity removal still makes its later cards stand down, and
+  the Intune enrollment-gap compliance cost still books beside a booked route. Measured across
+  173,460 synthetic seats before release, against the code before this change: no row books more or
+  less; 42,464 cards are withdrawn, 3,528 are added and 418 are reworded; 2,174 seats show a
+  per-user Savings Breakdown above the licence cost, all on held mailboxes, while the row total is
+  unchanged. On the held-mailbox cases measured, 2,466 later cards are newly booked and 224 are
+  shown at zero. Gated on 9,843 tests across 67 files (0 failed, 2 skipped).
+
 - Text only: no figure, tier or confidence changes, and the Never Signed In card names licences with
   no list price where it said "No financial impact", counting no saving for them (that sentence
   stays for licences recognised as free). Three more disabled-account cards (litigation hold,
