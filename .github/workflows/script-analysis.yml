@@ -7,6 +7,8 @@ on:
 
 permissions:
   contents: read
+  # The scope step reads the previous run of this job through the checks API.
+  checks: read
 
 # One run per pull request: a newer push cancels the run still going for the same pull
 # request, so superseded pushes do not queue up behind each other on the self-hosted
@@ -37,9 +39,59 @@ jobs:
     # A hang must not hold a runner for the 360-minute default.
     timeout-minutes: 10
     steps:
+      # Full history, for the documentation-only check below: it diffs the two commits THIS event
+      # moved between (github.event.before and after), which a depth-1 clone does not hold. The
+      # alternative, fetching just those two commits inside the step, needs credentials the
+      # checkout does not keep (persist-credentials: false) and a second code path for every way
+      # that fetch can fail, while the history is small and the runner's workspace persists, so
+      # after the first run this is an incremental fetch.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+          fetch-depth: 0
+
+      # A change that touches Markdown files only cannot change what the analyzer measures, so this step
+      # lets the rest of the job be skipped -- but only when ALL of these hold: every file THIS event
+      # changed ends in .md; on a pull request update, the base branch the run was merged with (the first
+      # parent of the merge commit in github.sha) has gained no file that is not Markdown since the
+      # previous head left it, read as a log over merge-base..base (merge commits' own changes
+      # included) so that a change made and then reverted counts; and the check run of this same job on
+      # the previous head commit (github.event.before) concluded `success`, which the step reads from the
+      # checks API with the token below. It then writes docs_only=true, and every later step, carrying
+      # `if: steps.scope.outputs.docs_only != 'true'`, is skipped: the job still ends green (a required
+      # status check stays satisfied) in seconds.
+      # Unknown never skips: an opened or reopened pull request, an all-zero or missing `before` commit,
+      # a git error, an empty list of files, a merge commit without two parents, no token, an API error,
+      # no check run, or any conclusion but success (failure, cancelled, still running, ...) runs the
+      # whole job, so a Markdown-only push can never turn a failing, cancelled or never-run pull request
+      # green. The rules and their tests are in tools/Get-CiChangeScope.ps1 and
+      # tests/CiChangeScope.Tests.ps1. The check run is named after the job id (no job here sets a
+      # name:), and GITHUB_JOB and GITHUB_REPOSITORY name the job and the repository to look up.
+      # The step first prints the event, the action and the before / after / sha values it received;
+      # that line shows whether GitHub sends before and after on a pull request update (if they are empty,
+      # every pull request run is a full one). For a Markdown-only update it then prints a `Base side:`
+      # line, whichever way the base check ends: the merge commit, its parents, the merge base and the
+      # number of files in the range.
+      #
+      # A previous run that was itself a skip concluded `success` too, so a chain of Markdown-only pushes
+      # keeps skipping; that is acceptable only because the first link of every chain was a real run
+      # that passed. GitHub attaches the check runs of a pull_request run to the pull request's head
+      # commit, which is what `before` names on a synchronize (not confirmed from GitHub's own docs); if
+      # not, the lookup finds nothing and the job simply always runs in full.
+      #
+      # What is left of the moved-master question: nothing on a base that moved by Markdown only; a base
+      # that gained code runs the job in full.
+      - name: Detect a documentation-only change
+        id: scope
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          LOA_EVENT_NAME: ${{ github.event_name }}
+          LOA_EVENT_ACTION: ${{ github.event.action }}
+          LOA_BEFORE: ${{ github.event.before }}
+          LOA_AFTER: ${{ github.event.after }}
+          LOA_SHA: ${{ github.sha }}
+        run: ./tools/Get-CiChangeScope.ps1 -EventName $env:LOA_EVENT_NAME -Action $env:LOA_EVENT_ACTION -Before $env:LOA_BEFORE -After $env:LOA_AFTER -Sha $env:LOA_SHA
 
       # Every Install-Module in this repository's workflows runs inside ONE machine-wide named
       # lock (the same one in pester.yml) and installs a module only when that exact version
@@ -52,6 +104,7 @@ jobs:
       # 10-minute cap, so the step fails with its own message before the cap does. A holder
       # that is killed leaves the lock abandoned; the next job takes it.
       - name: Install pinned PowerShell test dependencies
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -102,10 +155,12 @@ jobs:
           }
 
       - name: Analyze Git-visible PowerShell
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: ./tools/Invoke-LoaScriptAnalysis.ps1
 
       - name: Verify analyzer contract
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
           Import-Module Pester -RequiredVersion 5.7.1 -ErrorAction Stop
@@ -121,7 +176,7 @@ jobs:
           }
 
       - name: Upload analysis report
-        if: always()
+        if: always() && steps.scope.outputs.docs_only != 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: powershell-static-analysis

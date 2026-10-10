@@ -11,6 +11,8 @@ on:
 
 permissions:
   contents: read
+  # The scope step reads the previous run of this job through the checks API.
+  checks: read
 
 # One run per pull request: a newer push cancels the run still going for the same pull
 # request, so superseded pushes do not queue up behind each other on the self-hosted
@@ -39,8 +41,9 @@ jobs:
     # so this job and the analysis job can run at the same time and share the account's
     # CurrentUser module folder and TEMP (see the module install step).
     runs-on: [self-hosted, Windows, X64]
-    # The suite itself takes about 7 minutes on the runner; the cap leaves room for the
-    # installs and stops a hang from holding a runner for the 360-minute default.
+    # The suite takes about 7.5 minutes in one process (459 s in CI run 37985601025) and runs
+    # here as three parallel shards; the cap leaves room for the installs and stops a hang from
+    # holding a runner for the 360-minute default.
     timeout-minutes: 30
     steps:
       # Full history: tests/RemediationEngine.Tests.ps1's byte-identity gates read the immutable
@@ -51,12 +54,56 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
+      # A change that touches Markdown files only cannot change what the suite measures, so this step
+      # lets the rest of the job be skipped -- but only when ALL of these hold: every file THIS event
+      # changed ends in .md; on a pull request update, the base branch the run was merged with (the first
+      # parent of the merge commit in github.sha) has gained no file that is not Markdown since the
+      # previous head left it, read as a log over merge-base..base (merge commits' own changes
+      # included) so that a change made and then reverted counts; and the check run of this same job on
+      # the previous head commit (github.event.before) concluded `success`, which the step reads from the
+      # checks API with the token below. It then writes docs_only=true, and every later step, carrying
+      # `if: steps.scope.outputs.docs_only != 'true'`, is skipped: the job still ends green (a required
+      # status check stays satisfied) in seconds.
+      # Unknown never skips: an opened or reopened pull request, an all-zero or missing `before` commit,
+      # a git error, an empty list of files, a merge commit without two parents, no token, an API error,
+      # no check run, or any conclusion but success (failure, cancelled, still running, ...) runs the
+      # whole job, so a Markdown-only push can never turn a failing, cancelled or never-run pull request
+      # green. The rules and their tests are in tools/Get-CiChangeScope.ps1 and
+      # tests/CiChangeScope.Tests.ps1. The check run is named after the job id (no job here sets a
+      # name:), and GITHUB_JOB and GITHUB_REPOSITORY name the job and the repository to look up.
+      # The step first prints the event, the action and the before / after / sha values it received;
+      # that line shows whether GitHub sends before and after on a pull request update (if they are empty,
+      # every pull request run is a full one). For a Markdown-only update it then prints a `Base side:`
+      # line, whichever way the base check ends: the merge commit, its parents, the merge base and the
+      # number of files in the range.
+      #
+      # A previous run that was itself a skip concluded `success` too, so a chain of Markdown-only pushes
+      # keeps skipping; that is acceptable only because the first link of every chain was a real run
+      # that passed. GitHub attaches the check runs of a pull_request run to the pull request's head
+      # commit, which is what `before` names on a synchronize (not confirmed from GitHub's own docs); if
+      # not, the lookup finds nothing and the job simply always runs in full.
+      #
+      # What is left of the moved-master question: nothing on a base that moved by Markdown only; a base
+      # that gained code runs the job in full.
+      - name: Detect a documentation-only change
+        id: scope
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          LOA_EVENT_NAME: ${{ github.event_name }}
+          LOA_EVENT_ACTION: ${{ github.event.action }}
+          LOA_BEFORE: ${{ github.event.before }}
+          LOA_AFTER: ${{ github.event.after }}
+          LOA_SHA: ${{ github.sha }}
+        run: ./tools/Get-CiChangeScope.ps1 -EventName $env:LOA_EVENT_NAME -Action $env:LOA_EVENT_ACTION -Before $env:LOA_BEFORE -After $env:LOA_AFTER -Sha $env:LOA_SHA
+
       # Required by the emitted-JavaScript syntax guard in tests/HeatmapHtml.Tests.ps1
       # and tests/RemediationPlanHtml.Tests.ps1 (node --check on every inline <script>
       # block). Those Describe blocks self-skip when node isn't on PATH, so without
       # this step the guard's coverage would silently depend on the runner
       # happening to ship node rather than running unconditionally on every build.
       - name: Set up Node.js
+        if: steps.scope.outputs.docs_only != 'true'
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 'lts/*'
@@ -71,6 +118,7 @@ jobs:
       # postinstall) off the owner's machine; nothing is lost, since none of docx 9.6.1's
       # dependencies declares one (checked).
       - name: Install docx (Word deliverable renderer)
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: npm install --no-save --ignore-scripts docx@9.6.1
 
@@ -107,6 +155,7 @@ jobs:
       #  - ImportExcel 7.8.10, the version the suite is gated on locally. ExcelWriter.Tests.ps1
       #    and SummaryXLS.Tests.ps1 self-skip without it.
       - name: Install pinned PowerShell modules
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -158,6 +207,7 @@ jobs:
           }
 
       - name: Run Pester Tests
+        if: steps.scope.outputs.docs_only != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -200,18 +250,23 @@ jobs:
               }
           }
 
-          $config = New-PesterConfiguration
-          $config.Run.Path = './tests'
-          $config.Output.Verbosity = 'Detailed'
-          $config.TestResult.Enabled = $true
-          $config.TestResult.OutputPath = './TestResults.xml'
-          $config.TestResult.OutputFormat = 'NUnitXml'
-          $config.Run.Exit = $true
-          Invoke-Pester -Configuration $config
+          # The suite runs as three shards in child pwsh processes (tools/Invoke-LoaSuite.ps1), the
+          # test files split by the seconds each takes (tools/LoaSuite.Timings.psd1); in one process
+          # it took 459 s in CI run 37985601025. A shard process starts with nothing loaded, so the
+          # pins above are not inherited: the same ones are imported in every shard (keep the list
+          # in step with the pin block). The step fails on anything that is not a clean pass -- a
+          # failed test, a test file that does not parse or whose Describe throws while Pester
+          # discovers it (neither counts as a failed test), a shard that crashes, times out or
+          # writes no result, a file that was not run.
+          ./tools/Invoke-LoaSuite.ps1 -Shards 3 -PinnedModule 'Microsoft.Graph.Authentication=2.36.1', 'Microsoft.Graph.Identity.DirectoryManagement=2.36.1', 'ImportExcel=7.8.10'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # Everything the runner wrote: its plan, suite-result.json (the totals and the failed checks)
+      # and, for each shard, the NUnit XML (shard-N.xml; the shards' files together hold every
+      # test), the result and the console log.
       - name: Upload Test Results
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always()
+        if: always() && steps.scope.outputs.docs_only != 'true'
         with:
           name: test-results
-          path: TestResults.xml
+          path: output/test-shards/
