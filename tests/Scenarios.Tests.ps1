@@ -10800,6 +10800,74 @@ Describe 'Scenario evaluation -- 120-ExoRightSizing' {
 # ============================================================
 # 120-ExoRightSizing -- org-wide Purview retention licensing gap (FU-CR1)
 # ============================================================
+Describe '120-ExoRightSizing -- the email note words a measured zero as none, not as Low intensity' {
+    BeforeAll {
+        $script:s120z = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' }
+        $script:s120z | Should -Not -BeNullOrEmpty
+        # A standalone Plan 2 mailbox with both report rows (the $hasEmailRow gate), 2.9 GB, no archive.
+        function script:New-Z120Ctx {
+            param([int]$Total = 0)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('EXCHANGEENTERPRISE'); $ctx.MailboxSizeMB = 3000; $ctx.MailboxType = 'UserMailbox'; $ctx.MailboxLocation = 'Cloud'
+            $ctx.Mailbox = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }; $ctx.Email = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.EmailIntensity = 'Low'; $ctx.EmailTotal = $Total; $ctx.EmailSend = $Total; $ctx.HasAnyActivity = $true
+            return $ctx
+        }
+        function script:New-Z120Tenant {
+            param([switch]$ExoUnverified)
+            $t = New-TestTenantContext
+            if ($ExoUnverified) { $t.ExoConnected = $false } else { $t.ExoConnected = $true; $t.ExoDataPopulated = $true }
+            $t.UserDisabledPlansMap = @{ 'testuser@contoso.com' = @() }
+            return $t
+        }
+        function script:Get-Z120Rec {
+            param($Ctx, [hashtable]$Tenant)
+            $recs = @(Invoke-Scenarios -Scenarios @($script:s120z) -Context $Ctx -TenantContext $Tenant | Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' })
+            $recs.Count | Should -Be 1
+            return $recs[0]
+        }
+        $script:z120Annual = [math]::Round(((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2)
+        $script:z120Gb = [math]::Round(3000 / 1024, 1)   # the card's own rounding, rendered by the host's culture as the card renders it
+    }
+
+    It 'a positive total keeps the old words, byte for byte' {
+        $rec = Get-Z120Rec (New-Z120Ctx -Total 30) (New-Z120Tenant)
+        $rec.Text | Should -BeLike "*assigned but mailbox is $script:z120Gb GB (under 45 GB), 30 emails in the report period (Low intensity), no archive mailbox. Plan 1 *"
+        $rec.Savings | Should -Be $script:z120Annual
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Tier | Should -Be 2
+        @([string[]]$rec.Metadata['FlaggedSkus']) | Should -Be @('EXCHANGEENTERPRISE')
+    }
+
+    It 'a measured zero says no email was sent or received, and the figure, tier, confidence and claim are the same' {
+        $rec = Get-Z120Rec (New-Z120Ctx -Total 0) (New-Z120Tenant)
+        $rec.Text | Should -BeLike "*assigned but mailbox is $script:z120Gb GB (under 45 GB), no email sent or received in the report period, no archive mailbox. Plan 1 *"
+        $rec.Text | Should -Not -BeLike '*0 emails*'
+        $rec.Text | Should -Not -BeLike '*Low intensity*' -Because 'zero is not "Low intensity"'
+        $rec.Savings | Should -Be $script:z120Annual
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Tier | Should -Be 2
+        @([string[]]$rec.Metadata['FlaggedSkus']) | Should -Be @('EXCHANGEENTERPRISE')
+    }
+
+    It 'the unverified-Exchange card (the other splice of the note) says it too, and still books 0 at Review' {
+        $rec = Get-Z120Rec (New-Z120Ctx -Total 0) (New-Z120Tenant -ExoUnverified)
+        $rec.Text | Should -BeLike "*assigned; mailbox is $script:z120Gb GB (under 45 GB), no email sent or received in the report period. Litigation hold and archive state could not be verified this run*"
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $positive = Get-Z120Rec (New-Z120Ctx -Total 30) (New-Z120Tenant -ExoUnverified)
+        $positive.Text | Should -BeLike "*assigned; mailbox is $script:z120Gb GB (under 45 GB), 30 emails in the report period (Low intensity). Litigation hold and archive state could not be verified this run*"
+    }
+
+    It 'an account the report has no row for takes the data-absent card, which prints no count: the row gate is what makes the zero a measured one' {
+        $ctx = New-Z120Ctx -Total 0
+        $ctx.Email = $null
+        $rec = Get-Z120Rec $ctx (New-Z120Tenant)
+        $rec.Text | Should -BeExactly 'Exchange Online Plan 2 assigned but mailbox size and/or activity data is missing from reports. Review size and hold requirements before considering a downgrade to Plan 1.'
+        $rec.Savings | Should -Be 0
+    }
+}
+
 Describe '120-ExoRightSizing: org-wide retention licensing disclosure' {
     <#
     Exchange Online Plan 1 is absent from Microsoft's license list for ORGANIZATION-WIDE
@@ -14546,6 +14614,68 @@ Describe 'Scenario evaluation -- 142 + 280 suppression on Tier-1 removal recs' {
 # ============================================================
 # 280-UsageObservations -- FreeSkuSet fallback quirk regression
 # ============================================================
+Describe '280-UsageObservations -- LOW_EXCHANGE and LOW_TEAMS word a measured zero as none, not as low' {
+    BeforeAll {
+        $script:s280z = $script:allScenarios | Where-Object { $_.Tag -eq 'USAGE_OBSERVATION' }
+        $script:s280z | Should -Not -BeNullOrEmpty
+        $script:zTenant = New-TestTenantContext
+        # A standalone Exchange Plan 1 seat with a desktop app in use (so NO_APP_CLIENT stays out of the way).
+        function script:New-Z280Ctx {
+            param([int]$Sent = 0, [int]$Received = 0, [int]$Teams = 0, [switch]$NoEmailRow, [switch]$NoTeamsRow)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('EXCHANGESTANDARD'); $ctx.HasExchangeEntitlement = $true; $ctx.HasTeamsEntitlement = $true
+            if (-not $NoEmailRow) { $ctx.Email = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN } }
+            if (-not $NoTeamsRow) { $ctx.Teams = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN } }
+            $ctx.EmailIntensity = 'Low'; $ctx.TeamsIntensity = 'Low'
+            $ctx.EmailSend = $Sent; $ctx.EmailReceive = $Received; $ctx.EmailTotal = $Sent + $Received; $ctx.TeamsTotal = $Teams
+            $ctx.HasAnyActivity = $true; $ctx.UsesDesktop = $true
+            return $ctx
+        }
+        function script:Get-Z280Recs {
+            param($Ctx)
+            return @(Invoke-Scenarios -Scenarios @($script:s280z) -Context $Ctx -TenantContext $script:zTenant | Where-Object { $_.Tag -in @('LOW_EXCHANGE', 'LOW_TEAMS') })
+        }
+    }
+
+    It 'positive counts keep the old words, byte for byte' {
+        $recs = Get-Z280Recs (New-Z280Ctx -Sent 3 -Received 4 -Teams 7)
+        $recs.Count | Should -Be 2
+        ($recs | Where-Object Tag -eq 'LOW_EXCHANGE').Text | Should -BeExactly 'Low Exchange activity (3 sent, 4 received). The current Exchange plan may be worth reviewing.'
+        ($recs | Where-Object Tag -eq 'LOW_TEAMS').Text | Should -BeExactly 'Low Teams activity (7 actions). A full Teams license may not be needed.'
+        $one = Get-Z280Recs (New-Z280Ctx -Sent 0 -Received 1 -Teams 1)
+        ($one | Where-Object Tag -eq 'LOW_EXCHANGE').Text | Should -BeExactly 'Low Exchange activity (0 sent, 1 received). The current Exchange plan may be worth reviewing.' -Because 'one side positive is a count, not a zero'
+        ($one | Where-Object Tag -eq 'LOW_TEAMS').Text | Should -BeExactly 'Low Teams activity (1 action). A full Teams license may not be needed.'
+        foreach ($rec in @($recs + $one)) { $rec.Savings | Should -Be 0; $rec.Tier | Should -Be 2; $rec.Confidence | Should -Be 'Review' }
+    }
+
+    It 'a measured zero (the rows exist and read 0) says none was recorded, and books what it booked' {
+        $recs = Get-Z280Recs (New-Z280Ctx)
+        $recs.Count | Should -Be 2
+        ($recs | Where-Object Tag -eq 'LOW_EXCHANGE').Text | Should -BeExactly 'No email was sent or received in the report period. The current Exchange plan may be worth reviewing.'
+        ($recs | Where-Object Tag -eq 'LOW_TEAMS').Text | Should -BeExactly 'No Teams chats, calls or meetings attended were recorded in the report period. A full Teams license may not be needed.'
+        foreach ($rec in $recs) {
+            $rec.Text | Should -Not -BeLike 'Low *'
+            $rec.Savings | Should -Be 0; $rec.Tier | Should -Be 2; $rec.Confidence | Should -Be 'Review'
+        }
+    }
+
+    It 'the mailbox-size note still follows the lead in both states' {
+        $gb = [math]::Round(5300 / 1024, 1)   # the card's own rounding, rendered by the host's culture as the card renders it
+        $zeroCtx = New-Z280Ctx
+        $posCtx = New-Z280Ctx -Sent 3 -Received 4
+        foreach ($c in @($zeroCtx, $posCtx)) { $c.MailboxSizeMB = 5300 }
+        (Get-Z280Recs $posCtx | Where-Object Tag -eq 'LOW_EXCHANGE').Text | Should -BeExactly "Low Exchange activity (3 sent, 4 received) but mailbox contains $gb GB of data. The current Exchange plan may be worth reviewing."
+        (Get-Z280Recs $zeroCtx | Where-Object Tag -eq 'LOW_EXCHANGE').Text | Should -BeExactly "No email was sent or received in the report period but mailbox contains $gb GB of data. The current Exchange plan may be worth reviewing."
+    }
+
+    It 'an account the report has no row for cannot reach either card: the row gate is what makes the zero a measured one' {
+        @(Get-Z280Recs (New-Z280Ctx -NoEmailRow) | Where-Object Tag -eq 'LOW_EXCHANGE').Count | Should -Be 0
+        @(Get-Z280Recs (New-Z280Ctx -NoTeamsRow) | Where-Object Tag -eq 'LOW_TEAMS').Count | Should -Be 0
+        # non-vacuity: with the rows the same seat fires both
+        @(Get-Z280Recs (New-Z280Ctx)).Count | Should -Be 2
+    }
+}
+
 Describe 'Scenario evaluation -- 280-UsageObservations FreeSkuSet fallback' {
     BeforeAll {
         $script:scenario280fallback = $script:allScenarios | Where-Object { $_.Priority -eq 280 }
@@ -17835,6 +17965,77 @@ Describe 'Batch 2 -- 220-VisioSeeded canonical VisioSeededSuites + suppression g
             $rec.Text | Should -Match 'OneDrive'
             $rec.Text | Should -Not -Match 'in D\d+' -Because 'run-review item I: the raw -ReportPeriod token must not leak into customer text'
         }
+    }
+}
+
+Describe '220-VisioSeeded -- the SharePoint sentence words the three states of the file count (positive, measured zero, no report row)' {
+    BeforeAll {
+        $script:s220fc = $script:allScenarios | Where-Object { $_.Tag -eq 'VISIO_SEEDED' }
+        $script:s220fc | Should -Not -BeNullOrEmpty
+        $script:fcTenant = New-TestTenantContext
+        function script:New-Fc220Ctx {
+            param([int]$Viewed = 0, [switch]$Row, [string[]]$Missing = @())
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'VISIOONLINE_PLAN1'); $ctx.SPViewed = $Viewed
+            if ($Row) { $ctx.SharePoint = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN } }
+            $ctx.MissingDataSources = [string[]]$Missing
+            return $ctx
+        }
+        function script:Get-Fc220Rec {
+            param($Ctx)
+            $recs = @(Invoke-Scenarios -Scenarios @($script:s220fc) -Context $Ctx -TenantContext $script:fcTenant | Where-Object { $_.Tag -eq 'VISIO_SEEDED' })
+            $recs.Count | Should -Be 1
+            return $recs[0]
+        }
+        $script:fcEur = [char]0x20AC
+        $script:fcVisio = Get-SkuMonthlyPrice 'VISIOONLINE_PLAN1'
+        $script:fcAnnual = [math]::Round($script:fcVisio * 12, 2)
+        $script:fcHead = "Visio Plan 1 ($script:fcEur$($script:fcVisio.ToString('N2'))/mo) alongside a Microsoft 365 suite that already includes the 'Visio in Microsoft 365' web app."
+        $script:fcTail = "Confirm via the Visio activity report in the admin center before acting. Annual savings: $script:fcEur$($script:fcAnnual.ToString('N2'))"
+        $script:fcCover = { param([string]$Word) "Actual Visio usage is not measured by the reports this tool collects -- web diagrams can also save to OneDrive, which $Word SharePoint-only count does not cover." }
+    }
+
+    It 'a positive count keeps the old words, byte for byte: <Viewed> -> "<Phrase>"' -ForEach @(
+        @{ Viewed = 4; Phrase = '4 files' }
+        @{ Viewed = 1; Phrase = '1 file' }
+    ) {
+        $rec = Get-Fc220Rec (New-Fc220Ctx -Viewed $Viewed -Row)
+        $rec.Text | Should -BeExactly "$script:fcHead Low SharePoint activity ($Phrase in the last 90 days) suggests the seeded web app may be sufficient. $(& $script:fcCover 'this') $script:fcTail"
+        $rec.Savings | Should -Be $script:fcAnnual
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Tier | Should -Be 2
+    }
+
+    It 'a MEASURED zero (the account has a row and it reads 0) says nothing was viewed or edited in the period' {
+        $rec = Get-Fc220Rec (New-Fc220Ctx -Viewed 0 -Row)
+        $rec.Text | Should -BeExactly "$script:fcHead No SharePoint files were viewed or edited in the last 90 days, which suggests the seeded web app may be sufficient. $(& $script:fcCover 'this') $script:fcTail"
+        $rec.Text | Should -Not -BeLike '*Low SharePoint activity*' -Because 'zero is not "low"'
+        $rec.Text | Should -Not -BeLike '*0 files*'
+        $rec.Savings | Should -Be $script:fcAnnual
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Tier | Should -Be 2
+    }
+
+    It 'an ABSENT row says only that the report holds no row, draws no suggestion from a count, and ends on the money sentence: <Name>' -ForEach @(
+        @{ Name = 'no row and the stage''s marker';             Row = $false; Missing = @('SharePointActivity') }
+        @{ Name = 'no row and no marker (a bare fixture)';       Row = $false; Missing = @() }
+        @{ Name = 'a row but the marker (one signal is enough)'; Row = $true;  Missing = @('SharePointActivity') }
+    ) {
+        $ctx = if ($Row) { New-Fc220Ctx -Viewed 0 -Row -Missing $Missing } else { New-Fc220Ctx -Viewed 0 -Missing $Missing }
+        $rec = Get-Fc220Rec $ctx
+        $rec.Text | Should -BeExactly "$script:fcHead The SharePoint activity report holds no row for this account. $(& $script:fcCover 'a') $script:fcTail"
+        $rec.Text | Should -Not -BeLike '*suggests the seeded web app may be sufficient*'
+        $rec.Text | Should -Not -BeLike '*0 files*'
+        # The repo reads an absent row two ways (a user absent from a report that DID load is a
+        # measured zero; UserContext stamps the SharePointActivity marker for the same case), so the
+        # card states the fact and claims neither reading.
+        $rec.Text | Should -Not -BeLike '*could not be measured*' -Because 'that is the unmeasured reading'
+        $rec.Text | Should -Not -BeLike '*No SharePoint files were viewed*' -Because 'that is the measured-zero reading'
+        $rec.Text | Should -BeLike '*which a SharePoint-only count does not cover*' -Because 'with no count in the lead the OneDrive sentence cannot say "this" count'
+        $rec.Text | Should -BeLike "*Annual savings: $script:fcEur$($script:fcAnnual.ToString('N2'))" -Because 'the money sentence stays LAST so the euro chip renders'
+        $rec.Savings | Should -Be $script:fcAnnual
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Tier | Should -Be 2
     }
 }
 
@@ -24660,6 +24861,132 @@ Describe '135-ForwardingMailbox -- internal vs external forward target gate' {
         $rec = (Invoke-Scenarios -Scenarios @($script:s135gate) -Context $ctx -TenantContext $script:gateTenant) | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
         $rec.Savings | Should -Be 0
         $rec.Confidence | Should -Be 'Review'
+    }
+}
+
+Describe '135-ForwardingMailbox -- the low-email card words the three states of the mail volume (positive, measured zero, no report row)' {
+    BeforeAll {
+        $script:s135mv = $script:allScenarios | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
+        $script:s135mv | Should -Not -BeNullOrEmpty -Because 'non-vacuity: several assertions here are ABSENCE assertions'
+        $script:mvTenant = New-TestTenantContext
+        # The seat the low-email branch takes: an external forward-only mailbox, signed in once, Low
+        # intensity (Get-Intensity puts a total of 0 there too), no other workload.
+        function script:New-Mv135Ctx {
+            param([int]$Total = 0, [switch]$Row, [string[]]$Missing = @(), [switch]$Internal)
+            $ctx = New-BaseUserContext
+            $ctx.ForwardingTarget = if ($Internal) { 'colleague@contoso.com' } else { 'ext@partner.example' }
+            $ctx.ForwardingIsExternal = -not $Internal
+            $ctx.AnnualCost = 200; $ctx.EmailIntensity = 'Low'; $ctx.DeliverAndForward = $false
+            $ctx.TeamsTotal = 0; $ctx.TeamsChatMsg = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.EmailTotal = $Total; $ctx.EmailReceive = $Total; $ctx.EmailSend = 0
+            $ctx.LastSignIn = '2026-01-01'; $ctx.IsDormant = $false
+            if ($Row) { $ctx.Email = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN } }
+            $ctx.MissingDataSources = [string[]]$Missing
+            return $ctx
+        }
+        function script:Get-Mv135Rec {
+            param($Ctx)
+            $recs = @(Invoke-Scenarios -Scenarios @($script:s135mv) -Context $Ctx -TenantContext $script:mvTenant | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' })
+            $recs.Count | Should -Be 1
+            return $recs[0]
+        }
+        $script:mvLead = 'Mailbox forwards all mail to ext@partner.example (forward-only, no local delivery)'
+        $script:mvAction = 'Converting to a free Mail Contact is an option.'
+    }
+
+    It 'a positive total keeps the old words, byte for byte: <Total> -> "<Phrase>"' -ForEach @(
+        @{ Total = 150; Phrase = '150 emails' }
+        @{ Total = 2;   Phrase = '2 emails' }
+        @{ Total = 1;   Phrase = '1 email' }
+    ) {
+        $rec = Get-Mv135Rec (New-Mv135Ctx -Total $Total -Row)
+        $rec.Text | Should -BeExactly "$script:mvLead with low exchange activity ($Phrase). $script:mvAction"
+        $rec.Savings | Should -Be 200
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Tier | Should -Be 2
+        # and the account's row being absent changes nothing once there is a count to print
+        (Get-Mv135Rec (New-Mv135Ctx -Total $Total -Missing @('EmailActivity'))).Text | Should -BeExactly $rec.Text
+    }
+
+    It 'a MEASURED zero (the account has a row and it reads 0) says nothing was sent or received in the report period' {
+        $rec = Get-Mv135Rec (New-Mv135Ctx -Total 0 -Row)
+        $rec.Text | Should -BeExactly "$script:mvLead, and no email was sent or received in the report period. $script:mvAction"
+        $rec.Text | Should -Not -BeLike '*low exchange activity*' -Because 'zero is not "low"'
+        $rec.Text | Should -Not -BeLike '*(0 emails)*'
+        $rec.Savings | Should -Be 200
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Tier | Should -Be 2
+    }
+
+    It 'an ABSENT row says the report holds no row for the mailbox and prints no count: <Name>' -ForEach @(
+        @{ Name = 'no row and the stage''s marker';            Row = $false; Missing = @('EmailActivity') }
+        @{ Name = 'no row and no marker (a bare fixture)';      Row = $false; Missing = @() }
+        @{ Name = 'a row but the marker (one signal is enough)'; Row = $true;  Missing = @('EmailActivity') }
+    ) {
+        $ctx = if ($Row) { New-Mv135Ctx -Total 0 -Row -Missing $Missing } else { New-Mv135Ctx -Total 0 -Missing $Missing }
+        $rec = Get-Mv135Rec $ctx
+        $rec.Text | Should -BeExactly "$script:mvLead, and the email activity report holds no row for the mailbox. $script:mvAction"
+        $rec.Text | Should -Not -BeLike '*low exchange activity*'
+        $rec.Text | Should -Not -BeLike '*0 emails*'
+        # The repo reads an absent row two ways (a user absent from a report that DID load is a
+        # measured zero; UserContext stamps the EmailActivity marker for the same case), so the card
+        # states the fact and claims neither reading.
+        $rec.Text | Should -Not -BeLike '*no email was sent or received*' -Because 'that is the measured-zero reading'
+        $rec.Text | Should -Not -BeLike '*could not be measured*' -Because 'that is the unmeasured reading'
+        $rec.Text | Should -Not -BeLike '*mail volume*' -Because 'the card draws no conclusion about the volume'
+        # the wording is the only thing the state decides: the figure, tier and confidence are the measured-zero card's
+        $rec.Savings | Should -Be 200
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Tier | Should -Be 2
+    }
+
+    It 'an internal forward keeps its own action clause behind the new lead, and books 0 at Review in every state' {
+        $internal = 'The target is another recipient inside your tenant, so the free Mail Contact conversion does not apply -- review whether this mailbox is still needed rather than treating it as a direct reclaim.'
+        $lead = 'Mailbox forwards all mail to colleague@contoso.com (forward-only, no local delivery)'
+        $zero = Get-Mv135Rec (New-Mv135Ctx -Total 0 -Row -Internal)
+        $zero.Text | Should -BeExactly "$lead, and no email was sent or received in the report period. $internal"
+        $none = Get-Mv135Rec (New-Mv135Ctx -Total 0 -Internal)
+        $none.Text | Should -BeExactly "$lead, and the email activity report holds no row for the mailbox. $internal"
+        foreach ($rec in @($zero, $none)) { $rec.Savings | Should -Be 0; $rec.Confidence | Should -Be 'Review'; $rec.Tier | Should -Be 2 }
+    }
+
+    It 'a litigation hold keeps its note after the new lead and demotes to Review, as before' {
+        $ctx = New-Mv135Ctx -Total 0 -Row
+        $ctx.IsLitigationHold = $true
+        $rec = Get-Mv135Rec $ctx
+        $rec.Text | Should -BeLike "$script:mvLead, and no email was sent or received in the report period. *Note: this mailbox is on litigation hold*"
+        $rec.Savings | Should -Be 200
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Tier | Should -Be 2
+    }
+
+    It 'real activity beyond email still zeroes the figure and is named after the new lead' {
+        $ctx = New-Mv135Ctx -Total 0 -Row
+        $ctx.TeamsTotal = 5
+        $rec = Get-Mv135Rec $ctx
+        $rec.Text | Should -BeLike "$script:mvLead, and no email was sent or received in the report period. This account also shows active non-email workloads (5 Teams actions)*"
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Tier | Should -Be 2
+    }
+
+    It 'a guest seat of the sweep grid (gMbxFwd: an Exchange row that reads 0) takes the measured-zero wording' {
+        $ctx = New-Mv135Ctx -Total 0 -Row
+        $ctx.IsGuest = $true; $ctx.UserType = 'Guest'; $ctx.IsGuestWithLicense = $true
+        $rec = Get-Mv135Rec $ctx
+        $rec.Text | Should -BeExactly "$script:mvLead, and no email was sent or received in the report period. $script:mvAction"
+        $rec.Savings | Should -Be 200
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Tier | Should -Be 2
+    }
+
+    It 'the change is confined to the low-email branch: the dormant branch reads as it did' {
+        $ctx = New-Mv135Ctx -Total 0 -Row
+        $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 120
+        $rec = Get-Mv135Rec $ctx
+        $rec.Text | Should -BeLike 'Mailbox auto-forwards all mail to ext@partner.example (forward-only) with no interactive sign-in for 120 days.*'
+        $rec.Text | Should -Not -BeLike '*low exchange activity*'
+        $rec.Text | Should -Not -BeLike '*in the report period*'
     }
 }
 
@@ -82400,6 +82727,281 @@ Describe 'A name is a label -- 010, 125 and 070 read a licence with no list pric
             $rec.Count | Should -Be 1
             $rec[0].Text | Should -Not -BeLike '*No list price is on file*'
             $rec[0].Text | Should -Not -BeLike '*free SKU only*'
+        }
+    }
+
+    Context '030 NEVER_SIGNED_IN flat leg -- "No financial impact" is said only when every held licence is recognised free' {
+        BeforeAll {
+            $script:nu030 = $script:allScenarios | Where-Object { $_._SourceFile -like '*030-NeverSignedIn.ps1' }
+            $script:nu030 | Should -Not -BeNullOrEmpty -Because 'non-vacuity: several assertions here are ABSENCE assertions'
+            # The seat 030's flat "genuinely never signed in" leg takes: enabled, licensed, no sign-in
+            # record, 400 days old, and none of the workload signals New-T1StampCtx zeroes. A 10 MB
+            # mailbox keeps the IMPORTANT data-backup callout off the card (the 100 MB threshold).
+            function script:New-Nu030Ctx {
+                param([string[]]$Skus)
+                $ctx = New-NuCtx -Skus $Skus -Enabled
+                $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''; $ctx.IsDormant = $false
+                $ctx.DaysSinceAccountCreated = 400; $ctx.AccountCreatedDate = '2024-01-01'
+                $ctx.MailboxSizeMB = 10
+                return $ctx
+            }
+            function script:Invoke-Nu030 {
+                param($Ctx, [hashtable]$Tenant)
+                if (-not $Tenant) { $Tenant = New-TestTenantContext }
+                return @(Invoke-Scenarios -Scenarios @($script:nu030) -Context $Ctx -TenantContext $Tenant | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' })
+            }
+            # The money of the zero-cost leg, which this change must not move: books 0, Tier 1, High,
+            # claims nothing.
+            function script:Assert-Nu030Money {
+                param($Rec)
+                $Rec.Savings | Should -Be 0
+                $Rec.Tier | Should -Be 1
+                $Rec.Confidence | Should -Be 'High'
+                (Get-T1Stamp $Rec) | Should -Be '<none>'
+            }
+            $script:nuFreeSentence = 'No financial impact -- cleanup candidate.'
+        }
+
+        It 'a seat holding ONLY a named-but-unpriced licence says no list price is on file, not "No financial impact", and books what it booked' {
+            foreach ($sku in @($script:nuDyn, $script:nuHub)) {
+                $name = Resolve-SkuFriendlyName $sku
+                $ctx = New-Nu030Ctx @($sku)
+                $ctx.AnnualCost | Should -Be 0 -Because 'non-vacuity: nothing on the seat is priced'
+                $rec = @(Invoke-Nu030 -Ctx $ctx)
+                $rec.Count | Should -Be 1 -Because $sku
+                $rec[0].Text | Should -Not -BeLike '*No financial impact*' -Because $sku
+                $rec[0].Text | Should -BeLike "*this account has genuinely never signed in. No list price is on file for $name, so no saving is counted for it." -Because $sku
+                $rec[0].Savings | Should -Be 0
+                $rec[0].Tier | Should -Be 1
+                $rec[0].Confidence | Should -Be 'High'
+                (Get-T1Stamp $rec[0]) | Should -Be '<none>' -Because 'a card that books nothing claims nothing'
+            }
+        }
+
+        It 'two unpriced licences use the plural, and the clause names both' {
+            $ctx = New-Nu030Ctx @($script:nuDyn, $script:nuHub)
+            $rec = @(Invoke-Nu030 -Ctx $ctx)
+            $rec.Count | Should -Be 1
+            $rec[0].Text | Should -BeLike "*No list price is on file for $($script:nuDynName) and $($script:nuHubName), so no saving is counted for them."
+            Assert-Nu030Money $rec[0]
+        }
+
+        It 'a seat holding only recognised-free licences keeps the sentence, word for word (an explicit 0.00 row, a trial, a name that says Trial)' {
+            foreach ($sku in @($script:nuZero, $script:nuTrial, 'MS_TEAMS_IW')) {
+                $ctx = New-Nu030Ctx @($sku)
+                Test-SkuRecognisedFree -Sku $sku -SkuData $script:minimalSkuData | Should -BeTrue -Because "non-vacuity: $sku is recognised free"
+                $rec = @(Invoke-Nu030 -Ctx $ctx)
+                $rec.Count | Should -Be 1 -Because $sku
+                $rec[0].Text | Should -BeLike "*this account has genuinely never signed in. $script:nuFreeSentence" -Because $sku
+                $rec[0].Text | Should -Not -BeLike '*No list price*' -Because $sku
+                $rec[0].Savings | Should -Be 0
+                $rec[0].Tier | Should -Be 1
+                $rec[0].Confidence | Should -Be 'High'
+            }
+        }
+
+        It 'free licences beside an unpriced one are not named: only the unpriced-PAID one is' {
+            $ctx = New-Nu030Ctx @($script:nuTrial, $script:nuDyn, $script:nuZero)
+            $rec = @(Invoke-Nu030 -Ctx $ctx)
+            $rec.Count | Should -Be 1
+            $rec[0].Text | Should -BeLike "*No list price is on file for $($script:nuDynName), so no saving is counted for it."
+            $rec[0].Text | Should -Not -BeLike '*No financial impact*'
+            $rec[0].Text | Should -Not -BeLike "*$(Resolve-SkuFriendlyName $script:nuTrial)*"
+            $rec[0].Text | Should -Not -BeLike "*$(Resolve-SkuFriendlyName $script:nuZero)*"
+            Assert-Nu030Money $rec[0]
+        }
+
+        It 'a priced seat is untouched: it books the whole AnnualCost, stamps the paid stack and says neither sentence' {
+            $ctx = New-Nu030Ctx @('SPE_E3', $script:nuDyn)
+            $ctx.AnnualCost | Should -Be $script:nuE3Annual -Because 'non-vacuity: the suite is priced'
+            $rec = @(Invoke-Nu030 -Ctx $ctx)
+            $rec.Count | Should -Be 1
+            $rec[0].Savings | Should -Be $script:nuE3Annual
+            $rec[0].Tier | Should -Be 1
+            $rec[0].Confidence | Should -Be 'High'
+            (Get-T1Stamp $rec[0]) | Should -Be "SPE_E3,$($script:nuDyn)"
+            $rec[0].Text | Should -Not -BeLike '*No financial impact*'
+            $rec[0].Text | Should -Not -BeLike '*No list price*'
+        }
+
+        It 'LOAD GATE: with no price list read, no licence reads free -- a 0.00-row licence and a trial take the clause' {
+            foreach ($sku in @($script:nuZero, $script:nuTrial)) {
+                $ctx = New-Nu030Ctx @($sku)
+                $rec = @(Invoke-Nu030 -Ctx $ctx -Tenant (New-NuUnreadPriceListTenant))
+                $rec.Count | Should -Be 1 -Because $sku
+                $rec[0].Text | Should -Not -BeLike '*No financial impact*' -Because "'$sku' cannot be called free while the price list is unread"
+                $rec[0].Text | Should -BeLike '*No list price is on file for*'
+                Assert-Nu030Money $rec[0]
+                # non-vacuity: the same seat keeps the sentence once the price list is read.
+                @(Invoke-Nu030 -Ctx $ctx)[0].Text | Should -BeLike "*$script:nuFreeSentence"
+            }
+        }
+
+        It 'the clause sits ahead of the IMPORTANT data-backup callout, which stays last' {
+            $ctx = New-Nu030Ctx @($script:nuDyn)
+            $ctx.MailboxSizeMB = 2000
+            $rec = @(Invoke-Nu030 -Ctx $ctx)
+            $rec.Count | Should -Be 1
+            $clauseAt = $rec[0].Text.IndexOf('No list price is on file')
+            $importantAt = $rec[0].Text.IndexOf('IMPORTANT:')
+            $clauseAt | Should -BeGreaterThan 0 -Because 'non-vacuity: the clause is present'
+            $importantAt | Should -BeGreaterThan $clauseAt -Because 'non-vacuity: the data-backup callout is present, after the clause'
+            Assert-Nu030Money $rec[0]
+        }
+    }
+
+    Context '010 -- the hold, unverified-Exchange and Defender-scoped cards name a licence with no list price' {
+        BeforeAll {
+            function script:New-Nu010Tenant {
+                param([switch]$ExoUnverified, [switch]$MdoUnchecked)
+                $t = New-TestTenantContext
+                if ($ExoUnverified) { $t.ExoConnected = $false } else { $t.ExoConnected = $true; $t.ExoDataPopulated = $true }
+                if ($MdoUnchecked) { $t.MdoCoverageChecked = $false }
+                $t.UserDisabledPlansMap = @{ 'testuser@contoso.com' = @() }
+                return $t
+            }
+            # One seat shape per card: a litigation hold on a user mailbox (INACTIVE_HOLD), a disabled
+            # account whose Exchange data was never read (DISABLED_ACCOUNT_REVIEW), and a shared mailbox in
+            # Defender for Office 365 policy scope (the netted DISABLED_SHARED_MAILBOX).
+            function script:Get-Nu010Card {
+                param([ValidateSet('hold', 'review', 'defender')][string]$Card, [string[]]$Skus, [switch]$Data, [switch]$MdoUnchecked, [hashtable]$Tenant)
+                $ctx = New-NuCtx -Skus $Skus -Shared:($Card -eq 'defender')
+                $ctx.MailboxSizeMB = if ($Data) { 2000 } else { 10 }
+                if ($Data) { $ctx.ODStorageMB = 5000 }
+                if ($Card -eq 'hold') { $ctx.IsLitigationHold = $true; $ctx.MailboxType = 'UserMailbox' }
+                if ($Card -eq 'defender') {
+                    $ctx.MdoCoverageNonBuiltIn = $true; $ctx.MdoSharedDomainOk = $true; $ctx.MdoPolicyCoverage = 'Standard Preset'
+                    if ($Data) { $ctx.MdoUpnNote = " Note: This mailbox's sign-in name uses the contoso.com domain, but its primary email address (@fabrikam.com) is covered by MDO policies." }
+                }
+                if (-not $Tenant) { $Tenant = New-Nu010Tenant -ExoUnverified:($Card -eq 'review') -MdoUnchecked:$MdoUnchecked }
+                $tag = @{ hold = 'INACTIVE_HOLD'; review = 'DISABLED_ACCOUNT_REVIEW'; defender = 'DISABLED_SHARED_MAILBOX' }[$Card]
+                $recs = @(Invoke-Nu010 -Ctx $ctx -Tenant $Tenant | Where-Object { $_.Tag -eq $tag })
+                $recs.Count | Should -Be 1 -Because "$Card on $($Skus -join '+')"
+                return $recs[0]
+            }
+            # The disclosure as each card words it. INACTIVE_HOLD has no sentence to spare (its money
+            # sentence is already the seventh rendered bullet of the card), so it carries the words as a
+            # parenthetical INSIDE that sentence; the other two cards add a sentence of their own. The
+            # case differs (lower in the parenthetical, capital as a sentence), so the comparisons that
+            # use this are case-sensitive.
+            function script:Get-Nu010Disclosure {
+                param([bool]$Folded, [string]$List, [string]$Tail)
+                if ($Folded) { return "(no list price is on file for $List, $Tail)." }
+                return "No list price is on file for $List, $Tail."
+            }
+            $script:nuMdoAnnual = [math]::Round((Get-SkuMonthlyPrice 'ATP_ENTERPRISE') * 12, 2)
+        }
+
+        It 'an unpriced-ONLY seat: <Card> names the licence, says "no saving is counted for it" and books what it booked' -ForEach @(
+            @{ Card = 'hold';     Tier = 1; Confidence = 'Review'; Folded = $true }
+            @{ Card = 'review';   Tier = 1; Confidence = 'Review'; Folded = $false }
+            @{ Card = 'defender'; Tier = 2; Confidence = 'High';   Folded = $false }
+        ) {
+            $rec = Get-Nu010Card -Card $Card -Skus @($script:nuDyn)
+            $rec.Text | Should -BeLikeExactly "*$(Get-Nu010Disclosure -Folded $Folded -List $script:nuDynName -Tail 'so no saving is counted for it')*"
+            $rec.Text | Should -Not -BeLike '*not counted in this figure*'
+            # exactly one form per card: the hold card has no sentence of its own for it, the others no parenthetical
+            if ($Folded) { $rec.Text | Should -Not -BeLikeExactly '*No list price is on file*' } else { $rec.Text | Should -Not -BeLikeExactly '*(no list price is on file*' }
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be $Tier
+            $rec.Confidence | Should -Be $Confidence
+            (Get-T1Stamp $rec) | Should -Be '<none>' -Because 'a card that books nothing claims nothing'
+        }
+
+        It 'a priced suite beside the unpriced licence: <Card> uses the MIXED wording and still books the whole figure' -ForEach @(
+            @{ Card = 'hold';     Tier = 1; Confidence = 'High';   Stamped = $true;  Folded = $true }
+            @{ Card = 'review';   Tier = 1; Confidence = 'Review'; Stamped = $true;  Folded = $false }
+            @{ Card = 'defender'; Tier = 2; Confidence = 'High';   Stamped = $false; Folded = $false }
+        ) {
+            $rec = Get-Nu010Card -Card $Card -Skus @('SPE_E3', $script:nuDyn)
+            $rec.Text | Should -BeLikeExactly "*$(Get-Nu010Disclosure -Folded $Folded -List $script:nuDynName -Tail 'so it is not counted in this figure')*"
+            $rec.Text | Should -Not -BeLike '*no saving is counted*'
+            $expected = if ($Card -eq 'defender') { [math]::Max([decimal]0, $script:nuE3Annual - $script:nuMdoAnnual) } else { $script:nuE3Annual }
+            $rec.Savings | Should -Be $expected
+            $rec.Tier | Should -Be $Tier
+            $rec.Confidence | Should -Be $Confidence
+            (Get-T1Stamp $rec) | Should -Be $(if ($Stamped) { "SPE_E3,$($script:nuDyn)" } else { '<none>' })
+        }
+
+        It 'nothing unpriced-paid, no clause: <Card> on a priced suite alone, beside a 0.00-row licence and beside a trial reads identically' -ForEach @(
+            @{ Card = 'hold' }
+            @{ Card = 'review' }
+            @{ Card = 'defender' }
+        ) {
+            $alone = Get-Nu010Card -Card $Card -Skus @('SPE_E3')
+            $alone.Text | Should -Not -BeLike '*No list price*'
+            foreach ($free in @($script:nuZero, $script:nuTrial)) {
+                $beside = Get-Nu010Card -Card $Card -Skus @('SPE_E3', $free)
+                $beside.Text | Should -BeExactly $alone.Text -Because "$free is free, so the card says nothing about it"
+                $beside.Savings | Should -Be $alone.Savings
+                $beside.Tier | Should -Be $alone.Tier
+                $beside.Confidence | Should -Be $alone.Confidence
+            }
+        }
+
+        It 'the disclosure follows the card''s own sentence and sits ahead of every note and callout: <Card>' -ForEach @(
+            @{ Card = 'hold';     Tier = 1; Confidence = 'High';   Lead = 'Annual savings if conversion proceeds:'; Needle = '(no list price is on file'; Notes = @('IMPORTANT:') }
+            @{ Card = 'review';   Tier = 1; Confidence = 'Review'; Lead = 'to avoid data loss.';                    Needle = 'No list price is on file';  Notes = @('Note: MDO policy scope was not evaluated', 'IMPORTANT:') }
+            @{ Card = 'defender'; Tier = 2; Confidence = 'High';   Lead = 'Consider replacing with a standalone';   Needle = 'No list price is on file';  Notes = @('Note: This mailbox', 'IMPORTANT:') }
+        ) {
+            $rec = Get-Nu010Card -Card $Card -Skus @('SPE_E3', $script:nuDyn) -Data -MdoUnchecked:($Card -eq 'review')
+            $expected = if ($Card -eq 'defender') { [math]::Max([decimal]0, $script:nuE3Annual - $script:nuMdoAnnual) } else { $script:nuE3Annual }
+            $rec.Savings | Should -Be $expected
+            $rec.Tier | Should -Be $Tier
+            $rec.Confidence | Should -Be $Confidence
+            $text = $rec.Text
+            $clauseAt = $text.IndexOf($Needle, [StringComparison]::Ordinal)
+            $clauseAt | Should -BeGreaterThan 0 -Because 'non-vacuity: the disclosure is present'
+            $text.IndexOf($Lead, [StringComparison]::Ordinal) | Should -BeGreaterThan -1 -Because "non-vacuity: '$Lead' is present"
+            $text.IndexOf($Lead, [StringComparison]::Ordinal) | Should -BeLessThan $clauseAt -Because 'the disclosure follows the card''s own sentence'
+            foreach ($note in $Notes) {
+                $noteAt = $text.IndexOf($note, [StringComparison]::Ordinal)
+                $noteAt | Should -BeGreaterThan -1 -Because "non-vacuity: '$note' is present"
+                $noteAt | Should -BeGreaterThan $clauseAt -Because "'$note' stays after the disclosure"
+            }
+        }
+
+        It 'INACTIVE_HOLD carries the disclosure INSIDE its money sentence: one sentence that still ends in a full stop, the callout after it, and no sentence added' {
+            $eur = [char]0x20AC
+            $rec = Get-Nu010Card -Card hold -Skus @('SPE_E3', $script:nuDyn) -Data
+            $alone = Get-Nu010Card -Card hold -Skus @('SPE_E3') -Data
+            $sentences = @(& $script:atxSentences $rec.Text)
+            $money = @($sentences | Where-Object { $_ -cmatch '^Annual savings if conversion proceeds:' })
+            $money.Count | Should -Be 1 -Because 'the money line is one sentence'
+            $money[0] | Should -BeExactly "Annual savings if conversion proceeds: $eur$($script:nuE3Annual.ToString('N2')) (no list price is on file for $($script:nuDynName), so it is not counted in this figure)."
+            @($sentences | Where-Object { $_ -cmatch '^IMPORTANT:' }).Count | Should -BeGreaterOrEqual 1 -Because 'the full stop is what keeps the callout out of the money line'
+            @($sentences | Where-Object { $_ -match 'list price' }).Count | Should -Be 1 -Because 'no sentence of its own carries the disclosure'
+            $sentences.Count | Should -Be @(& $script:atxSentences $alone.Text).Count -Because 'the disclosure adds no sentence to the card'
+            # the conditional label never chips, with or without the parenthetical
+            & $script:atxChip (& $script:atxRendered $rec.Text) | Should -BeNullOrEmpty
+        }
+
+        It 'INACTIVE_HOLD adds no sentence on the branches that have no hold-capable licence either: <Name>' -ForEach @(
+            @{ Name = 'a generic base (Exchange Online Plan 1)'; Base = 'EXCHANGESTANDARD' }
+            @{ Name = 'an F-series base';                         Base = 'SPE_F1' }
+        ) {
+            $rec = Get-Nu010Card -Card hold -Skus @($Base, $script:nuDyn) -Data
+            $alone = Get-Nu010Card -Card hold -Skus @($Base) -Data
+            $rec.Text | Should -BeLikeExactly "*(no list price is on file for $($script:nuDynName), so it is not counted in this figure).*"
+            $rec.Text | Should -Not -BeLikeExactly '*No list price is on file*'
+            @(& $script:atxSentences $rec.Text).Count | Should -Be @(& $script:atxSentences $alone.Text).Count -Because 'the disclosure adds no sentence to the card'
+            $rec.Text | Should -BeLike '*Annual savings once a reclaim path is established: *' -Because 'non-vacuity: this is the non-qualifying money line'
+        }
+
+        It 'LOAD GATE: with no price list read, no licence reads free on <Card> -- a 0.00-row licence takes the disclosure' -ForEach @(
+            @{ Card = 'hold';     Tier = 1; Confidence = 'Review'; Folded = $true }
+            @{ Card = 'review';   Tier = 1; Confidence = 'Review'; Folded = $false }
+            @{ Card = 'defender'; Tier = 2; Confidence = 'High';   Folded = $false }
+        ) {
+            $tenant = New-Nu010Tenant -ExoUnverified:($Card -eq 'review')
+            $tenant.SkuData = (New-NuUnreadPriceListTenant).SkuData
+            $rec = Get-Nu010Card -Card $Card -Skus @($script:nuZero) -Tenant $tenant
+            $rec.Text | Should -BeLikeExactly "*$(Get-Nu010Disclosure -Folded $Folded -List (Resolve-SkuFriendlyName $script:nuZero) -Tail 'so no saving is counted for it')*"
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be $Tier
+            $rec.Confidence | Should -Be $Confidence
+            # non-vacuity: with the price list read, the same seat names nothing.
+            (Get-Nu010Card -Card $Card -Skus @($script:nuZero)).Text | Should -Not -BeLike '*No list price*'
         }
     }
 

@@ -1,0 +1,579 @@
+using module ..\modules\Classes.psm1
+
+# The card sentences added by the wording batch (the unpriced-licence disclosure on 010's hold, unverified-
+# Exchange and Defender-scoped cards and on 030's zero-cost leg; the three-state mail-volume and file-count
+# lead-ins on 135, 220, 280 and 120) are rendered through the REAL dashboard chain: the scenarios run for real,
+# the row is the one Build-UserRow writes, M365-Heatmap.ps1 emits its page from that CSV, and cleanBody /
+# extractAmount / styleNotes / formatRecBody / formatRec are lifted out of the EMITTED page and run in node. A
+# source regex over the scenario strings cannot see what the splitter, the advisory partition or the chip
+# extractor do to a sentence (the PR #107 and #200 classes), which is why this file exists.
+#
+# What it pins, per card:
+#   * every body bullet is a whole sentence (capital start, terminal stop, 40 words at most), and NO bullet
+#     opens on a pronoun (a "They ..." / "It ..." sentence cut loose from the sentence that names its subject);
+#   * the new wording stands where it was put: a sentence of its own on the cards with room (010's unverified-
+#     Exchange and Defender-scoped cards, 030), and INSIDE the money sentence of 010's hold card, which has no
+#     sentence to spare;
+#   * no figure is pulled out of the unpriced-licence wording, and a card that chipped its money sentence before
+#     the change still chips the same figure (the money sentence stays last);
+#   * the 7-bullet budget (tools/Measure-AssessmentText.ps1's SentenceBudget; callouts are blocks, not bullets):
+#     each card, on its longest realistic shape, either stays within 7 or renders exactly as many bullets as the
+#     same seat without the new wording -- the batch adds no bullet to a card that has none to spare.
+# Needs node, like the other rendered-chain tests; without it the cases are skipped.
+
+Set-StrictMode -Version Latest
+
+# Does the file-scope line above govern the discovery phase? (Pester 5 does not carry it into BeforeAll or It, which set
+# it again.) Read an unset variable here; the It below receives the answer as data.
+$cwDiscoveryStrict = $false
+try { $null = $cwNobodySetThisDuringDiscovery } catch { $cwDiscoveryStrict = $true }
+
+$script:cwHasNode = [bool](Get-Command node -ErrorAction SilentlyContinue)
+
+# ---------------------------------------------------------------------------------------------------------
+# The budget rows, built at discovery from literals. Case / Twin name cases built in the BeforeAll below; Extra
+# is the number of bullets the new wording is declared to add over its twin; Limit is the 7-bullet ceiling, or 0
+# for a shape that was ALREADY over it without the batch (its twin proves that: the row asserts only that the
+# batch added nothing); Marker is a phrase that proves the case reached the arm the row names it for.
+# ---------------------------------------------------------------------------------------------------------
+$cwBudgetRows = [System.Collections.Generic.List[hashtable]]::new()
+# 010 INACTIVE_HOLD, the qualifying arm. The Enterprise leg's source clause is one sentence, the other three
+# legs' is two, so a plain seat renders 6 bullets on the first and 7 (the limit) on the rest. A measured archive
+# adds an "Archive: 5.2 GB." bullet that was on the card before the batch: 7 on the Enterprise leg, 8 on the rest.
+foreach ($leg in @('ent', 'p2', 'p1eoa', 'bp')) {
+    foreach ($shape in @('plain', 'long')) {
+        $limit = if ($leg -ne 'ent' -and $shape -eq 'long') { 0 } else { 7 }
+        $cwBudgetRows.Add(@{ Card = 'INACTIVE_HOLD'; Name = "qualifying arm, $leg leg, $shape seat"; Case = "hb-$leg-$shape-mixed"; Twin = "hb-$leg-$shape-priced"; Extra = 0; Limit = $limit; Marker = 'Annual savings if conversion proceeds' })
+    }
+}
+# 010 INACTIVE_HOLD, the arms with no hold-capable licence (ten and eleven bullets on a generic base before the
+# batch, nine and ten on an F-series one: over the budget already), and the two switched-off-plan arms.
+foreach ($shape in @('plain', 'long')) {
+    $cwBudgetRows.Add(@{ Card = 'INACTIVE_HOLD'; Name = "generic base beside an unpriced licence, $shape seat"; Case = "hb-generic-$shape-mixed"; Twin = "hb-generic-$shape-priced"; Extra = 0; Limit = 0; Marker = 'No held subscription that includes Litigation Hold' })
+    $cwBudgetRows.Add(@{ Card = 'INACTIVE_HOLD'; Name = "unpriced licence alone, $shape seat"; Case = "hb-generic-$shape-unpriced"; Twin = "hb-generic-$shape-priced"; Extra = 0; Limit = 0; Marker = 'No held subscription that includes Litigation Hold' })
+    $cwBudgetRows.Add(@{ Card = 'INACTIVE_HOLD'; Name = "F-series base beside an unpriced licence, $shape seat"; Case = "hb-fseries-$shape-mixed"; Twin = "hb-fseries-$shape-priced"; Extra = 0; Limit = 0; Marker = 'F1/F3 do not include Litigation Hold' })
+}
+$cwBudgetRows.Add(@{ Card = 'INACTIVE_HOLD'; Name = 'Exchange plan switched off, long seat'; Case = 'hb-offmbx-long-mixed'; Twin = 'hb-offmbx-long-priced'; Extra = 0; Limit = 7; Marker = 'plan switched off for this account' })
+$cwBudgetRows.Add(@{ Card = 'INACTIVE_HOLD'; Name = 'archive switched off, long seat'; Case = 'hb-offarch-long-mixed'; Twin = 'hb-offarch-long-priced'; Extra = 0; Limit = 7; Marker = 'archive plan switched off for this account' })
+# 010's two cards that keep the disclosure as a sentence of their own: one more bullet, well inside the budget.
+foreach ($stack in @('mixed', 'unpriced')) {
+    $cwBudgetRows.Add(@{ Card = 'DISABLED_ACCOUNT_REVIEW'; Name = "$stack seat, notes and callouts on"; Case = "rb-$stack"; Twin = 'rb-priced'; Extra = 1; Limit = 7; Marker = 'litigation hold status could not be checked' })
+    $cwBudgetRows.Add(@{ Card = 'DISABLED_SHARED_MAILBOX'; Name = "Defender-scoped, $stack seat, notes and callouts on"; Case = "db-$stack"; Twin = 'db-priced'; Extra = 1; Limit = 7; Marker = 'protected by' })
+}
+# 030's flat leg: the disclosure REPLACES "No financial impact -- cleanup candidate.", sentence for sentence.
+$cwBudgetRows.Add(@{ Card = 'NEVER_SIGNED_IN'; Name = 'unpriced licence against its recognised-free twin, hold and data on'; Case = 'nb-unpriced'; Twin = 'nb-free'; Extra = 0; Limit = 7; Marker = 'genuinely never signed in' })
+# 135, 220, 280, 120: a three-state lead-in is the same number of bullets in every state.
+foreach ($state in @('zero', 'norow')) {
+    $cwBudgetRows.Add(@{ Card = 'FORWARDING_MAILBOX'; Name = "$state against a positive count"; Case = "fwd-$state"; Twin = 'fwd-positive'; Extra = 0; Limit = 7; Marker = 'forwards all mail' })
+    $cwBudgetRows.Add(@{ Card = 'FORWARDING_MAILBOX'; Name = "$state against a positive count, hold note on"; Case = "fb-$state"; Twin = 'fb-positive'; Extra = 0; Limit = 7; Marker = 'litigation hold' })
+    $cwBudgetRows.Add(@{ Card = 'VISIO_SEEDED'; Name = "$state against a positive count"; Case = "visio-$state"; Twin = 'visio-positive'; Extra = 0; Limit = 7; Marker = 'Annual savings: ' })
+}
+$cwBudgetRows.Add(@{ Card = 'LOW_EXCHANGE and LOW_TEAMS'; Name = 'measured zero against a positive count'; Case = 'obs-zero'; Twin = 'obs-positive'; Extra = 0; Limit = 7; Marker = 'recorded in the report period' })
+$cwBudgetRows.Add(@{ Card = 'EXO_RIGHTSIZE'; Name = 'measured zero against a positive count'; Case = 'exo-zero'; Twin = 'exo-positive'; Extra = 0; Limit = 7; Marker = 'no email sent or received in the report period' })
+
+# The money bullet of every INACTIVE_HOLD arm that carries the disclosure.
+$cwMoneyRows = @(
+    @{ Case = 'hb-ent-long-mixed';        Money = 'Annual savings if conversion proceeds:';             Tail = 'so it is not counted in this figure' }
+    @{ Case = 'hb-p2-long-mixed';         Money = 'Annual savings if conversion proceeds:';             Tail = 'so it is not counted in this figure' }
+    @{ Case = 'hb-p1eoa-plain-mixed';     Money = 'Annual savings if conversion proceeds:';             Tail = 'so it is not counted in this figure' }
+    @{ Case = 'hb-bp-plain-mixed';        Money = 'Annual savings if conversion proceeds:';             Tail = 'so it is not counted in this figure' }
+    @{ Case = 'hb-generic-long-mixed';    Money = 'Annual savings once a reclaim path is established:'; Tail = 'so it is not counted in this figure' }
+    @{ Case = 'hb-generic-long-unpriced'; Money = 'Annual savings once a reclaim path is established:'; Tail = 'so no saving is counted for it' }
+    @{ Case = 'hb-fseries-long-mixed';    Money = 'Annual savings once a reclaim path is established:'; Tail = 'so it is not counted in this figure' }
+    @{ Case = 'hb-offmbx-long-mixed';     Money = 'Annual savings once a reclaim path is established:'; Tail = 'so it is not counted in this figure' }
+    @{ Case = 'hb-offarch-long-mixed';    Money = 'Annual savings once a reclaim path is established:'; Tail = 'so it is not counted in this figure' }
+)
+
+BeforeAll {
+    Set-StrictMode -Version Latest
+    Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force -DisableNameChecking
+    Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
+    Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+    $script:cwSku = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue
+    $script:cwScenarios = @(Import-Scenarios -Path "$PSScriptRoot\..\scenarios")
+    $script:cwEur = [char]0x20AC
+    $script:cwDyn = 'DYN365_BUSCENTRAL_TEAM_MEMBER'
+    $script:cwDynName = Resolve-SkuFriendlyName $script:cwDyn
+    $script:cwUpn = 'testuser@contoso.com'
+
+    # -Off names, per held licence, the plan tokens switched off on it (the shape UserLicenseOffTokensMap carries).
+    function script:New-CwCtx {
+        param([string[]]$Skus, [hashtable]$Off = @{})
+        $ctx = [UserContext]::new()
+        $ctx.UPN = $script:cwUpn; $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $true
+        [decimal]$monthly = 0
+        $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($sku in $Skus) {
+            $own = @($sku) + @(@($script:cwSku.SuiteIncludes[$sku]) | Where-Object { $_ })
+            foreach ($token in $own) {
+                if ($Off.ContainsKey($sku) -and @($Off[$sku]) -contains $token) { continue }
+                [void]$ctx.EffectiveSkuSet.Add($token)
+            }
+            $monthly += [decimal](Get-SkuMonthlyPrice $sku)
+        }
+        $ctx.SkuList = [string[]]$Skus
+        $ctx.MonthlyCost = [math]::Round($monthly, 2); $ctx.AnnualCost = [math]::Round($monthly * 12, 2)
+        $ctx.LicenseFriendly = ($Skus -join '+')
+        $ctx.UnknownSkus = [string[]]@(Get-LoaUnknownSkus -SkuList $Skus -SkuData $script:cwSku)
+        $ctx.HasUnknownSku = $ctx.UnknownSkus.Count -gt 0
+        $ctx.SignInDataLoaded = $true; $ctx.LastSignIn = '2025-03-01'; $ctx.DaysSinceSignIn = 10
+        $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''; $ctx.ForwardingTarget = ''
+        $ctx.MailboxType = 'UserMailbox'; $ctx.MailboxLocation = 'Cloud'; $ctx.MailboxSizeMB = 10
+        $ctx.HasExchangeEntitlement = $true
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $script:cwUpn }
+        $ctx.MissingDataSources = [string[]]@()
+        return $ctx
+    }
+
+    function script:New-CwTenant {
+        param([switch]$ExoUnverified, [switch]$MdoUnchecked, [hashtable]$Off = @{})
+        $t = @{
+            SkuData = $script:cwSku
+            AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
+            ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = (-not $MdoUnchecked); BusinessFamilyProvisioned = 0
+            UserDisabledPlansMap = @{ $script:cwUpn = @() }; Lookups = @{ Activations = @{} }
+            ExoConnected = (-not $ExoUnverified)
+        }
+        if (-not $ExoUnverified) { $t.ExoDataPopulated = $true }
+        if ($Off.Count -gt 0) {
+            $perLicence = @{}
+            $flat = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            foreach ($sku in $Off.Keys) {
+                $perLicence[$sku] = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Off[$sku]))
+                foreach ($token in @($Off[$sku])) { [void]$flat.Add($token) }
+            }
+            $t.UserLicenseOffTokensMap = @{ $script:cwUpn = $perLicence }
+            $t.UserDisabledPlansMap = @{ $script:cwUpn = $flat }
+        }
+        return $t
+    }
+
+    # Run ONE scenario file for real and return the row Build-UserRow writes for it.
+    function script:New-CwRow {
+        param([string]$Name, [string]$ScenarioFile, [UserContext]$Ctx, [hashtable]$Tenant)
+        $defs = @($script:cwScenarios | Where-Object { $_._SourceFile -like "*$ScenarioFile" })
+        if ($defs.Count -ne 1) { throw "case $Name : expected one scenario matching *$ScenarioFile, found $($defs.Count)" }
+        $recs = @(Invoke-Scenarios -Scenarios $defs -Context $Ctx -TenantContext $Tenant)
+        if ($recs.Count -eq 0) { throw "case $Name : the scenario produced no assessment" }
+        $row = Build-UserRow -Context $Ctx -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData @{}
+        $row.'User Principal Name' = "$Name@contoso.com"
+        return $row
+    }
+
+    function script:Get-CwJsBlock {
+        param([string]$Html, [string]$Start, [string]$End)
+        $from = $Html.IndexOf($Start, [StringComparison]::Ordinal)
+        if ($from -lt 0) { throw "Rendered heatmap did not contain: $Start" }
+        $to = $Html.IndexOf($End, $from, [StringComparison]::Ordinal)
+        if ($to -lt $from) { throw "Rendered heatmap did not contain, after '$Start': $End" }
+        return $Html.Substring($from, $to - $from)
+    }
+
+    # Bullets of a rendered card, decoded; the chip text(s) the card carries.
+    function script:Get-CwBullets {
+        param([string]$Card)
+        return @([regex]::Matches($Card, '<li style="margin-bottom:4px;line-height:1.5">(?<text>.*?)</li>') |
+            ForEach-Object { [System.Net.WebUtility]::HtmlDecode($_.Groups['text'].Value) })
+    }
+    function script:Get-CwChips {
+        param([string]$Card)
+        return @([regex]::Matches($Card, 'font-weight:600;padding:2px 8px;border-radius:3px">(?<text>[^<]*)</div>') |
+            ForEach-Object { [System.Net.WebUtility]::HtmlDecode($_.Groups['text'].Value) })
+    }
+
+    # The cases. Each is one real scenario file on one real seat; New-CwCase adds its row.
+    $script:cwRows = [ordered]@{}
+    function script:New-CwCase {
+        param([string]$Name, [string]$ScenarioFile, [UserContext]$Ctx, [hashtable]$Tenant)
+        $script:cwRows[$Name] = New-CwRow $Name $ScenarioFile $Ctx $Tenant
+    }
+    $mixed = @('SPE_E3', $script:cwDyn)
+    $only = @($script:cwDyn)
+    # -- 010: the three cards that returned before the unpriced clause was built --
+    foreach ($shape in @(@{ K = 'mixed'; Skus = $mixed }, @{ K = 'only'; Skus = $only })) {
+        $c = New-CwCtx $shape.Skus; $c.IsAccountEnabled = $false; $c.IsLitigationHold = $true; $c.MailboxSizeMB = 2000; $c.ODStorageMB = 5000
+        New-CwCase "hold-$($shape.K)" '010-DisabledAccount.ps1' $c (New-CwTenant)
+        $c = New-CwCtx $shape.Skus; $c.IsAccountEnabled = $false; $c.MailboxSizeMB = 2000
+        New-CwCase "review-$($shape.K)" '010-DisabledAccount.ps1' $c (New-CwTenant -ExoUnverified)
+        $c = New-CwCtx $shape.Skus; $c.IsAccountEnabled = $false; $c.IsSharedMailbox = $true; $c.MailboxType = 'SharedMailbox'; $c.MailboxSizeMB = 1000
+        $c.MdoCoverageNonBuiltIn = $true; $c.MdoSharedDomainOk = $true; $c.MdoPolicyCoverage = 'Standard Preset'; $c.ODStorageMB = 5000
+        New-CwCase "defender-$($shape.K)" '010-DisabledAccount.ps1' $c (New-CwTenant)
+    }
+    # -- 030: the zero-cost flat leg, on licences with no list price and on a recognised-free licence --
+    foreach ($shape in @(@{ K = 'unpriced'; Skus = $only }, @{ K = 'free'; Skus = @('TEAMS_EXPLORATORY') })) {
+        $c = New-CwCtx $shape.Skus; $c.LastSignIn = ''; $c.DaysSinceSignIn = ''; $c.IsDormant = $false
+        $c.DaysSinceAccountCreated = 400; $c.AccountCreatedDate = '2024-01-01'
+        New-CwCase "never-$($shape.K)" '030-NeverSignedIn.ps1' $c (New-CwTenant)
+    }
+    # -- 135: the three states of the mail volume, and the same seat on a litigation hold (the hold note) --
+    foreach ($shape in @(@{ K = 'positive'; Total = 150; Row = $true }, @{ K = 'zero'; Total = 0; Row = $true }, @{ K = 'norow'; Total = 0; Row = $false })) {
+        foreach ($variant in @(@{ Prefix = 'fwd'; Hold = $false }, @{ Prefix = 'fb'; Hold = $true })) {
+            $c = New-CwCtx @('SPE_E3')
+            $c.ForwardingTarget = 'ext@partner.example'; $c.ForwardingIsExternal = $true; $c.DeliverAndForward = $false
+            $c.EmailIntensity = 'Low'; $c.EmailTotal = $shape.Total; $c.EmailReceive = $shape.Total
+            if ($variant.Hold) { $c.IsLitigationHold = $true; $c.MailboxSizeMB = 2000 }
+            if ($shape.Row) { $c.Email = [PSCustomObject]@{ 'User Principal Name' = $script:cwUpn } } else { $c.MissingDataSources = [string[]]@('EmailActivity') }
+            New-CwCase "$($variant.Prefix)-$($shape.K)" '135-ForwardingMailbox.ps1' $c (New-CwTenant)
+        }
+    }
+    # -- 220: the three states of the SharePoint file count --
+    foreach ($shape in @(@{ K = 'positive'; Viewed = 2; Row = $true }, @{ K = 'zero'; Viewed = 0; Row = $true }, @{ K = 'norow'; Viewed = 0; Row = $false })) {
+        $c = New-CwCtx @('SPE_E3', 'VISIOONLINE_PLAN1'); $c.SPViewed = $shape.Viewed
+        if ($shape.Row) { $c.SharePoint = [PSCustomObject]@{ 'User Principal Name' = $script:cwUpn } } else { $c.MissingDataSources = [string[]]@('SharePointActivity') }
+        New-CwCase "visio-$($shape.K)" '220-VisioSeeded.ps1' $c (New-CwTenant)
+    }
+    # -- 280: LOW_EXCHANGE and LOW_TEAMS, positive and measured zero --
+    foreach ($shape in @(@{ K = 'positive'; Sent = 3; Received = 4; Teams = 7 }, @{ K = 'zero'; Sent = 0; Received = 0; Teams = 0 })) {
+        $c = New-CwCtx @('EXCHANGESTANDARD'); $c.HasTeamsEntitlement = $true
+        $c.Email = [PSCustomObject]@{ 'User Principal Name' = $script:cwUpn }; $c.Teams = [PSCustomObject]@{ 'User Principal Name' = $script:cwUpn }
+        $c.EmailIntensity = 'Low'; $c.TeamsIntensity = 'Low'
+        $c.EmailSend = $shape.Sent; $c.EmailReceive = $shape.Received; $c.EmailTotal = $shape.Sent + $shape.Received; $c.TeamsTotal = $shape.Teams
+        $c.HasAnyActivity = $true; $c.UsesDesktop = $true
+        New-CwCase "obs-$($shape.K)" '280-UsageObservations.ps1' $c (New-CwTenant)
+    }
+    # -- 120: the email note, positive and measured zero --
+    foreach ($shape in @(@{ K = 'positive'; Total = 30 }, @{ K = 'zero'; Total = 0 })) {
+        $c = New-CwCtx @('EXCHANGEENTERPRISE'); $c.MailboxSizeMB = 3000
+        $c.Mailbox = [PSCustomObject]@{ 'User Principal Name' = $script:cwUpn }; $c.Email = [PSCustomObject]@{ 'User Principal Name' = $script:cwUpn }
+        $c.EmailIntensity = 'Low'; $c.EmailTotal = $shape.Total; $c.EmailSend = $shape.Total; $c.HasAnyActivity = $true
+        New-CwCase "exo-$($shape.K)" '120-ExoRightSizing.ps1' $c (New-CwTenant)
+    }
+
+    # -- the budget cases: each card on its longest realistic shape, beside the same seat without the new wording --
+    # 010 INACTIVE_HOLD. 'plain' is a hold with a 2 GB mailbox; 'long' adds 5 GB of OneDrive (the IMPORTANT callout) and a
+    # measured 5.2 GB archive (its "Archive: 5.2 GB." bullet). priced = the seat's own licences; mixed = those plus a licence
+    # with no list price; unpriced = the unpriced licence alone.
+    function script:New-CwHoldCtx {
+        param([string[]]$Skus, [hashtable]$Off = @{}, [switch]$Long)
+        $c = New-CwCtx $Skus -Off $Off
+        $c.IsAccountEnabled = $false; $c.IsLitigationHold = $true; $c.MailboxSizeMB = 2000
+        if ($Long) { $c.ODStorageMB = 5000; $c.ArchiveSizeMB = 5300; $c.HasArchiveMailbox = $true }
+        return $c
+    }
+    $qualifying = [ordered]@{ ent = @('SPE_E3'); p2 = @('EXCHANGEENTERPRISE'); p1eoa = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON'); bp = @('SPB') }
+    foreach ($leg in $qualifying.Keys) {
+        foreach ($shape in @('plain', 'long')) {
+            foreach ($stack in @('priced', 'mixed')) {
+                $skus = if ($stack -eq 'mixed') { @($qualifying[$leg]) + $script:cwDyn } else { @($qualifying[$leg]) }
+                New-CwCase "hb-$leg-$shape-$stack" '010-DisabledAccount.ps1' (New-CwHoldCtx $skus -Long:($shape -eq 'long')) (New-CwTenant)
+            }
+        }
+    }
+    foreach ($shape in @('plain', 'long')) {
+        foreach ($stack in @('priced', 'mixed', 'unpriced')) {
+            $skus = switch ($stack) { 'priced' { @('EXCHANGESTANDARD') } 'mixed' { @('EXCHANGESTANDARD', $script:cwDyn) } 'unpriced' { @($script:cwDyn) } }
+            New-CwCase "hb-generic-$shape-$stack" '010-DisabledAccount.ps1' (New-CwHoldCtx $skus -Long:($shape -eq 'long')) (New-CwTenant)
+        }
+        foreach ($stack in @('priced', 'mixed')) {
+            $skus = if ($stack -eq 'mixed') { @('SPE_F1', $script:cwDyn) } else { @('SPE_F1') }
+            New-CwCase "hb-fseries-$shape-$stack" '010-DisabledAccount.ps1' (New-CwHoldCtx $skus -Long:($shape -eq 'long')) (New-CwTenant)
+        }
+    }
+    foreach ($stack in @('priced', 'mixed')) {
+        $off = @{ EXCHANGEENTERPRISE = @('EXCHANGEENTERPRISE') }
+        $skus = if ($stack -eq 'mixed') { @('EXCHANGEENTERPRISE', $script:cwDyn) } else { @('EXCHANGEENTERPRISE') }
+        New-CwCase "hb-offmbx-long-$stack" '010-DisabledAccount.ps1' (New-CwHoldCtx $skus -Off $off -Long) (New-CwTenant -Off $off)
+        $off = @{ SPB = @('EXCHANGE_ARCHIVE') }
+        $skus = if ($stack -eq 'mixed') { @('SPB', $script:cwDyn) } else { @('SPB') }
+        New-CwCase "hb-offarch-long-$stack" '010-DisabledAccount.ps1' (New-CwHoldCtx $skus -Off $off -Long) (New-CwTenant -Off $off)
+    }
+    # 010 DISABLED_ACCOUNT_REVIEW and the Defender-scoped card: every note and callout on (MDO scope not evaluated, 5 GB
+    # of OneDrive, a measured archive, the sign-in-name note).
+    foreach ($stack in @('priced', 'mixed', 'unpriced')) {
+        $skus = switch ($stack) { 'priced' { @('SPE_E3') } 'mixed' { @('SPE_E3', $script:cwDyn) } 'unpriced' { @($script:cwDyn) } }
+        $c = New-CwCtx $skus; $c.IsAccountEnabled = $false; $c.MailboxSizeMB = 2000; $c.ODStorageMB = 5000; $c.ArchiveSizeMB = 5300; $c.HasArchiveMailbox = $true
+        New-CwCase "rb-$stack" '010-DisabledAccount.ps1' $c (New-CwTenant -ExoUnverified -MdoUnchecked)
+        $c = New-CwCtx $skus; $c.IsAccountEnabled = $false; $c.IsSharedMailbox = $true; $c.MailboxType = 'SharedMailbox'; $c.MailboxSizeMB = 1000
+        $c.MdoCoverageNonBuiltIn = $true; $c.MdoSharedDomainOk = $true; $c.MdoPolicyCoverage = 'Standard Preset'; $c.ODStorageMB = 5000
+        $c.MdoUpnNote = " Note: This mailbox's sign-in name uses the contoso.com domain, but its primary email address (@fabrikam.com) is covered by MDO policies."
+        New-CwCase "db-$stack" '010-DisabledAccount.ps1' $c (New-CwTenant)
+    }
+    # 030's flat leg with the hold note, the data note, the Teams-device caveat and the archive fact all on.
+    foreach ($shape in @(@{ K = 'unpriced'; Skus = $only }, @{ K = 'free'; Skus = @('TEAMS_EXPLORATORY') })) {
+        $c = New-CwCtx $shape.Skus; $c.LastSignIn = ''; $c.DaysSinceSignIn = ''; $c.IsDormant = $false
+        $c.DaysSinceAccountCreated = 400; $c.AccountCreatedDate = '2024-01-01'
+        $c.IsLitigationHold = $true; $c.MailboxSizeMB = 2000; $c.ODStorageMB = 5000; $c.ArchiveSizeMB = 5300; $c.HasTeamsEntitlement = $true
+        $t = New-CwTenant
+        $t.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData')
+        New-CwCase "nb-$($shape.K)" '030-NeverSignedIn.ps1' $c $t
+    }
+
+    # Synthetic texts that prove the checks below can FAIL (the vacuous-guard class), carried through the
+    # same node run as rows of their own. syn-hold-standalone is the real plain Business Premium hold card with
+    # its disclosure moved out of the money sentence into a sentence of its own: the shape cubic found at eight bullets.
+    $holdText = [string]$script:cwRows['hb-bp-plain-mixed'].Assessment
+    $inlineText = Get-UnpricedLicenseClause -Skus @($script:cwDyn) -NothingPriced $false -Inline
+    $standaloneText = Get-UnpricedLicenseClause -Skus @($script:cwDyn) -NothingPriced $false
+    if (-not $holdText.Contains("$inlineText.")) { throw 'hb-bp-plain-mixed does not carry the parenthetical, so the standalone synthetic card would prove nothing' }
+    $synthetic = [ordered]@{
+        'syn-pronoun'          = 'No list price is on file for Contoso Suite. It is not counted in this figure.'
+        'syn-trailing'         = "The licence is held. Potential annual savings: $($script:cwEur)10.00. No list price is on file for Contoso Suite, so it is not counted in this figure."
+        'syn-leading'          = "The licence is held. No list price is on file for Contoso Suite, so it is not counted in this figure. Potential annual savings: $($script:cwEur)10.00."
+        'syn-eight'            = 'The first sentence stands here. The second sentence stands here. The third sentence stands here. The fourth sentence stands here. The fifth sentence stands here. The sixth sentence stands here. The seventh sentence stands here. The eighth sentence stands here.'
+        'syn-hold-standalone'  = $holdText.Replace("$inlineText.", ".$standaloneText")
+    }
+
+    $script:cwCards = @{}
+    $script:cwTexts = @{}
+    # Top-level variables are discovery-phase only in Pester 5, so the run phase asks again.
+    if ([bool](Get-Command node -ErrorAction SilentlyContinue)) {
+        $folder = Join-Path $TestDrive 'card-wording-render'
+        New-Item -ItemType Directory -Force -Path $folder | Out-Null
+        $rows = @($script:cwRows.Values)
+        $rows | Export-Csv -LiteralPath (Join-Path $folder 'M365_LicenseOptimization_20990101_000000.csv') -NoTypeInformation -Encoding UTF8
+        & "$PSScriptRoot\..\M365-Heatmap.ps1" -OutputFolder $folder *> $null
+        $htmlPath = Get-ChildItem -LiteralPath $folder -Filter 'M365_OptimizationHeatmap_*.html' | Select-Object -First 1 -ExpandProperty FullName
+        if (-not $htmlPath) { throw 'Heatmap emitted no HTML' }
+        $html = Get-Content -Raw -LiteralPath $htmlPath
+        $jobs = [System.Collections.Generic.List[object]]::new()
+        foreach ($name in $script:cwRows.Keys) {
+            $row = $script:cwRows[$name]
+            $script:cwTexts[$name] = [string]$row.Assessment
+            $jobs.Add([ordered]@{ name = $name; text = [string]$row.Assessment; tags = @($row.'All Tags' -split ';\s*' | Where-Object { $_ }); category = [string]$row.'Assessment Category' })
+        }
+        foreach ($name in $synthetic.Keys) {
+            $script:cwTexts[$name] = $synthetic[$name]
+            $jobs.Add([ordered]@{ name = $name; text = $synthetic[$name]; tags = @('DISABLED_ACCOUNT'); category = 'Disabled Account' })
+        }
+        $inputPath = Join-Path $folder 'cases.json'
+        $outputPath = Join-Path $folder 'cards.json'
+        [System.IO.File]::WriteAllText($inputPath, ($jobs | ConvertTo-Json -Depth 5 -AsArray), [System.Text.UTF8Encoding]::new($false))
+        $js = @(
+            Get-CwJsBlock $html 'const TAG_DISPLAY_LABELS =' 'const TAG_ROUTE_MAP ='
+            Get-CwJsBlock $html 'const TAG_LABEL_STYLE_MAP =' 'function showTab('
+            Get-CwJsBlock $html 'function escHtml(s)' '// ---- Universal sortable'
+            Get-CwJsBlock $html 'function cleanBody(s)' 'function renderSubAlerts('
+            Get-CwJsBlock $html 'function extractAmount(body)' 'const REC_LABEL_COLORS'
+            Get-CwJsBlock $html 'function styleNotes(html)' '// TAG_DISPLAY_LABELS is declared'
+            Get-CwJsBlock $html 'function getTagLabelStyle(tag)' '// Render a segment body'
+            Get-CwJsBlock $html 'function formatRecBody(body)' 'function formatRec(raw, tags, category)'
+            Get-CwJsBlock $html 'function formatRec(raw, tags, category)' 'function renderDashboard('
+            "const fs = require('fs');"
+            "const jobs = JSON.parse(fs.readFileSync($($inputPath | ConvertTo-Json -Compress), 'utf8'));"
+            'const out = {};'
+            'for (const j of jobs) { out[j.name] = formatRec(j.text, j.tags, j.category); }'
+            "fs.writeFileSync($($outputPath | ConvertTo-Json -Compress), JSON.stringify(out), 'utf8');"
+        ) -join "`n"
+        $scriptPath = Join-Path $folder 'render-cards.js'
+        [System.IO.File]::WriteAllText($scriptPath, $js, [System.Text.UTF8Encoding]::new($false))
+        $raw = (& node $scriptPath 2>&1 | Out-String)
+        if ($LASTEXITCODE -ne 0) { throw "formatRec failed in node: $raw" }
+        $rendered = [System.IO.File]::ReadAllText($outputPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+        foreach ($card in $rendered.PSObject.Properties) { $script:cwCards[$card.Name] = [string]$card.Value }
+    }
+
+    # $KnownPronounLed names a bullet the card ALREADY rendered before this batch (not one of its
+    # sentences): 010's qualifying hold arm says "That is achieved by deleting the user account ...", and its
+    # switched-off Exchange plan arm says "That plan provides Litigation Hold, ...".
+    function script:Assert-CwWholeBullets {
+        param([string]$Name, [string[]]$KnownPronounLed = @())
+        $bullets = Get-CwBullets $script:cwCards[$Name]
+        $bullets.Count | Should -BeGreaterThan 1 -Because "$Name : the card renders as a bullet list"
+        foreach ($b in $bullets) {
+            $b | Should -MatchExactly '^[A-Z0-9]' -Because "$Name : a bullet opens on a capital: $b"
+            $b | Should -Match '[.!?]$' -Because "$Name : a bullet is a whole sentence: $b"
+            if ($KnownPronounLed -notcontains $b) {
+                $b | Should -Not -Match '^(It|Its|They|Their|This|That|These|Those)\b' -Because "$Name : a pronoun subject must not become its own bullet: $b"
+            }
+            @($b -split '\s+' | Where-Object { $_ }).Count | Should -BeLessOrEqual 40 -Because "$Name : rendered bullet over 40 words: $b"
+        }
+    }
+
+    # The 7-bullet budget on one rendered card.
+    function script:Assert-CwBulletBudget {
+        param([string]$Case, [int]$Limit)
+        $count = @(Get-CwBullets $script:cwCards[$Case]).Count
+        $count | Should -BeLessOrEqual $Limit -Because "$Case : $count body bullets against a budget of $Limit"
+    }
+}
+
+Describe 'The wording batch through the real dashboard chain (node, the emitted page)' {
+    It 'the harness runs: every case rendered a card, and the checks can FAIL (a pronoun-led bullet is caught, a clause after a money sentence kills the chip, an eighth bullet breaks the budget)' -Skip:(-not $script:cwHasNode) {
+        foreach ($name in $script:cwRows.Keys) { $script:cwCards[$name] | Should -Not -BeNullOrEmpty -Because "$name rendered" }
+        # non-vacuity of the pronoun check
+        $bullets = Get-CwBullets $script:cwCards['syn-pronoun']
+        @($bullets | Where-Object { $_ -match '^(It|Its|They|Their|This|That|These|Those)\b' }).Count | Should -Be 1 -Because 'the checker must be able to see a pronoun-led bullet'
+        { Assert-CwWholeBullets 'syn-pronoun' } | Should -Throw
+        # non-vacuity of the chip checks: a trailing money sentence chips, and a sentence after it takes the chip away
+        (Get-CwChips $script:cwCards['syn-leading']) | Should -Be @("Potential annual savings: $($script:cwEur)10.00")
+        @(Get-CwChips $script:cwCards['syn-trailing']).Count | Should -Be 0 -Because 'extractAmount anchors on the END of the body, so a clause after the money sentence unbadges it'
+        # non-vacuity of the budget check: eight sentences are eight bullets, seven are allowed, and the real hold card with
+        # its disclosure moved into a sentence of its own (the shape that rendered eight) is caught while the real card is not
+        @(Get-CwBullets $script:cwCards['syn-eight']).Count | Should -Be 8
+        { Assert-CwBulletBudget -Case 'syn-eight' -Limit 7 } | Should -Throw
+        { Assert-CwBulletBudget -Case 'syn-eight' -Limit 8 } | Should -Not -Throw
+        @(Get-CwBullets $script:cwCards['syn-hold-standalone']).Count | Should -Be (@(Get-CwBullets $script:cwCards['hb-bp-plain-mixed']).Count + 1)
+        { Assert-CwBulletBudget -Case 'syn-hold-standalone' -Limit 7 } | Should -Throw
+        { Assert-CwBulletBudget -Case 'hb-bp-plain-mixed' -Limit 7 } | Should -Not -Throw
+    }
+
+    It 'strict mode reaches the checks: reading a variable nobody set throws inside an It body, and did while the file was discovered' -ForEach @(@{ DiscoveryStrict = $cwDiscoveryStrict }) {
+        $DiscoveryStrict | Should -BeTrue -Because 'the file-scope Set-StrictMode governs discovery'
+        $threw = $false
+        try { $null = $cwNobodySetThis } catch { $threw = $true }
+        $threw | Should -BeTrue -Because 'Set-StrictMode at file scope does not reach BeforeAll or It in Pester 5; the file-level BeforeAll sets it again'
+    }
+
+    Context '010 -- the hold, unverified-Exchange and Defender-scoped cards' {
+        It '<Case> renders whole bullets, the disclosure stands as one bullet of its own, and no figure is pulled out of it' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Case = 'review-mixed';    Mixed = $true }
+            @{ Case = 'review-only';     Mixed = $false }
+            @{ Case = 'defender-mixed';  Mixed = $true }
+            @{ Case = 'defender-only';   Mixed = $false }
+        ) {
+            Assert-CwWholeBullets $Case
+            $clause = (Get-UnpricedLicenseClause -Skus @($script:cwDyn) -NothingPriced (-not $Mixed)).Trim()
+            $clause | Should -BeLike 'No list price is on file for*' -Because 'non-vacuity: the expected clause is the real one'
+            $bullets = Get-CwBullets $script:cwCards[$Case]
+            @($bullets | Where-Object { $_ -ceq $clause }).Count | Should -Be 1 -Because "$Case : the clause is exactly one whole bullet"
+            @($bullets | Where-Object { $_ -match 'No list price' }).Count | Should -Be 1 -Because "$Case : and no other bullet carries a piece of it"
+            # None of these cards ever carried a chip (their money is conditional prose or lives in the
+            # row's figure), so a chip appearing now is a figure lifted out of the new sentence.
+            @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0 -Because "$Case : no figure is pulled out of the clause"
+        }
+
+        It '<Case> -- the hold card carries the disclosure inside its money sentence, as one whole bullet, and no figure is pulled out of it' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Case = 'hold-mixed';  Mixed = $true }
+            @{ Case = 'hold-only';   Mixed = $false }
+        ) {
+            Assert-CwWholeBullets $Case -KnownPronounLed @('That is achieved by deleting the user account while the hold is active, and it retains all content for eDiscovery at no per-user cost.')
+            $tail = if ($Mixed) { 'so it is not counted in this figure' } else { 'so no saving is counted for it' }
+            $inline = (Get-UnpricedLicenseClause -Skus @($script:cwDyn) -NothingPriced (-not $Mixed) -Inline).Trim()
+            $inline | Should -BeExactly "(no list price is on file for $($script:cwDynName), $tail)" -Because 'non-vacuity: the expected parenthetical is the real one'
+            $bullets = Get-CwBullets $script:cwCards[$Case]
+            @($bullets | Where-Object { $_ -match 'list price' }).Count | Should -Be 1 -Because "$Case : exactly one bullet carries the disclosure"
+            @($bullets | Where-Object { $_ -match 'list price' -and $_ -match '^Annual savings (if conversion proceeds|once a reclaim path is established):' -and $_.EndsWith("$inline.", [StringComparison]::Ordinal) }).Count |
+                Should -Be 1 -Because "$Case : and it is the money bullet, which ends with the parenthetical and its own full stop"
+            @($bullets | Where-Object { $_ -ceq "$inline." -or $_ -match '^No list price' }).Count | Should -Be 0 -Because "$Case : no bullet of its own"
+            @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0 -Because "$Case : the conditional label never chips, and no figure is pulled out of the disclosure"
+        }
+
+        It 'the IMPORTANT callout of <Case> still renders after the disclosure' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Case = 'hold-mixed' }, @{ Case = 'review-mixed' }, @{ Case = 'defender-mixed' }
+        ) {
+            $card = $script:cwCards[$Case]
+            $clauseAt = $card.IndexOf('list price is on file', [StringComparison]::Ordinal)
+            $importantAt = $card.IndexOf('<strong>Important:</strong>', [StringComparison]::Ordinal)
+            $clauseAt | Should -BeGreaterThan 0
+            $importantAt | Should -BeGreaterThan $clauseAt -Because "$Case : callouts are pinned after the bullets"
+        }
+    }
+
+    Context '010 INACTIVE_HOLD -- the money bullet of every arm that carries the disclosure' {
+        It '<Case>: one whole money bullet ends with the parenthetical and a full stop, nothing else names the price list, and nothing chips' -Skip:(-not $script:cwHasNode) -ForEach $cwMoneyRows {
+            $bullets = @(Get-CwBullets $script:cwCards[$Case])
+            # (PowerShell variables are case-insensitive: the row's $Money is the label, so the bullets get another name)
+            $moneyBullets = @($bullets | Where-Object { $_.StartsWith($Money, [StringComparison]::Ordinal) })
+            $moneyBullets.Count | Should -Be 1 -Because "$Case : the money line is one bullet"
+            $euro = [regex]::Escape([string]$script:cwEur)
+            $moneyBullets[0] | Should -MatchExactly ("^$([regex]::Escape($Money)) ${euro}[\d.,]+ \(no list price is on file for $([regex]::Escape($script:cwDynName)), $([regex]::Escape($Tail))\)\.$")
+            @($bullets | Where-Object { $_ -match 'list price' }).Count | Should -Be 1 -Because "$Case : only the money bullet carries the disclosure"
+            @($moneyBullets[0] -split '\s+' | Where-Object { $_ }).Count | Should -BeLessOrEqual 40 -Because "$Case : the folded sentence stays inside the 40-word budget"
+            @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0 -Because "$Case : a conditional label never chips, and no figure is pulled out of the parenthetical"
+        }
+    }
+
+    Context 'the 7-bullet budget -- every card the batch touched, on its longest realistic shape' {
+        It '<Card> (<Name>): within the budget, or exactly as long as the same seat without the new wording, plus the <Extra> bullet(s) declared' -Skip:(-not $script:cwHasNode) -ForEach $cwBudgetRows {
+            $script:cwTexts[$Case] | Should -BeLike "*$Marker*" -Because "$Case : the case reached the arm it is named for"
+            $bullets = @(Get-CwBullets $script:cwCards[$Case])
+            $twin = @(Get-CwBullets $script:cwCards[$Twin])
+            $twin.Count | Should -BeGreaterThan 0 -Because "$Twin : non-vacuity, the twin rendered"
+            $bullets.Count | Should -Be ($twin.Count + $Extra) -Because "$Case renders $($bullets.Count) bullets, its twin $Twin $($twin.Count): the batch adds $Extra"
+            if ($Limit -gt 0) {
+                Assert-CwBulletBudget -Case $Case -Limit $Limit
+            } else {
+                $twin.Count | Should -BeGreaterThan 7 -Because "$Twin is listed as over the budget WITHOUT the batch; if the card now fits, give the row a limit"
+            }
+        }
+
+        It 'the plain non-Enterprise hold card sits exactly AT the limit: the money sentence is its seventh bullet (<Case>)' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Case = 'hb-p2-plain-mixed' }, @{ Case = 'hb-p1eoa-plain-mixed' }, @{ Case = 'hb-bp-plain-mixed' }
+        ) {
+            @(Get-CwBullets $script:cwCards[$Case]).Count | Should -Be 7 -Because "$Case : a two-sentence source clause makes seven bullets; a sentence of its own for the disclosure would be an eighth"
+        }
+    }
+
+    Context '030 -- the zero-cost flat leg' {
+        It 'a seat with a licence that has no list price renders the clause as one whole bullet; a recognised-free seat renders the old sentence' -Skip:(-not $script:cwHasNode) {
+            Assert-CwWholeBullets 'never-unpriced'
+            Assert-CwWholeBullets 'never-free'
+            $clause = (Get-UnpricedLicenseClause -Skus @($script:cwDyn) -NothingPriced $true).Trim()
+            @(Get-CwBullets $script:cwCards['never-unpriced'] | Where-Object { $_ -ceq $clause }).Count | Should -Be 1
+            $script:cwCards['never-unpriced'] | Should -Not -Match 'No financial impact'
+            @(Get-CwBullets $script:cwCards['never-free'] | Where-Object { $_ -ceq 'No financial impact, cleanup candidate.' }).Count | Should -Be 1 -Because 'cleanBody turns the " -- " into a comma; the sentence is otherwise untouched'
+            foreach ($name in @('never-unpriced', 'never-free')) { @(Get-CwChips $script:cwCards[$name]).Count | Should -Be 0 -Because "$name : the leg books nothing, so no chip" }
+        }
+    }
+
+    Context '135 -- the mail volume' {
+        It '<Case> renders whole bullets with the lead-in as one bullet of its own' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Case = 'fwd-positive'; Lead = 'Mailbox forwards all mail to ext@partner.example (forward-only, no local delivery) with low exchange activity (150 emails).' }
+            @{ Case = 'fwd-zero';     Lead = 'Mailbox forwards all mail to ext@partner.example (forward-only, no local delivery), and no email was sent or received in the report period.' }
+            @{ Case = 'fwd-norow';    Lead = 'Mailbox forwards all mail to ext@partner.example (forward-only, no local delivery), and the email activity report holds no row for the mailbox.' }
+        ) {
+            Assert-CwWholeBullets $Case
+            @(Get-CwBullets $script:cwCards[$Case] | Where-Object { $_ -ceq $Lead }).Count | Should -Be 1
+            @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0
+        }
+
+        It 'an absent row states the fact and claims neither reading: nothing sent, nor unmeasured' -Skip:(-not $script:cwHasNode) {
+            $text = [System.Net.WebUtility]::HtmlDecode($script:cwCards['fwd-norow'])
+            $text | Should -BeLike '*holds no row for the mailbox.*'
+            $text | Should -Not -BeLike '*could not be measured*'
+            $text | Should -Not -BeLike '*no email was sent or received*'
+        }
+    }
+
+    Context '220 -- the SharePoint file count' {
+        It '<Case> renders whole bullets, the lead-in is one bullet, and the money sentence still chips the same figure' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Case = 'visio-positive'; Lead = 'Low SharePoint activity (2 files in the last 90 days) suggests the seeded web app may be sufficient.' }
+            @{ Case = 'visio-zero';     Lead = 'No SharePoint files were viewed or edited in the last 90 days, which suggests the seeded web app may be sufficient.' }
+            @{ Case = 'visio-norow';    Lead = 'The SharePoint activity report holds no row for this account.' }
+        ) {
+            Assert-CwWholeBullets $Case
+            @(Get-CwBullets $script:cwCards[$Case] | Where-Object { $_ -ceq $Lead }).Count | Should -Be 1
+            $annual = [math]::Round((Get-SkuMonthlyPrice 'VISIOONLINE_PLAN1') * 12, 2)
+            @(Get-CwChips $script:cwCards[$Case]) | Should -Be @("Annual savings: $($script:cwEur)$($annual.ToString('N2'))")
+        }
+
+        It 'an absent row states the fact and claims neither reading, and the OneDrive sentence still reads' -Skip:(-not $script:cwHasNode) {
+            $text = [System.Net.WebUtility]::HtmlDecode($script:cwCards['visio-norow'])
+            $text | Should -Not -BeLike '*could not be measured*'
+            $text | Should -Not -BeLike '*No SharePoint files were viewed*'
+            @(Get-CwBullets $script:cwCards['visio-norow'] | Where-Object { $_ -like '*which a SharePoint-only count does not cover.' }).Count | Should -Be 1
+        }
+    }
+
+    Context '280 and 120 -- the measured zero' {
+        It 'LOW_EXCHANGE and LOW_TEAMS render their lead-ins whole: <Case>' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Case = 'obs-positive'; Exchange = 'Low Exchange activity (3 sent, 4 received).'; Teams = 'Low Teams activity (7 actions).' }
+            @{ Case = 'obs-zero';     Exchange = 'No email was sent or received in the report period.'; Teams = 'No Teams chats, calls or meetings attended were recorded in the report period.' }
+        ) {
+            # two assessments in one row: render-wise they are two cards; the lead sentence is a
+            # single-sentence-then-advice body, so the lead stands as a bullet of its own
+            $card = $script:cwCards[$Case]
+            $card | Should -Not -BeNullOrEmpty
+            $text = [System.Net.WebUtility]::HtmlDecode($card)
+            $text | Should -BeLike "*$Exchange*"
+            $text | Should -BeLike "*$Teams*"
+            foreach ($b in (Get-CwBullets $card)) {
+                $b | Should -MatchExactly '^[A-Z0-9]'
+                $b | Should -Match '[.!?]$'
+                $b | Should -Not -Match '^(It|Its|They|Their|This|That|These|Those)\b'
+            }
+            (Get-CwBullets $card).Count | Should -BeGreaterThan 1
+            @(Get-CwBullets $card | Where-Object { $_ -ceq $Exchange }).Count | Should -Be 1
+            @(Get-CwBullets $card | Where-Object { $_ -ceq $Teams }).Count | Should -Be 1
+        }
+
+        It 'the Plan 2 right-size card keeps its bullets whole with the new email note: <Case>' -Skip:(-not $script:cwHasNode) -ForEach @(
+            @{ Case = 'exo-positive'; Note = '30 emails in the report period (Low intensity)' }
+            @{ Case = 'exo-zero';     Note = 'no email sent or received in the report period' }
+        ) {
+            Assert-CwWholeBullets $Case
+            $text = [System.Net.WebUtility]::HtmlDecode($script:cwCards[$Case])
+            $text | Should -BeLike "*$Note*"
+        }
+    }
+}

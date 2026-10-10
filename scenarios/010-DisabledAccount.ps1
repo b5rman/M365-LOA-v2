@@ -88,6 +88,37 @@
             $odHoldBackupNote = " IMPORTANT: Litigation Hold protects the mailbox but not OneDrive -- this account's OneDrive has data ($odGB GB) -- back up or migrate this content; $(Get-UnlicensedOneDriveRetentionFact)."
         }
 
+        # Is the licence cost real? ONE reading for every card below that books the account's cost
+        # (the hold, unverified-Exchange, Defender-scoped, plain shared-mailbox and standard cards)
+        # and for the gate of the free card at the foot. A held licence is unpriced-PAID when the
+        # price list gives it no price above zero and it is not recognised free
+        # (Test-SkuRecognisedFree: an explicit 0.00 row, a trial / free sign-up part number, or a
+        # product name that says Trial / Free / Viral) -- the repo's settled reading, an unpriced
+        # SKU is paid, not free, bar an unpriced trial (owner ruling 2026-10-09: it counts as
+        # $0 / free and cannot justify a paid claim). SummaryEngine's disabled-account split, 030's
+        # and 125's zero-cost cards (Get-LoaUnpricedPaidSkus) and Get-PaidSkuStack, which builds the
+        # FlaggedSkus stamp, read it the same way.
+        # HasUnknownSku stood in for this and answers a different question: whether the catalogue
+        # holds DATA about a licence (a price row, a suite row or a profile). A named but unpriced
+        # licence (a Dynamics 365 app, the 500-seat Microsoft 365 E3 spelling) once read as free:
+        # the card said "free SKU only, no financial waste". Savings, tier and confidence of the
+        # paid cards are unchanged; the FlaggedSkus stamp names the paid stack, so it leaves out a
+        # recognised-free trial; an unpriced-only account books 0.
+        # BUILT BEFORE THE FIRST RETURN. The hold card (INACTIVE_HOLD), the unverified-Exchange card
+        # (DISABLED_ACCOUNT_REVIEW) and the Defender-scoped shared-mailbox card each return before
+        # the foot of the file, where the clause used to be built, so each booked the account's
+        # cost with a licence that has no list price left out of it and unnamed.
+        $unpricedPaid010 = @(Get-LoaUnpricedPaidSkus -SkuList $ctx.SkuList -SkuData $tenant.SkuData)
+        # The clause naming them, spliced right after the card's removal or money sentence (before
+        # the IMPORTANT data-backup callout, which stays last).
+        $unpricedClause010 = Get-UnpricedLicenseClause -Skus $unpricedPaid010 -NothingPriced ($userAnnualCost -le 0)
+        # INACTIVE_HOLD says the same thing INSIDE its money sentence instead: on a qualifying
+        # non-Enterprise leg that card already renders seven bullets (the lead, the grace-period
+        # warning, a two-sentence source clause, how the conversion works, the advice, the money
+        # line), so a sentence of its own would be an eighth against the repo's 7-sentence budget.
+        # The words are the helper's own, as a parenthetical after the figure it qualifies.
+        $unpricedFold010 = Get-UnpricedLicenseClause -Skus $unpricedPaid010 -NothingPriced ($userAnnualCost -le 0) -Inline
+
         # Litigation hold scenarios
         #
         # DESIGN NOTE (deliberate, not an inconsistency -- canonical explanation; 020/040/050/135
@@ -411,7 +442,7 @@
                         # holder; naming a product would be a guess about which one bundled them.
                         "This account's licensing includes Exchange Online Plan 1 with Exchange Online Archiving, which together support Litigation Hold and Inactive Mailbox conversion. One alternative is to convert the mailbox to an Inactive Mailbox."
                     }
-                    $rec.Text = "Account is disabled but retains a paid license ($([char]0x20AC)$($userMonthlyCost.ToString('N2'))/mo) due to litigation hold. Removing the license alone is not safe -- it triggers a 30-day grace period after which mailbox content is permanently deleted. $qualSourceClause That is achieved by deleting the user account while the hold is active, and it retains all content for eDiscovery at no per-user cost. Review whether inactive-mailbox conversion is appropriate after confirming hold coverage and obtaining legal/records-owner approval. Annual savings if conversion proceeds: $([char]0x20AC)$($userAnnualCost.ToString('N2'))."
+                    $rec.Text = "Account is disabled but retains a paid license ($([char]0x20AC)$($userMonthlyCost.ToString('N2'))/mo) due to litigation hold. Removing the license alone is not safe -- it triggers a 30-day grace period after which mailbox content is permanently deleted. $qualSourceClause That is achieved by deleting the user account while the hold is active, and it retains all content for eDiscovery at no per-user cost. Review whether inactive-mailbox conversion is appropriate after confirming hold coverage and obtaining legal/records-owner approval. Annual savings if conversion proceeds: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$unpricedFold010."
                 } else {
                     # EX-03: ONE non-qualifying branch for every base without a hold-capable
                     # entitlement (F-series, Business Basic/Standard, O365 E1, standalone
@@ -451,7 +482,7 @@
                     # same practical guidance without claiming the agreement has been read --
                     # and the closing "Confirm reassignment terms with the licensing reseller"
                     # is where the reader is sent, so no second verify instruction is added.
-                    $rec.Text = "$nqLead Option 1: consider whether upgrading to a qualifying entitlement (Enterprise E3/E5, Business Premium, Exchange Online Plan 2, or Exchange Online Plan 1 plus the Exchange Online Archiving add-on) would enable Inactive Mailbox conversion. Option 2: review with the records owner whether the hold is still required, and reclaim the license only once it is released. A single departure would normally fall under the license-reassignment termination exception rather than needing a pool. For a backlog, consider acquiring a pool of qualifying licenses sized to the batch and keeping it in inventory at least 90 days before cancelling, rather than cycling one license across accounts. Where the base already includes Exchange Online Plan 1, the Exchange Online Archiving add-on alone qualifies the mailbox. Confirm reassignment terms with the licensing reseller. Annual savings once a reclaim path is established: $([char]0x20AC)$($userAnnualCost.ToString('N2'))."
+                    $rec.Text = "$nqLead Option 1: consider whether upgrading to a qualifying entitlement (Enterprise E3/E5, Business Premium, Exchange Online Plan 2, or Exchange Online Plan 1 plus the Exchange Online Archiving add-on) would enable Inactive Mailbox conversion. Option 2: review with the records owner whether the hold is still required, and reclaim the license only once it is released. A single departure would normally fall under the license-reassignment termination exception rather than needing a pool. For a backlog, consider acquiring a pool of qualifying licenses sized to the batch and keeping it in inventory at least 90 days before cancelling, rather than cycling one license across accounts. Where the base already includes Exchange Online Plan 1, the Exchange Online Archiving add-on alone qualifies the mailbox. Confirm reassignment terms with the licensing reseller. Annual savings once a reclaim path is established: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$unpricedFold010."
                     # 2026-10-01: Exchange Online Archiving HELD but switched off. SkuInventory adds
                     # the EXCHANGE_ARCHIVE token only while no held license still provides the
                     # archive live, so a Plan-1-tier account whose archive license has it switched
@@ -469,10 +500,10 @@
                         $offMbxOne010 = $offMailbox010.Count -eq 1
                         $offMbxProvides010 = if ($offMbxOne010) { 'That plan provides' } else { 'Those plans provide' }
                         $offMbxPlans010 = if ($offMbxOne010) { 'that plan' } else { 'those plans' }
-                        $rec.Text = "Account is disabled and on litigation hold. $(Get-SwitchedOffPlanClause -Skus $offMailbox010 -Token 'EXCHANGEENTERPRISE'). $offMbxProvides010 Litigation Hold, so Inactive Mailbox conversion is not available as the license is assigned. Option 1: switching $offMbxPlans010 back on restores eligibility, after which converting the mailbox to an Inactive Mailbox may be considered. Option 2: review with the records owner whether the hold is still required, and reclaim the license only once it is released. Annual savings once a reclaim path is established: $([char]0x20AC)$($userAnnualCost.ToString('N2'))."
+                        $rec.Text = "Account is disabled and on litigation hold. $(Get-SwitchedOffPlanClause -Skus $offMailbox010 -Token 'EXCHANGEENTERPRISE'). $offMbxProvides010 Litigation Hold, so Inactive Mailbox conversion is not available as the license is assigned. Option 1: switching $offMbxPlans010 back on restores eligibility, after which converting the mailbox to an Inactive Mailbox may be considered. Option 2: review with the records owner whether the hold is still required, and reclaim the license only once it is released. Annual savings once a reclaim path is established: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$unpricedFold010."
                     } elseif ($offArchive010.Count -gt 0 -and $null -ne $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('EXCHANGESTANDARD') -and -not $exoP1PlanDisabled010) {
                         $offPlans010 = if ($offArchive010.Count -eq 1) { 'that plan' } else { 'those plans' }
-                        $rec.Text = "Account is disabled and on litigation hold. $(Get-SwitchedOffArchiveClause -Skus $offArchive010), so Inactive Mailbox conversion is not available as the license is assigned. Option 1: switching $offPlans010 back on restores eligibility, after which converting the mailbox to an Inactive Mailbox may be considered. Option 2: review with the records owner whether the hold is still required, and reclaim the license only once it is released. Annual savings once a reclaim path is established: $([char]0x20AC)$($userAnnualCost.ToString('N2'))."
+                        $rec.Text = "Account is disabled and on litigation hold. $(Get-SwitchedOffArchiveClause -Skus $offArchive010), so Inactive Mailbox conversion is not available as the license is assigned. Option 1: switching $offPlans010 back on restores eligibility, after which converting the mailbox to an Inactive Mailbox may be considered. Option 2: review with the records owner whether the hold is still required, and reclaim the license only once it is released. Annual savings once a reclaim path is established: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$unpricedFold010."
                     }
                 }
                 # Deleting the account converts the mailbox to a hold-protected Inactive
@@ -488,6 +519,9 @@
                 # were still unperiodded. The period is chip-NEUTRAL (extractAmount needs
                 # the colon immediately after the keyword, and these labels are conditional
                 # by design), so nothing about the euro badge changes either way.
+                # The unpriced-licence disclosure is NOT appended here: every branch above carries it
+                # as a parenthetical inside its money sentence ($unpricedFold010), so the card keeps
+                # the bullet count it had and the sentence still ends with its period.
                 $rec.Text += $odHoldBackupNote
                 if ($archiveRetentionFact010) { $rec.Text += $archiveRetentionFact010 }
                 $rec.Savings    = $userAnnualCost
@@ -554,7 +588,7 @@
             } else { "" }
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_ACCOUNT_REVIEW'
-            $rec.Text       = "Account sign-in is blocked. Exchange Online mailbox data is not available for this account, so litigation hold status could not be checked. Review whether active holds exist before removing the license to avoid data loss.$earlyMdoWarning010$dataBackupNote"
+            $rec.Text       = "Account sign-in is blocked. Exchange Online mailbox data is not available for this account, so litigation hold status could not be checked. Review whether active holds exist before removing the license to avoid data loss.$unpricedClause010$earlyMdoWarning010$dataBackupNote"
             $rec.Confidence = 'Review'
             $rec.Tier       = 1
             $rec.Savings    = $userAnnualCost
@@ -969,7 +1003,7 @@
                 " Consider replacing with a standalone Defender for Office 365 P1 add-on ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr)."
             }
             $mdoOdNote010 = if ($mdoHeldStandalone010 -and $mdoOtherSkus010.Count -eq 0) { "" } else { $odOnlyBackupNote }
-            $rec.Text       = "Account is disabled and converted to a shared mailbox, protected by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }). A license is needed to maintain this protection.$mdoSwap010$($ctx.MdoUpnNote)$mdoOdNote010"
+            $rec.Text       = "Account is disabled and converted to a shared mailbox, protected by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }). A license is needed to maintain this protection.$mdoSwap010$unpricedClause010$($ctx.MdoUpnNote)$mdoOdNote010"
             # NOTE: zero MUST be [decimal] -- a bare int 0 lets the .NET binder pick
             # Math.Max(int, int) and silently truncate the decimal result to a whole euro.
             $rec.Savings    = [math]::Max([decimal]0, $userAnnualCost - $mdoP1Annual)
@@ -985,31 +1019,8 @@
             return $results.ToArray()
         }
 
-        # Is the licence cost real? ONE reading for both cards below. A held licence is
-        # unpriced-PAID when the price list gives it no price above zero and it is not recognised
-        # free (Test-SkuRecognisedFree: an explicit 0.00 row, a trial / free sign-up part number,
-        # or a product name that says Trial / Free / Viral) -- the repo's settled reading, an
-        # unpriced SKU is paid, not free, bar an unpriced trial (owner ruling 2026-10-09: it counts
-        # as $0 / free and cannot justify a paid claim). SummaryEngine's disabled-account split,
-        # 125's free path and Get-PaidSkuStack, which builds the FlaggedSkus stamp below, read it
-        # the same way.
-        # HasUnknownSku stood in for this and answers a different question: whether the catalogue
-        # holds DATA about a licence (a price row, a suite row or a profile). Before this change it
-        # was true only when the catalogue listed NOTHING about the licence, so a named but unpriced
-        # one (a Dynamics 365 app, the 500-seat Microsoft 365 E3 spelling) read as free: the card
-        # said "free SKU only, no financial waste". It is now true for a named-only licence too, but
-        # it no longer decides this test (a trial is free, and no longer unknown either). Savings,
-        # tier and confidence of the paid cards are unchanged; the FlaggedSkus stamp names the paid
-        # stack, so it now leaves out a recognised-free trial; an unpriced-only account still
-        # books 0.
-        $unpricedPaid010 = @($ctx.SkuList | Where-Object {
-            -not [string]::IsNullOrWhiteSpace($_) -and
-            (Get-SkuMonthlyPrice $_) -le 0 -and
-            -not (Test-SkuRecognisedFree -Sku $_ -SkuData $tenant.SkuData)
-        })
-        # The clause naming them, spliced right after the card's removal sentence (before the
-        # IMPORTANT data-backup callout, which stays last).
-        $unpricedClause010 = Get-UnpricedLicenseClause -Skus $unpricedPaid010 -NothingPriced ($userAnnualCost -le 0)
+        # $unpricedPaid010 and $unpricedClause010 are read below and were built at the top of this
+        # block, before the first return.
 
         # Disabled shared mailbox without MDO concern
         if ($ctx.IsSharedMailbox -and ($userAnnualCost -gt 0 -or $unpricedPaid010.Count -gt 0)) {

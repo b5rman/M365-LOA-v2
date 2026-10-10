@@ -85,7 +85,27 @@
         # sentence. Split into evidence / blind spot / verify -- every RC2 fact kept
         # (OneDrive-hosted diagrams, the SharePoint-only count, the admin-center check),
         # and the savings sentence stays LAST so extractAmount still chips it.
-        $rec.Text = "Visio Plan 1 ($([char]0x20AC)$($visioCost.ToString('N2'))/mo) alongside a Microsoft 365 suite that already includes the 'Visio in Microsoft 365' web app. Low SharePoint activity ($(Get-LoaCountPhrase -Count $ctx.SPViewed -Singular 'file') in the last $rpDays days) suggests the seeded web app may be sufficient. Actual Visio usage is not measured by the reports this tool collects -- web diagrams can also save to OneDrive, which this SharePoint-only count does not cover. Confirm via the Visio activity report in the admin center before acting. Annual savings: $([char]0x20AC)$($visioAnnual.ToString('N2'))"
+        # THREE states of the SharePoint count, and "Low SharePoint activity (0 files ...)" was the
+        # right words for only the first: the file count is 0 both when the account's row of the
+        # SharePoint activity report reads 0 and when the report has no row for the account at all
+        # (UserContext starts the counters at 0 and fills them only "if ($sp)"). A positive count
+        # keeps the old words; a zero from the account's own row says nothing was viewed or edited; an
+        # absent row says only that the report holds no row, and draws no conclusion from it (the repo
+        # reads that case two ways -- a user absent from a report that DID load is a measured zero, and
+        # UserContext stamps the SharePointActivity marker for the same case -- so the card claims
+        # neither). With no count in the lead, the OneDrive sentence says "a SharePoint-only count"
+        # rather than "this" one. Text only: the figure, tier and confidence are set below and do not
+        # read this. The money sentence stays LAST (its chip).
+        $spRowAbsent220 = ($ctx.SPViewed -le 0) -and (Test-ActivityReportRowAbsent -Ctx $ctx -Source SharePoint)
+        $spLead220 = if ($ctx.SPViewed -gt 0) {
+            "Low SharePoint activity ($(Get-LoaCountPhrase -Count $ctx.SPViewed -Singular 'file') in the last $rpDays days) suggests the seeded web app may be sufficient."
+        } elseif ($spRowAbsent220) {
+            'The SharePoint activity report holds no row for this account.'
+        } else {
+            "No SharePoint files were viewed or edited in the last $rpDays days, which suggests the seeded web app may be sufficient."
+        }
+        $spCountWord220 = if ($spRowAbsent220) { 'a' } else { 'this' }
+        $rec.Text = "Visio Plan 1 ($([char]0x20AC)$($visioCost.ToString('N2'))/mo) alongside a Microsoft 365 suite that already includes the 'Visio in Microsoft 365' web app. $spLead220 Actual Visio usage is not measured by the reports this tool collects -- web diagrams can also save to OneDrive, which $spCountWord220 SharePoint-only count does not cover. Confirm via the Visio activity report in the admin center before acting. Annual savings: $([char]0x20AC)$($visioAnnual.ToString('N2'))"
         $rec.Savings = $visioAnnual; $rec.Confidence = 'Review'; $rec.Tier = 2
         return $rec
     }

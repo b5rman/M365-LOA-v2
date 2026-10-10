@@ -132,7 +132,14 @@
             } else { "" }
             $rec = [Recommendation]::new()
             $rec.Tag = 'LOW_EXCHANGE'; $rec.Category = 'Usage Observation'
-            $rec.Text = "Low Exchange activity ($($ctx.EmailSend) sent, $($ctx.EmailReceive) received)$mbNote. The current Exchange plan may be worth reviewing."
+            # The row exists (the gate above), so the counts are measured, and a measured zero is
+            # not "low": Get-Intensity puts a total of 0 in 'Low', and the card said so.
+            $exchangeLead280 = if (($ctx.EmailSend + $ctx.EmailReceive) -gt 0) {
+                "Low Exchange activity ($($ctx.EmailSend) sent, $($ctx.EmailReceive) received)"
+            } else {
+                'No email was sent or received in the report period'
+            }
+            $rec.Text = "$exchangeLead280$mbNote. The current Exchange plan may be worth reviewing."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $results.Add($rec)
         }
@@ -140,7 +147,13 @@
         if ($ctx.TeamsIntensity -eq "Low" -and $ctx.HasTeamsEntitlement -and $ctx.Teams) {
             $rec = [Recommendation]::new()
             $rec.Tag = 'LOW_TEAMS'; $rec.Category = 'Usage Observation'
-            $rec.Text = "Low Teams activity ($(Get-LoaCountPhrase -Count $ctx.TeamsTotal -Singular 'action')). A full Teams license may not be needed."
+            # Same rule as LOW_EXCHANGE above: the Teams row exists, so a total of 0 is measured.
+            $teamsLead280 = if ($ctx.TeamsTotal -gt 0) {
+                "Low Teams activity ($(Get-LoaCountPhrase -Count $ctx.TeamsTotal -Singular 'action'))"
+            } else {
+                'No Teams chats, calls or meetings attended were recorded in the report period'
+            }
+            $rec.Text = "$teamsLead280. A full Teams license may not be needed."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $results.Add($rec)
         }

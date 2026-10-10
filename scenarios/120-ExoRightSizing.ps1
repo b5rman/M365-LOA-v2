@@ -107,7 +107,14 @@
                     $mbGb120 = [math]::Round($mbSizeMB / 1024, 1)
                     if ($mbGb120 -ge 45) { 'below 46080 MB' } else { "$mbGb120 GB" }
                 } else { "$([math]::Round($mbSizeMB, 0)) MB" }
-                $emailNote = "$(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails') in the report period ($($ctx.EmailIntensity) intensity)"
+                # The email row exists (the $hasEmailRow gate), so the total is measured, and a measured
+                # zero is not "Low intensity": Get-Intensity puts a total of 0 in 'Low'. Positive totals
+                # keep the old words.
+                $emailNote = if ($ctx.EmailTotal -gt 0) {
+                    "$(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails') in the report period ($($ctx.EmailIntensity) intensity)"
+                } else {
+                    'no email sent or received in the report period'
+                }
                 # RC2 (finding #43): IsLitigationHold/AutoExpandingArchive are EXO-sourced --
                 # SkuInventory.psm1 populates them only inside "if ($exoConnected)", so on a
                 # -SkipEXO run (or a failed EXO connection) both silently read false for every

@@ -8,6 +8,21 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
+- **Cards name licences with no list price, and a zero or missing activity count is no longer read
+  as low.** Text only: no figure, tier or confidence changes. The Never Signed In card names
+  licences with no list price where it said "No financial impact", and counts no saving for them;
+  licences recognised as free keep the sentence. Three more disabled-account cards now name such
+  licences too, as two did already: the litigation-hold, unverified Exchange Online and
+  Defender-scoped shared-mailbox cards. On the forward-only mailbox, Visio Plan 1, low Exchange, low
+  Teams and Exchange Plan 2 cards, a zero count no longer reads as low: they say nothing was sent,
+  received, viewed or recorded in the report period when the account's row reads 0. The forward-only
+  and Visio Plan 1 cards say the report holds no row when it has none; positive counts keep their
+  words. Known and not changed: the forward-only mailbox card still books its saving when the email
+  activity report has no row for the mailbox (filed for an owner decision). Measured across 168,504
+  synthetic seats before release: 5,032 seats change wording, no figure moves. Gated on 9,469 tests
+  across 65 files (0 failed, 2 skipped -- the opt-in Word refresh path (`LOA_TEST_WORD=1`) and the
+  symbolic-link probe this host cannot grant) on PowerShell 7.6.4.
+
 - **The Power BI Pro reclaim stands down beside a booked guest review.** On a licensed guest with a
   Power BI activity log, the Power BI Pro reclaim (the checks that put a standalone Power BI Pro
   forward because its holder only views content, or shows no activity) was put forward beside a

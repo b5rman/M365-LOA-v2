@@ -330,8 +330,28 @@
                 $branchSavings = $increment135
                 if ($increment135 -le 0) { $branchConfidence = 'Review' }
             }
+            # THREE states of the mail volume, and "low exchange activity (0 emails)" was the right
+            # words for only the first. Get-Intensity puts a total of 0 in 'Low', and the counters are
+            # 0 both when the account's row of the email activity report reads 0 and when the report
+            # has no row for the account at all (UserContext writes "if ($em) { .. } else { 0 }"), so a
+            # zero was printed as a count where nothing may have been counted. Named from the data:
+            # a positive total keeps the old words; a zero from the account's own row says nothing was sent
+            # or received in the report period; an absent row says only that the report holds no row.
+            # The absent-row sentence states the fact and draws no conclusion from it, because the repo
+            # reads that case two ways (a user absent from a report that DID load is a measured zero, and
+            # UserContext stamps the EmailActivity marker for the same case), so the card claims neither
+            # "nothing was sent" nor "it could not be measured". The total is sent + received and reads are
+            # not in it, so the zero sentence says "sent or received". Text only: the figure, tier and
+            # confidence above do not read this.
+            $mailVolume135 = if ($ctx.EmailTotal -gt 0) {
+                " with low exchange activity ($(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails'))"
+            } elseif (Test-ActivityReportRowAbsent -Ctx $ctx -Source Email) {
+                ', and the email activity report holds no row for the mailbox'
+            } else {
+                ', and no email was sent or received in the report period'
+            }
             $rec = [Recommendation]::new()
-            $rec.Text = "Mailbox forwards all mail to $fwdTargetDisplay (forward-only, no local delivery) with low exchange activity ($(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails')). $actionClause$compWarning$holdWarning"
+            $rec.Text = "Mailbox forwards all mail to $fwdTargetDisplay (forward-only, no local delivery)$mailVolume135. $actionClause$compWarning$holdWarning"
             $rec.Savings = $branchSavings; $rec.Confidence = $branchConfidence; $rec.Tier = 2
             return $rec
         }

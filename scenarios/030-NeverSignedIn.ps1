@@ -1047,14 +1047,26 @@
                 $rec.Text = "$activityLine$signInQualifier$policyWarning$teamsClientCaveat030$($hold030.Suffix)$dataBackupNote"
                 $rec.Savings = $ctx.AnnualCost
             } else {
-                $rec.Text = "$activityLine$signInQualifier No financial impact -- cleanup candidate.$teamsClientCaveat030$($hold030.Suffix)$dataBackupNote"
+                # A cost of 0 is not a finding that nothing is paid: a licence with no price row
+                # adds nothing to AnnualCost and is PAID at an unknown price (a Dynamics 365 app, say).
+                # "No financial impact" is true only when every held licence is recognised free
+                # (Get-LoaUnpricedPaidSkus is empty -- 010's and 125's reading of the same question);
+                # otherwise the card names what has no price. Text only: the leg books 0 either way.
+                $unpricedPaid030 = @(Get-LoaUnpricedPaidSkus -SkuList $ctx.SkuList -SkuData $tenant.SkuData)
+                $costSentence030 = if ($unpricedPaid030.Count -gt 0) {
+                    Get-UnpricedLicenseClause -Skus $unpricedPaid030 -NothingPriced $true
+                } else {
+                    ' No financial impact -- cleanup candidate.'
+                }
+                $rec.Text = "$activityLine$signInQualifier$costSentence030$teamsClientCaveat030$($hold030.Suffix)$dataBackupNote"
                 $rec.Savings = 0
             }
             $rec.Confidence = if ($hold030.Demote) { 'Review' } else { $_signInConfidence }
             $rec.Tier       = 1
             # Tier-1 stamping convention -- whole AnnualCost, so the whole PAID stack. Only
-            # the priced leg above books, and the `-gt 0` gate is what keeps the free-stack
-            # leg (Savings 0, "no financial impact") from carrying a claim it does not make.
+            # the priced leg above books, and the `-gt 0` gate is what keeps the zero-cost leg
+            # (Savings 0: a free stack, or licences with no list price) from carrying a claim
+            # it does not make.
             if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
             $results.Add($rec)
         }

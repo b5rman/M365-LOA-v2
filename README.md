@@ -428,7 +428,7 @@ scenarios/                               # 70 per-scenario .ps1 files, each retu
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 162,840 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 168,504 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
@@ -516,6 +516,18 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
 [CHANGELOG.md](CHANGELOG.md).
 
 ### Unreleased
+
+- Text only: no figure, tier or confidence changes, and the Never Signed In card names licences with
+  no list price where it said "No financial impact", counting no saving for them (that sentence
+  stays for licences recognised as free). Three more disabled-account cards (litigation hold,
+  unverified Exchange Online, Defender-scoped shared mailbox) now name such licences too, as two did
+  already. On the forward-only mailbox, Visio Plan 1, low Exchange, low Teams and Exchange Plan 2
+  cards a zero count no longer reads as low: they say nothing was sent, received, viewed or recorded
+  in the report period, and the forward-only and Visio Plan 1 cards say the report holds no row when
+  it has none; positive counts keep their words. Known and not changed: the forward-only mailbox
+  card still books its saving when the email activity report has no row for the mailbox (filed for
+  an owner decision). Measured across 168,504 synthetic seats: 5,032 change wording, no figure
+  moves. Gated on 9,469 tests across 65 files (0 failed, 2 skipped).
 
 - On a licensed guest with a Power BI activity log, the Power BI Pro reclaim (the checks that put a
   standalone Power BI Pro forward because its holder only views content, or shows no activity) was
