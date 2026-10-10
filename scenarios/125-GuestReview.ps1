@@ -43,11 +43,7 @@
         # gets a card that says a licence is assigned and names what has no price. Savings, tier and
         # confidence are the free path's: nothing is counted for a licence with no price.
         if ($ctx.AnnualCost -le 0) {
-            $unpricedPaid125 = @($ctx.SkuList | Where-Object {
-                -not [string]::IsNullOrWhiteSpace($_) -and
-                (Get-SkuMonthlyPrice $_) -le 0 -and
-                -not (Test-SkuRecognisedFree -Sku $_ -SkuData $tenant.SkuData)
-            })
+            $unpricedPaid125 = @(Get-LoaUnpricedPaidSkus -SkuList $ctx.SkuList -SkuData $tenant.SkuData)
             $rec = [Recommendation]::new()
             if ($unpricedPaid125.Count -gt 0) {
                 $unpricedClause125 = Get-UnpricedLicenseClause -Skus $unpricedPaid125 -NothingPriced $true

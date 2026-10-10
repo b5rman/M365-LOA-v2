@@ -9710,6 +9710,123 @@ Describe 'Get-LoaUnknownSkus -- unknown means no data AND not free (owner ruling
     }
 }
 
+Describe 'Get-LoaUnpricedPaidSkus -- the held licences that are paid at an unknown price (010, 030 and 125 read it)' {
+    BeforeAll {
+        $script:upReal = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue
+        $script:upThin = @{ MonthlyPrices = @{}; FriendlyNames = @{}; FreeSkuSet = $script:upReal.FreeSkuSet }
+    }
+
+    It 'a named-but-unpriced licence and an unnamed one are returned in held order; a priced one is not' {
+        foreach ($s in @('DYN365_BUSCENTRAL_TEAM_MEMBER', 'Microsoft_365_E3')) {
+            $script:upReal.FriendlyNames.ContainsKey($s) | Should -BeTrue -Because "non-vacuity: $s is named"
+            $script:upReal.MonthlyPrices.ContainsKey($s) | Should -BeFalse -Because "non-vacuity: $s has no price row"
+        }
+        $script:upReal.MonthlyPrices.ContainsKey('SPE_E3') | Should -BeTrue -Because 'non-vacuity: SPE_E3 is priced'
+        @(Get-LoaUnpricedPaidSkus -SkuList @('SPE_E3', 'DYN365_BUSCENTRAL_TEAM_MEMBER', 'ZZ_NOT_IN_THE_CATALOGUE_AT_ALL', 'Microsoft_365_E3') -SkuData $script:upReal) |
+            Should -Be @('DYN365_BUSCENTRAL_TEAM_MEMBER', 'ZZ_NOT_IN_THE_CATALOGUE_AT_ALL', 'Microsoft_365_E3')
+    }
+
+    It 'an explicit 0.00 row, a trial-named licence and a licence whose product name says Trial are free, so they are not returned' {
+        foreach ($s in @('TEAMS_EXPLORATORY', 'TEAMS_COMMERCIAL_TRIAL', 'MS_TEAMS_IW')) {
+            [decimal](Get-SkuMonthlyPrice $s) | Should -Be 0 -Because "non-vacuity: $s adds nothing to AnnualCost"
+            Test-SkuRecognisedFree -Sku $s -SkuData $script:upReal | Should -BeTrue -Because "non-vacuity: $s is recognised free"
+        }
+        @(Get-LoaUnpricedPaidSkus -SkuList @('TEAMS_EXPLORATORY', 'TEAMS_COMMERCIAL_TRIAL', 'MS_TEAMS_IW') -SkuData $script:upReal).Count | Should -Be 0
+    }
+
+    It 'a free licence beside an unpriced paid one: only the paid one is returned' {
+        @(Get-LoaUnpricedPaidSkus -SkuList @('TEAMS_COMMERCIAL_TRIAL', 'DYN365_BUSCENTRAL_TEAM_MEMBER', 'TEAMS_EXPLORATORY') -SkuData $script:upReal) |
+            Should -Be @('DYN365_BUSCENTRAL_TEAM_MEMBER')
+    }
+
+    It 'blank and null entries are skipped; an empty or null list gives nothing' {
+        @(Get-LoaUnpricedPaidSkus -SkuList @('', '   ', $null, 'DYN365_BUSCENTRAL_TEAM_MEMBER') -SkuData $script:upReal) | Should -Be @('DYN365_BUSCENTRAL_TEAM_MEMBER')
+        @(Get-LoaUnpricedPaidSkus -SkuList @() -SkuData $script:upReal).Count | Should -Be 0
+        @(Get-LoaUnpricedPaidSkus -SkuList $null -SkuData $script:upReal).Count | Should -Be 0
+    }
+
+    It 'the free test reads the catalogue GIVEN: with no price list read nothing is free, so a 0.00-row licence and a trial are returned' {
+        # non-vacuity: with the real catalogue both are free
+        @(Get-LoaUnpricedPaidSkus -SkuList @('TEAMS_EXPLORATORY', 'TEAMS_COMMERCIAL_TRIAL') -SkuData $script:upReal).Count | Should -Be 0
+        @(Get-LoaUnpricedPaidSkus -SkuList @('TEAMS_EXPLORATORY', 'TEAMS_COMMERCIAL_TRIAL') -SkuData $script:upThin) | Should -Be @('TEAMS_EXPLORATORY', 'TEAMS_COMMERCIAL_TRIAL')
+    }
+
+    It 'a priced licence is never returned, whatever catalogue is given: the price comes first' {
+        # The thin catalogue recognises nothing as free, so only the price test keeps SPE_E3 out.
+        @(Get-LoaUnpricedPaidSkus -SkuList @('SPE_E3') -SkuData $script:upThin).Count | Should -Be 0
+        @(Get-LoaUnpricedPaidSkus -SkuList @('SPE_E3', 'DYN365_BUSCENTRAL_TEAM_MEMBER') -SkuData $script:upThin) | Should -Be @('DYN365_BUSCENTRAL_TEAM_MEMBER')
+    }
+
+    It 'with no catalogue passed the module-scope one is read' {
+        @(Get-LoaUnpricedPaidSkus -SkuList @('TEAMS_COMMERCIAL_TRIAL', 'DYN365_BUSCENTRAL_TEAM_MEMBER')) | Should -Be @('DYN365_BUSCENTRAL_TEAM_MEMBER')
+    }
+
+    It 'is exported' {
+        (Get-Command Get-LoaUnpricedPaidSkus -Module Helpers) | Should -Not -BeNullOrEmpty
+    }
+}
+
+Describe 'Test-ActivityReportRowAbsent -- an account the usage report has no row for is not a measured zero' {
+    BeforeAll {
+        $script:arRow = [PSCustomObject]@{ 'User Principal Name' = 'a@contoso.com' }
+        function script:New-ArCtx {
+            param($Email = $null, $Teams = $null, $OneDrive = $null, $SharePoint = $null, [string[]]$Missing)
+            return [PSCustomObject]@{ Email = $Email; Teams = $Teams; OneDrive = $OneDrive; SharePoint = $SharePoint; MissingDataSources = $Missing }
+        }
+    }
+
+    It 'a row and no marker is present: the counters are measured, a zero among them' {
+        Test-ActivityReportRowAbsent -Ctx (New-ArCtx -Email $script:arRow -Missing @()) -Source Email | Should -BeFalse
+        Test-ActivityReportRowAbsent -Ctx (New-ArCtx -Email $script:arRow -Missing $null) -Source Email | Should -BeFalse
+        Test-ActivityReportRowAbsent -Ctx (New-ArCtx -Email $script:arRow -Missing @('MailboxUsage', 'TeamsActivity')) -Source Email | Should -BeFalse
+    }
+
+    It 'no row is absent, with or without the marker: a fixture may set one signal and not the other' {
+        Test-ActivityReportRowAbsent -Ctx (New-ArCtx -Missing @()) -Source Email | Should -BeTrue
+        Test-ActivityReportRowAbsent -Ctx (New-ArCtx -Missing @('EmailActivity')) -Source Email | Should -BeTrue
+    }
+
+    It 'a row WITH the marker is absent: the marker is the collection stage''s own statement' {
+        Test-ActivityReportRowAbsent -Ctx (New-ArCtx -Email $script:arRow -Missing @('EmailActivity')) -Source Email | Should -BeTrue
+    }
+
+    It 'each Source reads its own row and its own marker' -ForEach @(
+        @{ Source = 'Email';      Marker = 'EmailActivity' }
+        @{ Source = 'Teams';      Marker = 'TeamsActivity' }
+        @{ Source = 'OneDrive';   Marker = 'OneDriveActivity' }
+        @{ Source = 'SharePoint'; Marker = 'SharePointActivity' }
+    ) {
+        $full = @{ Email = $script:arRow; Teams = $script:arRow; OneDrive = $script:arRow; SharePoint = $script:arRow }
+        $ctx = New-ArCtx @full -Missing @()
+        Test-ActivityReportRowAbsent -Ctx $ctx -Source $Source | Should -BeFalse -Because 'every row is there'
+        # another source's marker does not make this source absent
+        Test-ActivityReportRowAbsent -Ctx (New-ArCtx @full -Missing @('SomethingElseActivity')) -Source $Source | Should -BeFalse
+        # its own marker does
+        Test-ActivityReportRowAbsent -Ctx (New-ArCtx @full -Missing @($Marker)) -Source $Source | Should -BeTrue
+        # and its own missing row does, while the other three rows stay present
+        $hole = New-ArCtx @full -Missing @()
+        $hole.$Source = $null
+        Test-ActivityReportRowAbsent -Ctx $hole -Source $Source | Should -BeTrue
+        foreach ($s in @('Email', 'Teams', 'OneDrive', 'SharePoint') | Where-Object { $_ -ne $Source }) {
+            Test-ActivityReportRowAbsent -Ctx $hole -Source $s | Should -BeFalse -Because "$s has its row"
+        }
+    }
+
+    It 'unknown never reads as a measured zero: a null context, and a context without the properties, are absent; none of them throws' {
+        Test-ActivityReportRowAbsent -Ctx $null -Source Email | Should -BeTrue
+        Test-ActivityReportRowAbsent -Ctx ([PSCustomObject]@{ Other = 1 }) -Source SharePoint | Should -BeTrue
+        Test-ActivityReportRowAbsent -Ctx ([PSCustomObject]@{ Email = $script:arRow }) -Source Email | Should -BeFalse -Because 'a row, and no MissingDataSources property at all'
+    }
+
+    It 'a Source that is not one of the four report rows is refused' {
+        { Test-ActivityReportRowAbsent -Ctx (New-ArCtx) -Source 'Mailbox' } | Should -Throw
+    }
+
+    It 'is exported' {
+        (Get-Command Test-ActivityReportRowAbsent -Module Helpers) | Should -Not -BeNullOrEmpty
+    }
+}
+
 Describe 'Get-MailboxReplacementPlan -- the mailbox replacement leg prices the plan the mailbox needs (Q5, 2026-09-07)' {
     <#
     125-GuestReview priced Exchange Online Plan 1 for every mailbox a guest's licences supplied,

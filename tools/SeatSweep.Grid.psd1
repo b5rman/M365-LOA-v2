@@ -23,8 +23,17 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 162,840 seats
-# (230 shapes x 177 stacks x 2 families x 2 PstnData states) -- 2026-10-09 (the guest review beside
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 168,504 seats
+# (238 shapes x 177 stacks x 2 families x 2 PstnData states) -- 2026-10-10 (the card-wording batch:
+# a zero cost is not "no financial impact", and a zero count is not a measured count) added five
+# traits and eight shapes, no stack: a disabled account whose Exchange data the sweep did not return
+# and a disabled shared mailbox in Defender for Office 365 scope (two of 010's three cards that
+# returned before the unpriced-licence clause was built; the third is disabledHold), the
+# forward-only mailbox whose email activity report holds no row, on a member and on a guest (135's
+# mail volume has three states), the active member whose SharePoint row reads 0 (220's file count;
+# the same seat without the row is the absent state) and the one whose row reads 2 (the positive
+# count, which keeps its words), and a Low seat whose Exchange and Teams rows both read 0 (280's
+# measured zeros) and the one whose Teams row reads 7 (the positive control); 2026-10-09 (the guest review beside
 # the Power BI activity cards) added one trait and five shapes, no stack: an author-only activity
 # log, and the licensed guest with a mailbox and a view-only log, with no events and with an
 # author-only log, the mailbox-less guest with the view-only log, and the member author (no grid
@@ -281,6 +290,19 @@
         b2bActive      = @{ EmailSend = 100; EmailReceive = 400; EmailRead = 200; EmailTotal = 500; HasAnyActivity = $true }
         b2bFwd         = @{ ForwardingTarget = 'ext@partner.example'; ForwardingIsExternal = $true }
         b2bNoRow       = @{ MissingDataSources = @('EmailActivity') }
+        # 2026-10-10, the three states of a per-user usage report (Helpers' Test-ActivityReportRowAbsent):
+        # a positive count, a MEASURED zero (the account has a row and it reads 0: exchangeRows with no
+        # mail, or spRow / teamsLow below) and an ABSENT row. UserContext writes the counters as 0 when the
+        # row is missing and stamps '<Source>Activity' into MissingDataSources; Get-Intensity puts a
+        # total of 0 in 'Low', so an absent email row still reads Low.
+        emailNoRow     = @{ Email = $null; EmailIntensity = 'Low'; MissingDataSources = @('EmailActivity') }
+        spRow          = @{ SharePoint = @{ 'User Principal Name' = 'testuser@contoso.com' } }
+        teamsLow       = @{ Teams = @{ 'User Principal Name' = 'testuser@contoso.com' }; TeamsIntensity = 'Low'; TeamsTotal = 0 }
+        # The positive twins: a SharePoint row that reads 2 files (220's "Low SharePoint activity (2 files
+        # ...)") and a Teams row that reads 7 actions (280's "Low Teams activity (7 actions)"). Their cards
+        # keep their words, so the sweep shows the three-state wording changing only the zero arms.
+        spLowUse       = @{ SharePoint = @{ 'User Principal Name' = 'testuser@contoso.com' }; SPViewed = 2 }
+        teamsLowUse    = @{ Teams = @{ 'User Principal Name' = 'testuser@contoso.com' }; TeamsIntensity = 'Low'; TeamsTotal = 7 }
         room      = @{ IsRoomOrEquipment = $true; MailboxType = 'RoomMailbox'; LastSignIn = ''; DaysSinceSignIn = '' }
         dropP1    = @{ _DropTokens = @('AAD_PREMIUM', 'AAD_PREMIUM_P2') }
         dropMdo   = @{ _DropTokens = @('ATP_ENTERPRISE') }
@@ -795,6 +817,22 @@
         gActivePbiAuthor        = @('guest', 'active', 'pbiLogAuthor')
         gNoMbxPbiViewer         = @('guest', 'noMbx', 'pbiLogViewer')
         nonGuestActivePbiAuthor = @('active', 'pbiLogAuthor')
+        # 2026-10-10, the card-wording batch. 010's other two cards that returned before the unpriced
+        # clause was built (the hold card is disabledHold): the disabled account the Exchange sweep did not
+        # return (the unverified-Exchange card) and the disabled shared mailbox in Defender policy scope.
+        disabledExoMissed   = @('disabled', 'exoMissed')
+        disabledSharedMdo   = @('disabled', 'sharedMbx', 'mdo')
+        # 135's mail volume: a positive total is exForwardEmailOnly, a measured zero is gMbxFwd (an
+        # Exchange row that reads 0); these two are the absent row, on a member and on a guest.
+        exForwardNoRow      = @('emailNoRow', 'b2bFwd')
+        gMbxFwdNoRow        = @('guest', 'emailNoRow', 'b2bFwd')
+        # 220's file count: the active member's SharePoint row reads 0 (nonGuestActive, without the row,
+        # is the absent state), and 280's measured zeros: Exchange and Teams rows that both read 0.
+        nonGuestActiveSpRow = @('active', 'spRow')
+        nonGuestQuietTeams  = @('exchangeRows', 'otherActivity', 'teamsLow')
+        # The positive twins of those two (see spLowUse / teamsLowUse): their cards are unchanged.
+        nonGuestActiveSpLowUse = @('active', 'spLowUse')
+        nonGuestLowTeams       = @('exchangeRows', 'otherActivity', 'teamsLowUse')
     }
 
     # -- stacks: held partnumbers per seat, in the prototype's order --

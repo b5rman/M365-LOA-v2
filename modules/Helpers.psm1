@@ -2783,6 +2783,42 @@ function Get-LoaUnknownSkus {
     }
 }
 
+function Get-LoaUnpricedPaidSkus {
+    <#
+    .SYNOPSIS
+        The held licences the price list gives no price above zero and that are not recognised
+        free: paid at an unknown price. What a card names when it words an account's cost.
+    .DESCRIPTION
+        ONE reading for every card that words a cost of 0: 010's paid-or-free test and the
+        unpriced clause on each of its cards that books money, 030's never-signed-in leg that
+        books nothing, and 125's free path. A cost of 0 on a seat is not evidence that the seat
+        pays nothing. A licence with no price row adds nothing to AnnualCost and is PAID at an
+        unknown price (Test-SkuRecognisedFree: free is a finding -- an explicit 0.00 row, a trial
+        or free sign-up part number, or a product name that says Trial, Free or Viral; owner
+        ruling 2026-10-09: an unpriced trial counts as $0 / free and cannot justify a paid claim).
+        So a card may say "no financial impact" or "free SKU only" only when this list is empty,
+        and otherwise names these licences (Get-UnpricedLicenseClause).
+        The price is Get-SkuMonthlyPrice's, the figure AnnualCost sums; the free test reads the
+        catalogue GIVEN, so a catalogue whose price list was not read recognises nothing as free
+        (Test-SkuRecognisedFree's load gate).
+        Returns the part numbers in held order, unrolled (nothing at all when none), so a caller
+        wraps the call in @(...). Blank entries are skipped.
+    .PARAMETER SkuList
+        The held part numbers.
+    .PARAMETER SkuData
+        Optional catalogue for the free test; the module-scope one otherwise.
+    #>
+    param(
+        [AllowNull()] [string[]]$SkuList,
+        $SkuData
+    )
+    foreach ($sku in @($SkuList | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })) {
+        if ((Get-SkuMonthlyPrice $sku) -gt 0) { continue }
+        if (Test-SkuRecognisedFree -Sku $sku -SkuData $SkuData) { continue }
+        $sku
+    }
+}
+
 function Get-PlanCapabilities {
     param([string]$SkuPartNumber)
     if ($script:SkuData.PlanCapabilities.ContainsKey($SkuPartNumber)) { return $script:SkuData.PlanCapabilities[$SkuPartNumber] }
@@ -5311,6 +5347,49 @@ function Get-ArchiveSizeReading {
     }
 }
 
+function Test-ActivityReportRowAbsent {
+    <#
+    .SYNOPSIS
+        Does a usage report that WAS downloaded hold no row for this account? $true when the
+        account has no row in that report, $false when it has one.
+    .DESCRIPTION
+        UserContext reads each per-user usage report into one row and writes every counter from it
+        with "if ($row) { .. } else { 0 }", so an account the report has no row for carries
+        counters of 0 that look measured. Get-Intensity puts a total of 0 in 'Low', and a card that
+        prints "(0 emails)" or "Low SharePoint activity (0 files)" reads as a count where nothing was
+        counted. The same stage stamps '<Source>Activity' into MissingDataSources on exactly that
+        condition (EmailActivity, TeamsActivity, OneDriveActivity, SharePointActivity).
+
+        This is the ONE reading of that difference, so a card can word the three states it meets
+        -- a positive count, a MEASURED zero (the account has a row and it reads 0) and an absent
+        row -- instead of printing the first form for the other two. It says nothing about
+        whether the report was downloaded at all: that is the tenant-level 'ActivityData' token,
+        which the scenarios that call this declare in DependsOn.
+
+        BOTH signals are read, the row and the marker, because a hand-built fixture may set one
+        and not the other (Get-MailboxFlowRecencyNote reads both for the same question): a row
+        that is $null, or a marker that is present, is an absent row. Unknown never reads as a
+        measured zero, so a $null context is an absent row.
+    .PARAMETER Ctx
+        The [UserContext] (untyped -- Helpers.psm1 carries no using-module for Classes.psm1);
+        only the row property and MissingDataSources are read, each property-guarded, so a
+        property the object does not have is the same as an absent row and this never throws.
+    .PARAMETER Source
+        Email, Teams, OneDrive or SharePoint: the report whose row is asked about.
+    #>
+    param(
+        [AllowNull()] $Ctx,
+        [Parameter(Mandatory)] [ValidateSet('Email', 'Teams', 'OneDrive', 'SharePoint')] [string]$Source
+    )
+    if ($null -eq $Ctx) { return $true }
+    $rowProperty = $Ctx.PSObject.Properties[$Source]
+    if ($null -eq $rowProperty -or $null -eq $rowProperty.Value) { return $true }
+    $missingProperty = $Ctx.PSObject.Properties['MissingDataSources']
+    $missing = @()
+    if ($null -ne $missingProperty -and $null -ne $missingProperty.Value) { $missing = @($missingProperty.Value) }
+    return ($missing -contains "${Source}Activity")
+}
+
 function Test-SkuIsArchiveAddOn {
     <#
     .SYNOPSIS
@@ -7494,6 +7573,7 @@ Export-ModuleMember -Function @(
     'Test-SkuUnderstood',
     'Test-SkuRecognisedFree',
     'Get-LoaUnknownSkus',
+    'Get-LoaUnpricedPaidSkus',
     'Test-SkuIsPerServerLicense',
     'Get-PlanCapabilities',
     'Merge-UserCapabilities',
@@ -7515,6 +7595,7 @@ Export-ModuleMember -Function @(
     'Get-MailboxReplacementPlan',
     'Get-MailboxSizeReading',
     'Get-ArchiveSizeReading',
+    'Test-ActivityReportRowAbsent',
     'Test-SkuIsArchiveAddOn',
     'Get-RetainedArchiveEntitlement',
     'Get-SwitchedOffArchiveLicenses',

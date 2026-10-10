@@ -88,6 +88,31 @@
             $odHoldBackupNote = " IMPORTANT: Litigation Hold protects the mailbox but not OneDrive -- this account's OneDrive has data ($odGB GB) -- back up or migrate this content; $(Get-UnlicensedOneDriveRetentionFact)."
         }
 
+        # Is the licence cost real? ONE reading for every card below that books the account's cost
+        # (the hold, unverified-Exchange, Defender-scoped, plain shared-mailbox and standard cards)
+        # and for the gate of the free card at the foot. A held licence is unpriced-PAID when the
+        # price list gives it no price above zero and it is not recognised free
+        # (Test-SkuRecognisedFree: an explicit 0.00 row, a trial / free sign-up part number, or a
+        # product name that says Trial / Free / Viral) -- the repo's settled reading, an unpriced
+        # SKU is paid, not free, bar an unpriced trial (owner ruling 2026-10-09: it counts as
+        # $0 / free and cannot justify a paid claim). SummaryEngine's disabled-account split, 030's
+        # and 125's zero-cost cards (Get-LoaUnpricedPaidSkus) and Get-PaidSkuStack, which builds the
+        # FlaggedSkus stamp, read it the same way.
+        # HasUnknownSku stood in for this and answers a different question: whether the catalogue
+        # holds DATA about a licence (a price row, a suite row or a profile). A named but unpriced
+        # licence (a Dynamics 365 app, the 500-seat Microsoft 365 E3 spelling) once read as free:
+        # the card said "free SKU only, no financial waste". Savings, tier and confidence of the
+        # paid cards are unchanged; the FlaggedSkus stamp names the paid stack, so it leaves out a
+        # recognised-free trial; an unpriced-only account books 0.
+        # BUILT BEFORE THE FIRST RETURN. The hold card (INACTIVE_HOLD), the unverified-Exchange card
+        # (DISABLED_ACCOUNT_REVIEW) and the Defender-scoped shared-mailbox card each return before
+        # the foot of the file, where the clause used to be built, so each booked the account's
+        # cost with a licence that has no list price left out of it and unnamed.
+        $unpricedPaid010 = @(Get-LoaUnpricedPaidSkus -SkuList $ctx.SkuList -SkuData $tenant.SkuData)
+        # The clause naming them, spliced right after the card's removal or money sentence (before
+        # the IMPORTANT data-backup callout, which stays last).
+        $unpricedClause010 = Get-UnpricedLicenseClause -Skus $unpricedPaid010 -NothingPriced ($userAnnualCost -le 0)
+
         # Litigation hold scenarios
         #
         # DESIGN NOTE (deliberate, not an inconsistency -- canonical explanation; 020/040/050/135
@@ -488,6 +513,7 @@
                 # were still unperiodded. The period is chip-NEUTRAL (extractAmount needs
                 # the colon immediately after the keyword, and these labels are conditional
                 # by design), so nothing about the euro badge changes either way.
+                $rec.Text += $unpricedClause010
                 $rec.Text += $odHoldBackupNote
                 if ($archiveRetentionFact010) { $rec.Text += $archiveRetentionFact010 }
                 $rec.Savings    = $userAnnualCost
@@ -554,7 +580,7 @@
             } else { "" }
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_ACCOUNT_REVIEW'
-            $rec.Text       = "Account sign-in is blocked. Exchange Online mailbox data is not available for this account, so litigation hold status could not be checked. Review whether active holds exist before removing the license to avoid data loss.$earlyMdoWarning010$dataBackupNote"
+            $rec.Text       = "Account sign-in is blocked. Exchange Online mailbox data is not available for this account, so litigation hold status could not be checked. Review whether active holds exist before removing the license to avoid data loss.$unpricedClause010$earlyMdoWarning010$dataBackupNote"
             $rec.Confidence = 'Review'
             $rec.Tier       = 1
             $rec.Savings    = $userAnnualCost
@@ -969,7 +995,7 @@
                 " Consider replacing with a standalone Defender for Office 365 P1 add-on ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr)."
             }
             $mdoOdNote010 = if ($mdoHeldStandalone010 -and $mdoOtherSkus010.Count -eq 0) { "" } else { $odOnlyBackupNote }
-            $rec.Text       = "Account is disabled and converted to a shared mailbox, protected by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }). A license is needed to maintain this protection.$mdoSwap010$($ctx.MdoUpnNote)$mdoOdNote010"
+            $rec.Text       = "Account is disabled and converted to a shared mailbox, protected by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }). A license is needed to maintain this protection.$mdoSwap010$unpricedClause010$($ctx.MdoUpnNote)$mdoOdNote010"
             # NOTE: zero MUST be [decimal] -- a bare int 0 lets the .NET binder pick
             # Math.Max(int, int) and silently truncate the decimal result to a whole euro.
             $rec.Savings    = [math]::Max([decimal]0, $userAnnualCost - $mdoP1Annual)
@@ -985,31 +1011,8 @@
             return $results.ToArray()
         }
 
-        # Is the licence cost real? ONE reading for both cards below. A held licence is
-        # unpriced-PAID when the price list gives it no price above zero and it is not recognised
-        # free (Test-SkuRecognisedFree: an explicit 0.00 row, a trial / free sign-up part number,
-        # or a product name that says Trial / Free / Viral) -- the repo's settled reading, an
-        # unpriced SKU is paid, not free, bar an unpriced trial (owner ruling 2026-10-09: it counts
-        # as $0 / free and cannot justify a paid claim). SummaryEngine's disabled-account split,
-        # 125's free path and Get-PaidSkuStack, which builds the FlaggedSkus stamp below, read it
-        # the same way.
-        # HasUnknownSku stood in for this and answers a different question: whether the catalogue
-        # holds DATA about a licence (a price row, a suite row or a profile). Before this change it
-        # was true only when the catalogue listed NOTHING about the licence, so a named but unpriced
-        # one (a Dynamics 365 app, the 500-seat Microsoft 365 E3 spelling) read as free: the card
-        # said "free SKU only, no financial waste". It is now true for a named-only licence too, but
-        # it no longer decides this test (a trial is free, and no longer unknown either). Savings,
-        # tier and confidence of the paid cards are unchanged; the FlaggedSkus stamp names the paid
-        # stack, so it now leaves out a recognised-free trial; an unpriced-only account still
-        # books 0.
-        $unpricedPaid010 = @($ctx.SkuList | Where-Object {
-            -not [string]::IsNullOrWhiteSpace($_) -and
-            (Get-SkuMonthlyPrice $_) -le 0 -and
-            -not (Test-SkuRecognisedFree -Sku $_ -SkuData $tenant.SkuData)
-        })
-        # The clause naming them, spliced right after the card's removal sentence (before the
-        # IMPORTANT data-backup callout, which stays last).
-        $unpricedClause010 = Get-UnpricedLicenseClause -Skus $unpricedPaid010 -NothingPriced ($userAnnualCost -le 0)
+        # $unpricedPaid010 and $unpricedClause010 are read below and were built at the top of this
+        # block, before the first return.
 
         # Disabled shared mailbox without MDO concern
         if ($ctx.IsSharedMailbox -and ($userAnnualCost -gt 0 -or $unpricedPaid010.Count -gt 0)) {
