@@ -433,6 +433,10 @@ tools/
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: license stacks, account shapes, traits, tenant axes
   Measure-AssessmentText.ps1             # Read-only measurement of assessment card length against the dashboards' sentence budget
+  Invoke-LoaSuite.ps1                    # Runs the Pester suite in parallel shards (default 3); fails on any file that does not pass
+  LoaSuite.psm1, LoaSuite.Worker.ps1     # Its planning and judging logic, and the per-shard worker
+  LoaSuite.Timings.psd1                  # Per-file seconds the shards are balanced on (refresh with -UpdateTimings)
+  Get-CiChangeScope.ps1                  # CI: a Markdown-only push skips the tests after a passing run, on a base that gained no code
 tests/                                   # Pester test suite
   js/                                    # Node test suite for the two docx generators, 184 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
