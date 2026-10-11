@@ -236,14 +236,24 @@
         # be fixed upstream): an empty HashSet collapses the assignment to $null, a
         # non-empty one silently degrades to Object[]. The statement form avoids that
         # capture entirely.
+        # Trial ruling (owner, 2026-10-09: an unpriced trial counts as $0 / free and cannot justify a
+        # paid claim): twin of 030's block. The helper reads "free" through Test-SkuRecognisedFree
+        # when it is handed the catalogue, so an Entra ID P1 beside a trial is identity-only exactly
+        # as it is beside an explicit 0.00 licence, and the sentence names Get-PaidSkuStack's
+        # licences -- the same paid stack this file stamps as FlaggedSkus -- never the trial. No
+        # catalogue (the else side) keeps the raw-set reading.
         if ($tenant -and $tenant.SkuData) {
             $freeSkuSet040 = $tenant.SkuData.FreeSkuSet
+            $skuData040 = $tenant.SkuData
         } else {
             $freeSkuSet040 = New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase)
+            $skuData040 = $null
         }
-        $identityOnly040 = Test-IdentityOnlyLicenseStack -SkuList $ctx.SkuList -FreeSkuSet $freeSkuSet040
+        $identityOnly040 = Test-IdentityOnlyLicenseStack -SkuList $ctx.SkuList -FreeSkuSet $freeSkuSet040 -SkuData $skuData040
         if ($identityOnly040) {
-            $idNames040 = ($ctx.SkuList | Where-Object { $_ -and -not $freeSkuSet040.Contains($_) } | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ', '
+            # ASSIGN first: Get-PaidSkuStack returns a leading-comma array, and piping the call nests it.
+            $paidStack040 = Get-PaidSkuStack -Ctx $ctx -Tenant $tenant
+            $idNames040 = ($paidStack040 | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ', '
         } else {
             $idNames040 = ''
         }
@@ -871,14 +881,11 @@
             # data rather than new plumbing. Rendered ONLY when a figure is actually quoted
             # (an unpriced-stack card quotes none) and at least one held licence is
             # unpriced. KEEP BYTE-TWINNED with the sibling file.
-            # FreeSkuSet exclusion (S6 verify round, MEDIUM) -- see 030's twin comment: an
-            # explicit 0.00 price row (FreeSkuSet member) is priced-free, not unpriced;
-            # only genuinely rowless SKUs count. KEEP BYTE-TWINNED with 030.
-            $freeSetB = $null
-            # Statement-form on purpose (cubic P1) -- see 030's twin comment: an if-EXPRESSION
-            # assignment enumerates the HashSet. KEEP BYTE-TWINNED with 030.
-            if ($tenant.SkuData -and $tenant.SkuData.ContainsKey('FreeSkuSet')) { $freeSetB = $tenant.SkuData.FreeSkuSet }
-            $unpricedHeldB = @($ctx.SkuList | Where-Object { (Get-SkuMonthlyPrice $_) -le 0 -and -not ($freeSetB -and $freeSetB.Contains($_)) })
+            # What counts as unpriced (S6 verify round, MEDIUM, then the trial ruling) -- see
+            # 030's twin comment: an explicit 0.00 price row is priced-free and an unpriced
+            # TRIAL counts as $0 / free (owner ruling 2026-10-09), so only a licence paid at
+            # an unknown price counts: Get-LoaUnpricedPaidSkus. KEEP BYTE-TWINNED with 030.
+            $unpricedHeldB = @(Get-LoaUnpricedPaidSkus -SkuList $ctx.SkuList -SkuData $tenant.SkuData)
             $mixedPriceNoteB = if ($hasPricedAnnualCostB -and $unpricedHeldB.Count -gt 0) {
                 " The quoted figure covers this account's priced licenses only; $($unpricedHeldB.Count) held license(s) have no price on record."
             } else { "" }

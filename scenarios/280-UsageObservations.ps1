@@ -63,16 +63,33 @@
         # scenario exists for. (The BF-046 tracker's sub-item (a) -- "050 dropped that admin
         # gate", read as an instruction to drop the role gate here -- is REFUTED by that
         # analysis and annotated as such in BUGS/DEEP-REVIEW.md.)
+        # TRIAL RULING (owner, 2026-10-09: an unpriced trial counts as $0 / free and cannot
+        # justify a paid claim): "free" in BOTH arms is the run's one predicate,
+        # Test-SkuRecognisedFree -- the helper reads it when it is handed the catalogue
+        # (-SkuData), and the all-free arm asks Get-PaidSkuStack (the SkuList minus the
+        # recognised-free licences) for nothing. So Entra ID P1 beside a trial is identity-only
+        # exactly as it is beside an explicit 0.00 licence, and a stack of nothing but trials and
+        # free sign-ups is all free. Get-PaidSkuStack fails OPEN to the whole SkuList when the
+        # free set cannot be read: nothing is then free, as with the raw-set test before it.
+        # Statement-form on purpose: `$x = if (...) { $hashset }` ENUMERATES the HashSet through
+        # the pipeline (Object[], a bare string for one element, $null when empty).
         # HashSet fallback via New-Object, not [Type]::new() -- see 100-CopilotAdoption.ps1's
         # CopilotQualifyingSkus fallback for the PowerShell 7.6.2 quirk this avoids.
-        $freeSkuSet = if ($tenant -and $tenant.SkuData) { $tenant.SkuData.FreeSkuSet } else { New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase) }
+        if ($tenant -and $tenant.SkuData) {
+            $freeSkuSet = $tenant.SkuData.FreeSkuSet
+            $skuData280 = $tenant.SkuData
+        } else {
+            $freeSkuSet = New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase)
+            $skuData280 = $null
+        }
         # The helper returns $false on an all-free/empty stack (documented in its own
         # .DESCRIPTION -- there is no PAID identity license to name), where the old inline
         # condition's `$paidNonIdentitySkus.Count -eq 0` returned $true. That edge is REACHABLE
-        # from here (ctx.IsLicensed is true for a user holding only free SKUs, and a free SKU
-        # that is not a suiteIncludes key clears the suite gate above), so it is preserved
-        # explicitly via $noPaidSkus rather than silently dropped -- 050-NoActivity pairs the
-        # same helper with its own free-only fallback for exactly this reason.
+        # from here (ctx.IsLicensed is true for a user holding only free SKUs -- or only a
+        # trial, which is free by the ruling above -- and a free SKU that is not a
+        # suiteIncludes key clears the suite gate above), so it is preserved explicitly via
+        # $noPaidSkus rather than silently dropped -- 050-NoActivity pairs the same helper with
+        # its own all-free arm for exactly this reason.
         # The two arms together reproduce the old `$paidNonIdentitySkus.Count -eq 0` (every held
         # SKU is identity-class or free), and the PIM gate applies to both, exactly as it did
         # inline. Each arm is separately load-bearing and separately pinned. The equivalence is
@@ -80,8 +97,10 @@
         # Build-UserContext (UserContext.psm1:485-486) already filters blank/sentinel entries out of
         # ctx.SkuList, and a blank entry is the one input on which the helper's own truthy
         # filter and $noPaidSkus would disagree.
-        $noPaidSkus = @($ctx.SkuList | Where-Object { -not $freeSkuSet.Contains($_) }).Count -eq 0
-        $isIdentityOnly = ((Test-IdentityOnlyLicenseStack -SkuList $ctx.SkuList -FreeSkuSet $freeSkuSet) -or $noPaidSkus) -and
+        # ASSIGN first: Get-PaidSkuStack returns a leading-comma array, and piping the call nests it.
+        $paidStack280 = Get-PaidSkuStack -Ctx $ctx -Tenant $tenant
+        $noPaidSkus = @($paidStack280).Count -eq 0
+        $isIdentityOnly = ((Test-IdentityOnlyLicenseStack -SkuList $ctx.SkuList -FreeSkuSet $freeSkuSet -SkuData $skuData280) -or $noPaidSkus) -and
                           ($ctx.PimEligibleRoles -or $ctx.PimActiveRoles)
         if ($isIdentityOnly) { return $null }
 
