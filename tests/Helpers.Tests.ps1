@@ -2054,9 +2054,9 @@ Describe 'Get-SkuMailboxGrant (round-5 review -- the three-state twin the guest 
     fails toward $true for exactly that reason. 125-GuestReview asks the opposite one -- "would
     removing THESE licences leave the mailbox unlicensed" -- where the answer LOWERS a booked
     figure, so an undetermined spelling must keep the replacement leg. The boolean cannot carry
-    that: 558 of the 660 spellings the catalogue names or prices read 'Unknown' here -- no
+    that: 568 of the 670 spellings the catalogue names or prices read 'Unknown' here -- no
     ExchangeTier, no bundle row of their own, no EXCHANGE partnumber prefix and not a standalone
-    Windows spelling (557 of the 659 it names -- the extra spelling is priced but unnamed; 576
+    Windows spelling (567 of the 669 it names -- the extra spelling is priced but unnamed; 586
     lack a tier and a row, and the 18 of those that still resolve are the 13 EXCHANGE-prefixed
     partnumbers and the 5 Windows spellings), and real mailbox-bearing products sit among them,
     so its $false conflates a determined "no mailbox" with "the catalogue does not say". Every
@@ -2161,7 +2161,7 @@ Describe 'Get-SkuMailboxGrant (round-5 review -- the three-state twin the guest 
         $census['Unknown'] | Should -BeGreaterThan 0
         ($census['Yes'] + $census['No'] + $census['Unknown']) | Should -Be $all.Count
         # The 'No' state is the one that LOWERS a figure, so its size is worth stating: it is a
-        # small, determined set, not the 558-spelling silence the boolean returned.
+        # small, determined set, not the 568-spelling silence the boolean returned.
         $census['No'] | Should -BeLessThan 100 -Because 'a determined negative must stay rare and evidenced'
     }
 
@@ -7844,13 +7844,25 @@ Describe 'cubic PR #167 r1 -- BF-111 spelling class: every catalogue spelling of
         }
     }
 
-    It 'DELIBERATE EXCLUSION: the Entra Suite Step-Up add-on is priced 0.00, so it never reaches this test' {
-        # Recorded rather than assumed: it is the one spelling in this family that genuinely
-        # would be dead weight on the list, because a zero-priced SKU is filtered out before
-        # the membership check ever runs.
+    It 'THE STEP-UP IS ON THE LIST: priced 7.80 since 2026-10-11, it is a paid identity licence -- identity-only alone and beside Entra ID P2' {
+        # It was the one spelling of this family deliberately kept OFF the list: its row was a 0.00
+        # placeholder (BF-034), so a zero-priced SKU was filtered out before the membership check ever
+        # ran and an entry would have been dead weight. Priced, it reaches the test as a PAID licence,
+        # and a P2 + Step-Up seat would read as holding a workload licence unless it is listed.
         $stepUp = 'Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2'
         $script:c1SkuData.FriendlyNames.ContainsKey($stepUp) | Should -BeTrue -Because 'non-vacuity: the spelling must exist'
-        [decimal](Get-SkuMonthlyPrice $stepUp) | Should -Be 0
+        [decimal](Get-SkuMonthlyPrice $stepUp) | Should -Be ([decimal]7.80)
+        # The free set rebuilt the way SkuInventory builds it (rows whose value is 0), as the LIVE-GAP PIN above does.
+        $freeLikeInventory = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($k in $script:c1SkuData.MonthlyPrices.Keys) {
+            if ([decimal]$script:c1SkuData.MonthlyPrices[$k] -eq 0) { [void]$freeLikeInventory.Add($k) }
+        }
+        $freeLikeInventory.Count | Should -BeGreaterThan 0 -Because 'non-vacuity: a set built from nothing would pass trivially'
+        $freeLikeInventory.Contains($stepUp) | Should -BeFalse -Because 'priced above zero, so it reaches the identity test as a paid SKU'
+        (Test-IdentityOnlyLicenseStack -SkuList @($stepUp) -FreeSkuSet $freeLikeInventory) | Should -BeTrue
+        (Test-IdentityOnlyLicenseStack -SkuList @('AAD_PREMIUM_P2', $stepUp) -FreeSkuSet $freeLikeInventory) | Should -BeTrue
+        # CONTROL: beside a workload SKU it is a mixed stack, so the list does not read every stack as identity-only.
+        (Test-IdentityOnlyLicenseStack -SkuList @($stepUp, 'STANDARDPACK') -FreeSkuSet $freeLikeInventory) | Should -BeFalse
     }
 
     It 'The pre-existing members are untouched, and a free-only or empty stack is still not identity-only' {
@@ -8819,10 +8831,28 @@ Describe 'A4 -- Test-SkuGrantsPowerBiPro (three-state Power BI entitlement)' {
 
     It 'a FreeSkuSet member answers No' {
         # Derived, not hand-named: a free SKU grants no paid Power BI rights, and the set is
-        # built from explicit 0.00 price rows.
-        $free = @($script:pbSkuData.FreeSkuSet | Where-Object { -not $script:pbSkuData.SuiteIncludes.ContainsKey($_) })
+        # built from explicit 0.00 price rows. EVERY member with no suite row held-or-canonical is
+        # checked, in a fixed order: the set is filled from a hashtable, so its enumeration order
+        # changes from process to process and "the first member" is not a stable choice (it was
+        # the choice here until 2026-10-11, when ten more members made one with an alias a
+        # one-in-thirty draw). A member whose CANONICAL carries a row is not a free-set case: the
+        # helper answers it off that row first -- the row legs run before the free leg, by its
+        # contract. M365_E5_SUITE_COMPONENTS is the one such member (planCapabilityAliases maps
+        # it to SPE_E5, whose row carries Power BI Pro).
+        $hasRowHeldOrCanonical = {
+            param($Sku)
+            if ($script:pbSkuData.SuiteIncludes.ContainsKey($Sku)) { return $true }
+            $canonical = Resolve-SkuCanonicalBase -Sku $Sku -SkuData $script:pbSkuData
+            return [bool]($canonical -and $canonical -ne $Sku -and $script:pbSkuData.SuiteIncludes.ContainsKey($canonical))
+        }
+        $free = @($script:pbSkuData.FreeSkuSet | Where-Object { -not (& $hasRowHeldOrCanonical $_) } | Sort-Object)
         $free.Count | Should -BeGreaterThan 0 -Because 'the free set must contain a rowless member for this assertion to bite'
-        Test-SkuGrantsPowerBiPro -Sku $free[0] -SkuData $script:pbSkuData | Should -Be 'No' -Because "$($free[0]) is a free SKU"
+        foreach ($sku in $free) {
+            Test-SkuGrantsPowerBiPro -Sku $sku -SkuData $script:pbSkuData | Should -Be 'No' -Because "$sku is a free SKU"
+        }
+        # The aliased member, for the record: answered off its canonical's row, ahead of the free leg.
+        $script:pbSkuData.FreeSkuSet.Contains('M365_E5_SUITE_COMPONENTS') | Should -BeTrue
+        (& $hasRowHeldOrCanonical 'M365_E5_SUITE_COMPONENTS') | Should -BeTrue -Because 'non-vacuity: it is excluded above because its canonical has a row'
     }
 
     It 'ENTERPRISEPREMIUM_NOPBIPBX_GOV answers No -- the explicit strip (Q5)' {
@@ -9649,12 +9679,14 @@ Describe 'Get-PaidSkuStack (Tier-1 stamping convention) -- what a whole-stack re
         # SkuInventory.psm1:135-138 and Helpers.psm1 both build FreeSkuSet from pricing rows
         # reading EXACTLY 0.00 -- so no pricing row means no FreeSkuSet membership, which is
         # the repo's settled reading (PR #207). Grounded on the REAL catalogue rather than a
-        # fixture: Teams_Premium_(for_Departments) is the live deliberately-unpriced SKU.
+        # fixture: Teams_Premium_for_Faculty is a live deliberately-unpriced SKU (the departmental
+        # spelling this test used was priced on 2026-10-11).
         $real = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue
-        $real.FreeSkuSet.Contains('Teams_Premium_(for_Departments)') | Should -BeFalse -Because 'non-vacuity: the fixture SKU must really be unpriced-not-free'
-        $stack = Get-PaidSkuStack -Ctx (New-StackCtx -SkuList @('SPE_E3', 'Teams_Premium_(for_Departments)')) `
+        $real.MonthlyPrices.ContainsKey('Teams_Premium_for_Faculty') | Should -BeFalse -Because 'non-vacuity: the fixture SKU must really have no price row'
+        $real.FreeSkuSet.Contains('Teams_Premium_for_Faculty') | Should -BeFalse -Because 'non-vacuity: the fixture SKU must really be unpriced-not-free'
+        $stack = Get-PaidSkuStack -Ctx (New-StackCtx -SkuList @('SPE_E3', 'Teams_Premium_for_Faculty')) `
                                   -Tenant @{ SkuData = $real }
-        $stack | Should -Be @('SPE_E3', 'Teams_Premium_(for_Departments)')
+        $stack | Should -Be @('SPE_E3', 'Teams_Premium_for_Faculty')
     }
 
     It 'Fails OPEN to the whole SkuList when the tenant carries no SkuData' {
@@ -9931,9 +9963,11 @@ Describe 'Test-SkuRecognisedFree -- free is a finding, not the absence of a pric
         Test-SkuRecognisedFree -Sku ([string][char]0x200B) -SkuData $script:nfReal | Should -BeFalse
     }
 
-    It 'a licence whose product NAME says Trial or Free is free, though its part number says neither (the nine real ones)' {
+    It 'a licence whose product NAME says Trial or Free is free, though its part number says neither (the eight real ones)' {
+        # Nine until 2026-10-11: SMB_APPS ("Business Apps (free)") got its own explicit 0.00 row that day and is
+        # free by that row (rule 3), checked at the foot of this It. The name rule keeps the other eight.
         $nine = @('D365_SALES_PRO_IW', 'DYN365_AI_SERVICE_INSIGHTS', 'DYN365_ENTERPRISE_P1_IW', 'DYN365_REGULATORY_SERVICE',
-                  'FORMS_PRO', 'MS_TEAMS_IW', 'POWER_BI_STANDARD_FACULTY', 'POWER_BI_STANDARD_STUDENT', 'SMB_APPS')
+                  'FORMS_PRO', 'MS_TEAMS_IW', 'POWER_BI_STANDARD_FACULTY', 'POWER_BI_STANDARD_STUDENT')
         foreach ($s in $nine) {
             $script:nfReal.FriendlyNames.ContainsKey($s) | Should -BeTrue -Because "non-vacuity: $s is a named part number"
             $script:nfReal.MonthlyPrices.ContainsKey($s) | Should -BeFalse -Because "non-vacuity: $s has no price row"
@@ -9943,19 +9977,28 @@ Describe 'Test-SkuRecognisedFree -- free is a finding, not the absence of a pric
         }
         Test-SkuRecognisedFree -Sku ('MS_TEAMS_IW' + [char]0x200B) -SkuData $script:nfReal | Should -BeTrue
         Test-SkuRecognisedFree -Sku 'ms_teams_iw' -SkuData $script:nfReal | Should -BeTrue
+        # The ninth, since 2026-10-11: free by its explicit 0.00 row, not by its name.
+        $script:nfReal.MonthlyPrices.ContainsKey('SMB_APPS') | Should -BeTrue -Because 'Business Apps (free) has its own 0.00 row'
+        $script:nfReal.FreeSkuSet.Contains('SMB_APPS') | Should -BeTrue
+        Test-SkuRecognisedFree -Sku 'SMB_APPS' -SkuData $script:nfReal | Should -BeTrue
     }
 
-    It 'no PRICED licence in the real catalogue is freed by its name, and the known gap stays a gap' {
+    It 'no PRICED licence in the real catalogue is freed by its name, and the former gap is closed by its 0.00 row' {
         $named = @($script:nfReal.FriendlyNames.Keys | Where-Object { "$($script:nfReal.FriendlyNames[$_])" -match '(?i)\btrial\b|\bfree\b|\bviral\b' })
         $named.Count | Should -BeGreaterThan 0 -Because 'non-vacuity: the catalogue has names with those words'
         foreach ($s in @($named | Where-Object { $script:nfReal.MonthlyPrices.ContainsKey($_) })) {
             [decimal]$script:nfReal.MonthlyPrices[$s] | Should -Be 0 -Because "$s is priced, so its name may only agree with a 0.00 row"
         }
-        # MICROSOFT_BUSINESS_CENTER is free but its name says neither word: it reads as paid until
-        # the price list gives it a 0.00 row (the documented gap).
+        # MICROSOFT_BUSINESS_CENTER is free but its name says neither word: it read as paid until the
+        # price list gave it a 0.00 row (the documented gap), which it did on 2026-10-11 along with
+        # RMSBASIC and the without-Audio-Conferencing Basic Teams Rooms spelling.
         $script:nfReal.FriendlyNames.ContainsKey('MICROSOFT_BUSINESS_CENTER') | Should -BeTrue
-        $script:nfReal.MonthlyPrices.ContainsKey('MICROSOFT_BUSINESS_CENTER') | Should -BeFalse
-        Test-SkuRecognisedFree -Sku 'MICROSOFT_BUSINESS_CENTER' -SkuData $script:nfReal | Should -BeFalse
+        $script:nfReal.MonthlyPrices.ContainsKey('MICROSOFT_BUSINESS_CENTER') | Should -BeTrue
+        [decimal]$script:nfReal.MonthlyPrices['MICROSOFT_BUSINESS_CENTER'] | Should -Be 0
+        Test-SkuRecognisedFree -Sku 'MICROSOFT_BUSINESS_CENTER' -SkuData $script:nfReal | Should -BeTrue
+        # CONTROL: the gap is a property of a missing row, not of the name. A licence like it with no row still reads as paid.
+        $script:nfReal.MonthlyPrices.ContainsKey('DYN365_BUSCENTRAL_TEAM_MEMBER') | Should -BeFalse -Because 'non-vacuity: the control has no row'
+        Test-SkuRecognisedFree -Sku 'DYN365_BUSCENTRAL_TEAM_MEMBER' -SkuData $script:nfReal | Should -BeFalse
     }
 
     It 'a PRICED licence named "... Trial" stays not free: the positive price rule comes first' {

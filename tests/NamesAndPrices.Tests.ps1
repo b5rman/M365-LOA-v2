@@ -1,0 +1,614 @@
+# NamesAndPrices.Tests.ps1 -- ten catalogue names, 35 price rows and the Entra Suite Step-Up's price (owner approval 2026-10-11),
+# and the code each price forces.
+#
+# Before: a licence with a name and no price row reads as PAID at an unknown price (adds nothing to the cost, is named on
+# cards, makes 070 hedge a duplicate beside it); a 0.00 row reads FREE. Now 25 licences are priced, ten read free, the Entra
+# Suite Step-Up for Entra ID P2 is priced 7.80 (it was a 0.00 placeholder), the retired Dynamics Marketing placeholder row is
+# gone, and the catalogue names ten more part numbers (tools/Update-SkuFriendlyNames.ps1). A price is a money change, so the
+# code that reads these licences moves with it:
+#   - the verified-free pattern (two byte-identical copies: the pricing-gap warning and the renewal-alert list) gains seven
+#     exact part numbers;
+#   - the Step-Up is a PAID identity licence: it joins the identity-only list (050 stays silent on P2 + Step-Up, 030/040 name the
+#     held licences) and 200 keeps the P2 it requires; 232's Step-Up arm, with the Step-Up dearer than Governance, books nothing;
+#   - Teams Premium: M365_TEAMS_PREMIUM and the departmental spelling join 095's shelfware map and its organiser branch, so 095
+#     claims an idle seat first and 100's Copilot overlap stands down on its stamp (one claimant per seat);
+#   - the executive summary's Teams Rooms row counts the without-Audio-Conferencing Pro and Basic rooms;
+#   - 070 sees Intune Plan 2 beside Microsoft 365 E3 as a priced, understood duplicate.
+# Every fixture is synthetic (contoso.com); grid seats are built the way tools/SeatSweep.Worker.ps1 builds them. A scenario that
+# stands down returns $null, and @(... Evaluate ...) of a null is ONE element: results are counted NON-NULL.
+using module ..\modules\Classes.psm1
+
+Set-StrictMode -Version Latest
+
+Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force -DisableNameChecking
+Import-Module "$PSScriptRoot\..\modules\SkuInventory.psm1" -Force -DisableNameChecking
+Import-Module "$PSScriptRoot\..\modules\SummaryEngine.psm1" -Force -DisableNameChecking
+
+BeforeAll {
+    Set-StrictMode -Version Latest
+    Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force -DisableNameChecking
+    Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
+    Import-Module "$PSScriptRoot\..\modules\SkuInventory.psm1" -Force -DisableNameChecking
+    Import-Module "$PSScriptRoot\..\modules\SummaryEngine.psm1" -Force -DisableNameChecking
+    $script:npRoot = (Resolve-Path "$PSScriptRoot\..").Path
+    $script:npSku = Initialize-SkuData -ScriptRoot $script:npRoot -WarningAction SilentlyContinue
+    $script:npGrid = Import-PowerShellDataFile -Path "$PSScriptRoot\..\tools\SeatSweep.Grid.psd1"
+    $script:npScenarios = @(Import-Scenarios -Path "$PSScriptRoot\..\scenarios")
+    $script:npEur = [string][char]0x20AC
+    $script:npStepUp = 'Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2'
+
+    # The 25 new priced rows plus the Step-Up (priced 7.80 in place of its 0.00 placeholder): the owner-approved figures,
+    # written out here independently of the file under test. EUR, excluding VAT, retail, annual commitment paid
+    # annually, per user per month (the three Customer Insights offers per tenant per month).
+    $script:npPriced = [ordered]@{
+        'DYN365_CUSTOMER_INSIGHTS_ATTACH'                           = 866.50d
+        'DYN365_CUSTOMER_INSIGHTS_BASE'                             = 1473.00d
+        'Dynamics_365_Customer_Insights_Attach_New'                 = 866.50d
+        'ENTRA_ID_GOVERNANCE_FLW'                                   = 4.10d
+        'ENTRA_ID_GOVERNANCE_P2'                                    = 3.50d
+        'INTUNE_P2'                                                 = 3.50d
+        'INTUNE_CLOUD_PKI'                                          = 1.73d
+        'INTUNE_EAM'                                                = 1.73d
+        'Microsoft_Intune_Advanced_Analytics'                       = 4.30d
+        'M365_TEAMS_PREMIUM'                                        = 8.70d
+        'Teams_Premium_(for_Departments)'                           = 8.70d
+        'MCOPSTN_5'                                                 = 5.20d
+        'Microsoft_Teams_Calling_Plan_pay_as_you_go_(country_zone_1)' = 1.73d
+        'Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing'      = 34.70d
+        'MICROSOFT_365_E7'                                          = 91.92d
+        'AGENT_365'                                                 = 13.00d
+        'VISIO_PLAN1_DEPT'                                          = 4.30d
+        'PROJECT_PLAN3_DEPT'                                        = 26.00d
+        'PROJECT_PLAN1_DEPT'                                        = 8.70d
+        'POWER_BI_PRO_DEPT'                                         = 12.10d
+        'PBI_PREMIUM_PER_USER_DEPT'                                 = 20.80d
+        'Viva_Glint_Standalone'                                     = 1.73d
+        'VIVA_LEARNING'                                             = 3.50d
+        'PRIVACY_MANAGEMENT_RISK'                                   = 4.30d
+        'PRIVA_RISK_MANAGEMENT'                                     = 4.30d
+        'Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2'   = 7.80d
+    }
+    # The ten explicit 0.00 rows.
+    $script:npFree = @('RMSBASIC', 'MICROSOFT_BUSINESS_CENTER', 'Microsoft_Teams_Rooms_Basic_without_Audio_Conferencing', 'SMB_APPS',
+                       'Microsoft_365_E3_Extra_Features', 'M365_E5_SUITE_COMPONENTS', 'Microsoft365_Lighthouse', 'VIRTUAL_AGENT_USL',
+                       'MICROSOFT_SUSTAINABILITY_MANAGER_PREMIUM_USL_ADDON', 'Microsoft_Cloud_for_Sustainability_USL')
+    # The seven exact part numbers the verified-free pattern gained (RMSBASIC and MICROSOFT_BUSINESS_CENTER were on it already,
+    # and the without-Audio-Conferencing Basic room prefix-matches Microsoft_Teams_Rooms_Basic).
+    $script:npNewFreeRx = @('SMB_APPS', 'Microsoft_365_E3_Extra_Features', 'M365_E5_SUITE_COMPONENTS', 'Microsoft365_Lighthouse',
+                            'VIRTUAL_AGENT_USL', 'MICROSOFT_SUSTAINABILITY_MANAGER_PREMIUM_USL_ADDON', 'Microsoft_Cloud_for_Sustainability_USL')
+    # The ten names the refresh tool added, as Microsoft's licensing list writes them (read 2026-10-11).
+    $script:npNewNames = [ordered]@{
+        'Dynamics_365_Customer_Service_Digital_Messaging_Partner_Sandbox' = 'Dynamics 365 Customer Service Digital Messaging Partner Sandbox'
+        'DYN365_MARKETING_APP'                                            = 'Dynamics 365 Marketing App'
+        'Microsoft 365 A3 Suite features for faculty'                     = 'Microsoft 365 A3 Suite features for faculty'
+        'Microsoft_Copilot_for_Finance_trial'                             = 'Microsoft 365 Copilot for Finance (Preview)'
+        'MCOPSTN_5'                                                       = 'Microsoft 365 Domestic Calling Plan (120 min)'
+        'Microsoft_Teams_Calling_Plan_pay_as_you_go_(country_zone_1)'     = 'Microsoft Teams Calling Plan pay-as-you-go (country zone 1)'
+        'M365_TEAMS_PREMIUM'                                              = 'Microsoft Teams Premium'
+        'VIDEO_INTEROP'                                                   = 'Skype Meeting Video Interop for Skype for Business'
+        'MICROSOFT_365_E7'                                                = 'Microsoft 365 E7'
+        'AGENT_365'                                                       = 'Agent 365'
+    }
+
+    # ---- seats: the way tools/SeatSweep.Worker.ps1 builds them, from the grid's Base and a shape's traits ----
+    function script:Copy-NpValue {
+        param($Value)
+        if ($Value -is [hashtable]) {
+            $copy = $Value.Clone()
+            foreach ($key in @($Value.Keys)) { $copy[$key] = Copy-NpValue -Value $Value[$key] }
+            return $copy
+        }
+        if ($Value -is [array]) { return , @($Value | ForEach-Object { Copy-NpValue -Value $_ }) }
+        return $Value
+    }
+    function script:New-NpSeat {
+        param([string]$Shape, [string[]]$Skus, [hashtable]$Override = @{}, [string]$Family = 'Enterprise', [switch]$Pstn)
+        if (-not $script:npGrid.Shapes.ContainsKey($Shape)) { throw "no grid shape '$Shape'" }
+        $ctx = [UserContext]::new()
+        foreach ($k in $script:npGrid.Base.Keys) { $ctx.$k = $script:npGrid.Base[$k] }
+        foreach ($tn in @($script:npGrid.Shapes[$Shape])) {
+            $bag = $script:npGrid.Traits[$tn]
+            foreach ($k in $bag.Keys) {
+                if ($k.StartsWith('_')) { throw "the harness does not model $k ($tn)" }
+                $ctx.$k = $bag[$k]
+            }
+        }
+        foreach ($k in $Override.Keys) { $ctx.$k = $Override[$k] }
+        $ctx.SkuList = [string[]]$Skus
+        $monthly = [decimal]0
+        foreach ($s in $Skus) { $monthly += [decimal](Get-SkuMonthlyPrice $s) }
+        $ctx.MonthlyCost = [math]::Round($monthly, 2); $ctx.AnnualCost = [math]::Round($monthly * 12, 2)
+        $ctx.LicenseFriendly = ($Skus -join '+')
+        $ctx.EffectiveSkuSet = Get-LoaEffectiveSkuSet -SkuList $Skus -SuiteIncludes $script:npSku.SuiteIncludes -DisabledPlans $null
+        $ctx.Capabilities = Merge-UserCapabilities -SkuList $ctx.SkuList
+        # Build-UserContext derives these two from the held SKUs through ONE helper; 070 reads the flag.
+        $ctx.UnknownSkus = @(Get-LoaUnknownSkus -SkuList $Skus -SkuData $script:npSku)
+        $ctx.HasUnknownSku = $ctx.UnknownSkus.Count -gt 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $tenant = @{}
+        foreach ($k in $script:npGrid.Tenant.Keys) { $tenant[$k] = Copy-NpValue -Value $script:npGrid.Tenant[$k] }
+        $tenant.SkuData = $script:npSku; $tenant.TenantFamily = $Family
+        $tenant.Lookups = @{ Activations = @{} }; $tenant.UserLicenseOffTokensMap = @{}
+        if ($Pstn) {
+            # The grid's PstnData axis: the call log was collected and the seat's profile is an authoritative zero.
+            $tenant.AvailableData = @($tenant.AvailableData) + 'PstnData'
+            foreach ($k in $script:npGrid.TenantWithPstn.Keys) { $tenant[$k] = Copy-NpValue -Value $script:npGrid.TenantWithPstn[$k] }
+        }
+        return @{ Ctx = $ctx; Tenant = $tenant }
+    }
+    function script:Get-NpDefinition {
+        param([string]$Tag)
+        $found = @($script:npScenarios | Where-Object { $_.Tag -eq $Tag })
+        if ($found.Count -ne 1) { throw "expected one scenario definition tagged '$Tag', found $($found.Count)" }
+        return $found[0]
+    }
+    # One scenario's REAL Evaluate on a fresh seat, its NON-NULL cards (a scenario that stands down returns $null, and
+    # @($null).Count is 1), each tagged the way Invoke-Scenarios tags it when the card leaves its Tag empty.
+    function script:Invoke-NpEval {
+        param([string]$Def, [string]$Shape, [string[]]$Skus, [hashtable]$Override = @{}, [hashtable]$Prior = @{}, [switch]$Pstn)
+        $definition = Get-NpDefinition -Tag $Def
+        $seat = New-NpSeat -Shape $Shape -Skus $Skus -Override $Override -Pstn:$Pstn
+        $out = @(& $definition.Evaluate $seat.Ctx $Prior $seat.Tenant | Where-Object { $null -ne $_ })
+        foreach ($rec in $out) { if (-not $rec.Tag) { $rec.Tag = $definition.Tag } }
+        return , $out
+    }
+    # Several scenarios in priority order through the engine, so each sees the cards before it.
+    function script:Invoke-NpChain {
+        param([string[]]$Defs, [string]$Shape, [string[]]$Skus, [hashtable]$Override = @{}, [object[]]$Stubs = @())
+        # Invoke-Scenarios runs them in the order given (Import-Scenarios hands them over sorted), so a stub earlier card goes FIRST.
+        $definitions = @($Stubs) + @($Defs | ForEach-Object { Get-NpDefinition -Tag $_ })
+        $seat = New-NpSeat -Shape $Shape -Skus $Skus -Override $Override
+        Reset-ScenarioErrorTotal
+        $recs = @(Invoke-Scenarios -Scenarios $definitions -Context $seat.Ctx -TenantContext $seat.Tenant)
+        if ((Get-ScenarioErrorTotal) -gt 0) { throw "a scenario threw on $Shape / $($Skus -join '+')" }
+        return , $recs
+    }
+    # An earlier card, as a scenario that ran before would leave it: one rec under $Tag naming $Sku in FlaggedSkus.
+    function script:New-NpClaim {
+        param([string]$Tag, [string]$Sku, [decimal]$Savings = 100)
+        @{
+            Tag = $Tag; Category = 'Stub'; Tier = 2; Confidence = 'Medium'; Priority = 1; DependsOn = @()
+            Evaluate = {
+                param($ctx, $pr, $tenant)
+                $r = [Recommendation]::new()
+                $r.Tag = $Tag; $r.Text = 'prior stub'; $r.Savings = $Savings; $r.Tier = 2; $r.Confidence = 'Medium'
+                $r.Metadata.FlaggedSkus = [string[]]@($Sku)
+                return $r
+            }.GetNewClosure()
+        }
+    }
+    function script:Get-NpFlagged {
+        param($Rec)
+        if ($Rec.Metadata -and $Rec.Metadata.ContainsKey('FlaggedSkus')) { return @($Rec.Metadata['FlaggedSkus']) }
+        return @()
+    }
+    # The text of the [regex]'...' literal a variable is assigned in a module, read off disk through the parser.
+    function script:Get-NpRegexLiteral {
+        param([string]$Path, [string]$Variable)
+        $tokens = $null; $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$tokens, [ref]$errors)
+        if ($errors.Count -gt 0) { throw "$Path does not parse" }
+        $assigns = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq $Variable }, $true))
+        if ($assigns.Count -ne 1) { throw "expected one assignment to $Variable in $Path, found $($assigns.Count)" }
+        $literals = @($assigns[0].Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true))
+        if ($literals.Count -ne 1) { throw "expected one string literal in the assignment to $Variable, found $($literals.Count)" }
+        return [string]$literals[0].Value
+    }
+    # A subscribedSkus-shaped object and a one-row user table for the executive summary.
+    function script:New-NpSubscribedSku {
+        param([string]$Part, [int]$Consumed = 1, [int]$Prepaid = 100)
+        [PSCustomObject]@{
+            SkuPartNumber = $Part; ConsumedUnits = $Consumed; CapabilityStatus = 'Enabled'; AppliesTo = 'User'
+            PrepaidUnits = [PSCustomObject]@{ Enabled = $Prepaid; Warning = 0; Suspended = 0 }
+            ServicePlans = @([PSCustomObject]@{ AppliesTo = 'User' })
+        }
+    }
+    function script:New-NpUserRow {
+        [PSCustomObject]@{
+            'User Principal Name' = 'user@contoso.com'; 'Assessment Category' = 'No Findings'; 'Annual License Cost (EUR)' = [decimal]0
+            'Estimated Annual Savings (EUR)' = [decimal]0; 'Assigned Licenses' = 'Microsoft 365 E3'; 'Assessment' = ''
+            'Security Coverage' = 'Basic'; 'Compliance Coverage' = 'Basic'; 'Mailbox Type' = 'UserMailbox'; 'User Type' = 'Member'
+            'Admin Roles' = ''; 'Litigation Hold' = ''; 'Department' = ''; 'Missing Data Sources' = ''; 'All Tags' = ''
+        }
+    }
+    function script:Get-NpRoomsRows {
+        param([object[]]$Subscribed)
+        $summary = @(Build-ExecutiveSummary -UserRows @(New-NpUserRow) -SkuInventoryData @{} -SubscribedSkus $Subscribed)
+        return , @($summary | Where-Object { $_.Category -like 'Teams Rooms:*' })
+    }
+}
+
+Describe 'Names and prices 2026-10-11 -- the price list' {
+    It 'prices the 25 new licences and the Step-Up at the owner-approved figures, none of them in the free set' {
+        $script:npPriced.Count | Should -Be 26 -Because 'non-vacuity: 25 new licences plus the Step-Up'
+        $bad = [System.Collections.Generic.List[string]]::new()
+        foreach ($sku in $script:npPriced.Keys) {
+            $row = $script:npSku.MonthlyPrices.ContainsKey($sku)
+            $got = [decimal](Get-SkuMonthlyPrice $sku)
+            if (-not $row) { $bad.Add("$sku has no price row") }
+            elseif ($got -ne [decimal]$script:npPriced[$sku]) { $bad.Add("$sku reads $got, approved $($script:npPriced[$sku])") }
+            if ($script:npSku.FreeSkuSet.Contains($sku)) { $bad.Add("$sku is priced above zero and still in FreeSkuSet") }
+        }
+        @($bad) | Should -BeNullOrEmpty -Because ($bad -join '; ')
+    }
+
+    It 'gives the Entra Suite Step-Up 7.80 in place of its 0.00 placeholder' {
+        $script:npSku.FreeSkuSet.Contains($script:npStepUp) | Should -BeFalse -Because 'a 0.00 row made it free to every scenario'
+        [decimal](Get-SkuMonthlyPrice $script:npStepUp) | Should -Be ([decimal]7.80)
+        [decimal](Get-SkuMonthlyPrice $script:npStepUp) | Should -BeGreaterThan ([decimal](Get-SkuMonthlyPrice 'ENTRA_ID_GOVERNANCE')) `
+            -Because 'the Step-Up is dearer than the Governance licence it would replace, which is why 232 books nothing on it'
+    }
+
+    It 'gives the ten free licences an explicit 0.00 row, in the free set and recognised free' {
+        $script:npFree.Count | Should -Be 10 -Because 'non-vacuity: ten free licences'
+        $bad = [System.Collections.Generic.List[string]]::new()
+        foreach ($sku in $script:npFree) {
+            if (-not $script:npSku.MonthlyPrices.ContainsKey($sku)) { $bad.Add("$sku has no price row"); continue }
+            if ([decimal]$script:npSku.MonthlyPrices[$sku] -ne 0) { $bad.Add("$sku is not 0.00") }
+            if (-not $script:npSku.FreeSkuSet.Contains($sku)) { $bad.Add("$sku is not in FreeSkuSet") }
+            if (-not (Test-SkuRecognisedFree -Sku $sku -SkuData $script:npSku)) { $bad.Add("$sku is not recognised free") }
+        }
+        @($bad) | Should -BeNullOrEmpty -Because ($bad -join '; ')
+    }
+
+    It 'drops the retired Dynamics Marketing placeholder, keeps the other two 0.00 placeholders, and holds 266 rows' {
+        $script:npSku.MonthlyPrices.ContainsKey('DYN365_BUSINESS_MARKETING') | Should -BeFalse -Because 'retired; owner-agreed 2026-10-08'
+        foreach ($sku in @('Dynamics_365_Customer_Insights', 'MCOPSTNC')) {
+            $script:npSku.MonthlyPrices.ContainsKey($sku) | Should -BeTrue -Because "$sku keeps its 0.00 row"
+            [decimal]$script:npSku.MonthlyPrices[$sku] | Should -Be 0
+        }
+        # 232 rows before, +35 new, the Step-Up replaced in place, -1 dropped.
+        $script:npSku.MonthlyPrices.Count | Should -Be 266
+        ($script:npPriced.Count - 1 + $script:npFree.Count) | Should -Be 35 -Because 'non-vacuity: 25 priced + 10 free are the 35 new rows'
+        # A licence that lost its row reads as paid at an unknown price, and a Dynamics app is not assessed.
+        Test-SkuRecognisedFree -Sku 'DYN365_BUSINESS_MARKETING' -SkuData $script:npSku | Should -BeFalse
+        $script:npSku.FreeSkuSet.Contains('DYN365_BUSINESS_MARKETING') | Should -BeFalse
+    }
+
+    It 'keeps the file''s own format: header, CRLF, two decimals, no duplicate part number, ASCII' {
+        $bytes = [System.IO.File]::ReadAllBytes((Join-Path $script:npRoot 'M365SkuPricing.csv'))
+        $bytes.Count | Should -BeGreaterThan 3
+        ($bytes[0] -ne 0xEF) | Should -BeTrue -Because 'no byte-order mark'
+        @($bytes | Where-Object { $_ -gt 0x7E }).Count | Should -Be 0 -Because 'ASCII only'
+        $text = [System.Text.Encoding]::ASCII.GetString($bytes)
+        $text.EndsWith("`r`n") | Should -BeTrue
+        $lines = @($text -split "`r`n" | Where-Object { $_ -ne '' })
+        $lines[0] | Should -BeExactly 'SkuPartNumber,MonthlyPriceEUR'
+        $bad = @($lines | Select-Object -Skip 1 | Where-Object { $_ -notmatch '^[^,]+,\d+\.\d{2}$' })
+        $bad | Should -BeNullOrEmpty -Because "rows outside the SkuPartNumber,0.00 shape: $($bad -join ' | ')"
+        $keys = @($lines | Select-Object -Skip 1 | ForEach-Object { $_.Split(',')[0].ToLowerInvariant() })
+        $keys.Count | Should -Be 266
+        @($keys | Select-Object -Unique).Count | Should -Be 266 -Because 'a part number is priced once'
+    }
+}
+
+Describe 'Names and prices 2026-10-11 -- the catalogue names' {
+    It 'names the ten part numbers the refresh tool added, with Microsoft''s text, and the catalogue holds 669 names' {
+        $script:npNewNames.Count | Should -Be 10
+        $bad = [System.Collections.Generic.List[string]]::new()
+        foreach ($sku in $script:npNewNames.Keys) {
+            if (-not $script:npSku.FriendlyNames.ContainsKey($sku)) { $bad.Add("$sku is not named"); continue }
+            if ($script:npSku.FriendlyNames[$sku] -cne $script:npNewNames[$sku]) { $bad.Add("$sku is named '$($script:npSku.FriendlyNames[$sku])'") }
+        }
+        @($bad) | Should -BeNullOrEmpty -Because ($bad -join '; ')
+        $script:npSku.FriendlyNames.Count | Should -Be 669 -Because '659 + the ten additions'
+    }
+
+    It 'gives the introductory-pricing SKU Microsoft''s introductory name and the current part number the plain one (owner decision 2026-10-08)' {
+        $script:npSku.FriendlyNames['Microsoft_Teams_Premium'] | Should -BeExactly 'Microsoft Teams Premium Introductory Pricing'
+        $script:npSku.FriendlyNames['M365_TEAMS_PREMIUM'] | Should -BeExactly 'Microsoft Teams Premium'
+        (Resolve-SkuFriendlyName 'Microsoft_Teams_Premium') | Should -Not -BeExactly (Resolve-SkuFriendlyName 'M365_TEAMS_PREMIUM') `
+            -Because 'the two Teams Premium spellings are told apart on a card'
+    }
+
+    It 'prices five of the ten and leaves five unpriced: four paid at an unknown price, the Copilot for Finance trial read free by its marker' {
+        $pricedFive = @('MCOPSTN_5', 'Microsoft_Teams_Calling_Plan_pay_as_you_go_(country_zone_1)', 'M365_TEAMS_PREMIUM', 'MICROSOFT_365_E7', 'AGENT_365')
+        $unpricedFive = @('Dynamics_365_Customer_Service_Digital_Messaging_Partner_Sandbox', 'DYN365_MARKETING_APP', 'Microsoft 365 A3 Suite features for faculty',
+                          'Microsoft_Copilot_for_Finance_trial', 'VIDEO_INTEROP')
+        (@($pricedFive) + @($unpricedFive) | Sort-Object) | Should -Be @($script:npNewNames.Keys | Sort-Object) -Because 'non-vacuity: the two lists are the ten'
+        foreach ($sku in $pricedFive) { [decimal](Get-SkuMonthlyPrice $sku) | Should -BeGreaterThan 0 -Because "$sku is priced" }
+        foreach ($sku in $unpricedFive) { $script:npSku.MonthlyPrices.ContainsKey($sku) | Should -BeFalse -Because "$sku stays unpriced" }
+        Test-SkuRecognisedFree -Sku 'Microsoft_Copilot_for_Finance_trial' -SkuData $script:npSku | Should -BeTrue -Because 'its part number carries the trial marker'
+        $paidUnknown = @($unpricedFive | Where-Object { $_ -ne 'Microsoft_Copilot_for_Finance_trial' })
+        foreach ($sku in $paidUnknown) {
+            Test-SkuRecognisedFree -Sku $sku -SkuData $script:npSku | Should -BeFalse -Because "$sku is paid at an unknown price"
+        }
+        @(Get-LoaUnknownSkus -SkuList $paidUnknown -SkuData $script:npSku).Count | Should -Be 4 -Because 'the audit lists each of the four as a licence it holds no data for'
+        @(Get-LoaUnknownSkus -SkuList @('Microsoft_Copilot_for_Finance_trial') -SkuData $script:npSku).Count | Should -Be 0
+    }
+
+    It 'the refresh tool, run report-only against the shipped catalogue and a CSV of these rows, finds nothing left to add and no Teams Premium name to reconcile, and writes nothing' {
+        $rows = [System.Collections.Generic.List[string]]::new()
+        $rows.Add('Product_Display_Name,String_Id,GUID,Service_Plan_Name,Service_Plan_Id,Service_Plans_Included_Friendly_Names')
+        foreach ($sku in $script:npNewNames.Keys) { $rows.Add(('"{0}","{1}",00000000-0000-0000-0000-000000000000,PLAN,00000000-0000-0000-0000-000000000001,PLAN' -f $script:npNewNames[$sku], $sku)) }
+        $rows.Add('"Microsoft Teams Premium Introductory Pricing","Microsoft_Teams_Premium",00000000-0000-0000-0000-000000000000,PLAN,00000000-0000-0000-0000-000000000001,PLAN')
+        $csv = Join-Path $TestDrive 'np-licensing.csv'
+        [System.IO.File]::WriteAllText($csv, ($rows -join "`r`n") + "`r`n", [System.Text.UTF8Encoding]::new($false))
+        $catalogue = Join-Path $script:npRoot 'M365SkuData.json'
+        $before = (Get-FileHash -LiteralPath $catalogue -Algorithm SHA256).Hash
+        $result = & (Join-Path $script:npRoot 'tools\Update-SkuFriendlyNames.ps1') -CsvPath $csv -SkuDataPath $catalogue -PricingPath (Join-Path $script:npRoot 'M365SkuPricing.csv') 6>$null 3>$null
+        $result.CsvIdCount | Should -Be 11 -Because 'non-vacuity: the ten rows and the Teams Premium row were read'
+        @($result.Added).Count | Should -Be 0 -Because 'every one of the ten is in the catalogue already'
+        @($result.NameDifferences | Where-Object { $_.Sku -in @('Microsoft_Teams_Premium', 'M365_TEAMS_PREMIUM') }).Count | Should -Be 0 `
+            -Because 'the catalogue spells the introductory name the way Microsoft does'
+        @($result.NearDuplicates).Count | Should -Be 0
+        @($result.Skipped).Count | Should -Be 0
+        $result.Applied | Should -BeFalse
+        (Get-FileHash -LiteralPath $catalogue -Algorithm SHA256).Hash | Should -Be $before -Because 'a report-only run writes nothing'
+    }
+}
+
+Describe 'Names and prices 2026-10-11 -- the verified-free pattern keeps its two copies equal' {
+    BeforeAll {
+        $script:npRxInventory = Get-NpRegexLiteral -Path (Join-Path $script:npRoot 'modules\SkuInventory.psm1') -Variable '$knownFreeRx'
+        $script:npRxSummary = Get-NpRegexLiteral -Path (Join-Path $script:npRoot 'modules\SummaryEngine.psm1') -Variable '$_knownFreeRx'
+    }
+    It 'the pricing-gap warning''s pattern and the renewal-alert list''s pattern are the same text' {
+        $script:npRxInventory.Length | Should -BeGreaterThan 200 -Because 'non-vacuity: both literals were really read'
+        $script:npRxSummary | Should -BeExactly $script:npRxInventory
+    }
+
+    It 'matches the seven new exact part numbers, the without-Audio-Conferencing Basic room by its prefix, and the two it already had' {
+        foreach ($rxText in @($script:npRxInventory, $script:npRxSummary)) {
+            $rx = [regex]::new($rxText)
+            $missed = @((@($script:npNewFreeRx) + @('Microsoft_Teams_Rooms_Basic_without_Audio_Conferencing', 'RMSBASIC', 'MICROSOFT_BUSINESS_CENTER', 'smb_apps')) | Where-Object { -not $rx.IsMatch($_) })
+            $missed | Should -BeNullOrEmpty -Because "the pattern must match: $($missed -join ', ')"
+        }
+    }
+
+    It 'does not match a paid Teams Rooms licence or a variant nobody approved as free (the new names are EXACT part numbers)' {
+        foreach ($rxText in @($script:npRxInventory, $script:npRxSummary)) {
+            $rx = [regex]::new($rxText)
+            foreach ($sku in @('Microsoft_Teams_Rooms_Pro', 'Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing', 'MEETING_ROOM',
+                               'VIRTUAL_AGENT_USL_GCC', 'VIRTUAL_AGENT_USL_AR_USGOV_GCCHIGH', 'SMB_APPS_PREMIUM', 'Microsoft365_Lighthouse_PLUS')) {
+                $rx.IsMatch($sku) | Should -BeFalse -Because "$sku is not one of the seven"
+            }
+        }
+    }
+
+    It 'the pricing-gap warning names none of the ten free licences, and still names an unapproved sovereign variant' {
+        $skus = @($script:npFree | ForEach-Object { New-NpSubscribedSku -Part $_ -Consumed 3 -Prepaid 5 })
+        $skus += New-NpSubscribedSku -Part 'VIRTUAL_AGENT_USL_GCC' -Consumed 2 -Prepaid 2
+        $coverage = InModuleScope SkuInventory -Parameters @{ Skus = $skus; Prices = $script:npSku.MonthlyPrices } {
+            param($Skus, $Prices)
+            Get-LoaPricingCoverage -SubscribedSkus $Skus -MonthlyPrices $Prices
+        }
+        ($coverage.Gaps -join '; ') | Should -Be 'VIRTUAL_AGENT_USL_GCC (2 assigned)' -Because 'the free licences are silent; the variant with no row of its own is a gap'
+        $coverage.NotAssessed.Count | Should -Be 0
+    }
+
+    It 'the renewal-alert list skips the free licences and keeps a paid licence, the new paid Teams Rooms spelling and the unapproved sovereign variant' {
+        $soon = (Get-Date).AddDays(10).ToString('o')
+        $parts = @($script:npFree) + @('SPE_E3', 'Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing', 'VIRTUAL_AGENT_USL_GCC')
+        $lifecycle = @{}
+        foreach ($part in $parts) { $lifecycle[$part] = @{ Status = 'Enabled'; NextLifecycle = $soon; IsTrial = $false } }
+        $subs = @($parts | ForEach-Object { New-NpSubscribedSku -Part $_ -Consumed 5 })
+        $rows = @(InModuleScope SummaryEngine -Parameters @{ Lifecycle = $lifecycle; Subs = $subs } {
+            param($Lifecycle, $Subs)
+            Get-LoaSubscriptionAlertRows -SkuInventoryData @{ LkpSubscription = $Lifecycle } -SubscribedSkus $Subs
+        })
+        (@($rows | ForEach-Object { $_.PartNumber } | Sort-Object)) | Should -Be @('Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing', 'SPE_E3', 'VIRTUAL_AGENT_USL_GCC')
+    }
+}
+
+Describe 'Names and prices 2026-10-11 -- the Entra Suite Step-Up is a paid identity licence' {
+    It 'is identity-only alone and beside Entra ID P2 on the real free set, and a workload licence beside it makes the stack mixed' {
+        $free = $script:npSku.FreeSkuSet
+        $free.Contains($script:npStepUp) | Should -BeFalse -Because 'non-vacuity: priced, so it reaches the identity test as a paid SKU'
+        Test-IdentityOnlyLicenseStack -SkuList @($script:npStepUp) -FreeSkuSet $free | Should -BeTrue
+        Test-IdentityOnlyLicenseStack -SkuList @('AAD_PREMIUM_P2', $script:npStepUp) -FreeSkuSet $free | Should -BeTrue
+        Test-IdentityOnlyLicenseStack -SkuList @('AAD_PREMIUM_P2', 'STANDARDPACK') -FreeSkuSet $free | Should -BeFalse
+        Test-IdentityOnlyLicenseStack -SkuList @($script:npStepUp, 'STANDARDPACK') -FreeSkuSet $free | Should -BeFalse
+    }
+
+    It '050 stays silent on zero workload activity for the Step-Up alone and for P2 + Step-Up (control: P2 + Office 365 E1 gets its card)' {
+        foreach ($skus in @(@($script:npStepUp), @('AAD_PREMIUM_P2', $script:npStepUp))) {
+            $recs = Invoke-NpEval -Def 'NO_ACTIVITY' -Shape 'nonGuestNoAct' -Skus $skus
+            $recs.Count | Should -Be 0 -Because "non-null cards for $($skus -join ' + ')"
+        }
+        $control = Invoke-NpEval -Def 'NO_ACTIVITY' -Shape 'nonGuestNoAct' -Skus @('AAD_PREMIUM_P2', 'STANDARDPACK')
+        $control.Count | Should -Be 1 -Because 'non-vacuity: the same seat with a workload licence is not silent'
+        $control[0].Tag | Should -Be 'NO_ACTIVITY'
+    }
+
+    It '050 is silent on Entra ID P2 beside the free Copilot Studio user licence too: a free add-on does not make the stack mixed' {
+        $script:npSku.FreeSkuSet.Contains('VIRTUAL_AGENT_USL') | Should -BeTrue -Because 'the explicit 0.00 row is what changed (unpriced, it read as a paid workload licence)'
+        (Invoke-NpEval -Def 'NO_ACTIVITY' -Shape 'nonGuestNoAct' -Skus @('AAD_PREMIUM_P2', 'VIRTUAL_AGENT_USL')).Count | Should -Be 0
+    }
+
+    It '030 names the held identity licences instead of restating zeros on P2 + Step-Up, and still restates them beside Office 365 E1' {
+        $identity = Invoke-NpEval -Def 'NEVER_SIGNED_IN' -Shape 'nonGuestNever' -Skus @('AAD_PREMIUM_P2', $script:npStepUp)
+        $identity.Count | Should -BeGreaterThan 0
+        $identity[0].Text | Should -Match 'Holds only identity-class paid licenses'
+        $identity[0].Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName $script:npStepUp)))
+        $identity[0].Text | Should -Not -Match 'emails: 0 sent'
+        $identity[0].Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'AAD_PREMIUM_P2') + (Get-SkuMonthlyPrice $script:npStepUp)) * 12, 2)) -Because 'the Step-Up now adds its price to what the removal frees'
+        $mixed = Invoke-NpEval -Def 'NEVER_SIGNED_IN' -Shape 'nonGuestNever' -Skus @('AAD_PREMIUM_P2', 'STANDARDPACK')
+        $mixed[0].Text | Should -Match 'emails: 0 sent'
+        $mixed[0].Text | Should -Not -Match 'Holds only identity-class paid licenses'
+    }
+}
+
+Describe 'Names and prices 2026-10-11 -- 200 keeps the Entra ID P2 the Step-Up requires' {
+    It 'proposes nothing on P2 + Step-Up, and the P2 -> P1 downgrade on P2 alone (control)' {
+        $held = Invoke-NpEval -Def 'ENTRA_P2_DOWNGRADE' -Shape 'nonGuestActive' -Skus @('AAD_PREMIUM_P2', $script:npStepUp)
+        $held.Count | Should -Be 0 -Because 'the Step-Up is bought on top of P2, so P1 would break the chain'
+        $control = Invoke-NpEval -Def 'ENTRA_P2_DOWNGRADE' -Shape 'nonGuestActive' -Skus @('AAD_PREMIUM_P2')
+        $control.Count | Should -Be 1 -Because 'non-vacuity: the same seat without the Step-Up is offered the downgrade'
+        $control[0].Tag | Should -Be 'ENTRA_P2_DOWNGRADE'
+        $control[0].Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'AAD_PREMIUM_P2') - (Get-SkuMonthlyPrice 'AAD_PREMIUM')) * 12, 2))
+        $control[0].Savings | Should -BeGreaterThan 0
+    }
+
+    It 'still proposes the downgrade beside the bare Entra Suite, which needs Entra ID P1 only' {
+        $bare = Invoke-NpEval -Def 'ENTRA_P2_DOWNGRADE' -Shape 'nonGuestActive' -Skus @('AAD_PREMIUM_P2', 'ENTRA_SUITE')
+        $bare.Count | Should -Be 1 -Because 'the bare Suite''s prerequisite is P1, which the downgrade leaves intact'
+    }
+}
+
+Describe 'Names and prices 2026-10-11 -- 232 books nothing on a bare P2 + Governance seat while the Step-Up costs more than Governance' {
+    It 'raises the Review card naming the Step-Up, with no savings figure and no booking voice' {
+        $recs = Invoke-NpEval -Def 'ENTRA_SUITE_OVERLAP' -Shape 'nonGuestActive' -Skus @('AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')
+        $recs.Count | Should -Be 1
+        $recs[0].Tag | Should -Be 'ENTRA_BUNDLE'
+        $recs[0].Savings | Should -Be 0
+        $recs[0].Confidence | Should -Be 'Review'
+        $recs[0].Text | Should -Match 'Step-Up'
+        $recs[0].Text | Should -Not -Match 'Potential savings'
+        $recs[0].Text | Should -Match ([regex]::Escape($script:npEur + (Get-SkuMonthlyPrice 'ENTRA_ID_GOVERNANCE').ToString('N2') + '/mo')) -Because 'the card still states the Governance spend it compares with'
+    }
+}
+
+Describe 'Names and prices 2026-10-11 -- the executive summary counts the without-Audio-Conferencing Teams Rooms' {
+    It 'offers a without-Audio-Conferencing Pro room the free Basic at 34.70 a month, the way it offers a plain Pro room' {
+        $plain = Get-NpRoomsRows -Subscribed @(New-NpSubscribedSku -Part 'Microsoft_Teams_Rooms_Pro' -Consumed 1)
+        $plain.Count | Should -Be 1 -Because 'non-vacuity: the plain Pro room has its row'
+        $plain[0].'Annual Amount (EUR)' | Should -Be ([decimal]416.40)
+        $rows = Get-NpRoomsRows -Subscribed @(New-NpSubscribedSku -Part 'Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing' -Consumed 3)
+        $rows.Count | Should -Be 1
+        $rows[0].Category | Should -BeExactly 'Teams Rooms: 3 of 3 Pro can use free Basic (0/25 Basic slots used)'
+        $rows[0].Users | Should -Be 3
+        $rows[0].'Annual Amount (EUR)' | Should -Be ([math]::Round(3 * (Get-SkuMonthlyPrice 'Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing') * 12, 2))
+        $rows[0].'Annual Amount (EUR)' | Should -Be ([decimal]1249.20)
+    }
+
+    It 'counts every Basic room against the 25 free slots: 25 without-Audio-Conferencing Basic rooms leave none to offer (control: 24 leave one)' {
+        $pro = New-NpSubscribedSku -Part 'Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing' -Consumed 2
+        $full = Get-NpRoomsRows -Subscribed @($pro, (New-NpSubscribedSku -Part 'Microsoft_Teams_Rooms_Basic_without_Audio_Conferencing' -Consumed 25))
+        $full.Count | Should -Be 0 -Because 'a 26th free Basic room does not exist'
+        $one = Get-NpRoomsRows -Subscribed @($pro, (New-NpSubscribedSku -Part 'Microsoft_Teams_Rooms_Basic_without_Audio_Conferencing' -Consumed 24))
+        $one.Count | Should -Be 1 -Because 'non-vacuity: with a slot left the row is there'
+        $one[0].Category | Should -BeExactly 'Teams Rooms: 1 of 2 Pro can use free Basic (24/25 Basic slots used)'
+        $one[0].'Annual Amount (EUR)' | Should -Be ([decimal]416.40)
+        # The two Basic spellings share the one cap.
+        $mixed = Get-NpRoomsRows -Subscribed @($pro, (New-NpSubscribedSku -Part 'Microsoft_Teams_Rooms_Basic' -Consumed 15), (New-NpSubscribedSku -Part 'Microsoft_Teams_Rooms_Basic_without_Audio_Conferencing' -Consumed 10))
+        $mixed.Count | Should -Be 0 -Because '15 plain and 10 without Audio Conferencing are 25 Basic rooms'
+    }
+}
+
+Describe 'Names and prices 2026-10-11 -- Teams Premium has one claimant per seat' {
+    BeforeAll {
+        # One spelling's idle-seat chain: 095 claims it, 100 stands down, the cost is booked once.
+        function script:Assert-NpTeamsPremiumClaim {
+            param([string]$Sku)
+            # Active in email and SharePoint, no Teams activity and no meetings organised: the High-confidence organiser arm.
+            $seat = @{ TeamsMeetingsOrganized = 0; TeamsTotal = 0; TeamsChatMsg = 0; TeamsUsesDesktop = $false }
+            $recs = Invoke-NpChain -Defs @('INACTIVE_ADDON', 'COPILOT') -Shape 'nonGuestActive' -Skus @('SPE_E3', 'Microsoft_365_Copilot', $Sku) -Override $seat
+            $annual = [math]::Round((Get-SkuMonthlyPrice $Sku) * 12, 2)
+            $annual | Should -BeGreaterThan 0 -Because 'non-vacuity: the spelling is priced'
+            $shelf = @($recs | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' })
+            $shelf.Count | Should -Be 1 -Because "095 claims the idle $Sku seat"
+            $shelf[0].Savings | Should -Be $annual
+            $shelf[0].Confidence | Should -Be 'High'
+            (Get-NpFlagged $shelf[0]) | Should -Be @($Sku)
+            $shelf[0].Text | Should -Match ([regex]::Escape('Annual cost: ' + $script:npEur + $annual.ToString('N2') + '.'))
+            @($recs | Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' }).Count | Should -Be 0 -Because "100 stands down on 095's claim of $Sku"
+            @($recs | Where-Object { $_.Tag -in @('INACTIVE_ADDON', 'AI_ADDON_OVERLAP') } | Measure-Object -Property Savings -Sum).Sum | Should -Be $annual `
+                -Because 'the Teams Premium cost is booked once'
+            # NON-VACUITY: without 095 in the chain, 100 books the same overlap at the same figure, so the stand-down is the claim's doing.
+            $alone = Invoke-NpChain -Defs @('COPILOT') -Shape 'nonGuestActive' -Skus @('SPE_E3', 'Microsoft_365_Copilot', $Sku) -Override $seat
+            $overlap = @($alone | Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' })
+            $overlap.Count | Should -Be 1 -Because "100 alone books the overlap for $Sku"
+            $overlap[0].Savings | Should -Be $annual
+        }
+    }
+
+    It 'claims an idle M365_TEAMS_PREMIUM seat (the current part number) in 095 at the full annual cost and stamps the spelling, and 100''s Copilot overlap stands down on it' {
+        Assert-NpTeamsPremiumClaim -Sku 'M365_TEAMS_PREMIUM'
+    }
+
+    It 'claims an idle Teams_Premium_(for_Departments) seat in 095 the same way: one claimant per seat whichever spelling is held' {
+        Assert-NpTeamsPremiumClaim -Sku 'Teams_Premium_(for_Departments)'
+    }
+
+    It 'with meetings organised 095 is silent and 100 raises its Copilot overlap review at Savings 0 (control)' {
+        foreach ($sku in @('M365_TEAMS_PREMIUM', 'Teams_Premium_(for_Departments)')) {
+            $recs = Invoke-NpChain -Defs @('INACTIVE_ADDON', 'COPILOT') -Shape 'nonGuestActive' -Skus @('SPE_E3', 'Microsoft_365_Copilot', $sku) -Override @{ TeamsMeetingsOrganized = 5 }
+            @($recs | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }).Count | Should -Be 0 -Because "$sku is in use: five meetings organised"
+            $review = @($recs | Where-Object { $_.Tag -eq 'AI_OVERLAP_REVIEW' })
+            $review.Count | Should -Be 1
+            $review[0].Savings | Should -Be 0
+            $review[0].Confidence | Should -Be 'Review'
+            @($recs | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0
+        }
+    }
+
+    It 'on a tie in price the pick is the first part number in sort order, so a claim on THAT spelling stands 100 down and a claim on the other does not' {
+        # M365_TEAMS_PREMIUM and Microsoft_Teams_Premium are both 8.70. The BF-050 pick sorts by price, then by part number, so
+        # 'M365_TEAMS_PREMIUM' leads whatever the SkuList order; 100 asks whether the PICK is claimed.
+        (Get-SkuMonthlyPrice 'M365_TEAMS_PREMIUM') | Should -Be (Get-SkuMonthlyPrice 'Microsoft_Teams_Premium') -Because 'non-vacuity: a real tie'
+        foreach ($order in @(@('M365_TEAMS_PREMIUM', 'Microsoft_Teams_Premium'), @('Microsoft_Teams_Premium', 'M365_TEAMS_PREMIUM'))) {
+            $skus = @('SPE_E3', 'Microsoft_365_Copilot') + $order
+            $onPick = Invoke-NpChain -Defs @('COPILOT') -Shape 'nonGuestActive' -Skus $skus -Override @{ TeamsMeetingsOrganized = 0 } -Stubs @(New-NpClaim -Tag 'INACTIVE_ADDON' -Sku 'M365_TEAMS_PREMIUM')
+            @($onPick | Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' }).Count | Should -Be 0 -Because "the pick (M365_TEAMS_PREMIUM) is claimed, order $($order -join ' / ')"
+            $onOther = Invoke-NpChain -Defs @('COPILOT') -Shape 'nonGuestActive' -Skus $skus -Override @{ TeamsMeetingsOrganized = 0 } -Stubs @(New-NpClaim -Tag 'INACTIVE_ADDON' -Sku 'Microsoft_Teams_Premium')
+            @($onOther | Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' }).Count | Should -Be 1 -Because "the pick is NOT the claimed spelling, order $($order -join ' / ')"
+        }
+    }
+
+    It 'the standalone map 095 walks holds the current and the departmental spellings, but not the education one' {
+        $map = $script:npSku.ExpensiveStandalone
+        $map['M365_TEAMS_PREMIUM'] | Should -BeExactly 'Teams Premium'
+        $map['Teams_Premium_(for_Departments)'] | Should -BeExactly 'Teams Premium'
+        $map['Microsoft_Teams_Premium'] | Should -BeExactly 'Teams Premium'
+        $map.ContainsKey('Teams_Premium_for_Faculty') | Should -BeFalse -Because 'education, unpriced'
+        foreach ($sku in @($script:npSku.TeamsPremiumSkus | Where-Object { $_ -ne 'Teams_Premium_for_Faculty' })) {
+            $map.ContainsKey($sku) | Should -BeTrue -Because "$sku is in the Teams Premium set 100 reads, so 095 must walk it"
+        }
+    }
+}
+
+Describe 'Names and prices 2026-10-11 -- 070 sees Intune Plan 2 beside Microsoft 365 E3 as a priced duplicate' {
+    It 'raises DUPLICATE at the Intune Plan 2 annual price at High, not the unmapped-licence review' {
+        (Get-SkuMonthlyPrice 'INTUNE_P2') | Should -Be ([decimal]3.50)
+        $script:npSku.SuiteIncludes['SPE_E3'] | Should -Contain 'INTUNE_P2' -Because 'non-vacuity: the Microsoft 365 E3 row carries Intune Plan 2'
+        $seat = New-NpSeat -Shape 'nonGuestActive' -Skus @('SPE_E3', 'INTUNE_P2')
+        $seat.Ctx.HasUnknownSku | Should -BeFalse -Because 'the licence is understood now (it has a price row)'
+        $recs = Invoke-NpEval -Def 'DUPLICATE' -Shape 'nonGuestActive' -Skus @('SPE_E3', 'INTUNE_P2')
+        $recs.Count | Should -Be 1
+        $recs[0].Tag | Should -Be 'DUPLICATE'
+        $recs[0].Confidence | Should -Be 'High'
+        $recs[0].Savings | Should -Be ([decimal]42.00)
+        (Get-NpFlagged $recs[0]) | Should -Be @('INTUNE_P2')
+    }
+}
+
+Describe 'Names and prices 2026-10-11 -- 105 reads the 120-minute Domestic Calling Plan as a priced calling plan' {
+    It 'books the shelfware at the plan''s annual price on authoritative zero PSTN calls, and books nothing at Review where the call log is unmeasured' {
+        $price = [decimal](Get-SkuMonthlyPrice 'MCOPSTN_5')
+        $price | Should -Be ([decimal]5.20)
+        $script:npSku.CallingPlanSkus.Contains('MCOPSTN_5') | Should -BeTrue -Because 'non-vacuity: the plan was always on 105''s calling-plan list; the price is what opens the card'
+        $annual = [math]::Round($price * 12, 2)
+        $skus = @('SPE_E5', 'MCOEV', 'MCOPSTN_5')
+        $measured = @(Invoke-NpEval -Def 'TEAMS_PHONE' -Shape 'nonGuestActive' -Skus $skus -Pstn | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' })
+        $measured.Count | Should -Be 1
+        $measured[0].Savings | Should -Be $annual
+        $annual | Should -Be ([decimal]62.40)
+        $measured[0].Confidence | Should -Be 'High'
+        (Get-NpFlagged $measured[0]) | Should -Be @('MCOPSTN_5')
+        $measured[0].Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOPSTN_5')))
+        $measured[0].Text | Should -Match ([regex]::Escape('Annual cost: ' + $script:npEur + $annual.ToString('N2') + '.'))
+        # No PSTN call log this run: the same seat is Review at Savings 0, the annual cost in the prose.
+        $unmeasured = @(Invoke-NpEval -Def 'TEAMS_PHONE' -Shape 'nonGuestActive' -Skus $skus -Override @{ Teams = $true; TeamsCalls = 0 } | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' })
+        $unmeasured.Count | Should -Be 1
+        $unmeasured[0].Savings | Should -Be 0
+        $unmeasured[0].Confidence | Should -Be 'Review'
+        $unmeasured[0].Text | Should -Match ([regex]::Escape('Annual cost: ' + $script:npEur + $annual.ToString('N2') + '.'))
+    }
+}
+
+Describe 'Names and prices 2026-10-11 -- the seat-sweep grid holds the stacks that reach these licences' {
+    It 'lists the twelve stacks by name, each naming only licences the catalogue knows' {
+        $keys = @($script:npGrid.Stacks | ForEach-Object { @($_) -join '+' })
+        $twelve = @(
+            "AAD_PREMIUM_P2+$($script:npStepUp)", 'AAD_PREMIUM_P2+ENTRA_ID_GOVERNANCE', 'SPE_E3+INTUNE_P2', 'SPE_E3+PROJECT_PLAN3_DEPT',
+            'SPE_E3+POWER_BI_PRO_DEPT', 'Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing+EXCHANGESTANDARD', 'MICROSOFT_365_E7',
+            'SPE_E5+MCOEV+MCOPSTN_5', 'SPE_E3+VIVA_LEARNING', 'SPE_E3+Microsoft_365_E3_Extra_Features', 'AAD_PREMIUM_P2+VIRTUAL_AGENT_USL',
+            'M365_E5_SUITE_COMPONENTS')
+        $twelve.Count | Should -Be 12
+        foreach ($k in $twelve) { $keys | Should -Contain $k }
+        foreach ($sku in @($twelve | ForEach-Object { $_.Split('+') } | Sort-Object -Unique)) {
+            Test-SkuKnown $sku | Should -BeTrue -Because "$sku must be a catalogue part number for its stack to sweep what it was added for"
+        }
+    }
+}

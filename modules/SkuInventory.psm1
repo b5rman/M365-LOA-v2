@@ -714,9 +714,9 @@ function Get-LoaPricingCoverage {
     .DESCRIPTION
         A pricing gap is a paid, user-assigned SKU that the price list gives no price above
         zero: no row, or a 0.00 row. A 0.00 row alone is not an answer -- some are placeholders
-        for a paid product that has no figure yet (the Entra Suite Step-Up, BF-034; MCOPSTNC),
-        and this warning names them; a Dynamics 365 one goes to the not-assessed line instead
-        (below). None of these is a gap:
+        for a paid product that has no figure yet (MCOPSTNC; the Entra Suite Step-Up was one,
+        BF-034, until it was priced on 2026-10-11), and this warning names them; a Dynamics 365
+        one goes to the not-assessed line instead (below). None of these is a gap:
           - a SKU priced above zero (the value test of the inline check this replaced);
           - a licence on the verified-free list below that carries its 0.00 row. Each was
             confirmed free on 2026-10-01. The row is what puts a SKU in FreeSkuSet, so the
@@ -726,18 +726,21 @@ function Get-LoaPricingCoverage {
             changes a figure;
           - the hard-coded free and trial SKUs (the known-free pattern and the trial-name test)
             and a SKU with no units at all -- unchanged from the inline check. The pattern is a
-            byte-identical copy of the renewal-alert list in SummaryEngine; it is not extended
-            here, because that copy decides a different output.
+            byte-identical copy of the renewal-alert list in SummaryEngine (that copy decides a
+            different output), so the two are extended together, in the same edit, and a test
+            compares their text.
         A paid Dynamics 365 app (a DYN365_, D365_, Dynamics_365_ or CRM part number) without a
         price is NOT ASSESSED rather than a gap. The audit collects no Dynamics usage, so
         pricing one would let a whole-account card that rests on Microsoft 365 activity alone
         book the Dynamics licence of someone who works only in Dynamics (050-NoActivity books
         the AnnualCost). The test reads the part number only: a Dynamics product sold under
         another spelling (Dynamics 365 Guides is GUIDES_USER) stays on the warning, the side
-        that names it. A Dynamics 0.00 row takes the same route. The two shipped ones
-        (DYN365_BUSINESS_MARKETING, Dynamics_365_Customer_Insights) are unverified, and their
-        rows put them in FreeSkuSet -- the scenarios treat them as free, while a Dynamics app
-        with no row reads as paid. That is an open question about the rows, not this warning.
+        that names it. A Dynamics 0.00 row takes the same route. The one shipped row left
+        (Dynamics_365_Customer_Insights) is unverified, and its row puts it in FreeSkuSet -- the
+        scenarios treat it as free, while a Dynamics app with no row reads as paid (the
+        DYN365_BUSINESS_MARKETING row was dropped on 2026-10-11, so its holders now read as paid
+        at an unknown price and take the not-assessed line). That is an open question about the
+        row, not this warning.
         An unread price list (null or empty) prices nothing and supports no "not assessed"
         claim, so every paid SKU stays a gap, a Dynamics app included: unknown must never read
         as covered.
@@ -753,7 +756,12 @@ function Get-LoaPricingCoverage {
         [AllowNull()] [object[]]$SubscribedSkus,
         [AllowNull()] [hashtable]$MonthlyPrices
     )
-    $knownFreeRx = [regex]'(?i)^(FLOW_FREE|POWER_BI_STANDARD|POWER_BI_PRO_TRIAL|TEAMS_FREE|TEAMS_EXPLORATORY|POWERAPPS_VIRAL|FLOW_P2_VIRAL|WINDOWS_STORE|MICROSOFT_REMOTE_ASSIST|RIGHTSMANAGEMENT_ADHOC|STREAM|CCIBOTS_PRIVPREV_VIRAL|CLIPCHAMP|POWER_AUTOMATE_ATTEND_RPA_PLAN|SPZA_IW|MICROSOFT_BUSINESS_CENTER|PHONESYSTEM_VIRTUALUSER|CDS_FILE_CAPACITY|CDS_DB_CAPACITY|RMSBASIC|POWERAPPS_DEV|Microsoft_Teams_Rooms_Basic|MICROSOFT_LOOP_FREE|FORMS_PRO|CUSTOMER_VOICE_ADDON|COPILOT_.*_VIRAL)'
+    # 2026-10-11: seven more licences the owner confirmed free (an included entitlement, or a free assignment whose paid
+    # service is the tenant's capacity or the base licence) join the pattern, each as an EXACT part number (the trailing $):
+    # a sovereign-cloud variant with no row of its own (VIRTUAL_AGENT_USL_GCC) is not read as free here and stays on the
+    # warning. Each also carries a 0.00 row in M365SkuPricing.csv, which is what puts it in FreeSkuSet. The renewal-alert
+    # list in SummaryEngine holds a byte-identical copy; tests/NamesAndPrices.Tests.ps1 reads both off disk and compares them.
+    $knownFreeRx = [regex]'(?i)^(FLOW_FREE|POWER_BI_STANDARD|POWER_BI_PRO_TRIAL|TEAMS_FREE|TEAMS_EXPLORATORY|POWERAPPS_VIRAL|FLOW_P2_VIRAL|WINDOWS_STORE|MICROSOFT_REMOTE_ASSIST|RIGHTSMANAGEMENT_ADHOC|STREAM|CCIBOTS_PRIVPREV_VIRAL|CLIPCHAMP|POWER_AUTOMATE_ATTEND_RPA_PLAN|SPZA_IW|MICROSOFT_BUSINESS_CENTER|PHONESYSTEM_VIRTUALUSER|CDS_FILE_CAPACITY|CDS_DB_CAPACITY|RMSBASIC|POWERAPPS_DEV|Microsoft_Teams_Rooms_Basic|MICROSOFT_LOOP_FREE|FORMS_PRO|CUSTOMER_VOICE_ADDON|COPILOT_.*_VIRAL|SMB_APPS$|Microsoft_365_E3_Extra_Features$|M365_E5_SUITE_COMPONENTS$|Microsoft365_Lighthouse$|VIRTUAL_AGENT_USL$|MICROSOFT_SUSTAINABILITY_MANAGER_PREMIUM_USL_ADDON$|Microsoft_Cloud_for_Sustainability_USL$)'
     # Verified free on 2026-10-01: the Dynamics 365 Marketing user licence (Customer Insights -
     # Journeys is licensed by capacity), Business Central for IWs and Power Apps and Logic Flows
     # (both free sign-ups). Exact part numbers; each needs its 0.00 row in M365SkuPricing.csv.

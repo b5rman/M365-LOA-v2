@@ -22,7 +22,9 @@ function Get-LoaSubscriptionAlertRows {
     $rows = [System.Collections.Generic.List[PSCustomObject]]::new()
     if (-not $SkuInventoryData.ContainsKey('LkpSubscription') -or -not $SkuInventoryData.LkpSubscription) { return $rows }
 
-    $_knownFreeRx = [regex]'(?i)^(FLOW_FREE|POWER_BI_STANDARD|POWER_BI_PRO_TRIAL|TEAMS_FREE|TEAMS_EXPLORATORY|POWERAPPS_VIRAL|FLOW_P2_VIRAL|WINDOWS_STORE|MICROSOFT_REMOTE_ASSIST|RIGHTSMANAGEMENT_ADHOC|STREAM|CCIBOTS_PRIVPREV_VIRAL|CLIPCHAMP|POWER_AUTOMATE_ATTEND_RPA_PLAN|SPZA_IW|MICROSOFT_BUSINESS_CENTER|PHONESYSTEM_VIRTUALUSER|CDS_FILE_CAPACITY|CDS_DB_CAPACITY|RMSBASIC|POWERAPPS_DEV|Microsoft_Teams_Rooms_Basic|MICROSOFT_LOOP_FREE|FORMS_PRO|CUSTOMER_VOICE_ADDON|COPILOT_.*_VIRAL)'
+    # Byte-identical to Get-LoaPricingCoverage's $knownFreeRx in SkuInventory.psm1 (2026-10-11: seven exact part numbers
+    # added there and here; tests/NamesAndPrices.Tests.ps1 compares the two texts off disk).
+    $_knownFreeRx = [regex]'(?i)^(FLOW_FREE|POWER_BI_STANDARD|POWER_BI_PRO_TRIAL|TEAMS_FREE|TEAMS_EXPLORATORY|POWERAPPS_VIRAL|FLOW_P2_VIRAL|WINDOWS_STORE|MICROSOFT_REMOTE_ASSIST|RIGHTSMANAGEMENT_ADHOC|STREAM|CCIBOTS_PRIVPREV_VIRAL|CLIPCHAMP|POWER_AUTOMATE_ATTEND_RPA_PLAN|SPZA_IW|MICROSOFT_BUSINESS_CENTER|PHONESYSTEM_VIRTUALUSER|CDS_FILE_CAPACITY|CDS_DB_CAPACITY|RMSBASIC|POWERAPPS_DEV|Microsoft_Teams_Rooms_Basic|MICROSOFT_LOOP_FREE|FORMS_PRO|CUSTOMER_VOICE_ADDON|COPILOT_.*_VIRAL|SMB_APPS$|Microsoft_365_E3_Extra_Features$|M365_E5_SUITE_COMPONENTS$|Microsoft365_Lighthouse$|VIRTUAL_AGENT_USL$|MICROSOFT_SUSTAINABILITY_MANAGER_PREMIUM_USL_ADDON$|Microsoft_Cloud_for_Sustainability_USL$)'
     foreach ($partNum in $SkuInventoryData.LkpSubscription.Keys) {
         # Skip tenant-level capacity SKUs (Dataverse, etc.) and free/trial SKUs
         $skuObj = $SubscribedSkus | Where-Object { $_.SkuPartNumber -eq $partNum } | Select-Object -First 1
@@ -769,8 +771,11 @@ function Build-ExecutiveSummary {
     }
 
     # -- Teams Rooms Basic vs Pro optimization --
-    $teamsRoomsProSkus   = @('Microsoft_Teams_Rooms_Pro','MEETING_ROOM','MTR_PREM')
-    $teamsRoomsBasicSkus = @('Microsoft_Teams_Rooms_Basic')
+    # 2026-10-11: the without-Audio-Conferencing spellings are the same rooms. Pro without it is priced like
+    # Pro (34.70), and a Basic room without it fills one of the 25 free Basic slots like any other Basic room --
+    # left out of the Basic list, a tenant with 25 of them would be offered a 26th at 34.70 x 12 per room.
+    $teamsRoomsProSkus   = @('Microsoft_Teams_Rooms_Pro','Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing','MEETING_ROOM','MTR_PREM')
+    $teamsRoomsBasicSkus = @('Microsoft_Teams_Rooms_Basic','Microsoft_Teams_Rooms_Basic_without_Audio_Conferencing')
     $teamsRoomsProConsumed = 0; $teamsRoomsBasicConsumed = 0; [decimal]$teamsRoomsProMonthly = 0
     foreach ($sku in $SubscribedSkus) {
         if ($sku.SkuPartNumber -in $teamsRoomsProSkus -and $sku.CapabilityStatus -eq 'Enabled') {

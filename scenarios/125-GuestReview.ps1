@@ -498,9 +498,9 @@
             # is never what raises a saving (the repo rule).
             #
             # THE UNDETERMINED CLASS IS THE REAL RESIDUAL, named rather than left for the next
-            # reader to find. 558 of the 660 spellings the catalogue names or prices read 'Unknown'
+            # reader to find. 568 of the 670 spellings the catalogue names or prices read 'Unknown'
             # from Get-SkuMailboxGrant -- no ExchangeTier, no bundle row of their own, no EXCHANGE
-            # partnumber prefix, not a standalone Windows spelling (557 of the 659 it names; the one
+            # partnumber prefix, not a standalone Windows spelling (567 of the 669 it names; the one
             # spelling in the wider basis is priced but unnamed) -- and real mailbox-bearing products
             # sit among them:
             # Office 365 E2 (STANDARDWOFFPACK) and E4 (ENTERPRISEWITHSCAL), LITEPACK,
@@ -797,8 +797,8 @@
             # Kiosk where what is left is Kiosk-tier (measured -- a Kiosk-tier suite beside an
             # unplaceable spelling prices Exchange Online Kiosk at 1.73/mo, where passing that
             # spelling through would have blocked the Kiosk answer and priced Plan 1 at 3.50),
-            # and the helper's Plan 1 status quo where the filter leaves nothing at all. 557 of
-            # the catalogue's 659 partnumbers answer 'Unknown', 129 of them priced. Whether an
+            # and the helper's Plan 1 status quo where the filter leaves nothing at all. 567 of
+            # the catalogue's 669 partnumbers answer 'Unknown', 154 of them priced. Whether an
             # unplaceable GRANT should block the Kiosk answer the way an unplaceable TIER
             # already does is an open question, filed as its own PR. The hold-unverified
             # switch is the invariant the plan names: MailboxType is EXO-sourced, so a leg on an

@@ -1567,7 +1567,8 @@ function Test-IdentityOnlyLicenseStack {
     <#
     .SYNOPSIS
         True when the user's PAID SKUs are all identity-class (Entra ID P1/P2, Entra ID
-        Governance, Entra Suite, EMS/EMS E5, Identity Threat Protection) -- licenses that
+        Governance, Entra Suite and its Step-Up add-on for P2, EMS/EMS E5, Identity Threat
+        Protection) -- licenses that
         grant NO Exchange/Teams/OneDrive/SharePoint workload, so zero workload activity is
         the EXPECTED state, not a waste signal.
     .DESCRIPTION
@@ -1639,9 +1640,14 @@ function Test-IdentityOnlyLicenseStack {
     # whose value is 0 -- a SKU with NO pricing row is never in it. So the four unpriced
     # spellings count as PAID and break the all-paid-are-identity test just as loudly as the
     # two priced ones (Microsoft_Entra_ID_Governance 6.10, Microsoft_Entra_Suite 10.40).
+    # 2026-10-11: Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2 joins the list. Its price
+    # row was a 0.00 placeholder (BF-034), so it sat in FreeSkuSet and never reached this test;
+    # it is priced 7.80 now, so it is a PAID identity licence that grants no Exchange/Teams/
+    # OneDrive/SharePoint workload. Without it a P2 + Step-Up seat reads as holding a paid
+    # workload licence and takes 030/040/050's removal cards on zero workload activity. The
+    # Step-Up also REQUIRES Entra ID P2, so 200-EntraP2Downgrade keeps that P2 (same guard as
+    # Governance P2); this list only decides what counts as expected inactivity.
     # Deliberately NOT added, with the reason measured rather than assumed:
-    #   - Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2 -- priced 0.00, so it IS in
-    #     FreeSkuSet and never reaches this test; adding it would be dead weight.
     #   - Microsoft_Entra_ID_Governance_P2 -- no such partnumber exists in M365SkuData.json
     #     (friendly names, suiteIncludes or planCapabilities). The SKU-naming rule is that
     #     Learn/the catalogue is the only source, so an invented spelling stays out.
@@ -1656,6 +1662,7 @@ function Test-IdentityOnlyLicenseStack {
                     'ENTRA_ID_GOVERNANCE_P2','ENTRA_ID_GOVERNANCE_P2_FLW',
                     'Microsoft_Entra_ID_Governance',
                     'ENTRA_SUITE','ENTRA_SUITE_FLW','Microsoft_Entra_Suite',
+                    'Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2',
                     'EMS','EMSPREMIUM','IDENTITY_THREAT_PROTECTION','IDENTITY_THREAT_PROTECTION_FOR_EMS_E5'),
         [StringComparer]::OrdinalIgnoreCase)
     # Deliberately a STATEMENT-form if/else, not `$free = if (...) {...} else {...}` --
@@ -2602,8 +2609,8 @@ function Test-SkuUnderstood {
             this licence is".
           * Test-SkuRecognisedFree -- "it costs nothing, with evidence".
 
-        WHY A NAME IS A LABEL, NOT KNOWLEDGE. Of the 659 part numbers the catalogue names, 428
-        have no price row, and 412 of those have no suite row and no capability profile either:
+        WHY A NAME IS A LABEL, NOT KNOWLEDGE. Of the 669 part numbers the catalogue names, 404
+        have no price row, and 390 of those have no suite row and no capability profile either:
         the audit knows what Microsoft CALLS them and nothing about what they provide or cost.
         Names are added in bulk from Microsoft's own licensing list
         (tools/Update-SkuFriendlyNames.ps1), so a rule keyed on a name would change its answer
@@ -2710,14 +2717,16 @@ function Test-SkuRecognisedFree {
              Measured 2026-10-08: 9 unpriced named licences match and nothing else changes
              (D365_SALES_PRO_IW, DYN365_AI_SERVICE_INSIGHTS, DYN365_ENTERPRISE_P1_IW,
              DYN365_REGULATORY_SERVICE, FORMS_PRO, MS_TEAMS_IW, SMB_APPS and the two education
-             Fabric (Free) spellings); NO priced licence's name matches, and every
+             Fabric (Free) spellings; SMB_APPS got its own 0.00 row on 2026-10-11 and is free by
+             that row now, so eight match by name); NO priced licence's name matches, and every
              0.00-row licence whose name matches (CCIBOTS_PRIVPREV_VIRAL, FLOW_FREE,
              FLOW_P2_VIRAL, POWER_BI_STANDARD, POWERAPPS_VIRAL, TEAMS_FREE) is already free.
              KNOWN GAP: a free licence whose part number and name carry neither marker reads as
              paid until the price list gives it a 0.00 row. Among them, checked 2026-10-09:
              RMSBASIC (Rights Management Service Basic Content Protection),
              MICROSOFT_BUSINESS_CENTER and Microsoft_Teams_Rooms_Basic_without_Audio_Conferencing
-             (a room licence; 010 hands rooms to 160); plus the education A1 plans, which the
+             (a room licence; 010 hands rooms to 160) -- all three got their 0.00 rows on
+             2026-10-11 and are free by rule 3 now -- plus the education A1 plans, which the
              audit is not run on. Such a licence adds no cost and no saving of its own, but it
              has the effects the ruling removes for a recognised trial: it stays in
              Get-PaidSkuStack's claim, so 125's mailbox census lets its unknown mailbox grant keep
@@ -3177,6 +3186,14 @@ function Initialize-SkuData {
         "POWER_BI_PREMIUM_PER_USER" = "Power BI Premium Per User"
         "PBI_PREMIUM_PER_USER"      = "Power BI Premium Per User"
         "Microsoft_Teams_Premium" = "Teams Premium"
+        # 2026-10-11: the current part number and the departmental spelling are priced (8.70, like the
+        # introductory-pricing SKU above), so 095's per-SKU loop reaches them and claims an idle seat
+        # FIRST; 100's Teams Premium + Copilot overlap then stands down on 095's FlaggedSkus stamp
+        # (Test-SkuClaimedByPrior), one claimant per seat. They are the spellings of
+        # SkuData.TeamsPremiumSkus, the set 095's organiser branch and 100 both read; the fourth
+        # member, Teams_Premium_for_Faculty (education, unpriced), stays out of this map.
+        "M365_TEAMS_PREMIUM" = "Teams Premium"
+        "Teams_Premium_(for_Departments)" = "Teams Premium"
         # Standalone Microsoft 365 Audio Conferencing (2.31/mo). Priced
         # (M365SkuPricing.csv) and named (M365SkuData.json) already; added here so
         # 095-Shelfware's per-SKU loop evaluates a standalone MCOMEETADV holder. Idle
@@ -5210,10 +5227,10 @@ function Get-SkuMailboxGrant {
         replacement Exchange Online plan for the mailbox the licences it proposes to hand
         back were supplying. There the boolean is not enough, because the leg LOWERS a booked
         figure -- so a determined "no mailbox" must drop it while an UNDETERMINED answer must
-        keep it. Test-SkuGrantsMailbox's $false conflates the two: 558 of the 660 spellings the
+        keep it. Test-SkuGrantsMailbox's $false conflates the two: 568 of the 670 spellings the
         catalogue names or prices read 'Unknown' here -- no ExchangeTier, no suiteIncludes row of
-        their own, no EXCHANGE partnumber prefix and not a standalone Windows spelling (557 of
-        the 659 it names; the one spelling in the wider basis is priced but unnamed. 576 lack a
+        their own, no EXCHANGE partnumber prefix and not a standalone Windows spelling (567 of
+        the 669 it names; the one spelling in the wider basis is priced but unnamed. 586 lack a
         tier and a row; the 18 of those that still resolve are the 13 EXCHANGE-prefixed
         partnumbers, which read 'Yes', and the 5 Windows spellings, which read 'No') -- and real
         mailbox-bearing products sit among them (Office 365 E2/E4,

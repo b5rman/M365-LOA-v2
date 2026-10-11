@@ -1563,24 +1563,25 @@ Describe 'Pricing coverage warning -- only real gaps are named (2026-10-01)' {
         $priced.Gaps.Count | Should -Be 0
     }
 
-    It 'The shipped placeholder rows stay on the warning, and the Dynamics 0.00 rows move to the not-assessed line' {
-        # M365SkuPricing.csv carries these at 0.00 with no figure behind it: the Entra Suite
-        # Step-Up (232-EntraSuiteOverlap: a landmine for the day a real price lands, BF-034) and
-        # MCOPSTNC (communications credit); 274-UnattendedRpaReview calls the two Dynamics rows
-        # unverified. The old warning named all four -- silencing them would hide understated spend.
+    It 'The shipped placeholder row stays on the warning, and the Dynamics 0.00 row moves to the not-assessed line' {
+        # M365SkuPricing.csv carries these two at 0.00 with no figure behind it: MCOPSTNC
+        # (communications credit) and Dynamics_365_Customer_Insights (274-UnattendedRpaReview calls
+        # it unverified). The old warning named both -- silencing them would hide understated
+        # spend. The Entra Suite Step-Up (232-EntraSuiteOverlap, BF-034) was a third placeholder
+        # until 2026-10-11, when it was priced at 7.80, and DYN365_BUSINESS_MARKETING's 0.00 row was
+        # dropped the same day: neither is a placeholder now, and tests/NamesAndPrices.Tests.ps1
+        # pins what each reads as instead.
         $p = $script:pcSkuData.MonthlyPrices
-        foreach ($k in @('Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2', 'MCOPSTNC', 'DYN365_BUSINESS_MARKETING', 'Dynamics_365_Customer_Insights')) {
+        foreach ($k in @('MCOPSTNC', 'Dynamics_365_Customer_Insights')) {
             $p.ContainsKey($k) | Should -BeTrue -Because "non-vacuity: $k must still carry its 0.00 row"
             [decimal]$p[$k] | Should -Be 0
         }
         $r = Invoke-PcCoverage -Skus @(
-            (New-PcSku -Part 'Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2' -Consumed 4 -Prepaid 4)
             (New-PcSku -Part 'MCOPSTNC' -Consumed 2 -Prepaid 2)
-            (New-PcSku -Part 'DYN365_BUSINESS_MARKETING' -Consumed 1 -Prepaid 1)
             (New-PcSku -Part 'Dynamics_365_Customer_Insights' -Consumed 1 -Prepaid 1)
         ) -Prices $p
-        ($r.Gaps -join '; ')        | Should -Be 'Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2 (4 assigned); MCOPSTNC (2 assigned)'
-        ($r.NotAssessed -join '; ') | Should -Be 'DYN365_BUSINESS_MARKETING (1 assigned); Dynamics_365_Customer_Insights (1 assigned)'
+        ($r.Gaps -join '; ')        | Should -Be 'MCOPSTNC (2 assigned)'
+        ($r.NotAssessed -join '; ') | Should -Be 'Dynamics_365_Customer_Insights (1 assigned)'
     }
 
     It 'A verified-free licence is silent with its 0.00 row, and is a gap (or not assessed) without it' {
