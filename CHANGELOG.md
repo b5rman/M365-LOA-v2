@@ -8,6 +8,22 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
+- **Four more places now read an unpriced trial or free licence as free.** A trial beside an
+  identity licence no longer stops the account reading as identity-only. The no-activity assessment
+  no longer puts that licence forward on the account, while the never-signed-in and dormant-account
+  assessments still put it forward on the sign-in basis and say the account holds only
+  identity-class paid licences, naming only the identity licence. The usage observations on a PIM
+  holder stand down in the same way. An account holding only a trial gets no no-activity card. The
+  never-signed-in and dormant shared-mailbox conversion cards no longer count a trial among the
+  "licences with no price on record". A Teams Phone resource account beside a trial still reads
+  as a resource account. Unchanged by design: the unattended-licence review's list of free add-ons
+  (an explicit list plus a 0.00 price row), and the Power BI entitlement read, which answers
+  "unknown" rather than "no" for an unpriced trial. None of the 37 runs to date holds a trial
+  without a 0.00 price row, so no real account changes today. Measured across 175,420 synthetic
+  seats before release, against the code before this change: no row books more or less; 8 cards
+  are withdrawn, none added and 16 reworded. Gated on 9,909 tests across 68 files
+  (0 failed, 2 skipped).
+
 - **A confirmed litigation hold no longer stands down the later assessments that leave the
   mailbox plan alone, and informational cards stand down beside a booked removal or replacement of
   the whole licence.** The dormant-account, never-signed-in and forwarding-mailbox assessments on
