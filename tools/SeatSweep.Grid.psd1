@@ -23,8 +23,8 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 191,100 seats
-# (245 shapes x 195 stacks x 2 families x 2 PstnData states) -- 2026-10-11 (the names and prices
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 192,080 seats
+# (245 shapes x 196 stacks x 2 families x 2 PstnData states) -- 2026-10-11 (the names and prices
 # batch: 25 licences priced, ten more read free, and the Entra Suite Step-Up priced at 7.80) added
 # twelve stacks, no trait and no shape: the Step-Up beside Entra ID P2, and the bare P2 + Governance
 # pair (232's Step-Up arm, which no other Governance stack reached); Microsoft 365 E3 beside Intune
@@ -33,7 +33,9 @@
 # Conferencing; Microsoft 365 E7 alone; E5 with Phone System and the 120-minute calling plan
 # (105's priced gate); and the two free reads (Entra ID P2 beside the free Copilot Studio user
 # licence, and E5 Extra Features alone) -- the grid held none of those licences, so no sweep saw
-# what a price row moves; 2026-10-11, earlier the same day (the trial
+# what a price row moves, and the review of that batch added a thirteenth, the education Microsoft
+# Fabric (Free) licence alone (unpriced and free by its product NAME and by nothing else: the seat for
+# the name rule now that Business Apps (free) has its 0.00 row); 2026-10-11, earlier the same day (the trial
 # ruling's remaining readers, and the review of that change) added six stacks, no shape: Entra ID P1 beside
 # the Teams Commercial trial and its control beside Power Automate Free (an explicit 0.00 row), then
 # the four the review found the grid could not see: Entra ID P2 beside the trial, Enterprise
@@ -1225,7 +1227,8 @@
         # number carries a trial or free marker, so a rule that reads the NAME would take them for
         # free where one that reads the part number does not. Business Apps (free) got its explicit
         # 0.00 row on 2026-10-11, so it is free by its row now and this stack sweeps the free-only
-        # licence; the Teams Trial licence is still the name-rule seat.
+        # licence; the Teams Trial licence is still a name-rule seat (for the word Trial), and the
+        # education Fabric (Free) licence at the end of this list is the seat for the word Free.
         @('SMB_APPS'),
         @('MS_TEAMS_IW'),
         # A known Kiosk mailbox beside a licence the catalogue holds no data for: on a disabled
@@ -1271,7 +1274,13 @@
         # P2): the paid stack is identity-only, so 050 stays silent on zero workload activity.
         @('AAD_PREMIUM_P2', 'VIRTUAL_AGENT_USL'),
         # A free-only stack (E5 Extra Features, 0.00): the seat 010 and 125 read as holding nothing paid.
-        @('M365_E5_SUITE_COMPONENTS')
+        @('M365_E5_SUITE_COMPONENTS'),
+        # Microsoft Fabric (Free) for faculty: the one unpriced licence whose Microsoft product name says Free
+        # and whose part number says nothing (no price row, not in the free set, no trial or free marker), so
+        # the name rule is the only thing that reads it as free -- the seat Business Apps (free) was until its
+        # 0.00 row. An education licence and a grid seat for the name rule alone: no card is written for it, and
+        # it is what lets 010 and 125 read the seat as holding nothing paid.
+        @('POWER_BI_STANDARD_FACULTY')
     )
 
     # -- the service plans each licence carries, for the _DisabledPlans traits (2026-10-01) --

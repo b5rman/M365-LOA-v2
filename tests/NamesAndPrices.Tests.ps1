@@ -597,6 +597,103 @@ Describe 'Names and prices 2026-10-11 -- 105 reads the 120-minute Domestic Calli
     }
 }
 
+Describe 'Names and prices 2026-10-11 -- 100''s Teams Premium + Copilot overlap stands down beside a booked shared-mailbox removal' {
+    BeforeAll {
+        # The seat the sweep found once M365_TEAMS_PREMIUM was priced (F4): a shared mailbox holding Business Premium, Copilot
+        # Business and the current Teams Premium part number. 020 books the removal of the whole account (Tier 2 542.16 where
+        # Defender for Office 365 scope leaves a remainder, Tier 1 562.92 where it does not), the Teams Premium cost is already
+        # inside that figure and 095 stands down on the claim; 100's overlap block booked it a second time on top (104.40).
+        $script:npF4Skus = @('SPB', 'MICROSOFT_365_COPILOT_FOR_BUSINESS', 'M365_TEAMS_PREMIUM')
+        $script:npF4Cards = @('AI_ADDON_OVERLAP', 'AI_OVERLAP_REVIEW')
+        $script:npF4Annual = [decimal]562.92
+        # A real shared mailbox is a member: the grid trait sharedMbx on a non-guest base, with and without Defender for Office 365 scope.
+        $script:npF4Member = @{ IsSharedMailbox = $true; MailboxType = 'SharedMailbox'; LastSignIn = ''; DaysSinceSignIn = ''; EmailReceive = 300; EmailTotal = 300; HasAnyActivity = $true }
+        $script:npF4MemberMdo = $script:npF4Member + @{ MdoCoverageNonBuiltIn = $true; MdoPolicyCoverage = 'Standard Preset' }
+        # 100 alone on a seat, after an optional SHARED_MAILBOX card carrying $Booked euros ($null: no card before it).
+        function script:Get-NpF4Recs {
+            param([int]$Meetings, $Booked = $null, [string]$Shape = 'gSharedMbxMdo')
+            $stubs = @()
+            if ($null -ne $Booked) { $stubs = @(New-NpClaim -Tag 'SHARED_MAILBOX' -Sku 'SPB' -Savings ([decimal]$Booked)) }
+            Invoke-NpChain -Defs @('COPILOT') -Shape $Shape -Skus $script:npF4Skus -Override @{ TeamsMeetingsOrganized = $Meetings } -Stubs $stubs
+        }
+        # The whole scenario set on a seat, the way the sweep worker runs it.
+        function script:Invoke-NpAll {
+            param($Seat)
+            Reset-ScenarioErrorTotal
+            $recs = @(Invoke-Scenarios -Scenarios $script:npScenarios -Context $Seat.Ctx -TenantContext $Seat.Tenant)
+            if ((Get-ScenarioErrorTotal) -gt 0) { throw 'a scenario threw on an F4 seat' }
+            return , $recs
+        }
+        # The sweep's own over-sum test: the positive Savings of every card of the seat, summed.
+        function script:Get-NpPositiveSum {
+            param($Recs)
+            $sum = [decimal]0
+            foreach ($r in $Recs) { if ($r.Savings -gt 0) { $sum += [decimal]$r.Savings } }
+            return $sum
+        }
+    }
+
+    It 'stands the whole overlap block down beside a BOOKED SHARED_MAILBOX: no AI_ADDON_OVERLAP at 0 meetings organised and no AI_OVERLAP_REVIEW at 3' {
+        foreach ($meetings in @(0, 3)) {
+            $recs = Get-NpF4Recs -Meetings $meetings -Booked 542.16
+            @($recs | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' -and $_.Savings -gt 0 }).Count | Should -Be 1 -Because 'non-vacuity: the removal is booked'
+            @($recs | Where-Object { $_.Tag -like 'COPILOT*' }).Count | Should -BeGreaterThan 0 -Because "non-vacuity: 100 ran and kept its other cards ($meetings meetings organised)"
+            @($recs | Where-Object { $_.Tag -in $script:npF4Cards }).Count | Should -Be 0 -Because "the overlap premise is moot beside the removal of the account ($meetings meetings organised)"
+        }
+    }
+
+    It 'keeps the overlap cards where SHARED_MAILBOX books nothing (the licence is retained) and where no card came before (controls)' {
+        $annual = [math]::Round((Get-SkuMonthlyPrice 'M365_TEAMS_PREMIUM') * 12, 2)
+        $annual | Should -Be ([decimal]104.40) -Because 'non-vacuity: the priced arm'
+        foreach ($booked in @($null, 0)) {
+            $label = if ($null -eq $booked) { 'no card before it' } else { 'a SHARED_MAILBOX card at Savings 0' }
+            $organiser = Get-NpF4Recs -Meetings 0 -Booked $booked
+            $overlap = @($organiser | Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' })
+            $overlap.Count | Should -Be 1 -Because "the organiser arm fires beside $label"
+            $overlap[0].Savings | Should -Be $annual
+            $overlap[0].Confidence | Should -Be 'High'
+            $overlap[0].Tier | Should -Be 2
+            $organised = Get-NpF4Recs -Meetings 3 -Booked $booked
+            $review = @($organised | Where-Object { $_.Tag -eq 'AI_OVERLAP_REVIEW' })
+            $review.Count | Should -Be 1 -Because "the review arm fires beside $label"
+            $review[0].Savings | Should -Be 0
+            $review[0].Confidence | Should -Be 'Review'
+        }
+    }
+
+    It 'on the eight F4 grid seats the whole scenario set books the Teams Premium cost once: the positive savings never sum past the AnnualCost and no overlap card is raised' {
+        foreach ($shape in @('gSharedMbxMdo', 'gSharedMbx')) {
+            foreach ($family in @('Enterprise', 'Business')) {
+                foreach ($pstn in @($true, $false)) {
+                    $label = "$family/pstn=$pstn/$shape"
+                    $seat = New-NpSeat -Shape $shape -Skus $script:npF4Skus -Family $family -Pstn:$pstn
+                    $seat.Ctx.AnnualCost | Should -Be $script:npF4Annual -Because "non-vacuity: the stack costs 562.92 a year ($label)"
+                    $recs = Invoke-NpAll -Seat $seat
+                    @($recs | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' -and $_.Savings -gt 0 }).Count | Should -Be 1 -Because "non-vacuity: 020 books the removal ($label)"
+                    @($recs | Where-Object { $_.Tag -in $script:npF4Cards }).Count | Should -Be 0 -Because "the overlap block stands down ($label)"
+                    (Get-NpPositiveSum -Recs $recs) | Should -BeLessOrEqual $seat.Ctx.AnnualCost -Because "the Savings Breakdown must not over-sum the AnnualCost ($label)"
+                }
+            }
+        }
+    }
+
+    It 'the same on a MEMBER shared mailbox, the population a real tenant holds: Tier 1 without Defender scope, Tier 2 with it' {
+        $cases = @(
+            @{ Name = 'without Defender scope'; Override = $script:npF4Member; Tier = 1 },
+            @{ Name = 'with Defender scope'; Override = $script:npF4MemberMdo; Tier = 2 }
+        )
+        foreach ($case in $cases) {
+            $seat = New-NpSeat -Shape 'nonGuestActive' -Skus $script:npF4Skus -Override $case.Override -Pstn
+            $recs = Invoke-NpAll -Seat $seat
+            $removal = @($recs | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' -and $_.Savings -gt 0 })
+            $removal.Count | Should -Be 1 -Because "non-vacuity: 020 books the removal $($case.Name)"
+            $removal[0].Tier | Should -Be $case.Tier
+            @($recs | Where-Object { $_.Tag -in $script:npF4Cards }).Count | Should -Be 0 -Because "the overlap block stands down $($case.Name)"
+            (Get-NpPositiveSum -Recs $recs) | Should -BeLessOrEqual $seat.Ctx.AnnualCost -Because "the Savings Breakdown must not over-sum the AnnualCost $($case.Name)"
+        }
+    }
+}
+
 Describe 'Names and prices 2026-10-11 -- the seat-sweep grid holds the stacks that reach these licences' {
     It 'lists the twelve stacks by name, each naming only licences the catalogue knows' {
         $keys = @($script:npGrid.Stacks | ForEach-Object { @($_) -join '+' })
@@ -610,5 +707,19 @@ Describe 'Names and prices 2026-10-11 -- the seat-sweep grid holds the stacks th
         foreach ($sku in @($twelve | ForEach-Object { $_.Split('+') } | Sort-Object -Unique)) {
             Test-SkuKnown $sku | Should -BeTrue -Because "$sku must be a catalogue part number for its stack to sweep what it was added for"
         }
+    }
+
+    It 'holds the education Fabric (Free) stack, the one seat for the name rule now that Business Apps (free) has its 0.00 row' {
+        $keys = @($script:npGrid.Stacks | ForEach-Object { @($_) -join '+' })
+        $keys | Should -Contain 'POWER_BI_STANDARD_FACULTY'
+        # The licence is free by its NAME only: the product name says Free, and neither a price row, the free set nor the part
+        # number does. An education licence; it is a grid seat for the name rule alone, on no card of its own.
+        $sku = 'POWER_BI_STANDARD_FACULTY'
+        $script:npSku.FriendlyNames[$sku] | Should -Match '(?i)\bfree\b'
+        $script:npSku.MonthlyPrices.ContainsKey($sku) | Should -BeFalse -Because 'no price row'
+        $script:npSku.FreeSkuSet.Contains($sku) | Should -BeFalse -Because 'not an explicit 0.00 row'
+        $sku | Should -Not -Match '(?i)_TRIAL|vTRIAL|_VIRAL$|_FREE$' -Because 'the part number carries no marker'
+        Test-SkuRecognisedFree -Sku $sku -SkuData $script:npSku | Should -BeTrue -Because 'the name rule reads it as free'
+        Test-SkuKnown $sku | Should -BeTrue
     }
 }

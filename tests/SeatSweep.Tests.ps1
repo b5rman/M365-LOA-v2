@@ -452,9 +452,9 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
         $script:grid.Shapes.Count | Should -Be 245
-        $script:grid.Stacks.Count | Should -Be 195
+        $script:grid.Stacks.Count | Should -Be 196
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 191100
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 192080
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -692,10 +692,11 @@ Describe 'SeatSweep.Grid.psd1 -- every stack names licences the catalogue knows 
         }
         'TEAMS_COMMERCIAL_TRIAL' | Should -Match 'TRIAL' -Because 'the third licence is the trial-named one'
     }
-    It 'the 2026-10-09 stacks are in the grid by name; the unpriced licence they add stays named and unpriced, Business Apps (free) is free by its row, the controls beside them stay priced' {
+    It 'the 2026-10-09 stacks are in the grid by name; the unpriced licences they add stay named and unpriced (the 2026-10-11 education Fabric (Free) licence with them), Business Apps (free) is free by its row, the controls beside them stay priced' {
         $keys = @($script:skGrid.Stacks | ForEach-Object { @($_) -join '+' })
         foreach ($k in @('WIN10_VDA_E3+TEAMS_COMMERCIAL_TRIAL', 'OFFICESUBSCRIPTION+TEAMS_COMMERCIAL_TRIAL', 'SMB_APPS', 'MS_TEAMS_IW',
-                         'EXCHANGEDESKLESS+DYN365_BUSCENTRAL_TEAM_MEMBER', 'SPE_E3+EMS+TEAMS_COMMERCIAL_TRIAL')) {
+                         'EXCHANGEDESKLESS+DYN365_BUSCENTRAL_TEAM_MEMBER', 'SPE_E3+EMS+TEAMS_COMMERCIAL_TRIAL',
+                         'POWER_BI_STANDARD_FACULTY')) {
             $keys | Should -Contain $k
         }
         $sd = Initialize-SkuData -ScriptRoot $script:repoRoot -WarningAction SilentlyContinue
@@ -713,7 +714,9 @@ Describe 'SeatSweep.Grid.psd1 -- every stack names licences the catalogue knows 
         $sd.PlanCapabilities.ContainsKey('SMB_APPS') | Should -BeFalse -Because 'SMB_APPS must stay without a capability profile'
         $sd.PlanCapabilityAliases.ContainsKey('SMB_APPS') | Should -BeFalse -Because 'SMB_APPS must stay without a capability alias'
         $script:skAllowedUnknown | Should -Not -Contain 'SMB_APPS'
-        foreach ($case in @(@{ Sku = 'MS_TEAMS_IW'; Word = 'Trial' })) {
+        # MS_TEAMS_IW is the seat for the word Trial and POWER_BI_STANDARD_FACULTY (an education licence, a grid seat for the
+        # name rule alone) the seat for the word Free; each stays a licence only the NAME rule reads as free.
+        foreach ($case in @(@{ Sku = 'MS_TEAMS_IW'; Word = 'Trial' }, @{ Sku = 'POWER_BI_STANDARD_FACULTY'; Word = 'Free' })) {
             $sku = $case.Sku
             $sd.FriendlyNames.ContainsKey($sku) | Should -BeTrue -Because "$sku is named, which keeps it off the recorded-unknown list"
             $sd.FriendlyNames[$sku] | Should -Match "(?i)$($case.Word)" -Because "$sku is in the grid because its display name says $($case.Word)"
