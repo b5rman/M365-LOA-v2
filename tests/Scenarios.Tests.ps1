@@ -82610,7 +82610,7 @@ Describe '040 -- a dormant admin whose only activity is received mail takes DORM
 
 # ============================================================
 # A name is a label, never knowledge (root fix) -- the catalogue NAMES 669 part numbers but
-# prices 266; 404 named ones have no price row and 390 of those no suite row or capability
+# prices 263; 407 named ones have no price row and 393 of those no suite row or capability
 # profile either. 010 and 125 used to read "no AnnualCost" as "free" unless the catalogue did
 # not even list the SKU (HasUnknownSku), so a disabled account or a guest holding only a
 # named-but-unpriced licence (a Dynamics 365 app, the 500-seat Microsoft 365 E3 spelling)

@@ -25,7 +25,7 @@
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
 # setting 5 GB), and has been extended since. CURRENT TOTAL: 193,060 seats
 # (245 shapes x 197 stacks x 2 families x 2 PstnData states) -- 2026-10-11 (the names and prices
-# batch: 25 licences priced, ten more read free, and the Entra Suite Step-Up priced at 7.80) added
+# batch: 22 licences priced, ten more read free, and the Entra Suite Step-Up priced at 7.80) added
 # twelve stacks, no trait and no shape: the Step-Up beside Entra ID P2, and the bare P2 + Governance
 # pair (232's Step-Up arm, which no other Governance stack reached); Microsoft 365 E3 beside Intune
 # Plan 2 (070's partial duplicate), Project Plan 3 and Power BI Pro for departments (priced, read by
@@ -33,9 +33,10 @@
 # Conferencing; Microsoft 365 E7 alone; E5 with Phone System and the 120-minute calling plan
 # (105's priced gate); and the two free reads (Entra ID P2 beside the free Copilot Studio user
 # licence, and E5 Extra Features alone) -- the grid held none of those licences, so no sweep saw
-# what a price row moves, and the review of that batch added a thirteenth, the education Microsoft
+# what a price row moves, and the review of that batch added a thirteenth and a fourteenth: the education Microsoft
 # Fabric (Free) licence alone (unpriced and free by its product NAME and by nothing else: the seat for
-# the name rule now that Business Apps (free) has its 0.00 row); 2026-10-11, earlier the same day (the trial
+# the name rule now that Business Apps (free) has its 0.00 row), and Microsoft 365 E3 beside the Customer Insights
+# base licence, a tenant subscription the per-user list must never price); 2026-10-11, earlier the same day (the trial
 # ruling's remaining readers, and the review of that change) added six stacks, no shape: Entra ID P1 beside
 # the Teams Commercial trial and its control beside Power Automate Free (an explicit 0.00 row), then
 # the four the review found the grid could not see: Entra ID P2 beside the trial, Enterprise

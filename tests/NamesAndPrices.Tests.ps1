@@ -1,8 +1,8 @@
-# NamesAndPrices.Tests.ps1 -- ten catalogue names, 35 price rows and the Entra Suite Step-Up's price (owner approval 2026-10-11),
+# NamesAndPrices.Tests.ps1 -- ten catalogue names, 32 price rows and the Entra Suite Step-Up's price (owner approval 2026-10-11),
 # and the code each price forces.
 #
 # Before: a licence with a name and no price row reads as PAID at an unknown price (adds nothing to the cost, is named on
-# cards, makes 070 hedge a duplicate beside it); a 0.00 row reads FREE. Now 25 licences are priced, ten read free, the Entra
+# cards, makes 070 hedge a duplicate beside it); a 0.00 row reads FREE. Now 22 licences are priced, ten read free, the Entra
 # Suite Step-Up for Entra ID P2 is priced 7.80 (it was a 0.00 placeholder), the retired Dynamics Marketing placeholder row is
 # gone, and the catalogue names ten more part numbers (tools/Update-SkuFriendlyNames.ps1). A price is a money change, so the
 # code that reads these licences moves with it:
