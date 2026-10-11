@@ -21,8 +21,8 @@ Pester test count the change was gated on. The current release is summarised in
   "unknown" rather than "no" for an unpriced trial. The Entra ID P2 downgrade now stands down
   beside a duplicate-licence reclaim that already claims the same P2 (Entra Suite beside a standalone
   P2 booked EUR 142.44 on a EUR 109.68 licence). None of the 37 runs to date holds a trial without a
-  0.00 price row, so no real account changes today. Measured across 179,340 synthetic seats before
-  release, against the code before this change: 12 rows book more (EUR 1,008.48 in total -- the P2
+  0.00 price row, nor Entra Suite beside a standalone P2, so no real account changes today.
+  Measured across 179,340 synthetic seats before release, against the code before this change: 12 rows book more (EUR 1,008.48 in total -- the P2
   downgrade or the duplicate reclaim that the no-activity card used to stand down, the figures the
   code already books beside a licence with a 0.00 price row) and 780 rows book less (EUR 25,552.80,
   the Entra Suite double claim); 852 cards are withdrawn, 20 added and 76 reworded. Gated on 9,924
