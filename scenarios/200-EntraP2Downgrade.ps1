@@ -95,9 +95,20 @@
         # live ALTERNATIVE, not void advice -- suppressing it deleted a measured EUR 32.76/yr
         # saving in favour of a card that offers none. Same reading as 026/decision D3 and
         # 070/BF-015: a prior that books 0 is a retain, not a claim.
+        #
+        # DUPLICATE / DUPLICATE_REVIEW (2026-10-11, the review of the trial ruling's readers; the
+        # same defer 232 has carried since PR #264): 070-DuplicateDetection (Priority 70) flags a
+        # standalone P2 as a duplicate of a held suite whose bundle row carries it and books the P2's
+        # FULL price, stamping it on both tags (Savings > 0 by construction: 070 skips unpriced
+        # SKUs). A P2 -> P1 downgrade of a licence another card removes books the same euros again:
+        # 142.44 on a 109.68 licence on Entra Suite + standalone P2, a double claim master already
+        # books (no seat-sweep stack held the Entra Suite, so none saw it). The Entra Suite is a
+        # prerequisite product that Test-SkuBundlesEntraP2 deliberately does not count as a bundler,
+        # which is why this card reaches such a seat at all. SKU-precise on purpose: a 070 claim on
+        # some OTHER licence (an Entra ID P1 under Microsoft 365 E3, say) leaves the downgrade live.
         # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
         if (Test-SkuClaimedByPrior -PriorResults $priorResults `
-                -Tags @('SUITE_INVERSION', 'E5_CONSOLIDATION') -Sku 'AAD_PREMIUM_P2' -HoldSafe) { return $null }
+                -Tags @('SUITE_INVERSION', 'E5_CONSOLIDATION', 'DUPLICATE', 'DUPLICATE_REVIEW') -Sku 'AAD_PREMIUM_P2' -HoldSafe) { return $null }
 
         # Suppress when a Tier-1 removal/dormancy rec already covers this user -- a P2->P1
         # downgrade on a license being recommended for removal is contradictory noise.

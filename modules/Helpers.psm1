@@ -2668,16 +2668,21 @@ function Test-SkuRecognisedFree {
         and it cannot be used to justify paid license claims." Every caller above reads that
         trial through this one predicate, so on a readable catalogue the card, the claim stamp, the
         summary count and the unknown-licence flag agree. So do the readers that followed: every
-        "is this free" reader in the repo is now on this predicate except two, which differ on
-        purpose. Test-IdentityOnlyLicenseStack reads it whenever a caller hands it the catalogue
-        (-SkuData: 030, 040, 050 and 280 do; without it the raw FreeSkuSet filter stays), 030 and
-        040 name the paid licences from Get-PaidSkuStack and count the unpriced ones from
-        Get-LoaUnpricedPaidSkus, the all-free arms in 050 and 280 test Get-PaidSkuStack for
-        nothing, and UserContext's IsPhoneResource asks it of every co-held licence. The two that
-        differ: 274's residual test is an allowlist plus a 0.00 price by design, so a trial changes
-        nothing there; and the Power BI entitlement helper reads an unpriced trial as 'Unknown'
-        rather than 'No', the safe direction, since a trial of a paid Power BI licence can carry
-        its rights. The order:
+        "is this free" reader that words a card, books a figure or reaches a deliverable is now on
+        this predicate except two, which differ on purpose. Test-IdentityOnlyLicenseStack reads it
+        whenever a caller hands it the catalogue (-SkuData: 030, 040, 050 and 280 do; without it
+        the raw FreeSkuSet filter stays), 030 and 040 name the paid licences from
+        Get-PaidSkuStack and count the unpriced ones from Get-LoaUnpricedPaidSkus, the all-free
+        arms in 050 and 280 test Get-PaidSkuStack for nothing, and UserContext's IsPhoneResource
+        asks it of every co-held licence. The two that differ: 274's residual test is an allowlist
+        plus a 0.00 price by design, so a trial changes nothing there; and the Power BI
+        entitlement helper reads an unpriced trial as 'Unknown' rather than 'No', the safe
+        direction, since a trial of a paid Power BI licence can carry its rights. A third reader
+        stays on the raw set and is harmless: SkuInventory's mapping validation (the console line
+        "N paid suite(s) not in suiteIncludes") tests the 0.00 set the inventory builds from the
+        price list, writes to the console only, reaches no deliverable and books nothing; a trial
+        with three or more service plans and no bundle row is listed there as a paid suite, and
+        that is all it does. The order:
           1. LOAD GATE -- a catalogue with no MonthlyPrices, or an empty one, recognises
              nothing as free. An unread price list proves nothing, and a trial-looking name is
              only a hint while the price list that could contradict it was not read.
@@ -2825,7 +2830,8 @@ function Get-LoaUnpricedPaidSkus {
     .DESCRIPTION
         ONE reading for every card that words a cost of 0: 010's paid-or-free test and the
         unpriced clause on each of its cards that books money, 030's never-signed-in leg that
-        books nothing, and 125's free path. A cost of 0 on a seat is not evidence that the seat
+        books nothing, 030's and 040's mixed-price note on the blocked shared-mailbox conversion
+        card, and 125's free path. A cost of 0 on a seat is not evidence that the seat
         pays nothing. A licence with no price row adds nothing to AnnualCost and is PAID at an
         unknown price (Test-SkuRecognisedFree: free is a finding -- an explicit 0.00 row, a trial
         or free sign-up part number, or a product name that says Trial, Free or Viral; owner

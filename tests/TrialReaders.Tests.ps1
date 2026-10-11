@@ -9,7 +9,11 @@
 #     callers: 030 and 040 (the sentence that names the paid licences), 050 and 280 (the suppression);
 #   - the all-free arms in 050 and 280, which ask Get-PaidSkuStack for nothing;
 #   - 030's and 040's mixed-price note on the blocked SHARED_MBX_CANDIDATE card (Get-LoaUnpricedPaidSkus);
-#   - UserContext's IsPhoneResource.
+#   - UserContext's IsPhoneResource;
+#   - the review's find (fix round 1): reading the trial as free releases the later cards that 050's Savings-0 no-activity card stood
+#     down on a stack where one books. 200's P2 to P1 downgrade is one, and beside the Entra Suite it double-claimed the standalone P2
+#     that 070's duplicate already books (142.44 on a 109.68 licence, before the trial came into it); 200 now defers to that claim, as
+#     232 has since PR #264, and the stacks that expose the class run through every scenario.
 # Left alone on purpose, so nothing here pins them: 274's residual test (an allowlist AND a 0.00 row) and the Power BI entitlement
 # helper (an unpriced trial reads 'Unknown' rather than 'No', the safe direction for an accusing card).
 #
@@ -32,6 +36,10 @@ BeforeAll {
     Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
     Import-Module "$PSScriptRoot\..\modules\GraphCollection.psm1" -Force -DisableNameChecking
     Import-Module "$PSScriptRoot\..\modules\UserContext.psm1" -Force -DisableNameChecking
+    Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+    # The audit imports the Power BI collector before any scenario runs: 176-178 call its helpers, and without it every
+    # Power BI verdict past "no events" throws on a run through the whole scenario set.
+    Import-Module "$PSScriptRoot\..\modules\PbiActivityCollection.psm1" -Force -DisableNameChecking
     $script:trRoot = Split-Path -Parent $PSScriptRoot
     $script:trSkuData = Initialize-SkuData -ScriptRoot $script:trRoot
     $script:trScenarios = @(Import-Scenarios -Path (Join-Path $script:trRoot 'scenarios'))
@@ -170,6 +178,62 @@ BeforeAll {
         $thresholds = @{ ExchangeLow = 5; ExchangeHigh = 50; TeamsLow = 5; TeamsHigh = 50; OneDriveLow = 3; OneDriveHigh = 30; SharePointLow = 3; SharePointHigh = 30; InactiveSignInDays = 90 }
         return Build-UserContext -UPN 'user@contoso.com' -Lookups $lookups -SkuInventoryData $inventory -EntraData $entra `
             -ExoData $exo -SkuData $SkuData -Thresholds $thresholds
+    }
+    # A 070-style earlier card: a duplicate (or any tag) that books -Savings and names the licences it claims in
+    # Metadata.FlaggedSkus. No stamp when -Flagged is empty.
+    function script:New-TrPrior {
+        param([Parameter(Mandatory)] [string]$Tag, [decimal]$Savings = 109.68, [string[]]$Flagged = @())
+        $rec = [Recommendation]::new()
+        $rec.Tag = $Tag; $rec.Savings = $Savings; $rec.Tier = 2; $rec.Confidence = 'High'; $rec.Priority = 70
+        $rec.Text = 'Synthetic earlier card.'
+        if ($Flagged.Count -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]]$Flagged }
+        return $rec
+    }
+    # 200's real Evaluate on a seat, with the earlier cards the caller hands it. Called directly rather than through
+    # Invoke-Scenarios, so an Evaluate that throws fails the test instead of reading as "the card did not fire". Returns the
+    # NON-NULL results as an array, each tagged the way the engine tags a card that leaves its Tag empty.
+    function script:Invoke-Tr200 {
+        param([Parameter(Mandatory)] [string[]]$Skus, [hashtable]$Prior = @{})
+        $definition = @($script:trScenarios | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' })
+        if ($definition.Count -ne 1) { throw "expected exactly one scenario tagged 'ENTRA_P2_DOWNGRADE', found $($definition.Count)" }
+        $ctx = New-TrCtx -Skus $Skus
+        $out = @(& $definition[0].Evaluate $ctx $Prior (New-TrTenant) | Where-Object { $_ })
+        foreach ($rec in $out) { if (-not $rec.Tag) { $rec.Tag = $definition[0].Tag } }
+        return , $out
+    }
+    # EVERY scenario, in the engine's order, on a seat of the given licences, and the row Build-UserRow books from what they
+    # return. Invoke-Scenarios swallows an Evaluate that throws, so the error count is checked and a crash fails loudly.
+    function script:Invoke-TrAllScenarios {
+        param([Parameter(Mandatory)] [string[]]$Skus)
+        $ctx = New-TrCtx -Skus $Skus
+        Reset-ScenarioErrorTotal
+        $recs = @(Invoke-Scenarios -Scenarios $script:trScenarios -Context $ctx -TenantContext (New-TrTenant) | Where-Object { $_ })
+        if ((Get-ScenarioErrorTotal) -gt 0) { throw "a scenario threw on the seat $($Skus -join '+') (Invoke-Scenarios swallows it, so an absence assertion would pass on a crash)" }
+        $row = Build-UserRow -Context $ctx -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs)
+        return @{ Recs = $recs; Row = $row; Annual = [decimal]$ctx.AnnualCost }
+    }
+    # What a seat's cards say, one line per card: the tag, tier, confidence, figure and text. Two seats with the same signature
+    # got the same cards.
+    function script:Get-TrSignature {
+        param($Recs)
+        return @($Recs | ForEach-Object { "$($_.Tag)|T$($_.Tier)|$($_.Confidence)|$($_.Savings)|$($_.Text)" }) -join "`n"
+    }
+    # The euros the cards book against one licence between them: the Savings of every booked card whose FlaggedSkus names it.
+    function script:Get-TrClaimed {
+        param($Recs, [Parameter(Mandatory)] [string]$Sku)
+        [decimal]$sum = 0
+        foreach ($rec in $Recs) {
+            if ($rec.Savings -gt 0 -and $rec.Metadata -and $rec.Metadata.ContainsKey('FlaggedSkus') -and
+                ([string[]]$rec.Metadata['FlaggedSkus']) -contains $Sku) { $sum += [decimal]$rec.Savings }
+        }
+        return $sum
+    }
+    # The booked total of the Tier 1 and Tier 2 cards (what the row sums before its cap).
+    function script:Get-TrBookedTotal {
+        param($Recs)
+        [decimal]$sum = 0
+        foreach ($rec in $Recs) { if ($rec.Tier -le 2 -and $rec.Savings -gt 0) { $sum += [decimal]$rec.Savings } }
+        return $sum
     }
 }
 
@@ -559,7 +623,151 @@ Describe 'TrialReaders UserContext -- a trial beside the phone resource licence 
     }
 }
 
-Describe 'TrialReaders grid -- the two stacks the seat sweep measures' {
+Describe 'TrialReaders 200 -- the downgrade of a standalone Entra ID P2 stands down beside the duplicate card that claims it' {
+    # 070 flags a standalone P2 as a duplicate of a held suite whose bundle row carries it, books the P2's full price and stamps
+    # it (Metadata.FlaggedSkus) on DUPLICATE or DUPLICATE_REVIEW; a P2 to P1 downgrade of the same licence books the same euros
+    # again. 200's own bundle test reads the Entra Suite as a prerequisite product, not a bundler, which is why 200 reaches such a
+    # seat at all. 232 has carried this defer since PR #264; 200 gained it with the trial ruling's review.
+    BeforeAll {
+        $script:t8Stack = @('ENTRA_SUITE', 'AAD_PREMIUM_P2')
+        $script:t8P2Annual = [math]::Round([decimal](Get-SkuMonthlyPrice 'AAD_PREMIUM_P2') * 12, 2)
+        $script:t8Downgrade = [math]::Round(([decimal](Get-SkuMonthlyPrice 'AAD_PREMIUM_P2') - [decimal](Get-SkuMonthlyPrice 'AAD_PREMIUM')) * 12, 2)
+    }
+
+    It 'non-vacuity: 070 reads the Entra Suite as carrying the P2 and 200 does not, so 200 reaches its downgrade on this seat' {
+        $script:trSkuData.SuiteIncludes['ENTRA_SUITE'] | Should -Contain 'AAD_PREMIUM_P2'
+        Test-SkuBundlesEntraP2 'ENTRA_SUITE' | Should -BeFalse -Because 'a prerequisite product, deliberately not a bundler'
+        Test-SkuBundlesEntraP2 'EMSPREMIUM' | Should -BeTrue -Because 'EMS E5 bundles the P2, so 200 stands down on its own gate there'
+        $script:t8P2Annual | Should -Be 109.68
+        $script:t8Downgrade | Should -Be 32.76
+    }
+
+    It 'control: with no earlier card the downgrade books, at the P2 to P1 difference' {
+        $recs = Invoke-Tr200 -Skus $script:t8Stack
+        $recs.Count | Should -Be 1
+        $recs[0].Tag | Should -Be 'ENTRA_P2_DOWNGRADE'
+        $recs[0].Savings | Should -Be $script:t8Downgrade
+        $recs[0].Tier | Should -Be 2
+    }
+
+    It 'a booked DUPLICATE that names the P2 stands the downgrade down' {
+        $prior = @{ DUPLICATE = @(New-TrPrior -Tag 'DUPLICATE' -Savings $script:t8P2Annual -Flagged @('AAD_PREMIUM_P2')) }
+        $recs = Invoke-Tr200 -Skus $script:t8Stack -Prior $prior
+        $recs.Count | Should -Be 0
+    }
+
+    It 'a booked DUPLICATE_REVIEW that names the P2 stands the downgrade down' {
+        $prior = @{ DUPLICATE_REVIEW = @(New-TrPrior -Tag 'DUPLICATE_REVIEW' -Savings $script:t8P2Annual -Flagged @('AAD_PREMIUM_P2')) }
+        $recs = Invoke-Tr200 -Skus $script:t8Stack -Prior $prior
+        $recs.Count | Should -Be 0
+    }
+
+    It 'control, SKU-precise: a DUPLICATE that names another licence leaves the downgrade live' {
+        $prior = @{ DUPLICATE = @(New-TrPrior -Tag 'DUPLICATE' -Savings 187.2 -Flagged @('EMS')) }
+        $recs = Invoke-Tr200 -Skus $script:t8Stack -Prior $prior
+        $recs.Count | Should -Be 1
+        $recs[0].Tag | Should -Be 'ENTRA_P2_DOWNGRADE'
+        $recs[0].Savings | Should -Be $script:t8Downgrade
+    }
+
+    It 'control: a DUPLICATE that carries no FlaggedSkus stamp claims nothing, because the defer reads the stamp' {
+        $prior = @{ DUPLICATE = @(New-TrPrior -Tag 'DUPLICATE' -Savings $script:t8P2Annual) }
+        $recs = Invoke-Tr200 -Skus $script:t8Stack -Prior $prior
+        $recs.Count | Should -Be 1
+    }
+
+    # Test-SkuClaimedByPrior has no savings axis: it asks only whether a rec under the tag NAMES the licence. The savings-aware
+    # reading is the producer's: 070 stamps a licence only after skipping every unpriced one, so a stamped 070 card always books.
+    # A Savings-0 stamp is a shape no 070 seat produces; the case pins the helper's contract so that the defer is not mistaken for
+    # a savings-aware one by a reader of this file.
+    It 'the defer reads the stamp and not the figure: a DUPLICATE stamped at Savings 0 still claims the P2' {
+        $prior = @{ DUPLICATE = @(New-TrPrior -Tag 'DUPLICATE' -Savings 0 -Flagged @('AAD_PREMIUM_P2')) }
+        $recs = Invoke-Tr200 -Skus $script:t8Stack -Prior $prior
+        $recs.Count | Should -Be 0
+    }
+}
+
+Describe 'TrialReaders sweep stacks -- Entra ID P2 beside the trial, and the Entra Suite, through every scenario' {
+    # The review of the trial ruling's first round found that the grid's only identity-plus-trial stack had no later card that
+    # books once 050 stands down. On a stack where one does, 050's Savings-0 no-activity card used to stand some forty later
+    # scenarios down, and reading the trial as free releases them, exactly as an explicit 0.00 row beside the same licences
+    # always has. Each case below is a stack, its trial twin and its explicit-0.00-row twin, all run through EVERY scenario.
+    BeforeAll {
+        $script:t9P2Annual = [math]::Round([decimal](Get-SkuMonthlyPrice 'AAD_PREMIUM_P2') * 12, 2)
+        $script:t9Downgrade = [math]::Round(([decimal](Get-SkuMonthlyPrice 'AAD_PREMIUM_P2') - [decimal](Get-SkuMonthlyPrice 'AAD_PREMIUM')) * 12, 2)
+        $script:t9Cases = @(
+            @{ Name = 'Entra ID P2';                 Skus = @('AAD_PREMIUM_P2');                Tags = @('ENTRA_P2_DOWNGRADE'); Figure = $script:t9Downgrade }
+            @{ Name = 'EMS E5 and Entra ID P2';      Skus = @('EMSPREMIUM', 'AAD_PREMIUM_P2');  Tags = @('DUPLICATE');          Figure = $script:t9P2Annual }
+            @{ Name = 'Entra Suite and Entra ID P2'; Skus = @('ENTRA_SUITE', 'AAD_PREMIUM_P2'); Tags = @('DUPLICATE');          Figure = $script:t9P2Annual }
+        )
+    }
+
+    It 'non-vacuity: the stacks are priced, and each is identity-only beside the trial only through the predicate' {
+        foreach ($case in $script:t9Cases) {
+            foreach ($sku in $case.Skus) { [decimal](Get-SkuMonthlyPrice $sku) | Should -BeGreaterThan 0 -Because "$sku is priced" }
+            $withTrial = @($case.Skus) + $script:trTrial
+            Test-IdentityOnlyLicenseStack -SkuList $withTrial -FreeSkuSet $script:trSkuData.FreeSkuSet -SkuData $script:trSkuData |
+                Should -BeTrue -Because "$($case.Name) beside the trial is identity-only under the ruling"
+            Test-IdentityOnlyLicenseStack -SkuList $withTrial -FreeSkuSet $script:trSkuData.FreeSkuSet |
+                Should -BeFalse -Because 'the raw reading takes the trial for a paid licence, the reading 050 stood down on'
+        }
+        $script:t9P2Annual | Should -Be 109.68
+        $script:t9Downgrade | Should -Be 32.76
+    }
+
+    It 'every stack gets exactly the one card it is named for, with and without the trial, at the figure the licence prices' {
+        foreach ($case in $script:t9Cases) {
+            foreach ($skus in @(@($case.Skus), (@($case.Skus) + $script:trTrial), (@($case.Skus) + 'FLOW_FREE'))) {
+                $seat = Invoke-TrAllScenarios -Skus $skus
+                $label = $skus -join '+'
+                @($seat.Recs | ForEach-Object { $_.Tag }) | Should -Be $case.Tags -Because "$label books $($case.Tags -join ', ') and nothing else"
+                $seat.Recs[0].Savings | Should -Be $case.Figure -Because "$label"
+                $seat.Recs[0].Tier | Should -Be 2
+            }
+        }
+    }
+
+    It 'the Entra Suite beside a standalone P2: 070 stamps the P2, the duplicate books it once, and the downgrade is gone' {
+        foreach ($skus in @(@('ENTRA_SUITE', 'AAD_PREMIUM_P2'), @('ENTRA_SUITE', 'AAD_PREMIUM_P2', $script:trTrial))) {
+            $seat = Invoke-TrAllScenarios -Skus $skus
+            $label = $skus -join '+'
+            $dup = @($seat.Recs | Where-Object { $_.Tag -eq 'DUPLICATE' })
+            $dup.Count | Should -Be 1 -Because $label
+            $dup[0].Savings | Should -Be $script:t9P2Annual -Because $label
+            ([string[]]$dup[0].Metadata['FlaggedSkus']) | Should -Contain 'AAD_PREMIUM_P2' -Because "070 stamps the P2 on $label"
+            @($seat.Recs | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }).Count | Should -Be 0 -Because $label
+        }
+    }
+
+    It 'the P2 is claimed once: the cards that name it book at most its price between them, and the row books that claim' {
+        foreach ($case in $script:t9Cases) {
+            foreach ($skus in @(@($case.Skus), (@($case.Skus) + $script:trTrial))) {
+                $seat = Invoke-TrAllScenarios -Skus $skus
+                $label = $skus -join '+'
+                Get-TrClaimed -Recs $seat.Recs -Sku 'AAD_PREMIUM_P2' | Should -BeLessOrEqual $script:t9P2Annual -Because "$label would double-claim the P2 otherwise"
+                Get-TrBookedTotal -Recs $seat.Recs | Should -BeLessOrEqual $seat.Annual -Because $label
+                [decimal]$seat.Row.'Estimated Annual Savings (EUR)' | Should -Be $case.Figure -Because $label
+            }
+        }
+    }
+
+    It 'with and without the trial the seat gets identical cards, and the same cards as beside an explicit 0.00 row' {
+        foreach ($case in $script:t9Cases) {
+            $plain = Get-TrSignature -Recs (Invoke-TrAllScenarios -Skus @($case.Skus)).Recs
+            $plain | Should -Not -BeNullOrEmpty -Because "non-vacuity: $($case.Name) books a card"
+            Get-TrSignature -Recs (Invoke-TrAllScenarios -Skus (@($case.Skus) + $script:trTrial)).Recs | Should -BeExactly $plain
+            Get-TrSignature -Recs (Invoke-TrAllScenarios -Skus (@($case.Skus) + 'FLOW_FREE')).Recs | Should -BeExactly $plain
+        }
+    }
+
+    It 'control: a trial beside a PAID productivity licence keeps 050''s card, and the downgrade stands down beside it' {
+        $seat = Invoke-TrAllScenarios -Skus @('AAD_PREMIUM_P2', 'STANDARDPACK', $script:trTrial)
+        @($seat.Recs | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }).Count | Should -Be 1
+        @($seat.Recs | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }).Count | Should -Be 0
+    }
+}
+
+Describe 'TrialReaders grid -- the six stacks the seat sweep measures' {
     BeforeAll {
         $script:t7Grid = Import-PowerShellDataFile -Path (Join-Path $script:trRoot 'tools\SeatSweep.Grid.psd1')
         $script:t7Keys = @($script:t7Grid.Stacks | ForEach-Object { (@($_) -join '+') })
@@ -575,6 +783,24 @@ Describe 'TrialReaders grid -- the two stacks the seat sweep measures' {
         $script:trSkuData.FreeSkuSet.Contains($script:trTrial) | Should -BeFalse
         Test-SkuRecognisedFree -Sku 'FLOW_FREE' -SkuData $script:trSkuData | Should -BeTrue
         $script:trSkuData.FreeSkuSet.Contains('FLOW_FREE') | Should -BeTrue
+    }
+
+    It 'carries the four stacks the review added, once each: P2 beside the trial, EMS E5 and P2 beside it, the Entra Suite and P2 with and without it' {
+        $added = @("AAD_PREMIUM_P2+$($script:trTrial)", "EMSPREMIUM+AAD_PREMIUM_P2+$($script:trTrial)", 'ENTRA_SUITE+AAD_PREMIUM_P2',
+            "ENTRA_SUITE+AAD_PREMIUM_P2+$($script:trTrial)")
+        foreach ($key in $added) {
+            @($script:t7Keys | Where-Object { $_ -eq $key }).Count | Should -Be 1 -Because "stack $key"
+        }
+    }
+
+    It 'the four stacks hold only licences the catalogue prices, plus the trial the predicate reads as free' {
+        foreach ($key in @("AAD_PREMIUM_P2+$($script:trTrial)", "EMSPREMIUM+AAD_PREMIUM_P2+$($script:trTrial)", 'ENTRA_SUITE+AAD_PREMIUM_P2',
+            "ENTRA_SUITE+AAD_PREMIUM_P2+$($script:trTrial)")) {
+            foreach ($sku in ($key -split '\+')) {
+                if ($sku -eq $script:trTrial) { Test-SkuRecognisedFree -Sku $sku -SkuData $script:trSkuData | Should -BeTrue -Because "$sku in $key"; continue }
+                [decimal]$script:trSkuData.MonthlyPrices[$sku] | Should -BeGreaterThan 0 -Because "$sku in $key"
+            }
+        }
     }
 }
 
