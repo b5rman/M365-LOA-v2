@@ -517,6 +517,26 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
 
 ### Unreleased
 
+- **Four more places now read an unpriced trial or free licence as free.** A trial beside an
+  identity licence no longer stops the account reading as identity-only. The no-activity assessment
+  no longer puts that licence forward on the account, while the never-signed-in and dormant-account
+  assessments still put it forward on the sign-in basis and say the account holds only
+  identity-class paid licences, naming only the identity licence. The usage observations on a PIM
+  holder stand down in the same way. An account holding only a trial gets no no-activity card. The
+  never-signed-in and dormant shared-mailbox conversion cards no longer count a trial among the
+  "licences with no price on record". A Teams Phone resource account beside a trial still reads
+  as a resource account. Unchanged by design: the unattended-licence review's list of free add-ons
+  (an explicit list plus a 0.00 price row), and the Power BI entitlement read, which answers
+  "unknown" rather than "no" for an unpriced trial. The Entra ID P2 downgrade now stands down
+  beside a duplicate-licence reclaim that already claims the same P2 (Entra Suite beside a standalone
+  P2 booked EUR 142.44 on a EUR 109.68 licence). None of the 37 runs to date holds a trial without a
+  0.00 price row, nor Entra Suite beside a standalone P2, so no real account changes today.
+  Measured across 179,340 synthetic seats before release, against the code before this change: 12 rows book more (EUR 1,008.48 in total -- the P2
+  downgrade or the duplicate reclaim that the no-activity card used to stand down, the figures the
+  code already books beside a licence with a 0.00 price row) and 780 rows book less (EUR 25,552.80,
+  the Entra Suite double claim); 852 cards are withdrawn, 20 added and 76 reworded. Gated on 9,924
+  tests across 68 files (0 failed, 2 skipped).
+
 - **A confirmed litigation hold no longer stands down the later assessments that leave the
   mailbox plan alone, and informational cards stand down beside a booked removal or replacement of
   the whole licence.** The dormant-account, never-signed-in and forwarding-mailbox assessments on

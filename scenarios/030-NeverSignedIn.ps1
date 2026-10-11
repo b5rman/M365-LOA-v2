@@ -342,14 +342,24 @@
         # independent semantic, not a bug that might be fixed upstream): an empty HashSet
         # collapses the assignment to $null, a non-empty one silently degrades to Object[].
         # The statement form avoids that capture entirely.
+        # Trial ruling (owner, 2026-10-09: an unpriced trial counts as $0 / free and cannot justify a
+        # paid claim): the helper reads "free" through Test-SkuRecognisedFree when it is handed the
+        # catalogue, so an Entra ID P1 beside a trial is identity-only exactly as it is beside an
+        # explicit 0.00 licence, and the licences the sentence names are Get-PaidSkuStack's -- the
+        # same paid stack this file stamps as FlaggedSkus -- so a trial is never named as an
+        # identity-class licence. No catalogue (the else side) keeps the raw-set reading.
         if ($tenant -and $tenant.SkuData) {
             $freeSkuSet030 = $tenant.SkuData.FreeSkuSet
+            $skuData030 = $tenant.SkuData
         } else {
             $freeSkuSet030 = New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase)
+            $skuData030 = $null
         }
-        $identityOnly030 = Test-IdentityOnlyLicenseStack -SkuList $ctx.SkuList -FreeSkuSet $freeSkuSet030
+        $identityOnly030 = Test-IdentityOnlyLicenseStack -SkuList $ctx.SkuList -FreeSkuSet $freeSkuSet030 -SkuData $skuData030
         if ($identityOnly030) {
-            $idNames030 = ($ctx.SkuList | Where-Object { $_ -and -not $freeSkuSet030.Contains($_) } | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ', '
+            # ASSIGN first: Get-PaidSkuStack returns a leading-comma array, and piping the call nests it.
+            $paidStack030 = Get-PaidSkuStack -Ctx $ctx -Tenant $tenant
+            $idNames030 = ($paidStack030 | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ', '
         } else {
             $idNames030 = ''
         }
@@ -743,21 +753,16 @@
                 # already used verbatim at 025:154, so this is a prose selector over existing
                 # data rather than new plumbing. Rendered ONLY when a figure is actually quoted
                 # (an unpriced-stack card quotes none) and at least one held licence is
-                # unpriced. FreeSkuSet EXCLUSION (S6 verify round, MEDIUM): Get-SkuMonthlyPrice
-                # returns 0 for a missing row AND for an explicit 0.00 row, and FreeSkuSet is
-                # built from exactly the explicit-0.00 rows (SkuInventory.psm1:135-138) -- a
-                # deliberately free product (TEAMS_EXPLORATORY, FLOW_FREE, ...) HAS a price on
-                # record and costs nothing, so counting it here told the reader unaccounted
-                # spend exists. Only genuinely rowless SKUs count. KEEP BYTE-TWINNED with the
-                # sibling file.
-                $freeSet030 = $null
-                # STATEMENT-form assignment (cubic P1 on PR S6): `$x = if (...) { $hashset }`
-                # ENUMERATES the HashSet through the pipeline -- Object[] (case-SENSITIVE
-                # IList.Contains), a bare STRING on a single-element set (substring
-                # semantics), or $null when empty. Direct assignment preserves the
-                # OrdinalIgnoreCase HashSet instance.
-                if ($tenant.SkuData -and $tenant.SkuData.ContainsKey('FreeSkuSet')) { $freeSet030 = $tenant.SkuData.FreeSkuSet }
-                $unpricedHeld030 = @($ctx.SkuList | Where-Object { (Get-SkuMonthlyPrice $_) -le 0 -and -not ($freeSet030 -and $freeSet030.Contains($_)) })
+                # unpriced. WHAT COUNTS AS UNPRICED (S6 verify round, MEDIUM, then the trial
+                # ruling): Get-SkuMonthlyPrice returns 0 for a missing row AND for an explicit
+                # 0.00 row -- a deliberately free product (TEAMS_EXPLORATORY, FLOW_FREE, ...) HAS
+                # a price on record and costs nothing, so counting it here told the reader
+                # unaccounted spend exists. Owner ruling 2026-10-09: an unpriced TRIAL counts as
+                # $0 / free too, so it is no spend the quoted figure leaves out. Only a licence
+                # that is paid at an unknown price counts: Get-LoaUnpricedPaidSkus, the helper
+                # this file's never-signed-in leg reads for the same question (price not above
+                # zero and not Test-SkuRecognisedFree). KEEP BYTE-TWINNED with the sibling file.
+                $unpricedHeld030 = @(Get-LoaUnpricedPaidSkus -SkuList $ctx.SkuList -SkuData $tenant.SkuData)
                 $mixedPriceNote030 = if ($hasPricedAnnualCost030 -and $unpricedHeld030.Count -gt 0) {
                     " The quoted figure covers this account's priced licenses only; $($unpricedHeld030.Count) held license(s) have no price on record."
                 } else { "" }

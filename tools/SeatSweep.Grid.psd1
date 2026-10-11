@@ -23,8 +23,18 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 173,460 seats
-# (245 shapes x 177 stacks x 2 families x 2 PstnData states) -- 2026-10-10 (the hold rulings: a
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 179,340 seats
+# (245 shapes x 183 stacks x 2 families x 2 PstnData states) -- 2026-10-11 (the trial ruling's
+# remaining readers, and the review of that change) added six stacks, no shape: Entra ID P1 beside
+# the Teams Commercial trial and its control beside Power Automate Free (an explicit 0.00 row), then
+# the four the review found the grid could not see: Entra ID P2 beside the trial, Enterprise
+# Mobility + Security and P2 beside it, and the Entra Suite beside P2 with and without it. On
+# stacks the grid lacked, 050's Savings-0 no-activity card (some forty later scenarios read it)
+# stood the later cards down, and reading the trial as free releases them; no stack held the Entra
+# Suite, where 070's duplicate and 200's downgrade of one P2 summed past the licence. The grid holds
+# no seat with a Privileged Identity Management role, so 280's two arms are unit-tested only, and
+# the sweep worker builds its own context and never sets the phone-resource flag, so that
+# reader is too; 2026-10-10 (the hold rulings: a
 # whole-licence removal that waits on a litigation hold is stamped blocked) added seven shapes, no trait
 # and no stack: the dormant member on hold, the dormant admin on hold, the member that never signed
 # in on hold (040's base and admin cards and 030's flat card, each at the full figure at Review), the
@@ -1167,6 +1177,40 @@
         # profile.
         @('WIN10_VDA_E3', 'TEAMS_COMMERCIAL_TRIAL'),
         @('OFFICESUBSCRIPTION', 'TEAMS_COMMERCIAL_TRIAL'),
+        # 2026-10-11 (the trial ruling reaches the last "is this free" readers: the identity-only
+        # test with its four callers, 050's and 280's all-free arms, 030's and 040's mixed-price
+        # notes and the phone-resource test). Entra ID P1 beside the Teams Commercial trial, an
+        # identity licence beside an unpriced, trial-named one. Until then the trial counted as a
+        # PAID licence there, so the seat was not identity-only: 050 assessed it, and 030 / 040 wrote
+        # the zero-activity line where an identity-only seat gets the sentence naming the licence.
+        # Under the ruling the trial is free and the seat is identity-only, as it already was
+        # beside an explicit 0.00 row (the next stack).
+        @('AAD_PREMIUM', 'TEAMS_COMMERCIAL_TRIAL'),
+        # The control for the stack above: the same identity licence beside Power Automate Free,
+        # which has an explicit 0.00 row. Identity-only before the ruling's follow-up as well, so a
+        # sweep against master must show no difference on this stack at all.
+        @('AAD_PREMIUM', 'FLOW_FREE'),
+        # 2026-10-11 (the review of the change above). The pair above is the grid's only identity
+        # licence beside the trial, and no later card books on it once 050 stands down, so a sweep
+        # that moved no row there said nothing about the class. On a stack where a later card does
+        # book, 050's Savings-0 no-activity card used to stand it down, and reading the trial as
+        # free releases it, exactly as an explicit 0.00 row beside the same licences always has.
+        # Entra ID P2 beside the trial: 200's P2 to P1 downgrade, a standalone P2 with nothing
+        # beside it that bundles P2.
+        @('AAD_PREMIUM_P2', 'TEAMS_COMMERCIAL_TRIAL'),
+        # Enterprise Mobility + Security and a standalone P2 beside the trial: EMS E5 bundles P2,
+        # so 070 books the standalone one as a duplicate at its full price, and 200 stays silent
+        # (its own gate reads the bundle).
+        @('EMSPREMIUM', 'AAD_PREMIUM_P2', 'TEAMS_COMMERCIAL_TRIAL'),
+        # The Entra Suite beside a standalone P2, no trial. The suite's bundle row carries P2, so
+        # 070 books the standalone one as a duplicate at its full price; 200 does not count the
+        # suite as a bundler (a prerequisite product, sold as an add-on to an Entra ID P2) and
+        # downgraded the same P2 beside it, so the two summed past the licence. No stack held the
+        # Entra Suite, so no sweep saw it. The control for 200's stand-down beside 070's claim.
+        @('ENTRA_SUITE', 'AAD_PREMIUM_P2'),
+        # The same beside the trial: 050's Savings-0 card no longer stands the two down, and 200
+        # now defers to 070's claim on the P2, so the seat books the duplicate alone.
+        @('ENTRA_SUITE', 'AAD_PREMIUM_P2', 'TEAMS_COMMERCIAL_TRIAL'),
         # Two licences whose Microsoft product name says free: Business Apps (free) and Microsoft
         # Teams Trial. Both are named and unpriced, with no bundle row or profile, and neither part
         # number carries a trial or free marker, so a rule that reads the NAME would take them for

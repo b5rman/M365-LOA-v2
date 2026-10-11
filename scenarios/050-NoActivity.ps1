@@ -67,15 +67,36 @@
         # Task C10 (PR C, 2026-07-24, item 29): the identity-class SKU list moved to the
         # single-source-of-truth Helpers.psm1 export Test-IdentityOnlyLicenseStack (also
         # consumed by 030/040 for their own identity-only evidence-sentence wording). This
-        # guard keeps its own free-only-stack fallback below (unchanged) -- the helper
-        # deliberately requires at least one PAID identity SKU and returns false on an
-        # all-free/empty stack, which must still be suppressed here (no paid workload-bearing
-        # license either).
+        # guard keeps its own all-free arm beside it -- the helper deliberately requires at
+        # least one PAID identity SKU and returns false on an all-free/empty stack, which must
+        # still be suppressed here (no paid workload-bearing license either).
+        # TRIAL RULING (owner, 2026-10-09: an unpriced trial counts as $0 / free and cannot
+        # justify a paid claim): "free" in BOTH arms is the run's one predicate,
+        # Test-SkuRecognisedFree. The helper reads it when it is handed the catalogue
+        # (-SkuData), and the all-free arm asks Get-PaidSkuStack -- the SkuList minus the
+        # recognised-free licences -- for nothing. So an Entra ID P1 beside a trial is
+        # identity-only exactly as it is beside an explicit 0.00 licence, and a stack of
+        # nothing but trials and free sign-ups is all free. Get-PaidSkuStack fails OPEN to the
+        # whole SkuList when the free set cannot be read: nothing is then free, which is what
+        # the raw-set test did with an unread set too. Reach: AnnualCost sums the same price
+        # list, so a stack of recognised-free licences books 0 and the AnnualCost gate further
+        # down returns null for it as well; the all-free arm states that outright and covers a
+        # context whose cost was set from elsewhere.
+        # Statement-form on purpose: `$x = if (...) { $hashset }` ENUMERATES the HashSet
+        # through the pipeline (Object[], a bare string for one element, $null when empty).
         # HashSet fallback via New-Object, not [Type]::new() -- see 100-CopilotAdoption.ps1's
         # CopilotQualifyingSkus fallback for the PowerShell 7.6.2 quirk this avoids.
-        $freeSkuSet = if ($tenant -and $tenant.SkuData) { $tenant.SkuData.FreeSkuSet } else { New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase) }
-        if ((Test-IdentityOnlyLicenseStack -SkuList $ctx.SkuList -FreeSkuSet $freeSkuSet) -or
-            (@($ctx.SkuList | Where-Object { -not $freeSkuSet.Contains($_) }).Count -eq 0)) { return $null }
+        if ($tenant -and $tenant.SkuData) {
+            $freeSkuSet = $tenant.SkuData.FreeSkuSet
+            $skuData050 = $tenant.SkuData
+        } else {
+            $freeSkuSet = New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase)
+            $skuData050 = $null
+        }
+        # ASSIGN first: Get-PaidSkuStack returns a leading-comma array, and piping the call nests it.
+        $paidStack050 = Get-PaidSkuStack -Ctx $ctx -Tenant $tenant
+        if ((Test-IdentityOnlyLicenseStack -SkuList $ctx.SkuList -FreeSkuSet $freeSkuSet -SkuData $skuData050) -or
+            @($paidStack050).Count -eq 0) { return $null }
 
         # BF-048: ctx.HasAnyActivity is an OR over EmailTotal/TeamsTotal/ODTotal/SPTotal plus the
         # device-usage flags, and TeamsMeetingsOrganized is NOT one of TeamsTotal's summands

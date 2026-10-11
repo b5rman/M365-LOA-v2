@@ -1585,16 +1585,36 @@ function Test-IdentityOnlyLicenseStack {
         covers the all-free/no-paid-SKU case via its own free-only fallback check -- this
         helper deliberately does not, so callers must not assume false here means "safe to
         proceed" without their own free-only handling if that matters to them.
+
+        TWO READINGS OF "FREE", chosen by whether the caller hands over its catalogue.
+        OWNER RULING (2026-10-09): "In LOA reporting and partner incentive claims, an unpriced
+        trial must be counted as $0 / free, and it cannot be used to justify paid license
+        claims." So with -SkuData a held SKU is free when Test-SkuRecognisedFree says so (an
+        explicit 0.00 price row, a trial or free sign-up part number, a product name that says
+        Trial, Free or Viral): an identity license beside the Teams Commercial trial
+        (TEAMS_COMMERCIAL_TRIAL) is identity-only, as it is beside Power Automate Free.
+        030, 040, 050 and 280 pass their tenant catalogue, so every one of them reads the
+        trial the way 010, 125 and Get-PaidSkuStack do. Without -SkuData (a caller with no
+        catalogue at hand, and this helper's own older tests) the filter is the raw
+        -FreeSkuSet membership, unchanged: a SKU with no price row is then PAID, a trial
+        included.
     .PARAMETER SkuList
         The user's held SKU partnumbers (ctx.SkuList).
     .PARAMETER FreeSkuSet
         Tenant-wide set of zero-priced SKU partnumbers (tenant.SkuData.FreeSkuSet). A free
         SKU is excluded from the paid-SKU test either way. $null-tolerant -- treated as an
-        empty set when not supplied.
+        empty set when not supplied. With -SkuData it is the run's own set that
+        Test-SkuRecognisedFree reads in place of the catalogue's (when $null, the catalogue's).
+    .PARAMETER SkuData
+        Optional catalogue (tenant.SkuData). When it is a dictionary, "free" is
+        Test-SkuRecognisedFree against it (the load gate included: a catalogue with no
+        MonthlyPrices recognises nothing as free, FreeSkuSet or not). Untyped and $null-tolerant
+        because Helpers.psm1 carries no class import; anything that is not a dictionary reads as
+        not supplied.
     .OUTPUTS
         bool
     #>
-    param([string[]]$SkuList, [System.Collections.Generic.HashSet[string]]$FreeSkuSet)
+    param([string[]]$SkuList, [System.Collections.Generic.HashSet[string]]$FreeSkuSet, [AllowNull()] $SkuData)
     # BF-111: ENTRA_ID_GOVERNANCE_P2 belongs on this list and was missing from it. It is a
     # real, independently-held identity SKU (060-AdminReview.ps1 already classes it with
     # AAD_PREMIUM_P2 / ENTRA_SUITE / ENTRA_ID_GOVERNANCE as identity/PIM-class, and
@@ -1653,7 +1673,15 @@ function Test-IdentityOnlyLicenseStack {
     } else {
         $free = New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase)
     }
-    $paid = @($SkuList | Where-Object { $_ -and -not $free.Contains($_) })
+    # The two readings of "free" (see .DESCRIPTION). With a catalogue the filter is the ONE
+    # predicate every other "is this free" reader uses, so an unpriced trial leaves the paid
+    # stack here as it does in 010, 125 and Get-PaidSkuStack. $free above is still built first and
+    # still serves the other reading, byte for byte the filter this helper always had.
+    if ($SkuData -is [System.Collections.IDictionary]) {
+        $paid = @($SkuList | Where-Object { $_ -and -not (Test-SkuRecognisedFree -Sku $_ -SkuData $SkuData -FreeSkuSet $FreeSkuSet) })
+    } else {
+        $paid = @($SkuList | Where-Object { $_ -and -not $free.Contains($_) })
+    }
     $paidIdentity = @($paid | Where-Object { $identitySkus.Contains($_) })
     return ($paid.Count -gt 0 -and $paidIdentity.Count -eq $paid.Count)
 }
@@ -2629,7 +2657,9 @@ function Test-SkuRecognisedFree {
         sign-up licence the owner does not price (its part number carries a trial or free
         sign-up marker, or Microsoft's product name says Trial, Free or Viral)? The "is this
         free" predicate for 010's paid-or-free card, 125's free path, SummaryEngine's
-        disabled-account split, Get-PaidSkuStack (the FlaggedSkus claim) and Get-LoaUnknownSkus.
+        disabled-account split, Get-PaidSkuStack (the FlaggedSkus claim), Get-LoaUnknownSkus,
+        Test-IdentityOnlyLicenseStack (with -SkuData) and through it 030, 040, 050 and 280, and
+        UserContext's IsPhoneResource.
     .DESCRIPTION
         AN UNPRICED SKU IS PAID, NOT FREE (the repo's settled reading, Get-PaidSkuStack): a SKU
         with no price row is one whose price is unknown, never one that costs nothing. Free is
@@ -2637,13 +2667,22 @@ function Test-SkuRecognisedFree {
         reporting and partner incentive claims, an unpriced trial must be counted as $0 / free,
         and it cannot be used to justify paid license claims." Every caller above reads that
         trial through this one predicate, so on a readable catalogue the card, the claim stamp, the
-        summary count and the unknown-licence flag agree. Other "is this free" readers still read
-        the raw FreeSkuSet (Test-IdentityOnlyLicenseStack and its 030/040/050/280 callers, and the
-        all-free arms in 050 and 280; UserContext's IsPhoneResource), so they read a trial as paid
-        until they move onto this predicate (a follow-up). 274's residual test is an allowlist plus a
-        0.00 price by design, so a trial changes nothing there; and the Power BI entitlement helper
-        reads an unpriced trial as 'Unknown' rather than 'No', the safe direction, since a trial of
-        a paid Power BI licence can carry its rights. The order:
+        summary count and the unknown-licence flag agree. So do the readers that followed: every
+        "is this free" reader that words a card, books a figure or reaches a deliverable is now on
+        this predicate except two, which differ on purpose. Test-IdentityOnlyLicenseStack reads it
+        whenever a caller hands it the catalogue (-SkuData: 030, 040, 050 and 280 do; without it
+        the raw FreeSkuSet filter stays), 030 and 040 name the paid licences from
+        Get-PaidSkuStack and count the unpriced ones from Get-LoaUnpricedPaidSkus, the all-free
+        arms in 050 and 280 test Get-PaidSkuStack for nothing, and UserContext's IsPhoneResource
+        asks it of every co-held licence. The two that differ: 274's residual test is an allowlist
+        plus a 0.00 price by design, so a trial changes nothing there; and the Power BI
+        entitlement helper reads an unpriced trial as 'Unknown' rather than 'No', the safe
+        direction, since a trial of a paid Power BI licence can carry its rights. A third reader
+        stays on the raw set and is harmless: SkuInventory's mapping validation (the console line
+        "N paid suite(s) not in suiteIncludes") tests the 0.00 set the inventory builds from the
+        price list, writes to the console only, reaches no deliverable and books nothing; a trial
+        with three or more service plans and no bundle row is listed there as a paid suite, and
+        that is all it does. The order:
           1. LOAD GATE -- a catalogue with no MonthlyPrices, or an empty one, recognises
              nothing as free. An unread price list proves nothing, and a trial-looking name is
              only a hint while the price list that could contradict it was not read.
@@ -2791,7 +2830,8 @@ function Get-LoaUnpricedPaidSkus {
     .DESCRIPTION
         ONE reading for every card that words a cost of 0: 010's paid-or-free test and the
         unpriced clause on each of its cards that books money, 030's never-signed-in leg that
-        books nothing, and 125's free path. A cost of 0 on a seat is not evidence that the seat
+        books nothing, 030's and 040's mixed-price note on the blocked shared-mailbox conversion
+        card, and 125's free path. A cost of 0 on a seat is not evidence that the seat
         pays nothing. A licence with no price row adds nothing to AnnualCost and is PAID at an
         unknown price (Test-SkuRecognisedFree: free is a finding -- an explicit 0.00 row, a trial
         or free sign-up part number, or a product name that says Trial, Free or Viral; owner

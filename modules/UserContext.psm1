@@ -536,7 +536,13 @@ function Build-UserContext {
     # ── Per-user cost ──
     $userSkuList = @($assignedSkus -split ";\s*" | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -ne "[UNLICENSED]" -and $_ -ne "[NOT IN DIRECTORY]" })
     $ctx.SkuList = $userSkuList
-    $ctx.IsPhoneResource = ($userSkuList -contains "PHONESYSTEM_VIRTUALUSER" -and @($userSkuList | Where-Object { -not $SkuData.FreeSkuSet.Contains($_) -and $_ -ne "PHONESYSTEM_VIRTUALUSER" }).Count -eq 0)
+    # A phone resource account is the Teams Phone resource licence beside nothing paid. "Paid" is
+    # the run's one predicate: a co-held licence that Test-SkuRecognisedFree reads as free (an
+    # explicit 0.00 row, a trial or free sign-up part number, a product name that says Trial, Free
+    # or Viral) does not make the account anything else. Owner ruling 2026-10-09: an unpriced trial
+    # counts as $0 / free. Read against the catalogue GIVEN (PR #348's rule: never the module-scope
+    # one), so a catalogue whose price list was not read recognises nothing as free.
+    $ctx.IsPhoneResource = ($userSkuList -contains "PHONESYSTEM_VIRTUALUSER" -and @($userSkuList | Where-Object { -not (Test-SkuRecognisedFree -Sku $_ -SkuData $SkuData) -and $_ -ne "PHONESYSTEM_VIRTUALUSER" }).Count -eq 0)
     $ctx.HasCpcEnterprise = @($userSkuList | Where-Object { Test-CpcEnterpriseSku $_ }).Count -gt 0
 
     [decimal]$userMonthlyCost = 0
