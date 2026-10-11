@@ -527,11 +527,15 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
   "licences with no price on record". A Teams Phone resource account beside a trial still reads
   as a resource account. Unchanged by design: the unattended-licence review's list of free add-ons
   (an explicit list plus a 0.00 price row), and the Power BI entitlement read, which answers
-  "unknown" rather than "no" for an unpriced trial. None of the 37 runs to date holds a trial
-  without a 0.00 price row, so no real account changes today. Measured across 175,420 synthetic
-  seats before release, against the code before this change: no row books more or less; 8 cards
-  are withdrawn, none added and 16 reworded. Gated on 9,909 tests across 68 files
-  (0 failed, 2 skipped).
+  "unknown" rather than "no" for an unpriced trial. The Entra ID P2 downgrade now stands down
+  beside a duplicate-licence reclaim that already claims the same P2 (Entra Suite beside a standalone
+  P2 booked EUR 142.44 on a EUR 109.68 licence). None of the 37 runs to date holds a trial without a
+  0.00 price row, so no real account changes today. Measured across 179,340 synthetic seats before
+  release, against the code before this change: 12 rows book more (EUR 1,008.48 in total -- the P2
+  downgrade or the duplicate reclaim that the no-activity card used to stand down, the figures the
+  code already books beside a licence with a 0.00 price row) and 780 rows book less (EUR 25,552.80,
+  the Entra Suite double claim); 852 cards are withdrawn, 20 added and 76 reworded. Gated on 9,924
+  tests across 68 files (0 failed, 2 skipped).
 
 - **A confirmed litigation hold no longer stands down the later assessments that leave the
   mailbox plan alone, and informational cards stand down beside a booked removal or replacement of
