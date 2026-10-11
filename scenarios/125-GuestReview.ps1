@@ -798,7 +798,7 @@
             # unplaceable spelling prices Exchange Online Kiosk at 1.73/mo, where passing that
             # spelling through would have blocked the Kiosk answer and priced Plan 1 at 3.50),
             # and the helper's Plan 1 status quo where the filter leaves nothing at all. 567 of
-            # the catalogue's 669 partnumbers answer 'Unknown', 154 of them priced. Whether an
+            # the catalogue's 669 partnumbers answer 'Unknown', 151 of them priced. Whether an
             # unplaceable GRANT should block the Kiosk answer the way an unplaceable TIER
             # already does is an open question, filed as its own PR. The hold-unverified
             # switch is the invariant the plan names: MailboxType is EXO-sourced, so a leg on an

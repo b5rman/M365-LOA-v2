@@ -2609,8 +2609,8 @@ function Test-SkuUnderstood {
             this licence is".
           * Test-SkuRecognisedFree -- "it costs nothing, with evidence".
 
-        WHY A NAME IS A LABEL, NOT KNOWLEDGE. Of the 669 part numbers the catalogue names, 404
-        have no price row, and 390 of those have no suite row and no capability profile either:
+        WHY A NAME IS A LABEL, NOT KNOWLEDGE. Of the 669 part numbers the catalogue names, 407
+        have no price row, and 393 of those have no suite row and no capability profile either:
         the audit knows what Microsoft CALLS them and nothing about what they provide or cost.
         Names are added in bulk from Microsoft's own licensing list
         (tools/Update-SkuFriendlyNames.ps1), so a rule keyed on a name would change its answer
