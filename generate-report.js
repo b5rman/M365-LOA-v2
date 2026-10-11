@@ -260,6 +260,10 @@ if (tier2Items.length > 0) {
   }
 }
 
+// Tenant-level Teams Rooms Pro-to-Basic amount, parsed from the .txt's TENANT RIGHT-SIZING block. Null when the
+// block is absent (no priced Pro room, or an older .txt): an empty object would be truthy, so the amount is the gate.
+const tenantRs = (d.tenantRightSizing && d.tenantRightSizing.amount) ? d.tenantRightSizing : null;
+
 // Other savings + reconciliation (Fix wave 1, FIX 3): deliberately OUTSIDE the Tier 2
 // items gate above -- a tenant can have Other savings (secondary findings on
 // compliance/hygiene-primary users) with zero Tier 2 tile rows, and the reconciliation
@@ -274,8 +278,12 @@ if (d.otherSavings) {
   // FIX 1: prefer the .txt-parsed exact-cents figure so this equation's two sides actually
   // balance; fall back to the (whole-euro, heatmap-KPI-derived) optimizationPotential for an
   // older output folder whose .txt predates the exact field.
+  // With a Teams Rooms Pro-to-Basic amount (the tenant-level term that joined the headline 2026-10-11) the sum has a
+  // fifth part; without one the sentence is the long-standing four-part form, unchanged.
   coverChildren.push(para([
-    txt(`Tier 1 + Tier 2 + Other savings + Unassigned pool = ${d.optimizationPotentialExact || d.optimizationPotential || '—'}`, { italics: true })
+    txt(tenantRs
+      ? `Tier 1 + Tier 2 + Other savings + Unassigned pool + Tenant right-sizing = ${d.optimizationPotentialExact || d.optimizationPotential || '—'}`
+      : `Tier 1 + Tier 2 + Other savings + Unassigned pool = ${d.optimizationPotentialExact || d.optimizationPotential || '—'}`, { italics: true })
   ], { after: 200 }));
 }
 
@@ -295,6 +303,17 @@ if (poolWasteItems.length > 0) {
       txt(d.poolWaste.total, { bold: true, color: PURPLE })
     ], { after: 200 }));
   }
+}
+
+// Tenant-level right-sizing: the Teams Rooms Pro licences that can move to the free Basic licence. Like the pool it
+// is a tenant figure no user row books, it is in Estimated Optimization Potential, and it is in neither tier subtotal.
+if (tenantRs) {
+  coverChildren.push(heading('Tenant-Level Right-Sizing', HeadingLevel.HEADING_2));
+  coverChildren.push(dataTable(
+    ['Opportunity', 'Rooms', 'Potential Annual Savings'],
+    [['Teams Rooms Pro to Basic', `${tenantRs.rooms} of ${tenantRs.proRooms} rooms`, tenantRs.amount]],
+    [4500, 2500, 2360]
+  ));
 }
 
 coverChildren.push(pageBreak());

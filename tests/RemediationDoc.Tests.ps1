@@ -415,3 +415,39 @@ Describe 'remediation-doc.js License Right-Sizing section' {
         $script:codeText | Should -Not -Match ([char]0x2014)
     }
 }
+
+Describe 'M365-RemediationDoc.ps1 -- Teams Rooms Pro to Basic package in the payload (2026-10-11)' {
+    BeforeAll {
+        # The default fixture plus a SkuInventory CSV that also holds three Teams Rooms Pro rooms (fully assigned, 34.70 a month).
+        $script:rmFolder = New-DocFixtureRun -Folder (Join-Path $TestDrive 'doc-rooms')
+        $sku = {
+            param($Part, $Friendly, $Total, $Consumed, $Price)
+            [PSCustomObject]@{
+                'SkuPartNumber' = $Part; 'Friendly Name' = $Friendly; 'AppliesTo' = 'User'; 'CapabilityStatus' = 'Enabled'
+                'Total' = $Total; 'ConsumedUnits' = $Consumed; 'Available' = ($Total - $Consumed)
+                'Monthly Unit Price (EUR)' = $Price
+                'Next Lifecycle Date' = '27/06/2099'; 'Subscription Status' = 'Enabled'; 'Is Trial' = 'False'
+            }
+        }
+        @(
+            (& $sku 'SPE_E3' 'Microsoft 365 E3' 100 95 '33.10'),
+            (& $sku 'Microsoft_Teams_Rooms_Pro' 'Microsoft Teams Rooms Pro' 3 3 '34.70')
+        ) | Export-Csv -Path (Join-Path $script:rmFolder 'M365_SkuInventory_20990101_000000.csv') -NoTypeInformation -Encoding UTF8
+        & $script:scriptPath -OutputFolder $script:rmFolder -CustomerName 'Contoso' -PayloadOnly *> $null
+        $script:rmPayload = (Get-Content (Join-Path $script:rmFolder 'M365_RemediationProposal_20990101_000000.json') -Raw) | ConvertFrom-Json
+    }
+
+    It 'carries the Rooms package in Phase 2 with its amount and licence count, and no Users array (the proposal is package-level)' {
+        $pkg = @($script:rmPayload.plan.Phases[1].Packages | Where-Object { @($_.Tags) -contains 'TEAMS_ROOMS_BASIC' })
+        $pkg.Count | Should -Be 1
+        [decimal]$pkg[0].SavingsEUR | Should -Be ([decimal]1249.20)
+        $pkg[0].UserCount | Should -Be 1 -Because 'one Pro spelling, not three rooms'
+        $pkg[0].PSObject.Properties['Users'] | Should -BeNullOrEmpty
+        $pkg[0].Action | Should -Be 'Move Teams Rooms Pro devices to the free Basic licence'
+    }
+
+    It 'the proposal total includes the package and the people count does not: 500 + the pool + 1249.20, two people' {
+        [decimal]$script:rmPayload.plan.Totals.SavingsEUR | Should -Be ([decimal](500 + 5 * 33.10 * 12 + 3 * 34.70 * 12))
+        $script:rmPayload.plan.Totals.UserCount | Should -Be 2 -Because 'Alice (savings) and Bob (compliance only); a licence row is not a person'
+    }
+}

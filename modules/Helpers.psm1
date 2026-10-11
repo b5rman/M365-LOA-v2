@@ -2588,6 +2588,136 @@ function Test-SkuIsPerServerLicense {
     return ($clean -in @('MDATP_Server'))
 }
 
+function Get-TeamsRoomsBasicOpportunity {
+    <#
+    .SYNOPSIS
+        How many Teams Rooms Pro rooms could move to the free Teams Rooms Basic licence, and what
+        that is worth a year at the price in force.
+    .DESCRIPTION
+        ONE reading shared by both consumers, so they cannot disagree about the same tenant: the
+        executive summary (SummaryEngine: the Estimated Optimization Potential headline, the two
+        Tenant rows and the .txt block) and the remediation plan (RemediationEngine: the tenant
+        package whose total keeps equal to that headline).
+
+        INPUT. Any objects carrying SkuPartNumber, ConsumedUnits and CapabilityStatus: Graph
+        subscribedSkus objects and the SkuInventory CSV rows both do (a CSV cell is a string and
+        is parsed). Only a subscription whose CapabilityStatus is 'Enabled' counts, and a blank or
+        absent status does NOT: an unknown status must not be what lets a saving through. Rows
+        with no consumed units are ignored.
+
+        THE LISTS. Pro = Microsoft_Teams_Rooms_Pro, Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing,
+        MEETING_ROOM (Teams Rooms Standard) and MTR_PREM (Teams Rooms Premium). Basic =
+        Microsoft_Teams_Rooms_Basic and its without-Audio-Conferencing spelling. A Basic room
+        without Audio Conferencing fills one of the same 25 free slots as any other Basic room;
+        left out of the list, a tenant with 25 of them would be offered a 26th at the Pro price.
+        Teams Rooms Standard and Premium were retired on 2022-09-01 and can no longer be bought
+        or renewed (licence expert, 2026-10-11), so they are priced here only through their own
+        rows: the catalogue prices MEETING_ROOM and carries no row for MTR_PREM.
+
+        THE AMOUNT. EligibleDowngrades = max(0, min(ProConsumed, 25 - BasicConsumed)) counts
+        every Pro room, a retired one included, because a retired room can still move to Basic.
+        ProPerUnitMonthly is the average price of the PRICED Pro rooms only: a spelling with no
+        price leaves the numerator and the denominator alike, since counting its rooms at 0 would
+        pull the average down and understate every priced room beside it. AnnualSavings values
+        only rooms that have a price (PricedEligibleDowngrades = min(EligibleDowngrades,
+        PricedProConsumed)): a room with no list price is counted in the rooms and never in the
+        amount, and a tenant with no priced Pro room books 0. The two figures coincide whenever
+        every held Pro spelling is priced.
+
+        -PriceOf receives a part number and returns its monthly price. The default reads the
+        catalogue; the remediation plan passes a reader of its own SkuInventory CSV so the plan
+        prices exactly what that file says and never needs the catalogue.
+
+        RETURNS a hashtable: ProConsumed, BasicConsumed, EligibleDowngrades,
+        PricedEligibleDowngrades, PricedProConsumed, UnpricedProSpellings (string[]),
+        ProPerUnitMonthly, AnnualSavings, ProSpellings and BasicSpellings (the part numbers HELD,
+        string[], input order) and ProDetail (one record per held Pro spelling: SkuPartNumber,
+        ConsumedUnits, MonthlyUnitPrice, Priced).
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$Skus = @(),
+        [Parameter()][scriptblock]$PriceOf = { param($sku) Get-SkuMonthlyPrice $sku }
+    )
+
+    $proList        = @('Microsoft_Teams_Rooms_Pro', 'Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing', 'MEETING_ROOM', 'MTR_PREM')
+    $basicList      = @('Microsoft_Teams_Rooms_Basic', 'Microsoft_Teams_Rooms_Basic_without_Audio_Conferencing')
+    $freeBasicSlots = 25   # Teams Rooms Basic is free for up to 25 certified devices per tenant
+
+    $proOrder   = [System.Collections.Generic.List[string]]::new()
+    $proBy      = @{}
+    $basicOrder = [System.Collections.Generic.List[string]]::new()
+    [int]$basicConsumed = 0
+    foreach ($sku in @($Skus)) {
+        if ($null -eq $sku) { continue }
+        $partProp   = $sku.PSObject.Properties['SkuPartNumber']
+        $statusProp = $sku.PSObject.Properties['CapabilityStatus']
+        if (-not $partProp -or -not $statusProp) { continue }
+        if ("$($statusProp.Value)" -ne 'Enabled') { continue }
+        $part  = ("$($partProp.Value)" -replace '[\u200B\uFEFF]', '').Trim()
+        $isPro = $part -in $proList
+        if (-not $isPro -and $part -notin $basicList) { continue }
+        [int]$consumed = 0
+        $consumedProp = $sku.PSObject.Properties['ConsumedUnits']
+        if ($consumedProp) { [void][int]::TryParse(("$($consumedProp.Value)" -replace '[^-\d]', ''), [ref]$consumed) }
+        if ($consumed -le 0) { continue }
+        if ($isPro) {
+            if (-not $proBy.ContainsKey($part)) { $proOrder.Add($part); $proBy[$part] = 0 }
+            $proBy[$part] = [int]$proBy[$part] + $consumed
+        } else {
+            if (-not $basicOrder.Contains($part)) { $basicOrder.Add($part) }
+            $basicConsumed += $consumed
+        }
+    }
+
+    $proDetail = foreach ($part in $proOrder) {
+        [decimal]$unit = 0
+        $price = & $PriceOf $part
+        if ($null -ne $price) { $unit = [decimal]$price }
+        [PSCustomObject]@{
+            SkuPartNumber = $part; ConsumedUnits = [int]$proBy[$part]
+            MonthlyUnitPrice = $unit; Priced = ($unit -gt 0)
+        }
+    }
+    $proDetail = @($proDetail)
+
+    [int]$proConsumed = 0
+    [int]$pricedConsumed = 0
+    [decimal]$pricedMonthly = 0
+    foreach ($d in $proDetail) {
+        $proConsumed += $d.ConsumedUnits
+        if ($d.Priced) {
+            $pricedConsumed += $d.ConsumedUnits
+            $pricedMonthly  += $d.MonthlyUnitPrice * $d.ConsumedUnits
+        }
+    }
+
+    $eligible       = [math]::Max(0, [math]::Min($proConsumed, $freeBasicSlots - $basicConsumed))
+    $pricedEligible = [math]::Min($eligible, $pricedConsumed)
+    [decimal]$perUnit = 0
+    [decimal]$annual  = 0
+    if ($pricedConsumed -gt 0) {
+        $perUnit = $pricedMonthly / $pricedConsumed
+        if ($pricedEligible -gt 0) {
+            $annual = [math]::Round(($pricedMonthly * $pricedEligible * 12) / $pricedConsumed, 2)
+        }
+    }
+
+    return @{
+        ProConsumed              = $proConsumed
+        BasicConsumed            = $basicConsumed
+        EligibleDowngrades       = $eligible
+        PricedEligibleDowngrades = $pricedEligible
+        PricedProConsumed        = $pricedConsumed
+        UnpricedProSpellings     = [string[]]@($proDetail | Where-Object { -not $_.Priced } | ForEach-Object { $_.SkuPartNumber })
+        ProPerUnitMonthly        = $perUnit
+        AnnualSavings            = $annual
+        ProSpellings             = [string[]]@($proOrder)
+        BasicSpellings           = [string[]]@($basicOrder)
+        ProDetail                = $proDetail
+    }
+}
+
 function Test-SkuKnown {
     param([string]$SkuPartNumber)
     $clean = $SkuPartNumber -replace '[\u200B\uFEFF]', ''
@@ -7837,6 +7967,7 @@ Export-ModuleMember -Function @(
     'Get-LoaUnknownSkus',
     'Get-LoaUnpricedPaidSkus',
     'Test-SkuIsPerServerLicense',
+    'Get-TeamsRoomsBasicOpportunity',
     'Get-PlanCapabilities',
     'Merge-UserCapabilities',
     'Initialize-SkuData',

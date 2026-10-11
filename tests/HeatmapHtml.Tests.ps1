@@ -3254,6 +3254,24 @@ Describe 'M365-Heatmap.ps1 -- emitted JavaScript syntax guard (node --check)' -S
             $result.ExitCode | Should -Be 0 -Because "node --check reported a syntax error -- this only checks parseability, not runtime behavior:`n$($result.Output)"
         }
     }
+
+    It 'Stays syntactically valid JavaScript with the Teams Rooms Pro to Basic tile, its tooltip term and the click guard emitted (node --check)' {
+        $rows = @((New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500'))
+        $summary = @(
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Total Annual M365 Spend'; Users = '1'; 'Annual Amount (EUR)' = '5000.00'; 'Pct of Spend' = '100.0%' }
+            [PSCustomObject]@{ Tier = 'Tenant'; Category = 'Teams Rooms: 3 of 3 Pro can use free Basic (0/25 Basic slots used)'; Users = '3'; 'Annual Amount (EUR)' = '1249.20'; 'Pct of Spend' = '' }
+            [PSCustomObject]@{ Tier = 'Tenant'; Category = 'TENANT RIGHT-SIZING TOTAL'; Users = ''; 'Annual Amount (EUR)' = '1249.20'; 'Pct of Spend' = '25.0%' }
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'jsguard-rooms') -SummaryRows $summary
+        $html | Should -Match '"label":"Teams Rooms Pro to Basic"' -Because 'non-vacuity: the Rooms tile is in the page being checked'
+        $html | Should -Match 'Teams Rooms Pro to Basic: &euro;' -Because 'non-vacuity: so is the tooltip term'
+        $blocks = @(Get-InlineScriptBlocks -Html $html)
+        $blocks.Count | Should -Be 2
+        foreach ($js in $blocks) {
+            $result = Test-NodeScriptSyntax -JsSource $js
+            $result.ExitCode | Should -Be 0 -Because "node --check reported a syntax error -- this only checks parseability, not runtime behavior:`n$($result.Output)"
+        }
+    }
 }
 
 Describe 'Light theme: browser-painted colours and control contrast' {
@@ -4360,5 +4378,204 @@ foreach ($shape in @(@{ K = 'pro'; Id = 'ws-shared'; W = (New-A8Ws 'Finance Repo
         $theirs = [regex]::Match($rp, 'function extractAmount\(body\) \{[\s\S]*?\r?\n\}').Value
         $mine | Should -Not -BeNullOrEmpty
         $theirs | Should -BeExactly $mine -Because 'a chip that works on one dashboard and not the other is the drift this pin exists to catch'
+    }
+}
+
+# ================================================================
+# Teams Rooms Pro to Basic: the tile and the headline term (owner decision 2026-10-11)
+# ================================================================
+# The exec summary's TENANT RIGHT-SIZING TOTAL row is the one Tenant row the dashboard reads. Its amount is a term of the
+# Potential Annual Savings KPI beside the unassigned pool (the exec summary, the remediation plan and this KPI must agree
+# on the headline) and the amount of a Tier 2 tile. The descriptive "Teams Rooms: N of M Pro ..." row supplies only the
+# room count: the two rows are given DIFFERENT amounts here, so a tile or KPI that read the wrong row cannot pass.
+Describe 'M365-Heatmap.ps1 -- Teams Rooms Pro to Basic tile and headline term (2026-10-11)' {
+
+    BeforeAll {
+        function script:Get-RmTiles {
+            param([string]$Html)
+            $m = [regex]::Match($Html, 'const TILES\s*=\s*(\[.*?\]);')
+            $m.Success | Should -BeTrue
+            return @($m.Groups[1].Value | ConvertFrom-Json)
+        }
+        # The KPI headline as whole euros, whatever the host culture's grouping separator is.
+        function script:Get-RmKpi {
+            param([string]$Html)
+            $m = [regex]::Match($Html, 'Potential Annual Savings</div>\s*<div class="value">&euro;([^/<]+)/yr</div>')
+            $m.Success | Should -BeTrue
+            return [int]($m.Groups[1].Value -replace '\D', '')
+        }
+        # The tooltip's printed parts: per-user, pool and (only when the tenant has one) Rooms.
+        function script:Get-RmTooltip {
+            param([string]$Html)
+            $m = [regex]::Match($Html, 'Per-user savings: &euro;([^ ]+) \+ Unassigned licenses: &euro;([^ &]+)(?: \+ Teams Rooms Pro to Basic: &euro;([^&]+))?&#10;')
+            $m.Success | Should -BeTrue
+            return @{
+                PerUser = [int]($m.Groups[1].Value -replace '\D', '')
+                Pool    = [int]($m.Groups[2].Value -replace '\D', '')
+                Rooms   = if ($m.Groups[3].Success) { [int]($m.Groups[3].Value -replace '\D', '') } else { $null }
+            }
+        }
+        function script:Invoke-RmHeatmap {
+            param([string]$Name, [array]$Extra = @())
+            $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant' -AllTags 'DORMANT' -Savings '400' -Cost '500')
+            $summary = @(
+                [PSCustomObject]@{ Tier = 'Overview'; Category = 'Total Annual M365 Spend'; Users = '1'; 'Annual Amount (EUR)' = '5000.00'; 'Pct of Spend' = '100.0%' }
+                [PSCustomObject]@{ Tier = 'Pool'; Category = 'Microsoft 365 E3 (5/100 unassigned)'; Users = '5'; 'Annual Amount (EUR)' = '1986.00'; 'Pct of Spend' = '' }
+            ) + $Extra
+            return (Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive $Name) -SummaryRows $summary)
+        }
+        # The rows the REAL Build-ExecutiveSummary writes for a tenant with three Teams Rooms Pro rooms and 20 spare E3 seats,
+        # produced in a clean child session (invariant culture, so every amount is one string) and read back as CSV text.
+        # The two row names the heatmap keys on are the contract between the two files: this is the only place they meet.
+        function script:Get-RmRealSummaryRows {
+            $repo = (Resolve-Path "$PSScriptRoot\..").Path
+            $child = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-rm-rows-$([guid]::NewGuid().ToString('N')).ps1")
+            $csvOut = "$child.csv"
+            $body = @'
+$ErrorActionPreference = 'Stop'
+[System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::InvariantCulture
+Import-Module "__REPO__\modules\Helpers.psm1" -Force -DisableNameChecking
+Import-Module "__REPO__\modules\SummaryEngine.psm1" -Force -DisableNameChecking
+$null = Initialize-SkuData -ScriptRoot '__REPO__' -WarningAction SilentlyContinue 6> $null
+$row = [PSCustomObject]@{
+    'User Principal Name' = 'dormant@contoso.com'; 'Assessment Category' = 'Dormant'; 'Annual License Cost (EUR)' = [decimal]420
+    'Estimated Annual Savings (EUR)' = [decimal]420; 'Assigned Licenses' = 'Microsoft 365 E3'; 'Assessment' = ''
+    'Security Coverage' = 'Basic'; 'Compliance Coverage' = 'Basic'; 'Mailbox Type' = 'UserMailbox'; 'User Type' = 'Member'
+    'Admin Roles' = ''; 'Litigation Hold' = ''; 'Department' = ''; 'Missing Data Sources' = ''; 'All Tags' = 'DORMANT'
+}
+function New-Sku($part, $enabled, $consumed) {
+    [PSCustomObject]@{ SkuPartNumber = $part; ConsumedUnits = $consumed; CapabilityStatus = 'Enabled'; AppliesTo = 'User'
+        PrepaidUnits = [PSCustomObject]@{ Enabled = $enabled; Warning = 0; Suspended = 0 } }
+}
+$sum = Build-ExecutiveSummary -UserRows @($row) -SkuInventoryData @{} -SubscribedSkus @((New-Sku 'SPE_E3' 100 80), (New-Sku 'Microsoft_Teams_Rooms_Pro' 3 3))
+(ConvertTo-CsvSafeRows -Rows $sum) | Export-Csv -Path '__OUT__' -NoTypeInformation -Encoding utf8BOM
+'@
+            $body = $body.Replace('__REPO__', $repo).Replace('__OUT__', $csvOut)
+            try {
+                [System.IO.File]::WriteAllText($child, $body, (New-Object System.Text.UTF8Encoding $false))
+                $raw = (& pwsh -NoProfile -File $child 2>&1 | Out-String)
+                if ($LASTEXITCODE -ne 0) { throw "summary child failed (exit $LASTEXITCODE):`n$raw" }
+                if (-not (Test-Path $csvOut)) { throw "summary child wrote no CSV:`n$raw" }
+                return @(Import-Csv -Path $csvOut -Encoding UTF8)
+            } finally {
+                Remove-Item -Path $child -Force -ErrorAction SilentlyContinue
+                Remove-Item -Path $csvOut -Force -ErrorAction SilentlyContinue
+            }
+        }
+        function script:New-RmDescRow {
+            param([string]$Amount = '999.99', [string]$Users = '3')
+            [PSCustomObject]@{ Tier = 'Tenant'; Category = "Teams Rooms: $Users of $Users Pro can use free Basic (0/25 Basic slots used)"; Users = $Users; 'Annual Amount (EUR)' = $Amount; 'Pct of Spend' = '' }
+        }
+        function script:New-RmTotalRow {
+            param([string]$Amount = '1249.20')
+            [PSCustomObject]@{ Tier = 'Tenant'; Category = 'TENANT RIGHT-SIZING TOTAL'; Users = ''; 'Annual Amount (EUR)' = $Amount; 'Pct of Spend' = '25.0%' }
+        }
+
+        $script:rmWithHtml    = Invoke-RmHeatmap -Name 'rm-with' -Extra @((New-RmDescRow), (New-RmTotalRow))
+        $script:rmWithoutHtml = Invoke-RmHeatmap -Name 'rm-without'
+    }
+
+    It 'adds a Tier 2 tile from the total row: the room count from the descriptive row, whole euros from the TOTAL row (the descriptive row says 999.99 here)' {
+        $tile = @(Get-RmTiles $script:rmWithHtml | Where-Object { $_.label -eq 'Teams Rooms Pro to Basic' })
+        $tile.Count | Should -Be 1
+        $tile[0].desc | Should -Be 'Pro rooms that can use the free Basic licence'
+        $tile[0].color | Should -Be '#ffd166'
+        $tile[0].tier | Should -Be 2
+        $tile[0].users | Should -Be 3 -Because 'the room count is the descriptive row''s Users cell'
+        $tile[0].savings | Should -Be 1249 -Because 'the tile reads the TOTAL row (1249.20), never the descriptive row (999.99 here)'
+        $tile[0].advisory | Should -BeFalse
+        $tile[0].countOnly | Should -BeFalse
+        $tile[0].key | Should -BeNullOrEmpty
+        @($tile[0].tags).Count | Should -Be 0
+    }
+
+    It 'places the tile directly after the unassigned-licenses tile' {
+        $tiles = Get-RmTiles $script:rmWithHtml
+        $tiles[0].label | Should -Be 'Unassigned Licenses'
+        $tiles[1].label | Should -Be 'Teams Rooms Pro to Basic'
+    }
+
+    It 'the Potential Annual Savings KPI is user rows + unassigned pool + Rooms, and its tooltip prints the three parts that sum to it' {
+        # 400 + 1986.00 + 1249.20 = 3635.20, shown as 3635 whole euros.
+        Get-RmKpi $script:rmWithHtml | Should -Be 3635
+        $tip = Get-RmTooltip $script:rmWithHtml
+        $tip.PerUser | Should -Be 400 -Because 'the per-user part is the headline minus the other two, so the Rooms term is never folded into it'
+        $tip.Pool | Should -Be 1986
+        $tip.Rooms | Should -Be 1249
+        ($tip.PerUser + $tip.Pool + $tip.Rooms) | Should -Be (Get-RmKpi $script:rmWithHtml)
+        $script:rmWithHtml | Should -Match '<div class="sub">72\.7% of annual spend</div>' -Because 'the percentage uses the Rooms-inclusive headline: 3635.20 / 5000.00'
+    }
+
+    It 'CONTROL: without the Tenant rows there is no tile, no tooltip term and the KPI is the user rows plus the pool' {
+        @(Get-RmTiles $script:rmWithoutHtml | Where-Object { $_.label -eq 'Teams Rooms Pro to Basic' }).Count | Should -Be 0
+        Get-RmKpi $script:rmWithoutHtml | Should -Be 2386 -Because '400 + 1986'
+        $tip = Get-RmTooltip $script:rmWithoutHtml
+        $tip.Rooms | Should -BeNullOrEmpty
+        $tip.PerUser | Should -Be 400
+        $script:rmWithoutHtml | Should -Not -Match '"label":"Teams Rooms Pro to Basic"' -Because 'no tile in the embedded data'
+        $script:rmWithoutHtml | Should -Not -Match 'Teams Rooms Pro to Basic: &euro;' -Because 'no tooltip term'
+    }
+
+    It 'a descriptive row alone (a tenant whose Pro rooms have no price, blank amount) adds no tile and no KPI term' {
+        $html = Invoke-RmHeatmap -Name 'rm-desc-only' -Extra @((New-RmDescRow -Amount ''))
+        @(Get-RmTiles $html | Where-Object { $_.label -eq 'Teams Rooms Pro to Basic' }).Count | Should -Be 0
+        Get-RmKpi $html | Should -Be 2386
+    }
+
+    It 'a total row of 0 adds no tile and no KPI term' {
+        $html = Invoke-RmHeatmap -Name 'rm-zero-total' -Extra @((New-RmDescRow), (New-RmTotalRow -Amount '0.00'))
+        @(Get-RmTiles $html | Where-Object { $_.label -eq 'Teams Rooms Pro to Basic' }).Count | Should -Be 0
+        Get-RmKpi $html | Should -Be 2386
+    }
+
+    It 'a European-format amount is read as money, not as thousands (Parse-Decimal, never a bare cast)' {
+        $html = Invoke-RmHeatmap -Name 'rm-eu' -Extra @((New-RmDescRow), (New-RmTotalRow -Amount '1.249,20'))
+        (Get-RmTiles $html | Where-Object { $_.label -eq 'Teams Rooms Pro to Basic' }).savings | Should -Be 1249
+        Get-RmKpi $html | Should -Be 3635
+    }
+
+    It 'clicking the Rooms tile opens nothing: only the pool tile opens the pool modal, and a tag tile still opens its modal (node)' -Skip:(-not $script:hasNode) {
+        $m = [regex]::Match($script:rmWithHtml, 'function clickTile\(idx\) \{[\s\S]*?\r?\n\}')
+        $m.Success | Should -BeTrue -Because 'the shipped function must be liftable out of the rendered page'
+        $probe = @"
+var calls = [];
+function showPoolModal() { calls.push('pool'); }
+function showTileModal(i) { calls.push('tile' + i); }
+var activeTileIdx = 0;
+var TILES = [
+  { label: 'Unassigned Licenses', key: '', tags: [], users: 2, savings: 10 },
+  { label: 'Teams Rooms Pro to Basic', key: '', tags: [], users: 3, savings: 1249 },
+  { label: 'Dormant Accounts', key: 'Dormant', tags: ['DORMANT'], users: 1, savings: 400 }
+];
+$($m.Value)
+clickTile(0); clickTile(1); clickTile(2);
+console.log(JSON.stringify({ calls: calls, active: activeTileIdx }));
+"@
+        $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-rm-click-$([guid]::NewGuid().ToString('N')).js")
+        try {
+            [System.IO.File]::WriteAllText($tmp, $probe, (New-Object System.Text.UTF8Encoding $false))
+            $raw = (& node $tmp 2>&1 | Out-String)
+            if ($LASTEXITCODE -ne 0) { throw "node harness failed (exit $LASTEXITCODE):`n$raw" }
+        } finally { Remove-Item -Path $tmp -Force -ErrorAction SilentlyContinue }
+        $r = $raw.Trim() | ConvertFrom-Json
+        @($r.calls) | Should -Be @('pool', 'tile2') -Because 'the pool tile opens the pool modal, the Rooms tile opens nothing, the Dormant tile opens its tile modal'
+    }
+
+    It 'agrees with the REAL executive summary: the rows Build-ExecutiveSummary writes for three Pro rooms give the tile and the KPI term' {
+        $real = @(Get-RmRealSummaryRows)
+        $inv = [System.Globalization.CultureInfo]::InvariantCulture
+        $total = @($real | Where-Object { $_.Tier -eq 'Tenant' -and $_.Category -eq 'TENANT RIGHT-SIZING TOTAL' })
+        $total.Count | Should -Be 1 -Because 'non-vacuity: the real summary carries the total row this dashboard reads'
+        $roomsAmount = [decimal]::Parse($total[0].'Annual Amount (EUR)', $inv)
+        $roomsAmount | Should -Be ([decimal]1249.20)
+        $poolAmount = [decimal](@($real | Where-Object { $_.Tier -eq 'Pool' -and $_.Category -notmatch 'TOTAL' } | ForEach-Object { [decimal]::Parse($_.'Annual Amount (EUR)', $inv) } | Measure-Object -Sum).Sum)
+        $poolAmount | Should -BeGreaterThan 0 -Because 'non-vacuity: the real summary has a pool'
+        $userRows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant' -AllTags 'DORMANT' -Savings '400' -Cost '500')
+        $html = Invoke-Heatmap -Rows $userRows -Folder (Join-Path $TestDrive 'rm-real') -SummaryRows $real
+        $tile = @(Get-RmTiles $html | Where-Object { $_.label -eq 'Teams Rooms Pro to Basic' })
+        $tile.Count | Should -Be 1 -Because 'the heatmap must find the total row the summary writes'
+        $tile[0].users | Should -Be 3 -Because 'and the room count on the descriptive row the summary writes'
+        $tile[0].savings | Should -Be 1249
+        Get-RmKpi $html | Should -Be ([int][math]::Round(400 + $poolAmount + $roomsAmount, 0))
     }
 }

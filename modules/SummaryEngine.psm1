@@ -455,8 +455,19 @@ function Build-ExecutiveSummary {
         }
     }
 
-    $totalMoneyOnTable = [math]::Round($totalSavings + $unassignedPoolTotal, 2)
-    # Total spend includes unassigned pool waste (matches monolith: totalMonthlySpend*12 + unassigned)
+    # -- Teams Rooms Pro -> Basic: the second tenant-level amount in the headline (owner decision 2026-10-11) --
+    # Until then the saving was printed on its own Tenant row and counted in NO reconciled figure, so the exec
+    # CSV showed a tenant saving the headline did not. It now joins Estimated Optimization Potential beside the
+    # unassigned-seat pool: both are tenant-level euros that no per-user row books. NO DOUBLE COUNT with the
+    # per-room cards: 160-RoomEquipment books only the NON-room licences a room holds ($userNonRoomSkus), and
+    # its "Option 1/2 ... Teams Rooms Basic" prose is Savings 0, so no user row ever books a Rooms Pro licence's
+    # own cost and nothing needs netting. Read ONCE, here, through the helper the remediation plan shares
+    # (Get-TeamsRoomsBasicOpportunity), and used again by the Tenant rows and the reconciliation further down.
+    $teamsRooms = Get-TeamsRoomsBasicOpportunity -Skus $SubscribedSkus
+    $totalMoneyOnTable = [math]::Round($totalSavings + $unassignedPoolTotal + $teamsRooms.AnnualSavings, 2)
+    # Total spend includes unassigned pool waste (matches monolith: totalMonthlySpend*12 + unassigned).
+    # The Rooms amount does NOT move this denominator: the Pro seats are consumed seats, already inside
+    # $totalAnnualSpend.
     $totalAnnualSpendWithPool = [math]::Round($totalAnnualSpend + $unassignedPoolTotal, 2)
     $wastePercentage = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($totalMoneyOnTable / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
 
@@ -718,9 +729,12 @@ function Build-ExecutiveSummary {
     # Tier 2 subtotal (e.g. a 'Compliance Gap'-primary row that also carries a secondary
     # reclaim) are in $totalSavings -- and therefore in the headline Estimated Optimization
     # Potential -- but in NEITHER subtotal above. Surface that remainder explicitly so
-    # Tier 1 + Tier 2 + Other + Pool reconciles exactly to Estimated Optimization Potential
-    # (no silent under-sum a customer auditing the columns would catch). Emitted only when
-    # non-zero so a clean tenant shows no spurious line.
+    # Tier 1 + Tier 2 + Other + Pool + Tenant right-sizing reconciles exactly to Estimated Optimization
+    # Potential (no silent under-sum a customer auditing the columns would catch). Emitted only when
+    # non-zero so a clean tenant shows no spurious line. The fifth term, the Teams Rooms Pro -> Basic
+    # amount, is NOT in $totalSavings (it is a tenant-level figure, not a user row): $otherSavings below
+    # is computed from $totalSavings alone and must never absorb it, or the TENANT RIGHT-SIZING TOTAL row
+    # further down would be counted twice.
     $otherSavings = [math]::Round($totalSavings - ($tier1Savings + $tier2Savings), 2)
     if ($otherSavings -gt 0) {
         $otherPct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($otherSavings / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
@@ -770,27 +784,24 @@ function Build-ExecutiveSummary {
         & $addRow "Tenant" $pbiTradeSentence $PbiCapacityCandidateCount "" ""
     }
 
-    # -- Teams Rooms Basic vs Pro optimization --
-    # 2026-10-11: the without-Audio-Conferencing spellings are the same rooms. Pro without it is priced like
-    # Pro (34.70), and a Basic room without it fills one of the 25 free Basic slots like any other Basic room --
-    # left out of the Basic list, a tenant with 25 of them would be offered a 26th at 34.70 x 12 per room.
-    $teamsRoomsProSkus   = @('Microsoft_Teams_Rooms_Pro','Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing','MEETING_ROOM','MTR_PREM')
-    $teamsRoomsBasicSkus = @('Microsoft_Teams_Rooms_Basic','Microsoft_Teams_Rooms_Basic_without_Audio_Conferencing')
-    $teamsRoomsProConsumed = 0; $teamsRoomsBasicConsumed = 0; [decimal]$teamsRoomsProMonthly = 0
-    foreach ($sku in $SubscribedSkus) {
-        if ($sku.SkuPartNumber -in $teamsRoomsProSkus -and $sku.CapabilityStatus -eq 'Enabled') {
-            $teamsRoomsProConsumed += $sku.ConsumedUnits
-            $teamsRoomsProMonthly += (Get-SkuMonthlyPrice $sku.SkuPartNumber) * $sku.ConsumedUnits
+    # -- Teams Rooms Basic vs Pro optimization (computed above, beside the headline) --
+    # The descriptive row keeps its lead and its place. The amount it prints is the SAME figure as the headline
+    # term below it: TENANT RIGHT-SIZING TOTAL is the one Tenant row INSIDE the reconciliation (Tier 1 + Tier 2
+    # + Other + Pool + this = Estimated Optimization Potential), and the only Tenant row the heatmap reads --
+    # it takes the amount from that row and the room count from this one. Both stay Tier 'Tenant', never
+    # 'Pool': the heatmap parses Pool rows as SKU pseudo-rows. A tenant whose Pro rooms are all unpriced prints
+    # this row with a blank amount (count-only: a printed zero would assert there is nothing here) and no total.
+    if ($teamsRooms.EligibleDowngrades -gt 0) {
+        $roomsLead = "Teams Rooms: $($teamsRooms.EligibleDowngrades) of $($teamsRooms.ProConsumed) Pro can use free Basic ($($teamsRooms.BasicConsumed)/25 Basic slots used)"
+        if (@($teamsRooms.UnpricedProSpellings).Count -gt 0) {
+            $roomsLead += " -- $($teamsRooms.ProConsumed - $teamsRooms.PricedProConsumed) room(s) on a retired Rooms licence with no list price are counted in the rooms but not in the amount"
         }
-        if ($sku.SkuPartNumber -in $teamsRoomsBasicSkus -and $sku.CapabilityStatus -eq 'Enabled') {
-            $teamsRoomsBasicConsumed += $sku.ConsumedUnits
+        $roomsAmount = if ($teamsRooms.AnnualSavings -gt 0) { $teamsRooms.AnnualSavings } else { "" }
+        & $addRow "Tenant" $roomsLead $teamsRooms.EligibleDowngrades $roomsAmount ""
+        if ($teamsRooms.AnnualSavings -gt 0) {
+            $roomsPct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($teamsRooms.AnnualSavings / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
+            & $addRow "Tenant" "TENANT RIGHT-SIZING TOTAL" "" $teamsRooms.AnnualSavings "$roomsPct%"
         }
-    }
-    $eligibleDowngrades = [math]::Max(0, [math]::Min($teamsRoomsProConsumed, 25 - $teamsRoomsBasicConsumed))
-    if ($eligibleDowngrades -gt 0) {
-        $proPerUnit = if ($teamsRoomsProConsumed -gt 0) { $teamsRoomsProMonthly / $teamsRoomsProConsumed } else { 0 }
-        $teamsRoomsAnnualSavings = [math]::Round($proPerUnit * $eligibleDowngrades * 12, 2)
-        & $addRow "Tenant" "Teams Rooms: $eligibleDowngrades of $teamsRoomsProConsumed Pro can use free Basic ($teamsRoomsBasicConsumed/25 Basic slots used)" $eligibleDowngrades $teamsRoomsAnnualSavings ""
     }
 
     # -- Business 300-seat cap warning --
@@ -952,10 +963,14 @@ function Build-ExecutiveSummary {
     # Informational count-only rows in the BUSINESS 300-SEAT WARNING's "Tenant" shape:
     # count in Users, Amount ALWAYS "" -- these sit OUTSIDE every reconciled subtotal
     # (Tier 1 / Tier 2 / Pool / Optimization Potential are byte-identical with and
-    # without them; pinned by test).
+    # without them; pinned by test). The one Tenant row INSIDE the reconciliation is the
+    # Teams Rooms TENANT RIGHT-SIZING TOTAL above (2026-10-11); every other Tenant row,
+    # these two included, stays outside it -- pinned by test (the reconciliation holds with the
+    # Tenant Teams Unbundling twin, which prints money, left out of it).
     # THE EXEC CSV REACHES NO CUSTOMER DELIVERABLE: M365-AssessmentDoc.ps1 parses only the
     # .txt narrative, M365-SummaryXLS.ps1 deletes the Executive Summary tab, and the heatmap
-    # filters exec rows by Tier and never reads 'Tenant'. So each row below has a narrative
+    # filters exec rows by Tier and reads exactly one 'Tenant' row, that Rooms total (a
+    # tile and its KPI term). So each row below has a narrative
     # TWIN in Export-OptimizationSummaryText's LICENSING COMPLIANCE section (same file), and
     # the twin's gates are the SAME conditions as the row's -- pinned by a behavioural
     # parity matrix in tests/SummaryEngine.Tests.ps1 so the two can never drift apart.
@@ -1353,6 +1368,9 @@ function Export-OptimizationSummaryText {
     $overviewSpend = ($SummaryRows | Where-Object { $_.Category -eq 'Total Annual M365 Spend' } | Select-Object -First 1)
     $overviewOpt   = ($SummaryRows | Where-Object { $_.Category -eq 'Estimated Optimization Potential' } | Select-Object -First 1)
     $totalAnnualSpend = if ($overviewSpend) { [decimal]$overviewSpend.'Annual Amount (EUR)' } else { 0 }
+    # The headline is read from the exec CSV, so it already carries the Teams Rooms Pro -> Basic amount and the
+    # unassigned-seat pool: the TENANT POOL and TENANT RIGHT-SIZING blocks below narrate those two terms when
+    # -SubscribedSkus is passed (the orchestrator passes it to both generators), exactly as the pool does.
     $totalMoneyOnTable = if ($overviewOpt) { [decimal]$overviewOpt.'Annual Amount (EUR)' } else { 0 }
     $wastePercentage = if ($overviewOpt) { $overviewOpt.'Pct of Spend' -replace '%$','' } else { "0" }
     $totalMonthlySpend = [math]::Round($totalAnnualSpend / 12, 2)
@@ -2020,6 +2038,24 @@ function Export-OptimizationSummaryText {
         [void]$sb.AppendLine("    Pool waste total              : $E$($unassignedPoolTotal.ToString('N2'))/yr  ($poolPercentage%)")
         [void]$sb.AppendLine("    Note: Unassigned licenses are paid but unused. Consider whether to reduce")
         [void]$sb.AppendLine("    the seat count at the next renewal or assign them to users. Included in Estimated Optimization Potential total.")
+    }
+    # ── TENANT RIGHT-SIZING (Teams Rooms Pro -> Basic) ──
+    # Narrative twin of the exec CSV's TENANT RIGHT-SIZING TOTAL row: the Word report never sees a Tenant row, so
+    # without this block the headline above would carry an amount no visible .txt line names. Same helper, same
+    # gate (amount > 0) as the CSV. The header avoids every word M365-AssessmentDoc.ps1 switches sections on
+    # (TIER 1/2, UNASSIGNED LICENSES, TENANT POOL, Cost by Department); its parser reads the first line below in
+    # the EXEC section, and the Note line is skipped there by its "Note:" prefix.
+    $roomsTxt = Get-TeamsRoomsBasicOpportunity -Skus $SubscribedSkus
+    if ($roomsTxt.AnnualSavings -gt 0) {
+        if ($poolWarnings.Count -gt 0) { [void]$sb.AppendLine("") }
+        [void]$sb.AppendLine("  TENANT RIGHT-SIZING -- Teams Rooms:")
+        [void]$sb.AppendLine("    Teams Rooms Pro to Basic: $($roomsTxt.EligibleDowngrades) of $($roomsTxt.ProConsumed) rooms -- $E$($roomsTxt.AnnualSavings.ToString('N2'))/yr ($($roomsTxt.BasicConsumed)/25 free Basic slots used)")
+        [void]$sb.AppendLine("    Note: Teams Rooms Basic is free for up to 25 certified devices per tenant. Included in Estimated Optimization Potential total.")
+        # The exec CSV's descriptive row says this after its lead ("N of M Pro ... -- K room(s) ..."); here the room count and
+        # the amount sit in one line, so without the sentence "5 of 5 rooms" would read as five rooms valued at the amount.
+        if (@($roomsTxt.UnpricedProSpellings).Count -gt 0) {
+            [void]$sb.AppendLine("    Note: $($roomsTxt.ProConsumed - $roomsTxt.PricedProConsumed) room(s) on a retired Rooms licence with no list price are counted in the rooms but not in the amount.")
+        }
     }
     # Kept OUT of the pool block above: M365-AssessmentDoc.ps1 parses that block for its pool
     # table, and its line items are the ': ... EUR' lines -- this one carries no amount. The

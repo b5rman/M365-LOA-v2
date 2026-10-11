@@ -187,6 +187,63 @@ describe('Key/value sections -- ConvertTo-Json collapse survives to the page', (
   });
 });
 
+// Teams Rooms Pro to Basic (owner decision 2026-10-11): the tenant-level amount that joined Estimated Optimization
+// Potential. M365-AssessmentDoc.ps1 parses it from the .txt's TENANT RIGHT-SIZING block into d.tenantRightSizing; the
+// reconciliation sentence gains a fifth term ONLY when the amount is present, and the section sits after the pool table.
+describe('Tenant-level right-sizing -- the Teams Rooms Pro to Basic amount reaches the page', () => {
+  const POOL = { items: [{ sku: 'Microsoft 365 E3', seats: '5/100', amount: '\u20ac1.986,00' }], total: '\u20ac1.986,00' };
+  const ROOMS = { rooms: '5', proRooms: '5', amount: '\u20ac1.933,20' };
+  const base = {
+    otherSavings: '\u20ac60,00',
+    optimizationPotentialExact: '\u20ac4.479,20',
+    optimizationPotential: '\u20ac4.479',
+    poolWaste: POOL
+  };
+
+  test('renders the heading, the row and the five-part reconciliation sentence', () => {
+    const text = render({ ...base, tenantRightSizing: ROOMS });
+    assert.ok(text.includes('Tenant-Level Right-Sizing'), 'the section heading must render');
+    assert.ok(text.includes('Teams Rooms Pro to Basic 5 of 5 rooms \u20ac1.933,20'), 'the row: label, rooms, amount');
+    assert.ok(
+      text.includes('Tier 1 + Tier 2 + Other savings + Unassigned pool + Tenant right-sizing = \u20ac4.479,20'),
+      'the reconciliation sentence names all five parts'
+    );
+  });
+
+  test('the section follows the pool table and precedes the next section', () => {
+    const text = render({ ...base, tenantRightSizing: ROOMS });
+    const pool = text.indexOf('Pool Waste Total');
+    const rooms = text.indexOf('Tenant-Level Right-Sizing');
+    const next = text.indexOf('Account & Role Overview');
+    assert.ok(pool !== -1 && rooms !== -1 && next !== -1, 'all three markers must be present');
+    assert.ok(pool < rooms && rooms < next, 'pool table, then the tenant section, then the account overview');
+  });
+
+  test('CONTROL: without the amount nothing about it renders and the sentence is the long-standing four-part form', () => {
+    const text = render({ ...base });
+    assert.ok(!text.includes('Tenant-Level Right-Sizing'));
+    assert.ok(!text.includes('Teams Rooms Pro to Basic'));
+    assert.ok(!text.includes('Tenant right-sizing'));
+    assert.ok(text.includes('Tier 1 + Tier 2 + Other savings + Unassigned pool = \u20ac4.479,20'), 'non-vacuity: the sentence is there');
+  });
+
+  test('an absent, null or empty tenantRightSizing renders no section (an empty object is truthy, so the amount is the gate)', () => {
+    for (const empty of [undefined, null, {}, { rooms: '5', proRooms: '5', amount: '' }]) {
+      const text = render({ ...base, tenantRightSizing: empty });
+      assert.ok(!text.includes('Tenant-Level Right-Sizing'), `${JSON.stringify(empty)} must not render the section`);
+      assert.ok(text.includes('Unassigned pool = \u20ac4.479,20'), 'and the four-part sentence stays');
+    }
+  });
+
+  test('with the amount but no Other savings the section renders and the reconciliation sentence stays absent, as it always has', () => {
+    const { otherSavings, ...noOther } = base;
+    const text = render({ ...noOther, tenantRightSizing: ROOMS });
+    assert.ok(text.includes('Tenant-Level Right-Sizing'));
+    assert.ok(text.includes('Teams Rooms Pro to Basic 5 of 5 rooms \u20ac1.933,20'));
+    assert.ok(!text.includes('Tier 1 + Tier 2 + Other savings'), 'the sentence lives inside the Other-savings gate');
+  });
+});
+
 describe('generate-report.js -- CLI contract', () => {
   test('unparseable JSON exits 1 and writes no document', () => {
     const res = runReport('{ not json');

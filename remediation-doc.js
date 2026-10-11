@@ -260,6 +260,19 @@ function num(v) {
   return Number.isFinite(n) ? n : 0;
 }
 
+// A tenant-level package lists LICENCES, not people (its rows carry a part number, not a user): the unassigned-seat
+// pool and the Teams Rooms Pro-to-Basic package. One predicate for every site that must not count its rows as users.
+// Twin of isTenantPkg() in M365-RemediationPlan.ps1's page script -- change both together.
+/**
+ * Whether a package lists licences rather than people.
+ * @param {{Tags?: *}} p
+ * @returns {boolean}
+ */
+function isTenantPkg(p) {
+  const t = asArray(p.Tags);
+  return t.includes('UNASSIGNED_POOL') || t.includes('TEAMS_ROOMS_BASIC');
+}
+
 const fmtEur   = v => '€' + Math.round(num(v)).toLocaleString('de-DE');
 // NOTE: effort hours and payback bands are intentionally NOT rendered. The engine
 // still computes EffortHours/Band (carried in the payload, reversible), but the
@@ -336,8 +349,8 @@ children.push(dataTable(
     // subtotal cell always equals what a reader gets by adding up the visible rows
     // in the per-phase detail table below (whole-euro display, per docx convention).
     const phSav = pkgs.reduce((a, p) => a + Math.round(num(p.SavingsEUR)), 0);
-    // Pool package rows are unassigned SKUs, not people -- exclude from "Users".
-    const phUsr = pkgs.reduce((a, p) => a + (asArray(p.Tags).includes('UNASSIGNED_POOL') ? 0 : num(p.UserCount)), 0);
+    // Tenant-level package rows (the pool's SKUs, the Rooms package's licences) are not people -- exclude from "Users".
+    const phUsr = pkgs.reduce((a, p) => a + (isTenantPkg(p) ? 0 : num(p.UserCount)), 0);
     return [PHASE_TITLES[num(ph.Number)] || ('Phase ' + ph.Number), pkgs.length, phUsr, fmtEur(phSav)];
   }),
   [4400, 1200, 1100, 2660]
@@ -396,7 +409,7 @@ for (const ph of phases) {
   // Sum of ALREADY-ROUNDED per-row euro figures so this subtotal matches the sum
   // of the whole-euro figures shown in the table below it.
   const phSav = pkgs.reduce((a, p) => a + Math.round(num(p.SavingsEUR)), 0);
-  const phUsr = pkgs.reduce((a, p) => a + (asArray(p.Tags).includes('UNASSIGNED_POOL') ? 0 : num(p.UserCount)), 0);
+  const phUsr = pkgs.reduce((a, p) => a + (isTenantPkg(p) ? 0 : num(p.UserCount)), 0);
   children.push(para([
     txt('Phase subtotal: ', { bold: true }),
     txt(fmtEur(phSav) + '/yr recoverable', { bold: true, color: PURPLE }),

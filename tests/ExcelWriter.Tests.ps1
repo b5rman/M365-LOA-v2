@@ -915,3 +915,54 @@ Describe 'Assessments pivot credits savings the row''s PRIMARY finding earned (c
         $pkg.Dispose()
     }
 }
+
+Describe 'Export-LicenseOptimizationXlsx Executive Summary -- the headline cell carries the Teams Rooms amount (2026-10-11)' -Skip:(-not $script:hasImportExcel) {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\SummaryEngine.psm1" -Force -DisableNameChecking
+        $null = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue 6> $null
+
+        $ctx = New-MinimalUserContext
+        $rec = [Recommendation]::new()
+        $rec.Tag = 'DORMANT'
+        $rec.Text = 'DORMANT - no sign-in beyond threshold'
+        $rec.Category = 'Dormant'
+        $rec.Savings = 100.00
+        $rec.Tier = 1
+        $rec.Priority = 40
+        $rec.Confidence = 'High'
+        $script:rmUserRow = Build-UserRow -Context $ctx -Recommendations @($rec) -PrimaryCategory 'Dormant' -SkuInventoryData (New-MinimalSkuInventoryData)
+
+        # Three Teams Rooms Pro rooms, fully assigned (no unassigned-seat pool of their own), no Basic room.
+        $script:rmRoomsSku = [PSCustomObject]@{
+            SkuPartNumber = 'Microsoft_Teams_Rooms_Pro'; ConsumedUnits = 3; CapabilityStatus = 'Enabled'; AppliesTo = 'User'
+            PrepaidUnits = [PSCustomObject]@{ Enabled = 3; Warning = 0; Suspended = 0 }
+        }
+
+        # The workbook's B6 cell, read back after a real export of a summary built by the real Build-ExecutiveSummary.
+        function script:Get-RmHeadlineCell {
+            param([array]$SubscribedSkus, [string]$Folder)
+            $summary = Build-ExecutiveSummary -UserRows @($script:rmUserRow) -SkuInventoryData @{} -SubscribedSkus $SubscribedSkus
+            New-Item -Path $Folder -ItemType Directory -Force | Out-Null
+            $xl = Export-LicenseOptimizationXlsx -UserRows @($script:rmUserRow) -SummaryRows $summary -OutputFolder $Folder -Timestamp '20261011_000000'
+            $pkg = Open-ExcelPackage -Path $xl
+            try {
+                $ws = $pkg.Workbook.Worksheets['Executive Summary']
+                return @{ Label = $ws.Cells['A6'].Text; Value = [math]::Round([decimal]$ws.Cells['B6'].Value, 2) }
+            } finally { $pkg.Dispose() }
+        }
+    }
+
+    It 'B6 (Estimated Optimization Potential) includes the Rooms figure: the user row plus 3 x 34.70 x 12' {
+        $userSavings = [decimal]$script:rmUserRow.'Estimated Annual Savings (EUR)'
+        $userSavings | Should -BeGreaterThan 0 -Because 'non-vacuity: the user row books money, so the cell is a sum of two terms'
+        $cell = Get-RmHeadlineCell -SubscribedSkus @($script:rmRoomsSku) -Folder (Join-Path $TestDrive 'xlsx-rooms-with')
+        $cell.Label | Should -Be 'Estimated Optimization Potential'
+        $cell.Value | Should -Be ($userSavings + [decimal]1249.20)
+    }
+
+    It 'CONTROL: the same user row with no Rooms subscription leaves B6 at the user savings alone' {
+        $userSavings = [decimal]$script:rmUserRow.'Estimated Annual Savings (EUR)'
+        $cell = Get-RmHeadlineCell -SubscribedSkus @() -Folder (Join-Path $TestDrive 'xlsx-rooms-without')
+        $cell.Value | Should -Be $userSavings
+    }
+}
