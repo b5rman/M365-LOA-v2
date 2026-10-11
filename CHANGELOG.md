@@ -8,6 +8,26 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
+- **The executive summary's headline now includes the Teams Rooms saving.** Estimated Optimization
+  Potential counts the rooms on a paid Teams Rooms Pro licence that could use the free Teams Rooms
+  Basic licence (free for up to 25 certified devices per tenant). Before, that saving sat on its
+  own tenant row and in no total. The headline is now user rows, unassigned licences and Teams
+  Rooms, and the subtotals, including a new "tenant right-sizing" total, add up to it exactly.
+  Every deliverable that shows or rebuilds the headline agrees to the cent: the executive summary
+  (CSV and text), the heatmap, the remediation plan and proposal, the Word report and the
+  workbook's executive sheet. The new Phase 2 remediation action lists licences, not people, so no
+  user count moves. A room's saving is the average price of the priced Pro rooms only. A room on a
+  retired Teams Rooms Standard or Premium licence (both withdrawn from sale on 2022-09-01) with no
+  list price is counted among the rooms that can move to Basic but never in the amount, and the
+  summary says so on its row. A tenant whose Pro rooms are all unpriced sees the room count and no
+  amount. Teams Rooms Basic devices "without Audio Conferencing" count against the same 25 free
+  Basic slots. No per-user assessment changed, so no account's row moves, and no room assessment
+  books a room's own Teams Rooms Pro cost, so nothing is counted twice. Of the 37 runs to date, 21
+  hold a Teams Rooms Pro licence and would show the new headline term; none holds a retired
+  Standard or Premium room licence. No synthetic seat sweep applies, since the change touches
+  tenant-level totals rather than per-user cards.
+  Gated on 10,030 tests across 69 files (0 failed, 2 skipped).
+
 - **Licences with no list price on file now carry one, and more licences read as free.** 23 licences
   now carry the approved retail price (EUR excluding VAT, annual commitment, annual payment), among
   them Microsoft 365 E7 (91.92) and Agent 365 (13.00). Each priced licence adds its cost to the
