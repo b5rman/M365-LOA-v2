@@ -23,8 +23,8 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 192,080 seats
-# (245 shapes x 196 stacks x 2 families x 2 PstnData states) -- 2026-10-11 (the names and prices
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 193,060 seats
+# (245 shapes x 197 stacks x 2 families x 2 PstnData states) -- 2026-10-11 (the names and prices
 # batch: 25 licences priced, ten more read free, and the Entra Suite Step-Up priced at 7.80) added
 # twelve stacks, no trait and no shape: the Step-Up beside Entra ID P2, and the bare P2 + Governance
 # pair (232's Step-Up arm, which no other Governance stack reached); Microsoft 365 E3 beside Intune
@@ -1280,7 +1280,14 @@
         # the name rule is the only thing that reads it as free -- the seat Business Apps (free) was until its
         # 0.00 row. An education licence and a grid seat for the name rule alone: no card is written for it, and
         # it is what lets 010 and 125 read the seat as holding nothing paid.
-        @('POWER_BI_STANDARD_FACULTY')
+        @('POWER_BI_STANDARD_FACULTY'),
+        # 2026-10-11 (the review of the names-and-prices batch): Microsoft 365 E3 beside the Customer Insights base
+        # licence, a TENANT subscription (AppliesTo Company) the owner priced at 1,473.00 per tenant per month. Priced
+        # per user it booked the whole subscription on one holder's removal card (18,152.04 on this stack at Tier 1);
+        # the rows stay out of the price list and the licence reads as paid at an unknown price, so this stack must
+        # sweep identical to the same seat on Microsoft 365 E3 alone plus the 'no list price' clause. The seat that
+        # keeps a per-tenant price from ever entering a per-user figure unseen.
+        @('SPE_E3', 'DYN365_CUSTOMER_INSIGHTS_BASE')
     )
 
     # -- the service plans each licence carries, for the _DisabledPlans traits (2026-10-01) --

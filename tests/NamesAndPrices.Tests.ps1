@@ -37,13 +37,14 @@ BeforeAll {
     $script:npEur = [string][char]0x20AC
     $script:npStepUp = 'Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2'
 
-    # The 25 new priced rows plus the Step-Up (priced 7.80 in place of its 0.00 placeholder): the owner-approved figures,
+    # The 22 new priced rows plus the Step-Up (priced 7.80 in place of its 0.00 placeholder): the owner-approved figures,
     # written out here independently of the file under test. EUR, excluding VAT, retail, annual commitment paid
-    # annually, per user per month (the three Customer Insights offers per tenant per month).
+    # annually, per user per month. The three Customer Insights offers the owner priced are TENANT subscriptions
+    # (AppliesTo Company) and stay OUT of the list: Build-UserContext sums every held part number into AnnualCost with
+    # no tenant-licence filter, so a per-tenant figure on one holder's row books the whole subscription on that
+    # account's removal card (18,152.04 on Microsoft 365 E3 + the base licence, measured in review) -- and the audit
+    # collects no Dynamics usage (the Dynamics rule in Get-LoaPricingCoverage). They read as paid at an unknown price.
     $script:npPriced = [ordered]@{
-        'DYN365_CUSTOMER_INSIGHTS_ATTACH'                           = 866.50d
-        'DYN365_CUSTOMER_INSIGHTS_BASE'                             = 1473.00d
-        'Dynamics_365_Customer_Insights_Attach_New'                 = 866.50d
         'ENTRA_ID_GOVERNANCE_FLW'                                   = 4.10d
         'ENTRA_ID_GOVERNANCE_P2'                                    = 3.50d
         'INTUNE_P2'                                                 = 3.50d
@@ -219,8 +220,8 @@ BeforeAll {
 }
 
 Describe 'Names and prices 2026-10-11 -- the price list' {
-    It 'prices the 25 new licences and the Step-Up at the owner-approved figures, none of them in the free set' {
-        $script:npPriced.Count | Should -Be 26 -Because 'non-vacuity: 25 new licences plus the Step-Up'
+    It 'prices the 22 new licences and the Step-Up at the owner-approved figures, none of them in the free set' {
+        $script:npPriced.Count | Should -Be 23 -Because 'non-vacuity: 22 new licences plus the Step-Up'
         $bad = [System.Collections.Generic.List[string]]::new()
         foreach ($sku in $script:npPriced.Keys) {
             $row = $script:npSku.MonthlyPrices.ContainsKey($sku)
@@ -251,18 +252,33 @@ Describe 'Names and prices 2026-10-11 -- the price list' {
         @($bad) | Should -BeNullOrEmpty -Because ($bad -join '; ')
     }
 
-    It 'drops the retired Dynamics Marketing placeholder, keeps the other two 0.00 placeholders, and holds 266 rows' {
+    It 'drops the retired Dynamics Marketing placeholder, keeps the other two 0.00 placeholders, and holds 263 rows' {
         $script:npSku.MonthlyPrices.ContainsKey('DYN365_BUSINESS_MARKETING') | Should -BeFalse -Because 'retired; owner-agreed 2026-10-08'
         foreach ($sku in @('Dynamics_365_Customer_Insights', 'MCOPSTNC')) {
             $script:npSku.MonthlyPrices.ContainsKey($sku) | Should -BeTrue -Because "$sku keeps its 0.00 row"
             [decimal]$script:npSku.MonthlyPrices[$sku] | Should -Be 0
         }
-        # 232 rows before, +35 new, the Step-Up replaced in place, -1 dropped.
-        $script:npSku.MonthlyPrices.Count | Should -Be 266
-        ($script:npPriced.Count - 1 + $script:npFree.Count) | Should -Be 35 -Because 'non-vacuity: 25 priced + 10 free are the 35 new rows'
+        # 232 rows before, +32 new, the Step-Up replaced in place, -1 dropped.
+        $script:npSku.MonthlyPrices.Count | Should -Be 263
+        ($script:npPriced.Count - 1 + $script:npFree.Count) | Should -Be 32 -Because 'non-vacuity: 22 priced + 10 free are the 32 new rows'
         # A licence that lost its row reads as paid at an unknown price, and a Dynamics app is not assessed.
         Test-SkuRecognisedFree -Sku 'DYN365_BUSINESS_MARKETING' -SkuData $script:npSku | Should -BeFalse
         $script:npSku.FreeSkuSet.Contains('DYN365_BUSINESS_MARKETING') | Should -BeFalse
+    }
+
+    It 'keeps the three Customer Insights tenant subscriptions OUT of the per-user price list (review of this change)' {
+        # A tenant subscription priced per user books its whole figure on the first holder's whole-account card:
+        # Microsoft 365 E3 + the base licence booked 18,152.04 at Tier 1 High on a disabled account when the rows were
+        # in (476.04 without them). The repo's Dynamics rule keeps every Dynamics app unassessed until a Dynamics
+        # usage check exists; these three read as paid at an unknown price, never free.
+        foreach ($sku in @('DYN365_CUSTOMER_INSIGHTS_ATTACH', 'DYN365_CUSTOMER_INSIGHTS_BASE', 'Dynamics_365_Customer_Insights_Attach_New')) {
+            $script:npSku.MonthlyPrices.ContainsKey($sku) | Should -BeFalse -Because "$sku is a tenant subscription, not a per-user price"
+            [decimal](Get-SkuMonthlyPrice $sku) | Should -Be 0
+            Test-SkuRecognisedFree -Sku $sku -SkuData $script:npSku | Should -BeFalse -Because 'paid at an unknown price, not free'
+            $script:npSku.FreeSkuSet.Contains($sku) | Should -BeFalse
+        }
+        # Non-vacuity: the same read on a row that IS in the list answers the opposite.
+        $script:npSku.MonthlyPrices.ContainsKey('INTUNE_P2') | Should -BeTrue
     }
 
     It 'keeps the file''s own format: header, CRLF, two decimals, no duplicate part number, ASCII' {
@@ -277,8 +293,8 @@ Describe 'Names and prices 2026-10-11 -- the price list' {
         $bad = @($lines | Select-Object -Skip 1 | Where-Object { $_ -notmatch '^[^,]+,\d+\.\d{2}$' })
         $bad | Should -BeNullOrEmpty -Because "rows outside the SkuPartNumber,0.00 shape: $($bad -join ' | ')"
         $keys = @($lines | Select-Object -Skip 1 | ForEach-Object { $_.Split(',')[0].ToLowerInvariant() })
-        $keys.Count | Should -Be 266
-        @($keys | Select-Object -Unique).Count | Should -Be 266 -Because 'a part number is priced once'
+        $keys.Count | Should -Be 263
+        @($keys | Select-Object -Unique).Count | Should -Be 263 -Because 'a part number is priced once'
     }
 }
 
