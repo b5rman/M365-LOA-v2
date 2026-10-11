@@ -452,9 +452,9 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
         $script:grid.Shapes.Count | Should -Be 245
-        $script:grid.Stacks.Count | Should -Be 183
+        $script:grid.Stacks.Count | Should -Be 197
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 179340
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 193060
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -639,12 +639,11 @@ Describe 'SeatSweep.Grid.psd1 -- every stack names licences the catalogue knows 
         #   is a catalogue part number, so those stacks sweep the unknown-licence path rather than
         #   the no-Teams suite their neighbours describe (recorded 2026-10-01; a follow-up decides
         #   their spelling).
-        #   M365_TEAMS_PREMIUM -- Microsoft's current Teams Premium part number (2026-10-08). It is
-        #   in the audit's Teams Premium set, which is what its two stacks sweep, but by owner
-        #   decision it gets its catalogue name together with its price row: a named licence with
-        #   no price reads as free to parts of the audit. Comes off this list when it is named or
-        #   priced (Test-SkuKnown reads either), which the stale-entry assertion below enforces.
-        $script:skAllowedUnknown = @('ZZ_TOTALLY_UNKNOWN_SUITE', 'Microsoft_365_E3_EEA_(no_Teams)', 'Microsoft_365_E5_EEA_(no_Teams)', 'M365_TEAMS_PREMIUM')
+        #   (M365_TEAMS_PREMIUM, Microsoft's current Teams Premium part number, stood here from
+        #   2026-10-08 until 2026-10-11, when it got its catalogue name together with its price row,
+        #   as the owner decided: an entry comes off this list when the licence is named or priced
+        #   (Test-SkuKnown reads either), which the stale-entry assertion below enforces.)
+        $script:skAllowedUnknown = @('ZZ_TOTALLY_UNKNOWN_SUITE', 'Microsoft_365_E3_EEA_(no_Teams)', 'Microsoft_365_E5_EEA_(no_Teams)')
     }
     It 'every part number in every stack is a catalogue part number, or on the recorded list' {
         $names = @($script:skGrid.Stacks | ForEach-Object { $_ } | Sort-Object -Unique)
@@ -693,18 +692,31 @@ Describe 'SeatSweep.Grid.psd1 -- every stack names licences the catalogue knows 
         }
         'TEAMS_COMMERCIAL_TRIAL' | Should -Match 'TRIAL' -Because 'the third licence is the trial-named one'
     }
-    It 'the 2026-10-09 stacks are in the grid by name; the unpriced licences they add stay named and unpriced, the controls beside them stay priced' {
+    It 'the 2026-10-09 stacks are in the grid by name; the unpriced licences they add stay named and unpriced (the 2026-10-11 education Fabric (Free) licence with them), Business Apps (free) is free by its row, the controls beside them stay priced' {
         $keys = @($script:skGrid.Stacks | ForEach-Object { @($_) -join '+' })
         foreach ($k in @('WIN10_VDA_E3+TEAMS_COMMERCIAL_TRIAL', 'OFFICESUBSCRIPTION+TEAMS_COMMERCIAL_TRIAL', 'SMB_APPS', 'MS_TEAMS_IW',
-                         'EXCHANGEDESKLESS+DYN365_BUSCENTRAL_TEAM_MEMBER', 'SPE_E3+EMS+TEAMS_COMMERCIAL_TRIAL')) {
+                         'EXCHANGEDESKLESS+DYN365_BUSCENTRAL_TEAM_MEMBER', 'SPE_E3+EMS+TEAMS_COMMERCIAL_TRIAL',
+                         'POWER_BI_STANDARD_FACULTY')) {
             $keys | Should -Contain $k
         }
         $sd = Initialize-SkuData -ScriptRoot $script:repoRoot -WarningAction SilentlyContinue
         # Named, no price row, no bundle row, no capability profile or alias: the shape of a licence
-        # the catalogue holds no data for. The two new ones are there for their PRODUCT NAME (the
-        # catalogue's display name says Trial / free) while the part number carries no such marker,
-        # so a rename of the display name or a price or bundle row added later stales the stack.
-        foreach ($case in @(@{ Sku = 'SMB_APPS'; Word = 'free' }, @{ Sku = 'MS_TEAMS_IW'; Word = 'Trial' })) {
+        # the catalogue holds no data for. Microsoft Teams Trial is there for its PRODUCT NAME (the
+        # catalogue's display name says Trial) while the part number carries no such marker, so a
+        # rename of the display name or a price or bundle row added later stales the stack. Business
+        # Apps (free) was the second such licence until 2026-10-11, when the owner gave it an explicit
+        # 0.00 row: it is free by its row now (below), and its stack sweeps the free-only licence.
+        $sd.FriendlyNames['SMB_APPS'] | Should -Match '(?i)free' -Because 'Business Apps (free) is in the grid because its display name says free'
+        $sd.MonthlyPrices.ContainsKey('SMB_APPS') | Should -BeTrue -Because 'the owner gave it an explicit 0.00 row on 2026-10-11'
+        [decimal]$sd.MonthlyPrices['SMB_APPS'] | Should -Be 0
+        $sd.FreeSkuSet.Contains('SMB_APPS') | Should -BeTrue -Because 'the explicit row is what puts it in the free set'
+        $sd.SuiteIncludes.ContainsKey('SMB_APPS') | Should -BeFalse -Because 'SMB_APPS must stay without a bundle row'
+        $sd.PlanCapabilities.ContainsKey('SMB_APPS') | Should -BeFalse -Because 'SMB_APPS must stay without a capability profile'
+        $sd.PlanCapabilityAliases.ContainsKey('SMB_APPS') | Should -BeFalse -Because 'SMB_APPS must stay without a capability alias'
+        $script:skAllowedUnknown | Should -Not -Contain 'SMB_APPS'
+        # MS_TEAMS_IW is the seat for the word Trial and POWER_BI_STANDARD_FACULTY (an education licence, a grid seat for the
+        # name rule alone) the seat for the word Free; each stays a licence only the NAME rule reads as free.
+        foreach ($case in @(@{ Sku = 'MS_TEAMS_IW'; Word = 'Trial' }, @{ Sku = 'POWER_BI_STANDARD_FACULTY'; Word = 'Free' })) {
             $sku = $case.Sku
             $sd.FriendlyNames.ContainsKey($sku) | Should -BeTrue -Because "$sku is named, which keeps it off the recorded-unknown list"
             $sd.FriendlyNames[$sku] | Should -Match "(?i)$($case.Word)" -Because "$sku is in the grid because its display name says $($case.Word)"

@@ -70,6 +70,13 @@
         $shelfwareProductMap = @{
             "VISIOCLIENT" = "Visio"; "PROJECTPROFESSIONAL" = "Project"; "PROJECTPREMIUM" = "Project"
         }
+        # The Teams Premium spellings: the SAME set 100-CopilotAdoption reads for its Teams Premium +
+        # Copilot overlap (SkuData.TeamsPremiumSkus, the single literal when the key is absent -- 100's
+        # idiom), so every spelling 100 would book is claimed HERE first, with a FlaggedSkus stamp 100
+        # stands down on. With the single literal a priced M365_TEAMS_PREMIUM or departmental seat
+        # would fall through to the generic Office-app activity branch at the foot of the loop (the
+        # wrong evidence for a Teams add-on) and 100 would book the same seat a second time.
+        $teamsPremiumSkus095 = if ($tenant.SkuData.ContainsKey('TeamsPremiumSkus')) { @($tenant.SkuData.TeamsPremiumSkus) } else { @('Microsoft_Teams_Premium') }
 
         foreach ($sku in $ctx.SkuList) {
             if (-not $expensiveStandalone.ContainsKey($sku)) { continue }
@@ -104,7 +111,7 @@
             # actively-attending user could still be using. Demote to Review (keep savings
             # visible) when the user shows meaningful chat/meeting attendance rather than
             # asserting High confidence on organizer-count alone.
-            if ($sku -eq "Microsoft_Teams_Premium") {
+            if ($sku -in $teamsPremiumSkus095) {
                 if ($ctx.TeamsMeetingsOrganized -lt 3) {
                     $shelfCost = [math]::Round((Get-SkuMonthlyPrice $sku) * 12, 2)
                     if ($shelfCost -le 0) { continue }

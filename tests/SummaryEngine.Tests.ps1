@@ -4496,14 +4496,16 @@ Describe 'Disabled accounts -- a name is a label: named-but-unpriced is paid, tr
         $t | Should -Match '\(1 paid, 3 free-SKU-only\)'
     }
 
-    It 'a licence whose product NAME says Trial or Free counts as free-SKU-only (SMB_APPS, MS_TEAMS_IW), and a name without those words does not' {
-        foreach ($s in @('SMB_APPS', 'MS_TEAMS_IW')) {
+    It 'a licence whose product NAME says Trial or Free counts as free-SKU-only (POWER_BI_STANDARD_FACULTY, MS_TEAMS_IW), and a name without those words does not' {
+        # SMB_APPS ("Business Apps (free)") was the first of these until 2026-10-11, when it got an explicit
+        # 0.00 row: it is in the inventory free set now, which the 0.00-row It above covers.
+        foreach ($s in @('POWER_BI_STANDARD_FACULTY', 'MS_TEAMS_IW')) {
             $script:nfCat.FriendlyNames[$s] | Should -Match '(?i)\btrial\b|\bfree\b' -Because "non-vacuity: the product name of $s says so"
             $script:nfCat.MonthlyPrices.ContainsKey($s) | Should -BeFalse -Because "non-vacuity: $s has no price row"
             $script:nfFree.Contains($s) | Should -BeFalse -Because "non-vacuity: $s is not in the inventory free set, only its name frees it"
         }
         $rows = @(
-            (New-NfRow -Upn 'apps@c.com' -Licenses 'SMB_APPS')
+            (New-NfRow -Upn 'apps@c.com' -Licenses 'POWER_BI_STANDARD_FACULTY')
             (New-NfRow -Upn 'teams@c.com' -Licenses 'MS_TEAMS_IW')
             (New-NfRow -Upn 'named@c.com' -Licenses 'DYN365_BUSCENTRAL_TEAM_MEMBER')
         )

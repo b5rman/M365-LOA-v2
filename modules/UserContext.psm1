@@ -560,8 +560,8 @@ function Build-UserContext {
 
     # Unknown SKUs: the catalogue holds no DATA about them (a price row, a suite row or a capability
     # profile -- Test-SkuUnderstood) and they are not recognised free (Test-SkuRecognisedFree), both
-    # through Get-LoaUnknownSkus. A display name alone does not count as data: 428 named part numbers
-    # have no price row and 412 of those no suite row or profile either, so a name says what Microsoft
+    # through Get-LoaUnknownSkus. A display name alone does not count as data: 407 named part numbers
+    # have no price row and 393 of those no suite row or profile either, so a name says what Microsoft
     # calls a licence and nothing about what it costs or provides. A recognised-free licence is not
     # unknown: an explicit 0.00 row never was, and an unpriced trial counts as $0 / free by the
     # owner's ruling (2026-10-09), so it must not make 070 hedge a paid duplicate beside it.

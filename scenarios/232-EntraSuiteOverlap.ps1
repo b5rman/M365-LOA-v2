@@ -224,10 +224,12 @@
                 # Governance still clear the gate -- rendering positive savings at Confidence
                 # High on a net cost INCREASE. ($combinedCost stays in the rec text below: it is
                 # the customer's current Entra spend, which is a true statement either way.)
-                # LANDMINE-ONLY TODAY: M365SkuPricing.csv prices this Step-Up at 0.00, so both
-                # the old and new gates fail identically on the -gt 0 half and nothing a
-                # customer sees moves -- this pins the arithmetic against the day a real
-                # price lands. -gt not -ge on both halves (drift guard in Scenarios.Tests.ps1).
+                # PRICED SINCE 2026-10-11 (the Step-Up 7.80, Governance 6.10): a bare P2 + Governance
+                # seat gets the sign-inversion arm below -- Review / Savings 0, the Step-Up named, no
+                # "Potential savings" -- because the Step-Up costs MORE than the Governance licence it
+                # would replace. Before the price the 0.00 placeholder failed the -gt 0 half instead,
+                # to the same card; the savings arm is reachable only if Governance is ever priced
+                # above the Step-Up. -gt not -ge on both halves (drift guard in Scenarios.Tests.ps1).
                 if ($stepUpPrice -gt 0 -and $govPrice -gt $stepUpPrice) {
                     $savings = [math]::Round(($govPrice - $stepUpPrice) * 12, 2)
                     $figureSentence232 = if ($p2DowngradeClaimed232) { " Consolidating would otherwise save about $([char]0x20AC)$($savings.ToString('N2'))/yr." } else { " Potential savings: $([char]0x20AC)$($savings.ToString('N2'))/yr." }
@@ -237,9 +239,11 @@
                     $rec.Savings = $savings; $rec.Confidence = 'High'; $rec.Tier = 2
                     $results.Add($rec)
                 } else {
-                    # Step-Up pricing unavailable or offers no savings over standalone
-                    # Governance -- surface the prerequisite as a Review note instead of
-                    # silently dropping the finding or recommending an unpriced swap.
+                    # Step-Up pricing unavailable, or the Step-Up costs the same as or more than
+                    # standalone Governance (7.80 against 6.10 at the shipped prices; the -gt gate
+                    # above sends an equal price here too) -- surface the prerequisite as a Review
+                    # note instead of silently dropping the finding or recommending an unpriced,
+                    # equal-priced or dearer swap.
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'ENTRA_BUNDLE'
                     # PR S6 (assessment-text plan, Task 7): 45-word rendered run-on -- the

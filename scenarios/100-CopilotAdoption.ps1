@@ -412,7 +412,22 @@
             # Copilot SKU alone. Where 025 made it (BF-134), 095 stands down too, and correctly
             # so: 025's figure is a whole-account aggregate that already contains the Teams
             # Premium price, and its own text names the licence as assumed removed.
-            if ($hasTeamsPremium -and ($hasCopilotProd -or $hasCopilotBusiness) -and -not $copilotClaimedByNonHuman) {
+            # F4 (names and prices, fix round 1, 2026-10-11): a BOOKED SHARED_MAILBOX is the removal of the
+            # whole shared-mailbox account (Tier 1 at the full cost, or the swap that keeps the Defender for
+            # Office 365 remainder), so the Teams Premium cost is already inside its figure -- and 095 stands
+            # down on the same claim with this same test. This block did not: it booked the Teams Premium
+            # cost a second time on top (SHARED_MAILBOX 542.16 + AI_ADDON_OVERLAP 104.40 on a seat that
+            # costs 562.92, which OutputWriter sums and caps, wiping the remainder 020 promised to leave;
+            # beside the Tier 1 figure the Savings Breakdown over-sums instead). Pre-existing on master with
+            # the priced introductory spelling; the seat sweep reached it once M365_TEAMS_PREMIUM was priced.
+            # The WHOLE block stands down, AI_OVERLAP_REVIEW included: the Copilot-recap premise has no
+            # object once the account is going.
+            # SAVINGS-AWARE, like 095: 020's hold, oversize and archive branches book 0 and RETAIN the licence
+            # (SHARED_MAILBOX_HOLD and SHARED_MAILBOX_RETAIN are separate keys), and there the overlap advice
+            # is still live. Deliberately not widened to other tags.
+            $sharedMbxBooked100 = $priorResults.ContainsKey('SHARED_MAILBOX') -and
+                (@($priorResults['SHARED_MAILBOX'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
+            if ($hasTeamsPremium -and ($hasCopilotProd -or $hasCopilotBusiness) -and -not $copilotClaimedByNonHuman -and -not $sharedMbxBooked100) {
                 $tpCost = Get-SkuMonthlyPrice $matchedTeamsPremiumSku
                 $tpAnnual = [math]::Round($tpCost * 12, 2)
                 # BF-050: not every Teams Premium spelling has an M365SkuPricing.csv row,

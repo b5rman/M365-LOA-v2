@@ -191,11 +191,12 @@
         #     is exactly the question the gentler card asks instead of assuming an answer.
         #     (The pre-EX-32 header named TEAMS_EXPLORATORY as a co-hold that "licenses
         #     nobody's sign-in". That was the same faith-in-the-price-row mistake.)
-        #   Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2 -- its 0.00 row is a
-        #     placeholder (BF-034) and it carries a suiteIncludes row.
-        #   Microsoft_Teams_Rooms_Basic, DYN365_BUSINESS_MARKETING,
-        #     Dynamics_365_Customer_Insights -- out-of-scope products whose 0.00 rows this
-        #     repo has not verified as a real list price.
+        #   Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2 -- priced 7.80 since
+        #     2026-10-11 (its 0.00 row was a placeholder, BF-034), so it is a paid licence and
+        #     can never read as a free co-hold; it also carries a suiteIncludes row.
+        #   Microsoft_Teams_Rooms_Basic, Dynamics_365_Customer_Insights -- out-of-scope
+        #     products whose 0.00 rows this repo has not verified as a real list price
+        #     (DYN365_BUSINESS_MARKETING's row was dropped on 2026-10-11, so it is unpriced).
         # Statement-form assignment, never `$x = if (...) { $set }`: an if-EXPRESSION
         # assignment ENUMERATES the HashSet and silently loses its OrdinalIgnoreCase
         # comparer (PR #199 cubic P1).
