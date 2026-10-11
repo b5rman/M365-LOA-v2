@@ -34,6 +34,14 @@ BeforeAll {
     $script:hbScenarioDir = "$PSScriptRoot\..\scenarios"
     $script:hbScenarios = @(Import-Scenarios -Path $script:hbScenarioDir)
     $script:hbClaimTags = @('DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NEVER_SIGNED_IN')
+    # 195's F-series arm (fix round 2). Two seats in the Business family with a seat count under the 250 cap (the grid's tenant carries no
+    # CombinedArbitrageSeats, so the arm is out of its reach and the seat sets the count): an F3 with O365_BUSINESS on top, where the F-series
+    # card fires alone, and an F3 with Business Standard, Entra ID P1 and Intune on top, where BIZ_PREMIUM_INVERSION fires beside it.
+    $script:hbFTenant = @{ CombinedArbitrageSeats = [int]100 }
+    $script:hbFStacks = @(
+        @{ Name = 'F3 + O365_BUSINESS (the F-series card alone)'; Skus = @('SPE_F1', 'O365_BUSINESS'); BizCard = $false }
+        @{ Name = 'F3 + Business Standard + Entra ID P1 + Intune (the F-series card and BIZ_PREMIUM_INVERSION)'; Skus = @('SPE_F1', 'O365_BUSINESS_PREMIUM', 'AAD_PREMIUM', 'INTUNE_A'); BizCard = $true }
+    )
 
     # One grid value as the seat's own copy (the worker's Copy-SweepTenantValue): a map of maps must not be shared
     # between seats.
@@ -607,6 +615,65 @@ Describe 'Every card that opted in reads the stamp -- the real Evaluate with han
         $booked = @(Get-HbBooked $free.Recs 'OVER_LICENSED_ARCHIVE')
         $booked.Count | Should -Be 1 -Because 'without the hold the same facts book the add-on'
         $booked[0].Savings | Should -Be ([decimal]31.20)
+    }
+
+    # FIX ROUND 2. 195 opted in for its two Business-family branches (BIZ_PREMIUM_INVERSION, FRANKENSTEIN_BUNDLE), which keep the Exchange plan.
+    # Its F-series branch (FRANKENSTEIN_FRONTLINE) folds the stack into E3 or Business Premium and so replaces the Kiosk or calendar-only
+    # mailbox plan: it is not hold-safe, reads the DEFAULT readings of both claim predicates and stands down beside a removal that waits on the
+    # hold. (Both -HoldSafe early returns sit before the branch choice, so the card came back at Savings 0 beside every stamped producer.) The
+    # card books 0, so it is read off the recs of the whole scenario set. The second stack fires both arms alone, which makes the control
+    # discriminate per BRANCH: beside the stamped removal the F-series card is gone and the Business-family card stays.
+    It 'F-SERIES (<Name>): 195 FRANKENSTEIN_FRONTLINE is absent beside the stamped removal on <Hold>, BIZ_PREMIUM_INVERSION stays where it fires, and the twin without the hold has the unstamped removal alone' -ForEach $script:hbShapeProducers {
+        foreach ($stack in $script:hbFStacks) {
+            $seatArgs = @{ Shape = $Hold; Skus = $stack.Skus; Family = 'Business'; TenantOverride = $script:hbFTenant }
+            $alone = @(Get-HbCard -Def 'FRANKENSTEIN' -Tags @('FRANKENSTEIN_FRONTLINE', 'BIZ_PREMIUM_INVERSION') -SeatArgs $seatArgs -IncludeUnbooked)
+            @($alone | Where-Object { $_.Tag -eq 'FRANKENSTEIN_FRONTLINE' }).Count | Should -Be 1 -Because "non-vacuity: the F-series card fires alone on $($stack.Name) with nothing before it"
+            @($alone | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_INVERSION' }).Count | Should -Be ([int]$stack.BizCard) -Because "non-vacuity: the Business-family card fires alone on $($stack.Name) exactly where the stack has it"
+            $heldRun = Invoke-HbSeat -Shape $Hold -Skus $stack.Skus -Family 'Business' -TenantOverride $script:hbFTenant
+            $removal = @(Get-HbBooked $heldRun.Recs $Tag)
+            $removal.Count | Should -Be 1 -Because 'non-vacuity: the seat has to put the stamped removal forward for this to prove anything'
+            (Test-HbStamped $removal[0]) | Should -BeTrue
+            @(Get-HbRecs $heldRun.Recs 'FRANKENSTEIN_FRONTLINE').Count | Should -Be 0 -Because "the F-series arm moves $($stack.Name) onto a plan that replaces the Kiosk or calendar-only mailbox plan: a removal that waits on the hold stands it down, as before the ruling"
+            @(Get-HbBooked $heldRun.Recs 'BIZ_PREMIUM_INVERSION').Count | Should -Be ([int]$stack.BizCard) -Because 'the Business-family arm keeps the Exchange plan: beside the stamped removal it books where it fires alone'
+            (Get-HbRowSavings $heldRun.Row) | Should -Be $heldRun.Annual -Because 'the removal is the row: the licence once'
+            $twinRun = Invoke-HbSeat -Shape $Twin -Skus $stack.Skus -Family 'Business' -TenantOverride $script:hbFTenant
+            @(Get-HbRecs $twinRun.Recs 'FRANKENSTEIN_FRONTLINE').Count | Should -Be 0 -Because 'the control: an ordinary removal stands the card down, as on master'
+            @(Get-HbRecs $twinRun.Recs 'BIZ_PREMIUM_INVERSION').Count | Should -Be 0 -Because 'and the whole scenario with it'
+            (Get-HbRowSavings $twinRun.Row) | Should -Be (Get-HbRowSavings $heldRun.Row) -Because 'no row total moves'
+        }
+    }
+
+    # The same, with the earlier cards handed over by hand: every kind of removal the producers stamp (AUTOMATION_ACCOUNT included, which the
+    # grid shapes above do not reach), and the Mail Contact conversion. An unstamped one stands the whole scenario down.
+    It 'F-SERIES, hand-built earlier cards: 195 FRANKENSTEIN_FRONTLINE is absent beside a stamped <Claim> as beside an unstamped one, and BIZ_PREMIUM_INVERSION stays beside the stamped one only' -ForEach @(
+        @{ Claim = 'DORMANT';            Tier = 1 }
+        @{ Claim = 'DORMANT_ADMIN';      Tier = 1 }
+        @{ Claim = 'AUTOMATION_ACCOUNT'; Tier = 1 }
+        @{ Claim = 'NEVER_SIGNED_IN';    Tier = 1 }
+        @{ Claim = 'FORWARDING_MAILBOX'; Tier = 2 }
+    ) {
+        $seatArgs = @{ Traits = @('active'); Skus = $script:hbFStacks[1].Skus; Family = 'Business'; TenantOverride = $script:hbFTenant }
+        $cardTags = @('FRANKENSTEIN_FRONTLINE', 'BIZ_PREMIUM_INVERSION')
+        $alone = @(Get-HbCard -Def 'FRANKENSTEIN' -Tags $cardTags -SeatArgs $seatArgs -IncludeUnbooked)
+        (($alone | ForEach-Object { $_.Tag } | Sort-Object) -join ' ') | Should -Be 'BIZ_PREMIUM_INVERSION FRANKENSTEIN_FRONTLINE' -Because 'non-vacuity: both arms fire on the seat with nothing before it'
+        $plain = @{ $Claim = @(New-HbPrior -Tag $Claim -Tier $Tier) }
+        $stamped = @{ $Claim = @(New-HbPrior -Tag $Claim -Tier $Tier -Stamped) }
+        @(Get-HbCard -Def 'FRANKENSTEIN' -Tags $cardTags -SeatArgs $seatArgs -Prior $plain -IncludeUnbooked).Count | Should -Be 0 -Because "an ordinary $Claim is a claim against the whole scenario"
+        $beside = @(Get-HbCard -Def 'FRANKENSTEIN' -Tags $cardTags -SeatArgs $seatArgs -Prior $stamped -IncludeUnbooked)
+        (($beside | ForEach-Object { $_.Tag }) -join ' ') | Should -Be 'BIZ_PREMIUM_INVERSION' -Because "a $Claim that waits on the hold is no claim against the Business-family arm, and still a claim against the F-series arm"
+    }
+
+    # The control that makes the absences above mean something: on an active member nothing claims the seat, so the F-series card shows
+    # (Savings 0, Tier 2) -- beside the Business-family card on the stack that has one.
+    It 'CONTROL (the F-series arm is reachable): on an active member 195 FRANKENSTEIN_FRONTLINE shows at Savings 0, beside BIZ_PREMIUM_INVERSION where the stack has it' {
+        foreach ($stack in $script:hbFStacks) {
+            $r = Invoke-HbSeat -Shape 'nonGuestActive' -Skus $stack.Skus -Family 'Business' -TenantOverride $script:hbFTenant
+            $card = @(Get-HbRecs $r.Recs 'FRANKENSTEIN_FRONTLINE')
+            $card.Count | Should -Be 1 -Because "nothing before it: the F-series arm shows on $($stack.Name)"
+            $card[0].Savings | Should -Be ([decimal]0)
+            $card[0].Tier | Should -Be 2
+            @(Get-HbBooked $r.Recs 'BIZ_PREMIUM_INVERSION').Count | Should -Be ([int]$stack.BizCard) -Because "the Business-family arm books beside it exactly where $($stack.Name) has one"
+        }
     }
 
     # The closed class, read off the sources with the PowerShell parser (a comment that merely names a helper is not a call, and a

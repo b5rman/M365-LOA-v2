@@ -22,8 +22,15 @@
         # produces an "upgrade to E3" rec on an identity that should be unlicensed.
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
         # Suppress if already flagged for removal by Tier 1
-        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
-        if ((Test-DormancyRemovalPresent $priorResults -HoldSafe) -or
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against the Business-family
+        # branches below (BIZ_PREMIUM_INVERSION, FRANKENSTEIN_BUNDLE) -- their remedy keeps the Exchange plan and archive. The F-series branch
+        # (FRANKENSTEIN_FRONTLINE) is not hold-safe: it folds the stack into E3 or Business Premium, which replaces the Kiosk or calendar-only
+        # mailbox plan. So each predicate is read twice: the early returns take the hold-safe reading, the F-series branch the default one.
+        $dormancyClaim195 = Test-DormancyRemovalPresent $priorResults
+        $dormancyClaimHoldSafe195 = Test-DormancyRemovalPresent $priorResults -HoldSafe
+        $forwardingClaim195 = Test-ForwardingReclaimBooked $priorResults
+        $forwardingClaimHoldSafe195 = Test-ForwardingReclaimBooked $priorResults -HoldSafe
+        if ($dormancyClaimHoldSafe195 -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
         # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up; found in round 1):
@@ -37,8 +44,8 @@
         # FORWARDING_MAILBOX (2026-10-05, the downgrades beside the forward-only reclaim): 135's Mail
         # Contact conversion frees this whole stack, so a consolidation beside it books euros the
         # conversion already counts; 145 carries the same predicate. Savings-aware.
-        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
-        if (Test-ForwardingReclaimBooked $priorResults -HoldSafe) { return $null }
+        # 2026-10-09 hold ruling: the hold-safe reading (see the note above the first gate); the F-series branch below reads the default one.
+        if ($forwardingClaimHoldSafe195) { return $null }
         # GUEST_REVIEW (2026-10-04, the guest review beside the legacy-protocol replacement): 125 books
         # replacing this whole stack and runs first, and its increment arm stamps no FlaggedSkus, so
         # nothing nets it here. A consolidation beside it counted the same euros again -- the very
@@ -77,7 +84,10 @@
             ($_ -in $fSeriesSkus) -or
             ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $fSeriesSkus)
         } | Select-Object -First 1
-        if ($userFSku) {
+        # 2026-10-09 hold ruling, fix round 2: this branch moves the stack onto E3 or Business Premium, which replaces the Kiosk or
+        # calendar-only mailbox plan, so it is NOT hold-safe -- it reads the DEFAULT readings and stands down beside a hold-stamped removal
+        # or conversion exactly as it did before the ruling (the Business-family branches below keep the Exchange plan and stay live).
+        if ($userFSku -and -not $dormancyClaim195 -and -not $forwardingClaim195) {
             $fBasePrice = Get-SkuMonthlyPrice $userFSku
             $addOnCost = [math]::Round($ctx.MonthlyCost - $fBasePrice, 2)
             if ($addOnCost -gt 0) {

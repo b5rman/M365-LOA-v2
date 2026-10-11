@@ -17,7 +17,8 @@ Pester test count the change was gated on. The current release is summarised in
   licence, an idle add-on, a Teams, phone, Copilot, Cloud PC, Power BI, Visio, Windows, Entra or
   Defender licence, a suite consolidation, or a redundant archive add-on beside Exchange Online
   Plan 2. Assessments that change the mailbox plan (E3 to E1, Business Premium to Standard, Kiosk,
-  standalone Exchange or F3 to F1) still stand down, and an unverified hold, with no Exchange data
+  standalone Exchange, F3 to F1, or an F-series stack folded into E3 or Business Premium) still stand
+  down, and an unverified hold, with no Exchange data
   for the account, changes nothing. The row totals do not move, but the per-user Savings Breakdown
   can now list more than the licence cost on such an account; for example, a redundant archive
   add-on beside Exchange Online Plan 2 books EUR 31.20 beside the held removal. Beside an

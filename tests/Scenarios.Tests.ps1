@@ -73857,7 +73857,7 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             '178-PowerBiPpuActivityReview'    = @('PBI_PPU_SHELFWARE', 'PBI_PPU_TO_PRO', 'PBI_PPU_UNRESOLVED')   # Power BI Premium Per User
             '180-E5VoiceShelfware'            = @('E5_VOICE')                                          # the no-voice twin of the same E5 suite
             '185-BundleConsolidation'         = @('BUNDLE')                                            # an a-la-carte trio into one suite that carries the same Exchange plan
-            '195-FrankensteinSuite'           = @('BIZ_PREMIUM_INVERSION', 'FRANKENSTEIN', 'FRANKENSTEIN_BUNDLE', 'FRANKENSTEIN_FRONTLINE')   # consolidations onto a Business plan with the same Exchange plan; the Frontline arm books 0
+            '195-FrankensteinSuite'           = @('BIZ_PREMIUM_INVERSION', 'FRANKENSTEIN', 'FRANKENSTEIN_BUNDLE')   # consolidations onto a Business plan with the same Exchange plan (the F-series arm, FRANKENSTEIN_FRONTLINE, is not hold-safe: see $ssmHoldSafeExcluded)
             '200-EntraP2Downgrade'            = @('ENTRA_P2_DOWNGRADE')                                # Entra ID P2 to P1
             '210-ArchiveWaste'                = @('ARCHIVE_WASTE', 'OVER_LICENSED_ARCHIVE', 'REDUNDANT_ARCHIVE')   # an archive add-on beside Exchange Online Plan 2 (the ruling's example); the Plan 1 arm books 0 on a confirmed hold
             '215-WindowsLicenseWaste'         = @('WINDOWS_WASTE')                                     # a standalone Windows licence
@@ -73867,6 +73867,15 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             '232-EntraSuiteOverlap'           = @('ENTRA_BUNDLE', 'ENTRA_SUITE_OVERLAP', 'INTUNE_SUITE_OVERLAP')   # Entra and Intune suite overlaps
             '240-PowerBIProWaste'             = @('PBI_PRO_WASTE')                                     # a redundant Power BI Pro
             '250-AudioConfShelfware'          = @('AUDIO_CONF_SHELFWARE')                              # the no-audio-conferencing twin of the same E5 suite
+        }
+        # Fix round 2 (2026-10-11). A closed-set consumer can emit a tag that did NOT opt in: the file's other branches read the stamp, this one
+        # reads the default (a stamped removal is a claim against it), so it is not a money tag of the hold clause. Listed here, per file, so
+        # that every tag a consumer emits is still classified one way or the other: the policy It below demands that the two lists together equal
+        # what the file emits (a "subset" rule would let a file drop a tag from its entry without a word), keeps these tags out of
+        # $ssmHoldSafeMoneyTags and fails on an entry for a file that is not a consumer. 195's F-series arm folds the stack into E3 or Business
+        # Premium, which replaces the Kiosk or calendar-only mailbox plan.
+        $script:ssmHoldSafeExcluded = [ordered]@{
+            '195-FrankensteinSuite' = @('FRANKENSTEIN_FRONTLINE')
         }
         $script:ssmHoldSafeMoneyTags = @($script:ssmHoldSafeConsumers.Values | ForEach-Object { $_ } | Sort-Object -Unique)
         $script:ssmScannerPath = "$PSScriptRoot\ScenarioTagScanner.psm1"
@@ -75468,10 +75477,16 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         }
         $emitted.Count | Should -BeGreaterThan 60 -Because 'non-vacuity: the scenario sources must actually have been scanned'
         $script:ssmHoldSafeConsumers.Count | Should -Be 25 -Because 'the closed set names the 25 cards of the ruling'
+        foreach ($consumer in $script:ssmHoldSafeExcluded.Keys) {
+            $script:ssmHoldSafeConsumers.Contains($consumer) | Should -BeTrue -Because "$consumer is listed as emitting a tag that did not opt in, so it must be a closed-set consumer (an entry for any other file is dead permission)"
+            @($script:ssmHoldSafeExcluded[$consumer] | Where-Object { $_ -in $script:ssmHoldSafeMoneyTags }).Count | Should -Be 0 -Because "a tag that did not opt in must not sit in the closed set that frees a card beside a stamped removal"
+        }
         foreach ($consumer in $script:ssmHoldSafeConsumers.Keys) {
             $emitted.ContainsKey($consumer) | Should -BeTrue -Because "$consumer must be a scenario file"
-            (@($emitted[$consumer] | Sort-Object) -join ' ') | Should -Be ((@($script:ssmHoldSafeConsumers[$consumer]) | Sort-Object) -join ' ') `
-                -Because "$consumer emits tags that the guard's closed set does not list (or lists tags it no longer emits): a new tag there must be classified, not silently excused or silently made an offender"
+            $notOptedIn = if ($script:ssmHoldSafeExcluded.Contains($consumer)) { @($script:ssmHoldSafeExcluded[$consumer]) } else { @() }
+            $classified = @(@($script:ssmHoldSafeConsumers[$consumer]) + $notOptedIn | Sort-Object)
+            (@($emitted[$consumer] | Sort-Object) -join ' ') | Should -Be ($classified -join ' ') `
+                -Because "$consumer emits tags that the guard's closed set does not list (or lists tags it no longer emits): a new tag there must be classified, not silently excused or silently made an offender -- as a hold-safe tag in `$ssmHoldSafeConsumers or as one that did not opt in in `$ssmHoldSafeExcluded"
             $optedInCodeLines[$consumer] | Should -BeGreaterThan 0 -Because "$consumer is listed as a hold-safe consumer, so its source must actually pass -HoldSafe"
         }
         foreach ($name in ($emitted.Keys | Sort-Object)) {
