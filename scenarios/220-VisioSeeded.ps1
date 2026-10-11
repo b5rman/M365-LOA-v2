@@ -11,10 +11,10 @@
         # Suppress if already flagged for removal/right-sizing by a Tier 1 finding -- a
         # dormant/no-activity/never-signed-in user already recommended for full license
         # removal must not also get a "keep the suite, drop Visio" contradictory rec.
-        if ($priorResults.ContainsKey('DORMANT') -or
-            $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if ((Test-DormancyRemovalPresent $priorResults -HoldSafe) -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
-            $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
+            $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
         # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up; found in round 1):
         # 130 books this whole stack, Visio included, against one Exchange plan, so a Visio
         # reclaim beside it books euros that replacement already counts -- Visio Plan 1 beside
@@ -24,7 +24,8 @@
         # FORWARDING_MAILBOX (2026-10-05, the downgrades beside the forward-only reclaim): 135's Mail
         # Contact conversion frees this whole stack, Visio included, so a Visio reclaim beside it
         # books euros the conversion already counts. Savings-aware.
-        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if (Test-ForwardingReclaimBooked $priorResults -HoldSafe) { return $null }
         # GUEST_REVIEW (2026-10-05, the stand-downs beside a booked guest review): 125's guest review
         # books replacing this whole stack, Visio included, and runs first; its increment arm stamps
         # no FlaggedSkus, so nothing nets it here. A Visio reclaim beside it counted the same euros
@@ -52,7 +53,8 @@
         # Plan-1's full annual cost as zero-activity INACTIVE_ADDON, and 070 may have
         # claimed it as DUPLICATE (FlaggedSkus names it in both cases). Firing the
         # seeded-overlap rec on top would claim the same euros a second time.
-        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('INACTIVE_ADDON', 'DUPLICATE', 'DUPLICATE_REVIEW', 'NON_HUMAN_ADDON', 'NON_HUMAN_PREMIUM') -Sku 'VISIOONLINE_PLAN1') { return $null }
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('INACTIVE_ADDON', 'DUPLICATE', 'DUPLICATE_REVIEW', 'NON_HUMAN_ADDON', 'NON_HUMAN_PREMIUM') -Sku 'VISIOONLINE_PLAN1' -HoldSafe) { return $null }
 
         # Broader canonical set: any Microsoft 365 commercial subscription ships the seeded
         # "Visio in Microsoft 365" web app (learn.microsoft.com/microsoft-365/admin/activity-reports/visio-activity),

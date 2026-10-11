@@ -76,8 +76,10 @@
         # 135's Mail Contact conversion frees this whole stack, the Cloud PC included -- an idle Cloud PC
         # beside M365 E3 on a forward-only mailbox read 928.44 + 452.40 on a 928.44 stack. It joins this
         # money flag only, like the two terms above. Savings-aware.
-        $forwardingReclaimBooked150 = Test-ForwardingReclaimBooked $priorResults
-        $deferMoneyToRemoval = (Test-FullCostRemovalClaimed $priorResults) -or $noActUnreleased150 -or $guestReviewClaimed150 -or $legacyReplacementBooked150 -or $forwardingReclaimBooked150
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        $forwardingReclaimBooked150 = Test-ForwardingReclaimBooked $priorResults -HoldSafe
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        $deferMoneyToRemoval = (Test-FullCostRemovalClaimed $priorResults -HoldSafe) -or $noActUnreleased150 -or $guestReviewClaimed150 -or $legacyReplacementBooked150 -or $forwardingReclaimBooked150
         # BF-012 (2026-08-14): twin of 100-CopilotAdoption's own flag -- see its comment for
         # the full rationale. ONBOARDING_WATCH marks a 30-59-day-old account whose zero usage
         # is expected provisioning lag; without this, a new hire whose Cloud PC has simply not

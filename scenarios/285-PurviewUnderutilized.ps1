@@ -34,6 +34,8 @@
         if (-not $ctx.IsAccountEnabled) { return $null }
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment -or $ctx.IsPhoneResource) { return $null }
         if ($ctx.IsGuest) { return $null }
+        # 2026-10-09 route ruling: advice about using or fitting a licence that a booked whole-account route removes is void (Helpers' Test-WholeAccountRouteBooked: savings-aware, no hold-safe reading).
+        if (Test-WholeAccountRouteBooked $priorResults) { return $null }
 
         # Only flag users with E5-level compliance capabilities
         if (-not $ctx.Capabilities) { return $null }

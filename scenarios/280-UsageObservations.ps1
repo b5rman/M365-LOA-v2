@@ -35,6 +35,8 @@
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('DISABLED_ACCOUNT') -or
             $priorResults.ContainsKey('STALE_SIGNIN')) { return $null }
+        # 2026-10-09 route ruling: advice about using or fitting a licence that a booked whole-account route removes is void (Helpers' Test-WholeAccountRouteBooked: savings-aware, no hold-safe reading).
+        if (Test-WholeAccountRouteBooked $priorResults) { return $null }
 
         # Only fire for non-suite (standalone) licenses where per-workload notes are actionable
         $suiteIncludes = if ($tenant -and $tenant.SkuData) { $tenant.SkuData.SuiteIncludes } else { @{} }

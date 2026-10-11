@@ -27,7 +27,8 @@
         # co-fired money-bearing 100 rec's euros would silently vanish from the report rather
         # than being summed. Defer on ANY NO_ACTIVITY/BACKGROUND_SYNC (full-removal or
         # right-size alike), matching the flat idiom the majority of right-sizers already carry.
-        $deferMoneyToRemoval = (Test-FullCostRemovalClaimed $priorResults) -or
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        $deferMoneyToRemoval = (Test-FullCostRemovalClaimed $priorResults -HoldSafe) -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC')
         # BF-012 (2026-08-14): ONBOARDING_WATCH (030, PR #80) is the 30-59-day provisioning
         # -lag band -- an explicit statement that this account's zero usage is EXPECTED and
@@ -130,7 +131,8 @@
             # whole-account premise, so it stamps nothing there. Savings-awareness comes from
             # the producer -- 025 stamps only when it books euros, so its Savings=0 held-room
             # card (BF-014) leaves this reclaim alive.
-            $copilotClaimedByNonHuman = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('NON_HUMAN_ADDON', 'NON_HUMAN_PREMIUM') -Sku $copilotSku
+            # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+            $copilotClaimedByNonHuman = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('NON_HUMAN_ADDON', 'NON_HUMAN_PREMIUM') -Sku $copilotSku -HoldSafe
 
             # Prerequisite check: Copilot requires a SKU on Microsoft's documented qualifying-plan
             # list (data-driven via CopilotQualifyingSkus) -- NOT merely "any paid non-Copilot SKU".
@@ -398,7 +400,8 @@
             # AI_OVERLAP_REVIEW variant stays: complementary Copilot context, no euros.
             $_tpClaimedByShelfware = $false
             if ($hasTeamsPremium) {
-                $_tpClaimedByShelfware = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('INACTIVE_ADDON') -Sku $matchedTeamsPremiumSku
+                # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+                $_tpClaimedByShelfware = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('INACTIVE_ADDON') -Sku $matchedTeamsPremiumSku -HoldSafe
             }
             # Skip when 026-NonHumanAddon or 025-NonHumanPremium already claimed the Copilot
             # seat: the "Copilot natively includes Teams Intelligent Recap" premise is void once

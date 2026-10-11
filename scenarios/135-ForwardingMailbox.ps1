@@ -264,6 +264,13 @@
             $rec = [Recommendation]::new()
             $rec.Text = "Mailbox auto-forwards all mail to $fwdTargetDisplay ($fwdMode) with no interactive sign-in $daysPart.$forwardOnlyClause135 $actionClause$compWarning$holdWarning"
             $rec.Savings = $dormantSavings135; $rec.Confidence = $dormantConfidence135; $rec.Tier = 2
+            # Hold ruling 2026-10-09: on a litigation hold this conversion still books its figure (above) but
+            # waits on the hold, so a card that books is stamped HoldBlocked. IsLitigationHold is read raw by
+            # design: SkuInventory sets it only from the Get-EXOMailbox sweep (LitigationHoldEnabled or
+            # InPlaceHolds), so true means Exchange returned this mailbox with a hold. A card netted to 0 by
+            # the earlier cards books nothing and stamps nothing. Helpers' claim helpers (-HoldSafe) read the
+            # stamp for the later cards that stay actionable under the hold.
+            if ($rec.Savings -gt 0 -and $ctx.IsLitigationHold) { $rec.Metadata['HoldBlocked'] = $true }
             return $rec
         }
 
@@ -353,6 +360,13 @@
             $rec = [Recommendation]::new()
             $rec.Text = "Mailbox forwards all mail to $fwdTargetDisplay (forward-only, no local delivery)$mailVolume135. $actionClause$compWarning$holdWarning"
             $rec.Savings = $branchSavings; $rec.Confidence = $branchConfidence; $rec.Tier = 2
+            # Hold ruling 2026-10-09: on a litigation hold this conversion still books its figure (above) but
+            # waits on the hold, so a card that books is stamped HoldBlocked. IsLitigationHold is read raw by
+            # design: SkuInventory sets it only from the Get-EXOMailbox sweep (LitigationHoldEnabled or
+            # InPlaceHolds), so true means Exchange returned this mailbox with a hold. A card netted to 0 by
+            # the earlier cards books nothing and stamps nothing. Helpers' claim helpers (-HoldSafe) read the
+            # stamp for the later cards that stay actionable under the hold.
+            if ($rec.Savings -gt 0 -and $ctx.IsLitigationHold) { $rec.Metadata['HoldBlocked'] = $true }
             return $rec
         }
 

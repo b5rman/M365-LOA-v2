@@ -3733,15 +3733,26 @@ function Test-SkuClaimedByPrior {
         (tracker 2026-09-01-tier1-supersede-vs-partial-claim): an UNSTAMPED Tier-1
         rec with Savings > 0 claims the whole paid stack, so absence of a stamp is
         never absence of a claim -- this helper answers only "was this SKU NAMED".
+
+        -HoldSafe (owner ruling 2026-10-09; the stamp, the default direction and the opt-in rule are those of
+        Test-FullCostRemovalClaimed): a rec stamped Metadata.HoldBlocked = $true is a removal that waits on a
+        confirmed litigation hold, and the whole-stack FlaggedSkus it carries is not a claim against a card
+        whose remedy leaves every Exchange plan and archive add-on on the account untouched, because those
+        licences are still on the seat while the hold stands. With the switch such a rec names no SKU; without
+        it the stamp is ignored and every rec naming the SKU claims it, as before. An unstamped rec beside a
+        stamped one still claims. The stamp is read through the one private Test-LoaHoldBlockedRec.
     #>
     param(
         [Parameter(Mandatory)] $PriorResults,
         [Parameter(Mandatory)] [string[]]$Tags,
-        [Parameter(Mandatory)] [string]$Sku
+        [Parameter(Mandatory)] [string]$Sku,
+        [switch]$HoldSafe
     )
+    $holdSafeOn = [bool]$HoldSafe
     foreach ($tag in $Tags) {
         if (-not $PriorResults.ContainsKey($tag)) { continue }
         foreach ($rec in $PriorResults[$tag]) {
+            if ($holdSafeOn -and (Test-LoaHoldBlockedRec $rec)) { continue }
             if ($rec.Metadata -and $rec.Metadata.ContainsKey('FlaggedSkus') -and
                 ([string[]]$rec.Metadata['FlaggedSkus']) -contains $Sku) { return $true }
         }
@@ -3832,6 +3843,17 @@ function Get-PriorClaimedSkus {
         above is in that tag list, so 225 does not read these stamps today. Widening
         it is a consumer-side decision about which tags invalidate a survival claim,
         and is deliberately not part of the stamping change.
+
+        -HoldSafe (owner ruling 2026-10-09; the stamp, the default direction and the opt-in rule are those of
+        Test-FullCostRemovalClaimed): a prior rec stamped Metadata.HoldBlocked = $true is a removal (030, 040)
+        that waits on a confirmed litigation hold, and the whole paid stack it names is not a claim against a
+        card whose remedy leaves every Exchange plan and archive add-on on the account untouched, because those
+        licences are still on the seat while the hold stands: such a rec contributes no SKUs, so a retained
+        Exchange plan stays in the card's own residual (210's REDUNDANT_ARCHIVE retained-entitlement test, 185's
+        stack netting).
+        Without the switch the stamp is ignored and every Savings > 0 stamp counts, as before. An unstamped rec
+        beside a stamped one still claims, and the order contract below is unchanged. The stamp is read
+        through the one private Test-LoaHoldBlockedRec.
     .OUTPUTS
         System.String[] -- distinct (case-insensitive), in the DETERMINISTIC order defined
         below: ascending rec Priority, then tag ordinal, then the rec's position in its
@@ -3853,7 +3875,8 @@ function Get-PriorClaimedSkus {
         # throw, and the whole assessment for that user would silently vanish rather than
         # merely skipping the netting. Claiming nothing is the conservative failure -- it
         # leaves the un-netted figure, which is the pre-existing behaviour.
-        [Parameter(Mandatory)] [AllowNull()] $PriorResults
+        [Parameter(Mandatory)] [AllowNull()] $PriorResults,
+        [switch]$HoldSafe
     )
     if (-not $PriorResults) { return , [string[]]@() }
     # THE PRIORS ARE RE-ORDERED BEFORE THEY ARE READ, and that is a correctness fix, not
@@ -3929,8 +3952,10 @@ function Get-PriorClaimedSkus {
     })
     $claimed = [System.Collections.Generic.List[string]]::new()
     $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $holdSafeOn = [bool]$HoldSafe
     foreach ($entry in $entries) {
         $rec = $entry.Rec
+        if ($holdSafeOn -and (Test-LoaHoldBlockedRec $rec)) { continue }
         if (-not ($rec.Savings -gt 0)) { continue }
         if (-not ($rec.Metadata -and $rec.Metadata.ContainsKey('FlaggedSkus'))) { continue }
         foreach ($s in ([string[]]$rec.Metadata['FlaggedSkus'])) {
@@ -6764,7 +6789,7 @@ function Get-HoldDisclosure {
         sub-tags, 050-NoActivity's flat-removal branch; since PR-4's B3 consolidation
         also 205-ExchangeKiosk and 155-UnlicensedData's generic branch -- callers may
         append scenario-specific supplemental sentences alongside the Suffix).
-        Returns @{ Suffix; Demote }.
+        Returns @{ Suffix; Demote; Confirmed }.
     .DESCRIPTION
         Deep-review money/hold policy (2026-07-19): for a full-account removal whose
         finding premise (no sign-in / dormancy / no activity) is Graph-measured and
@@ -6791,6 +6816,14 @@ function Get-HoldDisclosure {
              a confirmed hold via real EXO data already implies a real mailbox.
         Neither state fires -> empty suffix, no demotion (today's clean-case behavior,
         byte-identical).
+
+        Confirmed (owner ruling 2026-10-09): $true ONLY in the second state, the CAUTION -- the hold is
+        a VERIFIED positive, so the removal WAITS ON THE HOLD. The unverified NOTE (state 1) and the
+        cross-premises archive NOTE are deliberately NOT Confirmed: there the removal waits on a CHECK
+        that was never made, and on a -SkipEXO run every mailbox account's removal is hold-unverified, so
+        a producer that stamped on Demote would release the later cards on every dormant seat of such a
+        run, far beyond the ruling. 030 and 040 stamp Metadata.HoldBlocked from this flag (see
+        Test-FullCostRemovalClaimed -HoldSafe); the silent returns carry Confirmed = $false.
     #>
     param($Ctx, $Tenant)
     # ON-PREMISES / NO-MAILBOX SUPPRESSION (2026-07-26). Checked FIRST, because it answers the
@@ -6835,17 +6868,19 @@ function Get-HoldDisclosure {
                 # "already verified by the audit" swap keys on that exact substring.
                 Suffix = " NOTE: this account has no Exchange Online mailbox, but a licensed, cloud-resident Exchange Online archive is provisioned and its hold state cannot be read from Microsoft 365 -- confirm no hold applies before removing the license."
                 Demote = $true
+                Confirmed = $false
             }
         }
-        return @{ Suffix = ""; Demote = $false }
+        return @{ Suffix = ""; Demote = $false; Confirmed = $false }
     }
     if (-not (Test-ExoDataVerified -Tenant $Tenant -Ctx $Ctx)) {
         if (-not (Test-HasMailboxEvidence -Ctx $Ctx)) {
-            return @{ Suffix = ""; Demote = $false }
+            return @{ Suffix = ""; Demote = $false; Confirmed = $false }
         }
         return @{
             Suffix = " NOTE: Exchange Online mailbox data is not available for this account, so litigation hold status could not be verified -- confirm no hold applies before removing the license."
             Demote = $true
+            Confirmed = $false
         }
     }
     if ($Ctx.IsLitigationHold) {
@@ -6858,9 +6893,12 @@ function Get-HoldDisclosure {
             # cross-premises NOTE above.
             Suffix = " CAUTION: this mailbox is on litigation hold, removing the license starts Microsoft's 30-day grace period toward permanent deletion, and the hold requires the license (or an Inactive Mailbox conversion on a qualifying plan) -- resolve the hold question before reclaiming."
             Demote = $true
+            # The only Confirmed = $true in this function (owner ruling 2026-10-09): the hold was READ from
+            # Exchange Online for this mailbox, so a removal waits on the hold itself, not on a check.
+            Confirmed = $true
         }
     }
-    return @{ Suffix = ""; Demote = $false }
+    return @{ Suffix = ""; Demote = $false; Confirmed = $false }
 }
 
 function Get-UnlicensedOneDriveRetentionFact {
@@ -6986,6 +7024,29 @@ function Test-LegacyServiceReplacementBooked {
     return (@($priorResults['LEGACY_SERVICE'] | Where-Object { $_ -and $_.Savings -gt 0 }).Count -gt 0)
 }
 
+function Test-LoaHoldBlockedRec {
+    <#
+    .SYNOPSIS
+        True when a recommendation carries Metadata.HoldBlocked = $true. PRIVATE: not exported.
+    .DESCRIPTION
+        The ONE reader of the stamp 030, 040 and 135 put on a whole-licence removal that books its figure
+        but WAITS ON A CONFIRMED LITIGATION HOLD (owner ruling 2026-10-09). Test-FullCostRemovalClaimed,
+        Test-AnyFullRemovalClaimed, Test-ForwardingReclaimBooked, Test-DormancyRemovalPresent,
+        Get-PriorClaimedSkus and Test-SkuClaimedByPrior all read it through this function under -HoldSafe,
+        so the reading cannot drift between them.
+
+        Property-guarded exactly like Test-SharedMbxConversionClaimed reads ConversionBlocked: a
+        PSCustomObject prior or a trimmed fixture without a Metadata property reads as "no stamp" (a claim,
+        the conservative direction for a suppression guard), a value other than $true is not a stamp, and a
+        null entry is not a stamp.
+    #>
+    param($Rec)
+    if ($null -eq $Rec) { return $false }
+    $mdProp = $Rec.PSObject.Properties['Metadata']
+    return [bool]($mdProp -and ($mdProp.Value -is [System.Collections.IDictionary]) -and
+                  $mdProp.Value.ContainsKey('HoldBlocked') -and $mdProp.Value['HoldBlocked'] -eq $true)
+}
+
 function Test-ForwardingReclaimBooked {
     <#
     .SYNOPSIS
@@ -7013,10 +7074,25 @@ function Test-ForwardingReclaimBooked {
         removal claim, so a future card that books beside it fails that guard rather than relying
         on its author remembering this check. A null entry, or a prior with no Savings value, reads
         as not booked, as in Test-LegacyServiceReplacementBooked.
+
+        -HoldSafe (owner ruling 2026-10-09): 135 stamps Metadata.HoldBlocked on a conversion that books its
+        figure while the mailbox is on a confirmed litigation hold -- the conversion waits on the hold. A later
+        card whose remedy leaves every Exchange plan and archive add-on on the account untouched (a Defender,
+        Entra, Intune, Windows, Visio, Power BI, Cloud PC, phone or Teams licence; a duplicate; a suite
+        consolidation whose target carries the same Exchange plan as its source) stays actionable under the
+        hold, so it passes -HoldSafe and a stamped card is not a claim against it. DEFAULT (no switch) is
+        UNCHANGED: a stamped card is a claim like any other, the fail-closed direction for a suppression
+        guard, so a consumer that has not declared its remedy hold-safe keeps standing down. Never pass it
+        from a card that changes the mailbox plan or removes an archive add-on. The stamp is read through the
+        one private Test-LoaHoldBlockedRec, shared with Test-FullCostRemovalClaimed and
+        Test-AnyFullRemovalClaimed.
     #>
-    param($priorResults)
+    param($priorResults, [switch]$HoldSafe)
     if ($null -eq $priorResults -or -not $priorResults.ContainsKey('FORWARDING_MAILBOX')) { return $false }
-    return (@($priorResults['FORWARDING_MAILBOX'] | Where-Object { $_ -and $_.Savings -gt 0 }).Count -gt 0)
+    $holdSafeOn = [bool]$HoldSafe
+    return (@($priorResults['FORWARDING_MAILBOX'] | Where-Object {
+        $_ -and $_.Savings -gt 0 -and -not ($holdSafeOn -and (Test-LoaHoldBlockedRec $_))
+    }).Count -gt 0)
 }
 
 function Test-FullCostRemovalClaimed {
@@ -7067,12 +7143,29 @@ function Test-FullCostRemovalClaimed {
         for it explicitly with -IncludeHedged; see that helper's docstring for why the two
         readings exist and what each costs when it is wrong.
         Test-AnyFullRemovalClaimed inherits this, since it calls this helper first.
+
+        -HoldSafe (owner ruling 2026-10-09): a removal that WAITS ON A CONFIRMED LITIGATION HOLD is stamped by
+        its producer (030 and 040: Metadata.HoldBlocked, from Get-HoldDisclosure's Confirmed) and still books
+        its figure, because the removal cannot happen until the hold is resolved. A card whose remedy leaves
+        every Exchange plan and archive add-on on the account untouched stays actionable under that hold, so
+        it passes -HoldSafe and a stamped rec under the four tags is NOT a claim against it. DEFAULT (no
+        switch) is UNCHANGED: a stamped rec is a claim like any other, the fail-closed direction for a
+        suppression guard, so a consumer that has not declared its remedy hold-safe keeps standing down.
+        THE OPT-IN RULE: add -HoldSafe only where the card removes, swaps or consolidates a licence that
+        carries no mailbox and no archive (a Defender, Entra, Intune, Windows, Visio, Power BI, Copilot,
+        Cloud PC, phone, audio-conferencing or Teams licence; a duplicate; a suite consolidation whose
+        target carries the same Exchange plan as its source) -- never where the target changes the mailbox
+        plan or removes an archive add-on. The stamp is read through the one private Test-LoaHoldBlockedRec,
+        property-guarded like Test-SharedMbxConversionClaimed reads ConversionBlocked, so a prior without
+        Metadata reads as "no stamp" (a claim). The shared-mailbox conversion term below is unaffected:
+        030 and 040 emit that candidate only off a hold (their shape gates read -not IsLitigationHold).
     #>
-    param($priorResults)
+    param($priorResults, [switch]$HoldSafe)
     if ($null -eq $priorResults) { return $false }
+    $holdSafeOn = [bool]$HoldSafe
     foreach ($t in 'DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NEVER_SIGNED_IN') {
         if (-not $priorResults.ContainsKey($t)) { continue }
-        if (@($priorResults[$t] | Where-Object { $_.Savings -gt 0 }).Count -gt 0) { return $true }
+        if (@($priorResults[$t] | Where-Object { $_.Savings -gt 0 -and -not ($holdSafeOn -and (Test-LoaHoldBlockedRec $_)) }).Count -gt 0) { return $true }
     }
     if (Test-SharedMbxConversionClaimed $priorResults) { return $true }
     return $false
@@ -7113,20 +7206,115 @@ function Test-AnyFullRemovalClaimed {
         also answers true for a BOOKED shared-mailbox conversion claim. It is savings-aware
         like everything else in these two helpers -- a hedged or blocked candidate is not a
         claim. See its docstring.
+
+        -HoldSafe (owner ruling 2026-10-09) is passed through to Test-FullCostRemovalClaimed and applied to
+        the NO_ACTIVITY / BACKGROUND_SYNC loop below by the same private predicate (Test-LoaHoldBlockedRec): a
+        rec stamped Metadata.HoldBlocked = $true is not a claim. 050 stamps nothing today, so on that loop the
+        switch is inert until it does; it is applied here so this helper is already right when 050 stamps.
+        See Test-FullCostRemovalClaimed for the stamp, the default direction (unchanged) and the opt-in rule.
     #>
-    param($priorResults)
+    param($priorResults, [switch]$HoldSafe)
     if ($null -eq $priorResults) { return $false }
-    if (Test-FullCostRemovalClaimed $priorResults) { return $true }
+    if (Test-FullCostRemovalClaimed $priorResults -HoldSafe:$HoldSafe) { return $true }
+    $holdSafeOn = [bool]$HoldSafe
     foreach ($t in 'NO_ACTIVITY', 'BACKGROUND_SYNC') {
         if (-not $priorResults.ContainsKey($t)) { continue }
         $flatRemovals = @($priorResults[$t] | Where-Object {
             $mdProp = $_.PSObject.Properties['Metadata']
             $isRightSize = ($mdProp -and ($mdProp.Value -is [System.Collections.IDictionary]) -and $mdProp.Value.ContainsKey('NoActRightsizeSave'))
-            ($_.Savings -gt 0) -and (-not $isRightSize)
+            ($_.Savings -gt 0) -and (-not $isRightSize) -and (-not ($holdSafeOn -and (Test-LoaHoldBlockedRec $_)))
         })
         if ($flatRemovals.Count -gt 0) { return $true }
     }
     return $false
+}
+
+function Test-DormancyRemovalPresent {
+    <#
+    .SYNOPSIS
+        True when a prior scenario fired a rec under any of the four dormancy tags (DORMANT, DORMANT_ADMIN,
+        AUTOMATION_ACCOUNT, NEVER_SIGNED_IN) -- by PRESENCE, whatever the rec books. With -HoldSafe, a rec
+        stamped Metadata.HoldBlocked = $true does not count.
+    .DESCRIPTION
+        The presence-based counterpart of Test-FullCostRemovalClaimed, for the cards that stand down on the
+        TAG rather than on its figure: a Savings-0 dormancy card (an admin's base DORMANT card, the admin
+        AUTOMATION_ACCOUNT forks) still counts, because the later card's advice is void while the account is
+        on its way out, whatever the earlier card books (the class-(c) reading). It replaces the four inline
+        ContainsKey terms those cards carried, so the hold reading below lives in one place and every input
+        that carries no hold stamp reads exactly as the ContainsKey it replaces -- a key present with an empty
+        list included (the unit fixtures build "DORMANT already fired" as @{ 'DORMANT' = @() }; the engine itself
+        never stores an empty list).
+
+        -HoldSafe (owner ruling 2026-10-09; see Test-FullCostRemovalClaimed for the stamp and the opt-in rule):
+        a rec under a dormancy tag that carries Metadata.HoldBlocked = $true is a removal that waits on a
+        confirmed litigation hold, so it does not count: a tag whose recs are ALL stamped reads as absent, and
+        one stamped rec beside an unstamped one still counts. Without the switch the stamp is ignored: every
+        key counts, as before.
+
+        -Tags names the tags to test; the default is the four above. A card whose own list named fewer passes
+        its subset, so adopting this helper widens nothing.
+
+        A null priorResults and a tag that is absent read as not present.
+    #>
+    param(
+        $priorResults,
+        [switch]$HoldSafe,
+        [string[]]$Tags = @('DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NEVER_SIGNED_IN')
+    )
+    if ($null -eq $priorResults) { return $false }
+    $holdSafeOn = [bool]$HoldSafe
+    foreach ($t in $Tags) {
+        if (-not $priorResults.ContainsKey($t)) { continue }
+        if (-not $holdSafeOn) { return $true }
+        $tagRecs = @($priorResults[$t] | Where-Object { $_ })
+        if ($tagRecs.Count -eq 0) { return $true }
+        if (@($tagRecs | Where-Object { -not (Test-LoaHoldBlockedRec $_) }).Count -gt 0) { return $true }
+    }
+    return $false
+}
+
+function Test-WholeAccountRouteBooked {
+    <#
+    .SYNOPSIS
+        True when an earlier card has BOOKED a route that removes or replaces this account's whole licence stack,
+        so a Savings-0 card that advises on the use, fit or redundancy of that stack is void beside it.
+    .DESCRIPTION
+        Owner ruling 2026-10-09: ONE rule. Advice about using or changing a licence the route removes is void and
+        stands down; a caveat that is a risk OF the route stays, reworded as a caveat on the route (215's
+        on-premises virtual desktop sentence is the one such caveat). This is the ONLY predicate the informational
+        cards call for the route question, so the set of routes lives here once and cannot drift between them.
+
+        A ROUTE is a card that puts the account's whole licence stack forward for removal or replacement and books
+        it (Savings -gt 0):
+          - GUEST_REVIEW (125-GuestReview);
+          - LEGACY_SERVICE (130-LegacyServiceAccount; Test-LegacyServiceReplacementBooked);
+          - FORWARDING_MAILBOX (135-ForwardingMailbox; Test-ForwardingReclaimBooked);
+          - SHARED_MAILBOX (020-SharedMailbox);
+          - NON_HUMAN_PREMIUM (025-NonHumanPremium);
+          - a dormancy removal (Test-AnyFullRemovalClaimed): 030's and 040's four dormancy tags, a booked
+            SHARED_MBX_CANDIDATE and 050's flat NO_ACTIVITY / BACKGROUND_SYNC card.
+
+        SAVINGS-AWARE throughout, the class-(a) rule: a route that books nothing leaves the stack on the account,
+        so the later card stays live there -- an internal forward, a hedged or blocked shared-mailbox conversion,
+        a guest review whose replacement costs more, a legacy-protocol card held at Review. 020's
+        SHARED_MAILBOX_HOLD and SHARED_MAILBOX_RETAIN are separate keys that keep the licence on the mailbox; this
+        predicate never reads them. A null entry, or a prior with no Savings value, reads as not booked.
+
+        NO -HoldSafe READING, deliberately. The claim helpers' -HoldSafe lets a card whose remedy leaves every
+        Exchange plan and archive add-on on the account stay actionable beside a removal that waits on a
+        litigation hold. A card that advises on USING a licence is void beside such a removal as well: the removal
+        is booked and the licence is on its way out, whether it waits on a hold or not. A rec stamped
+        Metadata.HoldBlocked is therefore a route here.
+    #>
+    param($priorResults)
+    if ($null -eq $priorResults) { return $false }
+    foreach ($routeTag in 'GUEST_REVIEW', 'SHARED_MAILBOX', 'NON_HUMAN_PREMIUM') {
+        if (-not $priorResults.ContainsKey($routeTag)) { continue }
+        if (@($priorResults[$routeTag] | Where-Object { $_ -and $_.Savings -gt 0 }).Count -gt 0) { return $true }
+    }
+    if (Test-LegacyServiceReplacementBooked $priorResults) { return $true }
+    if (Test-ForwardingReclaimBooked $priorResults) { return $true }
+    return (Test-AnyFullRemovalClaimed $priorResults)
 }
 
 function Get-LoaCountPhrase {
@@ -7638,6 +7826,8 @@ Export-ModuleMember -Function @(
     'Test-ForwardingReclaimBooked',
     'Test-FullCostRemovalClaimed',
     'Test-AnyFullRemovalClaimed',
+    'Test-DormancyRemovalPresent',
+    'Test-WholeAccountRouteBooked',
     'Test-ExoDataVerified',
     'Get-LoaMailboxLocation',
     'Test-NoCloudMailbox',

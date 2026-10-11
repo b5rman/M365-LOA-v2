@@ -271,11 +271,11 @@
         # its Get-PriorClaimedSkus netting cannot see this card's claim and it emits no tag this
         # chain sees. SAVINGS-AWARE (class-(a) rule): 125's free-SKU and
         # unpriced-dependency arms book 0, and there this swap still stands.
-        if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
-            $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if ((Test-DormancyRemovalPresent $priorResults -HoldSafe) -or $priorResults.ContainsKey('DISABLED_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             (Test-SharedMbxConversionClaimed $priorResults) -or
-            $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
+            $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
         if ($priorResults.ContainsKey('GUEST_REVIEW') -and
             (@($priorResults['GUEST_REVIEW'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
         # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up): 130 books this whole
@@ -289,7 +289,8 @@
         # FORWARDING_MAILBOX (2026-10-05, the downgrades beside the forward-only reclaim): the same pair
         # beside 135's Mail Contact conversion, which frees this whole stack -- 180 stands down beside a
         # booked one, so this card carries the same predicate. Savings-aware.
-        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if (Test-ForwardingReclaimBooked $priorResults -HoldSafe) { return $null }
 
         $e5Name = Resolve-SkuFriendlyName $userE5
         $e5Price = Get-SkuMonthlyPrice $userE5

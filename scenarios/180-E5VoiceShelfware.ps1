@@ -27,11 +27,11 @@
         # helper's SAVINGS-AWARE default applies: a hedged candidate (the PSTN-unmeasured
         # arm, which cannot cost the conversion yet) books nothing and leaves this swap
         # live, since keeping the E5 for its telephony is exactly what the hedge is about.
-        if ($priorResults.ContainsKey('DORMANT') -or
-            $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if ((Test-DormancyRemovalPresent $priorResults -HoldSafe) -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             (Test-SharedMbxConversionClaimed $priorResults) -or
-            $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
+            $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
 
         # SHARED_MAILBOX (2026-09-03 same-seat sweep, 8 measured seats): 020-SharedMailbox
         # removes the licence outright on its safe-removal arm (Tier 1, whole stack) and on
@@ -65,7 +65,8 @@
         # Contact conversion frees this whole stack, so the voice-edition swap beside it books euros the
         # conversion already counts; 250's Audio Conferencing card carries the same predicate, since this
         # card standing down releases it. Savings-aware.
-        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if (Test-ForwardingReclaimBooked $priorResults -HoldSafe) { return $null }
 
         # DR-010 (PR-2 Task 18): the three no-Teams/EEA E5 spellings that still bundle
         # MCOMEETADV join the trigger list.

@@ -44,7 +44,8 @@
         # NOT added, on purpose: Test-DisabledForRemoval (:18 already returns on
         # -not IsAccountEnabled, which is strictly stronger -- a guard that cannot fire is dead
         # code), and any DEVICE_ACCOUNT check (see the note above: that co-fire is designed).
-        if (Test-AnyFullRemovalClaimed -PriorResults $priorResults) { return $null }
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if (Test-AnyFullRemovalClaimed -PriorResults $priorResults -HoldSafe) { return $null }
         # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up; found in round 1):
         # unlike the removals above, 130 is a Tier-2 card, so OutputWriter SUMS it with this one
         # rather than replacing both with the larger figure. It books this whole stack, the
@@ -56,7 +57,8 @@
         # 135 is a Tier-2 card too, and its Mail Contact conversion frees this whole stack, the device
         # licence included -- the same seat with a forward in 130's place read 497.88 + 21.84 on a
         # 497.88 stack. Savings-aware.
-        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if (Test-ForwardingReclaimBooked $priorResults -HoldSafe) { return $null }
 
         # Scope: INTUNE_A_D only. User-based Intune (E3/F3/SPB/EMS) bundled licenses
         # are not separately reclaimable, so flagging them is not actionable.

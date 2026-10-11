@@ -79,7 +79,8 @@
         if ($priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
         # A full-cost Tier-1 removal (030/040) already claims the whole AnnualCost, Pro's
         # euros included (review 2026-07 S5) -- see Test-FullCostRemovalClaimed's docstring.
-        if (Test-FullCostRemovalClaimed $priorResults) { return $null }
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if (Test-FullCostRemovalClaimed $priorResults -HoldSafe) { return $null }
         # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up; found in round 1):
         # 130 books this whole stack, the standalone Pro included, against one Exchange plan, so a
         # Pro reclaim beside it books euros that replacement already counts -- no Power BI events
@@ -89,7 +90,8 @@
         # 135's Mail Contact conversion frees this whole stack, the standalone Pro included, so a Pro
         # reclaim beside it books euros the conversion already counts -- the same seat with a forward in
         # 130's place read 621.24 + 145.20 on a 621.24 stack. Savings-aware.
-        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if (Test-ForwardingReclaimBooked $priorResults -HoldSafe) { return $null }
         # GUEST_REVIEW (2026-10-09, the stand-downs beside a booked guest review; found when the sweep grid gained a
         # guest with an activity log): 125's guest review books replacing this whole stack, the standalone Pro
         # included, and runs first. Its increment arm stamps no FlaggedSkus, and its Tier-1 arm stamps the paid
@@ -132,7 +134,8 @@
         # Single-claimant rule for the standalone Pro's euros, SKU-precise (240:48 idiom):
         # 070 DUPLICATE/DUPLICATE_REVIEW, 095 INACTIVE_ADDON, 175 PBI_OVERLAP, 026
         # NON_HUMAN_ADDON and 025 NON_HUMAN_PREMIUM all stamp POWER_BI_PRO when they claim it.
-        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'INACTIVE_ADDON', 'PBI_OVERLAP', 'NON_HUMAN_ADDON', 'NON_HUMAN_PREMIUM') -Sku 'POWER_BI_PRO') { return $null }
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'INACTIVE_ADDON', 'PBI_OVERLAP', 'NON_HUMAN_ADDON', 'NON_HUMAN_PREMIUM') -Sku 'POWER_BI_PRO' -HoldSafe) { return $null }
 
         # Non-human accounts: 026-NonHumanAddon owns a user-interactive add-on on a shared /
         # room / equipment / phone-resource account, and its whole-cost reclaim is the right

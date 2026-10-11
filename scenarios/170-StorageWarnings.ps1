@@ -16,23 +16,15 @@
         # cheaper plan fits (050's own E1 gate blocks the downgrade on the same quota).
         if (Test-DisabledForRemoval $priorResults) { return $null }
         if (Test-AnyFullRemovalClaimed $priorResults) { return $null }
-        # cubic (PR #151): 020-SharedMailbox is the remaining full-removal claimant, and it is
-        # NOT one of Test-AnyFullRemovalClaimed's dormancy tags. The reachable window is
-        # narrow but real: 46080-51199 MB sits above this scenario's 90%-of-50-GB threshold
-        # yet below 020's own `-ge 51200` retain gate (020:114), so an enabled shared mailbox
-        # there takes 020's Tier-1 safe-removal branch (020:217-221, full AnnualCost) while
-        # this scenario prints "upgrading to Plan 2 may be worth considering" (170:66).
-        # SAVINGS-AWARE, and that is the whole point here rather than a stylistic choice: 020's
-        # hold / oversize / active-archive branches all book 0 and RETAIN the license, and on a
-        # retained mailbox the quota warning is genuinely actionable -- Plan 2 is a live option.
-        # Only a claim that actually takes the license away may suppress it.
-        # Deliberately NOT folded into Test-AnyFullRemovalClaimed: that helper answers "did a
-        # dormancy/no-activity scenario claim this seat", and adding the shared-mailbox tags
-        # would silently change 210-ArchiveWaste on its core population.
-        foreach ($claimTag in 'SHARED_MAILBOX', 'SHARED_MAILBOX_HOLD', 'SHARED_MAILBOX_RETAIN') {
-            if (-not $priorResults.ContainsKey($claimTag)) { continue }
-            if (@($priorResults[$claimTag] | Where-Object { $_.Savings -gt 0 }).Count -gt 0) { return $null }
-        }
+        # 2026-10-09 route ruling: a storage warning on an account whose whole licence stack a booked route removes
+        # (the guest review, the legacy-protocol replacement, the forward-only conversion, the shared-mailbox and
+        # non-human removals) is void -- Helpers' Test-WholeAccountRouteBooked, savings-aware, no hold-safe reading.
+        # The retained-archive arithmetic below keeps serving the partial claims: DUPLICATE, EXO_RIGHTSIZE and
+        # FRONTLINE* still reach it, while its GUEST_REVIEW / NON_HUMAN_PREMIUM / LEGACY_SERVICE terms now see only a
+        # route that books nothing, which is no claim there.
+        # cubic (PR #151): a booked SHARED_MAILBOX removal is one of those routes, while 020's hold, oversize and archive arms
+        # (SHARED_MAILBOX_HOLD / SHARED_MAILBOX_RETAIN) book 0 and keep the licence, so the warning stays live beside them.
+        if (Test-WholeAccountRouteBooked $priorResults) { return $null }
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         $mbSizeMB = $ctx.MailboxSizeMB

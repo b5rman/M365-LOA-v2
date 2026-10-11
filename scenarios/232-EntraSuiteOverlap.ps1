@@ -16,7 +16,8 @@
         # Task D2 (2026-07-20 deep review Slice 2): a full-cost Tier-1 removal (030/040)
         # already claims the user's entire AnnualCost, so a partial overlap-removal rec on
         # the same row would be contradictory.
-        if (Test-FullCostRemovalClaimed $priorResults) { return $null }
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if (Test-FullCostRemovalClaimed $priorResults -HoldSafe) { return $null }
 
         # GUEST_REVIEW and SHARED_MAILBOX (2026-09-03 same-seat sweep, fix round): two
         # whole-account removal claims this chain cannot see. 125-GuestReview books the
@@ -82,7 +83,8 @@
         # Contact conversion frees this whole stack, every Entra and Intune licence on it included,
         # so all three checks below would book euros the conversion already counts. Savings-aware;
         # same placement rule.
-        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if (Test-ForwardingReclaimBooked $priorResults -HoldSafe) { return $null }
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
@@ -124,8 +126,9 @@
         # EUR 73.20 again: EUR 146.40 against a EUR 73.20 licence, with two cards giving the
         # same advice. SKU-precise (Test-SkuClaimedByPrior on the HELD spelling), so a 070 claim
         # on some other redundant licence leaves this finding intact.
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
         $entraGovClaimed = $hasStandaloneEntraGov -and
-            (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $heldGovSku)
+            (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $heldGovSku -HoldSafe)
         if ($hasEntraSuite -and $hasStandaloneEntraGov -and -not $entraGovClaimed) {
             # Price off the HELD partnumber, falling back to the internal short-form row when
             # the held spelling has none -- Check 3's own held-literal rule (:177-180 below),
@@ -154,7 +157,8 @@
         # about"), the same switch PR #168 applied to 195's FRANKENSTEIN_BUNDLE and 210's
         # REDUNDANT_ARCHIVE -- a booked-sounding amount one sentence before "no savings are
         # counted here" read as a contradiction to both reviewers.
-        $p2DowngradeClaimed232 = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('ENTRA_P2_DOWNGRADE') -Sku 'AAD_PREMIUM_P2'
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        $p2DowngradeClaimed232 = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('ENTRA_P2_DOWNGRADE') -Sku 'AAD_PREMIUM_P2' -HoldSafe
         # Check 2: Entra P2 + Governance without Suite -> consolidate.
         # Microsoft Entra Suite requires a Microsoft Entra ID P1 subscription as its base
         # (docs: /office365/servicedescriptions/azure-active-directory#microsoft-entra-suite,
@@ -180,8 +184,9 @@
         # Governance alone at 6.10/mo, and the Entra Suite at 10.40/mo is a cost increase, so there is
         # nothing left to consolidate. SKU-precise on purpose: a 070 claim on some OTHER redundant
         # license (an Entra ID P1 under Microsoft 365 E3, say) leaves this consolidation live.
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
         if ($hasEntraP2 -and $hasEntraGov -and -not $hasEntraSuite -and
-            -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DEFENDER_OVERLAP', 'DUPLICATE', 'DUPLICATE_REVIEW') -Sku 'AAD_PREMIUM_P2')) {
+            -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DEFENDER_OVERLAP', 'DUPLICATE', 'DUPLICATE_REVIEW') -Sku 'AAD_PREMIUM_P2' -HoldSafe)) {
             $otherP1Skus = @($ctx.SkuList | Where-Object {
                 $_ -ne 'AAD_PREMIUM_P2' -and (Get-PlanCapabilities $_) -and
                 (Get-PlanCapabilities $_).EntraIdTier -in @('P1', 'P2')
@@ -301,7 +306,8 @@
 
             # Belt-and-braces single-claimant guard: skip when an earlier scenario
             # (070 suite-covers-suite) already claimed the held Intune Suite SKU.
-            $intuneSuiteClaimed = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $heldIntuneSku
+            # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+            $intuneSuiteClaimed = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $heldIntuneSku -HoldSafe
 
             # Single canonical M365 E5-family list shared with 100-CopilotAdoption and
             # (as the M365-E5 subset of its own broader list) 230-DefenderOverlap --

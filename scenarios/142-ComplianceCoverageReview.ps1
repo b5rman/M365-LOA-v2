@@ -27,6 +27,8 @@
             $priorResults.ContainsKey('DISABLED_ACCOUNT') -or
             $priorResults.ContainsKey('STALE_SIGNIN') -or
             $priorResults.ContainsKey('AUTOMATION_ACCOUNT')) { return $null }
+        # 2026-10-09 route ruling: advice about using or fitting a licence that a booked whole-account route removes is void (Helpers' Test-WholeAccountRouteBooked: savings-aware, no hold-safe reading).
+        if (Test-WholeAccountRouteBooked $priorResults) { return $null }
 
         $caps = $ctx.Capabilities
 

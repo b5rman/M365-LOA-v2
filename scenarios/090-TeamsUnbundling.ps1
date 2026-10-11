@@ -61,9 +61,9 @@
         # neither of which carries those three tags.
         # SHARED_MBX_CANDIDATE is a FOURTH tag 040/030 emit INSTEAD OF a parent named here,
         # and it is handled SAVINGS-AWARE immediately below rather than joining this list.
-        if ($priorResults.ContainsKey('DORMANT') -or
-            $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
-            $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH') -or
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if ((Test-DormancyRemovalPresent $priorResults -HoldSafe) -or
+            $priorResults.ContainsKey('ONBOARDING_WATCH') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('DISABLED_ACCOUNT')) { return $null }
 

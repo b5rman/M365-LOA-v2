@@ -43,7 +43,8 @@
                 if ($heldAnchor185 -eq $bundleAnchor185) { continue }
                 $canonical = if ($aliases185.ContainsKey($heldSku)) { $aliases185[$heldSku] } else { $null }
                 if (($bundleIncludes185 -contains $heldSku) -or ($canonical -and $bundleIncludes185 -contains $canonical)) {
-                    if (-not (Test-SkuClaimedByPrior -PriorResults $PriorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $heldSku)) {
+                    # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+                    if (-not (Test-SkuClaimedByPrior -PriorResults $PriorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $heldSku -HoldSafe)) {
                         [void]$coveredStandalones185.Add((Resolve-SkuFriendlyName $heldSku))
                     }
                     continue
@@ -56,7 +57,8 @@
                         if (-not (($bundleIncludes185 -contains $comp) -or ($compCanonical -and $bundleIncludes185 -contains $compCanonical))) { $allCovered = $false; break }
                     }
                     if ($allCovered) {
-                        if (-not (Test-SkuClaimedByPrior -PriorResults $PriorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $heldSku)) {
+                        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+                        if (-not (Test-SkuClaimedByPrior -PriorResults $PriorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $heldSku -HoldSafe)) {
                             [void]$supersededSuites185.Add((Resolve-SkuFriendlyName $heldSku))
                         }
                         continue
@@ -101,7 +103,8 @@
             # claim and silently fails for a 2-element one (125:126-133 documents the trap).
             # The `Savings -gt 0` claim test lives inside the helper, so a blocked or hedged
             # stamp can never shrink this figure.
-            $allClaimed185 = Get-PriorClaimedSkus -PriorResults $PriorResults
+            # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+            $allClaimed185 = Get-PriorClaimedSkus -PriorResults $PriorResults -HoldSafe
             # INTERSECTED WITH THE STACK, NEVER WITH ctx.SkuList -- and that divergence from
             # 125 is load-bearing, not stylistic. This scenario's baseline is the three-member
             # stack, not the account, so subtracting a co-held SKU's price from a sum that
@@ -141,11 +144,11 @@
         # shared mailbox was also told to consolidate the three licences it is about to
         # lose. The helper's SAVINGS-AWARE default applies: a hedged candidate books nothing
         # and leaves this consolidation live -- see its docstring.
-        if ($priorResults.ContainsKey('DORMANT') -or
-            $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if ((Test-DormancyRemovalPresent $priorResults -HoldSafe) -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             (Test-SharedMbxConversionClaimed $priorResults) -or
-            $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
+            $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
         # Same-seat class (a), found by the matrix guard's E3-trio stack (2026-09-04): 020's
         # MDO-netted SHARED_MAILBOX arm and 125's netted GUEST_REVIEW arm each price the WHOLE
         # stack this scenario would consolidate (Tier 2, so OutputWriter SUMS them with the
@@ -202,7 +205,8 @@
         # Contact conversion frees this whole stack, every member of either trio included, so a
         # consolidation beside it books euros the conversion already counts; 215 carries the same
         # predicate, since this card standing down releases its Windows licence. Savings-aware.
-        if (Test-ForwardingReclaimBooked $priorResults) { return $null }
+        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        if (Test-ForwardingReclaimBooked $priorResults -HoldSafe) { return $null }
         # Skip if already has unified M365 suite or suite inversion already fired.
         # BF-115: MICROSOFT365_E5 -- the modern Microsoft 365 E5 partnumber -- was missing
         # while its E3 sibling MICROSOFT365_E3 was already listed, so an M365 E5 holder who

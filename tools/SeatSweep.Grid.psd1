@@ -23,8 +23,17 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 168,504 seats
-# (238 shapes x 177 stacks x 2 families x 2 PstnData states) -- 2026-10-10 (the card-wording batch:
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 173,460 seats
+# (245 shapes x 177 stacks x 2 families x 2 PstnData states) -- 2026-10-10 (the hold rulings: a
+# whole-licence removal that waits on a litigation hold is stamped blocked) added seven shapes, no trait
+# and no stack: the dormant member on hold, the dormant admin on hold, the member that never signed
+# in on hold (040's base and admin cards and 030's flat card, each at the full figure at Review), the
+# email-only forward on hold and the dormant forward on hold (135's two arms beside the hold note),
+# the member that never signed in without a hold, the control twin, and the dormant member on hold
+# whose add-on archive is provably absent (210's Plan 1 route, which is not hold-safe; found by the
+# adversarial review)
+# -- the grid had no enabled member seat under a hold that was not a shared mailbox, a room or a guest,
+# so no sweep saw a later card beside a hold-waiting removal; 2026-10-10 (the card-wording batch:
 # a zero cost is not "no financial impact", and a zero count is not a measured count) added five
 # traits and eight shapes, no stack: a disabled account whose Exchange data the sweep did not return
 # and a disabled shared mailbox in Defender for Office 365 scope (two of 010's three cards that
@@ -536,6 +545,19 @@
         exForwardCpcIdle = @('exchangeRows','emailOnly','b2bFwd','cpcIdle')
         exForwardPbiNoEvents = @('exchangeRows','emailOnly','b2bFwd','pbiNoEvents')
         exForwardStaleDevice = @('exchangeRows','emailOnly','b2bFwd','staleDevice')
+        # 2026-10-10, the hold rulings: the member removals and the forward-only conversion on a mailbox
+        # under litigation hold -- 040's base DORMANT and DORMANT_ADMIN, 030's flat NEVER_SIGNED_IN and
+        # 135's low-mail and dormant arms, each at the full figure at Review with the hold note.
+        nonGuestDormantHold = @('dormant','hold')
+        nonGuestDormantAdminHold = @('dormant','admin','hold')
+        nonGuestNeverHold = @('never','hold')
+        exForwardEmailOnlyHold = @('exchangeRows','emailOnly','b2bFwd','hold')
+        exForwardDormantHold = @('exchangeRows','b2bFwd','dormant','hold')
+        # 2026-10-10, fix round 1 (found by the adversarial review): the dormant member on hold whose add-on archive is provably absent --
+        # 210's Plan 1 archive-absent route, which is not hold-safe and must stay withdrawn beside the stamped removal. The grid carried
+        # no hold shape with the archive-absent facts, so no sweep could see that class. The Base mailbox (1,500 MB) is under the Plan 1
+        # quota, so the route is reachable on STANDARDPACK + EXCHANGEARCHIVE_ADDON.
+        nonGuestDormantHoldArchiveAbsent = @('dormant','hold','exchangeRows','archiveConfirmedAbsent')
         gMbxFwd = @('guest','exchangeRows','b2bFwd')
         gMbxBigFwd = @('guest','exchangeRows','bigMbx','b2bFwd')
         exMeasuredWeb = @('exchangeRows','webOnly')
@@ -644,6 +666,7 @@
         nonGuestEmailOnly  = @('emailOnly')
         nonGuestMac        = @('active', 'mac')
         nonGuestDormant    = @('dormant')
+        nonGuestNever      = @('never')
         nonGuestDormantRecv          = @('dormant', 'receiveOnly')
         nonGuestDormantAdmin         = @('dormant', 'admin')
         nonGuestDormantAdminRecv     = @('dormant', 'admin', 'receiveOnly')

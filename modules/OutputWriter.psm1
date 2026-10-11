@@ -147,6 +147,10 @@ function Build-UserRow {
         # need, and so a future arm booking a partial Tier-1 figure has a written rule telling it
         # to name its SKUs rather than inherit "the whole stack" by silence.
         #
+        # Metadata.HoldBlocked (2026-10-09 hold ruling): a Tier-1 rec stamped Metadata.HoldBlocked books its
+        # figure but waits on a litigation hold; Helpers' claim helpers and its two netting helpers (Get-PriorClaimedSkus,
+        # Test-SkuClaimedByPrior) release hold-safe consumers on it.
+        #
         # THE ROW TOTAL IS IMMUNE TO A STAMP, BY CONSTRUCTION, and that is worth stating plainly
         # because adding stamps is otherwise easy to read as a money change. A stamp exists only
         # where a Tier-1 rec booked more than 0, and the MAX below then REPLACES the Tier<=2 sum,

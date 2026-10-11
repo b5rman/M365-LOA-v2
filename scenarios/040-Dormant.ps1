@@ -377,6 +377,11 @@
                     # gate is the invariant (see 010:441-455); the PSTN hedge at the end of
                     # this file strips the stamp again when it zeroes a card.
                     if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
+                    # Hold ruling 2026-10-09: on a CONFIRMED litigation hold (Get-HoldDisclosure's Confirmed) this
+                    # card still books its figure but the removal waits on the hold, so it is stamped HoldBlocked.
+                    # Helpers' claim helpers (-HoldSafe) and Test-DormancyRemovalPresent -HoldSafe read the stamp
+                    # for the later cards that stay actionable under the hold. An unverified hold never stamps.
+                    if ($rec.Savings -gt 0 -and $hold.Confirmed) { $rec.Metadata['HoldBlocked'] = $true }
                 }
                 $results.Add($rec)
             } else {
@@ -538,6 +543,11 @@
             # non-admin Tier-1 leg carries a claim, which is exactly the leg that books the
             # whole AnnualCost.
             if ($baseRec.Savings -gt 0) { $baseRec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
+            # Hold ruling 2026-10-09: on a CONFIRMED litigation hold (Get-HoldDisclosure's Confirmed) this
+            # card still books its figure but the removal waits on the hold, so it is stamped HoldBlocked.
+            # Helpers' claim helpers (-HoldSafe) and Test-DormancyRemovalPresent -HoldSafe read the stamp
+            # for the later cards that stay actionable under the hold. An unverified hold never stamps.
+            if ($baseRec.Savings -gt 0 -and $hold.Confirmed) { $baseRec.Metadata['HoldBlocked'] = $true }
         }
 
         # Sub-tag detection -- more specific finding replaces the generic DORMANT base.
@@ -638,6 +648,11 @@
                 # Tier-1 stamping convention -- whole AnnualCost, so the whole PAID stack.
                 # The admin fork above stays unstamped (Tier 2, Savings 0).
                 if ($rec2.Savings -gt 0) { $rec2.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
+                # Hold ruling 2026-10-09: on a CONFIRMED litigation hold (Get-HoldDisclosure's Confirmed) this
+                # card still books its figure but the removal waits on the hold, so it is stamped HoldBlocked.
+                # Helpers' claim helpers (-HoldSafe) and Test-DormancyRemovalPresent -HoldSafe read the stamp
+                # for the later cards that stay actionable under the hold. An unverified hold never stamps.
+                if ($rec2.Savings -gt 0 -and $hold.Confirmed) { $rec2.Metadata['HoldBlocked'] = $true }
             }
             $results.Add($rec2)
         # BF-103: the UPN pattern at :46 matches 'admin_' / '_admin@', so an administrator
@@ -667,6 +682,11 @@
             $rec2.Priority   = 38
             # Tier-1 stamping convention -- whole AnnualCost, so the whole PAID stack.
             if ($rec2.Savings -gt 0) { $rec2.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
+            # Hold ruling 2026-10-09: on a CONFIRMED litigation hold (Get-HoldDisclosure's Confirmed) this
+            # card still books its figure but the removal waits on the hold, so it is stamped HoldBlocked.
+            # Helpers' claim helpers (-HoldSafe) and Test-DormancyRemovalPresent -HoldSafe read the stamp
+            # for the later cards that stay actionable under the hold. An unverified hold never stamps.
+            if ($rec2.Savings -gt 0 -and $hold.Confirmed) { $rec2.Metadata['HoldBlocked'] = $true }
             $results.Add($rec2)
         # The admin's money path. It gates on -not $hasInteractiveActivity -- the base card's own
         # predicate, which treats RECEIVED mail as no use (:66-71) -- instead of requiring
@@ -718,6 +738,11 @@
             # Tier-1 stamping convention -- whole AnnualCost, so the whole PAID stack. This
             # is the admin's money path (the base DORMANT card books 0 for an admin).
             if ($rec2.Savings -gt 0) { $rec2.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
+            # Hold ruling 2026-10-09: on a CONFIRMED litigation hold (Get-HoldDisclosure's Confirmed) this
+            # card still books its figure but the removal waits on the hold, so it is stamped HoldBlocked.
+            # Helpers' claim helpers (-HoldSafe) and Test-DormancyRemovalPresent -HoldSafe read the stamp
+            # for the later cards that stay actionable under the hold. An unverified hold never stamps.
+            if ($rec2.Savings -gt 0 -and $hold.Confirmed) { $rec2.Metadata['HoldBlocked'] = $true }
             $results.Add($rec2)
         }
 
@@ -1017,6 +1042,9 @@
                     # arm-side gate cannot see a hedge that fires later. KEEP IN LOCKSTEP with
                     # 030-NeverSignedIn.ps1's twin of this loop.
                     if ($hr.Metadata -and $hr.Metadata.ContainsKey('FlaggedSkus')) { [void]$hr.Metadata.Remove('FlaggedSkus') }
+                    # Hold ruling 2026-10-09: HoldBlocked is stamped only on a card that books, so the card
+                    # this hedge has just zeroed carries no hold stamp either (it claims nothing).
+                    if ($hr.Metadata -and $hr.Metadata.ContainsKey('HoldBlocked')) { [void]$hr.Metadata.Remove('HoldBlocked') }
                 }
             }
         }
