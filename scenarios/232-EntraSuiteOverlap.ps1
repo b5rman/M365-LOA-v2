@@ -239,10 +239,11 @@
                     $rec.Savings = $savings; $rec.Confidence = 'High'; $rec.Tier = 2
                     $results.Add($rec)
                 } else {
-                    # Step-Up pricing unavailable, or the Step-Up costs more than standalone
-                    # Governance (7.80 against 6.10 at the shipped prices) -- surface the
-                    # prerequisite as a Review note instead of silently dropping the finding
-                    # or recommending an unpriced or dearer swap.
+                    # Step-Up pricing unavailable, or the Step-Up costs the same as or more than
+                    # standalone Governance (7.80 against 6.10 at the shipped prices; the -gt gate
+                    # above sends an equal price here too) -- surface the prerequisite as a Review
+                    # note instead of silently dropping the finding or recommending an unpriced,
+                    # equal-priced or dearer swap.
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'ENTRA_BUNDLE'
                     # PR S6 (assessment-text plan, Task 7): 45-word rendered run-on -- the

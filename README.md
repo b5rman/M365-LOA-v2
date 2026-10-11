@@ -517,6 +517,39 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
 
 ### Unreleased
 
+- **Licences with no list price on file now carry one, and more licences read as free.** 23 licences
+  now carry the approved retail price (EUR excluding VAT, annual commitment, annual payment), among
+  them Microsoft 365 E7 (91.92) and Agent 365 (13.00). Each priced licence adds its cost to the
+  account's annual figure and is counted by every removal and right-size assessment. Ten licences
+  now read as free with an explicit 0.00 row: Business Apps, Microsoft 365 E3 Extra Features, the E5
+  suite components, Microsoft 365 Lighthouse, the Copilot Studio user licence, the two
+  Sustainability user licences, Rights Management Service Basic, Microsoft Business Center and Teams
+  Rooms Basic without Audio Conferencing. A free licence beside an identity licence no longer stops
+  the account reading as identity-only. The Entra Suite Step-Up for Entra ID P2 (7.80, replacing a
+  0.00 placeholder) counts as a paid identity licence, and the Entra ID P2 downgrade keeps the P2 it
+  requires. Teams Premium (8.70 for the current part number and its departmental spelling) has one
+  claimant per seat whichever part number it carries: the shelfware assessment claims an idle seat
+  first, and the Copilot overlap assessment stands down on it and also beside a booked
+  shared-mailbox removal (before this change the overlap assessment booked the licence a second
+  time, EUR 104.40 on top of that removal). The executive summary's Teams Rooms row counts Teams
+  Rooms Pro without Audio Conferencing at 34.70 and Basic rooms without it against the 25 free Basic
+  slots. Ten product names from Microsoft's licensing list join the catalogue, and the introductory
+  Teams Premium part number is named "Microsoft Teams Premium Introductory Pricing". Tenant
+  subscriptions are not priced per user, so the three Customer Insights offers stay unpriced: a
+  per-tenant figure would book the whole subscription on one holder's removal card. Known limits:
+  Microsoft 365 E7 is priced but not modelled, so an E7-only account can still receive
+  conditional-access and Intune compliance findings that E7 covers (no run to date holds one); the
+  departmental Power BI and Project spellings are priced but not read by the Power BI and Project
+  assessments; and a Power BI author whose other licences are all free now receives the
+  unlicensed-consumer compliance finding, correctly, since none of those licences carries Power BI
+  Pro. Measured across 193,060 synthetic seats before release, against the code before this change:
+  10,572 seats differ; the annual cost rises on 9,800 seats (EUR 2,376,931.20 in total); 6,708 rows
+  book more (EUR 1,356,156.48 in total) and 392 rows book less (EUR 12,841.92, the P2 downgrade
+  beside the Step-Up); 4,032 cards are added, 2,746 withdrawn and 7,592 reworded or re-figured. Of
+  the 37 runs to date, 20 hold at least one newly priced licence and 17 hold a newly free one
+  (Rights Management Service Basic in 17). Gated on 9,961 tests across 69 files (0 failed, 2
+  skipped).
+
 - **Four more places now read an unpriced trial or free licence as free.** A trial beside an
   identity licence no longer stops the account reading as identity-only. The no-activity assessment
   no longer puts that licence forward on the account, while the never-signed-in and dormant-account
