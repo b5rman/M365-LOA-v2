@@ -10901,10 +10901,10 @@ Describe 'Test-SkuIsTenantLevel / Test-SkuIsUnassessedApp -- the catalogue list,
         $null = Initialize-SkuData -ScriptRoot $script:tsRoot -WarningAction SilentlyContinue 6> $null
     }
 
-    It 'the shipped catalogue loads tenantLevelSkus as a case-insensitive set of 23 NAMED part numbers' {
+    It 'the shipped catalogue loads tenantLevelSkus as a case-insensitive set of 24 NAMED part numbers' {
         $set = $script:tsReal.TenantLevelSkus
         ($set -is [System.Collections.Generic.HashSet[string]]) | Should -BeTrue -Because 'a statement-form read: a pipeline would enumerate the set'
-        $set.Count | Should -Be 23
+        $set.Count | Should -Be 24
         $set.Contains('sharepointstorage') | Should -BeTrue -Because 'the scenarios and the summary test membership case-insensitively'
         $set.Contains('SPE_E3') | Should -BeFalse -Because 'non-vacuity: an ordinary suite is not in it'
         foreach ($entry in $set) { Test-SkuKnown $entry | Should -BeTrue -Because "$entry is a part number the catalogue names" }
@@ -10914,8 +10914,10 @@ Describe 'Test-SkuIsTenantLevel / Test-SkuIsUnassessedApp -- the catalogue list,
         $shared = @($script:tsReal.FriendlyNames.Keys | Where-Object { $_ -match '^Windows_365_S_' })
         $shared.Count | Should -Be 11 -Because 'non-vacuity: the catalogue names eleven'
         foreach ($sku in $shared) { $script:tsReal.TenantLevelSkus.Contains($sku) | Should -BeTrue -Because "$sku is a tenant pool" }
+        # COPILOT_STUDIO is the current Copilot Studio part number (187.50 a month per tenant in the price list); Power_Virtual_Agents, the older
+        # spelling of the same subscription, was the only one listed.
         foreach ($sku in @('SHAREPOINTSTORAGE', 'SHAREPOINTSTORAGE_GOV', 'CDS_FILE_CAPACITY', 'CDS_DB_CAPACITY', 'CDS_LOG_CAPACITY', 'Power_Virtual_Agents',
-                           'Power_Automate_per_process', 'Dynamics_365_Customer_Insights', 'Dynamics_365_Customer_Insights_Attach_New',
+                           'COPILOT_STUDIO', 'Power_Automate_per_process', 'Dynamics_365_Customer_Insights', 'Dynamics_365_Customer_Insights_Attach_New',
                            'DYN365_CUSTOMER_INSIGHTS_BASE', 'DYN365_CUSTOMER_INSIGHTS_ATTACH', 'WINDOWS_STORE')) {
             $script:tsReal.TenantLevelSkus.Contains($sku) | Should -BeTrue -Because $sku
         }

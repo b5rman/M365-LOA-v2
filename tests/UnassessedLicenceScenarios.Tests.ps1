@@ -472,6 +472,24 @@ Describe '160-RoomEquipment -- a room that holds a Dynamics 365 licence' {
         $card.Text | Should -Not -BeLike "*(no pricing data available for*$($script:ulDynName)*"
         $card.Text.Contains((Get-UlClause -Skus @('Microsoft_Teams_Rooms_Pro', 'Microsoft_365_E3', $script:ulDyn))) | Should -BeTrue
     }
+    It 'a room holding Rooms Pro, an explicitly FREE licence and a Dynamics licence does not name the free licence as lacking pricing data (2026-10-12)' {
+        $skus = @('Microsoft_Teams_Rooms_Pro', 'FLOW_FREE', $script:ulDyn)
+        (Get-SkuMonthlyPrice 'FLOW_FREE') | Should -Be 0 -Because 'non-vacuity: FLOW_FREE has an explicit 0.00 row'
+        $script:ulSku.FreeSkuSet.Contains('FLOW_FREE') | Should -BeTrue -Because 'non-vacuity: it is recognised free, so its price is on file'
+        $card = Get-UlCard -Def 'ROOM_EQUIPMENT' -Shape 'roomPlain' -Skus $skus
+        $card.Savings | Should -Be 0 -Because 'the non-room licences are free or not assessed: there is nothing to reclaim'
+        $card.Text | Should -BeLike "*also carries $(Resolve-SkuFriendlyName 'FLOW_FREE'); $($script:ulDynName)*" -Because 'non-vacuity: the free licence IS on the card, in the list of what the room carries'
+        $card.Text | Should -Not -BeLike '*no pricing data available*' -Because 'a licence with a 0.00 row has its price on file; nothing on this room is lacking one'
+        $card.Text.Contains((Get-UlClause -Skus $skus)) | Should -BeTrue -Because 'the clause says the Dynamics licence is held and not in the figure'
+    }
+    It 'a room holding an unpriced PAID licence beside a free one and a Dynamics one still names the unpriced licence, and only that one (2026-10-12)' {
+        $unpricedName = Resolve-SkuFriendlyName 'Microsoft_365_E3'
+        (Get-SkuMonthlyPrice 'Microsoft_365_E3') | Should -Be 0 -Because 'non-vacuity: a named suite with no price row'
+        $card = Get-UlCard -Def 'ROOM_EQUIPMENT' -Shape 'roomPlain' -Skus @('Microsoft_Teams_Rooms_Pro', 'Microsoft_365_E3', 'FLOW_FREE', $script:ulDyn)
+        $named = [regex]::Match($card.Text, '\(no pricing data available for (?<names>.*?) -- verify cost before acting\)')
+        $named.Success | Should -BeTrue -Because 'the licence paid at an unknown price is named'
+        $named.Groups['names'].Value | Should -BeExactly $unpricedName -Because 'and only that one: neither the free licence nor the priced Dynamics one'
+    }
     It 'a DISABLED room whose only licence is a Dynamics one is given no figure' {
         $card = Get-UlCard -Def 'ROOM_EQUIPMENT' -Shape 'roomPlain' -Skus @($script:ulDyn) -Override @{ IsAccountEnabled = $false }
         $card.Savings | Should -Be 0
@@ -737,6 +755,173 @@ Describe '030-NeverSignedIn and 040-Dormant -- a zero cost is not "no financial 
         $dormant.Text.EndsWith($note) | Should -BeTrue
         $never.Savings | Should -Be 0
         $dormant.Savings | Should -Be 0
+    }
+}
+
+# ---------------------------------------------------------------------------------------------------------------------------------------
+# The Dynamics 365 sentence on every card that BOOKS (owner decision 2026-10-12).
+#
+# Get-UnassessedLicenceClause had been wired into the mixed-price note of the blocked shared-mailbox card of 030 and 040 only, which renders
+# beside a licence with NO price at all. On a normal priced stack the cards that book the full Microsoft 365 cost -- never signed in,
+# dormant, the guest removal -- said nothing of the Dynamics licence also held (Microsoft 365 E3 + Dynamics 365 Sales Enterprise: a card
+# booking 476.04 never mentioned the 1,092.00 a year beside it). Every Recommendation of 030, 040 and 125 that books (Savings above 0) or is
+# Tier 1 now carries the clause EXACTLY ONCE, and the card on the seat without the licence is the same card without it.
+#
+# WHERE it stands is part of the contract: immediately BEFORE the card's money sentence when it has one (030's and 040's conversion cards end
+# on " Potential annual savings: ...", which the dashboards lift into the euro badge only while it is the last sentence; 125's cards carry
+# "Potential savings: ..." mid-card), otherwise after the card's last descriptive sentence and ahead of the hold, data-backup and OneDrive
+# callouts. Two readings differ BY DESIGN and are pinned as such: the MDO fork's two inline figures (Path A, Path B) are one unit, so the
+# clause follows Path B; 040's DORMANT_ADMIN card quotes its figure inside "This represents both unused license spend (...)", so the clause
+# follows that sentence -- ahead of it, "This" would point at the Dynamics licence.
+# The Savings-0 review cards that quote no figure book nothing and stay as they were.
+# ---------------------------------------------------------------------------------------------------------------------------------------
+Describe '030-NeverSignedIn, 040-Dormant and 125-GuestReview -- every card that books says a Dynamics 365 licence is held and not in its figure, exactly once (owner decision 2026-10-12)' {
+    # One arm = one seat that reaches one card: the scenario, the card's tag, the grid shape and overrides that reach it, the stack without the
+    # Dynamics licence (Base + Extra), the tier the card has, and where the clause stands: Prev is the text directly before it, Next the text
+    # directly after it ('<END>' = it ends the text). Lead = the 125 form (no leading space, a trailing one: every piece of 125's cards ends with
+    # the space that separates it from the next). Money = the card's money sentence is the last sentence of the text. {E3} stands for the yearly
+    # Microsoft 365 E3 figure in the culture of the run.
+    $ulArm = {
+        param([string]$Name, [string]$Def, [string]$Tag, [string]$Shape, [int]$Tier, [string]$Prev, [string]$Next,
+              [hashtable]$Override = @{}, [string[]]$Base = @('SPE_E3'), [string[]]$Extra = @(), [string]$Claim = '', [bool]$Lead = $false, [bool]$Money = $false)
+        @{ Name = $Name; Def = $Def; Tag = $Tag; Shape = $Shape; Tier = $Tier; Prev = $Prev; Next = $Next; Override = $Override; Base = $Base; Extra = $Extra; Claim = $Claim; Lead = $Lead; Money = $Money }
+    }
+    $ulRecv = @{ EmailReceive = 500; EmailTotal = 500; EmailSend = 0; MailboxSizeMB = 2000 }
+    $ulMdo = @{ MdoCoverageNonBuiltIn = $true; MdoPolicyCoverage = 'Standard Preset' }
+    $ulBlocked = @{ EmailReceive = 500; EmailTotal = 500; EmailSend = 0; MailboxSizeMB = 60000 }
+    $ulAuto = @{ NiSignatureVerdict = 'Automation'; NiEvidence = ' Non-interactive sign-ins show steady traffic from one application.' }
+    $ulData = ' IMPORTANT: this account has data'
+    $ulHold = ' CAUTION: this mailbox is on litigation hold'
+    $ulBookedArms = @(
+        # -- 030-NeverSignedIn --
+        (& $ulArm -Name '030 flat NEVER_SIGNED_IN (Tier 1, no money sentence)' -Def 'NEVER_SIGNED_IN' -Tag 'NEVER_SIGNED_IN' -Shape 'nonGuestNever' -Tier 1 -Prev 'so treat this as ambiguous.' -Next $ulData)
+        (& $ulArm -Name '030 AUTOMATION_ACCOUNT, the non-interactive verdict (Tier 1)' -Def 'NEVER_SIGNED_IN' -Tag 'AUTOMATION_ACCOUNT' -Shape 'nonGuestNever' -Tier 1 -Override $ulAuto -Prev '(no user license needed).' -Next $ulData)
+        (& $ulArm -Name '030 AUTOMATION_ACCOUNT, the service-account pattern (Tier 1)' -Def 'NEVER_SIGNED_IN' -Tag 'AUTOMATION_ACCOUNT' -Shape 'nonGuestNever' -Tier 1 -Override @{ UPN = 'svc_app@contoso.com' } -Prev '(no user license needed).' -Next $ulData)
+        (& $ulArm -Name '030 SHARED_MBX_CANDIDATE, conversion (Tier 1, money sentence last)' -Def 'NEVER_SIGNED_IN' -Tag 'SHARED_MBX_CANDIDATE' -Shape 'nonGuestNever' -Tier 1 -Override $ulRecv -Prev 'primary SMTP and aliases preserved).' -Next ' Potential annual savings:' -Money $true)
+        (& $ulArm -Name '030 SHARED_MBX_CANDIDATE, MDO fork (Tier 2, a netted figure)' -Def 'NEVER_SIGNED_IN' -Tag 'SHARED_MBX_CANDIDATE' -Shape 'nonGuestNever' -Tier 2 -Override ($ulRecv + $ulMdo) -Prev 'potential savings {E3}/yr.' -Next '<END>')
+        (& $ulArm -Name '030 SHARED_MBX_CANDIDATE, blocked (books nothing; the clause rides its mixed-price note or the else side)' -Def 'NEVER_SIGNED_IN' -Tag 'SHARED_MBX_CANDIDATE' -Shape 'nonGuestNever' -Tier 2 -Override $ulBlocked -Prev 'does not raise the 50 GB primary cap).' -Next '<END>')
+        (& $ulArm -Name '030 SHARED_MBX_CANDIDATE, blocked beside an unpriced licence (the clause rides the note, once)' -Def 'NEVER_SIGNED_IN' -Tag 'SHARED_MBX_CANDIDATE' -Shape 'nonGuestNever' -Tier 2 -Override $ulBlocked -Base @('SPE_E3', 'Microsoft_365_E3') -Prev 'held license(s) have no price on record.' -Next '<END>')
+        # -- 040-Dormant --
+        (& $ulArm -Name '040 base DORMANT (Tier 1, no money sentence)' -Def 'DORMANT' -Tag 'DORMANT' -Shape 'nonGuestDormant' -Tier 1 -Prev 'on this account.' -Next $ulData)
+        (& $ulArm -Name '040 AUTOMATION_ACCOUNT, the non-interactive verdict (Tier 1)' -Def 'DORMANT' -Tag 'AUTOMATION_ACCOUNT' -Shape 'nonGuestDormant' -Tier 1 -Override ($ulAuto + @{ ODTotal = 5; HasAnyActivity = $true }) -Prev 'is appropriate.' -Next $ulData)
+        (& $ulArm -Name '040 AUTOMATION_ACCOUNT, recent non-interactive sign-in (Tier 1)' -Def 'DORMANT' -Tag 'AUTOMATION_ACCOUNT' -Shape 'nonGuestDormant' -Tier 1 -Override @{ HasRecentNonInteractive = $true; DaysSinceNonInteractive = 3; LastNonInteractiveSignIn = '2026-10-09' } -Prev 'on this account.' -Next $ulData)
+        (& $ulArm -Name '040 AUTOMATION_ACCOUNT, the service-account pattern (Tier 1)' -Def 'DORMANT' -Tag 'AUTOMATION_ACCOUNT' -Shape 'nonGuestDormant' -Tier 1 -Override @{ UPN = 'svc_app@contoso.com' } -Prev 'on this account.' -Next $ulData)
+        (& $ulArm -Name '040 DORMANT_ADMIN (Tier 1, the figure sits inside the spend sentence, so the clause follows that sentence)' -Def 'DORMANT' -Tag 'DORMANT_ADMIN' -Shape 'nonGuestDormantAdmin' -Tier 1 -Prev 'an opportunity to tighten access controls.' -Next ' Consider removing the admin role or reassigning the license.')
+        (& $ulArm -Name '040 SHARED_MBX_CANDIDATE, conversion (Tier 1, money sentence last)' -Def 'DORMANT' -Tag 'SHARED_MBX_CANDIDATE' -Shape 'nonGuestDormantRecv' -Tier 1 -Override $ulRecv -Prev 'primary SMTP and aliases preserved).' -Next ' Potential annual savings:' -Money $true)
+        (& $ulArm -Name '040 SHARED_MBX_CANDIDATE, MDO fork (Tier 2, a netted figure)' -Def 'DORMANT' -Tag 'SHARED_MBX_CANDIDATE' -Shape 'nonGuestDormantRecv' -Tier 2 -Override ($ulRecv + $ulMdo) -Prev 'potential savings {E3}/yr.' -Next '<END>')
+        (& $ulArm -Name '040 SHARED_MBX_CANDIDATE, blocked (books nothing; the clause rides its mixed-price note or the else side)' -Def 'DORMANT' -Tag 'SHARED_MBX_CANDIDATE' -Shape 'nonGuestDormantRecv' -Tier 2 -Override $ulBlocked -Prev 'does not raise the 50 GB primary cap).' -Next '<END>')
+        (& $ulArm -Name '040 SHARED_MBX_CANDIDATE, blocked beside an unpriced licence (the clause rides the note, once)' -Def 'DORMANT' -Tag 'SHARED_MBX_CANDIDATE' -Shape 'nonGuestDormantRecv' -Tier 2 -Override $ulBlocked -Base @('SPE_E3', 'Microsoft_365_E3') -Prev 'held license(s) have no price on record.' -Next '<END>')
+        # -- 125-GuestReview: Lead = the clause is spliced without its leading space and with a trailing one --
+        (& $ulArm -Name '125 no dependency (Tier 1, no money sentence)' -Def 'GUEST_REVIEW' -Tag 'GUEST_REVIEW' -Shape 'gNoMbx' -Tier 1 -Lead $true -Prev 'The license may be a candidate for removal. ' -Next 'Note: verify the guest does not actively use Power Platform services')
+        (& $ulArm -Name '125 swap (Tier 2, a netted figure)' -Def 'GUEST_REVIEW' -Tag 'GUEST_REVIEW' -Shape 'gMbx' -Tier 2 -Lead $true -Prev 'is appropriate. ' -Next 'Potential savings:')
+        (& $ulArm -Name '125 increment beside a prior claim (Tier 2)' -Def 'GUEST_REVIEW' -Tag 'GUEST_REVIEW' -Shape 'gMbx' -Tier 2 -Extra @('POWER_BI_PRO') -Claim 'POWER_BI_PRO' -Lead $true -Prev '/yr. ' -Next 'Potential savings:')
+        (& $ulArm -Name '125 covered outright (Tier 1)' -Def 'GUEST_REVIEW' -Tag 'GUEST_REVIEW' -Shape 'gNoMbx' -Tier 1 -Override @{ CaPolicies = 'Require MFA'; MatchedScopedCaPolicy = $true } -Base @('ENTERPRISEPACK') -Lead $true -Prev 'costed by the licensing-compliance assessment of this account. ' -Next 'Potential savings:')
+        # -- the hold suffix: a CONFIRMED litigation hold appends a CAUTION callout to the removal cards, and the clause stands BEFORE it (owner
+        #    decision 2026-10-12: ahead of any IMPORTANT / data-backup / hold suffix). The seven cards that carry the suffix right behind the clause. --
+        (& $ulArm -Name '030 flat NEVER_SIGNED_IN on a confirmed hold (Tier 1, the clause stands before the CAUTION)' -Def 'NEVER_SIGNED_IN' -Tag 'NEVER_SIGNED_IN' -Shape 'nonGuestNeverHold' -Tier 1 -Prev 'so treat this as ambiguous.' -Next $ulHold)
+        (& $ulArm -Name '030 AUTOMATION_ACCOUNT, the non-interactive verdict, on a confirmed hold (Tier 1)' -Def 'NEVER_SIGNED_IN' -Tag 'AUTOMATION_ACCOUNT' -Shape 'nonGuestNeverHold' -Tier 1 -Override $ulAuto -Prev '(no user license needed).' -Next $ulHold)
+        (& $ulArm -Name '030 AUTOMATION_ACCOUNT, the service-account pattern, on a confirmed hold (Tier 1)' -Def 'NEVER_SIGNED_IN' -Tag 'AUTOMATION_ACCOUNT' -Shape 'nonGuestNeverHold' -Tier 1 -Override @{ UPN = 'svc_app@contoso.com' } -Prev '(no user license needed).' -Next $ulHold)
+        (& $ulArm -Name '040 base DORMANT on a confirmed hold (Tier 1, the clause stands before the CAUTION)' -Def 'DORMANT' -Tag 'DORMANT' -Shape 'nonGuestDormantHold' -Tier 1 -Prev 'on this account.' -Next $ulHold)
+        (& $ulArm -Name '040 AUTOMATION_ACCOUNT, the non-interactive verdict, on a confirmed hold (Tier 1)' -Def 'DORMANT' -Tag 'AUTOMATION_ACCOUNT' -Shape 'nonGuestDormantHold' -Tier 1 -Override ($ulAuto + @{ ODTotal = 5; HasAnyActivity = $true }) -Prev 'is appropriate.' -Next $ulHold)
+        (& $ulArm -Name '040 AUTOMATION_ACCOUNT, recent non-interactive sign-in, on a confirmed hold (Tier 1)' -Def 'DORMANT' -Tag 'AUTOMATION_ACCOUNT' -Shape 'nonGuestDormantHold' -Tier 1 -Override @{ HasRecentNonInteractive = $true; DaysSinceNonInteractive = 3; LastNonInteractiveSignIn = '2026-10-09' } -Prev 'on this account.' -Next $ulHold)
+        (& $ulArm -Name '040 AUTOMATION_ACCOUNT, the service-account pattern, on a confirmed hold (Tier 1)' -Def 'DORMANT' -Tag 'AUTOMATION_ACCOUNT' -Shape 'nonGuestDormantHold' -Tier 1 -Override @{ UPN = 'svc_app@contoso.com' } -Prev 'on this account.' -Next $ulHold)
+    )
+    # The cards that book nothing and quote no figure: the clause stays out of them, to the byte.
+    $ulUnbookedArms = @(
+        (& $ulArm -Name '030 ONBOARDING_WATCH (a 30-59-day-old account)' -Def 'NEVER_SIGNED_IN' -Tag 'ONBOARDING_WATCH' -Shape 'nonGuestNever' -Tier 2 -Override @{ DaysSinceAccountCreated = 45; AccountCreatedDate = '2026-08-28' } -Prev '' -Next '')
+        (& $ulArm -Name '030 activity card (no sign-in on record, activity detected)' -Def 'NEVER_SIGNED_IN' -Tag 'NEVER_SIGNED_IN' -Shape 'nonGuestNever' -Tier 2 -Override @{ ODTotal = 5; HasAnyActivity = $true } -Prev '' -Next '')
+        (& $ulArm -Name '040 STALE_SIGNIN' -Def 'DORMANT' -Tag 'STALE_SIGNIN' -Shape 'nonGuestDormant' -Tier 2 -Override @{ UsesWeb = $true; HasAnyActivity = $true } -Prev '' -Next '')
+        (& $ulArm -Name '040 AUTOMATION_ACCOUNT on an admin (Tier 2, Savings 0)' -Def 'DORMANT' -Tag 'AUTOMATION_ACCOUNT' -Shape 'nonGuestDormantAdmin' -Tier 2 -Override @{ HasRecentNonInteractive = $true; DaysSinceNonInteractive = 3; LastNonInteractiveSignIn = '2026-10-09' } -Prev '' -Next '')
+        (& $ulArm -Name '040 base DORMANT on an admin (Tier 2, Savings 0)' -Def 'DORMANT' -Tag 'DORMANT' -Shape 'nonGuestDormantAdmin' -Tier 2 -Override @{ HasRecentNonInteractive = $true; DaysSinceNonInteractive = 3; LastNonInteractiveSignIn = '2026-10-09'; NiSignatureVerdict = 'UserDevice'; NiEvidence = ' Sign-ins come from an enrolled device.' } -Prev '' -Next '')
+    )
+    BeforeAll {
+        # The card an arm reaches on a seat. A claim stub puts a prior booked claim on the seat (125's increment exists only beside one).
+        function script:Get-UlArmCard {
+            param([string]$Def, [string]$Tag, [string]$Shape, [hashtable]$Override, [string[]]$Skus, [string]$Claim = '')
+            if ($Claim) {
+                $recs = Get-UlChain -Defs @($Def) -Shape $Shape -Skus $Skus -Override $Override -Stubs @(New-UlClaim -Tag 'ZZ_CLAIM' -Sku $Claim -Savings 100)
+                return (Get-UlCard -Recs $recs -Tag $Tag -Def $Def -Shape $Shape -Skus $Skus)
+            }
+            return (Get-UlCard -Def $Def -Tag $Tag -Shape $Shape -Skus $Skus -Override $Override)
+        }
+        # The metadata a card carries that other scenarios read: its keys and its claim stamp.
+        function script:Get-UlStamp {
+            param($Card)
+            $keys = if ($Card.Metadata) { (@($Card.Metadata.Keys) | Sort-Object) -join ',' } else { '' }
+            $flagged = if ($Card.Metadata -and $Card.Metadata.ContainsKey('FlaggedSkus')) { (@($Card.Metadata['FlaggedSkus']) | Sort-Object) -join ',' } else { '' }
+            return "keys=$keys;flagged=$flagged"
+        }
+        $script:ulE3Annual = "$($script:ulEur)$(([math]::Round([decimal](Get-SkuMonthlyPrice 'SPE_E3') * 12, 2)).ToString('N2'))"
+        $script:ulNeedle = 'counts in spend and does not assess'
+    }
+
+    It '<Name>: the clause is on the card exactly once, in its place, and nothing else about the card moves' -ForEach $ulBookedArms {
+        $ctlSkus = @($Base) + @($Extra)
+        $dynSkus = $ctlSkus + $script:ulDyn
+        $ctl = Get-UlArmCard -Def $Def -Tag $Tag -Shape $Shape -Override $Override -Skus $ctlSkus -Claim $Claim
+        $dyn = Get-UlArmCard -Def $Def -Tag $Tag -Shape $Shape -Override $Override -Skus $dynSkus -Claim $Claim
+        $clause = Get-UlClause -Skus $dynSkus
+        $clause | Should -BeLike ' The account also holds 1 Dynamics 365 license (*) that this audit counts in spend and does not assess, so it is not in this figure.' -Because 'non-vacuity: the helper speaks for this seat'
+        # the seat reached the card it is named for, on the tier it is named for
+        $ctl.Tier | Should -Be $Tier -Because "non-vacuity: $Name reached its card"
+        $dyn.Tier | Should -Be $Tier
+        # exactly once, and not at all on the seat without the licence
+        ([regex]::Matches($dyn.Text, $script:ulNeedle)).Count | Should -Be 1 -Because 'the clause is on the card once, never twice and never missing'
+        ([regex]::Matches($ctl.Text, $script:ulNeedle)).Count | Should -Be 0 -Because 'CONTROL: the seat without the licence has nothing to say'
+        # nothing else about the card moves: the clause is the only difference, and every field other scenarios read is the control's
+        $inText = if ($Lead) { $clause.TrimStart() + ' ' } else { $clause }
+        $dyn.Text.Replace($inText, '') | Should -BeExactly $ctl.Text -Because 'removing the clause gives the card on the seat without the licence, to the byte'
+        $dyn.Savings | Should -Be $ctl.Savings
+        $dyn.ComplianceCost | Should -Be $ctl.ComplianceCost
+        $dyn.Confidence | Should -Be $ctl.Confidence
+        $dyn.Priority | Should -Be $ctl.Priority
+        $dyn.Category | Should -Be $ctl.Category
+        (Get-UlStamp $dyn) | Should -BeExactly (Get-UlStamp $ctl) -Because 'the claim stamp and the other metadata are the control''s: a licence the figure does not hold is not claimed'
+        # where it stands
+        $at = $dyn.Text.IndexOf($inText, [StringComparison]::Ordinal)
+        $at | Should -BeGreaterThan 0
+        $before = $dyn.Text.Substring(0, $at)
+        $after = $dyn.Text.Substring($at + $inText.Length)
+        $prevText = $Prev.Replace('{E3}', $script:ulE3Annual)
+        $before.EndsWith($prevText, [StringComparison]::Ordinal) | Should -BeTrue -Because "the clause comes directly after '$prevText'; the text before it ends '$($before.Substring([Math]::Max(0, $before.Length - 70)))'"
+        if ($Next -eq '<END>') {
+            $after | Should -BeExactly '' -Because 'nothing follows the clause on this card'
+        } else {
+            $after.StartsWith($Next, [StringComparison]::Ordinal) | Should -BeTrue -Because "the clause is directly followed by '$Next'; the text after it starts '$($after.Substring(0, [Math]::Min(70, $after.Length)))'"
+        }
+        if ($Money) {
+            $money = " Potential annual savings: $($script:ulEur)$($dyn.Savings.ToString('N2'))."
+            $dyn.Text.EndsWith($money, [StringComparison]::Ordinal) | Should -BeTrue -Because 'the money sentence is still the LAST sentence, which is what the dashboards lift into the euro badge'
+            $dyn.Text.EndsWith("$inText$money", [StringComparison]::Ordinal) | Should -BeTrue -Because 'and the clause stands immediately before it'
+        }
+    }
+
+    It '<Name>: the card books nothing and quotes no figure, so it is the same card with the licence beside it, to the byte' -ForEach $ulUnbookedArms {
+        $ctl = Get-UlArmCard -Def $Def -Tag $Tag -Shape $Shape -Override $Override -Skus @($Base) -Claim $Claim
+        $dyn = Get-UlArmCard -Def $Def -Tag $Tag -Shape $Shape -Override $Override -Skus (@($Base) + $script:ulDyn) -Claim $Claim
+        $ctl.Tier | Should -Be $Tier -Because "non-vacuity: $Name reached its card, at Tier 2"
+        $ctl.Savings | Should -Be 0 -Because 'non-vacuity: it books nothing'
+        $dyn.Text | Should -BeExactly $ctl.Text
+        $dyn.Text | Should -Not -BeLike "*$($script:ulNeedle)*"
+        $dyn.Savings | Should -Be 0
+        $dyn.Tier | Should -Be $Tier
+        (Get-UlStamp $dyn) | Should -BeExactly (Get-UlStamp $ctl)
+        # CONTROL: the helper does speak for this seat -- the silence above is the card's, not the seat's.
+        (Get-UlClause -Skus (@($Base) + $script:ulDyn)) | Should -Not -BeNullOrEmpty
+    }
+
+    It '<Name>: a Dynamics-only account has no Microsoft 365 cost of its own, books nothing at Tier 1, and the clause says it holds the licence and quotes no figure for it, once' -ForEach @(
+        @{ Name = '030 AUTOMATION_ACCOUNT, the non-interactive verdict'; Def = 'NEVER_SIGNED_IN'; Tag = 'AUTOMATION_ACCOUNT'; Shape = 'nonGuestNever'; Override = @{ NiSignatureVerdict = 'Automation'; NiEvidence = ' Non-interactive sign-ins show steady traffic from one application.' } }
+        @{ Name = '040 base DORMANT'; Def = 'DORMANT'; Tag = 'DORMANT'; Shape = 'nonGuestDormant'; Override = @{} }
+    ) {
+        $card = Get-UlCard -Def $Def -Tag $Tag -Shape $Shape -Skus @($script:ulDyn) -Override $Override
+        $card.Tier | Should -Be 1
+        $card.Savings | Should -Be 0 -Because 'no assessable cost: the Dynamics licence is in no figure'
+        $clause = Get-UlClause -Skus @($script:ulDyn)
+        $clause | Should -BeLike ' The account holds 1 Dynamics 365 license (*) that this audit counts in spend and does not assess, so no figure is quoted for it.' -Because 'non-vacuity: the account has no cost of its own, so "holds" and not "also holds"'
+        ([regex]::Matches($card.Text, $script:ulNeedle)).Count | Should -Be 1
+        $card.Text.Contains($clause) | Should -BeTrue
+        $card.Text | Should -Not -BeLike '*not in this figure*' -Because 'the card has no figure'
     }
 }
 
@@ -1008,7 +1193,7 @@ Describe 'Source pin -- a loop over a held licence list that reads a price skips
         $good.Count | Should -Be 4
         @($good | Where-Object { -not $_.Guarded }).Count | Should -Be 0 -Because 'in the loop body, in the Where-Object, in an EARLIER stage of the pipeline, and through a variable derived from a guarded one'
     }
-    It 'the reasons hold (LITERAL): no scenario string constant names a tenant-level or Dynamics 365 part number, except WINDOWS_STORE in two lists of free entitlements' {
+    It 'the reasons hold (LITERAL): no scenario string constant names a tenant-level or Dynamics 365 part number, except WINDOWS_STORE in two lists of free entitlements and COPILOT_STUDIO in 100, which never prices it' {
         $hits = [System.Collections.Generic.List[string]]::new()
         $checked = 0
         foreach ($f in (Get-ChildItem -LiteralPath (Join-Path $script:ulRoot 'scenarios') -Filter '*.ps1')) {
@@ -1022,12 +1207,38 @@ Describe 'Source pin -- a loop over a held licence list that reads a price skips
             }
         }
         $checked | Should -BeGreaterThan 5000 -Because 'non-vacuity: every string constant of the scenario folder'
-        @($hits | Sort-Object -Unique) | Should -Be @('060-AdminReview.ps1 WINDOWS_STORE', '274-UnattendedRpaReview.ps1 WINDOWS_STORE')
+        @($hits | Sort-Object -Unique) | Should -Be @('060-AdminReview.ps1 WINDOWS_STORE', '100-CopilotAdoption.ps1 COPILOT_STUDIO', '274-UnattendedRpaReview.ps1 WINDOWS_STORE')
         (Get-SkuMonthlyPrice 'WINDOWS_STORE') | Should -Be 0 -Because 'both lists name it as a FREE entitlement; neither prices it'
+        # COPILOT_STUDIO has been a tenant-level subscription since 2026-10-12 (the catalogue lists it; 187.50 a month for the tenant). 100 names it in
+        # exactly two kinds of place and neither prices it: the card's tag, and the list of Copilot Studio part numbers ($copilotStudioSkus), which
+        # 100 uses only as the operand of -in / -notin (the holder test, and the exclusion of Copilot Studio from the Copilot licence pick).
+        $copilotAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:ulRoot 'scenarios\100-CopilotAdoption.ps1'), [ref]$null, [ref]$null)
+        $studioLiterals = @($copilotAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $n.Value -ceq 'COPILOT_STUDIO' }, $true))
+        $studioLiterals.Count | Should -Be 2 -Because 'non-vacuity: the card tag and the fallback list'
+        $targets = @($studioLiterals | ForEach-Object {
+            $assignment = $_.Parent
+            while ($assignment -and $assignment -isnot [System.Management.Automation.Language.AssignmentStatementAst]) { $assignment = $assignment.Parent }
+            if ($assignment) { $assignment.Left.Extent.Text } else { '' }
+        } | Sort-Object)
+        $targets | Should -Be @('$copilotStudioSkus', '$rec.Tag') -Because 'one literal is the tag, the other the fallback list'
+        $studioUses = @($copilotAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.VariablePath.UserPath -eq 'copilotStudioSkus' }, $true))
+        $studioUses.Count | Should -BeGreaterThan 2 -Because 'non-vacuity: the assignment and the membership tests'
+        $notMembership = @($studioUses | Where-Object {
+            $holder = $_.Parent
+            -not ($holder -is [System.Management.Automation.Language.AssignmentStatementAst]) -and
+            -not ($holder -is [System.Management.Automation.Language.BinaryExpressionAst] -and
+                  $holder.Operator -in @([System.Management.Automation.Language.TokenKind]::Iin, [System.Management.Automation.Language.TokenKind]::Inotin))
+        })
+        $notMembership.Count | Should -Be 0 -Because "100 reads the Copilot Studio list as a membership test only, never as a list to price or iterate: $(($notMembership | ForEach-Object { $_.Parent.Extent.Text }) -join ' ;; ')"
     }
     It 'the reasons hold (CATALOGUE and COVERAGE): the catalogue sets a scenario filters a held list by hold no tenant-level or Dynamics 365 part number' {
+        # CopilotStudioSkus is not in this list since 2026-10-12: COPILOT_STUDIO is a tenant-level subscription now, and 100 reads that set only as a
+        # membership test (the LITERAL pin above proves it). What is pinned instead is that the set holds the tenant-level part numbers and
+        # nothing else, so leaving it out of the list is a decision and not an oversight.
+        @($script:ulSku.CopilotStudioSkus).Count | Should -BeGreaterThan 0 -Because 'non-vacuity: the set exists'
+        @($script:ulSku.CopilotStudioSkus | Where-Object { -not (Test-SkuIsTenantLevel -Sku $_ -SkuData $script:ulSku) }).Count | Should -Be 0 -Because 'every Copilot Studio part number is a tenant subscription (a price per tenant)'
         $names = @('SuiteIncludes', 'PlanCapabilities', 'SkuCoverageAliases', 'PlanCapabilityAliases', 'PremiumSuites', 'E3Suites', 'E5AddOns',
-                   'CopilotProductivitySkus', 'CopilotBusinessSkus', 'CopilotSecuritySkus', 'CopilotStudioSkus', 'M365E5FamilySkus', 'BusinessStandardNoTeamsSkus',
+                   'CopilotProductivitySkus', 'CopilotBusinessSkus', 'CopilotSecuritySkus', 'M365E5FamilySkus', 'BusinessStandardNoTeamsSkus',
                    'BusinessStandardSkus', 'ExpensiveStandalone', 'CallingPlanSkus', 'TeamsPremiumSkus')
         foreach ($name in $names) {
             $set = $script:ulSku[$name]
@@ -1124,7 +1335,7 @@ Describe 'Behavioural twin pin -- the same seats with and without a licence the 
                     if ($x.Savings -gt 0 -or $x.Tier -eq 1 -or $y.Savings -gt 0 -or $y.Tier -eq 1) { $out.Add("$Shape|$Stack|$($x.Tag)/$($y.Tag)|tag") }
                     continue
                 }
-                foreach ($f in 'Tier', 'Savings', 'Confidence', 'Priority') {
+                foreach ($f in 'Tier', 'Savings', 'ComplianceCost', 'Confidence', 'Priority') {
                     $va = $x.$f; $vb = $y.$f
                     $same = if ($va -is [decimal] -or $vb -is [decimal] -or $va -is [double] -or $vb -is [double]) { [decimal]$va -eq [decimal]$vb } else { "$va" -eq "$vb" }
                     if (-not $same) { $out.Add("$Shape|$Stack|$($x.Tag)|$f") }

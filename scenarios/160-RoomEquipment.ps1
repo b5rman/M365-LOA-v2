@@ -670,9 +670,12 @@
             } else {
                 # "No pricing data" is said only of licences the audit COULD price and the price list does not. A Dynamics licence the room
                 # holds has a price and is not assessed: the clause says that, and the sentence stays byte-identical where none is held.
+                # Beside the clause the sentence names a licence only when it is PAID AT AN UNKNOWN PRICE (Get-LoaUnpricedPaidSkus, the
+                # reading 030, 040 and 125 use for the same question): an explicitly free licence (a 0.00 row) has its price on file, so
+                # a room holding Rooms Pro, a free licence and a Dynamics one names nothing and leaves the clause to speak.
                 $roomNoPriceNote160 = " (no pricing data available for these SKUs -- verify cost before acting)"
                 if ($roomUnassessedClause160) {
-                    $roomUnpricedHeld160 = @($userNonRoomSkus | Where-Object { Test-SkuIsAssessable -Sku $_ })
+                    $roomUnpricedHeld160 = @(Get-LoaUnpricedPaidSkus -SkuList $userNonRoomSkus -SkuData $tenant.SkuData)
                     $roomNoPriceNote160 = if ($roomUnpricedHeld160.Count -gt 0) { " (no pricing data available for $((@($roomUnpricedHeld160 | ForEach-Object { Resolve-SkuFriendlyName $_ })) -join '; ') -- verify cost before acting)" } else { "" }
                 }
                 $rec.Text = "$($ctx.MailboxType) -- resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal$roomNoPriceNote160.$roomUslPolicyNoteMixed$roomRetainedNote$roomPlan2ExclusionNote$roomRetentionNote$roomUnassessedClause160"

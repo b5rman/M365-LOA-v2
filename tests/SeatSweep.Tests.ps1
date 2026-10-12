@@ -1597,6 +1597,10 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker keeps a tenant-level price and a Dy
     # longer exports the two predicates ('none'); the current tree is 'tree'. Same catalogue on both sides, so the only thing
     # that differs is the split: on the baseline copy the tenant price lands in the seat's cost (18,152.04 for Microsoft 365 E3
     # beside the Customer Insights base licence -- the figure the #356 review measured), on the current tree it does not.
+    # The copy stands for a tree from BEFORE the predicates, so its OutputWriter also gets the import guard that tree had: the
+    # current guard names Test-SkuIsTenantLevel and, finding it missing, force-reloads Helpers inside OutputWriter -- which takes
+    # Helpers out of the worker's own session (the next call, Initialize-SkuData, then does not exist). A real older tree is
+    # self-consistent; only this synthetic copy is not.
     BeforeAll {
         $script:csSweep = Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1'
         $root = Join-Path $TestDrive 'cost-split-none'
@@ -1611,6 +1615,11 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker keeps a tenant-level price and a Dy
             $text = [regex]::Replace($text, $exportLine, '')
         }
         [System.IO.File]::WriteAllText($helpersPath, $text, [System.Text.UTF8Encoding]::new($false))
+        $writerPath = Join-Path $root 'modules\OutputWriter.psm1'
+        $writerText = [System.IO.File]::ReadAllText($writerPath)
+        $guardClause = ' -or -not (Get-Command Test-SkuIsTenantLevel -ErrorAction SilentlyContinue)'
+        $writerText.Contains($guardClause) | Should -BeTrue -Because 'OutputWriter''s import guard names Test-SkuIsTenantLevel, which the copy takes back out'
+        [System.IO.File]::WriteAllText($writerPath, $writerText.Replace($guardClause, ''), [System.Text.UTF8Encoding]::new($false))
         $script:csStacks = @('SPE_E3', 'SPE_E3+DYN365_ENTERPRISE_SALES', 'SPE_E3+SHAREPOINTSTORAGE', 'SPE_E3+DYN365_CUSTOMER_INSIGHTS_BASE', 'SPE_E3+DYN365_BUSCENTRAL_PREMIUM')
         $script:csOut = Join-Path $TestDrive 'cost-split-none-vs-current'
         $null = & $script:csSweep -BaselinePath $root -CandidatePath $script:repoRoot -Families 'Enterprise' -PstnData $false `

@@ -1259,3 +1259,51 @@ Describe 'Build-UserRow -- the no-findings sentence on an account with no licenc
         $row.Assessment | Should -BeExactly 'No Findings - active user with matching license profile.'
     }
 }
+
+Describe 'OutputWriter.psm1 -- the standalone-import guard loads Helpers when ANY function it needs from it is missing (2026-10-12)' {
+    # A long-lived pwsh session can hold a Helpers from before Test-SkuIsTenantLevel existed (Export-SkuInventoryCsv prices a tenant-level
+    # subscription on its units) while it already has Get-WinningRecommendation: a guard that asks about the older function alone lets that
+    # session through to a call that does not exist. The guard is an -or over BOTH functions.
+    BeforeAll {
+        function script:Get-OwImportGuard {
+            param($Ast)
+            $guards = @($Ast.EndBlock.Statements | Where-Object {
+                $_ -is [System.Management.Automation.Language.IfStatementAst] -and
+                @($_.Clauses[0].Item2.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Import-Module' -and $n.Extent.Text -match 'Helpers\.psm1' }, $true)).Count -gt 0
+            })
+            return $guards
+        }
+        function script:Get-OwGuardNames {
+            param($Guard)
+            $names = @($Guard.Clauses[0].Item1.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Get-Command' }, $true) |
+                ForEach-Object { $_.CommandElements[1].Value })
+            return $names
+        }
+        $script:owTokens = $null; $script:owErrors = $null
+        $script:owAst = [System.Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\modules\OutputWriter.psm1", [ref]$script:owTokens, [ref]$script:owErrors)
+    }
+
+    It 'the module parses and has exactly one top-level guard that imports Helpers' {
+        $script:owErrors.Count | Should -Be 0
+        @(Get-OwImportGuard -Ast $script:owAst).Count | Should -Be 1
+    }
+
+    It 'the guard asks about Get-WinningRecommendation AND Test-SkuIsTenantLevel, joined by -or, so a stale Helpers missing either one is reloaded' {
+        $guard = @(Get-OwImportGuard -Ast $script:owAst)[0]
+        $names = @(Get-OwGuardNames -Guard $guard)
+        $names | Should -Contain 'Get-WinningRecommendation'
+        $names | Should -Contain 'Test-SkuIsTenantLevel'
+        $condition = $guard.Clauses[0].Item1.PipelineElements[0].Expression
+        $condition | Should -BeOfType [System.Management.Automation.Language.BinaryExpressionAst]
+        $condition.Operator | Should -Be ([System.Management.Automation.Language.TokenKind]::Or) -Because 'with -and a session missing only one function would skip the import'
+        # Every Helpers function the module calls by name that the guard names must exist in the Helpers it loads (a typo would never reload).
+        foreach ($name in $names) { (Get-Command -Module Helpers -Name $name -ErrorAction SilentlyContinue) | Should -Not -BeNullOrEmpty -Because "$name is exported by Helpers" }
+    }
+
+    It 'the scanner can fail: a guard that asks about one function only is read as naming one' {
+        $text = "if (-not (Get-Command Get-WinningRecommendation -ErrorAction SilentlyContinue)) { Import-Module `"`$PSScriptRoot\Helpers.psm1`" -Force }"
+        $synthetic = [System.Management.Automation.Language.Parser]::ParseInput($text, [ref]$null, [ref]$null)
+        $guard = @(Get-OwImportGuard -Ast $synthetic)[0]
+        @(Get-OwGuardNames -Guard $guard) | Should -Be @('Get-WinningRecommendation')
+    }
+}

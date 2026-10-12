@@ -815,8 +815,14 @@ function Get-LoaPricingCoverage {
         if ($looksLikeTrial) { continue }
         # A tenant-level subscription without a price is silent no longer: the tenant's spend cannot count it, so
         # the warning names it (it used to be skipped here because no per-user figure could carry a price for it).
-        if ("$($sku.AppliesTo)" -eq 'Company') {
-            [void]$tenantLevelUnpriced.Add("$skuClean ($($sku.PrepaidUnits.Enabled + $sku.PrepaidUnits.Warning) unit(s))")
+        # Test-SkuIsTenantLevel is the reading the spend, the pool and the inventory price share (the catalogue's tenantLevelSkus
+        # list OR AppliesTo 'Company'), so a listed part number Graph does not flag lands here with its prepaid units instead of
+        # in Gaps with a consumed count. Only an ENABLED subscription is named, the way Get-LoaSpendCountedNotAssessed counts one:
+        # the console warning and the executive-summary row must agree about what the tenant owns.
+        if (Test-SkuIsTenantLevel -Sku $skuClean -SubscribedSkus @($sku)) {
+            if ("$($sku.CapabilityStatus)" -eq 'Enabled') {
+                [void]$tenantLevelUnpriced.Add("$skuClean ($($sku.PrepaidUnits.Enabled + $sku.PrepaidUnits.Warning) unit(s))")
+            }
             continue
         }
         $entry = "$skuClean ($($sku.ConsumedUnits) assigned)"

@@ -1477,6 +1477,7 @@
     "CDS_DB_CAPACITY",
     "CDS_LOG_CAPACITY",
     "Power_Virtual_Agents",
+    "COPILOT_STUDIO",
     "Power_Automate_per_process",
     "Dynamics_365_Customer_Insights",
     "Dynamics_365_Customer_Insights_Attach_New",

@@ -156,6 +156,18 @@
         # license" advice with zero hold warning.
         $hold = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
 
+        # The Dynamics 365 sentence (owner decision 2026-10-12, the class rule of 2026-10-12 applied to every card that books).
+        # A priced Dynamics app licence the account holds is counted in spend and never assessed, so it is in none of the figures
+        # below (AnnualCost leaves it out). Get-UnassessedLicenceClause is the one sentence that says so. It is built ONCE here and
+        # spliced into every card of this file that books (Savings above 0) or is Tier 1, so a card that quotes the account's cost
+        # never reads as covering the whole stack. WHERE: immediately BEFORE the card's money sentence when it has one (the money
+        # sentence stays last, so the euro badge still lifts the card's own figure); otherwise after the card's last descriptive
+        # sentence and ahead of the hold, data-backup and OneDrive callouts. Empty, and the card byte-identical to before, on an
+        # account that holds no such licence. The Savings-0 review cards (STALE_SIGNIN, the admin AUTOMATION_ACCOUNT cards, an
+        # admin's base card) book nothing and stay as they were; the blocked conversion card carries it in its mixed-price note.
+        # KEEP IN LOCKSTEP with 030-NeverSignedIn.ps1.
+        $unassessedClause040 = Get-UnassessedLicenceClause -Ctx $ctx
+
         # Bruno ask (2026-07-21): full-removal advice on a dormant account must warn when
         # the account still holds OneDrive or mailbox data. Gating idiom reused verbatim
         # from 050-NoActivity.ps1:89-97 (null-guarded, >100 MB threshold on either store,
@@ -370,7 +382,7 @@
                     $rec.Confidence = 'Review'
                     $rec.Tier       = 2
                 } else {
-                    $rec.Text = "No interactive sign-in for $daysSinceSignIn days, yet M365 workload activity continues.$staleNiCite$wlSummary$($ctx.NiEvidence)$autoReading040 Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$($hold.Suffix)$dataBackupNote"
+                    $rec.Text = "No interactive sign-in for $daysSinceSignIn days, yet M365 workload activity continues.$staleNiCite$wlSummary$($ctx.NiEvidence)$autoReading040 Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$unassessedClause040$($hold.Suffix)$dataBackupNote"
                     $rec.Savings    = $ctx.AnnualCost
                     # RC3/Task 4-consistent: this is the same AUTOMATION_ACCOUNT non-admin
                     # Tier-1 full-savings tag the hold-disclosure guard below already
@@ -520,6 +532,9 @@
                 " The usage reports record no last-activity date for any workload (Exchange, Teams, OneDrive, or SharePoint) on this account."
             }
             $baseRec = [Recommendation]::new()
+            # The Dynamics 365 sentence rides the card that books: a non-admin's base card is Tier 1 at the account's cost; an admin's is
+            # Tier 2 at Savings 0 (DORMANT_ADMIN carries the admin's money) and quotes no figure.
+            $baseUnassessed040 = if ($ctx.IsAdmin) { '' } else { $unassessedClause040 }
             # NiEvidence is only appended when the NI-signature verdict is UserDevice --
             # that fall-through path (below) reuses this same base rec and needs the
             # evidence to explain why the account still reads as dormant. Any other
@@ -531,7 +546,7 @@
             # without a recent non-interactive sign-in, EmailReceive below the
             # SHARED_MBX_CANDIDATE gate) and on licensed dormant guests (IsGuest blocks the
             # AUTOMATION_ACCOUNT sub-tag), breaking the byte-identical-to-master contract.
-            $baseRec.Text       = "No interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity).$niNote$removalNote$policyWarning$retentionNote$workloadHistoryNote$(if ($ctx.NiSignatureVerdict -eq 'UserDevice') { $ctx.NiEvidence } else { '' })$($hold.Suffix)$dataBackupNote"
+            $baseRec.Text       = "No interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity).$niNote$removalNote$policyWarning$retentionNote$workloadHistoryNote$(if ($ctx.NiSignatureVerdict -eq 'UserDevice') { $ctx.NiEvidence } else { '' })$baseUnassessed040$($hold.Suffix)$dataBackupNote"
             $baseRec.Savings    = if ($ctx.IsAdmin) { [decimal]0 } else { $ctx.AnnualCost }
             $baseRec.Confidence = if ($hold.Demote) { 'Review' } else { 'High' }
             # Tier is admin-aware (D5 checkpoint, 2026-07-21): an admin's base DORMANT card
@@ -643,7 +658,7 @@
                 $rec2.Confidence = 'Review'
                 $rec2.Tier       = 2
             } else {
-                $rec2.Text = "No interactive sign-in for $daysSinceSignIn days$niCiteClause040.$wlSummary $(if ($ctx.NiSignatureVerdict -eq 'Automation') { $ctx.NiEvidence.TrimStart() } else { 'This may indicate a service or automation account, or a device with apps refreshing tokens.' }) Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote$($hold.Suffix)$dataBackupNote"
+                $rec2.Text = "No interactive sign-in for $daysSinceSignIn days$niCiteClause040.$wlSummary $(if ($ctx.NiSignatureVerdict -eq 'Automation') { $ctx.NiEvidence.TrimStart() } else { 'This may indicate a service or automation account, or a device with apps refreshing tokens.' }) Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote$unassessedClause040$($hold.Suffix)$dataBackupNote"
                 $rec2.Savings = $ctx.AnnualCost
                 # NiSignatureVerdict 'Automation' is direct sign-in log evidence (vs. the
                 # indirect NI-recency heuristic alone) -- bump Confidence to High, but
@@ -685,7 +700,7 @@
             $rec2 = [Recommendation]::new()
             $rec2.Tag        = 'AUTOMATION_ACCOUNT'
             $rec2.Category   = 'Automation Account'
-            $rec2.Text       = "$patternSignal detected. No interactive sign-in for $daysSinceSignIn days. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote$($hold.Suffix)$dataBackupNote"
+            $rec2.Text       = "$patternSignal detected. No interactive sign-in for $daysSinceSignIn days. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote$unassessedClause040$($hold.Suffix)$dataBackupNote"
             $rec2.Savings    = $ctx.AnnualCost
             $rec2.Confidence = if ($hold.Demote) { 'Review' } else { 'Medium' }
             $rec2.Tier       = 1
@@ -740,7 +755,9 @@
             $rec2 = [Recommendation]::new()
             $rec2.Tag        = 'DORMANT_ADMIN'
             $rec2.Category   = 'Dormant Admin Review'
-            $rec2.Text       = "Admin account$adminDisplay has not signed in interactively for $daysSinceSignIn days.$adminNiNote$admSpendClause$admActionClause$workloadHistoryNote$($hold.Suffix)$dataBackupNote"
+            # The Dynamics 365 sentence follows the spend sentence it qualifies (its own figure is inline there, never last and never
+            # a badge): ahead of it, the spend sentence's "This" would point at the Dynamics license instead of the dormant account.
+            $rec2.Text       = "Admin account$adminDisplay has not signed in interactively for $daysSinceSignIn days.$adminNiNote$admSpendClause$unassessedClause040$admActionClause$workloadHistoryNote$($hold.Suffix)$dataBackupNote"
             $rec2.Savings    = $ctx.AnnualCost
             $rec2.Confidence = if ($hold.Demote) { 'Review' } else { 'High' }
             $rec2.Tier       = 1
@@ -885,10 +902,13 @@
             # 030's twin comment: an explicit 0.00 price row is priced-free and an unpriced
             # TRIAL counts as $0 / free (owner ruling 2026-10-09), so only a licence paid at
             # an unknown price counts: Get-LoaUnpricedPaidSkus. KEEP BYTE-TWINNED with 030.
+            # The same card says what its figure leaves out whenever something is left out: the priced licenses only when an
+            # unpriced one is held, and in every case the Dynamics 365 license the audit counts and does not assess. ONE carrier --
+            # the note, or its else side -- so the clause is on the card exactly once. KEEP BYTE-TWINNED with 030.
             $unpricedHeldB = @(Get-LoaUnpricedPaidSkus -SkuList $ctx.SkuList -SkuData $tenant.SkuData)
             $mixedPriceNoteB = if ($hasPricedAnnualCostB -and $unpricedHeldB.Count -gt 0) {
-                " The quoted figure covers this account's priced licenses only; $($unpricedHeldB.Count) held license(s) have no price on record.$(Get-UnassessedLicenceClause -Ctx $ctx)"
-            } else { "" }
+                " The quoted figure covers this account's priced licenses only; $($unpricedHeldB.Count) held license(s) have no price on record.$unassessedClause040"
+            } else { $unassessedClause040 }
             $rec2 = [Recommendation]::new()
             $rec2.Tag      = 'SHARED_MBX_CANDIDATE'
             $rec2.Category = 'Shared Mailbox Candidate'
@@ -946,7 +966,9 @@
                 } else {
                     "current pricing data does not show an annual cost to quote"
                 }
-                $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d -- currently in MDO policy scope. ${mailFlowRecency040}Two paths worth considering. Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) so the MDO policy remains enforceable -- $pathANet. Path B: excluding this mailbox from MDO policy scope and removing the license -- $pathBNet.$odConversionNote"
+                # The Dynamics 365 sentence follows Path B: the two paths are ONE unit with two inline figures and no labelled
+                # money sentence, so the clause qualifies both and comes before the OneDrive callout. KEEP BYTE-TWINNED with 030.
+                $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d -- currently in MDO policy scope. ${mailFlowRecency040}Two paths worth considering. Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) so the MDO policy remains enforceable -- $pathANet. Path B: excluding this mailbox from MDO policy scope and removing the license -- $pathBNet.$unassessedClause040$odConversionNote"
                 $rec2.Savings    = $netSavings
                 $rec2.Confidence = 'High'
                 # Tier 2, NOT 1 (2026-07-16 fix): this branch books a NETTED figure -- at
@@ -967,7 +989,7 @@
                 $moneyLineB = if ($ctx.AnnualCost -gt 0) {
                     " Potential annual savings: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))."
                 } else { "" }
-                $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d. ${mailFlowRecency040}May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved).$odConversionNote$moneyLineB"
+                $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d. ${mailFlowRecency040}May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved).$odConversionNote$unassessedClause040$moneyLineB"
                 $rec2.Savings    = $ctx.AnnualCost
                 $rec2.Confidence = 'High'
                 # Tier 1: Savings == full AnnualCost here, so the override is numerically neutral.

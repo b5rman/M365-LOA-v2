@@ -49,10 +49,10 @@ BeforeAll {
         'dynonly@contoso.com' = @{ Licenses = 'DYN365_BUSCENTRAL_ESSENTIAL';                  Enabled = $true  }
         'dyn2@contoso.com'    = @{ Licenses = 'SPE_E3; DYN365_ENTERPRISE_SALES';              Enabled = $true  }
     }
-    # Microsoft 365 E3 and Power BI Pro fully assigned (no pool of their own beyond E3's four spare seats); the Dynamics Sales licence has
+    # Microsoft 365 E3 is held by the FIVE accounts above (8 bought, 5 consumed: three spare seats) and Power BI Pro is fully assigned; the Dynamics Sales licence has
     # three spare seats (a pool line: a priced USER licence the tenant owns and nobody holds); the tenant-level subscriptions are bought, not assigned.
     $script:tsSubscribed = @(
-        (New-TsSubscribed 'SPE_E3' 8 4)
+        (New-TsSubscribed 'SPE_E3' 8 5)
         (New-TsSubscribed 'POWER_BI_PRO' 1 1)
         (New-TsSubscribed 'DYN365_ENTERPRISE_SALES' 5 2)
         (New-TsSubscribed 'DYN365_BUSCENTRAL_ESSENTIAL' 1 1)
@@ -197,9 +197,9 @@ Describe 'TenantSpend -- one tenant through every surface' {
             $script:tsPlan = [math]::Round([decimal]$script:tsP['DYN365_CUSTOMER_INSIGHTS_BASE'] * 12 * 1, 2)
             $script:tsTenantLevel = $script:tsStorage + $script:tsPlan
             $script:tsUnassessed = 2 * $script:tsDynSales + $script:tsDynEss
-            # The assessable cost of every account, the Dynamics licence's unassigned seats (3 x 91.00 x 12) and E3's four spare seats are the pool.
+            # The assessable cost of every account, the Dynamics licence's unassigned seats (3 x 91.00 x 12) and E3's three spare seats (8 bought less the 5 held) are the pool.
             $script:tsAssessable = 5 * $script:tsE3 + $script:tsPbi
-            $script:tsPool = [math]::Round(3 * [decimal]$script:tsP['DYN365_ENTERPRISE_SALES'] * 12 + 4 * [decimal]$script:tsP['SPE_E3'] * 12, 2)
+            $script:tsPool = [math]::Round(3 * [decimal]$script:tsP['DYN365_ENTERPRISE_SALES'] * 12 + 3 * [decimal]$script:tsP['SPE_E3'] * 12, 2)
             $script:tsTotal = $script:tsAssessable + $script:tsUnassessed + $script:tsTenantLevel + $script:tsPool
         }
 
@@ -210,14 +210,15 @@ Describe 'TenantSpend -- one tenant through every surface' {
             (& $annual 'SHAREPOINTSTORAGE') | Should -Be $script:tsStorage
             (& $annual 'DYN365_CUSTOMER_INSIGHTS_BASE') | Should -Be $script:tsPlan
             (& $annual 'DYN365_ENTERPRISE_SALES') | Should -Be (2 * $script:tsDynSales) -Because 'a user-level subscription: price x the 2 seats assigned'
-            (& $annual 'SPE_E3') | Should -Be (4 * $script:tsE3)
+            (& $annual 'SPE_E3') | Should -Be (5 * $script:tsE3) -Because 'a user-level subscription: price x the 5 seats assigned (the five SPE_E3 accounts)'
         }
 
         It 'Total Annual M365 Spend is the assessable cost + the Dynamics licences + the tenant-level subscriptions + the pool, to the cent' {
             # Assessable 2,525.40 (five Microsoft 365 E3 at 476.04 and one Power BI Pro at 145.20) + the Dynamics licences 3,015.60
             # (2 x 1,092.00 + 831.60) + the tenant-level subscriptions 19,836.00 (1,000 GB at 2.16 + the plan at 17,676.00) + the pool
-            # 5,180.16 (3 spare Dynamics seats at 1,092.00 + 4 spare E3 seats at 476.04).
-            $script:tsTotal | Should -Be 30557.16 -Because 'non-vacuity: the independent sum, from the price list'
+            # 4,704.12 (3 spare Dynamics seats at 1,092.00 + 3 spare E3 seats at 476.04: 8 bought, 5 held). Sum: 2,525.40 + 3,015.60 +
+            # 19,836.00 + 4,704.12 = 30,081.12.
+            $script:tsTotal | Should -Be 30081.12 -Because 'non-vacuity: the independent sum, from the price list'
             Get-TsAmount 'Overview' 'Total Annual M365 Spend' | Should -Be $script:tsTotal
         }
 

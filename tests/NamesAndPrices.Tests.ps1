@@ -121,13 +121,16 @@ BeforeAll {
         # unassessed cost instead of AnnualCost.
         $monthly = [decimal]0
         $unassessed = [decimal]0
+        $unassessedHeld = [System.Collections.Generic.List[string]]::new()
         foreach ($s in $Skus) {
             if (Test-SkuIsTenantLevel -Sku $s -SkuData $script:npSku) { continue }
-            if (Test-SkuIsUnassessedApp -Sku $s -SkuData $script:npSku) { $unassessed += [decimal](Get-SkuMonthlyPrice $s); continue }
+            if (Test-SkuIsUnassessedApp -Sku $s -SkuData $script:npSku) { $unassessed += [decimal](Get-SkuMonthlyPrice $s); $unassessedHeld.Add($s); continue }
             $monthly += [decimal](Get-SkuMonthlyPrice $s)
         }
         $ctx.MonthlyCost = [math]::Round($monthly, 2); $ctx.AnnualCost = [math]::Round($monthly * 12, 2)
-        $ctx.UnassessedAnnualCost = [math]::Round($unassessed * 12, 2)
+        # Both fields, as Build-UserContext sets them: Get-UnassessedLicenceClause reads the part numbers AND the yearly price, and says
+        # nothing when either is missing, so a seat with only the total never rendered the clause in this file's probes.
+        $ctx.UnassessedAnnualCost = [math]::Round($unassessed * 12, 2); $ctx.UnassessedSkus = [string[]]@($unassessedHeld)
         $ctx.LicenseFriendly = ($Skus -join '+')
         $ctx.EffectiveSkuSet = Get-LoaEffectiveSkuSet -SkuList $Skus -SuiteIncludes $script:npSku.SuiteIncludes -DisabledPlans $null
         $ctx.Capabilities = Merge-UserCapabilities -SkuList $ctx.SkuList
@@ -780,5 +783,19 @@ Describe 'Names and prices 2026-10-11 -- the seat-sweep grid holds the stacks th
         $sku | Should -Not -Match '(?i)_TRIAL|vTRIAL|_VIRAL$|_FREE$' -Because 'the part number carries no marker'
         Test-SkuRecognisedFree -Sku $sku -SkuData $script:npSku | Should -BeTrue -Because 'the name rule reads it as free'
         Test-SkuKnown $sku | Should -BeTrue
+    }
+}
+
+Describe 'Names and prices -- the seat builder mirrors Build-UserContext''s cost split, so the Dynamics 365 sentence renders in these probes (2026-10-12)' {
+    It 'a seat holding a Dynamics 365 licence and a tenant-level part number carries the held Dynamics part numbers beside their yearly price, and the clause speaks' {
+        $seat = New-NpSeat -Shape 'nonGuestActive' -Skus @('SPE_E3', 'DYN365_ENTERPRISE_SALES', 'SHAREPOINTSTORAGE')
+        $seat.Ctx.AnnualCost | Should -Be 476.04 -Because 'the suite alone: a Dynamics licence and a tenant part number are in no per-user cost'
+        $seat.Ctx.UnassessedAnnualCost | Should -Be 1092.00
+        @($seat.Ctx.UnassessedSkus) | Should -Be @('DYN365_ENTERPRISE_SALES') -Because 'the tenant-level part number is in neither figure'
+        Get-UnassessedLicenceClause -Ctx $seat.Ctx | Should -BeLike ' The account also holds 1 Dynamics 365 license (*) that this audit counts in spend and does not assess, so it is not in this figure.'
+        # CONTROL: the suite alone has nothing to say.
+        $plain = New-NpSeat -Shape 'nonGuestActive' -Skus @('SPE_E3')
+        @($plain.Ctx.UnassessedSkus).Count | Should -Be 0
+        Get-UnassessedLicenceClause -Ctx $plain.Ctx | Should -BeExactly ''
     }
 }

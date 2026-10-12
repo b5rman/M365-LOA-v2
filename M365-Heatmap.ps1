@@ -1080,9 +1080,14 @@ if ($kpiTotalSpend -eq 0) {
     # subscriptions (storage, capacity, one plan) sit in NO user row: this fallback cannot see them, so a KPI built
     # from the rows alone reads short by that term. The executive summary row is the only source of it.
     $kpiTotalSpend = [decimal](($rows | ForEach-Object { Parse-Decimal $_.'Annual License Cost (EUR)' } | Measure-Object -Sum).Sum)
-    $kpiTotalSpend += [decimal](($rows | ForEach-Object {
+    $kpiFallbackDynamics = [decimal](($rows | ForEach-Object {
         if ($_.PSObject.Properties['Unassessed Licence Cost (EUR)']) { Parse-Decimal $_.'Unassessed Licence Cost (EUR)' } else { [decimal]0 }
     } | Measure-Object -Sum).Sum)
+    $kpiTotalSpend += $kpiFallbackDynamics
+    # The tooltip splits "per-user assigned" from the counted-not-assessed terms with the Spend rows, which this folder does not
+    # have. The column the fallback just summed is the Dynamics term, so name it there too: left at 0 the tooltip would call
+    # the Dynamics cost "per-user assigned". The tenant-level term has no source here and stays 0.
+    if (-not $spendDynamicsRow) { $spendDynamics = $kpiFallbackDynamics }
 }
 # Headline savings = per-user savings (each user counted once) + unassigned pool waste + the Teams Rooms Pro
 # to Basic amount (the two tenant-level terms no user row books).

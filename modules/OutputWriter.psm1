@@ -15,7 +15,10 @@ using module .\Classes.psm1
 # because this branch only executes when the loaded Helpers provably lacks the function --
 # an orchestrator run force-imports a fresh Helpers before this module, so its logging
 # state is never reset by this guard. Still never -Global.
-if (-not (Get-Command Get-WinningRecommendation -ErrorAction SilentlyContinue)) {
+# The guard names EVERY Helpers function this module calls that a stale Helpers can lack: Get-WinningRecommendation (v0.9.138) and
+# Test-SkuIsTenantLevel (Export-SkuInventoryCsv prices a tenant-level subscription on its units, 2026-10-12). A session that holds a
+# Helpers from before either one has the other, and a single-function guard would let it through to a call that does not exist.
+if (-not (Get-Command Get-WinningRecommendation -ErrorAction SilentlyContinue) -or -not (Get-Command Test-SkuIsTenantLevel -ErrorAction SilentlyContinue)) {
     Import-Module "$PSScriptRoot\Helpers.psm1" -Force -DisableNameChecking
 }
 

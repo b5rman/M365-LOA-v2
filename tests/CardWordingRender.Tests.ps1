@@ -19,6 +19,9 @@ using module ..\modules\Classes.psm1
 #   * the 7-bullet budget (tools/Measure-AssessmentText.ps1's SentenceBudget; callouts are blocks, not bullets):
 #     each card, on its longest realistic shape, either stays within 7 or renders exactly as many bullets as the
 #     same seat without the new wording -- the batch adds no bullet to a card that has none to spare.
+# The booked cards of 030, 040 and 125 (owner decision 2026-10-12) are rendered the same way beside a PRICED Dynamics 365 licence, each against
+# the SAME seat without it: the clause is one whole bullet of its own, exactly once, the euro badge is the card's own figure and never the
+# licence's, and the clause adds exactly one bullet to the card's count.
 # Needs node, like the other rendered-chain tests; without it the cases are skipped.
 
 Set-StrictMode -Version Latest
@@ -81,6 +84,36 @@ $cwBudgetRows.Add(@{ Card = 'TEAMS_STANDALONE_SHELFWARE'; Name = 'unassessed lic
 $cwBudgetRows.Add(@{ Card = 'EXO_SHELFWARE'; Name = 'unassessed licence beside the standalone Exchange licence'; Case = 'ua-exo'; Twin = 'ua-exo-ctl'; Extra = 1; Limit = 7; Marker = 'Potential annual savings:' })
 $cwBudgetRows.Add(@{ Card = 'ROOM_EQUIPMENT'; Name = 'unassessed licence beside a room licence and a suite'; Case = 'ua-room'; Twin = 'ua-room-ctl'; Extra = 1; Limit = 7; Marker = 'Potential annual savings:' })
 $cwBudgetRows.Add(@{ Card = 'GUEST_REVIEW'; Name = 'unassessed licence alone on a guest'; Case = 'ua-guest'; Twin = 'ua-guest-unpriced'; Extra = 1; Limit = 7; Marker = 'Review whether the license assignment is intentional' })
+# The booked cards of 030, 040 and 125 beside a PRICED Dynamics 365 licence (owner decision 2026-10-12), each against the SAME seat without it
+# (Microsoft 365 E3 alone, then Microsoft 365 E3 + Dynamics 365 Sales Enterprise), on the longest realistic shape of the card (the hold, data and
+# Teams-client notes a flat card can carry; OneDrive data on a conversion card). Chip = the label the twin's euro badge carries ('' = the card has
+# no money sentence of its own, so it has no badge); Savings = the figure the row books, the same with and without the licence.
+# Limit: every one of the 18 cards stays inside the 7-bullet ceiling WITH the clause (measured: the longest, 030's MDO fork and 125's increment
+# and covered-outright cards, sit exactly AT 7 with the clause and 6 without), so no budget is raised and no row needs the Limit 0 form the rows
+# above use for a card that was over the ceiling before the clause.
+$cwBookedArms = @(
+    @{ Key = 'never';       Card = 'NEVER_SIGNED_IN';       Label = 'flat leg, hold and data and Teams-device caveat on'; Marker = 'genuinely never signed in';                            Chip = '';                           Savings = 476.04d; Admin = $false; Known = @(); Limit = 7 }
+    @{ Key = 'never-auto';  Card = 'AUTOMATION_ACCOUNT';    Label = '030 non-interactive verdict';                        Marker = 'active unattended use';                               Chip = '';                           Savings = 476.04d; Admin = $false; Known = @('This pattern, steady traffic, a narrow application set, and no registered device, is consistent with unattended automation rather than a user''s device.'); Limit = 7 }
+    @{ Key = 'never-svc';   Card = 'AUTOMATION_ACCOUNT';    Label = '030 service-account pattern';                        Marker = 'Possible automation account';                         Chip = '';                           Savings = 476.04d; Admin = $false; Known = @(); Limit = 7 }
+    @{ Key = 'never-conv';  Card = 'SHARED_MBX_CANDIDATE';  Label = '030 conversion, money sentence last';                Marker = 'May be a candidate for conversion to a shared mailbox'; Chip = 'Potential annual savings: '; Savings = 476.04d; Admin = $false; Known = @(); Limit = 7 }
+    @{ Key = 'never-mdo';   Card = 'SHARED_MBX_CANDIDATE';  Label = '030 conversion, MDO fork';                           Marker = 'Two paths worth considering';                         Chip = '';                           Savings = 455.28d; Admin = $false; Known = @(); Limit = 7 }
+    @{ Key = 'never-blk';   Card = 'SHARED_MBX_CANDIDATE';  Label = '030 conversion, blocked';                            Marker = 'Conversion to an unlicensed shared mailbox is blocked'; Chip = '';                         Savings = 0d;      Admin = $false; Known = @(); Limit = 7 }
+    @{ Key = 'dorm';        Card = 'DORMANT';               Label = '040 base card, hold and data on';                    Marker = 'candidate for removal or reassignment';               Chip = '';                           Savings = 476.04d; Admin = $false; Known = @(); Limit = 7 }
+    @{ Key = 'dorm-auto';   Card = 'AUTOMATION_ACCOUNT';    Label = '040 non-interactive verdict';                        Marker = 'yet M365 workload activity continues';                Chip = '';                           Savings = 476.04d; Admin = $false; Known = @('This pattern, steady traffic, a narrow application set, and no registered device, is consistent with unattended automation rather than a user''s device.'); Limit = 7 }
+    @{ Key = 'dorm-ni';     Card = 'AUTOMATION_ACCOUNT';    Label = '040 recent non-interactive sign-in';                 Marker = 'last non-interactive sign-in:';                       Chip = '';                           Savings = 476.04d; Admin = $false; Known = @('This may indicate a service or automation account, or a device with apps refreshing tokens.'); Limit = 7 }
+    @{ Key = 'dorm-svc';    Card = 'AUTOMATION_ACCOUNT';    Label = '040 service-account pattern';                        Marker = 'service account UPN pattern detected';                Chip = '';                           Savings = 476.04d; Admin = $false; Known = @('service account UPN pattern detected.'); Limit = 7 }
+    @{ Key = 'dorm-admin';  Card = 'DORMANT_ADMIN';         Label = '040 dormant admin';                                  Marker = 'This represents both unused license spend';           Chip = '';                           Savings = 476.04d; Admin = $true;  Known = @(); Limit = 7 }
+    @{ Key = 'dorm-conv';   Card = 'SHARED_MBX_CANDIDATE';  Label = '040 conversion, money sentence last';                Marker = 'May be a candidate for conversion to a shared mailbox'; Chip = 'Potential annual savings: '; Savings = 476.04d; Admin = $false; Known = @(); Limit = 7 }
+    @{ Key = 'dorm-mdo';    Card = 'SHARED_MBX_CANDIDATE';  Label = '040 conversion, MDO fork';                           Marker = 'Two paths worth considering';                         Chip = '';                           Savings = 455.28d; Admin = $false; Known = @(); Limit = 7 }
+    @{ Key = 'dorm-blk';    Card = 'SHARED_MBX_CANDIDATE';  Label = '040 conversion, blocked';                            Marker = 'Conversion to an unlicensed shared mailbox is blocked'; Chip = '';                         Savings = 0d;      Admin = $false; Known = @(); Limit = 7 }
+    @{ Key = 'guest-nodep'; Card = 'GUEST_REVIEW';          Label = '125 removal, no dependency';                         Marker = 'The license may be a candidate for removal.';         Chip = '';                           Savings = 476.04d; Admin = $false; Known = @(); Limit = 7 }
+    @{ Key = 'guest-swap';  Card = 'GUEST_REVIEW';          Label = '125 swap';                                           Marker = 'To maintain policy compliance at lower cost';         Chip = '';                           Savings = 434.04d; Admin = $false; Known = @(); Limit = 7 }
+    @{ Key = 'guest-inc';   Card = 'GUEST_REVIEW';          Label = '125 increment beside a prior claim';                 Marker = 'already put forward by';                              Chip = '';                           Savings = 479.24d; Admin = $false; Known = @(); Limit = 7 }
+    @{ Key = 'guest-cov';   Card = 'GUEST_REVIEW';          Label = '125 covered outright';                               Marker = 'are not supplied by the licenses held on it';         Chip = '';                           Savings = 330.96d; Admin = $false; Known = @(); Limit = 7 }
+)
+foreach ($arm in $cwBookedArms) {
+    $cwBudgetRows.Add(@{ Card = $arm.Card; Name = "booked card beside a priced Dynamics licence: $($arm.Label)"; Case = "bk-$($arm.Key)"; Twin = "bk-$($arm.Key)-ctl"; Extra = 1; Limit = $arm.Limit; Marker = $arm.Marker })
+}
 # 135, 220, 280, 120: a three-state lead-in is the same number of bullets in every state.
 foreach ($state in @('zero', 'norow')) {
     $cwBudgetRows.Add(@{ Card = 'FORWARDING_MAILBOX'; Name = "$state against a positive count"; Case = "fwd-$state"; Twin = 'fwd-positive'; Extra = 0; Limit = 7; Marker = 'forwards all mail' })
@@ -177,10 +210,12 @@ BeforeAll {
 
     # Run ONE scenario file for real and return the row Build-UserRow writes for it.
     function script:New-CwRow {
-        param([string]$Name, [string]$ScenarioFile, [UserContext]$Ctx, [hashtable]$Tenant)
+        param([string]$Name, [string]$ScenarioFile, [UserContext]$Ctx, [hashtable]$Tenant, [object[]]$Stubs = @())
         $defs = @($script:cwScenarios | Where-Object { $_._SourceFile -like "*$ScenarioFile" })
         if ($defs.Count -ne 1) { throw "case $Name : expected one scenario matching *$ScenarioFile, found $($defs.Count)" }
-        $recs = @(Invoke-Scenarios -Scenarios $defs -Context $Ctx -TenantContext $Tenant)
+        # A stub is a PRIOR card, there so the scenario under test sees a claim; it is not part of the row.
+        $stubTags = @($Stubs | ForEach-Object { $_.Tag })
+        $recs = @(Invoke-Scenarios -Scenarios (@($Stubs) + $defs) -Context $Ctx -TenantContext $Tenant | Where-Object { $_.Tag -notin $stubTags })
         if ($recs.Count -eq 0) { throw "case $Name : the scenario produced no assessment" }
         $row = Build-UserRow -Context $Ctx -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData @{}
         $row.'User Principal Name' = "$Name@contoso.com"
@@ -211,8 +246,22 @@ BeforeAll {
     # The cases. Each is one real scenario file on one real seat; New-CwCase adds its row.
     $script:cwRows = [ordered]@{}
     function script:New-CwCase {
-        param([string]$Name, [string]$ScenarioFile, [UserContext]$Ctx, [hashtable]$Tenant)
-        $script:cwRows[$Name] = New-CwRow $Name $ScenarioFile $Ctx $Tenant
+        param([string]$Name, [string]$ScenarioFile, [UserContext]$Ctx, [hashtable]$Tenant, [object[]]$Stubs = @())
+        $script:cwRows[$Name] = New-CwRow $Name $ScenarioFile $Ctx $Tenant -Stubs $Stubs
+    }
+    # A prior card that claims one licence at a booked saving (the FlaggedSkus convention), as an earlier scenario would leave it.
+    function script:New-CwClaim {
+        param([string]$Sku, [decimal]$Savings = 100)
+        @{
+            Tag = 'ZZ_CLAIM'; Category = 'Stub'; Tier = 2; Confidence = 'Medium'; Priority = 1; DependsOn = @()
+            Evaluate = {
+                param($ctx, $pr, $tenant)
+                $r = [Recommendation]::new()
+                $r.Tag = 'ZZ_CLAIM'; $r.Text = 'prior stub'; $r.Savings = $Savings; $r.Tier = 2; $r.Confidence = 'Medium'
+                $r.Metadata.FlaggedSkus = [string[]]@($Sku)
+                return $r
+            }.GetNewClosure()
+        }
     }
     $mixed = @('SPE_E3', $script:cwDyn)
     $only = @($script:cwDyn)
@@ -372,6 +421,68 @@ BeforeAll {
         New-CwCase $variant.K '125-GuestReview.ps1' $c (New-CwTenant)
     }
 
+    # -- the booked cards of 030, 040 and 125 (owner decision 2026-10-12): Microsoft 365 E3 + a PRICED Dynamics 365 licence (bk-<arm>) against the SAME seat
+    #    without it (bk-<arm>-ctl). The longest realistic shape of each card: the hold, OneDrive data and a measured archive on a flat card, OneDrive data on a
+    #    conversion card (which needs the mailbox NOT on hold), and the Teams-device report not collected, so the Teams-client caveat is a sentence too.
+    function script:New-CwTenantNoTeamsDevice {
+        $t = New-CwTenant
+        $t.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData')
+        return $t
+    }
+    function script:New-CwNeverCtx {
+        param([string[]]$Skus, [hashtable]$Set = @{})
+        $c = New-CwCtx $Skus; $c.LastSignIn = ''; $c.DaysSinceSignIn = ''; $c.IsDormant = $false
+        $c.DaysSinceAccountCreated = 400; $c.AccountCreatedDate = '2024-01-01'; $c.HasTeamsEntitlement = $true
+        foreach ($k in $Set.Keys) { $c.$k = $Set[$k] }
+        return $c
+    }
+    function script:New-CwDormantCtx {
+        param([string[]]$Skus, [hashtable]$Set = @{})
+        $c = New-CwCtx $Skus; $c.IsDormant = $true; $c.LastSignIn = '2025-01-01'; $c.DaysSinceSignIn = 200
+        foreach ($k in $Set.Keys) { $c.$k = $Set[$k] }
+        return $c
+    }
+    function script:New-CwGuestCtx {
+        param([string[]]$Skus, [hashtable]$Set = @{})
+        $c = New-CwCtx $Skus; $c.IsGuest = $true; $c.UserType = 'Guest'
+        foreach ($k in $Set.Keys) { $c.$k = $Set[$k] }
+        return $c
+    }
+    $bkHoldData = @{ IsLitigationHold = $true; MailboxSizeMB = 2000; ODStorageMB = 5000; ArchiveSizeMB = 5300 }
+    $bkConv = @{ EmailSend = 0; EmailReceive = 500; EmailTotal = 500; MailboxSizeMB = 2000; ODStorageMB = 5000 }
+    $bkConvBig = @{ EmailSend = 0; EmailReceive = 500; EmailTotal = 500; MailboxSizeMB = 60000; ODStorageMB = 5000 }
+    $bkMdo = @{ MdoCoverageNonBuiltIn = $true; MdoPolicyCoverage = 'Standard Preset' }
+    $bkAuto = @{ NiSignatureVerdict = 'Automation'; NiEvidence = " Non-interactive sign-in log (last 30 days): 120 events, 1 distinct application (Contoso App), 0% from a registered device. This pattern -- steady traffic, a narrow application set, and no registered device -- is consistent with unattended automation rather than a user's device." }
+    foreach ($variant in @(@{ Sfx = '-ctl'; Skus = @('SPE_E3') }, @{ Sfx = ''; Skus = @('SPE_E3', $script:cwDynP) })) {
+        $bkSkus = [string[]]$variant.Skus; $bk = $variant.Sfx
+        # 030-NeverSignedIn
+        New-CwCase "bk-never$bk" '030-NeverSignedIn.ps1' (New-CwNeverCtx $bkSkus $bkHoldData) (New-CwTenantNoTeamsDevice)
+        New-CwCase "bk-never-auto$bk" '030-NeverSignedIn.ps1' (New-CwNeverCtx $bkSkus ($bkHoldData + $bkAuto)) (New-CwTenantNoTeamsDevice)
+        New-CwCase "bk-never-svc$bk" '030-NeverSignedIn.ps1' (New-CwNeverCtx $bkSkus ($bkHoldData + @{ UPN = 'svc_app@contoso.com' })) (New-CwTenantNoTeamsDevice)
+        New-CwCase "bk-never-conv$bk" '030-NeverSignedIn.ps1' (New-CwNeverCtx $bkSkus $bkConv) (New-CwTenantNoTeamsDevice)
+        New-CwCase "bk-never-mdo$bk" '030-NeverSignedIn.ps1' (New-CwNeverCtx $bkSkus ($bkConv + $bkMdo)) (New-CwTenantNoTeamsDevice)
+        New-CwCase "bk-never-blk$bk" '030-NeverSignedIn.ps1' (New-CwNeverCtx $bkSkus $bkConvBig) (New-CwTenantNoTeamsDevice)
+        # 040-Dormant
+        New-CwCase "bk-dorm$bk" '040-Dormant.ps1' (New-CwDormantCtx $bkSkus $bkHoldData) (New-CwTenant)
+        New-CwCase "bk-dorm-auto$bk" '040-Dormant.ps1' (New-CwDormantCtx $bkSkus ($bkHoldData + $bkAuto + @{ ODTotal = 5; HasAnyActivity = $true })) (New-CwTenant)
+        New-CwCase "bk-dorm-ni$bk" '040-Dormant.ps1' (New-CwDormantCtx $bkSkus ($bkHoldData + @{ HasRecentNonInteractive = $true; DaysSinceNonInteractive = 3; LastNonInteractiveSignIn = '2026-10-09' })) (New-CwTenant)
+        New-CwCase "bk-dorm-svc$bk" '040-Dormant.ps1' (New-CwDormantCtx $bkSkus ($bkHoldData + @{ UPN = 'svc_app@contoso.com' })) (New-CwTenant)
+        New-CwCase "bk-dorm-admin$bk" '040-Dormant.ps1' (New-CwDormantCtx $bkSkus ($bkHoldData + @{ IsAdmin = $true; AdminRoles = 'Global Administrator'; AdminRolesDisplay = 'Global Administrator' })) (New-CwTenant)
+        New-CwCase "bk-dorm-conv$bk" '040-Dormant.ps1' (New-CwDormantCtx $bkSkus $bkConv) (New-CwTenant)
+        New-CwCase "bk-dorm-mdo$bk" '040-Dormant.ps1' (New-CwDormantCtx $bkSkus ($bkConv + $bkMdo)) (New-CwTenant)
+        New-CwCase "bk-dorm-blk$bk" '040-Dormant.ps1' (New-CwDormantCtx $bkSkus $bkConvBig) (New-CwTenant)
+    }
+    # 125-GuestReview: the stack of the card (the covered-outright card is a Microsoft 365 E3-less seat: Office 365 E3 supplies no Entra ID P1, so a
+    # Conditional Access policy is a dependency nothing on the seat answers; the increment card needs a prior claim on Power BI Pro).
+    foreach ($variant in @(@{ Sfx = '-ctl'; Dyn = @() }, @{ Sfx = ''; Dyn = @($script:cwDynP) })) {
+        $bk = $variant.Sfx; $bkDyn = [string[]]$variant.Dyn
+        $guestData = @{ MailboxSizeMB = 2000; ODStorageMB = 5000 }
+        New-CwCase "bk-guest-nodep$bk" '125-GuestReview.ps1' (New-CwGuestCtx ([string[]](@('SPE_E3') + $bkDyn)) @{ ODStorageMB = 5000; MailboxType = ''; MailboxLocation = 'None'; HasExchangeEntitlement = $false; MailboxSizeMB = $null }) (New-CwTenant)
+        New-CwCase "bk-guest-swap$bk" '125-GuestReview.ps1' (New-CwGuestCtx ([string[]](@('SPE_E3') + $bkDyn)) $guestData) (New-CwTenant)
+        New-CwCase "bk-guest-inc$bk" '125-GuestReview.ps1' (New-CwGuestCtx ([string[]](@('SPE_E3', 'POWER_BI_PRO') + $bkDyn)) $guestData) (New-CwTenant) -Stubs @(New-CwClaim -Sku 'POWER_BI_PRO')
+        New-CwCase "bk-guest-cov$bk" '125-GuestReview.ps1' (New-CwGuestCtx ([string[]](@('ENTERPRISEPACK') + $bkDyn)) @{ CaPolicies = 'Require MFA'; MatchedScopedCaPolicy = $true; MailboxType = ''; MailboxLocation = 'None'; HasExchangeEntitlement = $false; MailboxSizeMB = $null; ODStorageMB = 5000 }) (New-CwTenant)
+    }
+
     # Synthetic texts that prove the checks below can FAIL (the vacuous-guard class), carried through the
     # same node run as rows of their own. syn-hold-standalone is the real plain Business Premium hold card with
     # its disclosure moved out of the money sentence into a sentence of its own: the shape cubic found at eight bullets.
@@ -440,13 +551,13 @@ BeforeAll {
     # sentences): 010's qualifying hold arm says "That is achieved by deleting the user account ...", and its
     # switched-off Exchange plan arm says "That plan provides Litigation Hold, ...".
     function script:Assert-CwWholeBullets {
-        param([string]$Name, [string[]]$KnownPronounLed = @())
+        param([string]$Name, [string[]]$KnownPronounLed = @(), [string[]]$KnownIrregular = @())
         $bullets = Get-CwBullets $script:cwCards[$Name]
         $bullets.Count | Should -BeGreaterThan 1 -Because "$Name : the card renders as a bullet list"
         foreach ($b in $bullets) {
-            $b | Should -MatchExactly '^[A-Z0-9]' -Because "$Name : a bullet opens on a capital: $b"
+            if ($KnownIrregular -notcontains $b) { $b | Should -MatchExactly '^[A-Z0-9]' -Because "$Name : a bullet opens on a capital: $b" }
             $b | Should -Match '[.!?]$' -Because "$Name : a bullet is a whole sentence: $b"
-            if ($KnownPronounLed -notcontains $b) {
+            if (($KnownPronounLed -notcontains $b) -and ($KnownIrregular -notcontains $b)) {
                 $b | Should -Not -Match '^(It|Its|They|Their|This|That|These|Those)\b' -Because "$Name : a pronoun subject must not become its own bullet: $b"
             }
             @($b -split '\s+' | Where-Object { $_ }).Count | Should -BeLessOrEqual 40 -Because "$Name : rendered bullet over 40 words: $b"
@@ -637,6 +748,42 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             $clause = (Get-UnassessedLicenceClause -Ctx (New-CwCtx @('SPE_E3', 'DYN365_ENTERPRISE_SALES'))).Trim()
             $clause | Should -BeLike '*counts in spend*' -Because 'non-vacuity'
             @(Get-CwBullets $script:cwCards[$Case] | Where-Object { $_ -match 'counts in spend' }).Count | Should -Be 1 -Because "$Case : the clause is one bullet"
+        }
+    }
+
+    Context 'the booked cards of 030, 040 and 125 beside a priced Dynamics 365 licence (owner decision 2026-10-12) -- the clause through the real chain' {
+        It '<Case>: the clause is one whole bullet of its own, exactly once; the euro badge is the card''s own figure and never the licence''s' -Skip:(-not $script:cwHasNode) -ForEach @(
+            foreach ($arm in $cwBookedArms) { @{ Case = "bk-$($arm.Key)"; Twin = "bk-$($arm.Key)-ctl"; Chip = $arm.Chip; Savings = $arm.Savings; Admin = $arm.Admin; Known = $arm.Known; Marker = $arm.Marker } }
+        ) {
+            $e3Annual = [math]::Round([decimal](Get-SkuMonthlyPrice 'SPE_E3') * 12, 2)
+            # The bullets these cards have always had that the whole-bullet rules flag: the evidence's "This pattern ..." and 040's "This may indicate ..."
+            # (a sentence that opens on "This"), 040's pattern card opening on a lower-case "service account UPN pattern detected.", and the dormant admin
+            # card's "This represents both unused license spend (...)". None is the clause; the clause is checked below as a bullet of its own.
+            $known = @($Known)
+            if ($Admin) { $known += "This represents both unused license spend ($($script:cwEur)$($e3Annual.ToString('N2'))/yr) and an opportunity to tighten access controls." }
+            Assert-CwWholeBullets $Case -KnownIrregular $known
+            $clause = (Get-UnassessedLicenceClause -Ctx (New-CwCtx @('SPE_E3', 'DYN365_ENTERPRISE_SALES'))).Trim()
+            $clause | Should -BeLike '*that this audit counts in spend and does not assess, so it is not in this figure.' -Because 'non-vacuity: the expected clause is the real one'
+            $script:cwTexts[$Case] | Should -BeLike "*$Marker*" -Because "$Case reached the card it is named for"
+            $bullets = @(Get-CwBullets $script:cwCards[$Case])
+            @($bullets | Where-Object { $_ -ceq $clause }).Count | Should -Be 1 -Because "$Case : the clause is exactly one whole bullet"
+            @($bullets | Where-Object { $_ -match 'counts in spend' }).Count | Should -Be 1 -Because "$Case : and no other bullet carries a piece of it"
+            @(Get-CwBullets $script:cwCards[$Twin] | Where-Object { $_ -match 'counts in spend' }).Count | Should -Be 0 -Because "$Twin : CONTROL, the seat without the licence has nothing to say"
+            # The euro badge: the same chip as the twin's -- the card's own figure -- and never the licence's yearly price.
+            $chips = @(Get-CwChips $script:cwCards[$Case])
+            $twinChips = @(Get-CwChips $script:cwCards[$Twin])
+            $chips | Should -Be $twinChips -Because "$Case : the clause leaves the badge where it was"
+            if ($Chip) {
+                $twinChips.Count | Should -Be 1 -Because "$Twin : non-vacuity, the money sentence chips"
+                $twinChips[0] | Should -BeLike "$Chip*"
+                $twinChips[0] | Should -BeLike "*$($script:cwEur)$($Savings.ToString('N2'))*" -Because 'the badge is the card''s own figure'
+            } else {
+                $twinChips.Count | Should -Be 0 -Because "$Twin : this card has no money sentence, so no badge"
+            }
+            foreach ($chip in $chips) { $chip | Should -Not -BeLike "*$(([decimal]1092).ToString('N2'))*" -Because "$Case : the licence's 1,092.00 is never the card's figure" }
+            # The row books the card's figure, the same with and without the licence.
+            [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be $Savings -Because "$Case : the row books the card's own figure"
+            [decimal]$script:cwRows[$Twin].'Estimated Annual Savings (EUR)' | Should -Be $Savings
         }
     }
 

@@ -1632,6 +1632,27 @@ Describe 'M365-Heatmap.ps1 -- spend counted, not assessed (owner decision 2026-1
         (Get-SpendKpi -Html $old -Label 'Total Annual Spend').Value | Should -Be "&euro;$(Format-N0 (500 + 1372.08))/yr"
     }
 
+    It 'without an executive summary the KPI tooltip names the Dynamics term the fallback summed and the per-user figure leaves it out; an older CSV keeps the two-term sentence (2026-10-12)' {
+        $withColumn = @(
+            ($script:hsRows[0] | Select-Object *, @{ Name = 'Unassessed Licence Cost (EUR)'; Expression = { '0' } })
+            ($script:hsRows[1] | Select-Object *, @{ Name = 'Unassessed Licence Cost (EUR)'; Expression = { '1092.00' } })
+        )
+        $html = Invoke-Heatmap -Rows $withColumn -Folder (Join-Path $TestDrive 'spend-fallback-tip')
+        $kpi = Get-SpendKpi -Html $html -Label 'Total Annual Spend'
+        $kpi.Value | Should -Be "&euro;$(Format-N0 (500 + 1372.08 + 1092.00))/yr" -Because 'non-vacuity: the fallback sums the column into the headline'
+        # The assessable cost alone is "per-user assigned"; the Dynamics column is its own term; the tenant-level term has no source here.
+        $kpi.Title | Should -BeLike "Per-user assigned: &euro;$(Format-N0 (500 + 1372.08)) + Dynamics 365 licences (counted, not assessed): &euro;$(Format-N0 1092) + Unassigned pool: &euro;0&#10;*"
+        $kpi.Title | Should -Not -BeLike '*Tenant-level subscriptions*'
+        # CONTROL: the same rows from an older CSV (no column) have no Dynamics term to name.
+        $old = Invoke-Heatmap -Rows $script:hsRows -Folder (Join-Path $TestDrive 'spend-fallback-tip-old')
+        $oldKpi = Get-SpendKpi -Html $old -Label 'Total Annual Spend'
+        $oldKpi.Title | Should -BeLike "Per-user assigned: &euro;$(Format-N0 (500 + 1372.08)) + Unassigned pool: &euro;0&#10;*"
+        $oldKpi.Title | Should -Not -BeLike '*Dynamics 365 licences*'
+        # CONTROL: with an executive summary the Spend row stays the source (the fallback does not run, the tooltip is the one the rows give).
+        $withSummary = Invoke-Heatmap -Rows $withColumn -Folder (Join-Path $TestDrive 'spend-fallback-tip-summary') -SummaryRows (@($script:hsOverview, $script:hsPool) + $script:hsSpend[3])
+        (Get-SpendKpi -Html $withSummary -Label 'Total Annual Spend').Title | Should -BeLike "*Dynamics 365 licences (counted, not assessed): &euro;$(Format-N0 2184)*"
+    }
+
     It 'the licence inventory carries a tenant-level subscription''s cost and a priced Dynamics licence''s price, which the render''s own rules (price > 0, annual > 0) read' {
         $tenant = New-SkuInventoryRow -Sku 'SHAREPOINTSTORAGE' -Name 'Office 365 Extra File Storage' -Total 1000 -Consumed 0 -Price '0,18' -Annual '2160,00'
         $tenant.AppliesTo = 'Company'
