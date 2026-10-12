@@ -88,9 +88,12 @@ $cwBudgetRows.Add(@{ Card = 'GUEST_REVIEW'; Name = 'unassessed licence alone on 
 # (Microsoft 365 E3 alone, then Microsoft 365 E3 + Dynamics 365 Sales Enterprise), on the longest realistic shape of the card (the hold, data and
 # Teams-client notes a flat card can carry; OneDrive data on a conversion card). Chip = the label the twin's euro badge carries ('' = the card has
 # no money sentence of its own, so it has no badge); Savings = the figure the row books, the same with and without the licence.
-# Limit: every one of the 18 cards stays inside the 7-bullet ceiling WITH the clause (measured: the longest, 030's MDO fork and 125's increment
+# Limit: every one of the 20 cards stays inside the 7-bullet ceiling WITH the clause (measured: the longest, 030's MDO fork and 125's increment
 # and covered-outright cards, sit exactly AT 7 with the clause and 6 without), so no budget is raised and no row needs the Limit 0 form the rows
-# above use for a card that was over the ceiling before the clause.
+# above use for a card that was over the ceiling before the clause. The last two are 125's Savings-0 cards that speak of EVERY license on the
+# account (adversarial re-read, 2026-10-12): they book nothing, so Savings is 0 and neither the card nor its twin has a euro badge. The
+# already-claimed card has always opened a bullet on "This account's licenses ..." (a pronoun subject, in Known with the other irregular
+# bullets the card has always had); the clause is not that bullet.
 $cwBookedArms = @(
     @{ Key = 'never';       Card = 'NEVER_SIGNED_IN';       Label = 'flat leg, hold and data and Teams-device caveat on'; Marker = 'genuinely never signed in';                            Chip = '';                           Savings = 476.04d; Admin = $false; Known = @(); Limit = 7 }
     @{ Key = 'never-auto';  Card = 'AUTOMATION_ACCOUNT';    Label = '030 non-interactive verdict';                        Marker = 'active unattended use';                               Chip = '';                           Savings = 476.04d; Admin = $false; Known = @('This pattern, steady traffic, a narrow application set, and no registered device, is consistent with unattended automation rather than a user''s device.'); Limit = 7 }
@@ -110,6 +113,8 @@ $cwBookedArms = @(
     @{ Key = 'guest-swap';  Card = 'GUEST_REVIEW';          Label = '125 swap';                                           Marker = 'To maintain policy compliance at lower cost';         Chip = '';                           Savings = 434.04d; Admin = $false; Known = @(); Limit = 7 }
     @{ Key = 'guest-inc';   Card = 'GUEST_REVIEW';          Label = '125 increment beside a prior claim';                 Marker = 'already put forward by';                              Chip = '';                           Savings = 479.24d; Admin = $false; Known = @(); Limit = 7 }
     @{ Key = 'guest-cov';   Card = 'GUEST_REVIEW';          Label = '125 covered outright';                               Marker = 'are not supplied by the licenses held on it';         Chip = '';                           Savings = 330.96d; Admin = $false; Known = @(); Limit = 7 }
+    @{ Key = 'guest-incz';  Card = 'GUEST_REVIEW';          Label = '125 increment that comes to nothing, Savings 0';     Marker = 'so nothing further is booked here';                   Chip = '';                           Savings = 0d;      Admin = $false; Known = @(); Limit = 7 }
+    @{ Key = 'guest-claimed'; Card = 'GUEST_REVIEW';        Label = '125 removal already claimed, Savings 0';             Marker = 'that proposes removing them';                         Chip = '';                           Savings = 0d;      Admin = $false; Known = @('This account''s licenses are already covered by a separate assessment that proposes removing them, so no additional savings are counted here, review that assessment alongside this one before deciding.'); Limit = 7 }
 )
 foreach ($arm in $cwBookedArms) {
     $cwBudgetRows.Add(@{ Card = $arm.Card; Name = "booked card beside a priced Dynamics licence: $($arm.Label)"; Case = "bk-$($arm.Key)"; Twin = "bk-$($arm.Key)-ctl"; Extra = 1; Limit = $arm.Limit; Marker = $arm.Marker })
@@ -249,15 +254,16 @@ BeforeAll {
         param([string]$Name, [string]$ScenarioFile, [UserContext]$Ctx, [hashtable]$Tenant, [object[]]$Stubs = @())
         $script:cwRows[$Name] = New-CwRow $Name $ScenarioFile $Ctx $Tenant -Stubs $Stubs
     }
-    # A prior card that claims one licence at a booked saving (the FlaggedSkus convention), as an earlier scenario would leave it.
+    # A prior card that claims one licence at a booked saving (the FlaggedSkus convention), as an earlier scenario would leave it. Tier 1 = a
+    # whole-stack removal at full cost, which is what 125's already-claimed card reads (any prior with Tier 1 and Savings above 0).
     function script:New-CwClaim {
-        param([string]$Sku, [decimal]$Savings = 100)
+        param([string]$Sku, [decimal]$Savings = 100, [int]$Tier = 2)
         @{
-            Tag = 'ZZ_CLAIM'; Category = 'Stub'; Tier = 2; Confidence = 'Medium'; Priority = 1; DependsOn = @()
+            Tag = 'ZZ_CLAIM'; Category = 'Stub'; Tier = $Tier; Confidence = 'Medium'; Priority = 1; DependsOn = @()
             Evaluate = {
                 param($ctx, $pr, $tenant)
                 $r = [Recommendation]::new()
-                $r.Tag = 'ZZ_CLAIM'; $r.Text = 'prior stub'; $r.Savings = $Savings; $r.Tier = 2; $r.Confidence = 'Medium'
+                $r.Tag = 'ZZ_CLAIM'; $r.Text = 'prior stub'; $r.Savings = $Savings; $r.Tier = $Tier; $r.Confidence = 'Medium'
                 $r.Metadata.FlaggedSkus = [string[]]@($Sku)
                 return $r
             }.GetNewClosure()
@@ -481,6 +487,10 @@ BeforeAll {
         New-CwCase "bk-guest-swap$bk" '125-GuestReview.ps1' (New-CwGuestCtx ([string[]](@('SPE_E3') + $bkDyn)) $guestData) (New-CwTenant)
         New-CwCase "bk-guest-inc$bk" '125-GuestReview.ps1' (New-CwGuestCtx ([string[]](@('SPE_E3', 'POWER_BI_PRO') + $bkDyn)) $guestData) (New-CwTenant) -Stubs @(New-CwClaim -Sku 'POWER_BI_PRO')
         New-CwCase "bk-guest-cov$bk" '125-GuestReview.ps1' (New-CwGuestCtx ([string[]](@('ENTERPRISEPACK') + $bkDyn)) @{ CaPolicies = 'Require MFA'; MatchedScopedCaPolicy = $true; MailboxType = ''; MailboxLocation = 'None'; HasExchangeEntitlement = $false; MailboxSizeMB = $null; ODStorageMB = 5000 }) (New-CwTenant)
+        # The Savings-0 cards that speak of every license: Office 365 E1 with a 60 GB mailbox beside a separate assessment of 33.84 a year (the whole
+        # route frees 21.60, so the increment comes to nothing), and a guest with no dependency beside a Tier-1 removal of the whole stack.
+        New-CwCase "bk-guest-incz$bk" '125-GuestReview.ps1' (New-CwGuestCtx ([string[]](@('STANDARDPACK') + $bkDyn)) @{ MailboxSizeMB = 60000; ODStorageMB = 5000 }) (New-CwTenant) -Stubs @(New-CwClaim -Sku 'STANDARDPACK' -Savings 33.84)
+        New-CwCase "bk-guest-claimed$bk" '125-GuestReview.ps1' (New-CwGuestCtx ([string[]](@('SPE_E3') + $bkDyn)) @{ ODStorageMB = 5000; MailboxType = ''; MailboxLocation = 'None'; HasExchangeEntitlement = $false; MailboxSizeMB = $null }) (New-CwTenant) -Stubs @(New-CwClaim -Sku 'SPE_E3' -Savings 476.04 -Tier 1)
     }
 
     # Synthetic texts that prove the checks below can FAIL (the vacuous-guard class), carried through the

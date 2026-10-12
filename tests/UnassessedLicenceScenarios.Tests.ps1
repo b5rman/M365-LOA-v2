@@ -73,7 +73,8 @@ BeforeAll {
                 $ctx.$k = $bag[$k]
             }
         }
-        foreach ($k in $Override.Keys) { $ctx.$k = $Override[$k] }
+        # '_Tenant' is not a context field: it carries per-seat tenant data (the sweep worker's convention), applied to the tenant below.
+        foreach ($k in $Override.Keys) { if ($k -ne '_Tenant') { $ctx.$k = $Override[$k] } }
         $ctx.SkuList = [string[]]$Skus
         $monthly = [decimal]0
         $unassessed = [decimal]0
@@ -99,6 +100,7 @@ BeforeAll {
             $tenant.AvailableData = @($tenant.AvailableData) + 'PstnData'
             foreach ($k in $script:ulGrid.TenantWithPstn.Keys) { $tenant[$k] = Copy-UlValue -Value $script:ulGrid.TenantWithPstn[$k] }
         }
+        if ($Override.ContainsKey('_Tenant')) { foreach ($k in $Override['_Tenant'].Keys) { $tenant[$k] = $Override['_Tenant'][$k] } }
         return @{ Ctx = $ctx; Tenant = $tenant }
     }
 
@@ -130,15 +132,16 @@ BeforeAll {
         return , $recs
     }
 
-    # A prior scenario that claims SKUs at a booked saving (the FlaggedSkus convention).
+    # A prior scenario that claims SKUs at a booked saving (the FlaggedSkus convention). Tier 1 = a whole-stack removal at full cost (030, 040,
+    # 091), which is what 125's already-claimed arm reads (any prior with Tier 1 and Savings above 0); Tier 2 = a swap or downgrade.
     function script:New-UlClaim {
-        param([string]$Tag, [string[]]$Sku, [decimal]$Savings = 100)
+        param([string]$Tag, [string[]]$Sku, [decimal]$Savings = 100, [int]$Tier = 2)
         @{
-            Tag = $Tag; Category = 'Stub'; Tier = 2; Confidence = 'Medium'; Priority = 1; DependsOn = @()
+            Tag = $Tag; Category = 'Stub'; Tier = $Tier; Confidence = 'Medium'; Priority = 1; DependsOn = @()
             Evaluate = {
                 param($ctx, $pr, $tenant)
                 $r = [Recommendation]::new()
-                $r.Tag = $Tag; $r.Text = 'prior stub'; $r.Savings = $Savings; $r.Tier = 2; $r.Confidence = 'Medium'
+                $r.Tag = $Tag; $r.Text = 'prior stub'; $r.Savings = $Savings; $r.Tier = $Tier; $r.Confidence = 'Medium'
                 $r.Metadata.FlaggedSkus = [string[]]@($Sku)
                 return $r
             }.GetNewClosure()
@@ -773,18 +776,27 @@ Describe '030-NeverSignedIn and 040-Dormant -- a zero cost is not "no financial 
 # callouts. Two readings differ BY DESIGN and are pinned as such: the MDO fork's two inline figures (Path A, Path B) are one unit, so the
 # clause follows Path B; 040's DORMANT_ADMIN card quotes its figure inside "This represents both unused license spend (...)", so the clause
 # follows that sentence -- ahead of it, "This" would point at the Dynamics licence.
-# The Savings-0 review cards that quote no figure book nothing and stay as they were.
+# The Savings-0 review cards that quote no figure book nothing and stay as they were. The Savings-0 cards of 125 that speak of EVERY license
+# on the account are the exception (adversarial re-read, 2026-10-12): the increment that comes to nothing ("Removing every license on this
+# account outright ... would free X/yr in total ...") and the removal already claimed on a guest with no dependency ("This account's licenses
+# are already covered by a separate assessment ..."). A Dynamics 365 license the account also holds is in none of those figures, so the
+# sentence follows the sentence that makes the claim (ahead of the mailbox sentence and the unmeasured-axes note); the same chain carries it
+# on its other branches (the replacement that costs more than the license itself, the licenses already covered by separate assessments).
 # ---------------------------------------------------------------------------------------------------------------------------------------
 Describe '030-NeverSignedIn, 040-Dormant and 125-GuestReview -- every card that books says a Dynamics 365 licence is held and not in its figure, exactly once (owner decision 2026-10-12)' {
     # One arm = one seat that reaches one card: the scenario, the card's tag, the grid shape and overrides that reach it, the stack without the
     # Dynamics licence (Base + Extra), the tier the card has, and where the clause stands: Prev is the text directly before it, Next the text
     # directly after it ('<END>' = it ends the text). Lead = the 125 form (no leading space, a trailing one: every piece of 125's cards ends with
     # the space that separates it from the next). Money = the card's money sentence is the last sentence of the text. {E3} stands for the yearly
-    # Microsoft 365 E3 figure in the culture of the run.
+    # Microsoft 365 E3 figure in the culture of the run. Claim = the SKU a prior card claims (125's increment and already-claimed cards exist only
+    # beside one), ClaimTag / ClaimSavings / ClaimTier = that prior card (Tier 1 = a whole-stack removal). Zero = the card books nothing (Savings 0,
+    # Review): asserted on BOTH twins, so the arm is known to be the Savings-0 card it is named for.
     $ulArm = {
         param([string]$Name, [string]$Def, [string]$Tag, [string]$Shape, [int]$Tier, [string]$Prev, [string]$Next,
-              [hashtable]$Override = @{}, [string[]]$Base = @('SPE_E3'), [string[]]$Extra = @(), [string]$Claim = '', [bool]$Lead = $false, [bool]$Money = $false)
-        @{ Name = $Name; Def = $Def; Tag = $Tag; Shape = $Shape; Tier = $Tier; Prev = $Prev; Next = $Next; Override = $Override; Base = $Base; Extra = $Extra; Claim = $Claim; Lead = $Lead; Money = $Money }
+              [hashtable]$Override = @{}, [string[]]$Base = @('SPE_E3'), [string[]]$Extra = @(), [string]$Claim = '', [bool]$Lead = $false, [bool]$Money = $false,
+              [string]$ClaimTag = 'ZZ_CLAIM', [decimal]$ClaimSavings = 100, [int]$ClaimTier = 2, [bool]$Zero = $false)
+        @{ Name = $Name; Def = $Def; Tag = $Tag; Shape = $Shape; Tier = $Tier; Prev = $Prev; Next = $Next; Override = $Override; Base = $Base; Extra = $Extra; Claim = $Claim; Lead = $Lead; Money = $Money
+           ClaimTag = $ClaimTag; ClaimSavings = $ClaimSavings; ClaimTier = $ClaimTier; Zero = $Zero }
     }
     $ulRecv = @{ EmailReceive = 500; EmailTotal = 500; EmailSend = 0; MailboxSizeMB = 2000 }
     $ulMdo = @{ MdoCoverageNonBuiltIn = $true; MdoPolicyCoverage = 'Standard Preset' }
@@ -816,6 +828,21 @@ Describe '030-NeverSignedIn, 040-Dormant and 125-GuestReview -- every card that 
         (& $ulArm -Name '125 swap (Tier 2, a netted figure)' -Def 'GUEST_REVIEW' -Tag 'GUEST_REVIEW' -Shape 'gMbx' -Tier 2 -Lead $true -Prev 'is appropriate. ' -Next 'Potential savings:')
         (& $ulArm -Name '125 increment beside a prior claim (Tier 2)' -Def 'GUEST_REVIEW' -Tag 'GUEST_REVIEW' -Shape 'gMbx' -Tier 2 -Extra @('POWER_BI_PRO') -Claim 'POWER_BI_PRO' -Lead $true -Prev '/yr. ' -Next 'Potential savings:')
         (& $ulArm -Name '125 covered outright (Tier 1)' -Def 'GUEST_REVIEW' -Tag 'GUEST_REVIEW' -Shape 'gNoMbx' -Tier 1 -Override @{ CaPolicies = 'Require MFA'; MatchedScopedCaPolicy = $true } -Base @('ENTERPRISEPACK') -Lead $true -Prev 'costed by the licensing-compliance assessment of this account. ' -Next 'Potential savings:')
+        # -- 125-GuestReview, the Savings-0 cards that speak of EVERY license on the account (adversarial re-read, 2026-10-12): they book nothing
+        #    (Tier 2, Savings 0, Review) and carry the clause directly after the sentence that makes the whole-stack claim. The increment that comes
+        #    to nothing is Office 365 E1 with a 60 GB mailbox beside a separate assessment of 33.84 a year (the whole route frees 21.60), once more
+        #    with a Conditional Access axis nobody measured (its note follows the clause); the licenses already covered by separate assessments are a
+        #    guest beside a Tier-1 never-signed-in removal of the whole stack, with a mailbox (a replacement stack is named) and with a Conditional
+        #    Access policy only (none is); the replacement that costs more than the license is a Kiosk-licensed guest whose mailbox replacement is
+        #    Kiosk again; the claimed removal is a guest with no dependency beside that same Tier-1 removal. The chain's last two branches (the
+        #    defensive copy of the inversion, which the scenario documents as non-discriminating, and the generic hint) have no fixture here and
+        #    carry the clause through the same expression. --
+        (& $ulArm -Name '125 increment that comes to nothing (Tier 2, Savings 0: "every license ... in total")' -Def 'GUEST_REVIEW' -Tag 'GUEST_REVIEW' -Shape 'gMbx' -Tier 2 -Override @{ MailboxSizeMB = 60000 } -Base @('STANDARDPACK') -Claim 'STANDARDPACK' -ClaimTag 'TEAMS_UNBUNDLING' -ClaimSavings 33.84 -Zero $true -Prev 'so nothing further is booked here.' -Next '<END>')
+        (& $ulArm -Name '125 increment that comes to nothing, Conditional Access coverage not measured (Tier 2, Savings 0: the clause stands before the note)' -Def 'GUEST_REVIEW' -Tag 'GUEST_REVIEW' -Shape 'gMbx' -Tier 2 -Override @{ MailboxSizeMB = 60000; _Tenant = @{ CaDataLoaded = $false } } -Base @('STANDARDPACK') -Claim 'STANDARDPACK' -ClaimTag 'TEAMS_UNBUNDLING' -ClaimSavings 33.84 -Zero $true -Prev 'so nothing further is booked here.' -Next ' Note: Conditional Access coverage was not measured on this run')
+        (& $ulArm -Name '125 licenses already covered by separate assessments, replacement stack named (Tier 2, Savings 0)' -Def 'GUEST_REVIEW' -Tag 'GUEST_REVIEW' -Shape 'gMbx' -Tier 2 -Base @('SPE_E3') -Claim 'SPE_E3' -ClaimTag 'NEVER_SIGNED_IN' -ClaimSavings 476.04 -ClaimTier 1 -Zero $true -Prev 'review those alongside this one before deciding.' -Next '<END>')
+        (& $ulArm -Name '125 licenses already covered by separate assessments, no replacement stack (Tier 2, Savings 0, the unmeasured mailbox note follows)' -Def 'GUEST_REVIEW' -Tag 'GUEST_REVIEW' -Shape 'gNoMbxCa' -Tier 2 -Base @('SPE_E3') -Claim 'SPE_E3' -ClaimTag 'NEVER_SIGNED_IN' -ClaimSavings 476.04 -ClaimTier 1 -Zero $true -Prev 'review those alongside this one before deciding.' -Next ' Note: mailbox coverage was not measured on this run')
+        (& $ulArm -Name '125 replacement that costs more than the license itself (Tier 2, Savings 0: "the license itself")' -Def 'GUEST_REVIEW' -Tag 'GUEST_REVIEW' -Shape 'gMbx' -Tier 2 -Base @('EXCHANGEDESKLESS') -Zero $true -Prev 'so no saving is put forward.' -Next '<END>')
+        (& $ulArm -Name '125 removal already claimed on a guest with no dependency (Tier 2, Savings 0: "already covered")' -Def 'GUEST_REVIEW' -Tag 'GUEST_REVIEW' -Shape 'gNoMbx' -Tier 2 -Base @('SPE_E3') -Claim 'SPE_E3' -ClaimTag 'NEVER_SIGNED_IN' -ClaimSavings 476.04 -ClaimTier 1 -Zero $true -Prev 'before deciding.' -Next ' Note: mailbox coverage was not measured on this run')
         # -- the hold suffix: a CONFIRMED litigation hold appends a CAUTION callout to the removal cards, and the clause stands BEFORE it (owner
         #    decision 2026-10-12: ahead of any IMPORTANT / data-backup / hold suffix). The seven cards that carry the suffix right behind the clause. --
         (& $ulArm -Name '030 flat NEVER_SIGNED_IN on a confirmed hold (Tier 1, the clause stands before the CAUTION)' -Def 'NEVER_SIGNED_IN' -Tag 'NEVER_SIGNED_IN' -Shape 'nonGuestNeverHold' -Tier 1 -Prev 'so treat this as ambiguous.' -Next $ulHold)
@@ -837,9 +864,10 @@ Describe '030-NeverSignedIn, 040-Dormant and 125-GuestReview -- every card that 
     BeforeAll {
         # The card an arm reaches on a seat. A claim stub puts a prior booked claim on the seat (125's increment exists only beside one).
         function script:Get-UlArmCard {
-            param([string]$Def, [string]$Tag, [string]$Shape, [hashtable]$Override, [string[]]$Skus, [string]$Claim = '')
+            param([string]$Def, [string]$Tag, [string]$Shape, [hashtable]$Override, [string[]]$Skus, [string]$Claim = '',
+                  [string]$ClaimTag = 'ZZ_CLAIM', [decimal]$ClaimSavings = 100, [int]$ClaimTier = 2)
             if ($Claim) {
-                $recs = Get-UlChain -Defs @($Def) -Shape $Shape -Skus $Skus -Override $Override -Stubs @(New-UlClaim -Tag 'ZZ_CLAIM' -Sku $Claim -Savings 100)
+                $recs = Get-UlChain -Defs @($Def) -Shape $Shape -Skus $Skus -Override $Override -Stubs @(New-UlClaim -Tag $ClaimTag -Sku $Claim -Savings $ClaimSavings -Tier $ClaimTier)
                 return (Get-UlCard -Recs $recs -Tag $Tag -Def $Def -Shape $Shape -Skus $Skus)
             }
             return (Get-UlCard -Def $Def -Tag $Tag -Shape $Shape -Skus $Skus -Override $Override)
@@ -858,13 +886,19 @@ Describe '030-NeverSignedIn, 040-Dormant and 125-GuestReview -- every card that 
     It '<Name>: the clause is on the card exactly once, in its place, and nothing else about the card moves' -ForEach $ulBookedArms {
         $ctlSkus = @($Base) + @($Extra)
         $dynSkus = $ctlSkus + $script:ulDyn
-        $ctl = Get-UlArmCard -Def $Def -Tag $Tag -Shape $Shape -Override $Override -Skus $ctlSkus -Claim $Claim
-        $dyn = Get-UlArmCard -Def $Def -Tag $Tag -Shape $Shape -Override $Override -Skus $dynSkus -Claim $Claim
+        $ctl = Get-UlArmCard -Def $Def -Tag $Tag -Shape $Shape -Override $Override -Skus $ctlSkus -Claim $Claim -ClaimTag $ClaimTag -ClaimSavings $ClaimSavings -ClaimTier $ClaimTier
+        $dyn = Get-UlArmCard -Def $Def -Tag $Tag -Shape $Shape -Override $Override -Skus $dynSkus -Claim $Claim -ClaimTag $ClaimTag -ClaimSavings $ClaimSavings -ClaimTier $ClaimTier
         $clause = Get-UlClause -Skus $dynSkus
         $clause | Should -BeLike ' The account also holds 1 Dynamics 365 license (*) that this audit counts in spend and does not assess, so it is not in this figure.' -Because 'non-vacuity: the helper speaks for this seat'
         # the seat reached the card it is named for, on the tier it is named for
         $ctl.Tier | Should -Be $Tier -Because "non-vacuity: $Name reached its card"
         $dyn.Tier | Should -Be $Tier
+        if ($Zero) {
+            foreach ($card in @($ctl, $dyn)) {
+                $card.Savings | Should -Be 0 -Because "$Name : the card books nothing (Tier 2 with Savings 0, never Tier 1)"
+                $card.Confidence | Should -Be 'Review'
+            }
+        }
         # exactly once, and not at all on the seat without the licence
         ([regex]::Matches($dyn.Text, $script:ulNeedle)).Count | Should -Be 1 -Because 'the clause is on the card once, never twice and never missing'
         ([regex]::Matches($ctl.Text, $script:ulNeedle)).Count | Should -Be 0 -Because 'CONTROL: the seat without the licence has nothing to say'

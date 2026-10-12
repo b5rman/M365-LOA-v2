@@ -45,8 +45,10 @@
         # -- the swap, the increment, the covered-outright removal and the no-dependency removal -- immediately BEFORE the card's
         # "Potential savings:" sentence where it has one, and otherwise after its last descriptive sentence and ahead of the Power
         # Platform note and the data-at-risk callouts. Empty, and the card byte-identical to before, on a guest that holds no such
-        # licence. The Savings-0 review cards (a leg with no price, an increment that comes to nothing, a removal already claimed)
-        # book nothing and stay as they were.
+        # licence. The Savings-0 review cards book nothing. The one whose leg has no price says nothing of the account's stack and stays as
+        # it was; the ones that speak of EVERY license on the account ("in total", "the license itself", "already covered by a separate
+        # assessment" -- the Savings-0 block of the dependency branch, and the removal already claimed on a guest with no dependency)
+        # carry the sentence directly after the sentence that makes the claim, ahead of any mailbox sentence and the unmeasured-axes note.
         $unassessedClause125 = Get-UnassessedLicenceClause -Ctx $ctx
         $unassessedSentence125 = if ($unassessedClause125 -ne '') { $unassessedClause125.TrimStart() + ' ' } else { '' }
 
@@ -1410,6 +1412,10 @@
                                          else { "the separate assessments of $guestIncZeroNames125" }
                 $guestIncrementZero125 = ($wholeViewLegs125 -gt 0 -and -not $guestWholeRouteInverted125 -and
                                           -not $guestRemovalClaimed125 -and $guestPriorBooked125 -gt 0)
+                # Every sentence of the chain below speaks of the account's licenses as a whole ("every license ... in total", "the license
+                # itself", "already covered by separate assessments"), and a Dynamics 365 license the account also holds is in none of those
+                # figures. The sentence that says so follows the chain -- every branch of it ends on a period -- ahead of the mailbox
+                # sentence and the unmeasured-axes note, the way the booked cards above carry it.
                 $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                     "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
                     $(if ($guestNamesInversion125) {
@@ -1428,7 +1434,7 @@
                         "The only replacement this assessment can price -- $($altParts -join ' + ') at $E$($altMonthly.ToString('N2'))/mo ($E$($altAnnual.ToString('N2'))/yr) -- costs more than the license itself, so no saving is put forward."
                     } else {
                         "A lower-cost alternative may exist for the required policy coverage."
-                    }) + $(if ($guestB2bMailboxSentence125) { ' ' + $guestB2bMailboxSentence125.TrimEnd() } else { '' }) + $guestDepUnmeasuredNote
+                    }) + $(if ($unassessedSentence125) { ' ' + $unassessedSentence125.TrimEnd() } else { '' }) + $(if ($guestB2bMailboxSentence125) { ' ' + $guestB2bMailboxSentence125.TrimEnd() } else { '' }) + $guestDepUnmeasuredNote
                 $rec.Savings = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier = 2
@@ -1449,9 +1455,10 @@
             # repo documents at the override site. Same figure, tier and voice as the dependency
             # block's own already-claimed arm.
             if ($guestRemovalClaimed125) {
+                # "This account's licenses are already covered ..." is a whole-stack claim too: the Dynamics 365 sentence follows it.
                 $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                     "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
-                    "This account's licenses are already covered by a separate assessment that proposes removing them, so no additional savings are counted here -- review that assessment alongside this one before deciding." + $guestDepUnmeasuredNote
+                    "This account's licenses are already covered by a separate assessment that proposes removing them, so no additional savings are counted here -- review that assessment alongside this one before deciding." + $(if ($unassessedSentence125) { ' ' + $unassessedSentence125.TrimEnd() } else { '' }) + $guestDepUnmeasuredNote
                 $rec.Savings = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier = 2
