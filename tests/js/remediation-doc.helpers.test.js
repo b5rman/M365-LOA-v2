@@ -23,12 +23,13 @@ const code = [
   extractFunction(brandSrc, 'imageType', BRAND_LABEL),
   extractFunction(src, 'asArray', LABEL),
   extractFunction(src, 'num', LABEL),
+  extractFunction(src, 'isTenantPkg', LABEL),
   extractConst(src, 'fmtEur', LABEL)
 ].join('\n\n');
 
-const { capText, imageType, asArray, num, fmtEur } = compile(
+const { capText, imageType, asArray, num, isTenantPkg, fmtEur } = compile(
   code,
-  ['capText', 'imageType', 'asArray', 'num', 'fmtEur'],
+  ['capText', 'imageType', 'asArray', 'num', 'isTenantPkg', 'fmtEur'],
   LABEL,
   { path }
 );
@@ -187,6 +188,31 @@ describe('asArray -- ConvertTo-Json collapse guard (remediation-doc copy)', () =
   test('zero and empty string are preserved as real values', () => {
     assert.deepEqual(asArray(0), [0]);
     assert.deepEqual(asArray(''), ['']);
+  });
+});
+
+describe('isTenantPkg -- a tenant-level package lists licences, not people (2026-10-11)', () => {
+  test('the unassigned-seat pool and the Teams Rooms Pro-to-Basic package are tenant-level', () => {
+    assert.equal(isTenantPkg({ Tags: ['UNASSIGNED_POOL'] }), true);
+    assert.equal(isTenantPkg({ Tags: ['TEAMS_ROOMS_BASIC'] }), true);
+  });
+
+  test('an ordinary package, or one with no tags, is not', () => {
+    assert.equal(isTenantPkg({ Tags: ['DISABLED_ACCOUNT'] }), false);
+    assert.equal(isTenantPkg({ Tags: ['DORMANT', 'NO_ACTIVITY'] }), false);
+    assert.equal(isTenantPkg({ Tags: [] }), false);
+    assert.equal(isTenantPkg({}), false);
+    assert.equal(isTenantPkg({ Tags: null }), false);
+  });
+
+  test('a PowerShell-collapsed scalar Tags value is still recognised (ConvertTo-Json drops a one-element array)', () => {
+    assert.equal(isTenantPkg({ Tags: 'TEAMS_ROOMS_BASIC' }), true);
+    assert.equal(isTenantPkg({ Tags: 'UNASSIGNED_POOL' }), true);
+    assert.equal(isTenantPkg({ Tags: 'DORMANT' }), false);
+  });
+
+  test('the tag is found among several', () => {
+    assert.equal(isTenantPkg({ Tags: ['DORMANT', 'TEAMS_ROOMS_BASIC'] }), true);
   });
 });
 

@@ -2115,3 +2115,218 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
         ($liveKeys - $masterKeys) | Should -BeGreaterOrEqual 0 -Because 'actions are added, never silently dropped'
     }
 }
+
+# ============================================================
+# Teams Rooms Pro -> Basic tenant package (owner decision 2026-10-11).
+# The executive summary's Estimated Optimization Potential gained the Teams Rooms Pro-to-Basic amount; without a package
+# of its own the plan's Totals.SavingsEUR would fall short of that headline by exactly that amount. The package is
+# built from the SkuInventory CSV rows through the SAME function the summary calls, priced through the CSV's own
+# 'Monthly Unit Price (EUR)' column, in Phase 2 (the verify-first, right-sizing phase), and its rows are LICENCES.
+# ============================================================
+Describe 'Build-RemediationPlan -- Teams Rooms Pro to Basic tenant package (2026-10-11)' {
+    BeforeAll {
+        $script:rmActions = Import-RemediationActions -Path $script:actionsPath
+        $script:rmCfg = @{ HourlyRateEUR = [decimal]125 }
+        # A SkuInventory CSV row (every cell a string, as Import-Csv returns it). Available '0' keeps the row out of the
+        # unassigned-seat pool, so the Rooms package is the only tenant package unless a test adds a pool row.
+        function script:New-RmSku {
+            param([string]$Part, [string]$Friendly, [int]$Consumed, [string]$Price, [string]$Status = 'Enabled', [int]$Available = 0)
+            [PSCustomObject]@{
+                'SkuPartNumber' = $Part; 'Friendly Name' = $Friendly; 'AppliesTo' = 'User'; 'CapabilityStatus' = $Status
+                'Total' = "$($Consumed + $Available)"; 'ConsumedUnits' = "$Consumed"; 'Available' = "$Available"
+                'Monthly Unit Price (EUR)' = $Price
+                'Next Lifecycle Date' = ''; 'Subscription Status' = 'Enabled'; 'Is Trial' = 'False'
+            }
+        }
+        function script:New-RmUserRow {
+            param([string]$Upn, [string]$Tags, [string]$Savings)
+            $bd = if ([decimal]$Savings -gt 0) { "$(($Tags -split ';')[0])=$Savings" } else { '' }
+            [PSCustomObject]@{
+                'User Principal Name' = $Upn; 'Display Name' = $Upn; 'Department' = 'IT'; 'All Tags' = $Tags
+                'Estimated Annual Savings (EUR)' = $Savings; 'Estimated Compliance Cost (EUR)' = '0'
+                'Annual License Cost (EUR)' = '452.40'; 'Savings Breakdown' = $bd; 'Assessment' = 'fixture'
+            }
+        }
+        function script:Get-RmPkg {
+            param($Plan)
+            @($Plan.Phases | ForEach-Object { $_.Packages } | Where-Object { @($_.Tags) -contains 'TEAMS_ROOMS_BASIC' })
+        }
+        function script:New-RmPlan {
+            param([array]$Users = @(), [array]$Skus)
+            Build-RemediationPlan -UserRows $Users -SkuRows $Skus -ActionData $script:rmActions -Config $script:rmCfg
+        }
+    }
+
+    It 'books a Phase 2 package for three Pro rooms and no Basic room: 3 x 34.70 x 12, one licence row, no people' {
+        $plan = New-RmPlan -Skus @(New-RmSku 'Microsoft_Teams_Rooms_Pro' 'Microsoft Teams Rooms Pro' 3 '34.70')
+        $pkgs = @(Get-RmPkg $plan)
+        $pkgs.Count | Should -Be 1
+        $pkg = $pkgs[0]
+        @(($plan.Phases | Where-Object Number -eq 2).Packages | Where-Object { @($_.Tags) -contains 'TEAMS_ROOMS_BASIC' }).Count | Should -Be 1 -Because 'Phase 2 is the right-sizing phase'
+        $pkg.Phase | Should -Be 2
+        $pkg.Action | Should -Be 'Move Teams Rooms Pro devices to the free Basic licence'
+        $pkg.SavingsEUR | Should -Be ([decimal]1249.20)
+        $pkg.RiskClass | Should -Be 'Low'
+        $pkg.UserCount | Should -Be 1 -Because 'one row per held Pro SPELLING, not per room and not per person'
+        @($pkg.Users).Count | Should -Be 1
+        $pkg.Users[0].UPN | Should -Be 'Microsoft_Teams_Rooms_Pro'
+        $pkg.Users[0].Name | Should -Be 'Microsoft Teams Rooms Pro'
+        $pkg.Users[0].Dept | Should -Be '3 room(s)'
+        $pkg.Users[0].SavingsEUR | Should -Be ([decimal]1249.20)
+        @($pkg.Prerequisites).Count | Should -Be 2
+        $pkg.Prerequisites[0] | Should -Be 'Confirm each room runs on certified Teams Rooms hardware (Basic requires it)'
+        $pkg.Prerequisites[1] | Should -Be 'Basic is limited to 25 devices per tenant; the count here respects the free slots left'
+        $pkg.Steps | Should -Be 'Assign Teams Rooms Basic to the selected rooms, then remove their Pro licence at the next renewal'
+        $pkg.DeadlineDate | Should -BeNullOrEmpty
+        $pkg.ComplianceCostEUR | Should -Be 0
+        $plan.Totals.SavingsEUR | Should -Be ([decimal]1249.20)
+        $plan.Totals.UserCount | Should -Be 0 -Because 'a licence is not a person'
+    }
+
+    It 'CONTROL: 25 Basic rooms fill the free slots, so there is no package' {
+        $plan = New-RmPlan -Skus @(
+            (New-RmSku 'Microsoft_Teams_Rooms_Pro' 'Microsoft Teams Rooms Pro' 3 '34.70'),
+            (New-RmSku 'Microsoft_Teams_Rooms_Basic' 'Microsoft Teams Rooms Basic' 25 '0.00'))
+        @(Get-RmPkg $plan).Count | Should -Be 0
+        $plan.Totals.SavingsEUR | Should -Be 0
+    }
+
+    It 'CONTROL: 24 Basic rooms leave one slot - the package prices one room, and the row says how many rooms the licence holds' {
+        $plan = New-RmPlan -Skus @(
+            (New-RmSku 'Microsoft_Teams_Rooms_Pro' 'Microsoft Teams Rooms Pro' 3 '34.70'),
+            (New-RmSku 'Microsoft_Teams_Rooms_Basic' 'Microsoft Teams Rooms Basic' 24 '0.00'))
+        $pkg = @(Get-RmPkg $plan)[0]
+        $pkg | Should -Not -BeNullOrEmpty
+        $pkg.SavingsEUR | Should -Be ([decimal]416.40) -Because '1 x 34.70 x 12'
+        $pkg.Users[0].Dept | Should -Be '3 room(s)'
+        $pkg.Users[0].SavingsEUR | Should -Be ([decimal]416.40)
+    }
+
+    It 'prices through the SkuInventory CSV column: a CSV price of 40.00 books 3 x 40.00 x 12 whatever the catalogue says' {
+        $plan = New-RmPlan -Skus @(New-RmSku 'Microsoft_Teams_Rooms_Pro' 'Microsoft Teams Rooms Pro' 3 '40.00')
+        @(Get-RmPkg $plan)[0].SavingsEUR | Should -Be ([decimal]1440.00) -Because 'the catalogue price is 34.70; the plan prices what its own CSV says'
+        # A European-format cell reads as money too (ConvertTo-RemDecimal, the same parser the pool uses).
+        $eu = New-RmPlan -Skus @(New-RmSku 'Microsoft_Teams_Rooms_Pro' 'Microsoft Teams Rooms Pro' 3 '40,00')
+        @(Get-RmPkg $eu)[0].SavingsEUR | Should -Be ([decimal]1440.00)
+    }
+
+    It 'spreads the movable rooms over the priced spellings in proportion, and the rows sum to the package to the cent' {
+        $plan = New-RmPlan -Skus @(
+            (New-RmSku 'MEETING_ROOM' 'Microsoft Teams Rooms Standard' 10 '28.50'),
+            (New-RmSku 'Microsoft_Teams_Rooms_Pro' 'Microsoft Teams Rooms Pro' 20 '34.70'),
+            (New-RmSku 'MTR_PREM' 'Microsoft Teams Rooms Premium' 2 '0'))
+        $pkg = @(Get-RmPkg $plan)[0]
+        $pkg.SavingsEUR | Should -Be ([decimal]9790.00) -Because 'the 25 free slots, at the blended 32.6333 a month'
+        $pkg.UserCount | Should -Be 3 -Because 'three spellings, not 32 rooms'
+        $byPart = @{}; foreach ($u in $pkg.Users) { $byPart[$u.UPN] = $u }
+        $byPart['MEETING_ROOM'].SavingsEUR | Should -Be ([decimal]2850.00)
+        $byPart['Microsoft_Teams_Rooms_Pro'].SavingsEUR | Should -Be ([decimal]6940.00)
+        $byPart['MTR_PREM'].SavingsEUR | Should -Be 0 -Because 'a spelling with no price row is listed and never valued'
+        $byPart['MTR_PREM'].Dept | Should -Be '2 room(s)'
+        (($pkg.Users | ForEach-Object { $_.SavingsEUR } | Measure-Object -Sum).Sum) | Should -Be $pkg.SavingsEUR
+    }
+
+    It 'the rows still sum to the package to the cent when the proportional shares do not divide evenly' {
+        $plan = New-RmPlan -Skus @(
+            (New-RmSku 'MEETING_ROOM' 'Microsoft Teams Rooms Standard' 7 '28.50'),
+            (New-RmSku 'Microsoft_Teams_Rooms_Pro' 'Microsoft Teams Rooms Pro' 5 '34.70'),
+            (New-RmSku 'Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing' 'Microsoft Teams Rooms Pro without Audio Conferencing' 4 '33.33'),
+            (New-RmSku 'Microsoft_Teams_Rooms_Basic' 'Microsoft Teams Rooms Basic' 20 '0'))
+        $pkg = @(Get-RmPkg $plan)[0]
+        $pkg | Should -Not -BeNullOrEmpty -Because 'five free slots remain'
+        $pkg.UserCount | Should -Be 3
+        # (7 x 28.50 + 5 x 34.70 + 4 x 33.33) = 506.32 a month over 16 rooms; 5 may move: 506.32 x 5 x 12 / 16 = 1898.70.
+        $pkg.SavingsEUR | Should -Be ([decimal]1898.70)
+        $byPart = @{}; foreach ($u in $pkg.Users) { $byPart[$u.UPN] = $u }
+        # The first two rows are their proportional shares to the cent (748.125 and 650.625 round half to even) ...
+        $byPart['MEETING_ROOM'].SavingsEUR | Should -Be ([decimal]748.12)
+        $byPart['Microsoft_Teams_Rooms_Pro'].SavingsEUR | Should -Be ([decimal]650.62)
+        # ... and the last priced row absorbs the remainder: its own share would be 499.95, the package needs 499.96.
+        $byPart['Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing'].SavingsEUR | Should -Be ([decimal]499.96) -Because 'the last row takes the cent the rounded shares left over'
+        (($pkg.Users | ForEach-Object { $_.SavingsEUR } | Measure-Object -Sum).Sum) | Should -Be $pkg.SavingsEUR
+    }
+
+    It 'a tenant whose Pro rooms all have no price gets no package (nothing to book)' {
+        $plan = New-RmPlan -Skus @(New-RmSku 'MTR_PREM' 'Microsoft Teams Rooms Premium' 2 '0')
+        @(Get-RmPkg $plan).Count | Should -Be 0
+    }
+
+    It 'only an Enabled subscription counts: a Suspended Pro subscription builds no package (CONTROL: Enabled does, above)' {
+        $plan = New-RmPlan -Skus @(New-RmSku 'Microsoft_Teams_Rooms_Pro' 'Microsoft Teams Rooms Pro' 3 '34.70' 'Suspended')
+        @(Get-RmPkg $plan).Count | Should -Be 0
+    }
+
+    It 'Totals.SavingsEUR carries the package beside the user package and the unassigned pool, and Totals.UserCount counts only the person' {
+        $plan = New-RmPlan -Users @(New-RmUserRow 'dormant@contoso.com' 'DORMANT' '500') -Skus @(
+            (New-RmSku 'SPE_E3' 'Microsoft 365 E3' 95 '33.10' 'Enabled' 5),
+            (New-RmSku 'Microsoft_Teams_Rooms_Pro' 'Microsoft Teams Rooms Pro' 3 '34.70'))
+        $plan.Totals.SavingsEUR | Should -Be ([decimal](500 + 5 * 33.10 * 12 + 3 * 34.70 * 12))
+        $plan.Totals.UserCount | Should -Be 1
+    }
+
+    It 'the surviving-user walk skips the Rooms package: a part number cannot rescue a suppressed user from the count' {
+        # Contrived on purpose, like the pool twin above: the only observable consequence of walking the Rooms package's
+        # licence rows into the surviving-UPN set. 'MEETING_ROOM' is a hedged zero-money member of an earning tag, so the
+        # emit-time filter drops it; without the TEAMS_ROOMS_BASIC skip the Rooms package's own pseudo-row would rescue it.
+        $plan = New-RmPlan -Users @(
+            (New-RmUserRow 'real@contoso.com' 'CPC_NEVER_SIGNED_IN' '452.40'),
+            (New-RmUserRow 'MEETING_ROOM' 'CPC_NEVER_SIGNED_IN' '0')) -Skus @(New-RmSku 'MEETING_ROOM' 'Microsoft Teams Rooms Standard' 3 '28.50')
+        @(Get-RmPkg $plan).Count | Should -Be 1 -Because 'the fixture must actually build the Rooms package or this test is vacuous'
+        $plan.Totals.UserCount | Should -Be 1 -Because 'a licence part number is not a person'
+    }
+
+    It 'Totals.SavingsEUR equals the executive summary headline for the same tenant, under a Set-StrictMode -Version Latest caller (child process)' {
+        # The cross-surface invariant the package exists for. Two readers (the summary from Graph-shaped objects, the plan
+        # from CSV-shaped rows) must book the same euros for the same licences; one function does the arithmetic.
+        $repo = Split-Path -Parent $PSScriptRoot
+        $script = @'
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+Set-Location -LiteralPath '__REPO__'
+Import-Module ./modules/Helpers.psm1 -Force -DisableNameChecking
+Import-Module ./modules/TargetLicense.psm1 -Force -DisableNameChecking
+Import-Module ./modules/RemediationEngine.psm1 -Force -DisableNameChecking
+Import-Module ./modules/SummaryEngine.psm1 -Force -DisableNameChecking
+$null = Initialize-SkuData -ScriptRoot (Get-Location).Path -WarningAction SilentlyContinue 6> $null
+$inv = [System.Globalization.CultureInfo]::InvariantCulture
+function New-Graph($part, $enabled, $consumed) {
+    [PSCustomObject]@{ SkuPartNumber = $part; ConsumedUnits = $consumed; CapabilityStatus = 'Enabled'; AppliesTo = 'User'
+        PrepaidUnits = [PSCustomObject]@{ Enabled = $enabled; Warning = 0; Suspended = 0 } }
+}
+function New-CsvRow($part, $enabled, $consumed) {
+    [PSCustomObject]@{ 'SkuPartNumber' = $part; 'Friendly Name' = (Resolve-SkuFriendlyName $part); 'AppliesTo' = 'User'
+        'CapabilityStatus' = 'Enabled'; 'Total' = "$enabled"; 'ConsumedUnits' = "$consumed"; 'Available' = "$($enabled - $consumed)"
+        'Monthly Unit Price (EUR)' = (Get-SkuMonthlyPrice $part).ToString($inv); 'Next Lifecycle Date' = ''; 'Subscription Status' = 'Enabled'; 'Is Trial' = 'False' }
+}
+$user = [PSCustomObject]@{
+    'User Principal Name' = 'dormant@contoso.com'; 'Display Name' = 'Dormant'; 'Department' = 'IT'; 'All Tags' = 'DORMANT'
+    'Assessment Category' = 'Dormant'; 'Estimated Annual Savings (EUR)' = [decimal]500; 'Estimated Compliance Cost (EUR)' = '0'
+    'Annual License Cost (EUR)' = [decimal]500; 'Savings Breakdown' = 'DORMANT=500'; 'Assessment' = 'fixture'
+    'Assigned Licenses' = 'Microsoft 365 E3'; 'Security Coverage' = 'Basic'; 'Compliance Coverage' = 'Basic'
+    'Mailbox Type' = 'UserMailbox'; 'User Type' = 'Member'; 'Admin Roles' = ''; 'Litigation Hold' = ''; 'Missing Data Sources' = ''
+}
+$spec = @(@('SPE_E3', 100, 95), @('Microsoft_Teams_Rooms_Pro', 3, 3), @('MEETING_ROOM', 2, 2))
+$graph = @($spec | ForEach-Object { New-Graph $_[0] $_[1] $_[2] })
+$csv   = @($spec | ForEach-Object { New-CsvRow $_[0] $_[1] $_[2] })
+$summary = Build-ExecutiveSummary -UserRows @($user) -SkuInventoryData @{} -SubscribedSkus $graph
+$headline = [decimal](@($summary | Where-Object { $_.Category -eq 'Estimated Optimization Potential' })[0].'Annual Amount (EUR)')
+$ad = Import-RemediationActions -Path './remediation/RemediationActions.json'
+$plan = Build-RemediationPlan -UserRows @($user) -SkuRows $csv -ActionData $ad -Config @{ HourlyRateEUR = [decimal]125 }
+$rooms = @($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { @($_.Tags) -contains 'TEAMS_ROOMS_BASIC' })
+"HEADLINE=$($headline.ToString($inv)) PLAN=$(([decimal]$plan.Totals.SavingsEUR).ToString($inv)) ROOMS=$(([decimal]$rooms[0].SavingsEUR).ToString($inv)) PKGS=$($rooms.Count)"
+'@ -replace '__REPO__', $repo
+        $tmp = Join-Path ([System.IO.Path]::GetTempPath()) "loa_rooms_$([guid]::NewGuid().ToString('N')).ps1"
+        try {
+            Set-Content -LiteralPath $tmp -Value $script -Encoding UTF8
+            $out = & pwsh -NoProfile -File $tmp 2>&1
+            $joined = ($out | ForEach-Object { "$_" }) -join "`n"
+            $m = [regex]::Match($joined, 'HEADLINE=(?<h>[\d.]+) PLAN=(?<p>[\d.]+) ROOMS=(?<r>[\d.]+) PKGS=(?<n>\d+)')
+            $m.Success | Should -BeTrue -Because "the child process must report its figures. Output was:`n$joined"
+            $inv = [System.Globalization.CultureInfo]::InvariantCulture
+            $rooms = [decimal]::Parse($m.Groups['r'].Value, $inv)
+            $rooms | Should -BeGreaterThan 0 -Because 'non-vacuity: the tenant has a Rooms amount'
+            [int]$m.Groups['n'].Value | Should -Be 1
+            [decimal]::Parse($m.Groups['p'].Value, $inv) | Should -Be ([decimal]::Parse($m.Groups['h'].Value, $inv)) -Because 'the plan total and the headline are the same euros'
+        } finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+    }
+}

@@ -586,7 +586,10 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
         # UNASSIGNED_POOL rows are SKUs, not people -- summing them into the phase's
         # "N user(s)" subtotal inflated the headcount (the pkg-card unit label already
         # correctly distinguishes 'SKU(s)' vs 'user(s)' per-card; this is the rollup fix).
-        $script:html | Should -BeLike "*indexOf('UNASSIGNED_POOL') < 0*"
+        # Since the Teams Rooms package (2026-10-11) the test is the ONE shared predicate isTenantPkg, which names
+        # both tenant-level tags: the subtotal asks it, and the predicate still names the pool tag.
+        $script:html | Should -BeLike '*if (!isTenantPkg(p)) { usr += Number(p.UserCount) || 0; }*'
+        $script:html | Should -BeLike "*function isTenantPkg(p) { var t = asArray(p.Tags); return t.indexOf('UNASSIGNED_POOL') >= 0 || t.indexOf('TEAMS_ROOMS_BASIC') >= 0; }*"
     }
     It 'REMPLAN Totals.UserCount is a distinct real-people count (excludes pool, includes compliance-only)' {
         # Dedicated fixture (not the shared 2-user one, whose Bob carries BOTH a
@@ -732,7 +735,9 @@ Describe 'M365-RemediationPlan.ps1 -- modal and anonymization' {
         # 2026-07-13, Bruno ask: the per-row "N unassigned seat(s)" text repeated the
         # word on every row and the partnumber column added noise for this audience.
         $script:html3 | Should -Not -BeLike '*<th>Part number</th>*'
-        $script:html3 | Should -BeLike '*<th>Unassigned seats</th>*'
+        # The header cell is a variable since the Rooms package shares this table ('Rooms' there); the pool keeps its wording.
+        $script:html3 | Should -BeLike "*var seatsHead = isRooms ? 'Rooms' : 'Unassigned seats';*"
+        $script:html3 | Should -BeLike "*<th>Name</th><th>' + seatsHead + '</th>*"
     }
     It 'Ships the demo anonymization toggle' {
         $script:html3 | Should -BeLike '*DEMO_Anonymize*'
@@ -3046,6 +3051,7 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing under the ?demo=1 cli
         $demoFns = @(
             (Get-DemoJsFn $htmlDemoRt 'function escHtml\(s\) \{[\s\S]*?\n\}' 'escHtml'),
             (Get-DemoJsFn $htmlDemoRt 'function asArray\(x\)[^\n]*' 'asArray'),
+            (Get-DemoJsFn $htmlDemoRt 'function isTenantPkg\(p\)[^\n]*' 'isTenantPkg'),
             (Get-DemoJsFn $htmlDemoRt 'function fmtEur\(n\) \{[\s\S]*?\n\}' 'fmtEur'),
             (Get-DemoJsFn $htmlDemoRt 'function rsTeamsProse\([\s\S]*?\n\}' 'rsTeamsProse'),
             (Get-DemoJsFn $htmlDemoRt 'function rsTierProse\([\s\S]*?\n\}' 'rsTierProse'),
@@ -3071,12 +3077,24 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing under the ?demo=1 cli
 
         # One person in BOTH surfaces (package + cohort) and one cohort-only user, so the
         # single-identity assertion has something to be wrong about.
+        # Beside the person's package sit the two tenant-level packages, whose rows are LICENCES (UPN = the part number):
+        # the Teams Rooms Pro-to-Basic package and the unassigned-seat pool. The client-side anonymiser must leave both alone.
         $payload = ConvertTo-Json -Depth 8 -Compress @{
-            Phases = @(@{ Packages = @(@{
-                Action = 'Remove license'; Tags = @('DISABLED_ACCOUNT')
-                Users = @(@{ UPN = 'both.sentinelov@planted-rt-example.test'; Name = 'Bothways Sentinelov'
-                             Dept = 'Sentinel Cartography'; Rec = 'Assessment prose.'; SavingsEUR = 500 })
-            }) })
+            Phases = @(@{ Packages = @(
+                @{
+                    Action = 'Remove license'; Tags = @('DISABLED_ACCOUNT')
+                    Users = @(@{ UPN = 'both.sentinelov@planted-rt-example.test'; Name = 'Bothways Sentinelov'
+                                 Dept = 'Sentinel Cartography'; Rec = 'Assessment prose.'; SavingsEUR = 500 })
+                },
+                @{
+                    Action = 'Move Teams Rooms Pro devices to the free Basic licence'; Tags = @('TEAMS_ROOMS_BASIC')
+                    Users = @(@{ UPN = 'MEETING_ROOM'; Name = 'Microsoft Teams Rooms Standard'; Dept = '2 room(s)'; Rec = ''; SavingsEUR = 100 })
+                },
+                @{
+                    Action = 'True-down unassigned licenses'; Tags = @('UNASSIGNED_POOL')
+                    Users = @(@{ UPN = 'SPE_E3'; Name = 'Microsoft 365 E3'; Dept = '5 seat(s)'; Rec = ''; SavingsEUR = 200 })
+                }
+            ) })
             ComplianceLane = @()
             TargetLicense = @{
                 MoneyBasis = 'BaseLicenseOnly'; AssessedCount = 2; ExcludedCount = 0; NotAssessedCount = 0
@@ -3140,7 +3158,7 @@ renderRightsizingModal();
 console.log('%%AFTER%%');
 console.log(__get('modal-content').innerHTML);
 console.log('%%STATE%%');
-console.log(JSON.stringify({ pkg: REMPLAN.Phases[0].Packages[0].Users[0], tl: REMPLAN.TargetLicense.Users, key: ACTIVE_PROGRESS_KEY }));
+console.log(JSON.stringify({ pkg: REMPLAN.Phases[0].Packages[0].Users[0], tl: REMPLAN.TargetLicense.Users, key: ACTIVE_PROGRESS_KEY, rooms: REMPLAN.Phases[0].Packages[1].Users[0], pool: REMPLAN.Phases[0].Packages[2].Users[0] }));
 "@
         $tmpJs = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-demoharness-$([guid]::NewGuid().ToString('N')).js")
         try {
@@ -3190,6 +3208,20 @@ console.log(JSON.stringify({ pkg: REMPLAN.Phases[0].Packages[0].Users[0], tl: RE
         $tl[1].Name | Should -Not -Be $tl[0].Name
         # the pre-existing tenant-name protection still holds on this path
         $script:demoState.key | Should -Not -BeLike '*Real Tenant Name*'
+    }
+
+    It 'leaves the tenant-level packages'' licence rows untouched while it rewrites the person (Teams Rooms and the pool, client-side path)' {
+        # CONTROL first: the same call rewrote the person in the package beside them.
+        $script:demoState.pkg.UPN | Should -BeLike '*@redacted.local'
+        $script:demoState.pkg.Name | Should -Not -BeLike '*Sentinelov*'
+        $rooms = $script:demoState.rooms
+        $rooms.UPN | Should -Be 'MEETING_ROOM' -Because 'a part number is not personal data and must not become a fake e-mail address'
+        $rooms.Name | Should -Be 'Microsoft Teams Rooms Standard'
+        $rooms.Dept | Should -Be '2 room(s)' -Because 'a room count must not be replaced by a department name'
+        $pool = $script:demoState.pool
+        $pool.UPN | Should -Be 'SPE_E3'
+        $pool.Name | Should -Be 'Microsoft 365 E3'
+        $pool.Dept | Should -Be '5 seat(s)'
     }
 }
 
@@ -3288,6 +3320,23 @@ Describe 'M365-RemediationPlan.ps1 -- emitted JavaScript syntax guard (node --ch
             $result.ExitCode | Should -Be 0 -Because "node --check reported a syntax error -- this only checks parseability, not runtime behavior:`n$($result.Output)"
         }
     }
+
+    It 'Stays syntactically valid JavaScript with a Teams Rooms Pro to Basic package in the payload and the tenant predicate emitted (node --check)' {
+        $folder = New-FixtureRun -Folder (Join-Path $TestDrive 'jsguard-rooms')
+        [PSCustomObject]@{
+            'SkuPartNumber' = 'Microsoft_Teams_Rooms_Pro'; 'Friendly Name' = 'Microsoft Teams Rooms Pro'; 'AppliesTo' = 'User'; 'CapabilityStatus' = 'Enabled'
+            'Total' = 3; 'ConsumedUnits' = 3; 'Available' = 0; 'Monthly Unit Price (EUR)' = '34.70'
+            'Next Lifecycle Date' = ''; 'Subscription Status' = 'Enabled'; 'Is Trial' = 'False'
+        } | Export-Csv -Path (Join-Path $folder 'M365_SkuInventory_20990101_000000.csv') -NoTypeInformation -Encoding UTF8
+        $html = Invoke-Renderer -Folder $folder
+        $html | Should -Match '"TEAMS_ROOMS_BASIC"' -Because 'non-vacuity: the Rooms package is in the page being checked'
+        $blocks = @(Get-InlineScriptBlocks -Html $html)
+        $blocks.Count | Should -Be 2
+        foreach ($js in $blocks) {
+            $result = Test-NodeScriptSyntax -JsSource $js
+            $result.ExitCode | Should -Be 0 -Because "node --check reported a syntax error -- this only checks parseability, not runtime behavior:`n$($result.Output)"
+        }
+    }
 }
 
 # Task K -- every column header in this dashboard's three tables is click-sortable. None of
@@ -3313,7 +3362,7 @@ Describe 'M365-RemediationPlan.ps1 -- universal sortable table headers (task K)'
         # drill-down renders its licences and its evidence stack as lists, not tables.
         $pins = @(
             '<table class="modal-table lsort"><thead><tr><th class="chk-cell"></th><th>User</th><th>Current base</th><th>Candidate base</th>'
-            "<table class=`"modal-table lsort`"><thead><tr>' + selectAllTh + '<th>Name</th><th>Unassigned seats</th>"
+            "<table class=`"modal-table lsort`"><thead><tr>' + selectAllTh + '<th>Name</th><th>' + seatsHead + '</th>"
             "<table class=`"modal-table lsort`"><thead><tr>' + selectAllTh + '<th>Name</th><th>UPN</th>"
         )
         foreach ($p in $pins) { $script:kSrc.Contains($p) | Should -BeTrue -Because "this table must be sortable: $p" }
@@ -3516,6 +3565,7 @@ Describe 'M365-RemediationPlan.ps1 -- sorting keeps progress bound to its own ro
             'function lsortHeaderClick\(th, table\) \{[\s\S]*?\r?\n\}',
             'function escHtml\(s\) \{[\s\S]*?\r?\n\}',
             'function asArray\(x\)[^\r\n]*',
+            'function isTenantPkg\(p\)[^\r\n]*',
             'function fmtEur\(n\) \{[\s\S]*?\r?\n\}',
             'function riskChip\([\s\S]*?\r?\n\}',
             'function progressBarHtml\([\s\S]*?\r?\n\}',
@@ -3738,6 +3788,42 @@ console.log(JSON.stringify({
         $r.eurosAscIsNumeric | Should -BeTrue `
             -Because 'pool amounts print de-DE, where the dot is a thousands separator and a text compare misreads it'
         $r.eurosReverses | Should -BeTrue -Because 'the second click reverses the column'
+    }
+
+    It 'Renders the Teams Rooms package as LICENCE rows: a Rooms column, biggest saving first, licence wording (CONTROL: the pool keeps its own)' {
+        $out = Invoke-KRemNode -Body ($script:kFind + @'
+var rooms = { Action: 'Move Teams Rooms Pro devices to the free Basic licence', Tags: ['TEAMS_ROOMS_BASIC'], RiskClass: 'Low',
+  SavingsEUR: 9790, UserCount: 3, Prerequisites: [], Steps: '', VerificationQuestion: '',
+  Users: [
+    { UPN: 'MTR_PREM', Name: 'Microsoft Teams Rooms Premium', Dept: '2 room(s)', SavingsEUR: 0 },
+    { UPN: 'MEETING_ROOM', Name: 'Microsoft Teams Rooms Standard', Dept: '10 room(s)', SavingsEUR: 2850 },
+    { UPN: 'Microsoft_Teams_Rooms_Pro', Name: 'Microsoft Teams Rooms Pro', Dept: '20 room(s)', SavingsEUR: 6940 } ] };
+function heads(html) {
+  var out = [], rx = /<th>([^<]*)<\/th>|<th class="num">([^<]*)<\/th>/g, m;
+  while ((m = rx.exec(html))) { out.push(m[1] !== undefined ? m[1] : m[2]); }
+  return out;
+}
+function summarize(p) {
+  renderPackageModal(p, false);
+  var html = document.getElementById('modal-content').innerHTML;
+  var t = readTable(html);
+  var label = /<div class="m-label">(Affected [A-Za-z]+ \(\d+\)[^<]*)<\/div>/.exec(html);
+  var ph = /placeholder="([^"]*)"/.exec(html);
+  return { heads: heads(html), names: names(t), label: label ? label[1] : null, placeholder: ph ? ph[1] : null };
+}
+console.log(JSON.stringify({ rooms: summarize(rooms), pool: summarize(findPool()) }));
+'@)
+        $r = $out | ConvertFrom-Json
+        @($r.rooms.heads) | Should -Contain 'Rooms'
+        @($r.rooms.heads) | Should -Not -Contain 'Unassigned seats' -Because 'a room count is not an unassigned-seat count'
+        @($r.rooms.names) | Should -Be @('Microsoft Teams Rooms Pro', 'Microsoft Teams Rooms Standard', 'Microsoft Teams Rooms Premium') -Because 'largest saving first, as the pool lists its SKUs'
+        $r.rooms.label | Should -Be 'Affected SKUs (3) -- tick when moved to Basic'
+        $r.rooms.placeholder | Should -Be 'Filter by licence name...'
+        # CONTROL: the pool package beside it is unchanged.
+        @($r.pool.heads) | Should -Contain 'Unassigned seats'
+        @($r.pool.heads) | Should -Not -Contain 'Rooms'
+        $r.pool.label | Should -BeLike 'Affected SKUs (*) -- tick when trued down'
+        $r.pool.placeholder | Should -Be 'Filter by SKU name...'
     }
 }
 
@@ -4130,5 +4216,175 @@ Describe 'M365-RemediationPlan.ps1 -- Power BI block hides on a determined non-h
         $bind = "String(u.PbiEntitlement)"
         $hm.Contains($bind) | Should -BeTrue
         $rp.Contains($bind) | Should -BeTrue
+    }
+}
+
+# ================================================================
+# Teams Rooms Pro to Basic: the tenant-level package (owner decision 2026-10-11)
+# ================================================================
+# RemediationEngine builds a Phase 2 package tagged TEAMS_ROOMS_BASIC whose rows are LICENCES (UPN = the part number).
+# The dashboard has ONE predicate (isTenantPkg / Test-TenantPackage) for "this package lists licences, not people", so the
+# Rooms package adds no "users", is never anonymised and is labelled in licences, exactly like the unassigned-seat pool.
+Describe 'M365-RemediationPlan.ps1 -- Teams Rooms Pro to Basic tenant package (2026-10-11)' {
+    BeforeAll {
+        # Three Teams Rooms Pro rooms and two Standard rooms (all priced), no Basic room, plus a pool SKU and one planted person.
+        function script:New-RmFixtureRun {
+            param([string]$Folder, [string]$Ts = '20990101_000000')
+            New-Item -ItemType Directory -Path $Folder -Force | Out-Null
+            @(
+                [PSCustomObject]@{
+                    'User Principal Name' = 'zzyzx.quibblewocket@planted-domain-example.test'
+                    'Display Name' = 'Zzyzx Quibblewocket'; 'Department' = 'Uranium Enrichment Skunkworks'
+                    'All Tags' = 'DISABLED_ACCOUNT'
+                    'Estimated Annual Savings (EUR)' = '500'; 'Estimated Compliance Cost (EUR)' = '0'
+                    'Assigned Licenses' = 'Microsoft 365 E3'; 'Annual License Cost (EUR)' = '500'
+                    'Assessment' = 'Account sign-in is blocked, no litigation hold detected. Review whether the license can be removed.'
+                }
+            ) | Export-Csv -Path (Join-Path $Folder "M365_LicenseOptimization_$Ts.csv") -NoTypeInformation -Encoding UTF8
+            $sku = {
+                param($Part, $Friendly, $Total, $Consumed, $Price)
+                [PSCustomObject]@{
+                    'SkuPartNumber' = $Part; 'Friendly Name' = $Friendly; 'AppliesTo' = 'User'; 'CapabilityStatus' = 'Enabled'
+                    'Total' = $Total; 'ConsumedUnits' = $Consumed; 'Available' = ($Total - $Consumed)
+                    'Monthly Unit Price (EUR)' = $Price
+                    'Next Lifecycle Date' = '27/06/2099'; 'Subscription Status' = 'Enabled'; 'Is Trial' = 'False'
+                }
+            }
+            @(
+                (& $sku 'SPE_E3' 'Microsoft 365 E3' 100 95 '33.10'),
+                (& $sku 'Microsoft_Teams_Rooms_Pro' 'Microsoft Teams Rooms Pro' 3 3 '34.70'),
+                (& $sku 'MEETING_ROOM' 'Microsoft Teams Rooms Standard' 2 2 '28.50')
+            ) | Export-Csv -Path (Join-Path $Folder "M365_SkuInventory_$Ts.csv") -NoTypeInformation -Encoding UTF8
+            return $Folder
+        }
+        # (3 x 34.70 + 2 x 28.50) = 161.10 a month over five rooms, all five movable: 161.10 x 12 = 1933.20 a year.
+        $script:rmRoomsAmount = [decimal]1933.20
+        $script:rmPoolAmount  = [decimal](5 * 33.10 * 12)
+        $script:rmRun = Invoke-RendererDemo -Folder (New-RmFixtureRun -Folder (Join-Path $TestDrive 'rooms-pkg'))
+        function script:Get-RmPlanFromHtml {
+            param([string]$Html)
+            [regex]::Match($Html, 'const REMPLAN\s*=\s*(\{.*\});').Groups[1].Value | ConvertFrom-Json
+        }
+    }
+
+    It 'the page payload carries the package in Phase 2, and Totals.SavingsEUR is user + pool + Rooms with one person counted' {
+        $plan = Get-RmPlanFromHtml $script:rmRun.Real
+        $pkg = @($plan.Phases[1].Packages | Where-Object { @($_.Tags) -contains 'TEAMS_ROOMS_BASIC' })
+        $pkg.Count | Should -Be 1 -Because 'Phase 2 is the right-sizing phase'
+        [decimal]$pkg[0].SavingsEUR | Should -Be $script:rmRoomsAmount
+        $pkg[0].UserCount | Should -Be 2 -Because 'two Pro spellings, not five rooms and not people'
+        @($pkg[0].Users | ForEach-Object { $_.UPN } | Sort-Object) | Should -Be @('MEETING_ROOM', 'Microsoft_Teams_Rooms_Pro')
+        [decimal]$plan.Totals.SavingsEUR | Should -Be (500 + $script:rmPoolAmount + $script:rmRoomsAmount)
+        $plan.Totals.UserCount | Should -Be 1
+    }
+
+    It 'the -DemoOutput anonymiser leaves the Rooms licence rows alone and still scrubs the person (CONTROL: the person is rewritten)' {
+        $real = Get-RmPlanFromHtml $script:rmRun.Real
+        $demo = Get-RmPlanFromHtml $script:rmRun.Demo
+        $demoPkg = @($demo.Phases[1].Packages | Where-Object { @($_.Tags) -contains 'TEAMS_ROOMS_BASIC' })[0]
+        $realPkg = @($real.Phases[1].Packages | Where-Object { @($_.Tags) -contains 'TEAMS_ROOMS_BASIC' })[0]
+        $demoPkg | Should -Not -BeNullOrEmpty
+        (ConvertTo-Json $demoPkg.Users -Depth 5 -Compress) | Should -Be (ConvertTo-Json $realPkg.Users -Depth 5 -Compress) -Because 'licence names and room counts are not personal data'
+        $demoPkg.Users[0].UPN | Should -Not -BeLike '*@redacted.local'
+        # CONTROL: the anonymiser did run -- the person in the user package is rewritten.
+        $demoPerson = @($demo.Phases | ForEach-Object { $_.Packages } | ForEach-Object { $_.Users } | Where-Object { $_.Name -like 'Zzyzx*' -or $_.UPN -like '*quibblewocket*' })
+        $demoPerson.Count | Should -Be 0
+        $script:rmRun.Demo | Should -Not -BeLike '*Zzyzx Quibblewocket*'
+        $script:rmRun.Demo | Should -BeLike '*@redacted.local*'
+    }
+
+    It 'every page site that must not read a licence row as a user asks the one predicate, and no site tests the pool tag alone' {
+        $html = $script:rmRun.Real
+        ([regex]::Matches($html, [regex]::Escape("indexOf('UNASSIGNED_POOL')"))).Count | Should -Be 1 -Because 'only isTenantPkg names the pool tag'
+        ([regex]::Matches($html, [regex]::Escape("indexOf('TEAMS_ROOMS_BASIC')"))).Count | Should -BeGreaterOrEqual 4 -Because 'the predicate plus the three label sites that tell Rooms from the pool'
+        # The six sites: cross-tile index, CSV export, package card, phase subtotal, package modal, client-side anonymiser.
+        foreach ($site in @(
+            @{ Fn = 'buildUserOccur';  Needle = 'if (isTenantPkg(p)) return;' },
+            @{ Fn = 'pkgCsvExport';    Needle = 'var isTenant = isTenantPkg(p);' },
+            @{ Fn = 'pkgCard';         Needle = 'isTenantPkg(p) ? (isRooms' },
+            @{ Fn = 'renderPhases';    Needle = 'if (!isTenantPkg(p)) { usr +=' },
+            @{ Fn = 'renderPackageModal'; Needle = 'var isTenant = isTenantPkg(p);' },
+            @{ Fn = 'DEMO_Anonymize';  Needle = 'if (isTenantPkg(p)) return;' })) {
+            $body = [regex]::Match($html, "function $($site.Fn)\([^)]*\) \{[\s\S]*?\r?\n\}").Value
+            $body | Should -Not -BeNullOrEmpty -Because "$($site.Fn) must be liftable for this pin to mean anything"
+            $body.Contains($site.Needle) | Should -BeTrue -Because "$($site.Fn) must ask isTenantPkg"
+        }
+    }
+
+    It 'the CSV export names a Rooms package''s columns Licence / Rooms, and the pool keeps SKU / Unassigned seats' {
+        $fn = [regex]::Match($script:rmRun.Real, 'function pkgCsvExport\(\)\s*\{[\s\S]*?\n\}').Value
+        $fn | Should -Not -BeNullOrEmpty
+        $fn.Contains("['Licence', 'Rooms', 'Annual savings (EUR)', 'Addressed']") | Should -BeTrue
+        $fn.Contains("['SKU', 'Unassigned seats', 'Annual savings (EUR)', 'Addressed']") | Should -BeTrue -Because 'the pool header is still there'
+    }
+
+    # The source pin above finds both header literals even when a flipped condition never picks the Rooms one (measured: the
+    # ternary's test replaced by a constant false passed it), so the page's own function is lifted and RUN, with csvDownload
+    # stubbed to capture the table it would have written.
+    It 'the CSV export WRITES the Rooms package under Licence / Rooms and the pool under SKU / Unassigned seats, and a person''s package under the user columns (node)' -Skip:(-not $script:hasNode) {
+        $lift = foreach ($pattern in @(
+            'function asArray\(x\)[^\r\n]*',
+            'function isTenantPkg\(p\)[^\r\n]*',
+            'function pkgKeyOf\([^\r\n]*',
+            'function userKeyOf\([^\r\n]*',
+            'function rowKey\([^\r\n]*',
+            'function progIsDone\([^\r\n]*',
+            'function pkgCsvExport\(\)\s*\{[\s\S]*?\r?\n\}')) {
+            $m = [regex]::Match($script:rmRun.Real, $pattern)
+            if (-not $m.Success) { throw "could not lift '$pattern' out of the rendered HTML" }
+            $m.Value
+        }
+        $pre = @'
+var DEMO_applied = false, PROGRESS = {}, PROGRESS_KEY = 'loa-remplan::tenant::20990101_000000';
+var _modalPkg = null, _modalIsComp = false, _modalUsers = [], captured = null;
+function csvDownload(name, rows) { captured = { name: name, rows: rows }; }
+function crossTileText() { return ''; }
+'@
+        $post = @'
+function run(p, users) { _modalPkg = p; _modalIsComp = false; _modalUsers = users; captured = null; pkgCsvExport(); return captured; }
+var roomsPkg = { Action: 'Move Teams Rooms Pro devices to the free Basic licence', Phase: 2, Tags: ['TEAMS_ROOMS_BASIC'] };
+var roomsUsers = [
+  { UPN: 'Microsoft_Teams_Rooms_Pro', Name: 'Microsoft Teams Rooms Pro', Dept: '3 room(s)', SavingsEUR: 1249.2 },
+  { UPN: 'MEETING_ROOM', Name: 'Microsoft Teams Rooms Standard', Dept: '2 room(s)', SavingsEUR: 684 }
+];
+PROGRESS[rowKey(roomsPkg, false, roomsUsers[1])] = true;
+var rooms = run(roomsPkg, roomsUsers);
+var pool = run({ Action: 'True-down unassigned licenses', Phase: 2, Tags: ['UNASSIGNED_POOL'] },
+  [{ UPN: 'SPE_E3', Name: 'Microsoft 365 E3', Dept: '5', SavingsEUR: 1986 }]);
+var person = run({ Action: 'Remove license', Phase: 1, Tags: ['DISABLED_ACCOUNT'] },
+  [{ UPN: 'a@contoso.com', Name: 'A', Dept: 'X', Licenses: 'E3', AnnualCostEUR: 500, SavingsEUR: 400 }]);
+console.log(JSON.stringify({ rooms: rooms, pool: pool, person: person }));
+'@
+        $js = $pre + "`n" + ($lift -join "`n") + "`n" + $post
+        $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-rm-csv-$([guid]::NewGuid().ToString('N')).js")
+        try {
+            [System.IO.File]::WriteAllText($tmp, $js, (New-Object System.Text.UTF8Encoding $false))
+            $raw = (& node $tmp 2>&1 | Out-String)
+            if ($LASTEXITCODE -ne 0) { throw "node harness failed (exit $LASTEXITCODE):`n$raw" }
+        } finally { Remove-Item -Path $tmp -Force -ErrorAction SilentlyContinue }
+        $r = $raw.Trim() | ConvertFrom-Json
+
+        @($r.rooms.rows[0]) | Should -Be @('Licence', 'Rooms', 'Annual savings (EUR)', 'Addressed')
+        @($r.rooms.rows).Count | Should -Be 3 -Because 'a header and one line per Pro spelling'
+        @($r.rooms.rows[1]) | Should -Be @('Microsoft Teams Rooms Pro', '3 room(s)', 1249, 'no')
+        @($r.rooms.rows[2]) | Should -Be @('Microsoft Teams Rooms Standard', '2 room(s)', 684, 'yes') -Because 'the Addressed column reads the row''s own progress key'
+        $r.rooms.name | Should -Be 'M365_Remediation_Move_Teams_Rooms_Pro_devices_to_the_free_Basic_licence_20990101_000000.csv'
+        # CONTROLS: the pool keeps its header, and a person's package keeps the user columns (non-vacuity of the three-way split).
+        @($r.pool.rows[0]) | Should -Be @('SKU', 'Unassigned seats', 'Annual savings (EUR)', 'Addressed')
+        @($r.person.rows[0]) | Should -Be @('Name', 'UPN', 'Department', 'Assigned licenses', 'Annual license cost (EUR)', 'Attributed savings (EUR)', 'Addressed', 'Compliance track')
+    }
+
+    It 'the package card counts licences, not users: its unit label is licence(s) (CONTROL: the pool''s stays SKU(s), a user package''s user(s))' {
+        $fn = [regex]::Match($script:rmRun.Real, 'function pkgCard\([^)]*\) \{[\s\S]*?\r?\n\}').Value
+        $fn.Contains("isTenantPkg(p) ? (isRooms ? ' licence(s)' : ' SKU(s)') : ' user(s)'") | Should -BeTrue
+    }
+
+    It 'the PowerShell side asks the one Test-TenantPackage, which names both tags, and the anonymiser no longer tests the pool tag alone' {
+        $src = Get-Content $script:scriptPath -Raw
+        $fn = [regex]::Match($src, 'function Test-TenantPackage \{[\s\S]*?\r?\n\}').Value
+        $fn | Should -BeLike "*-contains 'UNASSIGNED_POOL'*"
+        $fn | Should -BeLike "*-contains 'TEAMS_ROOMS_BASIC'*"
+        $src | Should -BeLike '*if (Test-TenantPackage $pkg) { continue }*'
+        $src | Should -Not -BeLike "*-contains 'UNASSIGNED_POOL') { continue }*"
     }
 }

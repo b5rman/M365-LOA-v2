@@ -21,6 +21,9 @@
 #     covered out-of-band as part of the Step 4 real-data verification, not in this suite,
 #     matching the established convention above.
 
+# node and the docx package are optional here (see tests/JsSuite.Tests.ps1): the one test that renders a real .docx skips without them.
+$script:rmCanRender = [bool](Get-Command node -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath "$PSScriptRoot\..\node_modules\docx")
+
 BeforeAll {
     $script:docPath = "$PSScriptRoot\..\M365-AssessmentDoc.ps1"
     $script:jsPath  = "$PSScriptRoot\..\generate-report.js"
@@ -476,5 +479,182 @@ Describe 'generate-report.js -- the Purview notice is not framed as a licensing 
     It 'the file still parses' -Skip:(-not (Get-Command node -ErrorAction SilentlyContinue)) {
         $out = & node --check $script:pvJsPath 2>&1
         $LASTEXITCODE | Should -Be 0 -Because "node --check reported: $out"
+    }
+}
+
+# ================================================================
+# Teams Rooms Pro to Basic (owner decision 2026-10-11): the .txt's TENANT RIGHT-SIZING block reaches the Word report.
+# ================================================================
+# The Word generator reads only the .txt narrative, never the exec CSV's Tenant rows, so the Rooms amount that joined
+# Estimated Optimization Potential needs a narrative block and a parser for it. The real parse loop is lifted out of
+# M365-AssessmentDoc.ps1 (anchor to anchor, never a copy kept here) and run against .txt fixtures, one of them written by
+# the real Export-OptimizationSummaryText, so the emitter and the parser cannot drift apart unseen.
+Describe 'M365-AssessmentDoc.ps1 -- TENANT RIGHT-SIZING block parse (Teams Rooms Pro to Basic, 2026-10-11)' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force -DisableNameChecking
+        Import-Module "$PSScriptRoot\..\modules\SummaryEngine.psm1" -Force -DisableNameChecking
+        $null = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue 6> $null
+
+        # The shipped parse loop, from its first helper function to the heatmap-override comment, run under StrictMode
+        # exactly as the script runs it; returns the $result hashtable it builds.
+        function script:Invoke-TxtParseFixture {
+            param([string[]]$TxtLines)
+            $startIdx = $script:docSrc.IndexOf('function Get-LineValue([string]$line) {')
+            $endIdx   = $script:docSrc.IndexOf('Override financial data from HTML heatmap')
+            if ($startIdx -lt 0 -or $endIdx -lt 0 -or $endIdx -le $startIdx) {
+                throw 'Could not locate the .txt parse loop anchors in M365-AssessmentDoc.ps1 -- source shape changed, update this harness'
+            }
+            $blockText = $script:docSrc.Substring($startIdx, $endIdx - $startIdx)
+            $lines = @($TxtLines)
+            $CustomerName = 'Contoso'
+            $sb = [scriptblock]::Create("Set-StrictMode -Version Latest`n" + $blockText + "`n`$result")
+            & $sb
+        }
+
+        # A .txt in the shipped shape (de-DE grouping): exec summary, both tiers, Other savings, the pool block, then the new block.
+        $euro = [string][char]0x20AC
+        $script:rmTxtBlock = @(
+            '  TENANT RIGHT-SIZING -- Teams Rooms:'
+            "    Teams Rooms Pro to Basic: 3 of 3 rooms -- ${euro}1.249,20/yr (0/25 free Basic slots used)"
+            '    Note: Teams Rooms Basic is free for up to 25 certified devices per tenant. Included in Estimated Optimization Potential total.'
+        )
+        $script:rmTxtHead = @(
+            'M365 LICENSE ASSESSMENT SUMMARY'
+            '2026-10-11'
+            'Report Period: D90'
+            'Tenant: contoso.com'
+            '================================================================'
+            'EXECUTIVE FINANCIAL SUMMARY'
+            "  Total Annual M365 Spend      : ${euro}9.940,80"
+            "  Estimated Optimization Potential   : ${euro}11.190,00  (112.6% of annual spend)"
+            ''
+            '  TIER 1 -- Quick Wins:'
+            "    Dormant accounts (no sign-in >30d)     : ${euro}420,00  (1 flagged, 1 primary)"
+            '    ----------------------------------------'
+            "    Tier 1 Subtotal             : ${euro}420,00/yr  (4.2%)"
+            ''
+            '  TIER 2 -- Right-Sizing Opportunities:'
+            "    Exchange Plan 2 -> Plan 1 (mailbox <50 GB)        : ${euro}100,00  (1 users)"
+            '    ----------------------------------------'
+            "    Tier 2 Subtotal             : ${euro}100,00/yr  (1.0%)"
+            "    Other savings (Tier-3/hygiene-primary users' secondary reclaim) : ${euro}60,00/yr  (0.6%) -- included in Estimated Optimization Potential"
+            ''
+        )
+        $script:rmTxtPool = @(
+            '  TENANT POOL -- Unassigned License Waste:'
+            "    Microsoft 365 E3: 20/100 unassigned (20%) -- ${euro}9.520,80/yr"
+            '    ----------------------------------------'
+            "    Pool waste total              : ${euro}9.520,80/yr  (95.8%)"
+            '    Note: Unassigned licenses are paid but unused. Consider whether to reduce'
+            '    the seat count at the next renewal or assign them to users. Included in Estimated Optimization Potential total.'
+        )
+        $script:rmTxtTail = @(
+            '================================================================'
+            ''
+            'COST ANALYSIS (EUR):'
+            "  Total monthly spend         : ${euro}828,40"
+            "  Total annual spend          : ${euro}9.940,80"
+        )
+    }
+
+    It 'parses the block into rooms, Pro rooms and the euro amount, and leaves every other figure where it was' {
+        $r = Invoke-TxtParseFixture ($script:rmTxtHead + $script:rmTxtPool + @('') + $script:rmTxtBlock + $script:rmTxtTail)
+        $euro = [string][char]0x20AC
+        $r.tenantRightSizing | Should -Not -BeNullOrEmpty
+        $r.tenantRightSizing.rooms | Should -Be '3'
+        $r.tenantRightSizing.proRooms | Should -Be '3'
+        $r.tenantRightSizing.amount | Should -Be "${euro}1.249,20"
+        # Nothing else moved: the new lines were not swallowed by a Tier / Pool catch-all and did not flip the section.
+        $r.optimizationPotentialExact | Should -Be "${euro}11.190,00"
+        $r.tier1.subtotal | Should -Be "${euro}420,00/yr"
+        $r.tier2.subtotal | Should -Be "${euro}100,00/yr"
+        @($r.tier2.items).Count | Should -Be 1 -Because 'the Rooms line is not a bogus extra Tier 2 row'
+        $r.tier2.items[0].category | Should -BeLike 'Exchange Plan 2*'
+        $r.otherSavings | Should -Be "${euro}60,00"
+        @($r.poolWaste.items).Count | Should -Be 1 -Because 'the Rooms line is not a bogus extra pool row'
+        $r.poolWaste.total | Should -Be "${euro}9.520,80/yr"
+    }
+
+    It 'also parses when the tenant has no pool block (the block then follows the Tier 2 lines directly)' {
+        $r = Invoke-TxtParseFixture ($script:rmTxtHead + $script:rmTxtBlock + $script:rmTxtTail)
+        $r.tenantRightSizing.rooms | Should -Be '3'
+        $r.tenantRightSizing.amount | Should -Be ([string][char]0x20AC + '1.249,20')
+        @($r.poolWaste.items).Count | Should -Be 0
+        @($r.tier2.items).Count | Should -Be 1
+    }
+
+    It 'CONTROL: a .txt without the block leaves tenantRightSizing null, so the report renders no section' {
+        $r = Invoke-TxtParseFixture ($script:rmTxtHead + $script:rmTxtPool + $script:rmTxtTail)
+        $r.ContainsKey('tenantRightSizing') | Should -BeTrue -Because 'the key is seeded, so StrictMode never meets a missing one'
+        $r.tenantRightSizing | Should -BeNullOrEmpty
+    }
+
+    It 'agrees with the real emitter: the .txt Export-OptimizationSummaryText writes for a tenant with three Pro rooms parses back to the same rooms and amount' {
+        $row = [PSCustomObject]@{
+            'User Principal Name' = 'dormant@contoso.com'; 'Assessment Category' = 'Dormant'; 'Annual License Cost (EUR)' = [decimal]420
+            'Estimated Annual Savings (EUR)' = [decimal]420; 'Assigned Licenses' = 'Microsoft 365 E3'; 'Assessment' = ''
+            'Security Coverage' = 'Basic'; 'Compliance Coverage' = 'Basic'; 'Mailbox Type' = 'UserMailbox'; 'User Type' = 'Member'
+            'Admin Roles' = ''; 'Litigation Hold' = ''; 'Department' = ''; 'Missing Data Sources' = ''; 'All Tags' = 'DORMANT'
+        }
+        $sku = {
+            param($Part, $Enabled, $Consumed)
+            [PSCustomObject]@{ SkuPartNumber = $Part; ConsumedUnits = $Consumed; CapabilityStatus = 'Enabled'; AppliesTo = 'User'
+                PrepaidUnits = [PSCustomObject]@{ Enabled = $Enabled; Warning = 0; Suspended = 0 } }
+        }
+        $skus = @((& $sku 'SPE_E3' 100 80), (& $sku 'Microsoft_Teams_Rooms_Pro' 3 3))
+        # The emitter formats with the host culture and the parser reads de-DE style text: pin the culture so the amount is
+        # one string everywhere, and restore it whatever happens.
+        $orig = [System.Threading.Thread]::CurrentThread.CurrentCulture
+        try {
+            [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::GetCultureInfo('de-DE')
+            $sum = Build-ExecutiveSummary -UserRows @($row) -SkuInventoryData @{} -SubscribedSkus $skus
+            $path = Export-OptimizationSummaryText -UserRows @($row) -SummaryRows $sum -SubscribedSkus $skus -OutputFolder $TestDrive -Timestamp 'ADRM01'
+        } finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $orig }
+        $r = Invoke-TxtParseFixture (Get-Content -LiteralPath $path -Encoding UTF8)
+        $r.tenantRightSizing | Should -Not -BeNullOrEmpty -Because 'the emitter writes the block the parser reads'
+        $r.tenantRightSizing.rooms | Should -Be '3'
+        $r.tenantRightSizing.proRooms | Should -Be '3'
+        $r.tenantRightSizing.amount | Should -Be ([string][char]0x20AC + '1.249,20')
+        @($r.tier2.items | Where-Object { $_.category -like 'Teams Rooms*' }).Count | Should -Be 0 -Because 'and the Rooms line is not a Tier row'
+    }
+
+    It 'the Teams Rooms tile is not a Tier row in the Word report (CONTROL: the same fields under another label are)' {
+        $tile = { param($label) @{ label = $label; tier = 2; savings = 1249; users = 3; countOnly = $false; advisory = $false } }
+        $r = Invoke-TilesBlockFixture -Tiles @(
+            (& $tile 'Teams Rooms Pro to Basic'),
+            (& $tile 'Teams Rooms Review'),
+            @{ label = 'Exchange Plan 2 to Plan 1'; tier = 2; savings = 100; users = 2; countOnly = $false; advisory = $false },
+            @{ label = 'Unassigned Licenses'; tier = 1; savings = 9999; users = 5 })
+        @($r.tier2.items.category) | Should -Not -Contain 'Teams Rooms Pro to Basic' -Because 'its amount is in the .txt block and the Tenant-Level section, not the Tier 2 subtotal'
+        @($r.tier2.items.category) | Should -Contain 'Teams Rooms Review' -Because 'non-vacuity: the exclusion is keyed on the label'
+        @($r.tier2.items.category) | Should -Contain 'Exchange Plan 2 to Plan 1'
+        @($r.tier1.items).Count | Should -Be 0 -Because 'the pool tile stays out as before'
+    }
+
+    It 'Source: $result seeds tenantRightSizing as $null, alongside the other parsed figures' {
+        $script:docSrc.Contains('tenantRightSizing    = $null') | Should -BeTrue
+    }
+
+    # The seam between the parser (PowerShell) and the renderer (generate-report.js): each side is pinned on its own, so a
+    # renamed key on one side would pass both. This runs the parser's own JSON through the real generator.
+    It 'the parsed block renders on the Word page: the parser result, as JSON, gives the Tenant-Level Right-Sizing row (node)' -Skip:(-not $script:rmCanRender) {
+        $r = Invoke-TxtParseFixture ($script:rmTxtHead + $script:rmTxtPool + @('') + $script:rmTxtBlock + $script:rmTxtTail)
+        $root = (Resolve-Path "$PSScriptRoot\..").Path
+        $dir = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-adrm-$([guid]::NewGuid().ToString('N'))")
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        try {
+            $jsonPath = Join-Path $dir 'in.json'; $docxPath = Join-Path $dir 'out.docx'; $textPath = Join-Path $dir 'text.txt'
+            [System.IO.File]::WriteAllText($jsonPath, ($r | ConvertTo-Json -Depth 10), (New-Object System.Text.UTF8Encoding $false))
+            $raw = (& node (Join-Path $root 'generate-report.js') $jsonPath $docxPath 2>&1 | Out-String)
+            $LASTEXITCODE | Should -Be 0 -Because "generate-report.js must accept the parser's JSON. Output:`n$raw"
+            # The text comes back through a UTF-8 FILE, never a pipe: the euro sign does not survive the console code page.
+            $probe = 'const { docxText } = require(process.argv[1]); require("fs").writeFileSync(process.argv[3], docxText(process.argv[2]), "utf8");'
+            $null = & node -e $probe (Join-Path $root 'tests/js/helpers/docx.js') $docxPath $textPath 2>&1
+            $text = [System.IO.File]::ReadAllText($textPath, [System.Text.Encoding]::UTF8)
+        } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+        $euro = [string][char]0x20AC
+        $text | Should -BeLike '*Tenant-Level Right-Sizing*'
+        $text | Should -BeLike "*Teams Rooms Pro to Basic 3 of 3 rooms ${euro}1.249,20*"
+        $text | Should -BeLike '*Tier 1 + Tier 2 + Other savings + Unassigned pool + Tenant right-sizing = *' -Because 'the fixture has Other savings, so the five-part sentence renders'
     }
 }

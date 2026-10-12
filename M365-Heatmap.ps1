@@ -970,7 +970,35 @@ $poolTile = [PSCustomObject]@{
     countOnly = $false
     tier      = 1
 }
-$tileData = @($poolTile) + @($tileData)
+
+# Teams Rooms Pro to Basic tile (tenant-level, like the pool: it has no per-user rows) --------------------
+# The exec summary's TENANT RIGHT-SIZING TOTAL row is the ONE Tenant row this dashboard reads: its amount is the
+# Teams Rooms saving that joined Estimated Optimization Potential (owner decision 2026-10-11). Take the amount
+# from that row alone -- never from the descriptive "Teams Rooms: N of M Pro ..." row, whose Users cell is a room
+# count and whose amount is the same figure again -- and the room count from the descriptive row. No total row
+# (no priced Pro room, or an older CSV) means no tile and no KPI term. Tier 2: it is a right-sizing opportunity.
+[decimal]$roomsSavings = 0
+$roomsTotalRow = @($summaryRows | Where-Object { $_.'Tier' -eq 'Tenant' -and $_.'Category' -eq 'TENANT RIGHT-SIZING TOTAL' }) | Select-Object -First 1
+if ($roomsTotalRow) { $roomsSavings = Parse-Decimal ([string]$roomsTotalRow.'Annual Amount (EUR)') }
+$roomsTiles = @()
+if ($roomsSavings -gt 0) {
+    $roomsDescRow = @($summaryRows | Where-Object { $_.'Tier' -eq 'Tenant' -and $_.'Category' -like 'Teams Rooms: *' }) | Select-Object -First 1
+    [int]$roomsCount = 0
+    if ($roomsDescRow) { [void][int]::TryParse(([string]$roomsDescRow.'Users' -replace '\D', ''), [ref]$roomsCount) }
+    $roomsTiles = @([PSCustomObject]@{
+        label     = 'Teams Rooms Pro to Basic'
+        desc      = 'Pro rooms that can use the free Basic licence'
+        color     = '#ffd166'
+        key       = ''
+        tags      = @()
+        users     = $roomsCount
+        savings   = [math]::Round($roomsSavings, 0)
+        advisory  = $false
+        countOnly = $false
+        tier      = 2
+    })
+}
+$tileData = @($poolTile) + @($roomsTiles) + @($tileData)
 
 # ── Per-user capability data (Tab 3) ─────────────────────────────────────────
 $rowsByUpn = @{}
@@ -1037,7 +1065,8 @@ if ($summaryRows) {
 if ($kpiTotalSpend -eq 0) {
     $kpiTotalSpend = ($rows | ForEach-Object { Parse-Decimal $_.'Annual License Cost (EUR)' } | Measure-Object -Sum).Sum
 }
-# Headline savings = per-user savings (each user counted once) + unassigned pool waste.
+# Headline savings = per-user savings (each user counted once) + unassigned pool waste + the Teams Rooms Pro
+# to Basic amount (the two tenant-level terms no user row books).
 # Sum the UNFILTERED $rows (one row per user), NOT $userData: the money KPIs are whole-tenant
 # aggregates by contract, independent of which rows qualify as assessment-view members. The
 # two sets happen to yield the same figure today -- a row is only held back from $userData
@@ -1047,8 +1076,10 @@ if ($kpiTotalSpend -eq 0) {
 # and the remediation plan both count those unfiltered, so the heatmap KPI MUST too,
 # otherwise the three deliverables disagree on the headline figure (audit #4 / crit gap 6).
 # Do NOT sum $tileData savings here -- tiles can overlap (a user with two findings appears
-# in two tiles), inflating the figure.
-$kpiSavingsPot = [decimal](($rows | ForEach-Object { Parse-Decimal $_.'Estimated Annual Savings (EUR)' } | Measure-Object -Sum).Sum) + $unassignedWaste
+# in two tiles), inflating the figure. For the same reason the Rooms term is $roomsSavings (the exec
+# summary's total row), never the Rooms tile: the exec summary, the remediation plan and this KPI must
+# all agree on the headline, and the plan's Totals.SavingsEUR carries the same Rooms package.
+$kpiSavingsPot = [decimal](($rows | ForEach-Object { Parse-Decimal $_.'Estimated Annual Savings (EUR)' } | Measure-Object -Sum).Sum) + $unassignedWaste + $roomsSavings
 # Exec summary Total Annual M365 Spend already includes unassigned pool waste - use as-is
 $kpiTotalSpendWithPool = $kpiTotalSpend
 $kpiSavingsPct = if ($kpiTotalSpendWithPool -gt 0) { [math]::Round($kpiSavingsPot / $kpiTotalSpendWithPool * 100, 1) } else { 0 }
@@ -1056,17 +1087,21 @@ $kpiCompCost  = [decimal](($rows | ForEach-Object { Parse-Decimal $_.'Estimated 
 $kpiCompUsers = @($rows | Where-Object { (Parse-Decimal $_.'Estimated Compliance Cost (EUR)') -gt 0 }).Count
 
 # The "Potential Annual Savings" breakdown prints two rounded parts (per-user savings +
-# unassigned pool) that must sum EXACTLY to the printed whole (kpiSavingsPot, also
+# unassigned pool; a third, the Teams Rooms Pro to Basic amount, when the tenant has one)
+# that must sum EXACTLY to the printed whole (kpiSavingsPot, also
 # independently rounded) -- rounding each part on its own can be off by 1 from rounding the
 # sum (a real run printed 24249 + 83412 = 107661 against a headline of 107660, since each
 # part was N0-rounded independently). Deriving the per-user part from the rounded whole
-# minus the rounded pool guarantees the printed parts always reconcile to the headline.
+# minus the rounded pool (and Rooms) terms guarantees the printed parts always reconcile to the headline.
 # SOLE CONSUMER is now that tile's hover title= tooltip: the breakdown used to ALSO print as
 # a second visible sub-line, removed 2026-07-26 as duplication of the tooltip it sits on.
 # Keep the derivation anyway -- the tooltip formats the same pair and would drift back into
 # the off-by-one above if either figure were re-rounded independently at the call site.
 $_kpiPoolR    = [math]::Round($unassignedWaste, 0)
-$_kpiPerUserR = [math]::Round($kpiSavingsPot, 0) - $_kpiPoolR
+$_kpiRoomsR   = [math]::Round($roomsSavings, 0)
+$_kpiPerUserR = [math]::Round($kpiSavingsPot, 0) - $_kpiPoolR - $_kpiRoomsR
+# Named in the tooltip only when the tenant has a Rooms amount, so every other tenant's tooltip reads as before.
+$_kpiRoomsTip = if ($roomsSavings -gt 0) { " + Teams Rooms Pro to Basic: &euro;$([string]::Format('{0:N0}', $_kpiRoomsR))" } else { '' }
 
 # ── JSON helpers ──────────────────────────────────────────────────────────────
 function To-JsonString([object]$obj) {
@@ -1887,7 +1922,7 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
       <div class="value">&euro;$([string]::Format('{0:N0}', $kpiTotalSpendWithPool))/yr</div>
       <div class="sub">assigned + unassigned</div>
     </div>
-    <div class="kpi good" title="Per-user savings: &euro;$([string]::Format('{0:N0}', $_kpiPerUserR)) + Unassigned licenses: &euro;$([string]::Format('{0:N0}', $_kpiPoolR))&#10;&#10;Individual tiles may overlap (users can appear in multiple tiles), so tile totals do not sum to this figure.">
+    <div class="kpi good" title="Per-user savings: &euro;$([string]::Format('{0:N0}', $_kpiPerUserR)) + Unassigned licenses: &euro;$([string]::Format('{0:N0}', $_kpiPoolR))$_kpiRoomsTip&#10;&#10;Individual tiles may overlap (users can appear in multiple tiles), so tile totals do not sum to this figure.">
       <div class="label">Potential Annual Savings</div>
       <div class="value">&euro;$([string]::Format('{0:N0}', $kpiSavingsPot))/yr</div>
       <div class="sub">$kpiSavingsPct% of annual spend</div>
@@ -3336,8 +3371,10 @@ let activeTileIdx = -1;
 function clickTile(idx) {
   const t = TILES[idx];
   if (!t.users && !t.savings) return;
-  // Only the pool tile has neither a category key nor tags; tag-driven tiles have key=''.
-  if (!t.key && !(t.tags && t.tags.length)) { activeTileIdx = -1; showPoolModal(); return; }
+  // Only the two tenant-level tiles (the pool and Teams Rooms Pro to Basic) have neither a category key nor
+  // tags; tag-driven tiles have key=''. Neither has per-user rows to drill into: the pool opens its own
+  // modal, the Rooms tile opens nothing (the pool modal would list the wrong thing under it).
+  if (!t.key && !(t.tags && t.tags.length)) { activeTileIdx = -1; if (t.label === 'Unassigned Licenses') showPoolModal(); return; }
   showTileModal(idx);
 }
 

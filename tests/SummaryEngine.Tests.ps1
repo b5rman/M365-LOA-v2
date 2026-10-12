@@ -2837,7 +2837,8 @@ Describe 'MDO tenant-level compliance notices (EX-01 / EX-15)' {
 # ================================================================
 # The exec CSV those two rows live in reaches NO customer deliverable: M365-AssessmentDoc.ps1
 # parses only M365_OptimizationSummary_*.txt, M365-SummaryXLS.ps1 deletes the Executive
-# Summary tab, and the heatmap filters exec rows by Tier and never reads 'Tenant'. So each
+# Summary tab, and the heatmap filters exec rows by Tier and reads exactly one 'Tenant' row
+# (the Teams Rooms TENANT RIGHT-SIZING TOTAL, 2026-10-11 -- neither of these two). So each
 # row has a narrative twin in Export-OptimizationSummaryText's LICENSING COMPLIANCE section
 # -- the one section whose lines the Word report actually renders.
 #
@@ -4655,5 +4656,290 @@ Describe 'Per-server licences leave the unassigned-seat pool (2026-10-01)' {
         $t = Get-Content $p -Raw
         $t | Should -Not -Match 'TENANT POOL'
         $t | Should -Match 'Microsoft Defender for Endpoint Server: 8 license\(s\)'
+    }
+}
+
+# ================================================================
+# Teams Rooms Pro to Basic joins Estimated Optimization Potential (owner decision 2026-10-11)
+# ================================================================
+# The exec CSV printed a Teams Rooms saving on its own Tenant row that no reconciled figure counted: the headline,
+# the reconciliation and every consumer that rebuilds the headline ignored it. It now joins the headline beside the
+# unassigned-seat pool (both are tenant-level euros no user row books), and a TENANT RIGHT-SIZING TOTAL row carries
+# it into the reconciliation: Tier 1 + Tier 2 + Other + Pool + Tenant right-sizing = Estimated Optimization Potential.
+# Every expected figure below is derived HERE from the fixture, never from the code under test.
+
+Describe 'Build-ExecutiveSummary -- Teams Rooms Pro to Basic joins Estimated Optimization Potential (2026-10-11)' {
+
+    BeforeAll {
+        # User rows: a Tier 1 row (420), a Tier 2 row (100) and a Compliance-Gap-primary row (60) that falls to OTHER
+        # SAVINGS, so all four user-side terms of the reconciliation are non-zero.
+        function script:New-RmRows {
+            @(
+                (New-MockUserRow -UPN 'dormant@contoso.com'   -AnnualCost 420 -Savings 420 -Category 'Dormant'          -Tags 'DORMANT')
+                (New-MockUserRow -UPN 'rightsize@contoso.com' -AnnualCost 300 -Savings 100 -Category 'EXO Right-Sizing' -Tags 'EXO_RIGHTSIZE')
+                (New-MockUserRow -UPN 'compgap@contoso.com'   -AnnualCost 200 -Savings 60  -Category 'Compliance Gap'   -Tags 'COMPLIANCE_GAP')
+            )
+        }
+        # The Rooms subscriptions are fully assigned (Enabled = Consumed), so they add no unassigned-seat pool of their
+        # own: the only pool is the 20 spare SPE_E3 seats, and the Rooms term is the only thing the SKUs add.
+        function script:New-RmSkus {
+            param([int]$Pro = 3, [int]$Basic = 0, [string]$ProPart = 'Microsoft_Teams_Rooms_Pro')
+            $list = @(New-MockSubscribedSku -SkuPartNumber 'SPE_E3' -Enabled 100 -Consumed 80)
+            if ($Pro -gt 0)   { $list += New-MockSubscribedSku -SkuPartNumber $ProPart -Enabled $Pro -Consumed $Pro }
+            if ($Basic -gt 0) { $list += New-MockSubscribedSku -SkuPartNumber 'Microsoft_Teams_Rooms_Basic' -Enabled $Basic -Consumed $Basic }
+            return , $list
+        }
+        function script:Get-RmRow {
+            param($Rows, [string]$Tier, [string]$Category)
+            @($Rows | Where-Object { $_.Tier -eq $Tier -and $_.Category -eq $Category }) | Select-Object -First 1
+        }
+        function script:Get-RmAmount {
+            param($Rows, [string]$Tier, [string]$Category)
+            $row = Get-RmRow -Rows $Rows -Tier $Tier -Category $Category
+            if (-not $row) { throw "no $Tier row named '$Category'" }
+            [decimal]$row.'Annual Amount (EUR)'
+        }
+
+        $script:rmUser   = [decimal](420 + 100 + 60)
+        $script:rmPool   = [math]::Round([decimal](Get-SkuMonthlyPrice 'SPE_E3') * 12 * 20, 2)
+        $script:rmRooms  = [decimal](3 * 34.70 * 12)
+        $script:rmWith   = Build-ExecutiveSummary -UserRows (New-RmRows) -SkuInventoryData @{} -SubscribedSkus (New-RmSkus)
+        $script:rmWithout = Build-ExecutiveSummary -UserRows (New-RmRows) -SkuInventoryData @{} -SubscribedSkus (New-RmSkus -Pro 0)
+    }
+
+    It 'the headline is user rows + unassigned pool + the Rooms amount (CONTROL: without the Rooms SKUs it is the first two)' {
+        $script:rmPool | Should -BeGreaterThan 0 -Because 'non-vacuity: the fixture really has a pool'
+        $script:rmRooms | Should -Be ([decimal]1249.20) -Because 'non-vacuity: 3 Pro rooms at 34.70 a month, a year'
+        Get-RmAmount $script:rmWith 'Overview' 'Estimated Optimization Potential' | Should -Be ($script:rmUser + $script:rmPool + $script:rmRooms)
+        Get-RmAmount $script:rmWithout 'Overview' 'Estimated Optimization Potential' | Should -Be ($script:rmUser + $script:rmPool)
+    }
+
+    It 'reconciles: Tier 1 + Tier 2 + Other + Pool + Tenant right-sizing = the headline, and OTHER SAVINGS does not absorb the Rooms amount' {
+        $tier1 = Get-RmAmount $script:rmWith 'Tier 1' 'TIER 1 SUBTOTAL'
+        $tier2 = Get-RmAmount $script:rmWith 'Tier 2' 'TIER 2 SUBTOTAL'
+        $other = Get-RmAmount $script:rmWith 'Tier 2' 'OTHER SAVINGS (Tier-3-primary rows with secondary reclaim)'
+        $pool  = Get-RmAmount $script:rmWith 'Pool' 'POOL WASTE TOTAL'
+        $rooms = Get-RmAmount $script:rmWith 'Tenant' 'TENANT RIGHT-SIZING TOTAL'
+        $tier1 | Should -Be 420
+        $tier2 | Should -Be 100
+        $other | Should -Be 60 -Because 'the Rooms amount is not a user row: OTHER SAVINGS stays totalSavings - (Tier 1 + Tier 2)'
+        $pool  | Should -Be $script:rmPool
+        $rooms | Should -Be $script:rmRooms
+        ($tier1 + $tier2 + $other + $pool + $rooms) | Should -Be (Get-RmAmount $script:rmWith 'Overview' 'Estimated Optimization Potential')
+    }
+
+    It 'TENANT RIGHT-SIZING TOTAL is a Tenant row (never Pool) with an empty Users cell and its share of spend, directly after the descriptive row' {
+        $total = Get-RmRow $script:rmWith 'Tenant' 'TENANT RIGHT-SIZING TOTAL'
+        $total | Should -Not -BeNullOrEmpty
+        $total.Tier | Should -BeExactly 'Tenant' -Because 'the heatmap parses Tier Pool rows as SKU pseudo-rows'
+        $total.Users | Should -BeExactly ''
+        $spend = Get-RmAmount $script:rmWith 'Overview' 'Total Annual M365 Spend'
+        $total.'Pct of Spend' | Should -BeExactly "$([math]::Round($script:rmRooms / $spend * 100, 1))%"
+        $names = @($script:rmWith | ForEach-Object { $_.Category })
+        $lead = $names.IndexOf('Teams Rooms: 3 of 3 Pro can use free Basic (0/25 Basic slots used)')
+        $lead | Should -BeGreaterThan -1
+        $names[$lead + 1] | Should -BeExactly 'TENANT RIGHT-SIZING TOTAL'
+    }
+
+    It 'the spend denominator does not move: the Pro seats are consumed seats already inside Total Annual M365 Spend' {
+        $with = Get-RmAmount $script:rmWith 'Overview' 'Total Annual M365 Spend'
+        $without = Get-RmAmount $script:rmWithout 'Overview' 'Total Annual M365 Spend'
+        $with | Should -Be $without
+        $with | Should -Be ([math]::Round([decimal](420 + 300 + 200) + $script:rmPool, 2)) -Because 'user licence costs + the pool, nothing for Rooms'
+    }
+
+    It 'the descriptive row keeps its lead and carries the same amount as the total' {
+        $row = Get-RmRow $script:rmWith 'Tenant' 'Teams Rooms: 3 of 3 Pro can use free Basic (0/25 Basic slots used)'
+        $row | Should -Not -BeNullOrEmpty
+        $row.Users | Should -Be 3
+        [decimal]$row.'Annual Amount (EUR)' | Should -Be $script:rmRooms
+    }
+
+    It 'a Pro spelling with no list price is named on the row and left out of the amount, headline and total alike' {
+        (Get-SkuMonthlyPrice 'MTR_PREM') | Should -Be 0 -Because 'non-vacuity: Teams Rooms Premium has no price row'
+        $skus = @(New-MockSubscribedSku -SkuPartNumber 'SPE_E3' -Enabled 100 -Consumed 80) +
+                @(New-MockSubscribedSku -SkuPartNumber 'Microsoft_Teams_Rooms_Pro' -Enabled 3 -Consumed 3) +
+                @(New-MockSubscribedSku -SkuPartNumber 'MTR_PREM' -Enabled 2 -Consumed 2)
+        $sum = Build-ExecutiveSummary -UserRows (New-RmRows) -SkuInventoryData @{} -SubscribedSkus $skus
+        $lead = 'Teams Rooms: 5 of 5 Pro can use free Basic (0/25 Basic slots used) -- 2 room(s) on a retired Rooms licence with no list price are counted in the rooms but not in the amount'
+        $row = Get-RmRow $sum 'Tenant' $lead
+        $row | Should -Not -BeNullOrEmpty -Because 'the lead counts all five rooms and the suffix names the two with no price'
+        $row.Users | Should -Be 5
+        [decimal]$row.'Annual Amount (EUR)' | Should -Be $script:rmRooms -Because 'only the three priced rooms are valued, at 34.70'
+        Get-RmAmount $sum 'Tenant' 'TENANT RIGHT-SIZING TOTAL' | Should -Be $script:rmRooms
+        Get-RmAmount $sum 'Overview' 'Estimated Optimization Potential' | Should -Be ($script:rmUser + $script:rmPool + $script:rmRooms)
+        # CONTROL: the all-priced tenant's lead has no suffix.
+        @($script:rmWith | Where-Object { $_.Category -like 'Teams Rooms:*' -and $_.Category -like '*retired Rooms licence*' }).Count | Should -Be 0
+    }
+
+    It 'a tenant whose Pro rooms are all unpriced prints the row count-only (blank amount) and books nothing' {
+        $skus = @(New-MockSubscribedSku -SkuPartNumber 'SPE_E3' -Enabled 100 -Consumed 80) +
+                @(New-MockSubscribedSku -SkuPartNumber 'MTR_PREM' -Enabled 2 -Consumed 2)
+        $sum = Build-ExecutiveSummary -UserRows (New-RmRows) -SkuInventoryData @{} -SubscribedSkus $skus
+        $row = @($sum | Where-Object { $_.Category -like 'Teams Rooms:*' }) | Select-Object -First 1
+        $row | Should -Not -BeNullOrEmpty -Because 'the rooms are still counted'
+        $row.Users | Should -Be 2
+        $row.'Annual Amount (EUR)' | Should -BeExactly '' -Because 'a printed zero would assert there is nothing here'
+        Get-RmRow $sum 'Tenant' 'TENANT RIGHT-SIZING TOTAL' | Should -BeNullOrEmpty
+        Get-RmAmount $sum 'Overview' 'Estimated Optimization Potential' | Should -Be ($script:rmUser + $script:rmPool)
+    }
+
+    It 'no Pro room, or no free Basic slot, prints neither Rooms row and adds nothing to the headline' {
+        $noPro = Build-ExecutiveSummary -UserRows (New-RmRows) -SkuInventoryData @{} -SubscribedSkus (New-RmSkus -Pro 0 -Basic 5)
+        $full  = Build-ExecutiveSummary -UserRows (New-RmRows) -SkuInventoryData @{} -SubscribedSkus (New-RmSkus -Pro 3 -Basic 25)
+        foreach ($sum in @($noPro, $full)) {
+            @($sum | Where-Object { $_.Category -like 'Teams Rooms:*' -or $_.Category -eq 'TENANT RIGHT-SIZING TOTAL' }).Count | Should -Be 0
+            Get-RmAmount $sum 'Overview' 'Estimated Optimization Potential' | Should -Be ($script:rmUser + $script:rmPool)
+        }
+        # CONTROL: one free slot left puts the rooms back.
+        $one = Build-ExecutiveSummary -UserRows (New-RmRows) -SkuInventoryData @{} -SubscribedSkus (New-RmSkus -Pro 3 -Basic 24)
+        Get-RmAmount $one 'Tenant' 'TENANT RIGHT-SIZING TOTAL' | Should -Be ([decimal](1 * 34.70 * 12))
+    }
+
+    It 'no other Tenant row joins the reconciliation: the Tenant Teams Unbundling twin carries money and stays outside it' {
+        $rows = @(New-RmRows) + @(New-MockUserRow -UPN 'tu@contoso.com' -AnnualCost 500 -Savings 150 -Category 'Teams Unbundling' -Tags 'TEAMS_UNBUNDLING')
+        $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus (New-RmSkus)
+        $twin = Get-RmRow $sum 'Tenant' 'Inactive Teams Entitlement (Without Teams SKU)'
+        [decimal]$twin.'Annual Amount (EUR)' | Should -Be 150 -Because 'non-vacuity: a Tenant row that prints money must not be summed into the reconciliation'
+        $tier1 = Get-RmAmount $sum 'Tier 1' 'TIER 1 SUBTOTAL'
+        $tier2 = Get-RmAmount $sum 'Tier 2' 'TIER 2 SUBTOTAL'
+        $other = Get-RmAmount $sum 'Tier 2' 'OTHER SAVINGS (Tier-3-primary rows with secondary reclaim)'
+        $pool  = Get-RmAmount $sum 'Pool' 'POOL WASTE TOTAL'
+        $rooms = Get-RmAmount $sum 'Tenant' 'TENANT RIGHT-SIZING TOTAL'
+        $tier2 | Should -Be 250 -Because 'the 150 booked under Teams Unbundling is in Tier 2 once'
+        ($tier1 + $tier2 + $other + $pool + $rooms) | Should -Be (Get-RmAmount $sum 'Overview' 'Estimated Optimization Potential')
+    }
+
+    It 'the MDO notices still change nothing but themselves on a tenant with a Rooms amount (the total row stays in both)' {
+        $with = Build-ExecutiveSummary -UserRows (New-RmRows) -SkuInventoryData @{} -SubscribedSkus (New-RmSkus) `
+            -AtpPolicyLoaded $true -AtpSpoTeamsOdbEnabled $true -SpoAccessNoMdoCount 3 -MdoScopedSharedCount 2 -MdoUnassignedUnits 8
+        $without = $script:rmWith
+        $serialize = { param($r) @($r | ForEach-Object { "$($_.Tier)|$($_.Category)|$($_.Users)|$($_.'Annual Amount (EUR)')|$($_.'Pct of Spend')" }) }
+        $withLines = & $serialize $with
+        $withoutLines = & $serialize $without
+        ($withoutLines -join "`n") | Should -BeLike '*Tenant|TENANT RIGHT-SIZING TOTAL|*' -Because 'non-vacuity: the Rooms total is in the baseline'
+        $withNonNotice = @($withLines | Where-Object { $_ -notlike 'Tenant|MDO *NOTICE:*' })
+        ($withNonNotice -join "`n") | Should -BeExactly ($withoutLines -join "`n")
+        @($withLines | Where-Object { $_ -like 'Tenant|MDO *NOTICE:*' }).Count | Should -Be 2
+    }
+
+    Context 'Export-OptimizationSummaryText -- the TENANT RIGHT-SIZING block narrates the Rooms amount' {
+
+    BeforeAll {
+        # Euro text out of a .txt line, whatever the host culture: the last separator followed by two digits is the
+        # decimal one, every other separator is a thousands separator.
+        function script:ConvertFrom-RmTxtEuro {
+            param([string]$Text)
+            $m = [regex]::Match($Text, '^(?<int>[\d.,]*?)(?:[.,](?<dec>\d{2}))?$')
+            if (-not $m.Success) { throw "not an amount: $Text" }
+            $int = $m.Groups['int'].Value -replace '[.,]', ''
+            $dec = if ($m.Groups['dec'].Success) { $m.Groups['dec'].Value } else { '00' }
+            [decimal]::Parse("$int.$dec", [System.Globalization.CultureInfo]::InvariantCulture)
+        }
+        function script:Get-RmTxtAmount {
+            param([string]$Content, [string]$Pattern)
+            $m = [regex]::Match($Content, $Pattern)
+            if (-not $m.Success) { throw "pattern not found in the .txt: $Pattern" }
+            ConvertFrom-RmTxtEuro $m.Groups[1].Value
+        }
+        function script:New-RmTxtRows {
+            @(
+                (New-MockUserRow -UPN 'dormant@contoso.com'   -AnnualCost 420 -Savings 420 -Category 'Dormant'          -Tags 'DORMANT')
+                (New-MockUserRow -UPN 'rightsize@contoso.com' -AnnualCost 300 -Savings 100 -Category 'EXO Right-Sizing' -Tags 'EXO_RIGHTSIZE')
+                (New-MockUserRow -UPN 'compgap@contoso.com'   -AnnualCost 200 -Savings 60  -Category 'Compliance Gap'   -Tags 'COMPLIANCE_GAP')
+            )
+        }
+        function script:New-RmTxtSkus {
+            param([int]$Pro = 3, [int]$Basic = 0)
+            $list = @(New-MockSubscribedSku -SkuPartNumber 'SPE_E3' -Enabled 100 -Consumed 80)
+            if ($Pro -gt 0)   { $list += New-MockSubscribedSku -SkuPartNumber 'Microsoft_Teams_Rooms_Pro' -Enabled $Pro -Consumed $Pro }
+            if ($Basic -gt 0) { $list += New-MockSubscribedSku -SkuPartNumber 'Microsoft_Teams_Rooms_Basic' -Enabled $Basic -Consumed $Basic }
+            return , $list
+        }
+        function script:Get-RmTxt {
+            param([int]$Pro = 3, [int]$Basic = 0, [string]$Stamp, [switch]$OmitSkus)
+            $rows = New-RmTxtRows
+            $skus = New-RmTxtSkus -Pro $Pro -Basic $Basic
+            $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus $skus
+            $path = if ($OmitSkus) {
+                Export-OptimizationSummaryText -UserRows $rows -SummaryRows $sum -OutputFolder $TestDrive -Timestamp $Stamp
+            } else {
+                Export-OptimizationSummaryText -UserRows $rows -SummaryRows $sum -SubscribedSkus $skus -OutputFolder $TestDrive -Timestamp $Stamp
+            }
+            @{ Summary = $sum; Text = (Get-Content $path -Raw) }
+        }
+        $script:rmTxt = Get-RmTxt -Stamp 'RMTXT01'
+    }
+
+    It 'prints the block: header, the room line with the euro amount and the slots used, and the Included note' {
+        $t = $script:rmTxt.Text
+        $t | Should -Match '(?m)^  TENANT RIGHT-SIZING -- Teams Rooms:\r?$'
+        $t | Should -Match '(?m)^    Teams Rooms Pro to Basic: 3 of 3 rooms -- .[\d.,]+/yr \(0/25 free Basic slots used\)\r?$'
+        $t | Should -Match '(?m)^    Note: Teams Rooms Basic is free for up to 25 certified devices per tenant\. Included in Estimated Optimization Potential total\.\r?$'
+    }
+
+    It 'the .txt amount is the exec CSV total, to the cent' {
+        $csv = Get-RmAmount $script:rmTxt.Summary 'Tenant' 'TENANT RIGHT-SIZING TOTAL'
+        $txt = Get-RmTxtAmount $script:rmTxt.Text 'Teams Rooms Pro to Basic: \d+ of \d+ rooms -- \D([\d.,]+?)/yr'
+        $txt | Should -Be $csv
+        $txt | Should -Be ([decimal]1249.20)
+    }
+
+    It 'the visible .txt lines sum to the headline: Tier 1 + Tier 2 + Other + Pool + Rooms (the PR A invariant, with the fifth term)' {
+        $t = $script:rmTxt.Text
+        $headline = Get-RmTxtAmount $t 'Estimated Optimization Potential\s*:\s*\D([\d.,]+?)\s+\('
+        $tier1 = Get-RmTxtAmount $t 'Tier 1 Subtotal\s*:\s*\D([\d.,]+?)/yr'
+        $tier2 = Get-RmTxtAmount $t 'Tier 2 Subtotal\s*:\s*\D([\d.,]+?)/yr'
+        $other = Get-RmTxtAmount $t 'Other savings[^:]*:\s*\D([\d.,]+?)/yr'
+        $pool  = Get-RmTxtAmount $t 'Pool waste total\s*:\s*\D([\d.,]+?)/yr'
+        $rooms = Get-RmTxtAmount $t 'Teams Rooms Pro to Basic: \d+ of \d+ rooms -- \D([\d.,]+?)/yr'
+        $other | Should -Be 60 -Because 'non-vacuity: the fixture has an Other-savings line'
+        $pool | Should -BeGreaterThan 0 -Because 'non-vacuity: the fixture has a pool line'
+        ($tier1 + $tier2 + $other + $pool + $rooms) | Should -Be $headline
+    }
+
+    It 'the block follows the pool block and precedes the cost analysis, and its header carries none of the words the Word parser switches sections on' {
+        $t = $script:rmTxt.Text
+        $poolIdx  = $t.IndexOf('Pool waste total')
+        $roomsIdx = $t.IndexOf('TENANT RIGHT-SIZING -- Teams Rooms:')
+        $costIdx  = $t.IndexOf('COST ANALYSIS')
+        $poolIdx | Should -BeGreaterThan -1
+        $roomsIdx | Should -BeGreaterThan $poolIdx
+        $costIdx | Should -BeGreaterThan $roomsIdx
+        'TENANT RIGHT-SIZING -- Teams Rooms:' | Should -Not -Match 'TIER|UNASSIGNED|TENANT POOL|Cost by Department'
+    }
+
+    It 'renders no block without a Rooms amount: no Rooms SKUs, no free Basic slot, or an unpriced-only tenant (CONTROL: the block is there above)' {
+        (Get-RmTxt -Pro 0 -Stamp 'RMTXT02').Text | Should -Not -Match 'TENANT RIGHT-SIZING'
+        (Get-RmTxt -Pro 3 -Basic 25 -Stamp 'RMTXT03').Text | Should -Not -Match 'TENANT RIGHT-SIZING'
+        $skus = @(New-MockSubscribedSku -SkuPartNumber 'SPE_E3' -Enabled 100 -Consumed 80) + @(New-MockSubscribedSku -SkuPartNumber 'MTR_PREM' -Enabled 2 -Consumed 2)
+        $rows = New-RmTxtRows
+        $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus $skus
+        $path = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $sum -SubscribedSkus $skus -OutputFolder $TestDrive -Timestamp 'RMTXT04'
+        (Get-Content $path -Raw) | Should -Not -Match 'TENANT RIGHT-SIZING'
+    }
+
+    It 'like the pool block, the Rooms block needs -SubscribedSkus: omitted, both blocks are absent while the headline (read from the CSV) still carries both terms' {
+        $omit = Get-RmTxt -Stamp 'RMTXT05' -OmitSkus
+        $omit.Text | Should -Not -Match 'TENANT RIGHT-SIZING'
+        $omit.Text | Should -Not -Match 'TENANT POOL'
+        $headline = Get-RmTxtAmount $omit.Text 'Estimated Optimization Potential\s*:\s*\D([\d.,]+?)\s+\('
+        $headline | Should -Be (Get-RmAmount $omit.Summary 'Overview' 'Estimated Optimization Potential')
+        $headline | Should -BeGreaterThan 580 -Because 'the headline still includes the pool and the Rooms term the omitted blocks would have narrated'
+    }
+
+    It 'a Pro spelling with no price is named in a second Note line, so "5 of 5 rooms" is not read as five valued rooms (CONTROL: the all-priced block above has no such line)' {
+        $skus = @(New-MockSubscribedSku -SkuPartNumber 'SPE_E3' -Enabled 100 -Consumed 80) +
+                @(New-MockSubscribedSku -SkuPartNumber 'Microsoft_Teams_Rooms_Pro' -Enabled 3 -Consumed 3) +
+                @(New-MockSubscribedSku -SkuPartNumber 'MTR_PREM' -Enabled 2 -Consumed 2)
+        $rows = New-RmTxtRows
+        $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus $skus
+        $path = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $sum -SubscribedSkus $skus -OutputFolder $TestDrive -Timestamp 'RMTXT06'
+        $t = Get-Content $path -Raw
+        $t | Should -Match '(?m)^    Teams Rooms Pro to Basic: 5 of 5 rooms -- .[\d.,]+/yr \(0/25 free Basic slots used\)\r?$'
+        $t | Should -Match '(?m)^    Note: 2 room\(s\) on a retired Rooms licence with no list price are counted in the rooms but not in the amount\.\r?$'
+        Get-RmTxtAmount $t 'Teams Rooms Pro to Basic: \d+ of \d+ rooms -- \D([\d.,]+?)/yr' | Should -Be ([decimal]1249.20) -Because 'only the three priced rooms are valued'
+        $script:rmTxt.Text | Should -Not -Match 'retired Rooms licence'
+    }
     }
 }

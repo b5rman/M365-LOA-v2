@@ -135,6 +135,9 @@ $result = @{
     tier2                = @{ items = @(); subtotal = '' }
     otherSavings         = ''
     poolWaste            = @{ items = @(); total = '' }
+    # Teams Rooms Pro -> Basic (the TENANT RIGHT-SIZING block of the .txt): $null until that block is parsed, so a
+    # tenant without it serialises to a JSON null and the report renders no section (an empty object would be truthy).
+    tenantRightSizing    = $null
     accountFlags         = @()
     activityFlags        = @()
     quickWins            = @()
@@ -208,6 +211,13 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
             # which would swallow it as a bogus extra Tier 2 row. 'EXEC' has no such catch-all.
             if ($trimmed -match 'Other savings [^:]*:\s*(.+?)/yr') {
                 $result.otherSavings = $Matches[1].Trim()
+            }
+            # Tenant-level Teams Rooms Pro -> Basic right-sizing: its block is emitted AFTER the pool block, so the
+            # Pool-waste-total handler (or the Tier 2 subtotal, with no pool) has already flipped the section back to
+            # 'EXEC' by this line; 'EXEC' has no ':\s*€' catch-all to swallow it as a bogus Tier row, and the
+            # block's Note line is skipped at the top of the loop by its "Note:" prefix.
+            if ($trimmed -match '^Teams Rooms Pro to Basic:\s*(\d+) of (\d+) rooms -- €([\d.,]+)/yr') {
+                $result.tenantRightSizing = @{ rooms = $Matches[1]; proRooms = $Matches[2]; amount = '€' + $Matches[3] }
             }
             # Tier 1 items
             if ($trimmed -match 'TIER 1') { $currentSection = 'TIER1'; continue }
@@ -488,7 +498,11 @@ if ($heatmapHtml) {
                 # only now (see the "tile rows (display)" note after this loop).
                 $isCountOnly = [bool]($t.PSObject.Properties['countOnly'] -and $t.countOnly)
                 $isAdvisory  = [bool]($t.PSObject.Properties['advisory'] -and $t.advisory)
-                if (($t.savings -gt 0 -or $isCountOnly) -and $t.label -ne 'Unassigned Licenses') {
+                # The pool tile and the Teams Rooms Pro to Basic tile are tenant-level: neither is a Tier row here. The
+                # pool is rendered from POOL_SKUS below; the Rooms amount comes from the .txt's TENANT RIGHT-SIZING
+                # block (tenantRightSizing) and is NOT in the Tier 2 subtotal, so listing its tile among the Tier 2
+                # rows would show the saving twice and make that table exceed its own subtotal by the Rooms amount.
+                if (($t.savings -gt 0 -or $isCountOnly) -and $t.label -ne 'Unassigned Licenses' -and $t.label -ne 'Teams Rooms Pro to Basic') {
                     $item = @{
                         category  = $t.label
                         amount    = if ($isCountOnly) { '--' } else { '€' + ([decimal]$t.savings).ToString('N2', $deDE) }

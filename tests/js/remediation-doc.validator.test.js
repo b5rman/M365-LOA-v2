@@ -12,6 +12,7 @@
 const { test, describe, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { runRemediationDoc, validRemediationPayload, cleanupTempDirs } = require('./helpers/cli.js');
+const { docxText } = require('./helpers/docx.js');
 
 after(cleanupTempDirs);
 
@@ -533,6 +534,52 @@ describe('remediation-doc.js payload validator -- amount fields', () => {
       })
     );
     assert.equal(res.status, 0, `stderr: ${res.stderr}`);
+  });
+});
+
+// Tenant-level packages (the unassigned-seat pool, and since 2026-10-11 the Teams Rooms Pro-to-Basic package) list
+// LICENCES, not people: their UserCount is a number of rows, so the proposal's "Users" columns must not add it up.
+describe('remediation-doc.js -- tenant-level packages add no users', () => {
+  const pkg = (action, tags, users, savings) => ({
+    Action: action, Tags: tags, Phase: 2, RiskClass: 'Low', Prerequisites: [], Steps: 'Do it',
+    VerificationQuestion: '', UserCount: users, SavingsEUR: savings, ComplianceCostEUR: 0,
+    EffortHours: 1, Band: 'green', DeadlineDate: null
+  });
+  const render = packages => {
+    const res = runRemediationDoc(validRemediationPayload({
+      Phases: [{ Number: 1, Packages: [] }, { Number: 2, Packages: packages }, { Number: 3, Packages: [] }],
+      Totals: { SavingsEUR: 900, UserCount: 5, ComplianceCostEUR: 0 }
+    }));
+    assert.equal(res.status, 0, `stderr: ${res.stderr}`);
+    return docxText(res.outputPath);
+  };
+
+  test('the Teams Rooms package adds no users to the phase table or the phase subtotal', () => {
+    const text = render([
+      pkg('Reclaim dormant-user licenses', ['DORMANT'], 5, 500),
+      pkg('Move Teams Rooms Pro devices to the free Basic licence', ['TEAMS_ROOMS_BASIC'], 2, 400)
+    ]);
+    assert.ok(text.includes('Phase 2 2 5 \u20ac900'), `Phase 2 should list 2 packages and 5 users. Got: ${text.slice(text.indexOf('Phase Packages'), text.indexOf('Phase Packages') + 200)}`);
+    assert.ok(text.includes('5 user(s) in scope'), 'the phase subtotal counts the five people only');
+    assert.ok(!text.includes('7 user(s) in scope'), 'two licence rows are not two more users');
+  });
+
+  test('the unassigned-seat pool package adds none either', () => {
+    const text = render([
+      pkg('Reclaim dormant-user licenses', ['DORMANT'], 5, 500),
+      pkg('True-down unassigned licenses', ['UNASSIGNED_POOL'], 2, 400)
+    ]);
+    assert.ok(text.includes('Phase 2 2 5 \u20ac900'));
+    assert.ok(text.includes('5 user(s) in scope'));
+  });
+
+  test('CONTROL: the same two packages with an ordinary tag on the second DO add up to 7 users', () => {
+    const text = render([
+      pkg('Reclaim dormant-user licenses', ['DORMANT'], 5, 500),
+      pkg('Downgrade E3 to E1', ['E3_TO_E1'], 2, 400)
+    ]);
+    assert.ok(text.includes('Phase 2 2 7 \u20ac900'), 'non-vacuity: an ordinary package is counted');
+    assert.ok(text.includes('7 user(s) in scope'));
   });
 });
 

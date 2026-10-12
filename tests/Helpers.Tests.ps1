@@ -10740,3 +10740,140 @@ Describe 'Test-SkuIsPerServerLicense -- a licence counted per onboarded server, 
         foreach ($sku in $listed) { Test-SkuKnown $sku | Should -BeTrue -Because "$sku must be a catalogue partnumber" }
     }
 }
+
+Describe 'Get-TeamsRoomsBasicOpportunity -- the Pro rooms that can move to the free Teams Rooms Basic licence (2026-10-11)' {
+    BeforeAll {
+        $null = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue
+        # A subscribedSkus-shaped object: the three properties the function reads, and no more.
+        function script:New-TrSku {
+            param([string]$Part, $Consumed = 1, [string]$Status = 'Enabled')
+            [PSCustomObject]@{ SkuPartNumber = $Part; ConsumedUnits = $Consumed; CapabilityStatus = $Status }
+        }
+    }
+
+    It 'values every Pro room at its price: three Pro rooms and no Basic room are 3 x 34.70 x 12 a year' {
+        (Get-SkuMonthlyPrice 'Microsoft_Teams_Rooms_Pro') | Should -Be 34.70 -Because 'non-vacuity: the figure below rests on this list price'
+        $r = Get-TeamsRoomsBasicOpportunity -Skus @(New-TrSku 'Microsoft_Teams_Rooms_Pro' 3)
+        $r.ProConsumed | Should -Be 3
+        $r.BasicConsumed | Should -Be 0
+        $r.EligibleDowngrades | Should -Be 3
+        $r.PricedEligibleDowngrades | Should -Be 3
+        $r.PricedProConsumed | Should -Be 3
+        $r.ProPerUnitMonthly | Should -Be ([decimal]34.70)
+        $r.AnnualSavings | Should -Be ([decimal]1249.20)
+        @($r.UnpricedProSpellings).Count | Should -Be 0
+        @($r.ProSpellings) | Should -Be @('Microsoft_Teams_Rooms_Pro')
+        @($r.BasicSpellings).Count | Should -Be 0
+    }
+
+    It 'blends differently priced spellings: ten Standard and twenty Pro rooms against the 25 free slots are 9,790.00, not a first-come figure' {
+        (Get-SkuMonthlyPrice 'MEETING_ROOM') | Should -Be 28.50 -Because 'non-vacuity: Teams Rooms Standard is priced, at a different figure from Pro'
+        $r = Get-TeamsRoomsBasicOpportunity -Skus @((New-TrSku 'MEETING_ROOM' 10), (New-TrSku 'Microsoft_Teams_Rooms_Pro' 20))
+        $r.ProConsumed | Should -Be 30
+        $r.EligibleDowngrades | Should -Be 25 -Because 'only 25 Basic slots are free'
+        $r.PricedEligibleDowngrades | Should -Be 25
+        [math]::Round($r.ProPerUnitMonthly, 4) | Should -Be 32.6333 -Because '(10 x 28.50 + 20 x 34.70) / 30'
+        $r.AnnualSavings | Should -Be ([decimal]9790.00) -Because '25 rooms at the blended 32.6333 a month, a year'
+        $r.AnnualSavings | Should -Not -Be ([decimal]9666.00) -Because 'valuing the first 10 rooms at 28.50 and the next 15 at 34.70 is a different, order-dependent figure'
+    }
+
+    It 'a Pro room without Audio Conferencing is a Pro room at the same price' {
+        (Get-SkuMonthlyPrice 'Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing') | Should -Be 34.70 -Because 'non-vacuity'
+        $r = Get-TeamsRoomsBasicOpportunity -Skus @(New-TrSku 'Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing' 2)
+        $r.ProConsumed | Should -Be 2
+        $r.AnnualSavings | Should -Be ([decimal]832.80)
+        @($r.ProSpellings) | Should -Be @('Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing')
+    }
+
+    It 'both Basic spellings share the one cap of 25 free slots (CONTROL: 24 Basic rooms leave one)' {
+        $pro = New-TrSku 'Microsoft_Teams_Rooms_Pro' 2
+        $full = Get-TeamsRoomsBasicOpportunity -Skus @($pro, (New-TrSku 'Microsoft_Teams_Rooms_Basic' 15), (New-TrSku 'Microsoft_Teams_Rooms_Basic_without_Audio_Conferencing' 10))
+        $full.BasicConsumed | Should -Be 25
+        $full.EligibleDowngrades | Should -Be 0 -Because 'a 26th free Basic room does not exist'
+        $full.AnnualSavings | Should -Be 0
+        @($full.BasicSpellings).Count | Should -Be 2
+        $one = Get-TeamsRoomsBasicOpportunity -Skus @($pro, (New-TrSku 'Microsoft_Teams_Rooms_Basic' 15), (New-TrSku 'Microsoft_Teams_Rooms_Basic_without_Audio_Conferencing' 9))
+        $one.BasicConsumed | Should -Be 24
+        $one.EligibleDowngrades | Should -Be 1 -Because 'non-vacuity: with a slot left one Pro room can move'
+        $one.AnnualSavings | Should -Be ([decimal]416.40)
+    }
+
+    It 'a Pro spelling with no price leaves the average: it counts in the rooms, never in the amount (second cubic finding)' {
+        (Get-SkuMonthlyPrice 'MTR_PREM') | Should -Be 0 -Because 'non-vacuity: Teams Rooms Premium (retired 2022-09-01) has no price row'
+        $r = Get-TeamsRoomsBasicOpportunity -Skus @((New-TrSku 'Microsoft_Teams_Rooms_Pro' 3), (New-TrSku 'MTR_PREM' 2))
+        $r.ProConsumed | Should -Be 5 -Because 'a retired room can still move to Basic'
+        $r.EligibleDowngrades | Should -Be 5
+        $r.PricedProConsumed | Should -Be 3
+        $r.PricedEligibleDowngrades | Should -Be 3
+        $r.ProPerUnitMonthly | Should -Be ([decimal]34.70) -Because 'the unpriced rooms leave numerator and denominator alike; counting them at 0 would give 20.82'
+        $r.AnnualSavings | Should -Be ([decimal]1249.20) -Because 'only the three priced rooms are valued'
+        $r.AnnualSavings | Should -Not -Be ([decimal]2082.00) -Because 'five rooms at 34.70 would value two rooms that have no list price'
+        @($r.UnpricedProSpellings) | Should -Be @('MTR_PREM')
+        # CONTROL: the same tenant with the second spelling PRICED is valued in full -- the treatment follows the price, not the name.
+        $priced = Get-TeamsRoomsBasicOpportunity -Skus @((New-TrSku 'Microsoft_Teams_Rooms_Pro' 3), (New-TrSku 'MTR_PREM' 2)) -PriceOf { param($sku) if ($sku -eq 'MTR_PREM') { [decimal]30 } else { [decimal]34.70 } }
+        $priced.PricedProConsumed | Should -Be 5
+        @($priced.UnpricedProSpellings).Count | Should -Be 0
+        $priced.AnnualSavings | Should -Be ([decimal]1969.20) -Because '(3 x 34.70 + 2 x 30) / 5 = 32.82 a month, five rooms, a year'
+    }
+
+    It 'a tenant whose Pro rooms are all unpriced has rooms that can move and no amount' {
+        $r = Get-TeamsRoomsBasicOpportunity -Skus @(New-TrSku 'MTR_PREM' 2)
+        $r.ProConsumed | Should -Be 2
+        $r.EligibleDowngrades | Should -Be 2
+        $r.PricedProConsumed | Should -Be 0
+        $r.PricedEligibleDowngrades | Should -Be 0
+        $r.ProPerUnitMonthly | Should -Be 0
+        $r.AnnualSavings | Should -Be 0
+        @($r.UnpricedProSpellings) | Should -Be @('MTR_PREM')
+    }
+
+    It 'counts only an Enabled subscription: Suspended, blank and missing statuses count nothing (CONTROL: Enabled counts)' {
+        (Get-TeamsRoomsBasicOpportunity -Skus @(New-TrSku 'Microsoft_Teams_Rooms_Pro' 3 'Suspended')).ProConsumed | Should -Be 0
+        (Get-TeamsRoomsBasicOpportunity -Skus @(New-TrSku 'Microsoft_Teams_Rooms_Pro' 3 '')).ProConsumed | Should -Be 0 -Because 'an unknown status must not be what lets a saving through'
+        $noStatus = [PSCustomObject]@{ SkuPartNumber = 'Microsoft_Teams_Rooms_Pro'; ConsumedUnits = 3 }
+        (Get-TeamsRoomsBasicOpportunity -Skus @($noStatus)).ProConsumed | Should -Be 0
+        $suspendedBasic = Get-TeamsRoomsBasicOpportunity -Skus @((New-TrSku 'Microsoft_Teams_Rooms_Pro' 3), (New-TrSku 'Microsoft_Teams_Rooms_Basic' 25 'Suspended'))
+        $suspendedBasic.BasicConsumed | Should -Be 0 -Because 'a suspended Basic subscription fills no free slot'
+        (Get-TeamsRoomsBasicOpportunity -Skus @(New-TrSku 'Microsoft_Teams_Rooms_Pro' 3 'Enabled')).ProConsumed | Should -Be 3
+    }
+
+    It 'reads SkuInventory CSV rows (strings) and prices through -PriceOf, so a CSV price outranks the catalogue' {
+        $csv = [PSCustomObject]@{ SkuPartNumber = 'Microsoft_Teams_Rooms_Pro'; ConsumedUnits = '3'; CapabilityStatus = 'Enabled'; 'Monthly Unit Price (EUR)' = '40.00' }
+        $viaCsv = Get-TeamsRoomsBasicOpportunity -Skus @($csv) -PriceOf { param($sku) [decimal]40 }
+        $viaCsv.ProConsumed | Should -Be 3 -Because 'the CSV cell is the string "3"'
+        $viaCsv.AnnualSavings | Should -Be ([decimal]1440.00) -Because '3 x 40.00 x 12, the price the CSV carries'
+        (Get-TeamsRoomsBasicOpportunity -Skus @($csv)).AnnualSavings | Should -Be ([decimal]1249.20) -Because 'CONTROL: without -PriceOf the catalogue prices it'
+    }
+
+    It 'returns every key on an empty, null or non-Rooms input, and never throws' {
+        $keys = @('ProConsumed', 'BasicConsumed', 'EligibleDowngrades', 'PricedEligibleDowngrades', 'PricedProConsumed', 'UnpricedProSpellings', 'ProPerUnitMonthly', 'AnnualSavings', 'ProSpellings', 'BasicSpellings', 'ProDetail')
+        $inputs = @{
+            'no argument'        = { Get-TeamsRoomsBasicOpportunity }
+            'null'               = { Get-TeamsRoomsBasicOpportunity -Skus $null }
+            'a null element'     = { Get-TeamsRoomsBasicOpportunity -Skus @($null) }
+            'zero consumed'      = { Get-TeamsRoomsBasicOpportunity -Skus @(New-TrSku 'Microsoft_Teams_Rooms_Pro' 0) }
+            'another licence'    = { Get-TeamsRoomsBasicOpportunity -Skus @(New-TrSku 'SPE_E3' 50) }
+        }
+        foreach ($name in $inputs.Keys) {
+            $r = & $inputs[$name]
+            foreach ($k in $keys) { $r.ContainsKey($k) | Should -BeTrue -Because "$name must still return $k" }
+            $r.ProConsumed | Should -Be 0 -Because $name
+            $r.AnnualSavings | Should -Be 0 -Because $name
+            @($r.ProDetail).Count | Should -Be 0 -Because $name
+        }
+    }
+
+    It 'lists each held Pro spelling once, in input order, merging a duplicate row and pricing each' {
+        $r = Get-TeamsRoomsBasicOpportunity -Skus @((New-TrSku 'MEETING_ROOM' 4), (New-TrSku 'Microsoft_Teams_Rooms_Pro' 2), (New-TrSku 'MEETING_ROOM' 1), (New-TrSku 'MTR_PREM' 1))
+        @($r.ProSpellings) | Should -Be @('MEETING_ROOM', 'Microsoft_Teams_Rooms_Pro', 'MTR_PREM')
+        $detail = @($r.ProDetail)
+        $detail.Count | Should -Be 3
+        $detail[0].SkuPartNumber | Should -Be 'MEETING_ROOM'
+        $detail[0].ConsumedUnits | Should -Be 5 -Because 'the two MEETING_ROOM rows merge'
+        $detail[0].MonthlyUnitPrice | Should -Be 28.50
+        $detail[0].Priced | Should -BeTrue
+        $detail[2].SkuPartNumber | Should -Be 'MTR_PREM'
+        $detail[2].Priced | Should -BeFalse
+        @($r.UnpricedProSpellings) | Should -Be @('MTR_PREM')
+    }
+}

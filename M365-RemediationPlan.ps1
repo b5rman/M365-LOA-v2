@@ -123,13 +123,24 @@ function Get-DemoAnonValue {
     return $Map[$Key]
 }
 
+function Test-TenantPackage {
+    # A tenant-level package lists LICENCES, not people: the synthetic unassigned-seat pool
+    # (UNASSIGNED_POOL) and the Teams Rooms Pro-to-Basic package (TEAMS_ROOMS_BASIC) reuse the user
+    # table as licence rows (UPN = part number). Their rows are not personal data and are never
+    # anonymised. Twin of isTenantPkg() in the page script below -- change both together.
+    param([Parameter(Mandatory)]$Package)
+    $tags = @($Package.Tags)
+    return (($tags -contains 'UNASSIGNED_POOL') -or ($tags -contains 'TEAMS_ROOMS_BASIC'))
+}
+
 function ConvertTo-DemoAnonymizedPlan {
     # Deep-anonymizes a RemediationEngine plan object for the share-safe -DemoOutput
     # export: rewrites every real user's Name/UPN/Dept and replaces Rec (the
     # assessment text -- can embed real identifiers the demo rewrite cannot reach)
-    # with a fixed placeholder. Pool package rows (SKU pseudo-rows, tag
-    # UNASSIGNED_POOL) are left untouched -- SKU names and seat counts are not
-    # personal data. Returns a DEEP COPY; never mutates $Plan (project immutability
+    # with a fixed placeholder. Tenant-level package rows (licence pseudo-rows, tags
+    # UNASSIGNED_POOL and TEAMS_ROOMS_BASIC -- Test-TenantPackage) are left untouched --
+    # SKU names and seat counts are not personal data. Returns a DEEP COPY; never
+    # mutates $Plan (project immutability
     # convention) -- the real file is still built from the untouched original.
     param([Parameter(Mandatory)]$Plan)
 
@@ -150,7 +161,7 @@ function ConvertTo-DemoAnonymizedPlan {
     foreach ($pkg in @($clone.ComplianceLane)) { $packages.Add($pkg) }
 
     foreach ($pkg in $packages) {
-        if (@($pkg.Tags) -contains 'UNASSIGNED_POOL') { continue }   # SKU rows, not people
+        if (Test-TenantPackage $pkg) { continue }   # licence rows, not people
         foreach ($u in @($pkg.Users)) {
             # Mirrors the JS anonPackageUsers() key: UPN first, Name as fallback.
             # Real-data catch (2026-07-19): a user's Name and/or UPN can independently
@@ -1149,7 +1160,7 @@ var USER_OCCUR = null;
 function buildUserOccur() {
   USER_OCCUR = {};
   function add(p, isComp) {
-    if (asArray(p.Tags).indexOf('UNASSIGNED_POOL') >= 0) return;  // pool rows are SKUs, not users
+    if (isTenantPkg(p)) return;  // tenant-level rows are licences, not users
     asArray(p.Users).forEach(function(u) {
       var id = userKeyOf(u);
       if (!id) return;
@@ -1351,10 +1362,12 @@ function pkgCsvExport() {
   if (DEMO_applied) return;   // demo is throwaway -- anonymized data must not leave the page as a file
   if (!_modalPkg) return;
   var p = _modalPkg, isComp = _modalIsComp;
-  var isPool = asArray(p.Tags).indexOf('UNASSIGNED_POOL') >= 0;
+  var isTenant = isTenantPkg(p);
+  // The Rooms package's rows are Pro licences and the rooms held on each, not unassigned seats.
+  var isRooms = asArray(p.Tags).indexOf('TEAMS_ROOMS_BASIC') >= 0;
   var rows = [];
-  if (isPool) {
-    rows.push(['SKU', 'Unassigned seats', 'Annual savings (EUR)', 'Addressed']);
+  if (isTenant) {
+    rows.push(isRooms ? ['Licence', 'Rooms', 'Annual savings (EUR)', 'Addressed'] : ['SKU', 'Unassigned seats', 'Annual savings (EUR)', 'Addressed']);
     _modalUsers.forEach(function(u) {
       var rk = rowKey(p, isComp, u);
       rows.push([u.Name, u.Dept, Math.round(Number(u.SavingsEUR) || 0), progIsDone(rk) ? 'yes' : 'no']);
@@ -1391,6 +1404,10 @@ function pkgCsvExport() {
 // only -- effort/pricing/timeline is a separate fixed-price quotation. Do not
 // reintroduce hour or payback figures here.
 function asArray(x) { return x == null ? [] : (Array.isArray(x) ? x : [x]); }
+// A tenant-level package lists LICENCES, not people (UPN = the part number): the unassigned-seat pool and the
+// Teams Rooms Pro-to-Basic package. ONE predicate for every site that must not read a row as a user -- the user
+// counts, the cross-tile index, the demo anonymiser, the unit label, the modal. Twin of Test-TenantPackage (PS side).
+function isTenantPkg(p) { var t = asArray(p.Tags); return t.indexOf('UNASSIGNED_POOL') >= 0 || t.indexOf('TEAMS_ROOMS_BASIC') >= 0; }
 
 // Whole-euro, de-DE grouping -- matches remediation-doc.js's fmtEur and the
 // heatmap's fmtEur (both round; cents-precision reads as false accuracy on a
@@ -1438,8 +1455,8 @@ var PHASE_TITLES = [
 
 function pkgCard(p, phaseIdx, pkgIdx) {
   var save = Number(p.SavingsEUR) || 0;
-  var isPool = asArray(p.Tags).indexOf('UNASSIGNED_POOL') >= 0;
-  var unit = isPool ? ' SKU(s)' : ' user(s)';
+  var isRooms = asArray(p.Tags).indexOf('TEAMS_ROOMS_BASIC') >= 0;
+  var unit = isTenantPkg(p) ? (isRooms ? ' licence(s)' : ' SKU(s)') : ' user(s)';
   var amount = save > 0
     ? '<div class="pkg-amount">' + fmtEur(save) + ' &#8364;/yr</div>'
     : '<div class="pkg-amount is-zero">no direct savings</div>';
@@ -1472,9 +1489,10 @@ function renderPhases() {
     var sav = 0, usr = 0;
     pkgs.forEach(function(p) {
       sav += Number(p.SavingsEUR) || 0;
-      // Pool package rows are unassigned SKUs, not people -- exclude from the
-      // phase's "N user(s)" subtotal (its own card already labels them "SKU(s)").
-      if (asArray(p.Tags).indexOf('UNASSIGNED_POOL') < 0) { usr += Number(p.UserCount) || 0; }
+      // Tenant-level package rows (the pool's unassigned SKUs, the Rooms package's Pro licences) are
+      // not people -- exclude from the phase's "N user(s)" subtotal (their own cards already label
+      // them "SKU(s)" / "licence(s)").
+      if (!isTenantPkg(p)) { usr += Number(p.UserCount) || 0; }
     });
     // .phase-scroll is the viewport-capped scroll box and .phase-head is the sticky
     // title row INSIDE it -- sticky only works against the element's own scroll
@@ -2085,7 +2103,8 @@ function showRightsizingUserModal(i) {
 // packages (investment). The pool package reuses the user table as SKU rows
 // by design: UPN=partnumber (identity only -- rowKey/sort/progress tracking,
 // not rendered), Name=friendly name, Dept='N seat(s)' (table header carries
-// "Unassigned" once instead of repeating it per row).
+// "Unassigned" once instead of repeating it per row). The Teams Rooms package
+// does the same with Dept='N room(s)' and a "Rooms" header.
 // State for the second-level user-detail view (back navigation re-renders the package).
 var _modalPkg = null, _modalIsComp = false, _modalUsers = [];
 
@@ -2093,14 +2112,15 @@ function renderPackageModal(p, isCompliance) {
   if (!p) return;
   _modalPkg = p; _modalIsComp = !!isCompliance; _rsModalActive = false;
   var save = Number(p.SavingsEUR) || 0;
-  var isPool = asArray(p.Tags).indexOf('UNASSIGNED_POOL') >= 0;
+  var isTenant = isTenantPkg(p);
+  var isRooms = asArray(p.Tags).indexOf('TEAMS_ROOMS_BASIC') >= 0;
   var h = '<h3>' + escHtml(p.Action) + '</h3>';
 
   // Affected users sorted A->Z by display name (case-insensitive). Pool SKU rows
   // are not users -- they stay biggest-reclaim-first. Computed up front (rather
   // than down by the affected-users table) so the meta row below can place the
   // Export CSV button, which depends on it having rows.
-  var users = asArray(p.Users).slice().sort(isPool
+  var users = asArray(p.Users).slice().sort(isTenant
     ? function(a, b) { return (Number(b.SavingsEUR) || 0) - (Number(a.SavingsEUR) || 0); }
     : function(a, b) { return String(a.Name || a.UPN || '').localeCompare(String(b.Name || b.UPN || ''), undefined, { sensitivity: 'base' }); });
   _modalUsers = users;
@@ -2159,19 +2179,20 @@ function renderPackageModal(p, isCompliance) {
   // in the DOM (updateSelectAllState(), called at the end of this function).
   var selectAllTh = '<th class="chk-cell"><span class="row-chk" id="modal-select-all" data-chk-all="1" role="checkbox" aria-checked="false" title="Select / deselect all"></span></th>';
   if (users.length > 0) {
-    h += '<div class="modal-section"><div class="m-label">' + (isPool ? 'Affected SKUs' : 'Affected users') + ' (' + users.length + ')' + (isPool ? ' -- tick when trued down' : ' -- click a row for detail, tick the box when addressed') + '</div>';
+    h += '<div class="modal-section"><div class="m-label">' + (isTenant ? 'Affected SKUs' : 'Affected users') + ' (' + users.length + ')' + (isTenant ? (isRooms ? ' -- tick when moved to Basic' : ' -- tick when trued down') : ' -- click a row for detail, tick the box when addressed') + '</div>';
     // Per-package filter (Bruno, 2026-07-16: "put the search field in every tile
     // and not on the main page"). Filters this table's rows only -- no cross-package
     // search/index. Always starts empty (fresh HTML on every modal open).
-    var filterPlaceholder = isPool ? 'Filter by SKU name...' : 'Filter by name or UPN...';
+    var filterPlaceholder = isTenant ? (isRooms ? 'Filter by licence name...' : 'Filter by SKU name...') : 'Filter by name or UPN...';
     h += '<input type="text" class="modal-filter-input" data-modal-filter="1" placeholder="' + filterPlaceholder + '" autocomplete="off" aria-label="Filter this list">';
     h += '<div id="modal-progress" class="pkg-progress"></div>';
     // Pool keeps Seats + per-SKU savings (meaningful, no drill-down); the user table
     // shows Name + UPN, plus a cross-tile hint when the user also appears elsewhere.
     // Part number dropped (2026-07-13, Bruno ask) -- SKU friendly Name is enough for
     // this audience; "unassigned" moves to the column header instead of every row.
-    if (isPool) {
-      h += '<table class="modal-table lsort"><thead><tr>' + selectAllTh + '<th>Name</th><th>Unassigned seats</th><th class="num">&#8364;/yr</th></tr></thead><tbody>';
+    if (isTenant) {
+      var seatsHead = isRooms ? 'Rooms' : 'Unassigned seats';
+      h += '<table class="modal-table lsort"><thead><tr>' + selectAllTh + '<th>Name</th><th>' + seatsHead + '</th><th class="num">&#8364;/yr</th></tr></thead><tbody>';
       users.forEach(function(u, ui) {
         var rk = rowKey(p, isCompliance, u), done = progIsDone(rk);
         // The seat cell reads "N seat(s)" -- a number with its unit beside it, which no numeric
@@ -2631,8 +2652,8 @@ function DEMO_Anonymize() {
   // kept (harmless, not tenant-identifying) so demo keys stay unique per run.
   ACTIVE_PROGRESS_KEY = 'loa-remplan::demo-tenant::' + String(PROGRESS_KEY).split('::').pop();
   function anonPackageUsers(p) {
-    // Pool package rows are SKU names, not personal data -- never rewrite them.
-    if (asArray(p.Tags).indexOf('UNASSIGNED_POOL') >= 0) return;
+    // Tenant-level package rows (pool, Teams Rooms) are licence names, not personal data -- never rewrite them.
+    if (isTenantPkg(p)) return;
     asArray(p.Users).forEach(function(user) {
       // Real-data catch (2026-07-19, cubic P3): each field is only rewritten when
       // its OWN original value was non-empty -- parity with the -DemoOutput

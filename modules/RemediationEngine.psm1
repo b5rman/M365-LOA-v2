@@ -17,8 +17,10 @@
 if (-not (Get-Command Build-TargetLicenseModel -ErrorAction SilentlyContinue)) {
     Import-Module "$PSScriptRoot\TargetLicense.psm1" -DisableNameChecking
 }
-# Same guard for the per-server licence check the true-down package shares with SummaryEngine.
-if (-not (Get-Command Test-SkuIsPerServerLicense -ErrorAction SilentlyContinue)) {
+# Same guard for the per-server licence check the true-down package shares with SummaryEngine, and for the
+# Teams Rooms Pro -> Basic reading (Get-TeamsRoomsBasicOpportunity) the tenant package shares with it.
+if (-not (Get-Command Test-SkuIsPerServerLicense -ErrorAction SilentlyContinue) -or
+    -not (Get-Command Get-TeamsRoomsBasicOpportunity -ErrorAction SilentlyContinue)) {
     Import-Module "$PSScriptRoot\Helpers.psm1" -DisableNameChecking
 }
 
@@ -492,6 +494,72 @@ function Build-RemediationPlan {
         }
     }
 
+    # -- Teams Rooms Pro -> Basic tenant package (Phase 2, synthetic tag TEAMS_ROOMS_BASIC) --
+    # The plan's twin of the executive summary's TENANT RIGHT-SIZING TOTAL (owner decision 2026-10-11: the Rooms
+    # saving joined Estimated Optimization Potential). Without this package Totals.SavingsEUR would fall short of
+    # that headline by exactly the Rooms amount. Both read ONE function (Get-TeamsRoomsBasicOpportunity), so they
+    # cannot disagree; this side prices through the SkuInventory CSV's own 'Monthly Unit Price (EUR)' column, so the
+    # plan prices exactly what its own CSV says and never needs the catalogue.
+    #
+    # Phase 2 is the right-sizing phase: the proposal's own text calls it the per-user-verified phase ("no change is
+    # executed before confirmation"), and every Pro -> Basic style swap sits there. The rows are LICENCES (UPN = the
+    # part number, like the pool's SKU pseudo-rows), not people: every consumer that counts users skips the tag.
+    #
+    # ATTRIBUTION RULE (the rows must sum to the package to the cent): the rooms that can move are spread over the
+    # PRICED spellings in proportion to the rooms each holds, each row valued at its own unit price, so the rows add up
+    # to the blended figure the executive summary prints; the last priced row absorbs the rounding remainder. A spelling
+    # with no price row is listed at 0 -- its rooms are counted, never valued.
+    $roomsPackage = $null
+    if ($SkuRows.Count -gt 0) {
+        $roomsPriceByPart = @{}
+        $roomsNameByPart  = @{}
+        foreach ($s in $SkuRows) {
+            $roomsPart = "$($s.'SkuPartNumber')"
+            $roomsPriceByPart[$roomsPart] = ConvertTo-RemDecimal $s.'Monthly Unit Price (EUR)'
+            $roomsNameByPart[$roomsPart]  = "$($s.'Friendly Name')"
+        }
+        $roomsPriceOf = { param($part) if ($roomsPriceByPart.ContainsKey("$part")) { $roomsPriceByPart["$part"] } else { [decimal]0 } }.GetNewClosure()
+        $rooms = Get-TeamsRoomsBasicOpportunity -Skus $SkuRows -PriceOf $roomsPriceOf
+        if ($rooms.AnnualSavings -gt 0) {
+            $roomsUsers = [System.Collections.Generic.List[object]]::new()
+            $roomsPricedCount = @($rooms.ProDetail | Where-Object { $_.Priced }).Count
+            [decimal]$roomsAllocated = 0
+            $roomsPricedSeen = 0
+            foreach ($d in @($rooms.ProDetail)) {
+                [decimal]$share = 0
+                if ($d.Priced) {
+                    $roomsPricedSeen++
+                    if ($roomsPricedSeen -eq $roomsPricedCount) {
+                        $share = $rooms.AnnualSavings - $roomsAllocated
+                    } else {
+                        $share = [math]::Round(($d.MonthlyUnitPrice * $rooms.PricedEligibleDowngrades * $d.ConsumedUnits * 12) / $rooms.PricedProConsumed, 2)
+                        $roomsAllocated += $share
+                    }
+                }
+                $roomsName = if ($roomsNameByPart["$($d.SkuPartNumber)"]) { $roomsNameByPart["$($d.SkuPartNumber)"] } else { "$($d.SkuPartNumber)" }
+                $roomsUsers.Add(@{ UPN = "$($d.SkuPartNumber)"; Name = $roomsName; Dept = "$($d.ConsumedUnits) room(s)"; SavingsEUR = $share })
+            }
+            $roomsDef   = [PSCustomObject]@{ EffortBaseMin = 30; EffortPerUserMin = 10 }
+            $roomsHours = Get-PackageEffortHours -ActionDef $roomsDef -UserCount $roomsUsers.Count
+            $roomsPackage = [PSCustomObject]@{
+                Action = 'Move Teams Rooms Pro devices to the free Basic licence'
+                Tags = @('TEAMS_ROOMS_BASIC')
+                Phase = 2
+                RiskClass = 'Low'
+                Prerequisites = @('Confirm each room runs on certified Teams Rooms hardware (Basic requires it)', 'Basic is limited to 25 devices per tenant; the count here respects the free slots left')
+                Steps = 'Assign Teams Rooms Basic to the selected rooms, then remove their Pro licence at the next renewal'
+                VerificationQuestion = ''
+                Users = @($roomsUsers)
+                UserCount = $roomsUsers.Count
+                SavingsEUR = $rooms.AnnualSavings
+                ComplianceCostEUR = [decimal]0
+                EffortHours = $roomsHours
+                Band = Get-PaybackBand -EffortHours $roomsHours -HourlyRateEUR $rate -AnnualSavingsEUR $rooms.AnnualSavings
+                DeadlineDate = $null
+            }
+        }
+    }
+
     # Materialize packages as PSCustomObjects -- Measure-Object/Sort-Object property
     # resolution and the renderers (Plans 2/3) need real properties, not hashtable keys
     $newPackage = {
@@ -608,6 +676,7 @@ function Build-RemediationPlan {
         $pkgs = @($pkgAcc.Values | Where-Object { $_.Phase -eq $n } |
             ForEach-Object { & $newPackage $_ $false })
         if ($n -eq 1 -and $poolPackage) { $pkgs = @($pkgs) + @($poolPackage) }
+        if ($n -eq 2 -and $roomsPackage) { $pkgs = @($pkgs) + @($roomsPackage) }
         $pkgs = @($pkgs | Sort-Object -Property SavingsEUR -Descending)
         [PSCustomObject]@{ Number = $n; Packages = $pkgs }
     }
@@ -635,9 +704,10 @@ function Build-RemediationPlan {
     $survivingUpns = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($pkg in @($phases | ForEach-Object { $_.Packages })) {
         # The synthetic pool package's "Users" are SKU pseudo-rows reusing UPN for a part number
-        # (ENTERPRISEPACK, ...). Excluded explicitly rather than relying on a part number never
-        # colliding with a real UPN -- both renderers already skip it the same way.
-        if (@($pkg.Tags) -contains 'UNASSIGNED_POOL') { continue }
+        # (ENTERPRISEPACK, ...), and the Teams Rooms package's are licence pseudo-rows the same way
+        # (MEETING_ROOM, ...). Excluded explicitly rather than relying on a part number never
+        # colliding with a real UPN -- both renderers already skip them the same way.
+        if (@($pkg.Tags) -contains 'UNASSIGNED_POOL' -or @($pkg.Tags) -contains 'TEAMS_ROOMS_BASIC') { continue }
         foreach ($u in @($pkg.Users)) { if ("$($u.UPN)".Trim()) { [void]$survivingUpns.Add("$($u.UPN)".Trim()) } }
     }
     foreach ($cp in $compliance) {
