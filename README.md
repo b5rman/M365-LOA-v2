@@ -542,7 +542,9 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
   headline's percentage of spend now has the whole bill underneath it, so it reads lower on a tenant
   that holds these licences. The text summary carries the same figures in a block headed "SPEND
   COUNTED, NOT ASSESSED", the Word report renders it, the heatmap's spend KPI includes the amounts
-  and names them in its tooltip, and the licence inventory shows each tenant-level subscription's
+  and names them in its tooltip (when a run's executive summary is missing, the dashboard's fallback sums the
+  per-user columns and cannot see the tenant-level amounts), and the licence inventory shows each tenant-level
+  subscription's
   annual cost instead of an "unknown price" line. Accounts holding the legacy Dynamics 365 Marketing
   user licence, which Microsoft stopped renewing in September 2025, are counted on a tenant row of
   their own as a renewal question, never as a saving. On an account that holds a Dynamics 365 app
@@ -568,7 +570,7 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
   leaving a seat's cost), 438 rows higher (guests holding a Dynamics 365 licence beside a licence
   that grants no mailbox, each now equal to the same guest without it), none above the account's
   cost, and no errors. Every other seat holding a Dynamics 365 or tenant-level licence books the
-  same money as before. Gated on 10,255 tests across 71 files (0 failed, 2 skipped).
+  same money as before. Gated on 10,346 tests across 71 files (0 failed, 2 skipped).
 
 - **The executive summary's headline now includes the Teams Rooms saving.** Estimated Optimization
   Potential counts the rooms on a paid Teams Rooms Pro licence that could use the free Teams Rooms
