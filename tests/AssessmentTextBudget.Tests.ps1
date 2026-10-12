@@ -331,7 +331,10 @@ Describe 'Assessment-text budget ratchet (PR S6)' {
             '190-Arbitrage.ps1'             = 3
             '256-ExoOnlyDowngrade.ps1'      = 3
             '081-BusinessToFrontline.ps1'   = 2
-            '105-TeamsPhone.ps1'            = 2
+            # 105 lowered 2 -> 1 on 2026-10-13 (the calling-plan spellings): the fallback-basis
+            # proxy caveat of the shelfware card is written once, in its own literal, and shared
+            # by the priced and the unpriced arm (rendered text byte-identical, pinned).
+            '105-TeamsPhone.ps1'            = 1
             '130-LegacyServiceAccount.ps1'  = 2
             '185-BundleConsolidation.ps1'   = 2
             # 265 lowered 2 -> 1 in the S6 cubic round: the delimiter-strip fix removed a

@@ -182,6 +182,9 @@
         #   RIGHTSMANAGEMENT_ADHOC         Rights Management Adhoc
         #   WINDOWS_STORE                  Windows Store for Business
         #   MCOPSTNC                       Communications Credits (a billing vehicle)
+        #   MCOPSTNPP                      PSTN Usage Calling Plan (pay per minute, the same
+        #                                  billing vehicle; it reads free only once it carries
+        #                                  a 0.00 row, which is the owner's call -- 2026-10-12)
         #   PHONESYSTEM_VIRTUALUSER        Microsoft Teams Phone Resource Account
         # DELIBERATELY ABSENT, each for a stated reason -- an omission only ever softens a
         # card, so "unverified" costs a finding while a wrong dismissal costs a person:
@@ -207,7 +210,7 @@
         $nonHumanFreeAddOns274 = New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase)
         foreach ($allowedFree274 in @('FLOW_FREE', 'FLOW_P2_VIRAL', 'POWERAPPS_VIRAL', 'POWERAPPS_DEV',
                                       'POWER_BI_STANDARD', 'CCIBOTS_PRIVPREV_VIRAL', 'Power_Pages_vTrial_for_Makers',
-                                      'RIGHTSMANAGEMENT_ADHOC', 'WINDOWS_STORE', 'MCOPSTNC', 'PHONESYSTEM_VIRTUALUSER')) {
+                                      'RIGHTSMANAGEMENT_ADHOC', 'WINDOWS_STORE', 'MCOPSTNC', 'MCOPSTNPP', 'PHONESYSTEM_VIRTUALUSER')) {
             [void]$nonHumanFreeAddOns274.Add($allowedFree274)
         }
         $otherSkus274 = @($ctx.SkuList | Where-Object { $_ -and -not (& $isUnattendedSku274 $_) })

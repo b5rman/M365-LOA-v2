@@ -19,6 +19,13 @@
 # whole license cost, so a plan is never double-claimed.
 # Verified SKU/price mapping (Microsoft Learn licensing-service-plan-reference
 # + teams-add-on-licensing): MCOPSTN2 = International, MCOPSTN1 = Domestic (3000/1200 min).
+# NOT a minute-tier step-down (licence expert, 2026-10-11, reviewed 2026-10-12): MCOPSTN_6 (240
+# min) and MCOPSTN5_US (120 min, US) are valid targets from MCOPSTN1 / MCOPSTN2 for a caller
+# under 240 or 120 minutes a month, but the profile this scenario reads counts CALLS, not
+# minutes (ConvertTo-PstnUserProfile tallies rows; getPstnCalls' duration field is not
+# summed), so no per-user minute threshold can be supported today and the map stays as it is.
+# MCOPSTNEAU2 (Telstra) is a regional carrier plan, never a minute-tier target; MCOPSTNPP is
+# pay-per-minute consumption, never a target.
 @{
     # Category is deliberately DISTINCT from 105's 'Teams Phone Review' (review 2026-07 S6):
     # Get-PrimaryCategory rollups (heatmap tile, Excel pivot, SummaryXLS) must not conflate

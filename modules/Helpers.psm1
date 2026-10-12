@@ -1203,7 +1203,8 @@ function Get-TeamsDependentAddonNote {
         partnumber starts with 'MCOEV', 'MCOPSTN', or 'MCOMEETADV' (catch-all
         prefix-family match, applied alongside -- not instead of -- the existing set
         checks, so e.g. MCOEVSMB_1 keeps matching even though it is also in the static
-        list).
+        list). The pay-as-you-go calling plan spellings (2026-10-12) share none of those
+        prefixes and are reached through the set check alone.
         Cubic (PR #83 round 2, Finding 5): PHONESYSTEM_VIRTUALUSER (in
         SkuData.TeamsPhoneSkus) is the zero-cost Teams Phone RESOURCE ACCOUNT license
         (auto attendants, call queues) -- it is not a user add-on that needs a
@@ -2443,8 +2444,10 @@ function Test-HoldsTelephonyLicence {
     # MCOMEETADV belongs here for the same reason even though it places no calls of its
     # own: getPstnCalls folds Audio Conferencing dial-in/dial-out rows (conf_in/conf_out)
     # into the same log (:1881), so a dial-in-only account's usage is precisely what
-    # unmeasured call data hides.
-    $rx = '^(MCOEV|MCOPSTN|MCOCAP|MCOTEAMS_ESSENTIALS|PHONESYSTEM|TEAMS_PHONE_STANDARD|MCOMEETADV)'
+    # unmeasured call data hides. The pay-as-you-go calling plan (2026-10-12) shares no
+    # MCOPSTN prefix with the other calling plans, so its spelling is its own alternative;
+    # tests/Helpers.Tests.ps1's drift guard fails on any set member this regex misses.
+    $rx = '^(MCOEV|MCOPSTN|MCOCAP|MCOTEAMS_ESSENTIALS|PHONESYSTEM|TEAMS_PHONE_STANDARD|MCOMEETADV|Microsoft_Teams_Calling_Plan_pay_as_you_go)'
     foreach ($s in @($SkuList)) {
         if ([string]::IsNullOrWhiteSpace($s)) { continue }
         $clean = ($s -replace [char]0x200B, '' -replace [char]0xFEFF, '').Trim()
@@ -3860,9 +3863,35 @@ function Initialize-SkuData {
         [string[]]@("MCOEV","MCOEV_DOD","MCOEV_GOV","PHONESYSTEM_VIRTUALUSER",
                     "MCOTEAMS_ESSENTIALS","TEAMS_PHONE_STANDARD"),
         [System.StringComparer]::OrdinalIgnoreCase)
+    # 2026-10-12 (licence expert rulings of 2026-10-11, filed from the review of PR #356): the six
+    # spellings after the GOV pair were catalogue names outside this set, so a Teams Phone holder
+    # beside one read as "no Microsoft Calling Plan detected" and none was ever priced as shelfware.
+    # Every member is a calling plan for 105's route check, 160's room-permitted read and the
+    # Teams-dependent add-on note; the two SUBSETS below say what 105's two read sites must NOT do
+    # with four of them. Prices: MCOPSTN_6, MCOPSTN5_US, MCOPSTNEAU2 and the US pay-as-you-go
+    # spelling have no price row (105 reports them at Review with no figure until the owner prices
+    # them); MCOPSTNPP has none either and must never get a shelfware figure.
     $callingPlanSkus = [System.Collections.Generic.HashSet[string]]::new(
         [string[]]@("MCOPSTN1","MCOPSTN2","MCOPSTN5","MCOPSTN_5","MCOPSTNC",
-                    "MCOPSTN_1_GOV","MCOPSTN_2_GOV"),
+                    "MCOPSTN_1_GOV","MCOPSTN_2_GOV",
+                    "Microsoft_Teams_Calling_Plan_pay_as_you_go_(country_zone_1)",
+                    "Microsoft_Teams_Calling_Plan_pay_as_you_go_(country_zone_1_US)",
+                    "MCOPSTN_6","MCOPSTN5_US","MCOPSTNEAU2","MCOPSTNPP"),
+        [System.StringComparer]::OrdinalIgnoreCase)
+    # Consumption billing, USD 0 idle: Communications Credits (MCOPSTNC) and the legacy PSTN Usage
+    # Calling Plan (MCOPSTNPP, pay per minute, service plan MCOPSTN3). Never shelfware, never a
+    # right-size target; 105's shelfware loop skips them, 060 and 274 list them beside the other
+    # billing vehicles. Both are members of $callingPlanSkus: a holder has a route.
+    $callingPlanConsumptionSkus = [System.Collections.Generic.HashSet[string]]::new(
+        [string[]]@("MCOPSTNC","MCOPSTNPP"),
+        [System.StringComparer]::OrdinalIgnoreCase)
+    # A fixed per-user fee that grants a phone number and 0 calling minutes: the pay-as-you-go
+    # plan (1.73 for zone 1). A zero-call holder's fee is real shelfware (105 prices it), but the
+    # plan is an outbound route only beside Communications Credits -- held without them, 105's
+    # Teams Phone card says so in its own sentence instead of reading the plan as a route.
+    $callingPlanZeroMinuteSkus = [System.Collections.Generic.HashSet[string]]::new(
+        [string[]]@("Microsoft_Teams_Calling_Plan_pay_as_you_go_(country_zone_1)",
+                    "Microsoft_Teams_Calling_Plan_pay_as_you_go_(country_zone_1_US)"),
         [System.StringComparer]::OrdinalIgnoreCase)
 
     # BF-076: SPE_E3_RPA1 ("Microsoft 365 E3 - Unattended License", EUR 84.00/mo) is NOT a
@@ -4143,6 +4172,8 @@ function Initialize-SkuData {
         ExpensiveStandalone  = $expensiveStandalone
         TeamsPhoneSkus       = $teamsPhoneSkus
         CallingPlanSkus      = $callingPlanSkus
+        CallingPlanConsumptionSkus = $callingPlanConsumptionSkus
+        CallingPlanZeroMinuteSkus  = $callingPlanZeroMinuteSkus
         CopilotProductivitySkus = $copilotProductivitySkus
         CopilotBusinessSkus  = $copilotBusinessSkus
         CopilotSecuritySkus  = $copilotSecuritySkus
