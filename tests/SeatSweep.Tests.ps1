@@ -539,10 +539,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 245
+        $script:grid.Shapes.Count | Should -Be 247
         $script:grid.Stacks.Count | Should -Be 208
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 203840
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 205504
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -654,6 +654,19 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
             foreach ($k in @('HasArchiveMailbox', 'IsLitigationHold', 'IsRoomOrEquipment')) {
                 $script:grid.Traits[$t].ContainsKey($k) | Should -BeFalse -Because "trait $t must not add the mailbox fact $k to a shape that exists to have none"
             }
+        }
+    }
+    It 'carries a member shared mailbox with no mail and no workload activity, without and with Defender scope (2026-10-12)' {
+        # 100's Copilot reclaim beside 020's booked removal: every other shared-mailbox shape carries mail,
+        # which routes 100 to its watchlist, so the reclaim arm had no seat on the grid.
+        @($script:grid.Shapes['nonGuestSharedMbxIdle'])    | Should -Be @('sharedMbx', 'idleMbx')
+        @($script:grid.Shapes['nonGuestSharedMbxIdleMdo']) | Should -Be @('sharedMbx', 'idleMbx', 'mdo')
+        $idle = $script:grid.Traits['idleMbx']
+        $idle.HasAnyActivity | Should -BeFalse
+        [int]$idle.EmailReceive | Should -Be 0
+        [int]$idle.EmailTotal | Should -Be 0
+        foreach ($k in @('HasArchiveMailbox', 'IsLitigationHold', 'IsRoomOrEquipment', 'IsGuest', 'IsSharedMailbox')) {
+            $idle.ContainsKey($k) | Should -BeFalse -Because "idleMbx only takes the activity away; $k belongs to the traits beside it"
         }
     }
     It 'reaches the guest mailbox facts that choose a replacement plan (2026-09-07), each on a plain guest mailbox' {

@@ -28,8 +28,25 @@
         # than being summed. Defer on ANY NO_ACTIVITY/BACKGROUND_SYNC (full-removal or
         # right-size alike), matching the flat idiom the majority of right-sizers already carry.
         # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+        # 2026-10-12 (the class PR #356's review filed): a BOOKED SHARED_MAILBOX is 020's removal of the whole
+        # shared-mailbox account -- Tier 1 at the full cost, or the Tier-2 swap that keeps the Defender for
+        # Office 365 remainder -- and the Copilot cost is already inside its figure. It is not a term of
+        # Test-FullCostRemovalClaimed (030 and 040 never run on a shared mailbox; 020 is the removal there),
+        # 025 returns on the key and 026 on the booked figure, so the reclaim arm below was the only Copilot
+        # claimant left and booked the licence a second time: beside the Tier-1 card the Savings Breakdown
+        # over-summed, beside the swap OutputWriter sums the two and caps at the AnnualCost, wiping the
+        # remainder 020 promised to leave. Licence expert ruling 2026-10-11: a Copilot licence on a shared
+        # mailbox is always an assignment error, so the removal card harvests it once and the reclaim stands
+        # down. SAVINGS-AWARE, like 095 and the Teams Premium block below (which reads this same flag): 020's
+        # hold, oversize and archive branches book 0 and RETAIN the licence (SHARED_MAILBOX_HOLD and
+        # SHARED_MAILBOX_RETAIN are separate keys), and there the reclaim is still live. Deliberately not
+        # widened to other tags. The savings-0 information cards are untouched: this flag joins the money
+        # guard, never a top-of-Evaluate return (see above).
+        $sharedMbxBooked100 = $priorResults.ContainsKey('SHARED_MAILBOX') -and
+            (@($priorResults['SHARED_MAILBOX'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
         $deferMoneyToRemoval = (Test-FullCostRemovalClaimed $priorResults -HoldSafe) -or
-            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC')
+            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
+            $sharedMbxBooked100
         # BF-012 (2026-08-14): ONBOARDING_WATCH (030, PR #80) is the 30-59-day provisioning
         # -lag band -- an explicit statement that this account's zero usage is EXPECTED and
         # inconclusive, not evidence of shelfware. A 31-day hire was getting their Copilot
@@ -428,8 +445,9 @@
             # SAVINGS-AWARE, like 095: 020's hold, oversize and archive branches book 0 and RETAIN the licence
             # (SHARED_MAILBOX_HOLD and SHARED_MAILBOX_RETAIN are separate keys), and there the overlap advice
             # is still live. Deliberately not widened to other tags.
-            $sharedMbxBooked100 = $priorResults.ContainsKey('SHARED_MAILBOX') -and
-                (@($priorResults['SHARED_MAILBOX'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
+            # $sharedMbxBooked100 is defined ONCE, beside $deferMoneyToRemoval at the top of Evaluate (2026-10-12:
+            # the reclaim arm stands down on the same claim and the flag joined the money guard). The block-level
+            # test here is still needed for the savings-0 AI_OVERLAP_REVIEW arm, which the money guard never reaches.
             if ($hasTeamsPremium -and ($hasCopilotProd -or $hasCopilotBusiness) -and -not $copilotClaimedByNonHuman -and -not $sharedMbxBooked100) {
                 $tpCost = Get-SkuMonthlyPrice $matchedTeamsPremiumSku
                 $tpAnnual = [math]::Round($tpCost * 12, 2)

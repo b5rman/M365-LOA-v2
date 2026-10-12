@@ -14,6 +14,8 @@
 #     claims an idle seat first and 100's Copilot overlap stands down on its stamp (one claimant per seat);
 #   - the executive summary's Teams Rooms row counts the without-Audio-Conferencing Pro and Basic rooms;
 #   - 070 sees Intune Plan 2 beside Microsoft 365 E3 as a priced, understood duplicate.
+# The 2026-10-12 follow-up that PR #356's review filed lives here too, on the same harness: 100's Copilot reclaim stands down
+# beside a booked shared-mailbox removal (the F4 class, one block further up the scenario).
 # Every fixture is synthetic (contoso.com); grid seats are built the way tools/SeatSweep.Worker.ps1 builds them. A scenario that
 # stands down returns $null, and @(... Evaluate ...) of a null is ONE element: results are counted NON-NULL.
 using module ..\modules\Classes.psm1
@@ -752,6 +754,140 @@ Describe 'Names and prices 2026-10-11 -- 100''s Teams Premium + Copilot overlap 
             $removal[0].Tier | Should -Be $case.Tier
             @($recs | Where-Object { $_.Tag -in $script:npF4Cards }).Count | Should -Be 0 -Because "the overlap block stands down $($case.Name)"
             (Get-NpPositiveSum -Recs $recs) | Should -BeLessOrEqual $seat.Ctx.AnnualCost -Because "the Savings Breakdown must not over-sum the AnnualCost $($case.Name)"
+        }
+    }
+}
+
+Describe 'Copilot reclaim 2026-10-12 -- 100''s COPILOT_RECLAIM stands down beside a booked shared-mailbox removal' {
+    BeforeAll {
+        # The class PR #356's review filed: a shared mailbox holding a Copilot licence with no workload activity and the Copilot
+        # usage report loaded. 020 books the removal of the whole account (Tier 1 at the full cost, or the Tier-2 swap that keeps
+        # the Defender for Office 365 remainder); 025 returns on the SHARED_MAILBOX key and 026 on the booked figure, so 100's
+        # reclaim arm was the only Copilot claimant left and booked the Copilot cost a second time: beside the Tier-1 card the
+        # Savings Breakdown over-summed, beside the swap OutputWriter sums the two and caps at the AnnualCost, wiping the
+        # remainder 020 promised to leave. The money guard named the dormancy tags, the conversion candidate and 050's cards,
+        # never 020's removal. Licence expert ruling 2026-10-11: a Copilot licence on a shared mailbox is always an assignment
+        # error, so the removal card harvests it once and the reclaim stands down. SAVINGS-AWARE like the Teams Premium block:
+        # 020's hold, oversize and archive branches book 0 and RETAIN the licence (SHARED_MAILBOX_HOLD and SHARED_MAILBOX_RETAIN
+        # are separate keys), and there the reclaim is still live.
+        $script:cpSkus = @('SPB', 'MICROSOFT_365_COPILOT_FOR_BUSINESS')
+        # The two grid seats added for this class: a MEMBER shared mailbox with no mail and no workload activity, without and
+        # with Defender for Office 365 scope (020's Tier-1 removal and its Tier-2 swap).
+        $script:cpShapes = @('nonGuestSharedMbxIdle', 'nonGuestSharedMbxIdleMdo')
+        $script:cpAnnual = [math]::Round((Get-SkuMonthlyPrice 'MICROSOFT_365_COPILOT_FOR_BUSINESS') * 12, 2)
+        $script:cpStackAnnual = [decimal]458.52
+        # 100 alone on an idle shared mailbox, after an optional earlier card under $Tag carrying $Booked euros ($null: no card).
+        function script:Get-CpRecs {
+            param([string]$Shape = 'nonGuestSharedMbxIdle', [string]$Tag = 'SHARED_MAILBOX', $Booked = $null,
+                  [hashtable]$Override = @{}, $CopilotRow = $null, [switch]$Unmeasured)
+            $stubs = @()
+            if ($null -ne $Booked) { $stubs = @(New-NpClaim -Tag $Tag -Sku 'SPB' -Savings ([decimal]$Booked)) }
+            $definitions = @($stubs) + @(Get-NpDefinition -Tag 'COPILOT')
+            $seat = New-NpSeat -Shape $Shape -Skus $script:cpSkus -Override $Override
+            # The Copilot usage report did not download this run: the worker's token is withheld.
+            if ($Unmeasured) { $seat.Tenant.AvailableData = @($seat.Tenant.AvailableData | Where-Object { $_ -ne 'CopilotData' }) }
+            if ($null -ne $CopilotRow) { $seat.Ctx.CopilotUsage = $CopilotRow }
+            Reset-ScenarioErrorTotal
+            $recs = @(Invoke-Scenarios -Scenarios $definitions -Context $seat.Ctx -TenantContext $seat.Tenant)
+            if ((Get-ScenarioErrorTotal) -gt 0) { throw "a scenario threw on $Shape" }
+            return , $recs
+        }
+        # The whole scenario set on a seat, the way the sweep worker runs it (this Describe's own copy, so it runs alone).
+        function script:Invoke-CpAll {
+            param($Seat)
+            Reset-ScenarioErrorTotal
+            $recs = @(Invoke-Scenarios -Scenarios $script:npScenarios -Context $Seat.Ctx -TenantContext $Seat.Tenant)
+            if ((Get-ScenarioErrorTotal) -gt 0) { throw 'a scenario threw on an idle shared-mailbox seat' }
+            return , $recs
+        }
+        function script:Get-CpPositiveSum {
+            param($Recs)
+            $sum = [decimal]0
+            foreach ($r in $Recs) { if ($r.Savings -gt 0) { $sum += [decimal]$r.Savings } }
+            return $sum
+        }
+    }
+
+    It 'books the Copilot Business annual cost on an idle shared mailbox with no card before it (control: both grid seats reach the measured reclaim arm)' {
+        $script:cpAnnual | Should -BeGreaterThan 0 -Because 'non-vacuity: the Copilot Business licence is priced'
+        foreach ($shape in $script:cpShapes) {
+            $trait = @($script:npGrid.Shapes[$shape])
+            $trait | Should -Contain 'sharedMbx' -Because "$shape is a shared mailbox"
+            $trait | Should -Contain 'idleMbx' -Because "$shape has no activity, so 100 reaches the reclaim arm and not the watchlist"
+            $trait | Should -Not -Contain 'guest' -Because "$shape is the member population a real tenant holds"
+            $recs = Get-CpRecs -Shape $shape
+            $reclaim = @($recs | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' })
+            $reclaim.Count | Should -Be 1 -Because "100 alone claims the idle seat ($shape)"
+            $reclaim[0].Savings | Should -Be $script:cpAnnual
+            $reclaim[0].Confidence | Should -Be 'High'
+            $reclaim[0].Text | Should -Match 'zero Copilot activity AND zero M365 workload activity'
+            (Get-NpFlagged $reclaim[0]) | Should -Be @('MICROSOFT_365_COPILOT_FOR_BUSINESS')
+        }
+    }
+
+    It 'stands down beside a BOOKED SHARED_MAILBOX: no COPILOT_RECLAIM and no money card from 100 at either of 020''s figures' {
+        # 020's Tier-1 figure on this stack and its Tier-2 swap figure (the stack less the Defender for Office 365 P1 add-on).
+        foreach ($booked in @(458.52, 437.76)) {
+            foreach ($shape in $script:cpShapes) {
+                $recs = Get-CpRecs -Shape $shape -Booked $booked
+                @($recs | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' -and $_.Savings -gt 0 }).Count | Should -Be 1 -Because 'non-vacuity: the removal is booked'
+                @($recs | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' }).Count | Should -Be 0 -Because "the removal harvests the Copilot licence once ($shape, $booked booked)"
+                @($recs | Where-Object { $_.Tag -ne 'SHARED_MAILBOX' -and $_.Savings -gt 0 }).Count | Should -Be 0 -Because "100 books nothing beside the removal ($shape, $booked booked)"
+            }
+        }
+    }
+
+    It 'keeps the reclaim live where 020 retains the licence: SHARED_MAILBOX at Savings 0, and the hold and retain cards (separate keys, always 0)' {
+        foreach ($tag in @('SHARED_MAILBOX', 'SHARED_MAILBOX_HOLD', 'SHARED_MAILBOX_RETAIN')) {
+            $recs = Get-CpRecs -Tag $tag -Booked 0
+            @($recs | Where-Object { $_.Tag -eq $tag }).Count | Should -Be 1 -Because "non-vacuity: the $tag card came first"
+            $reclaim = @($recs | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' })
+            $reclaim.Count | Should -Be 1 -Because "a $tag card at Savings 0 keeps the licence, so the reclaim is still the only claimant"
+            $reclaim[0].Savings | Should -Be $script:cpAnnual
+            $reclaim[0].Confidence | Should -Be 'High'
+        }
+    }
+
+    It 'leaves the Savings-0 information cards untouched beside the booked removal: an active Copilot row still gets COPILOT_ACTIVE and a working mailbox still gets COPILOT_WATCHLIST' {
+        $row = [PSCustomObject]@{ 'Word Copilot Last Activity Date' = (Get-Date).ToUniversalTime().AddDays(-3).ToString('yyyy-MM-dd') }
+        $active = Get-CpRecs -Booked 458.52 -CopilotRow $row
+        $activeCards = @($active | Where-Object { $_.Tag -eq 'COPILOT_ACTIVE' })
+        $activeCards.Count | Should -Be 1 -Because 'the usage trail is an information card, not a money claim'
+        $activeCards[0].Savings | Should -Be 0
+        $activeCards[0].Text | Should -Match 'active in: Word'
+        @($active | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' }).Count | Should -Be 0
+        # The sharedMbx trait's own activity (mail received) beside the booked removal: the watchlist, as PR #356's F4 test pins.
+        $working = Get-CpRecs -Booked 458.52 -Override @{ EmailReceive = 300; EmailTotal = 300; HasAnyActivity = $true }
+        $watch = @($working | Where-Object { $_.Tag -eq 'COPILOT_WATCHLIST' })
+        $watch.Count | Should -Be 1 -Because 'a mailbox with activity is the watchlist, which books nothing'
+        $watch[0].Savings | Should -Be 0
+        @($working | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' }).Count | Should -Be 0
+    }
+
+    It 'the unmeasured reclaim arm (no Copilot usage report this run) books nothing at Review with no card before it, and stands down beside the booked removal like every other claimant''s' {
+        $alone = @(Get-CpRecs -Unmeasured | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' })
+        $alone.Count | Should -Be 1 -Because 'non-vacuity: the unmeasured arm fires on its own'
+        $alone[0].Savings | Should -Be 0
+        $alone[0].Confidence | Should -Be 'Review'
+        $alone[0].Text | Should -Match 'the Copilot usage report was unavailable this run'
+        @(Get-CpRecs -Unmeasured -Booked 458.52 | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' }).Count | Should -Be 0 -Because 'the reclaim advice has no object once the account is going, measured or not'
+    }
+
+    It 'on the eight idle shared-mailbox grid seats the whole scenario set books the removal once: no COPILOT_RECLAIM, and the positive savings never sum past the AnnualCost' {
+        foreach ($shape in $script:cpShapes) {
+            foreach ($family in @('Enterprise', 'Business')) {
+                foreach ($pstn in @($true, $false)) {
+                    $label = "$family/pstn=$pstn/$shape"
+                    $seat = New-NpSeat -Shape $shape -Skus $script:cpSkus -Family $family -Pstn:$pstn
+                    $seat.Ctx.AnnualCost | Should -Be $script:cpStackAnnual -Because "non-vacuity: the stack costs 458.52 a year ($label)"
+                    $recs = Invoke-CpAll -Seat $seat
+                    $removal = @($recs | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' -and $_.Savings -gt 0 })
+                    $removal.Count | Should -Be 1 -Because "non-vacuity: 020 books the removal ($label)"
+                    $removal[0].Tier | Should -Be $(if ($shape -eq 'nonGuestSharedMbxIdleMdo') { 2 } else { 1 }) -Because "the Defender scope decides the arm ($label)"
+                    @($recs | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' }).Count | Should -Be 0 -Because "the removal harvests the Copilot licence once ($label)"
+                    (Get-CpPositiveSum -Recs $recs) | Should -BeLessOrEqual $seat.Ctx.AnnualCost -Because "the Savings Breakdown must not over-sum the AnnualCost ($label)"
+                }
+            }
         }
     }
 }
