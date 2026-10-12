@@ -82312,6 +82312,28 @@ Describe '025-NonHumanPremium -- compliance netting' {
         $rec.Savings | Should -Be $script:mnNetMdo
         $rec.Text | Should -Match ([regex]::Escape($script:mnMeasuredNeedle))
     }
+
+    It 'POOL -- a PRICED Dynamics licence the audit counts aside is outside the claim, so it IS a survivor (the class rule of 2026-10-12; synthetic row)' {
+        # A Dynamics 365 app licence is priced but is not in MonthlyCost (Build-UserContext counts it aside) and not in the claim stamp,
+        # so -- like the unpriced supplier the comment above the pool describes -- it genuinely survives the switch. No Dynamics part
+        # number carries MDO P1 in the catalogue, so the row is synthetic and removed again.
+        $dyn = 'DYN365_ENTERPRISE_SALES'
+        $tenant = New-TestTenantContext
+        $sd = $tenant.SkuData
+        $sd.SuiteIncludes.ContainsKey($dyn) | Should -BeFalse -Because 'non-vacuity: the row is synthetic'
+        (Get-SkuMonthlyPrice $dyn) | Should -BeGreaterThan 0 -Because 'non-vacuity: PRICED, so only Test-SkuIsAssessable keeps it out of the pool'
+        try {
+            $sd.SuiteIncludes[$dyn] = @('ATP_ENTERPRISE')
+            $withRow = Invoke-Mn025 -Ctx (New-MnCtx025 -Skus @('SPE_E3', $dyn) -MonthlyOverride $script:mnE3) -Tenant $tenant
+            $withRow.Savings | Should -Be $script:mnGross -Because 'the MDO P1 the suite bundles survives on the Dynamics licence, so nothing is netted'
+            @($withRow.Metadata.FlaggedSkus) | Should -Be @('SPE_E3') -Because 'and the licence is not claimed'
+        } finally {
+            [void]$sd.SuiteIncludes.Remove($dyn)
+        }
+        # CONTROL: the same seat without the synthetic row has no survivor, and nets the MDO P1 as before.
+        $control = Invoke-Mn025 -Ctx (New-MnCtx025 -Skus @('SPE_E3', $dyn) -MonthlyOverride $script:mnE3) -Tenant (New-TestTenantContext)
+        $control.Savings | Should -Be $script:mnNetMdo
+    }
 }
 
 # ============================================================
@@ -82626,10 +82648,10 @@ Describe 'A name is a label -- 010, 125 and 070 read a licence with no list pric
         $script:nu010 | Should -Not -BeNullOrEmpty -Because 'non-vacuity: several assertions here are ABSENCE assertions'
         $script:nu125 | Should -Not -BeNullOrEmpty
         $script:nu070 | Should -Not -BeNullOrEmpty
-        # Real catalogue spellings. DYN365_BUSCENTRAL_TEAM_MEMBER and Microsoft_365_E3 (the HUB
+        # Real catalogue spellings. DYN365_BUSCENTRAL_PREMIUM and Microsoft_365_E3 (the HUB
         # spelling) are NAMED, unpriced and unrowed; TEAMS_COMMERCIAL_TRIAL is named, unpriced
         # and trial-named; TEAMS_EXPLORATORY carries an explicit 0.00 row.
-        $script:nuDyn   = 'DYN365_BUSCENTRAL_TEAM_MEMBER'
+        $script:nuDyn   = 'DYN365_BUSCENTRAL_PREMIUM'
         $script:nuHub   = 'Microsoft_365_E3'
         $script:nuTrial = 'TEAMS_COMMERCIAL_TRIAL'
         $script:nuZero  = 'TEAMS_EXPLORATORY'

@@ -517,6 +517,61 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
 
 ### Unreleased
 
+- **Dynamics 365 app licences and tenant-level subscriptions are now priced and counted in the
+  spend, and never assessed.** They were shown as "unknown price" or left out of every total. No
+  assessment books them, calls them paid or counts them in a saving, because the audit collects no
+  usage for them and cannot judge them. It now shows what they cost. Dynamics 365 app licences
+  assigned to users -- Business Central Essentials (EUR 69.30), Business Central Team Members
+  (EUR 6.90) and Sales Enterprise (EUR 91.00), all per user per month, and the legacy Marketing user
+  licence (EUR 0.00) -- are kept out of the account's Annual License Cost, the figure every
+  assessment books against, and shown in a new per-user column, Unassessed Licence Cost (EUR), whose
+  total joins Total Annual M365 Spend. A duplicate-licence finding beside one of them is now
+  confident rather than hedged, at the same amount, because the licence's price is known.
+  Tenant-level subscriptions, bought for the tenant and not assigned to a person, are priced at list
+  price x 12 x the units bought: extra file storage (EUR 0.18 per GB, was EUR 0.16), Dataverse file
+  capacity (EUR 1.73 per GB) and database capacity (EUR 34.70 per GB), both previously read as free,
+  and the Customer Insights plan (EUR 1,473.00) and attach (EUR 866.50) per tenant. They are counted
+  in the spend, never placed in the unassigned-licence pool and never added to any person's cost.
+  Three subscriptions that already had a price -- the Copilot Studio tenant licence, the Power
+  Automate per-process plan and a Windows 365 shared-use Cloud PC pool -- were counted in no total
+  before and are now in the spend too. The executive summary gains a Spend group outside the savings
+  reconciliation: a row per priced tenant-level subscription and their total, a row for the Dynamics
+  365 app licences with the number of accounts holding them, and a count-only row for a tenant-level
+  subscription with no list price. The savings headline and its subtotals (Tier 1 + Tier 2 + Other
+  savings + Unassigned pool + Tenant right-sizing) are unchanged and still add up exactly; the
+  headline's percentage of spend now has the whole bill underneath it, so it reads lower on a tenant
+  that holds these licences. The text summary carries the same figures in a block headed "SPEND
+  COUNTED, NOT ASSESSED", the Word report renders it, the heatmap's spend KPI includes the amounts
+  and names them in its tooltip (when a run's executive summary is missing, the dashboard's fallback sums the
+  per-user columns and cannot see the tenant-level amounts), and the licence inventory shows each tenant-level
+  subscription's
+  annual cost instead of an "unknown price" line. Accounts holding the legacy Dynamics 365 Marketing
+  user licence, which Microsoft stopped renewing in September 2025, are counted on a tenant row of
+  their own as a renewal question, never as a saving. On an account that holds a Dynamics 365 app
+  licence, every assessment that adds up its licences leaves those licences out of its figure and
+  says so in one sentence: "The account also holds N Dynamics 365 licence(s) (EUR X/yr) that this
+  audit counts in spend and does not assess, so they are not in this figure." An account whose only
+  licence is a Dynamics 365 licence is no longer described as holding free licences only or as
+  carrying no financial impact. On an account with no Microsoft 365 cost of its own, the sentence
+  ends "so no figure is quoted for it" (or "for them"), since its card carries no figure to be out
+  of. Thirteen assessments changed their wording this way; their money did not move, except where a
+  licence of unknown price had been read as possibly granting a mailbox (see below). The heatmap's
+  Licenses & Subscriptions tab names a tenant subscription: its row carries a "Tenant subscription"
+  mark, shows the units bought instead of assigned seats, with no availability or utilisation, and
+  gives its annual cost on those units. The "paid seats in use" headline above the table no longer
+  counts those units as seats, and the Unassigned Licenses tile's detail and guide say such
+  subscriptions are never listed there and are counted in the spend. Two assessment outcomes move by
+  design. A disabled shared mailbox holding a Dynamics 365 licence is now a confident finding rather
+  than a hedged one, because the licence's price is known. A guest holding a Dynamics 365 licence
+  beside an Enterprise Mobility + Security or Teams Rooms Pro licence (neither grants a mailbox) is
+  now assessed as the same guest without the Dynamics licence: the earlier hedged figure read the
+  unpriced licence as one that might grant the mailbox. Measured against the previous version across
+  199,920 synthetic seats before release: 528 rows lower by exactly EUR 1.92 each (the storage price
+  leaving a seat's cost), 438 rows higher (guests holding a Dynamics 365 licence beside a licence
+  that grants no mailbox, each now equal to the same guest without it), none above the account's
+  cost, and no errors. Every other seat holding a Dynamics 365 or tenant-level licence books the
+  same money as before. Gated on 10,346 tests across 71 files (0 failed, 2 skipped).
+
 - **The executive summary's headline now includes the Teams Rooms saving.** Estimated Optimization
   Potential counts the rooms on a paid Teams Rooms Pro licence that could use the free Teams Rooms
   Basic licence (free for up to 25 certified devices per tenant). Before, that saving sat on its

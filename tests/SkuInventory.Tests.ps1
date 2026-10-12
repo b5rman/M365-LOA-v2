@@ -1510,11 +1510,13 @@ Describe 'Pricing coverage warning -- only real gaps are named (2026-10-01)' {
                 [int]$Prepaid = 1,
                 [int]$Warning = 0,
                 $AppliesTo = 'User',
-                [string[]]$PlanAppliesTo = @('User')
+                [string[]]$PlanAppliesTo = @('User'),
+                [string]$Status = 'Enabled'
             )
             [pscustomobject]@{
                 SkuPartNumber = $Part
                 ConsumedUnits = $Consumed
+                CapabilityStatus = $Status
                 AppliesTo     = $AppliesTo
                 PrepaidUnits  = [pscustomobject]@{ Enabled = $Prepaid; Warning = $Warning }
                 ServicePlans  = @($PlanAppliesTo | ForEach-Object { [pscustomobject]@{ AppliesTo = $_ } })
@@ -1534,6 +1536,29 @@ Describe 'Pricing coverage warning -- only real gaps are named (2026-10-01)' {
             $p = @{ SPB = [decimal]19.10 }
             foreach ($k in $Rows.Keys) { $p[$k] = $Rows[$k] }
             $p
+        }
+        # The text of the [regex]'...' literal a variable is assigned in a module, read off disk through the parser (never a grep of the file:
+        # a part number named in a comment is not in the pattern, and a pattern spelled in another order is still the pattern).
+        function script:Get-PcRegexLiteral {
+            param([string]$Path, [string]$Variable)
+            $tokens = $null; $errors = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$tokens, [ref]$errors)
+            if ($errors.Count -gt 0) { throw "$Path does not parse" }
+            $assigns = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq $Variable }, $true))
+            if ($assigns.Count -ne 1) { throw "expected one assignment to $Variable in $Path, found $($assigns.Count)" }
+            $literals = @($assigns[0].Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true))
+            if ($literals.Count -ne 1) { throw "expected one string literal in the assignment to $Variable, found $($literals.Count)" }
+            return [string]$literals[0].Value
+        }
+        # Every string in the tree that is a REGEX ALTERNATION (it carries a '|') naming a Dynamics 365 part-number prefix. A plain part number
+        # such as 'D365_MARKETING_USER' (the verified-free list) has no alternation and is not a copy of the pattern.
+        function script:Find-PcDynamicsAlternation {
+            param($Ast)
+            return $Ast.FindAll({
+                param($n)
+                ($n -is [System.Management.Automation.Language.StringConstantExpressionAst] -or $n -is [System.Management.Automation.Language.ExpandableStringExpressionAst]) -and
+                ([string]$n.Value) -match '\|' -and ([string]$n.Value) -match '(?i)(DYN365_|D365_|Dynamics_365_)'
+            }, $true)
         }
         $script:pcSkuData = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue
         $script:pcTokens = $null; $script:pcErrors = $null
@@ -1563,25 +1588,29 @@ Describe 'Pricing coverage warning -- only real gaps are named (2026-10-01)' {
         $priced.Gaps.Count | Should -Be 0
     }
 
-    It 'The shipped placeholder row stays on the warning, and the Dynamics 0.00 row moves to the not-assessed line' {
-        # M365SkuPricing.csv carries these two at 0.00 with no figure behind it: MCOPSTNC
+    It 'The shipped placeholder row stays on the warning; Dynamics_365_Customer_Insights is a priced tenant subscription since 2026-10-12 and is on no list' {
+        # M365SkuPricing.csv carried two rows at 0.00 with no figure behind them: MCOPSTNC
         # (communications credit) and Dynamics_365_Customer_Insights (274-UnattendedRpaReview calls
         # it unverified). The old warning named both -- silencing them would hide understated
         # spend. The Entra Suite Step-Up (232-EntraSuiteOverlap, BF-034) was a third placeholder
         # until 2026-10-11, when it was priced at 7.80, and DYN365_BUSINESS_MARKETING's 0.00 row was
-        # dropped the same day: neither is a placeholder now, and tests/NamesAndPrices.Tests.ps1
-        # pins what each reads as instead.
+        # dropped the same day. On 2026-10-12 the owner priced the Customer Insights plan at its
+        # per-tenant figure (1,473.00): it is a TENANT-LEVEL subscription, counted in the tenant's spend
+        # (SummaryEngine), so it is neither a gap nor a Dynamics app the audit does not assess.
+        # tests/NamesAndPrices.Tests.ps1 pins what each of the others reads as.
         $p = $script:pcSkuData.MonthlyPrices
-        foreach ($k in @('MCOPSTNC', 'Dynamics_365_Customer_Insights')) {
-            $p.ContainsKey($k) | Should -BeTrue -Because "non-vacuity: $k must still carry its 0.00 row"
-            [decimal]$p[$k] | Should -Be 0
-        }
+        $p.ContainsKey('MCOPSTNC') | Should -BeTrue -Because 'non-vacuity: MCOPSTNC must still carry its 0.00 row'
+        [decimal]$p['MCOPSTNC'] | Should -Be 0
+        [decimal]$p['Dynamics_365_Customer_Insights'] | Should -Be 1473.00 -Because 'the owner priced it on 2026-10-12, so it is no placeholder'
+        # AppliesTo 'User' on purpose: the catalogue's tenantLevelSkus list answers, not only the subscription's flag.
         $r = Invoke-PcCoverage -Skus @(
             (New-PcSku -Part 'MCOPSTNC' -Consumed 2 -Prepaid 2)
             (New-PcSku -Part 'Dynamics_365_Customer_Insights' -Consumed 1 -Prepaid 1)
         ) -Prices $p
-        ($r.Gaps -join '; ')        | Should -Be 'MCOPSTNC (2 assigned)'
-        ($r.NotAssessed -join '; ') | Should -Be 'Dynamics_365_Customer_Insights (1 assigned)'
+        ($r.Gaps -join '; ')         | Should -Be 'MCOPSTNC (2 assigned)'
+        $r.NotAssessed.Count         | Should -Be 0
+        $r.CountedNotAssessed.Count  | Should -Be 0 -Because 'a tenant-level plan is counted in the tenant spend, not as a Dynamics app licence'
+        $r.TenantLevelUnpriced.Count | Should -Be 0
     }
 
     It 'A verified-free licence is silent with its 0.00 row, and is a gap (or not assessed) without it' {
@@ -1708,7 +1737,7 @@ Describe 'Pricing coverage warning -- only real gaps are named (2026-10-01)' {
         ($r.Gaps -join '; ') | Should -Be 'TEST_BAD_PRICE (2 assigned)'
     }
 
-    It 'The eight SKUs a 2026-10-01 run flagged leave no gap against the shipped catalogue; the three paid Dynamics 365 apps are not assessed' {
+    It 'The eight SKUs a 2026-10-01 run flagged leave no gap against the shipped catalogue; the three Dynamics 365 apps are priced for spend and not assessed (2026-10-12)' {
         # The part numbers are the run's; every seat count is invented.
         $skus = @(
             (New-PcSku -Part 'DYN365_BUSCENTRAL_ESSENTIAL' -Consumed 2 -Prepaid 2)
@@ -1722,10 +1751,14 @@ Describe 'Pricing coverage warning -- only real gaps are named (2026-10-01)' {
         )
         $r = Invoke-PcCoverage -Skus $skus -Prices $script:pcSkuData.MonthlyPrices
         $r.Gaps.Count | Should -Be 0 -Because ($r.Gaps -join '; ')
-        ($r.NotAssessed -join '; ') | Should -Be 'DYN365_BUSCENTRAL_ESSENTIAL (2 assigned); DYN365_ENTERPRISE_SALES (3 assigned); DYN365_BUSCENTRAL_TEAM_MEMBER (8 assigned)'
+        # 2026-10-12: the owner priced the three Dynamics apps (69.30, 91.00, 6.90), so they left NotAssessed for the line of their
+        # own: counted in the spend, booked by no card. The Customer Insights attach (Company) is priced too and is on no list.
+        $r.NotAssessed.Count | Should -Be 0 -Because ($r.NotAssessed -join '; ')
+        ($r.CountedNotAssessed -join '; ') | Should -Be 'DYN365_BUSCENTRAL_ESSENTIAL (2 assigned); DYN365_ENTERPRISE_SALES (3 assigned); DYN365_BUSCENTRAL_TEAM_MEMBER (8 assigned)'
+        $r.TenantLevelUnpriced.Count | Should -Be 0
     }
 
-    It 'The catalogue rows behind that result: every verified-free licence has its 0.00 row, both Copilot Business spellings carry one price, the paid Dynamics apps stay unpriced' {
+    It 'The catalogue rows behind that result: every verified-free licence has its 0.00 row, both Copilot Business spellings carry one price, the paid Dynamics apps carry the owner-approved prices (2026-10-12)' {
         $script:pcErrors.Count | Should -Be 0 -Because 'an AST pin on a file that does not parse proves nothing'
         $script:pcCoverageFn | Should -Not -BeNullOrEmpty
         # The verified-free list exactly as the function declares it.
@@ -1742,9 +1775,152 @@ Describe 'Pricing coverage warning -- only real gaps are named (2026-10-01)' {
         }
         [decimal]$p['MICROSOFT_365_COPILOT_FOR_BUSINESS'] | Should -BeGreaterThan 0
         [decimal]$p['MICROSOFT_365_COPILOT_FOR_BUSINESS'] | Should -Be ([decimal]$p['Microsoft_365_Copilot_Business']) -Because 'one product under two String IDs carries one price'
-        foreach ($paid in @('DYN365_ENTERPRISE_SALES', 'DYN365_BUSCENTRAL_ESSENTIAL', 'DYN365_BUSCENTRAL_TEAM_MEMBER')) {
-            $p.ContainsKey($paid) | Should -BeFalse -Because "$paid stays unpriced: the audit has no Dynamics usage data, so a price would let a card that rests on Microsoft 365 activity alone book it"
+        # Priced since 2026-10-12 (they were unpriced because the audit has no Dynamics usage data, and a price in the per-user cost
+        # would let a card that rests on Microsoft 365 activity alone book it). Build-UserContext now keeps a Dynamics app licence's
+        # price out of AnnualCost (UnassessedAnnualCost), so the price is counted in the spend and booked by no card.
+        $dynamicsApproved = [ordered]@{ DYN365_ENTERPRISE_SALES = 91.00d; DYN365_BUSCENTRAL_ESSENTIAL = 69.30d; DYN365_BUSCENTRAL_TEAM_MEMBER = 6.90d }
+        foreach ($paid in $dynamicsApproved.Keys) {
+            $p.ContainsKey($paid) | Should -BeTrue -Because "$paid is priced"
+            [decimal]$p[$paid] | Should -Be $dynamicsApproved[$paid]
         }
+    }
+
+    It 'A Dynamics 365 app with a price is counted for spend and not assessed; one without stays not assessed; neither is a gap (2026-10-12)' {
+        $skus = @(
+            (New-PcSku -Part 'DYN365_TEST_PRICED' -Consumed 5 -Prepaid 5)
+            (New-PcSku -Part 'D365_TEST_UNPRICED' -Consumed 2 -Prepaid 2)
+            (New-PcSku -Part 'dynamics_365_test_priced_lower' -Consumed 1 -Prepaid 1)
+            (New-PcSku -Part 'CRMSTANDARD' -Consumed 3 -Prepaid 3)
+        )
+        $r = Invoke-PcCoverage -Skus $skus -Prices (New-PcPrices @{ DYN365_TEST_PRICED = [decimal]40.00; dynamics_365_test_priced_lower = [decimal]9.00 })
+        $r.Gaps.Count | Should -Be 0 -Because ($r.Gaps -join '; ')
+        ($r.CountedNotAssessed -join '; ') | Should -Be 'DYN365_TEST_PRICED (5 assigned); dynamics_365_test_priced_lower (1 assigned)'
+        ($r.NotAssessed -join '; ') | Should -Be 'D365_TEST_UNPRICED (2 assigned); CRMSTANDARD (3 assigned)'
+        # CONTROL: a priced licence that is not a Dynamics app is on neither Dynamics list.
+        $plain = Invoke-PcCoverage -Skus @(New-PcSku -Part 'SPB' -Consumed 12 -Prepaid 15) -Prices (New-PcPrices)
+        $plain.CountedNotAssessed.Count | Should -Be 0
+        $plain.NotAssessed.Count | Should -Be 0
+        # CONTROL: an unread price list prices nothing, so there is nothing to count (every paid SKU stays a gap).
+        $unread = Invoke-PcCoverage -Skus @($skus[0]) -Prices $null
+        $unread.CountedNotAssessed.Count | Should -Be 0
+        ($unread.Gaps -join '; ') | Should -Be 'DYN365_TEST_PRICED (5 assigned)'
+    }
+
+    It 'A priced Dynamics plan the TENANT owns (Customer Insights, by the catalogue list or by AppliesTo Company) is on no Dynamics list; the same read on a user-level Dynamics app counts it' {
+        $listed = Invoke-PcCoverage -Skus @(New-PcSku -Part 'DYN365_CUSTOMER_INSIGHTS_BASE' -Consumed 0 -Prepaid 1 -AppliesTo 'Company') -Prices $script:pcSkuData.MonthlyPrices
+        $listed.CountedNotAssessed.Count | Should -Be 0
+        $listed.NotAssessed.Count | Should -Be 0
+        $listed.Gaps.Count | Should -Be 0
+        # A Dynamics part number the catalogue does not list, flagged Company by Graph: tenant-level by the flag.
+        $flagged = Invoke-PcCoverage -Skus @(New-PcSku -Part 'DYN365_TEST_TENANT_PLAN' -Consumed 0 -Prepaid 1 -AppliesTo 'Company') -Prices (New-PcPrices @{ DYN365_TEST_TENANT_PLAN = [decimal]500.00 })
+        $flagged.CountedNotAssessed.Count | Should -Be 0 -Because 'AppliesTo Company makes it a tenant subscription'
+        # CONTROL: the same part number and price applied to users is a Dynamics app licence counted for spend.
+        $user = Invoke-PcCoverage -Skus @(New-PcSku -Part 'DYN365_TEST_TENANT_PLAN' -Consumed 2 -Prepaid 3 -AppliesTo 'User') -Prices (New-PcPrices @{ DYN365_TEST_TENANT_PLAN = [decimal]500.00 })
+        ($user.CountedNotAssessed -join '; ') | Should -Be 'DYN365_TEST_TENANT_PLAN (2 assigned)'
+    }
+
+    It 'A tenant-level subscription with no price is named, no longer skipped in silence; a trial-looking one, a priced one and a user-level one are not (2026-10-12)' {
+        $unpriced = Invoke-PcCoverage -Skus @(
+            (New-PcSku -Part 'TEST_CAPACITY_ADDON' -Consumed 0 -Prepaid 40 -AppliesTo 'Company')
+            (New-PcSku -Part 'TEST_CAPACITY_WARNING' -Consumed 0 -Prepaid 0 -Warning 5 -AppliesTo 'Company')
+        ) -Prices (New-PcPrices)
+        ($unpriced.TenantLevelUnpriced -join '; ') | Should -Be 'TEST_CAPACITY_ADDON (40 unit(s)); TEST_CAPACITY_WARNING (5 unit(s))'
+        $unpriced.Gaps.Count | Should -Be 0 -Because 'a tenant subscription is not a per-user pricing gap; it has its own line'
+        # CONTROL: the same SKU applied to users is a gap, and a Company SKU with a price is on no list.
+        ((Invoke-PcCoverage -Skus @(New-PcSku -Part 'TEST_CAPACITY_ADDON' -Consumed 0 -Prepaid 40 -AppliesTo 'User') -Prices (New-PcPrices)).Gaps -join '; ') | Should -Be 'TEST_CAPACITY_ADDON (0 assigned)'
+        (Invoke-PcCoverage -Skus @(New-PcSku -Part 'TEST_CAPACITY_ADDON' -Consumed 0 -Prepaid 40 -AppliesTo 'Company') -Prices (New-PcPrices @{ TEST_CAPACITY_ADDON = [decimal]0.18 })).TenantLevelUnpriced.Count | Should -Be 0
+        # A trial-looking tenant subscription, one with no units at all, and a known-free one (WINDOWS_STORE) stay silent.
+        $silent = Invoke-PcCoverage -Skus @(
+            (New-PcSku -Part 'TEST_CAPACITY_TRIAL' -Consumed 0 -Prepaid 40 -AppliesTo 'Company')
+            (New-PcSku -Part 'TEST_CAPACITY_EMPTY' -Consumed 0 -Prepaid 0 -AppliesTo 'Company')
+            (New-PcSku -Part 'WINDOWS_STORE' -Consumed 0 -Prepaid 10000 -AppliesTo 'Company')
+        ) -Prices (New-PcPrices)
+        $silent.TenantLevelUnpriced.Count | Should -Be 0 -Because ($silent.TenantLevelUnpriced -join '; ')
+    }
+
+    It 'A part number the catalogue LISTS as tenant-level is a tenant subscription whatever AppliesTo says: it lands in TenantLevelUnpriced with its prepaid units, never in Gaps with a consumed count (2026-10-12)' {
+        # The pricing coverage reads the predicate the spend, the pool and the inventory price share (Test-SkuIsTenantLevel), not the flag alone.
+        # SHAREPOINTSTORAGE is on the catalogue's tenantLevelSkus list; the fixture flags it 'User' on purpose and the price list given has no row for it.
+        $listed = Invoke-PcCoverage -Skus @(New-PcSku -Part 'SHAREPOINTSTORAGE' -Consumed 0 -Prepaid 40 -AppliesTo 'User') -Prices (New-PcPrices)
+        ($listed.TenantLevelUnpriced -join '; ') | Should -Be 'SHAREPOINTSTORAGE (40 unit(s))' -Because 'prepaid units, the way a tenant subscription is counted'
+        $listed.Gaps.Count | Should -Be 0 -Because ($listed.Gaps -join '; ')
+        # CONTROL: a part number the catalogue does not list, flagged User and unpriced, is a per-user gap with its consumed count.
+        $plain = Invoke-PcCoverage -Skus @(New-PcSku -Part 'TEST_UNLISTED_ADDON' -Consumed 3 -Prepaid 40 -AppliesTo 'User') -Prices (New-PcPrices)
+        $plain.TenantLevelUnpriced.Count | Should -Be 0
+        ($plain.Gaps -join '; ') | Should -Be 'TEST_UNLISTED_ADDON (3 assigned)'
+        # And a priced listed part number is on neither list.
+        $priced = Invoke-PcCoverage -Skus @(New-PcSku -Part 'SHAREPOINTSTORAGE' -Consumed 0 -Prepaid 40 -AppliesTo 'User') -Prices (New-PcPrices @{ SHAREPOINTSTORAGE = [decimal]0.18 })
+        $priced.TenantLevelUnpriced.Count | Should -Be 0
+        $priced.Gaps.Count | Should -Be 0
+    }
+
+    It 'Only an ENABLED tenant subscription is named, the way the executive summary counts one: a Warning or Suspended one is on neither list (2026-10-12)' {
+        foreach ($state in @('Warning', 'Suspended', 'LockedOut', 'Deleted')) {
+            $r = Invoke-PcCoverage -Skus @(New-PcSku -Part 'TEST_CAPACITY_ADDON' -Consumed 0 -Prepaid 40 -AppliesTo 'Company' -Status $state) -Prices (New-PcPrices)
+            $r.TenantLevelUnpriced.Count | Should -Be 0 -Because "a $state subscription is not counted in the spend, so the console warning does not name it"
+            $r.Gaps.Count | Should -Be 0 -Because "$state, flagged Company: not a per-user gap either"
+        }
+        # The same holds for a listed part number the flag does not mark.
+        $listed = Invoke-PcCoverage -Skus @(New-PcSku -Part 'SHAREPOINTSTORAGE' -Consumed 0 -Prepaid 40 -AppliesTo 'User' -Status 'Warning') -Prices (New-PcPrices)
+        $listed.TenantLevelUnpriced.Count | Should -Be 0
+        $listed.Gaps.Count | Should -Be 0
+        # CONTROL: the same subscription, Enabled, is named -- so the checks above are not vacuous.
+        $enabled = Invoke-PcCoverage -Skus @(New-PcSku -Part 'TEST_CAPACITY_ADDON' -Consumed 0 -Prepaid 40 -AppliesTo 'Company') -Prices (New-PcPrices)
+        ($enabled.TenantLevelUnpriced -join '; ') | Should -Be 'TEST_CAPACITY_ADDON (40 unit(s))'
+    }
+
+    It 'The Dataverse capacities are paid capacity, not free: neither verified-free pattern lists them, and an unpriced CDS_FILE_CAPACITY is named (2026-10-12)' {
+        # Both copies of the pattern (this module's and the renewal-alert list in SummaryEngine) are read off disk as the regex LITERAL of the
+        # assignment, and each Dataverse capacity is checked on its own with word boundaries. A pin on the three-name sequence the pattern
+        # used to hold passes when a name comes back in another order or beside other names.
+        foreach ($copy in @(@{ File = 'SkuInventory.psm1'; Variable = '$knownFreeRx' }, @{ File = 'SummaryEngine.psm1'; Variable = '$_knownFreeRx' })) {
+            $literal = Get-PcRegexLiteral -Path "$PSScriptRoot\..\modules\$($copy.File)" -Variable $copy.Variable
+            $literal | Should -Match '^\(\?i\)\^\(FLOW_FREE\|' -Because "non-vacuity: $($copy.File) holds the verified-free pattern"
+            $literal | Should -Match '\bRMSBASIC\b' -Because "non-vacuity: the literal is the whole pattern of $($copy.File), a member from its middle is found"
+            $literal | Should -Not -Match '\bCDS_FILE_CAPACITY\b' -Because "$($copy.File): the pattern no longer silences the file capacity (the owner priced it: 1.73 a GB a month)"
+            $literal | Should -Not -Match '\bCDS_DB_CAPACITY\b' -Because "$($copy.File): nor the database capacity (34.70 a GB a month)"
+        }
+        # CONTROL: the check can fail -- a pattern with a capacity named in the middle of it, in any order, is caught.
+        '(?i)^(FLOW_FREE|RMSBASIC|CDS_DB_CAPACITY|STREAM)' | Should -Match '\bCDS_DB_CAPACITY\b'
+        '(?i)^(FLOW_FREE|STREAM|CDS_FILE_CAPACITY$)' | Should -Match '\bCDS_FILE_CAPACITY\b'
+        # Behaviour: with the pattern gone an UNPRICED capacity subscription is no longer skipped as known-free. Both capacities are tenant-level --
+        # the file capacity by the Graph flag, the database capacity by the catalogue's tenantLevelSkus list (the fixture flags it 'User' on purpose) --
+        # so both are named with their prepaid units and neither is a per-user gap. (Before the pricing coverage read the shared predicate, the
+        # database capacity landed in Gaps as 'CDS_DB_CAPACITY (3 assigned)', a consumed count for a subscription nobody is assigned.)
+        $r = Invoke-PcCoverage -Skus @(
+            (New-PcSku -Part 'CDS_FILE_CAPACITY' -Consumed 0 -Prepaid 100 -AppliesTo 'Company')
+            (New-PcSku -Part 'CDS_DB_CAPACITY' -Consumed 3 -Prepaid 100 -AppliesTo 'User')
+        ) -Prices (New-PcPrices)
+        ($r.TenantLevelUnpriced -join '; ') | Should -Be 'CDS_FILE_CAPACITY (100 unit(s)); CDS_DB_CAPACITY (100 unit(s))'
+        $r.Gaps.Count | Should -Be 0 -Because ($r.Gaps -join '; ')
+        # And with the shipped prices both are priced and silent.
+        $priced = Invoke-PcCoverage -Skus @(
+            (New-PcSku -Part 'CDS_FILE_CAPACITY' -Consumed 0 -Prepaid 100 -AppliesTo 'Company')
+            (New-PcSku -Part 'CDS_DB_CAPACITY' -Consumed 0 -Prepaid 100 -AppliesTo 'Company')
+        ) -Prices $script:pcSkuData.MonthlyPrices
+        $priced.Gaps.Count | Should -Be 0
+        $priced.TenantLevelUnpriced.Count | Should -Be 0
+        [decimal]$script:pcSkuData.MonthlyPrices['CDS_FILE_CAPACITY'] | Should -Be 1.73
+        [decimal]$script:pcSkuData.MonthlyPrices['CDS_DB_CAPACITY'] | Should -Be 34.70
+    }
+
+    It 'The Dynamics part-number pattern lives once, in Helpers'' Test-SkuIsUnassessedApp: Get-LoaPricingCoverage holds no copy and calls the predicate' {
+        $script:pcErrors.Count | Should -Be 0
+        $script:pcSkuInvText = Get-Content "$PSScriptRoot\..\modules\SkuInventory.psm1" -Raw
+        $body = $script:pcCoverageFn.Body.Extent.Text
+        $body | Should -Not -Match 'dynamicsRx' -Because 'the pattern moved to Helpers'
+        # No string of the function is a regex alternation naming a Dynamics 365 prefix (an AST walk, not a grep for one spelling of the old pattern).
+        $strings = @($script:pcCoverageFn.Body.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true))
+        $strings.Count | Should -BeGreaterThan 8 -Because 'non-vacuity: the walk sees the string constants of the function'
+        @($strings | Where-Object { ([string]$_.Value) -match '(?i)^D365_' }).Count | Should -BeGreaterThan 0 -Because 'non-vacuity: a Dynamics part number IS a string of the function (the verified-free list), which is why the finder needs the alternation too'
+        @(Find-PcDynamicsAlternation -Ast $script:pcCoverageFn.Body).Count | Should -Be 0 -Because 'no second copy of the Dynamics pattern: Test-SkuIsUnassessedApp holds it once'
+        # CONTROL: the finder sees a copy in any quoting, and leaves a plain part number alone.
+        foreach ($copy in @("`$rx = [regex]'^(DYN365_|D365_|Dynamics_365_|CRM)'", '$rx = [regex]"^(dyn365_|crm)"', '$rx = "(?i)^(D365_|X)$suffix"', "`$one = 'D365_MARKETING_USER'")) {
+            $synthetic = [System.Management.Automation.Language.Parser]::ParseInput($copy, [ref]$null, [ref]$null)
+            $expected = if ($copy -like '*D365_MARKETING_USER*') { 0 } else { 1 }
+            @(Find-PcDynamicsAlternation -Ast $synthetic).Count | Should -Be $expected -Because $copy
+        }
+        @($script:pcCoverageFn.Body.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Test-SkuIsUnassessedApp' }, $true)).Count | Should -Be 2 -Because 'the priced and the unpriced route both ask it'
     }
 
     It 'Get-TenantSkuInventory hands Get-LoaPricingCoverage the tenant SKUs and the price list, then passes its result and the warning list to the report' {
@@ -1858,6 +2034,53 @@ Describe 'Pricing coverage warning -- only real gaps are named (2026-10-01)' {
                 Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { $Object -like '  Not assessed: 2 Dynamics 365 SKU(s) -- *' }
                 $warnings.Count | Should -Be 1
                 $warnings[0] | Should -BeExactly '1 paid SKU(s) without a price in M365SkuPricing.csv'
+            }
+        }
+
+        It 'A tenant-level subscription without a price is a yellow console line, a WARN log entry and one counted data-collection warning (2026-10-12)' {
+            InModuleScope SkuInventory {
+                Mock Write-Host { }
+                Mock Write-Log { }
+                $warnings = [System.Collections.Generic.List[string]]::new()
+                $cov = @{
+                    Gaps                = [System.Collections.Generic.List[string]]::new()
+                    NotAssessed         = [System.Collections.Generic.List[string]]::new()
+                    TenantLevelUnpriced = [System.Collections.Generic.List[string]]@('TEST_CAPACITY_A (40 unit(s))', 'TEST_CAPACITY_B (5 unit(s))')
+                }
+                Write-LoaPricingCoverageReport -Coverage $cov -SkippedWarnings $warnings
+                Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { $Object -eq '  Tenant-level subscription(s) without a price (not counted in spend): 2' -and $ForegroundColor -eq 'Yellow' }
+                Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { $Object -eq '    TEST_CAPACITY_A (40 unit(s))' -and $ForegroundColor -eq 'Yellow' }
+                Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { $Object -eq '    TEST_CAPACITY_B (5 unit(s))' -and $ForegroundColor -eq 'Yellow' }
+                Should -Invoke Write-Host -Times 3 -Exactly
+                Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter { $Message -eq 'Tenant-level subscriptions without a price (not counted in spend): TEST_CAPACITY_A (40 unit(s)); TEST_CAPACITY_B (5 unit(s))' -and $Level -eq 'WARN' }
+                Should -Invoke Write-Log -Times 1 -Exactly
+                $warnings.Count | Should -Be 1
+                $warnings[0] | Should -BeExactly '2 tenant-level subscription(s) without a price in M365SkuPricing.csv (not counted in spend)'
+                # CONTROL: the same report without the list prints, logs and records nothing for it.
+                $none = [System.Collections.Generic.List[string]]::new()
+                { Write-LoaPricingCoverageReport -Coverage @{ Gaps = $null; NotAssessed = $null; TenantLevelUnpriced = $null } -SkippedWarnings $none } | Should -Not -Throw
+                $none.Count | Should -Be 0
+            }
+        }
+
+        It 'A priced Dynamics app is a grey console line and an INFO log entry of its own, never a WARN or a data-collection warning (2026-10-12)' {
+            InModuleScope SkuInventory {
+                Mock Write-Host { }
+                Mock Write-Log { }
+                $warnings = [System.Collections.Generic.List[string]]::new()
+                $cov = @{
+                    Gaps               = [System.Collections.Generic.List[string]]::new()
+                    NotAssessed        = [System.Collections.Generic.List[string]]::new()
+                    CountedNotAssessed = [System.Collections.Generic.List[string]]@('DYN365_TEST_APP (3 assigned)', 'CRMSTANDARD (1 assigned)')
+                }
+                Write-LoaPricingCoverageReport -Coverage $cov -SkippedWarnings $warnings
+                Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { $Object -like '  Priced for spend, not assessed: 2 Dynamics 365 SKU(s) -- *' -and $ForegroundColor -eq 'DarkGray' }
+                Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { $Object -eq '    DYN365_TEST_APP (3 assigned)' -and $ForegroundColor -eq 'DarkGray' }
+                Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { $Object -eq '    CRMSTANDARD (1 assigned)' -and $ForegroundColor -eq 'DarkGray' }
+                Should -Invoke Write-Host -Times 3 -Exactly
+                Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter { $Message -like 'Priced for spend, not assessed (Dynamics 365*): DYN365_TEST_APP (3 assigned); CRMSTANDARD (1 assigned)' -and $Level -notin @('WARN', 'ERROR', 'DEBUG') }
+                Should -Invoke Write-Log -Times 1 -Exactly
+                $warnings.Count | Should -Be 0
             }
         }
 

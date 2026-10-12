@@ -796,7 +796,9 @@ Describe 'M365-LOA-v08.ps1 stale-[UserContext]-class probe stays in step with th
         # `using module`, and relying on a live class here would make the test vulnerable to
         # the very session-staleness it exists to guard against.
         $classSource = Get-Content "$PSScriptRoot\..\modules\Classes.psm1" -Raw
-        $declared = [regex]::Matches($classSource, '(?m)^\s*\[[^\]\r\n]+\]\$(?<n>\w+)') |
+        # The type bracket may itself contain brackets ([string[]]$UnassessedSkus, [System.Collections.Generic.HashSet[string]]$EffectiveSkuSet):
+        # a scan that stops at the first ']' skips every array-typed field, so a probe name of that kind could never be found declared.
+        $declared = [regex]::Matches($classSource, '(?m)^\s*\[[^\r\n$]+\]\$(?<n>\w+)') |
             ForEach-Object { $_.Groups['n'].Value }
         $declared.Count | Should -BeGreaterThan 0
         foreach ($p in $script:probeList) {
@@ -845,6 +847,26 @@ Describe 'M365-LOA-v08.ps1 stale-[UserContext]-class probe stays in step with th
 
     It 'Includes the archive-size evidence field' {
         $script:probeList | Should -Contain 'ArchiveSizeMB'
+    }
+
+    It 'Includes the two unassessed-licence fields (2026-10-12)' {
+        # Build-UserContext ASSIGNS ctx.UnassessedAnnualCost and ctx.UnassessedSkus for every user (the Dynamics 365 app licences the audit
+        # counts in spend and never assesses), so a long-lived session holding the older class throws on the first user and aborts the
+        # whole audit -- the abort the probe exists to pre-empt.
+        $script:probeList | Should -Contain 'UnassessedAnnualCost'
+        $script:probeList | Should -Contain 'UnassessedSkus'
+    }
+
+    It 'the declaration scan reads array-typed and generic-typed fields, so the probe can name them (UnassessedSkus is [string[]])' {
+        $classSource = Get-Content "$PSScriptRoot\..\modules\Classes.psm1" -Raw
+        $declared = [regex]::Matches($classSource, '(?m)^\s*\[[^\r\n$]+\]\$(?<n>\w+)') | ForEach-Object { $_.Groups['n'].Value }
+        $declared | Should -Contain 'UnassessedSkus' -Because '[string[]]$UnassessedSkus'
+        $declared | Should -Contain 'SkuList' -Because '[string[]]$SkuList'
+        $declared | Should -Contain 'EffectiveSkuSet' -Because '[System.Collections.Generic.HashSet[string]]$EffectiveSkuSet'
+        # CONTROL: the scan this replaced stops at the first closing bracket and misses all three.
+        $old = [regex]::Matches($classSource, '(?m)^\s*\[[^\]\r\n]+\]\$(?<n>\w+)') | ForEach-Object { $_.Groups['n'].Value }
+        $old | Should -Not -Contain 'UnassessedSkus'
+        $old | Should -Contain 'UnassessedAnnualCost' -Because 'non-vacuity: the old scan still reads a plain-typed field'
     }
 }
 

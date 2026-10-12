@@ -121,15 +121,15 @@ Describe 'Build-UserContext -- UnknownSkus means the catalogue holds no DATA, no
 
     It 'a named-but-unpriced, unrowed licence is UNKNOWN; a priced standalone and a rowed suite are not' {
         $cat = $script:minimalSkuData
-        foreach ($named in @('DYN365_BUSCENTRAL_TEAM_MEMBER', 'Microsoft_365_E3')) {
+        foreach ($named in @('DYN365_BUSCENTRAL_PREMIUM', 'Microsoft_365_E3')) {
             $cat.FriendlyNames.ContainsKey($named) | Should -BeTrue -Because "non-vacuity: $named is named"
             $cat.MonthlyPrices.ContainsKey($named) | Should -BeFalse -Because "non-vacuity: $named has no price row"
             $cat.SuiteIncludes.ContainsKey($named) | Should -BeFalse
             $cat.PlanCapabilities.ContainsKey($named) | Should -BeFalse
         }
         $cat.MonthlyPrices.ContainsKey('POWER_BI_PRO') | Should -BeTrue -Because 'non-vacuity: the control is a priced standalone'
-        $ctx = Get-UnknownCtx -Licenses 'SPE_E3; POWER_BI_PRO; DYN365_BUSCENTRAL_TEAM_MEMBER; Microsoft_365_E3'
-        @($ctx.UnknownSkus) | Should -Be @('DYN365_BUSCENTRAL_TEAM_MEMBER', 'Microsoft_365_E3')
+        $ctx = Get-UnknownCtx -Licenses 'SPE_E3; POWER_BI_PRO; DYN365_BUSCENTRAL_PREMIUM; Microsoft_365_E3'
+        @($ctx.UnknownSkus) | Should -Be @('DYN365_BUSCENTRAL_PREMIUM', 'Microsoft_365_E3')
         $ctx.HasUnknownSku | Should -BeTrue
     }
 
@@ -140,8 +140,8 @@ Describe 'Build-UserContext -- UnknownSkus means the catalogue holds no DATA, no
             $cat.MonthlyPrices.ContainsKey($s) | Should -BeFalse -Because "non-vacuity: $s has no price row"
             Test-SkuUnderstood -Sku $s -SkuData $cat | Should -BeFalse -Because "non-vacuity: the catalogue holds no data about $s, so only the free leg keeps it off the list"
         }
-        $ctx = Get-UnknownCtx -Licenses 'SPE_E3; TEAMS_COMMERCIAL_TRIAL; MS_TEAMS_IW; DYN365_BUSCENTRAL_TEAM_MEMBER'
-        @($ctx.UnknownSkus) | Should -Be @('DYN365_BUSCENTRAL_TEAM_MEMBER')
+        $ctx = Get-UnknownCtx -Licenses 'SPE_E3; TEAMS_COMMERCIAL_TRIAL; MS_TEAMS_IW; DYN365_BUSCENTRAL_PREMIUM'
+        @($ctx.UnknownSkus) | Should -Be @('DYN365_BUSCENTRAL_PREMIUM')
         $ctx.HasUnknownSku | Should -BeTrue
         $trialOnly = Get-UnknownCtx -Licenses 'SPE_E3; TEAMS_COMMERCIAL_TRIAL'
         @($trialOnly.UnknownSkus).Count | Should -Be 0
@@ -1698,5 +1698,117 @@ Describe 'Issue 277 UserContext-built archive absence matrix' {
         $kiosk.Savings | Should -Be ([decimal]21.24)
         $archive.Savings | Should -Be ([decimal]31.20)
         $run.Row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]52.44)
+    }
+}
+
+# ============================================================
+# Tenant spend (owner decision 2026-10-12). A user's AnnualCost / MonthlyCost are the ASSESSABLE cost: a tenant-level part number
+# (a tenant cost, never a per-user one) and a Dynamics 365 app licence (real spend the audit cannot assess -- it collects no Dynamics
+# usage, so a whole-account card that rests on Microsoft 365 activity alone must not book it) stay out of them. The Dynamics price
+# goes to UnassessedAnnualCost / UnassessedSkus instead; every other price is summed as before.
+# ============================================================
+Describe 'Build-UserContext -- AnnualCost is the assessable cost; the Dynamics 365 app licences are counted aside (2026-10-12)' {
+    BeforeAll {
+        function script:Get-CostCtx {
+            param([string]$Licenses, [object[]]$SubscribedSkus = $null)
+            $sku = New-MockSkuInventoryData
+            $sku.UserLicenseMap = @{ 'user@contoso.com' = $Licenses }
+            if ($null -ne $SubscribedSkus) { $sku.SubscribedSkus = $SubscribedSkus }
+            Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData $sku -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+        }
+        function script:New-CostSub {
+            param([string]$Part, [string]$AppliesTo)
+            [PSCustomObject]@{ SkuPartNumber = $Part; AppliesTo = $AppliesTo; ConsumedUnits = 0; CapabilityStatus = 'Enabled'
+                PrepaidUnits = [PSCustomObject]@{ Enabled = 1; Warning = 0; Suspended = 0 } }
+        }
+    }
+
+    It 'a Dynamics 365 app licence and a tenant-level part number stay out of AnnualCost and MonthlyCost; the Dynamics prices go to UnassessedAnnualCost, in held order' {
+        $priceList = $script:minimalSkuData.MonthlyPrices
+        [decimal]$priceList['DYN365_ENTERPRISE_SALES'] | Should -Be 91.00 -Because 'non-vacuity: the licences are priced'
+        [decimal]$priceList['DYN365_BUSCENTRAL_TEAM_MEMBER'] | Should -Be 6.90
+        [decimal]$priceList['SHAREPOINTSTORAGE'] | Should -Be 0.18
+        [decimal]$priceList['DYN365_CUSTOMER_INSIGHTS_BASE'] | Should -Be 1473.00
+        $ctx = Get-CostCtx -Licenses 'SPE_E3; DYN365_ENTERPRISE_SALES; SHAREPOINTSTORAGE; DYN365_BUSCENTRAL_TEAM_MEMBER; DYN365_CUSTOMER_INSIGHTS_BASE'
+        $ctx.AnnualCost | Should -Be 476.04 -Because 'Microsoft 365 E3 only: 39.67 x 12'
+        $ctx.MonthlyCost | Should -Be 39.67
+        $ctx.UnassessedAnnualCost | Should -Be 1174.80 -Because '(91.00 + 6.90) x 12'
+        @($ctx.UnassessedSkus) | Should -Be @('DYN365_ENTERPRISE_SALES', 'DYN365_BUSCENTRAL_TEAM_MEMBER')
+        $ctx.SkuList.Count | Should -Be 5 -Because 'the SkuList still names every held part number: only the cost is split'
+    }
+
+    It 'CONTROL: an ordinary priced add-on is summed into AnnualCost exactly as before, and a seat with no Dynamics licence has no unassessed cost' {
+        $ctx = Get-CostCtx -Licenses 'SPE_E3; POWER_BI_PRO'
+        $ctx.AnnualCost | Should -Be 621.24 -Because '(39.67 + 12.10) x 12'
+        $ctx.MonthlyCost | Should -Be 51.77
+        $ctx.UnassessedAnnualCost | Should -Be 0
+        @($ctx.UnassessedSkus).Count | Should -Be 0
+    }
+
+    It 'a Dynamics-only seat has no assessable cost at all and carries the whole price as unassessed' {
+        $ctx = Get-CostCtx -Licenses 'DYN365_BUSCENTRAL_ESSENTIAL'
+        $ctx.AnnualCost | Should -Be 0
+        $ctx.MonthlyCost | Should -Be 0
+        $ctx.UnassessedAnnualCost | Should -Be 831.60 -Because '69.30 x 12'
+        @($ctx.UnassessedSkus) | Should -Be @('DYN365_BUSCENTRAL_ESSENTIAL')
+        $ctx.IsLicensed | Should -BeTrue
+    }
+
+    It 'an UNPRICED Dynamics app licence is listed as unassessed and adds nothing to either figure' {
+        $ctx = Get-CostCtx -Licenses 'SPE_E3; DYN365_BUSCENTRAL_PREMIUM'
+        $ctx.AnnualCost | Should -Be 476.04
+        $ctx.UnassessedAnnualCost | Should -Be 0
+        @($ctx.UnassessedSkus) | Should -Be @('DYN365_BUSCENTRAL_PREMIUM') -Because 'it is a Dynamics app licence the audit does not assess, priced or not'
+    }
+
+    It 'the inventory''s subscription list makes a part number the catalogue does not name tenant-level when Graph says Company; the same part number applied to users stays in the cost' {
+        $unlisted = 'ZZ_UNLISTED_CAPACITY'
+        $script:minimalSkuData.TenantLevelSkus.Contains($unlisted) | Should -BeFalse -Because 'non-vacuity: the catalogue list does not name it'
+        InModuleScope Helpers { $script:SkuData.MonthlyPrices['ZZ_UNLISTED_CAPACITY'] = [decimal]5.00 }
+        try {
+            $company = Get-CostCtx -Licenses 'SPE_E3; ZZ_UNLISTED_CAPACITY' -SubscribedSkus @((New-CostSub 'ZZ_UNLISTED_CAPACITY' 'Company'), (New-CostSub 'SPE_E3' 'User'))
+            $company.AnnualCost | Should -Be 476.04 -Because 'a subscription the tenant owns as a whole is a tenant cost'
+            $company.UnassessedAnnualCost | Should -Be 0
+            # CONTROLS: applied to users, and no subscription list at all (every fixture and every older caller).
+            $user = Get-CostCtx -Licenses 'SPE_E3; ZZ_UNLISTED_CAPACITY' -SubscribedSkus @((New-CostSub 'ZZ_UNLISTED_CAPACITY' 'User'))
+            $user.AnnualCost | Should -Be 536.04 -Because '(39.67 + 5.00) x 12: a per-user licence is summed'
+            $none = Get-CostCtx -Licenses 'SPE_E3; ZZ_UNLISTED_CAPACITY'
+            $none.AnnualCost | Should -Be 536.04 -Because 'without a subscription list only the catalogue list decides'
+        } finally {
+            InModuleScope Helpers { [void]$script:SkuData.MonthlyPrices.Remove('ZZ_UNLISTED_CAPACITY') }
+        }
+    }
+
+    It 'a Dynamics subscription the tenant owns as a whole (Company) is not an app licence either: it is in neither figure' {
+        $ctx = Get-CostCtx -Licenses 'SPE_E3; CRMSTORAGE' -SubscribedSkus @((New-CostSub 'CRMSTORAGE' 'Company'))
+        $ctx.UnassessedAnnualCost | Should -Be 0
+        @($ctx.UnassessedSkus).Count | Should -Be 0
+        # CONTROL: the same part number applied to users is a Dynamics app licence (unpriced here, so listed and adding nothing).
+        $user = Get-CostCtx -Licenses 'SPE_E3; CRMSTORAGE' -SubscribedSkus @((New-CostSub 'CRMSTORAGE' 'User'))
+        @($user.UnassessedSkus) | Should -Be @('CRMSTORAGE')
+    }
+
+    It 'UnknownSkus changes by consequence only: a PRICED Dynamics licence is understood and no longer unknown; an unpriced one still is' {
+        $priced = Get-CostCtx -Licenses 'SPE_E3; DYN365_BUSCENTRAL_TEAM_MEMBER'
+        @($priced.UnknownSkus).Count | Should -Be 0 -Because 'the catalogue holds a price for it now'
+        $priced.HasUnknownSku | Should -BeFalse
+        $unpriced = Get-CostCtx -Licenses 'SPE_E3; DYN365_BUSCENTRAL_PREMIUM'
+        @($unpriced.UnknownSkus) | Should -Be @('DYN365_BUSCENTRAL_PREMIUM')
+        $unpriced.HasUnknownSku | Should -BeTrue
+        # CONTROL: a priced licence that is not a Dynamics app was never unknown, and a licence the catalogue does not list at all still is.
+        (Get-CostCtx -Licenses 'SPE_E3; POWER_BI_PRO').HasUnknownSku | Should -BeFalse
+        (Get-CostCtx -Licenses 'SPE_E3; ZZ_NOT_IN_THE_CATALOGUE_AT_ALL').HasUnknownSku | Should -BeTrue
+    }
+
+    It 'the cost split reaches the CSV row: Annual License Cost is the assessable figure and Unassessed Licence Cost (EUR) carries the Dynamics price' {
+        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force
+        $ctx = Get-CostCtx -Licenses 'SPE_E3; DYN365_ENTERPRISE_SALES'
+        $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory ''
+        $row.'Annual License Cost (EUR)' | Should -Be 476.04
+        $row.'Monthly License Cost (EUR)' | Should -Be 39.67
+        $row.'Unassessed Licence Cost (EUR)' | Should -Be 1092.00
+        $row.'Estimated Annual Savings (EUR)' | Should -Be 0
     }
 }

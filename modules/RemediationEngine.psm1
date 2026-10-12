@@ -17,10 +17,12 @@
 if (-not (Get-Command Build-TargetLicenseModel -ErrorAction SilentlyContinue)) {
     Import-Module "$PSScriptRoot\TargetLicense.psm1" -DisableNameChecking
 }
-# Same guard for the per-server licence check the true-down package shares with SummaryEngine, and for the
-# Teams Rooms Pro -> Basic reading (Get-TeamsRoomsBasicOpportunity) the tenant package shares with it.
+# Same guard for the per-server licence check the true-down package shares with SummaryEngine, for the
+# Teams Rooms Pro -> Basic reading (Get-TeamsRoomsBasicOpportunity) the tenant package shares with it, and for the
+# tenant-level test (Test-SkuIsTenantLevel) the pool shares with it.
 if (-not (Get-Command Test-SkuIsPerServerLicense -ErrorAction SilentlyContinue) -or
-    -not (Get-Command Get-TeamsRoomsBasicOpportunity -ErrorAction SilentlyContinue)) {
+    -not (Get-Command Get-TeamsRoomsBasicOpportunity -ErrorAction SilentlyContinue) -or
+    -not (Get-Command Test-SkuIsTenantLevel -ErrorAction SilentlyContinue)) {
     Import-Module "$PSScriptRoot\Helpers.psm1" -DisableNameChecking
 }
 
@@ -448,7 +450,9 @@ function Build-RemediationPlan {
             $avail = 0; [void][int]::TryParse(("$($s.'Available')" -replace '[^-\d]', ''), [ref]$avail)
             $price = ConvertTo-RemDecimal $s.'Monthly Unit Price (EUR)'
             if ($avail -le 0 -or $price -le 0) { continue }
-            if ("$($s.'AppliesTo')" -eq 'Company') { continue }
+            # A tenant-level subscription is bought, not assigned: never a seat to true down (SummaryEngine's pool skips
+            # the same set, by the same test -- the catalogue's list and the subscription's own AppliesTo flag).
+            if (Test-SkuIsTenantLevel -Sku "$($s.'SkuPartNumber')" -SubscribedSkus @($s)) { continue }
             # Licensed per onboarded server: its Available count is no unassigned seat to true
             # down (Test-SkuIsPerServerLicense, shared with SummaryEngine's pool).
             if (Test-SkuIsPerServerLicense -Sku "$($s.'SkuPartNumber')") { continue }

@@ -70,14 +70,33 @@ BeforeAll {
 
 Describe 'Build-UserRow' {
     Context 'Column contract' {
-        It 'Returns PSCustomObject with 106 properties' {
+        It 'Returns PSCustomObject with 107 properties' {
             # 103 -> 104 in spec D item D3: column 104 'Power BI Entitlement'.
             # 104 -> 105 on 2026-09-07: column 105 'Guest Invitation'.
             # 105 -> 106: column 106 'Archive Size (MB)'.
+            # 106 -> 107 on 2026-10-12 (tenant spend): column 107 'Unassessed Licence Cost (EUR)'.
             $ctx = New-MinimalUserContext
             $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
             $propCount = ($row.PSObject.Properties | Measure-Object).Count
-            $propCount | Should -Be 106
+            $propCount | Should -Be 107
+        }
+
+        It 'Emits Unassessed Licence Cost (EUR) as column 107: the context''s UnassessedAnnualCost, unconditionally, 0 for an account that holds no Dynamics 365 app licence' {
+            # The CSV header is derived from ROW ZERO only, so a conditional column would vanish from the whole file
+            # depending on which row sorted first. 'Annual License Cost (EUR)' keeps its name and is the ASSESSABLE
+            # cost; this column carries what the audit counts in spend and never assesses.
+            $ctx = New-MinimalUserContext
+            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $row.PSObject.Properties.Name | Should -Contain 'Unassessed Licence Cost (EUR)'
+            $row.'Unassessed Licence Cost (EUR)' | Should -Be 0
+            $row.PSObject.Properties.Name[-1] | Should -Be 'Unassessed Licence Cost (EUR)' -Because 'column 107 is the last one: an append'
+            # CONTROL: the same builder, a context that holds a Dynamics 365 app licence.
+            $held = New-MinimalUserContext
+            $held.AnnualCost = [decimal]476.04
+            $held.UnassessedAnnualCost = [decimal]1092.00
+            $heldRow = Build-UserRow -Context $held -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $heldRow.'Unassessed Licence Cost (EUR)' | Should -Be 1092.00
+            $heldRow.'Annual License Cost (EUR)' | Should -Be 476.04 -Because 'the assessable cost is its own figure, not the sum of the two'
         }
 
         It 'Emits a Mailbox Location column so the hybrid population is visible in the report' {
@@ -182,8 +201,10 @@ Describe 'Build-UserRow' {
             # Column 105 (2026-09-07) appends after that.
             [array]::IndexOf($names, 'Guest Invitation')       | Should -Be ($base + 6)
             [array]::IndexOf($names, 'Archive Size (MB)')       | Should -Be ($base + 7)
-            # And they are the LAST seven, so this stays an append rather than an insert.
-            $names.Count | Should -Be ($base + 8)
+            # Column 107 (2026-10-12, tenant spend) appends after that.
+            [array]::IndexOf($names, 'Unassessed Licence Cost (EUR)') | Should -Be ($base + 8)
+            # And they are the LAST eight, so this stays an append rather than an insert.
+            $names.Count | Should -Be ($base + 9)
         }
 
         It 'emits Archive Size after Guest Invitation for a trimmed context that lacks the property' {
@@ -773,17 +794,19 @@ Describe 'Export-LicenseOptimizationCsv' {
         @($bytes[0], $bytes[1], $bytes[2]) | Should -Be @(0xEF, 0xBB, 0xBF)
     }
 
-    It 'Header row has 106 columns' {
+    It 'Header row has 107 columns' {
         # 103 -> 104 in spec D item D3: column 104 'Power BI Entitlement'.
         # 104 -> 105 on 2026-09-07: column 105 'Guest Invitation'.
         # 105 -> 106: column 106 'Archive Size (MB)'.
+        # 106 -> 107 on 2026-10-12 (tenant spend): column 107 'Unassessed Licence Cost (EUR)'.
         $outFolder = Join-Path $TestDrive 'header-test'
         $path = Export-LicenseOptimizationCsv -Rows @($script:testRow) -OutputFolder $outFolder -Timestamp '20260329_120002'
         $firstLine = [System.IO.File]::ReadAllLines($path)[0]
         # Count quoted column headers
         $columnCount = ($firstLine -split '","').Count
-        $columnCount | Should -Be 106
-        $firstLine | Should -Match '"Archive Size \(MB\)"$' -Because 'column 106 is the last header even when row zero is unknown'
+        $columnCount | Should -Be 107
+        $firstLine | Should -Match '"Unassessed Licence Cost \(EUR\)"$' -Because 'column 107 is the last header even when row zero holds no Dynamics licence'
+        $firstLine | Should -Match '"Archive Size \(MB\)","Unassessed Licence Cost \(EUR\)"$' -Because 'column 106 stays where it was'
     }
 
     It 'round-trips known archive values after an unknown row zero' {
@@ -873,6 +896,50 @@ Describe 'Export-SkuInventoryCsv' {
         $unknownRow = $csv | Where-Object { $_.SkuPartNumber -eq 'TOTALLY_FAKE_SKU_XYZ_999' }
         $e3Row.'Pricing Known' | Should -Be 'True'
         $unknownRow.'Pricing Known' | Should -Be 'False'
+    }
+
+    It 'a tenant-level subscription costs price x 12 x the units it HOLDS, not the units assigned (nobody consumes it); a user-level one keeps price x consumed (2026-10-12)' {
+        # Extra file storage is sold per GB to the tenant; the Customer Insights plan is one subscription for the whole tenant.
+        # Nothing is assigned to a person, so price x consumed read 0.00 for subscriptions the tenant pays for in full.
+        $storage = [PSCustomObject]@{ SkuPartNumber = 'SHAREPOINTSTORAGE'; SkuId = 'sku-id-storage'; AppliesTo = 'Company'; CapabilityStatus = 'Enabled'
+            PrepaidUnits = [PSCustomObject]@{ Enabled = 1000; Warning = 0; Suspended = 0 }; ConsumedUnits = 0 }
+        $plan = [PSCustomObject]@{ SkuPartNumber = 'DYN365_CUSTOMER_INSIGHTS_BASE'; SkuId = 'sku-id-ci'; AppliesTo = 'Company'; CapabilityStatus = 'Enabled'
+            PrepaidUnits = [PSCustomObject]@{ Enabled = 1; Warning = 0; Suspended = 0 }; ConsumedUnits = 0 }
+        $outFolder = Join-Path $TestDrive 'sku-tenant-level'
+        New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
+        $path = Export-SkuInventoryCsv -SubscribedSkus @($storage, $plan, $script:mockSku) -SkuInventoryData $script:mockSkuInventoryData -OutputFolder $outFolder -Timestamp '20261012_130000'
+        $csv = Import-Csv $path
+        # Export-Csv writes a decimal in the host culture, so it is read back in the same one.
+        $inv = [System.Globalization.CultureInfo]::CurrentCulture
+        [decimal]::Parse(($csv | Where-Object { $_.SkuPartNumber -eq 'SHAREPOINTSTORAGE' }).'Annual Total Cost (EUR)', $inv) | Should -Be 2160.00 -Because '0.18 x 12 x 1000 GB'
+        [decimal]::Parse(($csv | Where-Object { $_.SkuPartNumber -eq 'DYN365_CUSTOMER_INSIGHTS_BASE' }).'Annual Total Cost (EUR)', $inv) | Should -Be 17676.00 -Because '1,473.00 x 12 x 1 plan'
+        # CONTROL: the user-level licence in the same file keeps price x consumed (39.67 x 12 x 60), not price x total (80).
+        [decimal]::Parse(($csv | Where-Object { $_.SkuPartNumber -eq 'SPE_E3' }).'Annual Total Cost (EUR)', $inv) | Should -Be 28562.40
+    }
+
+    It 'AppliesTo Company makes an unlisted part number tenant-level too; the same part number applied to users keeps price x consumed' {
+        $company = [PSCustomObject]@{ SkuPartNumber = 'POWER_BI_PRO'; SkuId = 'sku-id-pbi'; AppliesTo = 'Company'; CapabilityStatus = 'Enabled'
+            PrepaidUnits = [PSCustomObject]@{ Enabled = 10; Warning = 0; Suspended = 0 }; ConsumedUnits = 0 }
+        $user = [PSCustomObject]@{ SkuPartNumber = 'POWER_BI_PRO'; SkuId = 'sku-id-pbi'; AppliesTo = 'User'; CapabilityStatus = 'Enabled'
+            PrepaidUnits = [PSCustomObject]@{ Enabled = 10; Warning = 0; Suspended = 0 }; ConsumedUnits = 4 }
+        $outFolder = Join-Path $TestDrive 'sku-tenant-flag'
+        New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
+        # Export-Csv writes a decimal in the host culture, so it is read back in the same one.
+        $inv = [System.Globalization.CultureInfo]::CurrentCulture
+        $companyCsv = Import-Csv (Export-SkuInventoryCsv -SubscribedSkus @($company) -SkuInventoryData $script:mockSkuInventoryData -OutputFolder $outFolder -Timestamp '20261012_130001')
+        [decimal]::Parse($companyCsv[0].'Annual Total Cost (EUR)', $inv) | Should -Be 1452.00 -Because '12.10 x 12 x 10 units held'
+        $userCsv = Import-Csv (Export-SkuInventoryCsv -SubscribedSkus @($user) -SkuInventoryData $script:mockSkuInventoryData -OutputFolder $outFolder -Timestamp '20261012_130002')
+        [decimal]::Parse($userCsv[0].'Annual Total Cost (EUR)', $inv) | Should -Be 580.80 -Because '12.10 x 12 x 4 assigned'
+    }
+
+    It 'a Dynamics 365 app licence stays a user-level subscription here: its annual cost is price x consumed' {
+        $dyn = [PSCustomObject]@{ SkuPartNumber = 'DYN365_ENTERPRISE_SALES'; SkuId = 'sku-id-dyn'; AppliesTo = 'User'; CapabilityStatus = 'Enabled'
+            PrepaidUnits = [PSCustomObject]@{ Enabled = 5; Warning = 0; Suspended = 0 }; ConsumedUnits = 2 }
+        $outFolder = Join-Path $TestDrive 'sku-dyn'
+        New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
+        $csv = Import-Csv (Export-SkuInventoryCsv -SubscribedSkus @($dyn) -SkuInventoryData $script:mockSkuInventoryData -OutputFolder $outFolder -Timestamp '20261012_130003')
+        [decimal]::Parse($csv[0].'Annual Total Cost (EUR)', [System.Globalization.CultureInfo]::CurrentCulture) | Should -Be 2184.00 -Because '91.00 x 12 x 2 assigned'
+        $csv[0].'Pricing Known' | Should -Be 'True' -Because 'the licence is priced now, so the heatmap''s Free & unpriced section no longer lists it'
     }
 }
 
@@ -1190,5 +1257,53 @@ Describe 'Build-UserRow -- the no-findings sentence on an account with no licenc
         $ctx = New-MinimalUserContext
         $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory 'No Findings' -SkuInventoryData (New-MinimalSkuInventoryData)
         $row.Assessment | Should -BeExactly 'No Findings - active user with matching license profile.'
+    }
+}
+
+Describe 'OutputWriter.psm1 -- the standalone-import guard loads Helpers when ANY function it needs from it is missing (2026-10-12)' {
+    # A long-lived pwsh session can hold a Helpers from before Test-SkuIsTenantLevel existed (Export-SkuInventoryCsv prices a tenant-level
+    # subscription on its units) while it already has Get-WinningRecommendation: a guard that asks about the older function alone lets that
+    # session through to a call that does not exist. The guard is an -or over BOTH functions.
+    BeforeAll {
+        function script:Get-OwImportGuard {
+            param($Ast)
+            $guards = @($Ast.EndBlock.Statements | Where-Object {
+                $_ -is [System.Management.Automation.Language.IfStatementAst] -and
+                @($_.Clauses[0].Item2.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Import-Module' -and $n.Extent.Text -match 'Helpers\.psm1' }, $true)).Count -gt 0
+            })
+            return $guards
+        }
+        function script:Get-OwGuardNames {
+            param($Guard)
+            $names = @($Guard.Clauses[0].Item1.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Get-Command' }, $true) |
+                ForEach-Object { $_.CommandElements[1].Value })
+            return $names
+        }
+        $script:owTokens = $null; $script:owErrors = $null
+        $script:owAst = [System.Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\modules\OutputWriter.psm1", [ref]$script:owTokens, [ref]$script:owErrors)
+    }
+
+    It 'the module parses and has exactly one top-level guard that imports Helpers' {
+        $script:owErrors.Count | Should -Be 0
+        @(Get-OwImportGuard -Ast $script:owAst).Count | Should -Be 1
+    }
+
+    It 'the guard asks about Get-WinningRecommendation AND Test-SkuIsTenantLevel, joined by -or, so a stale Helpers missing either one is reloaded' {
+        $guard = @(Get-OwImportGuard -Ast $script:owAst)[0]
+        $names = @(Get-OwGuardNames -Guard $guard)
+        $names | Should -Contain 'Get-WinningRecommendation'
+        $names | Should -Contain 'Test-SkuIsTenantLevel'
+        $condition = $guard.Clauses[0].Item1.PipelineElements[0].Expression
+        $condition | Should -BeOfType [System.Management.Automation.Language.BinaryExpressionAst]
+        $condition.Operator | Should -Be ([System.Management.Automation.Language.TokenKind]::Or) -Because 'with -and a session missing only one function would skip the import'
+        # Every Helpers function the module calls by name that the guard names must exist in the Helpers it loads (a typo would never reload).
+        foreach ($name in $names) { (Get-Command -Module Helpers -Name $name -ErrorAction SilentlyContinue) | Should -Not -BeNullOrEmpty -Because "$name is exported by Helpers" }
+    }
+
+    It 'the scanner can fail: a guard that asks about one function only is read as naming one' {
+        $text = "if (-not (Get-Command Get-WinningRecommendation -ErrorAction SilentlyContinue)) { Import-Module `"`$PSScriptRoot\Helpers.psm1`" -Force }"
+        $synthetic = [System.Management.Automation.Language.Parser]::ParseInput($text, [ref]$null, [ref]$null)
+        $guard = @(Get-OwImportGuard -Ast $synthetic)[0]
+        @(Get-OwGuardNames -Guard $guard) | Should -Be @('Get-WinningRecommendation')
     }
 }

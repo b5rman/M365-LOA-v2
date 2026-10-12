@@ -2787,6 +2787,247 @@ function Test-SkuUnderstood {
     return $false
 }
 
+function Test-SkuIsTenantLevel {
+    <#
+    .SYNOPSIS
+        Is this part number a TENANT-LEVEL subscription: bought in units for the tenant (a GB of extra
+        file storage, a Dataverse capacity, a Copilot Studio plan, a Power Automate process, a pool of
+        shared Cloud PCs, the Customer Insights plan and its attach), never assigned to a person?
+    .DESCRIPTION
+        A tenant-level subscription is a TENANT cost and never a per-user one. Its price is per unit for
+        the tenant (the Customer Insights base plan is 1,473.00 a month for the whole tenant), so no
+        per-user figure may carry it: Build-UserContext sums the price of every part number a user holds,
+        and one holder's row that carried a 1,473.00 tenant plan booked the whole subscription on that
+        account's removal card (the review of PR #356 measured 18,152.04 at Tier 1 High on a disabled
+        account holding Microsoft 365 E3 and the base plan, against 476.04 without it). The audit counts
+        a tenant-level subscription ONCE, in the tenant's spend (SummaryEngine: price x 12 x its prepaid
+        units), and never in the unassigned-seat pool: licence data cannot show whether a capacity is used.
+
+        TRUE when ANY of: the part number (zero-width-stripped, trimmed) is in the catalogue's
+        tenantLevelSkus list (SkuData.TenantLevelSkus, a case-insensitive set; a catalogue without the key
+        has an empty set), or -SubscribedSkus is given and the subscription object for that part number
+        carries AppliesTo 'Company', the flag Graph sets on a subscription the tenant owns as a whole. The
+        list answers for a part number with no subscription object to read (a synthetic seat, a tenant that
+        assigned one to a user); the flag answers for a tenant-level subscription the list does not name.
+        A blank spelling, an absent or unreadable catalogue and an absent subscription list read $false.
+    .PARAMETER Sku
+        The part number, in the spelling actually held.
+    .PARAMETER SubscribedSkus
+        Optional: the tenant's subscribedSkus objects (SkuPartNumber, AppliesTo), or the SkuInventory CSV
+        rows, which carry the same two properties.
+    .PARAMETER SkuData
+        Optional catalogue; the module-scope one otherwise.
+    #>
+    param(
+        [AllowNull()] [AllowEmptyString()] [string]$Sku,
+        [AllowNull()] [object[]]$SubscribedSkus,
+        $SkuData
+    )
+    if ([string]::IsNullOrWhiteSpace($Sku)) { return $false }
+    $clean = ($Sku -replace '[\u200B\uFEFF]', '').Trim()
+    if ([string]::IsNullOrEmpty($clean)) { return $false }
+    $cat = $null
+    if ($null -ne $SkuData) { $cat = $SkuData } else { $cat = $script:SkuData }
+    if ($cat -is [System.Collections.IDictionary] -and $cat.Contains('TenantLevelSkus')) {
+        $listed = $cat['TenantLevelSkus']
+        if ($listed -is [System.Collections.Generic.HashSet[string]]) {
+            if ($listed.Contains($clean)) { return $true }
+        } elseif ($null -ne $listed -and $listed -isnot [string] -and $listed -isnot [System.Collections.IDictionary] -and $listed -is [System.Collections.IEnumerable]) {
+            foreach ($entry in $listed) { if ("$entry" -eq $clean) { return $true } }
+        }
+    }
+    # Called once per held licence per user, so the scan stays cheap: -ne is case-insensitive and already
+    # ignores a zero-width character, and a padded spelling gets one Trim before it is passed over.
+    foreach ($subscription in @($SubscribedSkus)) {
+        if ($null -eq $subscription) { continue }
+        $part = $subscription.SkuPartNumber
+        if ($part -ne $clean -and "$part".Trim() -ne $clean) { continue }
+        if ("$($subscription.AppliesTo)" -eq 'Company') { return $true }
+    }
+    return $false
+}
+
+# The Dynamics 365 application part numbers, in ONE place. Get-LoaPricingCoverage and Build-UserContext
+# both ask Test-SkuIsUnassessedApp, so the pricing report and the per-user cost cannot disagree about
+# which licences these are.
+$script:UnassessedAppRx = [regex]::new('^(DYN365_|D365_|Dynamics_365_|CRM)', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+
+function Test-SkuIsUnassessedApp {
+    <#
+    .SYNOPSIS
+        Is this part number a Dynamics 365 APP licence: one the audit COUNTS in spend and never ASSESSES?
+    .DESCRIPTION
+        The audit collects no Dynamics usage. A whole-account card rests on Microsoft 365 activity alone
+        (050-NoActivity books the account's AnnualCost when no Microsoft 365 workload was used), so a
+        Dynamics licence inside that figure would let the card book the licence of someone who works only
+        in Dynamics. These licences therefore stay out of AnnualCost (Build-UserContext sums them into
+        UnassessedAnnualCost instead) and no card books them. They are real spend all the same, so they
+        are COUNTED: in the user row's 'Unassessed Licence Cost (EUR)' column, in Total Annual M365 Spend
+        and in the unassigned-seat pool, which prices a licence the tenant owns and nobody holds.
+
+        TRUE when the zero-width-stripped, trimmed spelling starts with DYN365_, D365_, Dynamics_365_ or CRM
+        (any case: the catalogue spells seven Dynamics part numbers DYNAMICS_365_ in capitals) AND the part
+        number is not a tenant-level subscription: Test-SkuIsTenantLevel wins, because the Customer Insights
+        plan is a Dynamics part number and belongs to the tenant, not to a user. The test reads the part
+        number only: a Dynamics product sold under another spelling (Dynamics 365 Guides is GUIDES_USER)
+        is an ordinary licence. A blank spelling reads $false.
+
+        THE SCENARIO RULE (2026-10-12, measured by the seat sweep): the exclusion lives in AnnualCost / MonthlyCost,
+        which every whole-account card books, but a scenario that sums the price of the held licences ON ITS OWN reads
+        the price Get-SkuMonthlyPrice returns (160-RoomEquipment's reclaim sum booked a Dynamics licence held by a room;
+        050-NoActivity's retained add-on cost was subtracted from a MonthlyCost it is not in). A scenario therefore asks
+        Test-SkuIsAssessable, which is this predicate and Test-SkuIsTenantLevel together, before it prices, names or
+        claims a held licence; tests/UnassessedLicenceScenarios.Tests.ps1 scans scenarios/ for a held-licence price
+        loop that does not.
+    .PARAMETER Sku
+        The part number, in the spelling actually held.
+    .PARAMETER SubscribedSkus
+        Optional: handed to Test-SkuIsTenantLevel, so a Dynamics subscription the tenant owns as a whole
+        (AppliesTo 'Company') is not an app licence.
+    .PARAMETER SkuData
+        Optional catalogue for Test-SkuIsTenantLevel; the module-scope one otherwise.
+    #>
+    param(
+        [AllowNull()] [AllowEmptyString()] [string]$Sku,
+        [AllowNull()] [object[]]$SubscribedSkus,
+        $SkuData
+    )
+    if ([string]::IsNullOrWhiteSpace($Sku)) { return $false }
+    $clean = ($Sku -replace '[\u200B\uFEFF]', '').Trim()
+    if ([string]::IsNullOrEmpty($clean)) { return $false }
+    if (-not $script:UnassessedAppRx.IsMatch($clean)) { return $false }
+    return (-not (Test-SkuIsTenantLevel -Sku $clean -SubscribedSkus $SubscribedSkus -SkuData $SkuData))
+}
+
+function Test-SkuIsAssessable {
+    <#
+    .SYNOPSIS
+        THE predicate a scenario asks before it prices, names or claims a licence the account HOLDS: TRUE when the
+        part number is neither a tenant-level subscription nor a Dynamics 365 app licence.
+    .DESCRIPTION
+        AnnualCost / MonthlyCost (Build-UserContext) leave two kinds of held part number out: a tenant-level
+        subscription (Test-SkuIsTenantLevel: its price is per tenant, never a per-user cost) and a Dynamics 365 app
+        licence (Test-SkuIsUnassessedApp: the audit collects no Dynamics usage, so no card may book it). Both ARE
+        priced, and Get-SkuMonthlyPrice returns that price to anybody who asks. A scenario that adds up the price of
+        what an account holds, subtracts it from MonthlyCost, lists it as part of a figure or stamps it as claimed
+        therefore has to skip them, or it books money the row does not contain (a room holding a Dynamics licence
+        booked its price), takes away money the row never had (the right-size of a suite beside a Dynamics licence
+        was lost), or names a licence as part of a figure it is not in.
+
+        THE CLASS RULE: a scenario never PRICES, NAMES AS PAID OR CLAIMS AS PART OF A FIGURE a licence that fails this
+        test. What it may do is say that such a licence is held and is NOT in the figure
+        (Get-UnassessedLicenceClause). It does not, however, withhold a whole-account claim on that account: 091 and 275
+        leave a non-assessable licence out of the 'another paid licence is held' test, so such a licence is neither a second
+        paid licence for their Tier 1 test nor one their 'other paid licenses' sentence lists, and a standalone Teams or
+        Exchange seat beside a Dynamics licence STAYS Tier 1 while the clause names the licence. The money agrees: the
+        Tier 1 claim stamp (Get-PaidSkuStack) leaves that licence out too, and the row's cap is the assessable AnnualCost.
+        ONE EXCEPTION, kept by design: a non-assessable licence that has NO price stays in Get-PaidSkuStack's stamp, like any
+        unpriced paid licence (the removal takes it away; the stack's docstring says so, and
+        tests/UnassessedLicenceScenarios.Tests.ps1 pins that the same seat on an unpriced Dynamics licence still claims it),
+        so the rule is about a licence WITH a price. A loop over a NAMED target or source licence (a suite, a plan, an
+        add-on the scenario picks by part number) prices what it picked and does not need the guard; a loop over the held
+        list does.
+
+        Reads the module-scope catalogue unless -SkuData is given, exactly as Get-SkuMonthlyPrice does, so the guard
+        and the price it guards come from one source. A scenario has no subscription objects, so the catalogue's
+        tenantLevelSkus list stands in for the subscription flag there (a tenant-level subscription is not assigned to
+        a user in practice; the list covers the synthetic seat). A blank spelling reads $true: there is nothing to
+        exclude, and it prices at 0 anyway.
+    .PARAMETER Sku
+        The part number, in the spelling actually held.
+    .PARAMETER SubscribedSkus
+        Optional, handed to both tests: a subscription the tenant owns as a whole (AppliesTo 'Company') is tenant-level
+        whatever the catalogue list says.
+    .PARAMETER SkuData
+        Optional catalogue; the module-scope one otherwise.
+    #>
+    param(
+        [AllowNull()] [AllowEmptyString()] [string]$Sku,
+        [AllowNull()] [object[]]$SubscribedSkus,
+        $SkuData
+    )
+    if (Test-SkuIsTenantLevel -Sku $Sku -SubscribedSkus $SubscribedSkus -SkuData $SkuData) { return $false }
+    if (Test-SkuIsUnassessedApp -Sku $Sku -SubscribedSkus $SubscribedSkus -SkuData $SkuData) { return $false }
+    return $true
+}
+
+function Get-UnassessedLicenceClause {
+    <#
+    .SYNOPSIS
+        The one sentence a card adds when the account holds Dynamics 365 app licences that the audit counts in spend
+        and does not assess, so the reader knows they are held and are not in the card's figure. Empty when the
+        account holds none with a price.
+    .DESCRIPTION
+        The twin of Get-UnpricedLicenseClause for the other licence a figure leaves out: this one HAS a price, but
+        Build-UserContext keeps it out of AnnualCost (UnassessedAnnualCost carries it) because the audit collects no
+        Dynamics usage. A card that books the account's cost, or says there is none, would otherwise read as covering
+        or clearing the whole stack. Built from the context alone: UnassessedSkus (the held Dynamics part numbers) and
+        UnassessedAnnualCost (their yearly price). A licence the price list does not price is not counted here;
+        Get-UnpricedLicenseClause names it.
+
+        Wording, in the house advisory voice and with the house plurals (Get-LoaCountPhrase):
+          " The account also holds 2 Dynamics 365 licenses (EUR 1,092.00/yr) that this audit counts in spend and does
+           not assess, so they are not in this figure."      (one licence: "1 Dynamics 365 license ... so it is not in this figure")
+          " The account holds 2 Dynamics 365 licenses (EUR 1,092.00/yr) that this audit counts in spend and does not
+           assess, so no figure is quoted for them."         (one licence: "1 Dynamics 365 license ... so no figure is quoted for it")
+        "also holds" when the account carries a Microsoft 365 cost of its own (AnnualCost above zero): the card has a figure
+        and the sentence says the licence is not in it. "holds" when the Dynamics licences are all it has, so the sentence
+        never says "also" of nothing -- and the tail follows the same switch: such a card books nothing and quotes no figure
+        of its own (030 and 125 say "No Microsoft 365 license cost is involved."), so "not in this figure" would point at a
+        figure the card does not have, and the sentence says that no figure is quoted for the licence instead.
+        -Inline gives the same words as a parenthetical for a card with no sentence to spare (010's hold card, whose
+        money sentence is already the seventh bullet): " (the account also holds ... at EUR 1,092.00/yr that this audit
+        counts in spend and does not assess, so they are not in this figure)" -- or, on an account with no cost of its own,
+        " (the account holds ... so no figure is quoted for them)" -- a leading space, no closing period, so a caller splices
+        it after the figure it qualifies and ahead of that sentence's own full stop.
+
+        THE WORDING IS CHOSEN FOR THE DASHBOARD'S SPLITTER (tests/CardWordingRender.Tests.ps1 renders it through the real chain): no
+        semicolon (cleanBody turns '; ' into ', ', so the rendered bullet would not equal the helper's string), and no sentence that
+        opens on "This" or "It" (a demonstrative subject read as a pronoun is its own bullet, cut loose from the sentence that names it).
+
+        The sentence has a LEADING SPACE so a caller splices it straight after a full stop. It carries an amount but no
+        label the dashboards' euro-badge extractor matches ('Potential savings:', 'Annual cost:' and the like all need a
+        label and a colon), so it is never lifted as the card's figure; a card whose money sentence comes LAST keeps it
+        last by splicing this one BEFORE it.
+    .PARAMETER Ctx
+        The [UserContext] (untyped, Helpers carries no class import); only UnassessedSkus and UnassessedAnnualCost are
+        read, both property-guarded because a hand-built context or an older class lacks them.
+    .PARAMETER Inline
+        Return the parenthetical form instead of the sentence.
+    #>
+    param(
+        [AllowNull()] $Ctx,
+        [switch]$Inline
+    )
+    if ($null -eq $Ctx) { return '' }
+    $skusProp = $Ctx.PSObject.Properties['UnassessedSkus']
+    $costProp = $Ctx.PSObject.Properties['UnassessedAnnualCost']
+    if ($null -eq $skusProp -or $null -eq $costProp) { return '' }
+    [decimal]$annual = 0
+    try { $annual = [decimal]$costProp.Value } catch { $annual = 0 }
+    $held = @(@($skusProp.Value) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($annual -le 0 -or $held.Count -eq 0) { return '' }
+    [long]$count = @($held | Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 }).Count
+    if ($count -lt 1) { $count = $held.Count }
+    $noun = Get-LoaCountPhrase -Count $count -Singular 'Dynamics 365 license' -Plural 'Dynamics 365 licenses'
+    $figure = "$([char]0x20AC)$($annual.ToString('N2'))/yr"
+    $holds = 'holds'
+    $assessableCostProp = $Ctx.PSObject.Properties['AnnualCost']
+    if ($null -ne $assessableCostProp) {
+        [decimal]$assessableCost = 0
+        try { $assessableCost = [decimal]$assessableCostProp.Value } catch { $assessableCost = 0 }
+        if ($assessableCost -gt 0) { $holds = 'also holds' }
+    }
+    # The tail follows the SAME switch as "also". An account with a Microsoft 365 cost of its own has a figure on the card, and the licence
+    # is not in it. One without books nothing and quotes no figure (030 and 125 say "No Microsoft 365 license cost is involved."), so
+    # "not in this figure" would point at a figure that is not there: the sentence says no figure is quoted for the licence instead.
+    $tail = if ($holds -eq 'also holds') {
+        if ($count -eq 1) { 'it is not in this figure' } else { 'they are not in this figure' }
+    } elseif ($count -eq 1) { 'no figure is quoted for it' } else { 'no figure is quoted for them' }
+    if ($Inline) { return " (the account $holds $noun at $figure that this audit counts in spend and does not assess, so $tail)" }
+    return " The account $holds $noun ($figure) that this audit counts in spend and does not assess, so $tail."
+}
+
 function Test-SkuRecognisedFree {
     <#
     .SYNOPSIS
@@ -3574,6 +3815,16 @@ function Initialize-SkuData {
         if ($skuMonthlyPrices[$k] -eq 0) { [void]$freeSkuSet.Add($k) }
     }
 
+    # Tenant-level subscriptions (M365SkuData.json tenantLevelSkus): bought in units for the tenant, never
+    # a per-user cost -- see Test-SkuIsTenantLevel. An older catalogue without the key leaves the set empty
+    # (the subscription's own AppliesTo flag still answers where it is passed).
+    $tenantLevelSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    if ($skuDataLoaded -and $jsonData -and $jsonData.PSObject.Properties['tenantLevelSkus']) {
+        foreach ($tenantLevelItem in @($jsonData.tenantLevelSkus)) {
+            if (-not [string]::IsNullOrWhiteSpace("$tenantLevelItem")) { [void]$tenantLevelSkuSet.Add("$tenantLevelItem".Trim()) }
+        }
+    }
+
     # -- Store in module-scoped variable for SKU resolution functions --
     $script:SkuData = @{
         FriendlyNames        = $skuFriendlyNames
@@ -3612,6 +3863,7 @@ function Initialize-SkuData {
         PbiProBearingSuites  = $pbiProBearingSuites
         VisioSeededSuites    = $visioSeededSuites
         FreeSkuSet           = $freeSkuSet
+        TenantLevelSkus      = $tenantLevelSkuSet
         DeviceClassSkus      = $deviceClassSkus
         MailboxQuotaOverrideGB = $mailboxQuotaOverrideGB
         SkuDataLoaded        = $skuDataLoaded
@@ -4192,6 +4444,16 @@ function Get-PaidSkuStack {
         books for a guest holding an explicit 0.00-row free licence (OFFICESUBSCRIPTION +
         TEAMS_EXPLORATORY: Tier 1, EUR 194.04).
 
+        A LICENCE THE AUDIT COUNTS ASIDE IS NOT IN THE STACK (2026-10-12). The stack is what the
+        figure covers, and AnnualCost no longer covers a tenant-level subscription or a Dynamics
+        365 app licence that carries a price (Test-SkuIsAssessable is false for it): its yearly
+        price is in Total Annual M365 Spend and in the user row's Unassessed Licence Cost column,
+        in no card. Stamping it would claim euros the seat's figure never held, and a consumer
+        that prices its claims (125's and 130's netting) would take that price out of a baseline
+        it was never in. One that has NO price stays, like any unpriced paid licence (PR #207):
+        the removal takes it away, and the card names it with Get-UnpricedLicenseClause. Cards
+        say that a licence is held and not in the figure with Get-UnassessedLicenceClause.
+
         PROPERTY-GUARDED, failing OPEN to the whole SkuList: a tenant hashtable with no
         SkuData, or SkuData with no FreeSkuSet, means "the free set could not be read", and
         the conservative answer for a CLAIM is the wider one -- a claim that names one SKU
@@ -4230,8 +4492,10 @@ function Get-PaidSkuStack {
         $sd = $Tenant['SkuData']
         if ($sd -is [System.Collections.IDictionary] -and $sd.Contains('FreeSkuSet')) { $free = $sd['FreeSkuSet'] }
     }
-    if ($null -eq $free) { return , [string[]]$skus }
-    return , [string[]]@($skus | Where-Object { -not (Test-SkuRecognisedFree -Sku $_ -SkuData $sd) })
+    # Counted aside: priced, and failing Test-SkuIsAssessable. Read with the same catalogue the price is read from.
+    $countedAside = { param($s) (-not (Test-SkuIsAssessable -Sku $s -SkuData $sd)) -and ((Get-SkuMonthlyPrice $s) -gt 0) }
+    if ($null -eq $free) { return , [string[]]@($skus | Where-Object { -not (& $countedAside $_) }) }
+    return , [string[]]@($skus | Where-Object { -not (Test-SkuRecognisedFree -Sku $_ -SkuData $sd) -and -not (& $countedAside $_) })
 }
 
 function Format-LicenseNameList {
@@ -7964,6 +8228,10 @@ Export-ModuleMember -Function @(
     'Test-SkuKnown',
     'Test-SkuUnderstood',
     'Test-SkuRecognisedFree',
+    'Test-SkuIsTenantLevel',
+    'Test-SkuIsUnassessedApp',
+    'Test-SkuIsAssessable',
+    'Get-UnassessedLicenceClause',
     'Get-LoaUnknownSkus',
     'Get-LoaUnpricedPaidSkus',
     'Test-SkuIsPerServerLicense',

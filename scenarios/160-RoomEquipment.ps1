@@ -638,9 +638,15 @@
             }
         }
 
+        # A tenant-level subscription or a Dynamics 365 app licence the room holds is PRICED (Get-SkuMonthlyPrice) but is not in the
+        # row's cost (Build-UserContext keeps both out of AnnualCost), so no sum below may add it and no stamp may claim it:
+        # Test-SkuIsAssessable, the class rule of 2026-10-12. Before it a room holding a Dynamics licence booked that licence's price
+        # (EUR 1,092.00 on a Sales Enterprise seat), and the row, capped at the assessable AnnualCost, turned it into the cost of a
+        # suite the same card says to KEEP. The clause says the licence is held and is not in the figure.
+        $roomUnassessedClause160 = Get-UnassessedLicenceClause -Ctx $ctx
         if ($userNonRoomSkus.Count -gt 0 -and $userRoomSkus.Count -gt 0) {
             $nonRoomFriendly = ($userNonRoomSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
-            [decimal]$nonRoomCost = 0; foreach ($nrs in $userNonRoomSkus) { $nonRoomCost += Get-SkuMonthlyPrice $nrs }
+            [decimal]$nonRoomCost = 0; foreach ($nrs in $userNonRoomSkus) { if (-not (Test-SkuIsAssessable -Sku $nrs)) { continue }; $nonRoomCost += Get-SkuMonthlyPrice $nrs }
             $nonRoomAnnual = [math]::Round($nonRoomCost * 12, 2)
             $rec = [Recommendation]::new()
             if ($nonRoomAnnual -gt 0) {
@@ -650,7 +656,7 @@
                 # the CAUTION asks its retention question and the euro badge still chips
                 # on the (now truthful) trailing figure. Lane D (EX-12): the USL policy
                 # note goes first among the notes, still before the money sentence.
-                $rec.Text = "$($ctx.MailboxType) -- resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal.$roomUslPolicyNoteMixed$roomRetainedNote$roomPlan2ExclusionNote$roomRetentionNote Potential annual savings: $([char]0x20AC)$($nonRoomAnnual.ToString('N2'))"
+                $rec.Text = "$($ctx.MailboxType) -- resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal.$roomUslPolicyNoteMixed$roomRetainedNote$roomPlan2ExclusionNote$roomRetentionNote$roomUnassessedClause160 Potential annual savings: $([char]0x20AC)$($nonRoomAnnual.ToString('N2'))"
                 $rec.Savings = $nonRoomAnnual; $rec.Confidence = $(if ($roomRetentionNote) { 'Review' } else { 'High' }); $rec.Tier = 2
                 # BF-098: name every licence whose euros this figure consumes, so a later
                 # scenario proposing its own action on one of them can defer SKU-precisely.
@@ -660,9 +666,19 @@
                 # (cubic, PR #168): on a mixed priced + unpriced stack the figure carries only
                 # the priced members, so only those are claimed -- an unpriced SKU stamped here
                 # would read as claimed to a later SKU-precise defer and lose its own review.
-                $rec.Metadata.FlaggedSkus = [string[]]@($userNonRoomSkus | Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 })
+                $rec.Metadata.FlaggedSkus = [string[]]@($userNonRoomSkus | Where-Object { (Test-SkuIsAssessable -Sku $_) -and (Get-SkuMonthlyPrice $_) -gt 0 })
             } else {
-                $rec.Text = "$($ctx.MailboxType) -- resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal (no pricing data available for these SKUs -- verify cost before acting).$roomUslPolicyNoteMixed$roomRetainedNote$roomPlan2ExclusionNote$roomRetentionNote"
+                # "No pricing data" is said only of licences the audit COULD price and the price list does not. A Dynamics licence the room
+                # holds has a price and is not assessed: the clause says that, and the sentence stays byte-identical where none is held.
+                # Beside the clause the sentence names a licence only when it is PAID AT AN UNKNOWN PRICE (Get-LoaUnpricedPaidSkus, the
+                # reading 030, 040 and 125 use for the same question): an explicitly free licence (a 0.00 row) has its price on file, so
+                # a room holding Rooms Pro, a free licence and a Dynamics one names nothing and leaves the clause to speak.
+                $roomNoPriceNote160 = " (no pricing data available for these SKUs -- verify cost before acting)"
+                if ($roomUnassessedClause160) {
+                    $roomUnpricedHeld160 = @(Get-LoaUnpricedPaidSkus -SkuList $userNonRoomSkus -SkuData $tenant.SkuData)
+                    $roomNoPriceNote160 = if ($roomUnpricedHeld160.Count -gt 0) { " (no pricing data available for $((@($roomUnpricedHeld160 | ForEach-Object { Resolve-SkuFriendlyName $_ })) -join '; ') -- verify cost before acting)" } else { "" }
+                }
+                $rec.Text = "$($ctx.MailboxType) -- resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal$roomNoPriceNote160.$roomUslPolicyNoteMixed$roomRetainedNote$roomPlan2ExclusionNote$roomRetentionNote$roomUnassessedClause160"
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             }
             return $rec
@@ -759,7 +775,7 @@
                 # here, and a Plan 2 that is size- or archive-justified never entered this
                 # list in the first place.
                 [decimal]$roomReclaimMonthly = 0
-                foreach ($nrs in $userNonRoomSkus) { $roomReclaimMonthly += Get-SkuMonthlyPrice $nrs }
+                foreach ($nrs in $userNonRoomSkus) { if (-not (Test-SkuIsAssessable -Sku $nrs)) { continue }; $roomReclaimMonthly += Get-SkuMonthlyPrice $nrs }
                 $roomReclaimAnnual = [math]::Round($roomReclaimMonthly * 12, 2)
                 if ($roomReclaimAnnual -gt 0) {
                     $rec.Text = "$roomFallbackLead$roomByodNote$roomOptionsText$roomRetainedNote$roomPlan2ExclusionNote$roomRetentionNote"
@@ -778,6 +794,8 @@
                         $rec.Text += " Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold applies before downgrading."
                         $rec.Confidence = 'Review'
                     }
+                    # Held and not in the figure, said BEFORE the money sentence so that one stays last.
+                    $rec.Text += $roomUnassessedClause160
                     # LAST -- money-sentence-last so pattern 6 chips it (the :207 label form).
                     $rec.Text += " Potential annual savings: $([char]0x20AC)$($roomReclaimAnnual.ToString('N2'))"
                     $rec.Savings = $roomReclaimAnnual
@@ -785,7 +803,7 @@
                     # savings-bearing arm only, and only the priced members the figure
                     # actually carries -- an unpriced SKU stamped here would read as claimed
                     # to a later SKU-precise defer and lose its own review.
-                    $rec.Metadata.FlaggedSkus = [string[]]@($userNonRoomSkus | Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 })
+                    $rec.Metadata.FlaggedSkus = [string[]]@($userNonRoomSkus | Where-Object { (Test-SkuIsAssessable -Sku $_) -and (Get-SkuMonthlyPrice $_) -gt 0 })
                     return $rec
                 }
                 # Every non-room SKU unpriced: nothing to book -- keep the pre-Lane-D

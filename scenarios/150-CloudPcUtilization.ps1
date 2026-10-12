@@ -92,7 +92,13 @@
         $onboardingWatchNote = " This account is still inside its onboarding window, so the absence of Cloud PC connections is expected provisioning lag rather than evidence of an unused license -- no saving is claimed here. Re-check once the account passes 60 days."
 
         # Detect ALL Cloud PC SKUs (not just Enterprise)
-        $userCpcSkus = @($ctx.SkuList | ForEach-Object { $_ -replace '[\u200B\uFEFF]', '' } | Where-Object { $_ -match '^(CPC_|Windows_365_)' })
+        #
+        # The pattern also matches the Windows 365 shared-pool part numbers (Windows_365_S_*), which the catalogue lists as tenant-level
+        # (a pool bought for the tenant, never a per-user cost: Build-UserContext keeps them out of MonthlyCost, and a pool has no
+        # per-user usage row). This card assesses a user's OWN Cloud PC by its usage and its price, so Test-SkuIsAssessable (the class rule
+        # of 2026-10-12) keeps a pool out of the list every price below is read from; a seat that holds nothing else gets no card. 050
+        # keeps the pool in ITS list -- its blockers are about what the seat depends on -- and skips it only when it prices and names.
+        $userCpcSkus = @($ctx.SkuList | ForEach-Object { $_ -replace '[\u200B\uFEFF]', '' } | Where-Object { $_ -match '^(CPC_|Windows_365_)' -and (Test-SkuIsAssessable -Sku $_) })
         if ($userCpcSkus.Count -eq 0) { return $null }
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()

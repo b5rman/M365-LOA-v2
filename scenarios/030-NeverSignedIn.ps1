@@ -234,6 +234,18 @@
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
+        # The Dynamics 365 sentence (owner decision 2026-10-12, the class rule of 2026-10-12 applied to every card that books).
+        # A priced Dynamics app licence the account holds is counted in spend and never assessed, so it is in none of the figures
+        # below (AnnualCost leaves it out). Get-UnassessedLicenceClause is the one sentence that says so. It is built ONCE here and
+        # spliced into every card of this file that books (Savings above 0) or is Tier 1, so a card that quotes the account's cost
+        # never reads as covering the whole stack. WHERE: immediately BEFORE the card's money sentence when it has one (the money
+        # sentence stays last, so the euro badge still lifts the card's own figure); otherwise after the card's last descriptive
+        # sentence and ahead of the hold, data-backup and OneDrive callouts. Empty, and the card byte-identical to before, on an
+        # account that holds no such licence. The Savings-0 review cards (ONBOARDING_WATCH, the activity card) book nothing and
+        # stay as they were; the zero-cost flat leg below carries it in its cost sentence, and the blocked conversion card in its
+        # mixed-price note.
+        $unassessedClause030 = Get-UnassessedLicenceClause -Ctx $ctx
+
         # Bruno ask (2026-07-21): full-removal advice on a never-signed-in account must
         # warn when the account still holds OneDrive or mailbox data. Gating idiom reused
         # verbatim from 050-NoActivity.ps1:89-97 (null-guarded, >100 MB threshold on
@@ -515,7 +527,7 @@
             # primary evidence (the NI sign-in signature) is measured; the device report only
             # corroborates. $rcvNote (the receive-only conversion option) rides on this rec,
             # so the same append discloses it for that option too.
-            $rec.Text = "No interactive sign-in on record, but the non-interactive sign-in log shows active unattended use.$($ctx.NiEvidence)$patternNote Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed).$rcvNote$teamsClientCaveat030$($hold030Verdict.Suffix)$dataBackupNote"
+            $rec.Text = "No interactive sign-in on record, but the non-interactive sign-in log shows active unattended use.$($ctx.NiEvidence)$patternNote Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed).$rcvNote$teamsClientCaveat030$unassessedClause030$($hold030Verdict.Suffix)$dataBackupNote"
             $rec.Savings    = $ctx.AnnualCost
             $rec.Confidence = if ($hold030Verdict.Demote) { 'Review' } elseif ($isServiceAccountByPattern) { 'High' } else { 'Medium' }
             $rec.Tier       = 1
@@ -553,7 +565,7 @@
             $rec.Tag      = 'AUTOMATION_ACCOUNT'
             $rec.Category = 'Automation Account'
             $rec.Priority = 28  # wins over base NEVER_SIGNED_IN (30) for primary category
-            $rec.Text = "Possible automation account -- $patternSignal detected. No interactive sign-in on record. Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed).$($hold030Pattern.Suffix)$dataBackupNote"
+            $rec.Text = "Possible automation account -- $patternSignal detected. No interactive sign-in on record. Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed).$unassessedClause030$($hold030Pattern.Suffix)$dataBackupNote"
             $rec.Savings    = $ctx.AnnualCost
             $rec.Confidence = if ($hold030Pattern.Demote) { 'Review' } else { 'Medium' }
             $rec.Tier       = 1
@@ -762,10 +774,13 @@
                 # that is paid at an unknown price counts: Get-LoaUnpricedPaidSkus, the helper
                 # this file's never-signed-in leg reads for the same question (price not above
                 # zero and not Test-SkuRecognisedFree). KEEP BYTE-TWINNED with the sibling file.
+                # The same card says what its figure leaves out whenever something is left out: the priced licenses only when an
+                # unpriced one is held, and in every case the Dynamics 365 license the audit counts and does not assess. ONE carrier --
+                # the note, or its else side -- so the clause is on the card exactly once. KEEP BYTE-TWINNED with the sibling file.
                 $unpricedHeld030 = @(Get-LoaUnpricedPaidSkus -SkuList $ctx.SkuList -SkuData $tenant.SkuData)
                 $mixedPriceNote030 = if ($hasPricedAnnualCost030 -and $unpricedHeld030.Count -gt 0) {
-                    " The quoted figure covers this account's priced licenses only; $($unpricedHeld030.Count) held license(s) have no price on record."
-                } else { "" }
+                    " The quoted figure covers this account's priced licenses only; $($unpricedHeld030.Count) held license(s) have no price on record.$unassessedClause030"
+                } else { $unassessedClause030 }
                 $rec = [Recommendation]::new()
                 $rec.Tag      = 'SHARED_MBX_CANDIDATE'
                 $rec.Category = 'Shared Mailbox Candidate'
@@ -828,7 +843,9 @@
                     # BF-110 (cubic r1): the conversion offers carry the Teams-client caveat --
                     # the shape they rest on asserts no other workload use, and acting on them
                     # removes the licence and any Teams client with it.
-                    $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record -- currently in MDO policy scope. ${mailFlowRecency030}Two paths worth considering. Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) so the MDO policy remains enforceable -- $pathANet. Path B: excluding this mailbox from MDO policy scope and removing the license -- $pathBNet.$teamsClientCaveat030$odConversionNote030"
+                    # The Dynamics 365 sentence follows Path B: the two paths are ONE unit with two inline figures and no labelled
+                    # money sentence, so the clause qualifies both and comes before the caveat and the OneDrive callout.
+                    $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record -- currently in MDO policy scope. ${mailFlowRecency030}Two paths worth considering. Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) so the MDO policy remains enforceable -- $pathANet. Path B: excluding this mailbox from MDO policy scope and removing the license -- $pathBNet.$unassessedClause030$teamsClientCaveat030$odConversionNote030"
                     $rec.Savings    = $netSavings
                     $rec.Confidence = 'High'
                     # Tier 2: NETTED figure -- at Tier 1, OutputWriter's D5 rule would fall
@@ -853,7 +870,7 @@
                     $moneyLine030 = if ($ctx.AnnualCost -gt 0) {
                         " Potential annual savings: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))."
                     } else { "" }
-                    $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record. ${mailFlowRecency030}May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved).$teamsClientCaveat030$odConversionNote030$moneyLine030"
+                    $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record. ${mailFlowRecency030}May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved).$teamsClientCaveat030$odConversionNote030$unassessedClause030$moneyLine030"
                     $rec.Savings    = $ctx.AnnualCost
                     $rec.Confidence = 'High'
                     # Tier 1: Savings == full AnnualCost, so the override is numerically neutral.
@@ -1062,7 +1079,7 @@
             # is never contradicted.
             $rec = [Recommendation]::new()
             if ($ctx.AnnualCost -gt 0) {
-                $rec.Text = "$activityLine$signInQualifier$policyWarning$teamsClientCaveat030$($hold030.Suffix)$dataBackupNote"
+                $rec.Text = "$activityLine$signInQualifier$policyWarning$teamsClientCaveat030$unassessedClause030$($hold030.Suffix)$dataBackupNote"
                 $rec.Savings = $ctx.AnnualCost
             } else {
                 # A cost of 0 is not a finding that nothing is paid: a licence with no price row
@@ -1070,12 +1087,20 @@
                 # "No financial impact" is true only when every held licence is recognised free
                 # (Get-LoaUnpricedPaidSkus is empty -- 010's and 125's reading of the same question);
                 # otherwise the card names what has no price. Text only: the leg books 0 either way.
+                #
+                # The same holds for a Dynamics 365 app licence that HAS a price: AnnualCost leaves it out (Build-UserContext counts it
+                # aside), so a Dynamics-only account reads 0 here and "No financial impact" would be false of it. That card says there is
+                # no Microsoft 365 license cost and, in the words of Get-UnassessedLicenceClause, that the Dynamics license is held, is
+                # counted in spend and is not assessed (class rule of 2026-10-12).
                 $unpricedPaid030 = @(Get-LoaUnpricedPaidSkus -SkuList $ctx.SkuList -SkuData $tenant.SkuData)
                 $costSentence030 = if ($unpricedPaid030.Count -gt 0) {
                     Get-UnpricedLicenseClause -Skus $unpricedPaid030 -NothingPriced $true
+                } elseif ($unassessedClause030 -ne '') {
+                    ' No Microsoft 365 license cost is involved -- cleanup candidate.'
                 } else {
                     ' No financial impact -- cleanup candidate.'
                 }
+                $costSentence030 += $unassessedClause030
                 $rec.Text = "$activityLine$signInQualifier$costSentence030$teamsClientCaveat030$($hold030.Suffix)$dataBackupNote"
                 $rec.Savings = 0
             }

@@ -197,7 +197,9 @@
             param([decimal]$Gross, [string]$Target)
             $skus = @($lsaClaimedHeld130 | Where-Object { $_ -ne $Target })
             [decimal]$monthly = 0
-            foreach ($s in $skus) { $monthly += (Get-SkuMonthlyPrice $s) }
+            # Test-SkuIsAssessable (the class rule of 2026-10-12): a claimed licence the row's cost does not hold takes nothing out of
+            # a baseline it was never in.
+            foreach ($s in $skus) { if (-not (Test-SkuIsAssessable -Sku $s)) { continue }; $monthly += (Get-SkuMonthlyPrice $s) }
             $annual = [math]::Round($monthly * 12, 2)
             $net = [math]::Max([decimal]0, $Gross - $annual)
             # 120's booked delta, netted HERE rather than after the text is built. It used to be
@@ -576,13 +578,16 @@
         # 025-NonHumanPremium's RC6 ord-12 disclosure. When more than one priced SKU is
         # held, name them all so the premise is visible; Savings math is deliberately
         # unchanged (a POP3/IMAP-only service account's whole stack IS the finding).
-        $lsaPricedSkus = @($ctx.SkuList | Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 })
+        # Test-SkuIsAssessable (the class rule of 2026-10-12): a tenant-level or Dynamics 365 app licence is priced but is NOT in
+        # MonthlyCost, so the sentence below that says the figure compares the account's stack against the Exchange plan must not
+        # list it. It is said separately -- held, counted in spend, not assessed, not in this figure.
+        $lsaPricedSkus = @($ctx.SkuList | Where-Object { (Test-SkuIsAssessable -Sku $_) -and (Get-SkuMonthlyPrice $_) -gt 0 })
         # A prior claim moved the figure only when there was a positive, priced difference to
         # net. Otherwise both notes below stay byte-identical to before the netting existed.
         $lsaClaimApplies130 = $lsaClaimedAnnual130 -gt 0 -and $lsaGross130 -gt 0 -and $lsaTargetPriced130
         $lsaClaimNote130 = ""
         if ($lsaClaimApplies130) {
-            $lsaClaimNames130 = ($lsaClaimedSkus130 | Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 } | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
+            $lsaClaimNames130 = ($lsaClaimedSkus130 | Where-Object { (Test-SkuIsAssessable -Sku $_) -and (Get-SkuMonthlyPrice $_) -gt 0 } | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
             $lsaClaimLead130 = " The $([char]0x20AC)$($lsaClaimedAnnual130.ToString('N2'))/yr for $lsaClaimNames130 is already put forward by a separate assessment"
             # Three endings, one per reason the card can be showing what it shows. "In the figure
             # above" is only said when there IS a figure above; when these claims alone cover the
@@ -636,6 +641,8 @@
                 " Any savings figure above compares the account's entire licensing stack ($lsaStackNames) against the single Exchange plan -- it assumes all of these are removed; retain any of them and the figure shrinks accordingly."
             }
         } else { "" }
+        # The licence the stack sentence leaves out, said once: held, counted in spend, not assessed, not in this figure.
+        $lsaStackNote += Get-UnassessedLicenceClause -Ctx $ctx
 
         # CA/MDO compliance note (fold-in discovered during RC7 ordinal 70's 205-ExchangeKiosk
         # fix -- an identical entitlement-blind-spot bug lives here): neither the SOURCE sku

@@ -15,7 +15,10 @@ using module .\Classes.psm1
 # because this branch only executes when the loaded Helpers provably lacks the function --
 # an orchestrator run force-imports a fresh Helpers before this module, so its logging
 # state is never reset by this guard. Still never -Global.
-if (-not (Get-Command Get-WinningRecommendation -ErrorAction SilentlyContinue)) {
+# The guard names EVERY Helpers function this module calls that a stale Helpers can lack: Get-WinningRecommendation (v0.9.138) and
+# Test-SkuIsTenantLevel (Export-SkuInventoryCsv prices a tenant-level subscription on its units, 2026-10-12). A session that holds a
+# Helpers from before either one has the other, and a single-function guard would let it through to a call that does not exist.
+if (-not (Get-Command Get-WinningRecommendation -ErrorAction SilentlyContinue) -or -not (Get-Command Test-SkuIsTenantLevel -ErrorAction SilentlyContinue)) {
     Import-Module "$PSScriptRoot\Helpers.psm1" -Force -DisableNameChecking
 }
 
@@ -40,7 +43,7 @@ function Build-UserRow {
         nor any window this tool chooses, and a period-derived label asserted otherwise.
         Optional -- defaults to 'D90'.
     .OUTPUTS
-        PSCustomObject with all 106 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier', columns 96-97 are 'CA Policy Scope' / 'DLP User Scope', column 98 is 'Savings Breakdown', column 99 is 'Mailbox Location', columns 100-103 are 'Power BI Role' / 'Power BI Events' / 'Power BI Last Activity' / 'Power BI Clients', column 104 is 'Power BI Entitlement', column 105 is 'Guest Invitation', and column 106 is 'Archive Size (MB)').
+        PSCustomObject with all 107 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier', columns 96-97 are 'CA Policy Scope' / 'DLP User Scope', column 98 is 'Savings Breakdown', column 99 is 'Mailbox Location', columns 100-103 are 'Power BI Role' / 'Power BI Events' / 'Power BI Last Activity' / 'Power BI Clients', column 104 is 'Power BI Entitlement', column 105 is 'Guest Invitation', column 106 is 'Archive Size (MB)', and column 107 is 'Unassessed Licence Cost (EUR)').
     #>
     [CmdletBinding()]
     param(
@@ -293,6 +296,10 @@ function Build-UserRow {
         'License Errors'                   = $ctx.LicenseErrors
         'Last License Change'              = if ($ctx.LastLicenseChange) { $ctx.LastLicenseChange } else { "" }
         'Monthly License Cost (EUR)'       = $ctx.MonthlyCost
+        # The ASSESSABLE cost: every held part number except a tenant-level subscription and a Dynamics 365
+        # app licence (UserContext.psm1, "Per-user cost"). Every whole-account card books this figure and
+        # every per-department table sums it. The Dynamics cost the audit counts but does not assess is in
+        # column 107, 'Unassessed Licence Cost (EUR)'.
         'Annual License Cost (EUR)'        = $ctx.AnnualCost
         'Department'                       = $ctx.Department
         'Company'                          = if ($ctx.UserObj -and $ctx.UserObj.CompanyName) { $ctx.UserObj.CompanyName } else { "" }
@@ -437,6 +444,12 @@ function Build-UserRow {
         # header is derived from row zero; a trimmed/pre-field context remains an unknown
         # empty cell, while decimal zero is preserved as a measured reading.
         'Archive Size (MB)'                = $(if ($ctx.PSObject.Properties['ArchiveSizeMB']) { $ctx.ArchiveSizeMB } else { $null })
+        # Column 107: the yearly price of the Dynamics 365 app licences the account holds, which the audit
+        # counts in spend and never assesses (it collects no Dynamics usage; Test-SkuIsUnassessedApp). 0 on
+        # an account that holds none. Emitted UNCONDITIONALLY for the same reason as every column since 99
+        # -- the CSV header is derived from row ZERO only. Needs no Missing-Data token: a zero is a
+        # determination (no such licence held), never an unmeasured value.
+        'Unassessed Licence Cost (EUR)'    = $ctx.UnassessedAnnualCost
     }
 }
 
@@ -520,6 +533,11 @@ function Export-SkuInventoryCsv {
         $consumed = $sku.ConsumedUnits
         $available = $total - $consumed
         $price = Get-SkuMonthlyPrice $partNum
+        # A TENANT-LEVEL subscription (Test-SkuIsTenantLevel: a GB of storage, a Dataverse capacity, one plan, a
+        # pool of shared Cloud PCs) is BOUGHT, not assigned. Nobody consumes it, so price x consumed read 0.00
+        # for a subscription the tenant pays for in full. Its yearly cost is the price x the units it holds; a
+        # user-level subscription keeps price x consumed, the seats actually assigned.
+        $costUnits = if (Test-SkuIsTenantLevel -Sku $partNum -SubscribedSkus @($sku)) { $total } else { $consumed }
         $subInfo = if ($SkuInventoryData.LkpSubscription -and $SkuInventoryData.LkpSubscription.ContainsKey($partNum)) { $SkuInventoryData.LkpSubscription[$partNum] } else { $null }
 
         [PSCustomObject]@{
@@ -534,7 +552,7 @@ function Export-SkuInventoryCsv {
             'ConsumedUnits'          = $consumed
             'Available'              = $available
             'Monthly Unit Price (EUR)' = $price
-            'Annual Total Cost (EUR)' = [math]::Round($price * 12 * $consumed, 2)
+            'Annual Total Cost (EUR)' = [math]::Round($price * 12 * $costUnits, 2)
             'Subscription Status'    = if ($subInfo) { $subInfo.Status } else { "" }
             'Next Lifecycle Date'    = if ($subInfo -and $subInfo.NextLifecycle) { try { ([datetime]$subInfo.NextLifecycle).ToString("dd/MM/yyyy") } catch { $subInfo.NextLifecycle } } else { "" }
             'Days Until Expiry'      = if ($subInfo -and $subInfo.NextLifecycle) { try { [int]((Get-Date $subInfo.NextLifecycle) - (Get-Date)).TotalDays } catch { "" } } else { "" }

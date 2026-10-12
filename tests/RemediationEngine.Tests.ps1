@@ -1354,6 +1354,57 @@ Describe 'Build-RemediationPlan -- hold-verification prerequisite state (dynamic
     }
 }
 
+Describe 'Build-RemediationPlan -- the unassigned pool skips what the executive summary''s pool skips: the tenant-level subscriptions (2026-10-12)' {
+    # A tenant-level subscription (extra storage, a capacity, one plan, shared Cloud PCs) is bought, not assigned, so its "available" units are
+    # no seats to true down. SummaryEngine's pool and this package read ONE test (Test-SkuIsTenantLevel: the catalogue's tenantLevelSkus list
+    # and the subscription's own AppliesTo flag); the plan's total keeps equal to the headline only while they agree. A priced Dynamics 365 USER
+    # licence with spare seats is an ordinary paid licence to both.
+    BeforeAll {
+        # Production import order (see the T2b note below): Helpers into the session and Initialize-SkuData FIRST, so the engine resolves
+        # the same initialised Helpers instance and reads the catalogue's list.
+        Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force -DisableNameChecking
+        $null = Initialize-SkuData -ScriptRoot (Split-Path $PSScriptRoot -Parent) -WarningAction SilentlyContinue
+        Import-Module "$PSScriptRoot\..\modules\TargetLicense.psm1" -Force -DisableNameChecking
+        Import-Module "$PSScriptRoot\..\modules\RemediationEngine.psm1" -Force -DisableNameChecking
+        $script:tpActions = Import-RemediationActions -Path (Join-Path (Split-Path $PSScriptRoot -Parent) 'remediation\RemediationActions.json')
+        $script:tpCfg = @{ HourlyRateEUR = [decimal]125 }
+        function script:New-TpSku {
+            param($Part, $Friendly, $Avail, $Price, $AppliesTo = 'User')
+            [PSCustomObject]@{
+                'SkuPartNumber' = $Part; 'Friendly Name' = $Friendly; 'AppliesTo' = $AppliesTo
+                'Total' = 100; 'ConsumedUnits' = (100 - $Avail); 'Available' = $Avail
+                'Monthly Unit Price (EUR)' = $Price
+                'Next Lifecycle Date' = ''; 'Subscription Status' = 'Enabled'; 'Is Trial' = 'False'; 'CapabilityStatus' = 'Enabled'
+            }
+        }
+        function script:Get-TpPool {
+            param($Skus)
+            $plan = Build-RemediationPlan -UserRows @() -SkuRows $Skus -ActionData $script:tpActions -Config $script:tpCfg
+            @(($plan.Phases | Where-Object Number -eq 1).Packages | Where-Object { $_.Tags -contains 'UNASSIGNED_POOL' })
+        }
+    }
+
+    It 'a priced Dynamics 365 user licence with spare seats is in the true-down package; the extra storage (Company) and a Shared Use pool the catalogue names (flagged User) are not' {
+        $pool = Get-TpPool @(
+            (New-TpSku 'DYN365_ENTERPRISE_SALES' 'Dynamics 365 for Sales Enterprise Edition' 3 '91.00')
+            (New-TpSku 'SHAREPOINTSTORAGE' 'Office 365 Extra File Storage' 900 '0.18' 'Company')
+            (New-TpSku 'Windows_365_S_2vCPU_4GB_64GB' 'Windows 365 Shared Use 2 vCPU 4 GB 64 GB' 10 '49.80' 'User')
+        )
+        $pool.Count | Should -Be 1
+        @($pool[0].Users | ForEach-Object { $_.UPN }) | Should -Be @('DYN365_ENTERPRISE_SALES')
+        $pool[0].SavingsEUR | Should -Be ([decimal](3 * 91.00 * 12))
+    }
+
+    It 'CONTROL: an ordinary user-level licence beside them is in the package, so the exclusion is the tenant-level test''s doing' {
+        $pool = Get-TpPool @(
+            (New-TpSku 'POWER_BI_PRO' 'Power BI Pro' 10 '12.10')
+            (New-TpSku 'Windows_365_S_2vCPU_4GB_64GB' 'Windows 365 Shared Use 2 vCPU 4 GB 64 GB' 10 '49.80' 'User')
+        )
+        $pool.Count | Should -Be 1
+        @($pool[0].Users | ForEach-Object { $_.UPN }) | Should -Be @('POWER_BI_PRO')
+    }
+}
+
 Describe 'Build-RemediationPlan TargetLicense wiring (T2b)' {
     # Task 23: the engine attaches plan.TargetLicense as a 5th return key. The pure-transform
     # lane (Phases/ComplianceLane/Unplanned/Totals) is the repo's regression net for every

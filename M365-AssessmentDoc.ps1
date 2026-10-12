@@ -138,6 +138,10 @@ $result = @{
     # Teams Rooms Pro -> Basic (the TENANT RIGHT-SIZING block of the .txt): $null until that block is parsed, so a
     # tenant without it serialises to a JSON null and the report renders no section (an empty object would be truthy).
     tenantRightSizing    = $null
+    # Spend counted, not assessed (the SPEND COUNTED, NOT ASSESSED block of the .txt): $null until a line of that
+    # block is parsed, so a tenant without it serialises to a JSON null and the report renders no section.
+    # Shape once parsed: items = @{ name; units; amount }, total, dynamics = @{ accounts; amount } or $null.
+    spendNotAssessed     = $null
     accountFlags         = @()
     activityFlags        = @()
     quickWins            = @()
@@ -218,6 +222,25 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
             # block's Note line is skipped at the top of the loop by its "Note:" prefix.
             if ($trimmed -match '^Teams Rooms Pro to Basic:\s*(\d+) of (\d+) rooms -- €([\d.,]+)/yr') {
                 $result.tenantRightSizing = @{ rooms = $Matches[1]; proRooms = $Matches[2]; amount = '€' + $Matches[3] }
+            }
+            # Spend counted, not assessed: the block follows the Rooms block (or the pool block, or the Tier 2 lines)
+            # in the EXEC section. Three line shapes, each matched on the whole trimmed line and each ending the
+            # iteration so a subscription's own NAME can never reach the section switches below; the block's header
+            # and its Note line carry no amount and are skipped (the Note by the top-of-loop "Note:" rule).
+            if ($trimmed -match '^(.+?):\s*(\d+) unit\(s\) -- €([\d.,]+)/yr') {
+                if ($null -eq $result.spendNotAssessed) { $result.spendNotAssessed = @{ items = @(); total = ''; dynamics = $null } }
+                $result.spendNotAssessed.items += @{ name = $Matches[1].Trim(); units = $Matches[2]; amount = '€' + $Matches[3] }
+                continue
+            }
+            if ($trimmed -match '^Tenant-level subscriptions total\s*:\s*€([\d.,]+)/yr') {
+                if ($null -eq $result.spendNotAssessed) { $result.spendNotAssessed = @{ items = @(); total = ''; dynamics = $null } }
+                $result.spendNotAssessed.total = '€' + $Matches[1]
+                continue
+            }
+            if ($trimmed -match '^Dynamics 365 user licences:\s*(\d+) account\(s\) -- €([\d.,]+)/yr') {
+                if ($null -eq $result.spendNotAssessed) { $result.spendNotAssessed = @{ items = @(); total = ''; dynamics = $null } }
+                $result.spendNotAssessed.dynamics = @{ accounts = $Matches[1]; amount = '€' + $Matches[2] }
+                continue
             }
             # Tier 1 items
             if ($trimmed -match 'TIER 1') { $currentSection = 'TIER1'; continue }

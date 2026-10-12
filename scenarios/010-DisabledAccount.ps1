@@ -111,13 +111,19 @@
         $unpricedPaid010 = @(Get-LoaUnpricedPaidSkus -SkuList $ctx.SkuList -SkuData $tenant.SkuData)
         # The clause naming them, spliced right after the card's removal or money sentence (before
         # the IMPORTANT data-backup callout, which stays last).
-        $unpricedClause010 = Get-UnpricedLicenseClause -Skus $unpricedPaid010 -NothingPriced ($userAnnualCost -le 0)
+        #
+        # A Dynamics 365 app licence that carries a price is not in $userAnnualCost either (Build-UserContext counts it aside, in
+        # UnassessedAnnualCost), so the same cards say so with the same words: Get-UnassessedLicenceClause rides wherever the unpriced
+        # clause does. An account that holds one is a PAID account for the two gates below -- it must never reach the free card at the
+        # foot, whose "free SKU only. No financial waste" would be false of a Dynamics-only account (class rule of 2026-10-12).
+        $unassessedClause010 = Get-UnassessedLicenceClause -Ctx $ctx
+        $unpricedClause010 = (Get-UnpricedLicenseClause -Skus $unpricedPaid010 -NothingPriced ($userAnnualCost -le 0)) + $unassessedClause010
         # INACTIVE_HOLD says the same thing INSIDE its money sentence instead: on a qualifying
         # non-Enterprise leg that card already renders seven bullets (the lead, the grace-period
         # warning, a two-sentence source clause, how the conversion works, the advice, the money
         # line), so a sentence of its own would be an eighth against the repo's 7-sentence budget.
         # The words are the helper's own, as a parenthetical after the figure it qualifies.
-        $unpricedFold010 = Get-UnpricedLicenseClause -Skus $unpricedPaid010 -NothingPriced ($userAnnualCost -le 0) -Inline
+        $unpricedFold010 = (Get-UnpricedLicenseClause -Skus $unpricedPaid010 -NothingPriced ($userAnnualCost -le 0) -Inline) + (Get-UnassessedLicenceClause -Ctx $ctx -Inline)
 
         # Litigation hold scenarios
         #
@@ -1023,7 +1029,7 @@
         # block, before the first return.
 
         # Disabled shared mailbox without MDO concern
-        if ($ctx.IsSharedMailbox -and ($userAnnualCost -gt 0 -or $unpricedPaid010.Count -gt 0)) {
+        if ($ctx.IsSharedMailbox -and ($userAnnualCost -gt 0 -or $unpricedPaid010.Count -gt 0 -or $unassessedClause010 -ne '')) {
             # BF-148: this branch is the fall-through for "MdoCoverageNonBuiltIn is false" --
             # which is ALSO what a failed MDO policy collection (or a -SkipEXO run) looks like
             # for EVERY user in the tenant, since the flag is EXO-policy-sourced. The card then
@@ -1057,7 +1063,7 @@
         }
 
         # Standard disabled account with paid license
-        if ($userAnnualCost -gt 0 -or $unpricedPaid010.Count -gt 0) {
+        if ($userAnnualCost -gt 0 -or $unpricedPaid010.Count -gt 0 -or $unassessedClause010 -ne '') {
             # Build compliance dependency note
             # CA policies are irrelevant for disabled accounts (sign-in is blocked, CA can't enforce)
             # MDO policies protect the mailbox regardless of sign-in state (inbound email still flows)

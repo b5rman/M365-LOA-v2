@@ -294,6 +294,17 @@ $tenantOpReservedTokens = @('PstnData')
 # inline test.
 $treeHasCpcEnterpriseTest = $null -ne (Get-Command -Name 'Test-CpcEnterpriseSku' -CommandType Function -ErrorAction SilentlyContinue)
 
+# Build-UserContext splits the held licences' price (UserContext.psm1, "Per-user cost"): a TENANT-LEVEL part number
+# contributes to no per-user figure, a Dynamics 365 app licence goes to UnassessedAnnualCost instead of AnnualCost, and
+# every other price is summed as before. The worker applies the swept tree's OWN two predicates, so a baseline from
+# before them sums every price exactly as that tree's Build-UserContext did; the run records which
+# (grid.costSplitResolver: 'tree' or 'none'). A grid seat carries no subscription objects, so the catalogue's
+# tenantLevelSkus list alone decides for it (Test-SkuIsTenantLevel reads the SkuData Initialize-SkuData loaded above).
+$treeHasCostSplit = ($null -ne (Get-Command -Name 'Test-SkuIsTenantLevel' -CommandType Function -ErrorAction SilentlyContinue)) -and
+                    ($null -ne (Get-Command -Name 'Test-SkuIsUnassessedApp' -CommandType Function -ErrorAction SilentlyContinue))
+$costSplitResolver = 'none'
+if ($treeHasCostSplit) { $costSplitResolver = 'tree' }
+
 # Build-UserContext derives UnknownSkus / HasUnknownSku from the held SKUs through ONE helper. 070
 # reads the flag (DUPLICATE_REVIEW beside an unknown licence) and the CSV carries it as 'Has
 # Unknown SKU', so a seat left at the class default (false) can never reach 070's hedge. 010 does
@@ -386,9 +397,26 @@ function New-SweepContext {
         $ctx.HasUnknownSku = $ctx.UnknownSkus.Count -gt 0
     }
     $monthly = [decimal]0
-    foreach ($s in $Skus) { $monthly += [decimal](Get-SkuMonthlyPrice $s) }
+    $unassessedMonthly = [decimal]0
+    $unassessedHeld = [System.Collections.Generic.List[string]]::new()
+    foreach ($s in $Skus) {
+        if ($treeHasCostSplit) {
+            if (Test-SkuIsTenantLevel -Sku $s) { continue }
+            if (Test-SkuIsUnassessedApp -Sku $s) {
+                $unassessedMonthly += [decimal](Get-SkuMonthlyPrice $s)
+                $unassessedHeld.Add($s)
+                continue
+            }
+        }
+        $monthly += [decimal](Get-SkuMonthlyPrice $s)
+    }
     $ctx.MonthlyCost = [math]::Round($monthly, 2)
     $ctx.AnnualCost = [math]::Round($monthly * 12, 2)
+    # A tree from before the split declares neither property, and a seat there has no unassessed cost.
+    if ($null -ne $ctx.PSObject.Properties['UnassessedAnnualCost']) {
+        $ctx.UnassessedAnnualCost = [math]::Round($unassessedMonthly * 12, 2)
+        $ctx.UnassessedSkus = [string[]]@($unassessedHeld)
+    }
     $ctx.LicenseFriendly = ($Skus -join '+')
     # Statement form: an if-EXPRESSION assignment would enumerate the returned HashSet.
     $disabledPlans = $null
@@ -548,6 +576,7 @@ $run = [ordered]@{
         licenseOffMapSeats = $licenseOffMapSeats
         effectiveSetResolver = $effectiveSetResolver
         unknownSkuResolver = $unknownSkuResolver
+        costSplitResolver = $costSplitResolver
         tenantDataSeats = $tenantDataSeats
     }
     scenarios = $scenarioInfo.ToArray()

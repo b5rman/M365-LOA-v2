@@ -199,11 +199,16 @@
             # SUPERSEDES co-fired Tier-2 deltas -- which would silently drop other scenarios'
             # savings on the co-held SKUs. Tier 1 (override numerically neutral) only when
             # this is the user's sole paid SKU.
-            $otherPaidSkus = @($ctx.SkuList | Where-Object { $_ -ne $tsSku -and (Get-SkuMonthlyPrice $_) -gt 0 })
+            #
+            # "Paid" here means paid in the figure the row carries: a tenant-level or Dynamics 365 app licence is priced but is NOT in
+            # AnnualCost (Build-UserContext counts it aside), so it is neither a second paid SKU for the Tier-1 test nor a licence this
+            # sentence may list as one (Test-SkuIsAssessable, the class rule of 2026-10-12). It is said once, in its own words, below.
+            $otherPaidSkus = @($ctx.SkuList | Where-Object { $_ -ne $tsSku -and (Test-SkuIsAssessable -Sku $_) -and (Get-SkuMonthlyPrice $_) -gt 0 })
             if ($otherPaidSkus.Count -gt 0) {
                 $rec.Tier = 2
                 $rec.Text += " This assessment covers only the standalone Teams license -- the account's other paid licenses ($($otherPaidSkus -join ', ')) are not included in this figure."
             }
+            $rec.Text += Get-UnassessedLicenceClause -Ctx $ctx
             # LAST, after every note -- see the $moneyLine091 comment above.
             $rec.Text += $moneyLine091
         } else {

@@ -209,7 +209,9 @@ $_requiredCtxProps = @(
     'LicenseGroupsBySku',
     'IsB2BInvitedGuest',
     'ExternalUserState',
-    'ArchiveSizeMB'
+    'ArchiveSizeMB',
+    'UnassessedAnnualCost',
+    'UnassessedSkus'
 )
 $_probe = [UserContext]::new()
 $_missing = @($_requiredCtxProps | Where-Object { -not $_probe.PSObject.Properties[$_] })

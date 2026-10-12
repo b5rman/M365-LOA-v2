@@ -244,6 +244,76 @@ describe('Tenant-level right-sizing -- the Teams Rooms Pro to Basic amount reach
   });
 });
 
+// Spend counted, not assessed (owner decision 2026-10-12): the tenant-level subscriptions and the Dynamics 365 user licences
+// that sit INSIDE Total Annual Spend and in no saving. M365-AssessmentDoc.ps1 parses them from the .txt's SPEND COUNTED, NOT
+// ASSESSED block into d.spendNotAssessed; the section renders only when something was parsed, and sits after the tenant-level
+// right-sizing section and before the next one.
+describe('Spend counted, not assessed -- the tenant-level subscriptions and the Dynamics 365 licences reach the page', () => {
+  const SPEND = {
+    items: [
+      { name: 'Office 365 Extra File Storage', units: '1000', amount: '\u20ac2.160,00' },
+      { name: 'Dataverse Database Capacity', units: '20', amount: '\u20ac8.328,00' }
+    ],
+    total: '\u20ac10.488,00',
+    dynamics: { accounts: '3', amount: '\u20ac3.276,00' }
+  };
+  const ROOMS = { rooms: '5', proRooms: '5', amount: '\u20ac1.933,20' };
+
+  test('renders the heading, the table headers, one row per subscription, the total and the Dynamics sentence', () => {
+    const text = render({ spendNotAssessed: SPEND });
+    assert.ok(text.includes('Spend Counted, Not Assessed'), 'the section heading must render');
+    assert.ok(text.includes('Tenant-level subscription') && text.includes('Units') && text.includes('EUR/yr'), 'the table headers');
+    assert.ok(text.includes('Office 365 Extra File Storage 1000 \u20ac2.160,00'), 'row one: name, units, amount');
+    assert.ok(text.includes('Dataverse Database Capacity 20 \u20ac8.328,00'), 'row two');
+    assert.ok(text.includes('Tenant-level subscriptions total: \u20ac10.488,00'), 'the total line');
+    assert.ok(text.includes('Dynamics 365 user licenses: 3 account(s), \u20ac3.276,00/yr'), 'the Dynamics sentence');
+    assert.ok(text.includes('counted in spend and are not assessed'), 'and it says why nothing books them');
+  });
+
+  test('the section follows the tenant-level right-sizing section and precedes the account overview', () => {
+    const text = render({ tenantRightSizing: ROOMS, spendNotAssessed: SPEND });
+    const rooms = text.indexOf('Tenant-Level Right-Sizing');
+    const spend = text.indexOf('Spend Counted, Not Assessed');
+    const next = text.indexOf('Account & Role Overview');
+    assert.ok(rooms !== -1 && spend !== -1 && next !== -1, 'all three markers must be present');
+    assert.ok(rooms < spend && spend < next, 'tenant right-sizing, then the spend section, then the account overview');
+  });
+
+  test('CONTROL: without the block nothing about it renders', () => {
+    const text = render({ otherSavings: '\u20ac60,00' });
+    assert.ok(!text.includes('Spend Counted, Not Assessed'));
+    assert.ok(!text.includes('Tenant-level subscription'));
+    assert.ok(!text.includes('Dynamics 365 user licenses'));
+    assert.ok(text.includes('Other savings'), 'non-vacuity: the rest of the page rendered');
+  });
+
+  test('an absent, null or empty spendNotAssessed renders no section (an empty object is truthy, so the parsed rows are the gate)', () => {
+    for (const empty of [undefined, null, {}, { items: [], total: '', dynamics: null }, { items: [], total: '', dynamics: { accounts: '2', amount: '' } }]) {
+      const text = render({ spendNotAssessed: empty });
+      assert.ok(!text.includes('Spend Counted, Not Assessed'), `${JSON.stringify(empty)} must not render the section`);
+    }
+  });
+
+  test('tenant-level subscriptions alone render the table and the total, with no Dynamics sentence', () => {
+    const text = render({ spendNotAssessed: { items: SPEND.items, total: SPEND.total, dynamics: null } });
+    assert.ok(text.includes('Spend Counted, Not Assessed'));
+    assert.ok(text.includes('Tenant-level subscriptions total: \u20ac10.488,00'));
+    assert.ok(!text.includes('Dynamics 365 user licenses'), 'no Dynamics accounts, no sentence');
+  });
+
+  test('Dynamics licences alone render the sentence, with no table', () => {
+    const text = render({ spendNotAssessed: { items: [], total: '', dynamics: SPEND.dynamics } });
+    assert.ok(text.includes('Spend Counted, Not Assessed'));
+    assert.ok(text.includes('Dynamics 365 user licenses: 3 account(s), \u20ac3.276,00/yr'));
+    assert.ok(!text.includes('Tenant-level subscription'), 'no subscriptions, no table and no total');
+  });
+
+  test('a single parsed subscription still renders (PowerShell collapses a one-element array to the element itself)', () => {
+    const text = render({ spendNotAssessed: { items: SPEND.items[0], total: '\u20ac2.160,00', dynamics: null } });
+    assert.ok(text.includes('Office 365 Extra File Storage 1000 \u20ac2.160,00'));
+  });
+});
+
 describe('generate-report.js -- CLI contract', () => {
   test('unparseable JSON exits 1 and writes no document', () => {
     const res = runReport('{ not json');

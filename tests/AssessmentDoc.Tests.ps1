@@ -658,3 +658,246 @@ Describe 'M365-AssessmentDoc.ps1 -- TENANT RIGHT-SIZING block parse (Teams Rooms
         $text | Should -BeLike '*Tier 1 + Tier 2 + Other savings + Unassigned pool + Tenant right-sizing = *' -Because 'the fixture has Other savings, so the five-part sentence renders'
     }
 }
+
+# ================================================================
+# Spend counted, not assessed (owner decision 2026-10-12): the .txt's SPEND COUNTED, NOT ASSESSED block reaches the Word report.
+# ================================================================
+# The Word generator reads only the .txt narrative. The block holds the tenant-level subscriptions (bought for the tenant, never a
+# per-user cost) and the Dynamics 365 user licences (the audit collects no Dynamics usage), both inside Total Annual M365 Spend and in
+# no saving. The real parse loop is lifted out of M365-AssessmentDoc.ps1 (anchor to anchor) and run against .txt fixtures, one of them
+# written by the real Export-OptimizationSummaryText, so the emitter and the parser cannot drift apart unseen.
+Describe 'M365-AssessmentDoc.ps1 -- SPEND COUNTED, NOT ASSESSED block parse (2026-10-12)' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force -DisableNameChecking
+        Import-Module "$PSScriptRoot\..\modules\SummaryEngine.psm1" -Force -DisableNameChecking
+        $null = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue 6> $null
+
+        function script:Invoke-SpendParse {
+            param([string[]]$TxtLines)
+            $startIdx = $script:docSrc.IndexOf('function Get-LineValue([string]$line) {')
+            $endIdx   = $script:docSrc.IndexOf('Override financial data from HTML heatmap')
+            if ($startIdx -lt 0 -or $endIdx -lt 0 -or $endIdx -le $startIdx) {
+                throw 'Could not locate the .txt parse loop anchors in M365-AssessmentDoc.ps1 -- source shape changed, update this harness'
+            }
+            $blockText = $script:docSrc.Substring($startIdx, $endIdx - $startIdx)
+            $lines = @($TxtLines)
+            $CustomerName = 'Contoso'
+            $sb = [scriptblock]::Create("Set-StrictMode -Version Latest`n" + $blockText + "`n`$result")
+            & $sb
+        }
+
+        $euro = [string][char]0x20AC
+        $script:spHead = @(
+            'M365 LICENSE ASSESSMENT SUMMARY'
+            '2026-10-12'
+            'Report Period: D90'
+            'Tenant: contoso.com'
+            '================================================================'
+            'EXECUTIVE FINANCIAL SUMMARY'
+            "  Total Annual M365 Spend      : ${euro}24.000,00"
+            "  Estimated Optimization Potential   : ${euro}2.400,00  (10.0% of annual spend)"
+            ''
+            '  TIER 1 -- Quick Wins:'
+            "    Dormant accounts (no sign-in >30d)     : ${euro}420,00  (1 flagged, 1 primary)"
+            '    ----------------------------------------'
+            "    Tier 1 Subtotal             : ${euro}420,00/yr  (1.8%)"
+            ''
+            '  TIER 2 -- Right-Sizing Opportunities:'
+            "    Exchange Plan 2 -> Plan 1 (mailbox <50 GB)        : ${euro}100,00  (1 users)"
+            '    ----------------------------------------'
+            "    Tier 2 Subtotal             : ${euro}100,00/yr  (0.4%)"
+            ''
+        )
+        $script:spBlock = @(
+            '  SPEND COUNTED, NOT ASSESSED:'
+            '    Tenant-level subscriptions (bought for the tenant, never a per-user cost):'
+            "      Dataverse Database Capacity: 20 unit(s) -- ${euro}8.328,00/yr"
+            "      Office 365 Extra File Storage: 1000 unit(s) -- ${euro}2.160,00/yr"
+            "      Tenant-level subscriptions total : ${euro}10.488,00/yr  (43.7%)"
+            "    Dynamics 365 user licences: 3 account(s) -- ${euro}3.276,00/yr counted in spend; no assessment books them (no Dynamics usage is collected)"
+            '    Note: these amounts are inside Total Annual M365 Spend and in no saving.'
+        )
+        $script:spTail = @(
+            '================================================================'
+            ''
+            'COST ANALYSIS (EUR):'
+            "  Total monthly spend         : ${euro}2.000,00"
+            "  Total annual spend          : ${euro}24.000,00"
+        )
+    }
+
+    It 'parses the block into the subscriptions, their total and the Dynamics accounts, and leaves every other figure where it was' {
+        $r = Invoke-SpendParse ($script:spHead + $script:spBlock + $script:spTail)
+        $euro = [string][char]0x20AC
+        $r.spendNotAssessed | Should -Not -BeNullOrEmpty
+        @($r.spendNotAssessed.items).Count | Should -Be 2
+        $r.spendNotAssessed.items[0].name | Should -Be 'Dataverse Database Capacity'
+        $r.spendNotAssessed.items[0].units | Should -Be '20'
+        $r.spendNotAssessed.items[0].amount | Should -Be "${euro}8.328,00"
+        $r.spendNotAssessed.items[1].name | Should -Be 'Office 365 Extra File Storage'
+        $r.spendNotAssessed.items[1].units | Should -Be '1000'
+        $r.spendNotAssessed.items[1].amount | Should -Be "${euro}2.160,00"
+        $r.spendNotAssessed.total | Should -Be "${euro}10.488,00"
+        $r.spendNotAssessed.dynamics.accounts | Should -Be '3'
+        $r.spendNotAssessed.dynamics.amount | Should -Be "${euro}3.276,00"
+        # Nothing else moved: the new lines were not swallowed by a Tier / Pool catch-all and did not flip the section.
+        $r.totalAnnualSpend | Should -Be "${euro}24.000,00"
+        $r.optimizationPotentialExact | Should -Be "${euro}2.400,00"
+        $r.tier1.subtotal | Should -Be "${euro}420,00/yr"
+        $r.tier2.subtotal | Should -Be "${euro}100,00/yr"
+        @($r.tier1.items).Count | Should -Be 1 -Because 'the block''s lines are not bogus extra Tier 1 rows'
+        @($r.tier2.items).Count | Should -Be 1 -Because 'the block''s lines are not bogus extra Tier 2 rows'
+        @($r.poolWaste.items).Count | Should -Be 0 -Because 'the block''s lines are not pool rows'
+        $r.tenantRightSizing | Should -BeNullOrEmpty
+    }
+
+    It 'CONTROL: a .txt without the block leaves spendNotAssessed null, so the report renders no section; the key is seeded' {
+        $r = Invoke-SpendParse ($script:spHead + $script:spTail)
+        $r.ContainsKey('spendNotAssessed') | Should -BeTrue -Because 'the key is seeded, so StrictMode never meets a missing one'
+        $r.spendNotAssessed | Should -BeNullOrEmpty
+    }
+
+    It 'a block with only the Dynamics line, or only the subscriptions, parses what it has and nothing else' {
+        $dynOnly = Invoke-SpendParse ($script:spHead + @($script:spBlock[0], $script:spBlock[5], $script:spBlock[6]) + $script:spTail)
+        @($dynOnly.spendNotAssessed.items).Count | Should -Be 0
+        $dynOnly.spendNotAssessed.total | Should -Be ''
+        $dynOnly.spendNotAssessed.dynamics.accounts | Should -Be '3'
+        $tenantOnly = Invoke-SpendParse ($script:spHead + $script:spBlock[0..4] + @($script:spBlock[6]) + $script:spTail)
+        @($tenantOnly.spendNotAssessed.items).Count | Should -Be 2
+        $tenantOnly.spendNotAssessed.dynamics | Should -BeNullOrEmpty
+    }
+
+    It 'a subscription NAME that carries a section word cannot flip the parser''s section: it is a spend row, and the tiers around it keep their own' {
+        $euro = [string][char]0x20AC
+        $block = @(
+            '  SPEND COUNTED, NOT ASSESSED:'
+            '    Tenant-level subscriptions (bought for the tenant, never a per-user cost):'
+            "      Dynamics 365 for Marketing Addnl Contacts Tier 1: 5 unit(s) -- ${euro}60,00/yr"
+            "      Tenant-level subscriptions total : ${euro}60,00/yr  (0.3%)"
+            '    Note: these amounts are inside Total Annual M365 Spend and in no saving.'
+        )
+        $r = Invoke-SpendParse ($script:spHead + $block + $script:spTail)
+        @($r.spendNotAssessed.items).Count | Should -Be 1
+        $r.spendNotAssessed.items[0].name | Should -Be 'Dynamics 365 for Marketing Addnl Contacts Tier 1'
+        @($r.tier1.items).Count | Should -Be 1 -Because 'the name''s "Tier 1" did not open the Tier 1 section'
+        $r.tier1.subtotal | Should -Be "${euro}420,00/yr"
+        $r.tier2.subtotal | Should -Be "${euro}100,00/yr"
+        # CONTROL: the same words on a line the spend matchers do not read DO switch the section (the parser's own rule), so the guard above is real.
+        $control = Invoke-SpendParse ($script:spHead + @('  Contoso Tier 1 review pending') + $script:spTail)
+        $control.spendNotAssessed | Should -BeNullOrEmpty
+    }
+
+    It 'the Note line is not parsed as spend, and a line with a euro amount but no unit count is not a subscription' {
+        $euro = [string][char]0x20AC
+        $block = @(
+            '  SPEND COUNTED, NOT ASSESSED:'
+            "    Something else: ${euro}1.000,00/yr"
+            '    Note: these amounts are inside Total Annual M365 Spend and in no saving.'
+        )
+        $r = Invoke-SpendParse ($script:spHead + $block + $script:spTail)
+        $r.spendNotAssessed | Should -BeNullOrEmpty
+        $r.totalAnnualSpend | Should -Be "${euro}24.000,00" -Because 'the Note names Total Annual M365 Spend and must not overwrite it'
+    }
+
+    It 'agrees with the real emitter: the .txt Export-OptimizationSummaryText writes parses back to the same subscriptions, total and Dynamics accounts' {
+        $mk = {
+            param($Part, $Enabled, $Consumed, $AppliesTo)
+            [PSCustomObject]@{ SkuPartNumber = $Part; ConsumedUnits = $Consumed; CapabilityStatus = 'Enabled'; AppliesTo = $AppliesTo
+                PrepaidUnits = [PSCustomObject]@{ Enabled = $Enabled; Warning = 0; Suspended = 0 } }
+        }
+        $row = {
+            param($Upn, $Dyn)
+            [PSCustomObject]@{
+                'User Principal Name' = $Upn; 'Assessment Category' = 'No Findings'; 'Annual License Cost (EUR)' = [decimal]476.04
+                'Unassessed Licence Cost (EUR)' = [decimal]$Dyn
+                'Estimated Annual Savings (EUR)' = [decimal]0; 'Assigned Licenses' = 'SPE_E3'; 'Assessment' = ''
+                'Security Coverage' = 'Basic'; 'Compliance Coverage' = 'Basic'; 'Mailbox Type' = 'UserMailbox'; 'User Type' = 'Member'
+                'Admin Roles' = ''; 'Litigation Hold' = ''; 'Department' = ''; 'Missing Data Sources' = ''; 'All Tags' = ''
+            }
+        }
+        $rows = @((& $row 'a@contoso.com' 1092), (& $row 'b@contoso.com' 1092), (& $row 'c@contoso.com' 1092))
+        $skus = @(
+            (& $mk 'SPE_E3' 3 3 'User'), (& $mk 'DYN365_ENTERPRISE_SALES' 3 3 'User'),
+            (& $mk 'SHAREPOINTSTORAGE' 1000 0 'Company'), (& $mk 'CDS_DB_CAPACITY' 20 0 'Company'),
+            (& $mk 'CDS_LOG_CAPACITY' 5 0 'Company')
+        )
+        $orig = [System.Threading.Thread]::CurrentThread.CurrentCulture
+        try {
+            [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::GetCultureInfo('de-DE')
+            $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus $skus
+            $path = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $sum -SubscribedSkus $skus -OutputFolder $TestDrive -Timestamp 'ADSP01'
+        } finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $orig }
+        $r = Invoke-SpendParse (Get-Content -LiteralPath $path -Encoding UTF8)
+        $euro = [string][char]0x20AC
+        $r.spendNotAssessed | Should -Not -BeNullOrEmpty -Because 'the emitter writes the block the parser reads'
+        @($r.spendNotAssessed.items).Count | Should -Be 2 -Because 'the unpriced capacity (CDS_LOG_CAPACITY) is in no amount, so it is not a row'
+        $r.spendNotAssessed.items[0].name | Should -Be 'Dataverse Database Capacity'
+        $r.spendNotAssessed.items[0].amount | Should -Be "${euro}8.328,00"
+        $r.spendNotAssessed.items[1].name | Should -Be 'Office 365 Extra File Storage'
+        $r.spendNotAssessed.items[1].units | Should -Be '1000'
+        $r.spendNotAssessed.items[1].amount | Should -Be "${euro}2.160,00"
+        $r.spendNotAssessed.total | Should -Be "${euro}10.488,00"
+        $r.spendNotAssessed.dynamics.accounts | Should -Be '3'
+        $r.spendNotAssessed.dynamics.amount | Should -Be "${euro}3.276,00"
+        # The headline total the parser reads is the one that contains these amounts: 3 x 476.04 x ... + 3.276,00 + 10.488,00.
+        $r.totalAnnualSpend | Should -Be "${euro}$((3 * 476.04 + 3276 + 10488).ToString('N2', [System.Globalization.CultureInfo]::GetCultureInfo('de-DE')))" `
+            -Because 'Total Annual M365 Spend carries the assessable cost, the Dynamics licences and the tenant-level subscriptions'
+        @($r.tier1.items | Where-Object { $_.category -like 'Dataverse*' -or $_.category -like 'Office 365 Extra*' }).Count | Should -Be 0 -Because 'and none of it is a Tier row'
+    }
+
+    It 'a subscription whose name carries a section word is written with a hyphen by the emitter, so no reader of the .txt mistakes it for a section' {
+        $mk = {
+            param($Part, $Enabled, $Consumed, $AppliesTo)
+            [PSCustomObject]@{ SkuPartNumber = $Part; ConsumedUnits = $Consumed; CapabilityStatus = 'Enabled'; AppliesTo = $AppliesTo
+                PrepaidUnits = [PSCustomObject]@{ Enabled = $Enabled; Warning = 0; Suspended = 0 } }
+        }
+        $row = [PSCustomObject]@{
+            'User Principal Name' = 'a@contoso.com'; 'Assessment Category' = 'No Findings'; 'Annual License Cost (EUR)' = [decimal]476.04
+            'Unassessed Licence Cost (EUR)' = [decimal]0; 'Estimated Annual Savings (EUR)' = [decimal]0; 'Assigned Licenses' = 'SPE_E3'; 'Assessment' = ''
+            'Security Coverage' = 'Basic'; 'Compliance Coverage' = 'Basic'; 'Mailbox Type' = 'UserMailbox'; 'User Type' = 'Member'
+            'Admin Roles' = ''; 'Litigation Hold' = ''; 'Department' = ''; 'Missing Data Sources' = ''; 'All Tags' = ''
+        }
+        $skus = @((& $mk 'SPE_E3' 3 3 'User'), (& $mk 'DYN365_MARKETING_CONTACT_ADDON' 5 0 'Company'))
+        # The catalogue names DYN365_MARKETING_CONTACT_ADDON "Dynamics 365 for Marketing Addnl Contacts Tier 1" and holds no price for it:
+        # a price is set on the module's own catalogue for this one test and taken off again.
+        InModuleScope Helpers { $script:SkuData.MonthlyPrices['DYN365_MARKETING_CONTACT_ADDON'] = [decimal]1.00 }
+        try {
+            $sum = Build-ExecutiveSummary -UserRows @($row) -SkuInventoryData @{} -SubscribedSkus $skus
+            $path = Export-OptimizationSummaryText -UserRows @($row) -SummaryRows $sum -SubscribedSkus $skus -OutputFolder $TestDrive -Timestamp 'ADSP02'
+        } finally {
+            InModuleScope Helpers { [void]$script:SkuData.MonthlyPrices.Remove('DYN365_MARKETING_CONTACT_ADDON') }
+        }
+        $lines = @(Get-Content -LiteralPath $path -Encoding UTF8)
+        @($lines | Where-Object { $_ -match 'Addnl Contacts Tier-1: 5 unit\(s\) --' }).Count | Should -Be 1 -Because 'the emitter hyphenates the section word'
+        @($lines | Where-Object { $_ -match 'Addnl Contacts Tier 1' }).Count | Should -Be 0
+        $r = Invoke-SpendParse $lines
+        @($r.spendNotAssessed.items).Count | Should -Be 1
+        $r.spendNotAssessed.items[0].name | Should -Be 'Dynamics 365 for Marketing Addnl Contacts Tier-1'
+    }
+
+    It 'the parsed block renders on the Word page: the parser result, as JSON, gives the Spend Counted, Not Assessed section (node)' -Skip:(-not $script:rmCanRender) {
+        $r = Invoke-SpendParse ($script:spHead + $script:spBlock + $script:spTail)
+        $root = (Resolve-Path "$PSScriptRoot\..").Path
+        $dir = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-adsp-$([guid]::NewGuid().ToString('N'))")
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        try {
+            $jsonPath = Join-Path $dir 'in.json'; $docxPath = Join-Path $dir 'out.docx'; $textPath = Join-Path $dir 'text.txt'
+            [System.IO.File]::WriteAllText($jsonPath, ($r | ConvertTo-Json -Depth 10), (New-Object System.Text.UTF8Encoding $false))
+            $raw = (& node (Join-Path $root 'generate-report.js') $jsonPath $docxPath 2>&1 | Out-String)
+            $LASTEXITCODE | Should -Be 0 -Because "generate-report.js must accept the parser's JSON. Output:`n$raw"
+            $probe = 'const { docxText } = require(process.argv[1]); require("fs").writeFileSync(process.argv[3], docxText(process.argv[2]), "utf8");'
+            $null = & node -e $probe (Join-Path $root 'tests/js/helpers/docx.js') $docxPath $textPath 2>&1
+            $text = [System.IO.File]::ReadAllText($textPath, [System.Text.Encoding]::UTF8)
+        } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+        $euro = [string][char]0x20AC
+        $text | Should -BeLike '*Spend Counted, Not Assessed*'
+        $text | Should -BeLike "*Dataverse Database Capacity 20 ${euro}8.328,00*"
+        $text | Should -BeLike "*Office 365 Extra File Storage 1000 ${euro}2.160,00*"
+        $text | Should -BeLike "*Tenant-level subscriptions total: ${euro}10.488,00*"
+        $text | Should -BeLike "*Dynamics 365 user licenses: 3 account(s), ${euro}3.276,00/yr*"
+    }
+
+    It 'Source: $result seeds spendNotAssessed as $null, alongside the other parsed figures' {
+        $script:docSrc.Contains('spendNotAssessed     = $null') | Should -BeTrue
+    }
+}

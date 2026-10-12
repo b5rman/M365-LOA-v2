@@ -116,9 +116,21 @@ BeforeAll {
         }
         foreach ($k in $Override.Keys) { $ctx.$k = $Override[$k] }
         $ctx.SkuList = [string[]]$Skus
+        # Build-UserContext's cost split (UserContext.psm1, "Per-user cost"), the way the sweep worker applies it: a
+        # tenant-level part number contributes to no per-user figure and a Dynamics 365 app licence goes to the
+        # unassessed cost instead of AnnualCost.
         $monthly = [decimal]0
-        foreach ($s in $Skus) { $monthly += [decimal](Get-SkuMonthlyPrice $s) }
+        $unassessed = [decimal]0
+        $unassessedHeld = [System.Collections.Generic.List[string]]::new()
+        foreach ($s in $Skus) {
+            if (Test-SkuIsTenantLevel -Sku $s -SkuData $script:npSku) { continue }
+            if (Test-SkuIsUnassessedApp -Sku $s -SkuData $script:npSku) { $unassessed += [decimal](Get-SkuMonthlyPrice $s); $unassessedHeld.Add($s); continue }
+            $monthly += [decimal](Get-SkuMonthlyPrice $s)
+        }
         $ctx.MonthlyCost = [math]::Round($monthly, 2); $ctx.AnnualCost = [math]::Round($monthly * 12, 2)
+        # Both fields, as Build-UserContext sets them: Get-UnassessedLicenceClause reads the part numbers AND the yearly price, and says
+        # nothing when either is missing, so a seat with only the total never rendered the clause in this file's probes.
+        $ctx.UnassessedAnnualCost = [math]::Round($unassessed * 12, 2); $ctx.UnassessedSkus = [string[]]@($unassessedHeld)
         $ctx.LicenseFriendly = ($Skus -join '+')
         $ctx.EffectiveSkuSet = Get-LoaEffectiveSkuSet -SkuList $Skus -SuiteIncludes $script:npSku.SuiteIncludes -DisabledPlans $null
         $ctx.Capabilities = Merge-UserCapabilities -SkuList $ctx.SkuList
@@ -252,31 +264,65 @@ Describe 'Names and prices 2026-10-11 -- the price list' {
         @($bad) | Should -BeNullOrEmpty -Because ($bad -join '; ')
     }
 
-    It 'drops the retired Dynamics Marketing placeholder, keeps the other two 0.00 placeholders, and holds 263 rows' {
+    It 'drops the retired Dynamics Marketing placeholder, keeps MCOPSTNC as the one 0.00 placeholder (Customer Insights is priced at the tenant figure since 2026-10-12), and holds 271 rows' {
         $script:npSku.MonthlyPrices.ContainsKey('DYN365_BUSINESS_MARKETING') | Should -BeFalse -Because 'retired; owner-agreed 2026-10-08'
-        foreach ($sku in @('Dynamics_365_Customer_Insights', 'MCOPSTNC')) {
-            $script:npSku.MonthlyPrices.ContainsKey($sku) | Should -BeTrue -Because "$sku keeps its 0.00 row"
-            [decimal]$script:npSku.MonthlyPrices[$sku] | Should -Be 0
-        }
-        # 232 rows before, +32 new, the Step-Up replaced in place, -1 dropped.
-        $script:npSku.MonthlyPrices.Count | Should -Be 263
+        # 2026-10-12: Dynamics_365_Customer_Insights was a 0.00 placeholder (unverified); the owner priced it at the Customer
+        # Insights plan's per-tenant figure. A priced licence is no longer in the free set.
+        [decimal]$script:npSku.MonthlyPrices['Dynamics_365_Customer_Insights'] | Should -Be 1473.00 -Because 'it was a 0.00 placeholder until the owner priced it'
+        $script:npSku.FreeSkuSet.Contains('Dynamics_365_Customer_Insights') | Should -BeFalse
+        $script:npSku.MonthlyPrices.ContainsKey('MCOPSTNC') | Should -BeTrue -Because 'MCOPSTNC keeps its 0.00 row'
+        [decimal]$script:npSku.MonthlyPrices['MCOPSTNC'] | Should -Be 0
+        # 232 rows before, +32 new, the Step-Up replaced in place, -1 dropped (263); 2026-10-12: +8 rows (three Dynamics user
+        # licences, three Customer Insights offers, two Dataverse capacities; Customer Insights and the extra file storage
+        # edited in place; D365_MARKETING_USER already carried its 0.00 row).
+        $script:npSku.MonthlyPrices.Count | Should -Be 271
         ($script:npPriced.Count - 1 + $script:npFree.Count) | Should -Be 32 -Because 'non-vacuity: 22 priced + 10 free are the 32 new rows'
         # A licence that lost its row reads as paid at an unknown price, and a Dynamics app is not assessed.
         Test-SkuRecognisedFree -Sku 'DYN365_BUSINESS_MARKETING' -SkuData $script:npSku | Should -BeFalse
         $script:npSku.FreeSkuSet.Contains('DYN365_BUSINESS_MARKETING') | Should -BeFalse
     }
 
-    It 'keeps the three Customer Insights tenant subscriptions OUT of the per-user price list (review of this change)' {
-        # A tenant subscription priced per user books its whole figure on the first holder's whole-account card:
-        # Microsoft 365 E3 + the base licence booked 18,152.04 at Tier 1 High on a disabled account when the rows were
-        # in (476.04 without them). The repo's Dynamics rule keeps every Dynamics app unassessed until a Dynamics
-        # usage check exists; these three read as paid at an unknown price, never free.
-        foreach ($sku in @('DYN365_CUSTOMER_INSIGHTS_ATTACH', 'DYN365_CUSTOMER_INSIGHTS_BASE', 'Dynamics_365_Customer_Insights_Attach_New')) {
-            $script:npSku.MonthlyPrices.ContainsKey($sku) | Should -BeFalse -Because "$sku is a tenant subscription, not a per-user price"
-            [decimal](Get-SkuMonthlyPrice $sku) | Should -Be 0
-            Test-SkuRecognisedFree -Sku $sku -SkuData $script:npSku | Should -BeFalse -Because 'paid at an unknown price, not free'
+    It 'prices the Customer Insights offers at the tenant figure, and no per-user figure carries it (the #356 review, re-based 2026-10-12)' {
+        # A tenant subscription priced per user booked its whole figure on the first holder's whole-account card:
+        # Microsoft 365 E3 + the base licence booked 18,152.04 at Tier 1 High on a disabled account when the rows were first
+        # put in (476.04 without them). The three rows were kept OUT of the list for that reason. They are IN now, at the
+        # owner's figures (1,473.00 and 866.50 per tenant per month), because Build-UserContext keeps a tenant-level part
+        # number out of every per-user cost (Test-SkuIsTenantLevel) and SummaryEngine counts the subscription once, in the
+        # tenant's spend. The probe: 010 / 040 / 050 on Microsoft 365 E3 + the base licence book the E3 figure only.
+        $approved = [ordered]@{ 'DYN365_CUSTOMER_INSIGHTS_BASE' = 1473.00d; 'DYN365_CUSTOMER_INSIGHTS_ATTACH' = 866.50d; 'Dynamics_365_Customer_Insights_Attach_New' = 866.50d }
+        foreach ($sku in $approved.Keys) {
+            $script:npSku.MonthlyPrices.ContainsKey($sku) | Should -BeTrue -Because "$sku is priced"
+            [decimal](Get-SkuMonthlyPrice $sku) | Should -Be $approved[$sku]
+            Test-SkuRecognisedFree -Sku $sku -SkuData $script:npSku | Should -BeFalse -Because 'priced above zero, never free'
             $script:npSku.FreeSkuSet.Contains($sku) | Should -BeFalse
+            Test-SkuIsTenantLevel -Sku $sku -SkuData $script:npSku | Should -BeTrue -Because "$sku is a tenant subscription"
         }
+        # The probe, through the real scenarios: the three whole-account cards book the Microsoft 365 E3 figure and nothing of the base licence.
+        $e3Annual = [math]::Round((Get-SkuMonthlyPrice 'SPE_E3') * 12, 2)
+        $e3Annual | Should -Be 476.04 -Because 'non-vacuity: the figure the cards must stay at'
+        # 050 is probed on its flat arm (a stale sign-in books the whole AnnualCost) and, below, on its right-size arm (a recent
+        # sign-in), which subtracts the price of every other held licence from MonthlyCost. The tenant plan is not in that cost, so
+        # before the class rule of 2026-10-12 (Test-SkuIsAssessable) that arm booked 0 beside the plan where it books 371.64 alone.
+        $probes = @(
+            @{ Def = 'DISABLED_ACCOUNT'; Shape = 'disabledPlain';   Override = @{} }
+            @{ Def = 'DORMANT';          Shape = 'nonGuestDormant'; Override = @{} }
+            @{ Def = 'NO_ACTIVITY';      Shape = 'nonGuestNoAct';   Override = @{ DaysSinceSignIn = 200 } }
+        )
+        foreach ($probe in $probes) {
+            $withBase = Invoke-NpEval -Def $probe.Def -Shape $probe.Shape -Skus @('SPE_E3', 'DYN365_CUSTOMER_INSIGHTS_BASE') -Override $probe.Override
+            $alone = Invoke-NpEval -Def $probe.Def -Shape $probe.Shape -Skus @('SPE_E3') -Override $probe.Override
+            @($alone | Where-Object { $_.Savings -gt 0 }).Count | Should -BeGreaterThan 0 -Because "non-vacuity: $($probe.Def) books on the E3 seat"
+            $alone[0].Savings | Should -Be $e3Annual
+            $withBase[0].Savings | Should -Be $e3Annual -Because "$($probe.Def) books the E3 figure only beside the tenant plan (it booked 18,152.04 when the plan was a per-user price)"
+        }
+        # 050's right-size arm: the tenant plan is no add-on to carve out of a cost it is not in, so the arm books what it books alone.
+        $rsAlone = Invoke-NpEval -Def 'NO_ACTIVITY' -Shape 'nonGuestNoAct' -Skus @('SPE_E3')
+        $rsBase = Invoke-NpEval -Def 'NO_ACTIVITY' -Shape 'nonGuestNoAct' -Skus @('SPE_E3', 'DYN365_CUSTOMER_INSIGHTS_BASE')
+        $rsAlone[0].Savings | Should -Be 371.64 -Because 'non-vacuity: the right-size arm books 30.97 a month on the E3 seat'
+        $rsBase[0].Savings | Should -Be 371.64 -Because 'the tenant plan is in no cost, so nothing of it is subtracted'
+        # CONTROL: a per-user priced add-on beside the same suite does enter the figure, so the exclusion is the tenant-level test's doing.
+        $withAddOn = Invoke-NpEval -Def 'DISABLED_ACCOUNT' -Shape 'disabledPlain' -Skus @('SPE_E3', 'POWER_BI_PRO')
+        $withAddOn[0].Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') + (Get-SkuMonthlyPrice 'POWER_BI_PRO')) * 12, 2))
         # Non-vacuity: the same read on a row that IS in the list answers the opposite.
         $script:npSku.MonthlyPrices.ContainsKey('INTUNE_P2') | Should -BeTrue
     }
@@ -293,8 +339,8 @@ Describe 'Names and prices 2026-10-11 -- the price list' {
         $bad = @($lines | Select-Object -Skip 1 | Where-Object { $_ -notmatch '^[^,]+,\d+\.\d{2}$' })
         $bad | Should -BeNullOrEmpty -Because "rows outside the SkuPartNumber,0.00 shape: $($bad -join ' | ')"
         $keys = @($lines | Select-Object -Skip 1 | ForEach-Object { $_.Split(',')[0].ToLowerInvariant() })
-        $keys.Count | Should -Be 263
-        @($keys | Select-Object -Unique).Count | Should -Be 263 -Because 'a part number is priced once'
+        $keys.Count | Should -Be 271
+        @($keys | Select-Object -Unique).Count | Should -Be 271 -Because 'a part number is priced once'
     }
 }
 
@@ -737,5 +783,19 @@ Describe 'Names and prices 2026-10-11 -- the seat-sweep grid holds the stacks th
         $sku | Should -Not -Match '(?i)_TRIAL|vTRIAL|_VIRAL$|_FREE$' -Because 'the part number carries no marker'
         Test-SkuRecognisedFree -Sku $sku -SkuData $script:npSku | Should -BeTrue -Because 'the name rule reads it as free'
         Test-SkuKnown $sku | Should -BeTrue
+    }
+}
+
+Describe 'Names and prices -- the seat builder mirrors Build-UserContext''s cost split, so the Dynamics 365 sentence renders in these probes (2026-10-12)' {
+    It 'a seat holding a Dynamics 365 licence and a tenant-level part number carries the held Dynamics part numbers beside their yearly price, and the clause speaks' {
+        $seat = New-NpSeat -Shape 'nonGuestActive' -Skus @('SPE_E3', 'DYN365_ENTERPRISE_SALES', 'SHAREPOINTSTORAGE')
+        $seat.Ctx.AnnualCost | Should -Be 476.04 -Because 'the suite alone: a Dynamics licence and a tenant part number are in no per-user cost'
+        $seat.Ctx.UnassessedAnnualCost | Should -Be 1092.00
+        @($seat.Ctx.UnassessedSkus) | Should -Be @('DYN365_ENTERPRISE_SALES') -Because 'the tenant-level part number is in neither figure'
+        Get-UnassessedLicenceClause -Ctx $seat.Ctx | Should -BeLike ' The account also holds 1 Dynamics 365 license (*) that this audit counts in spend and does not assess, so it is not in this figure.'
+        # CONTROL: the suite alone has nothing to say.
+        $plain = New-NpSeat -Shape 'nonGuestActive' -Skus @('SPE_E3')
+        @($plain.Ctx.UnassessedSkus).Count | Should -Be 0
+        Get-UnassessedLicenceClause -Ctx $plain.Ctx | Should -BeExactly ''
     }
 }

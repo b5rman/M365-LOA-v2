@@ -36,6 +36,22 @@
 
         $b2bGuestsCovered = if ($tenant -and $tenant.ContainsKey('B2bGuestsCovered')) { $tenant.B2bGuestsCovered } else { $false }
 
+        # The Dynamics 365 sentence (owner decision 2026-10-12, the class rule of 2026-10-12 applied to every card that books).
+        # A priced Dynamics app licence the guest holds is counted in spend and never assessed, so it is in none of the figures
+        # below (AnnualCost leaves it out). Get-UnassessedLicenceClause is the one sentence that says so. It is built ONCE here, in two
+        # forms of the same words: $unassessedClause125 has the LEADING space a sentence needs after a full stop (the free path's cost
+        # sentence), and $unassessedSentence125 the TRAILING space instead, because every piece of the cards below ends with the
+        # space that separates it from the next. It is spliced into every card of this file that books (Savings above 0) or is Tier 1
+        # -- the swap, the increment, the covered-outright removal and the no-dependency removal -- immediately BEFORE the card's
+        # "Potential savings:" sentence where it has one, and otherwise after its last descriptive sentence and ahead of the Power
+        # Platform note and the data-at-risk callouts. Empty, and the card byte-identical to before, on a guest that holds no such
+        # licence. The Savings-0 review cards book nothing. The one whose leg has no price says nothing of the account's stack and stays as
+        # it was; the ones that speak of EVERY license on the account ("in total", "the license itself", "already covered by a separate
+        # assessment" -- the Savings-0 block of the dependency branch, and the removal already claimed on a guest with no dependency)
+        # carry the sentence directly after the sentence that makes the claim, ahead of any mailbox sentence and the unmeasured-axes note.
+        $unassessedClause125 = Get-UnassessedLicenceClause -Ctx $ctx
+        $unassessedSentence125 = if ($unassessedClause125 -ne '') { $unassessedClause125.TrimStart() + ' ' } else { '' }
+
         # Free SKU path - no financial waste. "Free" is a finding, not the absence of a price
         # (Test-SkuRecognisedFree): a held licence the price list gives no price above zero and that
         # is not recognised free is PAID at an unknown price -- a named Dynamics 365 app, say. That
@@ -44,12 +60,14 @@
         # confidence are the free path's: nothing is counted for a licence with no price.
         if ($ctx.AnnualCost -le 0) {
             $unpricedPaid125 = @(Get-LoaUnpricedPaidSkus -SkuList $ctx.SkuList -SkuData $tenant.SkuData)
+            # A Dynamics 365 app licence that carries a price is not in AnnualCost either (Build-UserContext counts it aside), so a guest
+            # who holds only one reads 0 here and "free SKU only -- no financial waste" would be false of them (class rule of 2026-10-12).
             $rec = [Recommendation]::new()
-            if ($unpricedPaid125.Count -gt 0) {
-                $unpricedClause125 = Get-UnpricedLicenseClause -Skus $unpricedPaid125 -NothingPriced $true
+            if ($unpricedPaid125.Count -gt 0 -or $unassessedClause125 -ne '') {
+                $costClause125 = if ($unpricedPaid125.Count -gt 0) { Get-UnpricedLicenseClause -Skus $unpricedPaid125 -NothingPriced $true } else { ' No Microsoft 365 license cost is involved.' }
                 $heldCount125 = @($ctx.SkuList | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }).Count
                 $assignedLead125 = if ($heldCount125 -gt 1) { 'Guest user with licenses assigned.' } else { 'Guest user with a license assigned.' }
-                $rec.Text = "$assignedLead125$unpricedClause125 Review whether the license assignment is intentional."
+                $rec.Text = "$assignedLead125$costClause125$unassessedClause125 Review whether the license assignment is intentional."
             } else {
                 $rec.Text = "Guest user with free SKU only -- no financial waste but review whether the license assignment is intentional."
             }
@@ -383,7 +401,9 @@
             $guestClaimedSkus = @($guestAllClaimed | ForEach-Object { ($_ -replace '[\u200B\uFEFF]', '').Trim() } |
                                    Where-Object { $_ -and ($_ -in $guestSkuListClean125) })
             [decimal]$guestClaimedMonthly = 0
-            foreach ($_gSku in $guestClaimedSkus) { $guestClaimedMonthly += (Get-SkuMonthlyPrice $_gSku) }
+            # Test-SkuIsAssessable (the class rule of 2026-10-12): a claimed licence the row's cost does not hold (a tenant-level or
+            # Dynamics 365 app licence) takes nothing out of a baseline it was never in.
+            foreach ($_gSku in $guestClaimedSkus) { if (-not (Test-SkuIsAssessable -Sku $_gSku)) { continue }; $guestClaimedMonthly += (Get-SkuMonthlyPrice $_gSku) }
             $priorClaimedCost = [math]::Round($guestClaimedMonthly * 12, 2)
             # Max floor: a claimed stack priced at or above the account's recorded AnnualCost
             # (rounding, a stale price row, a SKU priced differently to what this seat pays)
@@ -1185,7 +1205,7 @@
                     $rec.Text = "External/guest user holding a paid license ($E$($currentMonthly.ToString('N2'))/mo, $E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                         "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
                         "To maintain policy compliance at lower cost, review whether replacing with: $altStack = $E$($altMonthly.ToString('N2'))/mo ($E$($altAnnual.ToString('N2'))/yr) is appropriate. " + $guestExoReasonSentence125 +
-                        "$guestLaneSplitSentence125" +
+                        "$guestLaneSplitSentence125" + $unassessedSentence125 +
                         "Potential savings: $E$($nettedSavings.ToString('N2'))/yr.$guestNettedNote " +
                         "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and may require the current license." + $guestDepUnmeasuredNote + $guestSwapOdNote125
                 } else {
@@ -1228,7 +1248,7 @@
                     $rec.Text = "External/guest user holding a paid license ($E$($currentMonthly.ToString('N2'))/mo, $E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                         "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
                         "$guestIncRouteSentence125 " + $guestExoReasonSentence125 +
-                        "$guestLaneSplitSentence125" +
+                        "$guestLaneSplitSentence125" + $unassessedSentence125 +
                         "Potential savings: $E$($nettedSavings.ToString('N2'))/yr.$guestNettedNote " +
                         "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and may require the current license." + $guestDepUnmeasuredNote + $guestSwapOdNote125
                 }
@@ -1326,7 +1346,7 @@
                 }
                 $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                     "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
-                    $guestB2bMailboxSentence125 + $guestCoveredSentence125 +
+                    $guestB2bMailboxSentence125 + $guestCoveredSentence125 + $unassessedSentence125 +
                     "Potential savings: $E$($savings.ToString('N2'))/yr. " +
                     "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and may require the current license." + $guestDepUnmeasuredNote + $guestDataAtRiskNote + $guestArchiveAtRiskNote125
                 $rec.Savings = $savings
@@ -1392,6 +1412,10 @@
                                          else { "the separate assessments of $guestIncZeroNames125" }
                 $guestIncrementZero125 = ($wholeViewLegs125 -gt 0 -and -not $guestWholeRouteInverted125 -and
                                           -not $guestRemovalClaimed125 -and $guestPriorBooked125 -gt 0)
+                # Every sentence of the chain below speaks of the account's licenses as a whole ("every license ... in total", "the license
+                # itself", "already covered by separate assessments"), and a Dynamics 365 license the account also holds is in none of those
+                # figures. The sentence that says so follows the chain -- every branch of it ends on a period -- ahead of the mailbox
+                # sentence and the unmeasured-axes note, the way the booked cards above carry it.
                 $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                     "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
                     $(if ($guestNamesInversion125) {
@@ -1410,7 +1434,7 @@
                         "The only replacement this assessment can price -- $($altParts -join ' + ') at $E$($altMonthly.ToString('N2'))/mo ($E$($altAnnual.ToString('N2'))/yr) -- costs more than the license itself, so no saving is put forward."
                     } else {
                         "A lower-cost alternative may exist for the required policy coverage."
-                    }) + $(if ($guestB2bMailboxSentence125) { ' ' + $guestB2bMailboxSentence125.TrimEnd() } else { '' }) + $guestDepUnmeasuredNote
+                    }) + $(if ($unassessedSentence125) { ' ' + $unassessedSentence125.TrimEnd() } else { '' }) + $(if ($guestB2bMailboxSentence125) { ' ' + $guestB2bMailboxSentence125.TrimEnd() } else { '' }) + $guestDepUnmeasuredNote
                 $rec.Savings = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier = 2
@@ -1431,9 +1455,10 @@
             # repo documents at the override site. Same figure, tier and voice as the dependency
             # block's own already-claimed arm.
             if ($guestRemovalClaimed125) {
+                # "This account's licenses are already covered ..." is a whole-stack claim too: the Dynamics 365 sentence follows it.
                 $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                     "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
-                    "This account's licenses are already covered by a separate assessment that proposes removing them, so no additional savings are counted here -- review that assessment alongside this one before deciding." + $guestDepUnmeasuredNote
+                    "This account's licenses are already covered by a separate assessment that proposes removing them, so no additional savings are counted here -- review that assessment alongside this one before deciding." + $(if ($unassessedSentence125) { ' ' + $unassessedSentence125.TrimEnd() } else { '' }) + $guestDepUnmeasuredNote
                 $rec.Savings = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier = 2
@@ -1490,7 +1515,7 @@
             }
             $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                 "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
-                "$guestDepSentence The license may be a candidate for removal. $activityClause" +
+                "$guestDepSentence The license may be a candidate for removal. $activityClause$unassessedSentence125" +
                 "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and require a license." + $guestDataAtRiskNote + $guestArchiveAtRiskNote125
             $rec.Savings = $ctx.AnnualCost
             # BF-048 (scope extension, disclosed in the PR): this renders no false SENTENCE, so

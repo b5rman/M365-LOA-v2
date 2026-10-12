@@ -23,8 +23,32 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 193,060 seats
-# (245 shapes x 197 stacks x 2 families x 2 PstnData states) -- 2026-10-11 (the names and prices
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 199,920 seats
+# (245 shapes x 204 stacks x 2 families x 2 PstnData states) -- 2026-10-12 (tenant spend: the
+# Dynamics 365 app licences are priced and counted in the spend but kept out of every per-user cost, and
+# the tenant-level subscriptions are priced per tenant) added five stacks, no trait and no shape: Microsoft
+# 365 E3 beside Dynamics 365 Sales Enterprise (the seat's cost excludes the 91.00 and no card books it),
+# the same beside EMS (070's DUPLICATE, no longer DUPLICATE_REVIEW once the Dynamics licence is understood:
+# tag and confidence move, the money does not), Microsoft 365 E3 beside extra file storage (a tenant-level
+# part number on a seat adds nothing to its cost), Dynamics 365 Sales Enterprise ALONE (an account whose only
+# licence is one the audit counts and never assesses: its cost reads zero, and 010, 030 and 125 must not call it
+# a free-SKU account) and Office 365 E3 beside the same licence. The older stack of E3 beside the Customer
+# Insights base licence now holds a licence priced at the tenant figure, 1,473.00 a month: its AnnualCost is
+# identical to master on every seat -- the proof that no tenant price reaches a per-user figure -- and so is
+# every BOOKED figure on it and on the Dynamics stacks, because a scenario that adds up the price of the
+# licences a seat holds on its own (160's reclaim sum on a room, 050's retained add-on cost, 195's add-on sum,
+# 025's other-licence sentence, 091's and 275's other-paid-licence test, 125's and 130's netting) skips a
+# licence that fails Test-SkuIsAssessable (the class rule of 2026-10-12; tests/UnassessedLicenceScenarios.Tests.ps1
+# scans scenarios/ for a held-licence price loop that does not). Before that rule, on this grid's first run, 12
+# seats of the Customer Insights stack booked more and 8 booked less than on master (160 and 050). Dynamics 365
+# Business Central Team
+# Members, which four stacks held as the named-but-unpriced licence the unknown-licence class sweeps, is priced
+# now (6.90), so those four stacks hold Business Central Premium instead (named, no price row, no bundle
+# row, no profile): the class keeps its seats and the three new stacks carry the priced licence; the same
+# day's second step added two more, EMS and a Teams Rooms Pro room licence each beside the Dynamics licence, which
+# gate the GUEST review: its figure is the one the seat without the Dynamics licence books on master, so rows move
+# HIGHER against master on guest seats, by design (see their entry at the end of the stack list);
+# 2026-10-11 (the names and prices
 # batch: 22 licences priced, ten more read free, and the Entra Suite Step-Up priced at 7.80) added
 # twelve stacks, no trait and no shape: the Step-Up beside Entra ID P2, and the bare P2 + Governance
 # pair (232's Step-Up arm, which no other Governance stack reached); Microsoft 365 E3 beside Intune
@@ -1157,23 +1181,25 @@
         # and puts a duplicate beside one forward at Review (DUPLICATE_REVIEW, "unmapped SKU(s)");
         # 010 does not read it, it decides paid-or-free from the price rule (a licence with no price
         # above zero that is not recognised free is paid), which is what these stacks put in front of
-        # the disabled-account shapes. Business Central Team
-        # Members is an unpriced, non-trial licence; the Microsoft 365 E3 Hub spelling is a mailbox
+        # the disabled-account shapes. Business Central Premium (it was Team Members until 2026-10-12,
+        # when the owner priced that one at 6.90 and the licence left this class: it is a PRICED
+        # Dynamics app licence now, held by the three stacks added that day) is an unpriced, non-trial
+        # licence; the Microsoft 365 E3 Hub spelling is a mailbox
         # suite the catalogue cannot see into (no bundle row, so no Exchange token, no Teams); the
         # Teams Commercial trial is unpriced AND trial-named, so it must not read as a paid
-        # licence. Microsoft 365 E3 beside the Team Members licence is a priced suite beside an
+        # licence. Microsoft 365 E3 beside the Premium licence is a priced suite beside an
         # unpriced one; adding Enterprise Mobility + Security gives 070 a real duplicate (the
         # suite carries EMS's plans, as the SPE_E3 + EMS stack above) beside the unmapped licence.
-        @('DYN365_BUSCENTRAL_TEAM_MEMBER'),
+        @('DYN365_BUSCENTRAL_PREMIUM'),
         @('Microsoft_365_E3'),
         @('TEAMS_COMMERCIAL_TRIAL'),
-        @('SPE_E3', 'DYN365_BUSCENTRAL_TEAM_MEMBER'),
-        @('SPE_E3', 'EMS', 'DYN365_BUSCENTRAL_TEAM_MEMBER'),
+        @('SPE_E3', 'DYN365_BUSCENTRAL_PREMIUM'),
+        @('SPE_E3', 'EMS', 'DYN365_BUSCENTRAL_PREMIUM'),
         # 2026-10-09 (the owner's ruling that an unpriced trial counts as free). 070's duplicate
         # beside the Teams Commercial trial: the trial is recognised free, so it is not an unknown
         # licence and must not hedge the duplicate, which stays a plain DUPLICATE at High at the
         # same money as Microsoft 365 E3 beside Enterprise Mobility + Security alone (the stack
-        # above does hedge it, the Team Members licence being a paid licence the catalogue holds
+        # above does hedge it, the Premium licence being a paid licence the catalogue holds
         # no data for).
         @('SPE_E3', 'EMS', 'TEAMS_COMMERCIAL_TRIAL'),
         # 2026-10-09. A priced licence beside the Teams Commercial trial (priced; the trial named,
@@ -1235,7 +1261,7 @@
         # A known Kiosk mailbox beside a licence the catalogue holds no data for: on a disabled
         # shared mailbox 010's archive arm asks what the other licence provides, and a licence with
         # no data is the case that decides between a hedge at Review and the determinate sentence.
-        @('EXCHANGEDESKLESS', 'DYN365_BUSCENTRAL_TEAM_MEMBER'),
+        @('EXCHANGEDESKLESS', 'DYN365_BUSCENTRAL_PREMIUM'),
         # 2026-10-11 (the names and prices batch). The Entra Suite Step-Up for Entra ID P2 was a
         # 0.00 placeholder and is priced 7.80, a paid identity licence: beside the P2 it requires the
         # seat is identity-only (050 silent, 030/040 name the held licences instead of restating
@@ -1284,11 +1310,52 @@
         @('POWER_BI_STANDARD_FACULTY'),
         # 2026-10-11 (the review of the names-and-prices batch): Microsoft 365 E3 beside the Customer Insights base
         # licence, a TENANT subscription (AppliesTo Company) the owner priced at 1,473.00 per tenant per month. Priced
-        # per user it booked the whole subscription on one holder's removal card (18,152.04 on this stack at Tier 1);
-        # the rows stay out of the price list and the licence reads as paid at an unknown price, so this stack must
-        # sweep identical to the same seat on Microsoft 365 E3 alone plus the 'no list price' clause. The seat that
-        # keeps a per-tenant price from ever entering a per-user figure unseen.
-        @('SPE_E3', 'DYN365_CUSTOMER_INSIGHTS_BASE')
+        # per user it booked the whole subscription on one holder's removal card (18,152.04 on this stack at Tier 1).
+        # Since 2026-10-12 the licence IS priced (1,473.00) and is listed as tenant-level (tenantLevelSkus), so
+        # Build-UserContext keeps it out of the seat's cost: AnnualCost is identical to master on every seat of
+        # this stack (the same seat on Microsoft 365 E3 alone), and so is every booked figure, because a scenario
+        # that sums the price of the licences a seat holds on its own skips a licence that fails
+        # Test-SkuIsAssessable. Before that rule 20 of its 980 seats moved on the first run: a room (160) booked
+        # the licence's price (+476.04 on the row once the cap bites) and a no-activity seat (050) lost its
+        # right-size (-371.64), because both read Get-SkuMonthlyPrice of a held licence that is priced but not in
+        # the cost. The wording of the cards that name an unpriced licence moves (this one has a price now). The
+        # seat that keeps a per-tenant price from entering a per-user figure unseen.
+        @('SPE_E3', 'DYN365_CUSTOMER_INSIGHTS_BASE'),
+        # 2026-10-12 (tenant spend): Dynamics 365 Sales Enterprise (91.00 a month, priced by the owner) beside
+        # Microsoft 365 E3. A Dynamics 365 app licence is real spend the audit cannot assess (it collects no
+        # Dynamics usage), so the seat's AnnualCost stays the E3 figure -- the 91.00 goes to the unassessed cost --
+        # and no whole-account card books it. It moves no row against master: the sums that read a held licence's
+        # price skip it (Test-SkuIsAssessable), as they skip the tenant plan above.
+        @('SPE_E3', 'DYN365_ENTERPRISE_SALES'),
+        # The same licence beside E3 and EMS: EMS is a duplicate of E3's own identity bundle, and a priced
+        # Dynamics licence is a licence the catalogue understands, so 070 raises DUPLICATE (High) where master
+        # raised DUPLICATE_REVIEW beside the unmapped licence: tag and confidence move, the duplicate's own money
+        # does not.
+        @('SPE_E3', 'EMS', 'DYN365_ENTERPRISE_SALES'),
+        # A tenant-level part number (extra file storage, 0.18 a GB a month) held by a seat: it contributes to
+        # neither the seat's cost nor its unassessed cost, so this seat sweeps identical to Microsoft 365 E3 alone.
+        @('SPE_E3', 'SHAREPOINTSTORAGE'),
+        # 2026-10-12 (the licence-class fix round). Dynamics 365 Sales Enterprise ALONE: an account whose only licence is
+        # one the audit counts in spend and never assesses. Its AnnualCost is 0 and the 91.00 is in the unassessed cost,
+        # so 010, 030 and 125 -- which read a zero cost as "free SKU only" or "no financial impact" -- say the account
+        # holds a licence they do not assess instead (Get-UnassessedLicenceClause), and no whole-account card books it.
+        @('DYN365_ENTERPRISE_SALES'),
+        # Office 365 E3 beside the same licence: the Enterprise suite WITHOUT the Windows and EMS components of Microsoft 365
+        # E3, the stack 050 right-sizes and 135 reclaims, so both read a seat whose only assessable licence is a suite.
+        # It sweeps identical to Office 365 E3 alone in every booked figure.
+        @('ENTERPRISEPACK', 'DYN365_ENTERPRISE_SALES'),
+        # 2026-10-12 (the licence-class fix round, second step). Enterprise Mobility + Security E3, and a Teams Rooms Pro room licence,
+        # each beside the same priced Dynamics licence. They gate the released unknown-licence hedge on a GUEST. On master the Dynamics
+        # licence has no price, so it sits in the guest's paid stack as a licence of unknown price: the mailbox-grant census of 125 reads
+        # 'Unknown' and the review keeps its Exchange leg, the lower, hedged figure (on most guest seats a Tier 2 card where the twin books
+        # Tier 1). Priced, the licence is counted aside (Test-SkuIsAssessable; Get-PaidSkuStack leaves it out), the census sees only the
+        # licence that is left, which grants no mailbox, and the review books exactly what the seat WITHOUT the Dynamics licence books on
+        # master (EMS alone; the Rooms Pro licence alone): the same tier, figure, confidence and claim stamp. Rows therefore move HIGHER
+        # against master on guest seats, by design, and the Dynamics price is in no figure. The suite stacks above cannot reach it:
+        # Microsoft 365 E3 grants a mailbox, so the census keeps the leg with or without the Dynamics licence and those seats book what
+        # master books.
+        @('EMS', 'DYN365_ENTERPRISE_SALES'),
+        @('Microsoft_Teams_Rooms_Pro', 'DYN365_ENTERPRISE_SALES')
     )
 
     # -- the service plans each licence carries, for the _DisabledPlans traits (2026-10-01) --
