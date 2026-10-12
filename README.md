@@ -517,6 +517,37 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
 
 ### Unreleased
 
+- **Six calling-plan licences are now recognised, and the country zone 1 pay-as-you-go plan is
+  reported as unused on an account with zero PSTN calls.** Before, a Teams Phone holder beside one
+  of them was told "no Microsoft Calling Plan detected", and none of them was ever reported as
+  unused. The six are Microsoft Teams Calling Plan pay-as-you-go (country zone 1) and its US
+  spelling, Microsoft Teams Domestic Calling Plan (240 min), Microsoft 365 Domestic Calling Plan
+  (120 minutes) - US, TELSTRA Calling for O365 and the Skype for Business PSTN Usage Calling Plan.
+  The country zone 1 pay-as-you-go fee (EUR 1.73 a month) is reported as unused on an account with
+  zero PSTN calls in the call log, at EUR 20.76 a year with High confidence, exactly as the other
+  priced calling plans are. Without the call log the card books nothing, at Review, as it already
+  does for every calling plan. A pay-as-you-go calling plan grants a phone number and no calling
+  minutes. On a Teams Phone account holding a pay-as-you-go plan without Communications Credits, the
+  Teams Phone review now says so: the plan is named, the account has no outbound calling route on
+  it, and the reader is asked whether Communications Credits are needed, or whether Direct Routing,
+  Operator Connect or Teams Phone Mobile carries the calls. Beside Communications Credits or a plan
+  with minutes, the pay-as-you-go plan counts as a calling plan, as before. This review books
+  nothing. Communications Credits and the Skype for Business PSTN Usage Calling Plan are consumption
+  billing: nothing is charged while idle, and neither is ever reported as unused. A calling plan
+  with no list price on file (the 240-minute plan, the 120-minute US plan, the TELSTRA plan, the US
+  pay-as-you-go plan and the two GCC plans) is now reported on an account with zero calls as a
+  review item with no figure, naming the plan and that no list price is on file. Before, such a plan
+  was not mentioned at all. The 240-minute and 120-minute domestic plans are not proposed as
+  step-down targets from the 1,200-minute or international plan, because the call log counts calls,
+  not minutes. On a room or equipment account, a calling plan among the six is treated as permitted
+  beside Teams Rooms and is no longer counted as a saving. The note that a standalone Teams add-on
+  needs a Teams-capable base now covers the pay-as-you-go plan as well. Verified at release scale:
+  10,372 tests across 72 files (0 failed, 2 skipped). In the seat sweep of 203,840 synthetic seats
+  against the previous release, 372 rows are higher by exactly EUR 20.76 each (the country zone 1
+  pay-as-you-go fee reported as unused on an account with zero calls) and 64 room rows are lower by
+  EUR 20.76 each (a calling plan on a room is no longer counted as a saving), every one on a seat
+  holding one of the six plans, and no other seat in the sweep changed. No run to date holds any of
+  the six plans, so existing assessments do not change.
 - **Retired licences show the month they were withdrawn from sale.** On the heatmap's Licenses &
   Subscriptions tab, a licence Microsoft no longer sells carries a "Retired MM/YYYY" chip beside the
   Tenant subscription and Trial chips, with the footnote "Retired: a licence Microsoft stopped
