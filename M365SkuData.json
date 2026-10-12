@@ -1,5 +1,5 @@
 {
-  "_meta": "M365 SKU reference data for LOA (License Optimization Analyzer). Last updated: 2026-10-11.",
+  "_meta": "M365 SKU reference data for LOA (License Optimization Analyzer). Last updated: 2026-10-12.",
   "skuFriendlyNames": {
     "AAD_PREMIUM": "Microsoft Entra ID P1",
     "AAD_PREMIUM_P2": "Microsoft Entra ID P2",
@@ -1470,6 +1470,31 @@
   },
   "addOnBundles": ["DEFENDER_SUITE_FLW", "EMS", "EMSPREMIUM", "ENTRA_SUITE", "IDENTITY_THREAT_PROTECTION", "IDENTITY_THREAT_PROTECTION_FOR_EMS_E5", "INTUNE_SUITE", "M365_DEFENDER_SUITE_BUSINESS", "M365_PURVIEW_SUITE_BUSINESS", "M365_SECURITY_COMPLIANCE_FOR_FLW", "PURVIEW_SUITE_FLW", "SPE_F5_COMP", "SPE_F5_SEC", "SPE_F5_SECCOMP"],
   "deviceClassSkus": ["INTUNE_A_D", "MDATP_XPLAT"],
+  "tenantLevelSkus": [
+    "SHAREPOINTSTORAGE",
+    "SHAREPOINTSTORAGE_GOV",
+    "CDS_FILE_CAPACITY",
+    "CDS_DB_CAPACITY",
+    "CDS_LOG_CAPACITY",
+    "Power_Virtual_Agents",
+    "Power_Automate_per_process",
+    "Dynamics_365_Customer_Insights",
+    "Dynamics_365_Customer_Insights_Attach_New",
+    "DYN365_CUSTOMER_INSIGHTS_BASE",
+    "DYN365_CUSTOMER_INSIGHTS_ATTACH",
+    "WINDOWS_STORE",
+    "Windows_365_S_2vCPU_4GB_64GB",
+    "Windows_365_S_2vCPU_4GB_128GB",
+    "Windows_365_S_2vCPU_4GB_256GB",
+    "Windows_365_S_2vCPU_8GB_128GB",
+    "Windows_365_S_2vCPU_8GB_256GB",
+    "Windows_365_S_4vCPU_16GB_128GB",
+    "Windows_365_S_4vCPU_16GB_256GB",
+    "Windows_365_S_4vCPU_16GB_512GB",
+    "Windows_365_S_8vCPU_32GB_128GB",
+    "Windows_365_S_8vCPU_32GB_256GB",
+    "Windows_365_S_8vCPU_32GB_512GB"
+  ],
   "mailboxQuotaOverrideGB": {
     "M365_BUSINESS_BASIC": 100,
     "M365_BUSINESS_STANDARD": 100,

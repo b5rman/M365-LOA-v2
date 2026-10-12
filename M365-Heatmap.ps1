@@ -980,6 +980,17 @@ $poolTile = [PSCustomObject]@{
 [decimal]$roomsSavings = 0
 $roomsTotalRow = @($summaryRows | Where-Object { $_.'Tier' -eq 'Tenant' -and $_.'Category' -eq 'TENANT RIGHT-SIZING TOTAL' }) | Select-Object -First 1
 if ($roomsTotalRow) { $roomsSavings = Parse-Decimal ([string]$roomsTotalRow.'Annual Amount (EUR)') }
+# Spend counted, not assessed (owner decision 2026-10-12): the Dynamics 365 app licences on the user rows and the
+# tenant-level subscriptions are INSIDE Total Annual M365 Spend (SummaryEngine adds them to the Overview row this
+# dashboard's spend KPI reads) and in no saving. The two exec rows below only name them in the KPI's tooltip, so
+# "per-user assigned" does not quietly absorb money that no user row carries. Absent rows (an older CSV, or a tenant
+# with neither term) leave both at 0 and the tooltip as it was.
+[decimal]$spendDynamics = 0
+[decimal]$spendTenantLevel = 0
+$spendDynamicsRow = @($summaryRows | Where-Object { $_.'Tier' -eq 'Spend' -and $_.'Category' -like 'Unassessed app licences (Dynamics 365):*' }) | Select-Object -First 1
+if ($spendDynamicsRow) { $spendDynamics = Parse-Decimal ([string]$spendDynamicsRow.'Annual Amount (EUR)') }
+$spendTenantLevelRow = @($summaryRows | Where-Object { $_.'Tier' -eq 'Spend' -and $_.'Category' -eq 'TENANT-LEVEL SUBSCRIPTIONS TOTAL' }) | Select-Object -First 1
+if ($spendTenantLevelRow) { $spendTenantLevel = Parse-Decimal ([string]$spendTenantLevelRow.'Annual Amount (EUR)') }
 $roomsTiles = @()
 if ($roomsSavings -gt 0) {
     $roomsDescRow = @($summaryRows | Where-Object { $_.'Tier' -eq 'Tenant' -and $_.'Category' -like 'Teams Rooms: *' }) | Select-Object -First 1
@@ -1063,7 +1074,15 @@ if ($summaryRows) {
     if ($tenantRow) { $tenantDisplayName = ConvertTo-HtmlSafe ([string]$tenantRow.'Users') }
 }
 if ($kpiTotalSpend -eq 0) {
-    $kpiTotalSpend = ($rows | ForEach-Object { Parse-Decimal $_.'Annual License Cost (EUR)' } | Measure-Object -Sum).Sum
+    # No executive summary row to read (an output folder without one): the sum of the user rows. 'Annual License
+    # Cost (EUR)' is the ASSESSABLE cost, so the Dynamics 365 app licences the audit counts in spend but does not
+    # assess come from their own column, property-guarded because an older CSV has none. The tenant-level
+    # subscriptions (storage, capacity, one plan) sit in NO user row: this fallback cannot see them, so a KPI built
+    # from the rows alone reads short by that term. The executive summary row is the only source of it.
+    $kpiTotalSpend = [decimal](($rows | ForEach-Object { Parse-Decimal $_.'Annual License Cost (EUR)' } | Measure-Object -Sum).Sum)
+    $kpiTotalSpend += [decimal](($rows | ForEach-Object {
+        if ($_.PSObject.Properties['Unassessed Licence Cost (EUR)']) { Parse-Decimal $_.'Unassessed Licence Cost (EUR)' } else { [decimal]0 }
+    } | Measure-Object -Sum).Sum)
 }
 # Headline savings = per-user savings (each user counted once) + unassigned pool waste + the Teams Rooms Pro
 # to Basic amount (the two tenant-level terms no user row books).
@@ -1102,6 +1121,12 @@ $_kpiRoomsR   = [math]::Round($roomsSavings, 0)
 $_kpiPerUserR = [math]::Round($kpiSavingsPot, 0) - $_kpiPoolR - $_kpiRoomsR
 # Named in the tooltip only when the tenant has a Rooms amount, so every other tenant's tooltip reads as before.
 $_kpiRoomsTip = if ($roomsSavings -gt 0) { " + Teams Rooms Pro to Basic: &euro;$([string]::Format('{0:N0}', $_kpiRoomsR))" } else { '' }
+# The Total Annual Spend tile's tooltip: per-user assigned (the assessable cost), then the two counted-not-assessed terms
+# when the tenant has them, then the pool. A tenant with neither term reads exactly as before.
+$_kpiAssignedTip = [string]::Format('{0:N0}', $kpiTotalSpend - $unassignedWaste - $spendDynamics - $spendTenantLevel)
+$_kpiSpendTermsTip = ''
+if ($spendDynamics -gt 0)    { $_kpiSpendTermsTip += " + Dynamics 365 licences (counted, not assessed): &euro;$([string]::Format('{0:N0}', $spendDynamics))" }
+if ($spendTenantLevel -gt 0) { $_kpiSpendTermsTip += " + Tenant-level subscriptions: &euro;$([string]::Format('{0:N0}', $spendTenantLevel))" }
 
 # ── JSON helpers ──────────────────────────────────────────────────────────────
 function To-JsonString([object]$obj) {
@@ -1917,7 +1942,7 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
       <div class="value">$kpiWithRec</div>
       <div class="sub">$([math]::Round($kpiWithRec / [math]::Max($kpiTotalUsers,1) * 100, 0))% of users</div>
     </div>
-    <div class="kpi" title="Per-user assigned: &euro;$([string]::Format('{0:N0}', $kpiTotalSpend - $unassignedWaste)) + Unassigned pool: &euro;$([string]::Format('{0:N0}', $unassignedWaste))&#10;&#10;Combined annual license cost including unassigned seats, based on vendor CSP pricing (yearly commitment / 12 months, ex-VAT EUR).">
+    <div class="kpi" title="Per-user assigned: &euro;$_kpiAssignedTip$_kpiSpendTermsTip + Unassigned pool: &euro;$([string]::Format('{0:N0}', $unassignedWaste))&#10;&#10;Combined annual license cost including unassigned seats, based on vendor CSP pricing (yearly commitment / 12 months, ex-VAT EUR).">
       <div class="label">Total Annual Spend</div>
       <div class="value">&euro;$([string]::Format('{0:N0}', $kpiTotalSpendWithPool))/yr</div>
       <div class="sub">assigned + unassigned</div>

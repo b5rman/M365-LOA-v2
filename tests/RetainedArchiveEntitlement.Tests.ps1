@@ -139,7 +139,7 @@ Describe 'Get-RetainedArchiveEntitlement' {
     It 'a NAMED-only retained SKU leaves the entitlement unknown; a priced non-Exchange one is known-unrelated (a name is a label)' {
         $tenant = @{ SkuData = $script:raeRealSkuData; UserDisabledPlansMap = @{ 'guest@contoso.com' = @() } }
         # Non-vacuity, on the real catalogue: named, and neither priced, rowed nor profiled.
-        foreach ($named in @('DYN365_BUSCENTRAL_TEAM_MEMBER', 'Microsoft_365_E3')) {
+        foreach ($named in @('DYN365_BUSCENTRAL_PREMIUM', 'Microsoft_365_E3')) {
             $script:raeRealSkuData.FriendlyNames.ContainsKey($named) | Should -BeTrue
             $script:raeRealSkuData.MonthlyPrices.ContainsKey($named) | Should -BeFalse
             $script:raeRealSkuData.SuiteIncludes.ContainsKey($named) | Should -BeFalse

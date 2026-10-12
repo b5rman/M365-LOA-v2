@@ -545,10 +545,36 @@ function Build-UserContext {
     $ctx.IsPhoneResource = ($userSkuList -contains "PHONESYSTEM_VIRTUALUSER" -and @($userSkuList | Where-Object { -not (Test-SkuRecognisedFree -Sku $_ -SkuData $SkuData) -and $_ -ne "PHONESYSTEM_VIRTUALUSER" }).Count -eq 0)
     $ctx.HasCpcEnterprise = @($userSkuList | Where-Object { Test-CpcEnterpriseSku $_ }).Count -gt 0
 
+    # AnnualCost / MonthlyCost are the ASSESSABLE cost, and two kinds of held part number stay out of them.
+    #  - A TENANT-LEVEL subscription (Test-SkuIsTenantLevel) is a tenant cost: its price is per unit for the
+    #    whole tenant, and one holder's row that carried a 1,473.00 plan booked the whole subscription on that
+    #    account's removal card (the review of PR #356). It enters NO per-user figure; SummaryEngine counts
+    #    it once, in the tenant's spend.
+    #  - A Dynamics 365 APP licence (Test-SkuIsUnassessedApp) is real spend the audit cannot assess: it
+    #    collects no Dynamics usage, so a whole-account card that rests on Microsoft 365 activity alone would
+    #    book the licence of someone who works only in Dynamics. Its price goes to UnassessedAnnualCost
+    #    (CSV column 'Unassessed Licence Cost (EUR)'), which the tenant's spend counts and no card books.
+    # Every other part number is summed exactly as before. The subscription list (when the inventory
+    # carries one) lets a subscription the tenant owns as a whole (AppliesTo 'Company') count as
+    # tenant-level beside the catalogue's own list; without it the catalogue list alone decides.
+    $subscribedForCost = $null
+    if ($SkuInventoryData.ContainsKey('SubscribedSkus')) { $subscribedForCost = $SkuInventoryData['SubscribedSkus'] }
     [decimal]$userMonthlyCost = 0
-    foreach ($sku in $userSkuList) { $userMonthlyCost += Get-SkuMonthlyPrice $sku }
+    [decimal]$userUnassessedMonthly = 0
+    $unassessedSkus = [System.Collections.Generic.List[string]]::new()
+    foreach ($sku in $userSkuList) {
+        if (Test-SkuIsTenantLevel -Sku $sku -SubscribedSkus $subscribedForCost -SkuData $SkuData) { continue }
+        if (Test-SkuIsUnassessedApp -Sku $sku -SubscribedSkus $subscribedForCost -SkuData $SkuData) {
+            $userUnassessedMonthly += Get-SkuMonthlyPrice $sku
+            $unassessedSkus.Add($sku)
+            continue
+        }
+        $userMonthlyCost += Get-SkuMonthlyPrice $sku
+    }
     $ctx.AnnualCost  = [math]::Round($userMonthlyCost * 12, 2)
     $ctx.MonthlyCost = [math]::Round($userMonthlyCost, 2)
+    $ctx.UnassessedAnnualCost = [math]::Round($userUnassessedMonthly * 12, 2)
+    $ctx.UnassessedSkus = [string[]]@($unassessedSkus)
 
     # License friendly names
     if ($ctx.IsLicensed) {

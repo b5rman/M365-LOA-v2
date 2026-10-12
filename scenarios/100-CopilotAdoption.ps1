@@ -79,8 +79,11 @@
         $hasCopilotBusiness = @($ctx.SkuList | Where-Object { $_ -in $copilotBusinessSkus }).Count -gt 0
         $hasCopilotSecurity = @($ctx.SkuList | Where-Object { $_ -in $copilotSecuritySkus }).Count -gt 0
         $hasCopilotStudio   = @($ctx.SkuList | Where-Object { $_ -in $copilotStudioSkus }).Count -gt 0
+        # The 'COPILOT' residual is a pattern over EVERY held part number, so it carries Test-SkuIsAssessable (the class rule of
+        # 2026-10-12) on both sites below: a Dynamics 365 app part number that ever contains the word is no Microsoft 365 Copilot licence
+        # and its price is not in the row's cost. The catalogue holds none today; the term keeps it that way.
         $hasCopilotAny      = $hasCopilotProd -or $hasCopilotBusiness -or
-            @($ctx.SkuList | Where-Object { $_ -match 'COPILOT' -and $_ -notin $copilotStudioSkus -and $_ -notin $copilotSecuritySkus -and $_ -notin $dynamicsCopilotSkus -and $_ -notin $copilotBusinessSkus -and $_ -notin $copilotProductivitySkus }).Count -gt 0
+            @($ctx.SkuList | Where-Object { $_ -match 'COPILOT' -and (Test-SkuIsAssessable -Sku $_) -and $_ -notin $copilotStudioSkus -and $_ -notin $copilotSecuritySkus -and $_ -notin $dynamicsCopilotSkus -and $_ -notin $copilotBusinessSkus -and $_ -notin $copilotProductivitySkus }).Count -gt 0
 
         if (-not $hasCopilotProd -and -not $hasCopilotBusiness -and -not $hasCopilotAny -and -not $hasCopilotSecurity -and -not $hasCopilotStudio) { return $null }
 
@@ -113,7 +116,7 @@
                 # and this fallback set are independent gates, and fixing one alone would leave
                 # the other free to pick a Dynamics spelling as $copilotSku on any seat that
                 # reached this block for another reason.
-                $_cpCandidates = @($ctx.SkuList | Where-Object { $_ -match 'COPILOT' -and $_ -notin $copilotStudioSkus -and $_ -notin $copilotSecuritySkus -and $_ -notin $dynamicsCopilotSkus })
+                $_cpCandidates = @($ctx.SkuList | Where-Object { $_ -match 'COPILOT' -and (Test-SkuIsAssessable -Sku $_) -and $_ -notin $copilotStudioSkus -and $_ -notin $copilotSecuritySkus -and $_ -notin $dynamicsCopilotSkus })
             }
             $copilotSku = @($_cpCandidates |
                 Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 } |

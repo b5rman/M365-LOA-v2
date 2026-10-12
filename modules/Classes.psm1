@@ -56,8 +56,16 @@ class UserContext {
     [string]$LicenseFriendly                  # Friendly name version
     [string[]]$SkuList                        # Parsed array of SKU part numbers
     [System.Collections.Generic.HashSet[string]]$EffectiveSkuSet  # Service-plan-level entitlements
+    # MonthlyCost / AnnualCost are the ASSESSABLE cost: the price of every held part number except a
+    # tenant-level subscription (Test-SkuIsTenantLevel: a tenant cost, never a per-user one) and a Dynamics
+    # 365 app licence (Test-SkuIsUnassessedApp). Every whole-account card books AnnualCost, and the audit
+    # collects no Dynamics usage, so a card that rests on Microsoft 365 activity alone must not book it.
     [decimal]$MonthlyCost
     [decimal]$AnnualCost
+    # The Dynamics 365 app licences the audit COUNTS in spend and never ASSESSES: their yearly price
+    # (CSV column 'Unassessed Licence Cost (EUR)') and the part numbers, in held order.
+    [decimal]$UnassessedAnnualCost
+    [string[]]$UnassessedSkus
     [string]$LicenseAssignmentPath            # Direct/Group/Both
     [bool]$HasOverlap                         # Direct+Group overlap detected
     [string]$OverlappingSkus                  # Friendly names of overlapping SKUs

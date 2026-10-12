@@ -316,6 +316,39 @@ if (tenantRs) {
   ));
 }
 
+// Spend the audit counts but does not assess, parsed from the .txt's SPEND COUNTED, NOT ASSESSED block into
+// d.spendNotAssessed: the tenant-level subscriptions (bought for the tenant, never a per-user cost) and the Dynamics
+// 365 user licences (the audit collects no Dynamics usage, so no assessment books them). Both are inside Total
+// Annual Spend above and in no saving. Null when the block is absent; an empty object would be truthy, so the
+// parsed items or the Dynamics amount are the gate.
+const spendNa = d.spendNotAssessed || null;
+const spendItems = spendNa ? asArray(spendNa.items) : [];
+const spendDynamics = (spendNa && spendNa.dynamics && spendNa.dynamics.amount) ? spendNa.dynamics : null;
+if (spendItems.length > 0 || spendDynamics) {
+  coverChildren.push(heading('Spend Counted, Not Assessed', HeadingLevel.HEADING_2));
+  coverChildren.push(para('These amounts are inside the Total Annual Spend above. They are not savings, and no finding in this report books them.'));
+  if (spendItems.length > 0) {
+    coverChildren.push(dataTable(
+      ['Tenant-level subscription', 'Units', 'EUR/yr'],
+      spendItems.map(i => [i.name, i.units, i.amount]),
+      [4500, 2500, 2360]
+    ));
+    if (spendNa.total) {
+      coverChildren.push(para([
+        txt('Tenant-level subscriptions total: ', { bold: true }),
+        txt(spendNa.total, { bold: true, color: PURPLE })
+      ], { after: 200 }));
+    }
+  }
+  if (spendDynamics) {
+    coverChildren.push(para([
+      txt(`Dynamics 365 user licenses: ${spendDynamics.accounts} account(s), `),
+      txt(`${spendDynamics.amount}/yr`, { bold: true, color: PURPLE }),
+      txt('. The assessment collects no Dynamics usage, so these licences are counted in spend and are not assessed.')
+    ], { after: 200 }));
+  }
+}
+
 coverChildren.push(pageBreak());
 
 // ── ACCOUNT & ROLE OVERVIEW ─────────────────────────────────────────────────

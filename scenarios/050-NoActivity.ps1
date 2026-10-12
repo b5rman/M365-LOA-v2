@@ -152,6 +152,12 @@
         # against a licence 150 still assesses, or a seat handed to a scenario that refuses
         # it). Exactly one copy of the literal lives in this file and a source-scan drift guard
         # pins it equal to 150's.
+        #
+        # The pattern also matches the Windows 365 shared-pool part numbers (Windows_365_S_*), which the catalogue lists as tenant-level (a
+        # pool bought for the tenant, never a per-user cost: Build-UserContext keeps them out of MonthlyCost). They STAY in this list: the
+        # hand-off and the Frontline blockers (BF-163, Test-CpcRequiresSuitePrereq) are about what the seat depends on, and a pool member's
+        # Cloud PC depends on the suite's prerequisites like any other. What they must not do is be PRICED or NAMED as part of a figure:
+        # the right-size block below reads $cpcPriced050, the same list through Test-SkuIsAssessable (the class rule of 2026-10-12).
         $userCpcSkus050 = @($ctx.SkuList | ForEach-Object { $_ -replace '[\u200B\uFEFF]', '' } | Where-Object { $_ -match '^(CPC_|Windows_365_)' })
         $hasCpcSku050 = ($userCpcSkus050.Count -gt 0)
 
@@ -627,7 +633,8 @@
             # passive-sync hand-off reads the same list -- see the comment there for why the
             # pattern literal must stay a single copy kept equal to 150's.
             $cpcMonthly050 = [decimal]0
-            foreach ($cpcSku050 in $userCpcSkus050) { $cpcMonthly050 += Get-SkuMonthlyPrice $cpcSku050 }
+            $cpcPriced050 = @($userCpcSkus050 | Where-Object { Test-SkuIsAssessable -Sku $_ })
+            foreach ($cpcSku050 in $cpcPriced050) { $cpcMonthly050 += Get-SkuMonthlyPrice $cpcSku050 }
             # Disclosure built from the amount ACTUALLY subtracted, never from the presence of a
             # Cloud PC SKU (256's rule): an unpriced Cloud PC row moves no money, and narrating a
             # "EUR 0.00/mo excluded" would be false precision. Rendered only beside the branches
@@ -636,8 +643,8 @@
             # fixed once in its callout notes.
             $cpcRetainedNote050 = ""
             if ($cpcMonthly050 -gt 0) {
-                $cpcNames050 = ($userCpcSkus050 | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
-                $cpcCostWord050 = if ($userCpcSkus050.Count -gt 1) { 'their combined cost' } else { 'its cost' }
+                $cpcNames050 = ($cpcPriced050 | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
+                $cpcCostWord050 = if ($cpcPriced050.Count -gt 1) { 'their combined cost' } else { 'its cost' }
                 $cpcRetainedNote050 = " Note: the account also holds $cpcNames050, which this right-size keeps in place -- $cpcCostWord050 ($([char]0x20AC)$($cpcMonthly050.ToString('N2'))/mo) is excluded from the savings figure."
             }
 
@@ -704,10 +711,15 @@
             # Deliberately carves out an add-on the TARGET may itself subsume (a standalone the
             # target bundles), which under-claims rather than over-claims. That is the repo's
             # standing direction, and the redundant-hold question belongs to 070-DuplicateDetection.
+            # A tenant-level or unassessed (Dynamics 365 app) licence is priced but is NOT in $ctx.MonthlyCost (Build-UserContext keeps
+            # both out), so it is no add-on to carve out of it: subtracting its price from a cost it was never in took the right-size
+            # away from a suite beside a Dynamics licence (371.64 -> 0) and 135 then booked the whole licence. Test-SkuIsAssessable,
+            # the class rule of 2026-10-12, filters the list the amount, the names and the plural all read.
             $addonMonthly050 = [decimal]0
             $addonSkus050 = @($ctx.SkuList | Where-Object {
                 $_ -ne $noActBaseSku -and
-                ($_ -replace '[\u200B\uFEFF]', '') -notmatch '^(CPC_|Windows_365_)'
+                ($_ -replace '[\u200B\uFEFF]', '') -notmatch '^(CPC_|Windows_365_)' -and
+                (Test-SkuIsAssessable -Sku $_)
             })
             foreach ($addonSku050 in $addonSkus050) { $addonMonthly050 += Get-SkuMonthlyPrice $addonSku050 }
             # Disclosure follows the amount ACTUALLY subtracted, never the presence of an add-on

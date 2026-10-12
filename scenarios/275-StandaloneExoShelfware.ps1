@@ -121,12 +121,17 @@
         # any Tier-1 rec SUPERSEDES co-fired Tier-2 deltas -- which would silently drop other
         # scenarios' savings on the co-held SKUs. Tier 1 (override numerically neutral) only
         # when this is the user's sole paid SKU.
-        $otherPaidSkus = @($ctx.SkuList | Where-Object { $_ -ne $userExo -and (Get-SkuMonthlyPrice $_) -gt 0 })
+        #
+        # "Paid" here means paid in the figure the row carries: a tenant-level or Dynamics 365 app licence is priced but is NOT in
+        # AnnualCost (Build-UserContext counts it aside), so it is neither a second paid SKU for the Tier-1 test nor a licence this
+        # sentence may list as one (Test-SkuIsAssessable, the class rule of 2026-10-12). It is said once, in its own words, after it.
+        $otherPaidSkus = @($ctx.SkuList | Where-Object { $_ -ne $userExo -and (Test-SkuIsAssessable -Sku $_) -and (Get-SkuMonthlyPrice $_) -gt 0 })
         $otherSkuNote = ""
         if ($otherPaidSkus.Count -gt 0) {
             $tier = 2
             $otherSkuNote = " This assessment covers only the standalone Exchange license -- the account's other paid licenses ($($otherPaidSkus -join ', ')) are not included in this figure."
         }
+        $otherSkuNote += Get-UnassessedLicenceClause -Ctx $ctx
 
         # Bonus 1: price guard (106/026 idiom) -- never assert a Tier-1 rec with an invented
         # savings figure for a SKU that has no price on file.

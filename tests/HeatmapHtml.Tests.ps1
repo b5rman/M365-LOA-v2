@@ -1547,6 +1547,92 @@ Describe 'M365-Heatmap.ps1 -- License Inventory (Licenses & Subscriptions tab)' 
     }
 }
 
+Describe 'M365-Heatmap.ps1 -- spend counted, not assessed (owner decision 2026-10-12)' {
+    # Total Annual M365 Spend (the executive summary's Overview row, which the KPI reads) now carries two terms no user row's
+    # 'Annual License Cost (EUR)' holds: the Dynamics 365 app licences (column 'Unassessed Licence Cost (EUR)') and the tenant-level
+    # subscriptions. Neither is a saving, so the savings KPI does not move; the spend KPI's tooltip names the two terms so that
+    # "per-user assigned" does not quietly absorb them.
+    BeforeAll {
+        function script:Get-SpendKpi {
+            param([string]$Html, [string]$Label)
+            $m = [regex]::Match($Html, '(?s)<div class="kpi[^"]*" title="([^"]*)">\s*<div class="label">' + [regex]::Escape($Label) + '</div>\s*<div class="value">([^<]*)</div>')
+            if (-not $m.Success) { throw "no KPI tile labelled '$Label'" }
+            [pscustomobject]@{ Title = $m.Groups[1].Value; Value = $m.Groups[2].Value }
+        }
+        function script:Format-N0 { param([decimal]$Value) [string]::Format('{0:N0}', $Value) }
+        $script:hsRows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500' -Cost '500' -Licenses 'Microsoft 365 E3')
+            (New-HeatmapUserRow -Upn 'b@c.com' -Name 'Bob' -Category 'No Findings' -AllTags '' -Cost '1372.08' -Licenses 'Microsoft 365 E3; Dynamics 365 for Sales Enterprise Edition')
+        )
+        $script:hsOverview = [PSCustomObject]@{ Tier = 'Overview'; Category = 'Total Annual M365 Spend'; Users = '2'; 'Annual Amount (EUR)' = '24064.88'; 'Pct of Spend' = '100.0%' }
+        $script:hsPool = [PSCustomObject]@{ Tier = 'Pool'; Category = 'Microsoft 365 E3 (20/100 unassigned)'; Users = '20'; 'Annual Amount (EUR)' = '9520.80'; 'Pct of Spend' = '39.6%' }
+        $script:hsSpend = @(
+            [PSCustomObject]@{ Tier = 'Spend'; Category = 'Tenant-level subscription: Dataverse Database Capacity'; Users = '20'; 'Annual Amount (EUR)' = '8328.00'; 'Pct of Spend' = '34.6%' }
+            [PSCustomObject]@{ Tier = 'Spend'; Category = 'Tenant-level subscription: Office 365 Extra File Storage'; Users = '1000'; 'Annual Amount (EUR)' = '2160.00'; 'Pct of Spend' = '9.0%' }
+            [PSCustomObject]@{ Tier = 'Spend'; Category = 'TENANT-LEVEL SUBSCRIPTIONS TOTAL'; Users = ''; 'Annual Amount (EUR)' = '10488.00'; 'Pct of Spend' = '43.6%' }
+            [PSCustomObject]@{ Tier = 'Spend'; Category = 'Unassessed app licences (Dynamics 365): 2 account(s)'; Users = '2'; 'Annual Amount (EUR)' = '2184.00'; 'Pct of Spend' = '9.1%' }
+        )
+    }
+
+    It 'the Total Annual Spend KPI shows the Overview row''s figure, and its tooltip names the Dynamics licences and the tenant-level subscriptions beside the pool' {
+        $html = Invoke-Heatmap -Rows $script:hsRows -Folder (Join-Path $TestDrive 'spend-kpi') -SummaryRows (@($script:hsOverview, $script:hsPool) + $script:hsSpend)
+        $kpi = Get-SpendKpi -Html $html -Label 'Total Annual Spend'
+        $kpi.Value | Should -Be "&euro;$(Format-N0 24064.88)/yr"
+        $assigned = Format-N0 (24064.88 - 9520.80 - 2184.00 - 10488.00)
+        $kpi.Title | Should -BeLike "Per-user assigned: &euro;$assigned + Dynamics 365 licences (counted, not assessed): &euro;$(Format-N0 2184) + Tenant-level subscriptions: &euro;$(Format-N0 10488) + Unassigned pool: &euro;$(Format-N0 9520.80)*"
+    }
+
+    It 'CONTROL: without the Spend rows the tooltip is the two-term sentence it always was' {
+        $html = Invoke-Heatmap -Rows $script:hsRows -Folder (Join-Path $TestDrive 'spend-kpi-none') -SummaryRows @($script:hsOverview, $script:hsPool)
+        $kpi = Get-SpendKpi -Html $html -Label 'Total Annual Spend'
+        $kpi.Title | Should -BeLike "Per-user assigned: &euro;$(Format-N0 (24064.88 - 9520.80)) + Unassigned pool: &euro;$(Format-N0 9520.80)&#10;*"
+        $kpi.Title | Should -Not -BeLike '*Dynamics 365 licences*'
+        $kpi.Title | Should -Not -BeLike '*Tenant-level subscriptions*'
+    }
+
+    It 'only the terms that exist are named: the Dynamics licences alone, then the tenant-level subscriptions alone' {
+        $dynOnly = Invoke-Heatmap -Rows $script:hsRows -Folder (Join-Path $TestDrive 'spend-kpi-dyn') -SummaryRows @($script:hsOverview, $script:hsPool, $script:hsSpend[3])
+        (Get-SpendKpi -Html $dynOnly -Label 'Total Annual Spend').Title | Should -BeLike '*Dynamics 365 licences (counted, not assessed): &euro;*'
+        (Get-SpendKpi -Html $dynOnly -Label 'Total Annual Spend').Title | Should -Not -BeLike '*Tenant-level subscriptions*'
+        $tlOnly = Invoke-Heatmap -Rows $script:hsRows -Folder (Join-Path $TestDrive 'spend-kpi-tl') -SummaryRows @($script:hsOverview, $script:hsPool, $script:hsSpend[2])
+        (Get-SpendKpi -Html $tlOnly -Label 'Total Annual Spend').Title | Should -BeLike '*Tenant-level subscriptions: &euro;*'
+        (Get-SpendKpi -Html $tlOnly -Label 'Total Annual Spend').Title | Should -Not -BeLike '*Dynamics 365 licences*'
+    }
+
+    It 'the savings KPI does not move with the Spend rows: nothing counted-but-not-assessed is a saving' {
+        $with = Invoke-Heatmap -Rows $script:hsRows -Folder (Join-Path $TestDrive 'spend-sav-with') -SummaryRows (@($script:hsOverview, $script:hsPool) + $script:hsSpend)
+        $without = Invoke-Heatmap -Rows $script:hsRows -Folder (Join-Path $TestDrive 'spend-sav-without') -SummaryRows @($script:hsOverview, $script:hsPool)
+        (Get-SpendKpi -Html $with -Label 'Potential Annual Savings').Value | Should -Be (Get-SpendKpi -Html $without -Label 'Potential Annual Savings').Value
+        (Get-SpendKpi -Html $with -Label 'Potential Annual Savings').Value | Should -Be "&euro;$(Format-N0 (500 + 9520.80))/yr" -Because 'non-vacuity: user savings 500 + the pool'
+    }
+
+    It 'without an executive summary the spend KPI is the sum of the user rows PLUS the Dynamics column (property-guarded); an older CSV without the column reads its cost alone' {
+        $withColumn = @(
+            ($script:hsRows[0] | Select-Object *, @{ Name = 'Unassessed Licence Cost (EUR)'; Expression = { '0' } })
+            ($script:hsRows[1] | Select-Object *, @{ Name = 'Unassessed Licence Cost (EUR)'; Expression = { '1092.00' } })
+        )
+        $html = Invoke-Heatmap -Rows $withColumn -Folder (Join-Path $TestDrive 'spend-fallback')
+        (Get-SpendKpi -Html $html -Label 'Total Annual Spend').Value | Should -Be "&euro;$(Format-N0 (500 + 1372.08 + 1092.00))/yr"
+        # CONTROL: the same rows from an older CSV (no column) read the assessable cost alone.
+        $old = Invoke-Heatmap -Rows $script:hsRows -Folder (Join-Path $TestDrive 'spend-fallback-old')
+        (Get-SpendKpi -Html $old -Label 'Total Annual Spend').Value | Should -Be "&euro;$(Format-N0 (500 + 1372.08))/yr"
+    }
+
+    It 'the licence inventory carries a tenant-level subscription''s cost and a priced Dynamics licence''s price, which the render''s own rules (price > 0, annual > 0) read' {
+        $tenant = New-SkuInventoryRow -Sku 'SHAREPOINTSTORAGE' -Name 'Office 365 Extra File Storage' -Total 1000 -Consumed 0 -Price '0,18' -Annual '2160,00'
+        $tenant.AppliesTo = 'Company'
+        $dyn = New-SkuInventoryRow -Sku 'DYN365_ENTERPRISE_SALES' -Name 'Dynamics 365 for Sales Enterprise Edition' -Total 5 -Consumed 2 -Price '91,00' -Annual '2184,00'
+        $html = Invoke-Heatmap -Rows $script:hsRows -Folder (Join-Path $TestDrive 'spend-inv') -SkuInvRows @($tenant, $dyn)
+        $html | Should -BeLike '*"sku":"SHAREPOINTSTORAGE"*'
+        $html | Should -BeLike '*"annual":2160*'
+        $html | Should -BeLike '*"sku":"DYN365_ENTERPRISE_SALES"*'
+        $html | Should -BeLike '*"price":91*'
+        $fnBody = [regex]::Match($html, 'function renderSkuInventory\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -BeLike '*const paid = SKU_INVENTORY.filter(s => s.price > 0 && !s.trial)*' -Because 'a priced Dynamics licence is in the paid bucket by the existing rule, so it leaves Free & unpriced'
+        $fnBody | Should -BeLike "*(s.annual > 0 ? fmtEur(s.annual) : '-')*" -Because 'and a tenant-level subscription shows its cost, not a dash'
+    }
+}
+
 Describe 'M365-Heatmap.ps1 -- Copilot period labels follow the real -ReportPeriod (not hardcoded 90d/D90)' {
     It 'Renders "90d"/"D90" for the default D90 period across all three window-labeled sites' {
         $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')

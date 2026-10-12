@@ -717,30 +717,35 @@ function Get-LoaPricingCoverage {
         for a paid product that has no figure yet (MCOPSTNC; the Entra Suite Step-Up was one,
         BF-034, until it was priced on 2026-10-11), and this warning names them; a Dynamics 365
         one goes to the not-assessed line instead (below). None of these is a gap:
-          - a SKU priced above zero (the value test of the inline check this replaced);
+          - a SKU priced above zero (the value test of the inline check this replaced). A priced
+            Dynamics 365 app licence is not a gap either, and is reported on its own line
+            (CountedNotAssessed, below);
           - a licence on the verified-free list below that carries its 0.00 row. Each was
             confirmed free on 2026-10-01. The row is what puts a SKU in FreeSkuSet, so the
             same licence WITHOUT its row stays a gap: the scenarios would read it as paid;
-          - a tenant-level SKU (AppliesTo 'Company'). It never enters a per-user cost or the
-            unassigned-seat waste (SummaryEngine skips Company SKUs), so no price for it
-            changes a figure;
+          - a tenant-level SKU (AppliesTo 'Company') that is priced. A tenant-level SKU WITHOUT a
+            price is the one thing the audit cannot count in the tenant's spend, so it is its own
+            line (TenantLevelUnpriced, below) and is added to the data-collection warnings like a
+            gap. It never enters a per-user cost or the unassigned-seat waste, so a price for it
+            changes no per-user figure;
           - the hard-coded free and trial SKUs (the known-free pattern and the trial-name test)
             and a SKU with no units at all -- unchanged from the inline check. The pattern is a
             byte-identical copy of the renewal-alert list in SummaryEngine (that copy decides a
             different output), so the two are extended together, in the same edit, and a test
             compares their text.
-        A paid Dynamics 365 app (a DYN365_, D365_, Dynamics_365_ or CRM part number) without a
-        price is NOT ASSESSED rather than a gap. The audit collects no Dynamics usage, so
-        pricing one would let a whole-account card that rests on Microsoft 365 activity alone
-        book the Dynamics licence of someone who works only in Dynamics (050-NoActivity books
-        the AnnualCost). The test reads the part number only: a Dynamics product sold under
-        another spelling (Dynamics 365 Guides is GUIDES_USER) stays on the warning, the side
-        that names it. A Dynamics 0.00 row takes the same route. The one shipped row left
-        (Dynamics_365_Customer_Insights) is unverified, and its row puts it in FreeSkuSet -- the
-        scenarios treat it as free, while a Dynamics app with no row reads as paid (the
-        DYN365_BUSINESS_MARKETING row was dropped on 2026-10-11, so its holders now read as paid
-        at an unknown price and take the not-assessed line). That is an open question about the
-        row, not this warning.
+        A Dynamics 365 app licence (Test-SkuIsUnassessedApp: a DYN365_, D365_, Dynamics_365_ or
+        CRM part number that is not tenant-level) is NOT ASSESSED rather than a gap. The audit
+        collects no Dynamics usage, so a whole-account card that rests on Microsoft 365 activity
+        alone must not book the Dynamics licence of someone who works only in Dynamics
+        (050-NoActivity books the AnnualCost); Build-UserContext keeps the price out of
+        AnnualCost for that reason. It is still real spend, so it is COUNTED when it has a price:
+          - priced above zero -> CountedNotAssessed ("priced for spend, not assessed"): the
+            price is in Total Annual M365 Spend and in the unassigned-seat pool, and no card
+            books it;
+          - no price -> NotAssessed: it adds nothing to spend or savings until the owner gives
+            it a price. A Dynamics 0.00 row takes the same route.
+        The test reads the part number only: a Dynamics product sold under another spelling
+        (Dynamics 365 Guides is GUIDES_USER) stays on the warning, the side that names it.
         An unread price list (null or empty) prices nothing and supports no "not assessed"
         claim, so every paid SKU stays a gap, a Dynamics app included: unknown must never read
         as covered.
@@ -750,7 +755,8 @@ function Get-LoaPricingCoverage {
     .PARAMETER MonthlyPrices
         SkuData.MonthlyPrices -- the price list, keyed by part number.
     .OUTPUTS
-        Hashtable with Gaps and NotAssessed, each a List[string] of '<SKU> (<N> assigned)'.
+        Hashtable with Gaps, NotAssessed and CountedNotAssessed, each a List[string] of '<SKU> (<N> assigned)',
+        and TenantLevelUnpriced, a List[string] of '<SKU> (<N> unit(s))'.
     #>
     param(
         [AllowNull()] [object[]]$SubscribedSkus,
@@ -761,15 +767,18 @@ function Get-LoaPricingCoverage {
     # a sovereign-cloud variant with no row of its own (VIRTUAL_AGENT_USL_GCC) is not read as free here and stays on the
     # warning. Each also carries a 0.00 row in M365SkuPricing.csv, which is what puts it in FreeSkuSet. The renewal-alert
     # list in SummaryEngine holds a byte-identical copy; tests/NamesAndPrices.Tests.ps1 reads both off disk and compares them.
-    $knownFreeRx = [regex]'(?i)^(FLOW_FREE|POWER_BI_STANDARD|POWER_BI_PRO_TRIAL|TEAMS_FREE|TEAMS_EXPLORATORY|POWERAPPS_VIRAL|FLOW_P2_VIRAL|WINDOWS_STORE|MICROSOFT_REMOTE_ASSIST|RIGHTSMANAGEMENT_ADHOC|STREAM|CCIBOTS_PRIVPREV_VIRAL|CLIPCHAMP|POWER_AUTOMATE_ATTEND_RPA_PLAN|SPZA_IW|MICROSOFT_BUSINESS_CENTER|PHONESYSTEM_VIRTUALUSER|CDS_FILE_CAPACITY|CDS_DB_CAPACITY|RMSBASIC|POWERAPPS_DEV|Microsoft_Teams_Rooms_Basic|MICROSOFT_LOOP_FREE|FORMS_PRO|CUSTOMER_VOICE_ADDON|COPILOT_.*_VIRAL|SMB_APPS$|Microsoft_365_E3_Extra_Features$|M365_E5_SUITE_COMPONENTS$|Microsoft365_Lighthouse$|VIRTUAL_AGENT_USL$|MICROSOFT_SUSTAINABILITY_MANAGER_PREMIUM_USL_ADDON$|Microsoft_Cloud_for_Sustainability_USL$)'
+    # 2026-10-12: the two Dataverse capacities (file and database) left both copies of this pattern -- they are paid
+    # capacity, priced 1.73 and 34.70 a GB a month, not free.
+    $knownFreeRx = [regex]'(?i)^(FLOW_FREE|POWER_BI_STANDARD|POWER_BI_PRO_TRIAL|TEAMS_FREE|TEAMS_EXPLORATORY|POWERAPPS_VIRAL|FLOW_P2_VIRAL|WINDOWS_STORE|MICROSOFT_REMOTE_ASSIST|RIGHTSMANAGEMENT_ADHOC|STREAM|CCIBOTS_PRIVPREV_VIRAL|CLIPCHAMP|POWER_AUTOMATE_ATTEND_RPA_PLAN|SPZA_IW|MICROSOFT_BUSINESS_CENTER|PHONESYSTEM_VIRTUALUSER|RMSBASIC|POWERAPPS_DEV|Microsoft_Teams_Rooms_Basic|MICROSOFT_LOOP_FREE|FORMS_PRO|CUSTOMER_VOICE_ADDON|COPILOT_.*_VIRAL|SMB_APPS$|Microsoft_365_E3_Extra_Features$|M365_E5_SUITE_COMPONENTS$|Microsoft365_Lighthouse$|VIRTUAL_AGENT_USL$|MICROSOFT_SUSTAINABILITY_MANAGER_PREMIUM_USL_ADDON$|Microsoft_Cloud_for_Sustainability_USL$)'
     # Verified free on 2026-10-01: the Dynamics 365 Marketing user licence (Customer Insights -
     # Journeys is licensed by capacity), Business Central for IWs and Power Apps and Logic Flows
     # (both free sign-ups). Exact part numbers; each needs its 0.00 row in M365SkuPricing.csv.
     $verifiedFree = @('D365_MARKETING_USER', 'PROJECT_MADEIRA_PREVIEW_IW_SKU', 'POWERAPPS_INDIVIDUAL_USER')
-    $dynamicsRx   = [regex]'(?i)^(DYN365_|D365_|Dynamics_365_|CRM)'
     $pricesRead   = ($null -ne $MonthlyPrices -and $MonthlyPrices.Count -gt 0)
     $gaps         = [System.Collections.Generic.List[string]]::new()
     $notAssessed  = [System.Collections.Generic.List[string]]::new()
+    $countedNotAssessed  = [System.Collections.Generic.List[string]]::new()
+    $tenantLevelUnpriced = [System.Collections.Generic.List[string]]::new()
     foreach ($sku in @($SubscribedSkus)) {
         if ($null -eq $sku) { continue }
         $skuRaw   = "$($sku.SkuPartNumber)"
@@ -793,22 +802,36 @@ function Get-LoaPricingCoverage {
                 break
             }
         }
-        if ($price -gt 0) { continue }
+        if ($price -gt 0) {
+            # A priced Dynamics 365 app licence is counted in the spend and booked by no card: its own line.
+            if (Test-SkuIsUnassessedApp -Sku $skuClean -SubscribedSkus @($sku)) {
+                [void]$countedNotAssessed.Add("$skuClean ($($sku.ConsumedUnits) assigned)")
+            }
+            continue
+        }
         if ($hasRow -and $skuClean -in $verifiedFree) { continue }
-        if ("$($sku.AppliesTo)" -eq 'Company') { continue }
         $skuTags = @($sku.ServicePlans | ForEach-Object { $_.AppliesTo } | Select-Object -Unique)
         $looksLikeTrial = ($skuClean -match 'TRIAL|_FREE$|_VIRAL$|DEVELOPER|FREEFLOW') -or ($skuTags -contains 'Trial')
         if ($looksLikeTrial) { continue }
+        # A tenant-level subscription without a price is silent no longer: the tenant's spend cannot count it, so
+        # the warning names it (it used to be skipped here because no per-user figure could carry a price for it).
+        if ("$($sku.AppliesTo)" -eq 'Company') {
+            [void]$tenantLevelUnpriced.Add("$skuClean ($($sku.PrepaidUnits.Enabled + $sku.PrepaidUnits.Warning) unit(s))")
+            continue
+        }
         $entry = "$skuClean ($($sku.ConsumedUnits) assigned)"
-        if ($pricesRead -and $dynamicsRx.IsMatch($skuClean)) { [void]$notAssessed.Add($entry) } else { [void]$gaps.Add($entry) }
+        if ($pricesRead -and (Test-SkuIsUnassessedApp -Sku $skuClean -SubscribedSkus @($sku))) { [void]$notAssessed.Add($entry) } else { [void]$gaps.Add($entry) }
     }
-    return @{ Gaps = $gaps; NotAssessed = $notAssessed }
+    return @{ Gaps = $gaps; NotAssessed = $notAssessed; CountedNotAssessed = $countedNotAssessed; TenantLevelUnpriced = $tenantLevelUnpriced }
 }
 
 # Prints and logs what Get-LoaPricingCoverage decided (2026-10-01). A pricing gap stays a
 # counted data-collection warning: SkippedWarnings feeds the narrative summary's DATA
 # COLLECTION WARNINGS. A Dynamics 365 app the audit does not assess is an INFO line -- nothing
 # failed and no price is missing by mistake; Dynamics is outside the assessment by design.
+# A tenant-level subscription with no price is a warning like a gap (2026-10-12): the tenant's
+# spend cannot count it, so the total reads short by an amount nobody knows. A priced Dynamics
+# app is an INFO line of its own: it is counted in the spend and booked by no card.
 function Write-LoaPricingCoverageReport {
     param(
         [Parameter(Mandatory)] [hashtable]$Coverage,
@@ -821,11 +844,24 @@ function Write-LoaPricingCoverageReport {
         Write-Log "Pricing coverage gaps: $($gaps -join '; ')" -Level WARN
         if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("$($gaps.Count) paid SKU(s) without a price in M365SkuPricing.csv") }
     }
+    $tenantUnpriced = @($Coverage['TenantLevelUnpriced'] | Where-Object { $_ })
+    if ($tenantUnpriced.Count -gt 0) {
+        Write-Host "  Tenant-level subscription(s) without a price (not counted in spend): $($tenantUnpriced.Count)" -ForegroundColor Yellow
+        foreach ($tu in $tenantUnpriced) { Write-Host "    $tu" -ForegroundColor Yellow }
+        Write-Log "Tenant-level subscriptions without a price (not counted in spend): $($tenantUnpriced -join '; ')" -Level WARN
+        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("$($tenantUnpriced.Count) tenant-level subscription(s) without a price in M365SkuPricing.csv (not counted in spend)") }
+    }
     $notAssessed = @($Coverage.NotAssessed | Where-Object { $_ })
     if ($notAssessed.Count -gt 0) {
-        Write-Host "  Not assessed: $($notAssessed.Count) Dynamics 365 SKU(s) -- no Dynamics usage is collected, so they carry no price and add nothing to spend or savings" -ForegroundColor DarkGray
+        Write-Host "  Not assessed: $($notAssessed.Count) Dynamics 365 SKU(s) -- no Dynamics usage is collected and no price is on file, so they add nothing to spend or savings" -ForegroundColor DarkGray
         foreach ($na in $notAssessed) { Write-Host "    $na" -ForegroundColor DarkGray }
-        Write-Log "Not assessed (Dynamics 365 -- no Dynamics usage is collected, so no price and nothing added to spend or savings): $($notAssessed -join '; ')"
+        Write-Log "Not assessed (Dynamics 365 -- no Dynamics usage is collected and no price is on file, so nothing is added to spend or savings): $($notAssessed -join '; ')"
+    }
+    $countedNotAssessed = @($Coverage['CountedNotAssessed'] | Where-Object { $_ })
+    if ($countedNotAssessed.Count -gt 0) {
+        Write-Host "  Priced for spend, not assessed: $($countedNotAssessed.Count) Dynamics 365 SKU(s) -- counted in total spend; no Dynamics usage is collected, so no assessment books them" -ForegroundColor DarkGray
+        foreach ($cna in $countedNotAssessed) { Write-Host "    $cna" -ForegroundColor DarkGray }
+        Write-Log "Priced for spend, not assessed (Dynamics 365 -- counted in total spend; no Dynamics usage is collected, so no assessment books them): $($countedNotAssessed -join '; ')"
     }
 }
 

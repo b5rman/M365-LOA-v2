@@ -105,7 +105,10 @@
                 # reflect what actually consolidates.
                 $suiteIncludes      = if ($tenant.SkuData) { $tenant.SkuData.SuiteIncludes } else { @{} }
                 $skuCoverageAliases = if ($tenant.SkuData) { $tenant.SkuData.SkuCoverageAliases } else { @{} }
-                $userAddOnSkus      = @($ctx.SkuList | Where-Object { $_ -ne $userFSku })
+                # Only licences the row's cost holds: $addOnCost and every sum below are read against $ctx.MonthlyCost, which leaves a
+                # tenant-level subscription and a Dynamics 365 app licence out (Test-SkuIsAssessable, the class rule of 2026-10-12).
+                # Priced here they were subtracted from a cost they were never in, and named as add-ons whose cost the card quotes.
+                $userAddOnSkus      = @($ctx.SkuList | Where-Object { $_ -ne $userFSku -and (Test-SkuIsAssessable -Sku $_) })
 
                 # Components genuinely included in each candidate target suite (data-driven
                 # via SuiteIncludes/SkuCoverageAliases, the pattern used by

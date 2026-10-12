@@ -23,8 +23,9 @@ function Get-LoaSubscriptionAlertRows {
     if (-not $SkuInventoryData.ContainsKey('LkpSubscription') -or -not $SkuInventoryData.LkpSubscription) { return $rows }
 
     # Byte-identical to Get-LoaPricingCoverage's $knownFreeRx in SkuInventory.psm1 (2026-10-11: seven exact part numbers
-    # added there and here; tests/NamesAndPrices.Tests.ps1 compares the two texts off disk).
-    $_knownFreeRx = [regex]'(?i)^(FLOW_FREE|POWER_BI_STANDARD|POWER_BI_PRO_TRIAL|TEAMS_FREE|TEAMS_EXPLORATORY|POWERAPPS_VIRAL|FLOW_P2_VIRAL|WINDOWS_STORE|MICROSOFT_REMOTE_ASSIST|RIGHTSMANAGEMENT_ADHOC|STREAM|CCIBOTS_PRIVPREV_VIRAL|CLIPCHAMP|POWER_AUTOMATE_ATTEND_RPA_PLAN|SPZA_IW|MICROSOFT_BUSINESS_CENTER|PHONESYSTEM_VIRTUALUSER|CDS_FILE_CAPACITY|CDS_DB_CAPACITY|RMSBASIC|POWERAPPS_DEV|Microsoft_Teams_Rooms_Basic|MICROSOFT_LOOP_FREE|FORMS_PRO|CUSTOMER_VOICE_ADDON|COPILOT_.*_VIRAL|SMB_APPS$|Microsoft_365_E3_Extra_Features$|M365_E5_SUITE_COMPONENTS$|Microsoft365_Lighthouse$|VIRTUAL_AGENT_USL$|MICROSOFT_SUSTAINABILITY_MANAGER_PREMIUM_USL_ADDON$|Microsoft_Cloud_for_Sustainability_USL$)'
+    # added there and here; tests/NamesAndPrices.Tests.ps1 compares the two texts off disk). 2026-10-12: CDS_FILE_CAPACITY
+    # and CDS_DB_CAPACITY left both copies -- they are paid Dataverse capacity (1.73 and 34.70 a GB a month), not free.
+    $_knownFreeRx = [regex]'(?i)^(FLOW_FREE|POWER_BI_STANDARD|POWER_BI_PRO_TRIAL|TEAMS_FREE|TEAMS_EXPLORATORY|POWERAPPS_VIRAL|FLOW_P2_VIRAL|WINDOWS_STORE|MICROSOFT_REMOTE_ASSIST|RIGHTSMANAGEMENT_ADHOC|STREAM|CCIBOTS_PRIVPREV_VIRAL|CLIPCHAMP|POWER_AUTOMATE_ATTEND_RPA_PLAN|SPZA_IW|MICROSOFT_BUSINESS_CENTER|PHONESYSTEM_VIRTUALUSER|RMSBASIC|POWERAPPS_DEV|Microsoft_Teams_Rooms_Basic|MICROSOFT_LOOP_FREE|FORMS_PRO|CUSTOMER_VOICE_ADDON|COPILOT_.*_VIRAL|SMB_APPS$|Microsoft_365_E3_Extra_Features$|M365_E5_SUITE_COMPONENTS$|Microsoft365_Lighthouse$|VIRTUAL_AGENT_USL$|MICROSOFT_SUSTAINABILITY_MANAGER_PREMIUM_USL_ADDON$|Microsoft_Cloud_for_Sustainability_USL$)'
     foreach ($partNum in $SkuInventoryData.LkpSubscription.Keys) {
         # Skip tenant-level capacity SKUs (Dataverse, etc.) and free/trial SKUs
         $skuObj = $SubscribedSkus | Where-Object { $_.SkuPartNumber -eq $partNum } | Select-Object -First 1
@@ -204,6 +205,93 @@ function Get-LoaPbiCapacityTradeSentence {
     return $s
 }
 
+function Get-LoaSpendCountedNotAssessed {
+    <#
+    .SYNOPSIS
+        The spend the audit COUNTS in Total Annual M365 Spend and never ASSESSES: the Dynamics 365 app
+        licences on the user rows, and the tenant-level subscriptions.
+    .DESCRIPTION
+        ONE reading shared by Build-ExecutiveSummary (the 'Spend' rows) and Export-OptimizationSummaryText
+        (the SPEND COUNTED, NOT ASSESSED block), so the two surfaces cannot disagree about the same tenant.
+        Nothing here is a saving: no scenario books these amounts, they sit outside the reconciliation
+        (Tier 1 + Tier 2 + Other + Pool + Tenant right-sizing = Estimated Optimization Potential), and they
+        are inside the spend figure so the headline's percentage has the whole bill underneath it.
+          * UnassessedSpend / UnassessedAccounts -- the sum of the user rows' 'Unassessed Licence Cost (EUR)'
+            column (Dynamics 365 app licences: the audit collects no Dynamics usage, so no card may book
+            them) and the number of rows where it is above zero. Rows without the column (an older CSV)
+            read 0.
+          * TenantLevel -- each tenant-level subscription (Test-SkuIsTenantLevel: a GB of storage, a
+            Dataverse capacity, one plan, a pool of shared Cloud PCs) that is Enabled, holds prepaid units
+            (Enabled + Warning) and has a price above zero: FriendlyName, Units, Annual = price x 12 x
+            units, largest first. A tenant-level subscription is bought, not assigned, so ConsumedUnits
+            plays no part. TenantLevelSpend is their sum.
+          * TenantLevelUnpriced -- the Enabled tenant-level subscriptions that hold units and have no price
+            above zero and are not recognised free (a 0.00 row such as WINDOWS_STORE is free): visible,
+            counted in nothing.
+    .PARAMETER UserRows
+        The per-user rows (Build-UserRow output or the CSV rows).
+    .PARAMETER SubscribedSkus
+        The tenant's subscribedSkus objects.
+    #>
+    param(
+        [Parameter()][AllowNull()][object[]]$UserRows = @(),
+        [Parameter()][AllowNull()][object[]]$SubscribedSkus = @()
+    )
+    [decimal]$unassessedSpend = 0
+    [int]$unassessedAccounts = 0
+    foreach ($userRow in @($UserRows)) {
+        if ($null -eq $userRow) { continue }
+        $costProp = $userRow.PSObject.Properties['Unassessed Licence Cost (EUR)']
+        if ($null -eq $costProp) { continue }
+        $rowCost = [decimal]0
+        try { $rowCost = [decimal]$costProp.Value } catch { $rowCost = [decimal]0 }
+        if ($rowCost -gt 0) { $unassessedSpend += $rowCost; $unassessedAccounts++ }
+    }
+
+    $tenantLevel = [System.Collections.Generic.List[PSCustomObject]]::new()
+    $tenantLevelUnpriced = [System.Collections.Generic.List[PSCustomObject]]::new()
+    [decimal]$tenantLevelSpend = 0
+    foreach ($tSku in @($SubscribedSkus)) {
+        if (-not $tSku) { continue }
+        if (-not (Test-SkuIsTenantLevel -Sku $tSku.SkuPartNumber -SubscribedSkus @($tSku))) { continue }
+        if ($tSku.CapabilityStatus -ne 'Enabled') { continue }
+        $tUnits = $tSku.PrepaidUnits.Enabled + $tSku.PrepaidUnits.Warning
+        if ($tUnits -le 0) { continue }
+        $tPrice = Get-SkuMonthlyPrice $tSku.SkuPartNumber
+        $tName = Resolve-SkuFriendlyName $tSku.SkuPartNumber
+        if ($tPrice -gt 0) {
+            $tAnnual = [math]::Round($tPrice * 12 * $tUnits, 2)
+            $tenantLevel.Add([PSCustomObject]@{ FriendlyName = $tName; Units = $tUnits; Annual = $tAnnual })
+            $tenantLevelSpend += $tAnnual
+        } elseif (-not (Test-SkuRecognisedFree -Sku $tSku.SkuPartNumber)) {
+            $tenantLevelUnpriced.Add([PSCustomObject]@{ FriendlyName = $tName; Units = $tUnits })
+        }
+    }
+    return [PSCustomObject]@{
+        UnassessedSpend     = $unassessedSpend
+        UnassessedAccounts  = $unassessedAccounts
+        TenantLevel         = [PSCustomObject[]]@($tenantLevel | Sort-Object @{ Expression = { $_.Annual }; Descending = $true }, FriendlyName)
+        TenantLevelUnpriced = [PSCustomObject[]]@($tenantLevelUnpriced | Sort-Object FriendlyName)
+        TenantLevelSpend    = $tenantLevelSpend
+    }
+}
+
+# The number of user rows that hold the legacy Dynamics 365 Marketing user licence (D365_MARKETING_USER), read from
+# 'Assigned Licenses' (a "; "-joined list of part numbers). Microsoft no longer renews the licence (since September
+# 2025) and user access to the app is tenant-level under Customer Insights, so a holder is a renewal question, never
+# a saving. One reading for the exec-CSV row and its .txt twin.
+function Get-LoaLegacyMarketingAccountCount {
+    param([Parameter()][AllowNull()][object[]]$UserRows = @())
+    [int]$holders = 0
+    foreach ($userRow in @($UserRows)) {
+        if ($null -eq $userRow) { continue }
+        foreach ($token in ("$($userRow.'Assigned Licenses')" -split ';\s*')) {
+            if ($token.Trim() -eq 'D365_MARKETING_USER') { $holders++; break }
+        }
+    }
+    return $holders
+}
+
 function Build-ExecutiveSummary {
     <#
     .SYNOPSIS
@@ -297,6 +385,12 @@ function Build-ExecutiveSummary {
     $totalAnnualSpend = ($licensedRows | Measure-Object -Property 'Annual License Cost (EUR)' -Sum).Sum
     if (-not $totalAnnualSpend) { $totalAnnualSpend = 0 }
     $totalAnnualSpend = [math]::Round($totalAnnualSpend, 2)
+    # Two terms the audit COUNTS and does not ASSESS join the spend (Get-LoaSpendCountedNotAssessed): the Dynamics
+    # 365 app licences ('Unassessed Licence Cost (EUR)' on the user rows) and the tenant-level subscriptions, which
+    # no user row carries. 'Annual License Cost (EUR)' is the ASSESSABLE cost, so without them the bill read short.
+    # Nothing here is a saving, so the headline below is untouched; only its percentage has a larger spend under it.
+    $spendNotAssessed = Get-LoaSpendCountedNotAssessed -UserRows $UserRows -SubscribedSkus $SubscribedSkus
+    $totalAnnualSpend = [math]::Round($totalAnnualSpend + $spendNotAssessed.UnassessedSpend + $spendNotAssessed.TenantLevelSpend, 2)
 
     $totalSavings = ($UserRows | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
     if (-not $totalSavings) { $totalSavings = 0 }
@@ -440,7 +534,11 @@ function Build-ExecutiveSummary {
             $unassigned = $total - $consumed
             if ($unassigned -le 0) { continue }
             if ($sku.CapabilityStatus -ne 'Enabled') { continue }
-            if ($sku.AppliesTo -eq 'Company') { continue }
+            # A tenant-level subscription never enters the pool (licence data cannot show whether a capacity is
+            # used); it is counted once, in the spend (Get-LoaSpendCountedNotAssessed). The catalogue list and
+            # the subscription's own AppliesTo flag decide together (Test-SkuIsTenantLevel), so a part number
+            # that is in only one of them cannot be counted in the spend AND the pool.
+            if (Test-SkuIsTenantLevel -Sku $sku.SkuPartNumber -SubscribedSkus @($sku)) { continue }
             # Licensed per onboarded server: consumedUnits never counts those, so its "unassigned"
             # seats are no evidence of waste (Test-SkuIsPerServerLicense).
             if (Test-SkuIsPerServerLicense -Sku $sku.SkuPartNumber) { continue }
@@ -590,7 +688,7 @@ function Build-ExecutiveSummary {
     # (Test-SkuIsPerServerLicense): its "unassigned" seats are not unassigned.
     foreach ($uLic in ($SubscribedSkus | Sort-Object SkuPartNumber)) {
         if ($uLic.CapabilityStatus -ne 'Enabled') { continue }
-        if ($uLic.AppliesTo -eq 'Company') { continue }
+        if (Test-SkuIsTenantLevel -Sku $uLic.SkuPartNumber -SubscribedSkus @($uLic)) { continue }
         if (Test-SkuIsPerServerLicense -Sku $uLic.SkuPartNumber) { continue }
         if ((Get-SkuMonthlyPrice $uLic.SkuPartNumber) -le 0) { continue }
         $total = $uLic.PrepaidUnits.Enabled + $uLic.PrepaidUnits.Warning
@@ -753,6 +851,30 @@ function Build-ExecutiveSummary {
     }
     if ($unassignedPool.Count -gt 0) {
         & $addRow "Pool" "POOL WASTE TOTAL" "" ([math]::Round($unassignedPoolTotal, 2)) ""
+    }
+
+    # -- Spend counted, not assessed (owner decision 2026-10-12) --
+    # Tier 'Spend': the money inside Total Annual M365 Spend that no scenario books. The heatmap filters its rows by
+    # Tier and ignores this one, the Word report reads the .txt twin (SPEND COUNTED, NOT ASSESSED), the workbook copies
+    # the rows as they are. The rows sit OUTSIDE the savings reconciliation by construction: none of them feeds
+    # $tier1Savings, $tier2Savings, $otherSavings, the pool or the Rooms term, and the headline is not one of the terms
+    # -- pinned by test. One row per priced tenant-level subscription, their total, one row for the Dynamics 365 app
+    # licences, and a count-only row (empty Amount) for an Enabled tenant-level subscription with no list price. The
+    # block appears only when one of the two spend terms is above zero.
+    if ($spendNotAssessed.UnassessedSpend -gt 0 -or $spendNotAssessed.TenantLevelSpend -gt 0) {
+        $spendPct = { param($amount) if ($totalAnnualSpendWithPool -gt 0) { "$([math]::Round($amount / $totalAnnualSpendWithPool * 100, 1))%" } else { "" } }
+        foreach ($tl in $spendNotAssessed.TenantLevel) {
+            & $addRow "Spend" "Tenant-level subscription: $($tl.FriendlyName)" $tl.Units $tl.Annual (& $spendPct $tl.Annual)
+        }
+        foreach ($tu in $spendNotAssessed.TenantLevelUnpriced) {
+            & $addRow "Spend" "Tenant-level subscription: $($tu.FriendlyName) (no list price)" $tu.Units "" ""
+        }
+        if (@($spendNotAssessed.TenantLevel).Count -gt 0) {
+            & $addRow "Spend" "TENANT-LEVEL SUBSCRIPTIONS TOTAL" "" $spendNotAssessed.TenantLevelSpend (& $spendPct $spendNotAssessed.TenantLevelSpend)
+        }
+        if ($spendNotAssessed.UnassessedSpend -gt 0) {
+            & $addRow "Spend" "Unassessed app licences (Dynamics 365): $($spendNotAssessed.UnassessedAccounts) account(s)" $spendNotAssessed.UnassessedAccounts $spendNotAssessed.UnassessedSpend (& $spendPct $spendNotAssessed.UnassessedSpend)
+        }
     }
 
     # -- Tenant-Level --
@@ -1036,6 +1158,16 @@ function Build-ExecutiveSummary {
     if ($PbiGuestConsumerCount -gt 0) {
         $pbiGuestPhrase = Get-LoaCountPhrase -Count $PbiGuestConsumerCount -Singular 'guest account'
         & $addRow "Tenant" "POWER BI GUEST NOTICE: $pbiGuestPhrase acted on Power BI content in workspaces on shared capacity, which a free license cannot consume -- and none of them holds a Power BI Pro or Premium Per User license in this tenant. A guest's Power BI license can be assigned by their home tenant instead, which this audit cannot see, so this is a population to confirm rather than a measured gap. Options: confirm licensing with the guest's home organisation, assign Power BI Pro here, move that content to F64+ or Premium capacity, or remove the guest's access to it." $PbiGuestConsumerCount "" ""
+    }
+
+    # LEGACY DYNAMICS 365 MARKETING USER LICENCES (expert ruling 2026-10-12). D365_MARKETING_USER is the per-user licence
+    # of the old Marketing app: Microsoft stopped renewing it in September 2025, the 0.00 row in the price list reads it
+    # as free, and user access to the app is tenant-level under the Customer Insights plan. A count-only Tenant row in
+    # the EX-15 shape (count in Users, Amount empty): it books nothing and sits outside every reconciled figure. Its
+    # narrative twin is in Export-OptimizationSummaryText's LICENSING COMPLIANCE section, gated on the same count.
+    $legacyMarketingAccounts = Get-LoaLegacyMarketingAccountCount -UserRows $UserRows
+    if ($legacyMarketingAccounts -gt 0) {
+        & $addRow "Tenant" "Legacy Dynamics 365 Marketing user licences: $legacyMarketingAccounts account(s) hold D365_MARKETING_USER, a licence Microsoft no longer renews since September 2025; user access is tenant-level under Customer Insights -- review at renewal" $legacyMarketingAccounts "" ""
     }
 
     # -- Product-Specific --
@@ -1644,7 +1776,8 @@ function Export-OptimizationSummaryText {
             # Above the per-server branch, so the server line lists the same population the
             # pool would have counted it in: an Enabled, per-user subscription.
             if ($sku.CapabilityStatus -ne 'Enabled') { continue }
-            if ($sku.AppliesTo -eq 'Company') { continue }
+            # Same rule as Build-ExecutiveSummary's pool: a tenant-level subscription is counted in the spend, once.
+            if (Test-SkuIsTenantLevel -Sku $sku.SkuPartNumber -SubscribedSkus @($sku)) { continue }
             if (Test-SkuIsPerServerLicense -Sku $sku.SkuPartNumber) {
                 if ($total -gt 0) {
                     $serverLicenseSkus.Add([PSCustomObject]@{ FriendlyName = Resolve-SkuFriendlyName $sku.SkuPartNumber; Total = $total })
@@ -2057,6 +2190,31 @@ function Export-OptimizationSummaryText {
             [void]$sb.AppendLine("    Note: $($roomsTxt.ProConsumed - $roomsTxt.PricedProConsumed) room(s) on a retired Rooms licence with no list price are counted in the rooms but not in the amount.")
         }
     }
+    # -- SPEND COUNTED, NOT ASSESSED --
+    # Narrative twin of the exec CSV's 'Spend' rows (same helper, same gate): the Word report never sees an exec row, so
+    # the Total Annual M365 Spend above would carry amounts no visible .txt line names. The header avoids every word
+    # M365-AssessmentDoc.ps1 switches sections on (TIER 1/2, UNASSIGNED LICENSES, TENANT POOL, Cost by Department); its
+    # parser reads the three line shapes below in the EXEC section, and the Note line is skipped there by its "Note:"
+    # prefix. A tenant-level subscription's name is data: a name that carries a switch word (the catalogue spells
+    # "Addnl Contacts Tier 1") is written with a hyphen so it cannot flip the parser's section.
+    $spendTxt = Get-LoaSpendCountedNotAssessed -UserRows $UserRows -SubscribedSkus $SubscribedSkus
+    if ($spendTxt.UnassessedSpend -gt 0 -or $spendTxt.TenantLevelSpend -gt 0) {
+        if ($poolWarnings.Count -gt 0 -or $roomsTxt.AnnualSavings -gt 0) { [void]$sb.AppendLine("") }
+        [void]$sb.AppendLine("  SPEND COUNTED, NOT ASSESSED:")
+        if (@($spendTxt.TenantLevel).Count -gt 0) {
+            [void]$sb.AppendLine("    Tenant-level subscriptions (bought for the tenant, never a per-user cost):")
+            foreach ($tlTxt in $spendTxt.TenantLevel) {
+                $tlName = ("$($tlTxt.FriendlyName)" -replace '(?i)\b(tier) ([12])\b', '$1-$2') -replace '(?i)\b(unassigned) (licenses)\b', '$1-$2' -replace '(?i)\b(tenant) (pool)\b', '$1-$2'
+                [void]$sb.AppendLine("      ${tlName}: $($tlTxt.Units) unit(s) -- $E$($tlTxt.Annual.ToString('N2'))/yr")
+            }
+            $tlPctTxt = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($spendTxt.TenantLevelSpend / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
+            [void]$sb.AppendLine("      Tenant-level subscriptions total : $E$($spendTxt.TenantLevelSpend.ToString('N2'))/yr  ($tlPctTxt%)")
+        }
+        if ($spendTxt.UnassessedSpend -gt 0) {
+            [void]$sb.AppendLine("    Dynamics 365 user licences: $($spendTxt.UnassessedAccounts) account(s) -- $E$($spendTxt.UnassessedSpend.ToString('N2'))/yr counted in spend; no assessment books them (no Dynamics usage is collected)")
+        }
+        [void]$sb.AppendLine("    Note: these amounts are inside Total Annual M365 Spend and in no saving.")
+    }
     # Kept OUT of the pool block above: M365-AssessmentDoc.ps1 parses that block for its pool
     # table, and its line items are the ': ... EUR' lines -- this one carries no amount. The
     # header also avoids the word the parser switches sections on ("unassigned").
@@ -2319,6 +2477,14 @@ function Export-OptimizationSummaryText {
             -F64Monthly (Get-SkuMonthlyPrice 'FABRIC_F64') `
             -F64Reserved (Get-SkuMonthlyPrice 'FABRIC_F64_RESERVED')
         [void]$sb.AppendLine("  $txtPbiTrade")
+    }
+
+    # Twin of Build-ExecutiveSummary's LEGACY DYNAMICS 365 MARKETING row: same helper, same gate (a count above zero),
+    # at the section's own 2-space indent. The same shape contract as the notices above: no colon in the label, a
+    # digit immediately after the colon, no section-header token in the lead, no ':\s*EUR' anywhere.
+    $txtLegacyMarketing = Get-LoaLegacyMarketingAccountCount -UserRows $UserRows
+    if ($txtLegacyMarketing -gt 0) {
+        [void]$sb.AppendLine("  Legacy Marketing licences    : $txtLegacyMarketing account(s) hold D365_MARKETING_USER, a licence Microsoft no longer renews since September 2025 <- user access is tenant-level under Customer Insights -- review at renewal")
     }
 
     # DIGIT-LEADING BY CONTRACT: M365-AssessmentDoc.ps1:342 captures a COMPLIANCE line only

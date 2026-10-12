@@ -452,9 +452,9 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
         $script:grid.Shapes.Count | Should -Be 245
-        $script:grid.Stacks.Count | Should -Be 197
+        $script:grid.Stacks.Count | Should -Be 204
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 193060
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 199920
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -672,8 +672,8 @@ Describe 'SeatSweep.Grid.psd1 -- every stack names licences the catalogue knows 
     }
     It 'the 2026-10-08 unpriced-licence stacks are in the grid by name, and each licence they add is named in the catalogue with no price, bundle or capability row' {
         $keys = @($script:skGrid.Stacks | ForEach-Object { @($_) -join '+' })
-        foreach ($k in @('DYN365_BUSCENTRAL_TEAM_MEMBER', 'Microsoft_365_E3', 'TEAMS_COMMERCIAL_TRIAL',
-                         'SPE_E3+DYN365_BUSCENTRAL_TEAM_MEMBER', 'SPE_E3+EMS+DYN365_BUSCENTRAL_TEAM_MEMBER')) {
+        foreach ($k in @('DYN365_BUSCENTRAL_PREMIUM', 'Microsoft_365_E3', 'TEAMS_COMMERCIAL_TRIAL',
+                         'SPE_E3+DYN365_BUSCENTRAL_PREMIUM', 'SPE_E3+EMS+DYN365_BUSCENTRAL_PREMIUM')) {
             $keys | Should -Contain $k
         }
         # These stacks exist to give the audit a licence it NAMES but cannot price or look into (the
@@ -682,7 +682,7 @@ Describe 'SeatSweep.Grid.psd1 -- every stack names licences the catalogue knows 
         # fails, so a stack naming another such licence replaces it -- the stale-entry rule of the
         # recorded-unknown list above. Named, so they pass that list's rule without an entry.
         $sd = Initialize-SkuData -ScriptRoot $script:repoRoot -WarningAction SilentlyContinue
-        foreach ($sku in @('DYN365_BUSCENTRAL_TEAM_MEMBER', 'Microsoft_365_E3', 'TEAMS_COMMERCIAL_TRIAL')) {
+        foreach ($sku in @('DYN365_BUSCENTRAL_PREMIUM', 'Microsoft_365_E3', 'TEAMS_COMMERCIAL_TRIAL')) {
             $sd.FriendlyNames.ContainsKey($sku) | Should -BeTrue -Because "$sku is named, which is what keeps it off the recorded-unknown list"
             $sd.MonthlyPrices.ContainsKey($sku) | Should -BeFalse -Because "$sku must stay unpriced for its stack to sweep the unpriced class"
             $sd.SuiteIncludes.ContainsKey($sku) | Should -BeFalse -Because "$sku must stay without a bundle row"
@@ -695,7 +695,7 @@ Describe 'SeatSweep.Grid.psd1 -- every stack names licences the catalogue knows 
     It 'the 2026-10-09 stacks are in the grid by name; the unpriced licences they add stay named and unpriced (the 2026-10-11 education Fabric (Free) licence with them), Business Apps (free) is free by its row, the controls beside them stay priced' {
         $keys = @($script:skGrid.Stacks | ForEach-Object { @($_) -join '+' })
         foreach ($k in @('WIN10_VDA_E3+TEAMS_COMMERCIAL_TRIAL', 'OFFICESUBSCRIPTION+TEAMS_COMMERCIAL_TRIAL', 'SMB_APPS', 'MS_TEAMS_IW',
-                         'EXCHANGEDESKLESS+DYN365_BUSCENTRAL_TEAM_MEMBER', 'SPE_E3+EMS+TEAMS_COMMERCIAL_TRIAL',
+                         'EXCHANGEDESKLESS+DYN365_BUSCENTRAL_PREMIUM', 'SPE_E3+EMS+TEAMS_COMMERCIAL_TRIAL',
                          'POWER_BI_STANDARD_FACULTY')) {
             $keys | Should -Contain $k
         }
@@ -1386,14 +1386,17 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker sets HasUnknownSku from the swept t
         $gridText = [System.IO.File]::ReadAllText((Join-Path $script:toolsDir 'SeatSweep.Grid.psd1'))
         $anchor = '    Stacks = @('
         $gridText.Contains($anchor) | Should -BeTrue -Because 'the grid copy is patched at the Stacks list'
-        $patched = $gridText.Replace($anchor, $anchor + "`r`n        @('ZZ_TOTALLY_UNKNOWN_SUITE'),`r`n        @('SPE_E3', 'EMS', 'ZZ_TOTALLY_UNKNOWN_SUITE'),")
+        # 2026-10-12: a third stack, the duplicate pair beside Dynamics 365 Business Central Team Members, which the owner priced that day
+        # (it is no longer in the grid: the grid's four old Team Members stacks hold Business Central Premium instead).
+        $patched = $gridText.Replace($anchor, $anchor + "`r`n        @('ZZ_TOTALLY_UNKNOWN_SUITE'),`r`n        @('SPE_E3', 'EMS', 'ZZ_TOTALLY_UNKNOWN_SUITE'),`r`n        @('SPE_E3', 'EMS', 'DYN365_BUSCENTRAL_TEAM_MEMBER'),")
         $script:uskGrid = Join-Path $TestDrive 'grid-unknown-sku.psd1'
         [System.IO.File]::WriteAllText($script:uskGrid, $patched, [System.Text.Encoding]::ASCII)
 
         # The copy's two stacks and three of the grid's unpriced-licence ones: a named but unpriced
         # licence, its duplicate beside the suite, and the trial-named licence 010 reads as free. The
         # sweep's own verdict is not asserted: the trees differ in Helpers by construction.
-        $script:uskStacks = @('ZZ_TOTALLY_UNKNOWN_SUITE', 'SPE_E3+EMS+ZZ_TOTALLY_UNKNOWN_SUITE', 'DYN365_BUSCENTRAL_TEAM_MEMBER', 'SPE_E3+EMS+DYN365_BUSCENTRAL_TEAM_MEMBER', 'TEAMS_COMMERCIAL_TRIAL', 'SPE_E3+EMS+TEAMS_COMMERCIAL_TRIAL')
+        $script:uskStacks = @('ZZ_TOTALLY_UNKNOWN_SUITE', 'SPE_E3+EMS+ZZ_TOTALLY_UNKNOWN_SUITE', 'DYN365_BUSCENTRAL_PREMIUM', 'SPE_E3+EMS+DYN365_BUSCENTRAL_PREMIUM', 'TEAMS_COMMERCIAL_TRIAL', 'SPE_E3+EMS+TEAMS_COMMERCIAL_TRIAL',
+            'SPE_E3+EMS+DYN365_ENTERPRISE_SALES', 'SPE_E3+EMS+DYN365_BUSCENTRAL_TEAM_MEMBER')
         $script:uskOut = Join-Path $TestDrive 'unknown-sku-none-vs-current'
         $null = & $script:uskSweep -BaselinePath $script:uskNone -CandidatePath $script:repoRoot -GridPath $script:uskGrid -Families 'Enterprise' -PstnData $false `
             -Shapes @('disabledPlain', 'disabledShared', 'nonGuestActive') -Stacks $script:uskStacks -OutputDirectory $script:uskOut -BaselineLabel 'none' -CandidateLabel 'current' 6>&1
@@ -1467,11 +1470,11 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker sets HasUnknownSku from the swept t
         }
     }
     It 'reads a named but unpriced licence as unknown only through the helpers that read data: the known tree keeps the plain duplicate' {
-        # Test-SkuKnown (named OR priced) calls the Team Members licence known; Test-SkuUnderstood (a
+        # Test-SkuKnown (named OR priced) calls the Premium licence known; Test-SkuUnderstood (a
         # price, suite or capability row) and Get-LoaUnknownSkus (which wraps it) do not. So the same
         # seat is DUPLICATE on the known tree and DUPLICATE_REVIEW on a tree that exports either --
         # which also kills a worker that prefers Test-SkuKnown when it has the others.
-        $stack = 'SPE_E3+EMS+DYN365_BUSCENTRAL_TEAM_MEMBER'
+        $stack = 'SPE_E3+EMS+DYN365_BUSCENTRAL_PREMIUM'
         $dupOf = { param($Run) @((Get-UskSeat $Run 'nonGuestActive' $stack).recs | Where-Object { $_.tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }) }
         $viaNone = @(& $dupOf $script:uskBase)
         $viaKnown = @(& $dupOf $script:uskKnownRun)
@@ -1488,7 +1491,7 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker sets HasUnknownSku from the swept t
     It 'a TRIAL is not an unknown licence: beside the duplicate pair it stays a plain DUPLICATE at High on the current tree, while a tree that feeds Test-SkuUnderstood alone hedges it' {
         # Owner ruling 2026-10-09: an unpriced trial counts as free. TEAMS_COMMERCIAL_TRIAL is not in
         # UnknownSkus on the current tree (Get-LoaUnknownSkus), so it does not set the flag that makes
-        # 070 hedge; DYN365_BUSCENTRAL_TEAM_MEMBER, a paid licence the catalogue holds no data for, does
+        # 070 hedge; DYN365_BUSCENTRAL_PREMIUM, a paid licence the catalogue holds no data for, does
         # (the previous It). The 'understood' tree is the tree as it stood before the ruling: it reads
         # the trial as unknown and hedges -- which is what kills a worker that prefers Test-SkuUnderstood
         # when Get-LoaUnknownSkus exists. The 'known' and 'none' trees keep the plain duplicate (the
@@ -1507,17 +1510,214 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker sets HasUnknownSku from the swept t
         }
         (@(& $dupOf $script:uskCand $trialStack))[0].confidence | Should -Be 'High' -Because 'unhedged'
         (@(& $dupOf $script:uskUndRun $trialStack))[0].confidence | Should -Be 'Review'
-        # CONTROL on the current tree: the paid Team Members licence beside the same pair does hedge it
-        (@(& $dupOf $script:uskCand 'SPE_E3+EMS+DYN365_BUSCENTRAL_TEAM_MEMBER'))[0].tag | Should -BeExactly 'DUPLICATE_REVIEW'
+        # CONTROL on the current tree: the paid Premium licence beside the same pair does hedge it
+        (@(& $dupOf $script:uskCand 'SPE_E3+EMS+DYN365_BUSCENTRAL_PREMIUM'))[0].tag | Should -BeExactly 'DUPLICATE_REVIEW'
     }
     It 'gives the grid''s own unpriced-licence stack a real duplicate pair for 070 to put forward' {
-        # Microsoft 365 E3 + Enterprise Mobility + Security + the Team Members licence: whatever the
-        # flag says of the Team Members licence, 070 names Enterprise Mobility + Security redundant.
-        $seat = Get-UskSeat $script:uskCand 'nonGuestActive' 'SPE_E3+EMS+DYN365_BUSCENTRAL_TEAM_MEMBER'
+        # Microsoft 365 E3 + Enterprise Mobility + Security + the Premium licence: whatever the
+        # flag says of the Premium licence, 070 names Enterprise Mobility + Security redundant.
+        $seat = Get-UskSeat $script:uskCand 'nonGuestActive' 'SPE_E3+EMS+DYN365_BUSCENTRAL_PREMIUM'
         $dup = @($seat.recs | Where-Object { $_.tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })
         $dup.Count | Should -Be 1
         $dup[0].flaggedSkus | Should -BeExactly 'EMS'
         [decimal]$dup[0].savings | Should -BeGreaterThan 0
+    }
+    It 'a duplicate beside a PRICED Dynamics licence is a plain DUPLICATE at High with the same money; the unpriced Premium licence beside the same pair keeps the hedge (2026-10-12, tenant spend)' {
+        # A Dynamics 365 app licence the owner has priced is a licence the catalogue UNDERSTANDS (Test-SkuUnderstood reads the price row), so
+        # it leaves UnknownSkus and 070 stops hedging the pair. Nothing else moves: the duplicate EMS books the same money either way, and the
+        # seat's cost (the assessable one) is the same, because the Dynamics price goes to the unassessed cost and never to AnnualCost.
+        $hedged = 'SPE_E3+EMS+DYN365_BUSCENTRAL_PREMIUM'
+        $dupOf = { param($Run, $Stack) @((Get-UskSeat $Run 'nonGuestActive' $Stack).recs | Where-Object { $_.tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }) }
+        $control = @(& $dupOf $script:uskCand $hedged)
+        $control.Count | Should -Be 1 -Because 'non-vacuity: the pair beside a paid licence the catalogue holds no data for'
+        $control[0].tag | Should -BeExactly 'DUPLICATE_REVIEW' -Because 'CONTROL: an unpriced paid licence with no data still hedges the pair'
+        $controlSeat = Get-UskSeat $script:uskCand 'nonGuestActive' $hedged
+        foreach ($priced in @('SPE_E3+EMS+DYN365_ENTERPRISE_SALES', 'SPE_E3+EMS+DYN365_BUSCENTRAL_TEAM_MEMBER')) {
+            $dup = @(& $dupOf $script:uskCand $priced)
+            $dup.Count | Should -Be 1 -Because $priced
+            $dup[0].tag | Should -BeExactly 'DUPLICATE' -Because "$priced holds a priced, understood Dynamics licence"
+            $dup[0].confidence | Should -Be 'High'
+            $dup[0].flaggedSkus | Should -BeExactly 'EMS'
+            [decimal]$dup[0].savings | Should -Be ([decimal]$control[0].savings) -Because 'the hedge moves no money'
+            [decimal](Get-UskSeat $script:uskCand 'nonGuestActive' $priced).annual | Should -Be ([decimal]$controlSeat.annual) -Because 'the Dynamics price is not in the seat''s cost'
+        }
+    }
+}
+
+Describe 'SeatSweep.Grid.psd1 -- the 2026-10-12 tenant-spend stacks, and the licences that left the unpriced class' {
+    BeforeAll {
+        # Self-contained: Test-SkuKnown and the two predicates read Helpers' module-scope catalogue, so this Describe loads and initialises it itself.
+        Import-Module (Join-Path $script:repoRoot 'modules\Helpers.psm1') -Force -DisableNameChecking
+        $script:tsGrid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1')
+        $script:tsSku = Initialize-SkuData -ScriptRoot $script:repoRoot -WarningAction SilentlyContinue
+        $script:tsKeys = @($script:tsGrid.Stacks | ForEach-Object { @($_) -join '+' })
+    }
+    It 'holds the seven tenant-spend stacks and the older Customer Insights base stack, each naming only catalogue part numbers' {
+        # The last two (EMS and a Teams Rooms Pro room licence, each beside the priced Dynamics licence) gate the guest review's released
+        # unknown-licence hedge; EMS alone is the twin the grid holds for the first of them. Neither suite stack above can reach that gate.
+        foreach ($k in @('SPE_E3+DYN365_ENTERPRISE_SALES', 'SPE_E3+EMS+DYN365_ENTERPRISE_SALES', 'SPE_E3+SHAREPOINTSTORAGE',
+                         'DYN365_ENTERPRISE_SALES', 'ENTERPRISEPACK+DYN365_ENTERPRISE_SALES', 'SPE_E3+DYN365_CUSTOMER_INSIGHTS_BASE',
+                         'EMS+DYN365_ENTERPRISE_SALES', 'Microsoft_Teams_Rooms_Pro+DYN365_ENTERPRISE_SALES', 'EMS')) {
+            $script:tsKeys | Should -Contain $k
+        }
+        foreach ($sku in @('DYN365_ENTERPRISE_SALES', 'SHAREPOINTSTORAGE', 'DYN365_CUSTOMER_INSIGHTS_BASE', 'EMS', 'SPE_E3', 'ENTERPRISEPACK', 'Microsoft_Teams_Rooms_Pro')) {
+            Test-SkuKnown $sku | Should -BeTrue -Because "$sku must be a catalogue part number for its stack to sweep what it was added for"
+        }
+    }
+    It 'each stack sweeps the class it was added for: a PRICED Dynamics app licence, a PRICED tenant-level part number, and a duplicate beside a priced Dynamics licence' {
+        # The stacks stop sweeping their class the day the catalogue changes under them, so the facts they rest on are pinned.
+        [decimal]$script:tsSku.MonthlyPrices['DYN365_ENTERPRISE_SALES'] | Should -Be 91.00
+        Test-SkuIsUnassessedApp -Sku 'DYN365_ENTERPRISE_SALES' -SkuData $script:tsSku | Should -BeTrue
+        Test-SkuIsTenantLevel -Sku 'DYN365_ENTERPRISE_SALES' -SkuData $script:tsSku | Should -BeFalse
+        Test-SkuUnderstood -Sku 'DYN365_ENTERPRISE_SALES' -SkuData $script:tsSku | Should -BeTrue -Because 'a priced Dynamics licence is understood, which is what releases 070''s hedge'
+        [decimal]$script:tsSku.MonthlyPrices['SHAREPOINTSTORAGE'] | Should -Be 0.18
+        Test-SkuIsTenantLevel -Sku 'SHAREPOINTSTORAGE' -SkuData $script:tsSku | Should -BeTrue
+        [decimal]$script:tsSku.MonthlyPrices['DYN365_CUSTOMER_INSIGHTS_BASE'] | Should -Be 1473.00
+        Test-SkuIsTenantLevel -Sku 'DYN365_CUSTOMER_INSIGHTS_BASE' -SkuData $script:tsSku | Should -BeTrue
+        Test-SkuIsUnassessedApp -Sku 'DYN365_CUSTOMER_INSIGHTS_BASE' -SkuData $script:tsSku | Should -BeFalse -Because 'the tenant-level test wins over the Dynamics pattern'
+    }
+    It 'Dynamics 365 Business Central Team Members is priced now, so the four stacks that held it as the named-but-unpriced licence hold Business Central Premium instead' {
+        [decimal]$script:tsSku.MonthlyPrices['DYN365_BUSCENTRAL_TEAM_MEMBER'] | Should -Be 6.90
+        $script:tsKeys | Should -Not -Contain 'DYN365_BUSCENTRAL_TEAM_MEMBER' -Because 'it left the unknown-licence class when it was priced'
+        foreach ($k in @('DYN365_BUSCENTRAL_PREMIUM', 'SPE_E3+DYN365_BUSCENTRAL_PREMIUM', 'SPE_E3+EMS+DYN365_BUSCENTRAL_PREMIUM', 'EXCHANGEDESKLESS+DYN365_BUSCENTRAL_PREMIUM')) {
+            $script:tsKeys | Should -Contain $k
+        }
+        # The replacement keeps the class the old licence was in: named, no price row, no bundle row, no capability profile.
+        $script:tsSku.FriendlyNames.ContainsKey('DYN365_BUSCENTRAL_PREMIUM') | Should -BeTrue
+        $script:tsSku.MonthlyPrices.ContainsKey('DYN365_BUSCENTRAL_PREMIUM') | Should -BeFalse
+        $script:tsSku.SuiteIncludes.ContainsKey('DYN365_BUSCENTRAL_PREMIUM') | Should -BeFalse
+        $script:tsSku.PlanCapabilities.ContainsKey('DYN365_BUSCENTRAL_PREMIUM') | Should -BeFalse
+        Test-SkuUnderstood -Sku 'DYN365_BUSCENTRAL_PREMIUM' -SkuData $script:tsSku | Should -BeFalse
+    }
+}
+
+Describe 'Invoke-SeatSweep.ps1 -- the worker keeps a tenant-level price and a Dynamics 365 app price out of the seat''s cost where the swept tree has the cost split (2026-10-12)' {
+    # The worker applies the swept tree's OWN Test-SkuIsTenantLevel / Test-SkuIsUnassessedApp, so a tree from before them sums
+    # every price as that tree's Build-UserContext did. The baseline here is a copy of the current modules whose Helpers no
+    # longer exports the two predicates ('none'); the current tree is 'tree'. Same catalogue on both sides, so the only thing
+    # that differs is the split: on the baseline copy the tenant price lands in the seat's cost (18,152.04 for Microsoft 365 E3
+    # beside the Customer Insights base licence -- the figure the #356 review measured), on the current tree it does not.
+    BeforeAll {
+        $script:csSweep = Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1'
+        $root = Join-Path $TestDrive 'cost-split-none'
+        New-Item -ItemType Directory -Path $root -Force | Out-Null
+        foreach ($sub in @('modules', 'scenarios')) { Copy-Item -Path (Join-Path $script:repoRoot $sub) -Destination (Join-Path $root $sub) -Recurse }
+        foreach ($file in @('M365SkuData.json', 'M365SkuPricing.csv')) { Copy-Item -Path (Join-Path $script:repoRoot $file) -Destination $root }
+        $helpersPath = Join-Path $root 'modules\Helpers.psm1'
+        $text = [System.IO.File]::ReadAllText($helpersPath)
+        foreach ($fn in @('Test-SkuIsTenantLevel', 'Test-SkuIsUnassessedApp')) {
+            $exportLine = "(?m)^[ \t]*'$([regex]::Escape($fn))',?[ \t]*\r?\n"
+            [regex]::IsMatch($text, $exportLine) | Should -BeTrue -Because "Helpers exports $fn on its own line, which the copy removes"
+            $text = [regex]::Replace($text, $exportLine, '')
+        }
+        [System.IO.File]::WriteAllText($helpersPath, $text, [System.Text.UTF8Encoding]::new($false))
+        $script:csStacks = @('SPE_E3', 'SPE_E3+DYN365_ENTERPRISE_SALES', 'SPE_E3+SHAREPOINTSTORAGE', 'SPE_E3+DYN365_CUSTOMER_INSIGHTS_BASE', 'SPE_E3+DYN365_BUSCENTRAL_PREMIUM')
+        $script:csOut = Join-Path $TestDrive 'cost-split-none-vs-current'
+        $null = & $script:csSweep -BaselinePath $root -CandidatePath $script:repoRoot -Families 'Enterprise' -PstnData $false `
+            -Shapes @('disabledPlain', 'nonGuestActive') -Stacks $script:csStacks -OutputDirectory $script:csOut -BaselineLabel 'none' -CandidateLabel 'current' 6>&1
+        $script:csBase = Get-Content (Join-Path $script:csOut 'run-baseline.json') -Raw | ConvertFrom-Json
+        $script:csCand = Get-Content (Join-Path $script:csOut 'run-candidate.json') -Raw | ConvertFrom-Json
+        function script:Get-CsSeat { param($Run, [string]$Shape, [string]$Stack) @($Run.seats | Where-Object { $_.seat -eq "Enterprise/pstn=False/$Shape/$Stack" })[0] }
+    }
+    It 'records which tree applied the split: the copy without the predicates none, the current tree tree' {
+        $script:csBase.grid.costSplitResolver | Should -Be 'none'
+        $script:csCand.grid.costSplitResolver | Should -Be 'tree'
+        $script:csCand.grid.seats | Should -Be 10 -Because 'non-vacuity: two shapes over five stacks, every seat swept'
+    }
+    It 'on the current tree every seat costs the Microsoft 365 E3 figure: the Dynamics app price, the extra-storage price and the tenant plan price stay out of AnnualCost' {
+        $e3 = [decimal](Get-CsSeat $script:csCand 'nonGuestActive' 'SPE_E3').annual
+        $e3 | Should -Be 476.04 -Because 'non-vacuity: the figure every stack must stay at'
+        foreach ($stack in $script:csStacks) {
+            [decimal](Get-CsSeat $script:csCand 'nonGuestActive' $stack).annual | Should -Be $e3 -Because "stack $stack"
+        }
+    }
+    It 'CONTROL: on the copy without the split the same prices land in the seat''s cost, the tenant plan''s as the 18,152.04 the #356 review measured' {
+        $base = { param($Stack) [decimal](Get-CsSeat $script:csBase 'nonGuestActive' $Stack).annual }
+        (& $base 'SPE_E3') | Should -Be 476.04
+        (& $base 'SPE_E3+DYN365_ENTERPRISE_SALES') | Should -Be 1568.04 -Because '476.04 + 91.00 x 12'
+        (& $base 'SPE_E3+SHAREPOINTSTORAGE') | Should -Be 478.20 -Because '476.04 + 0.18 x 12'
+        (& $base 'SPE_E3+DYN365_CUSTOMER_INSIGHTS_BASE') | Should -Be 18152.04 -Because '476.04 + 1,473.00 x 12'
+        (& $base 'SPE_E3+DYN365_BUSCENTRAL_PREMIUM') | Should -Be 476.04 -Because 'unpriced, so it adds nothing on either tree'
+    }
+    It 'the whole-account card books the E3 figure on the current tree and the inflated figure on the copy: 010 on a disabled account holding the tenant plan' {
+        $cardOf = { param($Run) @((Get-CsSeat $Run 'disabledPlain' 'SPE_E3+DYN365_CUSTOMER_INSIGHTS_BASE').recs | Where-Object { $_.tag -eq 'DISABLED_ACCOUNT' }) }
+        $cand = @(& $cardOf $script:csCand)
+        $base = @(& $cardOf $script:csBase)
+        $cand.Count | Should -Be 1
+        $base.Count | Should -Be 1
+        [decimal]$cand[0].savings | Should -Be 476.04
+        [decimal]$base[0].savings | Should -Be 18152.04 -Because 'what the card booked when the tenant plan was in the per-user cost'
+    }
+}
+
+Describe 'Invoke-SeatSweep.ps1 -- on the current tree a Dynamics 365 licence or a tenant-level part number beside a suite moves no cost and no booked figure (the class rule of 2026-10-12)' {
+    # The worker applies the cost split AND the scenarios exactly as the audit does, so a seat that holds such a licence must read, in every
+    # figure the sweep records, like the same seat without it. The first sweep of the cost split found two scenarios that summed the price of
+    # the licences a seat holds on their own (160's reclaim, 050's retained add-on cost): 12 seats booked more and 8 booked less than on
+    # master. Swept same-tree-twice here, so the only thing that differs between two stacks is the licence.
+    BeforeAll {
+        $script:twSweep = Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1'
+        $script:twShapes = @('nonGuestNoAct', 'exForwardNoRow', 'roomPlain', 'roomHold', 'gMbx', 'nonGuestDormant', 'nonGuestNever', 'disabledPlain',
+                             'nonGuestSharedMbxBig', 'exLegacyHold')
+        $script:twPairs = @(
+            @{ With = 'SPE_E3+SHAREPOINTSTORAGE';                    Without = 'SPE_E3' }
+            @{ With = 'SPE_E3+DYN365_ENTERPRISE_SALES';              Without = 'SPE_E3' }
+            @{ With = 'ENTERPRISEPACK+DYN365_ENTERPRISE_SALES';      Without = 'ENTERPRISEPACK' }
+            @{ With = 'SPE_E3+EMS+DYN365_ENTERPRISE_SALES';          Without = 'SPE_E3+EMS' }
+            @{ With = 'SPE_E3+DYN365_CUSTOMER_INSIGHTS_BASE';        Without = 'SPE_E3' }
+        )
+        $stacks = @($script:twPairs | ForEach-Object { $_.With; $_.Without }) + @('DYN365_ENTERPRISE_SALES', 'SPE_E3+POWER_BI_PRO') | Select-Object -Unique
+        $script:twOut = Join-Path $TestDrive 'twin-same-tree'
+        $null = & $script:twSweep -BaselinePath $script:repoRoot -CandidatePath $script:repoRoot -Families 'Enterprise' -PstnData $false `
+            -Shapes $script:twShapes -Stacks $stacks -OutputDirectory $script:twOut -BaselineLabel 'left' -CandidateLabel 'right' 6>&1
+        $script:twRun = Get-Content (Join-Path $script:twOut 'run-candidate.json') -Raw | ConvertFrom-Json
+        function script:Get-TwSeat { param([string]$Shape, [string]$Stack) @($script:twRun.seats | Where-Object { $_.seat -eq "Enterprise/pstn=False/$Shape/$Stack" })[0] }
+        # Every money field of a seat, as strings: the row (cost, savings, compliance) and each rec's tag, tier, savings, confidence, priority,
+        # claim stamp, hatch and compliance cost. Text is not money, and the clause is text.
+        function script:Get-TwMoney {
+            param($Seat)
+            $recs = @($Seat.recs | ForEach-Object { '{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}' -f $_.tag, $_.tier, $_.savings, $_.confidence, $_.priority, ((@($_.flaggedSkus) | Sort-Object) -join ','), $_.hatch, $_.complianceCost })
+            return @("annual=$($Seat.annual)", "rowSav=$($Seat.rowSav)") + $recs
+        }
+    }
+    It 'sweeps every pair on every shape (non-vacuity)' {
+        $script:twRun.seats.Count | Should -Be ($script:twShapes.Count * 10) -Because "ten stacks: five pairs sharing three bases, the Dynamics licence alone and the Power BI Pro control"
+        foreach ($pair in $script:twPairs) {
+            foreach ($shape in $script:twShapes) {
+                (Get-TwSeat $shape $pair.With) | Should -Not -BeNullOrEmpty -Because "$shape / $($pair.With)"
+                (Get-TwSeat $shape $pair.Without) | Should -Not -BeNullOrEmpty -Because "$shape / $($pair.Without)"
+            }
+        }
+    }
+    It 'each stack beside its licence costs the same, books the same row and carries the same money on every rec as the stack without it' {
+        $checked = 0
+        foreach ($pair in $script:twPairs) {
+            foreach ($shape in $script:twShapes) {
+                $with = Get-TwMoney (Get-TwSeat $shape $pair.With)
+                $without = Get-TwMoney (Get-TwSeat $shape $pair.Without)
+                ($with -join ' ;; ') | Should -BeExactly ($without -join ' ;; ') -Because "${shape}: $($pair.With) against $($pair.Without)"
+                $checked++
+            }
+        }
+        $checked | Should -Be 50
+    }
+    It 'the pairs book real money, so the equality is not between two zeros (050''s right-size, 135''s reclaim, 010''s removal)' {
+        [decimal](Get-TwSeat 'nonGuestNoAct' 'SPE_E3').rowSav | Should -Be 371.64
+        [decimal](Get-TwSeat 'nonGuestNoAct' 'SPE_E3+DYN365_ENTERPRISE_SALES').rowSav | Should -Be 371.64 -Because '050 subtracted the 91.00 from a cost it was never in and booked 0 here (then 135 booked the whole licence)'
+        [decimal](Get-TwSeat 'disabledPlain' 'SPE_E3+DYN365_ENTERPRISE_SALES').rowSav | Should -Be 476.04
+        @((Get-TwSeat 'exForwardNoRow' 'SPE_E3+DYN365_ENTERPRISE_SALES').recs | Where-Object { $_.tag -eq 'FORWARDING_MAILBOX' -and [decimal]$_.savings -gt 0 }).Count | Should -BeGreaterThan 0
+    }
+    It 'a Dynamics 365 licence ALONE costs nothing and books nothing on any shape' {
+        foreach ($shape in $script:twShapes) {
+            $seat = Get-TwSeat $shape 'DYN365_ENTERPRISE_SALES'
+            [decimal]$seat.annual | Should -Be 0 -Because $shape
+            [decimal]$seat.rowSav | Should -Be 0 -Because "$shape : the audit does not assess it, so no card books it"
+        }
+    }
+    It 'CONTROL: an ordinary add-on beside the suite DOES change the cost on the same shapes, so the comparison can fail' {
+        foreach ($shape in $script:twShapes) {
+            [decimal](Get-TwSeat $shape 'SPE_E3+POWER_BI_PRO').annual | Should -Not -Be ([decimal](Get-TwSeat $shape 'SPE_E3').annual) -Because $shape
+        }
     }
 }
 

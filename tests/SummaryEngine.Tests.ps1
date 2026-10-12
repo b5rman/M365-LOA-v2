@@ -3047,6 +3047,34 @@ Describe 'EX-01 / EX-15 narrative twins in the .txt (LICENSING COMPLIANCE)' {
             ($seen01 | Where-Object { $_ }).Count | Should -BeGreaterThan 0
             ($seen01 | Where-Object { -not $_ }).Count | Should -BeGreaterThan 0
         }
+
+        It 'The legacy Dynamics 365 Marketing notice (2026-10-12) joins the matrix: its .txt twin is present exactly when its exec CSV row is, over holders 0 / 1 / 2 and a look-alike spelling' {
+            # Same behavioural idiom as the matrix above (presence on both surfaces, never wording), with its own gate: the number of
+            # accounts whose 'Assigned Licenses' holds the part number D365_MARKETING_USER, counted from the user rows by both writers.
+            $mk = {
+                param($Upn, $Licenses)
+                New-MockUserRow -UPN $Upn -AnnualCost 420 -Licenses $Licenses
+            }
+            $states = @(
+                @{ Name = 'two holders'; Rows = @((& $mk 'm1@contoso.com' 'SPB; D365_MARKETING_USER'), (& $mk 'm2@contoso.com' 'D365_MARKETING_USER'), (& $mk 'ok@contoso.com' 'SPE_E3')) }
+                @{ Name = 'one holder';  Rows = @((& $mk 'm1@contoso.com' 'D365_MARKETING_USER'), (& $mk 'ok@contoso.com' 'SPE_E3')) }
+                @{ Name = 'no holder';   Rows = @((& $mk 'ok@contoso.com' 'SPE_E3')) }
+                @{ Name = 'look-alike';  Rows = @((& $mk 'x@contoso.com' 'D365_MARKETING_USER_PLUS; SPE_E3')) }
+            )
+            $seenOn = 0; $seenOff = 0; $i = 0
+            foreach ($st in $states) {
+                $i++
+                $csv = Build-ExecutiveSummary -UserRows $st.Rows -SkuInventoryData @{}
+                $path = Export-OptimizationSummaryText -UserRows $st.Rows -SummaryRows $csv -OutputFolder $TestDrive -Timestamp ("EXLM{0:00}" -f $i)
+                $lines = @(Get-Content -LiteralPath $path -Encoding UTF8)
+                $csvHas = @($csv | Where-Object { $_.Category -like 'Legacy Dynamics 365 Marketing user licences:*' }).Count -gt 0
+                $txtHas = @($lines | Where-Object { $_ -match '^\s*Legacy Marketing licences\s*:' }).Count -gt 0
+                $txtHas | Should -Be $csvHas -Because "the legacy Marketing gates must agree on state '$($st.Name)'"
+                if ($csvHas) { $seenOn++ } else { $seenOff++ }
+            }
+            $seenOn | Should -BeGreaterThan 0 -Because 'non-vacuity: a matrix in which neither surface fires would pass trivially'
+            $seenOff | Should -BeGreaterThan 0
+        }
     }
 
     Context 'THE POINT -- the twins reach the Word document through the real AssessmentDoc parser' {
@@ -4461,7 +4489,7 @@ Describe 'Disabled accounts -- a name is a label: named-but-unpriced is paid, tr
     # spellings; non-vacuity asserted below.
     BeforeAll {
         $script:nfCat = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue
-        foreach ($s in @('DYN365_BUSCENTRAL_TEAM_MEMBER', 'TEAMS_COMMERCIAL_TRIAL')) {
+        foreach ($s in @('DYN365_BUSCENTRAL_PREMIUM', 'TEAMS_COMMERCIAL_TRIAL')) {
             $script:nfCat.FriendlyNames.ContainsKey($s) | Should -BeTrue -Because "non-vacuity: $s is a named part number"
             $script:nfCat.MonthlyPrices.ContainsKey($s) | Should -BeFalse -Because "non-vacuity: $s has no price row"
         }
@@ -4481,7 +4509,7 @@ Describe 'Disabled accounts -- a name is a label: named-but-unpriced is paid, tr
     }
 
     It 'a named licence with no price row counts as PAID, never free-SKU-only' {
-        $rows = @(New-NfRow -Upn 'named@c.com' -Licenses 'DYN365_BUSCENTRAL_TEAM_MEMBER')
+        $rows = @(New-NfRow -Upn 'named@c.com' -Licenses 'DYN365_BUSCENTRAL_PREMIUM')
         $t = Get-NfSummaryText -Rows $rows -SkuInventoryData @{ FreeSkuSet = $script:nfFree } -Ts 'NFSPLIT1'
         $t | Should -Match '\(1 paid, 0 free-SKU-only\)'
     }
@@ -4491,7 +4519,7 @@ Describe 'Disabled accounts -- a name is a label: named-but-unpriced is paid, tr
             (New-NfRow -Upn 'trial@c.com' -Licenses 'TEAMS_COMMERCIAL_TRIAL')
             (New-NfRow -Upn 'zero@c.com' -Licenses 'TEAMS_EXPLORATORY')
             (New-NfRow -Upn 'both@c.com' -Licenses 'TEAMS_COMMERCIAL_TRIAL; TEAMS_EXPLORATORY')
-            (New-NfRow -Upn 'mixed@c.com' -Licenses 'TEAMS_COMMERCIAL_TRIAL; DYN365_BUSCENTRAL_TEAM_MEMBER')
+            (New-NfRow -Upn 'mixed@c.com' -Licenses 'TEAMS_COMMERCIAL_TRIAL; DYN365_BUSCENTRAL_PREMIUM')
         )
         $t = Get-NfSummaryText -Rows $rows -SkuInventoryData @{ FreeSkuSet = $script:nfFree } -Ts 'NFSPLIT2'
         $t | Should -Match '\(1 paid, 3 free-SKU-only\)'
@@ -4508,7 +4536,7 @@ Describe 'Disabled accounts -- a name is a label: named-but-unpriced is paid, tr
         $rows = @(
             (New-NfRow -Upn 'apps@c.com' -Licenses 'POWER_BI_STANDARD_FACULTY')
             (New-NfRow -Upn 'teams@c.com' -Licenses 'MS_TEAMS_IW')
-            (New-NfRow -Upn 'named@c.com' -Licenses 'DYN365_BUSCENTRAL_TEAM_MEMBER')
+            (New-NfRow -Upn 'named@c.com' -Licenses 'DYN365_BUSCENTRAL_PREMIUM')
         )
         $t = Get-NfSummaryText -Rows $rows -SkuInventoryData @{ FreeSkuSet = $script:nfFree } -Ts 'NFSPLIT9'
         $t | Should -Match '\(1 paid, 2 free-SKU-only\)'
@@ -4941,5 +4969,368 @@ Describe 'Build-ExecutiveSummary -- Teams Rooms Pro to Basic joins Estimated Opt
         Get-RmTxtAmount $t 'Teams Rooms Pro to Basic: \d+ of \d+ rooms -- \D([\d.,]+?)/yr' | Should -Be ([decimal]1249.20) -Because 'only the three priced rooms are valued'
         $script:rmTxt.Text | Should -Not -Match 'retired Rooms licence'
     }
+    }
+}
+
+# ================================================================
+# Spend counted, not assessed (owner decision 2026-10-12)
+# ================================================================
+# Two kinds of real money were invisible in every total: the Dynamics 365 app licences (priced now, kept out of every per-user cost
+# because the audit collects no Dynamics usage) and the tenant-level subscriptions (storage, capacity, one plan, shared Cloud PCs:
+# bought, never assigned, so price x consumed read 0.00). Total Annual M365 Spend now carries both; the headline (Estimated
+# Optimization Potential) carries neither, because neither is a saving.
+Describe 'Build-ExecutiveSummary -- Total Annual M365 Spend counts the Dynamics 365 app licences and the tenant-level subscriptions (2026-10-12)' {
+
+    BeforeAll {
+        function script:New-SpRow {
+            param([string]$UPN, [string]$Category = 'No Findings', [decimal]$AnnualCost = 0, [decimal]$Savings = 0, [string]$Tags = '',
+                  [string]$Licenses = 'Microsoft 365 E3', $Unassessed = $null)
+            $row = New-MockUserRow -UPN $UPN -Category $Category -AnnualCost $AnnualCost -Savings $Savings -Tags $Tags -Licenses $Licenses
+            if ($null -ne $Unassessed) { $row | Add-Member -NotePropertyName 'Unassessed Licence Cost (EUR)' -NotePropertyValue ([decimal]$Unassessed) }
+            $row
+        }
+        # Three savings rows (Tier 1 420, Tier 2 100, Other 60) and two accounts that hold a Dynamics 365 app licence beside Microsoft 365 E3.
+        function script:New-SpRows {
+            param([switch]$NoColumn)
+            $dyn = if ($NoColumn) { $null } else { 1092.00 }
+            @(
+                (New-SpRow -UPN 'dormant@contoso.com'   -Category 'Dormant'          -AnnualCost 420 -Savings 420 -Tags 'DORMANT' -Unassessed $(if ($NoColumn) { $null } else { 0 }))
+                (New-SpRow -UPN 'rightsize@contoso.com' -Category 'EXO Right-Sizing' -AnnualCost 300 -Savings 100 -Tags 'EXO_RIGHTSIZE' -Unassessed $(if ($NoColumn) { $null } else { 0 }))
+                (New-SpRow -UPN 'compgap@contoso.com'   -Category 'Compliance Gap'   -AnnualCost 200 -Savings 60  -Tags 'COMPLIANCE_GAP' -Unassessed $(if ($NoColumn) { $null } else { 0 }))
+                (New-SpRow -UPN 'dyn1@contoso.com' -AnnualCost 476.04 -Licenses 'SPE_E3; DYN365_ENTERPRISE_SALES' -Unassessed $dyn)
+                (New-SpRow -UPN 'dyn2@contoso.com' -AnnualCost 476.04 -Licenses 'SPE_E3; DYN365_ENTERPRISE_SALES' -Unassessed $dyn)
+            )
+        }
+        # Microsoft 365 E3 with 20 spare seats (the pool), 1,000 GB of extra file storage and 20 Dataverse database units (tenant-level,
+        # priced), 5 Dataverse log units (tenant-level, NO price), and the Dynamics licence fully assigned (no pool of its own).
+        function script:New-SpSkus {
+            param([switch]$NoTenantLevel)
+            $list = @(New-MockSubscribedSku -SkuPartNumber 'SPE_E3' -Enabled 100 -Consumed 80) +
+                    @(New-MockSubscribedSku -SkuPartNumber 'DYN365_ENTERPRISE_SALES' -Enabled 2 -Consumed 2)
+            if (-not $NoTenantLevel) {
+                $list += New-MockSubscribedSku -SkuPartNumber 'SHAREPOINTSTORAGE' -Enabled 1000 -Consumed 0 -AppliesTo 'Company'
+                $list += New-MockSubscribedSku -SkuPartNumber 'CDS_DB_CAPACITY' -Enabled 20 -Consumed 0 -AppliesTo 'Company'
+                $list += New-MockSubscribedSku -SkuPartNumber 'CDS_LOG_CAPACITY' -Enabled 5 -Consumed 0 -AppliesTo 'Company'
+            }
+            return , $list
+        }
+        function script:Get-SpAmount {
+            param($Rows, [string]$Tier, [string]$Category)
+            $row = @($Rows | Where-Object { $_.Tier -eq $Tier -and $_.Category -eq $Category }) | Select-Object -First 1
+            if (-not $row) { throw "no $Tier row named '$Category'" }
+            [decimal]$row.'Annual Amount (EUR)'
+        }
+        $script:spAssessable = [decimal](420 + 300 + 200 + 476.04 + 476.04)
+        $script:spUnassessed = [decimal](2 * 1092.00)
+        $script:spStorage    = [math]::Round([decimal](Get-SkuMonthlyPrice 'SHAREPOINTSTORAGE') * 12 * 1000, 2)
+        $script:spDataverse  = [math]::Round([decimal](Get-SkuMonthlyPrice 'CDS_DB_CAPACITY') * 12 * 20, 2)
+        $script:spTenant     = $script:spStorage + $script:spDataverse
+        $script:spPool       = [math]::Round([decimal](Get-SkuMonthlyPrice 'SPE_E3') * 12 * 20, 2)
+        $script:spUser       = [decimal](420 + 100 + 60)
+        $script:spWith       = Build-ExecutiveSummary -UserRows (New-SpRows) -SkuInventoryData @{} -SubscribedSkus (New-SpSkus)
+    }
+
+    It 'the fixture amounts are what the price list says (non-vacuity for every figure below)' {
+        $script:spStorage | Should -Be 2160.00 -Because '0.18 x 12 x 1000 GB'
+        $script:spDataverse | Should -Be 8328.00 -Because '34.70 x 12 x 20'
+        $script:spPool | Should -Be 9520.80 -Because '39.67 x 12 x 20 spare seats'
+        [decimal](Get-SkuMonthlyPrice 'DYN365_ENTERPRISE_SALES') * 12 | Should -Be 1092.00
+    }
+
+    It 'Total Annual M365 Spend = the assessable cost + the Dynamics licences + the tenant-level subscriptions + the pool' {
+        Get-SpAmount $script:spWith 'Overview' 'Total Annual M365 Spend' | Should -Be ($script:spAssessable + $script:spUnassessed + $script:spTenant + $script:spPool)
+        Get-SpAmount $script:spWith 'Overview' 'Total Annual M365 Spend' | Should -Be 24064.88
+    }
+
+    It 'CONTROL: each term moves the total by exactly its own amount (the column, the tenant-level SKUs, both, neither)' {
+        $base = $script:spAssessable + $script:spPool
+        $noTenant = Build-ExecutiveSummary -UserRows (New-SpRows) -SkuInventoryData @{} -SubscribedSkus (New-SpSkus -NoTenantLevel)
+        $noColumn = Build-ExecutiveSummary -UserRows (New-SpRows -NoColumn) -SkuInventoryData @{} -SubscribedSkus (New-SpSkus)
+        $neither  = Build-ExecutiveSummary -UserRows (New-SpRows -NoColumn) -SkuInventoryData @{} -SubscribedSkus (New-SpSkus -NoTenantLevel)
+        Get-SpAmount $noTenant 'Overview' 'Total Annual M365 Spend' | Should -Be ($base + $script:spUnassessed)
+        Get-SpAmount $noColumn 'Overview' 'Total Annual M365 Spend' | Should -Be ($base + $script:spTenant) -Because 'an older CSV without the column reads 0 for it'
+        Get-SpAmount $neither 'Overview' 'Total Annual M365 Spend' | Should -Be $base -Because 'this is the figure the audit printed before the change'
+    }
+
+    It 'the headline does NOT move: nothing here is a saving (Estimated Optimization Potential is the user rows + the pool, with and without the two terms)' {
+        $neither = Build-ExecutiveSummary -UserRows (New-SpRows -NoColumn) -SkuInventoryData @{} -SubscribedSkus (New-SpSkus -NoTenantLevel)
+        Get-SpAmount $script:spWith 'Overview' 'Estimated Optimization Potential' | Should -Be ($script:spUser + $script:spPool)
+        Get-SpAmount $neither 'Overview' 'Estimated Optimization Potential' | Should -Be ($script:spUser + $script:spPool)
+        # Only its percentage has the larger spend underneath it.
+        $pctWith = ($script:spWith | Where-Object { $_.Category -eq 'Estimated Optimization Potential' }).'Pct of Spend'
+        $pctWithout = ($neither | Where-Object { $_.Category -eq 'Estimated Optimization Potential' }).'Pct of Spend'
+        $pctWith | Should -Be "$([math]::Round(($script:spUser + $script:spPool) / 24064.88 * 100, 1))%"
+        $pctWithout | Should -Not -Be $pctWith
+    }
+
+    It 'emits the Spend rows in order: each priced tenant-level subscription (largest first), a count-only row for the unpriced one, the total, then the Dynamics row' {
+        $spend = @($script:spWith | Where-Object { $_.Tier -eq 'Spend' })
+        $spend.Count | Should -Be 5
+        $spend[0].Category | Should -Be 'Tenant-level subscription: Dataverse Database Capacity'
+        $spend[0].Users | Should -Be 20 -Because 'Users = the prepaid units'
+        [decimal]$spend[0].'Annual Amount (EUR)' | Should -Be 8328.00
+        $spend[0].'Pct of Spend' | Should -Be "$([math]::Round(8328.00 / 24064.88 * 100, 1))%"
+        $spend[1].Category | Should -Be 'Tenant-level subscription: Office 365 Extra File Storage'
+        $spend[1].Users | Should -Be 1000
+        [decimal]$spend[1].'Annual Amount (EUR)' | Should -Be 2160.00
+        $spend[2].Category | Should -Be 'Tenant-level subscription: Dataverse Log Capacity (no list price)'
+        $spend[2].Users | Should -Be 5
+        $spend[2].'Annual Amount (EUR)' | Should -Be '' -Because 'count-only: a printed zero would assert there is nothing here'
+        $spend[3].Category | Should -Be 'TENANT-LEVEL SUBSCRIPTIONS TOTAL'
+        [decimal]$spend[3].'Annual Amount (EUR)' | Should -Be 10488.00
+        $spend[3].Users | Should -Be ''
+        $spend[4].Category | Should -Be 'Unassessed app licences (Dynamics 365): 2 account(s)'
+        $spend[4].Users | Should -Be 2 -Because 'Users = the accounts whose column is above zero, not the five rows'
+        [decimal]$spend[4].'Annual Amount (EUR)' | Should -Be 2184.00
+        $spend[4].'Pct of Spend' | Should -Be "$([math]::Round(2184.00 / 24064.88 * 100, 1))%"
+    }
+
+    It 'sits OUTSIDE the savings reconciliation: Tier 1 + Tier 2 + Other + Pool + Tenant right-sizing still equals the headline, with the Spend rows present' {
+        $tier1 = Get-SpAmount $script:spWith 'Tier 1' 'TIER 1 SUBTOTAL'
+        $tier2 = Get-SpAmount $script:spWith 'Tier 2' 'TIER 2 SUBTOTAL'
+        $other = Get-SpAmount $script:spWith 'Tier 2' 'OTHER SAVINGS (Tier-3-primary rows with secondary reclaim)'
+        $pool  = Get-SpAmount $script:spWith 'Pool' 'POOL WASTE TOTAL'
+        @($script:spWith | Where-Object { $_.Tier -eq 'Spend' }).Count | Should -BeGreaterThan 0 -Because 'non-vacuity: the Spend rows are there'
+        @($script:spWith | Where-Object { $_.Category -eq 'TENANT RIGHT-SIZING TOTAL' }).Count | Should -Be 0 -Because 'no Rooms term in this fixture'
+        $tier1 | Should -Be 420
+        $tier2 | Should -Be 100
+        $other | Should -Be 60
+        $pool | Should -Be $script:spPool
+        ($tier1 + $tier2 + $other + $pool) | Should -Be (Get-SpAmount $script:spWith 'Overview' 'Estimated Optimization Potential')
+        # No Spend amount leaks into a subtotal or the pool: both subtotals and the pool are what they are without the terms.
+        $neither = Build-ExecutiveSummary -UserRows (New-SpRows -NoColumn) -SkuInventoryData @{} -SubscribedSkus (New-SpSkus -NoTenantLevel)
+        foreach ($c in @(@('Tier 1', 'TIER 1 SUBTOTAL'), @('Tier 2', 'TIER 2 SUBTOTAL'), @('Pool', 'POOL WASTE TOTAL'))) {
+            Get-SpAmount $script:spWith $c[0] $c[1] | Should -Be (Get-SpAmount $neither $c[0] $c[1]) -Because $c[1]
+        }
+    }
+
+    It 'the block appears only when one of the two terms is above zero: an older CSV on a tenant with no tenant-level subscription, or only an UNPRICED one, has no Spend row' {
+        $none = Build-ExecutiveSummary -UserRows (New-SpRows -NoColumn) -SkuInventoryData @{} -SubscribedSkus (New-SpSkus -NoTenantLevel)
+        @($none | Where-Object { $_.Tier -eq 'Spend' }).Count | Should -Be 0
+        $noTenantSkus = New-SpSkus -NoTenantLevel
+        $unpricedOnly = Build-ExecutiveSummary -UserRows (New-SpRows -NoColumn) -SkuInventoryData @{} -SubscribedSkus (@($noTenantSkus) + @(New-MockSubscribedSku -SkuPartNumber 'CDS_LOG_CAPACITY' -Enabled 5 -Consumed 0 -AppliesTo 'Company'))
+        @($unpricedOnly | Where-Object { $_.Tier -eq 'Spend' }).Count | Should -Be 0 -Because 'a count-only row alone is not a spend block'
+        # CONTROL: the Dynamics term alone, and the tenant term alone, each produce their own rows and not the other's.
+        $dynOnly = Build-ExecutiveSummary -UserRows (New-SpRows) -SkuInventoryData @{} -SubscribedSkus (New-SpSkus -NoTenantLevel)
+        @($dynOnly | Where-Object { $_.Tier -eq 'Spend' } | ForEach-Object { $_.Category }) | Should -Be @('Unassessed app licences (Dynamics 365): 2 account(s)')
+        $tenantOnly = Build-ExecutiveSummary -UserRows (New-SpRows -NoColumn) -SkuInventoryData @{} -SubscribedSkus (New-SpSkus)
+        @($tenantOnly | Where-Object { $_.Tier -eq 'Spend' -and $_.Category -like 'Unassessed*' }).Count | Should -Be 0
+        @($tenantOnly | Where-Object { $_.Tier -eq 'Spend' -and $_.Category -eq 'TENANT-LEVEL SUBSCRIPTIONS TOTAL' }).Count | Should -Be 1
+    }
+
+    It 'a tenant-level subscription that is not Enabled, holds no units, or is free (WINDOWS_STORE, 0.00) is in no Spend row' {
+        $skus = @(New-MockSubscribedSku -SkuPartNumber 'SPE_E3' -Enabled 100 -Consumed 100) +
+                @(New-MockSubscribedSku -SkuPartNumber 'SHAREPOINTSTORAGE' -Enabled 1000 -Consumed 0 -AppliesTo 'Company' -CapabilityStatus 'Suspended') +
+                @(New-MockSubscribedSku -SkuPartNumber 'CDS_DB_CAPACITY' -Enabled 0 -Consumed 0 -AppliesTo 'Company') +
+                @(New-MockSubscribedSku -SkuPartNumber 'WINDOWS_STORE' -Enabled 10000 -Consumed 40 -AppliesTo 'Company')
+        $r = Build-ExecutiveSummary -UserRows (New-SpRows -NoColumn) -SkuInventoryData @{} -SubscribedSkus $skus
+        @($r | Where-Object { $_.Tier -eq 'Spend' }).Count | Should -Be 0
+        # CONTROL: the same subscription Enabled is counted.
+        $on = Build-ExecutiveSummary -UserRows (New-SpRows -NoColumn) -SkuInventoryData @{} -SubscribedSkus @(New-MockSubscribedSku -SkuPartNumber 'SHAREPOINTSTORAGE' -Enabled 1000 -Consumed 0 -AppliesTo 'Company')
+        Get-SpAmount $on 'Spend' 'TENANT-LEVEL SUBSCRIPTIONS TOTAL' | Should -Be 2160.00
+    }
+
+    It 'the pool: a priced Dynamics user licence with spare seats enters it like any paid licence; a tenant-level subscription never does, by the catalogue list or by the flag' {
+        $skus = @(
+            (New-MockSubscribedSku -SkuPartNumber 'DYN365_ENTERPRISE_SALES' -Enabled 5 -Consumed 2)
+            (New-MockSubscribedSku -SkuPartNumber 'SHAREPOINTSTORAGE' -Enabled 1000 -Consumed 0 -AppliesTo 'Company')
+            (New-MockSubscribedSku -SkuPartNumber 'Windows_365_S_2vCPU_4GB_64GB' -Enabled 10 -Consumed 0 -AppliesTo 'User')
+            (New-MockSubscribedSku -SkuPartNumber 'POWER_BI_PRO' -Enabled 10 -Consumed 0 -AppliesTo 'User')
+        )
+        $r = Build-ExecutiveSummary -UserRows (New-SpRows -NoColumn) -SkuInventoryData @{} -SubscribedSkus $skus
+        $pool = @($r | Where-Object { $_.Tier -eq 'Pool' -and $_.Category -notmatch 'TOTAL' } | ForEach-Object { $_.Category })
+        $pool | Should -Contain 'Dynamics 365 for Sales Enterprise Edition (3/5 unassigned)' -Because 'a priced Dynamics user licence is a paid user licence the tenant owns and nobody holds'
+        $pool | Should -Contain 'Power BI Pro (10/10 unassigned)' -Because 'CONTROL: an ordinary user-level licence enters it'
+        @($pool | Where-Object { $_ -like 'Office 365 Extra File Storage*' }).Count | Should -Be 0 -Because 'flagged Company'
+        @($pool | Where-Object { $_ -like 'Windows 365 Shared Use*' }).Count | Should -Be 0 -Because 'the catalogue names it tenant-level even where Graph says User: it is counted once, in the tenant spend'
+        Get-SpAmount $r 'Pool' 'POOL WASTE TOTAL' | Should -Be ([math]::Round((91.00 * 12 * 3) + (12.10 * 12 * 10), 2))
+        # The same two subscriptions are in the tenant-level spend, not the pool.
+        @($r | Where-Object { $_.Tier -eq 'Spend' -and $_.Category -like '*Windows 365 Shared Use*' }).Count | Should -Be 1
+        # The Tier-1 'Unassigned Licenses' display rows follow the same rule.
+        $unassigned = @($r | Where-Object { $_.Category -like 'Unassigned Licenses:*' } | ForEach-Object { $_.Category })
+        $unassigned | Should -Contain 'Unassigned Licenses: Dynamics 365 for Sales Enterprise Edition (3/5)'
+        @($unassigned | Where-Object { $_ -like '*Extra File Storage*' -or $_ -like '*Shared Use*' }).Count | Should -Be 0
+    }
+
+    It 'the text export keeps the same pool: a tenant-level subscription is not an UNASSIGNED LICENSES line and not a pool line (catalogue list or flag)' {
+        $skus = @(
+            (New-MockSubscribedSku -SkuPartNumber 'SPE_E3' -Enabled 100 -Consumed 100)
+            (New-MockSubscribedSku -SkuPartNumber 'SHAREPOINTSTORAGE' -Enabled 1000 -Consumed 0 -AppliesTo 'Company')
+            (New-MockSubscribedSku -SkuPartNumber 'Windows_365_S_2vCPU_4GB_64GB' -Enabled 10 -Consumed 0 -AppliesTo 'User')
+            (New-MockSubscribedSku -SkuPartNumber 'POWER_BI_PRO' -Enabled 10 -Consumed 0 -AppliesTo 'User')
+        )
+        $rows = New-SpRows -NoColumn
+        $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus $skus
+        $path = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $sum -SubscribedSkus $skus -OutputFolder $TestDrive -Timestamp 'TSPOOL01'
+        $text = Get-Content -LiteralPath $path -Raw
+        $text | Should -Match '(?m)^    Power BI Pro: 10/10 unassigned' -Because 'CONTROL: an ordinary user-level licence is a line'
+        $text | Should -Not -Match '(?m)^    Office 365 Extra File Storage: \d+/\d+ unassigned'
+        $text | Should -Not -Match '(?m)^    Windows 365 Shared Use[^:]*: \d+/\d+ unassigned'
+    }
+}
+
+Describe 'Export-OptimizationSummaryText -- the SPEND COUNTED, NOT ASSESSED block narrates the Spend rows (2026-10-12)' {
+
+    BeforeAll {
+        function script:New-SpTxtRow {
+            param([string]$UPN, [decimal]$AnnualCost = 476.04, [decimal]$Unassessed = 0, [string]$Licenses = 'SPE_E3')
+            $row = New-MockUserRow -UPN $UPN -AnnualCost $AnnualCost -Licenses $Licenses
+            $row | Add-Member -NotePropertyName 'Unassessed Licence Cost (EUR)' -NotePropertyValue $Unassessed
+            $row
+        }
+        function script:Get-SpTxt {
+            param([object[]]$Rows, [object[]]$Skus, [string]$Stamp, [string]$Culture = 'en-US')
+            $orig = [System.Threading.Thread]::CurrentThread.CurrentCulture
+            try {
+                [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::GetCultureInfo($Culture)
+                $sum = Build-ExecutiveSummary -UserRows $Rows -SkuInventoryData @{} -SubscribedSkus $Skus
+                $path = Export-OptimizationSummaryText -UserRows $Rows -SummaryRows $sum -SubscribedSkus $Skus -OutputFolder $TestDrive -Timestamp $Stamp
+            } finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $orig }
+            [pscustomobject]@{ Summary = $sum; Lines = @(Get-Content -LiteralPath $path -Encoding UTF8) }
+        }
+        $script:spxRows = @(
+            (New-SpTxtRow -UPN 'dyn1@contoso.com' -Unassessed 1092.00 -Licenses 'SPE_E3; DYN365_ENTERPRISE_SALES')
+            (New-SpTxtRow -UPN 'dyn2@contoso.com' -Unassessed 1092.00 -Licenses 'SPE_E3; DYN365_ENTERPRISE_SALES')
+            (New-SpTxtRow -UPN 'plain@contoso.com')
+        )
+        $script:spxSkus = @(
+            (New-MockSubscribedSku -SkuPartNumber 'SPE_E3' -Enabled 3 -Consumed 3)
+            (New-MockSubscribedSku -SkuPartNumber 'DYN365_ENTERPRISE_SALES' -Enabled 2 -Consumed 2)
+            (New-MockSubscribedSku -SkuPartNumber 'SHAREPOINTSTORAGE' -Enabled 1000 -Consumed 0 -AppliesTo 'Company')
+            (New-MockSubscribedSku -SkuPartNumber 'CDS_DB_CAPACITY' -Enabled 20 -Consumed 0 -AppliesTo 'Company')
+        )
+        $script:spxEuro = [string][char]0x20AC
+    }
+
+    It 'writes the block verbatim: the header, the subscriptions with their units and yearly amount, the total with its share, the Dynamics line and the Note' {
+        $t = Get-SpTxt -Rows $script:spxRows -Skus $script:spxSkus -Stamp 'TSTXT01'
+        $e = $script:spxEuro
+        $total = 3 * 476.04 + 2184.00 + 10488.00
+        $pct = [math]::Round(10488.00 / $total * 100, 1)
+        $i = [array]::IndexOf($t.Lines, '  SPEND COUNTED, NOT ASSESSED:')
+        $i | Should -BeGreaterThan -1
+        $t.Lines[$i + 1] | Should -BeExactly '    Tenant-level subscriptions (bought for the tenant, never a per-user cost):'
+        $t.Lines[$i + 2] | Should -BeExactly "      Dataverse Database Capacity: 20 unit(s) -- ${e}8,328.00/yr"
+        $t.Lines[$i + 3] | Should -BeExactly "      Office 365 Extra File Storage: 1000 unit(s) -- ${e}2,160.00/yr"
+        $t.Lines[$i + 4] | Should -BeExactly "      Tenant-level subscriptions total : ${e}10,488.00/yr  ($pct%)"
+        $t.Lines[$i + 5] | Should -BeExactly "    Dynamics 365 user licences: 2 account(s) -- ${e}2,184.00/yr counted in spend; no assessment books them (no Dynamics usage is collected)"
+        $t.Lines[$i + 6] | Should -BeExactly '    Note: these amounts are inside Total Annual M365 Spend and in no saving.'
+        # The headline the .txt prints carries the amounts the block names.
+        $totalText = ([decimal]$total).ToString('N2', [System.Globalization.CultureInfo]::GetCultureInfo('en-US'))
+        @($t.Lines | Where-Object { $_ -match "^  Total Annual M365 Spend\s+: ${e}$([regex]::Escape($totalText))$" }).Count | Should -Be 1
+    }
+
+    It 'sits after the TENANT RIGHT-SIZING block when the tenant has one, after the pool otherwise, and before the next section; blank-line separated' {
+        $skus = $script:spxSkus + @(New-MockSubscribedSku -SkuPartNumber 'Microsoft_Teams_Rooms_Pro' -Enabled 3 -Consumed 3) + @(New-MockSubscribedSku -SkuPartNumber 'POWER_BI_PRO' -Enabled 10 -Consumed 0)
+        $t = Get-SpTxt -Rows $script:spxRows -Skus $skus -Stamp 'TSTXT02'
+        $pool = [array]::IndexOf($t.Lines, '  TENANT POOL -- Unassigned License Waste:')
+        $rooms = [array]::IndexOf($t.Lines, '  TENANT RIGHT-SIZING -- Teams Rooms:')
+        $spend = [array]::IndexOf($t.Lines, '  SPEND COUNTED, NOT ASSESSED:')
+        $cost = [array]::IndexOf($t.Lines, 'COST ANALYSIS (EUR):')
+        ($pool -gt -1 -and $rooms -gt $pool -and $spend -gt $rooms -and $cost -gt $spend) | Should -BeTrue -Because "pool $pool, rooms $rooms, spend $spend, cost $cost"
+        $t.Lines[$spend - 1] | Should -BeExactly '' -Because 'a blank line separates it from the block before'
+        # Without the Rooms SKU and the pool it follows the Tier 2 lines directly.
+        $plain = Get-SpTxt -Rows $script:spxRows -Skus $script:spxSkus -Stamp 'TSTXT03'
+        $tier2 = ([array]::IndexOf($plain.Lines, '  TIER 2 -- Right-Sizing Opportunities:'))
+        $tier2 | Should -BeGreaterThan -1
+        [array]::IndexOf($plain.Lines, '  SPEND COUNTED, NOT ASSESSED:') | Should -BeGreaterThan $tier2
+        [array]::IndexOf($plain.Lines, '  TENANT POOL -- Unassigned License Waste:') | Should -Be -1
+    }
+
+    It 'CONTROL: no block when neither term is above zero; the tenant-level lines alone, or the Dynamics line alone, when only one is' {
+        $none = Get-SpTxt -Rows @((New-SpTxtRow -UPN 'plain@contoso.com')) -Skus @(New-MockSubscribedSku -SkuPartNumber 'SPE_E3' -Enabled 3 -Consumed 3) -Stamp 'TSTXT04'
+        @($none.Lines | Where-Object { $_ -match 'SPEND COUNTED' }).Count | Should -Be 0
+        $tenantOnly = Get-SpTxt -Rows @((New-SpTxtRow -UPN 'plain@contoso.com')) -Skus $script:spxSkus -Stamp 'TSTXT05'
+        @($tenantOnly.Lines | Where-Object { $_ -match '^    Dynamics 365 user licences:' }).Count | Should -Be 0
+        @($tenantOnly.Lines | Where-Object { $_ -match '^      Tenant-level subscriptions total' }).Count | Should -Be 1
+        $dynOnly = Get-SpTxt -Rows $script:spxRows -Skus @(New-MockSubscribedSku -SkuPartNumber 'SPE_E3' -Enabled 3 -Consumed 3) -Stamp 'TSTXT06'
+        @($dynOnly.Lines | Where-Object { $_ -match '^    Tenant-level subscriptions \(' }).Count | Should -Be 0
+        @($dynOnly.Lines | Where-Object { $_ -match '^    Dynamics 365 user licences: 2 account' }).Count | Should -Be 1
+    }
+
+    It 'GATE PARITY: the block is present exactly when the exec CSV carries Spend rows, over the whole gate-state space' {
+        $states = @(
+            @{ Name = 'both';          Rows = $script:spxRows; Skus = $script:spxSkus }
+            @{ Name = 'Dynamics only'; Rows = $script:spxRows; Skus = @($script:spxSkus[0], $script:spxSkus[1]) }
+            @{ Name = 'tenant only';   Rows = @((New-SpTxtRow -UPN 'plain@contoso.com')); Skus = $script:spxSkus }
+            @{ Name = 'neither';       Rows = @((New-SpTxtRow -UPN 'plain@contoso.com')); Skus = @($script:spxSkus[0]) }
+            @{ Name = 'unpriced only'; Rows = @((New-SpTxtRow -UPN 'plain@contoso.com')); Skus = @($script:spxSkus[0], (New-MockSubscribedSku -SkuPartNumber 'CDS_LOG_CAPACITY' -Enabled 5 -Consumed 0 -AppliesTo 'Company')) }
+        )
+        $seenOn = 0; $seenOff = 0; $i = 0
+        foreach ($st in $states) {
+            $i++
+            $t = Get-SpTxt -Rows $st.Rows -Skus $st.Skus -Stamp ("TSPAR{0:00}" -f $i)
+            $csvHas = @($t.Summary | Where-Object { $_.Tier -eq 'Spend' }).Count -gt 0
+            $txtHas = @($t.Lines | Where-Object { $_ -match '^  SPEND COUNTED, NOT ASSESSED:' }).Count -gt 0
+            $txtHas | Should -Be $csvHas -Because "state '$($st.Name)'"
+            if ($csvHas) { $seenOn++ } else { $seenOff++ }
+        }
+        $seenOn | Should -BeGreaterThan 0 -Because 'non-vacuity: some state emits'
+        $seenOff | Should -BeGreaterThan 0 -Because 'non-vacuity: some state does not'
+    }
+
+    It 'a subscription name that carries a section word is hyphenated, so no reader of the .txt takes it for a section' {
+        InModuleScope Helpers { $script:SkuData.MonthlyPrices['DYN365_MARKETING_CONTACT_ADDON'] = [decimal]1.00 }
+        try {
+            $skus = @((New-MockSubscribedSku -SkuPartNumber 'SPE_E3' -Enabled 3 -Consumed 3), (New-MockSubscribedSku -SkuPartNumber 'DYN365_MARKETING_CONTACT_ADDON' -Enabled 5 -Consumed 0 -AppliesTo 'Company'))
+            $t = Get-SpTxt -Rows @((New-SpTxtRow -UPN 'plain@contoso.com')) -Skus $skus -Stamp 'TSTXT07'
+        } finally {
+            InModuleScope Helpers { [void]$script:SkuData.MonthlyPrices.Remove('DYN365_MARKETING_CONTACT_ADDON') }
+        }
+        @($t.Lines | Where-Object { $_ -match 'Addnl Contacts Tier-1: 5 unit\(s\) --' }).Count | Should -Be 1
+        @($t.Lines | Where-Object { $_ -match 'Tier 1' -and $_ -match 'Addnl Contacts' }).Count | Should -Be 0
+        # CONTROL: the exec CSV keeps the catalogue's own spelling -- no reader of that file switches on a word.
+        @($t.Summary | Where-Object { $_.Tier -eq 'Spend' -and $_.Category -eq 'Tenant-level subscription: Dynamics 365 for Marketing Addnl Contacts Tier 1' }).Count | Should -Be 1
+    }
+}
+
+Describe 'Legacy Dynamics 365 Marketing user licences -- the tenant row and its narrative twin (2026-10-12)' {
+
+    BeforeAll {
+        function script:New-LmRow {
+            param([string]$UPN, [string]$Licenses)
+            New-MockUserRow -UPN $UPN -AnnualCost 100 -Licenses $Licenses
+        }
+        function script:Get-LmLines {
+            param([object[]]$Rows, [string]$Stamp)
+            $sum = Build-ExecutiveSummary -UserRows $Rows -SkuInventoryData @{}
+            $path = Export-OptimizationSummaryText -UserRows $Rows -SummaryRows $sum -OutputFolder $TestDrive -Timestamp $Stamp
+            [pscustomobject]@{ Summary = $sum; Lines = @(Get-Content -LiteralPath $path -Encoding UTF8) }
+        }
+        $script:lmRows = @(
+            (New-LmRow -UPN 'm1@contoso.com' -Licenses 'SPB; D365_MARKETING_USER')
+            (New-LmRow -UPN 'm2@contoso.com' -Licenses 'D365_MARKETING_USER; AAD_PREMIUM')
+            (New-LmRow -UPN 'm3@contoso.com' -Licenses 'D365_MARKETING_USER_PLUS; SPE_E3')
+            (New-LmRow -UPN 'plain@contoso.com' -Licenses 'SPE_E3')
+        )
+    }
+
+    It 'the exec row is a count-only Tenant row in the EX-15 shape: the count in Users, the Amount empty, the sentence the expert ruled' {
+        $r = Get-LmLines -Rows $script:lmRows -Stamp 'TSLM01'
+        $row = @($r.Summary | Where-Object { $_.Category -like 'Legacy Dynamics 365 Marketing user licences:*' })
+        $row.Count | Should -Be 1
+        $row[0].Tier | Should -BeExactly 'Tenant'
+        $row[0].Users | Should -Be 2 -Because 'two accounts hold the part number; a look-alike spelling (D365_MARKETING_USER_PLUS) is not it'
+        $row[0].'Annual Amount (EUR)' | Should -Be ''
+        $row[0].Category | Should -BeExactly 'Legacy Dynamics 365 Marketing user licences: 2 account(s) hold D365_MARKETING_USER, a licence Microsoft no longer renews since September 2025; user access is tenant-level under Customer Insights -- review at renewal'
+    }
+
+    It 'the narrative twin is a LICENSING COMPLIANCE line in the shape the parser keeps: no colon in the label, a digit right after the colon, no money' {
+        $r = Get-LmLines -Rows $script:lmRows -Stamp 'TSLM02'
+        $sectionAt = [array]::IndexOf(@($r.Lines | ForEach-Object { $_ -match '^LICENSING COMPLIANCE\s*\(' }), $true)
+        $lineAt = [array]::IndexOf(@($r.Lines | ForEach-Object { $_ -match '^\s*Legacy Marketing licences\s*:' }), $true)
+        $sectionAt | Should -BeGreaterThan -1
+        $lineAt | Should -BeGreaterThan $sectionAt -Because 'it lives inside LICENSING COMPLIANCE, the one section that reaches the Word document'
+        $r.Lines[$lineAt] | Should -BeExactly '  Legacy Marketing licences    : 2 account(s) hold D365_MARKETING_USER, a licence Microsoft no longer renews since September 2025 <- user access is tenant-level under Customer Insights -- review at renewal'
+        $r.Lines[$lineAt] | Should -Match ':\s*\d+' -Because 'the AssessmentDoc COMPLIANCE parser keeps a line only when a digit follows the colon'
+        $r.Lines[$lineAt] | Should -Not -Match (':\s*[^\s\d]*' + [string][char]0x20AC) -Because 'count-only: no money after a colon'
+    }
+
+    It 'books nothing: the row sits outside every reconciled figure (the same tenant without a holder has the same Tier, Pool and headline rows)' {
+        $with = (Get-LmLines -Rows $script:lmRows -Stamp 'TSLM03').Summary
+        $without = (Get-LmLines -Rows @($script:lmRows[3]) -Stamp 'TSLM04').Summary
+        foreach ($c in @('TIER 1 SUBTOTAL', 'TIER 2 SUBTOTAL', 'Estimated Optimization Potential')) {
+            (@($with | Where-Object { $_.Category -eq $c })[0].'Annual Amount (EUR)') | Should -Be (@($without | Where-Object { $_.Category -eq $c })[0].'Annual Amount (EUR)') -Because $c
+        }
     }
 }

@@ -238,7 +238,7 @@ function Export-LicenseOptimizationXlsx {
         }
 
         # Currency format
-        foreach ($cName in @('Monthly License Cost (EUR)','Annual License Cost (EUR)',
+        foreach ($cName in @('Monthly License Cost (EUR)','Annual License Cost (EUR)','Unassessed Licence Cost (EUR)',
                               'Estimated Annual Savings (EUR)','Estimated Compliance Cost (EUR)')) {
             if ($colMap.ContainsKey($cName)) {
                 $ws.Column($colMap[$cName]).Style.Numberformat.Format = [char]0x20AC + '#,##0.00'

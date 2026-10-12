@@ -9790,11 +9790,11 @@ Describe 'Get-PaidSkuStack (Tier-1 stamping convention) -- what a whole-stack re
 
     It 'A NAMED but unpriced SKU stays in the stack (a name is a label)' {
         $real = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue
-        $real.FriendlyNames.ContainsKey('DYN365_BUSCENTRAL_TEAM_MEMBER') | Should -BeTrue -Because 'non-vacuity: a named part number'
-        $real.MonthlyPrices.ContainsKey('DYN365_BUSCENTRAL_TEAM_MEMBER') | Should -BeFalse -Because 'non-vacuity: no price row'
-        $stack = Get-PaidSkuStack -Ctx (New-StackCtx -SkuList @('SPE_E3', 'DYN365_BUSCENTRAL_TEAM_MEMBER')) `
+        $real.FriendlyNames.ContainsKey('DYN365_BUSCENTRAL_PREMIUM') | Should -BeTrue -Because 'non-vacuity: a named part number'
+        $real.MonthlyPrices.ContainsKey('DYN365_BUSCENTRAL_PREMIUM') | Should -BeFalse -Because 'non-vacuity: no price row'
+        $stack = Get-PaidSkuStack -Ctx (New-StackCtx -SkuList @('SPE_E3', 'DYN365_BUSCENTRAL_PREMIUM')) `
                                   -Tenant @{ SkuData = $real }
-        $stack | Should -Be @('SPE_E3', 'DYN365_BUSCENTRAL_TEAM_MEMBER')
+        $stack | Should -Be @('SPE_E3', 'DYN365_BUSCENTRAL_PREMIUM')
     }
 }
 
@@ -9816,7 +9816,7 @@ Describe 'Test-SkuUnderstood -- a name is a label, never knowledge' {
     }
 
     It 'a NAMED part number with no price row, no suite row and no capability profile is NOT understood' {
-        foreach ($s in @('DYN365_BUSCENTRAL_TEAM_MEMBER', 'Microsoft_365_E3')) {
+        foreach ($s in @('DYN365_BUSCENTRAL_PREMIUM', 'Microsoft_365_E3')) {
             Assert-NamedOnlySku -Cat $script:nuReal -Sku $s
             Test-SkuKnown $s | Should -BeTrue -Because 'non-vacuity: the OLD predicate (name OR price) called it known -- that is the defect'
             Test-SkuUnderstood -Sku $s -SkuData $script:nuReal | Should -BeFalse -Because "$s is only a label"
@@ -9824,7 +9824,7 @@ Describe 'Test-SkuUnderstood -- a name is a label, never knowledge' {
     }
 
     It 'Test-SkuKnown is left exactly as it was: a name alone still reads known' {
-        Test-SkuKnown 'DYN365_BUSCENTRAL_TEAM_MEMBER' | Should -BeTrue
+        Test-SkuKnown 'DYN365_BUSCENTRAL_PREMIUM' | Should -BeTrue
         Test-SkuKnown 'ZZ_NOT_IN_THE_CATALOGUE_AT_ALL' | Should -BeFalse
     }
 
@@ -9865,7 +9865,7 @@ Describe 'Test-SkuUnderstood -- a name is a label, never knowledge' {
         Test-SkuUnderstood -Sku 'ZZ_NOT_IN_THE_CATALOGUE_AT_ALL' -SkuData $script:nuReal | Should -BeFalse
         Test-SkuUnderstood -Sku ('POWER_BI_PRO' + $zw) -SkuData $script:nuReal | Should -BeTrue
         Test-SkuUnderstood -Sku ($zw + 'POWER_BI_PRO ') -SkuData $script:nuReal | Should -BeTrue
-        Test-SkuUnderstood -Sku ('DYN365_BUSCENTRAL_TEAM_MEMBER' + $zw) -SkuData $script:nuReal | Should -BeFalse
+        Test-SkuUnderstood -Sku ('DYN365_BUSCENTRAL_PREMIUM' + $zw) -SkuData $script:nuReal | Should -BeFalse
     }
 
     It 'reads only the catalogue it was GIVEN, never a mix with the module-scope one' {
@@ -9956,7 +9956,7 @@ Describe 'Test-SkuRecognisedFree -- free is a finding, not the absence of a pric
     }
 
     It 'a named but unpriced licence, a priced one and a blank are not free' {
-        foreach ($s in @('DYN365_BUSCENTRAL_TEAM_MEMBER', 'Microsoft_365_E3', 'SPE_E3', 'POWER_BI_PRO', '', '   ')) {
+        foreach ($s in @('DYN365_BUSCENTRAL_PREMIUM', 'Microsoft_365_E3', 'SPE_E3', 'POWER_BI_PRO', '', '   ')) {
             Test-SkuRecognisedFree -Sku $s -SkuData $script:nfReal | Should -BeFalse -Because "'$s' is not recognised free"
         }
         Test-SkuRecognisedFree -Sku $null -SkuData $script:nfReal | Should -BeFalse
@@ -9997,8 +9997,8 @@ Describe 'Test-SkuRecognisedFree -- free is a finding, not the absence of a pric
         [decimal]$script:nfReal.MonthlyPrices['MICROSOFT_BUSINESS_CENTER'] | Should -Be 0
         Test-SkuRecognisedFree -Sku 'MICROSOFT_BUSINESS_CENTER' -SkuData $script:nfReal | Should -BeTrue
         # CONTROL: the gap is a property of a missing row, not of the name. A licence like it with no row still reads as paid.
-        $script:nfReal.MonthlyPrices.ContainsKey('DYN365_BUSCENTRAL_TEAM_MEMBER') | Should -BeFalse -Because 'non-vacuity: the control has no row'
-        Test-SkuRecognisedFree -Sku 'DYN365_BUSCENTRAL_TEAM_MEMBER' -SkuData $script:nfReal | Should -BeFalse
+        $script:nfReal.MonthlyPrices.ContainsKey('DYN365_BUSCENTRAL_PREMIUM') | Should -BeFalse -Because 'non-vacuity: the control has no row'
+        Test-SkuRecognisedFree -Sku 'DYN365_BUSCENTRAL_PREMIUM' -SkuData $script:nfReal | Should -BeFalse
     }
 
     It 'a PRICED licence named "... Trial" stays not free: the positive price rule comes first' {
@@ -10050,7 +10050,7 @@ Describe 'Get-UnpricedLicenseClause -- the sentence naming licences with no list
     BeforeAll {
         $script:ucReal = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue
         # Four real named, unpriced spellings; the names below come from the catalogue itself.
-        $script:ucSkus = @('DYN365_BUSCENTRAL_TEAM_MEMBER', 'Microsoft_365_E3', 'Forms_Pro_USL', 'STREAM_STORAGE', 'Clipchamp_Premium_Add_on')
+        $script:ucSkus = @('DYN365_BUSCENTRAL_PREMIUM', 'Microsoft_365_E3', 'Forms_Pro_USL', 'STREAM_STORAGE', 'Clipchamp_Premium_Add_on')
         $script:ucNames = @($script:ucSkus | ForEach-Object { $script:ucReal.FriendlyNames[$_] })
     }
 
@@ -10150,7 +10150,7 @@ Describe 'Get-UnpricedLicenseClause -- the sentence naming licences with no list
 Describe 'Format-LicenseNameList -- the one list join behind the unpriced-licence clause and 010''s unknown-licence sentence' {
     BeforeAll {
         $script:flReal = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue
-        $script:flSkus = @('DYN365_BUSCENTRAL_TEAM_MEMBER', 'Microsoft_365_E3', 'Forms_Pro_USL', 'STREAM_STORAGE', 'Clipchamp_Premium_Add_on')
+        $script:flSkus = @('DYN365_BUSCENTRAL_PREMIUM', 'Microsoft_365_E3', 'Forms_Pro_USL', 'STREAM_STORAGE', 'Clipchamp_Premium_Add_on')
         $script:flNames = @($script:flSkus | ForEach-Object { $script:flReal.FriendlyNames[$_] })
     }
 
@@ -10204,16 +10204,16 @@ Describe 'Get-LoaUnknownSkus -- unknown means no data AND not free (owner ruling
     }
 
     It 'a named-but-unpriced PAID licence and an unnamed one ARE unknown, in held order' {
-        foreach ($s in @('DYN365_BUSCENTRAL_TEAM_MEMBER', 'Microsoft_365_E3')) {
+        foreach ($s in @('DYN365_BUSCENTRAL_PREMIUM', 'Microsoft_365_E3')) {
             $script:luReal.FriendlyNames.ContainsKey($s) | Should -BeTrue -Because "non-vacuity: $s is named"
             $script:luReal.MonthlyPrices.ContainsKey($s) | Should -BeFalse
         }
-        $unknown = @(Get-LoaUnknownSkus -SkuList @('SPE_E3', 'DYN365_BUSCENTRAL_TEAM_MEMBER', 'TEAMS_COMMERCIAL_TRIAL', 'ZZ_NOT_IN_THE_CATALOGUE_AT_ALL', 'Microsoft_365_E3') -SkuData $script:luReal)
-        $unknown | Should -Be @('DYN365_BUSCENTRAL_TEAM_MEMBER', 'ZZ_NOT_IN_THE_CATALOGUE_AT_ALL', 'Microsoft_365_E3')
+        $unknown = @(Get-LoaUnknownSkus -SkuList @('SPE_E3', 'DYN365_BUSCENTRAL_PREMIUM', 'TEAMS_COMMERCIAL_TRIAL', 'ZZ_NOT_IN_THE_CATALOGUE_AT_ALL', 'Microsoft_365_E3') -SkuData $script:luReal)
+        $unknown | Should -Be @('DYN365_BUSCENTRAL_PREMIUM', 'ZZ_NOT_IN_THE_CATALOGUE_AT_ALL', 'Microsoft_365_E3')
     }
 
     It 'skips blank and null entries, and gives nothing for an empty or null list' {
-        @(Get-LoaUnknownSkus -SkuList @('', '   ', $null, 'DYN365_BUSCENTRAL_TEAM_MEMBER') -SkuData $script:luReal) | Should -Be @('DYN365_BUSCENTRAL_TEAM_MEMBER')
+        @(Get-LoaUnknownSkus -SkuList @('', '   ', $null, 'DYN365_BUSCENTRAL_PREMIUM') -SkuData $script:luReal) | Should -Be @('DYN365_BUSCENTRAL_PREMIUM')
         @(Get-LoaUnknownSkus -SkuList @() -SkuData $script:luReal).Count | Should -Be 0
         @(Get-LoaUnknownSkus -SkuList $null -SkuData $script:luReal).Count | Should -Be 0
     }
@@ -10236,13 +10236,13 @@ Describe 'Get-LoaUnpricedPaidSkus -- the held licences that are paid at an unkno
     }
 
     It 'a named-but-unpriced licence and an unnamed one are returned in held order; a priced one is not' {
-        foreach ($s in @('DYN365_BUSCENTRAL_TEAM_MEMBER', 'Microsoft_365_E3')) {
+        foreach ($s in @('DYN365_BUSCENTRAL_PREMIUM', 'Microsoft_365_E3')) {
             $script:upReal.FriendlyNames.ContainsKey($s) | Should -BeTrue -Because "non-vacuity: $s is named"
             $script:upReal.MonthlyPrices.ContainsKey($s) | Should -BeFalse -Because "non-vacuity: $s has no price row"
         }
         $script:upReal.MonthlyPrices.ContainsKey('SPE_E3') | Should -BeTrue -Because 'non-vacuity: SPE_E3 is priced'
-        @(Get-LoaUnpricedPaidSkus -SkuList @('SPE_E3', 'DYN365_BUSCENTRAL_TEAM_MEMBER', 'ZZ_NOT_IN_THE_CATALOGUE_AT_ALL', 'Microsoft_365_E3') -SkuData $script:upReal) |
-            Should -Be @('DYN365_BUSCENTRAL_TEAM_MEMBER', 'ZZ_NOT_IN_THE_CATALOGUE_AT_ALL', 'Microsoft_365_E3')
+        @(Get-LoaUnpricedPaidSkus -SkuList @('SPE_E3', 'DYN365_BUSCENTRAL_PREMIUM', 'ZZ_NOT_IN_THE_CATALOGUE_AT_ALL', 'Microsoft_365_E3') -SkuData $script:upReal) |
+            Should -Be @('DYN365_BUSCENTRAL_PREMIUM', 'ZZ_NOT_IN_THE_CATALOGUE_AT_ALL', 'Microsoft_365_E3')
     }
 
     It 'an explicit 0.00 row, a trial-named licence and a licence whose product name says Trial are free, so they are not returned' {
@@ -10254,12 +10254,12 @@ Describe 'Get-LoaUnpricedPaidSkus -- the held licences that are paid at an unkno
     }
 
     It 'a free licence beside an unpriced paid one: only the paid one is returned' {
-        @(Get-LoaUnpricedPaidSkus -SkuList @('TEAMS_COMMERCIAL_TRIAL', 'DYN365_BUSCENTRAL_TEAM_MEMBER', 'TEAMS_EXPLORATORY') -SkuData $script:upReal) |
-            Should -Be @('DYN365_BUSCENTRAL_TEAM_MEMBER')
+        @(Get-LoaUnpricedPaidSkus -SkuList @('TEAMS_COMMERCIAL_TRIAL', 'DYN365_BUSCENTRAL_PREMIUM', 'TEAMS_EXPLORATORY') -SkuData $script:upReal) |
+            Should -Be @('DYN365_BUSCENTRAL_PREMIUM')
     }
 
     It 'blank and null entries are skipped; an empty or null list gives nothing' {
-        @(Get-LoaUnpricedPaidSkus -SkuList @('', '   ', $null, 'DYN365_BUSCENTRAL_TEAM_MEMBER') -SkuData $script:upReal) | Should -Be @('DYN365_BUSCENTRAL_TEAM_MEMBER')
+        @(Get-LoaUnpricedPaidSkus -SkuList @('', '   ', $null, 'DYN365_BUSCENTRAL_PREMIUM') -SkuData $script:upReal) | Should -Be @('DYN365_BUSCENTRAL_PREMIUM')
         @(Get-LoaUnpricedPaidSkus -SkuList @() -SkuData $script:upReal).Count | Should -Be 0
         @(Get-LoaUnpricedPaidSkus -SkuList $null -SkuData $script:upReal).Count | Should -Be 0
     }
@@ -10273,11 +10273,11 @@ Describe 'Get-LoaUnpricedPaidSkus -- the held licences that are paid at an unkno
     It 'a priced licence is never returned, whatever catalogue is given: the price comes first' {
         # The thin catalogue recognises nothing as free, so only the price test keeps SPE_E3 out.
         @(Get-LoaUnpricedPaidSkus -SkuList @('SPE_E3') -SkuData $script:upThin).Count | Should -Be 0
-        @(Get-LoaUnpricedPaidSkus -SkuList @('SPE_E3', 'DYN365_BUSCENTRAL_TEAM_MEMBER') -SkuData $script:upThin) | Should -Be @('DYN365_BUSCENTRAL_TEAM_MEMBER')
+        @(Get-LoaUnpricedPaidSkus -SkuList @('SPE_E3', 'DYN365_BUSCENTRAL_PREMIUM') -SkuData $script:upThin) | Should -Be @('DYN365_BUSCENTRAL_PREMIUM')
     }
 
     It 'with no catalogue passed the module-scope one is read' {
-        @(Get-LoaUnpricedPaidSkus -SkuList @('TEAMS_COMMERCIAL_TRIAL', 'DYN365_BUSCENTRAL_TEAM_MEMBER')) | Should -Be @('DYN365_BUSCENTRAL_TEAM_MEMBER')
+        @(Get-LoaUnpricedPaidSkus -SkuList @('TEAMS_COMMERCIAL_TRIAL', 'DYN365_BUSCENTRAL_PREMIUM')) | Should -Be @('DYN365_BUSCENTRAL_PREMIUM')
     }
 
     It 'is exported' {
@@ -10875,5 +10875,135 @@ Describe 'Get-TeamsRoomsBasicOpportunity -- the Pro rooms that can move to the f
         $detail[2].SkuPartNumber | Should -Be 'MTR_PREM'
         $detail[2].Priced | Should -BeFalse
         @($r.UnpricedProSpellings) | Should -Be @('MTR_PREM')
+    }
+}
+
+# ============================================================
+# Tenant spend (owner decision 2026-10-12). Two predicates decide which held part numbers a per-user cost may carry:
+#   * Test-SkuIsTenantLevel  -- bought in units for the tenant (a GB of storage, a Dataverse capacity, one plan, a pool of
+#     shared Cloud PCs): a TENANT cost, never a per-user one. The catalogue's tenantLevelSkus list answers for a part number with no
+#     subscription to read; a subscription's own AppliesTo 'Company' answers for one the list does not name.
+#   * Test-SkuIsUnassessedApp -- a Dynamics 365 app licence: real spend the audit cannot assess (it collects no Dynamics usage),
+#     so it is counted in the spend and booked by no card. A tenant-level subscription is never one.
+# ============================================================
+Describe 'Test-SkuIsTenantLevel / Test-SkuIsUnassessedApp -- the catalogue list, the subscription flag, and which wins (2026-10-12)' {
+    BeforeAll {
+        $script:tsRoot = (Resolve-Path "$PSScriptRoot\..").Path
+        $script:tsReal = Initialize-SkuData -ScriptRoot $script:tsRoot -WarningAction SilentlyContinue 6> $null
+        function script:New-TsSub {
+            param([string]$Part, [string]$AppliesTo = 'User')
+            [PSCustomObject]@{ SkuPartNumber = $Part; AppliesTo = $AppliesTo; ConsumedUnits = 0; CapabilityStatus = 'Enabled'
+                PrepaidUnits = [PSCustomObject]@{ Enabled = 1; Warning = 0; Suspended = 0 } }
+        }
+    }
+    AfterAll {
+        # Initialize-SkuData also sets the module-scope catalogue: put the shipped one back for whatever runs next.
+        $null = Initialize-SkuData -ScriptRoot $script:tsRoot -WarningAction SilentlyContinue 6> $null
+    }
+
+    It 'the shipped catalogue loads tenantLevelSkus as a case-insensitive set of 23 NAMED part numbers' {
+        $set = $script:tsReal.TenantLevelSkus
+        ($set -is [System.Collections.Generic.HashSet[string]]) | Should -BeTrue -Because 'a statement-form read: a pipeline would enumerate the set'
+        $set.Count | Should -Be 23
+        $set.Contains('sharepointstorage') | Should -BeTrue -Because 'the scenarios and the summary test membership case-insensitively'
+        $set.Contains('SPE_E3') | Should -BeFalse -Because 'non-vacuity: an ordinary suite is not in it'
+        foreach ($entry in $set) { Test-SkuKnown $entry | Should -BeTrue -Because "$entry is a part number the catalogue names" }
+    }
+
+    It 'every Windows_365_S_ (Shared Use) spelling the catalogue names is on the list, and so are the storage, Dataverse, Copilot Studio, process, Customer Insights and Store part numbers' {
+        $shared = @($script:tsReal.FriendlyNames.Keys | Where-Object { $_ -match '^Windows_365_S_' })
+        $shared.Count | Should -Be 11 -Because 'non-vacuity: the catalogue names eleven'
+        foreach ($sku in $shared) { $script:tsReal.TenantLevelSkus.Contains($sku) | Should -BeTrue -Because "$sku is a tenant pool" }
+        foreach ($sku in @('SHAREPOINTSTORAGE', 'SHAREPOINTSTORAGE_GOV', 'CDS_FILE_CAPACITY', 'CDS_DB_CAPACITY', 'CDS_LOG_CAPACITY', 'Power_Virtual_Agents',
+                           'Power_Automate_per_process', 'Dynamics_365_Customer_Insights', 'Dynamics_365_Customer_Insights_Attach_New',
+                           'DYN365_CUSTOMER_INSIGHTS_BASE', 'DYN365_CUSTOMER_INSIGHTS_ATTACH', 'WINDOWS_STORE')) {
+            $script:tsReal.TenantLevelSkus.Contains($sku) | Should -BeTrue -Because $sku
+        }
+    }
+
+    It 'a catalogue without the key (an older one) has an EMPTY set and still works: the list answers false, the subscription flag still answers' {
+        $text = [System.IO.File]::ReadAllText((Join-Path $script:tsRoot 'M365SkuData.json'))
+        $stripped = [regex]::Replace($text, '(?s)\s*"tenantLevelSkus":\s*\[.*?\],', '')
+        $stripped | Should -Not -Match 'tenantLevelSkus' -Because 'non-vacuity: the key was removed'
+        $thin = Join-Path $TestDrive 'M365SkuData.old.json'
+        [System.IO.File]::WriteAllText($thin, $stripped, [System.Text.UTF8Encoding]::new($false))
+        $old = Initialize-SkuData -ScriptRoot $script:tsRoot -SkuDataPath $thin -WarningAction SilentlyContinue 6> $null
+        $old.TenantLevelSkus.Count | Should -Be 0
+        $old.TenantLevelSkus.GetType().Name | Should -Be 'HashSet`1' -Because 'an empty set, never $null'
+        Test-SkuIsTenantLevel -Sku 'SHAREPOINTSTORAGE' -SkuData $old | Should -BeFalse -Because 'the older catalogue lists nothing'
+        Test-SkuIsTenantLevel -Sku 'SHAREPOINTSTORAGE' -SubscribedSkus @(New-TsSub 'SHAREPOINTSTORAGE' 'Company') -SkuData $old | Should -BeTrue -Because 'the flag still answers'
+        # CONTROL: the shipped catalogue lists it.
+        Test-SkuIsTenantLevel -Sku 'SHAREPOINTSTORAGE' -SkuData $script:tsReal | Should -BeTrue
+    }
+
+    It 'Test-SkuIsTenantLevel: a listed part number is tenant-level in any case and spelling; an ordinary licence, a blank and a null are not' {
+        $zw = [string][char]0x200B
+        foreach ($sku in @('SHAREPOINTSTORAGE', 'sharepointstorage', '  SHAREPOINTSTORAGE  ', ('SHAREPOINTSTORAGE' + $zw), 'Windows_365_S_2vCPU_4GB_64GB', 'DYN365_CUSTOMER_INSIGHTS_BASE')) {
+            Test-SkuIsTenantLevel -Sku $sku -SkuData $script:tsReal | Should -BeTrue -Because "'$sku'"
+        }
+        foreach ($sku in @('SPE_E3', 'DYN365_ENTERPRISE_SALES', 'POWER_BI_PRO', 'CPC_E_2C_4GB_64GB', '', '   ', $null, $zw)) {
+            Test-SkuIsTenantLevel -Sku $sku -SkuData $script:tsReal | Should -BeFalse -Because "'$sku'"
+        }
+    }
+
+    It 'Test-SkuIsTenantLevel reads the catalogue GIVEN, not the module-scope one, and takes a plain array as the list' {
+        $given = @{ TenantLevelSkus = [System.Collections.Generic.HashSet[string]]::new([string[]]@('ZZ_ONLY_IN_THIS_CATALOGUE'), [StringComparer]::OrdinalIgnoreCase) }
+        Test-SkuIsTenantLevel -Sku 'ZZ_ONLY_IN_THIS_CATALOGUE' -SkuData $given | Should -BeTrue
+        Test-SkuIsTenantLevel -Sku 'SHAREPOINTSTORAGE' -SkuData $given | Should -BeFalse -Because 'the module-scope catalogue lists it; the one passed does not, and wins'
+        $array = @{ TenantLevelSkus = [string[]]@('ZZ_FROM_AN_ARRAY') }
+        Test-SkuIsTenantLevel -Sku 'zz_from_an_array' -SkuData $array | Should -BeTrue
+        Test-SkuIsTenantLevel -Sku 'SHAREPOINTSTORAGE' -SkuData @{} | Should -BeFalse -Because 'a catalogue without the key lists nothing'
+        Test-SkuIsTenantLevel -Sku 'SHAREPOINTSTORAGE' -SkuData 'not a catalogue' | Should -BeFalse -Because 'an unreadable catalogue lists nothing, and nothing throws'
+    }
+
+    It 'Test-SkuIsTenantLevel: the subscription''s own AppliesTo Company makes a part number the list does not name tenant-level; the same part number applied to users is not' {
+        Test-SkuIsTenantLevel -Sku 'ZZ_UNLISTED_PLAN' -SkuData $script:tsReal | Should -BeFalse -Because 'non-vacuity: the list does not name it'
+        Test-SkuIsTenantLevel -Sku 'ZZ_UNLISTED_PLAN' -SubscribedSkus @(New-TsSub 'ZZ_UNLISTED_PLAN' 'Company') -SkuData $script:tsReal | Should -BeTrue
+        Test-SkuIsTenantLevel -Sku 'zz_unlisted_plan' -SubscribedSkus @(New-TsSub 'ZZ_UNLISTED_PLAN' 'Company') -SkuData $script:tsReal | Should -BeTrue -Because 'the part numbers compare case-insensitively'
+        Test-SkuIsTenantLevel -Sku 'ZZ_UNLISTED_PLAN' -SubscribedSkus @(New-TsSub ('ZZ_UNLISTED_PLAN' + [string][char]0x200B) 'Company') -SkuData $script:tsReal | Should -BeTrue -Because 'a zero-width character in the subscription''s spelling does not hide it'
+        # CONTROLS: applied to users, a Company flag on ANOTHER part number, an unread flag, a null element and an empty list.
+        Test-SkuIsTenantLevel -Sku 'ZZ_UNLISTED_PLAN' -SubscribedSkus @(New-TsSub 'ZZ_UNLISTED_PLAN' 'User') -SkuData $script:tsReal | Should -BeFalse
+        Test-SkuIsTenantLevel -Sku 'ZZ_UNLISTED_PLAN' -SubscribedSkus @(New-TsSub 'ZZ_OTHER_PLAN' 'Company') -SkuData $script:tsReal | Should -BeFalse -Because 'one subscription''s flag does not leak to another part number'
+        Test-SkuIsTenantLevel -Sku 'ZZ_UNLISTED_PLAN' -SubscribedSkus @(New-TsSub 'ZZ_UNLISTED_PLAN' $null) -SkuData $script:tsReal | Should -BeFalse -Because 'an absent flag is not Company'
+        Test-SkuIsTenantLevel -Sku 'ZZ_UNLISTED_PLAN' -SubscribedSkus @($null, (New-TsSub 'ZZ_UNLISTED_PLAN' 'User')) -SkuData $script:tsReal | Should -BeFalse
+        Test-SkuIsTenantLevel -Sku 'ZZ_UNLISTED_PLAN' -SubscribedSkus @() -SkuData $script:tsReal | Should -BeFalse
+        Test-SkuIsTenantLevel -Sku 'ZZ_UNLISTED_PLAN' -SubscribedSkus $null -SkuData $script:tsReal | Should -BeFalse
+        # The CSV rows of the SKU inventory carry the same two properties, and answer the same way.
+        Test-SkuIsTenantLevel -Sku 'ZZ_UNLISTED_PLAN' -SubscribedSkus @([PSCustomObject]@{ SkuPartNumber = 'ZZ_UNLISTED_PLAN'; AppliesTo = 'Company' }) -SkuData $script:tsReal | Should -BeTrue
+    }
+
+    It 'Test-SkuIsUnassessedApp: the four prefixes in any case, a padded or zero-width spelling; a look-alike, another product and a blank are not' {
+        $zw = [string][char]0x200B
+        foreach ($sku in @('DYN365_ENTERPRISE_SALES', 'dyn365_enterprise_sales', 'D365_MARKETING_USER', 'Dynamics_365_Test_App', 'DYNAMICS_365_CONTACT_CENTER', 'CRMSTANDARD',
+                           '  DYN365_BUSCENTRAL_ESSENTIAL  ', ('DYN365_BUSCENTRAL_TEAM_MEMBER' + $zw))) {
+            Test-SkuIsUnassessedApp -Sku $sku -SkuData $script:tsReal | Should -BeTrue -Because "'$sku'"
+        }
+        foreach ($sku in @('TEST_DYN365_LOOKALIKE', 'GUIDES_USER', 'SPE_E3', 'XCRM', '', '   ', $null)) {
+            Test-SkuIsUnassessedApp -Sku $sku -SkuData $script:tsReal | Should -BeFalse -Because "'$sku'"
+        }
+    }
+
+    It 'Test-SkuIsUnassessedApp: the tenant-level test WINS -- the Customer Insights plan and attach are Dynamics part numbers and belong to the tenant' {
+        foreach ($sku in @('DYN365_CUSTOMER_INSIGHTS_BASE', 'DYN365_CUSTOMER_INSIGHTS_ATTACH', 'Dynamics_365_Customer_Insights', 'Dynamics_365_Customer_Insights_Attach_New')) {
+            $sku -match '^(DYN365_|D365_|Dynamics_365_|CRM)' | Should -BeTrue -Because "non-vacuity: $sku matches the Dynamics pattern"
+            Test-SkuIsTenantLevel -Sku $sku -SkuData $script:tsReal | Should -BeTrue
+            Test-SkuIsUnassessedApp -Sku $sku -SkuData $script:tsReal | Should -BeFalse -Because "$sku is the tenant's, not an app licence"
+        }
+        # By the flag too: a Dynamics subscription the tenant owns as a whole is not an app licence; applied to users it is (CONTROL).
+        Test-SkuIsUnassessedApp -Sku 'CRMSTORAGE' -SubscribedSkus @(New-TsSub 'CRMSTORAGE' 'Company') -SkuData $script:tsReal | Should -BeFalse
+        Test-SkuIsUnassessedApp -Sku 'CRMSTORAGE' -SubscribedSkus @(New-TsSub 'CRMSTORAGE' 'User') -SkuData $script:tsReal | Should -BeTrue
+        Test-SkuIsUnassessedApp -Sku 'CRMSTORAGE' -SkuData $script:tsReal | Should -BeTrue -Because 'with no subscription to read, the list alone decides, and the list does not name it'
+    }
+
+    It 'the Dynamics part-number pattern is written once in the modules: Helpers holds it, no other module repeats it' {
+        $needle = '(DYN365_|D365_|Dynamics_365_|CRM)'
+        $holders = @(Get-ChildItem -Path (Join-Path $script:tsRoot 'modules') -Filter '*.psm1' |
+            Where-Object { [System.IO.File]::ReadAllText($_.FullName).Contains($needle) } | ForEach-Object { $_.Name })
+        $holders | Should -Be @('Helpers.psm1') -Because 'Get-LoaPricingCoverage and Build-UserContext both ask Test-SkuIsUnassessedApp'
+    }
+
+    It 'both predicates are exported' {
+        (Get-Module Helpers).ExportedFunctions.ContainsKey('Test-SkuIsTenantLevel') | Should -BeTrue
+        (Get-Module Helpers).ExportedFunctions.ContainsKey('Test-SkuIsUnassessedApp') | Should -BeTrue
     }
 }

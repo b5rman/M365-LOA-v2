@@ -127,7 +127,11 @@
         # whole-account semantics is load-bearing (026-NonHumanAddon defers to 025 on this
         # exact premise), so Savings itself must NOT be narrowed to a suite-only delta;
         # disclose the assumption in the text instead when other priced SKUs are present.
-        $otherPricedSkus = @($ctx.SkuList | Where-Object { $_ -notin $matchedPremium -and (Get-SkuMonthlyPrice $_) -gt 0 })
+        #
+        # Test-SkuIsAssessable (the class rule of 2026-10-12): a tenant-level or Dynamics 365 app licence is priced but is NOT in
+        # MonthlyCost (Build-UserContext keeps both out), so the figure does not assume its removal and the sentence below must not
+        # name it as part of the figure. It is said separately -- held, counted in spend, not assessed, not in this figure.
+        $otherPricedSkus = @($ctx.SkuList | Where-Object { $_ -notin $matchedPremium -and (Test-SkuIsAssessable -Sku $_) -and (Get-SkuMonthlyPrice $_) -gt 0 })
         $otherSkuNote = if ($otherPricedSkus.Count -gt 0) {
             $otherNames = ($otherPricedSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
             # "The savings figure", not "This figure" (S6 verify round): the disclosure now
@@ -135,6 +139,7 @@
             # pointed at the wrong sentence -- name the referent instead.
             " The savings figure assumes the account's other priced license(s) ($otherNames) are also removed, not just the premium suite."
         } else { "" }
+        $otherSkuNote += Get-UnassessedLicenceClause -Ctx $ctx
 
         # BF-096: when 020 has already established that this mailbox's license cannot simply be
         # removed, the downgrade is still live but the card must not read as a reclaim -- say
@@ -402,8 +407,10 @@
         # -- where it genuinely does survive the switch and this term decides the figure.
         # Pinned synthetically for that reason, exactly as 260's own canonical fallback is.
         $claimedSkus025  = Get-PriorClaimedSkus -PriorResults $priorResults
+        # A licence the audit counts aside (Test-SkuIsAssessable is false) is outside the claim for the same reason an unpriced one is:
+        # neither is in MonthlyCost nor in the stamp below, and either genuinely survives the switch.
         $survivorPool025 = @($ctx.SkuList | Where-Object {
-            $_ -notin $claimedSkus025 -and $_ -notin $matchedPremium -and (Get-SkuMonthlyPrice $_) -le 0
+            $_ -notin $claimedSkus025 -and $_ -notin $matchedPremium -and ((Get-SkuMonthlyPrice $_) -le 0 -or -not (Test-SkuIsAssessable -Sku $_))
         })
         # 2026-10-03: per licence where the inventory says which licence has a plan off. The
         # source read above is EffectiveSkuSet, built per licence, so a plan switched off on a
@@ -585,7 +592,9 @@
         # three zero arms -- the unpriced EXO Plan 2 target, the unpriced premium SOURCE, and a
         # non-positive whole-account delta.
         if ($rec.Savings -gt 0) {
-            $rec.Metadata.FlaggedSkus = [string[]]@($ctx.SkuList | Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 })
+            # Only licences the figure contains: a tenant-level or Dynamics 365 app licence is priced and is not in MonthlyCost, so
+            # claiming it would suppress (and, in 125's netting, shrink) a figure on euros this one never held.
+            $rec.Metadata.FlaggedSkus = [string[]]@($ctx.SkuList | Where-Object { (Test-SkuIsAssessable -Sku $_) -and (Get-SkuMonthlyPrice $_) -gt 0 })
         }
         return $rec
     }

@@ -44,12 +44,15 @@
         # confidence are the free path's: nothing is counted for a licence with no price.
         if ($ctx.AnnualCost -le 0) {
             $unpricedPaid125 = @(Get-LoaUnpricedPaidSkus -SkuList $ctx.SkuList -SkuData $tenant.SkuData)
+            # A Dynamics 365 app licence that carries a price is not in AnnualCost either (Build-UserContext counts it aside), so a guest
+            # who holds only one reads 0 here and "free SKU only -- no financial waste" would be false of them (class rule of 2026-10-12).
+            $unassessedClause125 = Get-UnassessedLicenceClause -Ctx $ctx
             $rec = [Recommendation]::new()
-            if ($unpricedPaid125.Count -gt 0) {
-                $unpricedClause125 = Get-UnpricedLicenseClause -Skus $unpricedPaid125 -NothingPriced $true
+            if ($unpricedPaid125.Count -gt 0 -or $unassessedClause125 -ne '') {
+                $costClause125 = if ($unpricedPaid125.Count -gt 0) { Get-UnpricedLicenseClause -Skus $unpricedPaid125 -NothingPriced $true } else { ' No Microsoft 365 license cost is involved.' }
                 $heldCount125 = @($ctx.SkuList | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }).Count
                 $assignedLead125 = if ($heldCount125 -gt 1) { 'Guest user with licenses assigned.' } else { 'Guest user with a license assigned.' }
-                $rec.Text = "$assignedLead125$unpricedClause125 Review whether the license assignment is intentional."
+                $rec.Text = "$assignedLead125$costClause125$unassessedClause125 Review whether the license assignment is intentional."
             } else {
                 $rec.Text = "Guest user with free SKU only -- no financial waste but review whether the license assignment is intentional."
             }
@@ -383,7 +386,9 @@
             $guestClaimedSkus = @($guestAllClaimed | ForEach-Object { ($_ -replace '[\u200B\uFEFF]', '').Trim() } |
                                    Where-Object { $_ -and ($_ -in $guestSkuListClean125) })
             [decimal]$guestClaimedMonthly = 0
-            foreach ($_gSku in $guestClaimedSkus) { $guestClaimedMonthly += (Get-SkuMonthlyPrice $_gSku) }
+            # Test-SkuIsAssessable (the class rule of 2026-10-12): a claimed licence the row's cost does not hold (a tenant-level or
+            # Dynamics 365 app licence) takes nothing out of a baseline it was never in.
+            foreach ($_gSku in $guestClaimedSkus) { if (-not (Test-SkuIsAssessable -Sku $_gSku)) { continue }; $guestClaimedMonthly += (Get-SkuMonthlyPrice $_gSku) }
             $priorClaimedCost = [math]::Round($guestClaimedMonthly * 12, 2)
             # Max floor: a claimed stack priced at or above the account's recorded AnnualCost
             # (rounding, a stale price row, a SKU priced differently to what this seat pays)

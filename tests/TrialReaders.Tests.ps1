@@ -274,8 +274,8 @@ Describe 'TrialReaders helper -- Test-IdentityOnlyLicenseStack reads a trial as 
     }
 
     It 'control: a licence paid at an unknown price (named, no price row, not a trial) still counts as paid' {
-        Test-SkuRecognisedFree -Sku 'DYN365_BUSCENTRAL_TEAM_MEMBER' -SkuData $script:trSkuData | Should -BeFalse -Because 'non-vacuity'
-        Test-IdentityOnlyLicenseStack -SkuList @('AAD_PREMIUM', 'DYN365_BUSCENTRAL_TEAM_MEMBER') -FreeSkuSet $script:thFree -SkuData $script:trSkuData | Should -BeFalse
+        Test-SkuRecognisedFree -Sku 'DYN365_BUSCENTRAL_PREMIUM' -SkuData $script:trSkuData | Should -BeFalse -Because 'non-vacuity'
+        Test-IdentityOnlyLicenseStack -SkuList @('AAD_PREMIUM', 'DYN365_BUSCENTRAL_PREMIUM') -FreeSkuSet $script:thFree -SkuData $script:trSkuData | Should -BeFalse
     }
 
     It 'a trial alone is not identity-only: there is no paid identity licence to name (the documented contract)' {
@@ -350,7 +350,7 @@ Describe 'TrialReaders 050 -- a trial leaves the identity-only and the all-free 
     }
 
     It 'control: a licence paid at an unknown price is NOT all free, on the same stale-cost fixture' {
-        $recs = Get-Tr050 -Skus @('DYN365_BUSCENTRAL_TEAM_MEMBER') -AnnualCost 100
+        $recs = Get-Tr050 -Skus @('DYN365_BUSCENTRAL_PREMIUM') -AnnualCost 100
         @(Get-TrRec -Recs $recs -Tag 'NO_ACTIVITY').Count | Should -Be 1
     }
 }
@@ -392,7 +392,7 @@ Describe 'TrialReaders 280 -- a trial leaves the identity-only and the all-free 
     }
 
     It 'control: a licence paid at an unknown price is NOT all free' {
-        $recs = Get-Tr280 -Skus @('DYN365_BUSCENTRAL_TEAM_MEMBER') -Pim
+        $recs = Get-Tr280 -Skus @('DYN365_BUSCENTRAL_PREMIUM') -Pim
         @(Get-TrRec -Recs $recs -Tag 'NO_APP_CLIENT').Count | Should -Be 1
     }
 }
@@ -525,13 +525,13 @@ Describe 'TrialReaders 030 and 040 -- the mixed-price note does not count a tria
     }
 
     It '030 control: beside a named, unpriced, non-trial licence the note is raised, counting that licence alone' {
-        $card = Get-TrBlockedCandidate -Scenario '030' -Extra @('DYN365_BUSCENTRAL_TEAM_MEMBER')
+        $card = Get-TrBlockedCandidate -Scenario '030' -Extra @('DYN365_BUSCENTRAL_PREMIUM')
         $card.Text | Should -Match 'covers this account.s priced licenses only'
         $card.Text | Should -Match '\b1 held license\(s\) have no price on record'
     }
 
     It '030: with both held, the trial is left out of the COUNT' {
-        $card = Get-TrBlockedCandidate -Scenario '030' -Extra @($script:trTrial, 'DYN365_BUSCENTRAL_TEAM_MEMBER')
+        $card = Get-TrBlockedCandidate -Scenario '030' -Extra @($script:trTrial, 'DYN365_BUSCENTRAL_PREMIUM')
         $card.Text | Should -Match '\b1 held license\(s\) have no price on record'
         $card.Text | Should -Not -Match '\b2 held license\(s\)'
     }
@@ -543,20 +543,20 @@ Describe 'TrialReaders 030 and 040 -- the mixed-price note does not count a tria
     }
 
     It '040 control: beside a named, unpriced, non-trial licence the note is raised, counting that licence alone' {
-        $card = Get-TrBlockedCandidate -Scenario '040' -Extra @('DYN365_BUSCENTRAL_TEAM_MEMBER')
+        $card = Get-TrBlockedCandidate -Scenario '040' -Extra @('DYN365_BUSCENTRAL_PREMIUM')
         $card.Text | Should -Match 'covers this account.s priced licenses only'
         $card.Text | Should -Match '\b1 held license\(s\) have no price on record'
     }
 
     It '040: with both held, the trial is left out of the COUNT' {
-        $card = Get-TrBlockedCandidate -Scenario '040' -Extra @($script:trTrial, 'DYN365_BUSCENTRAL_TEAM_MEMBER')
+        $card = Get-TrBlockedCandidate -Scenario '040' -Extra @($script:trTrial, 'DYN365_BUSCENTRAL_PREMIUM')
         $card.Text | Should -Match '\b1 held license\(s\) have no price on record'
         $card.Text | Should -Not -Match '\b2 held license\(s\)'
     }
 
     It 'the note is prose only: Savings, Tier, Confidence and Tag are the same with and without the trial' {
         foreach ($scenario in @('030', '040')) {
-            foreach ($extra in @(@(), @($script:trTrial), @('DYN365_BUSCENTRAL_TEAM_MEMBER'))) {
+            foreach ($extra in @(@(), @($script:trTrial), @('DYN365_BUSCENTRAL_PREMIUM'))) {
                 $card = Get-TrBlockedCandidate -Scenario $scenario -Extra $extra
                 $card.Tag | Should -Be 'SHARED_MBX_CANDIDATE'
                 $card.Savings | Should -Be 0
@@ -568,7 +568,7 @@ Describe 'TrialReaders 030 and 040 -- the mixed-price note does not count a tria
 
     It 'the two cards stay byte-identical from the blocker clause onward, with a trial and with an unpriced licence' {
         $marker = 'Conversion to an unlicensed shared mailbox is blocked'
-        foreach ($extra in @(@($script:trTrial), @('DYN365_BUSCENTRAL_TEAM_MEMBER'))) {
+        foreach ($extra in @(@($script:trTrial), @('DYN365_BUSCENTRAL_PREMIUM'))) {
             $text030 = (Get-TrBlockedCandidate -Scenario '030' -Extra $extra).Text
             $text040 = (Get-TrBlockedCandidate -Scenario '040' -Extra $extra).Text
             $at030 = $text030.IndexOf($marker)
@@ -603,7 +603,7 @@ Describe 'TrialReaders UserContext -- a trial beside the phone resource licence 
     }
 
     It 'control: a licence paid at an unknown price beside the phone licence is a paid co-hold' {
-        (Get-TrBuiltCtx -Licenses "$($script:t6Phone); DYN365_BUSCENTRAL_TEAM_MEMBER").IsPhoneResource | Should -BeFalse
+        (Get-TrBuiltCtx -Licenses "$($script:t6Phone); DYN365_BUSCENTRAL_PREMIUM").IsPhoneResource | Should -BeFalse
     }
 
     It 'reads the catalogue the caller passes: one that prices the trial above zero makes it a paid co-hold again' {

@@ -764,7 +764,7 @@
                 # zero and not Test-SkuRecognisedFree). KEEP BYTE-TWINNED with the sibling file.
                 $unpricedHeld030 = @(Get-LoaUnpricedPaidSkus -SkuList $ctx.SkuList -SkuData $tenant.SkuData)
                 $mixedPriceNote030 = if ($hasPricedAnnualCost030 -and $unpricedHeld030.Count -gt 0) {
-                    " The quoted figure covers this account's priced licenses only; $($unpricedHeld030.Count) held license(s) have no price on record."
+                    " The quoted figure covers this account's priced licenses only; $($unpricedHeld030.Count) held license(s) have no price on record.$(Get-UnassessedLicenceClause -Ctx $ctx)"
                 } else { "" }
                 $rec = [Recommendation]::new()
                 $rec.Tag      = 'SHARED_MBX_CANDIDATE'
@@ -1070,12 +1070,21 @@
                 # "No financial impact" is true only when every held licence is recognised free
                 # (Get-LoaUnpricedPaidSkus is empty -- 010's and 125's reading of the same question);
                 # otherwise the card names what has no price. Text only: the leg books 0 either way.
+                #
+                # The same holds for a Dynamics 365 app licence that HAS a price: AnnualCost leaves it out (Build-UserContext counts it
+                # aside), so a Dynamics-only account reads 0 here and "No financial impact" would be false of it. That card says there is
+                # no Microsoft 365 license cost and, in the words of Get-UnassessedLicenceClause, that the Dynamics license is held, is
+                # counted in spend and is not assessed (class rule of 2026-10-12).
                 $unpricedPaid030 = @(Get-LoaUnpricedPaidSkus -SkuList $ctx.SkuList -SkuData $tenant.SkuData)
+                $unassessedClause030 = Get-UnassessedLicenceClause -Ctx $ctx
                 $costSentence030 = if ($unpricedPaid030.Count -gt 0) {
                     Get-UnpricedLicenseClause -Skus $unpricedPaid030 -NothingPriced $true
+                } elseif ($unassessedClause030 -ne '') {
+                    ' No Microsoft 365 license cost is involved -- cleanup candidate.'
                 } else {
                     ' No financial impact -- cleanup candidate.'
                 }
+                $costSentence030 += $unassessedClause030
                 $rec.Text = "$activityLine$signInQualifier$costSentence030$teamsClientCaveat030$($hold030.Suffix)$dataBackupNote"
                 $rec.Savings = 0
             }

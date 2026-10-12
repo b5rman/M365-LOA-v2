@@ -887,7 +887,7 @@
             # an unknown price counts: Get-LoaUnpricedPaidSkus. KEEP BYTE-TWINNED with 030.
             $unpricedHeldB = @(Get-LoaUnpricedPaidSkus -SkuList $ctx.SkuList -SkuData $tenant.SkuData)
             $mixedPriceNoteB = if ($hasPricedAnnualCostB -and $unpricedHeldB.Count -gt 0) {
-                " The quoted figure covers this account's priced licenses only; $($unpricedHeldB.Count) held license(s) have no price on record."
+                " The quoted figure covers this account's priced licenses only; $($unpricedHeldB.Count) held license(s) have no price on record.$(Get-UnassessedLicenceClause -Ctx $ctx)"
             } else { "" }
             $rec2 = [Recommendation]::new()
             $rec2.Tag      = 'SHARED_MBX_CANDIDATE'

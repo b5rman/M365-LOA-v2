@@ -966,3 +966,66 @@ Describe 'Export-LicenseOptimizationXlsx Executive Summary -- the headline cell 
         $cell.Value | Should -Be $userSavings
     }
 }
+
+# Spend counted, not assessed (owner decision 2026-10-12): the executive summary carries a new Tier, 'Spend', and the user report a new
+# column, 'Unassessed Licence Cost (EUR)'. The workbook copies exec rows as they are and formats cost columns by header name.
+Describe 'Export-LicenseOptimizationXlsx -- the Spend tier and the Unassessed Licence Cost column (2026-10-12)' -Skip:(-not $script:hasImportExcel) {
+    BeforeAll {
+        $ctx = New-MinimalUserContext
+        $ctx.AssignedSkus = 'SPE_E3; DYN365_ENTERPRISE_SALES'
+        $ctx.SkuList = @('SPE_E3', 'DYN365_ENTERPRISE_SALES')
+        $ctx.AnnualCost = [decimal]476.04
+        $ctx.UnassessedAnnualCost = [decimal]1092.00
+        $rec = [Recommendation]::new()
+        $rec.Tag = 'DORMANT'; $rec.Text = 'DORMANT - no sign-in beyond threshold'; $rec.Category = 'Dormant'
+        $rec.Savings = 100.00; $rec.Tier = 1; $rec.Priority = 40; $rec.Confidence = 'High'
+        $userRow = Build-UserRow -Context $ctx -Recommendations @($rec) -PrimaryCategory 'Dormant' -SkuInventoryData (New-MinimalSkuInventoryData)
+        $summaryRows = @(
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Total Annual M365 Spend'; Users = 1; 'Annual Amount (EUR)' = 14100.12; 'Pct of Spend' = '100.0%' }
+            [PSCustomObject]@{ Tier = 'Spend'; Category = 'Tenant-level subscription: Dataverse Database Capacity'; Users = 20; 'Annual Amount (EUR)' = 8328.00; 'Pct of Spend' = '59.1%' }
+            [PSCustomObject]@{ Tier = 'Spend'; Category = 'Tenant-level subscription: Dataverse Log Capacity (no list price)'; Users = 5; 'Annual Amount (EUR)' = ''; 'Pct of Spend' = '' }
+            [PSCustomObject]@{ Tier = 'Spend'; Category = 'TENANT-LEVEL SUBSCRIPTIONS TOTAL'; Users = ''; 'Annual Amount (EUR)' = 8328.00; 'Pct of Spend' = '59.1%' }
+            [PSCustomObject]@{ Tier = 'Spend'; Category = 'Unassessed app licences (Dynamics 365): 1 account(s)'; Users = 1; 'Annual Amount (EUR)' = 1092.00; 'Pct of Spend' = '7.7%' }
+        )
+        $folder = Join-Path $TestDrive 'xlsx-spend-tier'
+        New-Item -Path $folder -ItemType Directory -Force | Out-Null
+        $script:xsRun = { Export-LicenseOptimizationXlsx -UserRows @($userRow) -SummaryRows $summaryRows -OutputFolder $folder -Timestamp '20261012_000000' }
+        $script:xsPath = & $script:xsRun
+    }
+
+    It 'produces the workbook with an unknown Tier in the executive summary, without throwing' {
+        $script:xsPath | Should -Not -BeNullOrEmpty
+        Test-Path $script:xsPath | Should -BeTrue
+    }
+
+    It 'prints each Spend row as it is: the tier text, the label, the unit count, a numeric euro amount, and a blank amount for the count-only row' {
+        $pkg = Open-ExcelPackage -Path $script:xsPath
+        try {
+            $ws = $pkg.Workbook.Worksheets['Executive Summary']
+            $rows = @(9..$ws.Dimension.End.Row | Where-Object { $ws.Cells[$_, 1].Text -eq 'Spend' })
+            $rows.Count | Should -Be 4
+            $ws.Cells[$rows[0], 2].Text | Should -Be 'Tenant-level subscription: Dataverse Database Capacity'
+            [double]$ws.Cells[$rows[0], 3].Value | Should -Be 20
+            [double]$ws.Cells[$rows[0], 4].Value | Should -Be 8328.00
+            $ws.Cells[$rows[0], 4].Style.Numberformat.Format | Should -Be ([char]0x20AC + '#,##0.00')
+            $ws.Cells[$rows[1], 4].Text | Should -Be '' -Because 'the count-only row has no amount, and no digit-mangling invents one'
+            [double]$ws.Cells[$rows[3], 4].Value | Should -Be 1092.00
+            $ws.Cells[$rows[3], 5].Text | Should -Be '7.7%'
+            # CONTROL: the Overview spend KPI cell is the exec row's figure.
+            [double]$ws.Cells['B5'].Value | Should -Be 14100.12
+        } finally { $pkg.Dispose() }
+    }
+
+    It 'the User Report carries Unassessed Licence Cost (EUR) as a euro-formatted column beside the assessable Annual License Cost' {
+        $pkg = Open-ExcelPackage -Path $script:xsPath
+        try {
+            $ws = $pkg.Workbook.Worksheets['User Report']
+            $cols = @{}
+            for ($c = 1; $c -le $ws.Dimension.End.Column; $c++) { $cols[$ws.Cells[1, $c].Text] = $c }
+            $cols.ContainsKey('Unassessed Licence Cost (EUR)') | Should -BeTrue
+            [double]$ws.Cells[2, $cols['Unassessed Licence Cost (EUR)']].Value | Should -Be 1092.00
+            $ws.Column($cols['Unassessed Licence Cost (EUR)']).Style.Numberformat.Format | Should -Be ([char]0x20AC + '#,##0.00')
+            [double]$ws.Cells[2, $cols['Annual License Cost (EUR)']].Value | Should -Be 476.04 -Because 'the assessable cost is its own figure'
+        } finally { $pkg.Dispose() }
+    }
+}
