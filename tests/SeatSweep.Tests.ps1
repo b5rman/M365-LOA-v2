@@ -662,6 +662,11 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         @($script:grid.Shapes['nonGuestSharedMbxIdle'])    | Should -Be @('sharedMbx', 'idleMbx')
         @($script:grid.Shapes['nonGuestSharedMbxIdleMdo']) | Should -Be @('sharedMbx', 'idleMbx', 'mdo')
         $idle = $script:grid.Traits['idleMbx']
+        # Each key asserted PRESENT first: a missing key reads $null, [int]$null is 0, and the composed shape would
+        # silently keep the 300 mails sharedMbx sets (cubic, PR #359).
+        foreach ($k in @('HasAnyActivity', 'EmailReceive', 'EmailTotal')) {
+            $idle.ContainsKey($k) | Should -BeTrue -Because "idleMbx must override the $k that sharedMbx sets"
+        }
         $idle.HasAnyActivity | Should -BeFalse
         [int]$idle.EmailReceive | Should -Be 0
         [int]$idle.EmailTotal | Should -Be 0

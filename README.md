@@ -517,6 +517,32 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
 
 ### Unreleased
 
+- **The Copilot reclaim now stands down beside a booked shared-mailbox removal, so the Copilot
+  licence is booked once.** Before, on a shared mailbox that held a Microsoft 365 Copilot licence,
+  had no mail and no workload activity, and already had its licence removal booked by the
+  shared-mailbox assessment, the Copilot reclaim booked the Copilot annual cost a second time beside
+  that removal. Where the removal was the whole account, the Savings Breakdown added up to more than
+  the account's cost. Where the removal was the swap that keeps a Defender for Office 365 P1 add-on,
+  the two figures were added together and capped at the account's cost, which wiped out the Defender
+  remainder the swap had promised to leave. Now the removal books the licence once and the Copilot
+  reclaim stands down, because a shared mailbox cannot use Copilot. The stand-down is savings-aware:
+  where the shared-mailbox assessment keeps the licence and books nothing (a litigation hold, a
+  mailbox over 50 GB, an active archive, or a mailbox size that was not measured), the Copilot
+  reclaim still appears. The information cards are unchanged: Copilot active, Copilot watchlist,
+  Copilot prerequisite missing, the Teams Premium overlap review, Security Copilot and Copilot
+  Studio appear as before. On a synthetic seat with Business Premium and Copilot Business at
+  EUR 458.52 a year, the removal books EUR 458.52 for the whole account, or EUR 437.76 beside
+  Defender for Office 365 scope; before, the reclaim added EUR 229.32 beside it. No delivered
+  assessment was affected: none of the 1,431 shared-mailbox rows across 49 real runs held a Copilot
+  licence with no activity. Verified at release scale, the full suite passed 10,353 tests across 71
+  files with zero failures and two skips; the previous version recorded 10,346, so 7 tests are new.
+  A seat sweep against the previous version on 201,552 synthetic seats differed on 16 seats, all of
+  them an idle shared mailbox holding Copilot Business, with or without Teams Premium beside it. On
+  those seats the Copilot reclaim card is gone, and 8 rows are lower by exactly EUR 20.76 each, the
+  Defender for Office 365 remainder the swap had promised to leave (EUR 166.08 in total). The other
+  8 rows keep their figure and lose only the double count in their Savings Breakdown. No row is
+  higher, none is above the account's cost, and there are no errors. Every other seat books the same
+  money as before.
 - **Six calling-plan licences are now recognised, and the country zone 1 pay-as-you-go plan is
   reported as unused on an account with zero PSTN calls.** Before, a Teams Phone holder beside one
   of them was told "no Microsoft Calling Plan detected", and none of them was ever reported as
