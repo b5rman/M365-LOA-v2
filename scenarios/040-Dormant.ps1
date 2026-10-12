@@ -120,6 +120,10 @@
         $pstn040 = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
         $hasLivePstn040 = ($pstn040.Authoritative -and $pstn040.HasUsage)
         if ($hasLivePstn040) { $hasInteractiveActivityExclReads = $true }
+        # The hedge at the end of this file (BF-PSTN-UNMEASURED) zeroes every concluding card of a seat that holds a telephony licence while the
+        # call log is unmeasured. Decided here, once, because the two cards that claim a Dynamics 365 licence read it: a card the hedge is going
+        # to zero does not claim (030-NeverSignedIn.ps1's flat arm is the twin -- KEEP IN LOCKSTEP). The hedge reads the same variable.
+        $pstnUnmeasured040 = ((-not $pstn040.Authoritative) -and (Test-HoldsTelephonyLicence -SkuList $ctx.SkuList -EffectiveSkuSet $ctx.EffectiveSkuSet))
         # BF-073: EmailRead is a SEPARATE UserContext field (UserContext.psm1:177) and is not one
         # of EmailTotal's summands (:178 = Send + Receive), so nothing above can see it. The
         # exclusion of passive EmailReceive documented above is deliberate and is NOT breached by
@@ -165,6 +169,11 @@
         # sentence and ahead of the hold, data-backup and OneDrive callouts. Empty, and the card byte-identical to before, on an
         # account that holds no such licence. The Savings-0 review cards (STALE_SIGNIN, the admin AUTOMATION_ACCOUNT cards, an
         # admin's base card) book nothing and stay as they were; the blocked conversion card carries it in its mixed-price note.
+        # THE TWO EXCEPTIONS (owner decision 2026-10-12, the second one): the base DORMANT removal of a non-admin and DORMANT_ADMIN rest on
+        # sign-in evidence alone -- no interactive sign-in, no recent non-interactive sign-in and no workload activity, so the account is dead
+        # on every channel -- and CLAIM the Dynamics 365 licence through Add-UnassessedLicenceClaim instead (the claimed sentence takes this
+        # one's place on those two cards). The automation cards, STALE_SIGNIN and the conversion cards never claim it: an automation account
+        # may drive Dynamics through its API, and the others rest on activity or keep the licence question open.
         # KEEP IN LOCKSTEP with 030-NeverSignedIn.ps1.
         $unassessedClause040 = Get-UnassessedLicenceClause -Ctx $ctx
 
@@ -532,21 +541,9 @@
                 " The usage reports record no last-activity date for any workload (Exchange, Teams, OneDrive, or SharePoint) on this account."
             }
             $baseRec = [Recommendation]::new()
-            # The Dynamics 365 sentence rides the card that books: a non-admin's base card is Tier 1 at the account's cost; an admin's is
-            # Tier 2 at Savings 0 (DORMANT_ADMIN carries the admin's money) and quotes no figure.
-            $baseUnassessed040 = if ($ctx.IsAdmin) { '' } else { $unassessedClause040 }
-            # NiEvidence is only appended when the NI-signature verdict is UserDevice --
-            # that fall-through path (below) reuses this same base rec and needs the
-            # evidence to explain why the account still reads as dormant. Any other
-            # verdict (Inconclusive, Automation, or unqueried '') must NOT leak evidence
-            # text into this base rec: an Automation verdict contradicts a "dormant, full
-            # savings" card outright, and an Inconclusive/unqueried verdict has nothing to
-            # add here -- both would otherwise land on the receive-only-below-thresholds
-            # shape (HasAnyActivity true blocks every sub-tag except DORMANT_ADMIN on an admin
-            # without a recent non-interactive sign-in, EmailReceive below the
-            # SHARED_MBX_CANDIDATE gate) and on licensed dormant guests (IsGuest blocks the
-            # AUTOMATION_ACCOUNT sub-tag), breaking the byte-identical-to-master contract.
-            $baseRec.Text       = "No interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity).$niNote$removalNote$policyWarning$retentionNote$workloadHistoryNote$(if ($ctx.NiSignatureVerdict -eq 'UserDevice') { $ctx.NiEvidence } else { '' })$baseUnassessed040$($hold.Suffix)$dataBackupNote"
+            # The Dynamics 365 sentence rides the card that books: a non-admin's base card is Tier 1 at the account's cost and CLAIMS the
+            # licence (Add-UnassessedLicenceClaim, below: the figure, the stamp and the sentence are decided together, and the Text is
+            # written last); an admin's is Tier 2 at Savings 0 (DORMANT_ADMIN carries the admin's money) and quotes no figure.
             $baseRec.Savings    = if ($ctx.IsAdmin) { [decimal]0 } else { $ctx.AnnualCost }
             $baseRec.Confidence = if ($hold.Demote) { 'Review' } else { 'High' }
             # Tier is admin-aware (D5 checkpoint, 2026-07-21): an admin's base DORMANT card
@@ -568,11 +565,31 @@
             # non-admin Tier-1 leg carries a claim, which is exactly the leg that books the
             # whole AnnualCost.
             if ($baseRec.Savings -gt 0) { $baseRec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
+            # THE CLAIM (a non-admin only: DORMANT_ADMIN carries the admin's money): adds the Dynamics licence's yearly price to the figure
+            # (an explicit one -- a Tier-1 rec at Savings 0 would be re-inflated to the assessable cost alone by the row builder), appends
+            # the licence to the stamp above (or stamps the whole paid stack plus it when the account has no assessable cost) and returns
+            # the sentence that says it is in the figure. '' when the account holds no priced Dynamics licence, in which case the
+            # not-claimed sentence is empty too and the card is byte-identical to before.
+            $baseClaim040 = if ($ctx.IsAdmin -or $pstnUnmeasured040) { '' } else { Add-UnassessedLicenceClaim -Rec $baseRec -Ctx $ctx -SkuData $tenant.SkuData }
+            $baseUnassessed040 = if ($ctx.IsAdmin) { '' } elseif ($baseClaim040 -ne '') { $baseClaim040 } else { $unassessedClause040 }
             # Hold ruling 2026-10-09: on a CONFIRMED litigation hold (Get-HoldDisclosure's Confirmed) this
             # card still books its figure but the removal waits on the hold, so it is stamped HoldBlocked.
             # Helpers' claim helpers (-HoldSafe) and Test-DormancyRemovalPresent -HoldSafe read the stamp
             # for the later cards that stay actionable under the hold. An unverified hold never stamps.
+            # After the claim: a non-admin whose only licence is a Dynamics one books its figure only through it.
             if ($baseRec.Savings -gt 0 -and $hold.Confirmed) { $baseRec.Metadata['HoldBlocked'] = $true }
+            # NiEvidence is only appended when the NI-signature verdict is UserDevice --
+            # that fall-through path (below) reuses this same base rec and needs the
+            # evidence to explain why the account still reads as dormant. Any other
+            # verdict (Inconclusive, Automation, or unqueried '') must NOT leak evidence
+            # text into this base rec: an Automation verdict contradicts a "dormant, full
+            # savings" card outright, and an Inconclusive/unqueried verdict has nothing to
+            # add here -- both would otherwise land on the receive-only-below-thresholds
+            # shape (HasAnyActivity true blocks every sub-tag except DORMANT_ADMIN on an admin
+            # without a recent non-interactive sign-in, EmailReceive below the
+            # SHARED_MBX_CANDIDATE gate) and on licensed dormant guests (IsGuest blocks the
+            # AUTOMATION_ACCOUNT sub-tag), breaking the byte-identical-to-master contract.
+            $baseRec.Text       = "No interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity).$niNote$removalNote$policyWarning$retentionNote$workloadHistoryNote$(if ($ctx.NiSignatureVerdict -eq 'UserDevice') { $ctx.NiEvidence } else { '' })$baseUnassessed040$($hold.Suffix)$dataBackupNote"
         }
 
         # Sub-tag detection -- more specific finding replaces the generic DORMANT base.
@@ -741,8 +758,8 @@
             # all free (AnnualCost 0) has no "unused license spend" to name, so that
             # money-specific fragment is gated on AnnualCost > 0 (mirrors
             # 256-ExoOnlyDowngrade's $annualCostNote/$suitePriceLabel -gt-0 gate); the
-            # access-control-review advice is true either way and stays in both branches.
-            $admSpendClause = if ($ctx.AnnualCost -gt 0) { " This represents both unused license spend ($([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr) and an opportunity to tighten access controls." } else { " This is an opportunity to tighten access controls." }
+            # access-control-review advice is true either way and stays in both branches. The sentence is built below, after the claim,
+            # because it quotes the figure the card books.
             # Received mail is the one thing to rule out first: an admin mailbox is a common alert
             # address. The action stays ONE sentence opening with "Consider " -- the dashboards'
             # closed advisory set (formatRecBody's isAdvisory), so the advice still closes the card
@@ -755,9 +772,6 @@
             $rec2 = [Recommendation]::new()
             $rec2.Tag        = 'DORMANT_ADMIN'
             $rec2.Category   = 'Dormant Admin Review'
-            # The Dynamics 365 sentence follows the spend sentence it qualifies (its own figure is inline there, never last and never
-            # a badge): ahead of it, the spend sentence's "This" would point at the Dynamics license instead of the dormant account.
-            $rec2.Text       = "Admin account$adminDisplay has not signed in interactively for $daysSinceSignIn days.$adminNiNote$admSpendClause$unassessedClause040$admActionClause$workloadHistoryNote$($hold.Suffix)$dataBackupNote"
             $rec2.Savings    = $ctx.AnnualCost
             $rec2.Confidence = if ($hold.Demote) { 'Review' } else { 'High' }
             $rec2.Tier       = 1
@@ -765,11 +779,22 @@
             # Tier-1 stamping convention -- whole AnnualCost, so the whole PAID stack. This
             # is the admin's money path (the base DORMANT card books 0 for an admin).
             if ($rec2.Savings -gt 0) { $rec2.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
+            # THE CLAIM (owner decision 2026-10-12, the second one): this card rests on sign-in evidence alone, so it claims a Dynamics 365
+            # licence the account holds (see the base card above for what Add-UnassessedLicenceClaim does to the figure and the stamp).
+            $adminClaim040 = if ($pstnUnmeasured040) { '' } else { Add-UnassessedLicenceClaim -Rec $rec2 -Ctx $ctx -SkuData $tenant.SkuData }
+            $adminUnassessed040 = if ($adminClaim040 -ne '') { $adminClaim040 } else { $unassessedClause040 }
             # Hold ruling 2026-10-09: on a CONFIRMED litigation hold (Get-HoldDisclosure's Confirmed) this
             # card still books its figure but the removal waits on the hold, so it is stamped HoldBlocked.
             # Helpers' claim helpers (-HoldSafe) and Test-DormancyRemovalPresent -HoldSafe read the stamp
             # for the later cards that stay actionable under the hold. An unverified hold never stamps.
             if ($rec2.Savings -gt 0 -and $hold.Confirmed) { $rec2.Metadata['HoldBlocked'] = $true }
+            # The spend sentence quotes the card's figure, so once the claim has run it quotes the figure the row books: "included in this
+            # figure" in the sentence that follows would otherwise point at an amount that does not hold the licence. On an admin whose only
+            # licence is a Dynamics one it is the claimed price (a claimed card has a figure to name).
+            $admSpendClause = if ($rec2.Savings -gt 0) { " This represents both unused license spend ($([char]0x20AC)$($rec2.Savings.ToString('N2'))/yr) and an opportunity to tighten access controls." } else { " This is an opportunity to tighten access controls." }
+            # The Dynamics 365 sentence follows the spend sentence it qualifies (its own figure is inline there, never last and never
+            # a badge): ahead of it, the spend sentence's "This" would point at the Dynamics license instead of the dormant account.
+            $rec2.Text       = "Admin account$adminDisplay has not signed in interactively for $daysSinceSignIn days.$adminNiNote$admSpendClause$adminUnassessed040$admActionClause$workloadHistoryNote$($hold.Suffix)$dataBackupNote"
             $results.Add($rec2)
         }
 
@@ -1016,7 +1041,7 @@
         # The finding STAYS VISIBLE -- money off, Confidence to Review, cause named.
         # Tier 1 -> 2 is LOAD-BEARING: OutputWriter treats a Tier-1 rec with Savings 0 as
         # the full-AnnualCost fallback, so leaving the tier alone would book MORE, not less.
-        if ((-not $pstn040.Authoritative) -and (Test-HoldsTelephonyLicence -SkuList $ctx.SkuList -EffectiveSkuSet $ctx.EffectiveSkuSet)) {
+        if ($pstnUnmeasured040) {
             # Authoritative=$false has FIVE distinct causes; Get-PstnUnmeasuredCause names
             # them. Never re-inline a two-way ternary here -- collapsing them is how a card
             # ends up stating something untrue about the tenant.
@@ -1074,6 +1099,9 @@
                     # Hold ruling 2026-10-09: HoldBlocked is stamped only on a card that books, so the card
                     # this hedge has just zeroed carries no hold stamp either (it claims nothing).
                     if ($hr.Metadata -and $hr.Metadata.ContainsKey('HoldBlocked')) { [void]$hr.Metadata.Remove('HoldBlocked') }
+                    # Owner decision 2026-10-12 (the second one): no Dynamics 365 claim needs taking back here. Both claiming cards in this
+                    # file read $pstnUnmeasured040 and do not claim on a seat this loop zeroes, so no ClaimsUnassessedCost marker and no
+                    # Dynamics figure ever reaches it. KEEP IN LOCKSTEP with 030's twin.
                 }
             }
         }

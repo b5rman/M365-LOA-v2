@@ -43,7 +43,7 @@ function Build-UserRow {
         nor any window this tool chooses, and a period-derived label asserted otherwise.
         Optional -- defaults to 'D90'.
     .OUTPUTS
-        PSCustomObject with all 107 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier', columns 96-97 are 'CA Policy Scope' / 'DLP User Scope', column 98 is 'Savings Breakdown', column 99 is 'Mailbox Location', columns 100-103 are 'Power BI Role' / 'Power BI Events' / 'Power BI Last Activity' / 'Power BI Clients', column 104 is 'Power BI Entitlement', column 105 is 'Guest Invitation', column 106 is 'Archive Size (MB)', and column 107 is 'Unassessed Licence Cost (EUR)').
+        PSCustomObject with all 108 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier', columns 96-97 are 'CA Policy Scope' / 'DLP User Scope', column 98 is 'Savings Breakdown', column 99 is 'Mailbox Location', columns 100-103 are 'Power BI Role' / 'Power BI Events' / 'Power BI Last Activity' / 'Power BI Clients', column 104 is 'Power BI Entitlement', column 105 is 'Guest Invitation', column 106 is 'Archive Size (MB)', column 107 is 'Unassessed Licence Cost (EUR)', and column 108 is 'Unassessed Licence Claimed (EUR)').
     #>
     [CmdletBinding()]
     param(
@@ -92,6 +92,9 @@ function Build-UserRow {
     $userTier1Savings = $false
     [decimal]$userNoActRightsizeSave = -1  # -1 = not set; 0 = explicitly no savings; >0 = right-size amount
     $hasNoActRightsizeMeta = $false
+    # The Dynamics 365 cost a sign-in route CLAIMED into the figure (Metadata.ClaimsUnassessedCost on a Tier-1 rec, Helpers'
+    # Add-UnassessedLicenceClaim): it lifts the cap below by exactly that amount and is column 108. 0 when no Tier-1 rec claims one.
+    [decimal]$claimedUnassessed = 0
 
     if ($Recommendations) {
         foreach ($rec in $Recommendations) {
@@ -154,6 +157,17 @@ function Build-UserRow {
         # figure but waits on a litigation hold; Helpers' claim helpers and its two netting helpers (Get-PriorClaimedSkus,
         # Test-SkuClaimedByPrior) release hold-safe consumers on it.
         #
+        # Metadata.ClaimsUnassessedCost (2026-10-12, the second owner decision of the day): a Tier-1 rec whose removal rests on
+        # sign-in evidence alone (010 disabled, 030 never signed in, 040 dormant; Helpers' Add-UnassessedLicenceClaim) adds the
+        # price of the Dynamics 365 app licences the account holds to its OWN figure (Savings = AnnualCost + that cost, explicit,
+        # because a Tier-1 Savings of 0 is the AnnualCost fallback below) and names them in its FlaggedSkus on top of the whole
+        # paid stack (never INSTEAD of it: a Tier-1 stamp that named only the Dynamics part number would narrow the claim to it
+        # and release every consumer of the Microsoft 365 licences). AnnualCost does not hold that cost, so the cap below gains
+        # exactly the marker's amount: the ceiling is AnnualCost + the MAX marker over the Tier-1 recs, in the branch that books
+        # the Tier-1 MAX (a seat whose figure is the right-size hatch books the hatch figure, and a claim is not in it). The
+        # per-user cost column stays the assessable cost; column 107 keeps the Dynamics cost (it is still in the spend) and
+        # column 108 is the part of it the row books.
+        #
         # THE ROW TOTAL IS IMMUNE TO A STAMP, BY CONSTRUCTION, and that is worth stating plainly
         # because adding stamps is otherwise easy to read as a money change. A stamp exists only
         # where a Tier-1 rec booked more than 0, and the MAX below then REPLACES the Tier<=2 sum,
@@ -174,6 +188,12 @@ function Build-UserRow {
                 foreach ($t1 in $tier1Recs) {
                     $t1Figure = if ($t1.Savings -gt 0) { [decimal]$t1.Savings } else { [decimal]$ctx.AnnualCost }
                     if ($t1Figure -gt $userEstimatedSavings) { $userEstimatedSavings = $t1Figure }
+                    # The claim marker: the MAX over the Tier-1 recs. A value that is not a number claims nothing.
+                    if ($t1.Metadata -and $t1.Metadata.ContainsKey('ClaimsUnassessedCost')) {
+                        [decimal]$t1Claim = 0
+                        try { $t1Claim = [math]::Round([decimal]$t1.Metadata['ClaimsUnassessedCost'], 2) } catch { $t1Claim = 0 }
+                        if ($t1Claim -gt $claimedUnassessed) { $claimedUnassessed = $t1Claim }
+                    }
                 }
             }
         }
@@ -186,7 +206,11 @@ function Build-UserRow {
     # Max(0, ...) guards the theoretical case where $userEstimatedSavings itself is negative.
     # NOTE: zero MUST be [decimal] -- a bare int 0 lets the .NET binder pick Math.Max(int, int)
     # and silently truncate the decimal result to a whole euro.
-    $userEstimatedSavings = [math]::Max([decimal]0, [math]::Min($userEstimatedSavings, $ctx.AnnualCost))
+    # The ceiling is the ASSESSABLE AnnualCost plus the Dynamics 365 cost a Tier-1 sign-in route claimed ($claimedUnassessed, 0 on every
+    # other row), because AnnualCost does not hold that cost: on a Dynamics-only account the ceiling would otherwise be 0 and the claim
+    # would vanish here. Nothing else raises it, so every Tier-2 sum and every unclaimed Tier-1 figure is capped exactly as before.
+    $capCeiling = [decimal]$ctx.AnnualCost + $claimedUnassessed
+    $userEstimatedSavings = [math]::Max([decimal]0, [math]::Min($userEstimatedSavings, $capCeiling))
     $userEstimatedSavings  = [math]::Round($userEstimatedSavings, 2)
     $userEstimatedCompCost = [math]::Round($userEstimatedCompCost, 2)
 
@@ -299,7 +323,8 @@ function Build-UserRow {
         # The ASSESSABLE cost: every held part number except a tenant-level subscription and a Dynamics 365
         # app licence (UserContext.psm1, "Per-user cost"). Every whole-account card books this figure and
         # every per-department table sums it. The Dynamics cost the audit counts but does not assess is in
-        # column 107, 'Unassessed Licence Cost (EUR)'.
+        # column 107, 'Unassessed Licence Cost (EUR)'; the part of it a sign-in route claimed into the row's
+        # savings is in column 108, 'Unassessed Licence Claimed (EUR)'.
         'Annual License Cost (EUR)'        = $ctx.AnnualCost
         'Department'                       = $ctx.Department
         'Company'                          = if ($ctx.UserObj -and $ctx.UserObj.CompanyName) { $ctx.UserObj.CompanyName } else { "" }
@@ -450,6 +475,12 @@ function Build-UserRow {
         # -- the CSV header is derived from row ZERO only. Needs no Missing-Data token: a zero is a
         # determination (no such licence held), never an unmeasured value.
         'Unassessed Licence Cost (EUR)'    = $ctx.UnassessedAnnualCost
+        # Column 108: the part of column 107 the row BOOKS -- the Dynamics 365 cost a Tier-1 sign-in route claimed into the figure
+        # (Metadata.ClaimsUnassessedCost, see the KNOWN LIMITATION block above), 0 on every other row. It is what lifts the cap, and
+        # what the executive summary's Dynamics spend row reports as booked for removal. Emitted UNCONDITIONALLY for the same reason
+        # as every column since 99 -- the CSV header is derived from row ZERO only. Needs no Missing-Data token: a zero is a
+        # determination (no claim on this row), never an unmeasured value.
+        'Unassessed Licence Claimed (EUR)' = $claimedUnassessed
     }
 }
 

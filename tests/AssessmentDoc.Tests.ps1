@@ -845,6 +845,77 @@ Describe 'M365-AssessmentDoc.ps1 -- SPEND COUNTED, NOT ASSESSED block parse (202
         @($r.tier1.items | Where-Object { $_.category -like 'Dataverse*' -or $_.category -like 'Office 365 Extra*' }).Count | Should -Be 0 -Because 'and none of it is a Tier row'
     }
 
+    It 'the Dynamics line extended with the part that is BOOKED for removal (owner decision 2026-10-12, the second one) still parses: the head is byte-identical, the parser keeps the COUNTED amount, and the new Note does not disturb the block (de-DE figures)' {
+        $euro = [string][char]0x20AC
+        $head = "    Dynamics 365 user licences: 3 account(s) -- ${euro}3.276,00/yr counted in spend; "
+        $partial = $head + "${euro}1.092,00/yr of it on 1 account(s) with no sign-in is booked for removal, the rest is not assessed (no Dynamics usage is collected)"
+        $all = $head + "${euro}3.276,00/yr of it on 3 account(s) with no sign-in is booked for removal (no Dynamics usage is collected)"
+        $note = '    Note: these amounts are inside Total Annual M365 Spend and in no saving, apart from the Dynamics 365 amount booked for removal above.'
+        foreach ($line in @($partial, $all)) {
+            $r = Invoke-SpendParse ($script:spHead + @($script:spBlock[0..4]) + @($line, $note) + $script:spTail)
+            $r.spendNotAssessed.dynamics.accounts | Should -Be '3'
+            $r.spendNotAssessed.dynamics.amount | Should -Be "${euro}3.276,00" -Because 'the counted spend, read off the head of the line; the booked part after it is a second amount the anchored pattern never reaches'
+            @($r.spendNotAssessed.items).Count | Should -Be 2
+            $r.spendNotAssessed.total | Should -Be "${euro}10.488,00"
+            # Nothing else moved: the longer line and the longer Note were not swallowed by a Tier / Pool catch-all, and the Note (which names Total Annual
+            # M365 Spend) did not overwrite the spend.
+            $r.totalAnnualSpend | Should -Be "${euro}24.000,00"
+            $r.optimizationPotentialExact | Should -Be "${euro}2.400,00"
+            $r.tier1.subtotal | Should -Be "${euro}420,00/yr"
+            $r.tier2.subtotal | Should -Be "${euro}100,00/yr"
+            @($r.tier1.items).Count | Should -Be 1
+            @($r.tier2.items).Count | Should -Be 1
+            @($r.poolWaste.items).Count | Should -Be 0
+        }
+        # CONTROL: the head of the line is what the anchored pattern needs -- a line whose head changed would not parse, so the head is pinned above.
+        $r = Invoke-SpendParse ($script:spHead + @($script:spBlock[0..4]) + @("    Dynamics 365 licences: 3 account(s) -- ${euro}3.276,00/yr", $note) + $script:spTail)
+        $r.spendNotAssessed.dynamics | Should -BeNullOrEmpty -Because 'non-vacuity: the pattern is anchored on the head'
+    }
+
+    It 'agrees with the real emitter on a partly claimed Dynamics spend: the line it writes under de-DE parses back to the counted amount, and says what is booked' {
+        $mk = {
+            param($Part, $Enabled, $Consumed, $AppliesTo)
+            [PSCustomObject]@{ SkuPartNumber = $Part; ConsumedUnits = $Consumed; CapabilityStatus = 'Enabled'; AppliesTo = $AppliesTo
+                PrepaidUnits = [PSCustomObject]@{ Enabled = $Enabled; Warning = 0; Suspended = 0 } }
+        }
+        $row = {
+            param($Upn, $Claimed)
+            [PSCustomObject]@{
+                'User Principal Name' = $Upn; 'Assessment Category' = 'No Findings'; 'Annual License Cost (EUR)' = [decimal]476.04
+                'Unassessed Licence Cost (EUR)' = [decimal]1092; 'Unassessed Licence Claimed (EUR)' = [decimal]$Claimed
+                'Estimated Annual Savings (EUR)' = [decimal]0; 'Assigned Licenses' = 'SPE_E3'; 'Assessment' = ''
+                'Security Coverage' = 'Basic'; 'Compliance Coverage' = 'Basic'; 'Mailbox Type' = 'UserMailbox'; 'User Type' = 'Member'
+                'Admin Roles' = ''; 'Litigation Hold' = ''; 'Department' = ''; 'Missing Data Sources' = ''; 'All Tags' = ''
+            }
+        }
+        $rows = @((& $row 'a@contoso.com' 1092), (& $row 'b@contoso.com' 0), (& $row 'c@contoso.com' 1092))
+        $skus = @((& $mk 'SPE_E3' 3 3 'User'), (& $mk 'DYN365_ENTERPRISE_SALES' 3 3 'User'), (& $mk 'SHAREPOINTSTORAGE' 1000 0 'Company'))
+        $orig = [System.Threading.Thread]::CurrentThread.CurrentCulture
+        try {
+            [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::GetCultureInfo('de-DE')
+            $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus $skus
+            $path = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $sum -SubscribedSkus $skus -OutputFolder $TestDrive -Timestamp 'ADSP03'
+        } finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $orig }
+        $lines = @(Get-Content -LiteralPath $path -Encoding UTF8)
+        $euro = [string][char]0x20AC
+        @($lines | Where-Object { $_ -ceq "    Dynamics 365 user licences: 3 account(s) -- ${euro}3.276,00/yr counted in spend; ${euro}2.184,00/yr of it on 2 account(s) with no sign-in is booked for removal, the rest is not assessed (no Dynamics usage is collected)" }).Count |
+            Should -Be 1 -Because 'two of the three holders claim: 2 x 1.092,00 of the counted 3.276,00'
+        @($lines | Where-Object { $_ -ceq '    Note: these amounts are inside Total Annual M365 Spend and in no saving, apart from the Dynamics 365 amount booked for removal above.' }).Count | Should -Be 1
+        $r = Invoke-SpendParse $lines
+        $r.spendNotAssessed.dynamics.accounts | Should -Be '3'
+        $r.spendNotAssessed.dynamics.amount | Should -Be "${euro}3.276,00" -Because 'the parser reads the COUNTED amount off the head, not the booked one after it'
+        # CONTROL: the same rows without a claim read the old line, to the byte.
+        $unclaimed = @($rows | ForEach-Object { $_ | Select-Object -Property * -ExcludeProperty 'Unassessed Licence Claimed (EUR)' })
+        try {
+            [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::GetCultureInfo('de-DE')
+            $sum2 = Build-ExecutiveSummary -UserRows $unclaimed -SkuInventoryData @{} -SubscribedSkus $skus
+            $path2 = Export-OptimizationSummaryText -UserRows $unclaimed -SummaryRows $sum2 -SubscribedSkus $skus -OutputFolder $TestDrive -Timestamp 'ADSP04'
+        } finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $orig }
+        $lines2 = @(Get-Content -LiteralPath $path2 -Encoding UTF8)
+        @($lines2 | Where-Object { $_ -ceq "    Dynamics 365 user licences: 3 account(s) -- ${euro}3.276,00/yr counted in spend; no assessment books them (no Dynamics usage is collected)" }).Count | Should -Be 1
+        @($lines2 | Where-Object { $_ -ceq '    Note: these amounts are inside Total Annual M365 Spend and in no saving.' }).Count | Should -Be 1
+    }
+
     It 'a subscription whose name carries a section word is written with a hyphen by the emitter, so no reader of the .txt mistakes it for a section' {
         $mk = {
             param($Part, $Enabled, $Consumed, $AppliesTo)

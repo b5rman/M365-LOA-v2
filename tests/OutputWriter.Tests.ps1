@@ -70,15 +70,16 @@ BeforeAll {
 
 Describe 'Build-UserRow' {
     Context 'Column contract' {
-        It 'Returns PSCustomObject with 107 properties' {
+        It 'Returns PSCustomObject with 108 properties' {
             # 103 -> 104 in spec D item D3: column 104 'Power BI Entitlement'.
             # 104 -> 105 on 2026-09-07: column 105 'Guest Invitation'.
             # 105 -> 106: column 106 'Archive Size (MB)'.
             # 106 -> 107 on 2026-10-12 (tenant spend): column 107 'Unassessed Licence Cost (EUR)'.
+            # 107 -> 108 on 2026-10-12 (the second owner decision): column 108 'Unassessed Licence Claimed (EUR)'.
             $ctx = New-MinimalUserContext
             $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
             $propCount = ($row.PSObject.Properties | Measure-Object).Count
-            $propCount | Should -Be 107
+            $propCount | Should -Be 108
         }
 
         It 'Emits Unassessed Licence Cost (EUR) as column 107: the context''s UnassessedAnnualCost, unconditionally, 0 for an account that holds no Dynamics 365 app licence' {
@@ -89,7 +90,7 @@ Describe 'Build-UserRow' {
             $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
             $row.PSObject.Properties.Name | Should -Contain 'Unassessed Licence Cost (EUR)'
             $row.'Unassessed Licence Cost (EUR)' | Should -Be 0
-            $row.PSObject.Properties.Name[-1] | Should -Be 'Unassessed Licence Cost (EUR)' -Because 'column 107 is the last one: an append'
+            $row.PSObject.Properties.Name[-2] | Should -Be 'Unassessed Licence Cost (EUR)' -Because 'column 107 is the last but one: column 108 appends after it'
             # CONTROL: the same builder, a context that holds a Dynamics 365 app licence.
             $held = New-MinimalUserContext
             $held.AnnualCost = [decimal]476.04
@@ -97,6 +98,23 @@ Describe 'Build-UserRow' {
             $heldRow = Build-UserRow -Context $held -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
             $heldRow.'Unassessed Licence Cost (EUR)' | Should -Be 1092.00
             $heldRow.'Annual License Cost (EUR)' | Should -Be 476.04 -Because 'the assessable cost is its own figure, not the sum of the two'
+        }
+
+        It 'Emits Unassessed Licence Claimed (EUR) as column 108: unconditionally, 0 on a row that claims nothing, the last column (2026-10-12, the second owner decision)' {
+            # Same row-zero rule as every column since 99: the CSV header comes from the first row alone, so a conditional column would vanish from the whole
+            # file when the first row to sort claimed nothing. Column 107 keeps the whole Dynamics cost (it is still in the spend); column 108 is the part of it
+            # the row BOOKS, which is what lifts the cap.
+            $ctx = New-MinimalUserContext
+            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $row.PSObject.Properties.Name | Should -Contain 'Unassessed Licence Claimed (EUR)'
+            $row.'Unassessed Licence Claimed (EUR)' | Should -Be 0
+            $row.PSObject.Properties.Name[-1] | Should -Be 'Unassessed Licence Claimed (EUR)' -Because 'column 108 is the last one: an append'
+            # CONTROL: an account that holds a Dynamics licence but whose cards claim none still reads 0 here, and 1,092.00 in column 107.
+            $held = New-MinimalUserContext
+            $held.UnassessedAnnualCost = [decimal]1092.00
+            $heldRow = Build-UserRow -Context $held -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $heldRow.'Unassessed Licence Cost (EUR)' | Should -Be 1092.00
+            $heldRow.'Unassessed Licence Claimed (EUR)' | Should -Be 0 -Because 'a Dynamics licence that no card claims is counted in the spend and booked nowhere'
         }
 
         It 'Emits a Mailbox Location column so the hybrid population is visible in the report' {
@@ -203,8 +221,10 @@ Describe 'Build-UserRow' {
             [array]::IndexOf($names, 'Archive Size (MB)')       | Should -Be ($base + 7)
             # Column 107 (2026-10-12, tenant spend) appends after that.
             [array]::IndexOf($names, 'Unassessed Licence Cost (EUR)') | Should -Be ($base + 8)
-            # And they are the LAST eight, so this stays an append rather than an insert.
-            $names.Count | Should -Be ($base + 9)
+            # Column 108 (2026-10-12, the second owner decision) appends after that.
+            [array]::IndexOf($names, 'Unassessed Licence Claimed (EUR)') | Should -Be ($base + 9)
+            # And they are the LAST nine, so this stays an append rather than an insert.
+            $names.Count | Should -Be ($base + 10)
         }
 
         It 'emits Archive Size after Guest Invitation for a trimmed context that lacks the property' {
@@ -794,19 +814,21 @@ Describe 'Export-LicenseOptimizationCsv' {
         @($bytes[0], $bytes[1], $bytes[2]) | Should -Be @(0xEF, 0xBB, 0xBF)
     }
 
-    It 'Header row has 107 columns' {
+    It 'Header row has 108 columns' {
         # 103 -> 104 in spec D item D3: column 104 'Power BI Entitlement'.
         # 104 -> 105 on 2026-09-07: column 105 'Guest Invitation'.
         # 105 -> 106: column 106 'Archive Size (MB)'.
         # 106 -> 107 on 2026-10-12 (tenant spend): column 107 'Unassessed Licence Cost (EUR)'.
+        # 107 -> 108 on 2026-10-12 (the second owner decision): column 108 'Unassessed Licence Claimed (EUR)'.
         $outFolder = Join-Path $TestDrive 'header-test'
         $path = Export-LicenseOptimizationCsv -Rows @($script:testRow) -OutputFolder $outFolder -Timestamp '20260329_120002'
         $firstLine = [System.IO.File]::ReadAllLines($path)[0]
         # Count quoted column headers
         $columnCount = ($firstLine -split '","').Count
-        $columnCount | Should -Be 107
-        $firstLine | Should -Match '"Unassessed Licence Cost \(EUR\)"$' -Because 'column 107 is the last header even when row zero holds no Dynamics licence'
-        $firstLine | Should -Match '"Archive Size \(MB\)","Unassessed Licence Cost \(EUR\)"$' -Because 'column 106 stays where it was'
+        $columnCount | Should -Be 108
+        $firstLine | Should -Match '"Unassessed Licence Claimed \(EUR\)"$' -Because 'column 108 is the last header even when row zero claims no Dynamics licence'
+        $firstLine | Should -Match '"Unassessed Licence Cost \(EUR\)","Unassessed Licence Claimed \(EUR\)"$' -Because 'column 107 stays where it was, right before it'
+        $firstLine | Should -Match '"Archive Size \(MB\)","Unassessed Licence Cost \(EUR\)"' -Because 'column 106 stays where it was'
     }
 
     It 'round-trips known archive values after an unknown row zero' {
@@ -1305,5 +1327,115 @@ Describe 'OutputWriter.psm1 -- the standalone-import guard loads Helpers when AN
         $synthetic = [System.Management.Automation.Language.Parser]::ParseInput($text, [ref]$null, [ref]$null)
         $guard = @(Get-OwImportGuard -Ast $synthetic)[0]
         @(Get-OwGuardNames -Guard $guard) | Should -Be @('Get-WinningRecommendation')
+    }
+}
+
+Describe 'Build-UserRow -- a Tier-1 rec that CLAIMS the Dynamics 365 licence lifts the cap by exactly the claimed amount (2026-10-12, the second owner decision)' {
+    BeforeAll {
+        # A Tier-1 whole-account removal that rests on sign-in evidence alone (010 disabled, 030 never signed in, 040 dormant) adds the price of the Dynamics 365 app
+        # licences the account holds to its own figure and says so in Metadata.ClaimsUnassessedCost (Helpers' Add-UnassessedLicenceClaim). AnnualCost does not hold that
+        # cost, so the cap gains exactly the marker's amount; column 108 reports it. Everything else is capped as before.
+        function script:New-ClaimTestRec {
+            param([decimal]$Savings, [int]$Tier = 1, $Claim = $null, [string]$Tag = 'DORMANT', [int]$Priority = 40, $Hatch = $null)
+            $rec = [Recommendation]::new()
+            $rec.Tag = $Tag
+            $rec.Text = "$Tag - test card"
+            $rec.Savings = $Savings
+            $rec.Tier = $Tier
+            $rec.Priority = $Priority
+            $rec.Confidence = 'High'
+            if ($null -ne $Claim) { $rec.Metadata['ClaimsUnassessedCost'] = $Claim }
+            if ($null -ne $Hatch) { $rec.Metadata['NoActRightsizeSave'] = $Hatch }
+            return $rec
+        }
+        function script:New-ClaimTestRow {
+            param([decimal]$AnnualCost, [decimal]$Unassessed, [object[]]$Recs)
+            $ctx = New-MinimalUserContext -AnnualCost $AnnualCost -MonthlyCost ([math]::Round($AnnualCost / 12, 2))
+            $ctx.UnassessedAnnualCost = $Unassessed
+            return (Build-UserRow -Context $ctx -Recommendations $Recs -PrimaryCategory 'Dormant' -SkuInventoryData (New-MinimalSkuInventoryData))
+        }
+    }
+
+    It 'a Dynamics-only account books the claimed figure: the cap moved from 0 to the Dynamics cost, and column 108 says how much' {
+        $row = New-ClaimTestRow -AnnualCost 0 -Unassessed 1092.00 -Recs @(New-ClaimTestRec -Savings 1092.00 -Claim ([decimal]1092.00))
+        $row.'Estimated Annual Savings (EUR)' | Should -Be 1092.00
+        $row.'Unassessed Licence Claimed (EUR)' | Should -Be 1092.00
+        $row.'Unassessed Licence Cost (EUR)' | Should -Be 1092.00 -Because 'the licence is still counted in the spend'
+        $row.'Annual License Cost (EUR)' | Should -Be 0 -Because 'the per-user cost column stays the ASSESSABLE cost'
+    }
+
+    It 'CONTROL: without the marker the same rec on the same row books 0 -- the cap is the assessable AnnualCost, which is all a Dynamics-only account has' {
+        $row = New-ClaimTestRow -AnnualCost 0 -Unassessed 1092.00 -Recs @(New-ClaimTestRec -Savings 1092.00)
+        $row.'Estimated Annual Savings (EUR)' | Should -Be 0
+        $row.'Unassessed Licence Claimed (EUR)' | Should -Be 0
+    }
+
+    It 'a claim beside an assessable cost books AnnualCost + the claimed amount, and a competing Tier-2 delta does not add to it' {
+        $claim = New-ClaimTestRec -Savings 1568.04 -Claim ([decimal]1092.00)
+        $delta = New-ClaimTestRec -Savings 200.00 -Tier 2 -Tag 'TEAMS_UNBUNDLING' -Priority 90
+        $row = New-ClaimTestRow -AnnualCost 476.04 -Unassessed 1092.00 -Recs @($claim, $delta)
+        $row.'Estimated Annual Savings (EUR)' | Should -Be 1568.04 -Because 'the Tier-1 MAX replaces the Tier-2 sum, and 1,568.04 is exactly the ceiling'
+        $row.'Unassessed Licence Claimed (EUR)' | Should -Be 1092.00
+        $row.'Annual License Cost (EUR)' | Should -Be 476.04
+    }
+
+    It 'CONTROL: the same two recs without the marker are capped at the assessable cost, as before' {
+        $row = New-ClaimTestRow -AnnualCost 476.04 -Unassessed 1092.00 -Recs @((New-ClaimTestRec -Savings 1568.04), (New-ClaimTestRec -Savings 200.00 -Tier 2 -Tag 'TEAMS_UNBUNDLING' -Priority 90))
+        $row.'Estimated Annual Savings (EUR)' | Should -Be 476.04
+        $row.'Unassessed Licence Claimed (EUR)' | Should -Be 0
+    }
+
+    It 'the ceiling is AnnualCost plus the marker and not a cent more: 1,568.05 on 476.04 + 1,092.00 is capped at 1,568.04' {
+        $row = New-ClaimTestRow -AnnualCost 476.04 -Unassessed 1092.00 -Recs @(New-ClaimTestRec -Savings 1568.05 -Claim ([decimal]1092.00))
+        $row.'Estimated Annual Savings (EUR)' | Should -Be 1568.04
+    }
+
+    It 'a claim that is smaller than the Dynamics cost on the row lifts the ceiling by its own amount only' {
+        # A partial claim (the marker names what the card added, not what the account holds): the ceiling follows the marker.
+        $row = New-ClaimTestRow -AnnualCost 476.04 -Unassessed 1092.00 -Recs @(New-ClaimTestRec -Savings 1000.00 -Claim ([decimal]500.00))
+        $row.'Estimated Annual Savings (EUR)' | Should -Be 976.04 -Because 'the figure 1,000.00 is capped at 476.04 + 500.00'
+        $row.'Unassessed Licence Claimed (EUR)' | Should -Be 500.00
+    }
+
+    It 'the marker is read from Tier-1 recs only: a Tier-2 rec that carries one lifts nothing and column 108 stays 0' {
+        $row = New-ClaimTestRow -AnnualCost 476.04 -Unassessed 1092.00 -Recs @(New-ClaimTestRec -Savings 1568.04 -Tier 2 -Claim ([decimal]1092.00))
+        $row.'Estimated Annual Savings (EUR)' | Should -Be 476.04
+        $row.'Unassessed Licence Claimed (EUR)' | Should -Be 0
+    }
+
+    It 'the marker is the MAX over the Tier-1 recs' {
+        $row = New-ClaimTestRow -AnnualCost 476.04 -Unassessed 1092.00 -Recs @((New-ClaimTestRec -Savings 1568.04 -Claim ([decimal]1092.00)), (New-ClaimTestRec -Savings 1000.00 -Claim ([decimal]100.00) -Tag 'NEVER_SIGNED_IN' -Priority 30))
+        $row.'Unassessed Licence Claimed (EUR)' | Should -Be 1092.00
+        $row.'Estimated Annual Savings (EUR)' | Should -Be 1568.04
+    }
+
+    It 'a claim is not in a figure the right-size hatch decided: the row books the hatch figure and column 108 is 0' {
+        # NoActRightsizeSave is 050-NoActivity's exact-figure escape; the Tier-1 MAX rule is not what decides the row then, so no claim reaches it.
+        $hatch = New-ClaimTestRec -Savings 0 -Tag 'NO_ACTIVITY' -Priority 50 -Hatch ([decimal]100.00)
+        $claim = New-ClaimTestRec -Savings 1568.04 -Claim ([decimal]1092.00)
+        $row = New-ClaimTestRow -AnnualCost 476.04 -Unassessed 1092.00 -Recs @($hatch, $claim)
+        $row.'Estimated Annual Savings (EUR)' | Should -Be 100.00
+        $row.'Unassessed Licence Claimed (EUR)' | Should -Be 0 -Because 'the claim is not in that figure, so it must not be reported as booked'
+    }
+
+    It 'a marker that is not a number claims nothing' {
+        $row = New-ClaimTestRow -AnnualCost 476.04 -Unassessed 1092.00 -Recs @(New-ClaimTestRec -Savings 1568.04 -Claim 'not-a-number')
+        $row.'Estimated Annual Savings (EUR)' | Should -Be 476.04
+        $row.'Unassessed Licence Claimed (EUR)' | Should -Be 0
+    }
+
+    It 'a negative marker claims nothing' {
+        $row = New-ClaimTestRow -AnnualCost 476.04 -Unassessed 1092.00 -Recs @(New-ClaimTestRec -Savings 1568.04 -Claim ([decimal]-5))
+        $row.'Estimated Annual Savings (EUR)' | Should -Be 476.04
+        $row.'Unassessed Licence Claimed (EUR)' | Should -Be 0
+    }
+
+    It 'column 108 survives the CSV: the header carries it and the value round-trips for a claiming row' {
+        $folder = Join-Path $TestDrive 'claimed-column'
+        $row = New-ClaimTestRow -AnnualCost 476.04 -Unassessed 1092.00 -Recs @(New-ClaimTestRec -Savings 1568.04 -Claim ([decimal]1092.00))
+        $path = Export-LicenseOptimizationCsv -Rows @($row) -OutputFolder $folder -Timestamp '20261012_130100'
+        $back = @(Import-Csv -LiteralPath $path)[0]
+        $back.PSObject.Properties.Name[-1] | Should -Be 'Unassessed Licence Claimed (EUR)'
+        [decimal]::Parse($back.'Unassessed Licence Claimed (EUR)', [System.Globalization.CultureInfo]::InvariantCulture) | Should -Be 1092.00
     }
 }

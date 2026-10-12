@@ -171,6 +171,9 @@
                     # Hold ruling 2026-10-09: HoldBlocked is stamped only on a card that books, so the card
                     # this hedge has just zeroed carries no hold stamp either (it claims nothing).
                     if ($hr.Metadata -and $hr.Metadata.ContainsKey('HoldBlocked')) { [void]$hr.Metadata.Remove('HoldBlocked') }
+                    # Owner decision 2026-10-12 (the second one): no Dynamics 365 claim needs taking back here. The flat arm, the only
+                    # claiming arm in this file, reads $pstnUnmeasured030 and does not claim on a seat this loop zeroes, so no
+                    # ClaimsUnassessedCost marker and no Dynamics figure ever reaches it.
                 }
             }
         }
@@ -244,6 +247,11 @@
         # account that holds no such licence. The Savings-0 review cards (ONBOARDING_WATCH, the activity card) book nothing and
         # stay as they were; the zero-cost flat leg below carries it in its cost sentence, and the blocked conversion card in its
         # mixed-price note.
+        # THE ONE EXCEPTION (owner decision 2026-10-12, the second one): the flat NEVER_SIGNED_IN removal, both legs, rests on sign-in
+        # evidence alone -- the account has never signed in, so it is dead on every channel -- and CLAIMS the Dynamics 365 licence
+        # through Add-UnassessedLicenceClaim instead (the claimed sentence takes this one's place on that card). The automation
+        # cards, the conversion cards and the review cards above never claim it: an automation account may drive Dynamics through
+        # its API, and the others rest on activity or keep the licence question open.
         $unassessedClause030 = Get-UnassessedLicenceClause -Ctx $ctx
 
         # Bruno ask (2026-07-21): full-removal advice on a never-signed-in account must
@@ -1078,8 +1086,11 @@
             # caveat's own entitlement gate, so the $activityLine that names no Teams service
             # is never contradicted.
             $rec = [Recommendation]::new()
+            # Owner decision 2026-10-12 (the second one): this card rests on sign-in evidence alone, so it CLAIMS a Dynamics 365 licence the
+            # account holds (Add-UnassessedLicenceClaim, below) instead of saying the licence is outside its figure. The figure, the claim
+            # stamp and the sentence are decided together, and the Text is written last.
+            $costSentence030 = ''
             if ($ctx.AnnualCost -gt 0) {
-                $rec.Text = "$activityLine$signInQualifier$policyWarning$teamsClientCaveat030$unassessedClause030$($hold030.Suffix)$dataBackupNote"
                 $rec.Savings = $ctx.AnnualCost
             } else {
                 # A cost of 0 is not a finding that nothing is paid: a licence with no price row
@@ -1091,7 +1102,8 @@
                 # The same holds for a Dynamics 365 app licence that HAS a price: AnnualCost leaves it out (Build-UserContext counts it
                 # aside), so a Dynamics-only account reads 0 here and "No financial impact" would be false of it. That card says there is
                 # no Microsoft 365 license cost and, in the words of Get-UnassessedLicenceClause, that the Dynamics license is held, is
-                # counted in spend and is not assessed (class rule of 2026-10-12).
+                # counted in spend and is not assessed (class rule of 2026-10-12). Since the second decision of that day this leg CLAIMS the
+                # licence: the Dynamics-only account books the licence's price, and the sentence that follows says it is in the figure.
                 $unpricedPaid030 = @(Get-LoaUnpricedPaidSkus -SkuList $ctx.SkuList -SkuData $tenant.SkuData)
                 $costSentence030 = if ($unpricedPaid030.Count -gt 0) {
                     Get-UnpricedLicenseClause -Skus $unpricedPaid030 -NothingPriced $true
@@ -1100,8 +1112,6 @@
                 } else {
                     ' No financial impact -- cleanup candidate.'
                 }
-                $costSentence030 += $unassessedClause030
-                $rec.Text = "$activityLine$signInQualifier$costSentence030$teamsClientCaveat030$($hold030.Suffix)$dataBackupNote"
                 $rec.Savings = 0
             }
             $rec.Confidence = if ($hold030.Demote) { 'Review' } else { $_signInConfidence }
@@ -1109,13 +1119,29 @@
             # Tier-1 stamping convention -- whole AnnualCost, so the whole PAID stack. Only
             # the priced leg above books, and the `-gt 0` gate is what keeps the zero-cost leg
             # (Savings 0: a free stack, or licences with no list price) from carrying a claim
-            # it does not make.
+            # it does not make -- unless the claim below gives it a figure.
             if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
+            # THE CLAIM: adds the Dynamics licence's yearly price to the figure (an explicit one -- a Tier-1 rec at Savings 0 would be re-inflated
+            # to the assessable cost alone by the row builder), appends the licence to the stamp above (or stamps the whole paid stack plus it
+            # on the zero-cost leg) and returns the sentence that says it is in the figure. '' when the account holds no priced Dynamics
+            # licence, in which case the not-claimed sentence is empty too and the card is byte-identical to before.
+            # A card the PSTN hedge is going to zero (a telephony licence while the call log is unmeasured: $pstnUnmeasured030, decided at the
+            # top of this file) does not claim at all. The hedge sets its figure to 0 whatever the claim added, so the claim would be taken
+            # straight back -- and the card would say the licence is "included in this figure" beside a NOTE that says no saving is claimed.
+            # Such a card keeps the not-assessed sentence, byte for byte what it said before the claim existed.
+            $claim030 = if ($pstnUnmeasured030) { '' } else { Add-UnassessedLicenceClaim -Rec $rec -Ctx $ctx -SkuData $tenant.SkuData }
+            $dynamics030 = if ($claim030 -ne '') { $claim030 } else { $unassessedClause030 }
             # Hold ruling 2026-10-09: on a CONFIRMED litigation hold (Get-HoldDisclosure's Confirmed) this
             # card still books its figure but the removal waits on the hold, so it is stamped HoldBlocked.
             # Helpers' claim helpers (-HoldSafe) and Test-DormancyRemovalPresent -HoldSafe read the stamp
             # for the later cards that stay actionable under the hold. An unverified hold never stamps.
+            # After the claim: the Dynamics-only account books its figure only through it.
             if ($rec.Savings -gt 0 -and $hold030.Confirmed) { $rec.Metadata['HoldBlocked'] = $true }
+            $rec.Text = if ($ctx.AnnualCost -gt 0) {
+                "$activityLine$signInQualifier$policyWarning$teamsClientCaveat030$dynamics030$($hold030.Suffix)$dataBackupNote"
+            } else {
+                "$activityLine$signInQualifier$costSentence030$dynamics030$teamsClientCaveat030$($hold030.Suffix)$dataBackupNote"
+            }
             $results.Add($rec)
         }
 

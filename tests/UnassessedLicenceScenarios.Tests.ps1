@@ -15,6 +15,16 @@
 # reading of "held and priced" in scenarios/ is either a loop over a NAMED target or source (the scenario picked it by part number) or a loop
 # the pin below proves closed.
 #
+# THE SIGN-IN EXCEPTION (owner decision 2026-10-12, the second one): a whole-account removal that stands on sign-in evidence alone -- 010's
+# disabled account (the standard card, the unverified-Exchange card and the hold card), 030's never-signed-in account (both legs of the flat
+# removal) and 040's dormant account (the base card of a non-admin and DORMANT_ADMIN), hold-blocked variants included -- is dead on every
+# channel, so the Dynamics 365 licence it holds is as removable as its Microsoft 365 licence. Those cards CLAIM it through Helpers'
+# Add-UnassessedLicenceClaim: the figure gains the licence's yearly price (an explicit figure, because a Tier-1 Savings of 0 is OutputWriter's
+# AnnualCost fallback), the claim stamp names it on top of the whole paid stack, Metadata.ClaimsUnassessedCost carries the amount, and the
+# claimed sentence (Get-UnassessedLicenceClause -Claimed) takes the place of the not-assessed one. A card that rests on activity never claims it:
+# the automation cards (an automation account may drive Dynamics through its API), the shared-mailbox conversions, STALE_SIGNIN, the admin
+# base card and every other scenario stay as they were -- the pins below hold them byte for byte.
+#
 # WHAT THIS FILE PINS
 #   1. The two helpers and Get-PaidSkuStack (unit tests, with the controls that can fail them).
 #   2. Every scenario site that read such a price, each with its CONTROL: the same seat without the Dynamics licence books the same figure and
@@ -24,7 +34,11 @@
 #      reason; the allow-list must match the unguarded sites EXACTLY, so a new unguarded loop fails and so does a stale entry. The reasons
 #      are checked against the data (a literal scan of scenarios/, the catalogue sets the closed lists come from, the coverage tokens).
 #   4. A BEHAVIOURAL TWIN PIN: the same seats with and without a Dynamics licence, every scenario, no money field (tag, tier, savings,
-#      confidence, priority, claim stamp) moves except through the by-design gates listed in the test.
+#      confidence, priority, claim stamp) moves except through the by-design gates listed in the test -- and the claiming routes, which move
+#      by EXACTLY the licence's yearly price (the positive half of the pin) and are the only cards that carry the claim marker.
+#   5. THE CLAIMING ARMS (the Describe that follows the per-arm table): each of the nine arms against its twin without the licence -- the
+#      figure, the stamp, the marker, the claimed sentence once and the not-assessed one never, where it stands -- on a Dynamics-only account
+#      too, and on the row Build-UserRow writes; plus the helper's unit tests.
 # Every fixture is synthetic (contoso.com); grid seats are built the way tools/SeatSweep.Worker.ps1 builds them. A scenario that stands down
 # returns $null, and @(... Evaluate ...) of a null is ONE element: results are counted NON-NULL.
 using module ..\modules\Classes.psm1
@@ -160,9 +174,9 @@ BeforeAll {
 
     # The clause the helper builds for a seat (the sentence form, or the parenthetical), so a test removes EXACTLY what the card was given.
     function script:Get-UlClause {
-        param([string[]]$Skus, [switch]$Inline)
+        param([string[]]$Skus, [switch]$Inline, [switch]$Claimed)
         $ctx = (New-UlSeat -Shape 'nonGuestActive' -Skus $Skus).Ctx
-        return (Get-UnassessedLicenceClause -Ctx $ctx -Inline:$Inline)
+        return (Get-UnassessedLicenceClause -Ctx $ctx -Inline:$Inline -Claimed:$Claimed)
     }
 
     # --------------------------------------------------------------------------------------------------------------------------------
@@ -379,6 +393,53 @@ Describe 'Get-UnassessedLicenceClause -- the one sentence a card adds for a lice
         $clause | Should -Not -Match '(?i)(potential|annual) (savings|cost)\s*:'
         $clause | Should -Not -Match '(?i)savings'
     }
+    It '-Claimed words a card that BOOKS the licence: the same sentence, the same "also holds" / "holds" switch and the same plural, with the tail "included in this figure because the account shows no sign-in on record"' {
+        $one = "$($script:ulEur)$(([decimal]1092).ToString('N2'))/yr"
+        $two = "$($script:ulEur)$(([decimal]1174.8).ToString('N2'))/yr"
+        $tail = 'included in this figure because the account shows no sign-in on record'
+        Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn) -Annual 1092 -AnnualCost 476.04) -Claimed |
+            Should -BeExactly " The account also holds 1 Dynamics 365 license ($one), $tail."
+        Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn) -Annual 1092 -AnnualCost 0) -Claimed |
+            Should -BeExactly " The account holds 1 Dynamics 365 license ($one), $tail." -Because 'no Microsoft 365 cost of its own: "holds", never "also holds" of nothing'
+        Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn, 'DYN365_BUSCENTRAL_TEAM_MEMBER') -Annual 1174.8 -AnnualCost 100) -Claimed |
+            Should -BeExactly " The account also holds 2 Dynamics 365 licenses ($two), $tail."
+        Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn) -Annual 1092 -AnnualCost 0.01) -Claimed |
+            Should -BeExactly " The account also holds 1 Dynamics 365 license ($one), $tail." -Because 'the switch is the sign of the cost: one cent brings back "also"'
+    }
+    It '-Claimed -Inline is the parenthetical of the card that has no sentence to spare: a leading space, the figure with "at", no full stop' {
+        $one = "$($script:ulEur)$(([decimal]1092).ToString('N2'))/yr"
+        $tail = 'included in this figure because the account shows no sign-in on record'
+        Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn) -Annual 1092 -AnnualCost 476.04) -Claimed -Inline |
+            Should -BeExactly " (the account also holds 1 Dynamics 365 license at $one, $tail)"
+        Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn) -Annual 1092 -AnnualCost 0) -Claimed -Inline |
+            Should -BeExactly " (the account holds 1 Dynamics 365 license at $one, $tail)"
+    }
+    It '-Claimed is empty when there is nothing to say, exactly like the not-assessed wording, and the not-assessed wording is untouched by the switch existing' {
+        Get-UnassessedLicenceClause -Ctx $null -Claimed | Should -BeExactly ''
+        Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn) -Annual 0) -Claimed | Should -BeExactly ''
+        Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @() -Annual 1092) -Claimed -Inline | Should -BeExactly ''
+        Get-UnassessedLicenceClause -Ctx ([PSCustomObject]@{ SkuList = @('SPE_E3') }) -Claimed | Should -BeExactly ''
+        # CONTROL: without the switch the sentence is the one the not-claiming cards carry, to the byte.
+        Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn) -Annual 1092 -AnnualCost 100) |
+            Should -BeLike ' The account also holds 1 Dynamics 365 license (*) that this audit counts in spend and does not assess, so it is not in this figure.'
+    }
+    It '-Claimed keeps the splitter rules of the not-claimed wording: no semicolon, no sentence that opens on a pronoun, no label the euro badge lifts, and it never says the licence is outside the figure' {
+        foreach ($form in @(
+            (Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn) -Annual 1092 -AnnualCost 100) -Claimed),
+            (Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn) -Annual 1092 -AnnualCost 0) -Claimed),
+            (Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn) -Annual 1092 -AnnualCost 100) -Claimed -Inline))) {
+            $form | Should -Not -Match ';'
+            $form.TrimStart().TrimStart([char]'(') | Should -Not -Match '^(It|Its|This|That|These|Those|They|Their)\b'
+            $form | Should -Not -Match '(?i)(potential|annual|estimated) (savings|cost|waste)\s*:'
+            $form | Should -Not -Match '(?i)savings'
+            $form | Should -Not -BeLike '*does not assess*'
+            $form | Should -Not -BeLike '*not in this figure*'
+            $form | Should -BeLike '*included in this figure because the account shows no sign-in on record*'
+        }
+        # The dashboards' sentence splitter cuts at a full stop followed by a capital: the claimed sentence is ONE sentence (its comma is not a cut).
+        $sentence = Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn) -Annual 1092 -AnnualCost 100) -Claimed
+        @([regex]::Split($sentence.Trim(), '(?<=[.!?])\s+(?=[A-Z0-9])')).Count | Should -Be 1
+    }
 }
 
 Describe 'Get-PaidSkuStack -- a licence the audit counts aside is not part of what a figure covers' {
@@ -409,6 +470,149 @@ Describe 'Get-PaidSkuStack -- a licence the audit counts aside is not part of wh
         $ctx = [UserContext]::new(); $ctx.SkuList = [string[]]@('SPE_E3', $script:ulDyn, 'FLOW_FREE')
         $noFree = Get-PaidSkuStack -Ctx $ctx -Tenant @{}
         @($noFree) | Should -Be @('SPE_E3', 'FLOW_FREE') -Because 'the free licence stays (the free set was unreadable) and the priced Dynamics licence goes'
+    }
+}
+
+Describe 'Add-UnassessedLicenceClaim -- a whole-account removal that rests on sign-in evidence alone claims the Dynamics 365 licence (owner decision 2026-10-12, the second one)' {
+    BeforeAll {
+        # A real seat (the grid's, built the way the worker builds it) supplies the context; the rec is a Tier-1 whole-stack removal.
+        function script:New-UlCtx {
+            param([string[]]$Skus)
+            return (New-UlSeat -Shape 'nonGuestNever' -Skus $Skus).Ctx
+        }
+        function script:New-UlRec {
+            param([decimal]$Savings = 0, [string[]]$Stamp = @(), [int]$Tier = 1)
+            $r = [Recommendation]::new()
+            $r.Tag = 'NEVER_SIGNED_IN'; $r.Tier = $Tier; $r.Savings = $Savings; $r.Confidence = 'High'; $r.Priority = 30
+            if (@($Stamp).Count -gt 0) { $r.Metadata['FlaggedSkus'] = [string[]]$Stamp }
+            return $r
+        }
+        $script:ulMarketing = 'D365_MARKETING_USER'   # the legacy Marketing user licence: a Dynamics part number priced 0.00
+    }
+    It 'adds the licence''s yearly price to the figure, appends it to the stamp the rec already carries, writes the marker and returns the claimed sentence' {
+        $ctx = New-UlCtx @('SPE_E3', $script:ulDyn)
+        $rec = New-UlRec -Savings 476.04 -Stamp @('SPE_E3')
+        $sentence = Add-UnassessedLicenceClaim -Rec $rec -Ctx $ctx -SkuData $script:ulSku
+        $sentence | Should -BeExactly (Get-UnassessedLicenceClause -Ctx $ctx -Claimed) -Because 'the helper returns the -Claimed sentence, built in the one place'
+        $sentence | Should -BeLike ' The account also holds 1 Dynamics 365 license (*), included in this figure because the account shows no sign-in on record.'
+        $rec.Savings | Should -Be 1568.04 -Because '476.04 + 91.00 x 12'
+        @($rec.Metadata['FlaggedSkus']) | Should -Be @('SPE_E3', $script:ulDyn) -Because 'APPENDED to the stamp the rec carried'
+        $rec.Metadata['ClaimsUnassessedCost'] | Should -Be 1092.00
+        $rec.Metadata['ClaimsUnassessedCost'] | Should -BeOfType [decimal]
+        $rec.Tier | Should -Be 1 -Because 'the helper changes the figure, the stamp and the marker, nothing else'
+        $rec.Confidence | Should -Be 'High'
+    }
+    It 'a rec with NO stamp gets the WHOLE paid stack plus the licence, never the licence alone: that would narrow the claim and release every consumer of the Microsoft 365 licences (the convention trap)' {
+        $ctx = New-UlCtx @('SPE_E3', 'POWER_BI_PRO', $script:ulDyn)
+        $rec = New-UlRec -Savings 621.24
+        $null = Add-UnassessedLicenceClaim -Rec $rec -Ctx $ctx -SkuData $script:ulSku
+        @($rec.Metadata['FlaggedSkus']) | Should -Be @('SPE_E3', 'POWER_BI_PRO', $script:ulDyn)
+        # the consumer's view: Get-PriorClaimedSkus over a Tier-1 rec with this stamp still names every Microsoft 365 licence
+        $claimed = Get-PriorClaimedSkus -PriorResults @{ NEVER_SIGNED_IN = @($rec) }
+        $claimed | Should -Contain 'SPE_E3'
+        $claimed | Should -Contain 'POWER_BI_PRO'
+        $claimed | Should -Contain $script:ulDyn
+        # CONTROL: the stamp this convention exists to prevent
+        $narrow = New-UlRec -Savings 1092.00 -Stamp @($script:ulDyn)
+        $narrowClaimed = Get-PriorClaimedSkus -PriorResults @{ NEVER_SIGNED_IN = @($narrow) }
+        $narrowClaimed | Should -Not -Contain 'SPE_E3' -Because 'non-vacuity: a stamp that named only the licence would release the suite'
+    }
+    It 'a Tier-1 rec at Savings 0 gets the AnnualCost made explicit: the row builder reads 0 as "the full AnnualCost" and would otherwise lose the licence' {
+        $ctx = New-UlCtx @('SPE_E3', $script:ulDyn)
+        $rec = New-UlRec -Savings 0
+        $null = Add-UnassessedLicenceClaim -Rec $rec -Ctx $ctx -SkuData $script:ulSku
+        $rec.Savings | Should -Be 1568.04 -Because '0 stands for the AnnualCost (476.04), plus the licence'
+    }
+    It 'a Dynamics-only account books the licence alone: 0 + the yearly price, and the stamp is the licence (the paid stack is empty)' {
+        $ctx = New-UlCtx @($script:ulDyn)
+        $ctx.AnnualCost | Should -Be 0 -Because 'non-vacuity'
+        $rec = New-UlRec -Savings 0
+        $sentence = Add-UnassessedLicenceClaim -Rec $rec -Ctx $ctx -SkuData $script:ulSku
+        $rec.Savings | Should -Be 1092.00
+        @($rec.Metadata['FlaggedSkus']) | Should -Be @($script:ulDyn)
+        $sentence | Should -BeLike ' The account holds 1 Dynamics 365 license (*), included in this figure because*' -Because '"holds" and not "also holds" of nothing'
+    }
+    It 'stamps and prices only the licences that carry a price: an unpriced Dynamics licence beside a priced one is named by neither the stamp nor the figure' {
+        $ctx = New-UlCtx @('SPE_E3', $script:ulDyn, $script:ulDynUnpriced)
+        $rec = New-UlRec -Savings 476.04 -Stamp @('SPE_E3', $script:ulDynUnpriced)
+        $null = Add-UnassessedLicenceClaim -Rec $rec -Ctx $ctx -SkuData $script:ulSku
+        $rec.Savings | Should -Be 1568.04 -Because 'the unpriced licence adds no money'
+        @($rec.Metadata['FlaggedSkus']) | Should -Be @('SPE_E3', $script:ulDynUnpriced, $script:ulDyn) -Because 'the stamp the rec carried (an unpriced licence is paid, PR #207) plus the priced one'
+    }
+    It 'the 0.00 legacy Marketing licence is never stamped and never adds money, and on its own it claims nothing at all' {
+        (Get-SkuMonthlyPrice $script:ulMarketing) | Should -Be 0 -Because 'non-vacuity'
+        $beside = New-UlCtx @('SPE_E3', $script:ulDyn, $script:ulMarketing)
+        $rec = New-UlRec -Savings 476.04 -Stamp @('SPE_E3')
+        $sentence = Add-UnassessedLicenceClaim -Rec $rec -Ctx $beside -SkuData $script:ulSku
+        $rec.Savings | Should -Be 1568.04
+        @($rec.Metadata['FlaggedSkus']) | Should -Be @('SPE_E3', $script:ulDyn)
+        @($rec.Metadata['FlaggedSkus']) | Should -Not -Contain $script:ulMarketing
+        $sentence | Should -BeLike ' The account also holds 1 Dynamics 365 license (*' -Because 'the sentence counts the licences with a price'
+        # alone: nothing is claimed, the rec is untouched
+        $alone = New-UlCtx @('SPE_E3', $script:ulMarketing)
+        $untouched = New-UlRec -Savings 476.04 -Stamp @('SPE_E3')
+        Add-UnassessedLicenceClaim -Rec $untouched -Ctx $alone -SkuData $script:ulSku | Should -BeExactly ''
+        $untouched.Savings | Should -Be 476.04
+        $untouched.Metadata.ContainsKey('ClaimsUnassessedCost') | Should -BeFalse
+    }
+    It 'an account with no Dynamics licence is left exactly as it was: the sentence is empty and neither the figure, the stamp nor the marker moves' {
+        $ctx = New-UlCtx @('SPE_E3')
+        $rec = New-UlRec -Savings 476.04
+        Add-UnassessedLicenceClaim -Rec $rec -Ctx $ctx -SkuData $script:ulSku | Should -BeExactly ''
+        $rec.Savings | Should -Be 476.04
+        $rec.Metadata.Count | Should -Be 0
+        # a tenant-level part number is not a Dynamics app licence and is never claimed
+        $storage = New-UlCtx @('SPE_E3', $script:ulStorage)
+        $rec2 = New-UlRec -Savings 476.04
+        Add-UnassessedLicenceClaim -Rec $rec2 -Ctx $storage -SkuData $script:ulSku | Should -BeExactly ''
+        $rec2.Metadata.Count | Should -Be 0
+        # the Customer Insights base plan is a Dynamics part number that belongs to the tenant, not to a user
+        $plan = New-UlCtx @('SPE_E3', 'DYN365_CUSTOMER_INSIGHTS_BASE')
+        $rec3 = New-UlRec -Savings 476.04
+        Add-UnassessedLicenceClaim -Rec $rec3 -Ctx $plan -SkuData $script:ulSku | Should -BeExactly ''
+        $rec3.Savings | Should -Be 476.04
+    }
+    It 'a second call changes nothing: the marker stops a double claim, and the sentence is still returned' {
+        $ctx = New-UlCtx @('SPE_E3', $script:ulDyn)
+        $rec = New-UlRec -Savings 476.04 -Stamp @('SPE_E3')
+        $first = Add-UnassessedLicenceClaim -Rec $rec -Ctx $ctx -SkuData $script:ulSku
+        $second = Add-UnassessedLicenceClaim -Rec $rec -Ctx $ctx -SkuData $script:ulSku
+        $second | Should -BeExactly $first
+        $rec.Savings | Should -Be 1568.04
+        @($rec.Metadata['FlaggedSkus']) | Should -Be @('SPE_E3', $script:ulDyn)
+    }
+    It 'never names a part number twice, whatever the spelling of the case' {
+        $ctx = New-UlCtx @('SPE_E3', $script:ulDyn)
+        $rec = New-UlRec -Savings 476.04 -Stamp @('SPE_E3', $script:ulDyn.ToLowerInvariant())
+        $null = Add-UnassessedLicenceClaim -Rec $rec -Ctx $ctx -SkuData $script:ulSku
+        @($rec.Metadata['FlaggedSkus']).Count | Should -Be 2
+    }
+    It '-Inline returns the parenthetical and claims exactly the same' {
+        $ctx = New-UlCtx @('SPE_E3', $script:ulDyn)
+        $plain = New-UlRec -Savings 476.04
+        $inline = New-UlRec -Savings 476.04
+        $null = Add-UnassessedLicenceClaim -Rec $plain -Ctx $ctx -SkuData $script:ulSku
+        $parenthetical = Add-UnassessedLicenceClaim -Rec $inline -Ctx $ctx -SkuData $script:ulSku -Inline
+        $parenthetical | Should -BeExactly (Get-UnassessedLicenceClause -Ctx $ctx -Claimed -Inline)
+        $parenthetical | Should -BeLike ' (the account also holds*, included in this figure because the account shows no sign-in on record)'
+        $inline.Savings | Should -Be $plain.Savings
+        @($inline.Metadata['FlaggedSkus']) | Should -Be @($plain.Metadata['FlaggedSkus'])
+        $inline.Metadata['ClaimsUnassessedCost'] | Should -Be $plain.Metadata['ClaimsUnassessedCost']
+    }
+    It 'a null rec, a null context or a context without the Dynamics properties is not a claim' {
+        $ctx = New-UlCtx @('SPE_E3', $script:ulDyn)
+        Add-UnassessedLicenceClaim -Rec $null -Ctx $ctx | Should -BeExactly ''
+        Add-UnassessedLicenceClaim -Rec (New-UlRec -Savings 1) -Ctx $null | Should -BeExactly ''
+        $bare = New-UlRec -Savings 476.04
+        Add-UnassessedLicenceClaim -Rec $bare -Ctx ([PSCustomObject]@{ SkuList = @('SPE_E3') }) | Should -BeExactly ''
+        $bare.Savings | Should -Be 476.04
+        $bare.Metadata.Count | Should -Be 0
+    }
+    It 'works without a catalogue handed in: the stamp is then the whole SkuList minus the licences counted aside, plus the licence' {
+        $ctx = New-UlCtx @('SPE_E3', $script:ulDyn, 'FLOW_FREE')
+        $rec = New-UlRec -Savings 476.04
+        $null = Add-UnassessedLicenceClaim -Rec $rec -Ctx $ctx
+        @($rec.Metadata['FlaggedSkus']) | Should -Be @('SPE_E3', 'FLOW_FREE', $script:ulDyn) -Because 'Get-PaidSkuStack fails open to the whole list when the free set cannot be read'
     }
 }
 
@@ -723,13 +927,14 @@ Describe '125-GuestReview -- a guest whose licence is one the audit counts aside
 }
 
 Describe '030-NeverSignedIn and 040-Dormant -- a zero cost is not "no financial impact" when the licence is one the audit counts aside' {
-    It '030: a never-signed-in account whose only licence is a priced Dynamics 365 one is a cleanup candidate with NO Microsoft 365 licence cost, and the clause' {
+    It '030: a never-signed-in account whose only licence is a priced Dynamics 365 one is a cleanup candidate with NO Microsoft 365 licence cost, and it claims the licence (owner decision 2026-10-12, the second one)' {
         $card = Get-UlCard -Def 'NEVER_SIGNED_IN' -Shape 'nonGuestNever' -Skus @($script:ulDyn)
-        $clause = Get-UlClause -Skus @($script:ulDyn)
-        $card.Savings | Should -Be 0
+        $clause = Get-UlClause -Skus @($script:ulDyn) -Claimed
+        $card.Savings | Should -Be 1092.00 -Because 'the leg books the licence it claims: 0 + 91.00 x 12, an explicit figure (a Tier-1 Savings of 0 would be the AnnualCost fallback, which is 0 here)'
         $card.Text | Should -Not -BeLike '*No financial impact*'
         $card.Text | Should -BeLike '*No Microsoft 365 license cost is involved -- cleanup candidate.*'
         $card.Text.Contains("cleanup candidate.$clause") | Should -BeTrue
+        $card.Text | Should -Not -BeLike '*does not assess*' -Because 'a claiming card says the licence is in the figure, never that it is not'
     }
     It '030 CONTROL: a free licence still reads "No financial impact -- cleanup candidate."' {
         $card = Get-UlCard -Def 'NEVER_SIGNED_IN' -Shape 'nonGuestNever' -Skus @('FLOW_FREE')
@@ -740,12 +945,14 @@ Describe '030-NeverSignedIn and 040-Dormant -- a zero cost is not "no financial 
         $card.Text | Should -BeLike '*No list price is on file for*'
         $card.Text | Should -Not -BeLike '*counts in spend*'
     }
-    It '030: a priced Dynamics licence beside an unpriced one is said in its own words after the unpriced clause' {
+    It '030: a priced Dynamics licence beside an unpriced one is said in its own words after the unpriced clause, and only the priced one is claimed' {
         $card = Get-UlCard -Def 'NEVER_SIGNED_IN' -Shape 'nonGuestNever' -Skus @($script:ulDyn, $script:ulDynUnpriced)
-        $clause = Get-UlClause -Skus @($script:ulDyn, $script:ulDynUnpriced)
+        $clause = Get-UlClause -Skus @($script:ulDyn, $script:ulDynUnpriced) -Claimed
         $card.Text | Should -BeLike '*No list price is on file for*'
         $card.Text.Contains($clause) | Should -BeTrue
         $card.Text.IndexOf('No list price is on file') | Should -BeLessThan $card.Text.IndexOf($clause)
+        $card.Savings | Should -Be 1092.00 -Because 'the unpriced licence adds no money; the priced one is the claim'
+        @($card.Metadata['FlaggedSkus']) | Should -Be @($script:ulDynUnpriced, $script:ulDyn) -Because 'the unpriced licence is paid at an unknown price (it stays in the paid stack, PR #207) and the priced one is appended by the claim'
     }
     It '030/040: the mixed-price note of the blocked shared-mailbox card says the Dynamics licence is held and not in the quoted figure, byte-twinned' {
         $skus = @('SPE_E3', 'Microsoft_365_E3', $script:ulDyn)
@@ -783,7 +990,7 @@ Describe '030-NeverSignedIn and 040-Dormant -- a zero cost is not "no financial 
 # sentence follows the sentence that makes the claim (ahead of the mailbox sentence and the unmeasured-axes note); the same chain carries it
 # on its other branches (the replacement that costs more than the license itself, the licenses already covered by separate assessments).
 # ---------------------------------------------------------------------------------------------------------------------------------------
-Describe '030-NeverSignedIn, 040-Dormant and 125-GuestReview -- every card that books says a Dynamics 365 licence is held and not in its figure, exactly once (owner decision 2026-10-12)' {
+Describe '030-NeverSignedIn, 040-Dormant and 125-GuestReview -- every card that books and does NOT claim the licence says a Dynamics 365 licence is held and not in its figure, exactly once (owner decision 2026-10-12)' {
     # One arm = one seat that reaches one card: the scenario, the card's tag, the grid shape and overrides that reach it, the stack without the
     # Dynamics licence (Base + Extra), the tier the card has, and where the clause stands: Prev is the text directly before it, Next the text
     # directly after it ('<END>' = it ends the text). Lead = the 125 form (no leading space, a trailing one: every piece of 125's cards ends with
@@ -805,20 +1012,17 @@ Describe '030-NeverSignedIn, 040-Dormant and 125-GuestReview -- every card that 
     $ulData = ' IMPORTANT: this account has data'
     $ulHold = ' CAUTION: this mailbox is on litigation hold'
     $ulBookedArms = @(
-        # -- 030-NeverSignedIn --
-        (& $ulArm -Name '030 flat NEVER_SIGNED_IN (Tier 1, no money sentence)' -Def 'NEVER_SIGNED_IN' -Tag 'NEVER_SIGNED_IN' -Shape 'nonGuestNever' -Tier 1 -Prev 'so treat this as ambiguous.' -Next $ulData)
+        # -- 030-NeverSignedIn (the flat removal is not here: it CLAIMS the licence, see the Describe after this one) --
         (& $ulArm -Name '030 AUTOMATION_ACCOUNT, the non-interactive verdict (Tier 1)' -Def 'NEVER_SIGNED_IN' -Tag 'AUTOMATION_ACCOUNT' -Shape 'nonGuestNever' -Tier 1 -Override $ulAuto -Prev '(no user license needed).' -Next $ulData)
         (& $ulArm -Name '030 AUTOMATION_ACCOUNT, the service-account pattern (Tier 1)' -Def 'NEVER_SIGNED_IN' -Tag 'AUTOMATION_ACCOUNT' -Shape 'nonGuestNever' -Tier 1 -Override @{ UPN = 'svc_app@contoso.com' } -Prev '(no user license needed).' -Next $ulData)
         (& $ulArm -Name '030 SHARED_MBX_CANDIDATE, conversion (Tier 1, money sentence last)' -Def 'NEVER_SIGNED_IN' -Tag 'SHARED_MBX_CANDIDATE' -Shape 'nonGuestNever' -Tier 1 -Override $ulRecv -Prev 'primary SMTP and aliases preserved).' -Next ' Potential annual savings:' -Money $true)
         (& $ulArm -Name '030 SHARED_MBX_CANDIDATE, MDO fork (Tier 2, a netted figure)' -Def 'NEVER_SIGNED_IN' -Tag 'SHARED_MBX_CANDIDATE' -Shape 'nonGuestNever' -Tier 2 -Override ($ulRecv + $ulMdo) -Prev 'potential savings {E3}/yr.' -Next '<END>')
         (& $ulArm -Name '030 SHARED_MBX_CANDIDATE, blocked (books nothing; the clause rides its mixed-price note or the else side)' -Def 'NEVER_SIGNED_IN' -Tag 'SHARED_MBX_CANDIDATE' -Shape 'nonGuestNever' -Tier 2 -Override $ulBlocked -Prev 'does not raise the 50 GB primary cap).' -Next '<END>')
         (& $ulArm -Name '030 SHARED_MBX_CANDIDATE, blocked beside an unpriced licence (the clause rides the note, once)' -Def 'NEVER_SIGNED_IN' -Tag 'SHARED_MBX_CANDIDATE' -Shape 'nonGuestNever' -Tier 2 -Override $ulBlocked -Base @('SPE_E3', 'Microsoft_365_E3') -Prev 'held license(s) have no price on record.' -Next '<END>')
-        # -- 040-Dormant --
-        (& $ulArm -Name '040 base DORMANT (Tier 1, no money sentence)' -Def 'DORMANT' -Tag 'DORMANT' -Shape 'nonGuestDormant' -Tier 1 -Prev 'on this account.' -Next $ulData)
+        # -- 040-Dormant (neither the base card of a non-admin nor DORMANT_ADMIN is here: both CLAIM the licence) --
         (& $ulArm -Name '040 AUTOMATION_ACCOUNT, the non-interactive verdict (Tier 1)' -Def 'DORMANT' -Tag 'AUTOMATION_ACCOUNT' -Shape 'nonGuestDormant' -Tier 1 -Override ($ulAuto + @{ ODTotal = 5; HasAnyActivity = $true }) -Prev 'is appropriate.' -Next $ulData)
         (& $ulArm -Name '040 AUTOMATION_ACCOUNT, recent non-interactive sign-in (Tier 1)' -Def 'DORMANT' -Tag 'AUTOMATION_ACCOUNT' -Shape 'nonGuestDormant' -Tier 1 -Override @{ HasRecentNonInteractive = $true; DaysSinceNonInteractive = 3; LastNonInteractiveSignIn = '2026-10-09' } -Prev 'on this account.' -Next $ulData)
         (& $ulArm -Name '040 AUTOMATION_ACCOUNT, the service-account pattern (Tier 1)' -Def 'DORMANT' -Tag 'AUTOMATION_ACCOUNT' -Shape 'nonGuestDormant' -Tier 1 -Override @{ UPN = 'svc_app@contoso.com' } -Prev 'on this account.' -Next $ulData)
-        (& $ulArm -Name '040 DORMANT_ADMIN (Tier 1, the figure sits inside the spend sentence, so the clause follows that sentence)' -Def 'DORMANT' -Tag 'DORMANT_ADMIN' -Shape 'nonGuestDormantAdmin' -Tier 1 -Prev 'an opportunity to tighten access controls.' -Next ' Consider removing the admin role or reassigning the license.')
         (& $ulArm -Name '040 SHARED_MBX_CANDIDATE, conversion (Tier 1, money sentence last)' -Def 'DORMANT' -Tag 'SHARED_MBX_CANDIDATE' -Shape 'nonGuestDormantRecv' -Tier 1 -Override $ulRecv -Prev 'primary SMTP and aliases preserved).' -Next ' Potential annual savings:' -Money $true)
         (& $ulArm -Name '040 SHARED_MBX_CANDIDATE, MDO fork (Tier 2, a netted figure)' -Def 'DORMANT' -Tag 'SHARED_MBX_CANDIDATE' -Shape 'nonGuestDormantRecv' -Tier 2 -Override ($ulRecv + $ulMdo) -Prev 'potential savings {E3}/yr.' -Next '<END>')
         (& $ulArm -Name '040 SHARED_MBX_CANDIDATE, blocked (books nothing; the clause rides its mixed-price note or the else side)' -Def 'DORMANT' -Tag 'SHARED_MBX_CANDIDATE' -Shape 'nonGuestDormantRecv' -Tier 2 -Override $ulBlocked -Prev 'does not raise the 50 GB primary cap).' -Next '<END>')
@@ -844,11 +1048,10 @@ Describe '030-NeverSignedIn, 040-Dormant and 125-GuestReview -- every card that 
         (& $ulArm -Name '125 replacement that costs more than the license itself (Tier 2, Savings 0: "the license itself")' -Def 'GUEST_REVIEW' -Tag 'GUEST_REVIEW' -Shape 'gMbx' -Tier 2 -Base @('EXCHANGEDESKLESS') -Zero $true -Prev 'so no saving is put forward.' -Next '<END>')
         (& $ulArm -Name '125 removal already claimed on a guest with no dependency (Tier 2, Savings 0: "already covered")' -Def 'GUEST_REVIEW' -Tag 'GUEST_REVIEW' -Shape 'gNoMbx' -Tier 2 -Base @('SPE_E3') -Claim 'SPE_E3' -ClaimTag 'NEVER_SIGNED_IN' -ClaimSavings 476.04 -ClaimTier 1 -Zero $true -Prev 'before deciding.' -Next ' Note: mailbox coverage was not measured on this run')
         # -- the hold suffix: a CONFIRMED litigation hold appends a CAUTION callout to the removal cards, and the clause stands BEFORE it (owner
-        #    decision 2026-10-12: ahead of any IMPORTANT / data-backup / hold suffix). The seven cards that carry the suffix right behind the clause. --
-        (& $ulArm -Name '030 flat NEVER_SIGNED_IN on a confirmed hold (Tier 1, the clause stands before the CAUTION)' -Def 'NEVER_SIGNED_IN' -Tag 'NEVER_SIGNED_IN' -Shape 'nonGuestNeverHold' -Tier 1 -Prev 'so treat this as ambiguous.' -Next $ulHold)
+        #    decision 2026-10-12: ahead of any IMPORTANT / data-backup / hold suffix). The five cards below carry the suffix right behind the clause; the
+#    two flat removals that CLAIM the licence carry it too, and are pinned in the Describe that follows. --
         (& $ulArm -Name '030 AUTOMATION_ACCOUNT, the non-interactive verdict, on a confirmed hold (Tier 1)' -Def 'NEVER_SIGNED_IN' -Tag 'AUTOMATION_ACCOUNT' -Shape 'nonGuestNeverHold' -Tier 1 -Override $ulAuto -Prev '(no user license needed).' -Next $ulHold)
         (& $ulArm -Name '030 AUTOMATION_ACCOUNT, the service-account pattern, on a confirmed hold (Tier 1)' -Def 'NEVER_SIGNED_IN' -Tag 'AUTOMATION_ACCOUNT' -Shape 'nonGuestNeverHold' -Tier 1 -Override @{ UPN = 'svc_app@contoso.com' } -Prev '(no user license needed).' -Next $ulHold)
-        (& $ulArm -Name '040 base DORMANT on a confirmed hold (Tier 1, the clause stands before the CAUTION)' -Def 'DORMANT' -Tag 'DORMANT' -Shape 'nonGuestDormantHold' -Tier 1 -Prev 'on this account.' -Next $ulHold)
         (& $ulArm -Name '040 AUTOMATION_ACCOUNT, the non-interactive verdict, on a confirmed hold (Tier 1)' -Def 'DORMANT' -Tag 'AUTOMATION_ACCOUNT' -Shape 'nonGuestDormantHold' -Tier 1 -Override ($ulAuto + @{ ODTotal = 5; HasAnyActivity = $true }) -Prev 'is appropriate.' -Next $ulHold)
         (& $ulArm -Name '040 AUTOMATION_ACCOUNT, recent non-interactive sign-in, on a confirmed hold (Tier 1)' -Def 'DORMANT' -Tag 'AUTOMATION_ACCOUNT' -Shape 'nonGuestDormantHold' -Tier 1 -Override @{ HasRecentNonInteractive = $true; DaysSinceNonInteractive = 3; LastNonInteractiveSignIn = '2026-10-09' } -Prev 'on this account.' -Next $ulHold)
         (& $ulArm -Name '040 AUTOMATION_ACCOUNT, the service-account pattern, on a confirmed hold (Tier 1)' -Def 'DORMANT' -Tag 'AUTOMATION_ACCOUNT' -Shape 'nonGuestDormantHold' -Tier 1 -Override @{ UPN = 'svc_app@contoso.com' } -Prev 'on this account.' -Next $ulHold)
@@ -946,7 +1149,6 @@ Describe '030-NeverSignedIn, 040-Dormant and 125-GuestReview -- every card that 
 
     It '<Name>: a Dynamics-only account has no Microsoft 365 cost of its own, books nothing at Tier 1, and the clause says it holds the licence and quotes no figure for it, once' -ForEach @(
         @{ Name = '030 AUTOMATION_ACCOUNT, the non-interactive verdict'; Def = 'NEVER_SIGNED_IN'; Tag = 'AUTOMATION_ACCOUNT'; Shape = 'nonGuestNever'; Override = @{ NiSignatureVerdict = 'Automation'; NiEvidence = ' Non-interactive sign-ins show steady traffic from one application.' } }
-        @{ Name = '040 base DORMANT'; Def = 'DORMANT'; Tag = 'DORMANT'; Shape = 'nonGuestDormant'; Override = @{} }
     ) {
         $card = Get-UlCard -Def $Def -Tag $Tag -Shape $Shape -Skus @($script:ulDyn) -Override $Override
         $card.Tier | Should -Be 1
@@ -959,11 +1161,215 @@ Describe '030-NeverSignedIn, 040-Dormant and 125-GuestReview -- every card that 
     }
 }
 
-Describe '010-DisabledAccount -- a disabled account whose licence is one the audit counts aside' {
-    It 'a disabled account holding ONLY a priced Dynamics licence is a paid account: no "free SKU only. No financial waste", and the clause' {
-        $card = Get-UlCard -Def 'DISABLED_ACCOUNT' -Shape 'disabledPlain' -Skus @($script:ulDyn)
-        $clause = Get-UlClause -Skus @($script:ulDyn)
+# ---------------------------------------------------------------------------------------------------------------------------------------
+# The Dynamics 365 licence CLAIMED by the routes that rest on sign-in evidence alone (owner decision 2026-10-12, the second one of the day).
+#
+# A disabled account, an account that has never signed in and a dormant account are dead on every channel, so the Dynamics 365 licence they
+# hold is as removable as their Microsoft 365 licence. Nine arms claim it (hold-blocked variants included -- the litigation hold is on the
+# mailbox, not on the Dynamics licence): 010's DISABLED_ACCOUNT, DISABLED_ACCOUNT_REVIEW and INACTIVE_HOLD, 030's flat NEVER_SIGNED_IN
+# (both legs), 040's base DORMANT on a non-admin and DORMANT_ADMIN. Each is pinned against its TWIN, the same seat without the licence:
+#   * the figure is the twin's plus the licence's yearly price (1,092.00 for Dynamics 365 Sales Enterprise), and the row books it;
+#   * the claim stamp is the twin's plus the licence -- ON TOP of the whole paid stack, never instead of it;
+#   * Metadata.ClaimsUnassessedCost carries the amount, and the twin carries no marker;
+#   * the claimed sentence is on the card exactly once, the not-assessed sentence never, and what stands around it is the twin's text;
+#   * Tier, Confidence, Priority, Category and the compliance cost are the twin's, and a hold-blocked arm keeps its hold stamp.
+# A Dynamics-only account books the licence alone. The automation cards, the shared-mailbox conversions, STALE_SIGNIN and the admin base card
+# do NOT claim (the per-arm table above holds them byte for byte), and a card the PSTN hedge zeroes claims nothing.
+# ---------------------------------------------------------------------------------------------------------------------------------------
+Describe '010-DisabledAccount, 030-NeverSignedIn and 040-Dormant -- the routes that rest on sign-in evidence alone CLAIM the Dynamics 365 licence (owner decision 2026-10-12, the second one)' {
+    $ccData = ' IMPORTANT: this account has data'
+    $ccHold = ' CAUTION: this mailbox is on litigation hold'
+    # One arm = one seat that reaches one claiming card. Prev / Next are the text directly before / after the claimed sentence ('<END>' = it ends the
+    # text; for the hold card the sentence is the parenthetical inside the money sentence, so Next is the full stop that closes it). Quotes = the card
+    # prints the figure it books (DORMANT_ADMIN in its spend sentence, INACTIVE_HOLD in its money sentence), so the twin's text is compared with
+    # the claimed total put back to the twin's. DynOnly = a Dynamics-only seat reaches the same card. Held = a confirmed litigation hold stamps it.
+    $ccArm = {
+        param([string]$Name, [string]$Def, [string]$Tag, [string]$Shape, [string]$Prev, [string]$Next, [hashtable]$Override = @{},
+              [bool]$Quotes = $false, [bool]$Inline = $false, [bool]$DynOnly = $true, [bool]$Held = $false)
+        @{ Name = $Name; Def = $Def; Tag = $Tag; Shape = $Shape; Prev = $Prev; Next = $Next; Override = $Override; Quotes = $Quotes; Inline = $Inline; DynOnly = $DynOnly; Held = $Held }
+    }
+    $ccArms = @(
+        (& $ccArm -Name '030 flat NEVER_SIGNED_IN' -Def 'NEVER_SIGNED_IN' -Tag 'NEVER_SIGNED_IN' -Shape 'nonGuestNever' -Prev 'so treat this as ambiguous.' -Next $ccData)
+        (& $ccArm -Name '030 flat NEVER_SIGNED_IN on a confirmed hold' -Def 'NEVER_SIGNED_IN' -Tag 'NEVER_SIGNED_IN' -Shape 'nonGuestNeverHold' -Prev 'so treat this as ambiguous.' -Next $ccHold -Held $true)
+        (& $ccArm -Name '040 base DORMANT' -Def 'DORMANT' -Tag 'DORMANT' -Shape 'nonGuestDormant' -Prev 'on this account.' -Next $ccData)
+        (& $ccArm -Name '040 base DORMANT on a confirmed hold' -Def 'DORMANT' -Tag 'DORMANT' -Shape 'nonGuestDormantHold' -Prev 'on this account.' -Next $ccHold -Held $true)
+        (& $ccArm -Name '040 DORMANT_ADMIN (the spend sentence quotes the figure the card books)' -Def 'DORMANT' -Tag 'DORMANT_ADMIN' -Shape 'nonGuestDormantAdmin' -Quotes $true -Prev 'an opportunity to tighten access controls.' -Next ' Consider removing the admin role or reassigning the license.')
+        (& $ccArm -Name '040 DORMANT_ADMIN on a confirmed hold' -Def 'DORMANT' -Tag 'DORMANT_ADMIN' -Shape 'nonGuestDormantAdminHold' -Quotes $true -Prev 'an opportunity to tighten access controls.' -Next ' Consider removing the admin role or reassigning the license.' -Held $true)
+        (& $ccArm -Name '010 DISABLED_ACCOUNT' -Def 'DISABLED_ACCOUNT' -Tag 'DISABLED_ACCOUNT' -Shape 'disabledPlain' -Prev 'Review whether the license can be removed to reduce costs.' -Next ' Last interactive sign-in:')
+        (& $ccArm -Name '010 DISABLED_ACCOUNT_REVIEW (the Exchange sweep missed the account; Review)' -Def 'DISABLED_ACCOUNT' -Tag 'DISABLED_ACCOUNT_REVIEW' -Shape 'disabledExoMissed' -DynOnly $false -Prev 'before removing the license to avoid data loss.' -Next $ccData)
+        (& $ccArm -Name '010 INACTIVE_HOLD (hold-blocked; the sentence is the parenthetical inside the money sentence)' -Def 'DISABLED_ACCOUNT' -Tag 'INACTIVE_HOLD' -Shape 'disabledHold' -Quotes $true -Inline $true -Prev '' -Next '.')
+    )
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        $script:ccClaimNeedle = 'included in this figure because the account shows no sign-in on record'
+        $script:ccNotAssessedNeedle = 'counts in spend and does not assess'
+        $script:ccE3 = [math]::Round([decimal](Get-SkuMonthlyPrice 'SPE_E3') * 12, 2)
+        $script:ccDynYear = [math]::Round([decimal](Get-SkuMonthlyPrice $script:ulDyn) * 12, 2)
+        # The row Build-UserRow writes for a seat, through the WHOLE scenario set (every other card on the seat is in the chain).
+        function script:Get-CcRow {
+            param([string]$Shape, [string[]]$Skus, [hashtable]$Override = @{})
+            $seat = New-UlSeat -Shape $Shape -Skus $Skus -Override $Override
+            Reset-ScenarioErrorTotal
+            $recs = @(Invoke-Scenarios -Scenarios $script:ulScenarios -Context $seat.Ctx -TenantContext $seat.Tenant)
+            if ((Get-ScenarioErrorTotal) -gt 0) { throw "a scenario threw on $Shape / $($Skus -join '+')" }
+            return (Build-UserRow -Context $seat.Ctx -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs))
+        }
+        function script:Get-CcKeys { param($Card) if ($Card.Metadata) { (@($Card.Metadata.Keys) | Sort-Object) -join ',' } else { '' } }
+    }
+
+    It '<Name>: books the twin''s figure plus the licence''s yearly price, claims the licence on top of the whole paid stack, carries the marker, and keeps everything else the twin''s' -ForEach $ccArms {
+        $ctl = Get-UlCard -Def $Def -Tag $Tag -Shape $Shape -Override $Override -Skus @('SPE_E3')
+        $dyn = Get-UlCard -Def $Def -Tag $Tag -Shape $Shape -Override $Override -Skus @('SPE_E3', $script:ulDyn)
+        $ctl.Tier | Should -Be 1 -Because "non-vacuity: $Name reached its Tier-1 card"
+        $ctl.Savings | Should -Be $script:ccE3 -Because 'non-vacuity: the twin books the Microsoft 365 E3 cost'
+        $dyn.Tier | Should -Be 1
+        $dyn.Savings | Should -Be ($ctl.Savings + $script:ccDynYear) -Because 'the twin''s figure plus 91.00 x 12'
+        @($ctl.Metadata['FlaggedSkus']) | Should -Be @('SPE_E3') -Because 'non-vacuity: the twin claims the whole paid stack'
+        @($dyn.Metadata['FlaggedSkus']) | Should -Be @('SPE_E3', $script:ulDyn) -Because 'the licence is APPENDED to the whole paid stack: a stamp that named only the licence would release every consumer of the suite'
+        $dyn.Metadata['ClaimsUnassessedCost'] | Should -Be $script:ccDynYear
+        $ctl.Metadata.ContainsKey('ClaimsUnassessedCost') | Should -BeFalse -Because 'CONTROL: the seat without the licence claims nothing'
+        (Get-CcKeys $dyn) | Should -BeExactly ((@($ctl.Metadata.Keys) + 'ClaimsUnassessedCost' | Sort-Object) -join ',') -Because 'the marker is the only key the claim adds (a hold stamp stays where the twin has it)'
+        $dyn.Metadata.ContainsKey('HoldBlocked') | Should -Be $Held
+        $ctl.Metadata.ContainsKey('HoldBlocked') | Should -Be $Held
+        $dyn.Confidence | Should -Be $ctl.Confidence
+        $dyn.Priority | Should -Be $ctl.Priority
+        $dyn.Category | Should -Be $ctl.Category
+        $dyn.ComplianceCost | Should -Be $ctl.ComplianceCost
+        if ($Held) { $dyn.Confidence | Should -Be 'Review' -Because 'a hold-blocked card claims at the card''s own Review confidence' }
+    }
+
+    It '<Name>: says the licence is IN the figure exactly once, never that it is not, and stands where the not-assessed sentence stood with the rest of the card the twin''s' -ForEach $ccArms {
+        $skus = @('SPE_E3', $script:ulDyn)
+        $ctl = Get-UlCard -Def $Def -Tag $Tag -Shape $Shape -Override $Override -Skus @('SPE_E3')
+        $dyn = Get-UlCard -Def $Def -Tag $Tag -Shape $Shape -Override $Override -Skus $skus
+        $claimed = Get-UlClause -Skus $skus -Claimed -Inline:$Inline
+        $claimed | Should -BeLike '*, included in this figure because the account shows no sign-in on record*' -Because 'non-vacuity: the helper speaks for this seat'
+        ([regex]::Matches($dyn.Text, [regex]::Escape($script:ccClaimNeedle))).Count | Should -Be 1
+        ([regex]::Matches($dyn.Text, $script:ccNotAssessedNeedle)).Count | Should -Be 0 -Because 'one sentence, never both: the card says the licence is in the figure'
+        ([regex]::Matches($ctl.Text, [regex]::Escape($script:ccClaimNeedle))).Count | Should -Be 0 -Because 'CONTROL: the seat without the licence has nothing to say'
+        $dyn.Text.Contains($claimed) | Should -BeTrue
+        $rest = $dyn.Text.Replace($claimed, '')
+        if ($Quotes) {
+            # the card prints the figure it books: put the twin's figure back where the claimed total stands
+            $rest = $rest.Replace("$($script:ulEur)$($dyn.Savings.ToString('N2'))", "$($script:ulEur)$($ctl.Savings.ToString('N2'))")
+        }
+        $rest | Should -BeExactly $ctl.Text -Because 'removing the sentence (and, on a card that quotes its figure, the claimed total) gives the card on the seat without the licence, to the byte'
+        $at = $dyn.Text.IndexOf($claimed, [StringComparison]::Ordinal)
+        $before = $dyn.Text.Substring(0, $at)
+        $after = $dyn.Text.Substring($at + $claimed.Length)
+        $before.EndsWith($Prev, [StringComparison]::Ordinal) | Should -BeTrue -Because "the claimed sentence comes directly after '$Prev'; the text before it ends '$($before.Substring([Math]::Max(0, $before.Length - 70)))'"
+        if ($Next -eq '<END>') { $after | Should -BeExactly '' } else {
+            $after.StartsWith($Next, [StringComparison]::Ordinal) | Should -BeTrue -Because "it is directly followed by '$Next'; the text after it starts '$($after.Substring(0, [Math]::Min(70, $after.Length)))'"
+        }
+        if ($Inline) {
+            # the money sentence is the LAST sentence of the card and quotes the claimed figure right before the parenthetical
+            $dyn.Text.EndsWith("$($script:ulEur)$($dyn.Savings.ToString('N2'))$claimed.") | Should -BeTrue -Because 'the money sentence stays last, and the parenthetical stands inside it'
+        }
+    }
+
+    It '<Name>: the row Build-UserRow writes books the card''s figure, reports the claimed part in column 108, and keeps the per-user cost column the assessable cost' -ForEach $ccArms {
+        $row = Get-CcRow -Shape $Shape -Skus @('SPE_E3', $script:ulDyn) -Override $Override
+        $twinRow = Get-CcRow -Shape $Shape -Skus @('SPE_E3') -Override $Override
+        [decimal]$twinRow.'Estimated Annual Savings (EUR)' | Should -Be $script:ccE3 -Because 'non-vacuity: the twin row books the Microsoft 365 E3 cost'
+        [decimal]$twinRow.'Unassessed Licence Claimed (EUR)' | Should -Be 0
+        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ($script:ccE3 + $script:ccDynYear) -Because 'the cap moved by exactly the claimed amount'
+        [decimal]$row.'Unassessed Licence Claimed (EUR)' | Should -Be $script:ccDynYear
+        [decimal]$row.'Unassessed Licence Cost (EUR)' | Should -Be $script:ccDynYear -Because 'the licence is still counted in the spend'
+        [decimal]$row.'Annual License Cost (EUR)' | Should -Be $script:ccE3 -Because 'the per-user cost column stays the ASSESSABLE cost'
+    }
+
+    It '<Name>: a Dynamics-only account books the licence alone: the figure is the licence''s price, the stamp is the licence, the sentence says the account "holds" it, and the row books it' -ForEach @($ccArms | Where-Object { $_.DynOnly }) {
+        $dyn = Get-UlCard -Def $Def -Tag $Tag -Shape $Shape -Override $Override -Skus @($script:ulDyn)
+        $claimed = Get-UlClause -Skus @($script:ulDyn) -Claimed -Inline:$Inline
+        $claimed | Should -BeLike '*the account holds 1 Dynamics 365 license*' -Because 'non-vacuity: no Microsoft 365 cost of its own, so "holds" and not "also holds"'
+        $dyn.Tier | Should -Be 1
+        $dyn.Savings | Should -Be $script:ccDynYear -Because 'an explicit figure: 0 + 91.00 x 12 (a Tier-1 Savings of 0 would be the AnnualCost fallback, which is 0 here)'
+        @($dyn.Metadata['FlaggedSkus']) | Should -Be @($script:ulDyn) -Because 'the paid stack is empty (a priced Dynamics licence is counted aside), so the stamp is the licence'
+        $dyn.Metadata['ClaimsUnassessedCost'] | Should -Be $script:ccDynYear
+        $dyn.Metadata.ContainsKey('HoldBlocked') | Should -Be $Held -Because 'the hold stamp follows the booked figure, which this account has only through the claim'
+        $dyn.Text.Contains($claimed) | Should -BeTrue
+        ([regex]::Matches($dyn.Text, $script:ccNotAssessedNeedle)).Count | Should -Be 0
+        $dyn.Text | Should -Not -BeLike '*No financial impact*'
+        $dyn.Text | Should -Not -BeLike '*free SKU only*'
+        $row = Get-CcRow -Shape $Shape -Skus @($script:ulDyn) -Override $Override
+        [decimal]$row.'Annual License Cost (EUR)' | Should -Be 0
+        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be $script:ccDynYear -Because 'the cap moved from 0 to the claimed amount'
+        [decimal]$row.'Unassessed Licence Claimed (EUR)' | Should -Be $script:ccDynYear
+    }
+
+    It '<Name>: a card the PSTN hedge zeroes (a telephony licence, the call log unmeasured) does not claim -- no marker, no stamp, no figure, and the not-assessed sentence it always had' -ForEach @(
+        @{ Name = '030 flat NEVER_SIGNED_IN'; Def = 'NEVER_SIGNED_IN'; Tag = 'NEVER_SIGNED_IN'; Shape = 'nonGuestNever' }
+        @{ Name = '030 flat NEVER_SIGNED_IN on a confirmed hold'; Def = 'NEVER_SIGNED_IN'; Tag = 'NEVER_SIGNED_IN'; Shape = 'nonGuestNeverHold' }
+        @{ Name = '040 base DORMANT'; Def = 'DORMANT'; Tag = 'DORMANT'; Shape = 'nonGuestDormant' }
+        @{ Name = '040 DORMANT_ADMIN'; Def = 'DORMANT'; Tag = 'DORMANT_ADMIN'; Shape = 'nonGuestDormantAdmin' }
+    ) {
+        $skus = @('SPE_E3', 'MCOEV', $script:ulDyn)
+        $card = Get-UlCard -Def $Def -Tag $Tag -Shape $Shape -Skus $skus
+        $card.Text | Should -BeLike '*NOTE: this account holds a telephony license*' -Because 'non-vacuity: the hedge fired'
         $card.Savings | Should -Be 0
+        $card.Tier | Should -Be 2 -Because 'a zeroed Tier-1 rec would be re-inflated to the full AnnualCost by the row builder'
+        $card.Confidence | Should -Be 'Review'
+        $card.Metadata.ContainsKey('ClaimsUnassessedCost') | Should -BeFalse
+        $card.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        $card.Metadata.ContainsKey('HoldBlocked') | Should -BeFalse
+        $row = Get-CcRow -Shape $Shape -Skus $skus
+        [decimal]$row.'Unassessed Licence Claimed (EUR)' | Should -Be 0
+        [decimal]$row.'Unassessed Licence Cost (EUR)' | Should -Be $script:ccDynYear -Because 'the licence is still counted in the spend'
+        # A card that books nothing does not say the licence is in its figure: it keeps the not-assessed sentence, and apart from that one
+        # sentence it is the card of the seat without the licence, to the byte (the hedge NOTE included).
+        ([regex]::Matches($card.Text, [regex]::Escape($script:ccClaimNeedle))).Count | Should -Be 0 -Because "$Name : a hedged card claims nothing, so it never says the licence is in its figure"
+        ([regex]::Matches($card.Text, $script:ccNotAssessedNeedle)).Count | Should -Be 1 -Because "$Name : it keeps the sentence it always had"
+        $twin = Get-UlCard -Def $Def -Tag $Tag -Shape $Shape -Skus @('SPE_E3', 'MCOEV')
+        $twin.Text | Should -BeLike '*NOTE: this account holds a telephony license*' -Because 'non-vacuity: the twin is hedged too'
+        $card.Text.Replace((Get-UlClause -Skus $skus), '') | Should -BeExactly $twin.Text -Because "$Name : removing the one sentence gives the seat without the licence"
+    }
+
+    It 'the automation cards, the conversions, STALE_SIGNIN and the admin base card never carry the claim marker, with the licence beside the suite or alone' -ForEach @(
+        @{ Name = '030 AUTOMATION_ACCOUNT, the non-interactive verdict'; Def = 'NEVER_SIGNED_IN'; Tag = 'AUTOMATION_ACCOUNT'; Shape = 'nonGuestNever'; Override = @{ NiSignatureVerdict = 'Automation'; NiEvidence = ' Non-interactive sign-ins show steady traffic from one application.' } }
+        @{ Name = '030 AUTOMATION_ACCOUNT, the service-account pattern'; Def = 'NEVER_SIGNED_IN'; Tag = 'AUTOMATION_ACCOUNT'; Shape = 'nonGuestNever'; Override = @{ UPN = 'svc_app@contoso.com' } }
+        @{ Name = '030 SHARED_MBX_CANDIDATE'; Def = 'NEVER_SIGNED_IN'; Tag = 'SHARED_MBX_CANDIDATE'; Shape = 'nonGuestNever'; Override = @{ EmailReceive = 500; EmailTotal = 500; EmailSend = 0; MailboxSizeMB = 2000 } }
+        @{ Name = '040 AUTOMATION_ACCOUNT, recent non-interactive sign-in'; Def = 'DORMANT'; Tag = 'AUTOMATION_ACCOUNT'; Shape = 'nonGuestDormant'; Override = @{ HasRecentNonInteractive = $true; DaysSinceNonInteractive = 3; LastNonInteractiveSignIn = '2026-10-09' } }
+        @{ Name = '040 SHARED_MBX_CANDIDATE'; Def = 'DORMANT'; Tag = 'SHARED_MBX_CANDIDATE'; Shape = 'nonGuestDormantRecv'; Override = @{ EmailReceive = 500; EmailTotal = 500; EmailSend = 0; MailboxSizeMB = 2000 } }
+        @{ Name = '040 STALE_SIGNIN'; Def = 'DORMANT'; Tag = 'STALE_SIGNIN'; Shape = 'nonGuestDormant'; Override = @{ UsesWeb = $true; HasAnyActivity = $true } }
+        @{ Name = '010 DISABLED_SHARED_MAILBOX'; Def = 'DISABLED_ACCOUNT'; Tag = 'DISABLED_SHARED_MAILBOX'; Shape = 'disabledShared'; Override = @{} }
+    ) {
+        foreach ($skus in @(@('SPE_E3', $script:ulDyn), @($script:ulDyn))) {
+            $recs = Get-UlRecs -Def $Def -Shape $Shape -Skus $skus -Override $Override
+            $hit = @($recs | Where-Object { $_.Tag -eq $Tag })
+            if ($hit.Count -eq 0) { continue }   # a Dynamics-only seat may not reach the card at all; the suite seat does (asserted below)
+            foreach ($rec in $hit) { $rec.Metadata.ContainsKey('ClaimsUnassessedCost') | Should -BeFalse -Because "$Name : $($rec.Tag) on $($skus -join '+') must not claim the licence" }
+        }
+        @(Get-UlRecs -Def $Def -Shape $Shape -Skus @('SPE_E3', $script:ulDyn) -Override $Override | Where-Object { $_.Tag -eq $Tag }).Count | Should -BeGreaterThan 0 -Because "non-vacuity: $Name is reached"
+    }
+
+    It '125-GuestReview beside a REAL claim: the guest card is the one the twin without the licence gets, and the claimed Dynamics part number is in the prior set but in no price' {
+        # gNever: a guest who never signed in. 030 claims the account (a Tier-1 whole-stack removal, the licence now part of its stamp), then 125 reads
+        # the claim. 125 nets the licences a prior claimed THAT THE GUEST HOLDS, at their own price, and skips a licence that fails Test-SkuIsAssessable,
+        # so the Dynamics part number takes nothing off a figure that never held it. (The figure is 0 on both seats -- the removal already covers the
+        # stack -- so the part that discriminates is the stub-claim It in the 125 Describe above; this one proves the REAL chain feeds it the claim.)
+        $skus = @('SPE_E3', $script:ulDyn)
+        $recs = Get-UlChain -Defs @('NEVER_SIGNED_IN', 'GUEST_REVIEW') -Shape 'gNever' -Skus $skus
+        $twin = Get-UlChain -Defs @('NEVER_SIGNED_IN', 'GUEST_REVIEW') -Shape 'gNever' -Skus @('SPE_E3')
+        $claim = Get-UlCard -Recs $recs -Tag 'NEVER_SIGNED_IN' -Def 'NEVER_SIGNED_IN' -Shape 'gNever' -Skus $skus
+        $claim.Metadata.ContainsKey('ClaimsUnassessedCost') | Should -BeTrue -Because 'non-vacuity: the claim reached the guest card'
+        $priors = @{}
+        foreach ($rec in @($recs | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' })) { if (-not $priors.ContainsKey($rec.Tag)) { $priors[$rec.Tag] = [System.Collections.Generic.List[object]]::new() }; $priors[$rec.Tag].Add($rec) }
+        $named = Get-PriorClaimedSkus -PriorResults $priors
+        $named | Should -Contain $script:ulDyn -Because 'the claimed licence is in the prior set'
+        $named | Should -Contain 'SPE_E3'
+        $guest = Get-UlCard -Recs $recs -Tag 'GUEST_REVIEW' -Def 'GUEST_REVIEW' -Shape 'gNever' -Skus $skus
+        $guestTwin = Get-UlCard -Recs $twin -Tag 'GUEST_REVIEW' -Def 'GUEST_REVIEW' -Shape 'gNever' -Skus @('SPE_E3')
+        $guest.Savings | Should -Be $guestTwin.Savings
+        $guest.Tier | Should -Be $guestTwin.Tier
+        $guest.Confidence | Should -Be $guestTwin.Confidence
+    }
+}
+
+Describe '010-DisabledAccount -- a disabled account whose licence is one the audit counts aside' {
+    It 'a disabled account holding ONLY a priced Dynamics licence is a paid account: no "free SKU only. No financial waste", and it claims the licence (owner decision 2026-10-12, the second one)' {
+        $card = Get-UlCard -Def 'DISABLED_ACCOUNT' -Shape 'disabledPlain' -Skus @($script:ulDyn)
+        $clause = Get-UlClause -Skus @($script:ulDyn) -Claimed
+        $card.Savings | Should -Be 1092.00
         $card.Text | Should -Not -BeLike '*free SKU only*'
         $card.Text | Should -Not -BeLike '*No financial waste*'
         $card.Text | Should -BeLike 'Account sign-in is blocked, no litigation hold detected. Review whether the license can be removed to reduce costs.*'
@@ -978,13 +1384,13 @@ Describe '010-DisabledAccount -- a disabled account whose licence is one the aud
         $card.Text | Should -BeLike '*No list price is on file for*'
         $card.Text | Should -Not -BeLike '*counts in spend*'
     }
-    It 'a suite beside the Dynamics licence books the suite alone and carries the clause, with the "also"' {
+    It 'a suite beside the Dynamics licence books the suite AND the licence it claims, and carries the claimed sentence, with the "also"' {
         $ctl = Get-UlCard -Def 'DISABLED_ACCOUNT' -Shape 'disabledPlain' -Skus @('SPE_E3')
         $dyn = Get-UlCard -Def 'DISABLED_ACCOUNT' -Shape 'disabledPlain' -Skus @('SPE_E3', $script:ulDyn)
         $ctl.Savings | Should -Be 476.04 -Because 'non-vacuity'
-        $dyn.Savings | Should -Be 476.04
-        @($dyn.Metadata['FlaggedSkus']) | Should -Be @('SPE_E3')
-        $clause = Get-UlClause -Skus @('SPE_E3', $script:ulDyn)
+        $dyn.Savings | Should -Be 1568.04 -Because '476.04 + 91.00 x 12'
+        @($dyn.Metadata['FlaggedSkus']) | Should -Be @('SPE_E3', $script:ulDyn)
+        $clause = Get-UlClause -Skus @('SPE_E3', $script:ulDyn) -Claimed
         $clause | Should -BeLike ' The account also holds*'
         $dyn.Text.Contains($clause) | Should -BeTrue -Because 'non-vacuity: the clause is on the card (removing an absent clause changes nothing)'
         $dyn.Text.Replace($clause, '') | Should -BeExactly $ctl.Text
@@ -1000,14 +1406,14 @@ Describe '010-DisabledAccount -- a disabled account whose licence is one the aud
         $dyn.Text.Contains((Get-UlClause -Skus @('SPE_E3', $script:ulDyn))) | Should -BeTrue -Because 'non-vacuity: the clause is on the card'
         $dyn.Text.Replace((Get-UlClause -Skus @('SPE_E3', $script:ulDyn)), '') | Should -BeExactly $ctl.Text
     }
-    It 'the hold card, which has no sentence to spare, says it INSIDE its money sentence, after the figure and before the full stop' {
+    It 'the hold card, which has no sentence to spare, says it INSIDE its money sentence, after the figure it now claims into and before the full stop' {
         $ctl = Get-UlCard -Def 'DISABLED_ACCOUNT' -Shape 'disabledHold' -Skus @('SPE_E3') -Tag 'INACTIVE_HOLD'
         $dyn = Get-UlCard -Def 'DISABLED_ACCOUNT' -Shape 'disabledHold' -Skus @('SPE_E3', $script:ulDyn) -Tag 'INACTIVE_HOLD'
-        $inline = Get-UlClause -Skus @('SPE_E3', $script:ulDyn) -Inline
-        $inline | Should -BeLike ' (the account also holds*'
-        $dyn.Savings | Should -Be $ctl.Savings
-        $dyn.Text.EndsWith("$($script:ulEur)$($dyn.Savings.ToString('N2'))$inline.") | Should -BeTrue
-        $dyn.Text.Replace($inline, '') | Should -BeExactly $ctl.Text
+        $inline = Get-UlClause -Skus @('SPE_E3', $script:ulDyn) -Claimed -Inline
+        $inline | Should -BeLike ' (the account also holds*, included in this figure because the account shows no sign-in on record)'
+        $dyn.Savings | Should -Be ($ctl.Savings + 1092.00) -Because 'the licence is claimed into the hold card''s figure'
+        $dyn.Text.EndsWith("$($script:ulEur)$($dyn.Savings.ToString('N2'))$inline.") | Should -BeTrue -Because 'the money sentence quotes the claimed figure, then the parenthetical, then its full stop'
+        $dyn.Text.Replace($inline, '').Replace("$($script:ulEur)$($dyn.Savings.ToString('N2'))", "$($script:ulEur)$($ctl.Savings.ToString('N2'))") | Should -BeExactly $ctl.Text
     }
 }
 
@@ -1323,7 +1729,7 @@ Describe 'Source pin -- a loop over a held licence list that reads a price skips
 #      * unattended (RPA) licences: a co-held paid licence turns a human-use review into a co-hold review.
 # ---------------------------------------------------------------------------------------------------------------------------------------
 
-Describe 'Behavioural twin pin -- the same seats with and without a licence the audit counts aside' {
+Describe 'Behavioural twin pin -- the same seats with and without a licence the audit counts aside (the claiming routes move by exactly the licence''s price, nothing else moves)' {
     BeforeAll {
         $wantedShapes = @(
             'nonGuestNoAct', 'nonGuestDormant', 'nonGuestDormantAdmin', 'nonGuestNever', 'nonGuestActive', 'nonGuestEmailOnly', 'nonGuestMac',
@@ -1351,7 +1757,7 @@ Describe 'Behavioural twin pin -- the same seats with and without a licence the 
         }
         # Every difference in a money field between two result sets, as 'shape|stack|tag|field' strings.
         function script:Get-UlMoneyDiffs {
-            param([string]$Shape, [string]$Stack, $Without, $With, [string[]]$Extra)
+            param([string]$Shape, [string]$Stack, $Without, $With, [string[]]$Extra, [decimal]$Annual = 0, [decimal]$Dynamics = 0, [string[]]$DynSkus = @(), $Claims = $null)
             $out = [System.Collections.Generic.List[string]]::new()
             $a = @($Without); $b = @($With)
             $n = [Math]::Max($a.Count, $b.Count)
@@ -1367,6 +1773,29 @@ Describe 'Behavioural twin pin -- the same seats with and without a licence the 
                 }
                 if ($x.Tag -ne $y.Tag) {
                     if ($x.Savings -gt 0 -or $x.Tier -eq 1 -or $y.Savings -gt 0 -or $y.Tier -eq 1) { $out.Add("$Shape|$Stack|$($x.Tag)/$($y.Tag)|tag") }
+                    continue
+                }
+                # A rec that CLAIMS the licence (the routes that rest on sign-in evidence alone) is the one place money moves, and it moves by exactly the
+                # licence's yearly price: the positive half of the pin. The seat without the licence can never carry the marker, and neither can a seat
+                # whose extra licence is not a Dynamics 365 app licence (a tenant-level part number, an ordinary add-on).
+                $xMarked = [bool]($x.Metadata -and $x.Metadata.ContainsKey('ClaimsUnassessedCost'))
+                $yMarked = [bool]($y.Metadata -and $y.Metadata.ContainsKey('ClaimsUnassessedCost'))
+                if ($xMarked -or $yMarked) {
+                    if ($xMarked -or $Dynamics -le 0) { $out.Add("$Shape|$Stack|$($x.Tag)|unexpected-claim"); continue }
+                    $base = if ([decimal]$x.Savings -gt 0) { [decimal]$x.Savings } else { $Annual }
+                    if ([decimal]$y.Savings -ne ($base + $Dynamics)) { $out.Add("$Shape|$Stack|$($x.Tag)|claim-Savings") }
+                    if ([decimal]$y.Metadata['ClaimsUnassessedCost'] -ne $Dynamics) { $out.Add("$Shape|$Stack|$($x.Tag)|claim-marker") }
+                    $stampBefore = if ($x.Metadata -and $x.Metadata.ContainsKey('FlaggedSkus')) { @($x.Metadata['FlaggedSkus']) } else { @() }
+                    $stampAfter = if ($y.Metadata -and $y.Metadata.ContainsKey('FlaggedSkus')) { @($y.Metadata['FlaggedSkus']) } else { @() }
+                    $stampWant = ((@($stampBefore) + @($DynSkus)) | Sort-Object) -join ','
+                    $stampGot = (@($stampAfter) | Sort-Object) -join ','
+                    if ($stampGot -ne $stampWant) { $out.Add("$Shape|$Stack|$($x.Tag)|claim-FlaggedSkus") }
+                    foreach ($f in 'Tier', 'ComplianceCost', 'Confidence', 'Priority') {
+                        $va = $x.$f; $vb = $y.$f
+                        $same = if ($va -is [decimal] -or $vb -is [decimal] -or $va -is [double] -or $vb -is [double]) { [decimal]$va -eq [decimal]$vb } else { "$va" -eq "$vb" }
+                        if (-not $same) { $out.Add("$Shape|$Stack|$($x.Tag)|claim-$f") }
+                    }
+                    if ($null -ne $Claims) { $Claims.Add("$Shape|$($x.Tag)") }
                     continue
                 }
                 foreach ($f in 'Tier', 'Savings', 'ComplianceCost', 'Confidence', 'Priority') {
@@ -1386,28 +1815,44 @@ Describe 'Behavioural twin pin -- the same seats with and without a licence the 
             param([string[]]$ExtraSkus)
             $diffs = [System.Collections.Generic.List[string]]::new()
             $cards = [System.Collections.Generic.List[object]]::new()
+            $claims = [System.Collections.Generic.List[string]]::new()
             foreach ($shape in $script:twShapes) {
                 foreach ($stack in $script:twStacks) {
                     $skus = @($stack -split '\+')
                     $key = "$shape|$stack"
                     if (-not $script:twWithout.ContainsKey($key)) { $script:twWithout[$key] = Get-UlAll -Shape $shape -Skus $skus }
                     $with = Get-UlAll -Shape $shape -Skus ($skus + $ExtraSkus)
-                    foreach ($diffLine in (Get-UlMoneyDiffs -Shape $shape -Stack $stack -Without $script:twWithout[$key] -With $with -Extra $ExtraSkus)) { $diffs.Add($diffLine) }
+                    $twinCtx = (New-UlSeat -Shape $shape -Skus $skus).Ctx
+                    $withCtx = (New-UlSeat -Shape $shape -Skus ($skus + $ExtraSkus)).Ctx
+                    $dynYear = [decimal]$withCtx.UnassessedAnnualCost
+                    $dynPriced = @($withCtx.UnassessedSkus | Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 })
+                    foreach ($diffLine in (Get-UlMoneyDiffs -Shape $shape -Stack $stack -Without $script:twWithout[$key] -With $with -Extra $ExtraSkus -Annual ([decimal]$twinCtx.AnnualCost) -Dynamics $dynYear -DynSkus $dynPriced -Claims $claims)) { $diffs.Add($diffLine) }
                     foreach ($rec in $with) { $cards.Add(@{ Shape = $shape; Stack = $stack; Skus = ($skus + $ExtraSkus); Rec = $rec }) }
                 }
             }
-            return @{ Diffs = $diffs.ToArray(); Cards = $cards.ToArray() }
+            return @{ Diffs = $diffs.ToArray(); Cards = $cards.ToArray(); Claims = $claims.ToArray() }
         }
     }
     It 'the harness reaches a real spread of seats (non-vacuity)' {
         $script:twShapes.Count | Should -BeGreaterThan 25
         $script:twStacks.Count | Should -BeGreaterThan 10
     }
-    It 'a priced Dynamics 365 licence moves no money field on any of the seats: tag, tier, savings, confidence, priority and claim stamp all match' {
+    It 'a priced Dynamics 365 licence moves no money field on any of the seats except through the claiming routes: tag, tier, savings, confidence, priority and claim stamp all match, and a claim moves its card by exactly the licence''s price' {
         $script:twDynResult = Get-UlTwinDiffs -ExtraSkus @($script:ulDyn)
         $result = $script:twDynResult
         $result.Cards.Count | Should -BeGreaterThan 500 -Because 'non-vacuity: cards compared'
+        @($result.Claims).Count | Should -BeGreaterThan 20 -Because 'non-vacuity: the positive half of the pin compared claiming cards'
         @($result.Diffs) | Should -BeNullOrEmpty -Because "money moved when a licence the audit counts aside was added: $((@($result.Diffs) | Select-Object -First 12) -join ' ;; ')"
+    }
+    It 'the claim marker is carried by the claiming routes and by nothing else: every tag that carries it on this spread is one of the six, and each of the five this spread can reach does' {
+        # DISABLED_ACCOUNT_REVIEW needs a tenant whose Exchange sweep missed the account; the spread's tenant verified it, so five of the six are reachable here.
+        $result = if ($script:twDynResult) { $script:twDynResult } else { Get-UlTwinDiffs -ExtraSkus @($script:ulDyn) }
+        $tags = @($result.Claims | ForEach-Object { ($_ -split '\|')[1] } | Sort-Object -Unique)
+        $six = @('DISABLED_ACCOUNT', 'DISABLED_ACCOUNT_REVIEW', 'INACTIVE_HOLD', 'NEVER_SIGNED_IN', 'DORMANT', 'DORMANT_ADMIN')
+        foreach ($tag in $tags) { $six | Should -Contain $tag -Because "$tag carries the claim marker but is not one of the routes that rest on sign-in evidence alone" }
+        foreach ($tag in @('DISABLED_ACCOUNT', 'INACTIVE_HOLD', 'NEVER_SIGNED_IN', 'DORMANT', 'DORMANT_ADMIN')) {
+            $tags | Should -Contain $tag -Because "non-vacuity: $tag is reached by the spread and claims"
+        }
     }
     It 'a priced tenant-level part number moves no money field either' {
         $result = Get-UlTwinDiffs -ExtraSkus @($script:ulStorage)
@@ -1417,7 +1862,7 @@ Describe 'Behavioural twin pin -- the same seats with and without a licence the 
         $result = Get-UlTwinDiffs -ExtraSkus @('POWER_BI_PRO')
         @($result.Diffs).Count | Should -BeGreaterThan 20 -Because 'Power BI Pro is carved out of right-sizes, claimed by reclaims and netted out of duplicates'
     }
-    It 'no card prints the licence''s monthly or annual price anywhere outside the clause that says it is not in the figure' {
+    It 'no card prints the licence''s monthly or annual price anywhere outside the clause that says it is held (not in the figure, or claimed into it)' {
         $result = if ($script:twDynResult) { $script:twDynResult } else { Get-UlTwinDiffs -ExtraSkus @($script:ulDyn) }
         $monthly = [regex]::Escape(([decimal]91).ToString('N2'))
         $annual = [regex]::Escape(([decimal]1092).ToString('N2'))
@@ -1427,11 +1872,18 @@ Describe 'Behavioural twin pin -- the same seats with and without a licence the 
         $clauseOf = @{}
         foreach ($c in $result.Cards) {
             $text = [string]$c.Rec.Text
-            if (-not $clauseOf.ContainsKey($c.Stack)) { $clauseOf[$c.Stack] = @{ Sentence = (Get-UlClause -Skus $c.Skus); Inline = (Get-UlClause -Skus $c.Skus -Inline) } }
+            if (-not $clauseOf.ContainsKey($c.Stack)) {
+                $clauseOf[$c.Stack] = @{
+                    Sentence = (Get-UlClause -Skus $c.Skus); Inline = (Get-UlClause -Skus $c.Skus -Inline)
+                    ClaimedSentence = (Get-UlClause -Skus $c.Skus -Claimed); ClaimedInline = (Get-UlClause -Skus $c.Skus -Claimed -Inline)
+                }
+            }
             $clause = $clauseOf[$c.Stack].Sentence
             $inline = $clauseOf[$c.Stack].Inline
-            if ($text.Contains($clause) -or $text.Contains($inline)) { $withClause++ }
-            $bare = $text.Replace($clause, '').Replace($inline, '')
+            $claimedClause = $clauseOf[$c.Stack].ClaimedSentence
+            $claimedInline = $clauseOf[$c.Stack].ClaimedInline
+            if ($text.Contains($clause) -or $text.Contains($inline) -or $text.Contains($claimedClause) -or $text.Contains($claimedInline)) { $withClause++ }
+            $bare = $text.Replace($clause, '').Replace($inline, '').Replace($claimedClause, '').Replace($claimedInline, '')
             if ($bare -match $rx) { $printed.Add("$($c.Shape)|$($c.Stack)|$($c.Rec.Tag)") }
         }
         $withClause | Should -BeGreaterThan 10 -Because 'non-vacuity: the clause is on cards, and the check strips it'
