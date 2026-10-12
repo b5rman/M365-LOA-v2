@@ -2916,10 +2916,17 @@ function Test-SkuIsAssessable {
 
         THE CLASS RULE: a scenario never PRICES, NAMES AS PAID OR CLAIMS AS PART OF A FIGURE a licence that fails this
         test. What it may do is say that such a licence is held and is NOT in the figure
-        (Get-UnassessedLicenceClause), or use its presence to withhold a whole-account claim (091 and 275 read
-        'another paid licence is held'). A loop over a NAMED target or source licence (a suite, a plan, an add-on the
-        scenario picks by part number) prices what it picked and does not need the guard; a loop over the held list
-        does.
+        (Get-UnassessedLicenceClause). It does not, however, withhold a whole-account claim on that account: 091 and 275
+        leave a non-assessable licence out of the 'another paid licence is held' test, so such a licence is neither a second
+        paid licence for their Tier 1 test nor one their 'other paid licenses' sentence lists, and a standalone Teams or
+        Exchange seat beside a Dynamics licence STAYS Tier 1 while the clause names the licence. The money agrees: the
+        Tier 1 claim stamp (Get-PaidSkuStack) leaves that licence out too, and the row's cap is the assessable AnnualCost.
+        ONE EXCEPTION, kept by design: a non-assessable licence that has NO price stays in Get-PaidSkuStack's stamp, like any
+        unpriced paid licence (the removal takes it away; the stack's docstring says so, and
+        tests/UnassessedLicenceScenarios.Tests.ps1 pins that the same seat on an unpriced Dynamics licence still claims it),
+        so the rule is about a licence WITH a price. A loop over a NAMED target or source licence (a suite, a plan, an
+        add-on the scenario picks by part number) prices what it picked and does not need the guard; a loop over the held
+        list does.
 
         Reads the module-scope catalogue unless -SkuData is given, exactly as Get-SkuMonthlyPrice does, so the guard
         and the price it guards come from one source. A scenario has no subscription objects, so the catalogue's
@@ -2961,12 +2968,18 @@ function Get-UnassessedLicenceClause {
         Wording, in the house advisory voice and with the house plurals (Get-LoaCountPhrase):
           " The account also holds 2 Dynamics 365 licenses (EUR 1,092.00/yr) that this audit counts in spend and does
            not assess, so they are not in this figure."      (one licence: "1 Dynamics 365 license ... so it is not in this figure")
-        "also holds" when the account carries a Microsoft 365 cost of its own (AnnualCost above zero); "holds" when the
-        Dynamics licences are all it has, so the sentence never says "also" of nothing.
+          " The account holds 2 Dynamics 365 licenses (EUR 1,092.00/yr) that this audit counts in spend and does not
+           assess, so no figure is quoted for them."         (one licence: "1 Dynamics 365 license ... so no figure is quoted for it")
+        "also holds" when the account carries a Microsoft 365 cost of its own (AnnualCost above zero): the card has a figure
+        and the sentence says the licence is not in it. "holds" when the Dynamics licences are all it has, so the sentence
+        never says "also" of nothing -- and the tail follows the same switch: such a card books nothing and quotes no figure
+        of its own (030 and 125 say "No Microsoft 365 license cost is involved."), so "not in this figure" would point at a
+        figure the card does not have, and the sentence says that no figure is quoted for the licence instead.
         -Inline gives the same words as a parenthetical for a card with no sentence to spare (010's hold card, whose
         money sentence is already the seventh bullet): " (the account also holds ... at EUR 1,092.00/yr that this audit
-        counts in spend and does not assess, so they are not in this figure)" -- a leading space, no closing period, so a
-        caller splices it after the figure it qualifies and ahead of that sentence's own full stop.
+        counts in spend and does not assess, so they are not in this figure)" -- or, on an account with no cost of its own,
+        " (the account holds ... so no figure is quoted for them)" -- a leading space, no closing period, so a caller splices
+        it after the figure it qualifies and ahead of that sentence's own full stop.
 
         THE WORDING IS CHOSEN FOR THE DASHBOARD'S SPLITTER (tests/CardWordingRender.Tests.ps1 renders it through the real chain): no
         semicolon (cleanBody turns '; ' into ', ', so the rendered bullet would not equal the helper's string), and no sentence that
@@ -2998,7 +3011,6 @@ function Get-UnassessedLicenceClause {
     if ($count -lt 1) { $count = $held.Count }
     $noun = Get-LoaCountPhrase -Count $count -Singular 'Dynamics 365 license' -Plural 'Dynamics 365 licenses'
     $figure = "$([char]0x20AC)$($annual.ToString('N2'))/yr"
-    $tail = if ($count -eq 1) { 'it is not in this figure' } else { 'they are not in this figure' }
     $holds = 'holds'
     $assessableCostProp = $Ctx.PSObject.Properties['AnnualCost']
     if ($null -ne $assessableCostProp) {
@@ -3006,6 +3018,12 @@ function Get-UnassessedLicenceClause {
         try { $assessableCost = [decimal]$assessableCostProp.Value } catch { $assessableCost = 0 }
         if ($assessableCost -gt 0) { $holds = 'also holds' }
     }
+    # The tail follows the SAME switch as "also". An account with a Microsoft 365 cost of its own has a figure on the card, and the licence
+    # is not in it. One without books nothing and quotes no figure (030 and 125 say "No Microsoft 365 license cost is involved."), so
+    # "not in this figure" would point at a figure that is not there: the sentence says no figure is quoted for the licence instead.
+    $tail = if ($holds -eq 'also holds') {
+        if ($count -eq 1) { 'it is not in this figure' } else { 'they are not in this figure' }
+    } elseif ($count -eq 1) { 'no figure is quoted for it' } else { 'no figure is quoted for them' }
     if ($Inline) { return " (the account $holds $noun at $figure that this audit counts in spend and does not assess, so $tail)" }
     return " The account $holds $noun ($figure) that this audit counts in spend and does not assess, so $tail."
 }

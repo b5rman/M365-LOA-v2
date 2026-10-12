@@ -114,13 +114,15 @@ BeforeAll {
         param(
             [string]$Sku, [string]$Name, [int]$Total = 10, [int]$Consumed = 5,
             [string]$Price = '0', [string]$Annual = '0', [string]$Status = 'Enabled',
-            [string]$Renew = '', [string]$IsTrial = 'False', [string]$CapabilityStatus = 'Enabled'
+            [string]$Renew = '', [string]$IsTrial = 'False', [string]$CapabilityStatus = 'Enabled',
+            # 'User' unless the subscription belongs to the tenant as a whole ('Company'): the column the License Inventory reads.
+            [string]$AppliesTo = 'User'
         )
         [PSCustomObject][ordered]@{
             'SkuPartNumber'            = $Sku
             'Friendly Name'            = $Name
             'SkuId'                    = '00000000-0000-0000-0000-000000000000'
-            'AppliesTo'                = 'User'
+            'AppliesTo'                = $AppliesTo
             'CapabilityStatus'         = $CapabilityStatus
             'Total'                    = $Total
             'Warning'                  = 0
@@ -137,6 +139,18 @@ BeforeAll {
             'Capacity Utilization %'   = if ($Total -gt 0) { [math]::Round(($Consumed / $Total) * 100, 1) } else { '' }
             'Pricing Known'            = ([decimal]($Price -replace ',', '.') -gt 0)
         }
+    }
+
+    # The SKU_INVENTORY literal the page embeds, as text and as the objects the browser would read.
+    function script:Get-EmbeddedSkuInventoryLiteral {
+        param([string]$Html)
+        $found = [regex]::Match($Html, '(?m)^const SKU_INVENTORY = (.*);\s*$')
+        if (-not $found.Success) { throw 'no "const SKU_INVENTORY" line in the page' }
+        return $found.Groups[1].Value
+    }
+    function script:Get-EmbeddedSkuInventory {
+        param([string]$Html)
+        return @(Get-EmbeddedSkuInventoryLiteral -Html $Html | ConvertFrom-Json)
     }
 
     function script:New-CopilotTrendRow {
@@ -1630,6 +1644,335 @@ Describe 'M365-Heatmap.ps1 -- spend counted, not assessed (owner decision 2026-1
         $fnBody = [regex]::Match($html, 'function renderSkuInventory\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
         $fnBody | Should -BeLike '*const paid = SKU_INVENTORY.filter(s => s.price > 0 && !s.trial)*' -Because 'a priced Dynamics licence is in the paid bucket by the existing rule, so it leaves Free & unpriced'
         $fnBody | Should -BeLike "*(s.annual > 0 ? fmtEur(s.annual) : '-')*" -Because 'and a tenant-level subscription shows its cost, not a dash'
+    }
+}
+
+# ================================================================
+# Licenses & Subscriptions tab: a tenant subscription is named as what it is (owner decision 2026-10-12)
+# ================================================================
+# A tenant-level subscription (storage per GB, a Dataverse capacity, a plan bought for the whole tenant, a pool of shared Cloud PCs) is
+# priced by the inventory CSV on the units BOUGHT, and the tab used to render it as seats: "0 / 1600" under Assigned, 1600 under Available,
+# a 0% bar and the whole bill under "per year assigned" -- a subscription nobody uses that still costs money, the opposite of the truth.
+# Two Describes. The first reads the PowerShell side: the flag the page embeds, its lockstep with Helpers' Test-SkuIsTenantLevel (the
+# reading the inventory CSV was priced with), and the sentences on the Unassigned Licenses modal and in the guide. The second RUNS the
+# page's own renderSkuInventory in node -- lifted out of the rendered HTML by signature, never a copy kept here -- and reads the markup.
+Describe 'M365-Heatmap.ps1 -- tenant subscriptions in the licence inventory: the flag and the sentences (owner decision 2026-10-12)' {
+    BeforeAll {
+        $script:tsRoot = (Resolve-Path (Split-Path -Parent $script:scriptPath)).Path
+        $script:tsUserRows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Account' -AllTags 'DORMANT' -Savings '100')
+
+        # Test-SkuIsTenantLevel's answer for each { Sku; AppliesTo } pair, asked in a clean child session the way Export-SkuInventoryCsv asks
+        # it (the part number, and the one subscription object that carries its AppliesTo), so no module state reaches the Pester session.
+        function script:Get-TsHelperReading {
+            param([object[]]$Pairs)
+            $child = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-ts-helper-$([guid]::NewGuid().ToString('N')).ps1")
+            $inFile = "$child.in.json"
+            $outFile = "$child.out.json"
+            $body = @'
+$ErrorActionPreference = 'Stop'
+Import-Module "__REPO__\modules\Helpers.psm1" -Force -DisableNameChecking
+$sd = Initialize-SkuData -ScriptRoot '__REPO__' -WarningAction SilentlyContinue 6> $null
+$pairs = @([System.IO.File]::ReadAllText('__IN__', [System.Text.Encoding]::UTF8) | ConvertFrom-Json)
+$answers = @($pairs | ForEach-Object {
+    [bool](Test-SkuIsTenantLevel -Sku $_.Sku -SubscribedSkus @([pscustomobject]@{ SkuPartNumber = $_.Sku; AppliesTo = $_.AppliesTo }) -SkuData $sd)
+})
+[System.IO.File]::WriteAllText('__OUT__', (ConvertTo-Json -InputObject $answers -Compress), (New-Object System.Text.UTF8Encoding $false))
+'@
+            $body = $body.Replace('__REPO__', $script:tsRoot).Replace('__IN__', $inFile).Replace('__OUT__', $outFile)
+            try {
+                [System.IO.File]::WriteAllText($child, $body, (New-Object System.Text.UTF8Encoding $false))
+                [System.IO.File]::WriteAllText($inFile, (ConvertTo-Json -InputObject @($Pairs) -Compress), (New-Object System.Text.UTF8Encoding $false))
+                $raw = (& pwsh -NoProfile -File $child 2>&1 | Out-String)
+                if ($LASTEXITCODE -ne 0) { throw "helper child failed (exit $LASTEXITCODE):`n$raw" }
+                if (-not (Test-Path $outFile)) { throw "helper child wrote no answers:`n$raw" }
+                return @([System.IO.File]::ReadAllText($outFile, [System.Text.Encoding]::UTF8) | ConvertFrom-Json)
+            } finally {
+                Remove-Item -LiteralPath $child, $inFile, $outFile -Force -ErrorAction SilentlyContinue
+            }
+        }
+
+        # The Unassigned Licenses tile and its modal exist only with a pool row, so the page that carries the sentences has one.
+        $script:tsSummary = @(
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Total Annual M365 Spend'; Users = '1'; 'Annual Amount (EUR)' = '5000.00'; 'Pct of Spend' = '100.0%' }
+            [PSCustomObject]@{ Tier = 'Pool'; Category = 'Microsoft 365 E3 (5/100 unassigned)'; Users = '5'; 'Annual Amount (EUR)' = '1986.00'; 'Pct of Spend' = '' }
+        )
+        $script:tsSentence = 'Tenant subscriptions (storage, capacity, plans bought for the whole tenant) have no assignable seats and are never listed here; they are counted in Total Annual M365 Spend.'
+        $script:tsPageHtml = Invoke-Heatmap -Rows $script:tsUserRows -Folder (Join-Path $TestDrive 'ts-sentences') -SummaryRows $script:tsSummary `
+            -SkuInvRows @((New-SkuInventoryRow -Sku 'SPE_E3' -Name 'Microsoft 365 E3' -Total 100 -Consumed 80 -Price '33,20' -Annual '31872,00'))
+    }
+
+    It 'embeds tenant:true for a Company row and tenant:false for a User row' {
+        $inv = @(
+            (New-SkuInventoryRow -Sku 'SPE_E3' -Name 'Microsoft 365 E3' -Total 100 -Consumed 80 -Price '33,20' -Annual '31872,00'),
+            (New-SkuInventoryRow -Sku 'ZZ_TENANT_PLAN' -Name 'A plan bought for the tenant' -Total 3 -Consumed 0 -Price '10,00' -Annual '360,00' -AppliesTo 'Company')
+        )
+        $html = Invoke-Heatmap -Rows $script:tsUserRows -Folder (Join-Path $TestDrive 'ts-embed') -SkuInvRows $inv
+        $html | Should -Match '"sku":"ZZ_TENANT_PLAN"[^}]*"tenant":true\}'
+        $html | Should -Match '"sku":"SPE_E3"[^}]*"tenant":false\}'
+        $embedded = @(Get-EmbeddedSkuInventory -Html $html)
+        $embedded.Count | Should -Be 2
+        @($embedded | Where-Object { $_.sku -eq 'ZZ_TENANT_PLAN' })[0].tenant | Should -BeTrue
+        @($embedded | Where-Object { $_.sku -eq 'SPE_E3' })[0].tenant | Should -BeFalse
+    }
+
+    It 'embeds tenant:true for a part number in the catalogue''s tenantLevelSkus list even when the row says User; the same row on a part number outside the list is false' {
+        $catalogue = [System.IO.File]::ReadAllText((Join-Path $script:tsRoot 'M365SkuData.json')) | ConvertFrom-Json
+        @($catalogue.tenantLevelSkus) | Should -Contain 'SHAREPOINTSTORAGE' -Because 'non-vacuity: the list this test reads through the page is really in the catalogue'
+        $inv = @(
+            (New-SkuInventoryRow -Sku 'SHAREPOINTSTORAGE' -Name 'Office 365 Extra File Storage' -Total 1000 -Consumed 0 -Price '0,18' -Annual '2160,00' -AppliesTo 'User'),
+            (New-SkuInventoryRow -Sku 'SPE_E3' -Name 'Microsoft 365 E3' -Total 100 -Consumed 80 -Price '33,20' -Annual '31872,00' -AppliesTo 'User')
+        )
+        $html = Invoke-Heatmap -Rows $script:tsUserRows -Folder (Join-Path $TestDrive 'ts-listed') -SkuInvRows $inv
+        $embedded = @(Get-EmbeddedSkuInventory -Html $html)
+        @($embedded | Where-Object { $_.sku -eq 'SHAREPOINTSTORAGE' })[0].tenant | Should -BeTrue
+        @($embedded | Where-Object { $_.sku -eq 'SPE_E3' })[0].tenant | Should -BeFalse
+    }
+
+    It 'an inventory CSV from an older run (no AppliesTo column) keeps every row and reads tenant:false for one outside the list; a listed part number still reads true' {
+        $inv = @(
+            (New-SkuInventoryRow -Sku 'SPE_E3' -Name 'Microsoft 365 E3' -Total 100 -Consumed 80 -Price '33,20' -Annual '31872,00'),
+            (New-SkuInventoryRow -Sku 'ZZ_TENANT_PLAN' -Name 'A plan bought for the tenant' -Total 3 -Consumed 0 -Price '10,00' -Annual '360,00' -AppliesTo 'Company'),
+            (New-SkuInventoryRow -Sku 'SHAREPOINTSTORAGE' -Name 'Office 365 Extra File Storage' -Total 1000 -Consumed 0 -Price '0,18' -Annual '2160,00')
+        ) | Select-Object -Property * -ExcludeProperty AppliesTo
+        $inv[0].PSObject.Properties['AppliesTo'] | Should -BeNullOrEmpty -Because 'non-vacuity: the CSV really has no AppliesTo column'
+        $html = Invoke-Heatmap -Rows $script:tsUserRows -Folder (Join-Path $TestDrive 'ts-old-csv') -SkuInvRows $inv
+        $embedded = @(Get-EmbeddedSkuInventory -Html $html)
+        $embedded.Count | Should -Be 3 -Because 'a missing column must not drop a row (the heatmap runs under StrictMode)'
+        @($embedded | Where-Object { $_.sku -eq 'SPE_E3' })[0].tenant | Should -BeFalse
+        @($embedded | Where-Object { $_.sku -eq 'ZZ_TENANT_PLAN' })[0].tenant | Should -BeFalse -Because 'the flag is the only fact that names this part number, and the old CSV does not carry it'
+        @($embedded | Where-Object { $_.sku -eq 'SHAREPOINTSTORAGE' })[0].tenant | Should -BeTrue
+    }
+
+    It 'reads a row exactly as Helpers'' Test-SkuIsTenantLevel does: the flag, the catalogue list, a plain row and the spellings the helper normalises' {
+        # LOCKSTEP. The heatmap is a standalone CSV post-processor and keeps its own copy of the reading the inventory CSV was priced with;
+        # this compares the two on the same rows, through the page the script really writes and a child session that really imports Helpers.
+        $cases = @(
+            @{ Why = 'Company flag, part number in no list'; Sku = 'ZZ_COMPANY_FLAGGED'; AppliesTo = 'Company'; Expected = $true }
+            @{ Why = 'User flag, part number in the list'; Sku = 'SHAREPOINTSTORAGE'; AppliesTo = 'User'; Expected = $true }
+            @{ Why = 'User flag, part number in no list'; Sku = 'SPE_E3'; AppliesTo = 'User'; Expected = $false }
+            @{ Why = 'listed part number with a zero-width space'; Sku = ('SHAREPOINTSTORAGE' + [char]0x200B); AppliesTo = 'User'; Expected = $true }
+            @{ Why = 'listed part number, lower case and padded'; Sku = ' sharepointstorage '; AppliesTo = 'User'; Expected = $true }
+            @{ Why = 'Company flag in lower case'; Sku = 'ZZ_COMPANY_FLAGGED_LOWER'; AppliesTo = 'company'; Expected = $true }
+        )
+        $inv = @($cases | ForEach-Object { New-SkuInventoryRow -Sku $_.Sku -Name "lockstep: $($_.Why)" -AppliesTo $_.AppliesTo })
+        $html = Invoke-Heatmap -Rows $script:tsUserRows -Folder (Join-Path $TestDrive 'ts-lockstep') -SkuInvRows $inv
+        $page = @(Get-EmbeddedSkuInventory -Html $html)
+        $helper = @(Get-TsHelperReading -Pairs ($cases | ForEach-Object { @{ Sku = $_.Sku; AppliesTo = $_.AppliesTo } }))
+        $page.Count | Should -Be $cases.Count -Because 'no row may be dropped'
+        $helper.Count | Should -Be $cases.Count
+        for ($index = 0; $index -lt $cases.Count; $index++) {
+            $helper[$index] | Should -Be $cases[$index].Expected -Because "non-vacuity, Helpers' own answer for: $($cases[$index].Why)"
+            $page[$index].tenant | Should -Be $helper[$index] -Because "the heatmap and Test-SkuIsTenantLevel must name the same rows: $($cases[$index].Why)"
+        }
+    }
+
+    It 'the Unassigned Licenses modal subtitle says tenant subscriptions are never listed there and are counted in Total Annual M365 Spend' {
+        $subtitle = [regex]::Match($script:tsPageHtml, 'margin-bottom:16px">(Paid licenses in the tenant pool[^<]*)</div>')
+        $subtitle.Success | Should -BeTrue -Because 'the pool modal subtitle must be found in the page'
+        $subtitle.Groups[1].Value | Should -BeExactly ('Paid licenses in the tenant pool with unassigned seats generating waste. ' + $script:tsSentence)
+        ([regex]::Matches($script:tsPageHtml, [regex]::Escape($script:tsSentence))).Count | Should -Be 2 -Because 'once in the modal subtitle and once in the Assessment Guide entry'
+    }
+
+    It 'the Assessment Guide entry for Unassigned Licenses ends with the same sentence, and the tile''s one-line description is unchanged' {
+        $entry = [regex]::Match($script:tsPageHtml, "(?m)^\s*'Unassigned Licenses':'([^\r\n]*)',\s*$")
+        $entry.Success | Should -BeTrue -Because 'the guide entry must be found in the page'
+        $entry.Groups[1].Value.EndsWith(' ' + $script:tsSentence, [StringComparison]::Ordinal) | Should -BeTrue
+        $entry.Groups[1].Value | Should -BeLike 'Purchased seats not assigned to any user. Review whether they cover planned onboarding*' -Because 'the existing guidance stays, ahead of the new sentence'
+        $tile = [regex]::Match($script:tsPageHtml, '"label":"Unassigned Licenses","desc":"([^"]*)"')
+        $tile.Success | Should -BeTrue -Because 'non-vacuity: the tile is in the page'
+        $tile.Groups[1].Value | Should -BeExactly 'Licenses not assigned to any user' -Because 'the tile has room for one line; the sentence lives in its modal and its guide entry'
+    }
+}
+
+Describe 'M365-Heatmap.ps1 -- the License Inventory renders a tenant subscription as units bought (the page''s own renderSkuInventory, node)' -Skip:(-not $script:hasNode) {
+    BeforeAll {
+        $script:tsEur = [string][char]0x20AC
+        $script:tsUserRows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Account' -AllTags 'DORMANT' -Savings '100')
+        $script:tsSentenceOne = 'A tenant subscription (storage, capacity or a plan bought for the whole tenant) has no assignable seats: its cost is the units bought at list price, it is counted in Total Annual M365 Spend and it is never listed in the Unassigned Licenses tile.'
+
+        # Lifts source out of the RENDERED page by signature, so a rename fails here loudly instead of checking a stale copy.
+        function script:Get-TsLifted {
+            param([string]$Html, [string[]]$Patterns)
+            $lifted = foreach ($pattern in $Patterns) {
+                $found = [regex]::Match($Html, $pattern)
+                if (-not $found.Success) { throw "could not lift '$pattern' out of the rendered page" }
+                $found.Value
+            }
+            return ($lifted -join "`n")
+        }
+
+        # Runs JavaScript in node and returns the JSON the last statement wrote to a file, read back as UTF-8 (a euro sign never crosses a pipe).
+        function script:Invoke-TsNode {
+            param([string]$Prelude, [string]$Expression)
+            $result = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-ts-render-$([guid]::NewGuid().ToString('N')).json")
+            $jsFile = [System.IO.Path]::ChangeExtension($result, '.js')
+            $js = $Prelude + "`n" + "require('fs').writeFileSync(" + ($result | ConvertTo-Json) + ', JSON.stringify(' + $Expression + "), 'utf8');"
+            try {
+                [System.IO.File]::WriteAllText($jsFile, $js, (New-Object System.Text.UTF8Encoding $false))
+                $raw = (& node $jsFile 2>&1 | Out-String)
+                if ($LASTEXITCODE -ne 0) { throw "node harness failed (exit $LASTEXITCODE):`n$raw" }
+                if (-not (Test-Path $result)) { throw "node harness wrote no result:`n$raw" }
+                return ([System.IO.File]::ReadAllText($result, [System.Text.Encoding]::UTF8) | ConvertFrom-Json)
+            } finally {
+                Remove-Item -LiteralPath $jsFile, $result -Force -ErrorAction SilentlyContinue
+            }
+        }
+
+        # renderSkuInventory over an inventory: the page's own embedded rows when none is given, else the rows handed in. fmtEur and escHtml are
+        # the page's own; the only stub is the DOM, one box the function writes its markup to.
+        function script:Invoke-TsRender {
+            param([string]$Html, [object[]]$Inventory)
+            $literal = if ($PSBoundParameters.ContainsKey('Inventory')) { ConvertTo-Json -InputObject @($Inventory) -Depth 4 -Compress } else { Get-EmbeddedSkuInventoryLiteral -Html $Html }
+            $lifted = Get-TsLifted -Html $Html -Patterns @(
+                'function fmtEur\(v\) \{[^\r\n]*\}',
+                'function escHtml\(s\) \{[\s\S]*?\r?\n\}',
+                'function renderSkuInventory\(\)\s*\{[\s\S]*?\r?\n\}')
+            $prelude = @(
+                "const SKU_INVENTORY = $literal;",
+                $lifted,
+                'const tsBox = { innerHTML: "", style: {} };',
+                'const document = { getElementById: function () { return tsBox; } };',
+                'renderSkuInventory();') -join "`n"
+            return (Invoke-TsNode -Prelude $prelude -Expression '{ html: tsBox.innerHTML }').html
+        }
+
+        # One row of the rendered table: its markup and its seven cells (attributes, markup, text).
+        function script:Get-TsRow {
+            param([string]$Markup, [string]$Sku)
+            $row = @([regex]::Matches($Markup, '<tr>.*?</tr>', 'Singleline') | Where-Object { $_.Value.Contains(">$Sku</div>") })
+            if ($row.Count -ne 1) { throw "expected exactly one row for $Sku, found $($row.Count)" }
+            $cells = @([regex]::Matches($row[0].Value, '<td([^>]*)>(.*?)</td>', 'Singleline') | ForEach-Object {
+                [pscustomobject]@{ Attrs = $_.Groups[1].Value; Html = $_.Groups[2].Value; Text = ($_.Groups[2].Value -replace '<[^>]+>', '').Trim() }
+            })
+            return [pscustomobject]@{ Html = $row[0].Value; Cells = $cells }
+        }
+
+        # An inventory row as the page embeds it (the fields renderSkuInventory reads).
+        function script:New-TsStubRow {
+            param([string]$Sku, [string]$Name, [int]$Total, [int]$Consumed, [decimal]$Price, [decimal]$Annual, [bool]$Tenant, [bool]$Trial = $false)
+            [pscustomobject]@{ sku = $Sku; name = $Name; total = $Total; consumed = $Consumed; available = ($Total - $Consumed); price = $Price; annual = $Annual
+                               status = 'Enabled'; renew = ''; trial = $Trial; capState = 'Enabled'; tenant = $Tenant }
+        }
+
+        # Two rows through the whole chain: the CSV, the script's embedding, then the page's own function.
+        $inv = @(
+            (New-SkuInventoryRow -Sku 'SPE_E3' -Name 'Microsoft 365 E3' -Total 100 -Consumed 80 -Price '33,20' -Annual '31872,00'),
+            (New-SkuInventoryRow -Sku 'SHAREPOINTSTORAGE' -Name 'Office 365 Extra File Storage' -Total 1600 -Consumed 0 -Price '0,18' -Annual '3456,00' -AppliesTo 'Company')
+        )
+        $script:tsHtml = Invoke-Heatmap -Rows $script:tsUserRows -Folder (Join-Path $TestDrive 'ts-render') -SkuInvRows $inv
+        $script:tsMarkup = Invoke-TsRender -Html $script:tsHtml
+        $script:tsSeat = Get-TsRow -Markup $script:tsMarkup -Sku 'SPE_E3'
+        $script:tsTenant = Get-TsRow -Markup $script:tsMarkup -Sku 'SHAREPOINTSTORAGE'
+    }
+
+    It 'runs the page''s own function over the page''s own two rows: one seat row and one tenant subscription' {
+        @([regex]::Matches($script:tsMarkup, '<tr><td')).Count | Should -Be 2 -Because 'two body rows (the header row opens with <tr><th)'
+        $script:tsSeat.Cells.Count | Should -Be 7
+        $script:tsTenant.Cells.Count | Should -Be 7
+    }
+
+    It 'a tenant subscription reads as units bought: no assigned count, no availability, no bar, and the annual cost the inventory priced on those units' {
+        $cells = $script:tsTenant.Cells
+        $cells[1].Text | Should -Be '1600 units'
+        $script:tsTenant.Html | Should -Not -BeLike '*0 / 1600*' -Because 'a subscription nobody uses that still costs money is the opposite of the truth'
+        $cells[2].Text | Should -Be '-'
+        $cells[2].Attrs | Should -BeLike '*color:var(--text-dim)*'
+        $cells[3].Text | Should -Be '-'
+        $cells[3].Attrs | Should -BeLike '*color:var(--text-dim)*'
+        $cells[3].Html | Should -Not -BeLike '*bd-fill*' -Because 'no utilisation bar'
+        $cells[3].Html | Should -Not -BeLike '*%*'
+        $cells[4].Text | Should -Be "$($script:tsEur)0.18"
+        $cells[5].Text | Should -Be "$($script:tsEur)3,456" -Because 'the inventory CSV already priced the row on the units bought: 0.18 x 12 x 1600'
+    }
+
+    It 'the status cell of a tenant subscription carries the Tenant subscription chip; a seat row carries no chip' {
+        $script:tsTenant.Cells[6].Text | Should -Be 'Tenant subscription'
+        $script:tsTenant.Cells[6].Html | Should -BeLike '*var(--p-teal)*'
+        $script:tsSeat.Cells[6].Text | Should -BeNullOrEmpty
+        $script:tsSeat.Html | Should -Not -BeLike '*Tenant subscription*'
+    }
+
+    It 'a seat row renders as it always did: assigned / total, availability, a utilisation bar, the price and the annual cost on the seats assigned' {
+        $cells = $script:tsSeat.Cells
+        $cells[1].Text | Should -Be '80 / 100'
+        $cells[1].Attrs | Should -Not -BeLike '*data-sort*' -Because 'only the tenant cell opts out of the numeric sort'
+        $cells[2].Text | Should -Be '20'
+        $cells[2].Attrs | Should -BeLike '*font-weight:600*'
+        $cells[3].Html | Should -BeLike '*bd-fill" style="width:80%*'
+        $cells[3].Text | Should -Be '80%'
+        $cells[4].Text | Should -Be "$($script:tsEur)33.20"
+        $cells[5].Text | Should -Be "$($script:tsEur)31,872"
+    }
+
+    It 'the paid-seat headline counts seats: the 1600 units of the tenant subscription are not in it' {
+        $script:tsMarkup | Should -BeLike '*2 license type(s) -- 80 of 100 paid seats in use</span>*'
+        $script:tsMarkup | Should -Not -BeLike '*80 of 1700*'
+    }
+
+    It 'the footnote opens with the tenant-subscription sentence, once, ahead of the assigned-seat sentence' {
+        $note = [regex]::Match($script:tsMarkup, '<p style="font-size:11px[^>]*>(.*?)</p>', 'Singleline')
+        $note.Success | Should -BeTrue
+        $note.Groups[1].Value.StartsWith($script:tsSentenceOne + ' Assigned-seat annual cost at list price.', [StringComparison]::Ordinal) | Should -BeTrue
+        ([regex]::Matches($script:tsMarkup, [regex]::Escape($script:tsSentenceOne))).Count | Should -Be 1
+    }
+
+    It 'one header serves both row kinds: the annual column reads per year, not per year assigned' {
+        $script:tsMarkup | Should -BeLike '*<th>&euro;/yr</th>*'
+        $script:tsMarkup | Should -Not -BeLike '*&euro;/yr assigned*'
+    }
+
+    It 'a tenant subscription in the free and trial buckets keeps the chip (first among the chips), counts its units in the singular for one, and stays out of the seat headline even when a seat of it is assigned' {
+        $stub = @(
+            (New-TsStubRow -Sku 'SPE_E3' -Name 'Microsoft 365 E3' -Total 20 -Consumed 10 -Price 33.2 -Annual 3984 -Tenant $false),
+            (New-TsStubRow -Sku 'CDS_FILE_CAPACITY' -Name 'Dataverse File Capacity' -Total 1 -Consumed 1 -Price 3 -Annual 36 -Tenant $true),
+            (New-TsStubRow -Sku 'CDS_DB_CAPACITY' -Name 'Dataverse Database Capacity' -Total 2 -Consumed 0 -Price 40 -Annual 960 -Tenant $true -Trial $true),
+            (New-TsStubRow -Sku 'WINDOWS_STORE' -Name 'Windows Store for Business' -Total 5 -Consumed 0 -Price 0 -Annual 0 -Tenant $true)
+        )
+        $markup = Invoke-TsRender -Html $script:tsHtml -Inventory $stub
+        $paid = Get-TsRow -Markup $markup -Sku 'CDS_FILE_CAPACITY'
+        $trial = Get-TsRow -Markup $markup -Sku 'CDS_DB_CAPACITY'
+        $free = Get-TsRow -Markup $markup -Sku 'WINDOWS_STORE'
+        $paid.Cells[1].Text | Should -Be '1 unit' -Because 'one unit, singular, and the units bought rather than "1 / 1" assigned of total'
+        $paid.Cells[6].Text | Should -Be 'Tenant subscription'
+        $trial.Cells[1].Text | Should -Be '2 units'
+        $trial.Cells[6].Text | Should -Be 'Tenant subscription Trial' -Because 'the chip comes before the Trial chip'
+        $free.Cells[1].Text | Should -Be '5 units'
+        $free.Cells[6].Text | Should -Be 'Tenant subscription'
+        $free.Cells[2].Text | Should -Be '-'
+        $free.Cells[5].Text | Should -Be '-' -Because 'a tenant subscription with no price keeps the dash, like any unpriced row'
+        $markup | Should -BeLike '*Free &amp; unpriced (1)*' -Because 'the unpriced tenant subscription stays in the free bucket'
+        $markup | Should -BeLike '*4 license type(s) -- 10 of 20 paid seats in use</span>*' -Because 'the only paid SEAT row is the suite; the priced tenant subscription is in the paid bucket but not in the seat headline'
+    }
+
+    It 'the Assigned / Total column keeps sorting the seat rows as numbers beside a tenant subscription, which has no assigned count and sorts last in both directions' {
+        $stub = @(
+            (New-TsStubRow -Sku 'SEATS_NINE' -Name 'Nine of fifty' -Total 50 -Consumed 9 -Price 10 -Annual 1080 -Tenant $false),
+            (New-TsStubRow -Sku 'SEATS_EIGHTY' -Name 'Eighty of one hundred' -Total 100 -Consumed 80 -Price 10 -Annual 9600 -Tenant $false),
+            (New-TsStubRow -Sku 'TENANT_UNITS' -Name 'Units bought' -Total 1600 -Consumed 0 -Price 0.18 -Annual 3456 -Tenant $true)
+        )
+        $markup = Invoke-TsRender -Html $script:tsHtml -Inventory $stub
+        $cells = @('SEATS_NINE', 'SEATS_EIGHTY', 'TENANT_UNITS' | ForEach-Object { (Get-TsRow -Markup $markup -Sku $_).Cells[1] } | ForEach-Object { @{ attrs = $_.Attrs; text = $_.Text } })
+        $lifted = Get-TsLifted -Html $script:tsHtml -Patterns @(
+            'var LSORT_NOVALUE = [^\r\n]*',
+            'var LSORT_ISO  = [^\r\n]*',
+            'var LSORT_DMY  = [^\r\n]*',
+            'function lsortCellText\(td\) \{[\s\S]*?\r?\n\}',
+            'function lsortNum\(s\) \{[\s\S]*?\r?\n\}',
+            'function lsortDate\(s\) \{[\s\S]*?\r?\n\}',
+            'function lsortOrder\(vals, dir\) \{[\s\S]*?\r?\n\}')
+        # A cell object built from the rendered cell: its attributes and its text, which is all lsortCellText reads off it.
+        $prelude = @(
+            $lifted,
+            "const cells = $(ConvertTo-Json -InputObject $cells -Compress);",
+            'function cellObject(c) {',
+            '  return { textContent: c.text, querySelector: function () { return null; },',
+            '           getAttribute: function (n) { const m = new RegExp("(?:^|\\s)" + n + "=\"([^\"]*)\"").exec(c.attrs); return m ? m[1] : null; } };',
+            '}',
+            'const values = cells.map(function (c) { return lsortCellText(cellObject(c)); });',
+            'function labels(dir) { return lsortOrder(values, dir).map(function (i) { return cells[i].text; }); }') -join "`n"
+        $order = Invoke-TsNode -Prelude $prelude -Expression '{ asc: labels(1), desc: labels(-1) }'
+        @($order.asc) | Should -Be @('9 / 50', '80 / 100', '1600 units')
+        @($order.desc) | Should -Be @('80 / 100', '9 / 50', '1600 units')
     }
 }
 

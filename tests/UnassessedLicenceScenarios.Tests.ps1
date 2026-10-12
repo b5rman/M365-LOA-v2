@@ -330,7 +330,7 @@ Describe 'Get-UnassessedLicenceClause -- the one sentence a card adds for a lice
     It 'words one licence in the singular and says "also" only when the account has a cost of its own' {
         $figure = "$($script:ulEur)$(([decimal]1092).ToString('N2'))/yr"
         $alone = Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn) -Annual 1092)
-        $alone | Should -BeExactly " The account holds 1 Dynamics 365 license ($figure) that this audit counts in spend and does not assess, so it is not in this figure."
+        $alone | Should -BeExactly " The account holds 1 Dynamics 365 license ($figure) that this audit counts in spend and does not assess, so no figure is quoted for it."
         $beside = Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn) -Annual 1092 -AnnualCost 476.04)
         $beside | Should -BeExactly " The account also holds 1 Dynamics 365 license ($figure) that this audit counts in spend and does not assess, so it is not in this figure."
     }
@@ -340,6 +340,31 @@ Describe 'Get-UnassessedLicenceClause -- the one sentence a card adds for a lice
         $two | Should -BeExactly " The account also holds 2 Dynamics 365 licenses ($figure) that this audit counts in spend and does not assess, so they are not in this figure."
         $withUnpriced = Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn, $script:ulDynUnpriced) -Annual 1092 -AnnualCost 100)
         $withUnpriced | Should -BeLike ' The account also holds 1 Dynamics 365 license (*' -Because 'the unpriced Premium licence is named by Get-UnpricedLicenseClause, not counted here'
+    }
+    It 'says no figure is quoted for the licence when the account has no Microsoft 365 cost of its own, in the singular and the plural: "not in this figure" would point at a figure the card does not have' {
+        # A Dynamics-only account (AnnualCost 0) books nothing and its card has no money sentence (030 and 125 say "No Microsoft 365 license cost is
+        # involved."), so the "also holds" tail is replaced together with the word "also". The controls are the neighbouring Its, which keep the old tail.
+        $one = "$($script:ulEur)$(([decimal]1092).ToString('N2'))/yr"
+        $two = "$($script:ulEur)$(([decimal]1174.8).ToString('N2'))/yr"
+        $single = Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn) -Annual 1092 -AnnualCost 0)
+        $single | Should -BeExactly " The account holds 1 Dynamics 365 license ($one) that this audit counts in spend and does not assess, so no figure is quoted for it."
+        $several = Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn, 'DYN365_BUSCENTRAL_TEAM_MEMBER') -Annual 1174.8 -AnnualCost 0)
+        $several | Should -BeExactly " The account holds 2 Dynamics 365 licenses ($two) that this audit counts in spend and does not assess, so no figure is quoted for them."
+        $single | Should -Not -BeLike '*not in this figure*'
+        $several | Should -Not -BeLike '*not in this figure*'
+        # The switch is the sign of the cost: one cent of Microsoft 365 cost of its own brings back "also" and the old tail.
+        Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn) -Annual 1092 -AnnualCost 0.01) |
+            Should -BeExactly " The account also holds 1 Dynamics 365 license ($one) that this audit counts in spend and does not assess, so it is not in this figure."
+    }
+    It 'the parenthetical form follows the same switch: no cost of its own ends "so no figure is quoted for it)" (or "for them)"), a cost of its own keeps "not in this figure)"' {
+        $one = "$($script:ulEur)$(([decimal]1092).ToString('N2'))/yr"
+        $two = "$($script:ulEur)$(([decimal]1174.8).ToString('N2'))/yr"
+        $single = Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn) -Annual 1092 -AnnualCost 0) -Inline
+        $single | Should -BeExactly " (the account holds 1 Dynamics 365 license at $one that this audit counts in spend and does not assess, so no figure is quoted for it)"
+        $several = Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn, 'DYN365_BUSCENTRAL_TEAM_MEMBER') -Annual 1174.8 -AnnualCost 0) -Inline
+        $several | Should -BeExactly " (the account holds 2 Dynamics 365 licenses at $two that this audit counts in spend and does not assess, so no figure is quoted for them)"
+        Get-UnassessedLicenceClause -Ctx (New-UlClauseCtx -Held @($script:ulDyn) -Annual 1092 -AnnualCost 100) -Inline |
+            Should -BeExactly " (the account also holds 1 Dynamics 365 license at $one that this audit counts in spend and does not assess, so it is not in this figure)"
     }
     It 'has a parenthetical form for the card that has no sentence to spare: a leading space, no full stop' {
         $figure = "$($script:ulEur)$(([decimal]1092).ToString('N2'))/yr"

@@ -1474,6 +1474,39 @@ $copilotPanelHtml = if ($copilotHasHolders) {
 # SKU row so the dashboard can answer "what do we actually own". Seat parses are
 # sign-aware ('[^-\d]', not '\D' -- PR #30 lesson: '\D' strips a leading minus and
 # silently flips an oversubscribed SKU's negative Available count).
+#
+# A TENANT-LEVEL subscription (a GB of extra file storage, a Dataverse capacity, a plan bought for the whole tenant, a pool of
+# shared Cloud PCs) is bought, not assigned: nobody consumes it, so the inventory CSV prices it on the units BOUGHT
+# (Export-SkuInventoryCsv in OutputWriter.psm1: price x 12 x Total) where every other row is priced on the seats assigned, and
+# this table must name the same rows or a badge and an annual figure could disagree. The reading is Helpers.psm1's
+# Test-SkuIsTenantLevel: TRUE when the part number is in the catalogue's tenantLevelSkus list (M365SkuData.json, matched
+# without case; an absent or unreadable catalogue leaves the list empty) or the row's AppliesTo is 'Company' (the flag Graph
+# sets on a subscription the tenant owns as a whole; an inventory CSV from an older run has no such column, which reads
+# $false). This script is a standalone CSV post-processor that does not import Helpers.psm1 (see the Copilot price lookup
+# above), so Test-InventoryRowTenantLevel is the local copy of that reading, and the catalogue list is read here too.
+# KEEP IN SYNC with Test-SkuIsTenantLevel: tests/HeatmapHtml.Tests.ps1 compares the two on a flagged row, a listed row, a
+# plain row and the spellings the helper normalises.
+$tenantLevelSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+$skuCatalogueFile = Join-Path $PSScriptRoot 'M365SkuData.json'
+if ($skuInvRows.Count -gt 0 -and (Test-Path -LiteralPath $skuCatalogueFile)) {
+    try {
+        $skuCatalogue = Get-Content -LiteralPath $skuCatalogueFile -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json
+        if ($skuCatalogue.PSObject.Properties['tenantLevelSkus']) {
+            foreach ($tenantLevelItem in @($skuCatalogue.tenantLevelSkus)) {
+                if (-not [string]::IsNullOrWhiteSpace("$tenantLevelItem")) { [void]$tenantLevelSkuSet.Add("$tenantLevelItem".Trim()) }
+            }
+        }
+    } catch {
+        Write-Warning "M365SkuData.json could not be read ($($_.Exception.Message)); the License Inventory names a tenant subscription by its AppliesTo flag alone."
+    }
+}
+function Test-InventoryRowTenantLevel([object]$Row, [System.Collections.Generic.HashSet[string]]$TenantLevelSkus) {
+    $part = ("$($Row.'SkuPartNumber')" -replace '[\u200B\uFEFF]', '').Trim()
+    if ([string]::IsNullOrEmpty($part)) { return $false }
+    if ($TenantLevelSkus.Contains($part)) { return $true }
+    $appliesTo = $Row.PSObject.Properties['AppliesTo']
+    return ($null -ne $appliesTo -and "$($appliesTo.Value)" -eq 'Company')
+}
 $skuInventoryJs = @($skuInvRows | ForEach-Object {
     $_totRaw = "$($_.'Total')" -replace '[^-\d]',''
     $_conRaw = "$($_.'ConsumedUnits')" -replace '[^-\d]',''
@@ -1490,6 +1523,7 @@ $skuInventoryJs = @($skuInvRows | ForEach-Object {
         renew     = "$($_.'Next Lifecycle Date')"
         trial     = ("$($_.'Is Trial')" -eq 'True')
         capState  = "$($_.'CapabilityStatus')"
+        tenant    = Test-InventoryRowTenantLevel -Row $_ -TenantLevelSkus $tenantLevelSkuSet
     }
 })
 $jsSkuInventory = To-JsonString $skuInventoryJs
@@ -2523,22 +2557,40 @@ function renderSkuInventory() {
     const barW = Math.max(0, Math.min(100, utilPct));
     const availColor = s.available < 0 ? '#e63946' : s.available > 0 ? 'var(--p-teal)' : 'var(--text-dim)';
     const chips = [];
+    // A tenant subscription is bought for the whole tenant and never assigned, so it has no seats to count: the chip comes FIRST
+    // (ahead of Trial and the status chips) and the cells below show the units bought, with no availability and no bar. A
+    // zero in Assigned or a 0% bar would read as a subscription nobody uses that still costs money -- the opposite of the truth.
+    if (s.tenant) chips.push('<span style="color:var(--p-teal);font-weight:600;font-size:10px;text-transform:uppercase">Tenant subscription</span>');
     if (s.trial) chips.push('<span style="color:#ffd166;font-weight:600;font-size:10px;text-transform:uppercase">Trial</span>');
     if (s.status && s.status !== 'Enabled') chips.push('<span style="color:#ef6ea7;font-weight:600;font-size:10px;text-transform:uppercase">' + escHtml(s.status) + '</span>');
     if (s.capState && s.capState !== 'Enabled' && s.capState !== s.status) chips.push('<span style="color:#ff9f80;font-size:10px;text-transform:uppercase">' + escHtml(s.capState) + '</span>');
     if (s.renew) chips.push('<span style="color:var(--text-dim);font-size:11px">renews ' + escHtml(s.renew) + '</span>');
+    // The tenant cell carries an empty data-sort so a click on this column keeps sorting the seat rows as numbers: "N units"
+    // is not readable as one, and a single such cell would put the whole section on the text compare.
+    const assignedCell = s.tenant
+      ? '<td data-sort="" style="white-space:nowrap">' + s.total + ' unit' + (s.total === 1 ? '' : 's') + '</td>'
+      : '<td style="white-space:nowrap">' + s.consumed + ' / ' + s.total + '</td>';
+    const availableCell = s.tenant
+      ? '<td style="color:var(--text-dim)">-</td>'
+      : '<td style="color:' + availColor + ';font-weight:600">' + s.available + '</td>';
+    const utilizationCell = s.tenant
+      ? '<td style="color:var(--text-dim)">-</td>'
+      : '<td><div class="bd-track" style="min-width:90px"><div class="bd-fill" style="width:' + barW + '%;background:linear-gradient(90deg,var(--p-purple),var(--p-teal))"></div></div><div style="font-size:10px;color:var(--text-dim)">' + utilPct + '%</div></td>';
     return '<tr>'
       + '<td style="text-align:left">' + escHtml(s.name) + '<div style="font-size:10px;color:var(--text-dim)">' + escHtml(s.sku) + '</div></td>'
-      + '<td style="white-space:nowrap">' + s.consumed + ' / ' + s.total + '</td>'
-      + '<td style="color:' + availColor + ';font-weight:600">' + s.available + '</td>'
-      + '<td><div class="bd-track" style="min-width:90px"><div class="bd-fill" style="width:' + barW + '%;background:linear-gradient(90deg,var(--p-purple),var(--p-teal))"></div></div><div style="font-size:10px;color:var(--text-dim)">' + utilPct + '%</div></td>'
+      + assignedCell
+      + availableCell
+      + utilizationCell
       + '<td style="white-space:nowrap">' + (s.price > 0 ? fmtEur2(s.price) : '-') + '</td>'
       + '<td style="white-space:nowrap">' + (s.annual > 0 ? fmtEur(s.annual) : '-') + '</td>'
       + '<td style="text-align:left">' + (chips.join(' ') || '') + '</td>'
       + '</tr>';
   };
-  const paidConsumed = paid.reduce((a, s) => a + s.consumed, 0);
-  const paidTotal = paid.reduce((a, s) => a + s.total, 0);
+  // The headline counts SEATS. A tenant subscription's units are bought for the tenant, not seats, so they stay out of both
+  // figures; the row itself stays in the paid bucket (a priced tenant subscription is paid) and is sorted by annual cost.
+  const seatRows = paid.filter(s => !s.tenant);
+  const paidConsumed = seatRows.reduce((a, s) => a + s.consumed, 0);
+  const paidTotal = seatRows.reduce((a, s) => a + s.total, 0);
   const sectionHeader = (label, count) => '<tr><td colspan="7" style="text-align:left;font-size:11px;font-weight:600;color:var(--text-dim);text-transform:uppercase;letter-spacing:.05em;padding-top:14px">' + label + ' (' + count + ')</td></tr>';
   const trialHeader = trialPriced.length ? sectionHeader('Trial (not yet billed)', trialPriced.length) : '';
   const freeHeader = free.length ? sectionHeader('Free &amp; unpriced', free.length) : '';
@@ -2552,10 +2604,10 @@ function renderSkuInventory() {
   box.innerHTML = '<div class="card">'
     + '<h3>License Inventory <span style="font-size:12px;font-weight:400;color:var(--text-dim);margin-left:8px">' + SKU_INVENTORY.length + ' license type(s) -- ' + paidConsumed + ' of ' + paidTotal + ' paid seats in use</span></h3>'
     + '<div class="tbl-wrap" style="margin-top:12px"><table class="lsort">'
-    + '<thead><tr><th style="text-align:left">License</th><th>Assigned / Total</th><th>Available</th><th>Utilization</th><th>&euro;/mo per seat</th><th>&euro;/yr assigned</th><th style="text-align:left">Status</th></tr></thead>'
+    + '<thead><tr><th style="text-align:left">License</th><th>Assigned / Total</th><th>Available</th><th>Utilization</th><th>&euro;/mo per seat</th><th>&euro;/yr</th><th style="text-align:left">Status</th></tr></thead>'
     + section('', paid) + section(trialHeader, trialPriced) + section(freeHeader, free)
     + '</table></div>'
-    + '<p style="font-size:11px;color:var(--text-dim);margin-top:10px">Assigned-seat annual cost at list price. Unassigned paid seats also appear in the Pool Waste tile on the Overview tab -- except a licence counted per onboarded server, whose seats are not unassigned.</p>'
+    + '<p style="font-size:11px;color:var(--text-dim);margin-top:10px">A tenant subscription (storage, capacity or a plan bought for the whole tenant) has no assignable seats: its cost is the units bought at list price, it is counted in Total Annual M365 Spend and it is never listed in the Unassigned Licenses tile. Assigned-seat annual cost at list price. Unassigned paid seats also appear in the Pool Waste tile on the Overview tab -- except a licence counted per onboarded server, whose seats are not unassigned.</p>'
     + '</div>';
 }
 
@@ -3578,7 +3630,7 @@ function showPoolModal() {
   ).join('');
   document.getElementById('modal-content').innerHTML = `
     <h2 style="font-size:17px;color:var(--text-secondary);margin-bottom:4px">Unassigned Licenses</h2>
-    <div style="font-size:12px;color:var(--text-dim);margin-bottom:16px">Paid licenses in the tenant pool with unassigned seats generating waste</div>
+    <div style="font-size:12px;color:var(--text-dim);margin-bottom:16px">Paid licenses in the tenant pool with unassigned seats generating waste. Tenant subscriptions (storage, capacity, plans bought for the whole tenant) have no assignable seats and are never listed here; they are counted in Total Annual M365 Spend.</div>
     <table class="lsort" style="width:100%;border-collapse:collapse;font-size:13px">
       <thead>
         <tr style="background:var(--navy-surface);border-bottom:1px solid var(--navy-border)">
@@ -4222,7 +4274,7 @@ function showTileGuide() {
     3:'Review the gap -- closing it may require an added entitlement, or the account may be a candidate for exclusion from policy scope'
   };
   const actionMap = {
-    'Unassigned Licenses':'Purchased seats not assigned to any user. Review whether they cover planned onboarding or a seasonal buffer; otherwise consider reducing the seat count at the next renewal -- annual subscriptions can usually only be trued down at renewal, so note the renewal date in the Subscription Alerts panel.',
+    'Unassigned Licenses':'Purchased seats not assigned to any user. Review whether they cover planned onboarding or a seasonal buffer; otherwise consider reducing the seat count at the next renewal -- annual subscriptions can usually only be trued down at renewal, so note the renewal date in the Subscription Alerts panel. Tenant subscriptions (storage, capacity, plans bought for the whole tenant) have no assignable seats and are never listed here; they are counted in Total Annual M365 Spend.',
     'Suite Inversion':'The user\'s E3 base plus standalone add-ons costs more than a single E5. Verify the add-ons are genuinely in use, then consider consolidating to E5 -- one SKU also simplifies assignment and removes duplicate-coverage risk. Confirm EA/CSP pricing before deciding; list-price deltas may not match your agreement.',
     'Dormant Accounts':'Review whether the license is still needed. Full annual cost may be reclaimable.',
     'Disabled Accounts':'If no litigation hold is in place, the license can typically be removed to reduce costs. Warning: User mailboxes on litigation hold do NOT auto-convert to free Inactive Mailboxes when unlicensed. Shared mailboxes on litigation hold require an active Exchange Plan 2 (or Plan 1 + Archive add-on) license.',
