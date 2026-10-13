@@ -642,7 +642,7 @@
             }
         } else { "" }
         # The licence the stack sentence leaves out, said once: held, counted in spend, not assessed, not in this figure.
-        $lsaStackNote += Get-UnassessedLicenceClause -Ctx $ctx
+        $lsaStackNote += Get-UnassessedLicenceClause -Ctx $ctx -PriorResults $priorResults
 
         # CA/MDO compliance note (fold-in discovered during RC7 ordinal 70's 205-ExchangeKiosk
         # fix -- an identical entitlement-blind-spot bug lives here): neither the SOURCE sku

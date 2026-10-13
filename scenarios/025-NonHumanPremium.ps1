@@ -139,7 +139,7 @@
             # pointed at the wrong sentence -- name the referent instead.
             " The savings figure assumes the account's other priced license(s) ($otherNames) are also removed, not just the premium suite."
         } else { "" }
-        $otherSkuNote += Get-UnassessedLicenceClause -Ctx $ctx
+        $otherSkuNote += Get-UnassessedLicenceClause -Ctx $ctx -PriorResults $priorResults
 
         # BF-096: when 020 has already established that this mailbox's license cannot simply be
         # removed, the downgrade is still live but the card must not read as a reclaim -- say

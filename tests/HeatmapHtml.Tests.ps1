@@ -1580,6 +1580,9 @@ Describe 'M365-Heatmap.ps1 -- spend counted, not assessed (owner decision 2026-1
         )
         $script:hsOverview = [PSCustomObject]@{ Tier = 'Overview'; Category = 'Total Annual M365 Spend'; Users = '2'; 'Annual Amount (EUR)' = '24064.88'; 'Pct of Spend' = '100.0%' }
         $script:hsPool = [PSCustomObject]@{ Tier = 'Pool'; Category = 'Microsoft 365 E3 (20/100 unassigned)'; Users = '20'; 'Annual Amount (EUR)' = '9520.80'; 'Pct of Spend' = '39.6%' }
+        # The part of the Dynamics amount a whole-account removal resting on sign-in evidence alone BOOKS (the second owner decision of 2026-10-12): the exec
+        # summary's own row for it, which the tooltip reads by its label.
+        $script:hsClaimed = [PSCustomObject]@{ Tier = 'Spend'; Category = 'Dynamics 365 app licences booked for removal: 1 account(s)'; Users = '1'; 'Annual Amount (EUR)' = '1092.00'; 'Pct of Spend' = '4.5%' }
         $script:hsSpend = @(
             [PSCustomObject]@{ Tier = 'Spend'; Category = 'Tenant-level subscription: Dataverse Database Capacity'; Users = '20'; 'Annual Amount (EUR)' = '8328.00'; 'Pct of Spend' = '34.6%' }
             [PSCustomObject]@{ Tier = 'Spend'; Category = 'Tenant-level subscription: Office 365 Extra File Storage'; Users = '1000'; 'Annual Amount (EUR)' = '2160.00'; 'Pct of Spend' = '9.0%' }
@@ -1651,6 +1654,47 @@ Describe 'M365-Heatmap.ps1 -- spend counted, not assessed (owner decision 2026-1
         # CONTROL: with an executive summary the Spend row stays the source (the fallback does not run, the tooltip is the one the rows give).
         $withSummary = Invoke-Heatmap -Rows $withColumn -Folder (Join-Path $TestDrive 'spend-fallback-tip-summary') -SummaryRows (@($script:hsOverview, $script:hsPool) + $script:hsSpend[3])
         (Get-SpendKpi -Html $withSummary -Label 'Total Annual Spend').Title | Should -BeLike "*Dynamics 365 licences (counted, not assessed): &euro;$(Format-N0 2184)*"
+    }
+
+    It 'when a sign-in route BOOKS part of the Dynamics amount, the tooltip says the term is counted and how much of it is booked for removal; the spend KPI value, the savings KPI and the per-user figure are the same with and without the new row (the first fix round)' {
+        $with = Invoke-Heatmap -Rows $script:hsRows -Folder (Join-Path $TestDrive 'spend-claimed-with') -SummaryRows (@($script:hsOverview, $script:hsPool) + $script:hsSpend + $script:hsClaimed)
+        $without = Invoke-Heatmap -Rows $script:hsRows -Folder (Join-Path $TestDrive 'spend-claimed-without') -SummaryRows (@($script:hsOverview, $script:hsPool) + $script:hsSpend)
+        $kpiWith = Get-SpendKpi -Html $with -Label 'Total Annual Spend'
+        $kpiWithout = Get-SpendKpi -Html $without -Label 'Total Annual Spend'
+        $kpiWith.Value | Should -Be "&euro;$(Format-N0 24064.88)/yr" -Because 'non-vacuity: the KPI shows the Overview row''s figure'
+        $kpiWith.Value | Should -Be $kpiWithout.Value -Because 'the claim is already inside the headline through the user rows; the new row changes what the tooltip SAYS, not the spend'
+        $assigned = Format-N0 (24064.88 - 9520.80 - 2184.00 - 10488.00)
+        $kpiWith.Title | Should -BeLike "Per-user assigned: &euro;$assigned + Dynamics 365 licences (counted): &euro;$(Format-N0 2184), of which &euro;$(Format-N0 1092) is booked for removal + Tenant-level subscriptions: &euro;$(Format-N0 10488) + Unassigned pool: &euro;$(Format-N0 9520.80)*"
+        $kpiWith.Title | Should -Not -BeLike '*counted, not assessed*' -Because 'part of it IS assessed now: a sign-in route books it'
+        # CONTROL: without the new row the Dynamics term is the sentence it always was
+        $kpiWithout.Title | Should -BeLike "*Dynamics 365 licences (counted, not assessed): &euro;$(Format-N0 2184) + Tenant-level subscriptions*"
+        $kpiWithout.Title | Should -Not -BeLike '*booked for removal*'
+        (Get-SpendKpi -Html $with -Label 'Potential Annual Savings').Value | Should -Be (Get-SpendKpi -Html $without -Label 'Potential Annual Savings').Value
+    }
+
+    It 'the booked row is read only beside the Dynamics row it is a part of: with no Dynamics term the tooltip names none, and a booked amount of 0 changes nothing' {
+        $alone = Invoke-Heatmap -Rows $script:hsRows -Folder (Join-Path $TestDrive 'spend-claimed-alone') -SummaryRows @($script:hsOverview, $script:hsPool, $script:hsClaimed)
+        (Get-SpendKpi -Html $alone -Label 'Total Annual Spend').Title | Should -Not -BeLike '*Dynamics 365 licences*' -Because 'the term that exists is the Dynamics row; a booked part with no counted amount names nothing'
+        $zero = $script:hsClaimed | Select-Object *
+        $zero.'Annual Amount (EUR)' = '0'
+        $withZero = Invoke-Heatmap -Rows $script:hsRows -Folder (Join-Path $TestDrive 'spend-claimed-zero') -SummaryRows (@($script:hsOverview, $script:hsPool) + $script:hsSpend + $zero)
+        (Get-SpendKpi -Html $withZero -Label 'Total Annual Spend').Title | Should -BeLike "*Dynamics 365 licences (counted, not assessed): &euro;$(Format-N0 2184)*"
+    }
+
+    It 'without an executive summary the tooltip reads the booked part from the Unassessed Licence Claimed column (property-guarded): booked says "counted ... of which ... is booked for removal", nothing booked and an older CSV keep "counted, not assessed" (the first fix round)' {
+        $col = { param($row, $cost, $claimed) $row | Select-Object *, @{ Name = 'Unassessed Licence Cost (EUR)'; Expression = { $cost } }, @{ Name = 'Unassessed Licence Claimed (EUR)'; Expression = { $claimed } } }
+        $booked = @((& $col $script:hsRows[0] '0' '0'), (& $col $script:hsRows[1] '1092.00' '1092.00'))
+        $kpi = Get-SpendKpi -Html (Invoke-Heatmap -Rows $booked -Folder (Join-Path $TestDrive 'spend-fallback-claimed')) -Label 'Total Annual Spend'
+        $kpi.Value | Should -Be "&euro;$(Format-N0 (500 + 1372.08 + 1092.00))/yr" -Because 'non-vacuity: the fallback sums the cost column into the headline'
+        $kpi.Title | Should -BeLike "Per-user assigned: &euro;$(Format-N0 (500 + 1372.08)) + Dynamics 365 licences (counted): &euro;$(Format-N0 1092), of which &euro;$(Format-N0 1092) is booked for removal + Unassigned pool: &euro;0&#10;*"
+        # CONTROL: the column present and 0 (nothing booked) keeps the old term
+        $none = @((& $col $script:hsRows[0] '0' '0'), (& $col $script:hsRows[1] '1092.00' '0'))
+        (Get-SpendKpi -Html (Invoke-Heatmap -Rows $none -Folder (Join-Path $TestDrive 'spend-fallback-unclaimed')) -Label 'Total Annual Spend').Title |
+            Should -BeLike "*Dynamics 365 licences (counted, not assessed): &euro;$(Format-N0 1092) + Unassigned pool*"
+        # CONTROL: an older CSV (no claimed column at all) reads the same
+        $older = @(($script:hsRows[0] | Select-Object *, @{ Name = 'Unassessed Licence Cost (EUR)'; Expression = { '0' } }), ($script:hsRows[1] | Select-Object *, @{ Name = 'Unassessed Licence Cost (EUR)'; Expression = { '1092.00' } }))
+        (Get-SpendKpi -Html (Invoke-Heatmap -Rows $older -Folder (Join-Path $TestDrive 'spend-fallback-older')) -Label 'Total Annual Spend').Title |
+            Should -BeLike "*Dynamics 365 licences (counted, not assessed): &euro;$(Format-N0 1092) + Unassigned pool*"
     }
 
     It 'the licence inventory carries a tenant-level subscription''s cost and a priced Dynamics licence''s price, which the render''s own rules (price > 0, annual > 0) read' {

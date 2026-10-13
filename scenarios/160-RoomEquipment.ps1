@@ -643,7 +643,7 @@
         # Test-SkuIsAssessable, the class rule of 2026-10-12. Before it a room holding a Dynamics licence booked that licence's price
         # (EUR 1,092.00 on a Sales Enterprise seat), and the row, capped at the assessable AnnualCost, turned it into the cost of a
         # suite the same card says to KEEP. The clause says the licence is held and is not in the figure.
-        $roomUnassessedClause160 = Get-UnassessedLicenceClause -Ctx $ctx
+        $roomUnassessedClause160 = Get-UnassessedLicenceClause -Ctx $ctx -PriorResults $priorResults
         if ($userNonRoomSkus.Count -gt 0 -and $userRoomSkus.Count -gt 0) {
             $nonRoomFriendly = ($userNonRoomSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
             [decimal]$nonRoomCost = 0; foreach ($nrs in $userNonRoomSkus) { if (-not (Test-SkuIsAssessable -Sku $nrs)) { continue }; $nonRoomCost += Get-SkuMonthlyPrice $nrs }

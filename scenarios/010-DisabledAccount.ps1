@@ -116,14 +116,27 @@
         # UnassessedAnnualCost), so the same cards say so with the same words: Get-UnassessedLicenceClause rides wherever the unpriced
         # clause does. An account that holds one is a PAID account for the two gates below -- it must never reach the free card at the
         # foot, whose "free SKU only. No financial waste" would be false of a Dynamics-only account (class rule of 2026-10-12).
-        $unassessedClause010 = Get-UnassessedLicenceClause -Ctx $ctx
-        $unpricedClause010 = (Get-UnpricedLicenseClause -Skus $unpricedPaid010 -NothingPriced ($userAnnualCost -le 0)) + $unassessedClause010
+        #
+        # THREE CARDS OF THIS FILE CLAIM THE LICENCE INSTEAD (owner decision 2026-10-12, the second one): the standard DISABLED_ACCOUNT, the
+        # DISABLED_ACCOUNT_REVIEW and the INACTIVE_HOLD rest on the account being disabled -- dead on every channel -- so a Dynamics 365
+        # licence it holds is as removable as the Microsoft 365 one, and each adds its price to the figure through
+        # Add-UnassessedLicenceClaim and splices the claimed sentence where it spliced the one below. The unpriced half is kept on its own
+        # for them. The disabled shared-mailbox cards, the retain cards and the free-SKU card do not claim it.
+        # The route's own evidence, said once for the three claiming cards: the claimed sentence ends "included in this figure because <this>".
+        # A disabled account may have signed in yesterday, so it is the state of the account that is the reason, never a missing sign-in.
+        $claimReason010 = 'the account is disabled'
+        # -PriorResults: a card of this file that does not claim, beside an earlier assessment that books the claim, says the licence is
+        # already included there (010 runs first today, so the set is empty here; passing it keeps the rule one rule).
+        $unassessedClause010 = Get-UnassessedLicenceClause -Ctx $ctx -PriorResults $priorResults
+        $unpricedOnlyClause010 = Get-UnpricedLicenseClause -Skus $unpricedPaid010 -NothingPriced ($userAnnualCost -le 0)
+        $unpricedClause010 = $unpricedOnlyClause010 + $unassessedClause010
         # INACTIVE_HOLD says the same thing INSIDE its money sentence instead: on a qualifying
         # non-Enterprise leg that card already renders seven bullets (the lead, the grace-period
         # warning, a two-sentence source clause, how the conversion works, the advice, the money
         # line), so a sentence of its own would be an eighth against the repo's 7-sentence budget.
         # The words are the helper's own, as a parenthetical after the figure it qualifies.
-        $unpricedFold010 = (Get-UnpricedLicenseClause -Skus $unpricedPaid010 -NothingPriced ($userAnnualCost -le 0) -Inline) + (Get-UnassessedLicenceClause -Ctx $ctx -Inline)
+        $unpricedOnlyFold010 = Get-UnpricedLicenseClause -Skus $unpricedPaid010 -NothingPriced ($userAnnualCost -le 0) -Inline
+        $unassessedInline010 = Get-UnassessedLicenceClause -Ctx $ctx -Inline -PriorResults $priorResults
 
         # Litigation hold scenarios
         #
@@ -409,6 +422,23 @@
                 $rec = [Recommendation]::new()
                 $rec.Tag  = 'INACTIVE_HOLD'
                 $rec.Tier = 1
+                # Owner decision 2026-10-12 (the second one): this card rests on the account being disabled, so it CLAIMS a Dynamics 365
+                # licence the account holds, hold-blocked as it is -- the litigation hold is on the mailbox, not on the Dynamics licence, and
+                # nothing about the hold handling below changes. The figure, the claim stamp and the parenthetical that goes inside the money
+                # sentence are decided here, before any of the four texts below is written. The stamp is the one the card has always carried
+                # (the whole PAID stack, and only when the figure is above 0), with the licence appended by the claim.
+                $rec.Savings = $userAnnualCost
+                if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
+                $holdClaim010 = Add-UnassessedLicenceClaim -Rec $rec -Ctx $ctx -SkuData $tenant.SkuData -Inline -Reason $claimReason010
+                $holdDynamics010 = if ($holdClaim010 -ne '') { $holdClaim010 } else { $unassessedInline010 }
+                $holdFold010 = $unpricedOnlyFold010 + $holdDynamics010
+                $holdFigure010 = $rec.Savings
+                # The monthly amount the qualifying card quotes ("retains a paid license (EUR x/mo)") follows the annual figure the same card books. A card that
+                # CLAIMS the Dynamics licence books the Microsoft 365 cost plus the licence's yearly price, so its monthly amount is that figure over 12 --
+                # not the account's Microsoft 365 cost alone beside a total that holds more (39.67/mo beside 1,568.04/yr). With nothing claimed it is the
+                # account's own MonthlyCost, byte for byte what the card always said. (A Dynamics-only account has no hold entitlement, so it takes the
+                # non-qualifying text below, which quotes no monthly amount.)
+                $holdMonthly010 = if ($holdClaim010 -ne '') { [math]::Round($holdFigure010 / 12, 2) } else { $userMonthlyCost }
                 if ($hasInactiveMailboxEntitlement) {
                     # PR S6 (assessment-text plan, Task 7, filed item (e) from PR S3's review):
                     # the Inactive-Mailbox sentence rendered at 43 words. Split into the
@@ -448,7 +478,7 @@
                         # holder; naming a product would be a guess about which one bundled them.
                         "This account's licensing includes Exchange Online Plan 1 with Exchange Online Archiving, which together support Litigation Hold and Inactive Mailbox conversion. One alternative is to convert the mailbox to an Inactive Mailbox."
                     }
-                    $rec.Text = "Account is disabled but retains a paid license ($([char]0x20AC)$($userMonthlyCost.ToString('N2'))/mo) due to litigation hold. Removing the license alone is not safe -- it triggers a 30-day grace period after which mailbox content is permanently deleted. $qualSourceClause That is achieved by deleting the user account while the hold is active, and it retains all content for eDiscovery at no per-user cost. Review whether inactive-mailbox conversion is appropriate after confirming hold coverage and obtaining legal/records-owner approval. Annual savings if conversion proceeds: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$unpricedFold010."
+                    $rec.Text = "Account is disabled but retains a paid license ($([char]0x20AC)$($holdMonthly010.ToString('N2'))/mo) due to litigation hold. Removing the license alone is not safe -- it triggers a 30-day grace period after which mailbox content is permanently deleted. $qualSourceClause That is achieved by deleting the user account while the hold is active, and it retains all content for eDiscovery at no per-user cost. Review whether inactive-mailbox conversion is appropriate after confirming hold coverage and obtaining legal/records-owner approval. Annual savings if conversion proceeds: $([char]0x20AC)$($holdFigure010.ToString('N2'))$holdFold010."
                 } else {
                     # EX-03: ONE non-qualifying branch for every base without a hold-capable
                     # entitlement (F-series, Business Basic/Standard, O365 E1, standalone
@@ -488,7 +518,7 @@
                     # same practical guidance without claiming the agreement has been read --
                     # and the closing "Confirm reassignment terms with the licensing reseller"
                     # is where the reader is sent, so no second verify instruction is added.
-                    $rec.Text = "$nqLead Option 1: consider whether upgrading to a qualifying entitlement (Enterprise E3/E5, Business Premium, Exchange Online Plan 2, or Exchange Online Plan 1 plus the Exchange Online Archiving add-on) would enable Inactive Mailbox conversion. Option 2: review with the records owner whether the hold is still required, and reclaim the license only once it is released. A single departure would normally fall under the license-reassignment termination exception rather than needing a pool. For a backlog, consider acquiring a pool of qualifying licenses sized to the batch and keeping it in inventory at least 90 days before cancelling, rather than cycling one license across accounts. Where the base already includes Exchange Online Plan 1, the Exchange Online Archiving add-on alone qualifies the mailbox. Confirm reassignment terms with the licensing reseller. Annual savings once a reclaim path is established: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$unpricedFold010."
+                    $rec.Text = "$nqLead Option 1: consider whether upgrading to a qualifying entitlement (Enterprise E3/E5, Business Premium, Exchange Online Plan 2, or Exchange Online Plan 1 plus the Exchange Online Archiving add-on) would enable Inactive Mailbox conversion. Option 2: review with the records owner whether the hold is still required, and reclaim the license only once it is released. A single departure would normally fall under the license-reassignment termination exception rather than needing a pool. For a backlog, consider acquiring a pool of qualifying licenses sized to the batch and keeping it in inventory at least 90 days before cancelling, rather than cycling one license across accounts. Where the base already includes Exchange Online Plan 1, the Exchange Online Archiving add-on alone qualifies the mailbox. Confirm reassignment terms with the licensing reseller. Annual savings once a reclaim path is established: $([char]0x20AC)$($holdFigure010.ToString('N2'))$holdFold010."
                     # 2026-10-01: Exchange Online Archiving HELD but switched off. SkuInventory adds
                     # the EXCHANGE_ARCHIVE token only while no held license still provides the
                     # archive live, so a Plan-1-tier account whose archive license has it switched
@@ -506,10 +536,10 @@
                         $offMbxOne010 = $offMailbox010.Count -eq 1
                         $offMbxProvides010 = if ($offMbxOne010) { 'That plan provides' } else { 'Those plans provide' }
                         $offMbxPlans010 = if ($offMbxOne010) { 'that plan' } else { 'those plans' }
-                        $rec.Text = "Account is disabled and on litigation hold. $(Get-SwitchedOffPlanClause -Skus $offMailbox010 -Token 'EXCHANGEENTERPRISE'). $offMbxProvides010 Litigation Hold, so Inactive Mailbox conversion is not available as the license is assigned. Option 1: switching $offMbxPlans010 back on restores eligibility, after which converting the mailbox to an Inactive Mailbox may be considered. Option 2: review with the records owner whether the hold is still required, and reclaim the license only once it is released. Annual savings once a reclaim path is established: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$unpricedFold010."
+                        $rec.Text = "Account is disabled and on litigation hold. $(Get-SwitchedOffPlanClause -Skus $offMailbox010 -Token 'EXCHANGEENTERPRISE'). $offMbxProvides010 Litigation Hold, so Inactive Mailbox conversion is not available as the license is assigned. Option 1: switching $offMbxPlans010 back on restores eligibility, after which converting the mailbox to an Inactive Mailbox may be considered. Option 2: review with the records owner whether the hold is still required, and reclaim the license only once it is released. Annual savings once a reclaim path is established: $([char]0x20AC)$($holdFigure010.ToString('N2'))$holdFold010."
                     } elseif ($offArchive010.Count -gt 0 -and $null -ne $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('EXCHANGESTANDARD') -and -not $exoP1PlanDisabled010) {
                         $offPlans010 = if ($offArchive010.Count -eq 1) { 'that plan' } else { 'those plans' }
-                        $rec.Text = "Account is disabled and on litigation hold. $(Get-SwitchedOffArchiveClause -Skus $offArchive010), so Inactive Mailbox conversion is not available as the license is assigned. Option 1: switching $offPlans010 back on restores eligibility, after which converting the mailbox to an Inactive Mailbox may be considered. Option 2: review with the records owner whether the hold is still required, and reclaim the license only once it is released. Annual savings once a reclaim path is established: $([char]0x20AC)$($userAnnualCost.ToString('N2'))$unpricedFold010."
+                        $rec.Text = "Account is disabled and on litigation hold. $(Get-SwitchedOffArchiveClause -Skus $offArchive010), so Inactive Mailbox conversion is not available as the license is assigned. Option 1: switching $offPlans010 back on restores eligibility, after which converting the mailbox to an Inactive Mailbox may be considered. Option 2: review with the records owner whether the hold is still required, and reclaim the license only once it is released. Annual savings once a reclaim path is established: $([char]0x20AC)$($holdFigure010.ToString('N2'))$holdFold010."
                     }
                 }
                 # Deleting the account converts the mailbox to a hold-protected Inactive
@@ -526,11 +556,11 @@
                 # the colon immediately after the keyword, and these labels are conditional
                 # by design), so nothing about the euro badge changes either way.
                 # The unpriced-licence disclosure is NOT appended here: every branch above carries it
-                # as a parenthetical inside its money sentence ($unpricedFold010), so the card keeps
-                # the bullet count it had and the sentence still ends with its period.
+                # as a parenthetical inside its money sentence ($holdFold010), so the card keeps
+                # the bullet count it had and the sentence still ends with its period. The same
+                # parenthetical carries the Dynamics 365 licence, claimed or not.
                 $rec.Text += $odHoldBackupNote
                 if ($archiveRetentionFact010) { $rec.Text += $archiveRetentionFact010 }
-                $rec.Savings    = $userAnnualCost
                 $rec.Confidence = 'High'
                 # RC1 ord 9, WIDENED by EX-03: on ANY base without a hold-capable
                 # entitlement the branch's own prose says NO reclaim path exists on the
@@ -559,7 +589,7 @@
                 # below: an account whose only licence is UNPRICED has AnnualCost 0 while
                 # Get-PaidSkuStack still returns that licence, since unpriced means paid
                 # (unless Test-SkuRecognisedFree reads it as a trial or free licence).
-                if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
+                # The stamp is written at the top of the arm, ahead of the claim that appends the Dynamics licence to it.
                 $results.Add($rec)
             }
             return $results.ToArray()
@@ -594,12 +624,16 @@
             } else { "" }
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_ACCOUNT_REVIEW'
-            $rec.Text       = "Account sign-in is blocked. Exchange Online mailbox data is not available for this account, so litigation hold status could not be checked. Review whether active holds exist before removing the license to avoid data loss.$unpricedClause010$earlyMdoWarning010$dataBackupNote"
             $rec.Confidence = 'Review'
             $rec.Tier       = 1
             $rec.Savings    = $userAnnualCost
             # Tier-1 stamping convention: whole AnnualCost, so the whole PAID stack.
             if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
+            # THE CLAIM (owner decision 2026-10-12, the second one): a disabled account is dead on every channel, so this card claims a
+            # Dynamics 365 licence the account holds (Add-UnassessedLicenceClaim: the figure, the stamp and the sentence), still at Review.
+            $reviewClaim010 = Add-UnassessedLicenceClaim -Rec $rec -Ctx $ctx -SkuData $tenant.SkuData -Reason $claimReason010
+            $reviewDynamics010 = if ($reviewClaim010 -ne '') { $reviewClaim010 } else { $unassessedClause010 }
+            $rec.Text       = "Account sign-in is blocked. Exchange Online mailbox data is not available for this account, so litigation hold status could not be checked. Review whether active holds exist before removing the license to avoid data loss.$unpricedOnlyClause010$reviewDynamics010$earlyMdoWarning010$dataBackupNote"
             $results.Add($rec)
             return $results.ToArray()
         }
@@ -1157,9 +1191,6 @@
             } else {
                 "Account sign-in is blocked, no litigation hold detected."
             }
-            # $daMdoWarning010 sits before $dataBackupNote: both dashboards eject the IMPORTANT
-            # callout from the bullet list, so it must stay last.
-            $rec.Text       = "$daHoldLead Review whether the license can be removed to reduce costs.$unpricedClause010$compWarning$daSignInNote$daWorkloadNote$daMailboxNote$daMdoWarning010$dataBackupNote"
             $rec.Savings    = $userAnnualCost
             $rec.Confidence = 'High'
             $rec.Tier       = 1
@@ -1168,6 +1199,14 @@
             # unstamped (a Savings-0 card is not a claim; on a readable catalogue Get-PaidSkuStack
             # would return an empty stack there anyway, every licence being recognised free).
             if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
+            # THE CLAIM (owner decision 2026-10-12, the second one): a disabled account is dead on every channel, so this card claims a
+            # Dynamics 365 licence the account holds (Add-UnassessedLicenceClaim: the figure, the stamp and the sentence). The free-SKU
+            # twin in the else below is a different card and does not.
+            $daClaim010 = Add-UnassessedLicenceClaim -Rec $rec -Ctx $ctx -SkuData $tenant.SkuData -Reason $claimReason010
+            $daDynamics010 = if ($daClaim010 -ne '') { $daClaim010 } else { $unassessedClause010 }
+            # $daMdoWarning010 sits before $dataBackupNote: both dashboards eject the IMPORTANT
+            # callout from the bullet list, so it must stay last.
+            $rec.Text       = "$daHoldLead Review whether the license can be removed to reduce costs.$unpricedOnlyClause010$daDynamics010$compWarning$daSignInNote$daWorkloadNote$daMailboxNote$daMdoWarning010$dataBackupNote"
             $results.Add($rec)
         } else {
             # Free SKU only

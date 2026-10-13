@@ -10,7 +10,9 @@
 # of a file's identity.
 #
 # What counts as what:
-#   FAIL     a candidate row books more than its AnnualCost; a Tier-1 GUEST_REVIEW figure that
+#   FAIL     a candidate row books more than its AnnualCost (plus the Dynamics 365 cost a Tier-1
+#            sign-in route claimed into it: the seat's unassessedClaimed, 0 on every other seat and
+#            on a run from before the claim); a Tier-1 GUEST_REVIEW figure that
 #            is not the AnnualCost; a scenario that threw on the candidate; a rec added, removed
 #            or changed whose owning scenario file did not change between the trees AND runs
 #            before every touched scenario, so it cannot be a priorResults cascade (advisory
@@ -35,7 +37,9 @@ Set-StrictMode -Version Latest
 
 # hasHatch is diffed as well as read: a hatch KEY that appears with an empty value changes what
 # the rec is (a claim, exempt from the Tier-1 zero rule) while every other field stays equal.
-$script:SweepRecFields = @('tier', 'savings', 'confidence', 'priority', 'flaggedSkus', 'hatch', 'hasHatch', 'complianceCost', 'category', 'textHash')
+# claimsUnassessed is the Dynamics 365 cost a Tier-1 sign-in route added to its own figure ('' when the rec claims none, and absent in a run
+# from before the claim, which reads the same): a claim that appears, disappears or changes is a change of the rec like any other field.
+$script:SweepRecFields = @('tier', 'savings', 'confidence', 'priority', 'flaggedSkus', 'hatch', 'hasHatch', 'claimsUnassessed', 'complianceCost', 'category', 'textHash')
 $script:SweepMoneyFields = @('savings', 'complianceCost')
 $script:SweepInvariant = [System.Globalization.CultureInfo]::InvariantCulture
 
@@ -499,7 +503,10 @@ function Get-SweepByTag {
 function Get-SweepInvariantCensus {
     # One run's violations: rows above the AnnualCost, breakdowns over-summing it, Tier-1
     # GUEST_REVIEW figures that are not it, Tier-1 figures below it (a census) and Tier-1 zeros
-    # without the hatch on a seat that costs something.
+    # without the hatch on a seat that costs something. "Above the AnnualCost" means above the
+    # ceiling OutputWriter's cap uses: the AnnualCost plus the Dynamics 365 cost a Tier-1 sign-in
+    # route claimed into the figure (the seat's unassessedClaimed; 0 when nothing was claimed and
+    # in a run from before the claim, whose seats carry no such field).
     param($SeatMap, [decimal]$Tolerance)
     $rows = [System.Collections.Generic.List[object]]::new()
     $breakdown = [System.Collections.Generic.List[object]]::new()
@@ -510,7 +517,9 @@ function Get-SweepInvariantCensus {
         $s = $SeatMap[$id]
         $annual = Get-SweepNumber (Get-SweepProp $s 'annual' 0)
         $row = Get-SweepNumber (Get-SweepProp $s 'rowSav' 0)
-        if ($row -gt ($annual + $Tolerance)) { $rows.Add([PSCustomObject]@{ seat = $id; rowSav = $row; annual = $annual }) }
+        $claimed = Get-SweepNumber (Get-SweepProp -Object $s -Name 'unassessedClaimed' -Default 0)
+        $ceiling = $annual + $claimed
+        if ($row -gt ($ceiling + $Tolerance)) { $rows.Add([PSCustomObject]@{ seat = $id; rowSav = $row; annual = $annual; claimed = $claimed }) }
         $sum = [decimal]0
         foreach ($r in @(Get-SweepProp $s 'recs' @())) {
             $sav = Get-SweepNumber (Get-SweepProp $r 'savings' 0)
@@ -538,7 +547,7 @@ function Get-SweepInvariantCensus {
                 $tier1Below.Add([PSCustomObject]@{ seat = $id; tag = $tag; savings = $sav; annual = $annual; key = "$id|$tag" })
             }
         }
-        if ($sum -gt ($annual + $Tolerance)) { $breakdown.Add([PSCustomObject]@{ seat = $id; breakdownSum = $sum; annual = $annual }) }
+        if ($sum -gt ($ceiling + $Tolerance)) { $breakdown.Add([PSCustomObject]@{ seat = $id; breakdownSum = $sum; annual = $annual; claimed = $claimed }) }
     }
     return @{ rowsAbove = $rows.ToArray(); breakdownAbove = $breakdown.ToArray(); tier1Guest = $guest.ToArray(); tier1Below = $tier1Below.ToArray(); tier1Zero = $tier1Zero.ToArray() }
 }
@@ -624,7 +633,7 @@ function Get-SweepVerdict {
     $failures = [System.Collections.Generic.List[string]]::new()
     $advisories = [System.Collections.Generic.List[string]]::new()
     $review = [System.Collections.Generic.List[string]]::new()
-    $ra = @($Census.candidate.rowsAbove); if ($ra.Count -gt 0) { $failures.Add("$($ra.Count) candidate row(s) book more than the AnnualCost") }
+    $ra = @($Census.candidate.rowsAbove); if ($ra.Count -gt 0) { $failures.Add("$($ra.Count) candidate row(s) book more than the AnnualCost (plus the Dynamics 365 cost a sign-in route claimed, where one did)") }
     $tg = @($Census.candidate.tier1Guest); if ($tg.Count -gt 0) { $failures.Add("$($tg.Count) Tier-1 GUEST_REVIEW figure(s) on the candidate are not the AnnualCost") }
     if ($Tier1ZeroNew.Count -gt 0) {
         $tags = @($Tier1ZeroNew | ForEach-Object { $_.tag } | Sort-Object -Unique) -join ', '
@@ -941,9 +950,9 @@ function Format-SeatSweepMarkdown {
     }
     if (@($Diff.cofire.removedPairs).Count -gt 0) { $o.Add(''); $o.Add("$(@($Diff.cofire.removedPairs).Count) pair(s) present on the baseline are gone on the candidate (see the JSON).") }
     $o.Add('')
-    Add-SweepSeatList -Out $o -Title 'Candidate rows above AnnualCost' -Items $inv.rowsAboveAnnualCost.candidate -MaxRows $MaxRows -Line { param($i) "$($i.seat): row $((Format-SweepMoney ([decimal]$i.rowSav))) on AnnualCost $((Format-SweepMoney ([decimal]$i.annual)))" }
+    Add-SweepSeatList -Out $o -Title 'Candidate rows above AnnualCost' -Items $inv.rowsAboveAnnualCost.candidate -MaxRows $MaxRows -Line { param($i) "$($i.seat): row $((Format-SweepMoney ([decimal]$i.rowSav))) on AnnualCost $((Format-SweepMoney ([decimal]$i.annual)))$(if ((Get-SweepNumber (Get-SweepProp -Object $i -Name 'claimed' -Default 0)) -gt 0) { " + claimed $((Format-SweepMoney ([decimal]$i.claimed)))" })" }
     Add-SweepSeatList -Out $o -Title 'Tier-1 GUEST_REVIEW figures on the candidate that are not the AnnualCost' -Items $inv.tier1GuestNotAnnualCost.candidate -MaxRows $MaxRows -Line { param($i) "$($i.seat): $((Format-SweepMoney ([decimal]$i.savings))) on AnnualCost $((Format-SweepMoney ([decimal]$i.annual)))" }
-    Add-SweepSeatList -Out $o -Title 'Savings Breakdown newly over-summing the AnnualCost' -Items $inv.breakdownAboveAnnualCost.newOnCandidate -MaxRows $MaxRows -Line { param($i) "$($i.seat): slices sum to $((Format-SweepMoney ([decimal]$i.breakdownSum))) on AnnualCost $((Format-SweepMoney ([decimal]$i.annual)))" }
+    Add-SweepSeatList -Out $o -Title 'Savings Breakdown newly over-summing the AnnualCost' -Items $inv.breakdownAboveAnnualCost.newOnCandidate -MaxRows $MaxRows -Line { param($i) "$($i.seat): slices sum to $((Format-SweepMoney ([decimal]$i.breakdownSum))) on AnnualCost $((Format-SweepMoney ([decimal]$i.annual)))$(if ((Get-SweepNumber (Get-SweepProp -Object $i -Name 'claimed' -Default 0)) -gt 0) { " + claimed $((Format-SweepMoney ([decimal]$i.claimed)))" })" }
     Add-SweepSeatList -Out $o -Title 'Tier-1 figures below AnnualCost newly on the candidate' -Items $inv.tier1BelowAnnualCost.newOnCandidate -MaxRows $MaxRows -Line { param($i) "$($i.seat): $($i.tag) $((Format-SweepMoney ([decimal]$i.savings))) on AnnualCost $((Format-SweepMoney ([decimal]$i.annual)))" }
     Add-SweepSeatList -Out $o -Title 'Tier-1 figures at zero without the hatch, newly on the candidate' -Items $inv.tier1ZeroNoHatch.newOnCandidate -MaxRows $MaxRows -Line { param($i) "$($i.seat): $($i.tag) books 0 on AnnualCost $((Format-SweepMoney ([decimal]$i.annual))) -- the row reads the full cost" }
     Add-SweepSeatList -Out $o -Title 'Seats only in the baseline' -Items $Diff.seatsOnlyInBaseline -MaxRows $MaxRows -Line { param($i) "$i" }

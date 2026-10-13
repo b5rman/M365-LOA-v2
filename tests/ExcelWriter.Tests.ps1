@@ -1028,4 +1028,31 @@ Describe 'Export-LicenseOptimizationXlsx -- the Spend tier and the Unassessed Li
             [double]$ws.Cells[2, $cols['Annual License Cost (EUR)']].Value | Should -Be 476.04 -Because 'the assessable cost is its own figure'
         } finally { $pkg.Dispose() }
     }
+
+    It 'the User Report carries Unassessed Licence Claimed (EUR) as a euro-formatted column right after the counted Unassessed Licence Cost (EUR), and the claimed amount reaches the cell (the first fix round)' {
+        $claimedRow = $userRow | Select-Object *
+        $claimedRow.'Unassessed Licence Claimed (EUR)' = [decimal]1092.00
+        $claimedFolder = Join-Path $TestDrive 'xlsx-claimed-column'
+        New-Item -Path $claimedFolder -ItemType Directory -Force | Out-Null
+        $claimedPath = Export-LicenseOptimizationXlsx -UserRows @($claimedRow) -SummaryRows $summaryRows -OutputFolder $claimedFolder -Timestamp '20261013_000000'
+        $pkg = Open-ExcelPackage -Path $claimedPath
+        try {
+            $ws = $pkg.Workbook.Worksheets['User Report']
+            $cols = @{}
+            for ($c = 1; $c -le $ws.Dimension.End.Column; $c++) { $cols[$ws.Cells[1, $c].Text] = $c }
+            $cols.ContainsKey('Unassessed Licence Claimed (EUR)') | Should -BeTrue
+            $cols['Unassessed Licence Claimed (EUR)'] | Should -Be ($cols['Unassessed Licence Cost (EUR)'] + 1) -Because 'column 108 follows column 107'
+            [double]$ws.Cells[2, $cols['Unassessed Licence Claimed (EUR)']].Value | Should -Be 1092.00
+            $ws.Column($cols['Unassessed Licence Claimed (EUR)']).Style.Numberformat.Format | Should -Be ([char]0x20AC + '#,##0.00')
+        } finally { $pkg.Dispose() }
+        # CONTROL: the row that claimed nothing carries a 0 in the same column, in the same format
+        $pkg = Open-ExcelPackage -Path $script:xsPath
+        try {
+            $ws = $pkg.Workbook.Worksheets['User Report']
+            $cols = @{}
+            for ($c = 1; $c -le $ws.Dimension.End.Column; $c++) { $cols[$ws.Cells[1, $c].Text] = $c }
+            [double]$ws.Cells[2, $cols['Unassessed Licence Claimed (EUR)']].Value | Should -Be 0
+            $ws.Column($cols['Unassessed Licence Claimed (EUR)']).Style.Numberformat.Format | Should -Be ([char]0x20AC + '#,##0.00')
+        } finally { $pkg.Dispose() }
+    }
 }

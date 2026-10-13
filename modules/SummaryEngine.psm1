@@ -213,13 +213,21 @@ function Get-LoaSpendCountedNotAssessed {
     .DESCRIPTION
         ONE reading shared by Build-ExecutiveSummary (the 'Spend' rows) and Export-OptimizationSummaryText
         (the SPEND COUNTED, NOT ASSESSED block), so the two surfaces cannot disagree about the same tenant.
-        Nothing here is a saving: no scenario books these amounts, they sit outside the reconciliation
-        (Tier 1 + Tier 2 + Other + Pool + Tenant right-sizing = Estimated Optimization Potential), and they
-        are inside the spend figure so the headline's percentage has the whole bill underneath it.
+        Nothing here is a NEW saving: they sit outside the reconciliation (Tier 1 + Tier 2 + Other + Pool + Tenant
+        right-sizing = Estimated Optimization Potential), and they are inside the spend figure so the headline's
+        percentage has the whole bill underneath it. No scenario books a tenant-level subscription, and none books a
+        Dynamics 365 app licence on the strength of Microsoft 365 activity. The ONE exception is the part of the
+        Dynamics spend that a whole-account removal resting on sign-in evidence alone has claimed (010 disabled, 030 never
+        signed in, 040 dormant; Helpers' Add-UnassessedLicenceClaim): that part is already INSIDE the user rows' savings
+        (the claim is in the row, so the reconciliation holds exactly) and is reported beside the spend, never added to it.
           * UnassessedSpend / UnassessedAccounts -- the sum of the user rows' 'Unassessed Licence Cost (EUR)'
-            column (Dynamics 365 app licences: the audit collects no Dynamics usage, so no card may book
-            them) and the number of rows where it is above zero. Rows without the column (an older CSV)
-            read 0.
+            column (Dynamics 365 app licences: the audit collects no Dynamics usage, so no card that rests on
+            activity may book them) and the number of rows where it is above zero. Rows without the column (an
+            older CSV) read 0.
+          * UnassessedClaimed / UnassessedClaimedAccounts -- the sum of the user rows' 'Unassessed Licence Claimed
+            (EUR)' column (column 108: the part of column 107 the row books) and the number of rows where it is above
+            zero. Rows without the column (an older CSV) read 0. Never part of UnassessedSpend's amount: the spend row
+            keeps the counted spend and says, in its label, how much of it is booked.
           * TenantLevel -- each tenant-level subscription (Test-SkuIsTenantLevel: a GB of storage, a
             Dataverse capacity, one plan, a pool of shared Cloud PCs) that is Enabled, holds prepaid units
             (Enabled + Warning) and has a price above zero: FriendlyName, Units, Annual = price x 12 x
@@ -239,13 +247,22 @@ function Get-LoaSpendCountedNotAssessed {
     )
     [decimal]$unassessedSpend = 0
     [int]$unassessedAccounts = 0
+    [decimal]$unassessedClaimed = 0
+    [int]$unassessedClaimedAccounts = 0
     foreach ($userRow in @($UserRows)) {
         if ($null -eq $userRow) { continue }
         $costProp = $userRow.PSObject.Properties['Unassessed Licence Cost (EUR)']
-        if ($null -eq $costProp) { continue }
-        $rowCost = [decimal]0
-        try { $rowCost = [decimal]$costProp.Value } catch { $rowCost = [decimal]0 }
-        if ($rowCost -gt 0) { $unassessedSpend += $rowCost; $unassessedAccounts++ }
+        if ($null -ne $costProp) {
+            $rowCost = [decimal]0
+            try { $rowCost = [decimal]$costProp.Value } catch { $rowCost = [decimal]0 }
+            if ($rowCost -gt 0) { $unassessedSpend += $rowCost; $unassessedAccounts++ }
+        }
+        $claimedProp = $userRow.PSObject.Properties['Unassessed Licence Claimed (EUR)']
+        if ($null -ne $claimedProp) {
+            $rowClaimed = [decimal]0
+            try { $rowClaimed = [decimal]$claimedProp.Value } catch { $rowClaimed = [decimal]0 }
+            if ($rowClaimed -gt 0) { $unassessedClaimed += $rowClaimed; $unassessedClaimedAccounts++ }
+        }
     }
 
     $tenantLevel = [System.Collections.Generic.List[PSCustomObject]]::new()
@@ -270,6 +287,8 @@ function Get-LoaSpendCountedNotAssessed {
     return [PSCustomObject]@{
         UnassessedSpend     = $unassessedSpend
         UnassessedAccounts  = $unassessedAccounts
+        UnassessedClaimed   = $unassessedClaimed
+        UnassessedClaimedAccounts = $unassessedClaimedAccounts
         TenantLevel         = [PSCustomObject[]]@($tenantLevel | Sort-Object @{ Expression = { $_.Annual }; Descending = $true }, FriendlyName)
         TenantLevelUnpriced = [PSCustomObject[]]@($tenantLevelUnpriced | Sort-Object FriendlyName)
         TenantLevelSpend    = $tenantLevelSpend
@@ -854,13 +873,18 @@ function Build-ExecutiveSummary {
     }
 
     # -- Spend counted, not assessed (owner decision 2026-10-12) --
-    # Tier 'Spend': the money inside Total Annual M365 Spend that no scenario books. The heatmap filters its rows by
-    # Tier and ignores this one, the Word report reads the .txt twin (SPEND COUNTED, NOT ASSESSED), the workbook copies
-    # the rows as they are. The rows sit OUTSIDE the savings reconciliation by construction: none of them feeds
+    # Tier 'Spend': the money inside Total Annual M365 Spend that no scenario books -- bar one part, below. The heatmap filters
+    # its rows by Tier and ignores this one, the Word report reads the .txt twin (SPEND COUNTED, NOT ASSESSED), the workbook
+    # copies the rows as they are. The rows sit OUTSIDE the savings reconciliation by construction: none of them feeds
     # $tier1Savings, $tier2Savings, $otherSavings, the pool or the Rooms term, and the headline is not one of the terms
     # -- pinned by test. One row per priced tenant-level subscription, their total, one row for the Dynamics 365 app
     # licences, and a count-only row (empty Amount) for an Enabled tenant-level subscription with no list price. The
     # block appears only when one of the two spend terms is above zero.
+    # THE PART THAT IS BOOKED (owner decision 2026-10-12, the second one): a whole-account removal that rests on sign-in
+    # evidence alone claims the Dynamics 365 licence of an account that is dead on every channel, so part of the Dynamics
+    # spend IS in the user rows' savings (and so in the Tier 1 subtotal and the headline, through the rows). The row keeps
+    # its amount -- the counted spend, which is what the Total Annual M365 Spend above holds -- and its label says how much
+    # of it is booked for removal and on how many accounts. Nothing is added to the reconciliation: the claim is inside the rows.
     if ($spendNotAssessed.UnassessedSpend -gt 0 -or $spendNotAssessed.TenantLevelSpend -gt 0) {
         $spendPct = { param($amount) if ($totalAnnualSpendWithPool -gt 0) { "$([math]::Round($amount / $totalAnnualSpendWithPool * 100, 1))%" } else { "" } }
         foreach ($tl in $spendNotAssessed.TenantLevel) {
@@ -873,7 +897,16 @@ function Build-ExecutiveSummary {
             & $addRow "Spend" "TENANT-LEVEL SUBSCRIPTIONS TOTAL" "" $spendNotAssessed.TenantLevelSpend (& $spendPct $spendNotAssessed.TenantLevelSpend)
         }
         if ($spendNotAssessed.UnassessedSpend -gt 0) {
-            & $addRow "Spend" "Unassessed app licences (Dynamics 365): $($spendNotAssessed.UnassessedAccounts) account(s)" $spendNotAssessed.UnassessedAccounts $spendNotAssessed.UnassessedSpend (& $spendPct $spendNotAssessed.UnassessedSpend)
+            $dynamicsSpendLabel = "Unassessed app licences (Dynamics 365): $($spendNotAssessed.UnassessedAccounts) account(s)"
+            if ($spendNotAssessed.UnassessedClaimed -gt 0) {
+                $dynamicsSpendLabel += ", of which $([char]0x20AC)$($spendNotAssessed.UnassessedClaimed.ToString('N2'))/yr on $($spendNotAssessed.UnassessedClaimedAccounts) disabled, dormant or never-signed-in account(s) is booked for removal"
+            }
+            & $addRow "Spend" $dynamicsSpendLabel $spendNotAssessed.UnassessedAccounts $spendNotAssessed.UnassessedSpend (& $spendPct $spendNotAssessed.UnassessedSpend)
+            # The booked part again, in a row of its own: the label above says it for a person, this row is what a machine reads (the heatmap's spend
+            # tooltip), so no reader has to take a number out of a label's tail. Present only when a sign-in route booked part of the Dynamics spend.
+            if ($spendNotAssessed.UnassessedClaimed -gt 0) {
+                & $addRow "Spend" "Dynamics 365 app licences booked for removal: $($spendNotAssessed.UnassessedClaimedAccounts) account(s)" $spendNotAssessed.UnassessedClaimedAccounts $spendNotAssessed.UnassessedClaimed (& $spendPct $spendNotAssessed.UnassessedClaimed)
+            }
         }
     }
 
@@ -2211,9 +2244,26 @@ function Export-OptimizationSummaryText {
             [void]$sb.AppendLine("      Tenant-level subscriptions total : $E$($spendTxt.TenantLevelSpend.ToString('N2'))/yr  ($tlPctTxt%)")
         }
         if ($spendTxt.UnassessedSpend -gt 0) {
-            [void]$sb.AppendLine("    Dynamics 365 user licences: $($spendTxt.UnassessedAccounts) account(s) -- $E$($spendTxt.UnassessedSpend.ToString('N2'))/yr counted in spend; no assessment books them (no Dynamics usage is collected)")
+            # The head of the line is the one M365-AssessmentDoc.ps1 parses (anchored on "Dynamics 365 user licences: N account(s) -- EUR X/yr"),
+            # so it is byte-identical in every variant; only the tail says whether a sign-in route booked part of the counted spend. The booked
+            # part has a line of its own just below, which the parser reads: a parser that read a tail would make every wording change a parser change.
+            $dynamicsTxtTail = if ($spendTxt.UnassessedClaimed -le 0) {
+                "no assessment books them (no Dynamics usage is collected)"
+            } elseif ($spendTxt.UnassessedClaimed -ge $spendTxt.UnassessedSpend) {
+                "$E$($spendTxt.UnassessedClaimed.ToString('N2'))/yr of it on $($spendTxt.UnassessedClaimedAccounts) disabled, dormant or never-signed-in account(s) is booked for removal (no Dynamics usage is collected)"
+            } else {
+                "$E$($spendTxt.UnassessedClaimed.ToString('N2'))/yr of it on $($spendTxt.UnassessedClaimedAccounts) disabled, dormant or never-signed-in account(s) is booked for removal, the rest is not assessed (no Dynamics usage is collected)"
+            }
+            [void]$sb.AppendLine("    Dynamics 365 user licences: $($spendTxt.UnassessedAccounts) account(s) -- $E$($spendTxt.UnassessedSpend.ToString('N2'))/yr counted in spend; $dynamicsTxtTail")
+            if ($spendTxt.UnassessedClaimed -gt 0) {
+                [void]$sb.AppendLine("    Dynamics 365 user licences booked for removal: $($spendTxt.UnassessedClaimedAccounts) account(s) -- $E$($spendTxt.UnassessedClaimed.ToString('N2'))/yr (disabled, dormant or never signed in)")
+            }
         }
-        [void]$sb.AppendLine("    Note: these amounts are inside Total Annual M365 Spend and in no saving.")
+        if ($spendTxt.UnassessedClaimed -gt 0) {
+            [void]$sb.AppendLine("    Note: these amounts are inside Total Annual M365 Spend and in no saving, apart from the Dynamics 365 amount booked for removal above.")
+        } else {
+            [void]$sb.AppendLine("    Note: these amounts are inside Total Annual M365 Spend and in no saving.")
+        }
     }
     # Kept OUT of the pool block above: M365-AssessmentDoc.ps1 parses that block for its pool
     # table, and its line items are the ': ... EUR' lines -- this one carries no amount. The

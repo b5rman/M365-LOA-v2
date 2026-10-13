@@ -25,30 +25,36 @@ BeforeAll {
     function script:New-SwRec {
         # -HasHatch $null (the default) OMITS the field, which is the shape of a run written by a
         # worker predating it; $true/$false writes it, which is what the worker emits today.
+        # -ClaimsUnassessed $null (the default) OMITS the field, which is the shape of a run written by a worker from before the claim; a string
+        # writes it ('' is what the worker writes for a rec that claims nothing, '1092.00' for one that claims a Dynamics 365 licence).
         param([string]$Tag, [int]$Tier = 2, [decimal]$Savings = 0, [string]$Confidence = 'Medium',
               [int]$Priority = 100, [string]$FlaggedSkus = '', [string]$Hatch = '', [object]$HasHatch = $null,
-              [decimal]$ComplianceCost = 0, [string]$Category = 'Cat', [string]$TextHash = 'aaaaaaaaaaaa')
+              [decimal]$ComplianceCost = 0, [string]$Category = 'Cat', [string]$TextHash = 'aaaaaaaaaaaa', [object]$ClaimsUnassessed = $null)
         $o = [ordered]@{
             tag = $Tag; tier = $Tier; savings = $Savings; confidence = $Confidence; priority = $Priority
             flaggedSkus = $FlaggedSkus; hatch = $Hatch
         }
         if ($null -ne $HasHatch) { $o['hasHatch'] = [bool]$HasHatch }
+        if ($null -ne $ClaimsUnassessed) { $o['claimsUnassessed'] = [string]$ClaimsUnassessed }
         $o['complianceCost'] = $ComplianceCost; $o['category'] = $Category; $o['textHash'] = $TextHash
         return [PSCustomObject]$o
     }
     function script:New-SwSeat {
+        # -UnassessedClaimed $null (the default) OMITS the seat's unassessedClaimed field, the shape of a run written before the claim existed.
         param([string]$Family = 'Enterprise', [bool]$Pstn = $true, [string]$Shape = 'gMbx',
               [string]$Stack = 'SPE_E3', [decimal]$Annual = 462, [decimal]$RowSav = 0,
-              [decimal]$RowComp = 0, [string]$Primary = '', [string]$Tier = '', [object[]]$Recs = @())
+              [decimal]$RowComp = 0, [string]$Primary = '', [string]$Tier = '', [object[]]$Recs = @(), [object]$UnassessedClaimed = $null)
         $recs = @($Recs)
         $tags = @($recs | ForEach-Object { $_.tag })
         $bd = @($recs | Where-Object { $_.savings -gt 0 } | ForEach-Object { '{0}={1:0.00}' -f $_.tag, $_.savings })
-        return [PSCustomObject]@{
+        $seat = [ordered]@{
             seat = "$Family/pstn=$Pstn/$Shape/$Stack"; family = $Family; pstn = $Pstn; shape = $Shape; stack = $Stack
             annual = $Annual; rowSav = $RowSav; rowComp = $RowComp
             breakdown = ($bd -join ';'); allTags = ($tags -join ';'); primary = $Primary; tier = $Tier
             recs = $recs
         }
+        if ($null -ne $UnassessedClaimed) { $seat['unassessedClaimed'] = [decimal]$UnassessedClaimed }
+        return [PSCustomObject]$seat
     }
     function script:New-SwRun {
         param([string]$Label = 'run', [object[]]$Seats = @(), [hashtable]$Files = @{},
@@ -221,6 +227,31 @@ Describe 'Compare-SeatSweepRuns -- recs added, removed, changed' {
         $ch.baseline.savings | Should -Be 462
         $ch.candidate.savings | Should -Be 300
     }
+    It 'a claim that appears is a change of the rec: claimsUnassessed is named beside the figure and the stamp (2026-10-12, the second owner decision)' {
+        $before = New-SwRec -Tag 'NEVER_SIGNED_IN' -Tier 1 -Savings 476.04 -Priority 30 -FlaggedSkus 'SPE_E3' -ClaimsUnassessed ''
+        $after = New-SwRec -Tag 'NEVER_SIGNED_IN' -Tier 1 -Savings 1568.04 -Priority 30 -FlaggedSkus 'DYN365_ENTERPRISE_SALES,SPE_E3' -ClaimsUnassessed '1092.00'
+        $touched = $script:swFiles.Clone(); $touched['scenarios/030-NeverSignedIn.ps1'] = 'h030-new'
+        $a = New-SwRun -Label 'base' -Seats @((New-SwSeat -Annual 476.04 -RowSav 476.04 -UnassessedClaimed 0 -Recs @($before))) -Files $script:swFiles -Scenarios $script:swScenarios
+        $b = New-SwRun -Label 'cand' -Seats @((New-SwSeat -Annual 476.04 -RowSav 1568.04 -UnassessedClaimed 1092.00 -Recs @($after))) -Files $touched -Scenarios $script:swScenarios
+        $d = Compare-Sw -Baseline $a -Candidate $b
+        @($d.recs.changed).Count | Should -Be 1
+        @($d.recs.changed[0].fields) | Should -Contain 'claimsUnassessed'
+        @($d.recs.changed[0].fields) | Should -Contain 'savings'
+        @($d.recs.changed[0].fields) | Should -Contain 'flaggedSkus'
+        $d.recs.changed[0].candidate.claimsUnassessed | Should -Be '1092.00'
+        $d.recs.changed[0].baseline.claimsUnassessed | Should -Be ''
+        # The marker alone (same figure, same stamp) is a change too: the field is compared on its own.
+        $marker = New-SwRec -Tag 'NEVER_SIGNED_IN' -Tier 1 -Savings 476.04 -Priority 30 -FlaggedSkus 'SPE_E3' -ClaimsUnassessed '1092.00'
+        $d2 = Compare-Sw -Baseline $a -Candidate (New-SwRun -Label 'cand2' -Seats @((New-SwSeat -Annual 476.04 -RowSav 476.04 -Recs @($marker))) -Files $touched -Scenarios $script:swScenarios)
+        @($d2.recs.changed[0].fields) | Should -Be @('claimsUnassessed')
+        # CONTROL: a run from before the claim (no field) against one whose rec claims nothing ('') is no change at all.
+        $legacy = New-SwRec -Tag 'NEVER_SIGNED_IN' -Tier 1 -Savings 476.04 -Priority 30 -FlaggedSkus 'SPE_E3'
+        $current = New-SwRec -Tag 'NEVER_SIGNED_IN' -Tier 1 -Savings 476.04 -Priority 30 -FlaggedSkus 'SPE_E3' -ClaimsUnassessed ''
+        $dSame = Compare-Sw -Baseline (New-SwRun -Label 'old' -Seats @((New-SwSeat -Annual 476.04 -RowSav 476.04 -Recs @($legacy))) -Files $script:swFiles -Scenarios $script:swScenarios) `
+            -Candidate (New-SwRun -Label 'new' -Seats @((New-SwSeat -Annual 476.04 -RowSav 476.04 -UnassessedClaimed 0 -Recs @($current))) -Files $script:swFiles -Scenarios $script:swScenarios)
+        @($dSame.recs.changed).Count | Should -Be 0 -Because 'an absent field and an empty one read the same'
+        $dSame.seatsDiffering | Should -Be 0
+    }
     It 'aggregates by tag with the union of changed fields' {
         $byTag = @($script:d2.recs.byTag)
         $g = @($byTag | Where-Object { $_.tag -eq 'GUEST_REVIEW' })[0]
@@ -310,6 +341,63 @@ Describe 'Compare-SeatSweepRuns -- money invariants' {
         @($d.invariants.breakdownAboveAnnualCost.newOnCandidate).Count | Should -Be 1
         $d.invariants.verdict | Should -Be 'PASS' -Because 'an over-summed breakdown is a review item, not a hard failure -- the row cap already resolves it'
         @($d.invariants.reviewItems).Count | Should -BeGreaterThan 0
+    }
+    It 'admits a row at AnnualCost + the Dynamics 365 cost a Tier-1 sign-in route claimed into it, FAILS one cent above that ceiling, and FAILS the same row when nothing was claimed (2026-10-12, the second owner decision)' {
+        $claim = New-SwRec -Tag 'NEVER_SIGNED_IN' -Tier 1 -Savings 1568.04 -Priority 30 -FlaggedSkus 'DYN365_ENTERPRISE_SALES,SPE_E3' -ClaimsUnassessed '1092.00'
+        $atCeiling = New-SwSeat -Annual 476.04 -RowSav 1568.04 -UnassessedClaimed 1092.00 -Recs @($claim)
+        $run = New-SwRun -Label 'run' -Seats @($atCeiling) -Files $script:swFiles -Scenarios $script:swScenarios
+        $d = Compare-Sw -Baseline $run -Candidate $run
+        @($d.invariants.rowsAboveAnnualCost.candidate).Count | Should -Be 0 -Because 'a row at AnnualCost 476.04 + claimed 1,092.00 = 1,568.04 is inside the ceiling'
+        $d.invariants.verdict | Should -Be 'PASS'
+        # one cent above the ceiling
+        $above = New-SwSeat -Annual 476.04 -RowSav 1568.05 -UnassessedClaimed 1092.00 -Recs @($claim)
+        $dAbove = Compare-Sw -Baseline $run -Candidate (New-SwRun -Label 'cand' -Seats @($above) -Files $script:swFiles -Scenarios $script:swScenarios)
+        @($dAbove.invariants.rowsAboveAnnualCost.candidate).Count | Should -Be 1 -Because 'one cent more than AnnualCost + claimed'
+        $dAbove.invariants.rowsAboveAnnualCost.candidate[0].claimed | Should -Be 1092.00
+        $dAbove.invariants.verdict | Should -Be 'FAIL'
+        # CONTROL: the same 1,568.04 row with no claim on record is above the AnnualCost, which is the old rule -- and it is what fails when a card books the
+        # Dynamics licence WITHOUT the marker that lifts the cap (the worker would then record unassessedClaimed 0).
+        $unclaimed = New-SwSeat -Annual 476.04 -RowSav 1568.04 -UnassessedClaimed 0 -Recs @($claim)
+        $dControl = Compare-Sw -Baseline $run -Candidate (New-SwRun -Label 'cand' -Seats @($unclaimed) -Files $script:swFiles -Scenarios $script:swScenarios)
+        @($dControl.invariants.rowsAboveAnnualCost.candidate).Count | Should -Be 1
+        $dControl.invariants.verdict | Should -Be 'FAIL'
+        ($dControl.invariants.failures -join ' ') | Should -Match 'AnnualCost'
+    }
+    It 'reads a run from before the claim as claiming nothing: a seat without the unassessedClaimed field has the AnnualCost as its ceiling' {
+        $old = New-SwSeat -Annual 476.04 -RowSav 1568.04 -Recs @((New-SwRec -Tag 'NEVER_SIGNED_IN' -Tier 1 -Savings 1568.04 -Priority 30))
+        $old.PSObject.Properties['unassessedClaimed'] | Should -BeNullOrEmpty -Because 'non-vacuity: the fixture has no such field'
+        $run = New-SwRun -Label 'old' -Seats @($old) -Files $script:swFiles -Scenarios $script:swScenarios
+        $d = Compare-Sw -Baseline $run -Candidate $run
+        @($d.invariants.rowsAboveAnnualCost.baseline).Count | Should -Be 1 -Because 'the older baseline JSON reads 0 claimed, property-guarded (no throw under strict mode)'
+        @($d.invariants.rowsAboveAnnualCost.candidate).Count | Should -Be 1
+        # and a row inside the AnnualCost passes with or without the field
+        $fine = New-SwSeat -Annual 476.04 -RowSav 476.04 -Recs @((New-SwRec -Tag 'NEVER_SIGNED_IN' -Tier 1 -Savings 476.04 -Priority 30))
+        $dFine = Compare-Sw -Baseline (New-SwRun -Label 'a' -Seats @($fine) -Files $script:swFiles -Scenarios $script:swScenarios) -Candidate (New-SwRun -Label 'b' -Seats @($fine) -Files $script:swFiles -Scenarios $script:swScenarios)
+        $dFine.invariants.verdict | Should -Be 'PASS'
+    }
+    It 'the Savings Breakdown ceiling is the same one: slices that sum to AnnualCost + the claimed cost are not over-summing, one cent more is' {
+        $claim = New-SwRec -Tag 'NEVER_SIGNED_IN' -Tier 1 -Savings 1568.04 -Priority 30 -FlaggedSkus 'DYN365_ENTERPRISE_SALES,SPE_E3' -ClaimsUnassessed '1092.00'
+        $cent = New-SwRec -Tag 'TEAMS_UNBUNDLING' -Savings 0.01 -Priority 90
+        $touched = $script:swFiles.Clone(); $touched['scenarios/090-TeamsUnbundling.ps1'] = 'h090-new'
+        $even = New-SwSeat -Annual 476.04 -RowSav 1568.04 -UnassessedClaimed 1092.00 -Recs @($claim)
+        $over = New-SwSeat -Annual 476.04 -RowSav 1568.04 -UnassessedClaimed 1092.00 -Recs @($claim, $cent)
+        $a = New-SwRun -Label 'a' -Seats @($even) -Files $script:swFiles -Scenarios $script:swScenarios
+        $b = New-SwRun -Label 'b' -Seats @($over) -Files $touched -Scenarios $script:swScenarios
+        $d = Compare-Sw -Baseline $a -Candidate $b
+        @($d.invariants.breakdownAboveAnnualCost.baseline).Count | Should -Be 0 -Because 'slices summing to exactly 1,568.04 are at the ceiling'
+        @($d.invariants.breakdownAboveAnnualCost.candidate).Count | Should -Be 1 -Because 'one cent more is over it'
+        $d.invariants.breakdownAboveAnnualCost.candidate[0].claimed | Should -Be 1092.00
+        # CONTROL: without the claim the 1,568.04 alone already over-sums the AnnualCost
+        $bare = New-SwSeat -Annual 476.04 -RowSav 476.04 -UnassessedClaimed 0 -Recs @($claim)
+        $dBare = Compare-Sw -Baseline $a -Candidate (New-SwRun -Label 'c' -Seats @($bare) -Files $script:swFiles -Scenarios $script:swScenarios)
+        @($dBare.invariants.breakdownAboveAnnualCost.candidate).Count | Should -Be 1
+    }
+    It 'prints the claimed amount beside a row that is still above the ceiling, so the reader sees the ceiling the row failed' {
+        $claim = New-SwRec -Tag 'NEVER_SIGNED_IN' -Tier 1 -Savings 1568.05 -Priority 30 -ClaimsUnassessed '1092.00'
+        $above = New-SwSeat -Annual 476.04 -RowSav 1568.05 -UnassessedClaimed 1092.00 -Recs @($claim)
+        $run = New-SwRun -Label 'run' -Seats @($above) -Files $script:swFiles -Scenarios $script:swScenarios
+        $md = Format-SeatSweepMarkdown -Diff (Compare-Sw -Baseline $run -Candidate $run)
+        $md | Should -Match 'row 1568\.05 on AnnualCost 476\.04 \+ claimed 1092\.00'
     }
     It 'FAILS when the candidate run recorded scenario errors' {
         $a = New-SwRun -Label 'base' -Seats @((New-SwSeat)) -Files $script:swFiles -Scenarios $script:swScenarios
@@ -1659,11 +1747,15 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker keeps a tenant-level price and a Dy
     }
 }
 
-Describe 'Invoke-SeatSweep.ps1 -- on the current tree a Dynamics 365 licence or a tenant-level part number beside a suite moves no cost and no booked figure (the class rule of 2026-10-12)' {
+Describe 'Invoke-SeatSweep.ps1 -- on the current tree a Dynamics 365 licence or a tenant-level part number beside a suite moves no cost and no booked figure, except through the routes that claim the licence (the class rule of 2026-10-12)' {
     # The worker applies the cost split AND the scenarios exactly as the audit does, so a seat that holds such a licence must read, in every
     # figure the sweep records, like the same seat without it. The first sweep of the cost split found two scenarios that summed the price of
     # the licences a seat holds on their own (160's reclaim, 050's retained add-on cost): 12 seats booked more and 8 booked less than on
     # master. Swept same-tree-twice here, so the only thing that differs between two stacks is the licence.
+    # THE EXCEPTION (the second owner decision of 2026-10-12): a whole-account removal that rests on sign-in evidence alone -- on these shapes 010's
+    # disabled account, 030's never-signed-in account and 040's dormant account -- CLAIMS a Dynamics 365 app licence. On those shapes, beside such a
+    # licence, the row and the claiming rec book exactly the licence's yearly price more, the claim stamp names the licence beside the stack, and
+    # NOTHING ELSE moves; a tenant-level part number or the Customer Insights plan (tenant-level) is never claimed and moves nothing anywhere.
     BeforeAll {
         $script:twSweep = Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1'
         $script:twShapes = @('nonGuestNoAct', 'exForwardNoRow', 'roomPlain', 'roomHold', 'gMbx', 'nonGuestDormant', 'nonGuestNever', 'disabledPlain',
@@ -1681,12 +1773,24 @@ Describe 'Invoke-SeatSweep.ps1 -- on the current tree a Dynamics 365 licence or 
             -Shapes $script:twShapes -Stacks $stacks -OutputDirectory $script:twOut -BaselineLabel 'left' -CandidateLabel 'right' 6>&1
         $script:twRun = Get-Content (Join-Path $script:twOut 'run-candidate.json') -Raw | ConvertFrom-Json
         function script:Get-TwSeat { param([string]$Shape, [string]$Stack) @($script:twRun.seats | Where-Object { $_.seat -eq "Enterprise/pstn=False/$Shape/$Stack" })[0] }
+        # The shapes whose card CLAIMS a Dynamics 365 app licence, and the tag of that card.
+        $script:twClaims = @{ nonGuestDormant = 'DORMANT'; nonGuestNever = 'NEVER_SIGNED_IN'; disabledPlain = 'DISABLED_ACCOUNT' }
         # Every money field of a seat, as strings: the row (cost, savings, compliance) and each rec's tag, tier, savings, confidence, priority,
-        # claim stamp, hatch and compliance cost. Text is not money, and the clause is text.
+        # claim stamp, hatch and compliance cost. Text is not money, and the clause is text. Money goes through [decimal] so a figure the JSON
+        # holds as a double and one added to it read the same. -Claim adds a claim to the seat as the claiming card would: the row and that
+        # card's figure gain Amount and its stamp gains Sku.
         function script:Get-TwMoney {
-            param($Seat)
-            $recs = @($Seat.recs | ForEach-Object { '{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}' -f $_.tag, $_.tier, $_.savings, $_.confidence, $_.priority, ((@($_.flaggedSkus) | Sort-Object) -join ','), $_.hatch, $_.complianceCost })
-            return @("annual=$($Seat.annual)", "rowSav=$($Seat.rowSav)") + $recs
+            param($Seat, $Claim = $null)
+            $m = { param($v) ([decimal]$v).ToString('0.00', [System.Globalization.CultureInfo]::InvariantCulture) }
+            $rowSav = [decimal]$Seat.rowSav
+            if ($null -ne $Claim) { $rowSav += [decimal]$Claim.Amount }
+            $recs = @($Seat.recs | ForEach-Object {
+                $savings = [decimal]$_.savings
+                $stamp = @($_.flaggedSkus -split ',' | Where-Object { $_ })
+                if ($null -ne $Claim -and $_.tag -ceq $Claim.Tag) { $savings += [decimal]$Claim.Amount; $stamp += $Claim.Sku }
+                '{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}' -f $_.tag, $_.tier, (& $m $savings), $_.confidence, $_.priority, (($stamp | Sort-Object) -join ','), $_.hatch, (& $m $_.complianceCost)
+            })
+            return @("annual=$(& $m $Seat.annual)", "rowSav=$(& $m $rowSav)") + $recs
         }
     }
     It 'sweeps every pair on every shape (non-vacuity)' {
@@ -1698,29 +1802,51 @@ Describe 'Invoke-SeatSweep.ps1 -- on the current tree a Dynamics 365 licence or 
             }
         }
     }
-    It 'each stack beside its licence costs the same, books the same row and carries the same money on every rec as the stack without it' {
+    It 'each stack beside its licence costs the same, books the same row and carries the same money on every rec as the stack without it -- except the claiming card, which books exactly the licence''s yearly price more' {
         $checked = 0
+        $claimed = 0
         foreach ($pair in $script:twPairs) {
             foreach ($shape in $script:twShapes) {
-                $with = Get-TwMoney (Get-TwSeat $shape $pair.With)
-                $without = Get-TwMoney (Get-TwSeat $shape $pair.Without)
-                ($with -join ' ;; ') | Should -BeExactly ($without -join ' ;; ') -Because "${shape}: $($pair.With) against $($pair.Without)"
+                $withSeat = Get-TwSeat $shape $pair.With
+                $withoutSeat = Get-TwSeat $shape $pair.Without
+                $dynamics = [decimal]$withSeat.unassessedClaimed
+                $claim = $null
+                if ($script:twClaims.ContainsKey($shape) -and $pair.With -like '*DYN365_ENTERPRISE_SALES*') {
+                    $dynamics | Should -Be 1092.00 -Because "non-vacuity: ${shape} : $($pair.With) records the claim"
+                    $claim = @{ Tag = $script:twClaims[$shape]; Amount = 1092.00; Sku = 'DYN365_ENTERPRISE_SALES' }
+                    $claimed++
+                } else {
+                    $dynamics | Should -Be 0 -Because "${shape}: $($pair.With) claims nothing here"
+                }
+                $with = Get-TwMoney $withSeat
+                $without = Get-TwMoney $withoutSeat -Claim $claim
+                ($with -join ' ;; ') | Should -BeExactly ($without -join ' ;; ') -Because "${shape}: $($pair.With) against $($pair.Without)$(if ($claim) { ' plus the claim' })"
                 $checked++
             }
         }
         $checked | Should -Be 50
+        $claimed | Should -Be 9 -Because 'three claiming shapes x the three pairs that hold a Dynamics app licence'
     }
     It 'the pairs book real money, so the equality is not between two zeros (050''s right-size, 135''s reclaim, 010''s removal)' {
         [decimal](Get-TwSeat 'nonGuestNoAct' 'SPE_E3').rowSav | Should -Be 371.64
         [decimal](Get-TwSeat 'nonGuestNoAct' 'SPE_E3+DYN365_ENTERPRISE_SALES').rowSav | Should -Be 371.64 -Because '050 subtracted the 91.00 from a cost it was never in and booked 0 here (then 135 booked the whole licence)'
-        [decimal](Get-TwSeat 'disabledPlain' 'SPE_E3+DYN365_ENTERPRISE_SALES').rowSav | Should -Be 476.04
+        [decimal](Get-TwSeat 'disabledPlain' 'SPE_E3').rowSav | Should -Be 476.04
+        [decimal](Get-TwSeat 'disabledPlain' 'SPE_E3+DYN365_ENTERPRISE_SALES').rowSav | Should -Be 1568.04 -Because '010 books the suite AND claims the licence of a disabled account: 476.04 + 91.00 x 12'
+        [decimal](Get-TwSeat 'disabledPlain' 'SPE_E3+SHAREPOINTSTORAGE').rowSav | Should -Be 476.04 -Because 'a tenant-level part number is never claimed'
+        [decimal](Get-TwSeat 'disabledPlain' 'SPE_E3+DYN365_CUSTOMER_INSIGHTS_BASE').rowSav | Should -Be 476.04 -Because 'the Customer Insights plan belongs to the tenant: counted in the spend, never claimed'
         @((Get-TwSeat 'exForwardNoRow' 'SPE_E3+DYN365_ENTERPRISE_SALES').recs | Where-Object { $_.tag -eq 'FORWARDING_MAILBOX' -and [decimal]$_.savings -gt 0 }).Count | Should -BeGreaterThan 0
     }
-    It 'a Dynamics 365 licence ALONE costs nothing and books nothing on any shape' {
+    It 'a Dynamics 365 licence ALONE costs nothing; it books nothing on a shape whose cards rest on activity, and books its own price where the account is dead on every channel' {
         foreach ($shape in $script:twShapes) {
             $seat = Get-TwSeat $shape 'DYN365_ENTERPRISE_SALES'
             [decimal]$seat.annual | Should -Be 0 -Because $shape
-            [decimal]$seat.rowSav | Should -Be 0 -Because "$shape : the audit does not assess it, so no card books it"
+            if ($script:twClaims.ContainsKey($shape)) {
+                [decimal]$seat.rowSav | Should -Be 1092.00 -Because "$shape : the account shows no sign-in, so its card claims the licence it holds"
+                [decimal]$seat.unassessedClaimed | Should -Be 1092.00
+            } else {
+                [decimal]$seat.rowSav | Should -Be 0 -Because "$shape : the audit does not assess it, so no card that rests on activity books it"
+                [decimal]$seat.unassessedClaimed | Should -Be 0
+            }
         }
     }
     It 'CONTROL: an ordinary add-on beside the suite DOES change the cost on the same shapes, so the comparison can fail' {
@@ -2909,5 +3035,109 @@ Describe 'Invoke-SeatSweep.ps1 -- a baseline copy that differs only in line endi
         $script:lfDiff.invariants.scenarioErrors.baseline | Should -Be 0
         $script:lfDiff.invariants.scenarioErrors.candidate | Should -Be 0
         $script:lfDiff.invariants.verdict | Should -Be 'PASS'
+    }
+}
+
+Describe 'Invoke-SeatSweep.ps1 -- the worker records the Dynamics 365 cost a Tier-1 sign-in route claimed, and the comparator admits exactly that much above the AnnualCost (2026-10-12, the second owner decision)' {
+    BeforeAll {
+        # Same tree on both sides: the point is what the WORKER writes for the claiming seats and what the COMPARATOR then does with it.
+        # Five claiming shapes (010's standard and hold cards, 030's flat removal, 040's base card and DORMANT_ADMIN) over three stacks: the suite beside
+        # the Dynamics licence, the Dynamics licence alone, and -- as the control -- the suite beside a tenant-level part number, which is never claimed.
+        $script:clmShapes = @('disabledPlain', 'disabledHold', 'nonGuestNever', 'nonGuestDormant', 'nonGuestDormantAdmin')
+        $script:clmStacks = @('SPE_E3+DYN365_ENTERPRISE_SALES', 'DYN365_ENTERPRISE_SALES', 'SPE_E3+SHAREPOINTSTORAGE')
+        $script:clmOut = Join-Path $TestDrive 'claimed-dynamics'
+        $script:clm = & (Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1') -BaselinePath $script:repoRoot -CandidatePath $script:repoRoot `
+            -Families 'Enterprise' -PstnData $false -Shapes $script:clmShapes -Stacks $script:clmStacks -OutputDirectory $script:clmOut `
+            -BaselineLabel 'left' -CandidateLabel 'right' -PassThru
+        $script:clmRun = Get-Content (Join-Path $script:clmOut 'run-candidate.json') -Raw | ConvertFrom-Json
+        function script:Get-ClmSeat { param([string]$Shape, [string]$Stack) @($script:clmRun.seats | Where-Object { $_.seat -eq "Enterprise/pstn=False/$Shape/$Stack" })[0] }
+        $script:clmTags = @{ disabledPlain = 'DISABLED_ACCOUNT'; disabledHold = 'INACTIVE_HOLD'; nonGuestNever = 'NEVER_SIGNED_IN'; nonGuestDormant = 'DORMANT'; nonGuestDormantAdmin = 'DORMANT_ADMIN' }
+    }
+    It 'swept the filtered grid on both sides' {
+        $script:clm.meta.candidate.seats | Should -Be 15
+        $script:clm.seatsCompared | Should -Be 15
+    }
+    It 'a suite beside the Dynamics licence: the claiming card books AnnualCost + 1,092.00, the seat records the claim, the row books it, and the rec names it' {
+        foreach ($shape in $script:clmShapes) {
+            $seat = Get-ClmSeat $shape 'SPE_E3+DYN365_ENTERPRISE_SALES'
+            [decimal]$seat.annual | Should -Be 476.04 -Because "$shape : the assessable cost"
+            [decimal]$seat.unassessedClaimed | Should -Be 1092.00 -Because "$shape : the seat records the claim, mirrored from the recs"
+            [decimal]$seat.rowSav | Should -Be 1568.04 -Because "$shape : the row books the cost plus the claimed licence"
+            $card = @($seat.recs | Where-Object { $_.tag -eq $script:clmTags[$shape] })
+            $card.Count | Should -Be 1 -Because "$shape : non-vacuity, the seat reached its claiming card"
+            [decimal]$card[0].savings | Should -Be 1568.04
+            $card[0].claimsUnassessed | Should -BeExactly '1092.00' -Because 'the rec diff shows the marker'
+            $card[0].flaggedSkus | Should -BeExactly 'DYN365_ENTERPRISE_SALES,SPE_E3' -Because 'the stamp names the licence beside the whole paid stack'
+        }
+    }
+    It 'a Dynamics-only account: AnnualCost 0, and the claiming card books the licence alone' {
+        foreach ($shape in $script:clmShapes) {
+            $seat = Get-ClmSeat $shape 'DYN365_ENTERPRISE_SALES'
+            [decimal]$seat.annual | Should -Be 0
+            [decimal]$seat.unassessedClaimed | Should -Be 1092.00
+            [decimal]$seat.rowSav | Should -Be 1092.00 -Because "$shape : the cap moved from 0 to the claimed amount"
+            $card = @($seat.recs | Where-Object { $_.tag -eq $script:clmTags[$shape] })
+            $card.Count | Should -Be 1
+            $card[0].claimsUnassessed | Should -BeExactly '1092.00'
+        }
+    }
+    It 'CONTROL: a tenant-level part number is never claimed -- the seat books the suite alone and records no claim' {
+        foreach ($shape in $script:clmShapes) {
+            $seat = Get-ClmSeat $shape 'SPE_E3+SHAREPOINTSTORAGE'
+            [decimal]$seat.unassessedClaimed | Should -Be 0
+            [decimal]$seat.rowSav | Should -Be 476.04 -Because "$shape : the suite alone"
+            foreach ($rec in @($seat.recs)) { $rec.claimsUnassessed | Should -BeExactly '' -Because "$shape : $($rec.tag) claims nothing" }
+        }
+    }
+    It 'the comparator passes the claiming rows against the ceiling the worker recorded, and FAILS the very same rows once the recorded claim is taken away' {
+        @($script:clm.invariants.rowsAboveAnnualCost.candidate).Count | Should -Be 0
+        @($script:clm.invariants.breakdownAboveAnnualCost.candidate).Count | Should -Be 0 -Because 'the slices of a claiming seat sum to its ceiling, not past it'
+        $script:clm.invariants.verdict | Should -Be 'PASS'
+        # Take the claim away from the recorded run and compare again: every claiming seat is now a row above its cost.
+        $stripped = Get-Content (Join-Path $script:clmOut 'run-candidate.json') -Raw | ConvertFrom-Json
+        foreach ($seat in @($stripped.seats)) { $seat.unassessedClaimed = 0 }
+        $left = Get-Content (Join-Path $script:clmOut 'run-baseline.json') -Raw | ConvertFrom-Json
+        $d = Compare-SeatSweepRuns -Baseline $left -Candidate $stripped -RemovalTags $script:swRemoval
+        @($d.invariants.rowsAboveAnnualCost.candidate).Count | Should -Be 10 -Because 'five claiming shapes x the two Dynamics stacks'
+        $d.invariants.verdict | Should -Be 'FAIL'
+    }
+    It 'the worker''s reading of the claim is the row builder''s, case for case (Get-SweepUnassessedClaimed is MIRRORED, so its rules are pinned here against tests/OutputWriter.Tests.ps1)' {
+        # The worker script cannot be dot-sourced (it is a script with a parameter block and a body), so the one function is lifted out by its AST and
+        # defined here. A seat that reaches the right-size hatch AND a claiming card does not exist on the grid (the claiming routes are full removals, which
+        # 050 stands down beside), so the hatch rule is reachable only through this table: without it the worker would raise the sweep's ceiling by a claim
+        # the row never booked, and the check meant to catch a row above its cost would let that row through.
+        $parseTokens = $null
+        $parseErrors = $null
+        $workerAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:toolsDir 'SeatSweep.Worker.ps1'), [ref]$parseTokens, [ref]$parseErrors)
+        @($parseErrors).Count | Should -Be 0 -Because 'the worker must parse for its function to be read'
+        $mirror = @($workerAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-SweepUnassessedClaimed' }, $true))
+        $mirror.Count | Should -Be 1 -Because 'non-vacuity: exactly one definition to lift'
+        . ([scriptblock]::Create($mirror[0].Extent.Text))
+        function New-MirrorRec {
+            param([int]$Tier = 1, [int]$Priority = 40, $Claim = $null, $Hatch = $null)
+            $meta = @{}
+            if ($null -ne $Claim) { $meta['ClaimsUnassessedCost'] = $Claim }
+            if ($null -ne $Hatch) { $meta['NoActRightsizeSave'] = $Hatch }
+            return [PSCustomObject]@{ Tier = $Tier; Priority = $Priority; Metadata = $meta }
+        }
+        # The same cases tests/OutputWriter.Tests.ps1 pins on Build-UserRow's column 108, with the value that column holds.
+        $cases = @(
+            @{ Name = 'no recs'; Recs = @(); Want = 0 }
+            @{ Name = 'a claim on a Tier-1 rec'; Recs = @((New-MirrorRec -Claim ([decimal]1092.00))); Want = 1092.00 }
+            @{ Name = 'a Tier-1 rec without the marker'; Recs = @((New-MirrorRec)); Want = 0 }
+            @{ Name = 'a Tier-2 rec that carries a marker lifts nothing'; Recs = @((New-MirrorRec -Tier 2 -Claim ([decimal]1092.00))); Want = 0 }
+            @{ Name = 'the MAX over the Tier-1 recs'; Recs = @((New-MirrorRec -Claim ([decimal]1092.00)), (New-MirrorRec -Priority 30 -Claim ([decimal]100.00))); Want = 1092.00 }
+            @{ Name = 'a partial claim keeps its own amount'; Recs = @((New-MirrorRec -Claim ([decimal]500.00))); Want = 500.00 }
+            @{ Name = 'a right-size figure decided the row (hatch above 0): no claim reaches it'; Recs = @((New-MirrorRec -Priority 50 -Hatch ([decimal]100.00)), (New-MirrorRec -Claim ([decimal]1092.00))); Want = 0 }
+            @{ Name = 'an exact-zero right-size (hatch 0) decided the row: no claim reaches it'; Recs = @((New-MirrorRec -Priority 50 -Hatch ([decimal]0)), (New-MirrorRec -Claim ([decimal]1092.00))); Want = 0 }
+            @{ Name = 'a hatch below 0 is "not set": the Tier-1 MAX decides and the claim counts'; Recs = @((New-MirrorRec -Priority 50 -Hatch ([decimal]-1)), (New-MirrorRec -Claim ([decimal]1092.00))); Want = 1092.00 }
+            @{ Name = 'a hatch on a Tier-2 rec is not the hatch (Tier-1 carriers only): the claim counts'; Recs = @((New-MirrorRec -Tier 2 -Priority 50 -Hatch ([decimal]100.00)), (New-MirrorRec -Claim ([decimal]1092.00))); Want = 1092.00 }
+            @{ Name = 'a marker that is not a number claims nothing'; Recs = @((New-MirrorRec -Claim 'not-a-number')); Want = 0 }
+            @{ Name = 'a negative marker claims nothing'; Recs = @((New-MirrorRec -Claim ([decimal]-5))); Want = 0 }
+        )
+        foreach ($case in $cases) {
+            [decimal](Get-SweepUnassessedClaimed -Recs $case.Recs) | Should -Be ([decimal]$case.Want) -Because $case.Name
+        }
+        $cases.Count | Should -Be 12 -Because 'the table is the evidence; a case dropped silently is a rule unpinned'
     }
 }

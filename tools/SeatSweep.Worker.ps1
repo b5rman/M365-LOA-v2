@@ -470,6 +470,34 @@ function New-SweepContext {
               Tenant = $tenantData; TenantData = $tenantTokens.ToArray() }
 }
 
+# The Dynamics 365 cost a Tier-1 sign-in route CLAIMED into the seat's figure (Metadata.ClaimsUnassessedCost, written by Helpers'
+# Add-UnassessedLicenceClaim), read the way OutputWriter's Build-UserRow reads it, because the comparator's ceiling for a row is the row
+# builder's: the MAX marker over the Tier-1 recs, and 0 when the seat's figure is the right-size hatch's (a claim is not in that figure).
+# MIRRORED, not imported, exactly as this worker mirrors the cost split: a worker that asked the row builder for the claimed amount would
+# check the row builder against itself. A tree from before the claim writes no marker, so it reads 0.
+function Get-SweepUnassessedClaimed {
+    param([object[]]$Recs)
+    $tier1 = @($Recs | Where-Object { $null -ne $_ -and $_.Tier -eq 1 })
+    if ($tier1.Count -eq 0) { return [decimal]0 }
+    $hatchCarriers = @($tier1 | Where-Object { $_.Metadata -and $_.Metadata.ContainsKey('NoActRightsizeSave') })
+    if ($hatchCarriers.Count -gt 0) {
+        # The winner is the lowest Priority, the first encountered on a tie (Get-WinningRecommendation).
+        $hatchWinner = $null
+        foreach ($carrier in $hatchCarriers) { if ($null -eq $hatchWinner -or $carrier.Priority -lt $hatchWinner.Priority) { $hatchWinner = $carrier } }
+        [decimal]$hatchValue = -1
+        try { $hatchValue = [decimal]$hatchWinner.Metadata['NoActRightsizeSave'] } catch { $hatchValue = -1 }
+        if ($hatchValue -ge 0) { return [decimal]0 }
+    }
+    [decimal]$claimed = 0
+    foreach ($tier1Rec in $tier1) {
+        if (-not ($tier1Rec.Metadata -and $tier1Rec.Metadata.ContainsKey('ClaimsUnassessedCost'))) { continue }
+        [decimal]$recClaim = 0
+        try { $recClaim = [math]::Round([decimal]$tier1Rec.Metadata['ClaimsUnassessedCost'], 2) } catch { $recClaim = 0 }
+        if ($recClaim -gt $claimed) { $claimed = $recClaim }
+    }
+    return $claimed
+}
+
 function Get-SweepTextHash {
     param([string]$Text)
     $sha = [System.Security.Cryptography.SHA256]::Create()
@@ -523,6 +551,7 @@ foreach ($family in $families) {
                 $recs = @(Invoke-Scenarios -Scenarios $allScenarios -Context $ctx -TenantContext $tenant)
                 $primary = Get-PrimaryCategory -Results $recs
                 $row = Build-UserRow -Context $ctx -Recommendations $recs -PrimaryCategory $primary
+                $claimedUnassessed = Get-SweepUnassessedClaimed -Recs $recs
                 $recList = [System.Collections.Generic.List[object]]::new()
                 foreach ($r in $recs) {
                     $flagged = ''
@@ -532,9 +561,15 @@ foreach ($family in $families) {
                     $hasHatch = [bool]($r.Metadata -and $r.Metadata.ContainsKey('NoActRightsizeSave'))
                     $hatch = ''
                     if ($hasHatch) { $hatch = [string]$r.Metadata.NoActRightsizeSave }
+                    # The claim marker, so a rec diff shows it: the Dynamics cost the card added to its own figure, '' when it claims none.
+                    $claimsUnassessed = ''
+                    if ($r.Metadata -and $r.Metadata.ContainsKey('ClaimsUnassessedCost')) {
+                        $claimsUnassessed = ([decimal]$r.Metadata['ClaimsUnassessedCost']).ToString('0.00', [System.Globalization.CultureInfo]::InvariantCulture)
+                    }
                     $recList.Add([ordered]@{
                         tag = [string]$r.Tag; tier = [int]$r.Tier; savings = [decimal]$r.Savings; confidence = [string]$r.Confidence
                         priority = [int]$r.Priority; flaggedSkus = $flagged; hatch = $hatch; hasHatch = $hasHatch
+                        claimsUnassessed = $claimsUnassessed
                         complianceCost = [decimal]$r.ComplianceCost
                         category = [string]$r.Category; textHash = (Get-SweepTextHash -Text ([string]$r.Text))
                     })
@@ -544,6 +579,7 @@ foreach ($family in $families) {
                     family = $family; pstn = $withPstn; shape = $shape; stack = ($skus -join '+')
                     disabledPlans = $seatDisabled
                     annual = [decimal]$ctx.AnnualCost
+                    unassessedClaimed = $claimedUnassessed
                     rowSav = [decimal]$row.'Estimated Annual Savings (EUR)'
                     rowComp = [decimal]$row.'Estimated Compliance Cost (EUR)'
                     breakdown = [string]$row.'Savings Breakdown'

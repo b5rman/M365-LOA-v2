@@ -131,7 +131,7 @@
             $tier = 2
             $otherSkuNote = " This assessment covers only the standalone Exchange license -- the account's other paid licenses ($($otherPaidSkus -join ', ')) are not included in this figure."
         }
-        $otherSkuNote += Get-UnassessedLicenceClause -Ctx $ctx
+        $otherSkuNote += Get-UnassessedLicenceClause -Ctx $ctx -PriorResults $priorResults
 
         # Bonus 1: price guard (106/026 idiom) -- never assert a Tier-1 rec with an invented
         # savings figure for a SKU that has no price on file.
