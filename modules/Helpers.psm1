@@ -2847,6 +2847,74 @@ function Test-SkuIsTenantLevel {
     return $false
 }
 
+function Get-SkuRetiredDate {
+    <#
+    .SYNOPSIS
+        The date Microsoft stopped selling this licence, from the catalogue's retiredSkus map, or $null when the
+        catalogue does not name the part number as retired.
+    .DESCRIPTION
+        A RETIRED licence is one Microsoft no longer sells to new customers and an existing tenant can still hold:
+        Teams Rooms Standard and Premium (MEETING_ROOM, MTR_PREM; no longer sold since 2022-09-06) and the standalone
+        Dynamics 365 for Marketing user licence (D365_MARKETING_USER; only the combined Customer Insights offer has been
+        sold to new customers since 2023-09-01). The fact is DATA: M365SkuData.json holds a retiredSkus object that maps
+        a part number to a yyyy-MM-dd date, Initialize-SkuData reads it into SkuData.RetiredSkus (a case-insensitive
+        Dictionary[string, datetime]; a catalogue without the key has an EMPTY one) and this is the one reader. A date
+        is added to the catalogue only with a Microsoft source that states it. The answer is presentation only: the SKU
+        inventory CSV's Retired column, the heatmap's Retired chip and the legacy Marketing notice in the executive
+        summary read it, and nothing prices, assesses or claims on it.
+
+        The part number is zero-width-stripped, trimmed and matched without case. $null (NOT retired) is the answer for a
+        blank spelling, a part number the map does not name, a catalogue that is not a dictionary, one without the
+        RetiredSkus key and one whose RetiredSkus is not a Dictionary[string, datetime]: every doubt reads "not retired",
+        so no chip is ever drawn on a guess.
+    .PARAMETER Sku
+        The part number, in the spelling actually held.
+    .PARAMETER SkuData
+        Optional catalogue; the module-scope one otherwise.
+    #>
+    param(
+        [AllowNull()] [AllowEmptyString()] [string]$Sku,
+        $SkuData
+    )
+    if ([string]::IsNullOrWhiteSpace($Sku)) { return $null }
+    $clean = ($Sku -replace '[\u200B\uFEFF]', '').Trim()
+    if ([string]::IsNullOrEmpty($clean)) { return $null }
+    $cat = $null
+    if ($null -ne $SkuData) { $cat = $SkuData } else { $cat = $script:SkuData }
+    if ($cat -isnot [System.Collections.IDictionary] -or -not $cat.Contains('RetiredSkus')) { return $null }
+    $retired = $cat['RetiredSkus']
+    if ($retired -isnot [System.Collections.Generic.Dictionary[string, datetime]]) { return $null }
+    $retiredOn = [datetime]::MinValue
+    if ($retired.TryGetValue($clean, [ref]$retiredOn)) { return $retiredOn }
+    return $null
+}
+
+function Get-SkuRetiredMonth {
+    <#
+    .SYNOPSIS
+        The month Microsoft stopped selling this licence as MM/yyyy, or an empty string when it is not retired.
+    .DESCRIPTION
+        THE formatting of the retirement month: Get-SkuRetiredDate's date written with the INVARIANT culture, so a host
+        in another locale or calendar prints the same text (fa-IR counts years in the Persian calendar, and a bare
+        ToString('MM/yyyy') would print one of those). The executive summary's legacy Marketing row and its .txt twin
+        splice this month; the SKU inventory CSV carries the date itself (yyyy-MM-dd), and the heatmap, a standalone CSV
+        post-processor that does not import this module, formats that cell with the same literal pattern in a local
+        copy that tests/HeatmapHtml.Tests.ps1 compares with this function. An empty string, never $null, so a caller can
+        splice it into a sentence or test it with IsNullOrEmpty.
+    .PARAMETER Sku
+        The part number, in the spelling actually held.
+    .PARAMETER SkuData
+        Optional catalogue; the module-scope one otherwise.
+    #>
+    param(
+        [AllowNull()] [AllowEmptyString()] [string]$Sku,
+        $SkuData
+    )
+    $retiredOn = Get-SkuRetiredDate -Sku $Sku -SkuData $SkuData
+    if ($null -eq $retiredOn) { return '' }
+    return $retiredOn.ToString('MM/yyyy', [System.Globalization.CultureInfo]::InvariantCulture)
+}
+
 # The Dynamics 365 application part numbers, in ONE place. Get-LoaPricingCoverage and Build-UserContext
 # both ask Test-SkuIsUnassessedApp, so the pricing report and the per-user cost cannot disagree about
 # which licences these are.
@@ -4037,6 +4105,29 @@ function Initialize-SkuData {
         }
     }
 
+    # Retired licences (M365SkuData.json retiredSkus): part number -> the date Microsoft stopped selling the licence,
+    # read by Get-SkuRetiredDate / Get-SkuRetiredMonth. Presentation only; nothing prices or assesses on it. A catalogue
+    # without the key leaves the dictionary EMPTY (never $null), an entry whose value is not a yyyy-MM-dd date is skipped
+    # with a warning, and so is a retiredSkus that is not an object of part number -> date: a bad catalogue entry must
+    # never stop a run.
+    $retiredSkuMap = [System.Collections.Generic.Dictionary[string, datetime]]::new([StringComparer]::OrdinalIgnoreCase)
+    if ($skuDataLoaded -and $jsonData -and $jsonData.PSObject.Properties['retiredSkus']) {
+        if ($jsonData.retiredSkus -is [System.Management.Automation.PSCustomObject]) {
+            foreach ($retiredItem in $jsonData.retiredSkus.PSObject.Properties) {
+                $retiredKey = "$($retiredItem.Name)".Trim()
+                if ([string]::IsNullOrEmpty($retiredKey)) { continue }
+                $retiredText = "$($retiredItem.Value)".Trim()
+                try {
+                    $retiredSkuMap[$retiredKey] = [datetime]::ParseExact($retiredText, 'yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture)
+                } catch {
+                    Write-Warning "M365SkuData.json retiredSkus: '$retiredKey' has no yyyy-MM-dd date ('$retiredText') and is ignored"
+                }
+            }
+        } else {
+            Write-Warning "M365SkuData.json retiredSkus is not an object of part number to yyyy-MM-dd date and is ignored"
+        }
+    }
+
     # -- Store in module-scoped variable for SKU resolution functions --
     $script:SkuData = @{
         FriendlyNames        = $skuFriendlyNames
@@ -4076,6 +4167,7 @@ function Initialize-SkuData {
         VisioSeededSuites    = $visioSeededSuites
         FreeSkuSet           = $freeSkuSet
         TenantLevelSkus      = $tenantLevelSkuSet
+        RetiredSkus          = $retiredSkuMap
         DeviceClassSkus      = $deviceClassSkus
         MailboxQuotaOverrideGB = $mailboxQuotaOverrideGB
         SkuDataLoaded        = $skuDataLoaded
@@ -8449,6 +8541,8 @@ Export-ModuleMember -Function @(
     'Test-SkuUnderstood',
     'Test-SkuRecognisedFree',
     'Test-SkuIsTenantLevel',
+    'Get-SkuRetiredDate',
+    'Get-SkuRetiredMonth',
     'Test-SkuIsUnassessedApp',
     'Test-SkuIsAssessable',
     'Get-UnassessedLicenceClause',

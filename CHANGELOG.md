@@ -8,6 +8,18 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
+- **Retired licences show the month they were withdrawn from sale.** On the heatmap's Licenses &
+  Subscriptions tab, a licence Microsoft no longer sells carries a "Retired MM/YYYY" chip beside the
+  Tenant subscription and Trial chips, with the footnote "Retired: a licence Microsoft stopped
+  selling in the month shown.", shown only when the tenant holds such a licence. Three licences
+  carry the month today: Teams Rooms Standard and Teams Rooms Premium (09/2022) and the legacy
+  Dynamics 365 for Marketing user licence (09/2023). The SKU inventory CSV and the workbook's SKU
+  Inventory sheet gain a last column, Retired, with the withdrawal date or blank. The executive
+  summary row for accounts holding the legacy Marketing user licence, and its line in the text
+  summary and the Word report, now name the month it was withdrawn from sale ("retired 09/2023")
+  beside the existing renewal note. The dates live in the licence catalogue: a report from an older
+  catalogue or inventory file shows no chip and reads exactly as before. No assessment, cost or
+  saving changes. Gated on 10,510 tests across 71 files (0 failed, 2 skipped).
 - **A whole-account removal that rests on sign-in evidence alone now includes the account's Dynamics
   365 app licences in its figure.** A removal card for an account that has never signed in, is
   dormant, is a dormant admin or is disabled now counts its priced Dynamics 365 app licences in its
