@@ -8,6 +8,44 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
+- **A whole-account removal that rests on sign-in evidence alone now includes the account's Dynamics
+  365 app licences in its figure.** A removal card for an account that has never signed in, is
+  dormant, is a dormant admin or is disabled now counts its priced Dynamics 365 app licences in its
+  figure, because an account that shows no sign-in is not using any of them. On a disabled account
+  those cards are the standard removal, the review card shown when Exchange Online data was not
+  available and the inactive-mailbox conversion offered on a litigation hold. Each card says so in
+  one sentence: "The account also holds N Dynamics 365 licence(s) (EUR X/yr), included in this
+  figure because the account has never signed in." The last clause reads "because the account shows
+  no recent interactive sign-in" on dormant cards and "because the account is disabled" on disabled
+  ones. Every other assessment keeps the earlier rule. Cards that rest on activity evidence (no
+  Microsoft 365 workload activity, a forwarding mailbox or a legacy-protocol service account), and
+  the automation account, shared-mailbox conversion, stale sign-in, admin review and guest review
+  cards, still count the Dynamics licence in the spend, leave it out of their figures and say so. A
+  card whose figure the audit withholds because telephony use could not be measured (a Teams Phone
+  or calling-plan licence with no call record) keeps the earlier sentence and claims nothing. When
+  another assessment on the same account has already booked the licence this way, a card that leaves
+  it out (the guest review first of all) now says it is already included in the whole-account
+  removal the other assessment books, and is not counted again, instead of "not in this figure". The
+  account's Estimated Annual Savings (EUR) rises by the licences' yearly price, and the ceiling on
+  its booked savings rises by exactly that amount and no more. A new per-user column, Unassessed
+  Licence Claimed (EUR), shows what a sign-in-based removal booked on the account (blank or 0
+  elsewhere). The executive summary's Spend group gains a row, "Dynamics 365 app licences booked for
+  removal: M account(s)", with the amount, and the Dynamics row's label adds ", of which EUR Y/yr on
+  M disabled, dormant or never-signed-in account(s) is booked for removal". The text summary's SPEND
+  COUNTED, NOT ASSESSED block carries the same line and a note, the Word report's "Spend Counted,
+  Not Assessed" section names the booked amount as the one exception to "not savings", and the
+  heatmap's spend tooltip says how much of the Dynamics amount is booked for removal. Total Annual
+  M365 Spend does not move, because the licence was already counted there. The amount reaches
+  Estimated Optimization Potential through the account's own row, so the reconciliation (Tier 1 +
+  Tier 2 + Other savings + Unassigned pool + Tenant right-sizing) still adds up exactly. A later
+  assessment that stands down beside a booked whole-account removal treats the Dynamics licence as
+  claimed too, so nothing books it twice. A removal that waits on a litigation hold keeps its figure
+  at Review, as before, with the Dynamics licence inside it. Measured against the previous version
+  over 199,920 synthetic seats: 592 rows higher, each by exactly EUR 1,092.00 (Sales Enterprise),
+  none lower, none above the account's cost plus the claimed amount, no errors, and four compliance
+  cost figures on a guest holding only a Dynamics licence fell to 0, because the removal booked
+  there already stands that cost down. Gated on 10,476 tests across 71 files (0 failed, 2 skipped).
+
 - **Dynamics 365 app licences and tenant-level subscriptions are now priced and counted in the
   spend, and never assessed.** They were shown as "unknown price" or left out of every total. No
   assessment books them, calls them paid or counts them in a saving, because the audit collects no
