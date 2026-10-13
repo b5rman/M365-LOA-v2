@@ -2600,7 +2600,7 @@ function renderSkuInventory() {
     // (ahead of Trial and the status chips) and the cells below show the units bought, with no availability and no bar. A
     // zero in Assigned or a 0% bar would read as a subscription nobody uses that still costs money -- the opposite of the truth.
     if (s.tenant) chips.push('<span style="color:var(--p-teal);font-weight:600;font-size:10px;text-transform:uppercase">Tenant subscription</span>');
-    // A retired licence is one Microsoft no longer sells or renews. The chip carries the month it stopped (MM/yyyy, from the catalogue) and
+    // A retired licence is one Microsoft stopped selling. The chip carries the month it stopped (MM/yyyy, from the catalogue) and
     // nothing else on the row; the footnote below says what the word means. s.retired is that text, or empty / undefined (an inventory CSV
     // or an embedding from an older run has none), which draws no chip. It follows the Tenant subscription chip and leads Trial.
     if (s.retired) chips.push('<span style="color:var(--text-dim);font-weight:600;font-size:10px;text-transform:uppercase">Retired ' + escHtml(s.retired) + '</span>');
