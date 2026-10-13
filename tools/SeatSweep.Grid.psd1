@@ -23,8 +23,11 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 203,840 seats
-# (245 shapes x 208 stacks x 2 families x 2 PstnData states) -- 2026-10-12, later the same day (the six
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 205,504 seats
+# (247 shapes x 208 stacks x 2 families x 2 PstnData states) -- 2026-10-12 (the Copilot reclaim beside a booked
+# shared-mailbox removal) added the trait idleMbx and two shapes, no stack: a member shared mailbox with no mail and
+# no workload activity, without and with Defender for Office 365 scope (nonGuestSharedMbxIdle, nonGuestSharedMbxIdleMdo);
+# 2026-10-12, later the same day (the six
 # calling-plan spellings the calling-plan set lacked) added four stacks, no trait and no shape: Microsoft 365
 # E3 with Teams Phone Standard beside the pay-as-you-go plan alone, the same beside Communications Credits,
 # beside the 240-minute Domestic Calling Plan, and beside the legacy PSTN Usage plan (see their entries after
@@ -301,6 +304,11 @@
         bigOd     = @{ ODStorageMB = 60000 }
         od5g      = @{ ODStorageMB = 5000 }
         sharedMbx = @{ IsSharedMailbox = $true; MailboxType = 'SharedMailbox'; LastSignIn = ''; DaysSinceSignIn = ''; EmailReceive = 300; EmailTotal = 300; HasAnyActivity = $true }
+        # 2026-10-12, applied AFTER sharedMbx: the shared mailbox that receives nothing and shows no workload
+        # activity. Every shared-mailbox shape above carries mail, so 100 reached its watchlist on all of
+        # them and never its reclaim arm -- the seat where the Copilot cost was booked beside 020's removal
+        # (PR #356's filed class) had no row on the grid.
+        idleMbx   = @{ EmailReceive = 0; EmailTotal = 0; HasAnyActivity = $false }
         hold      = @{ IsLitigationHold = $true }
         bigMbx    = @{ MailboxSizeMB = 60000 }
         # 2026-10-01: above 90% of the 100 GB Business mailbox (92,160 MB), so 170's mailbox
@@ -745,6 +753,12 @@
         # figure. nonGuestSharedMbxBigMdo above reaches the MDO leg alone; NOTHING on the
         # grid reached the Entra ID P1 one, so a PASS could not have been evidence for it.
         nonGuestSharedMbxBigCaMdo = @('sharedMbx', 'bigMbx', 'ca', 'mdo')
+        # 2026-10-12, the Copilot-on-a-shared-mailbox class: a MEMBER shared mailbox with no mail and no
+        # workload activity, without and with Defender for Office 365 scope -- 020's Tier-1 removal and its
+        # Tier-2 swap, each the only claimant left on the seat (025 returns on the key, 026 on the booked
+        # figure), so 100's reclaim arm is reached with the Copilot usage report loaded.
+        nonGuestSharedMbxIdle    = @('sharedMbx', 'idleMbx')
+        nonGuestSharedMbxIdleMdo = @('sharedMbx', 'idleMbx', 'mdo')
         # 2026-10-01, the switched-off archive plan (the _DisabledPlans traits), each shape beside
         # a twin without it, on every seat class that reads the archive token: an active member
         # (070's duplicates, 210's archive add-on), a disabled account under a hold (010's
