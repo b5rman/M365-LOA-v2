@@ -1,5 +1,5 @@
 {
-  "_meta": "M365 SKU reference data for LOA (License Optimization Analyzer). Last updated: 2026-10-12.",
+  "_meta": "M365 SKU reference data for LOA (License Optimization Analyzer). Last updated: 2026-10-13.",
   "skuFriendlyNames": {
     "AAD_PREMIUM": "Microsoft Entra ID P1",
     "AAD_PREMIUM_P2": "Microsoft Entra ID P2",
@@ -1496,6 +1496,11 @@
     "Windows_365_S_8vCPU_32GB_256GB",
     "Windows_365_S_8vCPU_32GB_512GB"
   ],
+  "retiredSkus": {
+    "MEETING_ROOM": "2022-09-06",
+    "MTR_PREM": "2022-09-06",
+    "D365_MARKETING_USER": "2023-09-01"
+  },
   "mailboxQuotaOverrideGB": {
     "M365_BUSINESS_BASIC": 100,
     "M365_BUSINESS_STANDARD": 100,

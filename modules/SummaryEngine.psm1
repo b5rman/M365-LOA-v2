@@ -311,6 +311,19 @@ function Get-LoaLegacyMarketingAccountCount {
     return $holders
 }
 
+# The parenthetical both legacy Marketing texts (the exec-CSV row and its .txt twin) splice right after the part number:
+# " (retired MM/yyyy)", the month Microsoft stopped selling the licence, read from the catalogue's retiredSkus through
+# Helpers' Get-SkuRetiredMonth (the module-scope catalogue, as Get-SkuMonthlyPrice is read elsewhere in this file). EMPTY
+# when the catalogue does not name the licence (an older M365SkuData.json): both sentences then read exactly as they did
+# before the key existed. One reading for both writers, so the twins cannot name different months. The "since September
+# 2025" in both sentences is a DIFFERENT fact (the date renewals of the standalone licence closed) and is not in the
+# catalogue.
+function Get-LoaLegacyMarketingRetiredNote {
+    $retiredMonth = Get-SkuRetiredMonth -Sku 'D365_MARKETING_USER'
+    if ([string]::IsNullOrEmpty($retiredMonth)) { return '' }
+    return " (retired $retiredMonth)"
+}
+
 function Build-ExecutiveSummary {
     <#
     .SYNOPSIS
@@ -1200,7 +1213,8 @@ function Build-ExecutiveSummary {
     # narrative twin is in Export-OptimizationSummaryText's LICENSING COMPLIANCE section, gated on the same count.
     $legacyMarketingAccounts = Get-LoaLegacyMarketingAccountCount -UserRows $UserRows
     if ($legacyMarketingAccounts -gt 0) {
-        & $addRow "Tenant" "Legacy Dynamics 365 Marketing user licences: $legacyMarketingAccounts account(s) hold D365_MARKETING_USER, a licence Microsoft no longer renews since September 2025; user access is tenant-level under Customer Insights -- review at renewal" $legacyMarketingAccounts "" ""
+        $legacyMarketingRetired = Get-LoaLegacyMarketingRetiredNote
+        & $addRow "Tenant" "Legacy Dynamics 365 Marketing user licences: $legacyMarketingAccounts account(s) hold D365_MARKETING_USER$legacyMarketingRetired, a licence Microsoft no longer renews since September 2025; user access is tenant-level under Customer Insights -- review at renewal" $legacyMarketingAccounts "" ""
     }
 
     # -- Product-Specific --
@@ -2534,7 +2548,8 @@ function Export-OptimizationSummaryText {
     # digit immediately after the colon, no section-header token in the lead, no ':\s*EUR' anywhere.
     $txtLegacyMarketing = Get-LoaLegacyMarketingAccountCount -UserRows $UserRows
     if ($txtLegacyMarketing -gt 0) {
-        [void]$sb.AppendLine("  Legacy Marketing licences    : $txtLegacyMarketing account(s) hold D365_MARKETING_USER, a licence Microsoft no longer renews since September 2025 <- user access is tenant-level under Customer Insights -- review at renewal")
+        $legacyMarketingRetired = Get-LoaLegacyMarketingRetiredNote
+        [void]$sb.AppendLine("  Legacy Marketing licences    : $txtLegacyMarketing account(s) hold D365_MARKETING_USER$legacyMarketingRetired, a licence Microsoft no longer renews since September 2025 <- user access is tenant-level under Customer Insights -- review at renewal")
     }
 
     # DIGIT-LEADING BY CONTRACT: M365-AssessmentDoc.ps1:342 captures a COMPLIANCE line only

@@ -11009,3 +11009,211 @@ Describe 'Test-SkuIsTenantLevel / Test-SkuIsUnassessedApp -- the catalogue list,
         (Get-Module Helpers).ExportedFunctions.ContainsKey('Test-SkuIsUnassessedApp') | Should -BeTrue
     }
 }
+
+# ============================================================
+# Retired licences (owner decision 2026-10-12). M365SkuData.json holds a retiredSkus object: a part number Microsoft no longer sells or
+# renews, mapped to the date it stopped (a date a Microsoft source states, never a guess). Initialize-SkuData reads it into
+# SkuData.RetiredSkus, Get-SkuRetiredDate answers with the date and Get-SkuRetiredMonth with the MM/yyyy text the executive summary
+# prints; the SKU inventory CSV's Retired column and the heatmap chip read the same key. Presentation only: no scenario, cost or saving.
+# ============================================================
+Describe 'Retired licences -- the catalogue retiredSkus map and its two readers (2026-10-13)' {
+    BeforeAll {
+        $script:rsRoot = (Resolve-Path "$PSScriptRoot\..").Path
+        $script:rsReal = Initialize-SkuData -ScriptRoot $script:rsRoot -WarningAction SilentlyContinue 6> $null
+        # A catalogue text run through the real Initialize-SkuData: the catalogue it built and the retiredSkus warnings it raised (the
+        # staleness warning of a dated catalogue is not the subject here, and would turn these counts into a clock). Initialize-SkuData
+        # also sets the module-scope catalogue, so the shipped one is put back at once: every It starts with it in place.
+        function script:Read-RsCatalogue {
+            param([string]$Text, [string]$Name)
+            $file = Join-Path $TestDrive $Name
+            [System.IO.File]::WriteAllText($file, $Text, [System.Text.UTF8Encoding]::new($false))
+            $warned = $null
+            try {
+                $loaded = Initialize-SkuData -ScriptRoot $script:rsRoot -SkuDataPath $file -WarningVariable warned -WarningAction SilentlyContinue 6> $null
+            } finally {
+                $null = Initialize-SkuData -ScriptRoot $script:rsRoot -WarningAction SilentlyContinue 6> $null
+            }
+            return [pscustomobject]@{ Catalogue = $loaded; Warnings = @($warned | ForEach-Object { "$_" } | Where-Object { $_ -like '*retiredSkus*' }) }
+        }
+    }
+    AfterAll {
+        # Initialize-SkuData also sets the module-scope catalogue: put the shipped one back for whatever runs next.
+        $null = Initialize-SkuData -ScriptRoot $script:rsRoot -WarningAction SilentlyContinue 6> $null
+    }
+
+    It 'the shipped catalogue loads RetiredSkus as a case-insensitive dictionary of exactly the three part numbers, each with its date' {
+        $map = $script:rsReal.RetiredSkus
+        ($map -is [System.Collections.Generic.Dictionary[string, datetime]]) | Should -BeTrue -Because 'a statement-form read: a pipeline would enumerate the dictionary'
+        @($map.Keys | Sort-Object) | Should -Be @('D365_MARKETING_USER', 'MEETING_ROOM', 'MTR_PREM')
+        $map['MEETING_ROOM'] | Should -BeOfType [datetime]
+        $map['MEETING_ROOM'] | Should -Be ([datetime]::new(2022, 9, 6)) -Because 'Teams Rooms Standard: no longer sold since 2022-09-06 (Learn, Microsoft Teams Rooms legacy licenses)'
+        $map['MTR_PREM'] | Should -Be ([datetime]::new(2022, 9, 6)) -Because 'Teams Rooms Premium: the same page, the same date'
+        $map['D365_MARKETING_USER'] | Should -Be ([datetime]::new(2023, 9, 1)) -Because 'the combined Customer Insights offer replaced the standalone licence on 2023-09-01 (Learn, Dynamics 365 Customer Insights FAQs)'
+        $map.ContainsKey('meeting_room') | Should -BeTrue -Because 'the readers match without case'
+        $map.ContainsKey('SPE_E3') | Should -BeFalse -Because 'non-vacuity: an ordinary suite is not in it'
+        # The dictionary is the catalogue FILE's key read through the real loader, and every part number in it is one the catalogue names
+        # (a misspelt key would draw no chip, ever) with a date that has already happened (a future date would mark a licence still sold).
+        $fileKeys = @((([System.IO.File]::ReadAllText((Join-Path $script:rsRoot 'M365SkuData.json')) | ConvertFrom-Json).retiredSkus.PSObject.Properties).Name | Sort-Object)
+        $fileKeys | Should -Be @('D365_MARKETING_USER', 'MEETING_ROOM', 'MTR_PREM')
+        foreach ($key in $map.Keys) {
+            Test-SkuKnown $key | Should -BeTrue -Because "$key is a part number the catalogue names"
+            $map[$key] | Should -BeLessOrEqual ([datetime]::Today) -Because "$key has already been retired"
+        }
+    }
+
+    It 'a catalogue without the retiredSkus key (an older one) loads an EMPTY dictionary, never $null, and nothing in it reads as retired' {
+        $text = [System.IO.File]::ReadAllText((Join-Path $script:rsRoot 'M365SkuData.json'))
+        $stripped = [regex]::Replace($text, '(?s)\s*"retiredSkus":\s*\{.*?\},', '')
+        $stripped | Should -Not -Match 'retiredSkus' -Because 'non-vacuity: the key was removed'
+        $stripped.Length | Should -BeLessThan $text.Length
+        $read = Read-RsCatalogue -Text $stripped -Name 'M365SkuData.noretired.json'
+        $old = $read.Catalogue
+        ($null -ne $old.RetiredSkus) | Should -BeTrue -Because 'an empty dictionary, never $null'
+        $old.RetiredSkus.GetType().Name | Should -Be 'Dictionary`2'
+        $old.RetiredSkus.Count | Should -Be 0
+        $read.Warnings.Count | Should -Be 0 -Because 'a missing key is an older catalogue, not a mistake: it raises no retiredSkus warning'
+        $gotDate = Get-SkuRetiredDate -Sku 'MEETING_ROOM' -SkuData $old
+        $gotDate | Should -BeNullOrEmpty
+        $gotMonth = Get-SkuRetiredMonth -Sku 'MEETING_ROOM' -SkuData $old
+        $gotMonth | Should -BeExactly ''
+        # CONTROL: the shipped catalogue answers for the same part number.
+        Get-SkuRetiredMonth -Sku 'MEETING_ROOM' -SkuData $script:rsReal | Should -BeExactly '09/2022'
+    }
+
+    It 'an entry whose value is not a yyyy-MM-dd date is skipped with exactly one warning, and the good entry still loads' {
+        $text = @'
+{
+  "skuFriendlyNames": { "ZZ_SYNTHETIC": "Synthetic" },
+  "retiredSkus": {
+    "ZZ_GOOD": "2021-05-17",
+    "ZZ_BAD": "September 2023"
+  }
+}
+'@
+        $read = Read-RsCatalogue -Text $text -Name 'M365SkuData.badretired.json'
+        $map = $read.Catalogue.RetiredSkus
+        $map.Count | Should -Be 1
+        $map['ZZ_GOOD'] | Should -Be ([datetime]::new(2021, 5, 17))
+        $map.ContainsKey('ZZ_BAD') | Should -BeFalse
+        $read.Warnings.Count | Should -Be 1
+        $read.Warnings[0] | Should -BeExactly "M365SkuData.json retiredSkus: 'ZZ_BAD' has no yyyy-MM-dd date ('September 2023') and is ignored"
+    }
+
+    It 'each unreadable value is its own warning (short month, empty, null, a date-time); a padded key and value load trimmed; a blank key is skipped without a word' {
+        $text = @'
+{
+  "skuFriendlyNames": { "ZZ_SYNTHETIC": "Synthetic" },
+  "retiredSkus": {
+    "  ZZ_PADDED  ": " 2020-01-31 ",
+    "   ": "2020-02-02",
+    "ZZ_SHORT": "2020-3-4",
+    "ZZ_EMPTY": "",
+    "ZZ_NULL": null,
+    "ZZ_DATE_TIME": "2020-03-04T00:00:00"
+  }
+}
+'@
+        $read = Read-RsCatalogue -Text $text -Name 'M365SkuData.paddedretired.json'
+        $map = $read.Catalogue.RetiredSkus
+        @($map.Keys) | Should -Be @('ZZ_PADDED')
+        $map['ZZ_PADDED'] | Should -Be ([datetime]::new(2020, 1, 31))
+        $read.Warnings.Count | Should -Be 4 -Because 'ZZ_SHORT, ZZ_EMPTY, ZZ_NULL and ZZ_DATE_TIME; the blank key is skipped silently'
+        foreach ($key in @('ZZ_SHORT', 'ZZ_EMPTY', 'ZZ_NULL', 'ZZ_DATE_TIME')) {
+            @($read.Warnings | Where-Object { $_ -like "M365SkuData.json retiredSkus: '$key' has no yyyy-MM-dd date (*) and is ignored" }).Count | Should -Be 1 -Because $key
+        }
+    }
+
+    It 'a retiredSkus that is not an object of part number to date (an array, a null) loads an empty dictionary with one warning; an empty object loads silently' {
+        $array = Read-RsCatalogue -Text '{ "skuFriendlyNames": { "ZZ_SYNTHETIC": "Synthetic" }, "retiredSkus": ["MEETING_ROOM"] }' -Name 'M365SkuData.arrayretired.json'
+        $nullValue = Read-RsCatalogue -Text '{ "skuFriendlyNames": { "ZZ_SYNTHETIC": "Synthetic" }, "retiredSkus": null }' -Name 'M365SkuData.nullretired.json'
+        $empty = Read-RsCatalogue -Text '{ "skuFriendlyNames": { "ZZ_SYNTHETIC": "Synthetic" }, "retiredSkus": {} }' -Name 'M365SkuData.emptyretired.json'
+        foreach ($read in @($array, $nullValue)) {
+            $read.Catalogue.RetiredSkus.Count | Should -Be 0
+            $read.Warnings.Count | Should -Be 1
+            $read.Warnings[0] | Should -BeExactly 'M365SkuData.json retiredSkus is not an object of part number to yyyy-MM-dd date and is ignored'
+        }
+        $empty.Catalogue.RetiredSkus.Count | Should -Be 0
+        $empty.Warnings.Count | Should -Be 0
+    }
+
+    It 'Get-SkuRetiredDate: a retired spelling in any case, padded or with a zero-width character answers the date; a live spelling, a blank and a null answer nothing' {
+        $zeroWidth = [string][char]0x200B
+        $byteOrderMark = [string][char]0xFEFF
+        foreach ($sku in @('MEETING_ROOM', 'meeting_room', ($zeroWidth + 'MEETING_ROOM'), ('MEETING_ROOM' + $byteOrderMark), '  MEETING_ROOM  ', ("`t" + 'MEETING_ROOM'))) {
+            $got = Get-SkuRetiredDate -Sku $sku -SkuData $script:rsReal
+            $got | Should -Be ([datetime]::new(2022, 9, 6)) -Because "'$sku'"
+        }
+        (Get-SkuRetiredDate -Sku 'MTR_PREM' -SkuData $script:rsReal) | Should -Be ([datetime]::new(2022, 9, 6))
+        (Get-SkuRetiredDate -Sku 'D365_MARKETING_USER' -SkuData $script:rsReal) | Should -Be ([datetime]::new(2023, 9, 1))
+        foreach ($sku in @('SPE_E3', 'MEETING_ROOM2', 'XMEETING_ROOM', 'MEETING_ROOM_GOV', '', '   ', $null, $zeroWidth)) {
+            $got = Get-SkuRetiredDate -Sku $sku -SkuData $script:rsReal
+            $got | Should -BeNullOrEmpty -Because "'$sku'"
+        }
+    }
+
+    It 'Get-SkuRetiredDate reads the module-scope catalogue unless one is given, and the catalogue given wins' {
+        (Get-SkuRetiredDate -Sku 'MEETING_ROOM') | Should -Be ([datetime]::new(2022, 9, 6)) -Because 'no -SkuData: the module-scope catalogue'
+        (Get-SkuRetiredDate -Sku 'MEETING_ROOM' -SkuData $null) | Should -Be ([datetime]::new(2022, 9, 6)) -Because 'an explicit null is no catalogue given'
+        $given = @{ RetiredSkus = [System.Collections.Generic.Dictionary[string, datetime]]::new([StringComparer]::OrdinalIgnoreCase) }
+        $given.RetiredSkus['ZZ_ONLY_IN_THIS_CATALOGUE'] = [datetime]::new(2020, 2, 29)
+        (Get-SkuRetiredDate -Sku 'zz_only_in_this_catalogue' -SkuData $given) | Should -Be ([datetime]::new(2020, 2, 29))
+        $gotShipped = Get-SkuRetiredDate -Sku 'MEETING_ROOM' -SkuData $given
+        $gotShipped | Should -BeNullOrEmpty -Because 'the module-scope catalogue names it; the one passed does not, and wins'
+        $gotModule = Get-SkuRetiredDate -Sku 'ZZ_ONLY_IN_THIS_CATALOGUE'
+        $gotModule | Should -BeNullOrEmpty -Because 'non-vacuity: the module-scope catalogue does not name the part number only the given one names'
+    }
+
+    It 'Get-SkuRetiredDate fails to "not retired": no key, no catalogue, an unreadable catalogue and a RetiredSkus that is not the dictionary Initialize-SkuData builds' {
+        $unreadable = @{
+            'a catalogue without the key'           = @{}
+            'a catalogue holding an empty value'    = @{ RetiredSkus = $null }
+            'a RetiredSkus that is a plain hashtable' = @{ RetiredSkus = @{ MEETING_ROOM = [datetime]::new(2022, 9, 6) } }
+            'a RetiredSkus that is a string'        = @{ RetiredSkus = 'MEETING_ROOM' }
+            'a catalogue that is a string'          = 'not a catalogue'
+            'a catalogue that is a number'          = 42
+        }
+        foreach ($why in $unreadable.Keys) {
+            $got = Get-SkuRetiredDate -Sku 'MEETING_ROOM' -SkuData $unreadable[$why]
+            $got | Should -BeNullOrEmpty -Because $why
+            $gotMonth = Get-SkuRetiredMonth -Sku 'MEETING_ROOM' -SkuData $unreadable[$why]
+            $gotMonth | Should -BeExactly '' -Because $why
+        }
+    }
+
+    It 'Get-SkuRetiredMonth: MM/yyyy for a retired licence, an empty string (never $null) for a live one, a blank and a null' {
+        Get-SkuRetiredMonth -Sku 'D365_MARKETING_USER' -SkuData $script:rsReal | Should -BeExactly '09/2023'
+        Get-SkuRetiredMonth -Sku 'MEETING_ROOM' -SkuData $script:rsReal | Should -BeExactly '09/2022'
+        Get-SkuRetiredMonth -Sku 'MTR_PREM' -SkuData $script:rsReal | Should -BeExactly '09/2022'
+        Get-SkuRetiredMonth -Sku 'd365_marketing_user' | Should -BeExactly '09/2023' -Because 'no -SkuData: the module-scope catalogue, matched without case'
+        foreach ($sku in @('SPE_E3', '', '   ', $null)) {
+            $got = Get-SkuRetiredMonth -Sku $sku -SkuData $script:rsReal
+            ($got -is [string]) | Should -BeTrue -Because "'$sku' answers a string"
+            $got | Should -BeExactly ''
+        }
+        # A single-digit month keeps its leading zero (the pattern is MM, not M).
+        $given = @{ RetiredSkus = [System.Collections.Generic.Dictionary[string, datetime]]::new([StringComparer]::OrdinalIgnoreCase) }
+        $given.RetiredSkus['ZZ_JANUARY'] = [datetime]::new(2021, 1, 9)
+        Get-SkuRetiredMonth -Sku 'ZZ_JANUARY' -SkuData $given | Should -BeExactly '01/2021'
+    }
+
+    It 'Get-SkuRetiredMonth prints the same text under any host culture: de-DE and fa-IR (the Persian calendar) read 09/2023 and 09/2022' {
+        $date = [datetime]::new(2023, 9, 1)
+        $before = [cultureinfo]::CurrentCulture
+        try {
+            foreach ($name in @('de-DE', 'fa-IR')) {
+                [cultureinfo]::CurrentCulture = [cultureinfo]::GetCultureInfo($name)
+                $date.ToString('MM/yyyy') | Should -Not -BeExactly '09/2023' -Because "non-vacuity: under $name a bare ToString('MM/yyyy') prints a different text, so the culture really is in effect"
+                Get-SkuRetiredMonth -Sku 'D365_MARKETING_USER' -SkuData $script:rsReal | Should -BeExactly '09/2023' -Because $name
+                Get-SkuRetiredMonth -Sku 'MEETING_ROOM' -SkuData $script:rsReal | Should -BeExactly '09/2022' -Because $name
+            }
+        } finally {
+            [cultureinfo]::CurrentCulture = $before
+        }
+        [cultureinfo]::CurrentCulture.Name | Should -Be $before.Name
+    }
+
+    It 'both readers are exported' {
+        (Get-Module Helpers).ExportedFunctions.ContainsKey('Get-SkuRetiredDate') | Should -BeTrue
+        (Get-Module Helpers).ExportedFunctions.ContainsKey('Get-SkuRetiredMonth') | Should -BeTrue
+    }
+}

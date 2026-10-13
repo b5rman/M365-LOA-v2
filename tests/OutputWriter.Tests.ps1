@@ -883,13 +883,14 @@ Describe 'Export-SkuInventoryCsv' {
         }
     }
 
-    It 'Output has 19 columns' {
+    It 'Output has 20 columns' {
+        # 19 -> 20 on 2026-10-13: the last column, Retired.
         $outFolder = Join-Path $TestDrive 'sku-cols-test'
         New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
         $path = Export-SkuInventoryCsv -SubscribedSkus @($script:mockSku) -SkuInventoryData $script:mockSkuInventoryData -OutputFolder $outFolder -Timestamp '20260329_130000'
         $csv = Import-Csv $path
         $colCount = ($csv[0].PSObject.Properties | Measure-Object).Count
-        $colCount | Should -Be 19
+        $colCount | Should -Be 20
     }
 
     It 'CSV starts with a UTF-8 BOM so Windows Excel keeps the euro sign' {
@@ -962,6 +963,53 @@ Describe 'Export-SkuInventoryCsv' {
         $csv = Import-Csv (Export-SkuInventoryCsv -SubscribedSkus @($dyn) -SkuInventoryData $script:mockSkuInventoryData -OutputFolder $outFolder -Timestamp '20261012_130003')
         [decimal]::Parse($csv[0].'Annual Total Cost (EUR)', [System.Globalization.CultureInfo]::CurrentCulture) | Should -Be 2184.00 -Because '91.00 x 12 x 2 assigned'
         $csv[0].'Pricing Known' | Should -Be 'True' -Because 'the licence is priced now, so the heatmap''s Free & unpriced section no longer lists it'
+    }
+
+    It 'Retired is the LAST column: the catalogue date as yyyy-MM-dd on a retired licence, empty on a live one (2026-10-13)' {
+        # M365SkuData.json retiredSkus names three licences Microsoft no longer sells; the date is the catalogue's, so the heatmap chip and
+        # the executive summary agree with this file. The first row is the LIVE suite, so a column written only on a retired row is lost.
+        $marketing = [PSCustomObject]@{ SkuPartNumber = 'D365_MARKETING_USER'; SkuId = 'sku-id-mkt'; AppliesTo = 'User'; CapabilityStatus = 'Enabled'
+            PrepaidUnits = [PSCustomObject]@{ Enabled = 20; Warning = 0; Suspended = 0 }; ConsumedUnits = 6 }
+        $room = [PSCustomObject]@{ SkuPartNumber = 'MEETING_ROOM'; SkuId = 'sku-id-room'; AppliesTo = 'User'; CapabilityStatus = 'Enabled'
+            PrepaidUnits = [PSCustomObject]@{ Enabled = 4; Warning = 0; Suspended = 0 }; ConsumedUnits = 3 }
+        $outFolder = Join-Path $TestDrive 'sku-retired'
+        New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
+        $path = Export-SkuInventoryCsv -SubscribedSkus @($script:mockSku, $marketing, $room) -SkuInventoryData $script:mockSkuInventoryData -OutputFolder $outFolder -Timestamp '20261013_130000'
+        $csv = Import-Csv $path
+        ($csv | Where-Object { $_.SkuPartNumber -eq 'D365_MARKETING_USER' }).Retired | Should -BeExactly '2023-09-01'
+        ($csv | Where-Object { $_.SkuPartNumber -eq 'MEETING_ROOM' }).Retired | Should -BeExactly '2022-09-06'
+        $live = $csv | Where-Object { $_.SkuPartNumber -eq 'SPE_E3' }
+        $live.Retired | Should -BeExactly '' -Because 'the catalogue does not name Microsoft 365 E3 as retired'
+        @($csv[0].PSObject.Properties.Name)[-1] | Should -BeExactly 'Retired'
+        @($csv[0].PSObject.Properties.Name)[-2] | Should -BeExactly 'Pricing Known' -Because 'an append: every column before it keeps its place'
+        (Get-Content -LiteralPath $path -TotalCount 1) | Should -BeLike '*,"Pricing Known","Retired"' -Because 'the header line itself ends with the new column'
+    }
+
+    It 'the Retired column is present, and empty, when NO row is retired (one SPE_E3 row alone): the header never depends on the licences held' {
+        $outFolder = Join-Path $TestDrive 'sku-retired-none'
+        New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
+        $path = Export-SkuInventoryCsv -SubscribedSkus @($script:mockSku) -SkuInventoryData $script:mockSkuInventoryData -OutputFolder $outFolder -Timestamp '20261013_130001'
+        $csv = Import-Csv $path
+        @($csv[0].PSObject.Properties.Name) | Should -Contain 'Retired'
+        @($csv[0].PSObject.Properties.Name)[-1] | Should -BeExactly 'Retired'
+        $csv[0].Retired | Should -BeExactly ''
+        (Get-Content -LiteralPath $path -TotalCount 1) | Should -BeLike '*,"Pricing Known","Retired"'
+    }
+
+    It 'the Retired date is written in the invariant culture: under fa-IR (the Persian calendar) a retired licence still reads 2023-09-01' {
+        $marketing = [PSCustomObject]@{ SkuPartNumber = 'D365_MARKETING_USER'; SkuId = 'sku-id-mkt'; AppliesTo = 'User'; CapabilityStatus = 'Enabled'
+            PrepaidUnits = [PSCustomObject]@{ Enabled = 20; Warning = 0; Suspended = 0 }; ConsumedUnits = 6 }
+        $outFolder = Join-Path $TestDrive 'sku-retired-culture'
+        New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
+        $before = [cultureinfo]::CurrentCulture
+        try {
+            [cultureinfo]::CurrentCulture = [cultureinfo]::GetCultureInfo('fa-IR')
+            ([datetime]::new(2023, 9, 1)).ToString('yyyy-MM-dd') | Should -Not -BeExactly '2023-09-01' -Because 'non-vacuity: under fa-IR a bare ToString prints the Persian-calendar year, so the culture really is in effect'
+            $path = Export-SkuInventoryCsv -SubscribedSkus @($marketing) -SkuInventoryData $script:mockSkuInventoryData -OutputFolder $outFolder -Timestamp '20261013_130002'
+        } finally {
+            [cultureinfo]::CurrentCulture = $before
+        }
+        (Import-Csv $path)[0].Retired | Should -BeExactly '2023-09-01'
     }
 }
 
@@ -1285,7 +1333,8 @@ Describe 'Build-UserRow -- the no-findings sentence on an account with no licenc
 Describe 'OutputWriter.psm1 -- the standalone-import guard loads Helpers when ANY function it needs from it is missing (2026-10-12)' {
     # A long-lived pwsh session can hold a Helpers from before Test-SkuIsTenantLevel existed (Export-SkuInventoryCsv prices a tenant-level
     # subscription on its units) while it already has Get-WinningRecommendation: a guard that asks about the older function alone lets that
-    # session through to a call that does not exist. The guard is an -or over BOTH functions.
+    # session through to a call that does not exist. The guard is an -or over BOTH functions. 2026-10-13: Get-SkuRetiredDate (the Retired
+    # column of the same export) is the third, and the guard is an -or over all three.
     BeforeAll {
         function script:Get-OwImportGuard {
             param($Ast)
@@ -1310,11 +1359,12 @@ Describe 'OutputWriter.psm1 -- the standalone-import guard loads Helpers when AN
         @(Get-OwImportGuard -Ast $script:owAst).Count | Should -Be 1
     }
 
-    It 'the guard asks about Get-WinningRecommendation AND Test-SkuIsTenantLevel, joined by -or, so a stale Helpers missing either one is reloaded' {
+    It 'the guard asks about Get-WinningRecommendation, Test-SkuIsTenantLevel AND Get-SkuRetiredDate, joined by -or, so a stale Helpers missing any one is reloaded' {
         $guard = @(Get-OwImportGuard -Ast $script:owAst)[0]
         $names = @(Get-OwGuardNames -Guard $guard)
         $names | Should -Contain 'Get-WinningRecommendation'
         $names | Should -Contain 'Test-SkuIsTenantLevel'
+        $names | Should -Contain 'Get-SkuRetiredDate'
         $condition = $guard.Clauses[0].Item1.PipelineElements[0].Expression
         $condition | Should -BeOfType [System.Management.Automation.Language.BinaryExpressionAst]
         $condition.Operator | Should -Be ([System.Management.Automation.Language.TokenKind]::Or) -Because 'with -and a session missing only one function would skip the import'

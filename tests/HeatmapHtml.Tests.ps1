@@ -116,7 +116,9 @@ BeforeAll {
             [string]$Price = '0', [string]$Annual = '0', [string]$Status = 'Enabled',
             [string]$Renew = '', [string]$IsTrial = 'False', [string]$CapabilityStatus = 'Enabled',
             # 'User' unless the subscription belongs to the tenant as a whole ('Company'): the column the License Inventory reads.
-            [string]$AppliesTo = 'User'
+            [string]$AppliesTo = 'User',
+            # The catalogue date (yyyy-MM-dd) of a licence Microsoft no longer sells, or empty: the LAST column Export-SkuInventoryCsv writes.
+            [string]$Retired = ''
         )
         [PSCustomObject][ordered]@{
             'SkuPartNumber'            = $Sku
@@ -138,6 +140,7 @@ BeforeAll {
             'Cloud State'              = ''
             'Capacity Utilization %'   = if ($Total -gt 0) { [math]::Round(($Consumed / $Total) * 100, 1) } else { '' }
             'Pricing Known'            = ([decimal]($Price -replace ',', '.') -gt 0)
+            'Retired'                  = $Retired
         }
     }
 
@@ -1849,6 +1852,127 @@ $answers = @($pairs | ForEach-Object {
     }
 }
 
+# ============================================================
+# Retired licences on the License Inventory (owner decision 2026-10-12), PowerShell side. Export-SkuInventoryCsv writes the catalogue date of a
+# licence Microsoft no longer sells into the LAST column, Retired (yyyy-MM-dd, blank when the catalogue does not name it). The heatmap reads
+# that cell, property-guarded (a CSV from an older run has no such column), and embeds the month as MM/yyyy in each SKU_INVENTORY row.
+# ============================================================
+Describe 'M365-Heatmap.ps1 -- a retired licence on the License Inventory: the CSV Retired cell becomes the embedded month (2026-10-13)' {
+    BeforeAll {
+        $script:rcRoot = (Resolve-Path (Split-Path -Parent $script:scriptPath)).Path
+        $script:rcUserRows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant Account' -AllTags 'DORMANT' -Savings '100')
+
+        # Get-SkuRetiredDate's and Get-SkuRetiredMonth's answers for each part number, asked in a clean child session that really imports
+        # Helpers (no module state reaches the Pester session): the date the CSV would carry and the month the page must show for it.
+        function script:Get-RcHelperReading {
+            param([string[]]$Skus)
+            $child = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-rc-helper-$([guid]::NewGuid().ToString('N')).ps1")
+            $inFile = "$child.in.json"
+            $outFile = "$child.out.json"
+            $body = @'
+$ErrorActionPreference = 'Stop'
+Import-Module "__REPO__\modules\Helpers.psm1" -Force -DisableNameChecking
+$sd = Initialize-SkuData -ScriptRoot '__REPO__' -WarningAction SilentlyContinue 6> $null
+$skus = @([System.IO.File]::ReadAllText('__IN__', [System.Text.Encoding]::UTF8) | ConvertFrom-Json)
+$answers = @($skus | ForEach-Object {
+    $date = Get-SkuRetiredDate -Sku $_ -SkuData $sd
+    [pscustomobject]@{ Sku = $_; Date = $(if ($null -eq $date) { '' } else { $date.ToString('yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture) }); Month = [string](Get-SkuRetiredMonth -Sku $_ -SkuData $sd) }
+})
+[System.IO.File]::WriteAllText('__OUT__', (ConvertTo-Json -InputObject $answers -Compress), (New-Object System.Text.UTF8Encoding $false))
+'@
+            $body = $body.Replace('__REPO__', $script:rcRoot).Replace('__IN__', $inFile).Replace('__OUT__', $outFile)
+            try {
+                [System.IO.File]::WriteAllText($child, $body, (New-Object System.Text.UTF8Encoding $false))
+                [System.IO.File]::WriteAllText($inFile, (ConvertTo-Json -InputObject @($Skus) -Compress), (New-Object System.Text.UTF8Encoding $false))
+                $raw = (& pwsh -NoProfile -File $child 2>&1 | Out-String)
+                if ($LASTEXITCODE -ne 0) { throw "helper child failed (exit $LASTEXITCODE):`n$raw" }
+                if (-not (Test-Path $outFile)) { throw "helper child wrote no answers:`n$raw" }
+                return @([System.IO.File]::ReadAllText($outFile, [System.Text.Encoding]::UTF8) | ConvertFrom-Json)
+            } finally {
+                Remove-Item -LiteralPath $child, $inFile, $outFile -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
+    It 'embeds the month as MM/yyyy for a CSV date, trimmed, with its leading zero; the literal the page carries reads "retired":"09/2023"' {
+        $inv = @(
+            (New-SkuInventoryRow -Sku 'D365_MARKETING_USER' -Name 'Dynamics 365 for Marketing USL' -Total 20 -Consumed 6 -Retired '2023-09-01'),
+            (New-SkuInventoryRow -Sku 'MEETING_ROOM' -Name 'Microsoft Teams Rooms Standard' -Total 4 -Consumed 3 -Price '28,50' -Annual '1026,00' -Retired '2022-09-06'),
+            (New-SkuInventoryRow -Sku 'ZZ_PADDED' -Name 'A padded date' -Retired ' 2021-01-09 '),
+            (New-SkuInventoryRow -Sku 'ZZ_DECEMBER' -Name 'A December date' -Retired '2023-12-31')
+        )
+        $html = Invoke-Heatmap -Rows $script:rcUserRows -Folder (Join-Path $TestDrive 'rc-embed') -SkuInvRows $inv
+        $literal = Get-EmbeddedSkuInventoryLiteral -Html $html
+        $literal.Contains('"sku":"D365_MARKETING_USER"') | Should -BeTrue -Because 'non-vacuity: the row is in the page'
+        $literal | Should -Match '"sku":"D365_MARKETING_USER"[^}]*"retired":"09/2023"'
+        $literal | Should -Match '"sku":"MEETING_ROOM"[^}]*"retired":"09/2022"'
+        $embedded = @(Get-EmbeddedSkuInventory -Html $html)
+        $embedded.Count | Should -Be 4
+        @($embedded | Where-Object { $_.sku -eq 'D365_MARKETING_USER' })[0].retired | Should -BeExactly '09/2023'
+        @($embedded | Where-Object { $_.sku -eq 'MEETING_ROOM' })[0].retired | Should -BeExactly '09/2022'
+        @($embedded | Where-Object { $_.sku -eq 'ZZ_PADDED' })[0].retired | Should -BeExactly '01/2021'
+        @($embedded | Where-Object { $_.sku -eq 'ZZ_DECEMBER' })[0].retired | Should -BeExactly '12/2023'
+    }
+
+    It 'embeds an empty month for a blank cell and for a cell that is not a yyyy-MM-dd date, and keeps every row' {
+        $inv = @(
+            (New-SkuInventoryRow -Sku 'SPE_E3' -Name 'Microsoft 365 E3' -Total 100 -Consumed 80 -Price '33,20' -Annual '31872,00' -Retired ''),
+            (New-SkuInventoryRow -Sku 'ZZ_TEXT' -Name 'A date written as text' -Retired 'September 2023'),
+            (New-SkuInventoryRow -Sku 'ZZ_SHORT' -Name 'A short month' -Retired '2023-9-1'),
+            (New-SkuInventoryRow -Sku 'ZZ_MONTH_FIRST' -Name 'A month-first date' -Retired '09/01/2023'),
+            (New-SkuInventoryRow -Sku 'ZZ_DATE_TIME' -Name 'A date with a time' -Retired '2023-09-01T00:00:00'),
+            (New-SkuInventoryRow -Sku 'ZZ_IMPOSSIBLE' -Name 'A day that does not exist' -Retired '2023-02-30'),
+            (New-SkuInventoryRow -Sku 'D365_MARKETING_USER' -Name 'Dynamics 365 for Marketing USL' -Retired '2023-09-01')
+        )
+        $html = Invoke-Heatmap -Rows $script:rcUserRows -Folder (Join-Path $TestDrive 'rc-blank') -SkuInvRows $inv
+        $embedded = @(Get-EmbeddedSkuInventory -Html $html)
+        $embedded.Count | Should -Be 7 -Because 'an unreadable cell must not drop a row'
+        foreach ($sku in @('SPE_E3', 'ZZ_TEXT', 'ZZ_SHORT', 'ZZ_MONTH_FIRST', 'ZZ_DATE_TIME', 'ZZ_IMPOSSIBLE')) {
+            @($embedded | Where-Object { $_.sku -eq $sku })[0].retired | Should -BeExactly '' -Because $sku
+        }
+        (Get-EmbeddedSkuInventoryLiteral -Html $html) | Should -Match '"sku":"SPE_E3"[^}]*"retired":""'
+        @($embedded | Where-Object { $_.sku -eq 'D365_MARKETING_USER' })[0].retired | Should -BeExactly '09/2023' -Because 'CONTROL: the one readable cell in the same file'
+    }
+
+    It 'an inventory CSV from an older run (no Retired column) keeps every row and embeds an empty month for each, even for a part number the catalogue now names' {
+        # Built by hand with the columns an older Export-SkuInventoryCsv wrote, not with New-SkuInventoryRow.
+        $older = @(
+            ([PSCustomObject][ordered]@{
+                'SkuPartNumber' = 'MEETING_ROOM'; 'Friendly Name' = 'Microsoft Teams Rooms Standard'; 'SkuId' = '00000000-0000-0000-0000-000000000000'; 'AppliesTo' = 'User'
+                'CapabilityStatus' = 'Enabled'; 'Total' = 4; 'Warning' = 0; 'Suspended' = 0; 'ConsumedUnits' = 3; 'Available' = 1; 'Monthly Unit Price (EUR)' = '28,50'
+                'Annual Total Cost (EUR)' = '1026,00'; 'Subscription Status' = 'Enabled'; 'Next Lifecycle Date' = ''; 'Days Until Expiry' = ''; 'Is Trial' = 'False'
+                'Cloud State' = ''; 'Capacity Utilization %' = 75; 'Pricing Known' = $true }),
+            ([PSCustomObject][ordered]@{
+                'SkuPartNumber' = 'SPE_E3'; 'Friendly Name' = 'Microsoft 365 E3'; 'SkuId' = '00000000-0000-0000-0000-000000000000'; 'AppliesTo' = 'User'
+                'CapabilityStatus' = 'Enabled'; 'Total' = 100; 'Warning' = 0; 'Suspended' = 0; 'ConsumedUnits' = 80; 'Available' = 20; 'Monthly Unit Price (EUR)' = '33,20'
+                'Annual Total Cost (EUR)' = '31872,00'; 'Subscription Status' = 'Enabled'; 'Next Lifecycle Date' = ''; 'Days Until Expiry' = ''; 'Is Trial' = 'False'
+                'Cloud State' = ''; 'Capacity Utilization %' = 80; 'Pricing Known' = $true })
+        )
+        $older[0].PSObject.Properties['Retired'] | Should -BeNullOrEmpty -Because 'non-vacuity: this CSV has no Retired column'
+        $html = Invoke-Heatmap -Rows $script:rcUserRows -Folder (Join-Path $TestDrive 'rc-older') -SkuInvRows $older
+        $embedded = @(Get-EmbeddedSkuInventory -Html $html)
+        $embedded.Count | Should -Be 2 -Because 'a missing column must not drop a row (the heatmap runs under StrictMode)'
+        @($embedded | Where-Object { $_.sku -eq 'MEETING_ROOM' })[0].retired | Should -BeExactly '' -Because 'the heatmap reads the CSV cell, not the catalogue: an older run says nothing about retirement'
+        @($embedded | Where-Object { $_.sku -eq 'SPE_E3' })[0].retired | Should -BeExactly ''
+        (Get-EmbeddedSkuInventoryLiteral -Html $html) | Should -Match '"sku":"MEETING_ROOM"[^}]*"retired":""'
+    }
+
+    It 'LOCKSTEP: the month the page embeds for the date Get-SkuRetiredDate gives equals Get-SkuRetiredMonth, asked in a clean child session, for the three retired licences and a live one' {
+        $skus = @('D365_MARKETING_USER', 'MEETING_ROOM', 'MTR_PREM', 'SPE_E3')
+        $helper = @(Get-RcHelperReading -Skus $skus)
+        $helper.Count | Should -Be 4
+        ($helper | Where-Object { $_.Sku -eq 'D365_MARKETING_USER' }).Month | Should -BeExactly '09/2023' -Because 'non-vacuity: Helpers names the licence'
+        ($helper | Where-Object { $_.Sku -eq 'SPE_E3' }).Month | Should -BeExactly '' -Because 'non-vacuity: and does not name a live one'
+        $inv = @($helper | ForEach-Object { New-SkuInventoryRow -Sku $_.Sku -Name "lockstep: $($_.Sku)" -Retired $_.Date })
+        $html = Invoke-Heatmap -Rows $script:rcUserRows -Folder (Join-Path $TestDrive 'rc-lockstep') -SkuInvRows $inv
+        $embedded = @(Get-EmbeddedSkuInventory -Html $html)
+        $embedded.Count | Should -Be 4
+        foreach ($answer in $helper) {
+            @($embedded | Where-Object { $_.sku -eq $answer.Sku })[0].retired | Should -BeExactly $answer.Month -Because "the heatmap and Get-SkuRetiredMonth must print the same month for $($answer.Sku)"
+        }
+    }
+}
+
 Describe 'M365-Heatmap.ps1 -- the License Inventory renders a tenant subscription as units bought (the page''s own renderSkuInventory, node)' -Skip:(-not $script:hasNode) {
     BeforeAll {
         $script:tsEur = [string][char]0x20AC
@@ -1914,9 +2038,9 @@ Describe 'M365-Heatmap.ps1 -- the License Inventory renders a tenant subscriptio
 
         # An inventory row as the page embeds it (the fields renderSkuInventory reads).
         function script:New-TsStubRow {
-            param([string]$Sku, [string]$Name, [int]$Total, [int]$Consumed, [decimal]$Price, [decimal]$Annual, [bool]$Tenant, [bool]$Trial = $false)
+            param([string]$Sku, [string]$Name, [int]$Total, [int]$Consumed, [decimal]$Price, [decimal]$Annual, [bool]$Tenant, [bool]$Trial = $false, [string]$Retired = '')
             [pscustomobject]@{ sku = $Sku; name = $Name; total = $Total; consumed = $Consumed; available = ($Total - $Consumed); price = $Price; annual = $Annual
-                               status = 'Enabled'; renew = ''; trial = $Trial; capState = 'Enabled'; tenant = $Tenant }
+                               status = 'Enabled'; renew = ''; trial = $Trial; capState = 'Enabled'; retired = $Retired; tenant = $Tenant }
         }
 
         # Two rows through the whole chain: the CSV, the script's embedding, then the page's own function.
@@ -2038,6 +2162,73 @@ Describe 'M365-Heatmap.ps1 -- the License Inventory renders a tenant subscriptio
         $order = Invoke-TsNode -Prelude $prelude -Expression '{ asc: labels(1), desc: labels(-1) }'
         @($order.asc) | Should -Be @('9 / 50', '80 / 100', '1600 units')
         @($order.desc) | Should -Be @('80 / 100', '9 / 50', '1600 units')
+    }
+
+    It 'a retired seat row reads exactly "Retired 09/2022" in the dim, small, uppercase chip style; a live row and the page''s own two rows carry no Retired (2026-10-13)' {
+        $stub = @(
+            (New-TsStubRow -Sku 'SPE_E3' -Name 'Microsoft 365 E3' -Total 20 -Consumed 10 -Price 33.2 -Annual 3984 -Tenant $false),
+            (New-TsStubRow -Sku 'MEETING_ROOM' -Name 'Microsoft Teams Rooms Standard' -Total 4 -Consumed 3 -Price 28.5 -Annual 1026 -Tenant $false -Retired '09/2022')
+        )
+        $markup = Invoke-TsRender -Html $script:tsHtml -Inventory $stub
+        $retired = Get-TsRow -Markup $markup -Sku 'MEETING_ROOM'
+        $live = Get-TsRow -Markup $markup -Sku 'SPE_E3'
+        $retired.Cells[6].Text | Should -Be 'Retired 09/2022'
+        $retired.Cells[6].Html | Should -BeLike '*color:var(--text-dim);font-weight:600;font-size:10px;text-transform:uppercase*'
+        $retired.Cells[1].Text | Should -Be '3 / 4' -Because 'a retired seat row keeps its seat cells'
+        $live.Cells[6].Text | Should -BeNullOrEmpty
+        $live.Html | Should -Not -BeLike '*Retired*'
+        # CONTROL: the page's own two rows go through the CSV and the embedding with no Retired cell.
+        $script:tsMarkup | Should -Not -BeLike '*Retired*'
+    }
+
+    It 'a row that is a tenant subscription, retired and a trial renders the chips in the order Tenant subscription, Retired, Trial; a retired trial seat reads Retired, Trial' {
+        $stub = @(
+            (New-TsStubRow -Sku 'CDS_RETIRED_TRIAL' -Name 'A retired capacity on trial' -Total 2 -Consumed 0 -Price 40 -Annual 960 -Tenant $true -Trial $true -Retired '09/2023'),
+            (New-TsStubRow -Sku 'SEAT_RETIRED_TRIAL' -Name 'A retired seat on trial' -Total 5 -Consumed 1 -Price 10 -Annual 120 -Tenant $false -Trial $true -Retired '09/2022')
+        )
+        $markup = Invoke-TsRender -Html $script:tsHtml -Inventory $stub
+        (Get-TsRow -Markup $markup -Sku 'CDS_RETIRED_TRIAL').Cells[6].Text | Should -Be 'Tenant subscription Retired 09/2023 Trial'
+        (Get-TsRow -Markup $markup -Sku 'SEAT_RETIRED_TRIAL').Cells[6].Text | Should -Be 'Retired 09/2022 Trial' -Because 'the chip leads Trial for a seat row too'
+    }
+
+    It 'the footnote carries the Retired sentence exactly once when a retired row is on the page, and not at all otherwise; its opening pin holds in both renders' {
+        $sentence = ' Retired: a licence Microsoft no longer sells or renews since the month shown.'
+        $base = $script:tsSentenceOne + ' Assigned-seat annual cost at list price. Unassigned paid seats also appear in the Pool Waste tile on the Overview tab -- except a licence counted per onboarded server, whose seats are not unassigned.'
+        $liveRow = New-TsStubRow -Sku 'SPE_E3' -Name 'Microsoft 365 E3' -Total 20 -Consumed 10 -Price 33.2 -Annual 3984 -Tenant $false
+        $with = Invoke-TsRender -Html $script:tsHtml -Inventory @(
+            $liveRow,
+            (New-TsStubRow -Sku 'MEETING_ROOM' -Name 'Microsoft Teams Rooms Standard' -Total 4 -Consumed 3 -Price 28.5 -Annual 1026 -Tenant $false -Retired '09/2022'),
+            (New-TsStubRow -Sku 'MTR_PREM' -Name 'Teams Rooms Premium' -Total 2 -Consumed 1 -Price 0 -Annual 0 -Tenant $false -Retired '09/2022'))
+        $without = Invoke-TsRender -Html $script:tsHtml -Inventory @($liveRow)
+        $noteOf = { param($markup) [regex]::Match($markup, '<p style="font-size:11px[^>]*>(.*?)</p>', 'Singleline').Groups[1].Value }
+        foreach ($markup in @($with, $without)) {
+            (& $noteOf $markup).StartsWith($script:tsSentenceOne + ' Assigned-seat annual cost at list price.', [StringComparison]::Ordinal) | Should -BeTrue
+        }
+        ([regex]::Matches($with, [regex]::Escape($sentence.Trim()))).Count | Should -Be 1 -Because 'one sentence for the page, not one per retired row'
+        (& $noteOf $with) | Should -BeExactly ($base + $sentence)
+        ([regex]::Matches($without, 'Retired')).Count | Should -Be 0
+        (& $noteOf $without) | Should -BeExactly $base -Because 'with no retired row the footnote is the text it was before the chip existed'
+    }
+
+    It 'the month is escaped like every other chip text' {
+        $stub = @((New-TsStubRow -Sku 'ZZ_HOSTILE' -Name 'A hostile month' -Total 1 -Consumed 0 -Price 1 -Annual 12 -Tenant $false -Retired '<img src=x onerror=alert(1)>'))
+        $markup = Invoke-TsRender -Html $script:tsHtml -Inventory $stub
+        $row = Get-TsRow -Markup $markup -Sku 'ZZ_HOSTILE'
+        $row.Html | Should -Not -BeLike '*<img*'
+        $row.Html | Should -BeLike '*Retired &lt;img src=x onerror=alert(1)&gt;*'
+    }
+
+    It 'end to end: a CSV row with a Retired date renders the chip through the script''s own embedding and the page''s own function; a row without one does not' {
+        $inv = @(
+            (New-SkuInventoryRow -Sku 'SPE_E3' -Name 'Microsoft 365 E3' -Total 100 -Consumed 80 -Price '33,20' -Annual '31872,00'),
+            (New-SkuInventoryRow -Sku 'MEETING_ROOM' -Name 'Microsoft Teams Rooms Standard' -Total 4 -Consumed 3 -Price '28,50' -Annual '1026,00' -Retired '2022-09-06'),
+            (New-SkuInventoryRow -Sku 'D365_MARKETING_USER' -Name 'Dynamics 365 for Marketing USL' -Total 20 -Consumed 6 -Retired '2023-09-01')
+        )
+        $html = Invoke-Heatmap -Rows $script:tsUserRows -Folder (Join-Path $TestDrive 'rc-render') -SkuInvRows $inv
+        $markup = Invoke-TsRender -Html $html
+        (Get-TsRow -Markup $markup -Sku 'MEETING_ROOM').Cells[6].Text | Should -Be 'Retired 09/2022'
+        (Get-TsRow -Markup $markup -Sku 'D365_MARKETING_USER').Cells[6].Text | Should -Be 'Retired 09/2023'
+        (Get-TsRow -Markup $markup -Sku 'SPE_E3').Cells[6].Text | Should -BeNullOrEmpty
     }
 }
 

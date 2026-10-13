@@ -15,10 +15,11 @@ using module .\Classes.psm1
 # because this branch only executes when the loaded Helpers provably lacks the function --
 # an orchestrator run force-imports a fresh Helpers before this module, so its logging
 # state is never reset by this guard. Still never -Global.
-# The guard names EVERY Helpers function this module calls that a stale Helpers can lack: Get-WinningRecommendation (v0.9.138) and
-# Test-SkuIsTenantLevel (Export-SkuInventoryCsv prices a tenant-level subscription on its units, 2026-10-12). A session that holds a
-# Helpers from before either one has the other, and a single-function guard would let it through to a call that does not exist.
-if (-not (Get-Command Get-WinningRecommendation -ErrorAction SilentlyContinue) -or -not (Get-Command Test-SkuIsTenantLevel -ErrorAction SilentlyContinue)) {
+# The guard names EVERY Helpers function this module calls that a stale Helpers can lack: Get-WinningRecommendation (v0.9.138),
+# Test-SkuIsTenantLevel (Export-SkuInventoryCsv prices a tenant-level subscription on its units, 2026-10-12) and Get-SkuRetiredDate
+# (Export-SkuInventoryCsv writes the Retired column, 2026-10-13). A session that holds a Helpers from before any one of them has the
+# others, and a guard that names fewer would let it through to a call that does not exist.
+if (-not (Get-Command Get-WinningRecommendation -ErrorAction SilentlyContinue) -or -not (Get-Command Test-SkuIsTenantLevel -ErrorAction SilentlyContinue) -or -not (Get-Command Get-SkuRetiredDate -ErrorAction SilentlyContinue)) {
     Import-Module "$PSScriptRoot\Helpers.psm1" -Force -DisableNameChecking
 }
 
@@ -564,6 +565,8 @@ function Export-SkuInventoryCsv {
         $consumed = $sku.ConsumedUnits
         $available = $total - $consumed
         $price = Get-SkuMonthlyPrice $partNum
+        # The date Microsoft stopped selling the licence, or $null (M365SkuData.json retiredSkus, via Helpers): the last column below.
+        $retiredOn = Get-SkuRetiredDate -Sku $partNum
         # A TENANT-LEVEL subscription (Test-SkuIsTenantLevel: a GB of storage, a Dataverse capacity, one plan, a
         # pool of shared Cloud PCs) is BOUGHT, not assigned. Nobody consumes it, so price x consumed read 0.00
         # for a subscription the tenant pays for in full. Its yearly cost is the price x the units it holds; a
@@ -591,6 +594,11 @@ function Export-SkuInventoryCsv {
             'Cloud State'            = if ($subInfo -and $subInfo.CloudState) { $subInfo.CloudState } else { "" }
             'Capacity Utilization %' = if ($total -gt 0) { [math]::Round(($consumed / $total) * 100, 1) } else { "" }
             'Pricing Known'          = ($price -gt 0)
+            # LAST column and UNCONDITIONAL (the header is taken from the first row, so a column written only on a retired row
+            # would vanish from the whole file; an append also keeps every positional reader as it was -- the readers in this
+            # repo ask for columns by name): the date Microsoft stopped selling the licence as yyyy-MM-dd, blank when the
+            # catalogue does not name it. The heatmap turns the cell into its Retired chip; nothing here prices on it.
+            'Retired'                = if ($null -ne $retiredOn) { $retiredOn.ToString('yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture) } else { '' }
         }
     }
 

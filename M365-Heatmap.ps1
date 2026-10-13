@@ -1529,6 +1529,22 @@ function Test-InventoryRowTenantLevel([object]$Row, [System.Collections.Generic.
     $appliesTo = $Row.PSObject.Properties['AppliesTo']
     return ($null -ne $appliesTo -and "$($appliesTo.Value)" -eq 'Company')
 }
+# The month a licence stopped being sold, for the Retired chip: the inventory CSV's 'Retired' column (Export-SkuInventoryCsv writes the
+# catalogue's date for the part number as yyyy-MM-dd and leaves the cell blank when the catalogue does not name it) written as MM/yyyy.
+# An inventory CSV from an older run has no such column, which reads ''; a blank or unparsable cell reads '' too, so no chip is ever
+# drawn on a guess. KEEP IN SYNC with Helpers.psm1's Get-SkuRetiredMonth (this script does not import Helpers.psm1): the same
+# 'MM/yyyy' pattern in the invariant culture. tests/HeatmapHtml.Tests.ps1 compares the two on the same part numbers.
+function Get-InventoryRowRetiredMonth([object]$Row) {
+    $retiredCell = $Row.PSObject.Properties['Retired']
+    if ($null -eq $retiredCell) { return '' }
+    $retiredText = "$($retiredCell.Value)".Trim()
+    if ([string]::IsNullOrEmpty($retiredText)) { return '' }
+    try {
+        return [datetime]::ParseExact($retiredText, 'yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture).ToString('MM/yyyy', [System.Globalization.CultureInfo]::InvariantCulture)
+    } catch {
+        return ''
+    }
+}
 $skuInventoryJs = @($skuInvRows | ForEach-Object {
     $_totRaw = "$($_.'Total')" -replace '[^-\d]',''
     $_conRaw = "$($_.'ConsumedUnits')" -replace '[^-\d]',''
@@ -1545,6 +1561,7 @@ $skuInventoryJs = @($skuInvRows | ForEach-Object {
         renew     = "$($_.'Next Lifecycle Date')"
         trial     = ("$($_.'Is Trial')" -eq 'True')
         capState  = "$($_.'CapabilityStatus')"
+        retired   = Get-InventoryRowRetiredMonth -Row $_
         tenant    = Test-InventoryRowTenantLevel -Row $_ -TenantLevelSkus $tenantLevelSkuSet
     }
 })
@@ -2583,6 +2600,10 @@ function renderSkuInventory() {
     // (ahead of Trial and the status chips) and the cells below show the units bought, with no availability and no bar. A
     // zero in Assigned or a 0% bar would read as a subscription nobody uses that still costs money -- the opposite of the truth.
     if (s.tenant) chips.push('<span style="color:var(--p-teal);font-weight:600;font-size:10px;text-transform:uppercase">Tenant subscription</span>');
+    // A retired licence is one Microsoft no longer sells or renews. The chip carries the month it stopped (MM/yyyy, from the catalogue) and
+    // nothing else on the row; the footnote below says what the word means. s.retired is that text, or empty / undefined (an inventory CSV
+    // or an embedding from an older run has none), which draws no chip. It follows the Tenant subscription chip and leads Trial.
+    if (s.retired) chips.push('<span style="color:var(--text-dim);font-weight:600;font-size:10px;text-transform:uppercase">Retired ' + escHtml(s.retired) + '</span>');
     if (s.trial) chips.push('<span style="color:#ffd166;font-weight:600;font-size:10px;text-transform:uppercase">Trial</span>');
     if (s.status && s.status !== 'Enabled') chips.push('<span style="color:#ef6ea7;font-weight:600;font-size:10px;text-transform:uppercase">' + escHtml(s.status) + '</span>');
     if (s.capState && s.capState !== 'Enabled' && s.capState !== s.status) chips.push('<span style="color:#ff9f80;font-size:10px;text-transform:uppercase">' + escHtml(s.capState) + '</span>');
@@ -2623,13 +2644,15 @@ function renderSkuInventory() {
   // undifferentiated list. Row order inside every section is untouched until that click.
   const section = (header, items) => (items.length ? (header ? '<tbody>' + header + '</tbody>' : '')
     + '<tbody>' + items.map(rowHtml).join('') + '</tbody>' : '');
+  // The last footnote sentence names the Retired chip, and only when a row carries one: with none the footnote is the text it always was.
+  const retiredNote = SKU_INVENTORY.some(s => s.retired) ? ' Retired: a licence Microsoft no longer sells or renews since the month shown.' : '';
   box.innerHTML = '<div class="card">'
     + '<h3>License Inventory <span style="font-size:12px;font-weight:400;color:var(--text-dim);margin-left:8px">' + SKU_INVENTORY.length + ' license type(s) -- ' + paidConsumed + ' of ' + paidTotal + ' paid seats in use</span></h3>'
     + '<div class="tbl-wrap" style="margin-top:12px"><table class="lsort">'
     + '<thead><tr><th style="text-align:left">License</th><th>Assigned / Total</th><th>Available</th><th>Utilization</th><th>&euro;/mo per seat</th><th>&euro;/yr</th><th style="text-align:left">Status</th></tr></thead>'
     + section('', paid) + section(trialHeader, trialPriced) + section(freeHeader, free)
     + '</table></div>'
-    + '<p style="font-size:11px;color:var(--text-dim);margin-top:10px">A tenant subscription (storage, capacity or a plan bought for the whole tenant) has no assignable seats: its cost is the units bought at list price, it is counted in Total Annual M365 Spend and it is never listed in the Unassigned Licenses tile. Assigned-seat annual cost at list price. Unassigned paid seats also appear in the Pool Waste tile on the Overview tab -- except a licence counted per onboarded server, whose seats are not unassigned.</p>'
+    + '<p style="font-size:11px;color:var(--text-dim);margin-top:10px">A tenant subscription (storage, capacity or a plan bought for the whole tenant) has no assignable seats: its cost is the units bought at list price, it is counted in Total Annual M365 Spend and it is never listed in the Unassigned Licenses tile. Assigned-seat annual cost at list price. Unassigned paid seats also appear in the Pool Waste tile on the Overview tab -- except a licence counted per onboarded server, whose seats are not unassigned.' + retiredNote + '</p>'
     + '</div>';
 }
 
