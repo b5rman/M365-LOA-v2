@@ -23,13 +23,14 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 217,360 seats
-# (247 shapes x 220 stacks x 2 families x 2 PstnData states) -- 2026-10-13 (the Purview Suite is not included in a
-# frontline compliance add-on) added twelve stacks, no trait and no shape: the commercial Purview Suite beside each
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 221,312 seats
+# (247 shapes x 224 stacks x 2 families x 2 PstnData states) -- 2026-10-13 (the Purview Suite is not included in a
+# frontline compliance add-on) added sixteen stacks, no trait and no shape: the commercial Purview Suite beside each
 # frontline compliance add-on, beside EMS E5 and beside Microsoft 365 E5; F5 Compliance beside F5 Security + Compliance
-# and beside Security and Compliance for FLW; the Purview Suite (FLW) and the Purview Suite for Business beside EMS E5
-# and beside Microsoft 365 E5; the Purview Suite for Business beside Business Premium (see their entries after the
-# F5 Compliance + Purview Suite (FLW) stack); 2026-10-12 (the Copilot reclaim beside a booked
+# and beside Security and Compliance for FLW; the Purview Suite (FLW) and the Purview Suite for Business beside EMS E5,
+# beside Microsoft 365 E5, beside F5 Security + Compliance and beside Security and Compliance for FLW; the Purview Suite
+# for Business beside Business Premium (see their entries after the F5 Compliance + Purview Suite (FLW) stack);
+# 2026-10-12 (the Copilot reclaim beside a booked
 # shared-mailbox removal) added the trait idleMbx and two shapes, no stack: a member shared mailbox with no mail and
 # no workload activity, without and with Defender for Office 365 scope (nonGuestSharedMbxIdle, nonGuestSharedMbxIdleMdo);
 # 2026-10-12, later the same day (the six
@@ -1126,6 +1127,13 @@
         @('SPE_E5', 'PURVIEW_SUITE_FLW'),
         @('SPE_E5', 'M365_PURVIEW_SUITE_BUSINESS'),
         @('SPB', 'M365_PURVIEW_SUITE_BUSINESS'),
+        # 2026-10-13 (later; the adversarial review): the two bigger frontline add-ons beside each
+        # Purview suite -- 72.00 at High on master through the subset test, no card now (nobody can
+        # say either add-on includes either suite).
+        @('SPE_F1', 'SPE_F5_SECCOMP', 'PURVIEW_SUITE_FLW'),
+        @('SPE_F1', 'SPE_F5_SECCOMP', 'M365_PURVIEW_SUITE_BUSINESS'),
+        @('SPE_F1', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'PURVIEW_SUITE_FLW'),
+        @('SPE_F1', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'M365_PURVIEW_SUITE_BUSINESS'),
         @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP'),
         # 2026-10-03 (later): ...and beside both F5 Compliance and the archiving add-on, so the
         # disF5Archive and disAddonArchive shapes switch one copy's OWN archive plan off beside the

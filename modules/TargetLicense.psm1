@@ -1019,14 +1019,18 @@ function Get-TargetComplianceAddon {
     $dlpCurrent = (& $curProvides 'INFORMATION_PROTECTION_COMPLIANCE')
     $dlpStrips  = (& $tgtStrips  'INFORMATION_PROTECTION_COMPLIANCE')
     # Same third conjunct as the money legs, and it matters MORE here rather than less: this block
-    # books nothing, so its entire output is a factual claim about the customer's licences. At least
-    # six shipping SKUs besides SPE_E5 carry INFORMATION_PROTECTION_COMPLIANCE, including SPE_F5_COMP,
-    # SPE_F5_SECCOMP, M365_PURVIEW_SUITE_BUSINESS, PURVIEW_SUITE_FLW,
-    # M365_SECURITY_COMPLIANCE_FOR_FLW and the standalone add-on -- 13 do, counted against
-    # M365SkuData.json's suiteIncludes (the rest are E5 spellings and the education/developer SKUs).
-    # Any of them co-held survives an E5 -> E1 move, so printing 'the target strips E5-tier DLP' at
-    # such a user states something the audit's own 'Assigned Licenses' column disproves. The count is
-    # given as a floor on purpose: the check below is the SKU-data lookup, never this list.
+    # books nothing, so its entire output is a factual claim about the customer's licences. The
+    # Microsoft 365 E5 family rows name INFORMATION_PROTECTION_COMPLIANCE (14 rows, counted against
+    # M365SkuData.json's suiteIncludes on 2026-10-13: E5, A5 and developer spellings). The Purview
+    # Suite (FLW), the Purview Suite for Business and F5 Compliance reach Test-CoHeldProvider through
+    # their coverage alias to the suite, F5 Security + Compliance through the F5 Compliance token its
+    # row names (and that token's alias); since 2026-10-13 none of their rows carries the suite's
+    # part number, because none of them includes the sellable suite. Security and Compliance for
+    # Firstline Workers reaches it through nothing (its row names neither, it has no capability
+    # profile), so beside it the disclosure stays -- by design, pinned by a control test. Any of the
+    # others co-held survives an E5 -> E1 move, so printing 'the target strips E5-tier DLP' at such a
+    # user would state something the audit's own 'Assigned Licenses' column disproves. The check
+    # below is the SKU-data lookup, never this list.
     $dlpSurvive = Test-CoHeldProvider -HeldOthers $heldOthers -Plan 'INFORMATION_PROTECTION_COMPLIANCE' -SkuData $SkuData
     $dlpNeed    = ($dlpScope -ne '') -or $dlpUnmeasured
     if ($dlpCurrent -and $dlpStrips -and $dlpNeed -and (-not $dlpSurvive)) {

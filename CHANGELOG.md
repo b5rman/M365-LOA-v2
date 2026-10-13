@@ -15,8 +15,8 @@ Pester test count the change was gated on. The current release is summarised in
   Compliance for Firstline Workers, and as "fully covered by" Enterprise Mobility + Security
   (EMS E5). Each of those cards booked EUR 124.80 a year at High confidence. None of those licences
   includes the suite: Microsoft's own service-plan lists show the suite and F5 Compliance each carry
-  plans the other lacks, and EMS E5 carries only one of the suite's plans (Defender for Cloud Apps).
-  Now those cards no longer appear. The same mechanism reported the Purview Suite (FLW) as included
+  plans the other lacks, and EMS E5 carries two of the suite's 23 plans (Defender for Cloud Apps and
+  Azure Information Protection Premium P2). Now those cards no longer appear. The same mechanism reported the Purview Suite (FLW) as included
   in F5 Compliance (EUR 72.00 a year), the second known limit of v0.9.230. No Microsoft page gives
   the Purview Suite (FLW) a plan list, so nothing is claimed between the two now. The Purview Suite
   (FLW) and the Purview Suite for Business beside EMS E5 no longer produce a card either. Also no
@@ -31,13 +31,16 @@ Pester test count the change was gated on. The current release is summarised in
   legacy-protocol replacement and the room assessment), that finding now books its full figure; the
   account total does not rise. None of the 40 real audit runs holds any of the licences named here,
   or EMS E5, so no delivered assessment changes. Verified at release scale, the full suite passed
-  10,585 tests across 73 files with zero failures and two skips; the previous version recorded
-  10,543 across 72 files, so 42 tests are new. A seat sweep against the previous version on 217,360
+  10,589 tests across 73 files with zero failures and two skips; the previous version recorded
+  10,543 across 72 files, so 46 tests are new. A seat sweep against the previous version on 217,360
   synthetic seats (twelve new licence stacks) differed on 5,974 seats, all on seven licence stacks.
   5,128 duplicate cards were withdrawn and 846 reworded (the Purview Suite for Business beside
   Microsoft 365 E5, same figure). 2,636 rows are lower, by EUR 290,025.60 in total; no row is
-  higher, none is above the account's cost, and there are no errors. Every other seat books the same
-  money as before.
+  higher, none is above the account's cost, and there are no errors. A second sweep on four stacks
+  added after review (F5 Security + Compliance, and Security and Compliance for Firstline Workers,
+  each beside the Purview Suite (FLW) and the Purview Suite for Business; 3,952 seats) withdrew
+  3,408 duplicate cards of EUR 72.00 that no Microsoft page supports either, with 1,744 rows lower
+  by EUR 125,568.00 in total and no row higher. Every other seat books the same money as before.
 - **The Copilot reclaim now stands down beside a booked shared-mailbox removal, so the Copilot
   licence is booked once.** Before, on a shared mailbox that held a Microsoft 365 Copilot licence,
   had no mail and no workload activity, and already had its licence removal booked by the

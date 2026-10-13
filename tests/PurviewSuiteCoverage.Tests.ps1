@@ -134,13 +134,21 @@ Describe 'Purview Suite coverage 2026-10-13 -- 070 through its real Evaluate' {
         @{ Skus = @('SPE_F5_COMP', 'INFORMATION_PROTECTION_COMPLIANCE');                  Why = 'F5 Compliance (7.40) does not include the Purview Suite (10.40); master booked 124.80 at High' }
         @{ Skus = @('SPE_F5_SECCOMP', 'INFORMATION_PROTECTION_COMPLIANCE');               Why = 'F5 Security + Compliance does not include the Purview Suite; master booked 124.80' }
         @{ Skus = @('M365_SECURITY_COMPLIANCE_FOR_FLW', 'INFORMATION_PROTECTION_COMPLIANCE'); Why = 'Security and Compliance for FLW does not include the Purview Suite; master booked 124.80' }
-        @{ Skus = @('EMSPREMIUM', 'INFORMATION_PROTECTION_COMPLIANCE');                   Why = 'EMS E5 carries Defender for Cloud Apps and nothing else of the suite; master read it as fully covered, 124.80' }
+        @{ Skus = @('EMSPREMIUM', 'INFORMATION_PROTECTION_COMPLIANCE');                   Why = 'EMS E5 carries two of the suite''s 23 plans (Defender for Cloud Apps, AIP Premium P2); master read it as fully covered, 124.80' }
         @{ Skus = @('EMSPREMIUM', 'PURVIEW_SUITE_FLW');                                   Why = 'the same for the Purview Suite (FLW)' }
         @{ Skus = @('EMSPREMIUM', 'M365_PURVIEW_SUITE_BUSINESS');                         Why = 'the same for the Purview Suite for Business' }
         @{ Skus = @('SPE_F5_COMP', 'PURVIEW_SUITE_FLW');                                  Why = 'no Microsoft page gives the (FLW) suite a plan list or names it as F5 Compliance; master booked 72.00 (the v0.9.230 known limit 2)' }
         @{ Skus = @('M365_SECURITY_COMPLIANCE_FOR_FLW', 'SPE_F5_COMP');                   Why = 'Security and Compliance for FLW lacks four of F5 Compliance''s plans on Learn; master booked 88.80' }
         @{ Skus = @('M365EDU_A5_STUUSEBNFT', 'SPE_F5_COMP');                              Why = 'a row with Defender for Cloud Apps and the archive but no Purview Suite proves nothing about F5 Compliance' }
         @{ Skus = @('SPB', 'M365_PURVIEW_SUITE_BUSINESS');                                Why = 'Business Premium carries no Defender for Cloud Apps: no card on master either (the control for the key)' }
+        # The four flips the adversarial review found (2026-10-13): the bigger frontline add-ons beside the
+        # two Purview suites. Master booked 72.00 at High on each through pass 2 (the suite's row, a
+        # subset); nobody can say either add-on includes either suite, and 070's pass 1 chases the
+        # CHILD's alias only, so F5 Security + Compliance's F5 Compliance token covers neither suite here.
+        @{ Skus = @('SPE_F1', 'SPE_F5_SECCOMP', 'PURVIEW_SUITE_FLW');                   Why = 'F5 Security + Compliance beside the (FLW) suite: master booked 72.00 (included in)' }
+        @{ Skus = @('SPE_F1', 'SPE_F5_SECCOMP', 'M365_PURVIEW_SUITE_BUSINESS');         Why = 'F5 Security + Compliance beside the Business suite: master booked 72.00 (fully covered by)' }
+        @{ Skus = @('SPE_F1', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'PURVIEW_SUITE_FLW'); Why = 'Security and Compliance for FLW beside the (FLW) suite: master booked 72.00' }
+        @{ Skus = @('SPE_F1', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'M365_PURVIEW_SUITE_BUSINESS'); Why = 'Security and Compliance for FLW beside the Business suite: master booked 72.00' }
     ) {
         $r = Invoke-Psc070 -Skus $Skus
         $r.Count | Should -Be 0 -Because $Why
