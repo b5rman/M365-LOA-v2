@@ -542,7 +542,7 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
   not minutes. On a room or equipment account, a calling plan among the six is treated as permitted
   beside Teams Rooms and is no longer counted as a saving. The note that a standalone Teams add-on
   needs a Teams-capable base now covers the pay-as-you-go plan as well. Verified at release scale:
-  10,372 tests across 72 files (0 failed, 2 skipped). In the seat sweep of 203,840 synthetic seats
+  10,536 tests across 72 files (0 failed, 2 skipped). In the seat sweep of 203,840 synthetic seats
   against the previous release, 372 rows are higher by exactly EUR 20.76 each (the country zone 1
   pay-as-you-go fee reported as unused on an account with zero calls) and 64 room rows are lower by
   EUR 20.76 each (a calling plan on a room is no longer counted as a saving), every one on a seat
