@@ -496,15 +496,33 @@ function Get-UsageBaseTier {
 
 function Test-CoHeldProvider {
     # Does any HELD sku other than the current base independently provide the capability plan?
-    # Standalone plan (canonical == plan) or a surviving suite whose SuiteIncludes carries it.
+    # Standalone plan (canonical == plan), a spelling whose coverage alias is the plan, or a surviving
+    # suite whose SuiteIncludes carries it -- or carries a token whose coverage alias is it.
     # Defined HERE (Task 13b) and REUSED by Task 18 -- single source of truth, do not redeclare.
+    #
+    # The coverage alias (M365SkuData.json skuCoverageAliases, one hop, as 070's pass 1 reads it) is
+    # what says the Purview Suite (FLW), the Purview Suite for Business and F5 Compliance provide
+    # what the Purview Suite (INFORMATION_PROTECTION_COMPLIANCE) provides: since 2026-10-13 their rows
+    # no longer carry the suite's part number (none of them includes the sellable suite, and the
+    # token made 070 book the suite as included in them), and F5 Security + Compliance's row names
+    # F5 Compliance, the product it includes. Without the alias read, the DLP disclosure would say
+    # the target strips E5-tier DLP beside a held licence that provides it. The other plans this
+    # helper is asked about (INTUNE_A, AAD_PREMIUM, AAD_PREMIUM_P2, ATP_ENTERPRISE) are the target of
+    # no coverage alias, so they read exactly as before.
     param([string[]]$HeldOthers, [string]$Plan, $SkuData)
     $si = if ($SkuData -and $SkuData.ContainsKey('SuiteIncludes')) { $SkuData.SuiteIncludes } else { @{} }
+    $cov = if ($SkuData -and $SkuData.ContainsKey('SkuCoverageAliases') -and $null -ne $SkuData.SkuCoverageAliases) { $SkuData.SkuCoverageAliases } else { @{} }
+    $coverageOf = { param([string]$Token) if ($cov.ContainsKey($Token)) { [string]$cov[$Token] } else { $null } }
     foreach ($h in $HeldOthers) {
         if ([string]::IsNullOrWhiteSpace($h)) { continue }
         $canon = Resolve-SkuCanonical -Held $h -SkuData $SkuData
         if ($canon -eq $Plan -or $h -eq $Plan) { return $true }
-        if ($si.ContainsKey($canon) -and (@($si[$canon]) -contains $Plan)) { return $true }
+        if ((& $coverageOf $h) -eq $Plan -or (& $coverageOf $canon) -eq $Plan) { return $true }
+        if ($si.ContainsKey($canon)) {
+            foreach ($tok in @($si[$canon])) {
+                if ($tok -eq $Plan -or (& $coverageOf $tok) -eq $Plan) { return $true }
+            }
+        }
     }
     return $false
 }

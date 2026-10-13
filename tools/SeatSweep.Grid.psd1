@@ -23,8 +23,13 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 205,504 seats
-# (247 shapes x 208 stacks x 2 families x 2 PstnData states) -- 2026-10-12 (the Copilot reclaim beside a booked
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 217,360 seats
+# (247 shapes x 220 stacks x 2 families x 2 PstnData states) -- 2026-10-13 (the Purview Suite is not included in a
+# frontline compliance add-on) added twelve stacks, no trait and no shape: the commercial Purview Suite beside each
+# frontline compliance add-on, beside EMS E5 and beside Microsoft 365 E5; F5 Compliance beside F5 Security + Compliance
+# and beside Security and Compliance for FLW; the Purview Suite (FLW) and the Purview Suite for Business beside EMS E5
+# and beside Microsoft 365 E5; the Purview Suite for Business beside Business Premium (see their entries after the
+# F5 Compliance + Purview Suite (FLW) stack); 2026-10-12 (the Copilot reclaim beside a booked
 # shared-mailbox removal) added the trait idleMbx and two shapes, no stack: a member shared mailbox with no mail and
 # no workload activity, without and with Defender for Office 365 scope (nonGuestSharedMbxIdle, nonGuestSharedMbxIdleMdo);
 # 2026-10-12, later the same day (the six
@@ -1099,6 +1104,28 @@
         @('SPE_F1', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'EXCHANGEARCHIVE_ADDON'),
         @('M365_F1', 'SPE_F5_COMP'),
         @('SPE_F1', 'SPE_F5_COMP', 'PURVIEW_SUITE_FLW'),
+        # 2026-10-13 (the Purview Suite is not included in a frontline compliance add-on): the
+        # commercial Purview Suite beside each of the three frontline add-ons (no card now; it
+        # booked 124.80 at High on every one), beside EMS E5 (no card; "fully covered" booked the
+        # same), and beside Microsoft 365 E5 (the card stays: E5 names it). F5 Compliance beside
+        # F5 Security + Compliance (the card stays: the bigger add-on's row names it) and beside
+        # Security and Compliance for FLW (no card: Microsoft's plan list for that licence lacks
+        # four of F5 Compliance's plans). The Purview Suite (FLW) and the Purview Suite for
+        # Business beside Microsoft 365 E5 (the card stays, through the coverage alias) and beside
+        # EMS E5 (no card). The Purview Suite for Business beside Business Premium (no card either
+        # way: Business Premium carries no Defender for Cloud Apps).
+        @('SPE_F1', 'SPE_F5_COMP', 'INFORMATION_PROTECTION_COMPLIANCE'),
+        @('SPE_F1', 'SPE_F5_SECCOMP', 'INFORMATION_PROTECTION_COMPLIANCE'),
+        @('SPE_F1', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'INFORMATION_PROTECTION_COMPLIANCE'),
+        @('SPE_F1', 'SPE_F5_SECCOMP', 'SPE_F5_COMP'),
+        @('SPE_F1', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'SPE_F5_COMP'),
+        @('EMSPREMIUM', 'INFORMATION_PROTECTION_COMPLIANCE'),
+        @('EMSPREMIUM', 'PURVIEW_SUITE_FLW'),
+        @('EMSPREMIUM', 'M365_PURVIEW_SUITE_BUSINESS'),
+        @('SPE_E5', 'INFORMATION_PROTECTION_COMPLIANCE'),
+        @('SPE_E5', 'PURVIEW_SUITE_FLW'),
+        @('SPE_E5', 'M365_PURVIEW_SUITE_BUSINESS'),
+        @('SPB', 'M365_PURVIEW_SUITE_BUSINESS'),
         @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP'),
         # 2026-10-03 (later): ...and beside both F5 Compliance and the archiving add-on, so the
         # disF5Archive and disAddonArchive shapes switch one copy's OWN archive plan off beside the

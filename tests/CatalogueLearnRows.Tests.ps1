@@ -103,9 +103,15 @@ Describe 'Catalogue rows checked against Microsoft Learn on 2026-10-03 -- what t
             $flw | Should -Contain $tok -Because "Learn lists $tok in Microsoft 365 Security and Compliance for Firstline Workers"
             $script:clrSi['SPE_F5_SECCOMP'] | Should -Contain $tok -Because 'and its F5 Security + Compliance sibling, which Learn lists with the same security plans, already carries it'
         }
-        foreach ($tok in @('ATP_ENTERPRISE', 'THREAT_INTELLIGENCE', 'WIN_DEF_ATP', 'INFORMATION_PROTECTION_COMPLIANCE')) {
+        foreach ($tok in @('ATP_ENTERPRISE', 'THREAT_INTELLIGENCE', 'WIN_DEF_ATP')) {
             $flw | Should -Contain $tok -Because 'the tokens the row already carried stay'
         }
+        # 2026-10-13: the Purview Suite's part number is gone from this row. Learn's plan list for the
+        # add-on lacks Data Investigations, Information Governance, Insider Risk Management and Records
+        # Management of the Purview Suite's (String ID INFORMATION_PROTECTION_COMPLIANCE), so it does
+        # not include that product; with the token, 070 booked the 10.40 suite as included in the
+        # add-on (tests/PurviewSuiteCoverage.Tests.ps1).
+        $flw | Should -Not -Contain 'INFORMATION_PROTECTION_COMPLIANCE' -Because 'the add-on does not include the sellable Purview Suite'
         $script:clrCaps.ContainsKey('M365_SECURITY_COMPLIANCE_FOR_FLW') | Should -BeFalse -Because 'non-vacuity: the add-on has no capability profile, so its row is the only statement'
     }
 

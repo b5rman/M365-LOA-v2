@@ -5918,16 +5918,16 @@ Describe 'BF-135 / BF-144 -- aliased suite spellings all carry their own suiteIn
     It 'INVARIANT: an aliased spelling never grants MORE than the canonical family it resolves to' {
         # A variant edition is its family minus what its name drops -- never plus. This is what
         # would catch a row copied from the wrong family, or a token invented while deriving one.
-        # SPE_F5_COMP is the one documented exception, and for two tokens only -- any other extra
-        # token on it still fails. Its row names INFORMATION_PROTECTION_COMPLIANCE, which is also
-        # the partnumber of its own canonical, so the containment reads as an over-grant when it is
-        # really a self-reference (predates BF-135). And since 2026-10-03 it carries
-        # EXCHANGE_ARCHIVE, which Microsoft 365 F5 Compliance bundles and Microsoft 365 E5
-        # Compliance does not (Microsoft Learn, "Product names and service plan identifiers for
-        # licensing", read 2026-10-03: EXCHANGE_S_ARCHIVE_ADDON on the F5 add-on only) -- E5
-        # Compliance rides on a suite whose own mailbox plan archives, F5 Compliance on a Kiosk
-        # mailbox that has no archive.
-        $allowedExtra = @{ 'SPE_F5_COMP' = @('INFORMATION_PROTECTION_COMPLIANCE', 'EXCHANGE_ARCHIVE') }
+        # SPE_F5_COMP is the one documented exception, and for one token only -- any other extra
+        # token on it still fails. Since 2026-10-03 it carries EXCHANGE_ARCHIVE, which Microsoft 365
+        # F5 Compliance bundles and Microsoft 365 E5 Compliance does not (Microsoft Learn, "Product
+        # names and service plan identifiers for licensing", read 2026-10-03: EXCHANGE_S_ARCHIVE_ADDON
+        # on the F5 add-on only) -- E5 Compliance rides on a suite whose own mailbox plan archives, F5
+        # Compliance on a Kiosk mailbox that has no archive. Until 2026-10-13 the row also named
+        # INFORMATION_PROTECTION_COMPLIANCE, the part number of its own canonical, which read as an
+        # over-grant and was a false one: F5 Compliance does not include the sellable Purview Suite
+        # (tests/PurviewSuiteCoverage.Tests.ps1), so the token is gone and the allowance with it.
+        $allowedExtra = @{ 'SPE_F5_COMP' = @('EXCHANGE_ARCHIVE') }
         foreach ($sku in $allowedExtra.Keys) {
             # The allowance must still be needed, or a stale entry would let a later typo through.
             foreach ($t in $allowedExtra[$sku]) {
