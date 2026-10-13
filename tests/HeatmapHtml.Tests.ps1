@@ -2192,7 +2192,7 @@ Describe 'M365-Heatmap.ps1 -- the License Inventory renders a tenant subscriptio
     }
 
     It 'the footnote carries the Retired sentence exactly once when a retired row is on the page, and not at all otherwise; its opening pin holds in both renders' {
-        $sentence = ' Retired: a licence Microsoft no longer sells or renews since the month shown.'
+        $sentence = ' Retired: a licence Microsoft stopped selling in the month shown.'
         $base = $script:tsSentenceOne + ' Assigned-seat annual cost at list price. Unassigned paid seats also appear in the Pool Waste tile on the Overview tab -- except a licence counted per onboarded server, whose seats are not unassigned.'
         $liveRow = New-TsStubRow -Sku 'SPE_E3' -Name 'Microsoft 365 E3' -Total 20 -Consumed 10 -Price 33.2 -Annual 3984 -Tenant $false
         $with = Invoke-TsRender -Html $script:tsHtml -Inventory @(

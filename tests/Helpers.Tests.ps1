@@ -11011,8 +11011,8 @@ Describe 'Test-SkuIsTenantLevel / Test-SkuIsUnassessedApp -- the catalogue list,
 }
 
 # ============================================================
-# Retired licences (owner decision 2026-10-12). M365SkuData.json holds a retiredSkus object: a part number Microsoft no longer sells or
-# renews, mapped to the date it stopped (a date a Microsoft source states, never a guess). Initialize-SkuData reads it into
+# Retired licences (owner decision 2026-10-12). M365SkuData.json holds a retiredSkus object: a part number Microsoft stopped selling,
+# mapped to the date it stopped (a date a Microsoft source states, never a guess). Initialize-SkuData reads it into
 # SkuData.RetiredSkus, Get-SkuRetiredDate answers with the date and Get-SkuRetiredMonth with the MM/yyyy text the executive summary
 # prints; the SKU inventory CSV's Retired column and the heatmap chip read the same key. Presentation only: no scenario, cost or saving.
 # ============================================================

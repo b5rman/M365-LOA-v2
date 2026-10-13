@@ -2645,7 +2645,7 @@ function renderSkuInventory() {
   const section = (header, items) => (items.length ? (header ? '<tbody>' + header + '</tbody>' : '')
     + '<tbody>' + items.map(rowHtml).join('') + '</tbody>' : '');
   // The last footnote sentence names the Retired chip, and only when a row carries one: with none the footnote is the text it always was.
-  const retiredNote = SKU_INVENTORY.some(s => s.retired) ? ' Retired: a licence Microsoft no longer sells or renews since the month shown.' : '';
+  const retiredNote = SKU_INVENTORY.some(s => s.retired) ? ' Retired: a licence Microsoft stopped selling in the month shown.' : '';
   box.innerHTML = '<div class="card">'
     + '<h3>License Inventory <span style="font-size:12px;font-weight:400;color:var(--text-dim);margin-left:8px">' + SKU_INVENTORY.length + ' license type(s) -- ' + paidConsumed + ' of ' + paidTotal + ' paid seats in use</span></h3>'
     + '<div class="tbl-wrap" style="margin-top:12px"><table class="lsort">'
