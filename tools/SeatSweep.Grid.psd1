@@ -23,8 +23,12 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 199,920 seats
-# (245 shapes x 204 stacks x 2 families x 2 PstnData states) -- 2026-10-12 (tenant spend: the
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 203,840 seats
+# (245 shapes x 208 stacks x 2 families x 2 PstnData states) -- 2026-10-12, later the same day (the six
+# calling-plan spellings the calling-plan set lacked) added four stacks, no trait and no shape: Microsoft 365
+# E3 with Teams Phone Standard beside the pay-as-you-go plan alone, the same beside Communications Credits,
+# beside the 240-minute Domestic Calling Plan, and beside the legacy PSTN Usage plan (see their entries after
+# the 120-minute stack); 2026-10-12 (tenant spend: the
 # Dynamics 365 app licences are priced and counted in the spend but kept out of every per-user cost, and
 # the tenant-level subscriptions are priced per tenant) added five stacks, no trait and no shape: Microsoft
 # 365 E3 beside Dynamics 365 Sales Enterprise (the seat's cost excludes the 91.00 and no card books it),
@@ -1291,6 +1295,25 @@
         # number the catalogue now names): 105's calling-plan shelfware opens at the price, 62.40 a
         # year on authoritative zero PSTN calls, Review / 0 where the call log is unmeasured.
         @('SPE_E5', 'MCOEV', 'MCOPSTN_5'),
+        # 2026-10-12 (the six calling-plan spellings the set lacked; licence expert, 2026-10-11), four
+        # stacks on Microsoft 365 E3 with a standalone Teams Phone Standard so 105's two read sites are
+        # reached without 070's duplicate on a bundled Phone System. The pay-as-you-go plan (1.73: a
+        # number and 0 minutes) ALONE: on master it was no calling plan at all (the Teams Phone card
+        # said "no Microsoft Calling Plan detected" and nothing priced it); now the card says the
+        # plan has no outbound route without Communications Credits, and the fee books 20.76 a year
+        # on authoritative zero calls, Review / 0 where the log is unmeasured.
+        @('SPE_E3', 'MCOEV', 'Microsoft_Teams_Calling_Plan_pay_as_you_go_(country_zone_1)'),
+        # The same plan BESIDE Communications Credits: a routed pair (no Teams Phone card at all,
+        # where master wrote none either because the credits were already a set member); the fee is
+        # still the shelfware, the credits never are.
+        @('SPE_E3', 'MCOEV', 'Microsoft_Teams_Calling_Plan_pay_as_you_go_(country_zone_1)', 'MCOPSTNC'),
+        # The 240-minute Domestic Calling Plan (no price row): a route (the Teams Phone card master
+        # wrote is gone) and, on zero calls, a shelfware card at Review with no figure where master
+        # dropped it in silence -- the unpriced-target rule until the owner prices it.
+        @('SPE_E3', 'MCOEV', 'MCOPSTN_6'),
+        # The legacy PSTN Usage Calling Plan (pay per minute, USD 0 idle): a route, and never a
+        # shelfware card on any basis -- the seat that proves the consumption exclusion.
+        @('SPE_E3', 'MCOEV', 'MCOPSTNPP'),
         # Viva Learning (3.50) beside Microsoft 365 E3: a priced licence the catalogue understands, so
         # it no longer hedges a neighbouring duplicate or counts as an unmapped licence.
         @('SPE_E3', 'VIVA_LEARNING'),

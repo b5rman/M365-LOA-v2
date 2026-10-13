@@ -8515,7 +8515,12 @@ Describe 'Test-HoldsTelephonyLicence' {
         foreach ($s in @('MCOEV','MCOEV_DOD','MCOEV_GOV','MCOPSTN1','MCOPSTN2','MCOPSTN5',
                          'MCOPSTN_1_GOV','MCOPSTN_2_GOV','MCOPSTNC','MCOCAP',
                          'MCOTEAMS_ESSENTIALS','PHONESYSTEM_VIRTUALUSER','TEAMS_PHONE_STANDARD',
-                         'MCOMEETADV')) {
+                         'MCOMEETADV',
+                         # 2026-10-12: the six spellings the calling-plan set gained; the two
+                         # pay-as-you-go ones share no MCOPSTN prefix.
+                         'Microsoft_Teams_Calling_Plan_pay_as_you_go_(country_zone_1)',
+                         'Microsoft_Teams_Calling_Plan_pay_as_you_go_(country_zone_1_US)',
+                         'MCOPSTN_6','MCOPSTN5_US','MCOPSTNEAU2','MCOPSTNPP')) {
             Test-HoldsTelephonyLicence -SkuList @($s) | Should -BeTrue -Because "$s can place or receive PSTN calls"
         }
     }

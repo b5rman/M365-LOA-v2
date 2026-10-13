@@ -11,12 +11,28 @@
 
         $teamsPhoneSkus  = $tenant.SkuData.TeamsPhoneSkus
         $callingPlanSkus = $tenant.SkuData.CallingPlanSkus
+        # 2026-10-12 (licence expert, 2026-10-11): two subsets of the calling-plan set, built beside it
+        # in Initialize-SkuData. Consumption billing (Communications Credits, the legacy PSTN Usage
+        # plan) is never priced as shelfware below; a zero-minute plan (pay-as-you-go: a number and
+        # 0 minutes) is a route only beside Communications Credits, which are themselves a set
+        # member -- so $hasCallingPlan reads true for the pair and false for the plan alone.
+        $consumptionCallingPlanSkus = $tenant.SkuData.CallingPlanConsumptionSkus
+        $zeroMinuteCallingPlanSkus  = $tenant.SkuData.CallingPlanZeroMinuteSkus
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
-        $hasTeamsPhone = $false; $hasCallingPlan = $false
+        # $zeroMinutePlanHeld = the first held pay-as-you-go spelling, or $null. It is read ONLY
+        # inside the no-calling-plan block below, where $hasCallingPlan is false by construction,
+        # so "held with no minute-granting plan and no Communications Credits" needs no second flag.
+        $hasTeamsPhone = $false; $hasCallingPlan = $false; $zeroMinutePlanHeld = $null
         foreach ($sku in $ctx.SkuList) {
             if ($teamsPhoneSkus.Contains($sku))  { $hasTeamsPhone  = $true }
-            if ($callingPlanSkus.Contains($sku)) { $hasCallingPlan = $true }
+            if ($callingPlanSkus.Contains($sku)) {
+                if ($zeroMinuteCallingPlanSkus.Contains($sku)) {
+                    if (-not $zeroMinutePlanHeld) { $zeroMinutePlanHeld = $sku }
+                } else {
+                    $hasCallingPlan = $true
+                }
+            }
         }
 
         # NO GUEST_REVIEW TERM HERE, DELIBERATELY, and the reason is worth recording because
@@ -222,13 +238,27 @@
                 # because conference rows do not prove a phone route and the DR tail then
                 # says the DR log was not counted. Savings/Tier/Confidence are unchanged --
                 # 0 calls is not proof of no route; the note keeps its own safety framing.
+                # 2026-10-12: a pay-as-you-go plan held without Communications Credits gets its own
+                # lead (the plan is there; the minutes are not), on the same two arms as the
+                # no-plan lead, whose two sentences stay byte-identical. A plan beside the credits
+                # never reaches this block ($hasCallingPlan is true for the pair).
+                $tpNoPlanLead = if ($zeroMinutePlanHeld) {
+                    "Teams Phone SKU assigned with $(Resolve-SkuFriendlyName $zeroMinutePlanHeld) but no Communications Credits detected. That plan grants a phone number and no calling minutes, so without Communications Credits this account has no outbound calling route on it."
+                } else {
+                    "Teams Phone SKU assigned but no Microsoft Calling Plan detected."
+                }
+                $tpNoPlanHedge = if ($zeroMinutePlanHeld) {
+                    " If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid. If no other PSTN route is configured, review with the Teams administrator whether Communications Credits are needed."
+                } else {
+                    " If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid. If no PSTN route is configured, review with the Teams administrator."
+                }
                 $tpPreamble = if (
                     $tpLiveRoute -or
                     ($tpRouteAuthoritative -and $tpDrLoaded -and $tpDrComplete)
                 ) {
-                    "Teams Phone SKU assigned but no Microsoft Calling Plan detected."
+                    $tpNoPlanLead
                 } else {
-                    "Teams Phone SKU assigned but no Microsoft Calling Plan detected. If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid. If no PSTN route is configured, review with the Teams administrator."
+                    "$tpNoPlanLead$tpNoPlanHedge"
                 }
                 # SIG-59 four-arm dormancy note (see the comment above the route block):
                 # NON-CONFERENCE authoritative usage (a Direct Routing call, or CP rows beyond
@@ -274,7 +304,10 @@
             $priorResults.ContainsKey('ONBOARDING_WATCH') -or
             (Test-SharedMbxConversionClaimed $priorResults)
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
-        $userCallingPlanSkus = @($ctx.SkuList | Where-Object { $callingPlanSkus.Contains($_) -and $_ -ne "MCOPSTNC" })
+        # Every held calling plan except the consumption pair (Communications Credits, the PSTN Usage
+        # plan: USD 0 idle, never shelfware). The pay-as-you-go fee and the unpriced fixed-fee plans
+        # stay in: a zero-call holder's fee is real shelfware, priced or reported as unpriced below.
+        $userCallingPlanSkus = @($ctx.SkuList | Where-Object { $callingPlanSkus.Contains($_) -and -not $consumptionCallingPlanSkus.Contains($_) })
 
         # Zero-PSTN-calls determination. Prefer the authoritative getPstnCalls log (PR5,
         # collected into $tenant.PstnCallProfile) when available -- a calling plan's shelfware
@@ -351,18 +384,22 @@
                 if ($pstnAvailable) { $callBasis = "calls in Microsoft's calling-plan PSTN log" }
             }
 
+            # The fallback-basis caveat, written ONCE for the priced and the unpriced arm below (the
+            # static-literal budget gate counts each copy of a sentence over 40 tokens).
+            $cpProxyCaveat = " The PSTN call log could not confirm PSTN inactivity for this user this run (unavailable or truncated) -- 0 Teams (VoIP/video) calls is a fallback proxy, not confirmed PSTN inactivity; verify actual calling-plan usage before removing."
+
             foreach ($cpSku in $userCallingPlanSkus) {
                 $cpPrice = Get-SkuMonthlyPrice $cpSku
+                $rec = [Recommendation]::new()
+                $rec.Tag = 'CALLING_PLAN_SHELFWARE'
                 if ($cpPrice -gt 0) {
                     $cpAnnual = [math]::Round($cpPrice * 12, 2)
-                    $rec = [Recommendation]::new()
-                    $rec.Tag = 'CALLING_PLAN_SHELFWARE'
                     if ($pstnAvailable) {
                         $rec.Text = "$(Resolve-SkuFriendlyName $cpSku) ($([char]0x20AC)$($cpPrice.ToString('N2'))/mo) assigned but 0 $callBasis in $pstnWindowLabel.$cpDrNote$cpCtxNote Annual cost: $([char]0x20AC)$($cpAnnual.ToString('N2'))."
                         $rec.Confidence = 'High'
                         $rec.Savings = $cpAnnual
                     } else {
-                        $rec.Text = "$(Resolve-SkuFriendlyName $cpSku) ($([char]0x20AC)$($cpPrice.ToString('N2'))/mo) assigned but 0 $callBasis in the last $rpDays days.$cpDrNote$cpCtxNote The PSTN call log could not confirm PSTN inactivity for this user this run (unavailable or truncated) -- 0 Teams (VoIP/video) calls is a fallback proxy, not confirmed PSTN inactivity; verify actual calling-plan usage before removing. Annual cost: $([char]0x20AC)$($cpAnnual.ToString('N2'))."
+                        $rec.Text = "$(Resolve-SkuFriendlyName $cpSku) ($([char]0x20AC)$($cpPrice.ToString('N2'))/mo) assigned but 0 $callBasis in the last $rpDays days.$cpDrNote$cpCtxNote$cpProxyCaveat Annual cost: $([char]0x20AC)$($cpAnnual.ToString('N2'))."
                         $rec.Confidence = 'Review'
                         # BF-106 (second half): the Savings assignment used to sit outside this
                         # if/else and booked $cpAnnual on BOTH arms. This arm's own text says
@@ -374,15 +411,30 @@
                         # licence, not a claim about what removing it would recover.
                         $rec.Savings = [decimal]0
                     }
-                    $rec.Tier = 2
-                    # Single-claimant hygiene (2026-07-20 deep review Slice 1, latent-only --
-                    # no other scenario reads TEAMS_PHONE/CALLING_PLAN_SHELFWARE via
-                    # Test-SkuClaimedByPrior today): name the SKU this per-SKU rec claimed,
-                    # mirroring 095-Shelfware's per-SKU idiom, so a future consumer can defer
-                    # SKU-precisely instead of adding a blanket tag check.
-                    $rec.Metadata = @{ FlaggedSkus = [string[]]@($cpSku) }
-                    $results.Add($rec)
+                } else {
+                    # 2026-10-12: a calling plan with no price row (MCOPSTN_6, MCOPSTN5_US,
+                    # MCOPSTNEAU2, the US pay-as-you-go spelling, the GOV pair) used to be
+                    # dropped here in silence. The repo's unpriced-target rule: the card names
+                    # the licence at Review with no figure -- no cost sentence, no euro of any
+                    # kind -- until the owner supplies a price, when the arm above takes over.
+                    # The two bases keep their own window and proxy sentences.
+                    $cpUnpricedNote = " A savings figure is unavailable because this calling plan is not in the current price list."
+                    if ($pstnAvailable) {
+                        $rec.Text = "$(Resolve-SkuFriendlyName $cpSku) assigned but 0 $callBasis in $pstnWindowLabel.$cpDrNote$cpCtxNote$cpUnpricedNote"
+                    } else {
+                        $rec.Text = "$(Resolve-SkuFriendlyName $cpSku) assigned but 0 $callBasis in the last $rpDays days.$cpDrNote$cpCtxNote$cpProxyCaveat$cpUnpricedNote"
+                    }
+                    $rec.Confidence = 'Review'
+                    $rec.Savings = [decimal]0
                 }
+                $rec.Tier = 2
+                # Single-claimant hygiene (2026-07-20 deep review Slice 1, latent-only --
+                # no other scenario reads TEAMS_PHONE/CALLING_PLAN_SHELFWARE via
+                # Test-SkuClaimedByPrior today): name the SKU this per-SKU rec claimed,
+                # mirroring 095-Shelfware's per-SKU idiom, so a future consumer can defer
+                # SKU-precisely instead of adding a blanket tag check.
+                $rec.Metadata = @{ FlaggedSkus = [string[]]@($cpSku) }
+                $results.Add($rec)
             }
         }
 
