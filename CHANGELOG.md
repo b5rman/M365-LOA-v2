@@ -19,7 +19,7 @@ Pester test count the change was gated on. The current release is summarised in
   summary and the Word report, now name the month it was withdrawn from sale ("retired 09/2023")
   beside the existing renewal note. The dates live in the licence catalogue: a report from an older
   catalogue or inventory file shows no chip and reads exactly as before. No assessment, cost or
-  saving changes. Gated on 10,371 tests across 71 files (0 failed, 2 skipped).
+  saving changes. Gated on 10,510 tests across 71 files (0 failed, 2 skipped).
 - **A whole-account removal that rests on sign-in evidence alone now includes the account's Dynamics
   365 app licences in its figure.** A removal card for an account that has never signed in, is
   dormant, is a dormant admin or is disabled now counts its priced Dynamics 365 app licences in its
