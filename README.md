@@ -231,7 +231,7 @@ failing does not stop the audit or the others:
 |---|------|-------------|
 | 1 | **M365_LicenseOptimization_{ts}.csv** | Main per-user report: usage data, platform flags, intensity scores, capability levels, cost, assessment text, pre-computed `Estimated Annual Savings (EUR)` and `Estimated Compliance Cost (EUR)` columns, plus the unconditional `Archive Size (MB)` field after `Guest Invitation` |
 | 2 | **M365_ServicePlanDetail_{ts}.csv** | Granular SKU and service plan breakdown per user with provisioning status |
-| 3 | **M365_SkuInventory_{ts}.csv** | Tenant-level license inventory with friendly names, consumed/available counts, pricing, subscription status, and expiry dates |
+| 3 | **M365_SkuInventory_{ts}.csv** | Tenant-level license inventory with friendly names, consumed/available counts, pricing, subscription status, and expiry dates, and the month a license was withdrawn from sale (`Retired`) |
 | 4 | **M365_OptimizationSummary_{ts}.txt** | Human-readable summary: executive summary with tiered savings model, cost analysis, assessment distribution, Copilot reclaim pipeline breakdown, data collection warnings, manual audit checklist (from LOA rule pack) |
 | 5 | **M365_ExecutiveSummary_{ts}.csv** | 9-tier executive summary: Tier 1 quick wins, Tier 2 right-sizing, Tenant optimization, Product flags, Copilot pipeline, Operational Review, Licensing Compliance (CA/MDO/PIM breakdown), Security & Compliance coverage, and Security Posture distribution |
 | 6 | **M365_LicenseOptimization_{ts}.xlsx** | Excel workbook with up to 15 worksheets (see below) |
@@ -517,6 +517,18 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
 
 ### Unreleased
 
+- **Retired licences show the month they were withdrawn from sale.** On the heatmap's Licenses &
+  Subscriptions tab, a licence Microsoft no longer sells carries a "Retired MM/YYYY" chip beside the
+  Tenant subscription and Trial chips, with the footnote "Retired: a licence Microsoft stopped
+  selling in the month shown.", shown only when the tenant holds such a licence. Three licences
+  carry the month today: Teams Rooms Standard and Teams Rooms Premium (09/2022) and the legacy
+  Dynamics 365 for Marketing user licence (09/2023). The SKU inventory CSV and the workbook's SKU
+  Inventory sheet gain a last column, Retired, with the withdrawal date or blank. The executive
+  summary row for accounts holding the legacy Marketing user licence, and its line in the text
+  summary and the Word report, now name the month it was withdrawn from sale ("retired 09/2023")
+  beside the existing renewal note. The dates live in the licence catalogue: a report from an older
+  catalogue or inventory file shows no chip and reads exactly as before. No assessment, cost or
+  saving changes. Gated on 10,371 tests across 71 files (0 failed, 2 skipped).
 - **A whole-account removal that rests on sign-in evidence alone now includes the account's Dynamics
   365 app licences in its figure.** A removal card for an account that has never signed in, is
   dormant, is a dormant admin or is disabled now counts its priced Dynamics 365 app licences in its
