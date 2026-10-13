@@ -45,7 +45,7 @@ Pester test count the change was gated on. The current release is summarised in
   higher, each by exactly EUR 1,092.00 (Sales Enterprise), none lower, none above the account's cost
   plus the claimed amount, no errors, and four compliance cost figures on a guest holding only a
   Dynamics licence fell to 0, because the removal booked there already stands that cost down. Gated
-  on 10,476 tests across 71 files (0 failed, 2 skipped).
+  on 10,485 tests across 71 files (0 failed, 2 skipped).
 
 - **Dynamics 365 app licences and tenant-level subscriptions are now priced and counted in the
   spend, and never assessed.** They were shown as "unknown price" or left out of every total. No
