@@ -899,9 +899,14 @@ function Build-ExecutiveSummary {
         if ($spendNotAssessed.UnassessedSpend -gt 0) {
             $dynamicsSpendLabel = "Unassessed app licences (Dynamics 365): $($spendNotAssessed.UnassessedAccounts) account(s)"
             if ($spendNotAssessed.UnassessedClaimed -gt 0) {
-                $dynamicsSpendLabel += ", of which $([char]0x20AC)$($spendNotAssessed.UnassessedClaimed.ToString('N2'))/yr on $($spendNotAssessed.UnassessedClaimedAccounts) account(s) with no sign-in is booked for removal"
+                $dynamicsSpendLabel += ", of which $([char]0x20AC)$($spendNotAssessed.UnassessedClaimed.ToString('N2'))/yr on $($spendNotAssessed.UnassessedClaimedAccounts) disabled, dormant or never-signed-in account(s) is booked for removal"
             }
             & $addRow "Spend" $dynamicsSpendLabel $spendNotAssessed.UnassessedAccounts $spendNotAssessed.UnassessedSpend (& $spendPct $spendNotAssessed.UnassessedSpend)
+            # The booked part again, in a row of its own: the label above says it for a person, this row is what a machine reads (the heatmap's spend
+            # tooltip), so no reader has to take a number out of a label's tail. Present only when a sign-in route booked part of the Dynamics spend.
+            if ($spendNotAssessed.UnassessedClaimed -gt 0) {
+                & $addRow "Spend" "Dynamics 365 app licences booked for removal: $($spendNotAssessed.UnassessedClaimedAccounts) account(s)" $spendNotAssessed.UnassessedClaimedAccounts $spendNotAssessed.UnassessedClaimed (& $spendPct $spendNotAssessed.UnassessedClaimed)
+            }
         }
     }
 
@@ -2240,15 +2245,19 @@ function Export-OptimizationSummaryText {
         }
         if ($spendTxt.UnassessedSpend -gt 0) {
             # The head of the line is the one M365-AssessmentDoc.ps1 parses (anchored on "Dynamics 365 user licences: N account(s) -- EUR X/yr"),
-            # so it is byte-identical in every variant; only the tail says whether a sign-in route booked part of the counted spend.
+            # so it is byte-identical in every variant; only the tail says whether a sign-in route booked part of the counted spend. The booked
+            # part has a line of its own just below, which the parser reads: a parser that read a tail would make every wording change a parser change.
             $dynamicsTxtTail = if ($spendTxt.UnassessedClaimed -le 0) {
                 "no assessment books them (no Dynamics usage is collected)"
             } elseif ($spendTxt.UnassessedClaimed -ge $spendTxt.UnassessedSpend) {
-                "$E$($spendTxt.UnassessedClaimed.ToString('N2'))/yr of it on $($spendTxt.UnassessedClaimedAccounts) account(s) with no sign-in is booked for removal (no Dynamics usage is collected)"
+                "$E$($spendTxt.UnassessedClaimed.ToString('N2'))/yr of it on $($spendTxt.UnassessedClaimedAccounts) disabled, dormant or never-signed-in account(s) is booked for removal (no Dynamics usage is collected)"
             } else {
-                "$E$($spendTxt.UnassessedClaimed.ToString('N2'))/yr of it on $($spendTxt.UnassessedClaimedAccounts) account(s) with no sign-in is booked for removal, the rest is not assessed (no Dynamics usage is collected)"
+                "$E$($spendTxt.UnassessedClaimed.ToString('N2'))/yr of it on $($spendTxt.UnassessedClaimedAccounts) disabled, dormant or never-signed-in account(s) is booked for removal, the rest is not assessed (no Dynamics usage is collected)"
             }
             [void]$sb.AppendLine("    Dynamics 365 user licences: $($spendTxt.UnassessedAccounts) account(s) -- $E$($spendTxt.UnassessedSpend.ToString('N2'))/yr counted in spend; $dynamicsTxtTail")
+            if ($spendTxt.UnassessedClaimed -gt 0) {
+                [void]$sb.AppendLine("    Dynamics 365 user licences booked for removal: $($spendTxt.UnassessedClaimedAccounts) account(s) -- $E$($spendTxt.UnassessedClaimed.ToString('N2'))/yr (disabled, dormant or never signed in)")
+            }
         }
         if ($spendTxt.UnassessedClaimed -gt 0) {
             [void]$sb.AppendLine("    Note: these amounts are inside Total Annual M365 Spend and in no saving, apart from the Dynamics 365 amount booked for removal above.")

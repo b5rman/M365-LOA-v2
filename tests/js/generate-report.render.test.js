@@ -312,6 +312,52 @@ describe('Spend counted, not assessed -- the tenant-level subscriptions and the 
     const text = render({ spendNotAssessed: { items: SPEND.items[0], total: '\u20ac2.160,00', dynamics: null } });
     assert.ok(text.includes('Office 365 Extra File Storage 1000 \u20ac2.160,00'));
   });
+
+  // The part of the Dynamics spend that a whole-account removal resting on sign-in evidence alone BOOKS (the second owner decision of 2026-10-12): the .txt
+  // carries it on a line of its own, M365-AssessmentDoc.ps1 parses that into spendNotAssessed.dynamicsClaimed, and the page must not go on saying that no
+  // finding books any of the Dynamics amount (the first fix round).
+  const CLAIMED = { accounts: '2', amount: '\u20ac2.184,00' };
+  // docxText joins the runs of a paragraph with a space ("/yr , of which"); the page itself has none there, so the paragraph checks read it closed up.
+  const tight = (s) => s.replace(/\s+([,.;])/g, '$1');
+  const section = (text) => {
+    const from = text.indexOf('Spend Counted, Not Assessed');
+    const to = text.indexOf('Account & Role Overview');
+    assert.ok(from !== -1 && to > from, 'the section must be present and end before the account overview');
+    return text.slice(from, to);
+  };
+
+  test('with the booked part present the intro names the one exception and the Dynamics paragraph says how much is booked for removal', () => {
+    const text = render({ spendNotAssessed: { ...SPEND, dynamicsClaimed: CLAIMED } });
+    assert.ok(text.includes('These amounts are inside the Total Annual Spend above. They are not savings, with one exception: the Dynamics 365 amount booked for removal below is already inside the Estimated Optimization Potential.'), 'the intro');
+    assert.ok(tight(text).includes('Dynamics 365 user licenses: 3 account(s), \u20ac3.276,00/yr, of which \u20ac2.184,00/yr on 2 disabled, dormant or never-signed-in account(s) is booked for removal.'), 'the paragraph names the booked part and the accounts');
+    assert.ok(text.includes('The assessment collects no Dynamics usage, so these licences are counted in spend and not assessed, apart from the amount booked for removal.'), 'and its closing sentence keeps the exception');
+    assert.ok(!text.includes('and no finding in this report books them'), 'the old intro is gone: it would contradict the paragraph');
+    assert.ok(!text.includes('counted in spend and are not assessed'), 'and so is the old closing sentence');
+  });
+
+  test('CONTROL: without the key (absent, null, empty, or no amount) the section is the one it always was, to the byte', () => {
+    const baseline = section(render({ spendNotAssessed: SPEND }));
+    assert.ok(baseline.includes('and no finding in this report books them.'), 'non-vacuity: the old intro is in the baseline');
+    assert.ok(baseline.includes('counted in spend and are not assessed.'), 'and so is the old closing sentence');
+    assert.ok(!baseline.includes('booked for removal'), 'and nothing about a booked part');
+    for (const absent of [null, {}, { accounts: '2', amount: '' }, { accounts: '', amount: '' }]) {
+      assert.equal(section(render({ spendNotAssessed: { ...SPEND, dynamicsClaimed: absent } })), baseline, `${JSON.stringify(absent)} must render the section exactly as without the key`);
+    }
+  });
+
+  test('the booked part is read only beside the Dynamics line it is a part of: with no Dynamics accounts the section is the subscriptions alone, in the old words', () => {
+    const text = render({ spendNotAssessed: { items: SPEND.items, total: SPEND.total, dynamics: null, dynamicsClaimed: CLAIMED } });
+    assert.ok(text.includes('and no finding in this report books them.'));
+    assert.ok(!text.includes('booked for removal'));
+    assert.ok(!text.includes('Dynamics 365 user licenses'));
+  });
+
+  test('the booked part with Dynamics licences alone (no subscriptions) renders the paragraph and no table', () => {
+    const text = render({ spendNotAssessed: { items: [], total: '', dynamics: SPEND.dynamics, dynamicsClaimed: CLAIMED } });
+    assert.ok(text.includes('with one exception'));
+    assert.ok(tight(text).includes('of which \u20ac2.184,00/yr on 2 disabled, dormant or never-signed-in account(s) is booked for removal.'));
+    assert.ok(!text.includes('Tenant-level subscription'), 'no subscriptions, no table');
+  });
 });
 
 describe('generate-report.js -- CLI contract', () => {

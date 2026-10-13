@@ -228,18 +228,27 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
             # iteration so a subscription's own NAME can never reach the section switches below; the block's header
             # and its Note line carry no amount and are skipped (the Note by the top-of-loop "Note:" rule).
             if ($trimmed -match '^(.+?):\s*(\d+) unit\(s\) -- €([\d.,]+)/yr') {
-                if ($null -eq $result.spendNotAssessed) { $result.spendNotAssessed = @{ items = @(); total = ''; dynamics = $null } }
+                if ($null -eq $result.spendNotAssessed) { $result.spendNotAssessed = @{ items = @(); total = ''; dynamics = $null; dynamicsClaimed = $null } }
                 $result.spendNotAssessed.items += @{ name = $Matches[1].Trim(); units = $Matches[2]; amount = '€' + $Matches[3] }
                 continue
             }
             if ($trimmed -match '^Tenant-level subscriptions total\s*:\s*€([\d.,]+)/yr') {
-                if ($null -eq $result.spendNotAssessed) { $result.spendNotAssessed = @{ items = @(); total = ''; dynamics = $null } }
+                if ($null -eq $result.spendNotAssessed) { $result.spendNotAssessed = @{ items = @(); total = ''; dynamics = $null; dynamicsClaimed = $null } }
                 $result.spendNotAssessed.total = '€' + $Matches[1]
                 continue
             }
             if ($trimmed -match '^Dynamics 365 user licences:\s*(\d+) account\(s\) -- €([\d.,]+)/yr') {
-                if ($null -eq $result.spendNotAssessed) { $result.spendNotAssessed = @{ items = @(); total = ''; dynamics = $null } }
+                if ($null -eq $result.spendNotAssessed) { $result.spendNotAssessed = @{ items = @(); total = ''; dynamics = $null; dynamicsClaimed = $null } }
                 $result.spendNotAssessed.dynamics = @{ accounts = $Matches[1]; amount = '€' + $Matches[2] }
+                continue
+            }
+            # The part of that Dynamics spend a whole-account removal BOOKS (the second owner decision of 2026-10-12): a line of its own, read by its
+            # own anchored pattern, so the line above keeps parsing the COUNTED amount and no pattern ever reads a wording tail. "licences booked for
+            # removal:" can never match the pattern above, which needs the colon right after "licences". Absent when nothing is booked: the key
+            # stays $null and the report renders the section as it always did.
+            if ($trimmed -match '^Dynamics 365 user licences booked for removal:\s*(\d+) account\(s\) -- \u20AC([\d.,]+)/yr') {
+                if ($null -eq $result.spendNotAssessed) { $result.spendNotAssessed = @{ items = @(); total = ''; dynamics = $null; dynamicsClaimed = $null } }
+                $result.spendNotAssessed.dynamicsClaimed = @{ accounts = $Matches[1]; amount = ([string][char]0x20AC) + $Matches[2] }
                 continue
             }
             # Tier 1 items

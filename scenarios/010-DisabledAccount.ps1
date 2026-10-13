@@ -122,7 +122,12 @@
         # licence it holds is as removable as the Microsoft 365 one, and each adds its price to the figure through
         # Add-UnassessedLicenceClaim and splices the claimed sentence where it spliced the one below. The unpriced half is kept on its own
         # for them. The disabled shared-mailbox cards, the retain cards and the free-SKU card do not claim it.
-        $unassessedClause010 = Get-UnassessedLicenceClause -Ctx $ctx
+        # The route's own evidence, said once for the three claiming cards: the claimed sentence ends "included in this figure because <this>".
+        # A disabled account may have signed in yesterday, so it is the state of the account that is the reason, never a missing sign-in.
+        $claimReason010 = 'the account is disabled'
+        # -PriorResults: a card of this file that does not claim, beside an earlier assessment that books the claim, says the licence is
+        # already included there (010 runs first today, so the set is empty here; passing it keeps the rule one rule).
+        $unassessedClause010 = Get-UnassessedLicenceClause -Ctx $ctx -PriorResults $priorResults
         $unpricedOnlyClause010 = Get-UnpricedLicenseClause -Skus $unpricedPaid010 -NothingPriced ($userAnnualCost -le 0)
         $unpricedClause010 = $unpricedOnlyClause010 + $unassessedClause010
         # INACTIVE_HOLD says the same thing INSIDE its money sentence instead: on a qualifying
@@ -131,7 +136,7 @@
         # line), so a sentence of its own would be an eighth against the repo's 7-sentence budget.
         # The words are the helper's own, as a parenthetical after the figure it qualifies.
         $unpricedOnlyFold010 = Get-UnpricedLicenseClause -Skus $unpricedPaid010 -NothingPriced ($userAnnualCost -le 0) -Inline
-        $unassessedInline010 = Get-UnassessedLicenceClause -Ctx $ctx -Inline
+        $unassessedInline010 = Get-UnassessedLicenceClause -Ctx $ctx -Inline -PriorResults $priorResults
 
         # Litigation hold scenarios
         #
@@ -424,7 +429,7 @@
                 # (the whole PAID stack, and only when the figure is above 0), with the licence appended by the claim.
                 $rec.Savings = $userAnnualCost
                 if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
-                $holdClaim010 = Add-UnassessedLicenceClaim -Rec $rec -Ctx $ctx -SkuData $tenant.SkuData -Inline
+                $holdClaim010 = Add-UnassessedLicenceClaim -Rec $rec -Ctx $ctx -SkuData $tenant.SkuData -Inline -Reason $claimReason010
                 $holdDynamics010 = if ($holdClaim010 -ne '') { $holdClaim010 } else { $unassessedInline010 }
                 $holdFold010 = $unpricedOnlyFold010 + $holdDynamics010
                 $holdFigure010 = $rec.Savings
@@ -620,7 +625,7 @@
             if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
             # THE CLAIM (owner decision 2026-10-12, the second one): a disabled account is dead on every channel, so this card claims a
             # Dynamics 365 licence the account holds (Add-UnassessedLicenceClaim: the figure, the stamp and the sentence), still at Review.
-            $reviewClaim010 = Add-UnassessedLicenceClaim -Rec $rec -Ctx $ctx -SkuData $tenant.SkuData
+            $reviewClaim010 = Add-UnassessedLicenceClaim -Rec $rec -Ctx $ctx -SkuData $tenant.SkuData -Reason $claimReason010
             $reviewDynamics010 = if ($reviewClaim010 -ne '') { $reviewClaim010 } else { $unassessedClause010 }
             $rec.Text       = "Account sign-in is blocked. Exchange Online mailbox data is not available for this account, so litigation hold status could not be checked. Review whether active holds exist before removing the license to avoid data loss.$unpricedOnlyClause010$reviewDynamics010$earlyMdoWarning010$dataBackupNote"
             $results.Add($rec)
@@ -1191,7 +1196,7 @@
             # THE CLAIM (owner decision 2026-10-12, the second one): a disabled account is dead on every channel, so this card claims a
             # Dynamics 365 licence the account holds (Add-UnassessedLicenceClaim: the figure, the stamp and the sentence). The free-SKU
             # twin in the else below is a different card and does not.
-            $daClaim010 = Add-UnassessedLicenceClaim -Rec $rec -Ctx $ctx -SkuData $tenant.SkuData
+            $daClaim010 = Add-UnassessedLicenceClaim -Rec $rec -Ctx $ctx -SkuData $tenant.SkuData -Reason $claimReason010
             $daDynamics010 = if ($daClaim010 -ne '') { $daClaim010 } else { $unassessedClause010 }
             # $daMdoWarning010 sits before $dataBackupNote: both dashboards eject the IMPORTANT
             # callout from the bullet list, so it must stay last.

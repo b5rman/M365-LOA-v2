@@ -208,7 +208,7 @@
                 $rec.Tier = 2
                 $rec.Text += " This assessment covers only the standalone Teams license -- the account's other paid licenses ($($otherPaidSkus -join ', ')) are not included in this figure."
             }
-            $rec.Text += Get-UnassessedLicenceClause -Ctx $ctx
+            $rec.Text += Get-UnassessedLicenceClause -Ctx $ctx -PriorResults $priorResults
             # LAST, after every note -- see the $moneyLine091 comment above.
             $rec.Text += $moneyLine091
         } else {

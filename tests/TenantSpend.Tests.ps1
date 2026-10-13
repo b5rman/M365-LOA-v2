@@ -267,7 +267,7 @@ Describe 'TenantSpend -- one tenant through every surface' {
             Get-TsAmount 'Spend' 'TENANT-LEVEL SUBSCRIPTIONS TOTAL' | Should -Be $script:tsTenantLevel
             # The row keeps the COUNTED spend as its amount and says in its label how much of it is booked for removal (here all of it: the three holders claim).
             $en = [System.Globalization.CultureInfo]::GetCultureInfo('en-US')
-            $label = 'Unassessed app licences (Dynamics 365): 3 account(s), of which ' + $script:tsEuro + $script:tsUnassessed.ToString('N2', $en) + '/yr on 3 account(s) with no sign-in is booked for removal'
+            $label = 'Unassessed app licences (Dynamics 365): 3 account(s), of which ' + $script:tsEuro + $script:tsUnassessed.ToString('N2', $en) + '/yr on 3 disabled, dormant or never-signed-in account(s) is booked for removal'
             Get-TsAmount 'Spend' $label | Should -Be $script:tsUnassessed
         }
 
@@ -301,9 +301,57 @@ Describe 'TenantSpend -- one tenant through every surface' {
             @(& $line ('^      Tenant-level subscriptions total : ' + [regex]::Escape($e + $script:tsTenantLevel.ToString('N2', $en)) + '/yr')).Count | Should -Be 1
             @(& $line ('^    Dynamics 365 user licences: 3 account\(s\) -- ' + [regex]::Escape($e + $script:tsUnassessed.ToString('N2', $en)) + '/yr counted in spend')).Count | Should -Be 1
             # ... and the rest of that line says how much of the counted spend is booked: here all of it (the three holders claim), so there is no "rest".
-            @(& $line ('^    Dynamics 365 user licences: 3 account\(s\) -- ' + [regex]::Escape($e + $script:tsUnassessed.ToString('N2', $en)) + '/yr counted in spend; ' + [regex]::Escape($e + $script:tsUnassessed.ToString('N2', $en)) + '/yr of it on 3 account\(s\) with no sign-in is booked for removal \(no Dynamics usage is collected\)$')).Count | Should -Be 1
+            @(& $line ('^    Dynamics 365 user licences: 3 account\(s\) -- ' + [regex]::Escape($e + $script:tsUnassessed.ToString('N2', $en)) + '/yr counted in spend; ' + [regex]::Escape($e + $script:tsUnassessed.ToString('N2', $en)) + '/yr of it on 3 disabled, dormant or never-signed-in account\(s\) is booked for removal \(no Dynamics usage is collected\)$')).Count | Should -Be 1
             @(& $line '^    Note: these amounts are inside Total Annual M365 Spend and in no saving, apart from the Dynamics 365 amount booked for removal above\.$').Count | Should -Be 1 -Because 'a Note that said "in no saving" would be false of the booked part'
             @(& $line ('^    Pool waste total\s+: ' + [regex]::Escape($e + $script:tsPool.ToString('N2', $en)) + '/yr')).Count | Should -Be 1
+        }
+
+        It 'the Dynamics amount that a sign-in route BOOKS has a Spend row and a .txt line of its own, for a machine to read: the claimed amount and the number of accounts, beside the counted spend and never instead of it (the first fix round)' {
+            $e = $script:tsEuro
+            $en = [System.Globalization.CultureInfo]::GetCultureInfo('en-US')
+            $row = @($script:tsSummary | Where-Object { $_.Tier -eq 'Spend' -and $_.Category -like 'Dynamics 365 app licences booked for removal:*' })
+            $row.Count | Should -Be 1
+            $row[0].Category | Should -Be 'Dynamics 365 app licences booked for removal: 3 account(s)'
+            $row[0].Users | Should -Be 3
+            [decimal]$row[0].'Annual Amount (EUR)' | Should -Be $script:tsUnassessed -Because 'the three holders claim, so the whole counted Dynamics spend is booked'
+            $row[0].'Pct of Spend' | Should -Be ([math]::Round($script:tsUnassessed / $script:tsTotal * 100, 1).ToString($en) + '%') -Because 'the spend percentage, like its neighbours'
+            # it stands directly after the counted row, in the Spend tier, and the counted row keeps its amount
+            $spend = @($script:tsSummary | Where-Object { $_.Tier -eq 'Spend' })
+            $countedAt = [array]::IndexOf(@($spend | ForEach-Object { $_.Category }), @($spend | Where-Object { $_.Category -like 'Unassessed app licences (Dynamics 365):*' })[0].Category)
+            $countedAt | Should -BeGreaterOrEqual 0
+            $spend[$countedAt + 1].Category | Should -Be $row[0].Category
+            [decimal]$spend[$countedAt].'Annual Amount (EUR)' | Should -Be $script:tsUnassessed
+            # the .txt: one line, directly after the counted line
+            $line = '    Dynamics 365 user licences booked for removal: 3 account(s) -- ' + $e + $script:tsUnassessed.ToString('N2', $en) + '/yr (disabled, dormant or never signed in)'
+            @($script:tsTxt | Where-Object { $_ -ceq $line }).Count | Should -Be 1
+            $countedLine = [array]::FindIndex([string[]]@($script:tsTxt), [Predicate[string]]{ param($l) $l.StartsWith('    Dynamics 365 user licences: ') })
+            $countedLine | Should -BeGreaterOrEqual 0
+            $script:tsTxt[$countedLine + 1] | Should -BeExactly $line
+            # NOT a saving of its own and NOT spend: the bill and the reconciliation are the ones the neighbouring pins hold
+            Get-TsAmount 'Overview' 'Total Annual M365 Spend' | Should -Be $script:tsTotal
+            (Get-TsAmount 'Overview' 'Estimated Optimization Potential') | Should -Be 10245.12
+        }
+
+        It 'a tenant where no sign-in route booked any of it (an older CSV without column 108) has neither the row nor the line, and the counted rows and the spend are the same (the first fix round)' {
+            $e = $script:tsEuro
+            $en = [System.Globalization.CultureInfo]::GetCultureInfo('en-US')
+            $legacyRows = @($script:tsRowArray | ForEach-Object { $_ | Select-Object -Property * -ExcludeProperty 'Unassessed Licence Claimed (EUR)' })
+            $orig = [System.Threading.Thread]::CurrentThread.CurrentCulture
+            try {
+                [System.Threading.Thread]::CurrentThread.CurrentCulture = $en
+                $summary = Build-ExecutiveSummary -UserRows $legacyRows -SkuInventoryData $script:tsInv -SubscribedSkus $script:tsSubscribed
+                $folder = Join-Path $TestDrive 'tenant-spend-legacy'; New-Item -ItemType Directory -Path $folder -Force | Out-Null
+                $txtPath = Export-OptimizationSummaryText -UserRows $legacyRows -SummaryRows $summary -SubscribedSkus $script:tsSubscribed -OutputFolder $folder -Timestamp '20261012_000002' -SkuInventoryData $script:tsInv
+            } finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $orig }
+            $txt = @(Get-Content -LiteralPath $txtPath -Encoding UTF8)
+            @($summary | Where-Object { $_.Category -like 'Dynamics 365 app licences booked for removal:*' }).Count | Should -Be 0
+            @($txt | Where-Object { $_ -like '*booked for removal*' }).Count | Should -Be 0
+            $dyn = @($summary | Where-Object { $_.Tier -eq 'Spend' -and $_.Category -like 'Unassessed app licences (Dynamics 365):*' })
+            $dyn.Count | Should -Be 1 -Because 'non-vacuity: the counted row is there'
+            $dyn[0].Category | Should -Be 'Unassessed app licences (Dynamics 365): 3 account(s)'
+            @($txt | Where-Object { $_ -ceq ('    Dynamics 365 user licences: 3 account(s) -- ' + $e + $script:tsUnassessed.ToString('N2', $en) + '/yr counted in spend; no assessment books them (no Dynamics usage is collected)') }).Count | Should -Be 1
+            # the spend is the same bill with and without the claim: the claim moves the savings, not the spend
+            [decimal](@($summary | Where-Object { $_.Category -eq 'Total Annual M365 Spend' })[0].'Annual Amount (EUR)') | Should -Be $script:tsTotal
         }
 
         It 'the partly claimed case: an active Dynamics holder that no card claims stays in the counted spend only, the row label says how much is booked and on how many accounts, and the .txt says the rest is not assessed' {
@@ -332,13 +380,20 @@ Describe 'TenantSpend -- one tenant through every surface' {
             $claimed = $script:tsUnassessed                                # 3,015.60, on three
             $dynRow = @($summary | Where-Object { $_.Tier -eq 'Spend' -and $_.Category -like 'Unassessed app licences (Dynamics 365):*' })
             $dynRow.Count | Should -Be 1
-            $dynRow[0].Category | Should -Be ('Unassessed app licences (Dynamics 365): 4 account(s), of which ' + $script:tsEuro + $claimed.ToString('N2', $en) + '/yr on 3 account(s) with no sign-in is booked for removal')
+            $dynRow[0].Category | Should -Be ('Unassessed app licences (Dynamics 365): 4 account(s), of which ' + $script:tsEuro + $claimed.ToString('N2', $en) + '/yr on 3 disabled, dormant or never-signed-in account(s) is booked for removal')
             [decimal]$dynRow[0].'Annual Amount (EUR)' | Should -Be $counted -Because 'the row keeps the COUNTED spend as its amount'
             $dynRow[0].Users | Should -Be 4
             $txt = @(Get-Content -LiteralPath $txtPath -Encoding UTF8)
             $e = $script:tsEuro
-            @($txt | Where-Object { $_ -ceq ('    Dynamics 365 user licences: 4 account(s) -- ' + $e + $counted.ToString('N2', $en) + '/yr counted in spend; ' + $e + $claimed.ToString('N2', $en) + '/yr of it on 3 account(s) with no sign-in is booked for removal, the rest is not assessed (no Dynamics usage is collected)') }).Count |
+            @($txt | Where-Object { $_ -ceq ('    Dynamics 365 user licences: 4 account(s) -- ' + $e + $counted.ToString('N2', $en) + '/yr counted in spend; ' + $e + $claimed.ToString('N2', $en) + '/yr of it on 3 disabled, dormant or never-signed-in account(s) is booked for removal, the rest is not assessed (no Dynamics usage is collected)') }).Count |
                 Should -Be 1
+            # The booked part has a row and a line of its own (the first fix round): the CLAIMED part on the claiming accounts, never the counted spend.
+            $bookedRow = @($summary | Where-Object { $_.Tier -eq 'Spend' -and $_.Category -like 'Dynamics 365 app licences booked for removal:*' })
+            $bookedRow.Count | Should -Be 1
+            $bookedRow[0].Category | Should -Be 'Dynamics 365 app licences booked for removal: 3 account(s)'
+            $bookedRow[0].Users | Should -Be 3
+            [decimal]$bookedRow[0].'Annual Amount (EUR)' | Should -Be $claimed -Because 'the three claiming holders, not the four holders the counted spend covers'
+            @($txt | Where-Object { $_ -ceq ('    Dynamics 365 user licences booked for removal: 3 account(s) -- ' + $e + $claimed.ToString('N2', $en) + '/yr (disabled, dormant or never signed in)') }).Count | Should -Be 1
             # the reconciliation still holds: the claim is inside the rows, the unclaimed holder adds nothing to the savings
             $headline = [decimal](@($summary | Where-Object { $_.Category -eq 'Estimated Optimization Potential' })[0].'Annual Amount (EUR)')
             $headline | Should -Be 10245.12 -Because 'the active holder books nothing'

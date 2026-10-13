@@ -252,7 +252,11 @@
         # through Add-UnassessedLicenceClaim instead (the claimed sentence takes this one's place on that card). The automation
         # cards, the conversion cards and the review cards above never claim it: an automation account may drive Dynamics through
         # its API, and the others rest on activity or keep the licence question open.
-        $unassessedClause030 = Get-UnassessedLicenceClause -Ctx $ctx
+        # The route's own evidence, for the claimed sentence ("included in this figure because <this>"): this card is the one whose account has
+        # no sign-in on record at all. -PriorResults: a card of this file that does not claim, beside an earlier assessment that books the
+        # claim, says the licence is already included there.
+        $claimReason030 = 'the account has never signed in'
+        $unassessedClause030 = Get-UnassessedLicenceClause -Ctx $ctx -PriorResults $priorResults
 
         # Bruno ask (2026-07-21): full-removal advice on a never-signed-in account must
         # warn when the account still holds OneDrive or mailbox data. Gating idiom reused
@@ -1129,7 +1133,7 @@
             # top of this file) does not claim at all. The hedge sets its figure to 0 whatever the claim added, so the claim would be taken
             # straight back -- and the card would say the licence is "included in this figure" beside a NOTE that says no saving is claimed.
             # Such a card keeps the not-assessed sentence, byte for byte what it said before the claim existed.
-            $claim030 = if ($pstnUnmeasured030) { '' } else { Add-UnassessedLicenceClaim -Rec $rec -Ctx $ctx -SkuData $tenant.SkuData }
+            $claim030 = if ($pstnUnmeasured030) { '' } else { Add-UnassessedLicenceClaim -Rec $rec -Ctx $ctx -SkuData $tenant.SkuData -Reason $claimReason030 }
             $dynamics030 = if ($claim030 -ne '') { $claim030 } else { $unassessedClause030 }
             # Hold ruling 2026-10-09: on a CONFIRMED litigation hold (Get-HoldDisclosure's Confirmed) this
             # card still books its figure but the removal waits on the hold, so it is stamped HoldBlocked.

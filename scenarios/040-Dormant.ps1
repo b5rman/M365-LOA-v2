@@ -175,7 +175,11 @@
         # one's place on those two cards). The automation cards, STALE_SIGNIN and the conversion cards never claim it: an automation account
         # may drive Dynamics through its API, and the others rest on activity or keep the licence question open.
         # KEEP IN LOCKSTEP with 030-NeverSignedIn.ps1.
-        $unassessedClause040 = Get-UnassessedLicenceClause -Ctx $ctx
+        # The route's own evidence, for the claimed sentence ("included in this figure because <this>"): a dormant account HAS a sign-in on
+        # record, so the reason is the absence of a RECENT interactive one -- the card's own lead says how long ago it was. -PriorResults: a card of
+        # this file that does not claim, beside an earlier assessment that books the claim, says the licence is already included there.
+        $claimReason040 = 'the account shows no recent interactive sign-in'
+        $unassessedClause040 = Get-UnassessedLicenceClause -Ctx $ctx -PriorResults $priorResults
 
         # Bruno ask (2026-07-21): full-removal advice on a dormant account must warn when
         # the account still holds OneDrive or mailbox data. Gating idiom reused verbatim
@@ -570,7 +574,7 @@
             # the licence to the stamp above (or stamps the whole paid stack plus it when the account has no assessable cost) and returns
             # the sentence that says it is in the figure. '' when the account holds no priced Dynamics licence, in which case the
             # not-claimed sentence is empty too and the card is byte-identical to before.
-            $baseClaim040 = if ($ctx.IsAdmin -or $pstnUnmeasured040) { '' } else { Add-UnassessedLicenceClaim -Rec $baseRec -Ctx $ctx -SkuData $tenant.SkuData }
+            $baseClaim040 = if ($ctx.IsAdmin -or $pstnUnmeasured040) { '' } else { Add-UnassessedLicenceClaim -Rec $baseRec -Ctx $ctx -SkuData $tenant.SkuData -Reason $claimReason040 }
             $baseUnassessed040 = if ($ctx.IsAdmin) { '' } elseif ($baseClaim040 -ne '') { $baseClaim040 } else { $unassessedClause040 }
             # Hold ruling 2026-10-09: on a CONFIRMED litigation hold (Get-HoldDisclosure's Confirmed) this
             # card still books its figure but the removal waits on the hold, so it is stamped HoldBlocked.
@@ -781,7 +785,7 @@
             if ($rec2.Savings -gt 0) { $rec2.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
             # THE CLAIM (owner decision 2026-10-12, the second one): this card rests on sign-in evidence alone, so it claims a Dynamics 365
             # licence the account holds (see the base card above for what Add-UnassessedLicenceClaim does to the figure and the stamp).
-            $adminClaim040 = if ($pstnUnmeasured040) { '' } else { Add-UnassessedLicenceClaim -Rec $rec2 -Ctx $ctx -SkuData $tenant.SkuData }
+            $adminClaim040 = if ($pstnUnmeasured040) { '' } else { Add-UnassessedLicenceClaim -Rec $rec2 -Ctx $ctx -SkuData $tenant.SkuData -Reason $claimReason040 }
             $adminUnassessed040 = if ($adminClaim040 -ne '') { $adminClaim040 } else { $unassessedClause040 }
             # Hold ruling 2026-10-09: on a CONFIRMED litigation hold (Get-HoldDisclosure's Confirmed) this
             # card still books its figure but the removal waits on the hold, so it is stamped HoldBlocked.

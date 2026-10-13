@@ -49,7 +49,9 @@
         # it was; the ones that speak of EVERY license on the account ("in total", "the license itself", "already covered by a separate
         # assessment" -- the Savings-0 block of the dependency branch, and the removal already claimed on a guest with no dependency)
         # carry the sentence directly after the sentence that makes the claim, ahead of any mailbox sentence and the unmeasured-axes note.
-        $unassessedClause125 = Get-UnassessedLicenceClause -Ctx $ctx
+        # -PriorResults: beside a Tier-1 removal that BOOKS the Dynamics licence (030, 040 or 010 on this same account) the sentence says the
+        # licence is already included in that removal, never that it is "not in this figure" (the row would contradict the card).
+        $unassessedClause125 = Get-UnassessedLicenceClause -Ctx $ctx -PriorResults $priorResults
         $unassessedSentence125 = if ($unassessedClause125 -ne '') { $unassessedClause125.TrimStart() + ' ' } else { '' }
 
         # Free SKU path - no financial waste. "Free" is a finding, not the absence of a price

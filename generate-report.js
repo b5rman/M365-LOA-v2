@@ -324,9 +324,15 @@ if (tenantRs) {
 const spendNa = d.spendNotAssessed || null;
 const spendItems = spendNa ? asArray(spendNa.items) : [];
 const spendDynamics = (spendNa && spendNa.dynamics && spendNa.dynamics.amount) ? spendNa.dynamics : null;
+// The part of the Dynamics spend that a whole-account removal resting on sign-in evidence alone books (a disabled, dormant or never-signed-in account
+// is dead on every channel): parsed from the .txt's own "booked for removal" line into d.spendNotAssessed.dynamicsClaimed. Null-safe, and read only
+// beside the Dynamics line it is a part of; without it every sentence below is the one it always was.
+const spendClaimed = (spendDynamics && spendNa.dynamicsClaimed && spendNa.dynamicsClaimed.amount) ? spendNa.dynamicsClaimed : null;
 if (spendItems.length > 0 || spendDynamics) {
   coverChildren.push(heading('Spend Counted, Not Assessed', HeadingLevel.HEADING_2));
-  coverChildren.push(para('These amounts are inside the Total Annual Spend above. They are not savings, and no finding in this report books them.'));
+  coverChildren.push(para(spendClaimed
+    ? 'These amounts are inside the Total Annual Spend above. They are not savings, with one exception: the Dynamics 365 amount booked for removal below is already inside the Estimated Optimization Potential.'
+    : 'These amounts are inside the Total Annual Spend above. They are not savings, and no finding in this report books them.'));
   if (spendItems.length > 0) {
     coverChildren.push(dataTable(
       ['Tenant-level subscription', 'Units', 'EUR/yr'],
@@ -344,7 +350,9 @@ if (spendItems.length > 0 || spendDynamics) {
     coverChildren.push(para([
       txt(`Dynamics 365 user licenses: ${spendDynamics.accounts} account(s), `),
       txt(`${spendDynamics.amount}/yr`, { bold: true, color: PURPLE }),
-      txt('. The assessment collects no Dynamics usage, so these licences are counted in spend and are not assessed.')
+      txt(spendClaimed
+        ? `, of which ${spendClaimed.amount}/yr on ${spendClaimed.accounts} disabled, dormant or never-signed-in account(s) is booked for removal. The assessment collects no Dynamics usage, so these licences are counted in spend and not assessed, apart from the amount booked for removal.`
+        : '. The assessment collects no Dynamics usage, so these licences are counted in spend and are not assessed.')
     ], { after: 200 }));
   }
 }

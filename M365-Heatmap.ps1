@@ -986,9 +986,15 @@ if ($roomsTotalRow) { $roomsSavings = Parse-Decimal ([string]$roomsTotalRow.'Ann
 # "per-user assigned" does not quietly absorb money that no user row carries. Absent rows (an older CSV, or a tenant
 # with neither term) leave both at 0 and the tooltip as it was.
 [decimal]$spendDynamics = 0
+[decimal]$spendDynamicsClaimed = 0
 [decimal]$spendTenantLevel = 0
 $spendDynamicsRow = @($summaryRows | Where-Object { $_.'Tier' -eq 'Spend' -and $_.'Category' -like 'Unassessed app licences (Dynamics 365):*' }) | Select-Object -First 1
 if ($spendDynamicsRow) { $spendDynamics = Parse-Decimal ([string]$spendDynamicsRow.'Annual Amount (EUR)') }
+# The part of that Dynamics spend a whole-account removal resting on sign-in evidence alone BOOKS (the second owner decision of 2026-10-12; a disabled,
+# dormant or never-signed-in account is dead on every channel): its own Spend row, read by its own label, never taken out of the label of the row above.
+# The headline already holds that part through the user rows, so it only changes what the tooltip SAYS about the Dynamics term, not any figure.
+$spendDynamicsClaimedRow = @($summaryRows | Where-Object { $_.'Tier' -eq 'Spend' -and $_.'Category' -like 'Dynamics 365 app licences booked for removal:*' }) | Select-Object -First 1
+if ($spendDynamicsClaimedRow) { $spendDynamicsClaimed = Parse-Decimal ([string]$spendDynamicsClaimedRow.'Annual Amount (EUR)') }
 $spendTenantLevelRow = @($summaryRows | Where-Object { $_.'Tier' -eq 'Spend' -and $_.'Category' -eq 'TENANT-LEVEL SUBSCRIPTIONS TOTAL' }) | Select-Object -First 1
 if ($spendTenantLevelRow) { $spendTenantLevel = Parse-Decimal ([string]$spendTenantLevelRow.'Annual Amount (EUR)') }
 $roomsTiles = @()
@@ -1088,6 +1094,12 @@ if ($kpiTotalSpend -eq 0) {
     # have. The column the fallback just summed is the Dynamics term, so name it there too: left at 0 the tooltip would call
     # the Dynamics cost "per-user assigned". The tenant-level term has no source here and stays 0.
     if (-not $spendDynamicsRow) { $spendDynamics = $kpiFallbackDynamics }
+    # ... and the booked part of it, from column 108 (property-guarded: an older CSV has none), so the tooltip does not call a Dynamics amount that a
+    # removal books "not assessed" on a folder without an executive summary either.
+    $kpiFallbackClaimed = [decimal](($rows | ForEach-Object {
+        if ($_.PSObject.Properties['Unassessed Licence Claimed (EUR)']) { Parse-Decimal $_.'Unassessed Licence Claimed (EUR)' } else { [decimal]0 }
+    } | Measure-Object -Sum).Sum)
+    if (-not $spendDynamicsClaimedRow) { $spendDynamicsClaimed = $kpiFallbackClaimed }
 }
 # Headline savings = per-user savings (each user counted once) + unassigned pool waste + the Teams Rooms Pro
 # to Basic amount (the two tenant-level terms no user row books).
@@ -1130,7 +1142,12 @@ $_kpiRoomsTip = if ($roomsSavings -gt 0) { " + Teams Rooms Pro to Basic: &euro;$
 # when the tenant has them, then the pool. A tenant with neither term reads exactly as before.
 $_kpiAssignedTip = [string]::Format('{0:N0}', $kpiTotalSpend - $unassignedWaste - $spendDynamics - $spendTenantLevel)
 $_kpiSpendTermsTip = ''
-if ($spendDynamics -gt 0)    { $_kpiSpendTermsTip += " + Dynamics 365 licences (counted, not assessed): &euro;$([string]::Format('{0:N0}', $spendDynamics))" }
+if ($spendDynamics -gt 0) {
+    # Counted, and partly BOOKED when a sign-in-based removal claims some of it: the headline holds that part through the user rows, so the tooltip must
+    # not call the whole amount unassessed. Neither the spend KPI's value nor the savings KPI moves; only this sentence.
+    if ($spendDynamicsClaimed -gt 0) { $_kpiSpendTermsTip += " + Dynamics 365 licences (counted): &euro;$([string]::Format('{0:N0}', $spendDynamics)), of which &euro;$([string]::Format('{0:N0}', $spendDynamicsClaimed)) is booked for removal" }
+    else { $_kpiSpendTermsTip += " + Dynamics 365 licences (counted, not assessed): &euro;$([string]::Format('{0:N0}', $spendDynamics))" }
+}
 if ($spendTenantLevel -gt 0) { $_kpiSpendTermsTip += " + Tenant-level subscriptions: &euro;$([string]::Format('{0:N0}', $spendTenantLevel))" }
 
 # ── JSON helpers ──────────────────────────────────────────────────────────────

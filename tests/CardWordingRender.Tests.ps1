@@ -24,9 +24,13 @@ using module ..\modules\Classes.psm1
 # licence's, and the clause adds exactly one bullet to the card's count.
 # THE CLAIMING ARMS (owner decision 2026-10-12, the second one): a whole-account removal that rests on sign-in evidence alone claims the Dynamics 365
 # licence (010's disabled-account cards, 030's flat removal, 040's base card and DORMANT_ADMIN). Those cards carry the CLAIMED sentence ("..., included in
-# this figure because the account shows no sign-in on record.") in the place of the not-assessed one, and the row books the licence's price on top of the
-# card's own figure. They are rendered the same way: the claimed sentence is one whole bullet (or the parenthetical inside the hold card's money
-# sentence, which quotes the claimed total), exactly once, no chip is lifted out of it, the budget holds, and the row carries the claimed figure.
+# this figure because <the route's own evidence>.": never signed in, no recent interactive sign-in, disabled) in the place of the not-assessed one, and the
+# row books the licence's price on top of the card's own figure. They are rendered the same way: the claimed sentence is one whole bullet (or the
+# parenthetical inside the hold card's money sentence, which quotes the claimed total), exactly once, no chip is lifted out of it, the budget holds, and
+# the row carries the claimed figure.
+# A card that does NOT claim, beside a sign-in route that BOOKS the licence on the same account (the guest review is the case), says the licence is "already
+# included in the whole-account removal another assessment books for this account" (the first fix round): rendered the same way, against the seat whose
+# prior claimed no Dynamics licence.
 # Needs node, like the other rendered-chain tests; without it the cases are skipped.
 
 Set-StrictMode -Version Latest
@@ -104,17 +108,17 @@ $cwBudgetRows.Add(@{ Card = 'DISABLED_ACCOUNT'; Name = 'claimed licence beside a
 # already-claimed card has always opened a bullet on "This account's licenses ..." (a pronoun subject, in Known with the other irregular
 # bullets the card has always had); the clause is not that bullet.
 $cwBookedArms = @(
-    @{ Key = 'never';       Card = 'NEVER_SIGNED_IN';       Label = 'flat leg, hold and data and Teams-device caveat on'; Marker = 'genuinely never signed in';                            Chip = '';                           Savings = 476.04d; Admin = $false; Known = @(); Limit = 7; Claims = $true }
+    @{ Key = 'never';       Card = 'NEVER_SIGNED_IN';       Label = 'flat leg, hold and data and Teams-device caveat on'; Marker = 'genuinely never signed in';                            Chip = '';                           Savings = 476.04d; Admin = $false; Known = @(); Limit = 7; Claims = $true; Reason = 'the account has never signed in' }
     @{ Key = 'never-auto';  Card = 'AUTOMATION_ACCOUNT';    Label = '030 non-interactive verdict';                        Marker = 'active unattended use';                               Chip = '';                           Savings = 476.04d; Admin = $false; Known = @('This pattern, steady traffic, a narrow application set, and no registered device, is consistent with unattended automation rather than a user''s device.'); Limit = 7 }
     @{ Key = 'never-svc';   Card = 'AUTOMATION_ACCOUNT';    Label = '030 service-account pattern';                        Marker = 'Possible automation account';                         Chip = '';                           Savings = 476.04d; Admin = $false; Known = @(); Limit = 7 }
     @{ Key = 'never-conv';  Card = 'SHARED_MBX_CANDIDATE';  Label = '030 conversion, money sentence last';                Marker = 'May be a candidate for conversion to a shared mailbox'; Chip = 'Potential annual savings: '; Savings = 476.04d; Admin = $false; Known = @(); Limit = 7 }
     @{ Key = 'never-mdo';   Card = 'SHARED_MBX_CANDIDATE';  Label = '030 conversion, MDO fork';                           Marker = 'Two paths worth considering';                         Chip = '';                           Savings = 455.28d; Admin = $false; Known = @(); Limit = 7 }
     @{ Key = 'never-blk';   Card = 'SHARED_MBX_CANDIDATE';  Label = '030 conversion, blocked';                            Marker = 'Conversion to an unlicensed shared mailbox is blocked'; Chip = '';                         Savings = 0d;      Admin = $false; Known = @(); Limit = 7 }
-    @{ Key = 'dorm';        Card = 'DORMANT';               Label = '040 base card, hold and data on';                    Marker = 'candidate for removal or reassignment';               Chip = '';                           Savings = 476.04d; Admin = $false; Known = @(); Limit = 7; Claims = $true }
+    @{ Key = 'dorm';        Card = 'DORMANT';               Label = '040 base card, hold and data on';                    Marker = 'candidate for removal or reassignment';               Chip = '';                           Savings = 476.04d; Admin = $false; Known = @(); Limit = 7; Claims = $true; Reason = 'the account shows no recent interactive sign-in' }
     @{ Key = 'dorm-auto';   Card = 'AUTOMATION_ACCOUNT';    Label = '040 non-interactive verdict';                        Marker = 'yet M365 workload activity continues';                Chip = '';                           Savings = 476.04d; Admin = $false; Known = @('This pattern, steady traffic, a narrow application set, and no registered device, is consistent with unattended automation rather than a user''s device.'); Limit = 7 }
     @{ Key = 'dorm-ni';     Card = 'AUTOMATION_ACCOUNT';    Label = '040 recent non-interactive sign-in';                 Marker = 'last non-interactive sign-in:';                       Chip = '';                           Savings = 476.04d; Admin = $false; Known = @('This may indicate a service or automation account, or a device with apps refreshing tokens.'); Limit = 7 }
     @{ Key = 'dorm-svc';    Card = 'AUTOMATION_ACCOUNT';    Label = '040 service-account pattern';                        Marker = 'service account UPN pattern detected';                Chip = '';                           Savings = 476.04d; Admin = $false; Known = @('service account UPN pattern detected.'); Limit = 7 }
-    @{ Key = 'dorm-admin';  Card = 'DORMANT_ADMIN';         Label = '040 dormant admin';                                  Marker = 'This represents both unused license spend';           Chip = '';                           Savings = 476.04d; Admin = $true;  Known = @(); Limit = 7; Claims = $true }
+    @{ Key = 'dorm-admin';  Card = 'DORMANT_ADMIN';         Label = '040 dormant admin';                                  Marker = 'This represents both unused license spend';           Chip = '';                           Savings = 476.04d; Admin = $true;  Known = @(); Limit = 7; Claims = $true; Reason = 'the account shows no recent interactive sign-in' }
     @{ Key = 'dorm-conv';   Card = 'SHARED_MBX_CANDIDATE';  Label = '040 conversion, money sentence last';                Marker = 'May be a candidate for conversion to a shared mailbox'; Chip = 'Potential annual savings: '; Savings = 476.04d; Admin = $false; Known = @(); Limit = 7 }
     @{ Key = 'dorm-mdo';    Card = 'SHARED_MBX_CANDIDATE';  Label = '040 conversion, MDO fork';                           Marker = 'Two paths worth considering';                         Chip = '';                           Savings = 455.28d; Admin = $false; Known = @(); Limit = 7 }
     @{ Key = 'dorm-blk';    Card = 'SHARED_MBX_CANDIDATE';  Label = '040 conversion, blocked';                            Marker = 'Conversion to an unlicensed shared mailbox is blocked'; Chip = '';                         Savings = 0d;      Admin = $false; Known = @(); Limit = 7 }
@@ -124,6 +128,7 @@ $cwBookedArms = @(
     @{ Key = 'guest-cov';   Card = 'GUEST_REVIEW';          Label = '125 covered outright';                               Marker = 'are not supplied by the licenses held on it';         Chip = '';                           Savings = 330.96d; Admin = $false; Known = @(); Limit = 7 }
     @{ Key = 'guest-incz';  Card = 'GUEST_REVIEW';          Label = '125 increment that comes to nothing, Savings 0';     Marker = 'so nothing further is booked here';                   Chip = '';                           Savings = 0d;      Admin = $false; Known = @(); Limit = 7 }
     @{ Key = 'guest-claimed'; Card = 'GUEST_REVIEW';        Label = '125 removal already claimed, Savings 0';             Marker = 'that proposes removing them';                         Chip = '';                           Savings = 0d;      Admin = $false; Known = @('This account''s licenses are already covered by a separate assessment that proposes removing them, so no additional savings are counted here, review that assessment alongside this one before deciding.'); Limit = 7 }
+    @{ Key = 'guest-booked'; Card = 'GUEST_REVIEW';         Label = '125 removal beside a sign-in route that BOOKS the licence, Savings 0'; Marker = 'that proposes removing them'; Chip = ''; Savings = 0d; Admin = $false; Known = @('This account''s licenses are already covered by a separate assessment that proposes removing them, so no additional savings are counted here, review that assessment alongside this one before deciding.'); Limit = 7; Booked = $true }
 )
 foreach ($arm in $cwBookedArms) {
     $cwBudgetRows.Add(@{ Card = $arm.Card; Name = "booked card beside a priced Dynamics licence: $($arm.Label)"; Case = "bk-$($arm.Key)"; Twin = "bk-$($arm.Key)-ctl"; Extra = 1; Limit = $arm.Limit; Marker = $arm.Marker })
@@ -278,6 +283,26 @@ BeforeAll {
             }.GetNewClosure()
         }
     }
+    # A prior card that BOOKS the Dynamics claim, as 030 / 040 / 010 leave it: Tier 1, a figure, the stack and the licence in the stamp, and the marker
+    # Add-UnassessedLicenceClaim writes (the first fix round: the guest review beside it says the licence is already included there).
+    function script:New-CwBookedClaim {
+        param([string[]]$Sku, [decimal]$Savings, [decimal]$Claimed)
+        @{
+            Tag = 'ZZ_CLAIM'; Category = 'Stub'; Tier = 1; Confidence = 'High'; Priority = 1; DependsOn = @()
+            Evaluate = {
+                param($ctx, $pr, $tenant)
+                $r = [Recommendation]::new()
+                $r.Tag = 'ZZ_CLAIM'; $r.Text = 'prior stub'; $r.Savings = $Savings; $r.Tier = 1; $r.Confidence = 'High'
+                $r.Metadata.FlaggedSkus = [string[]]@($Sku)
+                $r.Metadata.ClaimsUnassessedCost = $Claimed
+                return $r
+            }.GetNewClosure()
+        }
+    }
+    # The set the clause is handed to build the SAME sentence the 125 card carries beside that stub.
+    $cwBookedRec = [Recommendation]::new()
+    $cwBookedRec.Tag = 'ZZ_CLAIM'; $cwBookedRec.Tier = 1; $cwBookedRec.Savings = 1568.04; $cwBookedRec.Metadata.ClaimsUnassessedCost = [decimal]1092.00
+    $script:cwBookedPriors = @{ ZZ_CLAIM = @($cwBookedRec) }
     $mixed = @('SPE_E3', $script:cwDyn)
     $only = @($script:cwDyn)
     # -- 010: the three cards that returned before the unpriced clause was built --
@@ -507,6 +532,10 @@ BeforeAll {
         # route frees 21.60, so the increment comes to nothing), and a guest with no dependency beside a Tier-1 removal of the whole stack.
         New-CwCase "bk-guest-incz$bk" '125-GuestReview.ps1' (New-CwGuestCtx ([string[]](@('STANDARDPACK') + $bkDyn)) @{ MailboxSizeMB = 60000; ODStorageMB = 5000 }) (New-CwTenant) -Stubs @(New-CwClaim -Sku 'STANDARDPACK' -Savings 33.84)
         New-CwCase "bk-guest-claimed$bk" '125-GuestReview.ps1' (New-CwGuestCtx ([string[]](@('SPE_E3') + $bkDyn)) @{ ODStorageMB = 5000; MailboxType = ''; MailboxLocation = 'None'; HasExchangeEntitlement = $false; MailboxSizeMB = $null }) (New-CwTenant) -Stubs @(New-CwClaim -Sku 'SPE_E3' -Savings 476.04 -Tier 1)
+        # ... and beside a prior that BOOKS the Dynamics licence too (030 / 040 / 010): the card says the licence is already included there. The twin is the
+        # same seat without the licence, beside the prior that claims the stack alone.
+        $bookedStub = if ($bkDyn.Count -gt 0) { New-CwBookedClaim -Sku ([string[]](@('SPE_E3') + $bkDyn)) -Savings 1568.04 -Claimed 1092.00 } else { New-CwClaim -Sku 'SPE_E3' -Savings 476.04 -Tier 1 }
+        New-CwCase "bk-guest-booked$bk" '125-GuestReview.ps1' (New-CwGuestCtx ([string[]](@('SPE_E3') + $bkDyn)) @{ ODStorageMB = 5000; MailboxType = ''; MailboxLocation = 'None'; HasExchangeEntitlement = $false; MailboxSizeMB = $null }) (New-CwTenant) -Stubs @($bookedStub)
     }
 
     # Synthetic texts that prove the checks below can FAIL (the vacuous-guard class), carried through the
@@ -729,8 +758,8 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
         ) {
             Assert-CwWholeBullets $Case -KnownPronounLed @('That is achieved by deleting the user account while the hold is active, and it retains all content for eDiscovery at no per-user cost.')
             $ctx = New-CwCtx $Skus
-            $inline = (Get-UnassessedLicenceClause -Ctx $ctx -Claimed -Inline).Trim()
-            $inline | Should -BeLike '(the account*, included in this figure because the account shows no sign-in on record)' -Because 'non-vacuity: the expected parenthetical is the real one'
+            $inline = (Get-UnassessedLicenceClause -Ctx $ctx -Claimed -Inline -Reason 'the account is disabled').Trim()
+            $inline | Should -BeLike '(the account*, included in this figure because the account is disabled)' -Because 'non-vacuity: the expected parenthetical is the real one'
             $total = [decimal]$ctx.AnnualCost + [decimal]$ctx.UnassessedAnnualCost
             $bullets = Get-CwBullets $script:cwCards[$Case]
             @($bullets | Where-Object { $_ -match 'included in this figure because' }).Count | Should -Be 1 -Because "$Case : exactly one bullet carries the clause"
@@ -744,17 +773,17 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
         }
 
         It '<Case>: the clause is one whole bullet of its own (claimed: <Claimed>), and no figure is pulled out of it' -Skip:(-not $script:cwHasNode) -ForEach @(
-            @{ Case = 'ua-rb';    Skus = @('SPE_E3', 'DYN365_ENTERPRISE_SALES'); Claimed = $true }
-            @{ Case = 'ua-db';    Skus = @('SPE_E3', 'DYN365_ENTERPRISE_SALES'); Claimed = $false }
-            @{ Case = 'ua-never'; Skus = @('DYN365_ENTERPRISE_SALES');           Claimed = $true }
-            @{ Case = 'ua-nb';    Skus = @('DYN365_ENTERPRISE_SALES');           Claimed = $true }
-            @{ Case = 'ua-guest'; Skus = @('DYN365_ENTERPRISE_SALES');           Claimed = $false }
-            @{ Case = 'cl-da';    Skus = @('SPE_E3', 'DYN365_ENTERPRISE_SALES'); Claimed = $true }
+            @{ Case = 'ua-rb';    Skus = @('SPE_E3', 'DYN365_ENTERPRISE_SALES'); Claimed = $true;  Reason = 'the account is disabled' }
+            @{ Case = 'ua-db';    Skus = @('SPE_E3', 'DYN365_ENTERPRISE_SALES'); Claimed = $false; Reason = '' }
+            @{ Case = 'ua-never'; Skus = @('DYN365_ENTERPRISE_SALES');           Claimed = $true;  Reason = 'the account has never signed in' }
+            @{ Case = 'ua-nb';    Skus = @('DYN365_ENTERPRISE_SALES');           Claimed = $true;  Reason = 'the account has never signed in' }
+            @{ Case = 'ua-guest'; Skus = @('DYN365_ENTERPRISE_SALES');           Claimed = $false; Reason = '' }
+            @{ Case = 'cl-da';    Skus = @('SPE_E3', 'DYN365_ENTERPRISE_SALES'); Claimed = $true;  Reason = 'the account is disabled' }
         ) {
             Assert-CwWholeBullets $Case
             $ctx = New-CwCtx $Skus
-            $clause = (Get-UnassessedLicenceClause -Ctx $ctx -Claimed:$Claimed).Trim()
-            $likeness = if ($Claimed) { '*, included in this figure because the account shows no sign-in on record.' } else { '*that this audit counts in spend and does not assess, so *' }
+            $clause = (Get-UnassessedLicenceClause -Ctx $ctx -Claimed:$Claimed -Reason $Reason).Trim()
+            $likeness = if ($Claimed) { "*, included in this figure because $Reason." } else { '*that this audit counts in spend and does not assess, so *' }
             $clause | Should -BeLike $likeness -Because 'non-vacuity: the expected clause is the real one'
             $needle = if ($Claimed) { 'included in this figure because' } else { 'counts in spend' }
             $other = if ($Claimed) { 'counts in spend' } else { 'included in this figure because' }
@@ -798,7 +827,7 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
 
     Context 'the booked cards of 030, 040 and 125 beside a priced Dynamics 365 licence (owner decision 2026-10-12) -- the clause through the real chain' {
         It '<Case>: the clause is one whole bullet of its own, exactly once (claimed: <Claims>); the euro badge is the card''s own figure and never the licence''s' -Skip:(-not $script:cwHasNode) -ForEach @(
-            foreach ($arm in $cwBookedArms) { @{ Case = "bk-$($arm.Key)"; Twin = "bk-$($arm.Key)-ctl"; Chip = $arm.Chip; Savings = $arm.Savings; Admin = $arm.Admin; Known = $arm.Known; Marker = $arm.Marker; Claims = [bool]($arm.ContainsKey('Claims') -and $arm.Claims) } }
+            foreach ($arm in $cwBookedArms) { @{ Case = "bk-$($arm.Key)"; Twin = "bk-$($arm.Key)-ctl"; Chip = $arm.Chip; Savings = $arm.Savings; Admin = $arm.Admin; Known = $arm.Known; Marker = $arm.Marker; Claims = [bool]($arm.ContainsKey('Claims') -and $arm.Claims); Booked = [bool]($arm.ContainsKey('Booked') -and $arm.Booked); Reason = $(if ($arm.ContainsKey('Reason')) { [string]$arm.Reason } else { '' }) } }
         ) {
             $e3Annual = [math]::Round([decimal](Get-SkuMonthlyPrice 'SPE_E3') * 12, 2)
             $dynAnnual = [math]::Round([decimal](Get-SkuMonthlyPrice 'DYN365_ENTERPRISE_SALES') * 12, 2)
@@ -812,11 +841,12 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
                 $known += "This represents both unused license spend ($($script:cwEur)$($spendShown.ToString('N2'))/yr) and an opportunity to tighten access controls."
             }
             Assert-CwWholeBullets $Case -KnownIrregular $known
-            $clause = (Get-UnassessedLicenceClause -Ctx (New-CwCtx @('SPE_E3', 'DYN365_ENTERPRISE_SALES')) -Claimed:$Claims).Trim()
-            $likeness = if ($Claims) { '*, included in this figure because the account shows no sign-in on record.' } else { '*that this audit counts in spend and does not assess, so it is not in this figure.' }
+            $priors = if ($Booked) { $script:cwBookedPriors } else { $null }
+            $clause = (Get-UnassessedLicenceClause -Ctx (New-CwCtx @('SPE_E3', 'DYN365_ENTERPRISE_SALES')) -Claimed:$Claims -Reason $Reason -PriorResults $priors).Trim()
+            $likeness = if ($Claims) { "*, included in this figure because $Reason." } elseif ($Booked) { '*, already included in the whole-account removal another assessment books for this account, so it is not counted again here.' } else { '*that this audit counts in spend and does not assess, so it is not in this figure.' }
             $clause | Should -BeLike $likeness -Because 'non-vacuity: the expected clause is the real one'
-            $needle = if ($Claims) { 'included in this figure because' } else { 'counts in spend' }
-            $other = if ($Claims) { 'counts in spend' } else { 'included in this figure because' }
+            $needle = if ($Claims) { 'included in this figure because' } elseif ($Booked) { 'already included in the whole-account removal' } else { 'counts in spend' }
+            $other = if ($Claims -or $Booked) { 'counts in spend' } else { 'included in this figure because' }
             $script:cwTexts[$Case] | Should -BeLike "*$Marker*" -Because "$Case reached the card it is named for"
             $bullets = @(Get-CwBullets $script:cwCards[$Case])
             @($bullets | Where-Object { $_ -ceq $clause }).Count | Should -Be 1 -Because "$Case : the clause is exactly one whole bullet"

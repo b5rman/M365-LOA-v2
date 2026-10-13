@@ -2957,6 +2957,51 @@ function Test-SkuIsAssessable {
     return $true
 }
 
+function Test-UnassessedClaimBooked {
+    <#
+    .SYNOPSIS
+        True when an earlier assessment on this account BOOKS a Dynamics 365 licence claim: a prior rec, under any tag, with a
+        Savings above 0 and a Metadata.ClaimsUnassessedCost above 0.
+    .DESCRIPTION
+        The ONE question every card that does not claim the licence asks before it says what it says about it
+        (Get-UnassessedLicenceClause -PriorResults). A whole-account removal that rests on sign-in evidence alone (010 disabled,
+        030 never signed in, 040 dormant) adds the licence's price to its own figure through Add-UnassessedLicenceClaim and
+        writes the amount in Metadata.ClaimsUnassessedCost; a card on the SAME row that says the licence "is not in this
+        figure" (the guest review first of all) then contradicts it, because the removal beside it books the licence.
+
+        Both terms are required. A claim marker on a rec that books nothing (Savings 0) is not a booked claim, and a rec that
+        books money but carries no marker has not claimed the licence. There is NO -HoldSafe reading: a hold-blocked claimer
+        still books the licence at Review, so the sentence beside it must still say the licence is booked.
+
+        Property-guarded exactly like Test-LoaHoldBlockedRec: a null prior set, a prior set that is not a dictionary, a null
+        entry, a rec without a Savings or Metadata property, a Metadata that is not a dictionary or lacks the key, and a value
+        that is not a number all read as "no booked claim" -- the direction that leaves today's sentence in place. The priors
+        are the engine's Dictionary[string, List[Recommendation]], or a hashtable of arrays in a fixture.
+    .PARAMETER PriorResults
+        The scenario's priorResults. AllowNull; untyped.
+    #>
+    param([AllowNull()] $PriorResults)
+    if ($null -eq $PriorResults -or $PriorResults -isnot [System.Collections.IDictionary]) { return $false }
+    foreach ($tag in @($PriorResults.Keys)) {
+        foreach ($rec in @($PriorResults[$tag])) {
+            if ($null -eq $rec) { continue }
+            $savingsProp = $rec.PSObject.Properties['Savings']
+            $metadataProp = $rec.PSObject.Properties['Metadata']
+            if ($null -eq $savingsProp -or $null -eq $metadataProp) { continue }
+            $metadata = $metadataProp.Value
+            if ($metadata -isnot [System.Collections.IDictionary] -or @($metadata.Keys) -notcontains 'ClaimsUnassessedCost') { continue }
+            [decimal]$savings = 0
+            [decimal]$claim = 0
+            try {
+                $savings = [decimal]$savingsProp.Value
+                $claim = [decimal]$metadata['ClaimsUnassessedCost']
+            } catch { continue }
+            if ($savings -gt 0 -and $claim -gt 0) { return $true }
+        }
+    }
+    return $false
+}
+
 function Get-UnassessedLicenceClause {
     <#
     .SYNOPSIS
@@ -3000,12 +3045,26 @@ function Get-UnassessedLicenceClause {
         whole-account routes that rest on sign-in evidence alone (010 disabled, 030 never signed in, 040 dormant) add the
         licence's price to their figure through Add-UnassessedLicenceClaim, which calls this function. It is the same
         sentence under the same splitter rules and the same "also holds" / "holds" switch, with a tail that says the
-        licence IS in the figure and why:
+        licence IS in the figure and why -- and the why is THE ROUTE'S OWN EVIDENCE, handed in as -Reason, because the three
+        routes do not share one (a dormant account HAS a sign-in on record, and a disabled account may have signed in
+        yesterday):
           " The account also holds 1 Dynamics 365 license (EUR 1,092.00/yr), included in this figure because the account
-           shows no sign-in on record."
+           has never signed in."
         and, with -Inline, " (the account also holds 1 Dynamics 365 license at EUR 1,092.00/yr, included in this figure
-        because the account shows no sign-in on record)". The two wordings live in this one function so they cannot drift
-        apart, and a claiming card carries ONE of them, never both.
+        because the account is disabled)". A blank or missing -Reason falls back to the route-neutral "the account is not in
+        use" and NEVER throws: this runs inside a scenario Evaluate, where an exception deletes the whole assessment. The two
+        wordings live in this one function so they cannot drift apart, and a claiming card carries ONE of them, never both.
+
+        -PriorResults (the first fix round of the same decision) is for the card that does NOT claim. When an earlier
+        assessment on the same account BOOKS the claim (Test-UnassessedClaimBooked: a prior rec with a Savings above 0 and a
+        Metadata.ClaimsUnassessedCost above 0), "that this audit counts in spend and does not assess, so it is not in this
+        figure" is false of the account -- the removal beside it books the licence -- so the sentence says that instead:
+          " The account also holds 1 Dynamics 365 license (EUR 1,092.00/yr), already included in the whole-account removal
+           another assessment books for this account, so it is not counted again here."
+        (plural: "so they are not counted again here"; with -Inline: " (the account also holds 1 Dynamics 365 license at EUR
+        1,092.00/yr, already included in the whole-account removal another assessment books for this account)"). The same
+        splitter rules, the same "also holds" / "holds" switch. Without a booked claim the sentence is byte-identical to the
+        not-claimed one above, and a -Claimed sentence never reads the priors (it IS the claim).
     .PARAMETER Ctx
         The [UserContext] (untyped, Helpers carries no class import); only UnassessedSkus and UnassessedAnnualCost are
         read, both property-guarded because a hand-built context or an older class lacks them.
@@ -3014,11 +3073,20 @@ function Get-UnassessedLicenceClause {
     .PARAMETER Claimed
         Return the wording of a card that books the licence (the tail says it is in the figure) instead of the wording of
         a card that leaves it out.
+    .PARAMETER Reason
+        With -Claimed only: the route's own evidence, completing "included in this figure because ...". 030: "the account has
+        never signed in"; 040: "the account shows no recent interactive sign-in"; 010: "the account is disabled". Blank or
+        absent: "the account is not in use". A trailing full stop is dropped (the sentence adds its own).
+    .PARAMETER PriorResults
+        The scenario's priorResults. Without -Claimed, a booked claim among them (Test-UnassessedClaimBooked) turns the
+        sentence into the "already included in the whole-account removal" form. Optional; $null reads as no booked claim.
     #>
     param(
         [AllowNull()] $Ctx,
         [switch]$Inline,
-        [switch]$Claimed
+        [switch]$Claimed,
+        [string]$Reason = '',
+        [AllowNull()] $PriorResults = $null
     )
     if ($null -eq $Ctx) { return '' }
     $skusProp = $Ctx.PSObject.Properties['UnassessedSkus']
@@ -3040,10 +3108,22 @@ function Get-UnassessedLicenceClause {
         if ($assessableCost -gt 0) { $holds = 'also holds' }
     }
     # A card that BOOKS the licence says so with the same words, the same plural and the same "also holds" / "holds" switch (the switch is about
-    # the account's own Microsoft 365 cost, which is true of a claiming card as well). The reason is the one the three claiming routes share.
+    # the account's own Microsoft 365 cost, which is true of a claiming card as well). The reason is the calling route's own evidence (-Reason).
     if ($Claimed) {
-        if ($Inline) { return " (the account $holds $noun at $figure, included in this figure because the account shows no sign-in on record)" }
-        return " The account $holds $noun ($figure), included in this figure because the account shows no sign-in on record."
+        # The route's own evidence. Trimmed, a trailing full stop dropped, and a blank one replaced: a claim is made inside a scenario Evaluate,
+        # where an exception (or a sentence ending "because .") would cost the whole assessment or the customer's trust in it.
+        $because = ([string]$Reason).Trim().TrimEnd('.').Trim()
+        if ($because -eq '') { $because = 'the account is not in use' }
+        if ($Inline) { return " (the account $holds $noun at $figure, included in this figure because $because)" }
+        return " The account $holds $noun ($figure), included in this figure because $because."
+    }
+    # A card that does NOT claim, beside one that BOOKS the claim on this same account (the guest review is the case that surfaced it): the
+    # licence is in the figure of the removal next door, so "counted in spend and not assessed, so it is not in this figure" would contradict
+    # the row. The licence is held and already counted there; the same splitter rules, the same "also holds" / "holds" switch.
+    if (Test-UnassessedClaimBooked -PriorResults $PriorResults) {
+        if ($Inline) { return " (the account $holds $noun at $figure, already included in the whole-account removal another assessment books for this account)" }
+        $againTail = if ($count -eq 1) { 'so it is not counted again here' } else { 'so they are not counted again here' }
+        return " The account $holds $noun ($figure), already included in the whole-account removal another assessment books for this account, $againTail."
     }
     # The tail follows the SAME switch as "also". An account with a Microsoft 365 cost of its own has a figure on the card, and the licence
     # is not in it. One without books nothing and quotes no figure (030 and 125 say "No Microsoft 365 license cost is involved."), so
@@ -3086,8 +3166,9 @@ function Add-UnassessedLicenceClaim {
         A rec that already carries the marker is not claimed a second time (the function returns the sentence and changes
         nothing), so a caller cannot double the figure.
 
-        THE SENTENCE is Get-UnassessedLicenceClause -Claimed (-Inline for the parenthetical a card with no sentence to spare
-        uses). The caller splices the returned string where its card splices Get-UnassessedLicenceClause, and it REPLACES that
+        THE SENTENCE is Get-UnassessedLicenceClause -Claimed -Reason <the route's own evidence> (-Inline for the parenthetical a
+        card with no sentence to spare uses). The caller splices the returned string where its card splices
+        Get-UnassessedLicenceClause, and it REPLACES that
         sentence on the claiming arms: a card says the licence is in the figure or that it is not, never both. A card the PSTN
         hedge of 030 and 040 is going to zero (a telephony licence while the call log is unmeasured) does not call this function
         at all: the hedge sets its figure to 0 whatever the claim added, and a card that books nothing claims nothing, so it
@@ -3104,12 +3185,16 @@ function Add-UnassessedLicenceClaim {
         The tenant's catalogue, handed to Get-PaidSkuStack when it has to build the stamp. Optional.
     .PARAMETER Inline
         Return the parenthetical form of the sentence.
+    .PARAMETER Reason
+        The route's own evidence, handed to Get-UnassessedLicenceClause -Claimed: 030 "the account has never signed in", 040 "the
+        account shows no recent interactive sign-in", 010 "the account is disabled". Blank or absent: "the account is not in use".
     #>
     param(
         [Parameter(Mandatory)] [AllowNull()] $Rec,
         [Parameter(Mandatory)] [AllowNull()] $Ctx,
         $SkuData,
-        [switch]$Inline
+        [switch]$Inline,
+        [string]$Reason = ''
     )
     if ($null -eq $Rec -or $null -eq $Ctx) { return '' }
     $metadataProp = $Rec.PSObject.Properties['Metadata']
@@ -3122,7 +3207,7 @@ function Add-UnassessedLicenceClaim {
     try { $unassessed = [math]::Round([decimal]$costProp.Value, 2) } catch { $unassessed = 0 }
     $priced = @(@($skusProp.Value) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) -and (Get-SkuMonthlyPrice $_) -gt 0 })
     if ($unassessed -le 0 -or $priced.Count -eq 0) { return '' }
-    $sentence = Get-UnassessedLicenceClause -Ctx $Ctx -Claimed -Inline:$Inline
+    $sentence = Get-UnassessedLicenceClause -Ctx $Ctx -Claimed -Inline:$Inline -Reason $Reason
     if ($sentence -eq '') { return '' }
     if ($null -eq $Rec.Metadata) { $Rec.Metadata = @{} }
     if ($Rec.Metadata.ContainsKey('ClaimsUnassessedCost')) { return $sentence }
@@ -8367,6 +8452,7 @@ Export-ModuleMember -Function @(
     'Test-SkuIsAssessable',
     'Get-UnassessedLicenceClause',
     'Add-UnassessedLicenceClaim',
+    'Test-UnassessedClaimBooked',
     'Get-LoaUnknownSkus',
     'Get-LoaUnpricedPaidSkus',
     'Test-SkuIsPerServerLicense',
