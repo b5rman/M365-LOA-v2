@@ -3047,9 +3047,10 @@ function Get-UnassessedLicenceClause {
         sentence under the same splitter rules and the same "also holds" / "holds" switch, with a tail that says the
         licence IS in the figure and why -- and the why is THE ROUTE'S OWN EVIDENCE, handed in as -Reason, because the three
         routes do not share one (a dormant account HAS a sign-in on record, and a disabled account may have signed in
-        yesterday):
+        yesterday). 030's is record-based, not "has never signed in": its own card calls a missing record ambiguous on an
+        account created before April 2020 (or with no creation date), so the claim says only what the record shows:
           " The account also holds 1 Dynamics 365 license (EUR 1,092.00/yr), included in this figure because the account
-           has never signed in."
+           shows no sign-in on record."
         and, with -Inline, " (the account also holds 1 Dynamics 365 license at EUR 1,092.00/yr, included in this figure
         because the account is disabled)". A blank or missing -Reason falls back to the route-neutral "the account is not in
         use" and NEVER throws: this runs inside a scenario Evaluate, where an exception deletes the whole assessment. The two
@@ -3074,9 +3075,9 @@ function Get-UnassessedLicenceClause {
         Return the wording of a card that books the licence (the tail says it is in the figure) instead of the wording of
         a card that leaves it out.
     .PARAMETER Reason
-        With -Claimed only: the route's own evidence, completing "included in this figure because ...". 030: "the account has
-        never signed in"; 040: "the account shows no recent interactive sign-in"; 010: "the account is disabled". Blank or
-        absent: "the account is not in use". A trailing full stop is dropped (the sentence adds its own).
+        With -Claimed only: the route's own evidence, completing "included in this figure because ...". 030: "the account
+        shows no sign-in on record"; 040: "the account shows no recent interactive sign-in"; 010: "the account is disabled".
+        Blank or absent: "the account is not in use". A trailing full stop is dropped (the sentence adds its own).
     .PARAMETER PriorResults
         The scenario's priorResults. Without -Claimed, a booked claim among them (Test-UnassessedClaimBooked) turns the
         sentence into the "already included in the whole-account removal" form. Optional; $null reads as no booked claim.
@@ -3186,8 +3187,8 @@ function Add-UnassessedLicenceClaim {
     .PARAMETER Inline
         Return the parenthetical form of the sentence.
     .PARAMETER Reason
-        The route's own evidence, handed to Get-UnassessedLicenceClause -Claimed: 030 "the account has never signed in", 040 "the
-        account shows no recent interactive sign-in", 010 "the account is disabled". Blank or absent: "the account is not in use".
+        The route's own evidence, handed to Get-UnassessedLicenceClause -Claimed: 030 "the account shows no sign-in on record", 040
+        "the account shows no recent interactive sign-in", 010 "the account is disabled". Blank or absent: "the account is not in use".
     #>
     param(
         [Parameter(Mandatory)] [AllowNull()] $Rec,

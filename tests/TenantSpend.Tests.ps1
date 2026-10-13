@@ -118,6 +118,31 @@ BeforeAll {
     }
     function script:Get-TsRow { param([string]$Upn) @($script:tsRows | Where-Object { $_.'User Principal Name' -eq $Upn })[0] }
 
+    # The rows of a CSV a run BEFORE the claim existed would have written (the second fix round): no column 108, and every row's savings -- and the Savings Breakdown
+    # slice that carried the claim -- at the figure its card booked WITHOUT the licence. A claim adds the licence's yearly price to the claiming card's figure and to
+    # nothing else, so the pre-claim figure is the row's savings less the row's claimed amount (column 108), and the same amount comes off the claiming slice.
+    function script:ConvertTo-TsLegacyRows {
+        param([object[]]$Rows)
+        $claimTags = @('NEVER_SIGNED_IN', 'DORMANT', 'DORMANT_ADMIN', 'DISABLED_ACCOUNT', 'DISABLED_ACCOUNT_REVIEW', 'INACTIVE_HOLD')
+        $inv = [System.Globalization.CultureInfo]::InvariantCulture
+        foreach ($row in $Rows) {
+            $claimed = [decimal]$row.'Unassessed Licence Claimed (EUR)'
+            $copy = $row | Select-Object -Property * -ExcludeProperty 'Unassessed Licence Claimed (EUR)'
+            $copy.'Estimated Annual Savings (EUR)' = [decimal]$row.'Estimated Annual Savings (EUR)' - $claimed
+            $left = $claimed
+            $slices = [System.Collections.Generic.List[string]]::new()
+            foreach ($pair in @(([string]$row.'Savings Breakdown') -split ';' | Where-Object { $_ })) {
+                $tag, $amount = $pair -split '=', 2
+                [decimal]$value = [decimal]::Parse($amount, $inv)
+                if ($left -gt 0 -and $tag -in $claimTags) { $take = [Math]::Min($value, $left); $value -= $take; $left -= $take }
+                if ($value -gt 0) { $slices.Add(('{0}={1}' -f $tag, $value.ToString('0.00', $inv))) }
+            }
+            if ($left -ne 0) { throw "the claimed amount of $($row.'User Principal Name') is not inside a claiming slice of its Savings Breakdown" }
+            $copy.'Savings Breakdown' = $slices -join ';'
+            $copy
+        }
+    }
+
     # Independent arithmetic from the price list (never from the code under test).
     $script:tsP = $script:tsSkuData.MonthlyPrices
     $script:tsE3 = [math]::Round([decimal]$script:tsP['SPE_E3'] * 12, 2)
@@ -332,10 +357,23 @@ Describe 'TenantSpend -- one tenant through every surface' {
             (Get-TsAmount 'Overview' 'Estimated Optimization Potential') | Should -Be 10245.12
         }
 
-        It 'a tenant where no sign-in route booked any of it (an older CSV without column 108) has neither the row nor the line, and the counted rows and the spend are the same (the first fix round)' {
+        It 'a tenant where no sign-in route booked any of it (a CSV from a run before the claim existed: no column 108, every row at the savings its card booked without the licence) has neither the row nor the line, the spend is the same bill, and the headline is the current one less the claimed total (the second fix round)' {
             $e = $script:tsEuro
             $en = [System.Globalization.CultureInfo]::GetCultureInfo('en-US')
-            $legacyRows = @($script:tsRowArray | ForEach-Object { $_ | Select-Object -Property * -ExcludeProperty 'Unassessed Licence Claimed (EUR)' })
+            $claimedTotal = $script:tsUnassessed        # 3,015.60: what the three claimers add to the rows' savings
+            $legacyRows = @(ConvertTo-TsLegacyRows $script:tsRowArray)
+            # NON-VACUITY: the fixture really is pre-claim. No row has column 108; each row is its current savings less its own claimed amount; the claiming
+            # slices lost exactly the claim (a Dynamics-only account's slice is gone: it booked nothing before the claim existed); the others are untouched.
+            $legacyRows.Count | Should -Be $script:tsRowArray.Count
+            @($legacyRows | Where-Object { $_.PSObject.Properties['Unassessed Licence Claimed (EUR)'] }).Count | Should -Be 0 -Because 'the older CSV has no column 108'
+            foreach ($row in $script:tsRowArray) {
+                $legacy = @($legacyRows | Where-Object { $_.'User Principal Name' -eq $row.'User Principal Name' })[0]
+                [decimal]$legacy.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]$row.'Estimated Annual Savings (EUR)' - [decimal]$row.'Unassessed Licence Claimed (EUR)') -Because "$($row.'User Principal Name') : its savings are the claim-free figure"
+            }
+            ([decimal]($legacyRows | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum) | Should -Be $script:tsAssessable -Because 'by hand: 2,525.40, the assessable cost the six accounts book with nothing claimed'
+            (@($legacyRows | Where-Object { $_.'User Principal Name' -eq 'disdyn@contoso.com' })[0]).'Savings Breakdown' | Should -Be 'DISABLED_ACCOUNT_REVIEW=476.04' -Because 'the claiming slice lost the claim'
+            (@($legacyRows | Where-Object { $_.'User Principal Name' -eq 'dynonly@contoso.com' })[0]).'Savings Breakdown' | Should -Be '' -Because 'the Dynamics-only account booked nothing before the claim existed'
+            (@($legacyRows | Where-Object { $_.'User Principal Name' -eq 'ok@contoso.com' })[0]).'Savings Breakdown' | Should -Be (Get-TsRow 'ok@contoso.com').'Savings Breakdown' -Because 'a row that claims nothing is untouched'
             $orig = [System.Threading.Thread]::CurrentThread.CurrentCulture
             try {
                 [System.Threading.Thread]::CurrentThread.CurrentCulture = $en
@@ -344,6 +382,7 @@ Describe 'TenantSpend -- one tenant through every surface' {
                 $txtPath = Export-OptimizationSummaryText -UserRows $legacyRows -SummaryRows $summary -SubscribedSkus $script:tsSubscribed -OutputFolder $folder -Timestamp '20261012_000002' -SkuInventoryData $script:tsInv
             } finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $orig }
             $txt = @(Get-Content -LiteralPath $txtPath -Encoding UTF8)
+            $amount = { param($Tier, $Category) [decimal](@($summary | Where-Object { $_.Tier -eq $Tier -and $_.Category -eq $Category })[0].'Annual Amount (EUR)') }
             @($summary | Where-Object { $_.Category -like 'Dynamics 365 app licences booked for removal:*' }).Count | Should -Be 0
             @($txt | Where-Object { $_ -like '*booked for removal*' }).Count | Should -Be 0
             $dyn = @($summary | Where-Object { $_.Tier -eq 'Spend' -and $_.Category -like 'Unassessed app licences (Dynamics 365):*' })
@@ -351,7 +390,17 @@ Describe 'TenantSpend -- one tenant through every surface' {
             $dyn[0].Category | Should -Be 'Unassessed app licences (Dynamics 365): 3 account(s)'
             @($txt | Where-Object { $_ -ceq ('    Dynamics 365 user licences: 3 account(s) -- ' + $e + $script:tsUnassessed.ToString('N2', $en) + '/yr counted in spend; no assessment books them (no Dynamics usage is collected)') }).Count | Should -Be 1
             # the spend is the same bill with and without the claim: the claim moves the savings, not the spend
-            [decimal](@($summary | Where-Object { $_.Category -eq 'Total Annual M365 Spend' })[0].'Annual Amount (EUR)') | Should -Be $script:tsTotal
+            (& $amount 'Overview' 'Total Annual M365 Spend') | Should -Be $script:tsTotal
+            # THE DERIVATION: the headline of a run before the claim existed is the current headline less exactly what the claimers add (3,015.60), and the reconciliation holds
+            $headlineCurrent = Get-TsAmount 'Overview' 'Estimated Optimization Potential'
+            $headlineLegacy = & $amount 'Overview' 'Estimated Optimization Potential'
+            $headlineLegacy | Should -Be ($headlineCurrent - $claimedTotal) -Because 'headline(legacy) == headline(current) - claimed total'
+            $headlineLegacy | Should -Be 7229.52 -Because 'by hand: 2,525.40 of rows + the pool 4,704.12'
+            (& $amount 'Tier 1' 'TIER 1 SUBTOTAL') | Should -Be ((Get-TsAmount 'Tier 1' 'TIER 1 SUBTOTAL') - $claimedTotal)
+            (& $amount 'Tier 1' 'TIER 1 SUBTOTAL') | Should -Be 2525.40
+            $otherRow = @($summary | Where-Object { $_.Category -like 'OTHER SAVINGS*' })
+            $other = 0; if ($otherRow.Count -gt 0) { $other = [decimal]$otherRow[0].'Annual Amount (EUR)' }
+            ((& $amount 'Tier 1' 'TIER 1 SUBTOTAL') + (& $amount 'Tier 2' 'TIER 2 SUBTOTAL') + $other + (& $amount 'Pool' 'POOL WASTE TOTAL')) | Should -Be $headlineLegacy -Because 'the reconciliation holds on the older CSV too'
         }
 
         It 'the partly claimed case: an active Dynamics holder that no card claims stays in the counted spend only, the row label says how much is booked and on how many accounts, and the .txt says the rest is not assessed' {
@@ -400,9 +449,10 @@ Describe 'TenantSpend -- one tenant through every surface' {
             $tier1 = [decimal](@($summary | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -eq 'TIER 1 SUBTOTAL' })[0].'Annual Amount (EUR)')
             $tier1 | Should -Be 5541.00
             # CONTROL: the same rows without the claimed column (an older CSV) read 0 claimed, so the label is the old one and the line the old one.
-            $legacyRows = @($rows | ForEach-Object { $_ | Select-Object -Property * -ExcludeProperty 'Unassessed Licence Claimed (EUR)' })
+            $legacyRows = @(ConvertTo-TsLegacyRows $rows)
             $legacy = Build-ExecutiveSummary -UserRows $legacyRows -SkuInventoryData $script:tsInv -SubscribedSkus $script:tsSubscribed
             @($legacy | Where-Object { $_.Tier -eq 'Spend' -and $_.Category -eq 'Unassessed app licences (Dynamics 365): 4 account(s)' }).Count | Should -Be 1
+            [decimal](@($legacy | Where-Object { $_.Category -eq 'Estimated Optimization Potential' })[0].'Annual Amount (EUR)') | Should -Be ($headline - $claimed) -Because 'the older CSV books what the run before the claim booked: the headline less the claimed 3,015.60 (the active holder claims nothing)'
         }
 
         It 'the remediation plan books the same euros as the headline, claims included: Totals.SavingsEUR = the user rows (claims inside them) + the pool (child process, Set-StrictMode -Version Latest)' {

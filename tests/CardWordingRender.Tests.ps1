@@ -24,7 +24,7 @@ using module ..\modules\Classes.psm1
 # licence's, and the clause adds exactly one bullet to the card's count.
 # THE CLAIMING ARMS (owner decision 2026-10-12, the second one): a whole-account removal that rests on sign-in evidence alone claims the Dynamics 365
 # licence (010's disabled-account cards, 030's flat removal, 040's base card and DORMANT_ADMIN). Those cards carry the CLAIMED sentence ("..., included in
-# this figure because <the route's own evidence>.": never signed in, no recent interactive sign-in, disabled) in the place of the not-assessed one, and the
+# this figure because <the route's own evidence>.": no sign-in on record for 030, no recent interactive sign-in for 040, disabled for 010) in the place of the not-assessed one, and the
 # row books the licence's price on top of the card's own figure. They are rendered the same way: the claimed sentence is one whole bullet (or the
 # parenthetical inside the hold card's money sentence, which quotes the claimed total), exactly once, no chip is lifted out of it, the budget holds, and
 # the row carries the claimed figure.
@@ -108,7 +108,7 @@ $cwBudgetRows.Add(@{ Card = 'DISABLED_ACCOUNT'; Name = 'claimed licence beside a
 # already-claimed card has always opened a bullet on "This account's licenses ..." (a pronoun subject, in Known with the other irregular
 # bullets the card has always had); the clause is not that bullet.
 $cwBookedArms = @(
-    @{ Key = 'never';       Card = 'NEVER_SIGNED_IN';       Label = 'flat leg, hold and data and Teams-device caveat on'; Marker = 'genuinely never signed in';                            Chip = '';                           Savings = 476.04d; Admin = $false; Known = @(); Limit = 7; Claims = $true; Reason = 'the account has never signed in' }
+    @{ Key = 'never';       Card = 'NEVER_SIGNED_IN';       Label = 'flat leg, hold and data and Teams-device caveat on'; Marker = 'genuinely never signed in';                            Chip = '';                           Savings = 476.04d; Admin = $false; Known = @(); Limit = 7; Claims = $true; Reason = 'the account shows no sign-in on record' }
     @{ Key = 'never-auto';  Card = 'AUTOMATION_ACCOUNT';    Label = '030 non-interactive verdict';                        Marker = 'active unattended use';                               Chip = '';                           Savings = 476.04d; Admin = $false; Known = @('This pattern, steady traffic, a narrow application set, and no registered device, is consistent with unattended automation rather than a user''s device.'); Limit = 7 }
     @{ Key = 'never-svc';   Card = 'AUTOMATION_ACCOUNT';    Label = '030 service-account pattern';                        Marker = 'Possible automation account';                         Chip = '';                           Savings = 476.04d; Admin = $false; Known = @(); Limit = 7 }
     @{ Key = 'never-conv';  Card = 'SHARED_MBX_CANDIDATE';  Label = '030 conversion, money sentence last';                Marker = 'May be a candidate for conversion to a shared mailbox'; Chip = 'Potential annual savings: '; Savings = 476.04d; Admin = $false; Known = @(); Limit = 7 }
@@ -767,6 +767,14 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
             $money = @($bullets | Where-Object { $_ -match 'included in this figure because' -and $_ -match '^Annual savings (if conversion proceeds|once a reclaim path is established):' -and $_.EndsWith("$inline.", [StringComparison]::Ordinal) })
             $money.Count | Should -Be 1 -Because "$Case : and it is the money bullet, which ends with the parenthetical and its own full stop"
             $money[0] | Should -BeLike "*: $($script:cwEur)$($total.ToString('N2')) (the account*" -Because "$Case : the money bullet quotes the claimed total, the card's own cost and the licence's yearly price together"
+            if ($Case -notlike '*generic*') {
+                # The qualifying text opens on the monthly amount of the figure the card books (the second fix round): the claimed total over 12, to the cent, never the
+                # account's Microsoft 365 cost alone. The legs without a hold entitlement quote no monthly amount.
+                $monthlyBullets = @($bullets | Where-Object { $_.StartsWith('Account is disabled but retains a paid license (', [StringComparison]::Ordinal) })
+                $monthlyBullets.Count | Should -Be 1 -Because "$Case : non-vacuity: the qualifying card opens on its monthly amount"
+                $monthlyBullets[0] | Should -BeLike "*($($script:cwEur)$(([math]::Round($total / 12, 2)).ToString('N2'))/mo) due to litigation hold.*" -Because "$Case : the monthly amount follows the annual figure the money bullet quotes"
+                $monthlyBullets[0] | Should -Not -BeLike "*($($script:cwEur)$(([decimal]$ctx.MonthlyCost).ToString('N2'))/mo)*" -Because "$Case : and is not the Microsoft 365 cost alone"
+            }
             @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0 -Because "$Case : the conditional label never chips, and no figure is pulled out of the parenthetical"
             [decimal]$script:cwRows[$Case].'Estimated Annual Savings (EUR)' | Should -Be $total -Because "$Case : the row books the claimed figure"
             [decimal]$script:cwRows[$Case].'Unassessed Licence Claimed (EUR)' | Should -Be ([decimal]$ctx.UnassessedAnnualCost)
@@ -775,8 +783,8 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
         It '<Case>: the clause is one whole bullet of its own (claimed: <Claimed>), and no figure is pulled out of it' -Skip:(-not $script:cwHasNode) -ForEach @(
             @{ Case = 'ua-rb';    Skus = @('SPE_E3', 'DYN365_ENTERPRISE_SALES'); Claimed = $true;  Reason = 'the account is disabled' }
             @{ Case = 'ua-db';    Skus = @('SPE_E3', 'DYN365_ENTERPRISE_SALES'); Claimed = $false; Reason = '' }
-            @{ Case = 'ua-never'; Skus = @('DYN365_ENTERPRISE_SALES');           Claimed = $true;  Reason = 'the account has never signed in' }
-            @{ Case = 'ua-nb';    Skus = @('DYN365_ENTERPRISE_SALES');           Claimed = $true;  Reason = 'the account has never signed in' }
+            @{ Case = 'ua-never'; Skus = @('DYN365_ENTERPRISE_SALES');           Claimed = $true;  Reason = 'the account shows no sign-in on record' }
+            @{ Case = 'ua-nb';    Skus = @('DYN365_ENTERPRISE_SALES');           Claimed = $true;  Reason = 'the account shows no sign-in on record' }
             @{ Case = 'ua-guest'; Skus = @('DYN365_ENTERPRISE_SALES');           Claimed = $false; Reason = '' }
             @{ Case = 'cl-da';    Skus = @('SPE_E3', 'DYN365_ENTERPRISE_SALES'); Claimed = $true;  Reason = 'the account is disabled' }
         ) {

@@ -433,6 +433,12 @@
                 $holdDynamics010 = if ($holdClaim010 -ne '') { $holdClaim010 } else { $unassessedInline010 }
                 $holdFold010 = $unpricedOnlyFold010 + $holdDynamics010
                 $holdFigure010 = $rec.Savings
+                # The monthly amount the qualifying card quotes ("retains a paid license (EUR x/mo)") follows the annual figure the same card books. A card that
+                # CLAIMS the Dynamics licence books the Microsoft 365 cost plus the licence's yearly price, so its monthly amount is that figure over 12 --
+                # not the account's Microsoft 365 cost alone beside a total that holds more (39.67/mo beside 1,568.04/yr). With nothing claimed it is the
+                # account's own MonthlyCost, byte for byte what the card always said. (A Dynamics-only account has no hold entitlement, so it takes the
+                # non-qualifying text below, which quotes no monthly amount.)
+                $holdMonthly010 = if ($holdClaim010 -ne '') { [math]::Round($holdFigure010 / 12, 2) } else { $userMonthlyCost }
                 if ($hasInactiveMailboxEntitlement) {
                     # PR S6 (assessment-text plan, Task 7, filed item (e) from PR S3's review):
                     # the Inactive-Mailbox sentence rendered at 43 words. Split into the
@@ -472,7 +478,7 @@
                         # holder; naming a product would be a guess about which one bundled them.
                         "This account's licensing includes Exchange Online Plan 1 with Exchange Online Archiving, which together support Litigation Hold and Inactive Mailbox conversion. One alternative is to convert the mailbox to an Inactive Mailbox."
                     }
-                    $rec.Text = "Account is disabled but retains a paid license ($([char]0x20AC)$($userMonthlyCost.ToString('N2'))/mo) due to litigation hold. Removing the license alone is not safe -- it triggers a 30-day grace period after which mailbox content is permanently deleted. $qualSourceClause That is achieved by deleting the user account while the hold is active, and it retains all content for eDiscovery at no per-user cost. Review whether inactive-mailbox conversion is appropriate after confirming hold coverage and obtaining legal/records-owner approval. Annual savings if conversion proceeds: $([char]0x20AC)$($holdFigure010.ToString('N2'))$holdFold010."
+                    $rec.Text = "Account is disabled but retains a paid license ($([char]0x20AC)$($holdMonthly010.ToString('N2'))/mo) due to litigation hold. Removing the license alone is not safe -- it triggers a 30-day grace period after which mailbox content is permanently deleted. $qualSourceClause That is achieved by deleting the user account while the hold is active, and it retains all content for eDiscovery at no per-user cost. Review whether inactive-mailbox conversion is appropriate after confirming hold coverage and obtaining legal/records-owner approval. Annual savings if conversion proceeds: $([char]0x20AC)$($holdFigure010.ToString('N2'))$holdFold010."
                 } else {
                     # EX-03: ONE non-qualifying branch for every base without a hold-capable
                     # entitlement (F-series, Business Basic/Standard, O365 E1, standalone

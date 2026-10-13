@@ -252,10 +252,12 @@
         # through Add-UnassessedLicenceClaim instead (the claimed sentence takes this one's place on that card). The automation
         # cards, the conversion cards and the review cards above never claim it: an automation account may drive Dynamics through
         # its API, and the others rest on activity or keep the licence question open.
-        # The route's own evidence, for the claimed sentence ("included in this figure because <this>"): this card is the one whose account has
-        # no sign-in on record at all. -PriorResults: a card of this file that does not claim, beside an earlier assessment that books the
-        # claim, says the licence is already included there.
-        $claimReason030 = 'the account has never signed in'
+        # The route's own evidence, for the claimed sentence ("included in this figure because <this>"). RECORD-BASED on purpose, never "has never
+        # signed in": this card's own sign-in qualifier (below) calls a missing record AMBIGUOUS on an account created before April 2020 or with no
+        # creation date (a sign-in before Entra recorded them would not show), so the claim states only what is true in every branch of this file --
+        # the account shows no sign-in on record. -PriorResults: a card of this file that does not claim, beside an earlier assessment that books
+        # the claim, says the licence is already included there.
+        $claimReason030 = 'the account shows no sign-in on record'
         $unassessedClause030 = Get-UnassessedLicenceClause -Ctx $ctx -PriorResults $priorResults
 
         # Bruno ask (2026-07-21): full-removal advice on a never-signed-in account must
