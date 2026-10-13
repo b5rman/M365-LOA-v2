@@ -23,8 +23,11 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 203,840 seats
-# (245 shapes x 208 stacks x 2 families x 2 PstnData states) -- 2026-10-12, later the same day (the six
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 205,504 seats
+# (247 shapes x 208 stacks x 2 families x 2 PstnData states) -- 2026-10-12 (the Copilot reclaim beside a booked
+# shared-mailbox removal) added the trait idleMbx and two shapes, no stack: a member shared mailbox with no mail and
+# no workload activity, without and with Defender for Office 365 scope (nonGuestSharedMbxIdle, nonGuestSharedMbxIdleMdo);
+# 2026-10-12, later the same day (the six
 # calling-plan spellings the calling-plan set lacked) added four stacks, no trait and no shape: Microsoft 365
 # E3 with Teams Phone Standard beside the pay-as-you-go plan alone, the same beside Communications Credits,
 # beside the 240-minute Domestic Calling Plan, and beside the legacy PSTN Usage plan (see their entries after
