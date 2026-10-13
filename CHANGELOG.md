@@ -26,7 +26,7 @@ Pester test count the change was gated on. The current release is summarised in
   Defender for Office 365 scope; before, the reclaim added EUR 229.32 beside it. No delivered
   assessment was affected: none of the 1,431 shared-mailbox rows across 49 real runs held a Copilot
   licence with no activity. Verified at release scale, the full suite passed 10,543 tests across 72
-  files with zero failures and two skips; the previous version recorded 10,346, so 7 tests are new.
+  files with zero failures and two skips; the previous version recorded 10,536, so 7 tests are new.
   A seat sweep against the previous version on 201,552 synthetic seats differed on 16 seats, all of
   them an idle shared mailbox holding Copilot Business, with or without Teams Premium beside it. On
   those seats the Copilot reclaim card is gone, and 8 rows are lower by exactly EUR 20.76 each, the
