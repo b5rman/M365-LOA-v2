@@ -35,8 +35,10 @@
 #
 # Every fixture is synthetic (contoso.com). Mutants: ~/.claude/tools/mutants/PurviewSuiteCoverage.mutants.ps1.
 using module ..\modules\Classes.psm1
+Set-StrictMode -Version Latest
 
 BeforeAll {
+    Set-StrictMode -Version Latest
     Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force -DisableNameChecking
     Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
     $script:pscRoot     = (Resolve-Path "$PSScriptRoot\..").Path
@@ -66,7 +68,9 @@ BeforeAll {
         $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         $ctx.SignInDataLoaded = $true; $ctx.LastSignIn = '2025-03-01'; $ctx.DaysSinceSignIn = 10
         $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''
-        return @(Invoke-Scenarios -Scenarios @($script:psc070) -Context $ctx -TenantContext (New-PscTenant -SkuData $SkuData) |
+        # The leading comma keeps an EMPTY or one-card result an array on the way out of the function
+        # (a bare return unrolls it; under StrictMode .Count on the unrolled $null is an error, not 0).
+        return , @(Invoke-Scenarios -Scenarios @($script:psc070) -Context $ctx -TenantContext (New-PscTenant -SkuData $SkuData) |
             Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })
     }
     function script:Get-PscAnnual { param([string]$Sku) return [math]::Round([decimal](Get-SkuMonthlyPrice $Sku) * 12, 2) }
