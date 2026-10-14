@@ -535,21 +535,22 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
   no duplicate card names the Purview Suite FLW as the redundant licence, because an unpriced
   licence is never put forward. Whole-account figures (disabled, dormant, never-signed-in,
   forwarding, legacy-protocol, guest, shared-mailbox and room cards) no longer include EUR 72.00 a
-  year for it. The guest review books no figure on a guest holding it, so the F3-to-F1 review (EUR
-  76.32 a year, Review) and the OneDrive Kiosk notice appear beside that guest, as they do beside
-  any licence without a price. Microsoft 365 F5 Compliance keeps its name in the audit, because
-  Microsoft's licensing reference still lists the part number under that name. None of the 40 real
-  audit runs holds the Purview Suite FLW part number, so no delivered assessment changes. Verified
-  at release scale, the full suite passed 10,599 tests across 73 files with zero failures and two
-  skips; the previous version recorded 10,589 across 73 files, so 10 tests are new. A seat sweep
-  against the previous version on 223,288 synthetic seats (two new licence stacks: the Purview Suite
-  FLW on Microsoft 365 F3 alone and beside an Exchange Online Archiving add-on) passed, differing on
-  6,916 seats, all holding the Purview Suite FLW. 4,040 rows are lower, by EUR 289,647.84 in total,
-  because the withdrawn EUR 72.00 a year is no longer in the whole-account figures and the room
-  assessment keeps the suite for its archive. 516 rows are higher, by EUR 15,220.80, because a
-  standalone Exchange Online Archiving add-on beside the suite is now reported as included in it
-  (EUR 31.20 a year) and guest rows are no longer netted off by it. No row is above the account's
-  cost, and there are no errors.
+  year for it. Where the guest review books no figure on a guest holding it, because the replacement
+  it prices costs more than the account's known cost, the F3-to-F1 review (EUR 76.32 a year, Review)
+  and the OneDrive Kiosk notice appear beside that guest, as they do beside any licence without a
+  price. Microsoft 365 F5 Compliance keeps its name in the audit, because Microsoft's licensing
+  reference still lists the part number under that name. None of the 40 real audit runs holds the
+  Purview Suite FLW part number, so no delivered assessment changes. Verified at release scale, the
+  full suite passed 10,599 tests across 73 files with zero failures and two skips; the previous
+  version recorded 10,589 across 73 files, so 10 tests are new. A seat sweep against the previous
+  version on 223,288 synthetic seats (two new licence stacks: the Purview Suite FLW on Microsoft 365
+  F3 alone and beside an Exchange Online Archiving add-on) passed, differing on 6,916 seats, all
+  holding the Purview Suite FLW. 4,040 rows are lower, by EUR 289,647.84 in total, because the
+  withdrawn EUR 72.00 a year is no longer in the whole-account figures and the room assessment keeps
+  the suite for its archive. 516 rows are higher, by EUR 15,220.80, because a standalone Exchange
+  Online Archiving add-on beside the suite is now reported as included in it (EUR 31.20 a year) and
+  guest rows are no longer netted off by it. No row is above the account's cost, and there are no
+  errors.
 
 - **The Microsoft Purview Suite is no longer reported as included in a frontline compliance add-on
   or in Enterprise Mobility + Security E5.** Before, the Microsoft Purview Suite (formerly
