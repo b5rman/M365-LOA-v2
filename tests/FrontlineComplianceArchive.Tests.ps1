@@ -489,7 +489,7 @@ Describe 'Frontline compliance archive -- the cards that read the archive token 
 }
 
 Describe 'Frontline compliance archive -- 070 claims nothing between F5 Compliance and the Purview Suite for frontline workers' {
-    It 'F5 Compliance beside the Purview Suite (FLW): no duplicate is put forward (2026-10-13; the v0.9.230 known limit 2, closed)' {
+    It 'F5 Compliance beside the Purview Suite FLW: no duplicate is put forward (2026-10-13; the v0.9.230 known limit 2, closed; 2026-10-14 the FLW suite is F5 Compliance renamed, one product under two part numbers, and the FLW part number has no price row)' {
         # Until 2026-10-13 the Purview Suite (FLW)'s row was a subset of F5 Compliance's and 070 booked
         # the suite as "included in" the add-on, 72.00 a year, on the catalogue rows alone. Learn's
         # "Product names and service plan identifiers for licensing" has no Purview Suite (FLW) row,
@@ -558,8 +558,10 @@ Describe 'Frontline compliance archive -- 125 prices a replacement where the lic
         # CONTROL: the same guest whose mailbox needs no archive -- handing F5 Compliance back loses
         # nothing the mailbox uses, and F3 keeps the mailbox.
         $script:fc125Plain   = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_COMP', 'EXCHANGEARCHIVE_ADDON') -Traits ($b2b + @{ EmailSend = 100; EmailReceive = 400; EmailRead = 200; EmailTotal = 500; HasAnyActivity = $true })) 'GUEST_REVIEW'
-        # CONTROL: the Purview Suite for frontline workers carries no archive, so on a hold it owes nothing.
-        $script:fc125PurHold = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'PURVIEW_SUITE_FLW') -Traits $hold) 'GUEST_REVIEW'
+        # CONTROL: the Purview Suite for Business carries no archive, so on a hold it owes nothing.
+        $script:fc125PurHold = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'M365_PURVIEW_SUITE_BUSINESS') -Traits $hold) 'GUEST_REVIEW'
+        # 2026-10-14: the Purview Suite FLW is F5 Compliance renamed and carries its archive (unpriced part number).
+        $script:fc125FlwSuiteHold = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'PURVIEW_SUITE_FLW') -Traits $hold) 'GUEST_REVIEW'
         # CONTROL, Microsoft 365 F1 (calendar-only, owner ruling 2026-08-17): no licence on the seat
         # carries a mailbox, so the archive has none to attach to and the mailbox stays a separate purchase.
         $guest = @{ IsGuest = $true; UserType = 'Guest'; IsGuestWithLicense = $true }
@@ -608,7 +610,8 @@ Describe 'Frontline compliance archive -- 125 prices a replacement where the lic
     }
     It 'only an archive license THIS card hands back owes the replacement -- one an earlier card already claims does not' {
         # #329 review F4. A hold, F5 Compliance (the archive) claimed by an earlier card and F3 by
-        # 090: the Purview Suite (FLW), which carries no archive, is all this card hands back, so no
+        # 090: the commercial Purview Suite, which carries no archive (since 2026-10-14 the FLW suite carries
+        # one, as F5 Compliance renamed), is all this card hands back, so no
         # replacement is owed and the residual route wins. A rule reading every archive license on
         # the seat would price one and hand the whole route the win (19.32 instead of 72.00).
         # LOGIC-ONLY: no full run produces this claim on this stack (since 2026-10-13 070 puts
@@ -618,10 +621,10 @@ Describe 'Frontline compliance archive -- 125 prices a replacement where the lic
             $c.Metadata = @{ FlaggedSkus = [string[]]$Skus }; $c }
         $claims = @((& $mk 'TEAMS_UNBUNDLING' 11.64 @('SPE_F1')), (& $mk 'DUPLICATE' 88.80 @('SPE_F5_COMP')))
         $internal = @{ IsGuest = $true; UserType = 'Guest'; IsGuestWithLicense = $true; CaPolicies = 'Require MFA'; MatchedScopedCaPolicy = $true; IsLitigationHold = $true }
-        $r = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_COMP', 'PURVIEW_SUITE_FLW') -Traits $internal -Only 'GUEST_REVIEW' -Prior $claims) 'GUEST_REVIEW'
+        $r = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_COMP', 'INFORMATION_PROTECTION_COMPLIANCE') -Traits $internal -Only 'GUEST_REVIEW' -Prior $claims) 'GUEST_REVIEW'
         $r.Count | Should -Be 1
-        $r[0].Text | Should -Match 'Handing back Microsoft 365 Purview Suite \(FLW\) while keeping'
-        $r[0].Savings | Should -Be ([math]::Round([decimal](Get-SkuMonthlyPrice 'PURVIEW_SUITE_FLW') * 12, 2))
+        $r[0].Text | Should -Match 'Handing back Microsoft Purview Suite while keeping'
+        $r[0].Savings | Should -Be ([math]::Round([decimal](Get-SkuMonthlyPrice 'INFORMATION_PROTECTION_COMPLIANCE') * 12, 2))
     }
     It 'F5 Compliance with its archive plan switched off still carries the archive the hold relies on (PR #323: held, not missing)' {
         $script:fc125HoldOff.Count | Should -Be 1
@@ -636,7 +639,19 @@ Describe 'Frontline compliance archive -- 125 prices a replacement where the lic
     }
     It 'CONTROL: a handed-back licence without the archive owes nothing on a hold -- the term reads the archive, not the hold' {
         $script:fc125PurHold.Count | Should -Be 1
-        $script:fc125PurHold[0].Text | Should -Match 'Handing back Microsoft 365 Purview Suite \(FLW\) while keeping'
+        $script:fc125PurHold[0].Text | Should -Match 'Handing back Microsoft Purview Suite for Business while keeping'
+    }
+    It 'the Purview Suite FLW on a hold is read as F5 Compliance is (2026-10-14): a replacement with the archive is priced, and with the part number unpriced it costs more than the account, so nothing is booked' {
+        # F5 Compliance on the same seat books 36.12 (above): the whole route less 090's claim. The FLW
+        # suite carries the same archive now, so the same replacement (Entra ID P1 + Plan 1 + Exchange
+        # Online Archiving) is priced; its part number has no price row, so the account reads as F3 alone
+        # and the replacement costs more -- Savings 0, the licence never handed back unreplaced.
+        $script:fc125FlwSuiteHold.Count | Should -Be 1
+        $script:fc125FlwSuiteHold[0].Savings | Should -Be ([decimal]0)
+        $script:fc125FlwSuiteHold[0].Text | Should -Not -Match 'Handing back Microsoft Purview Suite FLW while keeping' -Because 'the archive the hold relies on rides on it'
+        $script:fc125FlwSuiteHold[0].Text | Should -Match 'the mailbox is on litigation hold, so a replacement plan is priced for it'
+        $script:fc125FlwSuiteHold[0].Text | Should -Match 'Entra ID P1 \+ Exchange Online Plan 1 \+ Exchange Online Archiving'
+        $script:fc125FlwSuiteHold[0].Text | Should -Match 'costs more than the license itself, so no saving is put forward'
     }
     It 'CONTROL: Microsoft 365 F1 beside F5 Compliance keeps its wording -- the mailbox is a separate purchase, not a replacement' {
         foreach ($r in @($script:fc125F1Plain, $script:fc125F1Hold)) {

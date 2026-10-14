@@ -95,7 +95,7 @@ Describe 'Purview Suite coverage 2026-10-13 -- the catalogue rows and the partia
         $script:pscJson.PSObject.Properties.Name | Should -Contain 'partialSuiteRows'
         @($script:pscJson.partialSuiteRows) | Sort-Object | Should -Be ($script:pscPartial | Sort-Object)
     }
-    It 'every partial row names nothing the catalogue can discriminate on (Defender for Cloud Apps, the archive on F5 Compliance): <_>' -ForEach @('INFORMATION_PROTECTION_COMPLIANCE', 'PURVIEW_SUITE_FLW', 'M365_PURVIEW_SUITE_BUSINESS', 'SPE_F5_COMP') {
+    It 'every partial row names nothing the catalogue can discriminate on (Defender for Cloud Apps, the archive on F5 Compliance and, since 2026-10-14, on the Purview Suite FLW): <_>' -ForEach @('INFORMATION_PROTECTION_COMPLIANCE', 'PURVIEW_SUITE_FLW', 'M365_PURVIEW_SUITE_BUSINESS', 'SPE_F5_COMP') {
         $row = @($script:pscJson.suiteIncludes.$_)
         $row.Count | Should -BeGreaterThan 0 -Because 'non-vacuity: the row exists and is partial, not absent'
         $row | Where-Object { $_ -notin @('ADALLOM_S_STANDALONE', 'EXCHANGE_ARCHIVE') } | Should -BeNullOrEmpty -Because 'a row that could discriminate would not need the key'
@@ -141,7 +141,7 @@ Describe 'Purview Suite coverage 2026-10-13 -- 070 through its real Evaluate' {
         @{ Skus = @('EMSPREMIUM', 'INFORMATION_PROTECTION_COMPLIANCE');                   Why = 'EMS E5 carries two of the suite''s 23 plans (Defender for Cloud Apps, AIP Premium P2); master read it as fully covered, 124.80' }
         @{ Skus = @('EMSPREMIUM', 'PURVIEW_SUITE_FLW');                                   Why = 'the same for the Purview Suite (FLW)' }
         @{ Skus = @('EMSPREMIUM', 'M365_PURVIEW_SUITE_BUSINESS');                         Why = 'the same for the Purview Suite for Business' }
-        @{ Skus = @('SPE_F5_COMP', 'PURVIEW_SUITE_FLW');                                  Why = 'no Microsoft page gives the (FLW) suite a plan list or names it as F5 Compliance; master booked 72.00 (the v0.9.230 known limit 2)' }
+        @{ Skus = @('SPE_F5_COMP', 'PURVIEW_SUITE_FLW');                                  Why = 'since 2026-10-14 the FLW suite is F5 Compliance renamed, one product under two part numbers: neither row names the other and the FLW part number has no price row, so nothing is put forward (disclosed); master booked 72.00 (the v0.9.230 known limit 2)' }
         @{ Skus = @('M365_SECURITY_COMPLIANCE_FOR_FLW', 'SPE_F5_COMP');                   Why = 'Security and Compliance for FLW lacks four of F5 Compliance''s plans on Learn; master booked 88.80' }
         @{ Skus = @('M365EDU_A5_STUUSEBNFT', 'SPE_F5_COMP');                              Why = 'a row with Defender for Cloud Apps and the archive but no Purview Suite proves nothing about F5 Compliance' }
         @{ Skus = @('SPB', 'M365_PURVIEW_SUITE_BUSINESS');                                Why = 'Business Premium carries no Defender for Cloud Apps: no card on master either (the control for the key)' }
@@ -149,9 +149,10 @@ Describe 'Purview Suite coverage 2026-10-13 -- 070 through its real Evaluate' {
         # two Purview suites. Master booked 72.00 at High on each through pass 2 (the suite's row, a
         # subset); nobody can say either add-on includes either suite, and 070's pass 1 chases the
         # CHILD's alias only, so F5 Security + Compliance's F5 Compliance token covers neither suite here.
-        @{ Skus = @('SPE_F1', 'SPE_F5_SECCOMP', 'PURVIEW_SUITE_FLW');                   Why = 'F5 Security + Compliance beside the (FLW) suite: master booked 72.00 (included in)' }
+        @{ Skus = @('SPE_F1', 'SPE_F5_SECCOMP', 'PURVIEW_SUITE_FLW');                   Why = 'F5 Security + Compliance beside the (FLW) suite: master booked 72.00 (included in); since 2026-10-14 the FLW part number has no price row, so 070 never puts it forward (the priced twin is pinned below)' }
         @{ Skus = @('SPE_F1', 'SPE_F5_SECCOMP', 'M365_PURVIEW_SUITE_BUSINESS');         Why = 'F5 Security + Compliance beside the Business suite: master booked 72.00 (fully covered by)' }
-        @{ Skus = @('SPE_F1', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'PURVIEW_SUITE_FLW'); Why = 'Security and Compliance for FLW beside the (FLW) suite: master booked 72.00' }
+        @{ Skus = @('SPE_F1', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'PURVIEW_SUITE_FLW'); Why = 'Security and Compliance for FLW beside the (FLW) suite: master booked 72.00; unpriced since 2026-10-14' }
+        @{ Skus = @('SPE_E5', 'PURVIEW_SUITE_FLW');                                       Why = 'since 2026-10-14 the FLW part number has no price row (it is on no Microsoft page), and 070 never puts an unpriced licence forward; priced as its product it books -- pinned below' }
         @{ Skus = @('SPE_F1', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'M365_PURVIEW_SUITE_BUSINESS'); Why = 'Security and Compliance for FLW beside the Business suite: master booked 72.00' }
     ) {
         $r = Invoke-Psc070 -Skus $Skus
@@ -160,7 +161,6 @@ Describe 'Purview Suite coverage 2026-10-13 -- 070 through its real Evaluate' {
     It 'books: <Why> (<Skus> -> <Child> <Figure>)' -ForEach @(
         @{ Skus = @('SPE_E5', 'INFORMATION_PROTECTION_COMPLIANCE');          Child = 'INFORMATION_PROTECTION_COMPLIANCE'; Figure = 124.80; Phrase = 'included in Microsoft 365 E5';                          Why = 'E5 names the suite and Learn lists every one of its plans inside E5' }
         @{ Skus = @('Microsoft_365_E5_(no_Teams)', 'INFORMATION_PROTECTION_COMPLIANCE'); Child = 'INFORMATION_PROTECTION_COMPLIANCE'; Figure = 124.80; Phrase = 'included in'; Why = 'an E5 spelling with its own row names the suite too' }
-        @{ Skus = @('SPE_E5', 'PURVIEW_SUITE_FLW');                          Child = 'PURVIEW_SUITE_FLW';           Figure = 72.00;  Phrase = 'included in Microsoft 365 E5';                          Why = 'the coverage alias: a licence that includes the Purview Suite covers the (FLW) suite' }
         @{ Skus = @('SPE_E5', 'M365_PURVIEW_SUITE_BUSINESS');                Child = 'M365_PURVIEW_SUITE_BUSINESS'; Figure = 72.00;  Phrase = 'included in Microsoft 365 E5';                          Why = 'the NEW coverage alias keeps the card master booked through the subset test' }
         @{ Skus = @('SPE_E5', 'SPE_F5_COMP');                                Child = 'SPE_F5_COMP';                 Figure = 88.80;  Phrase = 'included in Microsoft 365 E5';                          Why = 'the coverage alias: E5 includes the suite, so it covers F5 Compliance' }
         @{ Skus = @('SPE_E5', 'SPE_F5_SECCOMP');                             Child = 'SPE_F5_SECCOMP';              Figure = 144.00; Phrase = 'fully covered by Microsoft 365 E5';                     Why = 'a row with security plans is discriminating; the subset test still runs for it, and the F5 Compliance token it now carries resolves through the alias' }
@@ -181,6 +181,45 @@ Describe 'Purview Suite coverage 2026-10-13 -- 070 through its real Evaluate' {
         $twin = Invoke-Psc070 -Skus @('SPE_F1', 'SPE_E5', 'INFORMATION_PROTECTION_COMPLIANCE')
         $twin.Count | Should -Be 1
         $twin[0].Savings | Should -Be ([decimal]124.80)
+    }
+}
+
+Describe 'Purview Suite FLW 2026-10-14 -- F5 Compliance renamed: priced as its product, 070 reads it as it reads F5 Compliance' {
+    BeforeAll {
+        # The catalogue's PURVIEW_SUITE_FLW part number has no price row (it is on no Microsoft page), and
+        # 070 never puts an unpriced licence forward. Priced here at F5 Compliance's figure, in the module
+        # scope Get-SkuMonthlyPrice reads, to prove the coverage reads; the catalogue is reloaded after.
+        & (Get-Module Helpers) { $script:SkuData.MonthlyPrices['PURVIEW_SUITE_FLW'] = [decimal]7.40 }
+        $script:pscFlwAnnual = [math]::Round([decimal]7.40 * 12, 2)
+    }
+    AfterAll {
+        $script:pscSkuData = Initialize-SkuData -ScriptRoot $script:pscRoot
+        (Get-SkuMonthlyPrice 'PURVIEW_SUITE_FLW') | Should -Be ([decimal]0) -Because 'the injected price is gone with the reload'
+    }
+    It 'non-vacuity: the row is F5 Compliance''s and the price is injected' {
+        @($script:pscJson.suiteIncludes.PURVIEW_SUITE_FLW | Sort-Object) | Should -Be @($script:pscJson.suiteIncludes.SPE_F5_COMP | Sort-Object)
+        (Get-SkuMonthlyPrice 'PURVIEW_SUITE_FLW') | Should -Be ([decimal]7.40)
+    }
+    It 'beside Microsoft 365 E5 it is put forward as included (the coverage alias to the Purview Suite, which E5 names), at its price' {
+        $r = Invoke-Psc070 -Skus @('SPE_E5', 'PURVIEW_SUITE_FLW')
+        $r.Count | Should -Be 1
+        @($r[0].Metadata.FlaggedSkus) | Should -Be @('PURVIEW_SUITE_FLW')
+        $r[0].Savings | Should -Be $script:pscFlwAnnual
+        $r[0].Text | Should -Match 'Microsoft Purview Suite FLW \(included in Microsoft 365 E5\)'
+    }
+    It 'the archiving add-on beside it is put forward as included in it: the row carries the archive' {
+        $r = Invoke-Psc070 -Skus @('PURVIEW_SUITE_FLW', 'EXCHANGEARCHIVE_ADDON')
+        $r.Count | Should -Be 1
+        @($r[0].Metadata.FlaggedSkus) | Should -Be @('EXCHANGEARCHIVE_ADDON')
+        $r[0].Text | Should -Match 'included in Microsoft Purview Suite FLW'
+    }
+    It 'books nothing, disclosed: <Why> (<Skus>)' -ForEach @(
+        @{ Skus = @('SPE_F1', 'SPE_F5_SECCOMP', 'PURVIEW_SUITE_FLW'); Why = 'F5 Security + Compliance includes F5 Compliance (its row names SPE_F5_COMP), but the FLW suite''s coverage alias is the Purview Suite and 070''s pass 1 chases the child''s alias one product deep -- filed, not changed here' }
+        @{ Skus = @('SPE_F1', 'SPE_F5_COMP', 'PURVIEW_SUITE_FLW');   Why = 'one product under two part numbers: neither row names the other, and a partial row never takes the subset pass' }
+        @{ Skus = @('EMSPREMIUM', 'PURVIEW_SUITE_FLW');              Why = 'EMS E5 names neither the FLW suite nor the Purview Suite' }
+        @{ Skus = @('SPE_F1', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'PURVIEW_SUITE_FLW'); Why = 'Security and Compliance for FLW lacks four of F5 Compliance''s plans' }
+    ) {
+        (Invoke-Psc070 -Skus $Skus).Count | Should -Be 0 -Because $Why
     }
 }
 

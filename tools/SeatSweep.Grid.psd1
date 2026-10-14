@@ -23,8 +23,10 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 221,312 seats
-# (247 shapes x 224 stacks x 2 families x 2 PstnData states) -- 2026-10-13 (the Purview Suite is not included in a
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 223,288 seats
+# (247 shapes x 226 stacks x 2 families x 2 PstnData states) -- 2026-10-14 (the Purview Suite FLW is Microsoft 365 F5
+# Compliance renamed) added two stacks, no trait and no shape: the Purview Suite FLW on Microsoft 365 F3 alone and beside
+# the archiving add-on, as each frontline compliance add-on is held; 2026-10-13 (the Purview Suite is not included in a
 # frontline compliance add-on) added sixteen stacks, no trait and no shape: the commercial Purview Suite beside each
 # frontline compliance add-on, beside EMS E5 and beside Microsoft 365 E5; F5 Compliance beside F5 Security + Compliance
 # and beside Security and Compliance for FLW; the Purview Suite (FLW) and the Purview Suite for Business beside EMS E5,
@@ -408,7 +410,8 @@
         # F5 Compliance, F5 Security + Compliance and Security and Compliance for Firstline Workers
         # each carry Exchange Online Archiving; beside the archiving add-on this is the mirror of
         # disAddonArchive -- whichever licence still has the archive on is the one to keep.
-        disF5Archive     = @{ _DisabledPlans = @{ 'SPE_F5_COMP' = @('EXCHANGE_S_ARCHIVE_ADDON'); 'SPE_F5_SECCOMP' = @('EXCHANGE_S_ARCHIVE_ADDON'); 'M365_SECURITY_COMPLIANCE_FOR_FLW' = @('EXCHANGE_S_ARCHIVE_ADDON') } }
+        # 2026-10-14: and on the Purview Suite FLW, Microsoft 365 F5 Compliance renamed.
+        disF5Archive     = @{ _DisabledPlans = @{ 'SPE_F5_COMP' = @('EXCHANGE_S_ARCHIVE_ADDON'); 'SPE_F5_SECCOMP' = @('EXCHANGE_S_ARCHIVE_ADDON'); 'M365_SECURITY_COMPLIANCE_FOR_FLW' = @('EXCHANGE_S_ARCHIVE_ADDON'); 'PURVIEW_SUITE_FLW' = @('EXCHANGE_S_ARCHIVE_ADDON') } }
         # 2026-10-03: the Exchange Online plan an archive add-on sits on, switched off on each licence that
         # carries one (Plan 1 on the standalone and on Office 365 E1, Kiosk on the standalone and on
         # Microsoft 365 F3) -- 160 keeps the add-on and that base, and says to switch the base back on.
@@ -1094,8 +1097,8 @@
         # (Microsoft Learn, "Product names and service plan identifiers for licensing", read
         # 2026-10-03), on Microsoft 365 F3 and its Kiosk mailbox: alone, and beside the archiving
         # add-on (070's duplicate class). Then F5 Compliance beside Microsoft 365 F1, which has no
-        # mailbox at all; beside the Purview Suite for frontline workers, whose catalogue row was
-        # the same as F5 Compliance's until the archive; and beside a standalone Exchange Online
+        # mailbox at all; beside the Purview Suite FLW (F5 Compliance renamed, 2026-10-14: its row
+        # carries the archive again, its part number has no price); and beside a standalone Exchange Online
         # (Plan 1), which puts the add-on's archive beside a Plan 1 mailbox.
         @('SPE_F1', 'SPE_F5_COMP'),
         @('SPE_F1', 'SPE_F5_SECCOMP'),
@@ -1105,6 +1108,12 @@
         @('SPE_F1', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'EXCHANGEARCHIVE_ADDON'),
         @('M365_F1', 'SPE_F5_COMP'),
         @('SPE_F1', 'SPE_F5_COMP', 'PURVIEW_SUITE_FLW'),
+        # 2026-10-14: the Purview Suite FLW is Microsoft 365 F5 Compliance renamed (Microsoft's Modern Work
+        # Plan Comparison of 1 October 2026 and the Purview service description carry only the new name),
+        # so its row carries the archive like F5 Compliance's; its part number is on no Microsoft page and
+        # has no price row. On F3 alone and beside the archiving add-on, as each frontline add-on is.
+        @('SPE_F1', 'PURVIEW_SUITE_FLW'),
+        @('SPE_F1', 'PURVIEW_SUITE_FLW', 'EXCHANGEARCHIVE_ADDON'),
         # 2026-10-13 (the Purview Suite is not included in a frontline compliance add-on): the
         # commercial Purview Suite beside each of the three frontline add-ons (no card now; it
         # booked 124.80 at High on every one), beside EMS E5 (no card; "fully covered" booked the
@@ -1469,6 +1478,7 @@
         'SPE_F5_COMP'                                  = @('EXCHANGE_S_ARCHIVE_ADDON')
         'SPE_F5_SECCOMP'                               = @('EXCHANGE_S_ARCHIVE_ADDON')
         'M365_SECURITY_COMPLIANCE_FOR_FLW'             = @('EXCHANGE_S_ARCHIVE_ADDON')
+        'PURVIEW_SUITE_FLW'                            = @('EXCHANGE_S_ARCHIVE_ADDON')
         'ENTERPRISEPACK'                               = @('EXCHANGE_S_ENTERPRISE', 'SHAREPOINTENTERPRISE', 'ATP_ENTERPRISE')
         'SPE_E3'                                       = @('EXCHANGE_S_ENTERPRISE', 'AAD_PREMIUM', 'ATP_ENTERPRISE')
         'SPE_E5'                                       = @('EXCHANGE_S_ENTERPRISE', 'TEAMS1', 'BI_AZURE_P2')

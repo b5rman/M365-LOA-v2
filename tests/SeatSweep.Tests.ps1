@@ -540,9 +540,9 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
         $script:grid.Shapes.Count | Should -Be 247
-        $script:grid.Stacks.Count | Should -Be 224
+        $script:grid.Stacks.Count | Should -Be 226
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 221312
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 223288
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -884,9 +884,10 @@ Describe 'SeatSweep.Grid.psd1 -- a switched-off service plan is stated on a lice
         # Microsoft Learn, "Product names and service plan identifiers for licensing" (read
         # 2026-10-01): Exchange Online Archiving is EXCHANGE_S_ARCHIVE_ADDON inside Business
         # Premium and in the Exchange Online add-on, EXCHANGE_S_ARCHIVE in the Exchange Server one;
-        # read again 2026-10-03, also in the three frontline compliance add-ons.
+        # read again 2026-10-03, also in the three frontline compliance add-ons; 2026-10-14, the Purview
+        # Suite FLW is F5 Compliance renamed and carries the same plan (its part number is on no Learn page).
         foreach ($lic in @('Microsoft_365_Business_Premium_(no_Teams)', 'Office_365_w/o_Teams_Bundle_Business_Premium', 'EXCHANGEARCHIVE_ADDON',
-                           'SPE_F5_COMP', 'SPE_F5_SECCOMP', 'M365_SECURITY_COMPLIANCE_FOR_FLW')) {
+                           'SPE_F5_COMP', 'SPE_F5_SECCOMP', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'PURVIEW_SUITE_FLW')) {
             @($script:dpGrid.ServicePlans[$lic]) | Should -Be @('EXCHANGE_S_ARCHIVE_ADDON') -Because $lic
         }
         @($script:dpGrid.ServicePlans['SPB']) | Should -Be @('EXCHANGE_S_ARCHIVE_ADDON', 'EXCHANGE_S_STANDARD', 'AAD_PREMIUM', 'ATP_ENTERPRISE') -Because 'Business Premium also carries Exchange Online (Plan 1), which disBpExchange switches off, and the Entra ID P1 and Defender plans disBpEntraP1 and disBpDefender do'
@@ -897,6 +898,11 @@ Describe 'SeatSweep.Grid.psd1 -- a switched-off service plan is stated on a lice
         @($script:dpGrid.ServicePlans['STANDARDPACK']) | Should -Be @('EXCHANGE_S_STANDARD')
         @($script:dpGrid.ServicePlans['EXCHANGEDESKLESS']) | Should -Be @('EXCHANGE_S_DESKLESS')
         @($script:dpGrid.ServicePlans['SPE_F1']) | Should -Be @('EXCHANGE_S_DESKLESS')
+    }
+    It 'disF5Archive switches the archive plan off on each frontline compliance add-on and, since 2026-10-14, on the Purview Suite FLW (F5 Compliance renamed)' {
+        $off = $script:dpGrid.Traits['disF5Archive']._DisabledPlans
+        @($off.Keys | Sort-Object) | Should -Be @('M365_SECURITY_COMPLIANCE_FOR_FLW', 'PURVIEW_SUITE_FLW', 'SPE_F5_COMP', 'SPE_F5_SECCOMP')
+        foreach ($k in $off.Keys) { @($off[$k]) | Should -Be @('EXCHANGE_S_ARCHIVE_ADDON') -Because $k }
     }
     It 'lists Microsoft''s Plan 2 mailbox and SharePoint plan names on the suites and the standalone that carry them (2026-10-02)' {
         # Microsoft Learn, "Product names and service plan identifiers for licensing": Exchange Online
@@ -940,7 +946,7 @@ Describe 'SeatSweep.Grid.psd1 -- a switched-off service plan is stated on a lice
         # The add-ons carry Exchange Online Archiving, so beside the archiving add-on one of the
         # two archives is a duplicate -- the stacks 070's card and the disF5Archive mirror need.
         $keys = @($script:dpGrid.Stacks | ForEach-Object { @($_) -join '+' })
-        foreach ($addOn in @('SPE_F5_COMP', 'SPE_F5_SECCOMP', 'M365_SECURITY_COMPLIANCE_FOR_FLW')) {
+        foreach ($addOn in @('SPE_F5_COMP', 'SPE_F5_SECCOMP', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'PURVIEW_SUITE_FLW')) {
             $keys | Should -Contain "SPE_F1+$addOn"
             $keys | Should -Contain "SPE_F1+$addOn+EXCHANGEARCHIVE_ADDON"
         }
