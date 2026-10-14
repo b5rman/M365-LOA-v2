@@ -496,15 +496,33 @@ function Get-UsageBaseTier {
 
 function Test-CoHeldProvider {
     # Does any HELD sku other than the current base independently provide the capability plan?
-    # Standalone plan (canonical == plan) or a surviving suite whose SuiteIncludes carries it.
+    # Standalone plan (canonical == plan), a spelling whose coverage alias is the plan, or a surviving
+    # suite whose SuiteIncludes carries it -- or carries a token whose coverage alias is it.
     # Defined HERE (Task 13b) and REUSED by Task 18 -- single source of truth, do not redeclare.
+    #
+    # The coverage alias (M365SkuData.json skuCoverageAliases, one hop, as 070's pass 1 reads it) is
+    # what says the Purview Suite (FLW), the Purview Suite for Business and F5 Compliance provide
+    # what the Purview Suite (INFORMATION_PROTECTION_COMPLIANCE) provides: since 2026-10-13 their rows
+    # no longer carry the suite's part number (none of them includes the sellable suite, and the
+    # token made 070 book the suite as included in them), and F5 Security + Compliance's row names
+    # F5 Compliance, the product it includes. Without the alias read, the DLP disclosure would say
+    # the target strips E5-tier DLP beside a held licence that provides it. The other plans this
+    # helper is asked about (INTUNE_A, AAD_PREMIUM, AAD_PREMIUM_P2, ATP_ENTERPRISE) are the target of
+    # no coverage alias, so they read exactly as before.
     param([string[]]$HeldOthers, [string]$Plan, $SkuData)
     $si = if ($SkuData -and $SkuData.ContainsKey('SuiteIncludes')) { $SkuData.SuiteIncludes } else { @{} }
+    $cov = if ($SkuData -and $SkuData.ContainsKey('SkuCoverageAliases') -and $null -ne $SkuData.SkuCoverageAliases) { $SkuData.SkuCoverageAliases } else { @{} }
+    $coverageOf = { param([string]$Token) if ($cov.ContainsKey($Token)) { [string]$cov[$Token] } else { $null } }
     foreach ($h in $HeldOthers) {
         if ([string]::IsNullOrWhiteSpace($h)) { continue }
         $canon = Resolve-SkuCanonical -Held $h -SkuData $SkuData
         if ($canon -eq $Plan -or $h -eq $Plan) { return $true }
-        if ($si.ContainsKey($canon) -and (@($si[$canon]) -contains $Plan)) { return $true }
+        if ((& $coverageOf $h) -eq $Plan -or (& $coverageOf $canon) -eq $Plan) { return $true }
+        if ($si.ContainsKey($canon)) {
+            foreach ($tok in @($si[$canon])) {
+                if ($tok -eq $Plan -or (& $coverageOf $tok) -eq $Plan) { return $true }
+            }
+        }
     }
     return $false
 }
@@ -1001,14 +1019,18 @@ function Get-TargetComplianceAddon {
     $dlpCurrent = (& $curProvides 'INFORMATION_PROTECTION_COMPLIANCE')
     $dlpStrips  = (& $tgtStrips  'INFORMATION_PROTECTION_COMPLIANCE')
     # Same third conjunct as the money legs, and it matters MORE here rather than less: this block
-    # books nothing, so its entire output is a factual claim about the customer's licences. At least
-    # six shipping SKUs besides SPE_E5 carry INFORMATION_PROTECTION_COMPLIANCE, including SPE_F5_COMP,
-    # SPE_F5_SECCOMP, M365_PURVIEW_SUITE_BUSINESS, PURVIEW_SUITE_FLW,
-    # M365_SECURITY_COMPLIANCE_FOR_FLW and the standalone add-on -- 13 do, counted against
-    # M365SkuData.json's suiteIncludes (the rest are E5 spellings and the education/developer SKUs).
-    # Any of them co-held survives an E5 -> E1 move, so printing 'the target strips E5-tier DLP' at
-    # such a user states something the audit's own 'Assigned Licenses' column disproves. The count is
-    # given as a floor on purpose: the check below is the SKU-data lookup, never this list.
+    # books nothing, so its entire output is a factual claim about the customer's licences. The
+    # Microsoft 365 E5 family rows name INFORMATION_PROTECTION_COMPLIANCE (14 rows, counted against
+    # M365SkuData.json's suiteIncludes on 2026-10-13: E5, A5 and developer spellings). The Purview
+    # Suite (FLW), the Purview Suite for Business and F5 Compliance reach Test-CoHeldProvider through
+    # their coverage alias to the suite, F5 Security + Compliance through the F5 Compliance token its
+    # row names (and that token's alias); since 2026-10-13 none of their rows carries the suite's
+    # part number, because none of them includes the sellable suite. Security and Compliance for
+    # Firstline Workers reaches it through nothing (its row names neither, it has no capability
+    # profile), so beside it the disclosure stays -- by design, pinned by a control test. Any of the
+    # others co-held survives an E5 -> E1 move, so printing 'the target strips E5-tier DLP' at such a
+    # user would state something the audit's own 'Assigned Licenses' column disproves. The check
+    # below is the SKU-data lookup, never this list.
     $dlpSurvive = Test-CoHeldProvider -HeldOthers $heldOthers -Plan 'INFORMATION_PROTECTION_COMPLIANCE' -SkuData $SkuData
     $dlpNeed    = ($dlpScope -ne '') -or $dlpUnmeasured
     if ($dlpCurrent -and $dlpStrips -and $dlpNeed -and (-not $dlpSurvive)) {

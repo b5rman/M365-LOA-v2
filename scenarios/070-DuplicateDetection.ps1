@@ -43,6 +43,20 @@
 
         $suiteIncludes      = $tenant.SkuData.SuiteIncludes
         $skuCoverageAliases = $tenant.SkuData.SkuCoverageAliases
+        # The sellable suites whose row cannot describe them (M365SkuData.json partialSuiteRows, read
+        # by Initialize-SkuData into SkuData.PartialSuiteRows): the catalogue has no token for any
+        # Purview service plan, so the Purview Suite's row, the Purview Suite (FLW)'s, the Purview
+        # Suite for Business's and F5 Compliance's name only Defender for Cloud Apps (and, on F5
+        # Compliance, the archive). Pass 2 below reads "every plan the child provides is in the
+        # parent" off that row, and read Enterprise Mobility + Security E5 as fully covering the
+        # 10.40 Purview Suite, and F5 Compliance (7.40) as including it (2026-10-13). For a member
+        # of this set only Pass 1 decides: a parent's row that names the licence or its coverage
+        # alias (the Microsoft 365 E5 family names the Purview Suite; F5 Security + Compliance
+        # names F5 Compliance). A catalogue without the key gives an EMPTY set, never $null.
+        $partialRows070 = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        if ($tenant.SkuData.Contains('PartialSuiteRows') -and $null -ne $tenant.SkuData.PartialSuiteRows) {
+            foreach ($partialRow070 in @($tenant.SkuData.PartialSuiteRows)) { if ($partialRow070) { [void]$partialRows070.Add([string]$partialRow070) } }
+        }
         # Exchange Online (Plan 2) bought on its own: a MAILBOX licence with a 100 GB primary
         # mailbox and archiving. Its bundle row lists only the archive, so the suite-covers-suite
         # test below needs the rest of the reason spelled out (2026-10-01).
@@ -240,8 +254,10 @@
                     continue
                 }
 
-                # Pass 2: Suite-covers-suite
-                if ($suiteIncludes.ContainsKey($otherSku)) {
+                # Pass 2: Suite-covers-suite. Never for a licence whose row is partial (above): its
+                # row cannot say what it provides, so "all of its plans are in the parent" would be
+                # true of the Purview Suite beside any licence that carries Defender for Cloud Apps.
+                if ($suiteIncludes.ContainsKey($otherSku) -and -not $partialRows070.Contains($otherSku)) {
                     $childComponents = $suiteIncludes[$otherSku]
                     # Filter the CHILD suite's components by what IT has switched off (symmetric
                     # semantics: "every service the user actually receives from the child is also

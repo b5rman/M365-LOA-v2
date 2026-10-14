@@ -1361,13 +1361,31 @@ Describe 'Get-TargetComplianceAddon (directional net -- spec 2.4)' {
         $r.Parts      | Should -Not -Contain 'E5-tier compliance (DLP -- under review, EUR 0 booked)'
         $r.MonthlyEUR | Should -Be ([decimal]0)
     }
-    It 'a surviving co-held Purview SUITE suppresses the DLP disclosure (SuiteIncludes branch)' {
-        # M365_PURVIEW_SUITE_BUSINESS carries INFORMATION_PROTECTION_COMPLIANCE in SuiteIncludes, so it
-        # reaches the same guard through Test-CoHeldProvider's second branch rather than the first.
-        $r = Get-CompAddon @{ 'Assigned Licenses' = 'SPE_E5; M365_PURVIEW_SUITE_BUSINESS'; 'DLP User Scope' = 'EU-PII [Endpoint DLP]' } 'SPE_E5'
+    It 'a surviving co-held Purview SUITE suppresses the DLP disclosure (coverage-alias branch): <_>' -ForEach @('M365_PURVIEW_SUITE_BUSINESS', 'PURVIEW_SUITE_FLW', 'SPE_F5_COMP') {
+        # Until 2026-10-13 these rows carried INFORMATION_PROTECTION_COMPLIANCE and reached the guard
+        # through Test-CoHeldProvider's SuiteIncludes branch. The token is gone (none of them includes
+        # the sellable Purview Suite; it made 070 book the suite as included in them), and the
+        # coverage alias each carries to the suite is what says it provides what the suite provides.
+        $r = Get-CompAddon @{ 'Assigned Licenses' = "SPE_E5; $_"; 'DLP User Scope' = 'EU-PII [Endpoint DLP]' } 'SPE_E5'
         $r.Review | Should -BeFalse
         $r.Notes  | Should -Not -BeLike '*DLP*'
         $r.Parts  | Should -Not -Contain 'E5-tier compliance (DLP -- under review, EUR 0 booked)'
+    }
+    It 'a surviving co-held F5 Security + Compliance suppresses the DLP disclosure through the F5 Compliance token its row names' {
+        # Its row names SPE_F5_COMP (Learn: it carries all 21 of F5 Compliance's plans), whose coverage
+        # alias is the Purview Suite -- the token-then-alias read of the SuiteIncludes branch.
+        $r = Get-CompAddon @{ 'Assigned Licenses' = 'SPE_E5; SPE_F5_SECCOMP'; 'DLP User Scope' = 'EU-PII [Endpoint DLP]' } 'SPE_E5'
+        $r.Review | Should -BeFalse
+        $r.Notes  | Should -Not -BeLike '*DLP*'
+    }
+    It 'CONTROL: a co-held licence with neither the token nor the alias leaves the DLP disclosure in place (Security and Compliance for FLW, whose row cannot name the suite)' {
+        # BY DESIGN since 2026-10-13, disclosed: the add-on lacks four of the suite's plans on Learn, so
+        # its row names neither the suite nor F5 Compliance, and it has no capability profile. No real
+        # run holds it (0 of 40). This It is the control that the alias branch is what the three
+        # cases above pass through.
+        $r = Get-CompAddon @{ 'Assigned Licenses' = 'SPE_E5; M365_SECURITY_COMPLIANCE_FOR_FLW'; 'DLP User Scope' = 'EU-PII [Endpoint DLP]' } 'SPE_E5'
+        $r.Review | Should -BeTrue
+        $r.Notes  | Should -BeLike '*DLP*'
     }
 
     # -- F3 (accuracy fold): a SURVIVING co-held provider suppresses the leg -----------------

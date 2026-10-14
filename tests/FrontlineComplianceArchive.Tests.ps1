@@ -488,29 +488,24 @@ Describe 'Frontline compliance archive -- the cards that read the archive token 
     }
 }
 
-Describe 'Frontline compliance archive -- 070 keeps the add-on that carries the archive over the Purview Suite for frontline workers' {
-    It 'F5 Compliance beside the Purview Suite (FLW): the Purview Suite is put forward, F5 Compliance and its archive are kept' {
-        # Until the archive, the two rows were the same and the cheaper licence was kept (the
-        # Purview Suite at 6.00, putting F5 Compliance at 7.40 forward). The Purview Suite is not on
-        # Microsoft's service plan reference, so whether it carries the archive is not established;
-        # F5 Compliance's row now holds everything the Purview Suite's does and the archive too,
-        # so the licence with the proven archive is the one kept.
-        #
-        # KNOWN LIMIT (#329 review F7, checked 2026-10-03). "Included in" rests on the catalogue
-        # rows alone. Learn's "Product names and service plan identifiers for licensing" (updated
-        # 2026-08-19) has no Purview Suite row of any kind, so it cannot confirm or refute this. The
-        # Purview service description's rights list does name "Microsoft Purview Suite/EDU/GOV/FLW"
-        # among the licenses that enable an archive and auto-expanding archive, and Microsoft calls
-        # the enterprise Purview Suite "formerly E5 Compliance": on the archive the two products are
-        # read as equivalent, which makes either one the redundant copy. Keeping F5 Compliance books
-        # the smaller of the two figures (72.00 against 88.80), the under-commit direction. A rights
-        # list is not a plan list (tests/CatalogueLearnRows.Tests.ps1), so the row stays as it is
-        # until Microsoft publishes the Purview Suite's plans.
+Describe 'Frontline compliance archive -- 070 claims nothing between F5 Compliance and the Purview Suite for frontline workers' {
+    It 'F5 Compliance beside the Purview Suite (FLW): no duplicate is put forward (2026-10-13; the v0.9.230 known limit 2, closed)' {
+        # Until 2026-10-13 the Purview Suite (FLW)'s row was a subset of F5 Compliance's and 070 booked
+        # the suite as "included in" the add-on, 72.00 a year, on the catalogue rows alone. Learn's
+        # "Product names and service plan identifiers for licensing" has no Purview Suite (FLW) row,
+        # and no Microsoft page names it as F5 Compliance under a new name, so the audit cannot say
+        # that either includes the other. The (FLW) suite is a partial-row licence now
+        # (M365SkuData.json partialSuiteRows): only a parent row that names it or its coverage alias
+        # covers it, and F5 Compliance's row names neither (tests/PurviewSuiteCoverage.Tests.ps1).
         $r = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_COMP', 'PURVIEW_SUITE_FLW') -Traits $script:fcActive) 'DUPLICATE'
+        $r.Count | Should -Be 0
+    }
+    It 'CONTROL: F5 Compliance beside F5 Security + Compliance is still put forward -- the bigger add-on''s row names it' {
+        $r = Get-FcRec (Invoke-FcSeat -Skus @('SPE_F1', 'SPE_F5_SECCOMP', 'SPE_F5_COMP') -Traits $script:fcActive) 'DUPLICATE'
         $r.Count | Should -Be 1
-        @($r[0].Metadata.FlaggedSkus) | Should -Be @('PURVIEW_SUITE_FLW')
-        $r[0].Savings | Should -Be ([decimal]72.00)
-        $r[0].Text | Should -Match ([regex]::Escape("$(Resolve-SkuFriendlyName 'PURVIEW_SUITE_FLW') (included in $(Resolve-SkuFriendlyName 'SPE_F5_COMP'))"))
+        @($r[0].Metadata.FlaggedSkus) | Should -Be @('SPE_F5_COMP')
+        $r[0].Savings | Should -Be ([decimal]88.80)
+        $r[0].Text | Should -Match ([regex]::Escape("$(Resolve-SkuFriendlyName 'SPE_F5_COMP') (included in $(Resolve-SkuFriendlyName 'SPE_F5_SECCOMP'))"))
     }
 }
 
@@ -616,8 +611,8 @@ Describe 'Frontline compliance archive -- 125 prices a replacement where the lic
         # 090: the Purview Suite (FLW), which carries no archive, is all this card hands back, so no
         # replacement is owed and the residual route wins. A rule reading every archive license on
         # the seat would price one and hand the whole route the win (19.32 instead of 72.00).
-        # LOGIC-ONLY: no full run produces this claim on this stack (070 puts the Purview Suite
-        # forward there, not F5 Compliance -- pinned above); the pin holds the scoping rule itself.
+        # LOGIC-ONLY: no full run produces this claim on this stack (since 2026-10-13 070 puts
+        # neither licence forward there -- pinned above); the pin holds the scoping rule itself.
         $mk = { param([string]$Tag, [decimal]$Save, [string[]]$Skus)
             $c = [Recommendation]::new(); $c.Tag = $Tag; $c.Savings = $Save; $c.Tier = 2; $c.Confidence = 'High'
             $c.Metadata = @{ FlaggedSkus = [string[]]$Skus }; $c }

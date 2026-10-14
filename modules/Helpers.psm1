@@ -4134,6 +4134,24 @@ function Initialize-SkuData {
         }
     }
 
+    # Partial suite rows (M365SkuData.json partialSuiteRows): the sellable suites whose suiteIncludes row cannot
+    # describe them, because the catalogue has no token for any Microsoft Purview service plan -- the commercial
+    # Purview Suite (INFORMATION_PROTECTION_COMPLIANCE, formerly Microsoft 365 E5 Compliance), the Purview Suite
+    # (FLW), the Purview Suite for Business and Microsoft 365 F5 Compliance. Each of those rows names only Defender
+    # for Cloud Apps (and, on F5 Compliance, the archive), so 070's suite-covers-suite test read "every one of its
+    # plans is in the parent" as true beside anything that carries Defender for Cloud Apps: Enterprise Mobility +
+    # Security E5 "fully covered" the 10.40 Purview Suite, and F5 Compliance (7.40) "included" it (2026-10-13). A
+    # member of this set is covered ONLY where a parent's row names it or its coverage alias (070's pass 1: the
+    # Microsoft 365 E5 family names the Purview Suite; F5 Security + Compliance names F5 Compliance); the
+    # component-subset test is never read for it. An older catalogue without the key leaves the set EMPTY, and
+    # 070 then reads every suite as before.
+    $partialSuiteRowSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    if ($skuDataLoaded -and $jsonData -and $jsonData.PSObject.Properties['partialSuiteRows']) {
+        foreach ($partialRowItem in @($jsonData.partialSuiteRows)) {
+            if (-not [string]::IsNullOrWhiteSpace("$partialRowItem")) { [void]$partialSuiteRowSet.Add("$partialRowItem".Trim()) }
+        }
+    }
+
     # Retired licences (M365SkuData.json retiredSkus): part number -> the date Microsoft stopped selling the licence,
     # read by Get-SkuRetiredDate / Get-SkuRetiredMonth. Presentation only; nothing prices or assesses on it. A catalogue
     # without the key leaves the dictionary EMPTY (never $null), an entry whose value is not a yyyy-MM-dd date is skipped
@@ -4198,6 +4216,7 @@ function Initialize-SkuData {
         VisioSeededSuites    = $visioSeededSuites
         FreeSkuSet           = $freeSkuSet
         TenantLevelSkus      = $tenantLevelSkuSet
+        PartialSuiteRows     = $partialSuiteRowSet
         RetiredSkus          = $retiredSkuMap
         DeviceClassSkus      = $deviceClassSkus
         MailboxQuotaOverrideGB = $mailboxQuotaOverrideGB
