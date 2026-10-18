@@ -95,6 +95,55 @@ BeforeAll {
         })
     }
 
+    # ---- Task 2a fixtures: the Copilot identity (plan revision 8, "AppIdentity before AppHost") ------------------------------
+    # The identity of a Microsoft 365 Copilot interaction as Learn writes it (purview/audit-copilot, read 2026-10-18). A record that
+    # carries it is IDENTITY-CONFIRMED, and only such a record's prompts count in CopilotPrompts: a test whose prompt must count builds
+    # its record with this identity in auditData. A record with no identity at all is classified by its host alone (HOST-ONLY).
+    $script:confirmedIdentity = 'Copilot.MicrosoftCopilot.Microsoft365Copilot'
+    # The identity of a Copilot Studio agent as Learn writes it; Learn's own example runs it on AppHost Teams.
+    $script:studioIdentity = 'Copilot.Studio.f4d97b45-1deb-40ce-9004-b473b79eab85'
+    # The records one 'aggregates by class' row names, for one user: a comma-separated list, one record per name, each with its own id.
+    #   studioPrompt             a Studio identity on Teams, one prompt
+    #   confirmedPrompt          a Microsoft Copilot identity on Word, one prompt
+    #   confirmedPromptNewHost   the same on a host outside Learn's table
+    #   confirmedNoPrompt        a Microsoft Copilot identity on Word, message metadata and no prompt
+    #   confirmedNoMeta          a Microsoft Copilot identity on Word, no message metadata
+    #   hostOnlyPrompt           no identity on Word, one prompt
+    #   hostOnly                 no identity on Word, message metadata and no prompt
+    #   chatSurfaces             a Microsoft Copilot identity on each of BizChat, Bing, Edge, M365App and Office
+    function script:New-ClassRecords([string]$Spec, [string]$Upn = 'class@example.test') {
+        $onePrompt = @(@{ Id = 'p1'; isPrompt = $true }, @{ Id = 'p2'; isPrompt = $false })
+        $noPrompt = @(@{ Id = 'p3'; isPrompt = $false })
+        $count = 0
+        foreach ($name in ($Spec -split ',')) {
+            $count++
+            $id = "$name-$count"
+            switch ($name) {
+                'studioPrompt' { New-AuditRecord $id 'CopilotInteraction' $Upn $script:now @{ AppIdentity = $script:studioIdentity; CopilotEventData = @{ AppHost = 'Teams'; Messages = $onePrompt } } }
+                'confirmedPrompt' { New-AuditRecord $id 'CopilotInteraction' $Upn $script:now @{ AppIdentity = $script:confirmedIdentity; CopilotEventData = @{ AppHost = 'Word'; Messages = $onePrompt } } }
+                'confirmedPromptNewHost' { New-AuditRecord $id 'CopilotInteraction' $Upn $script:now @{ AppIdentity = $script:confirmedIdentity; CopilotEventData = @{ AppHost = 'NewHost'; Messages = $onePrompt } } }
+                'confirmedNoPrompt' { New-AuditRecord $id 'CopilotInteraction' $Upn $script:now @{ AppIdentity = $script:confirmedIdentity; CopilotEventData = @{ AppHost = 'Word'; Messages = $noPrompt } } }
+                'confirmedNoMeta' { New-AuditRecord $id 'CopilotInteraction' $Upn $script:now @{ AppIdentity = $script:confirmedIdentity; CopilotEventData = @{ AppHost = 'Word' } } }
+                'hostOnlyPrompt' { New-AuditRecord $id 'CopilotInteraction' $Upn $script:now @{ CopilotEventData = @{ AppHost = 'Word'; Messages = $onePrompt } } }
+                'hostOnly' { New-AuditRecord $id 'CopilotInteraction' $Upn $script:now @{ CopilotEventData = @{ AppHost = 'Word'; Messages = $noPrompt } } }
+                'chatSurfaces' { foreach ($chatHost in 'BizChat', 'Bing', 'Edge', 'M365App', 'Office') { New-AuditRecord "$id-$chatHost" 'CopilotInteraction' $Upn $script:now @{ AppIdentity = $script:confirmedIdentity; CopilotEventData = @{ AppHost = $chatHost } } } }
+                default { throw "New-ClassRecords: unknown record name '$name'" }
+            }
+        }
+    }
+    # The identity reading of one record, through the private function (the test script cannot call it directly).
+    function script:Get-IdentityOf($Record) {
+        InModuleScope AuditLogCollection -Parameters @{ record = $Record } { param($record) Get-AuditLogCopilotIdentity -Record $record }
+    }
+    # A submitted handle with ONE pending slice (family flow, Index 0, no search id) and a not-before time $NotBeforeSeconds after
+    # $script:now: what Start leaves after a throttled first submission. Task 2a review item A.
+    function script:New-WaitingHandle([double]$NotBeforeSeconds) {
+        $waiting = New-Handle @('flow') 1
+        $waiting.Slices[0].QueryId = ''; $waiting.Slices[0].Status = 'pending'; $waiting.Pending = @($waiting.Slices[0])
+        $waiting.SubmitThrottled = $true
+        $waiting.NotBeforeUtc = $script:now.AddTicks([long]($NotBeforeSeconds * 10000000))
+        $waiting
+    }
     # ---- Task 5 fixtures: the submitted handle, the drain's fake Graph router and the per-test setup ---------------------
     # A submitted handle as Start-AuditLogQueries leaves it, built from the module's own window and slice functions: $Slices
     # weekly slices (or the slices of a $WindowDays-day window), NEWEST FIRST (Index 0 ends at $script:now), listed slice by
@@ -204,12 +253,21 @@ BeforeAll {
     # executed at bind time (measured on pwsh 7.6.4, plan revision 7a). The default clock is the fake clock behind a runaway
     # guard: the fake clock moves only when something sleeps, so a drain that loops without ever sleeping (a regression that
     # submits the same slice again and again, or that never closes a spent submission) would hang the suite instead of failing
-    # it. Each read through the default is counted, and the read past 5000 throws; the busiest test reads the clock 287 times
-    # (measured over the 165 drain tests). The drain contains the exception as it does any unexpected one, so the loop ends and
-    # the test fails on its assertions. A test that passes -Clock itself must pass this one, $global:LoaAuditDrainClock; the plain
-    # fake clock ($global:LoaAuditTestTick) would bypass the guard.
+    # it. Each read through the default is counted, and the read past the cap throws; the busiest test reads the clock 287 times
+    # (measured over the 165 drain tests). A loop that never reads the clock (Wait ignoring a closed submission while nothing runs)
+    # is caught the same way through Write-Progress: every round writes one update, so its mock counts the calls and throws past the
+    # same cap (Task 5 review item B: that mutant hung the container until its 600 s timeout). The drain contains either exception as
+    # it does any unexpected one, so the loop ends -- and a test whose own assertions still pass would pass although the drain spun.
+    # Every drain Describe's AfterEach therefore calls Assert-DrainStayedUnderCaps, which fails a test whose counters passed the cap
+    # (Task 5 review item C). A test that passes -Clock itself must pass this one, $global:LoaAuditDrainClock; the plain fake clock
+    # ($global:LoaAuditTestTick) would bypass the guard. $global:LoaAuditDrainStepTicks above 0 makes every read of this clock move
+    # the fake time on by that many ticks (100 ns), like a real clock does, which is what exposes a loop that goes round until the
+    # clock happens to realign (Task 5 review item A). $global:LoaAuditDrainScriptedTimes, a queue of datetimes, makes the next reads
+    # return exactly those instants first (for a test that needs the clock to cross a whole-second boundary between two reads).
     function script:Initialize-DrainTest {
         Reset-DrainFake
+        $global:LoaAuditDrainCap = 5000
+        $global:LoaAuditDrainProgressCalls = 0
         $global:LoaAuditTestCounter.logs = [System.Collections.Generic.List[object]]::new()
         $global:LoaAuditTestCounter.console = [System.Collections.Generic.List[string]]::new()
         $global:LoaAuditTestCounter.progress = [System.Collections.Generic.List[object]]::new()
@@ -217,13 +275,21 @@ BeforeAll {
             Mock Get-MgRequestContext { $global:LoaAuditTestCtx }; Mock Set-MgRequestContext {}
             Mock Write-Log { $global:LoaAuditTestCounter.logs.Add(@{ Level = $Level; Message = $Message }) }
             Mock Write-Host { $global:LoaAuditTestCounter.console.Add([string]$Object) }
-            Mock Write-Progress { $global:LoaAuditTestCounter.progress.Add(@{ Activity = $Activity; Status = $Status; Percent = $PercentComplete; Completed = [bool]$Completed; Preference = [string]$ProgressPreference }) }
+            Mock Write-Progress {
+                $global:LoaAuditDrainProgressCalls++
+                if ($global:LoaAuditDrainProgressCalls -gt $global:LoaAuditDrainCap) { throw "runaway: Write-Progress was called more than $($global:LoaAuditDrainCap) times in one test" }
+                $global:LoaAuditTestCounter.progress.Add(@{ Activity = $Activity; Status = $Status; Percent = $PercentComplete; Completed = [bool]$Completed; Preference = [string]$ProgressPreference })
+            }
         }
         Install-DrainRouter
         $global:LoaAuditDrainClockReads = 0
+        $global:LoaAuditDrainStepTicks = 0
+        $global:LoaAuditDrainScriptedTimes = $null
         $global:LoaAuditDrainClock = {
             $global:LoaAuditDrainClockReads++
-            if ($global:LoaAuditDrainClockReads -gt 5000) { throw 'runaway: the fake clock was read more than 5000 times in one test' }
+            if ($global:LoaAuditDrainClockReads -gt $global:LoaAuditDrainCap) { throw "runaway: the fake clock was read more than $($global:LoaAuditDrainCap) times in one test" }
+            if ($null -ne $global:LoaAuditDrainScriptedTimes -and $global:LoaAuditDrainScriptedTimes.Count -gt 0) { $global:LoaAuditTestClock.T = $global:LoaAuditDrainScriptedTimes.Dequeue() }
+            elseif ($global:LoaAuditDrainStepTicks -gt 0) { $global:LoaAuditTestClock.T = $global:LoaAuditTestClock.T.AddTicks($global:LoaAuditDrainStepTicks) }
             & $global:LoaAuditTestTick
         }
         $PSDefaultParameterValues['Complete-AuditLogQueries:Clock'] = { $global:LoaAuditDrainClock }
@@ -231,7 +297,16 @@ BeforeAll {
     }
     function script:Remove-DrainSeams {
         $PSDefaultParameterValues.Remove('Complete-AuditLogQueries:Clock'); $PSDefaultParameterValues.Remove('Complete-AuditLogQueries:Sleep')
-        Remove-Variable -Name LoaAuditDrainClock, LoaAuditDrainClockReads -Scope Global -ErrorAction SilentlyContinue
+        Remove-Variable -Name LoaAuditDrainClock, LoaAuditDrainClockReads, LoaAuditDrainStepTicks, LoaAuditDrainScriptedTimes, LoaAuditDrainCap, LoaAuditDrainProgressCalls -Scope Global -ErrorAction SilentlyContinue
+    }
+    # Called by every drain Describe's AfterEach before Remove-DrainSeams (Task 5 review item C): a test whose drain tripped a runaway
+    # cap fails here although its own assertions passed. The cap makes the drain contain an exception and end, so a drain that spun
+    # and then ended in the expected state would otherwise pass its test. Both counters are incremented before the cap is checked, so
+    # a trip reads cap + 1.
+    function script:Assert-DrainStayedUnderCaps {
+        $cap = $global:LoaAuditDrainCap
+        $global:LoaAuditDrainClockReads | Should -BeLessOrEqual $cap -Because "the drain read the fake clock more than $cap times in one test: it spun, and the runaway guard that stopped it must fail the test, not end it quietly"
+        $global:LoaAuditDrainProgressCalls | Should -BeLessOrEqual $cap -Because "Write-Progress was called more than $cap times in one test: every round writes one update, so the drain spun"
     }
     # The distinct .NET type names of every object reachable from $Root (dictionary keys and values, enumerable items), each
     # object visited once. A result that holds a HashSet, a List or a store shows it here.
@@ -342,12 +417,13 @@ Describe 'Get-AuditLogFamilies and the unknown-family error' {
 Describe 'The operation and host tables' {
     It 'lists the canvas-app launch operation' { @(Get-AuditLogLaunchOperations) | Should -Be @('LaunchPowerApp') }
     It 'lists the create, edit and share flow operations' { @(Get-AuditLogFlowAuthoringOperations) | Should -Be @('CreateFlow','EditFlow','EditPermissions','PutPermissions') }
-    It 'lists the 21 documented Microsoft 365 Copilot hosts in the documented order' {
-        @(Get-AuditLogCopilotHosts) | Should -Be @('Bing','Teams','Outlook','Office','Word','Excel','PowerPoint','OneNote','SharePoint','Loop','Whiteboard','M365App','M365AdminCenter','Planner','VivaEngage','VivaCopilot','Stream','Assist365','VivaGoals','DevUI','BashTool')
+    It 'lists the 18 hosts of the fallback table, each a Microsoft 365 Copilot row of Learn''s AppHost table' {
+        $fallback = @('Word', 'WordOnCanvas', 'Excel', 'PowerPoint', 'PowerPointOnCanvas', 'OneNote', 'OutlookSidepane', 'OutlookOnCanvas', 'Loop', 'Whiteboard', 'Planner', 'Stream', 'Forms', 'Designer', 'Bookings', 'VivaEngage', 'VivaGoals', 'VivaPulse')
+        @(Get-AuditLogCopilotHosts | Sort-Object) | Should -Be @($fallback | Sort-Object)
     }
-    It 'classifies every documented host as a Microsoft 365 Copilot interaction' {
+    It 'classifies a record without an identity on every fallback host as a host-only Microsoft 365 Copilot interaction' {
         foreach ($documentedHost in @(Get-AuditLogCopilotHosts)) {
-            Get-AuditLogRecordClass -Family copilot -Record (New-AuditRecord 'h' 'CopilotInteraction' 'u@x' $script:now @{ CopilotEventData = @{ AppHost = $documentedHost } }) | Should -Be 'copilot' -Because $documentedHost
+            Get-AuditLogRecordClass -Family copilot -Record (New-AuditRecord 'h' 'CopilotInteraction' 'u@x' $script:now @{ CopilotEventData = @{ AppHost = $documentedHost } }) | Should -BeExactly 'copilotByHost' -Because $documentedHost
         }
     }
 }
@@ -369,11 +445,12 @@ Describe 'Get-AuditLogRecordClass and Test-AuditLogUserActor' {
         foreach ($t in 'regular','Admin','guest') { Test-AuditLogUserActor -Record (New-AuditRecord 'e' 'CreateFlow' 'u@x' $script:now @{} $t) | Should -BeTrue }
         Test-AuditLogUserActor -Record (New-AuditRecord 'e' 'CreateFlow' '' $script:now) | Should -BeFalse
     }
-    It 'classifies copilot-family records in spec order: Bot* first, documented host second, studio third, other last' {
-        Get-AuditLogRecordClass -Family copilot -Record (New-AuditRecord 'f' 'BotCreate' 'u@x' $script:now @{ CopilotEventData = @{ AppHost = 'Teams' } }) | Should -Be 'agentAuthoring'
-        Get-AuditLogRecordClass -Family copilot -Record (New-AuditRecord 'g' 'CopilotInteraction' 'u@x' $script:now @{ CopilotEventData = @{ AppHost = 'word' } }) | Should -Be 'copilot'
+    It 'classifies copilot-family records in the rule order: Bot* first, the identity second, the host fallback third, other last' {
+        Get-AuditLogRecordClass -Family copilot -Record (New-AuditRecord 'f' 'BotCreate' 'u@x' $script:now @{ AppIdentity = $script:confirmedIdentity; CopilotEventData = @{ AppHost = 'Teams' } }) | Should -Be 'agentAuthoring'
+        Get-AuditLogRecordClass -Family copilot -Record (New-AuditRecord 'g' 'CopilotInteraction' 'u@x' $script:now @{ AppIdentity = $script:confirmedIdentity; CopilotEventData = @{ AppHost = 'SomeNewHost' } }) | Should -Be 'copilot'
+        Get-AuditLogRecordClass -Family copilot -Record (New-AuditRecord 'g2' 'CopilotInteraction' 'u@x' $script:now @{ CopilotEventData = @{ AppHost = 'word' } }) | Should -Be 'copilotByHost'
         Get-AuditLogRecordClass -Family copilot -Record (New-AuditRecord 'h' 'CopilotInteraction' 'u@x' $script:now @{ CopilotEventData = @{ AppHost = 'SomeNewHost' } }) | Should -Be 'other'
-        @(Get-AuditLogStudioHosts).Count | Should -Be 0
+        (Get-Command Get-AuditLogStudioHosts -ErrorAction SilentlyContinue) | Should -BeNullOrEmpty -Because 'an agent needs the Studio identity, so the Studio host table is gone'
     }
     It 'rejects a whitespace-only UPN and a record with no user type or no UPN at all' {
         Test-AuditLogUserActor -Record (New-AuditRecord 'e' 'CreateFlow' '   ' $script:now) | Should -BeFalse
@@ -400,13 +477,6 @@ Describe 'Get-AuditLogRecordClass and Test-AuditLogUserActor' {
     }
     It 'rejects an unknown family with the module''s own named error, before the actor is looked at' {
         { Get-AuditLogRecordClass -Family 'x' -Record (New-AuditRecord 'a' 'CreateFlow' 'u@x' $script:now @{} 'system') } | Should -Throw -ExpectedMessage '*Unknown audit-log family*'
-    }
-    It 'classifies a host of the Copilot Studio table as agent, with the documented table winning when a host is in both' {
-        Mock Get-AuditLogStudioHosts { 'StudioChannelX'; 'Teams' } -ModuleName AuditLogCollection
-        Get-AuditLogRecordClass -Family copilot -Record (New-AuditRecord 's1' 'CopilotInteraction' 'u@x' $script:now @{ CopilotEventData = @{ AppHost = 'studiochannelx' } }) | Should -Be 'agent'
-        Get-AuditLogRecordClass -Family copilot -Record (New-AuditRecord 's2' 'CopilotInteraction' 'u@x' $script:now @{ CopilotEventData = @{ AppHost = 'Teams' } }) | Should -Be 'copilot'
-        Get-AuditLogRecordClass -Family copilot -Record (New-AuditRecord 's3' 'BotCreate' 'u@x' $script:now @{ CopilotEventData = @{ AppHost = 'StudioChannelX' } }) | Should -Be 'agentAuthoring'
-        Get-AuditLogRecordClass -Family copilot -Record (New-AuditRecord 's4' 'CopilotInteraction' 'u@x' $script:now @{ CopilotEventData = @{ AppHost = 'Unlisted' } }) | Should -Be 'other'
     }
 }
 
@@ -447,9 +517,9 @@ Describe 'Add-AuditLogRecord / Complete-AuditLogProfile' {
         (Complete-AuditLogProfile -Store $script:store).Count | Should -Be 0
     }
     It 'aggregates copilot interactions, days, hosts, grounded and plugins; prompts from metadata' {
-        $d = @{ CopilotEventData = @{ AppHost = 'Teams'; Messages = @(@{ Id='1'; isPrompt=$true }, @{ Id='2'; isPrompt=$false }, @{ Id='3'; isPrompt=$true }); AccessedResources = @(@{ Name='secret.docx'; SiteUrl='https://x/s' }); AISystemPlugin = @(@{ Id='BingWebSearch'; Name='BuiltIn' }, @{ Id='p1'; Name='Plugin' }) } }
+        $d = @{ AppIdentity = $script:confirmedIdentity; CopilotEventData = @{ AppHost = 'Teams'; Messages = @(@{ Id='1'; isPrompt=$true }, @{ Id='2'; isPrompt=$false }, @{ Id='3'; isPrompt=$true }); AccessedResources = @(@{ Name='secret.docx'; SiteUrl='https://x/s' }); AISystemPlugin = @(@{ Id='BingWebSearch'; Name='BuiltIn' }, @{ Id='p1'; Name='Plugin' }) } }
         Add-AuditLogRecord -Store $script:store -Family copilot -Record (New-AuditRecord 'c1' 'CopilotInteraction' 'u@x' $script:now.AddDays(-1) $d) -SeenIds $script:seen
-        Add-AuditLogRecord -Store $script:store -Family copilot -Record (New-AuditRecord 'c2' 'CopilotInteraction' 'u@x' $script:now.AddDays(-1).AddHours(-2) @{ CopilotEventData = @{ AppHost = 'Bing'; Messages = @(@{ Id='4'; isPrompt=$true }) } }) -SeenIds $script:seen
+        Add-AuditLogRecord -Store $script:store -Family copilot -Record (New-AuditRecord 'c2' 'CopilotInteraction' 'u@x' $script:now.AddDays(-1).AddHours(-2) @{ AppIdentity = $script:confirmedIdentity; CopilotEventData = @{ AppHost = 'Bing'; Messages = @(@{ Id='4'; isPrompt=$true }) } }) -SeenIds $script:seen
         $e = (Complete-AuditLogProfile -Store $script:store)['u@x']
         $e.CopilotInteractions | Should -Be 2; $e.CopilotPrompts | Should -Be 3; $e.CopilotDaysActive | Should -Be 1
         $e.CopilotHosts | Should -Be 'Chat 1; Teams 1'; $e.CopilotGroundedInteractions | Should -Be 1; $e.CopilotPluginsEnabled | Should -Be 1
@@ -457,22 +527,22 @@ Describe 'Add-AuditLogRecord / Complete-AuditLogProfile' {
         $e.CopilotPrompts | Should -BeOfType [int]; $e.CopilotPromptsVerified | Should -BeTrue
     }
     It 'absent or empty message metadata is no prompt figure; metadata on every record with zero prompts is a verified zero; a mix is no figure' {
-        Add-AuditLogRecord -Store $script:store -Family copilot -Record (New-AuditRecord 'n1' 'CopilotInteraction' 'u@x' $script:now @{ CopilotEventData = @{ AppHost = 'Word'; Messages = @() } }) -SeenIds $script:seen
-        Add-AuditLogRecord -Store $script:store -Family copilot -Record (New-AuditRecord 'n2' 'CopilotInteraction' 'u@x' $script:now @{ CopilotEventData = @{ AppHost = 'Word' } }) -SeenIds $script:seen
+        Add-AuditLogRecord -Store $script:store -Family copilot -Record (New-AuditRecord 'n1' 'CopilotInteraction' 'u@x' $script:now @{ AppIdentity = $script:confirmedIdentity; CopilotEventData = @{ AppHost = 'Word'; Messages = @() } }) -SeenIds $script:seen
+        Add-AuditLogRecord -Store $script:store -Family copilot -Record (New-AuditRecord 'n2' 'CopilotInteraction' 'u@x' $script:now @{ AppIdentity = $script:confirmedIdentity; CopilotEventData = @{ AppHost = 'Word' } }) -SeenIds $script:seen
         $e = (Complete-AuditLogProfile -Store $script:store)['u@x']
         $e.CopilotInteractions | Should -Be 2; $e.CopilotPrompts | Should -Be ''; $e.CopilotPromptsVerified | Should -BeFalse
         $e.CopilotPrompts | Should -BeOfType [string] -Because "0 -eq '' is true in PowerShell, so the type is what tells a blank from a zero"
-        Add-AuditLogRecord -Store $script:store -Family copilot -Record (New-AuditRecord 'n3' 'CopilotInteraction' 'v@x' $script:now @{ CopilotEventData = @{ AppHost = 'Word'; Messages = @(@{ Id='9'; isPrompt=$false }) } }) -SeenIds $script:seen
+        Add-AuditLogRecord -Store $script:store -Family copilot -Record (New-AuditRecord 'n3' 'CopilotInteraction' 'v@x' $script:now @{ AppIdentity = $script:confirmedIdentity; CopilotEventData = @{ AppHost = 'Word'; Messages = @(@{ Id='9'; isPrompt=$false }) } }) -SeenIds $script:seen
         $v = (Complete-AuditLogProfile -Store $script:store)['v@x']; $v.CopilotPrompts | Should -Be 0; $v.CopilotPromptsVerified | Should -BeTrue
         $v.CopilotPrompts | Should -BeOfType [int]
-        Add-AuditLogRecord -Store $script:store -Family copilot -Record (New-AuditRecord 'n4' 'CopilotInteraction' 'w@x' $script:now @{ CopilotEventData = @{ AppHost = 'Word'; Messages = @(@{ Id='9'; isPrompt=$false }) } }) -SeenIds $script:seen
-        Add-AuditLogRecord -Store $script:store -Family copilot -Record (New-AuditRecord 'n5' 'CopilotInteraction' 'w@x' $script:now @{ CopilotEventData = @{ AppHost = 'Word' } }) -SeenIds $script:seen
+        Add-AuditLogRecord -Store $script:store -Family copilot -Record (New-AuditRecord 'n4' 'CopilotInteraction' 'w@x' $script:now @{ AppIdentity = $script:confirmedIdentity; CopilotEventData = @{ AppHost = 'Word'; Messages = @(@{ Id='9'; isPrompt=$false }) } }) -SeenIds $script:seen
+        Add-AuditLogRecord -Store $script:store -Family copilot -Record (New-AuditRecord 'n5' 'CopilotInteraction' 'w@x' $script:now @{ AppIdentity = $script:confirmedIdentity; CopilotEventData = @{ AppHost = 'Word' } }) -SeenIds $script:seen
         $w = (Complete-AuditLogProfile -Store $script:store)['w@x']; $w.CopilotPrompts | Should -Be ''; $w.CopilotPromptsVerified | Should -BeFalse
         $w.CopilotPrompts | Should -BeOfType [string]
     }
     It 'an empty Messages array alone, and an absent key alone, each give no prompt figure' {
-        Add-AuditLogRecord -Store $script:store -Family copilot -Record (New-AuditRecord 'e1' 'CopilotInteraction' 'empty@example.test' $script:now @{ CopilotEventData = @{ AppHost = 'Word'; Messages = @() } }) -SeenIds $script:seen | Should -BeTrue
-        Add-AuditLogRecord -Store $script:store -Family copilot -Record (New-AuditRecord 'a1' 'CopilotInteraction' 'absent@example.test' $script:now @{ CopilotEventData = @{ AppHost = 'Word' } }) -SeenIds $script:seen | Should -BeTrue
+        Add-AuditLogRecord -Store $script:store -Family copilot -Record (New-AuditRecord 'e1' 'CopilotInteraction' 'empty@example.test' $script:now @{ AppIdentity = $script:confirmedIdentity; CopilotEventData = @{ AppHost = 'Word'; Messages = @() } }) -SeenIds $script:seen | Should -BeTrue
+        Add-AuditLogRecord -Store $script:store -Family copilot -Record (New-AuditRecord 'a1' 'CopilotInteraction' 'absent@example.test' $script:now @{ AppIdentity = $script:confirmedIdentity; CopilotEventData = @{ AppHost = 'Word' } }) -SeenIds $script:seen | Should -BeTrue
         $profileByUser = Complete-AuditLogProfile -Store $script:store
         foreach ($upn in 'empty@example.test', 'absent@example.test') {
             $entry = $profileByUser[$upn]
@@ -483,8 +553,8 @@ Describe 'Add-AuditLogRecord / Complete-AuditLogProfile' {
         }
     }
     It 'a positive prompt count is kept even when another record of the user carried no metadata' {
-        Add-AuditLogRecord -Store $script:store -Family copilot -Record (New-AuditRecord 'q1' 'CopilotInteraction' 'u@x' $script:now @{ CopilotEventData = @{ AppHost = 'Word'; Messages = @(@{ Id='1'; isPrompt=$true }) } }) -SeenIds $script:seen
-        Add-AuditLogRecord -Store $script:store -Family copilot -Record (New-AuditRecord 'q2' 'CopilotInteraction' 'u@x' $script:now @{ CopilotEventData = @{ AppHost = 'Word' } }) -SeenIds $script:seen
+        Add-AuditLogRecord -Store $script:store -Family copilot -Record (New-AuditRecord 'q1' 'CopilotInteraction' 'u@x' $script:now @{ AppIdentity = $script:confirmedIdentity; CopilotEventData = @{ AppHost = 'Word'; Messages = @(@{ Id='1'; isPrompt=$true }) } }) -SeenIds $script:seen
+        Add-AuditLogRecord -Store $script:store -Family copilot -Record (New-AuditRecord 'q2' 'CopilotInteraction' 'u@x' $script:now @{ AppIdentity = $script:confirmedIdentity; CopilotEventData = @{ AppHost = 'Word' } }) -SeenIds $script:seen
         $e = (Complete-AuditLogProfile -Store $script:store)['u@x']; $e.CopilotPrompts | Should -Be 1; $e.CopilotPromptsVerified | Should -BeFalse
     }
     It 'routes agent authoring, agent interactions and unclassified hosts to their own counters, never to interactions' {
@@ -494,7 +564,7 @@ Describe 'Add-AuditLogRecord / Complete-AuditLogProfile' {
         $e.AgentAuthoringEvents | Should -Be 1; $e.CopilotOtherInteractions | Should -Be 1; $e.CopilotInteractions | Should -Be 0; $e.AgentInteractions | Should -Be 0
     }
     It 'keeps no resource name, URL, thread, message id, app name or UPN fragment anywhere in the finalized profile values' {
-        $d = @{ CopilotEventData = @{ AppHost = 'Teams'; ThreadId = 'thread-ZZ'; Messages = @(@{ Id='msg-ZZ'; isPrompt=$true }); AccessedResources = @(@{ Name='secret-ZZ.docx'; SiteUrl='https://zz.example/x' }) } }
+        $d = @{ AppIdentity = 'Copilot.MicrosoftCopilot.identity-ZZ'; CopilotEventData = @{ AppHost = 'Teams'; ThreadId = 'thread-ZZ'; Messages = @(@{ Id='msg-ZZ'; isPrompt=$true }); AccessedResources = @(@{ Name='secret-ZZ.docx'; SiteUrl='https://zz.example/x' }) } }
         Add-AuditLogRecord -Store $script:store -Family copilot -Record (New-AuditRecord 'p1' 'CopilotInteraction' 'leakcheck@x' $script:now $d) -SeenIds $script:seen
         Add-AuditLogRecord -Store $script:store -Family powerapps -Record (New-AuditRecord 'p2' 'LaunchPowerApp' 'leakcheck@x' $script:now @{ AppName = 'App-ZZ' }) -SeenIds $script:seen
         $p = Complete-AuditLogProfile -Store $script:store
@@ -566,11 +636,15 @@ Describe 'Add-AuditLogRecord / Complete-AuditLogProfile' {
         $expected = $stamps['late'].ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture)
         $e.CopilotLastInteractionUtc | Should -Be $expected; $e.AppLastLaunchUtc | Should -Be $expected
     }
-    It 'matches Copilot hosts case-insensitively, labels Bing and M365App as Chat and counts each interaction once' {
+    It 'matches Copilot hosts case-insensitively, labels the Chat surfaces as Chat and counts each interaction once' {
         $i = 0
-        foreach ($appHost in 'word', 'WORD', 'Word', 'Bing', 'bing', 'M365App') {
+        foreach ($appHost in 'word', 'WORD', 'Word') {
             $i++
             Add-AuditLogRecord -Store $script:store -Family copilot -Record (New-AuditRecord "h$i" 'CopilotInteraction' 'u@x' $script:now @{ CopilotEventData = @{ AppHost = $appHost } }) -SeenIds $script:seen | Should -BeTrue
+        }
+        foreach ($chatHost in 'Bing', 'bing', 'M365App') {
+            $i++
+            Add-AuditLogRecord -Store $script:store -Family copilot -Record (New-AuditRecord "h$i" 'CopilotInteraction' 'u@x' $script:now @{ AppIdentity = $script:confirmedIdentity; CopilotEventData = @{ AppHost = $chatHost } }) -SeenIds $script:seen | Should -BeTrue
         }
         $e = (Complete-AuditLogProfile -Store $script:store)['u@x']
         $e.CopilotHosts | Should -BeExactly 'Chat 3; Word 3'
@@ -605,7 +679,7 @@ Describe 'Add-AuditLogRecord / Complete-AuditLogProfile' {
     }
     It 'compares isPrompt as a boolean: the text false, a missing flag and a response are not prompts' {
         $messages = @(@{ Id = '1'; isPrompt = 'false' }, @{ Id = '2' }, @{ Id = '3'; isPrompt = $false }, @{ Id = '4'; isPrompt = $true })
-        Add-AuditLogRecord -Store $script:store -Family copilot -Record (New-AuditRecord 'ip1' 'CopilotInteraction' 'u@x' $script:now @{ CopilotEventData = @{ AppHost = 'Word'; Messages = $messages } }) -SeenIds $script:seen | Should -BeTrue
+        Add-AuditLogRecord -Store $script:store -Family copilot -Record (New-AuditRecord 'ip1' 'CopilotInteraction' 'u@x' $script:now @{ AppIdentity = $script:confirmedIdentity; CopilotEventData = @{ AppHost = 'Word'; Messages = $messages } }) -SeenIds $script:seen | Should -BeTrue
         $e = (Complete-AuditLogProfile -Store $script:store)['u@x']
         $e.CopilotPrompts | Should -Be 1; $e.CopilotPrompts | Should -BeOfType [int]
     }
@@ -618,7 +692,7 @@ Describe 'Add-AuditLogRecord / Complete-AuditLogProfile' {
         @{ Case = 'the number 1'; Messages = @(@{ Id = 'm9'; isPrompt = 1 }) },
         @{ Case = 'a null flag'; Messages = @(@{ Id = 'm9'; isPrompt = $null }) }
     ) {
-        Add-AuditLogRecord -Store $script:store -Family copilot -Record (New-AuditRecord 'fl1' 'CopilotInteraction' 'flag@example.test' $script:now @{ CopilotEventData = @{ AppHost = 'Word'; Messages = $Messages } }) -SeenIds $script:seen | Should -BeTrue
+        Add-AuditLogRecord -Store $script:store -Family copilot -Record (New-AuditRecord 'fl1' 'CopilotInteraction' 'flag@example.test' $script:now @{ AppIdentity = $script:confirmedIdentity; CopilotEventData = @{ AppHost = 'Word'; Messages = $Messages } }) -SeenIds $script:seen | Should -BeTrue
         $entry = (Complete-AuditLogProfile -Store $script:store)['flag@example.test']
         $entry.CopilotInteractions | Should -Be 1
         $entry.CopilotPrompts | Should -BeOfType [string] -Because $Case
@@ -628,8 +702,8 @@ Describe 'Add-AuditLogRecord / Complete-AuditLogProfile' {
     It 'reads the isPrompt flag of a message held in a generic Dictionary like one held in a Hashtable' {
         $flagged = [System.Collections.Generic.Dictionary[string, object]]::new(); $flagged['isPrompt'] = $true
         $unflagged = [System.Collections.Generic.Dictionary[string, object]]::new(); $unflagged['Id'] = 'm9'
-        Add-AuditLogRecord -Store $script:store -Family copilot -Record (New-AuditRecord 'gd1' 'CopilotInteraction' 'flagged@example.test' $script:now @{ CopilotEventData = @{ AppHost = 'Word'; Messages = @($flagged) } }) -SeenIds $script:seen | Should -BeTrue
-        Add-AuditLogRecord -Store $script:store -Family copilot -Record (New-AuditRecord 'gd2' 'CopilotInteraction' 'unflagged@example.test' $script:now @{ CopilotEventData = @{ AppHost = 'Word'; Messages = @($unflagged) } }) -SeenIds $script:seen | Should -BeTrue
+        Add-AuditLogRecord -Store $script:store -Family copilot -Record (New-AuditRecord 'gd1' 'CopilotInteraction' 'flagged@example.test' $script:now @{ AppIdentity = $script:confirmedIdentity; CopilotEventData = @{ AppHost = 'Word'; Messages = @($flagged) } }) -SeenIds $script:seen | Should -BeTrue
+        Add-AuditLogRecord -Store $script:store -Family copilot -Record (New-AuditRecord 'gd2' 'CopilotInteraction' 'unflagged@example.test' $script:now @{ AppIdentity = $script:confirmedIdentity; CopilotEventData = @{ AppHost = 'Word'; Messages = @($unflagged) } }) -SeenIds $script:seen | Should -BeTrue
         $profileByUser = Complete-AuditLogProfile -Store $script:store
         $profileByUser['flagged@example.test'].CopilotPrompts | Should -Be 1
         $profileByUser['flagged@example.test'].CopilotPrompts | Should -BeOfType [int]
@@ -637,14 +711,13 @@ Describe 'Add-AuditLogRecord / Complete-AuditLogProfile' {
         $profileByUser['unflagged@example.test'].CopilotPrompts | Should -BeExactly ''
         $profileByUser['unflagged@example.test'].CopilotPromptsVerified | Should -BeFalse
     }
-    It 'counts a Copilot Studio channel interaction only in AgentInteractions' {
-        Mock Get-AuditLogStudioHosts { 'StudioChannelX' } -ModuleName AuditLogCollection
-        $payload = @{ AppHost = 'StudioChannelX'; Messages = @(@{ Id = '1'; isPrompt = $true }); AccessedResources = @(@{ Name = 'a' }) }
-        Add-AuditLogRecord -Store $script:store -Family copilot -Record (New-AuditRecord 'ag1' 'CopilotInteraction' 'u@x' $script:now @{ CopilotEventData = $payload }) -SeenIds $script:seen | Should -BeTrue
+    It 'counts a Copilot Studio agent interaction only in AgentInteractions' {
+        $payload = @{ AppHost = 'Teams'; Messages = @(@{ Id = '1'; isPrompt = $true }); AccessedResources = @(@{ Name = 'a' }); AISystemPlugin = @(@{ Id = 'p1'; Name = 'Plugin' }) }
+        Add-AuditLogRecord -Store $script:store -Family copilot -Record (New-AuditRecord 'ag1' 'CopilotInteraction' 'u@x' $script:now @{ AppIdentity = $script:studioIdentity; CopilotEventData = $payload }) -SeenIds $script:seen | Should -BeTrue
         $e = (Complete-AuditLogProfile -Store $script:store)['u@x']
         $e.AgentInteractions | Should -Be 1
         $e.CopilotInteractions | Should -Be 0; $e.CopilotOtherInteractions | Should -Be 0; $e.CopilotGroundedInteractions | Should -Be 0
-        $e.CopilotPrompts | Should -BeOfType [string]; $e.CopilotHosts | Should -BeOfType [string]; $e.CopilotHosts | Should -Be ''
+        $e.CopilotPrompts | Should -BeOfType [string]; $e.CopilotHosts | Should -BeOfType [string]; $e.CopilotHosts | Should -Be ''; $e.CopilotPluginsEnabled | Should -Be 0
         $e.CopilotLastInteractionUtc | Should -Be ''; $e.CopilotDaysActive | Should -Be 0; $e.CopilotPromptsVerified | Should -BeFalse
     }
     It 'finalizes every user to the same fifteen keys, counts as integers and unread text as empty strings' {
@@ -669,7 +742,7 @@ Describe 'Add-AuditLogRecord / Complete-AuditLogProfile' {
         $third['u@x'].AppLaunches | Should -Be 2; $third['u@x'].AppsDistinct | Should -Be 2
     }
     It 'writes nothing to any stream beyond its result, so no payload value or UPN can reach a log or console line' {
-        $d = @{ CopilotEventData = @{ AppHost = 'Teams'; ThreadId = 'thread-ZZ'; Messages = @(@{ Id = 'msg-ZZ'; isPrompt = $true }); AccessedResources = @(@{ Name = 'secret-ZZ.docx'; SiteUrl = 'https://zz.example/x' }) } }
+        $d = @{ AppIdentity = 'Copilot.MicrosoftCopilot.identity-ZZ'; CopilotEventData = @{ AppHost = 'Teams'; ThreadId = 'thread-ZZ'; Messages = @(@{ Id = 'msg-ZZ'; isPrompt = $true }); AccessedResources = @(@{ Name = 'secret-ZZ.docx'; SiteUrl = 'https://zz.example/x' }) } }
         $record = New-AuditRecord 'w1' 'CopilotInteraction' 'leakcheck@x' $script:now $d
         $emitted = @(
             Test-AuditLogUserActor -Record $record -Verbose *>&1
@@ -680,6 +753,316 @@ Describe 'Add-AuditLogRecord / Complete-AuditLogProfile' {
         $emitted.Count | Should -Be 4 -Because 'one result per call and no information, verbose, warning, debug or error record'
         @($emitted | Where-Object { $_ -is [System.Management.Automation.InformationRecord] -or $_ -is [System.Management.Automation.VerboseRecord] -or $_ -is [System.Management.Automation.WarningRecord] -or $_ -is [System.Management.Automation.DebugRecord] -or $_ -is [System.Management.Automation.ErrorRecord] }).Count | Should -Be 0
         $emitted[0] | Should -BeTrue; $emitted[1] | Should -Be 'copilot'; $emitted[2] | Should -BeTrue
+    }
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Task 2a: Copilot classification by AppIdentity (plan revision 8; owner decision 2026-10-18, "AppIdentity before AppHost")
+# ---------------------------------------------------------------------------------------------------------------------
+# A copilot-family record is classified by its AppIdentity first (Copilot.Studio. = agent, Copilot.MicrosoftCopilot. = Microsoft 365
+# Copilot, anything else = other, the host never consulted) and by the explicit host fallback table only when it carries no identity.
+# Only a prompt on an IDENTITY-CONFIRMED Microsoft 365 Copilot interaction counts in CopilotPrompts, so a host-only match can never
+# supply the COPILOT_RECLAIM veto. The decision's nine acceptance checks (docs/superpowers/decisions/2026-10-18-copilot-appidentity-
+# classification.md) sit in this Describe: Studio on Teams with a prompt is an agent (classifier row 1, 'studioPrompt'); a Microsoft
+# Copilot identity on an unfamiliar host is a Copilot interaction whose prompt counts (row 2, 'confirmedPromptNewHost'); without
+# positive prompt metadata it gives no prompt ('confirmedNoMeta', 'confirmedNoPrompt'); another or unknown identity on a familiar
+# host is other (rows 3-4); a malformed identity or an empty suffix is other (rows 5-8); a missing or blank identity on a fallback
+# host is a fallback match whose prompt never counts (rows 11-12, 'hostOnlyPrompt'); on Teams or another ambiguous host it is other
+# (rows 13-15); prefix case does not matter (rows 9-10); an authoring operation keeps its precedence (row 16). Learn's AppHost table
+# was re-read for the table tests (purview/audit-copilot, 2026-10-18): 38 rows, 18 of them in the fallback, 20 left out, and BizChat
+# described beside the table.
+
+Describe 'Copilot classification by AppIdentity' {
+    Context 'the classifier' {
+        It 'classifies <Name>' -ForEach @(
+            @{ Name = 'a Studio identity on Teams with a prompt as agent';              Id = 'Copilot.Studio.f4d97b45';          AppHost = 'Teams';   Op = 'CopilotInteraction'; Class = 'agent' }
+            @{ Name = 'a Microsoft Copilot identity on an unfamiliar host as copilot'; Id = 'Copilot.MicrosoftCopilot.BizChat'; AppHost = 'NewHost'; Op = 'CopilotInteraction'; Class = 'copilot' }
+            @{ Name = 'another identity on a familiar host as other';                  Id = 'Copilot.Security.SecurityCopilot'; AppHost = 'Word';    Op = 'CopilotInteraction'; Class = 'other' }
+            @{ Name = 'an unknown identity family as other';                           Id = 'Foo.Bar.Baz';                      AppHost = 'Word';    Op = 'CopilotInteraction'; Class = 'other' }
+            @{ Name = 'a Studio prefix with an empty remainder as other';              Id = 'Copilot.Studio.';                  AppHost = 'Teams';   Op = 'CopilotInteraction'; Class = 'other' }
+            @{ Name = 'a Microsoft Copilot prefix with a blank remainder as other';    Id = 'Copilot.MicrosoftCopilot.   ';     AppHost = 'Word';    Op = 'CopilotInteraction'; Class = 'other' }
+            @{ Name = 'Studio inside a longer string as other';                        Id = 'X.Copilot.Studio.abc';             AppHost = 'Teams';   Op = 'CopilotInteraction'; Class = 'other' }
+            @{ Name = 'a prefix without its dot as other';                             Id = 'Copilot.StudioX.abc';              AppHost = 'Teams';   Op = 'CopilotInteraction'; Class = 'other' }
+            @{ Name = 'a lower-case Studio identity as agent';                         Id = 'copilot.studio.abc';               AppHost = 'Teams';   Op = 'CopilotInteraction'; Class = 'agent' }
+            @{ Name = 'an upper-case Microsoft Copilot identity as copilot';           Id = 'COPILOT.MICROSOFTCOPILOT.BIZCHAT'; AppHost = 'BizChat'; Op = 'CopilotInteraction'; Class = 'copilot' }
+            @{ Name = 'no identity on a fallback host as copilotByHost';               Id = $null;                              AppHost = 'Word';    Op = 'CopilotInteraction'; Class = 'copilotByHost' }
+            @{ Name = 'a blank identity on a fallback host as copilotByHost';          Id = '   ';                              AppHost = 'Word';    Op = 'CopilotInteraction'; Class = 'copilotByHost' }
+            @{ Name = 'no identity on Teams as other';                                 Id = $null;                              AppHost = 'Teams';   Op = 'CopilotInteraction'; Class = 'other' }
+            @{ Name = 'no identity on BizChat as other';                               Id = $null;                              AppHost = 'BizChat'; Op = 'CopilotInteraction'; Class = 'other' }
+            @{ Name = 'no identity on a host outside the table as other';              Id = $null;                              AppHost = 'NewHost'; Op = 'CopilotInteraction'; Class = 'other' }
+            @{ Name = 'an authoring operation with a Microsoft Copilot identity as agentAuthoring'; Id = 'Copilot.MicrosoftCopilot.BizChat'; AppHost = 'Word'; Op = 'BotCreate'; Class = 'agentAuthoring' }
+        ) {
+            # The plan's rows name the host key `Host`, which is PowerShell's read-only $Host: a -ForEach row cannot bind it
+            # ("Cannot overwrite variable Host because it is read-only or constant", measured 2026-10-18), so the key is AppHost.
+            $data = @{ CopilotEventData = @{ AppHost = $AppHost; Messages = @(@{ Id = 'm1'; isPrompt = $true }) } }
+            if ($null -ne $Id) { $data['AppIdentity'] = $Id }
+            Get-AuditLogRecordClass -Family copilot -Record (New-AuditRecord 'k1' $Op 'u@x' $script:now $data) | Should -BeExactly $Class
+        }
+        It 'reads the identity from CopilotEventData when auditData has none, and prefers auditData when both carry one' {
+            $onlyEvent = New-AuditRecord 'ie1' 'CopilotInteraction' 'u@x' $script:now @{ CopilotEventData = @{ AppHost = 'Teams'; AppIdentity = 'Copilot.MicrosoftCopilot.BizChat' } }
+            $both = New-AuditRecord 'ie2' 'CopilotInteraction' 'u@x' $script:now @{ AppIdentity = 'Copilot.Studio.a'; CopilotEventData = @{ AppHost = 'Teams'; AppIdentity = 'Copilot.MicrosoftCopilot.b' } }
+            $neither = New-AuditRecord 'ie3' 'CopilotInteraction' 'u@x' $script:now @{ CopilotEventData = @{ AppHost = 'Teams' } }
+            Get-AuditLogRecordClass -Family copilot -Record $onlyEvent | Should -BeExactly 'copilot'
+            Get-AuditLogRecordClass -Family copilot -Record $both | Should -BeExactly 'agent'
+            Get-AuditLogRecordClass -Family copilot -Record $neither | Should -BeExactly 'other'
+            $fromEvent = Get-IdentityOf $onlyEvent; $fromBoth = Get-IdentityOf $both; $fromNeither = Get-IdentityOf $neither
+            $fromEvent.Family | Should -BeExactly 'microsoftCopilot'; $fromEvent.Source | Should -BeExactly 'eventData'
+            $fromBoth.Family | Should -BeExactly 'studio'; $fromBoth.Source | Should -BeExactly 'auditData'
+            $fromNeither.Family | Should -BeExactly 'absent'; $fromNeither.Source | Should -BeExactly ''
+        }
+        It 'takes the first identity that is not blank after trimming, auditData before CopilotEventData: <Case>' -ForEach @(
+            @{ Case = 'a blank auditData value falls through to CopilotEventData'; AuditValue = '   '; EventValue = 'Copilot.Studio.a'; Family = 'studio'; Source = 'eventData' }
+            @{ Case = 'an empty auditData value falls through'; AuditValue = ''; EventValue = 'Copilot.MicrosoftCopilot.a'; Family = 'microsoftCopilot'; Source = 'eventData' }
+            @{ Case = 'a null auditData value falls through'; AuditValue = $null; EventValue = 'Copilot.MicrosoftCopilot.a'; Family = 'microsoftCopilot'; Source = 'eventData' }
+            @{ Case = 'two blank values read as no identity'; AuditValue = ' '; EventValue = "`t"; Family = 'absent'; Source = '' }
+            @{ Case = 'an unrecognised auditData identity wins over a recognised CopilotEventData one'; AuditValue = 'Foo.Bar'; EventValue = 'Copilot.MicrosoftCopilot.a'; Family = 'other'; Source = 'auditData' }
+            @{ Case = 'surrounding white space is trimmed before the prefix is matched'; AuditValue = "  Copilot.Studio.abc`t"; EventValue = $null; Family = 'studio'; Source = 'auditData' }
+            @{ Case = 'a recognised prefix whose remainder is only white space is malformed once trimmed'; AuditValue = "Copilot.Studio.`t "; EventValue = 'Copilot.MicrosoftCopilot.a'; Family = 'other'; Source = 'auditData' }
+        ) {
+            $eventData = @{ AppHost = 'Word' }
+            if ($null -ne $EventValue) { $eventData['AppIdentity'] = $EventValue }
+            $payload = @{ CopilotEventData = $eventData }
+            $payload['AppIdentity'] = $AuditValue
+            $found = Get-IdentityOf (New-AuditRecord 'ib1' 'CopilotInteraction' 'u@x' $script:now $payload)
+            $found.Family | Should -BeExactly $Family -Because $Case
+            $found.Source | Should -BeExactly $Source -Because $Case
+        }
+        It 'reads an identity that is not text as present and unrecognised: other from where it sits, never the host fallback (<Case>)' -ForEach @(
+            @{ Case = 'a number'; Value = 12345 }, @{ Case = 'a nested object'; Value = @{ Name = 'Copilot.Studio.a' } }, @{ Case = 'a list holding a Studio identity'; Value = @('Copilot.Studio.a') }, @{ Case = 'a boolean'; Value = $true }
+        ) {
+            $record = New-AuditRecord 'ib2' 'CopilotInteraction' 'u@x' $script:now @{ AppIdentity = $Value; CopilotEventData = @{ AppHost = 'Word' } }
+            $found = Get-IdentityOf $record
+            $found.Family | Should -BeExactly 'other'; $found.Source | Should -BeExactly 'auditData'
+            Get-AuditLogRecordClass -Family copilot -Record $record | Should -BeExactly 'other' -Because 'Word would be a fallback host, but a present identity decides alone'
+        }
+        It 'returns only a family and a source: never the identity text, in any member' {
+            $found = Get-IdentityOf (New-AuditRecord 'ib3' 'CopilotInteraction' 'u@x' $script:now @{ AppIdentity = 'Copilot.Studio.ZZ-0000'; CopilotEventData = @{ AppHost = 'Teams' } })
+            @($found.Keys | Sort-Object) | Should -Be @('Family', 'Source')
+            foreach ($member in $found.Values) { $member | Should -BeOfType [string] }
+            ($found.Values -join '|') | Should -Not -Match 'ZZ'
+            $found.Family | Should -BeExactly 'studio'
+        }
+        It 'skips a system actor whatever its identity' {
+            $record = New-AuditRecord 'sy1' 'CopilotInteraction' 'u@x' $script:now @{ AppIdentity = 'Copilot.MicrosoftCopilot.x'; CopilotEventData = @{ AppHost = 'Word' } } 'system'
+            Get-AuditLogRecordClass -Family copilot -Record $record | Should -BeExactly 'skip'
+        }
+        It 'skips an application, service-principal or typeless actor whatever its identity: <UserType>' -ForEach @(
+            @{ UserType = 'system' }, @{ UserType = 'application' }, @{ UserType = 'servicePrincipal' }, @{ UserType = '' }
+        ) {
+            foreach ($identity in 'Copilot.MicrosoftCopilot.x', 'Copilot.Studio.x', 'Foo.Bar.Baz', $null) {
+                $data = @{ CopilotEventData = @{ AppHost = 'Word' } }
+                if ($null -ne $identity) { $data['AppIdentity'] = $identity }
+                $record = New-AuditRecord 'sk1' 'CopilotInteraction' 'u@x' $script:now $data $UserType
+                Get-AuditLogRecordClass -Family copilot -Record $record | Should -BeExactly 'skip' -Because "user type '$UserType', identity '$identity'"
+            }
+            $store = New-AuditLogProfileStore; $seenIds = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+            Add-AuditLogRecord -Store $store -Family copilot -Record (New-AuditRecord 'sk2' 'CopilotInteraction' 'u@x' $script:now @{ AppIdentity = 'Copilot.MicrosoftCopilot.x'; CopilotEventData = @{ AppHost = 'Word' } } $UserType) -SeenIds $seenIds | Should -BeFalse
+            (Complete-AuditLogProfile -Store $store).Count | Should -Be 0
+        }
+        It 'keeps an authoring operation as agentAuthoring whatever the identity says: <Identity>' -ForEach @(
+            @{ Identity = 'Copilot.Studio.a' }, @{ Identity = 'Copilot.MicrosoftCopilot.BizChat' }, @{ Identity = 'Foo.Bar.Baz' }, @{ Identity = '' }
+        ) {
+            foreach ($operation in 'BotCreate', 'BotUpdateOperation-BotPublish', 'BotUpdateOperation-BotShare', 'BotComponentCreate', 'BotComponentUpdate') {
+                Get-AuditLogRecordClass -Family copilot -Record (New-AuditRecord 'ba1' $operation 'u@x' $script:now @{ AppIdentity = $Identity; CopilotEventData = @{ AppHost = 'Word'; Messages = @(@{ Id = 'm'; isPrompt = $true }) } }) | Should -BeExactly 'agentAuthoring' -Because $operation
+            }
+        }
+        It 'returns exactly the documented fallback table, without Teams, SharePoint or any Chat surface' {
+            $expected = @('Word', 'WordOnCanvas', 'Excel', 'PowerPoint', 'PowerPointOnCanvas', 'OneNote', 'OutlookSidepane', 'OutlookOnCanvas', 'Loop', 'Whiteboard', 'Planner', 'Stream', 'Forms', 'Designer', 'Bookings', 'VivaEngage', 'VivaGoals', 'VivaPulse')
+            @(Get-AuditLogCopilotHosts).Count | Should -Be 18
+            @(Get-AuditLogCopilotHosts | Sort-Object) | Should -Be @($expected | Sort-Object)
+            foreach ($left in 'Teams', 'SharePoint', 'OneDrive', 'BizChat', 'Bing', 'Edge', 'M365App', 'Office', 'Outlook') { @(Get-AuditLogCopilotHosts) | Should -Not -Contain $left }
+            (Get-Command Get-AuditLogStudioHosts -ErrorAction SilentlyContinue) | Should -BeNullOrEmpty -Because 'an agent needs the Studio identity, so the Studio host table is gone'
+            (Get-Module AuditLogCollection).ExportedCommands.ContainsKey('Get-AuditLogStudioHosts') | Should -BeFalse
+            InModuleScope AuditLogCollection { [bool](Get-Command Get-AuditLogStudioHosts -ErrorAction SilentlyContinue) } | Should -BeFalse
+        }
+        It 'leaves every other host of Learn''s AppHost table out of the fallback, and the older Management API names too: without an identity the record is other' {
+            # The 20 rows of Learn's table (purview/audit-copilot, read 2026-10-18) that the fallback does not take, BizChat (described
+            # beside the table) and the four older names that are no longer on the page.
+            $leftOut = @('Teams', 'SharePoint', 'OneDrive', 'Bing', 'Edge', 'M365App', 'Office', 'Outlook', 'OfficeCopilotNotebook', 'OneNoteCopilotNotebook', 'OfficeCopilotSearchAnswer',
+                'M365AdminCenter', 'TeamsAdminPortal', 'Copilot in Defender', 'Copilot in Intune', 'Microsoft Purview', 'Security Copilot Standalone', 'Copilot in Azure', 'Logic App', 'Power BI',
+                'BizChat', 'DevUI', 'BashTool', 'VivaCopilot', 'Assist365')
+            $leftOut.Count | Should -Be 25
+            foreach ($left in $leftOut) {
+                Get-AuditLogRecordClass -Family copilot -Record (New-AuditRecord 'lo1' 'CopilotInteraction' 'u@x' $script:now @{ CopilotEventData = @{ AppHost = $left } }) | Should -BeExactly 'other' -Because $left
+            }
+        }
+        It 'does not look for the identity words inside a string, or accept a near miss of a prefix: <Case>' -ForEach @(
+            @{ Case = 'MicrosoftCopilot inside a longer string'; Value = 'X.Copilot.MicrosoftCopilot.abc' }
+            @{ Case = 'a MicrosoftCopilot prefix without its dot'; Value = 'Copilot.MicrosoftCopilotX.abc' }
+            @{ Case = 'the two words split by a dot'; Value = 'Copilot.Microsoft.Copilot.abc' }
+            @{ Case = 'the bare word MicrosoftCopilot'; Value = 'MicrosoftCopilot' }
+            @{ Case = 'the bare word Studio'; Value = 'Studio' }
+            @{ Case = 'Studio as a later segment'; Value = 'Copilot.Other.Studio.abc' }
+            @{ Case = 'a leading dot'; Value = '.Copilot.Studio.abc' }
+        ) {
+            $record = New-AuditRecord 'nw1' 'CopilotInteraction' 'u@x' $script:now @{ AppIdentity = $Value; CopilotEventData = @{ AppHost = 'Word' } }
+            Get-AuditLogRecordClass -Family copilot -Record $record | Should -BeExactly 'other' -Because 'Word is a fallback host, but a present identity that is not a recognised prefix decides alone'
+            (Get-IdentityOf $record).Family | Should -BeExactly 'other'
+        }
+        It 'matches the fallback host case-insensitively' {
+            Get-AuditLogRecordClass -Family copilot -Record (New-AuditRecord 'ch1' 'CopilotInteraction' 'u@x' $script:now @{ CopilotEventData = @{ AppHost = 'wordoncanvas' } }) | Should -BeExactly 'copilotByHost'
+            Get-AuditLogRecordClass -Family copilot -Record (New-AuditRecord 'ch2' 'CopilotInteraction' 'u@x' $script:now @{ CopilotEventData = @{ AppHost = 'VIVAPULSE' } }) | Should -BeExactly 'copilotByHost'
+        }
+        It 'labels each host of Learn''s AppHost table and BizChat by its own name, the five Chat surfaces as Chat and any other host as Other' {
+            # The 38 rows of Learn's table (read 2026-10-18) and BizChat: 34 show their own name, BizChat, Bing, Edge, M365App and Office show as Chat.
+            $chat = @('BizChat', 'Bing', 'Edge', 'M365App', 'Office')
+            $ownName = @('Bookings', 'Copilot in Azure', 'Copilot in Defender', 'Copilot in Intune', 'Designer', 'Excel', 'Forms', 'Logic App', 'Loop', 'M365AdminCenter', 'Microsoft Purview',
+                'OfficeCopilotNotebook', 'OfficeCopilotSearchAnswer', 'OneDrive', 'OneNote', 'OneNoteCopilotNotebook', 'Outlook', 'OutlookOnCanvas', 'OutlookSidepane', 'Planner', 'Power BI',
+                'PowerPoint', 'PowerPointOnCanvas', 'Security Copilot Standalone', 'SharePoint', 'Stream', 'Teams', 'TeamsAdminPortal', 'VivaEngage', 'VivaGoals', 'VivaPulse', 'Whiteboard', 'Word', 'WordOnCanvas')
+            $ownName.Count | Should -Be 34
+            $other = @('NewHost', '', 'Defender', 'DevUI', 'BashTool', 'VivaCopilot', 'Assist365', 'Teams2')
+            $labels = InModuleScope AuditLogCollection -Parameters @{ chat = $chat; own = $ownName; other = $other } {
+                param($chat, $own, $other)
+                @{
+                    chat  = @($chat | ForEach-Object { Get-AuditLogCopilotHostLabel -AppHost $_ })
+                    own   = @($own | ForEach-Object { Get-AuditLogCopilotHostLabel -AppHost $_ })
+                    other = @($other | ForEach-Object { Get-AuditLogCopilotHostLabel -AppHost $_ })
+                    lower = Get-AuditLogCopilotHostLabel -AppHost 'bizchat'
+                    upper = Get-AuditLogCopilotHostLabel -AppHost 'POWER BI'
+                    none  = Get-AuditLogCopilotHostLabel -AppHost $null
+                }
+            }
+            @($labels.chat | Select-Object -Unique) | Should -Be @('Chat'); $labels.chat.Count | Should -Be 5
+            @($labels.own) | Should -Be $ownName
+            @($labels.other | Select-Object -Unique) | Should -Be @('Other'); $labels.other.Count | Should -Be $other.Count
+            $labels.lower | Should -BeExactly 'Chat'
+            $labels.upper | Should -BeExactly 'Power BI' -Because 'the label is the table''s own spelling, however the record cased it'
+            $labels.none | Should -BeExactly 'Other'
+        }
+    }
+
+    Context 'the aggregation' {
+        It 'aggregates by class: <Name>' -ForEach @(
+            @{ Name = 'a Studio prompt adds an agent interaction and no Copilot prompt';    Records = 'studioPrompt';             Expect = @{ AgentInteractions = 1; CopilotInteractions = 0; CopilotPrompts = '' } }
+            @{ Name = 'a confirmed prompt on an unfamiliar host counts, labelled Other';     Records = 'confirmedPromptNewHost';   Expect = @{ CopilotInteractions = 1; CopilotPrompts = 1; CopilotHosts = 'Other 1' } }
+            @{ Name = 'a confirmed interaction without metadata leaves prompts unverified'; Records = 'confirmedNoMeta';          Expect = @{ CopilotInteractions = 1; CopilotPrompts = '' } }
+            @{ Name = 'a host-only prompt is an interaction and never a prompt';            Records = 'hostOnlyPrompt';           Expect = @{ CopilotInteractions = 1; CopilotPrompts = ''; CopilotHosts = 'Word 1' } }
+            @{ Name = 'a host-only record blocks the verified zero';                        Records = 'confirmedNoPrompt,hostOnly'; Expect = @{ CopilotInteractions = 2; CopilotPrompts = '' } }
+            @{ Name = 'confirmed records with metadata and no prompt give a verified zero'; Records = 'confirmedNoPrompt';        Expect = @{ CopilotInteractions = 1; CopilotPrompts = 0 } }
+            @{ Name = 'a confirmed prompt is kept beside a host-only prompt, not added to'; Records = 'confirmedPrompt,hostOnlyPrompt'; Expect = @{ CopilotInteractions = 2; CopilotPrompts = 1 } }
+            @{ Name = 'every Copilot Chat surface shows as Chat';                           Records = 'chatSurfaces';             Expect = @{ CopilotHosts = 'Chat 5' } }
+        ) {
+            $store = New-AuditLogProfileStore; $seenIds = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+            foreach ($record in @(New-ClassRecords $Records)) { Add-AuditLogRecord -Store $store -Family copilot -Record $record -SeenIds $seenIds | Out-Null }
+            $entry = (Complete-AuditLogProfile -Store $store)['class@example.test']
+            foreach ($key in $Expect.Keys) {
+                $entry[$key] | Should -BeOfType $Expect[$key].GetType() -Because "$key keeps the type that tells a blank from a zero"
+                $entry[$key] | Should -BeExactly $Expect[$key] -Because $key
+            }
+        }
+        It 'keeps the verified flag on the rule that gates the prompt zero: <Records> is <Verified>' -ForEach @(
+            @{ Records = 'studioPrompt'; Verified = $false }
+            @{ Records = 'confirmedPromptNewHost'; Verified = $true }
+            @{ Records = 'confirmedNoMeta'; Verified = $false }
+            @{ Records = 'hostOnlyPrompt'; Verified = $false }
+            @{ Records = 'hostOnly'; Verified = $false }
+            @{ Records = 'confirmedNoPrompt,hostOnly'; Verified = $false }
+            @{ Records = 'confirmedNoPrompt'; Verified = $true }
+            @{ Records = 'confirmedNoPrompt,confirmedPrompt'; Verified = $true }
+            @{ Records = 'confirmedPrompt,hostOnlyPrompt'; Verified = $false }
+            @{ Records = 'confirmedNoPrompt,confirmedNoMeta'; Verified = $false }
+            @{ Records = 'chatSurfaces'; Verified = $false }
+        ) {
+            $store = New-AuditLogProfileStore; $seenIds = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+            foreach ($record in @(New-ClassRecords $Records)) { Add-AuditLogRecord -Store $store -Family copilot -Record $record -SeenIds $seenIds | Out-Null }
+            (Complete-AuditLogProfile -Store $store)['class@example.test'].CopilotPromptsVerified | Should -BeExactly $Verified
+        }
+        It 'counts a host-only record in every class-2 figure but prompts: interactions, days, last time, host, resources and plugins' {
+            $store = New-AuditLogProfileStore; $seenIds = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+            $data = @{ CopilotEventData = @{ AppHost = 'Excel'; Messages = @(@{ Id = 'm'; isPrompt = $true }); AccessedResources = @(@{ Name = 'a' }); AISystemPlugin = @(@{ Id = 'p1'; Name = 'Plugin' }) } }
+            Add-AuditLogRecord -Store $store -Family copilot -Record (New-AuditRecord 'ho1' 'CopilotInteraction' 'h@x' $script:now.AddDays(-1) $data) -SeenIds $seenIds | Should -BeTrue
+            $entry = (Complete-AuditLogProfile -Store $store)['h@x']
+            $entry.CopilotInteractions | Should -Be 1; $entry.CopilotDaysActive | Should -Be 1; $entry.CopilotHosts | Should -BeExactly 'Excel 1'
+            $entry.CopilotGroundedInteractions | Should -Be 1; $entry.CopilotPluginsEnabled | Should -Be 1
+            $entry.CopilotLastInteractionUtc | Should -BeExactly $script:now.AddDays(-1).ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture)
+            $entry.CopilotPrompts | Should -BeOfType [string]; $entry.CopilotPrompts | Should -BeExactly ''
+            $entry.AgentInteractions | Should -Be 0; $entry.CopilotOtherInteractions | Should -Be 0
+        }
+        It 'counts an identity-confirmed record that carries no CopilotEventData as an interaction under the host label Other' {
+            $store = New-AuditLogProfileStore; $seenIds = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+            Add-AuditLogRecord -Store $store -Family copilot -Record (New-AuditRecord 'ne1' 'CopilotInteraction' 'n@x' $script:now @{ AppIdentity = $script:confirmedIdentity }) -SeenIds $seenIds | Should -BeTrue
+            $entry = (Complete-AuditLogProfile -Store $store)['n@x']
+            $entry.CopilotInteractions | Should -Be 1; $entry.CopilotHosts | Should -BeExactly 'Other 1'; $entry.CopilotGroundedInteractions | Should -Be 0; $entry.CopilotPluginsEnabled | Should -Be 0
+            $entry.CopilotPrompts | Should -BeExactly ''; $entry.CopilotPromptsVerified | Should -BeFalse
+        }
+        It 'counts a record of another identity family only in CopilotOtherInteractions, whatever its familiar host' {
+            $store = New-AuditLogProfileStore; $seenIds = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+            Add-AuditLogRecord -Store $store -Family copilot -Record (New-AuditRecord 'ot1' 'CopilotInteraction' 'o@x' $script:now @{ AppIdentity = 'Copilot.Security.SecurityCopilot'; CopilotEventData = @{ AppHost = 'Word'; Messages = @(@{ Id = 'm'; isPrompt = $true }) } }) -SeenIds $seenIds | Should -BeTrue
+            $entry = (Complete-AuditLogProfile -Store $store)['o@x']
+            $entry.CopilotOtherInteractions | Should -Be 1; $entry.CopilotInteractions | Should -Be 0; $entry.AgentInteractions | Should -Be 0
+            $entry.CopilotHosts | Should -BeExactly ''; $entry.CopilotPrompts | Should -BeExactly ''; $entry.CopilotDaysActive | Should -Be 0
+        }
+    }
+
+    Context 'through the drain and the probe''s observation' {
+        BeforeEach {
+            Reset-LoaAuditTestFixtures -Now $script:now; Initialize-DrainTest
+            $script:warn = [System.Collections.Generic.List[string]]::new(); $script:fake = $global:LoaAuditTestFake
+        }
+        AfterEach { try { Assert-DrainStayedUnderCaps } finally { Remove-DrainSeams } }
+
+        It 'never lets a raw AppIdentity reach the profile, a stream, the log or -Observe' {
+            $script:fake.Queries['copilot-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+            $leakUpn = 'leak-ZZ@example.test'
+            $records = @(
+                (New-AuditRecord 'iz1' 'CopilotInteraction' $leakUpn $script:now @{ AppIdentity = 'Copilot.Studio.ZZ-0000'; CopilotEventData = @{ AppHost = 'Teams'; Messages = @(@{ Id = 'msg-ZZ'; isPrompt = $true }) } }),
+                (New-AuditRecord 'iz2' 'CopilotInteraction' $leakUpn $script:now @{ CopilotEventData = @{ AppHost = 'BizChat'; AppIdentity = 'Copilot.MicrosoftCopilot.ZZ'; Messages = @(@{ Id = 'msg-ZZ2'; isPrompt = $true }) } }),
+                (New-AuditRecord 'iz3' 'CopilotInteraction' $leakUpn $script:now @{ AppIdentity = 'Copilot.Security.ZZ-sec'; CopilotEventData = @{ AppHost = 'Word' } }),
+                (New-AuditRecord 'iz4' 'CopilotInteraction' $leakUpn $script:now @{ AppIdentity = @{ Name = 'ZZ-object' }; CopilotEventData = @{ AppHost = 'Word' } }),
+                (New-AuditRecord 'iz5' 'BotCreate' $leakUpn $script:now @{ AppIdentity = 'Copilot.Studio.ZZ-author' })
+            )
+            $script:fake.Records['copilot-0'] = @(@{ value = @($records[0], $records[1], $records[2], $records[3], $records[4], 'text-record-ZZ', $null); '@odata.nextLink' = 'https://graph.example/next?token=ZZ' }, 'FAIL')
+            $observed = [System.Collections.Generic.List[object]]::new()
+            $VerbosePreference = 'Continue'; $InformationPreference = 'Continue'; $DebugPreference = 'Continue'; $WarningPreference = 'Continue'
+            $streams = @(Complete-AuditLogQueries -Handle (New-Handle @('copilot') 1) -SkippedWarnings $script:warn -Observe { $observed.Add(@($args)) } *>&1)
+            $result = @($streams | Where-Object { $_ -is [hashtable] })
+            $result.Count | Should -Be 1 -Because 'the result, and no information, verbose, warning, debug or error record'
+            @($streams | Where-Object { $_ -isnot [hashtable] }).Count | Should -Be 0
+            $entry = $result[0].AuditLogProfile[$leakUpn]
+            $entry.AgentInteractions | Should -Be 1 -Because 'the canary records must really be read, or the scans below prove nothing'
+            $entry.CopilotInteractions | Should -Be 1; $entry.CopilotOtherInteractions | Should -Be 2; $entry.AgentAuthoringEvents | Should -Be 1
+            foreach ($value in $entry.Values) { (($value -is [int]) -or ($value -is [string]) -or ($value -is [bool])) | Should -BeTrue }
+            ($entry | ConvertTo-Json -Depth 8 -Compress) | Should -Not -Match 'ZZ'
+            $everyLine = @($script:warn) + @($global:LoaAuditTestCounter.logs | ForEach-Object { $_.Message }) + @($global:LoaAuditTestCounter.console) + @($global:LoaAuditTestCounter.progress | ForEach-Object { "$($_.Activity) $($_.Status)" })
+            $everyLine.Count | Should -BeGreaterThan 3 -Because 'a scan over a few lines proves little'
+            foreach ($line in $everyLine) { $line | Should -Not -Match 'ZZ|Copilot\.Studio|Copilot\.MicrosoftCopilot|Copilot\.Security|token' }
+            $observed.Count | Should -Be 5
+            foreach ($tuple in $observed) { $tuple.Count | Should -Be 6; (($tuple | ForEach-Object { [string]$_ }) -join '|') | Should -Not -Match 'ZZ|Copilot\.' }
+            @($observed | ForEach-Object { $_[4] }) | Should -Be @('studio', 'microsoftCopilot', 'other', 'other', 'studio')
+            @($observed | ForEach-Object { $_[5] }) | Should -Be @('auditData', 'eventData', 'auditData', 'auditData', 'auditData')
+            $script:warn.Count | Should -BeGreaterThan 0
+        }
+        It 'tells the observer the identity family and where it was found, six arguments in all: family, operation, host, hasMessages, identityFamily, identitySource' {
+            foreach ($q in 'powerapps-0', 'flow-0', 'copilot-0') { $script:fake.Queries[$q] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }) }
+            $script:fake.Records['powerapps-0'] = @(@{ value = @((New-AuditRecord 'o-pa' 'LaunchPowerApp' 'u@x' $script:now @{ AppName = 'A'; AppIdentity = 'Copilot.Studio.a'; CopilotEventData = @{ AppHost = 'Teams'; AppIdentity = 'Copilot.Studio.a' } })) })
+            $script:fake.Records['flow-0'] = @(@{ value = @((New-AuditRecord 'o-fl' 'CreateFlow' 'u@x' $script:now @{ AppIdentity = 'Copilot.MicrosoftCopilot.a' })) })
+            $script:fake.Records['copilot-0'] = @(@{ value = @(
+                (New-AuditRecord 'o1' 'CopilotInteraction' 'u@x' $script:now @{ AppIdentity = $script:studioIdentity; CopilotEventData = @{ AppHost = 'Teams'; Messages = @(@{ Id = 'm'; isPrompt = $true }) } }),
+                (New-AuditRecord 'o2' 'CopilotInteraction' 'u@x' $script:now @{ CopilotEventData = @{ AppHost = 'BizChat'; AppIdentity = 'Copilot.MicrosoftCopilot.BizChat' } }),
+                (New-AuditRecord 'o3' 'CopilotInteraction' 'u@x' $script:now @{ AppIdentity = 'Copilot.Security.SecurityCopilot'; CopilotEventData = @{ AppHost = 'Defender' } }),
+                (New-AuditRecord 'o4' 'CopilotInteraction' 'u@x' $script:now @{ CopilotEventData = @{ AppHost = 'Word' } }),
+                (New-AuditRecord 'o5' 'CopilotInteraction' 'u@x' $script:now @{ AppIdentity = '   '; CopilotEventData = @{ AppHost = 'Teams' } }),
+                (New-AuditRecord 'o6' 'BotCreate' 'u@x' $script:now @{ AppIdentity = $script:studioIdentity }),
+                (New-AuditRecord 'o7' 'CopilotInteraction' 'u@x' $script:now @{ AppIdentity = 12345; CopilotEventData = @{ AppHost = 'Word' } }),
+                (New-AuditRecord 'o8' 'CopilotInteraction' 'u@x' $script:now @{ AppIdentity = 'Copilot.Studio.x' } 'system')
+            ) })
+            $observed = [System.Collections.Generic.List[object]]::new()
+            Complete-AuditLogQueries -Handle (New-Handle @('powerapps', 'flow', 'copilot') 1) -SkippedWarnings $script:warn -Observe { $observed.Add(@($args)) } | Out-Null
+            $lines = @($observed | ForEach-Object { ($_ | ForEach-Object { [string]$_ }) -join '|' })
+            $lines | Should -Be @(
+                'powerapps|LaunchPowerApp||False||'
+                'flow|CreateFlow||False||'
+                'copilot|CopilotInteraction|Teams|True|studio|auditData'
+                'copilot|CopilotInteraction|BizChat|False|microsoftCopilot|eventData'
+                'copilot|CopilotInteraction|Defender|False|other|auditData'
+                'copilot|CopilotInteraction|Word|False|absent|'
+                'copilot|CopilotInteraction|Teams|False|absent|'
+                'copilot|BotCreate||False|studio|auditData'
+                'copilot|CopilotInteraction|Word|False|other|auditData'
+                'copilot|CopilotInteraction||False|studio|auditData'
+            )
+            foreach ($tuple in $observed) { $tuple.Count | Should -Be 6 }
+        }
     }
 }
 
@@ -1175,6 +1558,23 @@ Describe 'Invoke-AuditLogRequest source pins' {
         @($finallyBlocks[0].FindAll($isCompleted, $true)).Count | Should -Be 1
         @($drain.FindAll($isCompleted, $true)).Count | Should -Be 1 -Because 'the function clears the bar nowhere else'
     }
+    It 'writes its function list to Export-ModuleMember positionally, with no named parameter, and exports exactly the functions of the plan' {
+        # PSScriptAnalyzer 1.25.0 resolves a named Export-ModuleMember parameter (CommandInfo.ResolveParameter) from two rules that run
+        # in parallel, and one of them can throw a NullReferenceException; the positional form exports the same functions and was clean
+        # in 40 of 40 runs (orchestrator diagnosis, 2026-10-18). A named -Function would bring the intermittent analyzer failure back.
+        $exportCalls = @(& $script:commandsNamed $script:moduleAst 'Export-ModuleMember')
+        $exportCalls.Count | Should -Be 1 -Because 'one export statement ends the module'
+        $namedParameters = @($exportCalls[0].CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] })
+        $namedParameters.Count | Should -Be 0 -Because "Export-ModuleMember carries a named parameter (-$($namedParameters.ParameterName -join ', -')); write the function list positionally"
+        $listed = @($exportCalls[0].CommandElements | Select-Object -Skip 1 | ForEach-Object { if ($_ -is [System.Management.Automation.Language.ArrayLiteralAst]) { $_.Elements } else { $_ } } | ForEach-Object { $_.Value })
+        $expected = @('Add-AuditLogRecord', 'Complete-AuditLogProfile', 'Complete-AuditLogQueries', 'Get-AuditLogCopilotHosts', 'Get-AuditLogDefaultResult', 'Get-AuditLogFamilies', 'Get-AuditLogFlowAuthoringOperations',
+            'Get-AuditLogLaunchOperations', 'Get-AuditLogQueryBody', 'Get-AuditLogRecordClass', 'Get-AuditLogSlices', 'Get-AuditLogWindow', 'New-AuditLogProfileStore', 'Start-AuditLogQueries', 'Test-AuditLogUserActor')
+        $expected.Count | Should -Be 15
+        @($listed | Sort-Object) | Should -Be @($expected | Sort-Object) -Because 'the statement lists the plan''s functions and no other'
+        $module = Get-Module AuditLogCollection
+        @($module.ExportedFunctions.Keys | Sort-Object) | Should -Be @($expected | Sort-Object) -Because 'the imported module exports exactly those functions'
+        $module.ExportedCmdlets.Count | Should -Be 0; $module.ExportedAliases.Count | Should -Be 0; $module.ExportedVariables.Count | Should -Be 0
+    }
     It 'keeps Invoke-AuditLogRequest private' {
         (Get-Module AuditLogCollection).ExportedCommands.ContainsKey('Invoke-AuditLogRequest') | Should -BeFalse
         InModuleScope AuditLogCollection { [bool](Get-Command Invoke-AuditLogRequest -ErrorAction SilentlyContinue) } | Should -BeTrue -Because 'the pin must see the function it keeps private'
@@ -1275,12 +1675,13 @@ Describe 'Start-AuditLogQueries' {
     }
 
     Context 'the handle and the requests' {
-        It 'returns the handle for <Period>: the window, the ingestion state and <Count> six-key slices, each holding the id its search was accepted with' -ForEach @(
+        It 'returns the handle for <Period>: the window, the ingestion state, the MaxInFlight and <Count> six-key slices, each holding the id its search was accepted with' -ForEach @(
             @{ Period = 'D7'; Days = 7; Count = 3 }, @{ Period = 'D30'; Days = 30; Count = 15 }, @{ Period = 'D90'; Days = 90; Count = 39 }
         ) {
             Install-ScriptedGraphMock @(@{ IdPrefix = 'query-' })
             $h = Start-AuditLogQueries -ReportPeriod $Period -Now $script:now -IngestionEnabled $true -SkippedWarnings $script:warn
-            @($h.Keys | Sort-Object) | Should -Be @('IngestionEnabled', 'NotBeforeUtc', 'Pending', 'SkipReason', 'Slices', 'SubmitThrottled', 'Submitted', 'WindowDays', 'WindowEndUtc', 'WindowStartUtc' | Sort-Object)
+            @($h.Keys | Sort-Object) | Should -Be @('IngestionEnabled', 'MaxInFlight', 'NotBeforeUtc', 'Pending', 'SkipReason', 'Slices', 'SubmitThrottled', 'Submitted', 'WindowDays', 'WindowEndUtc', 'WindowStartUtc' | Sort-Object)
+            $h.MaxInFlight | Should -BeOfType [int]; $h.MaxInFlight | Should -Be 40 -Because 'Start was not given a MaxInFlight, so the handle carries its default'
             $h.Submitted | Should -BeTrue; $h.SubmitThrottled | Should -BeFalse; $h.SkipReason | Should -BeExactly ''; $h.NotBeforeUtc | Should -BeNullOrEmpty; $h.IngestionEnabled | Should -BeTrue
             $h.WindowDays | Should -Be $Days; $h.WindowDays | Should -BeOfType [int]
             $h.WindowEndUtc | Should -Be $script:now; $h.WindowStartUtc | Should -Be $script:now.AddDays(-$Days)
@@ -1401,6 +1802,8 @@ Describe 'Start-AuditLogQueries' {
             $global:LoaAuditTestCounter.v | Should -Be 0; $script:warn.Count | Should -Be 1
             $script:warn[0] | Should -Match 'submission stopped at the powerapps search for slice 0: throttled, or the submit time budget ran out'
             $script:warn[0] | Should -Not -Match 'submission was throttled' -Because 'a spent budget is no throttle, so the lead must be true in both cases'
+            $script:warn[0] | Should -BeExactly 'Audit log - submission stopped at the powerapps search for slice 0: throttled, or the submit time budget ran out; the searches not yet submitted are left for the drain.' -Because 'the lead already says the budget ran out, so the detail is not repeated in brackets'
+            $script:warn[0] | Should -Not -Match 'ran out \(the submit time budget ran out\)'
         }
         # The wrapper waits a Retry-After out only when at least one whole second of the deadline is left after it, so a budget of
         # 120 s takes a 119 s wait and refuses a 120 s one: the two default-budget rows pin the default at exactly 120.
@@ -1519,6 +1922,31 @@ Describe 'Start-AuditLogQueries' {
         }
     }
 
+    Context 'the MaxInFlight the handle carries (Task 2a)' {
+        It 'carries the value it was given: Start''s handle holds its MaxInFlight as an integer, the default 40 when none is given, on every path that returns a handle: <Case>' -ForEach @(
+            @{ Case = 'submitting, given 7'; Ingestion = $true; Steps = @(@{ IdPrefix = 'query-' }); Arguments = @{ MaxInFlight = 7 }; Expected = 7 }
+            @{ Case = 'submitting, the default'; Ingestion = $true; Steps = @(@{ IdPrefix = 'query-' }); Arguments = @{}; Expected = 40 }
+            @{ Case = 'the lowest value, 1'; Ingestion = $true; Steps = @(@{ IdPrefix = 'query-' }); Arguments = @{ MaxInFlight = 1 }; Expected = 1 }
+            @{ Case = 'the highest value, 50'; Ingestion = $true; Steps = @(@{ IdPrefix = 'query-' }); Arguments = @{ MaxInFlight = 50 }; Expected = 50 }
+            @{ Case = 'ingestion off, given 12'; Ingestion = $false; Steps = @(@{ IdPrefix = 'query-' }); Arguments = @{ MaxInFlight = 12 }; Expected = 12 }
+            @{ Case = 'a 403 on the first submission, given 50'; Ingestion = $true; Steps = @(@{ Status = 403; RetryAfter = 0 }); Arguments = @{ MaxInFlight = 50 }; Expected = 50 }
+            @{ Case = 'a 400 on the first submission, the default'; Ingestion = $true; Steps = @(@{ Status = 400; RetryAfter = 0 }); Arguments = @{}; Expected = 40 }
+            @{ Case = 'a throttle on the first submission, given 3'; Ingestion = $true; Steps = @(@{ Status = 429; RetryAfter = 900 }); Arguments = @{ MaxInFlight = 3 }; Expected = 3 }
+        ) {
+            Install-ScriptedGraphMock $Steps
+            $h = Start-AuditLogQueries -ReportPeriod D7 -Now $script:now -IngestionEnabled $Ingestion -SkippedWarnings $script:warn @Arguments
+            $h.ContainsKey('MaxInFlight') | Should -BeTrue
+            $h.MaxInFlight | Should -BeOfType [int]
+            $h.MaxInFlight | Should -Be $Expected
+        }
+        It 'bounds its own submissions by the value it stores, so the drain and the step read one limit' {
+            Install-ScriptedGraphMock @(@{ IdPrefix = 'query-' })
+            $h = Start-AuditLogQueries -ReportPeriod D30 -Now $script:now -IngestionEnabled $true -MaxInFlight 4 -SkippedWarnings $script:warn
+            $h.MaxInFlight | Should -Be 4
+            @($h.Slices | Where-Object Status -eq 'submitted').Count | Should -Be $h.MaxInFlight
+        }
+    }
+
     Context 'parameters and the module surface' {
         It 'rejects <Case> before any call' -ForEach @(
             @{ Case = 'a MaxInFlight of 0'; Arguments = @{ MaxInFlight = 0 } }, @{ Case = 'a MaxInFlight of 51'; Arguments = @{ MaxInFlight = 51 } }, @{ Case = 'a negative submit budget'; Arguments = @{ SubmitBudgetSeconds = -1 } }
@@ -1553,7 +1981,7 @@ Describe 'Complete-AuditLogQueries' {
         Reset-LoaAuditTestFixtures -Now $script:now; Initialize-DrainTest
         $script:warn = [System.Collections.Generic.List[string]]::new(); $script:fake = $global:LoaAuditTestFake
     }
-    AfterEach { Remove-DrainSeams }
+    AfterEach { try { Assert-DrainStayedUnderCaps } finally { Remove-DrainSeams } }
     It 'drains three succeeded slices into a complete result with the profile and per-family observation' {
         foreach ($q in 'powerapps-0','flow-0','copilot-0') { $script:fake.Queries[$q] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }) }
         $script:fake.Records['powerapps-0'] = @(@{ value = @((New-AuditRecord 'a' 'LaunchPowerApp' 'u@x' $script:now.AddDays(-1))) })
@@ -1572,14 +2000,14 @@ Describe 'Complete-AuditLogQueries' {
     }
     It 'a slice whose second page fails keeps page-one positives: family Loaded, not Complete, DaysRead 0' {
         $script:fake.Queries['copilot-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
-        $script:fake.Records['copilot-0'] = @(@{ value = @((New-AuditRecord 'c' 'CopilotInteraction' 'u@x' $script:now.AddDays(-1) @{ CopilotEventData = @{ AppHost='Teams'; Messages = @(@{ Id='1'; isPrompt=$true }) } })); '@odata.nextLink' = 'next' }, 'FAIL')
+        $script:fake.Records['copilot-0'] = @(@{ value = @((New-AuditRecord 'c' 'CopilotInteraction' 'u@x' $script:now.AddDays(-1) @{ AppIdentity = $script:confirmedIdentity; CopilotEventData = @{ AppHost='Teams'; Messages = @(@{ Id='1'; isPrompt=$true }) } })); '@odata.nextLink' = 'next' }, 'FAIL')
         $r = Complete-AuditLogQueries -Handle (New-Handle @('copilot') 1) -SkippedWarnings $script:warn
         $r.Families.copilot.Loaded | Should -BeTrue; $r.Families.copilot.Complete | Should -BeFalse; $r.Families.copilot.DaysRead | Should -Be 0
         $r.AuditLogLoaded | Should -BeTrue; $r.AuditLogProfile['u@x'].CopilotPrompts | Should -Be 1; $script:warn.Count | Should -Be 1
     }
     It 'a capped slice keeps positives and withholds zeros: family Complete false, DaysRead excludes it' {
         $script:fake.Queries['copilot-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $true }); $script:fake.Queries['copilot-1'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
-        $script:fake.Records['copilot-0'] = @(@{ value = @((New-AuditRecord 'c' 'CopilotInteraction' 'u@x' $script:now.AddDays(-10) @{ CopilotEventData = @{ AppHost='Teams' } })) }); $script:fake.Records['copilot-1'] = @(@{ value = @() })
+        $script:fake.Records['copilot-0'] = @(@{ value = @((New-AuditRecord 'c' 'CopilotInteraction' 'u@x' $script:now.AddDays(-10) @{ AppIdentity = $script:confirmedIdentity; CopilotEventData = @{ AppHost='Teams' } })) }); $script:fake.Records['copilot-1'] = @(@{ value = @() })
         $r = Complete-AuditLogQueries -Handle (New-Handle @('copilot') 2) -SkippedWarnings $script:warn
         $r.Families.copilot.Complete | Should -BeFalse; $r.Families.copilot.DaysRead | Should -Be 7; $r.AuditLogComplete | Should -BeFalse; $r.AuditLogProfile['u@x'].CopilotInteractions | Should -Be 1
     }
@@ -1637,13 +2065,14 @@ Describe 'Complete-AuditLogQueries' {
         $h = New-Handle @('powerapps','flow','copilot') 1; $h.IngestionEnabled = $true
         (Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn).AuditLogLoaded | Should -BeTrue
     }
-    It 'calls -Observe for every unique returned record before classification, with family, operation, host and hasMessages only' {
+    It 'calls -Observe for every unique returned record before classification, with family, operation, host, hasMessages, identityFamily and identitySource only' {
         $script:fake.Queries['copilot-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
         $script:fake.Records['copilot-0'] = @(@{ value = @((New-AuditRecord 'z' 'CopilotInteraction' 'u@x' $script:now @{ CopilotEventData = @{ AppHost='Teams'; Messages=@(@{ Id='1'; isPrompt=$true }) } }), (New-AuditRecord 'z' 'CopilotInteraction' 'u@x' $script:now @{ CopilotEventData = @{ AppHost='Teams' } }), (New-AuditRecord 'y' 'CopilotInteraction' 'u@x' $script:now @{ CopilotEventData = @{ AppHost='Teams' } } 'system')) })
         $seen = [System.Collections.Generic.List[object]]::new()
-        Complete-AuditLogQueries -Handle (New-Handle @('copilot') 1) -Observe { param($f,$o,$h,$m) $seen.Add(@($f,$o,$h,$m)) } | Out-Null
+        Complete-AuditLogQueries -Handle (New-Handle @('copilot') 1) -Observe { $seen.Add(@($args)) } | Out-Null
         $seen.Count | Should -Be 2 -Because 'the duplicate id is observed once and the system-actor record is observed although it counts nothing'
-        $seen[0] | Should -Be @('copilot','CopilotInteraction','Teams',$true)
+        $seen[0].Count | Should -Be 6
+        $seen[0] | Should -Be @('copilot','CopilotInteraction','Teams',$true,'absent','')
     }
     It 'an unfamiliar Power Apps operation is observed and counted as returned, and adds no launch' {
         $script:fake.Queries['powerapps-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
@@ -1682,7 +2111,7 @@ Describe 'Complete-AuditLogQueries -- the pending slices the drain submits itsel
         Reset-LoaAuditTestFixtures -Now $script:now; Initialize-DrainTest
         $script:warn = [System.Collections.Generic.List[string]]::new(); $script:fake = $global:LoaAuditTestFake
     }
-    AfterEach { Remove-DrainSeams }
+    AfterEach { try { Assert-DrainStayedUnderCaps } finally { Remove-DrainSeams } }
 
     It 'submits a pending slice picked by its Status, whatever kind of blank its QueryId is: <Case>' -ForEach @(
         @{ Case = 'an empty string, as Start leaves it'; Blank = '' }
@@ -1756,6 +2185,70 @@ Describe 'Complete-AuditLogQueries -- the pending slices the drain submits itsel
         @($h.Slices | Select-Object -Skip 40 | Where-Object { $_.Status -ne 'pending' }).Count | Should -Be 0
         @($h.Pending).Count | Should -Be 38
         $r.AuditLogComplete | Should -BeFalse
+    }
+    # ---- Task 2a: the drain keeps at most Handle.MaxInFlight searches in flight (40 when the handle names none) -------------------
+    It 'keeps at most Handle.MaxInFlight searches in flight: MaxInFlight 2 and five pending slices, none finishing, POST two' {
+        $h = New-Handle @('flow') 5; $h.MaxInFlight = 2
+        foreach ($s in $h.Slices) { $s.QueryId = ''; $s.Status = 'pending' }; $h.Pending = @($h.Slices)
+        $script:fake.DefaultQuery = @{ status = 'running' }
+        $r = Complete-AuditLogQueries -Handle $h -WaitMinutes 1 -SkippedWarnings $script:warn
+        $script:fake.Posts | Should -Be 2 -Because 'never more than two POSTed before a slice ends'; $script:fake.MaxOpen | Should -Be 2
+        @($h.Slices | Where-Object Status -eq 'submitted').Count | Should -Be 2; @($h.Slices | Where-Object Status -eq 'pending').Count | Should -Be 3
+        @($h.Pending).Count | Should -Be 3
+        @($h.Slices | Select-Object -First 2 | Where-Object { $_.Status -ne 'submitted' }).Count | Should -Be 0 -Because 'the newest two, in the handle''s order'
+        $r.Families.flow.Complete | Should -BeFalse
+    }
+    It 'submits the next pending slice as a search ends, never more than Handle.MaxInFlight open at once: a limit of <Limit>' -ForEach @(
+        @{ Limit = 1; MostOpen = 1 }, @{ Limit = 2; MostOpen = 2 }, @{ Limit = 3; MostOpen = 3 }, @{ Limit = 7; MostOpen = 5 }
+    ) {
+        $h = New-Handle @('flow') 5; $h.MaxInFlight = $Limit
+        foreach ($s in $h.Slices) { $s.QueryId = ''; $s.Status = 'pending' }; $h.Pending = @($h.Slices)
+        $script:fake.DefaultQuery = @{ status = 'succeeded'; isRecordCountLimitExceeded = $false }
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn
+        $script:fake.Posts | Should -Be 5; $script:fake.MaxOpen | Should -Be $MostOpen
+        $r.Families.flow.SlicesDrained | Should -Be 5; $r.Families.flow.Complete | Should -BeTrue
+    }
+    It 'reads the whole range 1 to 50 of Handle.MaxInFlight as given: <Limit>' -ForEach @(@{ Limit = 1 }, @{ Limit = 50 }) {
+        $h = New-Handle @('powerapps', 'flow', 'copilot') 26; $h.MaxInFlight = $Limit
+        foreach ($s in $h.Slices) { $s.QueryId = ''; $s.Status = 'pending' }; $h.Pending = @($h.Slices)
+        $script:fake.DefaultQuery = @{ status = 'running' }
+        Complete-AuditLogQueries -Handle $h -WaitMinutes 1 -SkippedWarnings $script:warn | Out-Null
+        $script:fake.Posts | Should -Be $Limit; $script:fake.MaxOpen | Should -Be $Limit
+    }
+    It 'reads 40 when the handle carries no MaxInFlight, or one that is not an integer from 1 to 50: <Case>' -ForEach @(
+        @{ Case = 'no MaxInFlight key'; Has = $false; Value = $null }
+        @{ Case = 'a null'; Has = $true; Value = $null }
+        @{ Case = 'zero'; Has = $true; Value = 0 }
+        @{ Case = 'a negative number'; Has = $true; Value = -3 }
+        @{ Case = '51'; Has = $true; Value = 51 }
+        @{ Case = 'a huge number'; Has = $true; Value = 2147483647 }
+        @{ Case = 'text that is not a number'; Has = $true; Value = 'many' }
+        @{ Case = 'the text 5'; Has = $true; Value = '5' }
+        @{ Case = 'a fraction'; Has = $true; Value = 2.5 }
+        @{ Case = 'a double that is a whole number'; Has = $true; Value = 2.0 }
+        @{ Case = 'a boolean'; Has = $true; Value = $true }
+        @{ Case = 'a list'; Has = $true; Value = @(2) }
+    ) {
+        $h = New-Handle @('powerapps', 'flow', 'copilot') 26
+        if ($Has) { $h.MaxInFlight = $Value }
+        foreach ($s in $h.Slices) { $s.QueryId = ''; $s.Status = 'pending' }; $h.Pending = @($h.Slices)
+        $script:fake.DefaultQuery = @{ status = 'running' }
+        Complete-AuditLogQueries -Handle $h -WaitMinutes 1 -SkippedWarnings $script:warn | Out-Null
+        $script:fake.Posts | Should -Be 40; $script:fake.MaxOpen | Should -Be 40
+    }
+    It 'reads a MaxInFlight held as a long within the range as the integer it is' {
+        $h = New-Handle @('flow') 5; $h.MaxInFlight = 3L
+        foreach ($s in $h.Slices) { $s.QueryId = ''; $s.Status = 'pending' }; $h.Pending = @($h.Slices)
+        $script:fake.DefaultQuery = @{ status = 'running' }
+        Complete-AuditLogQueries -Handle $h -WaitMinutes 1 -SkippedWarnings $script:warn | Out-Null
+        $script:fake.Posts | Should -Be 3
+    }
+    It 'counts the searches Start submitted among those in flight: a handle with two submitted slices and MaxInFlight 3 gets one more submission' {
+        $h = New-Handle @('flow') 4; $h.MaxInFlight = 3
+        foreach ($i in 2, 3) { $h.Slices[$i].QueryId = ''; $h.Slices[$i].Status = 'pending' }; $h.Pending = @($h.Slices[2], $h.Slices[3])
+        $script:fake.DefaultQuery = @{ status = 'running' }
+        Complete-AuditLogQueries -Handle $h -WaitMinutes 1 -SkippedWarnings $script:warn | Out-Null
+        $script:fake.Posts | Should -Be 1; @($h.Slices | Where-Object Status -eq 'submitted').Count | Should -Be 3; @($h.Pending).Count | Should -Be 1
     }
     It 'submits the next pending slice as each search finishes: all 78 are read, never more than 40 are open, in the handle''s order' {
         $h = New-Handle @('powerapps', 'flow', 'copilot') 26
@@ -1860,8 +2353,83 @@ Describe 'Complete-AuditLogQueries -- polling, paging and the deadline' {
         Reset-LoaAuditTestFixtures -Now $script:now; Initialize-DrainTest
         $script:warn = [System.Collections.Generic.List[string]]::new(); $script:fake = $global:LoaAuditTestFake
     }
-    AfterEach { Remove-DrainSeams }
+    AfterEach { try { Assert-DrainStayedUnderCaps } finally { Remove-DrainSeams } }
 
+    # ---- Task 2a, the poll permission (owner decision 2026-10-18): a 403 on a poll or a page names the permission -----------------
+    # Learn's "Get auditLogQuery" page names ThreatIntelligence.Read.All for the poll while the other three pages name the
+    # AuditLogsQuery permissions. AuditLogsQuery.Read.All stays the sole added permission, so a poll or a page the service refuses with 403
+    # says so in the family's warning (the same fixed sentence Start's 403 warning carries, once per family) and fails safe: the slice
+    # ends, the family is not fully read, nothing becomes zero. Any other failure keeps the wording it had.
+    It 'names the permission when a poll answers 403: once per family, the same text in the log and in SkippedWarnings, and for no other failure of a poll: <Case>' -ForEach @(
+        @{ Case = 'a 403 on both polls of a family'; Answers = @(@{ HttpStatus = 403 }, @{ HttpStatus = 403 }); Hint = $true }
+        @{ Case = 'a 403 on one poll and a 404 on the other'; Answers = @(@{ HttpStatus = 404 }, @{ HttpStatus = 403 }); Hint = $true }
+        @{ Case = 'a 401 on both polls'; Answers = @(@{ HttpStatus = 401 }, @{ HttpStatus = 401 }); Hint = $false }
+        @{ Case = 'a 404 on both polls'; Answers = @(@{ HttpStatus = 404 }, @{ HttpStatus = 404 }); Hint = $false }
+        @{ Case = 'a 400 on both polls'; Answers = @(@{ HttpStatus = 400 }, @{ HttpStatus = 400 }); Hint = $false }
+        @{ Case = 'a 500 on both polls that outlasts the wrapper''s attempts'; Answers = @(@{ HttpStatus = 500 }, @{ HttpStatus = 500 }); Hint = $false }
+        @{ Case = 'a 429 on both polls whose Retry-After points past the deadline'; Answers = @(@{ HttpStatus = 429; RetryAfter = 5000 }, @{ HttpStatus = 429; RetryAfter = 5000 }); Hint = $false }
+    ) {
+        $h = New-Handle @('flow') 2
+        $script:fake.Queries['flow-0'] = @($Answers[0]); $script:fake.Queries['flow-1'] = @($Answers[1])
+        Complete-AuditLogQueries -Handle $h -WaitMinutes 2 -SkippedWarnings $script:warn | Out-Null
+        $script:warn.Count | Should -Be 1 -Because 'one warning per family, however many of its slices were refused'
+        $script:warn[0] | Should -Match '^Audit log - the flow searches were not read completely: 0 of 2 slice\(s\) fully read'
+        $mentions = [regex]::Matches($script:warn[0], 'AuditLogsQuery\.Read\.All application permission may be missing').Count
+        $mentions | Should -Be $(if ($Hint) { 1 } else { 0 })
+        $logged = @(Get-LoggedMessages 'WARN'); $logged.Count | Should -Be 1; $logged[0] | Should -BeExactly $script:warn[0]
+    }
+    It 'names the permission when a page answers 403: once per family, and for no other failure of a page: <Case>' -ForEach @(
+        @{ Case = 'a 403 on the first page'; Pages = @(@{ HttpStatus = 403 }); Hint = $true }
+        @{ Case = 'a 403 on a later page, after a page that was read'; Pages = @('FIRST', @{ HttpStatus = 403 }); Hint = $true }
+        @{ Case = 'a 401 on the first page'; Pages = @(@{ HttpStatus = 401 }); Hint = $false }
+        @{ Case = 'a 500 on the first page that outlasts the wrapper''s attempts'; Pages = @(@{ HttpStatus = 500 }); Hint = $false }
+        @{ Case = 'a 500 on a later page'; Pages = @('FIRST', 'FAIL'); Hint = $false }
+        @{ Case = 'a 429 on the first page whose Retry-After points past the deadline'; Pages = @(@{ HttpStatus = 429; RetryAfter = 5000 }); Hint = $false }
+        @{ Case = 'an answer that is not a page'; Pages = @($null); Hint = $false }
+    ) {
+        $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $first = @{ value = @((New-AuditRecord 'pg1' 'CreateFlow' 'u@x' $script:now.AddDays(-1))); '@odata.nextLink' = 'next' }
+        $script:fake.Records['flow-0'] = @($Pages | ForEach-Object { if ($_ -is [string] -and $_ -ceq 'FIRST') { $first } else { $_ } })
+        if ($Pages.Count -eq 1 -and $null -eq $Pages[0]) { $script:fake.Records['flow-0'] = @($null) }
+        Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -SkippedWarnings $script:warn | Out-Null
+        $script:warn.Count | Should -Be 1
+        $script:warn[0] | Should -Match '^Audit log - the flow searches were not read completely: 0 of 1 slice\(s\) fully read \(1 only partly read\);'
+        ([regex]::Matches($script:warn[0], 'AuditLogsQuery\.Read\.All application permission may be missing').Count) | Should -Be $(if ($Hint) { 1 } else { 0 })
+        $logged = @(Get-LoggedMessages 'WARN'); $logged.Count | Should -Be 1; $logged[0] | Should -BeExactly $script:warn[0]
+    }
+    It 'words the permission hint after the causes and before the lower-bound sentence, with the text Start''s 403 warning carries' {
+        $h = New-Handle @('flow') 2
+        $script:fake.Queries['flow-0'] = @(@{ HttpStatus = 403 }); $script:fake.Queries['flow-1'] = @(@{ HttpStatus = 403 })
+        Complete-AuditLogQueries -Handle $h -WaitMinutes 2 -SkippedWarnings $script:warn | Out-Null
+        $script:warn[0] | Should -BeExactly 'Audit log - the flow searches were not read completely: 0 of 2 slice(s) fully read (2 search(es) failed); the AuditLogsQuery.Read.All application permission may be missing; counts already read are kept as lower bounds and a missing count is not read as zero.'
+        $global:LoaAuditTestCounter.logs.Clear(); $script:warn.Clear()
+        Install-ScriptedGraphMock @(@{ Status = 403; RetryAfter = 0 })
+        Start-AuditLogQueries -ReportPeriod D7 -Now $script:now -IngestionEnabled $true -SkippedWarnings $script:warn -Clock $global:LoaAuditTestTick -Sleep $global:LoaAuditTestAdvance | Out-Null
+        $script:warn[0] | Should -Match '; the AuditLogsQuery\.Read\.All application permission may be missing, so no search was submitted' -Because 'the drain''s sentence is the one Start''s 403 warning carries'
+    }
+    It 'gives the hint to the family whose search was refused and to no other: a poll 403 on one family, a page 403 on another, a 500 on a third' {
+        $h = New-Handle @('powerapps', 'flow', 'copilot') 2
+        $script:fake.Queries['powerapps-0'] = @(@{ HttpStatus = 403 }); $script:fake.Queries['powerapps-1'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }); $script:fake.Queries['flow-1'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $script:fake.Records['flow-0'] = @(@{ value = @((New-AuditRecord 'mx1' 'CreateFlow' 'u@x' $script:now)); '@odata.nextLink' = 'next' }, @{ HttpStatus = 403 })
+        $script:fake.Queries['copilot-0'] = @(@{ HttpStatus = 500 }); $script:fake.Queries['copilot-1'] = @(@{ HttpStatus = 500 })
+        $r = Complete-AuditLogQueries -Handle $h -WaitMinutes 2 -SkippedWarnings $script:warn
+        $script:warn.Count | Should -Be 3
+        $script:warn[0] | Should -Match '^Audit log - the powerapps searches'; $script:warn[0] | Should -Match 'AuditLogsQuery\.Read\.All application permission may be missing'
+        $script:warn[1] | Should -Match '^Audit log - the flow searches'; $script:warn[1] | Should -Match 'AuditLogsQuery\.Read\.All application permission may be missing'
+        $script:warn[2] | Should -Match '^Audit log - the copilot searches'; $script:warn[2] | Should -Not -Match 'AuditLogsQuery'
+        foreach ($line in $script:warn) { ([regex]::Matches($line, 'AuditLogsQuery').Count) | Should -BeLessOrEqual 1 }
+        $r.Families.powerapps.Complete | Should -BeFalse; $r.Families.flow.Complete | Should -BeFalse; $r.Families.copilot.Complete | Should -BeFalse
+        $r.Families.flow.Loaded | Should -BeTrue -Because 'a 403 on a later page keeps what the earlier page held'
+        $r.AuditLogProfile['u@x'].FlowAuthoringEvents | Should -Be 1 -Because 'a refused page is a lower bound, never a zero'
+    }
+    It 'writes the permission hint to the log even when no SkippedWarnings list is given, and nothing else of the refused request' {
+        $script:fake.Queries['flow-0'] = @(@{ HttpStatus = 403 })
+        { Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) | Out-Null } | Should -Not -Throw
+        $logged = @(Get-LoggedMessages 'WARN'); $logged.Count | Should -Be 1
+        $logged[0] | Should -Match 'AuditLogsQuery\.Read\.All application permission may be missing'
+        $logged[0] | Should -Not -Match 'https?:|graph\.microsoft|auditLog/|flow-0|403 '
+    }
     It 'a poll that is throttled is not repeated before its not-before time; the slice is then read' {
         $script:fake.Queries['flow-0'] = @(1..6 | ForEach-Object { @{ HttpStatus = 503 } }) + @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
         $script:fake.Records['flow-0'] = @(@{ value = @((New-AuditRecord 'a' 'CreateFlow' 'u@x' $script:now.AddDays(-1))) })
@@ -1947,7 +2515,7 @@ Describe 'Complete-AuditLogQueries -- polling, paging and the deadline' {
         @{ Case = 'an answer that is text'; Page = 'not-a-page' }
     ) {
         $script:fake.Queries['copilot-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
-        $first = @{ value = @((New-AuditRecord 'c' 'CopilotInteraction' 'u@x' $script:now.AddDays(-1) @{ CopilotEventData = @{ AppHost = 'Teams' } })); '@odata.nextLink' = 'next' }
+        $first = @{ value = @((New-AuditRecord 'c' 'CopilotInteraction' 'u@x' $script:now.AddDays(-1) @{ AppIdentity = $script:confirmedIdentity; CopilotEventData = @{ AppHost = 'Teams' } })); '@odata.nextLink' = 'next' }
         $script:fake.Records['copilot-0'] = @($first, $Page)
         $r = Complete-AuditLogQueries -Handle (New-Handle @('copilot') 1) -SkippedWarnings $script:warn
         $r.Families.copilot.Loaded | Should -BeTrue; $r.Families.copilot.PipelineObserved | Should -BeTrue
@@ -2106,7 +2674,7 @@ Describe 'Complete-AuditLogQueries -- records, privacy and the shape of the resu
         Reset-LoaAuditTestFixtures -Now $script:now; Initialize-DrainTest
         $script:warn = [System.Collections.Generic.List[string]]::new(); $script:fake = $global:LoaAuditTestFake
     }
-    AfterEach { Remove-DrainSeams }
+    AfterEach { try { Assert-DrainStayedUnderCaps } finally { Remove-DrainSeams } }
 
     It 'builds the fixture the way the SDK returns it: case-insensitive hashtables, a UTC datetime, object[] collections, boolean flags' {
         $local = [datetime]::new(2026, 10, 17, 12, 0, 0, [DateTimeKind]::Local)
@@ -2201,7 +2769,7 @@ Describe 'Complete-AuditLogQueries -- records, privacy and the shape of the resu
     It 'writes nothing anywhere that identifies a record, a user, a search or a link: every captured line, progress update and stream item' {
         $script:fake.Queries['search-ZZ-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
         $script:fake.Queries['search-ZZ-1'] = @(@{ HttpStatus = 404 })
-        $payload = @{ CopilotEventData = @{ AppHost = 'Teams'; ThreadId = 'thread-ZZ'; Messages = @(@{ Id = 'msg-ZZ'; isPrompt = $true }); AccessedResources = @(@{ Name = 'secret-ZZ.docx'; SiteUrl = 'https://zz.example/x' }) } }
+        $payload = @{ AppIdentity = 'Copilot.MicrosoftCopilot.identity-ZZ'; CopilotEventData = @{ AppHost = 'Teams'; ThreadId = 'thread-ZZ'; Messages = @(@{ Id = 'msg-ZZ'; isPrompt = $true }); AccessedResources = @(@{ Name = 'secret-ZZ.docx'; SiteUrl = 'https://zz.example/x' }) } }
         $script:fake.Records['search-ZZ-0'] = @(@{ value = @((New-AuditRecord 'rec-ZZ-1' 'CopilotInteraction' 'leak-ZZ@example.test' $script:now $payload), 'text-record-ZZ', $null); '@odata.nextLink' = 'https://graph.example/next?token=ZZ' }, 'FAIL')
         $h = New-Handle @('copilot') 2; $h.Slices[0].QueryId = 'search-ZZ-0'; $h.Slices[1].QueryId = 'search-ZZ-1'
         $VerbosePreference = 'Continue'; $InformationPreference = 'Continue'; $DebugPreference = 'Continue'; $WarningPreference = 'Continue'
@@ -2222,7 +2790,7 @@ Describe 'Complete-AuditLogQueries -- records, privacy and the shape of the resu
         foreach ($q in 'powerapps-0', 'flow-0', 'copilot-0') { $script:fake.Queries[$q] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }) }
         $script:fake.Records['powerapps-0'] = @(@{ value = @((New-AuditRecord 'a' 'LaunchPowerApp' 'u@x' $script:now @{ AppName = 'A' })) })
         $script:fake.Records['flow-0'] = @(@{ value = @((New-AuditRecord 'f' 'CreateFlow' 'u@x' $script:now)) })
-        $script:fake.Records['copilot-0'] = @(@{ value = @((New-AuditRecord 'c' 'CopilotInteraction' 'u@x' $script:now @{ CopilotEventData = @{ AppHost = 'Teams'; Messages = @(@{ Id = '1'; isPrompt = $true }); AISystemPlugin = @(@{ Id = 'p1'; Name = 'Plugin' }) } })) })
+        $script:fake.Records['copilot-0'] = @(@{ value = @((New-AuditRecord 'c' 'CopilotInteraction' 'u@x' $script:now @{ AppIdentity = $script:confirmedIdentity; CopilotEventData = @{ AppHost = 'Teams'; Messages = @(@{ Id = '1'; isPrompt = $true }); AISystemPlugin = @(@{ Id = 'p1'; Name = 'Plugin' }) } })) })
         $r = Complete-AuditLogQueries -Handle (New-Handle @('powerapps', 'flow', 'copilot') 1) -SkippedWarnings $script:warn
         $types = Get-ObjectGraphTypes $r
         $allowed = 'System.Boolean', 'System.Collections.Hashtable', 'System.Int32', 'System.String'
@@ -2259,39 +2827,40 @@ Describe 'Complete-AuditLogQueries -- records, privacy and the shape of the resu
         @{ Case = 'text beside one flagged message'; EventData = @{ AppHost = 'Word'; Messages = @('text', @{ Id = 'm'; isPrompt = $false }) }; Expected = $true }
     ) {
         $script:fake.Queries['copilot-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
-        $script:fake.Records['copilot-0'] = @(@{ value = @((New-AuditRecord 'm1' 'CopilotInteraction' 'm@x' $script:now @{ CopilotEventData = $EventData })) })
+        $script:fake.Records['copilot-0'] = @(@{ value = @((New-AuditRecord 'm1' 'CopilotInteraction' 'm@x' $script:now @{ AppIdentity = $script:confirmedIdentity; CopilotEventData = $EventData })) })
         $seen = [System.Collections.Generic.List[object]]::new()
-        $r = Complete-AuditLogQueries -Handle (New-Handle @('copilot') 1) -SkippedWarnings $script:warn -Observe { param($f, $o, $hostName, $m) $seen.Add(@($f, $o, $hostName, $m)) }
+        $r = Complete-AuditLogQueries -Handle (New-Handle @('copilot') 1) -SkippedWarnings $script:warn -Observe { $seen.Add(@($args)) }
         $seen.Count | Should -Be 1; $seen[0][2] | Should -Be 'Word'
         $seen[0][3] | Should -BeOfType [bool]; $seen[0][3] | Should -Be $Expected
+        $seen[0].Count | Should -Be 6; $seen[0][4] | Should -BeExactly 'microsoftCopilot'; $seen[0][5] | Should -BeExactly 'auditData'
         $r.AuditLogProfile['m@x'].CopilotPromptsVerified | Should -Be $Expected -Because 'the observer''s flag and the prompt figure must follow one rule'
     }
-    It 'hands the observer exactly four arguments, family, operation, host and hasMessages, and nothing else: no id, user, time, resource or payload' {
+    It 'hands the observer exactly six arguments, family, operation, host, hasMessages, identityFamily and identitySource, and nothing else: no id, user, time, resource, payload or identity text' {
         $script:fake.Queries['copilot-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
-        $payload = @{ CopilotEventData = @{ AppHost = 'Teams'; ThreadId = 'thread-ZZ'; Messages = @(@{ Id = 'msg-ZZ'; isPrompt = $true }); AccessedResources = @(@{ Name = 'secret-ZZ.docx'; SiteUrl = 'https://zz.example/x' }) } }
+        $payload = @{ AppIdentity = 'Copilot.MicrosoftCopilot.identity-ZZ'; CopilotEventData = @{ AppHost = 'Teams'; ThreadId = 'thread-ZZ'; Messages = @(@{ Id = 'msg-ZZ'; isPrompt = $true }); AccessedResources = @(@{ Name = 'secret-ZZ.docx'; SiteUrl = 'https://zz.example/x' }) } }
         $script:fake.Records['copilot-0'] = @(@{ value = @((New-AuditRecord 'rec-ZZ' 'CopilotInteraction' 'leak-ZZ@example.test' $script:now $payload)) })
         $received = [System.Collections.Generic.List[object]]::new()
         Complete-AuditLogQueries -Handle (New-Handle @('copilot') 1) -SkippedWarnings $script:warn -Observe { $received.Add(@($args)) } | Out-Null
         $received.Count | Should -Be 1
-        $received[0].Count | Should -Be 4 -Because 'an observer that names four parameters would never see a fifth argument, so this one reads $args'
-        (@($received[0] | ForEach-Object { [string]$_ }) -join '|') | Should -BeExactly 'copilot|CopilotInteraction|Teams|True'
+        $received[0].Count | Should -Be 6 -Because 'an observer that names six parameters would never see a seventh argument, so this one reads $args'
+        (@($received[0] | ForEach-Object { [string]$_ }) -join '|') | Should -BeExactly 'copilot|CopilotInteraction|Teams|True|microsoftCopilot|auditData'
     }
-    It 'tells the observer an empty host and no messages for a copilot record that carries no CopilotEventData' {
+    It 'tells the observer an empty host, no messages and no identity for a copilot record that carries no CopilotEventData' {
         $script:fake.Queries['copilot-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
         $script:fake.Records['copilot-0'] = @(@{ value = @((New-AuditRecord 'b1' 'BotCreate' 'u@x' $script:now @{})) })
         $seen = [System.Collections.Generic.List[object]]::new()
         Complete-AuditLogQueries -Handle (New-Handle @('copilot') 1) -SkippedWarnings $script:warn -Observe { $seen.Add(@($args)) } | Out-Null
         $seen.Count | Should -Be 1
-        $seen[0] | Should -Be @('copilot', 'BotCreate', '', $false)
+        $seen[0] | Should -Be @('copilot', 'BotCreate', '', $false, 'absent', '')
     }
-    It 'tells the observer no host and no messages for a record of the powerapps and flow families' {
+    It 'tells the observer no host, no messages and no identity for a record of the powerapps and flow families, whatever its payload carries' {
         foreach ($q in 'powerapps-0', 'flow-0') { $script:fake.Queries[$q] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }) }
-        $script:fake.Records['powerapps-0'] = @(@{ value = @((New-AuditRecord 'a' 'LaunchPowerApp' 'u@x' $script:now @{ AppName = 'A'; CopilotEventData = @{ AppHost = 'Teams'; Messages = @(@{ isPrompt = $true }) } })) })
+        $script:fake.Records['powerapps-0'] = @(@{ value = @((New-AuditRecord 'a' 'LaunchPowerApp' 'u@x' $script:now @{ AppName = 'A'; AppIdentity = 'Copilot.Studio.x'; CopilotEventData = @{ AppHost = 'Teams'; AppIdentity = 'Copilot.Studio.x'; Messages = @(@{ isPrompt = $true }) } })) })
         $script:fake.Records['flow-0'] = @(@{ value = @((New-AuditRecord 'f' 'CreateFlow' 'u@x' $script:now)) })
         $seen = [System.Collections.Generic.List[object]]::new()
         Complete-AuditLogQueries -Handle (New-Handle @('powerapps', 'flow') 1) -SkippedWarnings $script:warn -Observe { $seen.Add(@($args)) } | Out-Null
         $seen.Count | Should -Be 2
-        $seen[0] | Should -Be @('powerapps', 'LaunchPowerApp', '', $false); $seen[1] | Should -Be @('flow', 'CreateFlow', '', $false)
+        $seen[0] | Should -Be @('powerapps', 'LaunchPowerApp', '', $false, '', ''); $seen[1] | Should -Be @('flow', 'CreateFlow', '', $false, '', '')
     }
     It 'a handle that was never submitted returns the default shape with its own skip reason and makes no request: <Case>' -ForEach @(
         @{ Case = 'scope'; Reason = 'scope'; Expected = 'scope' }, @{ Case = 'auditing-off'; Reason = 'auditing-off'; Expected = 'auditing-off' }, @{ Case = 'no reason given'; Reason = ''; Expected = 'not-submitted' }
@@ -2328,7 +2897,7 @@ Describe 'Complete-AuditLogQueries -- progress, the summary line and the warning
         Reset-LoaAuditTestFixtures -Now $script:now; Initialize-DrainTest
         $script:warn = [System.Collections.Generic.List[string]]::new(); $script:fake = $global:LoaAuditTestFake
     }
-    AfterEach { Remove-DrainSeams }
+    AfterEach { try { Assert-DrainStayedUnderCaps } finally { Remove-DrainSeams } }
 
     It 'writes one progress update per poll round and completes the bar once, last, on a normal exit' {
         $script:fake.Queries['flow-0'] = @(@{ status = 'running' }, @{ status = 'running' }, @{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
@@ -2420,7 +2989,7 @@ Describe 'Complete-AuditLogQueries -- progress, the summary line and the warning
         $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
         $script:fake.Queries['flow-1'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $true })
         $script:fake.Queries['flow-2'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
-        $script:fake.Records['flow-2'] = @(@{ value = @((New-AuditRecord 'k' 'CreateFlow' 'u@x' $script:now), 'text-record-ZZ'); '@odata.nextLink' = 'next' }, @{ HttpStatus = 403 })
+        $script:fake.Records['flow-2'] = @(@{ value = @((New-AuditRecord 'k' 'CreateFlow' 'u@x' $script:now), 'text-record-ZZ'); '@odata.nextLink' = 'next' }, @{ HttpStatus = 404 })
         $script:fake.Queries['flow-3'] = @(@{ status = 'failed' })
         $script:fake.Queries['flow-4'] = @(@{ status = 'running' })
         $script:fake.PostScript = @(@{ Status = 429; RetryAfter = 5000 })
@@ -2500,7 +3069,7 @@ Describe 'Complete-AuditLogQueries -- parameters and the module surface' {
         Reset-LoaAuditTestFixtures -Now $script:now; Initialize-DrainTest
         $script:warn = [System.Collections.Generic.List[string]]::new(); $script:fake = $global:LoaAuditTestFake
     }
-    AfterEach { Remove-DrainSeams }
+    AfterEach { try { Assert-DrainStayedUnderCaps } finally { Remove-DrainSeams } }
 
     It 'exports Complete-AuditLogQueries and Get-AuditLogDefaultResult' {
         $exported = (Get-Module AuditLogCollection).ExportedCommands
@@ -2510,7 +3079,8 @@ Describe 'Complete-AuditLogQueries -- parameters and the module surface' {
         'Get-AuditLogFamilyResult', 'Initialize-AuditLogDrainState', 'Invoke-AuditLogDrainLoop', 'Invoke-AuditLogDrainRequest', 'Submit-AuditLogPendingSlice', 'Read-AuditLogRunningSlice',
         'Read-AuditLogSlice', 'Read-AuditLogSliceRecord', 'Add-AuditLogDrainedRecord', 'Wait-AuditLogDrain', 'Write-AuditLogDrainProgress', 'Get-AuditLogDrainResult',
         'Get-AuditLogFamilyTally', 'Write-AuditLogDrainWarning', 'Write-AuditLogDrainSummary', 'Get-AuditLogObservation', 'Test-AuditLogPromptFlag', 'Get-AuditLogQueryUri',
-        'Get-AuditLogMember', 'Get-AuditLogQueryProgress', 'Get-AuditLogNextLink', 'Close-AuditLogDrainSlice', 'Get-AuditLogDrainNow'
+        'Get-AuditLogMember', 'Get-AuditLogQueryProgress', 'Get-AuditLogNextLink', 'Close-AuditLogDrainSlice', 'Get-AuditLogDrainNow',
+        'Get-AuditLogCopilotIdentity', 'Get-AuditLogCopilotEventData', 'Get-AuditLogCopilotHostLabel', 'Measure-AuditLogWait'
     ) | ForEach-Object { @{ Helper = $_ } }) {
         (Get-Module AuditLogCollection).ExportedCommands.ContainsKey($Helper) | Should -BeFalse -Because "$Helper is a private helper"
         InModuleScope AuditLogCollection -Parameters @{ name = $Helper } { param($name) [bool](Get-Command $name -ErrorAction SilentlyContinue) } | Should -BeTrue -Because "the pin must see $Helper, which the module is expected to define"
@@ -2533,11 +3103,214 @@ Describe 'Complete-AuditLogQueries -- parameters and the module surface' {
     It 'stops a drain that loops without ever sleeping: its default fake clock throws past 5000 reads, so a runaway fails a test instead of hanging the suite' {
         (& $global:LoaAuditDrainClock) | Should -Be $global:LoaAuditTestClock.T
         $global:LoaAuditDrainClockReads | Should -Be 1
-        $global:LoaAuditDrainClockReads = 5000
+        $global:LoaAuditDrainClockReads = $global:LoaAuditDrainCap
         { & $global:LoaAuditDrainClock } | Should -Throw -ExpectedMessage 'runaway*'
         $global:LoaAuditDrainClockReads = 0
         Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -SkippedWarnings $script:warn | Out-Null
         $global:LoaAuditDrainClockReads | Should -BeGreaterThan 0 -Because 'the drain reads the default clock this guard wraps, so every read it makes is counted'
+    }
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Task 2a, the Task 5 review items A to D: a wait the request wrapper refuses is not spun on (A), the runaway guards (B and C), and
+# the drain's deadline counts from the drain's start (D). Item E (the budget warning) is pinned in the Start-AuditLogQueries Describes.
+# ---------------------------------------------------------------------------------------------------------------------
+
+Describe 'Measure-AuditLogWait -- the one rule for a wait the request wrapper and the drain share (Task 5 review item A)' {
+    BeforeEach {
+        Reset-LoaAuditTestFixtures -Now $script:now
+        InModuleScope AuditLogCollection { Mock Get-MgRequestContext { $global:LoaAuditTestCtx }; Mock Set-MgRequestContext {} }
+    }
+    It 'answers a wait with the whole seconds it takes, rounded up, or -1 when it leaves under one whole second of the deadline: <Case>' -ForEach @(
+        @{ Case = 'exactly one whole second left'; Now = 0; NotBefore = 30; Deadline = 31; Expected = 30 }
+        @{ Case = 'a fraction under one whole second left'; Now = 0; NotBefore = 30; Deadline = 30.9; Expected = -1 }
+        @{ Case = 'a fractional wait rounds up'; Now = 0; NotBefore = 44.3; Deadline = 300; Expected = 45 }
+        @{ Case = 'the rounding up eats the last whole second'; Now = 0.002; NotBefore = 58.5; Deadline = 60.001; Expected = -1 }
+        @{ Case = 'the same wait one alignment later'; Now = 0.6; NotBefore = 58.5; Deadline = 60.001; Expected = 58 }
+        @{ Case = 'no second to spare at all'; Now = 0; NotBefore = 59.5; Deadline = 60; Expected = -1 }
+    ) {
+        $answer = InModuleScope AuditLogCollection -Parameters @{ at = $script:now.AddSeconds($Now); until = $script:now.AddSeconds($NotBefore); by = $script:now.AddSeconds($Deadline) } {
+            param($at, $until, $by)
+            Measure-AuditLogWait -Now $at -NotBefore $until -Deadline $by
+        }
+        $answer | Should -BeOfType [int]
+        $answer | Should -Be $Expected
+    }
+    It 'is the rule the request wrapper applies: it waits exactly when the answer is not -1, and refuses without sleeping when it is: <Case>' -ForEach @(
+        @{ Case = 'exactly one whole second left'; Now = 0; NotBefore = 30; Deadline = 31; Expected = 30 }
+        @{ Case = 'a fraction under one whole second left'; Now = 0; NotBefore = 30; Deadline = 30.9; Expected = -1 }
+        @{ Case = 'a fractional wait rounds up'; Now = 0; NotBefore = 44.3; Deadline = 300; Expected = 45 }
+        @{ Case = 'the rounding up eats the last whole second'; Now = 0.002; NotBefore = 58.5; Deadline = 60.001; Expected = -1 }
+        @{ Case = 'the same wait one alignment later'; Now = 0.6; NotBefore = 58.5; Deadline = 60.001; Expected = 58 }
+        @{ Case = 'no second to spare at all'; Now = 0; NotBefore = 59.5; Deadline = 60; Expected = -1 }
+    ) {
+        Mock Invoke-GraphWithRetry { @{ ok = 1 } } -ModuleName AuditLogCollection
+        $global:LoaAuditTestClock.T = $script:now.AddSeconds($Now)
+        $outcome = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddSeconds($Deadline); NotBeforeUtc = $script:now.AddSeconds($NotBefore) }
+        if ($Expected -ge 0) {
+            $outcome.Ok | Should -BeTrue; $global:LoaAuditTestSleeps | Should -Be @($Expected)
+        }
+        else {
+            $outcome.Ok | Should -BeFalse; $outcome.Throttled | Should -BeTrue; $global:LoaAuditTestSleeps.Count | Should -Be 0
+            $outcome.NotBeforeUtc | Should -Be $script:now.AddSeconds($NotBefore)
+            Should -Invoke Invoke-GraphWithRetry -ModuleName AuditLogCollection -Times 0
+        }
+    }
+}
+
+Describe 'Complete-AuditLogQueries -- a submission that waits for a not-before time does not spin (Task 5 review item A)' {
+    BeforeEach {
+        Reset-LoaAuditTestFixtures -Now $script:now; Initialize-DrainTest
+        $script:warn = [System.Collections.Generic.List[string]]::new(); $script:fake = $global:LoaAuditTestFake
+    }
+    AfterEach { try { Assert-DrainStayedUnderCaps } finally { Remove-DrainSeams } }
+
+    # The request wrapper refuses a wait that leaves under one whole second of the deadline AFTER rounding it up to whole seconds, and
+    # the drain used to close submission only when the not-before time was within the last second of the deadline. In between, with
+    # nothing in flight, every round called the wrapper, was refused without a sleep and went round again until the clock (here a
+    # real-looking one, a little later on every read) happened to realign: 500 to 10,001 rounds, and as many progress updates, before
+    # the first sleep (the reviewer's probe, 2026-10-18). A fixed fake clock hides this, because it never moves without a sleep.
+    It 'closes submission at once, without a spin, when the wait would leave under a whole second of the drain: <Case>' -ForEach @(
+        @{ Case = 'a not-before time 58.5 s into a 60 s drain, the clock moving 1 ms per read'; NotBefore = 58.5; StepTicks = 10000 }
+        @{ Case = 'a not-before time 59.0005 s into a 60 s drain, the clock moving 1 ms per read'; NotBefore = 59.0005; StepTicks = 10000 }
+        @{ Case = 'a not-before time 58.5 s into a 60 s drain, the clock moving 0.1 ms per read'; NotBefore = 58.5; StepTicks = 1000 }
+    ) {
+        $global:LoaAuditDrainStepTicks = $StepTicks
+        $h = New-WaitingHandle $NotBefore
+        $r = Complete-AuditLogQueries -Handle $h -WaitMinutes 1 -SkippedWarnings $script:warn
+        $updates = @($global:LoaAuditTestCounter.progress | Where-Object { -not $_.Completed })
+        $updates.Count | Should -BeLessOrEqual 3 -Because "a wait the request wrapper refuses is no round to repeat: the drain wrote $($updates.Count) progress updates and read the clock $($global:LoaAuditDrainClockReads) times"
+        $global:LoaAuditDrainClockReads | Should -BeLessOrEqual 40
+        $script:fake.PostCalls | Should -Be 0
+        $global:LoaAuditTestSleeps.Count | Should -Be 0 -Because 'a wait that leaves under a whole second of the deadline is a wait for nothing'
+        $h.Slices[0].Status | Should -BeExactly 'pending'; @($h.Pending).Count | Should -Be 1
+        $r.Families.flow.SliceCount | Should -Be 1; $r.Families.flow.SlicesDrained | Should -Be 0; $r.Families.flow.Complete | Should -BeFalse
+        $script:warn.Count | Should -Be 1; $script:warn[0] | Should -Match '1 not submitted'
+    }
+    It 'still waits out a not-before time that fits, once, and then submits and reads the search: <Case>' -ForEach @(
+        @{ Case = '30 s into a 15-minute drain, the clock moving 1 ms per read'; NotBefore = 30; StepTicks = 10000; Sleeps = @(30) }
+        @{ Case = '30.4 s into a 15-minute drain, the clock moving 1 ms per read (the wait rounds up)'; NotBefore = 30.4; StepTicks = 10000; Sleeps = @(31) }
+        @{ Case = '30 s into a 15-minute drain, the clock fixed'; NotBefore = 30; StepTicks = 0; Sleeps = @(30) }
+    ) {
+        $global:LoaAuditDrainStepTicks = $StepTicks
+        $script:fake.Queries['posted-1'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $h = New-WaitingHandle $NotBefore
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn
+        $global:LoaAuditTestSleeps | Should -Be $Sleeps
+        $script:fake.Posts | Should -Be 1; $script:fake.PostTimes[0] | Should -BeGreaterOrEqual $h.NotBeforeUtc -Because 'no submission before the not-before time'
+        $h.Slices[0].Status | Should -BeExactly 'submitted'; $h.Slices[0].QueryId | Should -BeExactly 'posted-1'
+        $r.Families.flow.SlicesDrained | Should -Be 1; $r.Families.flow.Complete | Should -BeTrue
+        @($global:LoaAuditTestCounter.progress | Where-Object { -not $_.Completed }).Count | Should -BeLessOrEqual 3
+        $script:warn.Count | Should -Be 0
+    }
+    # The clock moves between the wrapper's refusal and the drain's own check. Here it crosses a whole-second boundary in between: at 0.1 s
+    # the wrapper rounds a wait for 58.5 s up to 59 s, which leaves 0.9 s of the 60 s drain, and refuses; at 0.6 s the same wait rounds up
+    # to 58 s and leaves 1.4 s, so the check finds that the wait fits and does not close submission. The next round's wrapper call waits
+    # and submits. The loop costs one more round and does not spin.
+    It 'costs one more round, not a spin, when the clock crosses a whole-second boundary between the wrapper''s refusal and the drain''s check' {
+        $global:LoaAuditDrainStepTicks = 10000
+        $global:LoaAuditDrainScriptedTimes = [System.Collections.Generic.Queue[datetime]]::new([datetime[]]@($script:now, $script:now.AddSeconds(0.1), $script:now.AddSeconds(0.6)))
+        $script:fake.Queries['posted-1'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $h = New-WaitingHandle 58.5
+        $r = Complete-AuditLogQueries -Handle $h -WaitMinutes 1 -SkippedWarnings $script:warn
+        @($global:LoaAuditTestCounter.progress | Where-Object { -not $_.Completed }).Count | Should -Be 2 -Because 'the refused round and the round that waits and submits'
+        $global:LoaAuditTestSleeps | Should -Be @(58)
+        $script:fake.Posts | Should -Be 1; $script:fake.PostTimes[0] | Should -BeGreaterOrEqual $h.NotBeforeUtc
+        $h.Slices[0].Status | Should -BeExactly 'submitted'; $r.Families.flow.Complete | Should -BeTrue
+        $script:warn.Count | Should -Be 0
+    }
+    It 'waits out the not-before time of a submission that was throttled with nothing in flight, and submits after it, in two rounds' {
+        $script:fake.PostScript = @(1..6 | ForEach-Object { @{ Status = 503; RetryAfter = 0 } })
+        $script:fake.Queries['posted-1'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $h = New-Handle @('flow') 1; $h.Slices[0].QueryId = ''; $h.Slices[0].Status = 'pending'; $h.Pending = @($h.Slices[0])
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn
+        $global:LoaAuditTestSleeps | Should -Be @(2, 4, 8, 16, 32, 64) -Because 'the wrapper backs off between its six attempts, then the 64 s it handed back is waited out before the seventh'
+        $script:fake.PostCalls | Should -Be 7; $script:fake.Posts | Should -Be 1
+        @($global:LoaAuditTestCounter.progress | Where-Object { -not $_.Completed }).Count | Should -Be 2 -Because 'one round for the throttle, one for the submission that follows the wait'
+        $r.Families.flow.Complete | Should -BeTrue; $script:warn.Count | Should -Be 0
+    }
+    It 'closes submission when a throttled submission''s not-before time cannot be waited out inside the drain, and leaves the slice pending' {
+        $script:fake.PostScript = @(1..6 | ForEach-Object { @{ Status = 503; RetryAfter = 0 } })
+        $h = New-Handle @('flow') 1; $h.Slices[0].QueryId = ''; $h.Slices[0].Status = 'pending'; $h.Pending = @($h.Slices[0])
+        $r = Complete-AuditLogQueries -Handle $h -WaitMinutes 1 -SkippedWarnings $script:warn
+        $h.Slices[0].Status | Should -BeExactly 'pending'
+        $r.Families.flow.Complete | Should -BeFalse; $script:warn.Count | Should -Be 1; $script:warn[0] | Should -Match '1 not submitted'
+        @($global:LoaAuditTestCounter.progress | Where-Object { -not $_.Completed }).Count | Should -BeLessOrEqual 3
+    }
+}
+
+Describe 'The drain test guards (Task 5 review items B and C)' {
+    BeforeEach {
+        Reset-LoaAuditTestFixtures -Now $script:now; Initialize-DrainTest
+        $script:warn = [System.Collections.Generic.List[string]]::new(); $script:fake = $global:LoaAuditTestFake
+    }
+    AfterEach { try { Assert-DrainStayedUnderCaps } finally { Remove-DrainSeams } }
+
+    It 'counts every Write-Progress call of the drain and throws past the cap, so a drain that loops without reading the clock fails a test' {
+        $cap = $global:LoaAuditDrainCap
+        $cap | Should -Be 5000
+        InModuleScope AuditLogCollection { Write-Progress -Activity 'a' -Status 's' -PercentComplete 1 }
+        $global:LoaAuditDrainProgressCalls | Should -Be 1
+        $global:LoaAuditDrainProgressCalls = $cap
+        { InModuleScope AuditLogCollection { Write-Progress -Activity 'a' } } | Should -Throw -ExpectedMessage '*runaway*'
+        $global:LoaAuditDrainProgressCalls | Should -Be ($cap + 1)
+        $global:LoaAuditDrainProgressCalls = 0
+    }
+    It 'stops a loop that never reads the clock within the cap, instead of hanging: every round writes one progress update' {
+        # Mutant V03 of the Task 5 review (Wait ignores a closed submission when nothing runs) is this shape: no slice is running, so no
+        # request and no clock read in the round, only the progress update. The clock guard alone never tripped and the container hung.
+        Mock Wait-AuditLogDrain { $true } -ModuleName AuditLogCollection
+        $h = New-Handle @('flow') 1; $h.Slices = @(); $h.Pending = @()
+        { Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn | Out-Null } | Should -Throw -ExpectedMessage '*runaway*Write-Progress*'
+        $global:LoaAuditDrainClockReads | Should -BeLessOrEqual 5 -Because 'the loop read the clock only to start the drain, so only the progress cap could stop it'
+        $global:LoaAuditDrainProgressCalls | Should -BeGreaterThan $global:LoaAuditDrainCap
+        $global:LoaAuditDrainProgressCalls = 0
+    }
+    It 'fails a test whose drain tripped a cap, even when the test''s own assertions passed: <Case>' -ForEach @(
+        @{ Case = 'the clock was read past the cap'; Variable = 'LoaAuditDrainClockReads' }
+        @{ Case = 'Write-Progress was called past the cap'; Variable = 'LoaAuditDrainProgressCalls' }
+    ) {
+        Assert-DrainStayedUnderCaps
+        Set-Variable -Name $Variable -Scope Global -Value ($global:LoaAuditDrainCap + 1)
+        { Assert-DrainStayedUnderCaps } | Should -Throw
+        Set-Variable -Name $Variable -Scope Global -Value $global:LoaAuditDrainCap
+        Assert-DrainStayedUnderCaps
+        Set-Variable -Name $Variable -Scope Global -Value 0
+    }
+}
+
+Describe 'Complete-AuditLogQueries -- the deadline counts from the drain''s start (Task 5 review item D)' {
+    BeforeEach {
+        Reset-LoaAuditTestFixtures -Now $script:now; Initialize-DrainTest
+        $script:warn = [System.Collections.Generic.List[string]]::new(); $script:fake = $global:LoaAuditTestFake
+    }
+    AfterEach { try { Assert-DrainStayedUnderCaps } finally { Remove-DrainSeams } }
+
+    # Mutant V16 of the Task 5 review counted the deadline from Handle.WindowEndUtc: every existing test starts its drain at the
+    # window's end, so that mutant read the same deadline and survived. A run drains at the END of stage 3, minutes after the
+    # window closed, and a tenant with a slow collection before it could be hours after.
+    It 'gives the drain its full WaitMinutes from the moment it starts, however long after the handle''s window ended: a search that succeeds at minute 14 is drained' {
+        $h = New-Handle @('flow') 1
+        $global:LoaAuditTestClock.T = $script:now.AddHours(3)
+        $startedAt = $global:LoaAuditTestClock.T
+        $script:fake.Queries['flow-0'] = @(@{ status = 'running' }) * 84 + @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $r = Complete-AuditLogQueries -Handle $h -WaitMinutes 15 -PollSeconds 10 -SkippedWarnings $script:warn
+        $r.Families.flow.Complete | Should -BeTrue; $r.Families.flow.SlicesDrained | Should -Be 1
+        $script:fake.PollCounts['flow-0'] | Should -Be 85
+        ($global:LoaAuditTestClock.T - $startedAt).TotalSeconds | Should -Be 840
+        $script:warn.Count | Should -Be 0
+    }
+    It 'stops at WaitMinutes after its own start, no sooner: a search that never finishes is polled until the last poll interval that fits' {
+        $h = New-Handle @('flow') 1
+        $global:LoaAuditTestClock.T = $script:now.AddHours(3)
+        $startedAt = $global:LoaAuditTestClock.T
+        $script:fake.Queries['flow-0'] = @(@{ status = 'running' })
+        $r = Complete-AuditLogQueries -Handle $h -WaitMinutes 2 -PollSeconds 10 -SkippedWarnings $script:warn
+        $elapsed = ($global:LoaAuditTestClock.T - $startedAt).TotalSeconds
+        $elapsed | Should -BeGreaterOrEqual 110 -Because 'the drain polls on until the next poll would not fit before the last whole second of its 120 s'
+        $elapsed | Should -BeLessOrEqual 120
+        $script:fake.PollCounts['flow-0'] | Should -Be 12
+        $r.Families.flow.Complete | Should -BeFalse; $r.Families.flow.Loaded | Should -BeFalse
     }
 }
 
@@ -2546,16 +3319,16 @@ Describe 'Start-AuditLogQueries -- the throttle warning is true when the submit 
         Reset-LoaAuditTestFixtures -Now $script:now; Initialize-DrainTest
         $script:warn = [System.Collections.Generic.List[string]]::new(); $script:fake = $global:LoaAuditTestFake
     }
-    AfterEach { Remove-DrainSeams }
+    AfterEach { try { Assert-DrainStayedUnderCaps } finally { Remove-DrainSeams } }
 
-    It 'says "submission stopped: throttled, or the submit time budget ran out" for a 429 and for a spent budget alike' {
+    It 'says "submission stopped: throttled, or the submit time budget ran out" for a 429 and for a spent budget alike, and repeats the budget only where a 429 adds its own detail' {
         $script:fake.PostScript = @(@{ Status = 429; RetryAfter = 900 })
         Start-AuditLogQueries -ReportPeriod D7 -Now $script:now -IngestionEnabled $true -SkippedWarnings $script:warn -Clock $global:LoaAuditTestTick -Sleep $global:LoaAuditTestAdvance | Out-Null
         $global:LoaAuditTestClock.T = $script:now.AddSeconds(500); $script:fake.PostScript = @()
         Start-AuditLogQueries -ReportPeriod D7 -Now $script:now -IngestionEnabled $true -SkippedWarnings $script:warn -Clock $global:LoaAuditTestTick -Sleep $global:LoaAuditTestAdvance | Out-Null
         $script:warn.Count | Should -Be 2
         $script:warn[0] | Should -BeExactly 'Audit log - submission stopped at the powerapps search for slice 0: throttled, or the submit time budget ran out (HttpResponseException, status 429); the searches not yet submitted are left for the drain.'
-        $script:warn[1] | Should -BeExactly 'Audit log - submission stopped at the powerapps search for slice 0: throttled, or the submit time budget ran out (the submit time budget ran out); the searches not yet submitted are left for the drain.'
+        $script:warn[1] | Should -BeExactly 'Audit log - submission stopped at the powerapps search for slice 0: throttled, or the submit time budget ran out; the searches not yet submitted are left for the drain.' -Because 'a spent budget has no detail of its own to add to the lead'
         foreach ($line in $script:warn) { $line | Should -Not -Match 'submission was throttled' }
     }
 }

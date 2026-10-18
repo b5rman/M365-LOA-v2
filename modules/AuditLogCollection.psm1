@@ -28,15 +28,24 @@
 # and plugin ids (or names) are held only as distinct-count keys inside the store, which is never returned, logged or
 # written; never copied into the profile.
 #
+# A Copilot record is classified by its documented AppIdentity FIRST (owner decision 2026-10-18, "AppIdentity before AppHost"): the prefix
+# Copilot.Studio. is a Copilot Studio agent, Copilot.MicrosoftCopilot. is Microsoft 365 Copilot and any other identity is something else,
+# whatever the host. Only a record with no identity at all falls back to its AppHost, through a short explicit table of hosts that are
+# documented Microsoft 365 Copilot surfaces no agent is published to; a shared host such as Teams is not in it. Only a prompt on an
+# identity-confirmed Microsoft 365 Copilot interaction is counted, so a host-only match can never supply the veto that COPILOT_RECLAIM
+# takes from CopilotPrompts. The raw AppIdentity (a Studio identity carries an application id) is read, classified and dropped: it never
+# reaches the profile, a log line, a stream or the probe, which sees only its normalised family and where it was found.
+#
 # Every Graph call of the lane goes through the private Invoke-AuditLogRequest, which owns attempts, waits and the
 # deadline: it calls Invoke-GraphWithRetry with -MaxRetries 0 and under a lowered Graph SDK request context, so
 # neither the helper nor the SDK retries or sleeps on its own, and it never starts a request, or a wait, that would
 # run past the deadline.
 #
-# The drain (Complete-AuditLogQueries) runs at the end of stage 3. It submits the slices Start left pending (newest first, never
-# more than 40 searches in flight), polls the running searches, pages each one that has succeeded and aggregates per user while
-# paging, so no raw record is kept. A slice that could not be read to its end keeps what its pages held but never counts as read:
-# positives survive a partial drain, and a zero is only ever read from a family whose slices were all read to their ends.
+# The drain (Complete-AuditLogQueries) runs at the end of stage 3. It submits the slices Start left pending (newest first, never more
+# searches in flight than the handle's MaxInFlight, 40 when it names none), polls the running searches, pages each one that has
+# succeeded and aggregates per user while paging, so no raw record is kept. A slice that could not be read to its end keeps what its
+# pages held but never counts as read: positives survive a partial drain, and a zero is only ever read from a family whose slices
+# were all read to their ends.
 #
 # Refs (Microsoft Learn; the facts are section 2 of the design spec, read 2026-10-17; URLs confirmed 2026-10-18):
 #   Create auditLogQuery (body properties, recordTypeFilters, operationFilters)
@@ -55,11 +64,12 @@
 #     https://learn.microsoft.com/power-platform/admin/activity-logging-auditing/activity-logs-power-automate
 #   Power Platform activity logs and the per-environment prerequisites
 #     https://learn.microsoft.com/power-platform/admin/activity-logging-auditing/activity-logs-overview
-#   Audit logs for Copilot and AI applications (CopilotEventData properties)
+#   Audit logs for Copilot and AI applications (CopilotEventData properties; the AppIdentity forms and the AppHost table, re-read
+#   2026-10-18: every host entry below names its row there)
 #     https://learn.microsoft.com/purview/audit-copilot
 #   Copilot interaction events schema
 #     https://learn.microsoft.com/office/office-365-management-api/copilot-schema
-#   Copilot Studio audited events (the channel is the AppHost value)
+#   Copilot Studio audited events (the Bot* authoring operations; the channel an agent runs in is the AppHost value)
 #     https://learn.microsoft.com/microsoft-copilot-studio/admin-logging-copilot-studio
 
 #Requires -Version 7.0
@@ -85,24 +95,74 @@ $script:AuditLogFamilyDefinitions = @(
     }
 )
 
-# The operation, host and user-type tables that record classification reads. The strings are the ones the design spec names;
-# the first real run's probe confirms them as Graph returns them and calibrates the Copilot Studio list (empty until then).
+# The operation, identity, host and user-type tables that record classification reads. The strings are the ones the design spec names
+# and Learn documents; the first real run's probe confirms them as Graph returns them.
 #
 # The "Launched app" operation of a canvas app.
 $script:AuditLogLaunchOperations = [string[]]@('LaunchPowerApp')
-# The Power Automate operations that are a person creating, editing or sharing a flow. Delete, permission-removal and trial
-# events, and any operation not listed, classify as 'other' and count nothing.
+# The Power Automate operations that are a person creating, editing or sharing a flow. Delete, permission-removal and trial events, and
+# any operation not listed, classify as 'other' and count nothing.
 $script:AuditLogFlowAuthoringOperations = [string[]]@('CreateFlow', 'EditFlow', 'EditPermissions', 'PutPermissions')
-# The AppHost values Microsoft documents for Microsoft 365 Copilot interactions, in the documented order.
-$script:AuditLogCopilotHostNames = [string[]]@(
-    'Bing', 'Teams', 'Outlook', 'Office', 'Word', 'Excel', 'PowerPoint', 'OneNote', 'SharePoint', 'Loop', 'Whiteboard',
-    'M365App', 'M365AdminCenter', 'Planner', 'VivaEngage', 'VivaCopilot', 'Stream', 'Assist365', 'VivaGoals', 'DevUI', 'BashTool'
+# The AppIdentity prefixes of a Copilot interaction (Learn, purview/audit-copilot, the AppIdentity row of "Common properties in Copilot
+# audit logs", re-read 2026-10-18): the value "typically follows the structure workloadName.appGroup.appName"; the first-party Microsoft 365
+# Copilot apps use Copilot.MicrosoftCopilot.<app> (Copilot.MicrosoftCopilot.Microsoft365Copilot, Copilot.MicrosoftCopilot.BizChat), a
+# custom Copilot Studio app uses Copilot.Studio.<appId>, and every other product has a family of its own (Copilot.Security.*,
+# Copilot.Fabric.*, Copilot.TeamCopilot.*, ConnectedAIApp.*, AIApp.*). A prefix is matched whole, dots included, at the start of the
+# value, and needs a remainder that is not blank. This list is the one place the two recognised families are written.
+$script:AuditLogIdentityFamilies = @(
+    @{ Prefix = 'Copilot.MicrosoftCopilot.'; Family = 'microsoftCopilot' }
+    @{ Prefix = 'Copilot.Studio.'; Family = 'studio' }
 )
-# The label the per-user host list shows for a host: its own name, except that Bing and M365App are both Copilot Chat.
-$script:AuditLogCopilotHostLabelOverrides = @{ Bing = 'Chat'; M365App = 'Chat' }
-# AppHost values that mark a Copilot Studio or Agent Builder channel. Microsoft does not document them, so the list stays
-# empty until the first real run's probe has calibrated it.
-$script:AuditLogStudioHostNames = [string[]]@()
+# The HOST FALLBACK table (owner decision 2026-10-18, "AppIdentity before AppHost"): the AppHost values that classify a Copilot interaction
+# which carries NO AppIdentity as a Microsoft 365 Copilot interaction, HOST-ONLY (a class of its own, never a source of counted
+# prompts). It holds only hosts that Learn's AppHost table (purview/audit-copilot, "Common AppHost scenarios in Copilot", re-read
+# 2026-10-18) documents as an in-app Microsoft 365 Copilot surface that a Copilot Studio agent is not published to. Each entry names its row
+# there: the host, the scenario the row describes and the product column, which reads "Microsoft 365 Copilot" for all of them. Being on
+# Learn's page is not enough to be here.
+$script:AuditLogCopilotFallbackHosts = [string[]]@(
+    'Word'               # Copilot in Microsoft Word, the side-pane chat and commands. Product: Microsoft 365 Copilot.
+    'WordOnCanvas'       # Copilot inline in the Word document, on the canvas instead of the side pane. Product: Microsoft 365 Copilot.
+    'Excel'              # Copilot in Microsoft Excel: analysis, formulas and summaries in a workbook. Product: Microsoft 365 Copilot.
+    'PowerPoint'         # Copilot in Microsoft PowerPoint: slides, speaker notes, redesign. Product: Microsoft 365 Copilot.
+    'PowerPointOnCanvas' # Copilot on the PowerPoint slides themselves, the embedded form. Product: Microsoft 365 Copilot.
+    'OneNote'            # Copilot in Microsoft OneNote notebooks. Product: Microsoft 365 Copilot.
+    'OutlookSidepane'    # Copilot in the Outlook side pane, the classic Outlook Copilot experience. Product: Microsoft 365 Copilot.
+    'OutlookOnCanvas'    # Copilot inline in Outlook compose, on the email canvas. Product: Microsoft 365 Copilot.
+    'Loop'               # Copilot in Microsoft Loop pages and components. Product: Microsoft 365 Copilot.
+    'Whiteboard'         # Copilot in Microsoft Whiteboard: brainstorming and organising ideas. Product: Microsoft 365 Copilot.
+    'Planner'            # Copilot in Microsoft Planner: plans, task checklists and descriptions. Product: Microsoft 365 Copilot.
+    'Stream'             # Copilot in Microsoft Stream. Product: Microsoft 365 Copilot.
+    'Forms'              # Copilot in Microsoft Forms: survey questions, quizzes, response analysis. Product: Microsoft 365 Copilot.
+    'Designer'           # Copilot in Microsoft Designer. Product: Microsoft 365 Copilot.
+    'Bookings'           # Copilot in Microsoft Bookings. Product: Microsoft 365 Copilot.
+    'VivaEngage'         # Copilot in Viva Engage: posts and thread summaries. Product: Microsoft 365 Copilot.
+    'VivaGoals'          # Copilot in Viva Goals: OKRs and progress. Product: Microsoft 365 Copilot.
+    'VivaPulse'          # Copilot in Viva Pulse: survey questions and sentiment. Product: Microsoft 365 Copilot.
+)
+# Left OUT of the fallback, so a record on one of these hosts without an identity is 'other' (the 20 other rows of Learn's table, and the
+# older names): Teams (the host of Learn's own Copilot Studio example, so it cannot tell an agent from Microsoft 365 Copilot), SharePoint
+# and OneDrive (Copilot in SharePoint, and a channel Copilot Studio publishes to), the Microsoft 365 Copilot Chat surfaces where agents are
+# used (BizChat, Bing, Edge, M365App, Office, Outlook, OfficeCopilotNotebook, OneNoteCopilotNotebook, OfficeCopilotSearchAnswer), the admin
+# surfaces (M365AdminCenter, TeamsAdminPortal), the Security Copilot hosts (Copilot in Defender, Copilot in Intune, Microsoft Purview,
+# Security Copilot Standalone), and Copilot in Azure, Logic App and Power BI. The older Management API names that Learn's page no longer
+# lists (DevUI, BashTool, VivaCopilot, Assist365) are not in the table either.
+#
+# The host LABELS of the per-user host list (CopilotHosts), a list of their own beside the fallback table. Every AppHost of Learn's table
+# (its 38 rows) and BizChat, the Microsoft 365 Copilot Chat client that Learn names beside the table, show their own name, except that the
+# Microsoft 365 Copilot Chat surfaces BizChat, Bing, Edge, M365App and Office all show as "Chat". Any other host, a blank one included,
+# shows as "Other", so no undocumented string reaches the profile. (Learn's product column also files Outlook, OfficeCopilotNotebook,
+# OneNoteCopilotNotebook and OfficeCopilotSearchAnswer under Microsoft 365 Copilot Chat; the design spec makes only the five above "Chat",
+# so those four show their own names.)
+$script:AuditLogCopilotHostLabelNames = [string[]]@(
+    'Bing', 'BizChat', 'Bookings', 'Copilot in Azure', 'Copilot in Defender', 'Copilot in Intune', 'Designer', 'Edge', 'Excel', 'Forms',
+    'Logic App', 'Loop', 'M365AdminCenter', 'M365App', 'Microsoft Purview', 'Office', 'OfficeCopilotNotebook', 'OfficeCopilotSearchAnswer',
+    'OneDrive', 'OneNote', 'OneNoteCopilotNotebook', 'Outlook', 'OutlookOnCanvas', 'OutlookSidepane', 'Planner', 'Power BI', 'PowerPoint',
+    'PowerPointOnCanvas', 'Security Copilot Standalone', 'SharePoint', 'Stream', 'Teams', 'TeamsAdminPortal', 'VivaEngage', 'VivaGoals',
+    'VivaPulse', 'Whiteboard', 'Word', 'WordOnCanvas'
+)
+$script:AuditLogCopilotChatHostNames = [string[]]@('BizChat', 'Bing', 'Edge', 'M365App', 'Office')
+$script:AuditLogCopilotChatLabel = 'Chat'
+$script:AuditLogCopilotOtherLabel = 'Other'
 # The plugin entry that marks Copilot's built-in web search; it is not counted as an enabled plugin.
 $script:AuditLogBuiltInPluginName = 'BuiltIn'
 $script:AuditLogWebSearchPluginId = 'BingWebSearch'
@@ -114,10 +174,12 @@ $script:AuditLogFamilyNames = [System.Collections.Generic.HashSet[string]]::new(
 $script:AuditLogLaunchOperationSet = [System.Collections.Generic.HashSet[string]]::new($script:AuditLogLaunchOperations, [StringComparer]::OrdinalIgnoreCase)
 $script:AuditLogFlowAuthoringOperationSet = [System.Collections.Generic.HashSet[string]]::new($script:AuditLogFlowAuthoringOperations, [StringComparer]::OrdinalIgnoreCase)
 $script:AuditLogUserTypeSet = [System.Collections.Generic.HashSet[string]]::new($script:AuditLogUserTypes, [StringComparer]::OrdinalIgnoreCase)
+$script:AuditLogCopilotFallbackHostSet = [System.Collections.Generic.HashSet[string]]::new($script:AuditLogCopilotFallbackHosts, [StringComparer]::OrdinalIgnoreCase)
+$script:AuditLogCopilotChatHostSet = [System.Collections.Generic.HashSet[string]]::new($script:AuditLogCopilotChatHostNames, [StringComparer]::OrdinalIgnoreCase)
 $script:AuditLogCopilotHostLabels = [System.Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
-foreach ($hostTableName in $script:AuditLogCopilotHostNames) {
+foreach ($hostTableName in $script:AuditLogCopilotHostLabelNames) {
     $hostTableLabel = $hostTableName
-    if ($script:AuditLogCopilotHostLabelOverrides.ContainsKey($hostTableName)) { $hostTableLabel = $script:AuditLogCopilotHostLabelOverrides[$hostTableName] }
+    if ($script:AuditLogCopilotChatHostSet.Contains($hostTableName)) { $hostTableLabel = $script:AuditLogCopilotChatLabel }
     $script:AuditLogCopilotHostLabels.Add($hostTableName, $hostTableLabel)
 }
 Remove-Variable -Name hostTableName, hostTableLabel -ErrorAction SilentlyContinue
@@ -291,31 +353,72 @@ function Get-AuditLogFlowAuthoringOperations {
 function Get-AuditLogCopilotHosts {
     <#
     .SYNOPSIS
-        The AppHost values Microsoft documents for Microsoft 365 Copilot, in the documented order.
+        The HOST FALLBACK table: the AppHost values that classify a Copilot interaction with no AppIdentity as Microsoft 365 Copilot.
     .DESCRIPTION
-        A copilot-family record whose AppHost is one of these (compared case-insensitively) is a Microsoft 365 Copilot
-        interaction. Bing and M365App both show as "Chat" in the per-user host list. One name per output item; wrap the
-        call in @() where a single array is needed.
+        Word, WordOnCanvas, Excel, PowerPoint, PowerPointOnCanvas, OneNote, OutlookSidepane, OutlookOnCanvas, Loop, Whiteboard, Planner,
+        Stream, Forms, Designer, Bookings, VivaEngage, VivaGoals and VivaPulse: the in-app Microsoft 365 Copilot surfaces of Learn's AppHost
+        table (purview/audit-copilot, read 2026-10-18) that a Copilot Studio agent is not published to. A copilot-family record that carries
+        no AppIdentity and whose AppHost is one of these (compared case-insensitively) is a HOST-ONLY Microsoft 365 Copilot interaction
+        (class copilotByHost). A record that carries an identity never consults this table, and Teams, SharePoint, OneDrive and every
+        Microsoft 365 Copilot Chat surface are deliberately not in it. This is not the label list of the per-user host summary. One name
+        per output item; wrap the call in @() where a single array is needed.
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param()
-    $script:AuditLogCopilotHostNames
+    $script:AuditLogCopilotFallbackHosts
 }
 
-function Get-AuditLogStudioHosts {
-    <#
-    .SYNOPSIS
-        The AppHost values that mark a Copilot Studio or Agent Builder channel: none until the first real run calibrates them.
-    .DESCRIPTION
-        Microsoft does not document these values, so the list is empty and a record on such a channel classifies as
-        'other' until the probe has observed them and they are written here. One name per output item; wrap the call in
-        @() where a single array is needed.
-    #>
-    [CmdletBinding()]
+# The label the per-user host summary (CopilotHosts) shows for an AppHost: the table's own spelling of the host's name, "Chat" for the five
+# Microsoft 365 Copilot Chat surfaces, and "Other" for a host that Learn's table does not list, a blank one included.
+function Get-AuditLogCopilotHostLabel {
     [OutputType([string])]
-    param()
-    $script:AuditLogStudioHostNames
+    param([AllowNull()][AllowEmptyString()][string]$AppHost)
+
+    $label = ''
+    if (-not [string]::IsNullOrEmpty($AppHost) -and $script:AuditLogCopilotHostLabels.TryGetValue($AppHost, [ref]$label)) { return $label }
+    return $script:AuditLogCopilotOtherLabel
+}
+
+# The AppIdentity of a copilot-family record, as a normalised family and the place it was found: never the raw value. Learn does not say
+# where the property sits in the Graph record, so auditData is read first and auditData.CopilotEventData second, and the FIRST value that is
+# not blank after trimming decides. Returns @{ Family; Source }.
+#   Family  microsoftCopilot  the value starts with Copilot.MicrosoftCopilot. and something that is not blank follows it
+#           studio            the value starts with Copilot.Studio. and something that is not blank follows it
+#           other             a value is present and is neither: another product's identity, an unknown family, a recognised prefix with
+#                             nothing after it, or a value that is not text at all (present but malformed, so the host is not consulted)
+#           absent            no value, or only blank ones
+#   Source  auditData or eventData, where the deciding value was found; '' for absent.
+# The match is on the whole dotted prefix at the start of the trimmed value, compared case-insensitively. The words Studio and
+# MicrosoftCopilot are never looked for inside a string. The value is read, classified and dropped: a Studio identity carries an
+# application id, so nothing of it is returned, logged or stored.
+function Get-AuditLogCopilotIdentity {
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param([Parameter(Mandatory)][hashtable]$Record)
+
+    $candidates = [System.Collections.Generic.List[object]]::new()
+    $auditData = $Record['auditData']
+    if ($auditData -is [System.Collections.IDictionary]) { $candidates.Add(@('auditData', $auditData['AppIdentity'])) }
+    $eventData = Get-AuditLogCopilotEventData -Record $Record
+    if ($null -ne $eventData) { $candidates.Add(@('eventData', $eventData['AppIdentity'])) }
+
+    foreach ($candidate in $candidates) {
+        $source = [string]$candidate[0]
+        $value = $candidate[1]
+        if ($null -eq $value) { continue }
+        if ($value -isnot [string]) { return @{ Family = 'other'; Source = $source } }
+        $text = $value.Trim()
+        if ($text.Length -eq 0) { continue }
+        foreach ($known in $script:AuditLogIdentityFamilies) {
+            $prefix = [string]$known.Prefix
+            if ($text.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase) -and -not [string]::IsNullOrWhiteSpace($text.Substring($prefix.Length))) {
+                return @{ Family = [string]$known.Family; Source = $source }
+            }
+        }
+        return @{ Family = 'other'; Source = $source }
+    }
+    return @{ Family = 'absent'; Source = '' }
 }
 
 function Test-AuditLogUserActor {
@@ -352,7 +455,7 @@ function Get-AuditLogCopilotEventData {
 function Get-AuditLogRecordClass {
     <#
     .SYNOPSIS
-        Classifies one audit record of a family: launch, flowAuthoring, agentAuthoring, copilot, agent, other or skip.
+        Classifies one audit record of a family: launch, flowAuthoring, agentAuthoring, copilot, copilotByHost, agent, other or skip.
     .DESCRIPTION
         A record is the Graph auditLogRecord: id, createdDateTime, operation, userPrincipalName, userType, service and
         auditData. 'skip' comes before any family rule: the actor must be a user (Test-AuditLogUserActor) or the record
@@ -360,11 +463,16 @@ function Get-AuditLogRecordClass {
           powerapps  launch when the operation is a canvas-app launch (Get-AuditLogLaunchOperations), else other.
           flow       flowAuthoring when the operation is a create, edit or share (Get-AuditLogFlowAuthoringOperations),
                      else other.
-          copilot    in this order: agentAuthoring when the operation is a Bot* authoring operation; copilot when
-                     auditData.CopilotEventData.AppHost is a documented Microsoft 365 Copilot host
-                     (Get-AuditLogCopilotHosts); agent when it is a Copilot Studio channel (Get-AuditLogStudioHosts);
-                     else other.
-        Operations and hosts compare case-insensitively. An unknown family throws, before the actor is looked at.
+          copilot    in this order (owner decision 2026-10-18, "AppIdentity before AppHost"):
+                       1. agentAuthoring when the operation is a Bot* authoring operation, whatever the identity or the host.
+                       2. A record that carries an AppIdentity (Get-AuditLogCopilotIdentity) is decided by the identity alone and
+                          its host is never consulted: agent for Copilot.Studio.<something>, copilot for
+                          Copilot.MicrosoftCopilot.<something> (IDENTITY-CONFIRMED, whatever its host), other for any other value.
+                       3. A record with no identity, or a blank one, is decided by its AppHost: copilotByHost when the host is in the
+                          fallback table (Get-AuditLogCopilotHosts; HOST-ONLY), else other. A shared or ambiguous host such as Teams
+                          is not in the table.
+                     Only the copilot class is a source of counted prompts; copilotByHost counts as an interaction only.
+        Operations, identity prefixes and hosts compare case-insensitively. An unknown family throws, before the actor is looked at.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -388,11 +496,16 @@ function Get-AuditLogRecordClass {
         }
         'copilot' {
             if ($operation.StartsWith('Bot', [System.StringComparison]::OrdinalIgnoreCase)) { return 'agentAuthoring' }
+            $identity = Get-AuditLogCopilotIdentity -Record $Record
+            switch ($identity.Family) {
+                'studio' { return 'agent' }
+                'microsoftCopilot' { return 'copilot' }
+                'other' { return 'other' }
+            }
             $eventData = Get-AuditLogCopilotEventData -Record $Record
             $appHost = ''
             if ($null -ne $eventData) { $appHost = [string]$eventData['AppHost'] }
-            if ($script:AuditLogCopilotHostLabels.ContainsKey($appHost)) { return 'copilot' }
-            if (@(Get-AuditLogStudioHosts) -contains $appHost) { return 'agent' }
+            if ($script:AuditLogCopilotFallbackHostSet.Contains($appHost)) { return 'copilotByHost' }
             return 'other'
         }
         default { throw "No classification rule for audit-log family '$Family'." }
@@ -413,7 +526,9 @@ function New-AuditLogProfileStore {
     return [System.Collections.Generic.Dictionary[string, hashtable]]::new([StringComparer]::OrdinalIgnoreCase)
 }
 
-# A user's accumulator: counters, plus sets that exist only to count distinct apps, days and plugins.
+# A user's accumulator: counters, plus sets that exist only to count distinct apps, days and plugins. MetadataRecords counts the
+# IDENTITY-CONFIRMED Microsoft 365 Copilot interactions (class 2) that carried message metadata, and PromptCount sums their prompts;
+# a host-only class-2 record adds to CopilotInteractions and to neither of them.
 function Initialize-AuditLogUserAccumulator {
     return @{
         AppLaunches          = 0
@@ -510,18 +625,22 @@ function Add-AuditLogAccumulatorPrompt {
     }
 }
 
-# A Microsoft 365 Copilot interaction (class 2): the count, the UTC day and last time, the host label, whether it was
-# grounded in at least one accessed resource (Contexts are not counted), the enabled plugins and the prompt metadata.
+# A Microsoft 365 Copilot interaction (class 2: an identity-confirmed record or a host-only one): the count, the UTC day and last time,
+# the host label, whether it was grounded in at least one accessed resource (Contexts are not counted) and the enabled plugins. Its
+# prompt metadata is read ONLY when the record is identity-confirmed: a prompt on a host-only record is never counted, and such a
+# record is a class-2 record without counted metadata, which keeps the user from a verified zero (owner decision 2026-10-18: a
+# host-only match can never supply the COPILOT_RECLAIM veto). A record without CopilotEventData still counts, under the host label Other.
 function Add-AuditLogAccumulatorCopilot {
-    param([hashtable]$Accumulator, [System.Collections.IDictionary]$EventData, $TimeUtc)
+    param([hashtable]$Accumulator, $EventData, $TimeUtc, [bool]$IdentityConfirmed)
 
+    if ($EventData -isnot [System.Collections.IDictionary]) { $EventData = @{} }
     $Accumulator.CopilotInteractions++
     if ($null -ne $TimeUtc) {
         [void]$Accumulator.Days.Add($TimeUtc.ToString($script:AuditLogDateFormat, [System.Globalization.CultureInfo]::InvariantCulture))
         if ($null -eq $Accumulator.CopilotLast -or $TimeUtc -gt $Accumulator.CopilotLast) { $Accumulator.CopilotLast = $TimeUtc }
     }
 
-    $hostLabel = $script:AuditLogCopilotHostLabels[[string]$EventData['AppHost']]
+    $hostLabel = Get-AuditLogCopilotHostLabel -AppHost ([string]$EventData['AppHost'])
     $hostCount = 0
     [void]$Accumulator.HostCounts.TryGetValue($hostLabel, [ref]$hostCount)
     $Accumulator.HostCounts[$hostLabel] = $hostCount + 1
@@ -530,7 +649,7 @@ function Add-AuditLogAccumulatorCopilot {
     if ($null -ne $resources -and @($resources).Count -gt 0) { $Accumulator.Grounded++ }
 
     Add-AuditLogAccumulatorPlugin -Accumulator $Accumulator -Plugins $EventData['AISystemPlugin']
-    Add-AuditLogAccumulatorPrompt -Accumulator $Accumulator -Messages $EventData['Messages']
+    if ($IdentityConfirmed) { Add-AuditLogAccumulatorPrompt -Accumulator $Accumulator -Messages $EventData['Messages'] }
 }
 
 function Add-AuditLogRecord {
@@ -542,9 +661,16 @@ function Add-AuditLogRecord {
         unique record the service returned. A repeated id counts nothing and returns $false; a record without an id
         cannot be told from a repeat and is not counted. The record is then classified (Get-AuditLogRecordClass):
         'skip' (the actor is not a user) and, outside the copilot family, 'other' count nothing. Every other class adds
-        to the actor's entry, which is created by the first record that counts: a copilot-family record of an
-        unclassified host adds to CopilotOtherInteractions, which is for reporting only. Returns $true when a user
-        metric changed.
+        to the actor's entry, which is created by the first record that counts. In the copilot family:
+          agentAuthoring  AgentAuthoringEvents.
+          agent           AgentInteractions (a Copilot Studio identity); nothing else is counted for it.
+          copilot and     "class 2": CopilotInteractions, CopilotDaysActive, CopilotLastInteractionUtc, CopilotHosts,
+          copilotByHost   CopilotGroundedInteractions and CopilotPluginsEnabled. PROMPTS are counted on the copilot class
+                          (IDENTITY-CONFIRMED) only: a copilotByHost record (HOST-ONLY) never supplies a prompt, and as a
+                          class-2 record with no counted metadata it keeps the user's prompt figure from being a verified zero.
+          other           CopilotOtherInteractions, which is for reporting only: another product's identity, an unknown or
+                          malformed identity, a host outside the fallback table.
+        Returns $true when a user metric changed.
 
         Per user only counts, dates and host names are kept. The payload's resource names, URLs and thread and message
         ids are read here and dropped. App names (or ids) and plugin ids (or names) are held only as distinct-count keys
@@ -580,7 +706,8 @@ function Add-AuditLogRecord {
         'launch' { Add-AuditLogAccumulatorLaunch -Accumulator $accumulator -Record $Record -TimeUtc $timeUtc }
         'flowAuthoring' { $accumulator.FlowAuthoringEvents++ }
         'agentAuthoring' { $accumulator.AgentAuthoringEvents++ }
-        'copilot' { Add-AuditLogAccumulatorCopilot -Accumulator $accumulator -EventData (Get-AuditLogCopilotEventData -Record $Record) -TimeUtc $timeUtc }
+        'copilot' { Add-AuditLogAccumulatorCopilot -Accumulator $accumulator -EventData (Get-AuditLogCopilotEventData -Record $Record) -TimeUtc $timeUtc -IdentityConfirmed $true }
+        'copilotByHost' { Add-AuditLogAccumulatorCopilot -Accumulator $accumulator -EventData (Get-AuditLogCopilotEventData -Record $Record) -TimeUtc $timeUtc -IdentityConfirmed $false }
         'agent' { $accumulator.AgentInteractions++ }
         'other' { $accumulator.OtherInteractions++ }
     }
@@ -612,6 +739,8 @@ function ConvertTo-AuditLogProfileEntry {
 
     $acc = $Accumulator
     $interactions = [int]$acc.CopilotInteractions
+    # MetadataRecords counts only identity-confirmed records that carried metadata, so one host-only record (which adds to the
+    # interactions and never to MetadataRecords) makes the two differ and blocks the verified zero.
     $promptsVerified = ($interactions -gt 0) -and ([int]$acc.MetadataRecords -eq $interactions)
     $prompts = ''
     if ($acc.PromptCount -gt 0) { $prompts = [int]$acc.PromptCount }
@@ -649,13 +778,15 @@ function Complete-AuditLogProfile {
         ''; CopilotHosts is '' or "Chat 1; Teams 2" (Bing and M365App count as Chat). No name, URL, id or app name of the
         payload, and no user principal name, is in an entry: the user principal name is only the key.
 
-        CopilotPrompts counts the messages with isPrompt = true. A positive count is kept whatever the user's other
-        interactions carried. It is 0 only when EVERY Microsoft 365 Copilot interaction of the user carried message
-        metadata (a Messages array holding at least one message object with a boolean isPrompt) and none held a
-        prompt, and it is '' otherwise: no metadata at all, or a mix of interactions without metadata and zero
-        prompts. CopilotPromptsVerified is $true exactly when the user has a Copilot interaction and every one of them
-        carried metadata, so a 0 can be told from a blank; a 0 is still a measured zero only after the shared absence
-        predicate says so.
+        CopilotPrompts counts the messages with isPrompt = true on the user's IDENTITY-CONFIRMED Microsoft 365 Copilot
+        interactions (identity Copilot.MicrosoftCopilot.*); a prompt on a host-only record, a Copilot Studio agent
+        conversation or any other record is never counted. A positive count is kept whatever the user's other
+        interactions carried. It is 0 only when EVERY Microsoft 365 Copilot interaction of the user (identity-confirmed or
+        host-only) is identity-confirmed and carried message metadata (a Messages array holding at least one message object
+        with a boolean isPrompt) and none held a prompt, and it is '' otherwise: no metadata at all, a host-only record
+        among them, or a mix of interactions without metadata and zero prompts. CopilotPromptsVerified is $true exactly when
+        the user has a Copilot interaction and every one of them is identity-confirmed and carried metadata, so a 0 can be
+        told from a blank; a 0 is still a measured zero only after the shared absence predicate says so.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -786,6 +917,23 @@ function Invoke-AuditLogGraphAttempt {
     return $attempt
 }
 
+# The one rule for a wait that ends at a not-before time, shared by the request wrapper and the drain so they cannot disagree again (Task 5
+# review item A): the whole seconds from $Now to $NotBefore, rounded UP so the wait never ends early, or -1 when waiting them would leave
+# less than one whole second of $Deadline (a wait for nothing: the wrapper hands the time back without sleeping, and the drain stops
+# waiting for it).
+function Measure-AuditLogWait {
+    [OutputType([int])]
+    param(
+        [Parameter(Mandatory)][datetime]$Now,
+        [Parameter(Mandatory)][datetime]$NotBefore,
+        [Parameter(Mandatory)][datetime]$Deadline
+    )
+
+    $waitSeconds = [math]::Ceiling(($NotBefore - $Now).TotalSeconds)
+    if ([math]::Floor(($Deadline - $Now).TotalSeconds - $waitSeconds) -lt 1) { return -1 }
+    return [int]$waitSeconds
+}
+
 function Invoke-AuditLogRequest {
     <#
     .SYNOPSIS
@@ -801,8 +949,9 @@ function Invoke-AuditLogRequest {
             left no request starts and the outcome is Throttled. Otherwise the request timeout is the remaining seconds,
             at most 300.
           - A NotBeforeUtc still in the future is waited out, once, when that wait leaves at least one whole second of
-            the deadline. When it does not, nothing is waited and the outcome is Throttled, carrying that NotBeforeUtc
-            (the caller's drain honours it later). The clock is read again after a wait.
+            the deadline (Measure-AuditLogWait: whole seconds, rounded up; the drain applies the same rule). When it does
+            not, nothing is waited and the outcome is Throttled, carrying that NotBeforeUtc (the caller's drain honours it
+            later). The clock is read again after a wait.
 
         A failure of 429, of any 5xx, or with no HTTP status at all (a timeout) is retried, up to MaxAttempts attempts.
         The wait is the Retry-After header's whole seconds when it has a usable one, otherwise 2 seconds doubling with
@@ -863,11 +1012,11 @@ function Invoke-AuditLogRequest {
         if ($null -ne $notBefore -and $now -lt $notBefore) {
             # Whole seconds, rounded UP so the wait never ends before the not-before time. A wait that would leave less
             # than one whole second of the deadline is a wait for nothing: no sleep, the not-before time is handed back.
-            $waitSeconds = [math]::Ceiling(($notBefore - $now).TotalSeconds)
-            if ([math]::Floor(($deadlineUtc - $now).TotalSeconds - $waitSeconds) -lt 1) {
+            $waitSeconds = Measure-AuditLogWait -Now $now -NotBefore $notBefore -Deadline $deadlineUtc
+            if ($waitSeconds -lt 0) {
                 return Initialize-AuditLogRequestOutcome -Throttled $true -Status $lastStatus -NotBeforeUtc $notBefore -ErrorText $lastError
             }
-            & $Sleep ([int]$waitSeconds) | Out-Null
+            & $Sleep $waitSeconds | Out-Null
             $now = ([datetime](& $Clock)).ToUniversalTime()
         }
         $remaining = [math]::Floor(($deadlineUtc - $now).TotalSeconds)
@@ -907,12 +1056,14 @@ $script:AuditLogBodyJsonDepth = 5
 
 # The handle Start-AuditLogQueries returns, before any search is queued: not submitted, nothing throttled, no slice. Every
 # return path of the step ends with an object of this shape, so the keys are the same on all of them. IngestionEnabled is
-# $true, $false or $null (unread).
+# $true, $false or $null (unread). MaxInFlight is the limit Start was given (1 to 50, default 40): the drain keeps at most that many
+# searches in flight, and reads 40 from a hand-built handle that has none.
 function Initialize-AuditLogHandle {
     [OutputType([hashtable])]
     param(
         [Parameter(Mandatory)][hashtable]$Window,
-        [AllowNull()]$IngestionEnabled
+        [AllowNull()]$IngestionEnabled,
+        [Parameter(Mandatory)][int]$MaxInFlight
     )
 
     return @{
@@ -923,6 +1074,7 @@ function Initialize-AuditLogHandle {
         WindowStartUtc   = $Window.StartUtc
         WindowEndUtc     = $Window.EndUtc
         IngestionEnabled = $IngestionEnabled
+        MaxInFlight      = $MaxInFlight
         Slices           = @()
         Pending          = @()
         SkipReason       = ''
@@ -943,6 +1095,11 @@ function Write-AuditLogSubmitWarning {
     if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add($Message) }
 }
 
+# The sentence a 403 adds to a warning: Start's first-submission warning and the drain's family warning carry this one text. A request the
+# service refuses with 403 may mean the application permission was never granted (the setup script asks for it); the warning only says it
+# may be missing.
+$script:AuditLogPermissionHint = 'the AuditLogsQuery.Read.All application permission may be missing'
+
 # The warning text for a slice that was not accepted. $Result is what Submit-AuditLogSlice returned and $NothingAccepted says
 # whether no search had been accepted yet (this was the first submission). Only the family, the slice index and the result's
 # Detail go into it: the wrapper's Error text (an exception type name and a status) or one of the fixed sentences.
@@ -956,11 +1113,14 @@ function Format-AuditLogSubmitProblem {
 
     $search = '{0} search for slice {1}' -f $Slice.Family, $Slice.Index
     if ($Result.Kind -eq 'throttled') {
-        return "Audit log - submission stopped at the ${search}: throttled, or the submit time budget ran out ($($Result.Detail)); the searches not yet submitted are left for the drain."
+        # The lead already says the budget may have run out, so a throttle with no detail of its own (the budget simply ran out) adds none.
+        $detail = ''
+        if (-not [string]::IsNullOrEmpty($Result.Detail)) { $detail = " ($($Result.Detail))" }
+        return "Audit log - submission stopped at the ${search}: throttled, or the submit time budget ran out${detail}; the searches not yet submitted are left for the drain."
     }
     if ($NothingAccepted) {
         $permissionHint = ''
-        if ($Result.Status -eq 403) { $permissionHint = '; the AuditLogsQuery.Read.All application permission may be missing' }
+        if ($Result.Status -eq 403) { $permissionHint = '; ' + $script:AuditLogPermissionHint }
         return "Audit log - the $search could not be submitted ($($Result.Detail))$permissionHint, so no search was submitted and Power Apps, Power Automate and Copilot activity is not collected."
     }
     return "Audit log - the $search could not be submitted ($($Result.Detail)); submission stopped and the searches not yet submitted are left for the drain."
@@ -983,7 +1143,8 @@ function Get-AuditLogResponseId {
 # @{ Kind; QueryId; Status; NotBeforeUtc; Detail }. Kind is 'accepted' (the service answered with a search id), 'throttled'
 # (the wrapper met the submit deadline or used up its attempts: nothing was accepted, and NotBeforeUtc is the time it handed
 # back, or $null when the budget simply ran out) or 'failed' (anything else, an answer without a search id included). Detail
-# is the wrapper's Error text (an exception type name and a status) or a fixed sentence; an unexpected exception is reported
+# is the wrapper's Error text (an exception type name and a status; empty when the budget simply ran out, which the warning's lead
+# already says) or a fixed sentence; an unexpected exception is reported
 # by its type name alone, because its message could carry a URI or a payload value. NotBeforeUtc is the drain's: a time before
 # which no request starts, which the wrapper waits out inside the deadline or hands back (Start passes none).
 function Submit-AuditLogSlice {
@@ -1021,7 +1182,6 @@ function Submit-AuditLogSlice {
     if ($outcome.Throttled) {
         $result.Kind = 'throttled'
         $result.NotBeforeUtc = $outcome.NotBeforeUtc
-        if ([string]::IsNullOrEmpty($result.Detail)) { $result.Detail = 'the submit time budget ran out' }
     }
     return $result
 }
@@ -1073,7 +1233,7 @@ function Start-AuditLogQueries {
         here throws; an unexpected exception inside a submission is a failed submission, reported by its type name alone.
 
         Returns the handle @{ Submitted [bool]; SubmitThrottled [bool]; NotBeforeUtc [datetime or $null]; WindowDays [int];
-        WindowStartUtc; WindowEndUtc; IngestionEnabled [bool or $null]; Slices; Pending; SkipReason [string] }. SkipReason is
+        WindowStartUtc; WindowEndUtc; IngestionEnabled [bool or $null]; MaxInFlight [int]; Slices; Pending; SkipReason [string] }. SkipReason is
         '' unless the lane was skipped ('auditing-off', 'scope' or 'error'). Slices lists every queued search in submission
         order as @{ Family; Index; StartUtc; EndUtc; QueryId; Status }: Status is 'submitted', 'pending' (queued for the
         drain) or 'not-submitted', and QueryId is '' until the search is accepted. Pending holds the 'pending' slices, the
@@ -1085,7 +1245,8 @@ function Start-AuditLogQueries {
     .PARAMETER IngestionEnabled
         The preflight's answer: $true, $false or $null (unread). Mandatory, so a caller cannot forget it.
     .PARAMETER MaxInFlight
-        The most searches submitted by this step, 1 to 50 (default 40, below the service's baseline of 50).
+        The most searches submitted by this step, 1 to 50 (default 40, below the service's baseline of 50). It is stored on the handle
+        (MaxInFlight), and the drain keeps at most that many searches in flight.
     .PARAMETER SubmitBudgetSeconds
         The seconds of the submit step, waits included (default 120).
     .PARAMETER SkippedWarnings
@@ -1111,7 +1272,7 @@ function Start-AuditLogQueries {
     $window = Get-AuditLogWindow -ReportPeriod $ReportPeriod -Now $Now
     $ingestion = $null
     if ($IngestionEnabled -is [bool]) { $ingestion = [bool]$IngestionEnabled }
-    $handle = Initialize-AuditLogHandle -Window $window -IngestionEnabled $ingestion
+    $handle = Initialize-AuditLogHandle -Window $window -IngestionEnabled $ingestion -MaxInFlight $MaxInFlight
 
     if ($ingestion -eq $false) {
         $handle.SkipReason = 'auditing-off'
@@ -1169,10 +1330,13 @@ function Start-AuditLogQueries {
 # Draining the searches: Complete-AuditLogQueries and the default result
 # ---------------------------------------------------------------------------------------------------------------------
 
-# The most searches the drain keeps queued or running at once when it submits the pending slices itself: the number
-# Start-AuditLogQueries defaults MaxInFlight to, below the service's baseline of 50 queued or running searches per tenant. The
-# handle does not carry the MaxInFlight Start was given, so a lower setting bounds Start's submissions only.
+# The most searches the drain keeps queued or running at once when the handle does not say: the number Start-AuditLogQueries defaults
+# MaxInFlight to, below the service's baseline of 50 queued or running searches per tenant. A handle that Start built carries the
+# MaxInFlight it was given (Handle.MaxInFlight, an integer from 1 to 50) and the drain keeps to that; this default stands for a hand-built
+# handle without one, or with a value that is not an integer from 1 to 50.
 $script:AuditLogDrainMaxInFlight = 40
+$script:AuditLogInFlightLowest = 1
+$script:AuditLogInFlightHighest = 50
 # The search states that end a search without records. Every other state (notStarted, running, unknownFutureValue, anything
 # else, or no state at all) leaves the search in flight until the drain's deadline.
 $script:AuditLogFailedQueryStatuses = [string[]]@('failed', 'cancelled')
@@ -1241,7 +1405,8 @@ function Get-AuditLogDefaultResult {
 # (a page or a record could not be read, or the deadline ended the paging), failed (the search failed or was cancelled, or
 # could not be polled) or not-submitted (the submission failed, or Start gave it no search). A slice still queued or running when the drain
 # ends is counted as not submitted or not finished. Queue holds the queued items in the order they are submitted. NotBefore is
-# the instant before which the next submission is not made; SubmitClosed says no submission can follow in this drain.
+# the instant before which the next submission is not made; SubmitClosed says no submission can follow in this drain. MaxInFlight is
+# the most searches kept running at once. Forbidden says, per family, that a poll or a page was refused with 403.
 function Initialize-AuditLogDrainState {
     [OutputType([hashtable])]
     param(
@@ -1258,10 +1423,19 @@ function Initialize-AuditLogDrainState {
     $seen = @{}
     $recordCounts = @{}
     $unreadable = @{}
+    $forbidden = @{}
     foreach ($family in @(Get-AuditLogFamilies)) {
         $seen[$family] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         $recordCounts[$family] = 0
         $unreadable[$family] = 0
+        $forbidden[$family] = $false
+    }
+
+    # The in-flight limit: the MaxInFlight Start stored on the handle when it is an integer from 1 to 50, else the default of 40.
+    $maxInFlight = $script:AuditLogDrainMaxInFlight
+    $handleLimit = $Handle['MaxInFlight']
+    if (($handleLimit -is [int] -or $handleLimit -is [long]) -and $handleLimit -ge $script:AuditLogInFlightLowest -and $handleLimit -le $script:AuditLogInFlightHighest) {
+        $maxInFlight = [int]$handleLimit
     }
 
     $items = [System.Collections.Generic.List[hashtable]]::new()
@@ -1308,10 +1482,12 @@ function Initialize-AuditLogDrainState {
         Queue        = $queue
         NotBefore    = $notBefore
         SubmitClosed = $false
+        MaxInFlight  = $maxInFlight
         Store        = New-AuditLogProfileStore
         Seen         = $seen
         RecordCounts = $recordCounts
         Unreadable   = $unreadable
+        Forbidden    = $forbidden
         Fault        = ''
     }
 }
@@ -1410,22 +1586,30 @@ function Test-AuditLogPromptFlag {
     return $false
 }
 
-# What the observer is told about one returned record, and nothing else: the family, the operation, the Copilot AppHost ('' for
-# any other family or when the payload has none) and whether the record carries message metadata.
+# What the observer is told about one returned record, and nothing else, as six values: the family, the operation, the Copilot AppHost
+# ('' for any other family or when the payload has none), whether the record carries message metadata, and for a copilot-family record
+# the NORMALISED identity family (microsoftCopilot, studio, other or absent) and where the identity was found (auditData, eventData or
+# ''); both are '' for the powerapps and flow families. The raw AppIdentity never enters the tuple: a Studio identity carries an
+# application id.
 function Get-AuditLogObservation {
     [OutputType([object[]])]
     param([Parameter(Mandatory)][string]$Family, [Parameter(Mandatory)][hashtable]$Record)
 
     $appHost = ''
     $hasMessages = $false
+    $identityFamily = ''
+    $identitySource = ''
     if ($Family -eq 'copilot') {
         $eventData = Get-AuditLogCopilotEventData -Record $Record
         if ($null -ne $eventData) {
             $appHost = [string]$eventData['AppHost']
             $hasMessages = Test-AuditLogPromptFlag -Messages $eventData['Messages']
         }
+        $identity = Get-AuditLogCopilotIdentity -Record $Record
+        $identityFamily = [string]$identity.Family
+        $identitySource = [string]$identity.Source
     }
-    return , @($Family, [string]$Record['operation'], $appHost, $hasMessages)
+    return , @($Family, [string]$Record['operation'], $appHost, $hasMessages, $identityFamily, $identitySource)
 }
 
 # One record of a page into the profile. Returns $false when the record could not be handled. Nothing of a failure is kept, not
@@ -1456,7 +1640,8 @@ function Add-AuditLogDrainedRecord {
 # The records of a succeeded search, page by page, into the profile; then the slice's outcome. A page that cannot be read (the
 # request failed or was throttled past the deadline, or the answer is no object) ends the paging and the slice is only
 # partly read: the pages before it stay counted, and the drain does not come back to it (the request wrapper has already made its
-# attempts). A record that cannot be read leaves the slice partly read too.
+# attempts). A record that cannot be read leaves the slice partly read too. A page the service refuses with 403 is remembered for its
+# family (State.Forbidden), so the family's warning can say the permission may be missing; nothing else about it changes.
 function Read-AuditLogSliceRecord {
     param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][hashtable]$Item, [Parameter(Mandatory)][bool]$Capped)
 
@@ -1466,6 +1651,7 @@ function Read-AuditLogSliceRecord {
         $outcome = Invoke-AuditLogDrainRequest -State $State -Uri $uri
         $page = $outcome.Response
         if (-not $outcome.Ok -or $page -isnot [System.Collections.IDictionary]) {
+            if (-not $outcome.Ok -and [int]$outcome.Status -eq 403) { $State.Forbidden[$Item.Family] = $true }
             $readToTheEnd = $false
             break
         }
@@ -1486,12 +1672,13 @@ function Read-AuditLogSliceRecord {
 # search ends the slice. A poll the wrapper could not get in (throttled past its attempts or the deadline) is not an error: the
 # slice is not polled again before the time the wrapper handed back (it hands back none only when the deadline has passed, and
 # then the drain is over). A poll that fails for good (a 404, a 403 ...) ends the slice as failed. Any other answer leaves the
-# search in flight.
+# search in flight. A poll refused with 403 is remembered for its family (State.Forbidden) like a refused page.
 function Read-AuditLogSlice {
     param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][hashtable]$Item)
 
     $outcome = Invoke-AuditLogDrainRequest -State $State -Uri (Get-AuditLogQueryUri -QueryId $Item.QueryId)
     if (-not $outcome.Ok) {
+        if ([int]$outcome.Status -eq 403) { $State.Forbidden[$Item.Family] = $true }
         if (-not $outcome.Throttled) {
             Close-AuditLogDrainSlice -Item $Item -Outcome 'failed'
             return
@@ -1510,19 +1697,37 @@ function Read-AuditLogSlice {
     }
 }
 
-# Submits the queued slices, newest first, while fewer than the in-flight limit are running. A slice that was submitted is
-# written back into the handle's own slice object (Status 'submitted' and its search id). A throttled submission keeps the
-# not-before time the wrapper handed back for the next one and stops the submitting until then; a throttle that points past the
-# drain's deadline closes submission for good, and the slices left stay pending. A submission that fails for good marks that
-# slice 'not-submitted' and the next queued slice is still tried. While searches are in flight a not-before time still ahead is
-# left alone (the round goes on reading them); with none in flight the submission carries the not-before time to the wrapper,
-# which waits it out inside the deadline or hands it back.
+# Whether the drain can still wait for the not-before time it holds, by the request wrapper's OWN rule (Measure-AuditLogWait): a time
+# that has not passed can be waited for when waiting for it, in whole seconds rounded UP, leaves at least one whole second of the deadline;
+# a time already past needs no wait. This is the test the loop used to get wrong (Task 5 review item A): it closed submission only when the
+# time lay within the last second of the deadline, while the wrapper refuses a wait that the rounding makes leave under a second, hands the
+# time back and does not sleep. Between the two rules every round called the wrapper again, was refused without a sleep, and went round
+# until the clock happened to realign.
+function Test-AuditLogCanWaitForNotBefore {
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][hashtable]$State)
+
+    if ($null -eq $State.NotBefore) { return $true }
+    $now = Get-AuditLogDrainNow -State $State
+    if ($State.NotBefore -le $now) { return $true }
+    return (Measure-AuditLogWait -Now $now -NotBefore $State.NotBefore -Deadline $State.Deadline) -ge 0
+}
+
+# Submits the queued slices, newest first, while fewer than the in-flight limit are running (Handle.MaxInFlight, 40 when the handle names
+# none). A slice that was submitted is written back into the handle's own slice object (Status 'submitted' and its search id). A throttled
+# submission keeps the not-before time the wrapper handed back for the next one and stops the submitting until then. A throttle whose
+# time cannot be waited out closes submission for good and the slices left stay pending: one with no time at all, or one the wrapper's own
+# rule would refuse (Test-AuditLogCanWaitForNotBefore). The clock moves between the wrapper's decision and that test, so across a
+# whole-second boundary the two can read the rounding differently; the test runs again after every refusal and a round is far shorter
+# than a second, so the loop ends within a round or two. A submission that fails for good marks that slice 'not-submitted' and the next
+# queued slice is still tried. While searches are in flight a not-before time still ahead is left alone (the round goes on reading them);
+# with none in flight the submission carries the not-before time to the wrapper, which waits it out inside the deadline or hands it back.
 function Submit-AuditLogPendingSlice {
     param([Parameter(Mandatory)][hashtable]$State)
 
     while ($State.Queue.Count -gt 0 -and -not $State.SubmitClosed) {
         $running = @($State.Items | Where-Object { $_.Phase -eq 'running' }).Count
-        if ($running -ge $script:AuditLogDrainMaxInFlight) { return }
+        if ($running -ge $State.MaxInFlight) { return }
         if ($null -ne $State.NotBefore -and $running -gt 0 -and (Get-AuditLogDrainNow -State $State) -lt $State.NotBefore) { return }
 
         $item = $State.Queue[0]
@@ -1536,7 +1741,7 @@ function Submit-AuditLogPendingSlice {
         }
         elseif ($result.Kind -eq 'throttled') {
             if ($null -ne $result.NotBeforeUtc) { $State.NotBefore = ([datetime]$result.NotBeforeUtc).ToUniversalTime() }
-            if ($null -eq $result.NotBeforeUtc -or $State.NotBefore -gt $State.Deadline.AddSeconds(-1)) { $State.SubmitClosed = $true }
+            if ($null -eq $result.NotBeforeUtc -or -not (Test-AuditLogCanWaitForNotBefore -State $State)) { $State.SubmitClosed = $true }
             return
         }
         else {
@@ -1702,7 +1907,10 @@ function Write-AuditLogDrainWarning {
         if ($State.Unreadable[$family] -gt 0) { $causes.Add("$($State.Unreadable[$family]) record(s) could not be read") }
         $detail = ''
         if ($causes.Count -gt 0) { $detail = ' (' + ($causes -join ', ') + ')' }
-        $message = 'Audit log - the {0} searches were not read completely: {1} of {2} slice(s) fully read{3}; counts already read are kept as lower bounds and a missing count is not read as zero.' -f $family, $tally.Drained, $tally.SliceCount, $detail
+        # A poll or a page the service refused with 403 adds the same fixed sentence Start's 403 warning carries (once per family).
+        $permissionHint = ''
+        if ($State.Forbidden[$family]) { $permissionHint = '; ' + $script:AuditLogPermissionHint }
+        $message = 'Audit log - the {0} searches were not read completely: {1} of {2} slice(s) fully read{3}{4}; counts already read are kept as lower bounds and a missing count is not read as zero.' -f $family, $tally.Drained, $tally.SliceCount, $detail, $permissionHint
         Write-AuditLogSubmitWarning -Message $message -SkippedWarnings $SkippedWarnings
     }
     if ($Result.SkipReason -eq 'no-records-unverified') {
@@ -1744,18 +1952,26 @@ function Complete-AuditLogQueries {
         PollSeconds. It ends when nothing is left to submit or read, or when another round could not start before the
         deadline's last whole second. The rules it follows:
           - Pending slices are found by Status 'pending' (a QueryId is blank for a not-submitted slice too), submitted newest
-            first in the order the handle lists them, and never more than 40 searches are in flight. Each is written back into
+            first in the order the handle lists them, and never more searches are in flight than the handle's MaxInFlight (the
+            value Start was given; 40 when the handle carries none or one that is not an integer from 1 to 50). Each is written back into
             the handle's own slice object (Status 'submitted', its QueryId); a slice whose submission fails for good becomes
             'not-submitted' and the next one is still tried; Pending is rebuilt from the slices still pending.
           - The handle's NotBeforeUtc is honoured through the request wrapper. While searches are in flight a submission that
             must wait is left alone and the round goes on reading them; with none in flight the submission carries the time to the
             wrapper, which waits for it inside the deadline or hands it back. A throttled submission keeps the time the wrapper
-            handed back for the next one and nothing is submitted before it; when it points past the deadline the slices left
-            stay pending for good.
+            handed back for the next one and nothing is submitted before it. A throttle whose time the wrapper's own rule would
+            refuse (Measure-AuditLogWait: whole seconds rounded up, at least one whole second of the deadline left), or that
+            carries no time, stops the submitting for good and the slices left stay pending. The drain never goes round again
+            for a wait that will be refused.
           - A poll the wrapper could not get in (throttled) is not repeated before the time it handed back; one that fails for
             good ends the slice as failed. The states failed and cancelled end a search without records; every other state, or
             none, leaves it in flight until the deadline. The state and the record-limit flag are read from the answer, or from
             its value member when the answer has no state of its own.
+          - A poll or a page the service refuses with 403 also makes the family's warning say that the AuditLogsQuery.Read.All
+            application permission may be missing, once per family, with the same sentence Start's 403 warning carries (owner
+            decision 2026-10-18: Learn's "Get auditLogQuery" page names ThreatIntelligence.Read.All for the poll,
+            AuditLogsQuery.Read.All stays the only added permission, and the first live run settles the route). The slice
+            still ends as it did and nothing becomes zero.
           - A page that cannot be read (failed, throttled, or no object) ends that slice's paging: the pages before it stay
             counted, the slice is only partly read and the drain does not come back to it. A record that cannot be read (not a
             hashtable, or any exception while it is aggregated or observed) is counted as unread, costs no other record and
@@ -1777,8 +1993,10 @@ function Complete-AuditLogQueries {
 
         Observe, when given, is called for every unique record the service returned (right after Add-AuditLogRecord, when the
         family's set of ids grew across that call, so a record the tables skip or do not classify is seen and a repeat or a
-        record without an id never is) with exactly four arguments: the family, the operation, the Copilot AppHost ('' outside
-        the copilot family) and whether the record carries message metadata. A test seam and the probe's window.
+        record without an id never is) with exactly six arguments: the family, the operation, the Copilot AppHost ('' outside
+        the copilot family), whether the record carries message metadata, and the identity family and where it was found (the
+        normalised family microsoftCopilot, studio, other or absent and auditData, eventData or '' for a copilot-family record;
+        '' and '' for the others). The raw AppIdentity is never passed. A test seam and the probe's window.
 
         One WARN log line and one SkippedWarnings line (the same text) per family that was not read completely, naming the
         counts and the causes only; one console line and one INFO line, "Audit log: R record(s), S of T slice(s) drained, F
@@ -1802,7 +2020,8 @@ function Complete-AuditLogQueries {
     .PARAMETER PollSeconds
         The seconds between two polling rounds, 1 to 300 (default 10).
     .PARAMETER Observe
-        A scriptblock called as (family, operation, appHost, hasMessages) for every unique record the service returned.
+        A scriptblock called as (family, operation, appHost, hasMessages, identityFamily, identitySource) for every unique
+        record the service returned.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -1846,7 +2065,10 @@ function Complete-AuditLogQueries {
     return $result
 }
 
-Export-ModuleMember -Function Get-AuditLogWindow, Get-AuditLogSlices, Get-AuditLogQueryBody, Get-AuditLogFamilies,
+# The function list is positional on purpose. PSScriptAnalyzer 1.25.0 resolves a named Export-ModuleMember parameter with
+# CommandInfo.ResolveParameter from two rules that run in parallel, and one of them can then throw a NullReferenceException.
+# The positional form exports the same functions (Function is the first positional parameter) and the analyzer still reads the names.
+Export-ModuleMember Get-AuditLogWindow, Get-AuditLogSlices, Get-AuditLogQueryBody, Get-AuditLogFamilies,
     Get-AuditLogRecordClass, Test-AuditLogUserActor, New-AuditLogProfileStore, Add-AuditLogRecord, Complete-AuditLogProfile,
-    Get-AuditLogCopilotHosts, Get-AuditLogStudioHosts, Get-AuditLogLaunchOperations, Get-AuditLogFlowAuthoringOperations,
+    Get-AuditLogCopilotHosts, Get-AuditLogLaunchOperations, Get-AuditLogFlowAuthoringOperations,
     Start-AuditLogQueries, Complete-AuditLogQueries, Get-AuditLogDefaultResult
