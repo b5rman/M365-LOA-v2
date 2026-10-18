@@ -810,8 +810,9 @@ function Invoke-AuditLogRequest {
 
         A failure, a throttle, a passed deadline and an unusable SDK request context are all outcomes, never exceptions.
         Returns @{ Ok [bool]; Status [int]; Response; Throttled [bool]; NotBeforeUtc [datetime or $null];
-        Error [string] }. On success Ok is $true, Status is 200 (Invoke-MgGraphRequest does not expose the success
-        status) and Response is what the call returned. Otherwise Response is $null, Status is the last attempt's HTTP
+        Error [string] }. On success Ok is $true, Status is 200 by convention (Invoke-GraphWithRetry does not pass the
+        HTTP status through, although Invoke-MgGraphRequest has -StatusCodeVariable and the queries POST answers 201) and
+        Response is what the call returned. Otherwise Response is $null, Status is the last attempt's HTTP
         status (0 when it had none or no attempt was made) and Error holds that attempt's exception type name and status
         ("HttpResponseException, status 403") and nothing else: never the URI, the body, the exception message or the
         response text.
@@ -890,6 +891,273 @@ function Invoke-AuditLogRequest {
     }
 }
 
+# ---------------------------------------------------------------------------------------------------------------------
+# Submitting the searches: Start-AuditLogQueries
+# ---------------------------------------------------------------------------------------------------------------------
+
+# The Graph endpoint that creates an audit-log search (POST) and answers 201 Created with the search, its id included.
+$script:AuditLogQueriesUri = 'https://graph.microsoft.com/v1.0/security/auditLog/queries'
+# The ConvertTo-Json depth of a request body: one level of properties, the filters being lists of text.
+$script:AuditLogBodyJsonDepth = 5
+
+# The handle Start-AuditLogQueries returns, before any search is queued: not submitted, nothing throttled, no slice. Every
+# return path of the step ends with an object of this shape, so the keys are the same on all of them. IngestionEnabled is
+# $true, $false or $null (unread).
+function Initialize-AuditLogHandle {
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)][hashtable]$Window,
+        [AllowNull()]$IngestionEnabled
+    )
+
+    return @{
+        Submitted        = $false
+        SubmitThrottled  = $false
+        NotBeforeUtc     = $null
+        WindowDays       = [int]$Window.WindowDays
+        WindowStartUtc   = $Window.StartUtc
+        WindowEndUtc     = $Window.EndUtc
+        IngestionEnabled = $IngestionEnabled
+        Slices           = @()
+        Pending          = @()
+        SkipReason       = ''
+    }
+}
+
+# One WARN log line and one SkippedWarnings line, the same text, for a submission that was skipped, throttled or failed.
+# The caller builds the message from the family, the slice index and the request wrapper's Error text only: nothing else
+# may reach it (no URI, request body, search id, date range or tenant value).
+function Write-AuditLogSubmitWarning {
+    param(
+        [Parameter(Mandatory)][string]$Message,
+        [System.Collections.Generic.List[string]]$SkippedWarnings
+    )
+
+    Write-Log -Message $Message -Level WARN
+    if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add($Message) }
+}
+
+# The warning text for a slice that was not accepted. $Result is what Submit-AuditLogSlice returned and $NothingAccepted says
+# whether no search had been accepted yet (this was the first submission). Only the family, the slice index and the result's
+# Detail go into it: the wrapper's Error text (an exception type name and a status) or one of the fixed sentences.
+function Format-AuditLogSubmitProblem {
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][hashtable]$Slice,
+        [Parameter(Mandatory)][hashtable]$Result,
+        [Parameter(Mandatory)][bool]$NothingAccepted
+    )
+
+    $search = '{0} search for slice {1}' -f $Slice.Family, $Slice.Index
+    if ($Result.Kind -eq 'throttled') {
+        return "Audit log - submission was throttled at the $search ($($Result.Detail)); the searches not yet submitted are left for the drain."
+    }
+    if ($NothingAccepted) {
+        $permissionHint = ''
+        if ($Result.Status -eq 403) { $permissionHint = '; the AuditLogsQuery.Read.All application permission may be missing' }
+        return "Audit log - the $search could not be submitted ($($Result.Detail))$permissionHint, so no search was submitted and Power Apps, Power Automate and Copilot activity is not collected."
+    }
+    return "Audit log - the $search could not be submitted ($($Result.Detail)); submission stopped and the searches not yet submitted are left for the drain."
+}
+
+# The id the queries POST answered with, or '' when the answer carries none. An acceptance needs a non-blank text id: an
+# answer without one is not an acceptance, however successful the call looked.
+function Get-AuditLogResponseId {
+    [OutputType([string])]
+    param($Response)
+
+    $id = $null
+    if ($Response -is [System.Collections.IDictionary]) { $id = $Response['id'] }
+    elseif ($null -ne $Response -and $null -ne $Response.PSObject.Properties['id']) { $id = $Response.PSObject.Properties['id'].Value }
+    if ($id -is [string] -and -not [string]::IsNullOrWhiteSpace($id)) { return $id }
+    return ''
+}
+
+# One search submission: the request body, the POST through the wrapper and the reading of the answer. Returns
+# @{ Kind; QueryId; Status; NotBeforeUtc; Detail }. Kind is 'accepted' (the service answered with a search id), 'throttled'
+# (the wrapper met the submit deadline or used up its attempts: nothing was accepted, and NotBeforeUtc is the time it handed
+# back, or $null when the budget simply ran out) or 'failed' (anything else, an answer without a search id included). Detail
+# is the wrapper's Error text (an exception type name and a status) or a fixed sentence; an unexpected exception is reported
+# by its type name alone, because its message could carry a URI or a payload value.
+function Submit-AuditLogSlice {
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)][hashtable]$Slice,
+        [Parameter(Mandatory)][datetime]$Deadline,
+        [Parameter(Mandatory)][scriptblock]$Clock,
+        [Parameter(Mandatory)][scriptblock]$Sleep
+    )
+
+    $result = @{ Kind = 'failed'; QueryId = ''; Status = 0; NotBeforeUtc = $null; Detail = '' }
+    try {
+        $body = ConvertTo-Json -InputObject (Get-AuditLogQueryBody -Family $Slice.Family -Slice $Slice) -Depth $script:AuditLogBodyJsonDepth -Compress
+        $outcome = Invoke-AuditLogRequest -Method POST -Uri $script:AuditLogQueriesUri -Body $body -Deadline $Deadline -Clock $Clock -Sleep $Sleep
+    }
+    catch {
+        $result.Detail = "$($_.Exception.GetType().Name), unexpected error"
+        return $result
+    }
+
+    $result.Status = [int]$outcome.Status
+    $result.Detail = [string]$outcome.Error
+    if ($outcome.Ok) {
+        $queryId = Get-AuditLogResponseId -Response $outcome.Response
+        if ($queryId -eq '') {
+            $result.Detail = 'the response carried no search id'
+            return $result
+        }
+        $result.Kind = 'accepted'
+        $result.QueryId = $queryId
+        return $result
+    }
+    if ($outcome.Throttled) {
+        $result.Kind = 'throttled'
+        $result.NotBeforeUtc = $outcome.NotBeforeUtc
+        if ([string]::IsNullOrEmpty($result.Detail)) { $result.Detail = 'the submit time budget ran out' }
+    }
+    return $result
+}
+
+# The one console line of a submitting run, and the same text as an INFO line in the run log.
+function Write-AuditLogSubmitSummary {
+    param([Parameter(Mandatory)][hashtable]$Handle)
+
+    $submitted = @($Handle.Slices | Where-Object { $_.Status -eq 'submitted' }).Count
+    $line = 'Audit log: {0} search(es) submitted, {1} pending ({2}-day window)' -f $submitted, @($Handle.Pending).Count, $Handle.WindowDays
+    Write-Host "    $line" -ForegroundColor DarkGreen
+    Write-Log -Message $line -Level INFO
+}
+
+function Start-AuditLogQueries {
+    <#
+    .SYNOPSIS
+        Submits the audit-log searches of a run: one per family and weekly slice, newest slice first, at most MaxInFlight.
+    .DESCRIPTION
+        Runs right after the connection and the ingestion preflight, before the usage reports. The window follows
+        ReportPeriod (Get-AuditLogWindow) and is cut into weekly slices (Get-AuditLogSlices; Index 0 is the newest). Each
+        search is one POST to security/auditLog/queries through Invoke-AuditLogRequest, its body the Get-AuditLogQueryBody
+        hashtable as compressed JSON. The searches are queued by slice index and then family (slice 0 of powerapps, flow and
+        copilot, then slice 1 ...), so every family gets its most recent weeks first. At most MaxInFlight searches are
+        submitted here, below the service's baseline of 50 queued or running; the rest stay queued in the handle for the
+        drain, which submits them as earlier ones finish. The step's deadline is Now plus SubmitBudgetSeconds: the wrapper
+        never starts a request, or waits, past it.
+
+        IngestionEnabled is the preflight's answer. $false (auditing is off) stops the lane before any call: Submitted is
+        $false and SkipReason 'auditing-off'. Any other value submits: $true, and $null (unread, for example under -SkipEXO);
+        a value that is not a boolean is read as unread.
+
+        Each submission ends in one of three ways:
+          accepted   the answer carries a non-blank text id. The slice becomes 'submitted' and keeps that id as QueryId. An
+                     answer without such an id is not an acceptance: it counts as a failure.
+          throttled  the wrapper could not get the request in before the deadline (a 429 or 5xx it could not wait out, a
+                     used-up attempt limit or a used-up budget). The step stops and SubmitThrottled is $true. NotBeforeUtc
+                     is the time the wrapper handed back (the server-directed wait), $null when the budget simply ran out.
+                     The throttled slice and every later one stay 'pending'. A throttle before anything was accepted is NOT
+                     a skip: the handle is Submitted, because the drain submits pending slices after NotBeforeUtc.
+          failed     every other outcome. On the FIRST submission (nothing accepted yet) the lane is skipped: Submitted is
+                     $false, SkipReason is 'scope' for a 403 and 'error' for anything else, and the handle lists no slice.
+                     After the first acceptance the failed slice is 'not-submitted' (terminal), the step stops, the slices
+                     after it stay 'pending' and the handle stays Submitted.
+        Each skip, throttle and failure writes ONE WARN log line and ONE SkippedWarnings line, the same text, naming the
+        family and the slice index and the wrapper's Error text (an exception type name and a status) and nothing else:
+        never a URI, request body, search id, date range or tenant value. A run that goes on to the drain writes one console
+        line, "Audit log: N search(es) submitted, P pending (W-day window)", and the same text as an INFO log line. Nothing
+        here throws; an unexpected exception inside a submission is a failed submission, reported by its type name alone.
+
+        Returns the handle @{ Submitted [bool]; SubmitThrottled [bool]; NotBeforeUtc [datetime or $null]; WindowDays [int];
+        WindowStartUtc; WindowEndUtc; IngestionEnabled [bool or $null]; Slices; Pending; SkipReason [string] }. SkipReason is
+        '' unless the lane was skipped ('auditing-off', 'scope' or 'error'). Slices lists every queued search in submission
+        order as @{ Family; Index; StartUtc; EndUtc; QueryId; Status }: Status is 'submitted', 'pending' (queued for the
+        drain) or 'not-submitted', and QueryId is '' until the search is accepted. Pending holds the 'pending' slices, the
+        very objects Slices holds, in the same order. A skipped lane lists no slice.
+    .PARAMETER ReportPeriod
+        The run's -ReportPeriod token (D7 / D30 / D90 / D180); the window is capped at 180 days.
+    .PARAMETER Now
+        The instant the window ends and the submit budget starts. Pass the current time; a test passes a fixed one.
+    .PARAMETER IngestionEnabled
+        The preflight's answer: $true, $false or $null (unread). Mandatory, so a caller cannot forget it.
+    .PARAMETER MaxInFlight
+        The most searches submitted by this step, 1 to 50 (default 40, below the service's baseline of 50).
+    .PARAMETER SubmitBudgetSeconds
+        The seconds of the submit step, waits included (default 120).
+    .PARAMETER SkippedWarnings
+        The run's list of skipped-data warnings; none is written when it is not given.
+    .PARAMETER Clock
+        Returns the current UTC time. A test seam; the default reads the system clock.
+    .PARAMETER Sleep
+        Waits the given number of whole seconds. A test seam; the default is Start-Sleep.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [string]$ReportPeriod = 'D90',
+        [datetime]$Now = [datetime]::UtcNow,
+        [Parameter(Mandatory)][AllowNull()][AllowEmptyString()][object]$IngestionEnabled,
+        [ValidateRange(1, 50)][int]$MaxInFlight = 40,
+        [ValidateRange(0, 3600)][int]$SubmitBudgetSeconds = 120,
+        [System.Collections.Generic.List[string]]$SkippedWarnings,
+        [scriptblock]$Clock = { [datetime]::UtcNow },
+        [scriptblock]$Sleep = { param($s) Start-Sleep -Seconds $s }
+    )
+
+    $window = Get-AuditLogWindow -ReportPeriod $ReportPeriod -Now $Now
+    $ingestion = $null
+    if ($IngestionEnabled -is [bool]) { $ingestion = [bool]$IngestionEnabled }
+    $handle = Initialize-AuditLogHandle -Window $window -IngestionEnabled $ingestion
+
+    if ($ingestion -eq $false) {
+        $handle.SkipReason = 'auditing-off'
+        Write-AuditLogSubmitWarning -Message 'Audit log - unified audit log ingestion is switched off, so no search was submitted and Power Apps, Power Automate and Copilot activity is not collected.' -SkippedWarnings $SkippedWarnings
+        return $handle
+    }
+
+    # Slice by slice, Index 0 (the newest) first, and every family for a slice before the next slice: the submission order.
+    $families = @(Get-AuditLogFamilies)
+    $queue = [System.Collections.Generic.List[hashtable]]::new()
+    foreach ($slice in @(Get-AuditLogSlices -Window $window)) {
+        foreach ($family in $families) {
+            $queue.Add(@{ Family = $family; Index = [int]$slice.Index; StartUtc = $slice.StartUtc; EndUtc = $slice.EndUtc; QueryId = ''; Status = 'pending' })
+        }
+    }
+
+    $deadline = $Now.ToUniversalTime().AddSeconds($SubmitBudgetSeconds)
+    $accepted = 0
+    foreach ($search in $queue) {
+        if ($accepted -ge $MaxInFlight) { break }
+        $result = Submit-AuditLogSlice -Slice $search -Deadline $deadline -Clock $Clock -Sleep $Sleep
+        if ($result.Kind -eq 'accepted') {
+            $search.QueryId = $result.QueryId
+            $search.Status = 'submitted'
+            $accepted++
+            continue
+        }
+
+        # Anything but an acceptance ends the step. Nothing accepted yet: a throttle is kept for the drain, any other
+        # failure skips the lane. Something accepted already: the failed slice is final, the others wait for the drain.
+        $nothingAccepted = ($accepted -eq 0)
+        Write-AuditLogSubmitWarning -Message (Format-AuditLogSubmitProblem -Slice $search -Result $result -NothingAccepted $nothingAccepted) -SkippedWarnings $SkippedWarnings
+        if ($result.Kind -eq 'throttled') {
+            $handle.SubmitThrottled = $true
+            $handle.NotBeforeUtc = $result.NotBeforeUtc
+        }
+        elseif ($nothingAccepted) {
+            $handle.SkipReason = if ($result.Status -eq 403) { 'scope' } else { 'error' }
+            return $handle
+        }
+        else {
+            $search.Status = 'not-submitted'
+        }
+        break
+    }
+
+    $handle.Submitted = $true
+    $handle.Slices = @($queue)
+    $handle.Pending = @($queue | Where-Object { $_.Status -eq 'pending' })
+    Write-AuditLogSubmitSummary -Handle $handle
+    return $handle
+}
+
 Export-ModuleMember -Function Get-AuditLogWindow, Get-AuditLogSlices, Get-AuditLogQueryBody, Get-AuditLogFamilies,
     Get-AuditLogRecordClass, Test-AuditLogUserActor, New-AuditLogProfileStore, Add-AuditLogRecord, Complete-AuditLogProfile,
-    Get-AuditLogCopilotHosts, Get-AuditLogStudioHosts, Get-AuditLogLaunchOperations, Get-AuditLogFlowAuthoringOperations
+    Get-AuditLogCopilotHosts, Get-AuditLogStudioHosts, Get-AuditLogLaunchOperations, Get-AuditLogFlowAuthoringOperations,
+    Start-AuditLogQueries

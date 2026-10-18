@@ -10,6 +10,10 @@ using module ..\modules\Classes.psm1
 # silently replaces the first (measured 2026-10-18 with a two-block spike: the first BeforeAll's variables were not
 # visible and the first AfterAll never ran). Whatever several Describes share therefore belongs INSIDE the file's single
 # BeforeAll / AfterAll, or in a Describe's own block.
+#
+# $PSDefaultParameterValues: a scriptblock VALUE is not the default. The engine RUNS it at every bind and its output becomes
+# the default (measured 2026-10-18 on pwsh 7.6.4). To default a scriptblock parameter such as -Clock or -Sleep, assign a block
+# that RETURNS the scriptblock: $PSDefaultParameterValues['Cmd:Clock'] = { $global:LoaAuditTestTick }.
 
 BeforeAll {
     . "$PSScriptRoot\AuditLogTestFixtures.ps1"
@@ -45,9 +49,11 @@ BeforeAll {
         }
     }
     # Installs a module-scope Invoke-GraphWithRetry mock that plays a script: one step per call, the last step repeating.
-    # A step is @{ Status = <int>; RetryAfter = <int> } (throws that HTTP error, with a Retry-After header when above zero)
-    # or @{ Response = <object> } (returns it). Every call records what it saw: the SDK request context at that moment and
-    # the parameters it was given, in $global:LoaAuditTestCounter.seen. The mock reads only globals (harness H1, H2).
+    # A step is @{ Status = <int>; RetryAfter = <int> } (throws that HTTP error, with a Retry-After header when above zero),
+    # @{ Response = <object> } (returns it) or @{ IdPrefix = <text> } (answers like the queries POST, with a search id that
+    # names the call: @{ id = '<text><call number>'; status = 'notStarted' }). Every call records what it saw: the SDK request
+    # context at that moment and the parameters it was given, in $global:LoaAuditTestCounter.seen. The mock reads only
+    # globals (harness H1, H2).
     function script:Install-ScriptedGraphMock([object[]]$Steps) {
         $global:LoaAuditTestCounter.steps = $Steps
         $global:LoaAuditTestCounter.seen = [System.Collections.Generic.List[object]]::new()
@@ -62,6 +68,7 @@ BeforeAll {
                 })
                 $step = $state.steps[[math]::Min($state.v, $state.steps.Count) - 1]
                 if ($step.ContainsKey('Status')) { throw (New-LoaAuditTestGraphError $step.Status $step.RetryAfter) }
+                if ($step.ContainsKey('IdPrefix')) { return @{ id = "$($step.IdPrefix)$($state.v)"; status = 'notStarted' } }
                 $step.Response
             }
         }
@@ -71,6 +78,21 @@ BeforeAll {
     # Hashtable. Called from test code only, so a script-scope function is enough (no module-scope mock reads it).
     function script:New-AuditRecord([string]$Id, [string]$Op, [string]$Upn, [datetime]$At, [hashtable]$Data = @{}, [string]$UserType = 'regular') {
         @{ id = $Id; createdDateTime = $At.ToUniversalTime(); operation = $Op; userPrincipalName = $Upn; userType = $UserType; service = 'Test'; auditData = $Data }
+    }
+    # The text of every Write-Log line of one level that the Start-AuditLogQueries Describe's module-scope Write-Log mock
+    # captured in $global:LoaAuditTestCounter.logs (the Describe's BeforeEach creates the list).
+    function script:Get-LoggedMessages([string]$Level) {
+        @($global:LoaAuditTestCounter.logs | Where-Object { $_.Level -eq $Level } | ForEach-Object { $_.Message })
+    }
+    # What each submission recorded by Install-ScriptedGraphMock asked for, in the order the POSTs were made, as
+    # "<family> <slice end>". Read off the raw JSON text with regular expressions: ConvertFrom-Json would turn the ISO bounds
+    # into [datetime] objects, and the property order of the body is not part of the contract.
+    function script:Get-SubmittedSearches {
+        @($global:LoaAuditTestCounter.seen | ForEach-Object {
+            $family = [regex]::Match($_.Body, '"displayName":"LOA (\w+) ').Groups[1].Value
+            $sliceEnd = [regex]::Match($_.Body, '"filterEndDateTime":"([^"]+)"').Groups[1].Value
+            "$family $sliceEnd"
+        })
     }
 }
 
@@ -700,6 +722,28 @@ Describe 'Invoke-AuditLogRequest' {
             $global:LoaAuditTestCounter.v | Should -Be 2; $global:LoaAuditTestSleeps | Should -Be @(5)
             $r.NotBeforeUtc | Should -Be $script:now.AddSeconds(10) -Because 'the second 429 came 5 s into the run and asked for 5 s more'
         }
+        It 'measures a retry wait from the clock after the failed attempt, not from the clock before it' {
+            # The call itself takes 20 s of the fake clock and then fails with a 429 whose Retry-After asks for 30 s.
+            InModuleScope AuditLogCollection {
+                Mock Invoke-GraphWithRetry {
+                    $global:LoaAuditTestCounter.v++
+                    if ($global:LoaAuditTestCounter.v -eq 1) {
+                        $global:LoaAuditTestClock.T = $global:LoaAuditTestClock.T.AddSeconds(20)
+                        throw (New-LoaAuditTestGraphError 429 30)
+                    }
+                    @{ ok = 1 }
+                }
+            }
+            $r = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddMinutes(10) }
+            $r.Ok | Should -BeTrue
+            $global:LoaAuditTestSleeps | Should -Be @(30) -Because 'the 429 arrived 20 s into the call and asked for 30 s from then; counted from the clock before the call, only 10 s would be waited'
+            $global:LoaAuditTestClock.T | Should -Be $script:now.AddSeconds(50) -Because '20 s of call plus the 30 s wait'
+            # The same time base is what the wrapper reports when it cannot wait: the next attempt is allowed 30 s after the failure.
+            $global:LoaAuditTestCounter.v = 0; $global:LoaAuditTestClock.T = $script:now; $global:LoaAuditTestSleeps.Clear()
+            $limited = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddMinutes(10); MaxAttempts = 1 }
+            $limited.Throttled | Should -BeTrue
+            $limited.NotBeforeUtc | Should -Be $script:now.AddSeconds(50) -Because 'the failure happened at +20 s and the 429 asked for 30 s more'
+        }
     }
 
     Context 'the deadline and the not-before time' {
@@ -940,9 +984,373 @@ Describe 'Invoke-AuditLogRequest source pins' {
         $defaults['Clock'] | Should -Match '^\{\s*\[datetime\]::UtcNow\s*\}$'
         $defaults['Sleep'] | Should -Match '^\{\s*param\(\$s\)\s*Start-Sleep\s+-Seconds\s+\$s\s*\}$'
     }
+    It 'defaults Start-AuditLogQueries'' -Clock and -Sleep the same way' {
+        $starter = $script:moduleAst.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Start-AuditLogQueries' }, $true)
+        ($null -ne $starter) | Should -BeTrue
+        $defaults = @{}
+        foreach ($parameter in $starter.Body.ParamBlock.Parameters) { if ($null -ne $parameter.DefaultValue) { $defaults[$parameter.Name.VariablePath.UserPath] = $parameter.DefaultValue.Extent.Text } }
+        $defaults['Clock'] | Should -Match '^\{\s*\[datetime\]::UtcNow\s*\}$'
+        $defaults['Sleep'] | Should -Match '^\{\s*param\(\$s\)\s*Start-Sleep\s+-Seconds\s+\$s\s*\}$'
+    }
     It 'keeps Invoke-AuditLogRequest private' {
         (Get-Module AuditLogCollection).ExportedCommands.ContainsKey('Invoke-AuditLogRequest') | Should -BeFalse
         InModuleScope AuditLogCollection { [bool](Get-Command Invoke-AuditLogRequest -ErrorAction SilentlyContinue) } | Should -BeTrue -Because 'the pin must see the function it keeps private'
+    }
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Task 4: Start-AuditLogQueries -- the bounded, newest-first submission of the weekly searches
+# ---------------------------------------------------------------------------------------------------------------------
+# The Graph helper is mocked in module scope and the real request wrapper sits above it, so these tests see the wrapper's
+# outcomes exactly as the submission step does. Every mock reads GLOBAL fixtures only (harness H1, H2). The fake clock and the
+# advancing sleep reach Start-AuditLogQueries through $PSDefaultParameterValues, so no call can fall back to the real clock.
+# Write-Log and Write-Host are captured in module scope so that every line the step writes can be read back.
+
+Describe 'Start-AuditLogQueries' {
+    # One row per way a submission ends in a warning, shared by the tests that walk them all: the Graph script the mock plays,
+    # the ingestion state handed in, the text the warning must name, and what the handle must say. D30 (15 searches) gives the
+    # failures after the first acceptance room to stop the step. 'ZZ' in the search ids is the leak canary.
+    $warningPaths = @(
+        @{ Path = 'ingestion off'; Ingestion = $false; Steps = @(@{ IdPrefix = 'queryZZ-' }); Names = @('switched off'); Submitted = $false; SkipReason = 'auditing-off'; Throttled = $false }
+        @{ Path = 'a 403 on the first submission'; Ingestion = $true; Steps = @(@{ Status = 403; RetryAfter = 0 }); Names = @('powerapps', 'slice 0', 'status 403', 'AuditLogsQuery\.Read\.All'); Submitted = $false; SkipReason = 'scope'; Throttled = $false }
+        @{ Path = 'a 400 on the first submission'; Ingestion = $true; Steps = @(@{ Status = 400; RetryAfter = 0 }); Names = @('powerapps', 'slice 0', 'status 400'); Submitted = $false; SkipReason = 'error'; Throttled = $false }
+        @{ Path = 'a 401 on the first submission'; Ingestion = $true; Steps = @(@{ Status = 401; RetryAfter = 0 }); Names = @('powerapps', 'slice 0', 'status 401'); Submitted = $false; SkipReason = 'error'; Throttled = $false }
+        @{ Path = 'an answer without a search id on the first submission'; Ingestion = $true; Steps = @(@{ Response = @{ status = 'notStarted' } }); Names = @('powerapps', 'slice 0', 'no search id'); Submitted = $false; SkipReason = 'error'; Throttled = $false }
+        @{ Path = 'a 429 on the first submission'; Ingestion = $true; Steps = @(@{ Status = 429; RetryAfter = 900 }); Names = @('throttled', 'powerapps', 'slice 0', 'status 429'); Submitted = $true; SkipReason = ''; Throttled = $true }
+        @{ Path = 'a 503 on the first submission, retried to the wrapper''s limit'; Ingestion = $true; Steps = @(@{ Status = 503; RetryAfter = 0 }); Names = @('throttled', 'powerapps', 'slice 0', 'status 503'); Submitted = $true; SkipReason = ''; Throttled = $true }
+        @{ Path = 'a 400 after the first acceptance'; Ingestion = $true; Steps = @(@{ IdPrefix = 'queryZZ-' }, @{ Status = 400; RetryAfter = 0 }); Names = @('flow', 'slice 0', 'status 400'); Submitted = $true; SkipReason = ''; Throttled = $false }
+        @{ Path = 'an answer without a search id after the first acceptance'; Ingestion = $true; Steps = @(@{ IdPrefix = 'queryZZ-' }, @{ Response = @{ status = 'notStarted' } }); Names = @('flow', 'slice 0', 'no search id'); Submitted = $true; SkipReason = ''; Throttled = $false }
+        @{ Path = 'a 429 after the first acceptance'; Ingestion = $true; Steps = @(@{ IdPrefix = 'queryZZ-' }, @{ Status = 429; RetryAfter = 900 }); Names = @('throttled', 'flow', 'slice 0', 'status 429'); Submitted = $true; SkipReason = ''; Throttled = $true }
+    )
+
+    BeforeEach {
+        Reset-LoaAuditTestFixtures -Now $script:now; $script:warn = [System.Collections.Generic.List[string]]::new()
+        $global:LoaAuditTestCounter.logs = [System.Collections.Generic.List[object]]::new()
+        $global:LoaAuditTestCounter.console = [System.Collections.Generic.List[string]]::new()
+        InModuleScope AuditLogCollection {
+            Mock Get-MgRequestContext { $global:LoaAuditTestCtx }; Mock Set-MgRequestContext {}
+            Mock Write-Log { $global:LoaAuditTestCounter.logs.Add(@{ Level = $Level; Message = $Message }) }
+            Mock Write-Host { $global:LoaAuditTestCounter.console.Add([string]$Object) }
+        }
+        # A scriptblock VALUE in $PSDefaultParameterValues is not the default: the engine RUNS it at every bind and uses its
+        # output as the default (measured 2026-10-18 on pwsh 7.6.4: assigning the fake sleep itself ran it with an engine-built
+        # object as its argument). So each value is a block that RETURNS the fake clock / sleep, which is then bound as the
+        # scriptblock default.
+        $PSDefaultParameterValues['Start-AuditLogQueries:Clock'] = { $global:LoaAuditTestTick }
+        $PSDefaultParameterValues['Start-AuditLogQueries:Sleep'] = { $global:LoaAuditTestAdvance }
+    }
+    AfterEach { $PSDefaultParameterValues.Remove('Start-AuditLogQueries:Clock'); $PSDefaultParameterValues.Remove('Start-AuditLogQueries:Sleep') }
+
+    It 'submits 3 searches for D7, interleaving families, and returns Submitted with no pending slice' {
+        Mock Invoke-GraphWithRetry { @{ id = "q$([guid]::NewGuid())"; status = 'notStarted' } } -ModuleName AuditLogCollection
+        $h = Start-AuditLogQueries -ReportPeriod D7 -Now $script:now -IngestionEnabled $true -SkippedWarnings $script:warn
+        $h.Submitted | Should -BeTrue; @($h.Slices).Count | Should -Be 3; @($h.Pending).Count | Should -Be 0
+        @($h.Slices | ForEach-Object Family) | Should -Be @('powerapps','flow','copilot'); @($h.Slices | ForEach-Object Status) | Should -Be @('submitted','submitted','submitted')
+    }
+    It 'caps D180 at MaxInFlight and leaves the rest pending, newest slices first for every family' {
+        Mock Invoke-GraphWithRetry { @{ id = [guid]::NewGuid().ToString(); status = 'notStarted' } } -ModuleName AuditLogCollection
+        $h = Start-AuditLogQueries -ReportPeriod D180 -Now $script:now -IngestionEnabled $true -MaxInFlight 40 -SkippedWarnings $script:warn
+        @($h.Slices).Count | Should -Be 78; @($h.Slices | Where-Object Status -eq 'submitted').Count | Should -Be 40; @($h.Pending).Count | Should -Be 38
+        foreach ($f in @('powerapps','flow','copilot')) {
+            $sub = @($h.Slices | Where-Object { $_.Family -eq $f -and $_.Status -eq 'submitted' } | Sort-Object Index)
+            @($sub | ForEach-Object Index) | Should -Be @(0..($sub.Count - 1))
+            $sub[0].EndUtc | Should -Be $script:now -Because 'the first submitted slice of every family ends at the report window''s end'
+            for ($i = 1; $i -lt $sub.Count; $i++) { $sub[$i].EndUtc | Should -Be $sub[$i-1].StartUtc -Because 'each next submission is the slice immediately older' }
+        }
+    }
+    It 'stops before any submission when ingestion is off' {
+        Mock Invoke-GraphWithRetry { throw 'must not be called' } -ModuleName AuditLogCollection
+        $h = Start-AuditLogQueries -ReportPeriod D7 -Now $script:now -IngestionEnabled $false -SkippedWarnings $script:warn
+        $h.Submitted | Should -BeFalse; $h.SkipReason | Should -Be 'auditing-off'; $script:warn.Count | Should -Be 1
+    }
+    It 'still submits when ingestion state is unread (null)' {
+        Mock Invoke-GraphWithRetry { @{ id = 'q'; status = 'notStarted' } } -ModuleName AuditLogCollection
+        (Start-AuditLogQueries -ReportPeriod D7 -Now $script:now -IngestionEnabled $null -SkippedWarnings $script:warn).Submitted | Should -BeTrue
+    }
+    It 'a 403 on the first submission reads scope and nothing else moves' {
+        Mock Invoke-GraphWithRetry { throw (New-LoaAuditTestGraphError 403 0) } -ModuleName AuditLogCollection
+        $h = Start-AuditLogQueries -ReportPeriod D7 -Now $script:now -IngestionEnabled $true -SkippedWarnings $script:warn
+        $h.Submitted | Should -BeFalse; $h.SkipReason | Should -Be 'scope'; $script:warn.Count | Should -Be 1
+    }
+    It 'throttle after the first acceptance keeps the handle, stops submitting, records not-before, leaves the rest pending' {
+        InModuleScope AuditLogCollection { Mock Invoke-GraphWithRetry { $global:LoaAuditTestCounter.v++; if ($global:LoaAuditTestCounter.v -gt 1) { throw (New-LoaAuditTestGraphError 429 900) }; @{ id = 'q1'; status = 'notStarted' } } }
+        $h = Start-AuditLogQueries -ReportPeriod D7 -Now $script:now -IngestionEnabled $true -SubmitBudgetSeconds 120 -SkippedWarnings $script:warn
+        $h.Submitted | Should -BeTrue; $h.SubmitThrottled | Should -BeTrue; $h.NotBeforeUtc | Should -Be $script:now.AddSeconds(900)
+        @($h.Slices | Where-Object Status -eq 'submitted').Count | Should -Be 1; @($h.Slices | Where-Object Status -eq 'pending').Count | Should -Be 2; @($h.Pending).Count | Should -Be 2
+        $global:LoaAuditTestSleeps.Count | Should -Be 0; $script:warn.Count | Should -Be 1; $global:LoaAuditTestCounter.v | Should -Be 2
+    }
+    It 'a non-throttle failure after the first acceptance marks that slice not-submitted, stops the step, keeps the accepted handle and queues the rest' {
+        InModuleScope AuditLogCollection { Mock Invoke-GraphWithRetry { $global:LoaAuditTestCounter.v++; if ($global:LoaAuditTestCounter.v -eq 2) { throw (New-LoaAuditTestGraphError 400 0) }; @{ id = "q$($global:LoaAuditTestCounter.v)"; status = 'notStarted' } } }
+        $h = Start-AuditLogQueries -ReportPeriod D7 -Now $script:now -IngestionEnabled $true -SkippedWarnings $script:warn
+        $h.Submitted | Should -BeTrue
+        @($h.Slices | ForEach-Object Status) | Should -Be @('submitted','not-submitted','pending'); @($h.Pending).Count | Should -Be 1
+        $global:LoaAuditTestCounter.v | Should -Be 2 -Because 'the step stops after the failure: the third slice is never submitted'
+    }
+    It 'writes no SkippedWarnings line when the list is null (the guard idiom)' {
+        Mock Invoke-GraphWithRetry { throw (New-LoaAuditTestGraphError 403 0) } -ModuleName AuditLogCollection
+        { Start-AuditLogQueries -ReportPeriod D7 -Now $script:now -IngestionEnabled $true } | Should -Not -Throw
+    }
+
+    Context 'the handle and the requests' {
+        It 'returns the handle for <Period>: the window, the ingestion state and <Count> six-key slices, each holding the id its search was accepted with' -ForEach @(
+            @{ Period = 'D7'; Days = 7; Count = 3 }, @{ Period = 'D30'; Days = 30; Count = 15 }, @{ Period = 'D90'; Days = 90; Count = 39 }
+        ) {
+            Install-ScriptedGraphMock @(@{ IdPrefix = 'query-' })
+            $h = Start-AuditLogQueries -ReportPeriod $Period -Now $script:now -IngestionEnabled $true -SkippedWarnings $script:warn
+            @($h.Keys | Sort-Object) | Should -Be @('IngestionEnabled', 'NotBeforeUtc', 'Pending', 'SkipReason', 'Slices', 'SubmitThrottled', 'Submitted', 'WindowDays', 'WindowEndUtc', 'WindowStartUtc' | Sort-Object)
+            $h.Submitted | Should -BeTrue; $h.SubmitThrottled | Should -BeFalse; $h.SkipReason | Should -BeExactly ''; $h.NotBeforeUtc | Should -BeNullOrEmpty; $h.IngestionEnabled | Should -BeTrue
+            $h.WindowDays | Should -Be $Days; $h.WindowDays | Should -BeOfType [int]
+            $h.WindowEndUtc | Should -Be $script:now; $h.WindowStartUtc | Should -Be $script:now.AddDays(-$Days)
+            @($h.Slices).Count | Should -Be $Count; @($h.Pending).Count | Should -Be 0
+            for ($k = 0; $k -lt $Count; $k++) {
+                $s = $h.Slices[$k]
+                $s | Should -BeOfType [hashtable]
+                @($s.Keys | Sort-Object) | Should -Be @('EndUtc', 'Family', 'Index', 'QueryId', 'StartUtc', 'Status' | Sort-Object)
+                $s.Status | Should -BeExactly 'submitted'
+                $s.QueryId | Should -BeExactly "query-$($k + 1)" -Because 'the id answered to the k-th POST belongs to the k-th slice'
+            }
+        }
+        It 'reads the 90-day window when ReportPeriod is left out' {
+            Install-ScriptedGraphMock @(@{ IdPrefix = 'query-' })
+            $h = Start-AuditLogQueries -Now $script:now -IngestionEnabled $true -SkippedWarnings $script:warn
+            $h.WindowDays | Should -Be 90; @($h.Slices).Count | Should -Be 39
+        }
+        It 'queues the searches newest slice first, every family for a slice before the next slice (D30)' {
+            Install-ScriptedGraphMock @(@{ IdPrefix = 'query-' })
+            $h = Start-AuditLogQueries -ReportPeriod D30 -Now $script:now -IngestionEnabled $true -SkippedWarnings $script:warn
+            # The D30 window starts 2026-09-18T12:00:00Z; the 7-day boundaries counted from it leave the 2-day slice as the newest.
+            $ends = @('2026-10-18T12:00:00Z', '2026-10-16T12:00:00Z', '2026-10-09T12:00:00Z', '2026-10-02T12:00:00Z', '2026-09-25T12:00:00Z')
+            $starts = @('2026-10-16T12:00:00Z', '2026-10-09T12:00:00Z', '2026-10-02T12:00:00Z', '2026-09-25T12:00:00Z', '2026-09-18T12:00:00Z')
+            $families = @('powerapps', 'flow', 'copilot')
+            $expectedOrder = foreach ($sliceIndex in 0..4) { foreach ($family in $families) { "$family $($ends[$sliceIndex])" } }
+            @(Get-SubmittedSearches) | Should -Be @($expectedOrder) -Because 'the POSTs are made slice by slice, newest first'
+            for ($k = 0; $k -lt 15; $k++) {
+                $s = $h.Slices[$k]; $sliceIndex = [int][math]::Floor($k / 3)
+                $s.Index | Should -Be $sliceIndex; $s.Family | Should -Be $families[$k % 3]
+                $s.StartUtc.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture) | Should -Be $starts[$sliceIndex]
+                $s.EndUtc.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture) | Should -Be $ends[$sliceIndex]
+            }
+        }
+        It 'POSTs each search to the audit-log queries endpoint as compressed JSON carrying the slice bounds and the family''s filters' {
+            Install-ScriptedGraphMock @(@{ IdPrefix = 'query-' })
+            Start-AuditLogQueries -ReportPeriod D7 -Now $script:now -IngestionEnabled $true -SkippedWarnings $script:warn | Out-Null
+            $posts = @($global:LoaAuditTestCounter.seen)
+            $posts.Count | Should -Be 3
+            foreach ($post in $posts) {
+                $post.Method | Should -Be 'POST'; $post.Uri | Should -BeExactly 'https://graph.microsoft.com/v1.0/security/auditLog/queries'
+                $post.ContentType | Should -Be 'application/json'; $post.MaxRetries | Should -Be 0
+                $post.Body | Should -BeOfType [string]
+                $post.Body | Should -Match '"filterStartDateTime":"2026-10-11T12:00:00Z"' -Because 'the D7 slice starts 7 days before the window end'
+                $post.Body | Should -Match '"filterEndDateTime":"2026-10-18T12:00:00Z"'
+                $post.Body | Should -Not -Match '[\r\n]' -Because 'the body is compressed JSON on one line'
+                $post.Body | Should -Not -Match '":\s' -Because 'compressed JSON has no space after a colon'
+            }
+            $posts[0].Body | Should -Match '"displayName":"LOA powerapps 2026-10-11"'
+            $posts[0].Body | Should -Match '"recordTypeFilters":\["powerAppsApp"\]'
+            $posts[0].Body | Should -Not -Match 'operationFilters'
+            $posts[1].Body | Should -Match '"displayName":"LOA flow 2026-10-11"'
+            $posts[1].Body | Should -Match '"recordTypeFilters":\["microsoftFlow"\]'
+            $posts[1].Body | Should -Not -Match 'operationFilters'
+            $posts[2].Body | Should -Match '"displayName":"LOA copilot 2026-10-11"'
+            $posts[2].Body | Should -Match '"operationFilters":\["CopilotInteraction","BotCreate","BotUpdateOperation-BotPublish","BotUpdateOperation-BotShare","BotComponentCreate","BotComponentUpdate"\]'
+            $posts[2].Body | Should -Not -Match 'recordTypeFilters'
+        }
+        It 'submits only MaxInFlight searches, the newest first, and queues the rest' {
+            Install-ScriptedGraphMock @(@{ IdPrefix = 'query-' })
+            $h = Start-AuditLogQueries -ReportPeriod D30 -Now $script:now -IngestionEnabled $true -MaxInFlight 4 -SkippedWarnings $script:warn
+            @(Get-SubmittedSearches) | Should -Be @('powerapps 2026-10-18T12:00:00Z', 'flow 2026-10-18T12:00:00Z', 'copilot 2026-10-18T12:00:00Z', 'powerapps 2026-10-16T12:00:00Z')
+            $global:LoaAuditTestCounter.v | Should -Be 4
+            @($h.Slices | Where-Object Status -eq 'submitted').Count | Should -Be 4; @($h.Pending).Count | Should -Be 11
+            $h.SubmitThrottled | Should -BeFalse; $script:warn.Count | Should -Be 0
+        }
+        It 'hands the pending slices on in submission order, as the very objects Slices holds, with no search id' {
+            Install-ScriptedGraphMock @(@{ IdPrefix = 'query-' })
+            $h = Start-AuditLogQueries -ReportPeriod D180 -Now $script:now -IngestionEnabled $true -MaxInFlight 40 -SkippedWarnings $script:warn
+            $families = @('powerapps', 'flow', 'copilot')
+            $submissionOrder = foreach ($sliceIndex in 0..25) { foreach ($family in $families) { "$family $sliceIndex" } }
+            @($h.Slices | ForEach-Object { "$($_.Family) $($_.Index)" }) | Should -Be @($submissionOrder)
+            @($h.Pending | ForEach-Object { "$($_.Family) $($_.Index)" }) | Should -Be @($submissionOrder | Select-Object -Skip 40)
+            $queued = @($h.Slices | Where-Object { $_.Status -eq 'pending' })
+            $queued.Count | Should -Be 38
+            for ($k = 0; $k -lt $queued.Count; $k++) {
+                [object]::ReferenceEquals($h.Pending[$k], $queued[$k]) | Should -BeTrue -Because 'a drain that submits a pending slice must update the slice the handle lists'
+                $queued[$k].QueryId | Should -BeExactly ''
+            }
+        }
+    }
+
+    Context 'ingestion' {
+        It 'reads an ingestion value that is not a boolean, <Case>, as unread: it still submits and the handle says unread' -ForEach @(
+            @{ Case = 'the text False'; Value = 'False' }, @{ Case = 'the number 0'; Value = 0 }, @{ Case = 'the text no'; Value = 'no' }, @{ Case = 'an empty string'; Value = '' }, @{ Case = 'null'; Value = $null }
+        ) {
+            Install-ScriptedGraphMock @(@{ IdPrefix = 'query-' })
+            $h = Start-AuditLogQueries -ReportPeriod D7 -Now $script:now -IngestionEnabled $Value -SkippedWarnings $script:warn
+            $h.Submitted | Should -BeTrue; $h.IngestionEnabled | Should -BeNullOrEmpty; $script:warn.Count | Should -Be 0
+            $global:LoaAuditTestCounter.v | Should -Be 3
+        }
+        It 'carries a confirmed ingestion state into the handle' {
+            Install-ScriptedGraphMock @(@{ IdPrefix = 'query-' })
+            $h = Start-AuditLogQueries -ReportPeriod D7 -Now $script:now -IngestionEnabled $true -SkippedWarnings $script:warn
+            $h.IngestionEnabled | Should -BeOfType [bool]; $h.IngestionEnabled | Should -BeTrue
+        }
+    }
+
+    Context 'throttles' {
+        It 'a throttle on the FIRST submission is not a skip: the handle is Submitted and SubmitThrottled, every slice pending, the not-before time kept' {
+            Install-ScriptedGraphMock @(@{ Status = 429; RetryAfter = 900 })
+            $h = Start-AuditLogQueries -ReportPeriod D7 -Now $script:now -IngestionEnabled $true -SkippedWarnings $script:warn
+            $h.Submitted | Should -BeTrue; $h.SubmitThrottled | Should -BeTrue; $h.SkipReason | Should -BeExactly ''
+            $h.NotBeforeUtc | Should -Be $script:now.AddSeconds(900)
+            @($h.Slices).Count | Should -Be 3; @($h.Pending).Count | Should -Be 3
+            @($h.Slices | ForEach-Object Status) | Should -Be @('pending', 'pending', 'pending')
+            @($h.Slices | ForEach-Object Family) | Should -Be @('powerapps', 'flow', 'copilot')
+            foreach ($s in $h.Slices) { $s.QueryId | Should -BeExactly '' }
+            $global:LoaAuditTestCounter.v | Should -Be 1 -Because 'a throttle stops the step at once'
+            $global:LoaAuditTestSleeps.Count | Should -Be 0; $script:warn.Count | Should -Be 1
+        }
+        It 'a submit budget already used up is a throttle without a not-before time, and no call is made' {
+            Install-ScriptedGraphMock @(@{ IdPrefix = 'query-' })
+            $global:LoaAuditTestClock.T = $script:now.AddSeconds(500)
+            $h = Start-AuditLogQueries -ReportPeriod D7 -Now $script:now -IngestionEnabled $true -SubmitBudgetSeconds 120 -SkippedWarnings $script:warn
+            $h.Submitted | Should -BeTrue; $h.SubmitThrottled | Should -BeTrue; $h.SkipReason | Should -BeExactly ''
+            $h.NotBeforeUtc | Should -BeNullOrEmpty -Because 'nothing server-directed is outstanding: the budget simply ran out'
+            @($h.Slices | ForEach-Object Status) | Should -Be @('pending', 'pending', 'pending'); @($h.Pending).Count | Should -Be 3
+            $global:LoaAuditTestCounter.v | Should -Be 0; $script:warn.Count | Should -Be 1
+            $script:warn[0] | Should -Match 'submit time budget'
+        }
+        # The wrapper waits a Retry-After out only when at least one whole second of the deadline is left after it, so a budget of
+        # 120 s takes a 119 s wait and refuses a 120 s one: the two default-budget rows pin the default at exactly 120.
+        It 'honours the submit budget: a <RetryAfter> s Retry-After under <Case> is <Outcome>' -ForEach @(
+            @{ Case = 'a budget of 120 s'; Budget = 120; RetryAfter = 60; Outcome = 'waited out'; Throttled = $false }
+            @{ Case = 'a budget of 40 s'; Budget = 40; RetryAfter = 60; Outcome = 'a throttle'; Throttled = $true }
+            @{ Case = 'the default budget'; Budget = $null; RetryAfter = 119; Outcome = 'waited out'; Throttled = $false }
+            @{ Case = 'the default budget'; Budget = $null; RetryAfter = 120; Outcome = 'a throttle'; Throttled = $true }
+        ) {
+            Install-ScriptedGraphMock @(@{ Status = 429; RetryAfter = $RetryAfter }, @{ IdPrefix = 'query-' })
+            $budgetArgument = @{}
+            if ($null -ne $Budget) { $budgetArgument.SubmitBudgetSeconds = $Budget }
+            $h = Start-AuditLogQueries -ReportPeriod D7 -Now $script:now -IngestionEnabled $true -SkippedWarnings $script:warn @budgetArgument
+            $h.Submitted | Should -BeTrue; $h.SubmitThrottled | Should -Be $Throttled
+            if ($Throttled) {
+                $global:LoaAuditTestSleeps.Count | Should -Be 0
+                $h.NotBeforeUtc | Should -Be $script:now.AddSeconds($RetryAfter)
+                @($h.Slices | ForEach-Object Status) | Should -Be @('pending', 'pending', 'pending')
+            }
+            else {
+                $global:LoaAuditTestSleeps | Should -Be @($RetryAfter)
+                @($h.Slices | ForEach-Object Status) | Should -Be @('submitted', 'submitted', 'submitted'); $script:warn.Count | Should -Be 0
+            }
+        }
+    }
+
+    Context 'failures' {
+        It 'a failure after the first acceptance keeps the ids already won, marks only that slice not-submitted and leaves later slices without an id' {
+            Install-ScriptedGraphMock @(@{ IdPrefix = 'query-' }, @{ Status = 400; RetryAfter = 0 }, @{ IdPrefix = 'query-' })
+            $h = Start-AuditLogQueries -ReportPeriod D7 -Now $script:now -IngestionEnabled $true -SkippedWarnings $script:warn
+            $h.Submitted | Should -BeTrue; $h.SubmitThrottled | Should -BeFalse; $h.SkipReason | Should -BeExactly ''; $h.NotBeforeUtc | Should -BeNullOrEmpty
+            @($h.Slices | ForEach-Object Family) | Should -Be @('powerapps', 'flow', 'copilot')
+            @($h.Slices | ForEach-Object Status) | Should -Be @('submitted', 'not-submitted', 'pending')
+            $h.Slices[0].QueryId | Should -BeExactly 'query-1'; $h.Slices[1].QueryId | Should -BeExactly ''; $h.Slices[2].QueryId | Should -BeExactly ''
+            @($h.Pending).Count | Should -Be 1; $h.Pending[0].Family | Should -Be 'copilot'
+            [object]::ReferenceEquals($h.Pending[0], $h.Slices[2]) | Should -BeTrue
+            $global:LoaAuditTestCounter.v | Should -Be 2; $global:LoaAuditTestSleeps.Count | Should -Be 0
+        }
+        It 'a response without a search id is not an acceptance: on the first submission it skips the lane as an error (<Case>)' -ForEach @(
+            @{ Case = 'no id key'; Response = @{ status = 'notStarted' } }
+            @{ Case = 'an empty id'; Response = @{ id = ''; status = 'notStarted' } }
+            @{ Case = 'a white-space id'; Response = @{ id = '   '; status = 'notStarted' } }
+            @{ Case = 'a null id'; Response = @{ id = $null; status = 'notStarted' } }
+            @{ Case = 'an id that is not text'; Response = @{ id = 12345; status = 'notStarted' } }
+            @{ Case = 'no response at all'; Response = $null }
+            @{ Case = 'a response that is not an object'; Response = 'accepted' }
+        ) {
+            Install-ScriptedGraphMock @(@{ Response = $Response })
+            $h = Start-AuditLogQueries -ReportPeriod D7 -Now $script:now -IngestionEnabled $true -SkippedWarnings $script:warn
+            $h.Submitted | Should -BeFalse; $h.SkipReason | Should -Be 'error'; $h.SubmitThrottled | Should -BeFalse
+            @($h.Slices).Count | Should -Be 0; @($h.Pending).Count | Should -Be 0
+            $global:LoaAuditTestCounter.v | Should -Be 1; $script:warn.Count | Should -Be 1
+        }
+        It 'a later response without a search id marks that slice not-submitted and stops the step' {
+            Install-ScriptedGraphMock @(@{ IdPrefix = 'query-' }, @{ Response = @{ status = 'notStarted' } }, @{ IdPrefix = 'query-' })
+            $h = Start-AuditLogQueries -ReportPeriod D7 -Now $script:now -IngestionEnabled $true -SkippedWarnings $script:warn
+            $h.Submitted | Should -BeTrue; $h.SkipReason | Should -BeExactly ''
+            @($h.Slices | ForEach-Object Status) | Should -Be @('submitted', 'not-submitted', 'pending')
+            $h.Slices[1].QueryId | Should -BeExactly ''
+            $global:LoaAuditTestCounter.v | Should -Be 2; $script:warn.Count | Should -Be 1
+        }
+        It 'accepts an answer on its search id alone, whatever status or other members it carries' {
+            Install-ScriptedGraphMock @(@{ Response = @{ id = 'query-A'; status = 'running'; displayName = 'something else' } })
+            $h = Start-AuditLogQueries -ReportPeriod D7 -Now $script:now -IngestionEnabled $true -SkippedWarnings $script:warn
+            @($h.Slices | ForEach-Object QueryId) | Should -Be @('query-A', 'query-A', 'query-A'); @($h.Slices | ForEach-Object Status) | Should -Be @('submitted', 'submitted', 'submitted')
+        }
+        It 'reports an unexpected exception by its type name alone and treats it as a failed submission' {
+            Install-ScriptedGraphMock @(@{ IdPrefix = 'queryZZ-' })
+            Mock Get-AuditLogQueryBody { throw [System.InvalidOperationException]::new('boom ZZ https://graph.example/secret-ZZ') } -ModuleName AuditLogCollection
+            $h = Start-AuditLogQueries -ReportPeriod D7 -Now $script:now -IngestionEnabled $true -SkippedWarnings $script:warn
+            $h.Submitted | Should -BeFalse; $h.SkipReason | Should -Be 'error'; $global:LoaAuditTestCounter.v | Should -Be 0
+            $script:warn.Count | Should -Be 1; $script:warn[0] | Should -Match 'InvalidOperationException'
+            foreach ($line in @($script:warn) + @(Get-LoggedMessages 'WARN') + @($global:LoaAuditTestCounter.console)) { $line | Should -Not -Match 'ZZ|boom|graph\.example' }
+        }
+    }
+
+    Context 'warnings and the console' {
+        It 'warns once on <Path>: the same text to the log and SkippedWarnings, naming the family and the slice, with no URI, body, search id, date or tenant value' -ForEach $warningPaths {
+            Install-ScriptedGraphMock $Steps
+            $h = Start-AuditLogQueries -ReportPeriod D30 -Now $script:now -IngestionEnabled $Ingestion -SkippedWarnings $script:warn
+            $h.Submitted | Should -Be $Submitted; $h.SkipReason | Should -BeExactly $SkipReason; $h.SubmitThrottled | Should -Be $Throttled
+            if (-not $Submitted) { @($h.Slices).Count | Should -Be 0; @($h.Pending).Count | Should -Be 0 -Because 'a skipped lane hands on nothing for the drain' }
+            $script:warn.Count | Should -Be 1
+            $logged = @(Get-LoggedMessages 'WARN')
+            $logged.Count | Should -Be 1; $logged[0] | Should -BeExactly $script:warn[0]
+            foreach ($name in $Names) { $script:warn[0] | Should -Match $name }
+            if ($Names -notcontains 'AuditLogsQuery\.Read\.All') { $script:warn[0] | Should -Not -Match 'AuditLogsQuery' -Because 'the permission hint belongs to a 403 alone' }
+            $everyLine = @($script:warn) + @($global:LoaAuditTestCounter.logs | ForEach-Object { $_.Message }) + @($global:LoaAuditTestCounter.console)
+            $everyLine.Count | Should -BeGreaterThan 1 -Because 'a leak check over a single line proves little'
+            foreach ($line in $everyLine) { $line | Should -Not -Match 'ZZ|graph\.microsoft|auditLog/|https?:|filter|LOA |2026|T\d\d:|query-?\d' }
+            @($global:LoaAuditTestCounter.console).Count | Should -Be $(if ($Submitted) { 1 } else { 0 }) -Because 'only a run that goes on to the drain writes the summary line'
+        }
+        It 'writes no SkippedWarnings line and does not throw when the list is null, on <Path>' -ForEach $warningPaths {
+            Install-ScriptedGraphMock $Steps
+            { Start-AuditLogQueries -ReportPeriod D30 -Now $script:now -IngestionEnabled $Ingestion } | Should -Not -Throw
+            @(Get-LoggedMessages 'WARN').Count | Should -Be 1 -Because 'the WARN line is written whatever the list is'
+        }
+        It 'adds its warning at the end of a list that already holds lines, and changes nothing else in it' {
+            Install-ScriptedGraphMock @(@{ Status = 403; RetryAfter = 0 })
+            $script:warn.Add('an earlier warning')
+            Start-AuditLogQueries -ReportPeriod D7 -Now $script:now -IngestionEnabled $true -SkippedWarnings $script:warn | Out-Null
+            $script:warn.Count | Should -Be 2; $script:warn[0] | Should -BeExactly 'an earlier warning'; $script:warn[1] | Should -Match 'powerapps'
+        }
+        It 'writes one DarkGreen console line and one matching INFO line after a submitting run: <Case>' -ForEach @(
+            @{ Case = 'D7, all submitted'; Period = 'D7'; Steps = @(@{ IdPrefix = 'query-' }); Line = 'Audit log: 3 search(es) submitted, 0 pending (7-day window)' }
+            @{ Case = 'D180, capped at 40'; Period = 'D180'; Steps = @(@{ IdPrefix = 'query-' }); Line = 'Audit log: 40 search(es) submitted, 38 pending (180-day window)' }
+            @{ Case = 'D7, throttled on the first search'; Period = 'D7'; Steps = @(@{ Status = 429; RetryAfter = 900 }); Line = 'Audit log: 0 search(es) submitted, 3 pending (7-day window)' }
+            @{ Case = 'D7, a failure on the second search'; Period = 'D7'; Steps = @(@{ IdPrefix = 'query-' }, @{ Status = 400; RetryAfter = 0 }); Line = 'Audit log: 1 search(es) submitted, 1 pending (7-day window)' }
+        ) {
+            Install-ScriptedGraphMock $Steps
+            Start-AuditLogQueries -ReportPeriod $Period -Now $script:now -IngestionEnabled $true -SkippedWarnings $script:warn | Out-Null
+            @($global:LoaAuditTestCounter.console).Count | Should -Be 1
+            $global:LoaAuditTestCounter.console[0] | Should -BeExactly "    $Line"
+            @(Get-LoggedMessages 'INFO').Count | Should -Be 1; @(Get-LoggedMessages 'INFO')[0] | Should -BeExactly $Line
+            Should -Invoke Write-Host -ModuleName AuditLogCollection -Times 1 -Exactly -ParameterFilter { $ForegroundColor -eq 'DarkGreen' }
+        }
+    }
+
+    Context 'parameters and the module surface' {
+        It 'rejects <Case> before any call' -ForEach @(
+            @{ Case = 'a MaxInFlight of 0'; Arguments = @{ MaxInFlight = 0 } }, @{ Case = 'a MaxInFlight of 51'; Arguments = @{ MaxInFlight = 51 } }, @{ Case = 'a negative submit budget'; Arguments = @{ SubmitBudgetSeconds = -1 } }
+        ) {
+            Install-ScriptedGraphMock @(@{ IdPrefix = 'query-' })
+            { Start-AuditLogQueries -ReportPeriod D7 -Now $script:now -IngestionEnabled $true @Arguments } | Should -Throw -ExpectedMessage '*Cannot validate argument on parameter*'
+            $global:LoaAuditTestCounter.v | Should -Be 0
+        }
+        It 'exports Start-AuditLogQueries and keeps its helpers private' {
+            $exported = (Get-Module AuditLogCollection).ExportedCommands
+            $exported.ContainsKey('Start-AuditLogQueries') | Should -BeTrue
+            foreach ($helper in 'Submit-AuditLogSlice', 'Get-AuditLogResponseId', 'Initialize-AuditLogHandle', 'Format-AuditLogSubmitProblem', 'Write-AuditLogSubmitWarning', 'Write-AuditLogSubmitSummary') {
+                $exported.ContainsKey($helper) | Should -BeFalse -Because "$helper is a private helper"
+                InModuleScope AuditLogCollection -Parameters @{ name = $helper } { param($name) [bool](Get-Command $name -ErrorAction SilentlyContinue) } | Should -BeTrue -Because "the pin must see $helper, which the module is expected to define"
+            }
+        }
     }
 }
 
