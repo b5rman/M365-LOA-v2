@@ -266,7 +266,7 @@ Describe 'Names and prices 2026-10-11 -- the price list' {
         @($bad) | Should -BeNullOrEmpty -Because ($bad -join '; ')
     }
 
-    It 'drops the retired Dynamics Marketing placeholder, keeps MCOPSTNC as the one 0.00 placeholder (Customer Insights is priced at the tenant figure since 2026-10-12), and holds 271 rows' {
+    It 'drops the retired Dynamics Marketing placeholder, keeps MCOPSTNC as the one 0.00 placeholder (Customer Insights is priced at the tenant figure since 2026-10-12), and holds 270 rows' {
         $script:npSku.MonthlyPrices.ContainsKey('DYN365_BUSINESS_MARKETING') | Should -BeFalse -Because 'retired; owner-agreed 2026-10-08'
         # 2026-10-12: Dynamics_365_Customer_Insights was a 0.00 placeholder (unverified); the owner priced it at the Customer
         # Insights plan's per-tenant figure. A priced licence is no longer in the free set.
@@ -276,8 +276,9 @@ Describe 'Names and prices 2026-10-11 -- the price list' {
         [decimal]$script:npSku.MonthlyPrices['MCOPSTNC'] | Should -Be 0
         # 232 rows before, +32 new, the Step-Up replaced in place, -1 dropped (263); 2026-10-12: +8 rows (three Dynamics user
         # licences, three Customer Insights offers, two Dataverse capacities; Customer Insights and the extra file storage
-        # edited in place; D365_MARKETING_USER already carried its 0.00 row).
-        $script:npSku.MonthlyPrices.Count | Should -Be 271
+        # edited in place; D365_MARKETING_USER already carried its 0.00 row). 2026-10-14: -1, the PURVIEW_SUITE_FLW
+        # row (6.00, no source: the part number is on no Microsoft page; the product is F5 Compliance renamed).
+        $script:npSku.MonthlyPrices.Count | Should -Be 270
         ($script:npPriced.Count - 1 + $script:npFree.Count) | Should -Be 32 -Because 'non-vacuity: 22 priced + 10 free are the 32 new rows'
         # A licence that lost its row reads as paid at an unknown price, and a Dynamics app is not assessed.
         Test-SkuRecognisedFree -Sku 'DYN365_BUSINESS_MARKETING' -SkuData $script:npSku | Should -BeFalse
@@ -341,8 +342,8 @@ Describe 'Names and prices 2026-10-11 -- the price list' {
         $bad = @($lines | Select-Object -Skip 1 | Where-Object { $_ -notmatch '^[^,]+,\d+\.\d{2}$' })
         $bad | Should -BeNullOrEmpty -Because "rows outside the SkuPartNumber,0.00 shape: $($bad -join ' | ')"
         $keys = @($lines | Select-Object -Skip 1 | ForEach-Object { $_.Split(',')[0].ToLowerInvariant() })
-        $keys.Count | Should -Be 271
-        @($keys | Select-Object -Unique).Count | Should -Be 271 -Because 'a part number is priced once'
+        $keys.Count | Should -Be 270
+        @($keys | Select-Object -Unique).Count | Should -Be 270 -Because 'a part number is priced once'
     }
 }
 

@@ -134,17 +134,17 @@ Describe 'Retained archive add-on -- Test-SkuIsArchiveAddOn names the licences t
         Test-SkuIsArchiveAddOn -Sku 'EXCHANGEARCHIVE_ADDON' -SkuData @{} | Should -BeTrue -Because 'the add-on has no catalogue row; its part number is the statement'
     }
 
-    It '<_>: its row carries the archive and no mailbox plan, so it answers yes' -ForEach @('SPE_F5_COMP', 'SPE_F5_SECCOMP', 'M365_SECURITY_COMPLIANCE_FOR_FLW') {
+    It '<_>: its row carries the archive and no mailbox plan, so it answers yes' -ForEach @('SPE_F5_COMP', 'SPE_F5_SECCOMP', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'PURVIEW_SUITE_FLW') {
         $script:raSkuData.SuiteIncludes[$_] | Should -Contain 'EXCHANGE_ARCHIVE' -Because 'non-vacuity: the catalogue row the answer rests on'
         Test-SkuIsArchiveAddOn -Sku $_ -SkuData $script:raSkuData | Should -BeTrue
     }
 
-    It 'across the catalogue exactly four spellings answer yes: the add-on and the three frontline compliance add-ons' {
+    It 'across the catalogue exactly five spellings answer yes: the add-on, the three frontline compliance add-ons and the Purview Suite FLW (F5 Compliance renamed, 2026-10-14)' {
         $spellings = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($k in @($script:raSkuData.SuiteIncludes.Keys) + @($script:raSkuData.FriendlyNames.Keys)) { [void]$spellings.Add([string]$k) }
         $spellings.Count | Should -BeGreaterThan 500 -Because 'non-vacuity: the census walks the whole catalogue'
         $yes = @($spellings | Where-Object { Test-SkuIsArchiveAddOn -Sku $_ -SkuData $script:raSkuData } | Sort-Object)
-        $yes | Should -Be @('EXCHANGEARCHIVE_ADDON', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'SPE_F5_COMP', 'SPE_F5_SECCOMP')
+        $yes | Should -Be @('EXCHANGEARCHIVE_ADDON', 'M365_SECURITY_COMPLIANCE_FOR_FLW', 'PURVIEW_SUITE_FLW', 'SPE_F5_COMP', 'SPE_F5_SECCOMP')
     }
 
     It 'CONTROL: Exchange Online (Plan 2), whose row is the archive alone, is a mailbox plan, not an add-on' {

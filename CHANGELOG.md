@@ -8,6 +8,41 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
+- **The Purview Suite FLW is Microsoft 365 F5 Compliance under a new name, so the audit now counts
+  it as carrying Exchange Online Archiving and withdraws its unsupported EUR 6.00 price.** Before,
+  the audit's catalogue treated the Purview Suite FLW as a separate product with no archive and a
+  list price of EUR 6.00 a month that no Microsoft page supports. Microsoft's Modern Work Plan
+  Comparison for enterprise, published 1 October 2026, lists the Purview Suite FLW where Microsoft
+  365 F5 Compliance stood, and Microsoft's Purview service description carries only the new name.
+  Microsoft's plan list for F5 Compliance includes Exchange Online Archiving, so the audit now
+  treats the suite as it treats F5 Compliance: wherever a held F5 Compliance keeps a mailbox's
+  archive, a held Purview Suite FLW does too. The room assessment keeps it with its Microsoft 365 F3
+  base; the guest review prices a replacement that includes the archive before handing it back; the
+  inactive-mailbox, storage and Kiosk cards read its archive; and a standalone Exchange Online
+  Archiving add-on held beside it is reported as included in it (EUR 31.20 a year). The price is
+  withdrawn: the part number the catalogue gave the suite appears on no Microsoft page (the
+  product's real identifier is F5 Compliance's), so a licence under that part number is now reported
+  as paid at an unknown price, and the run's pricing-gap warning names it. On an account holding it,
+  no duplicate card names the Purview Suite FLW as the redundant licence, because an unpriced
+  licence is never put forward. Whole-account figures (disabled, dormant, never-signed-in,
+  forwarding, legacy-protocol, guest, shared-mailbox and room cards) no longer include EUR 72.00 a
+  year for it. Where the guest review books no figure on a guest holding it, because the replacement
+  it prices costs more than the account's known cost, the F3-to-F1 review (EUR 76.32 a year, Review)
+  and the OneDrive Kiosk notice appear beside that guest, as they do beside any licence without a
+  price. Microsoft 365 F5 Compliance keeps its name in the audit, because Microsoft's licensing
+  reference still lists the part number under that name. None of the 40 real audit runs holds the
+  Purview Suite FLW part number, so no delivered assessment changes. Verified at release scale, the
+  full suite passed 10,599 tests across 73 files with zero failures and two skips; the previous
+  version recorded 10,589 across 73 files, so 10 tests are new. A seat sweep against the previous
+  version on 223,288 synthetic seats (two new licence stacks: the Purview Suite FLW on Microsoft 365
+  F3 alone and beside an Exchange Online Archiving add-on) passed, differing on 6,916 seats, all
+  holding the Purview Suite FLW. 4,040 rows are lower, by EUR 289,647.84 in total, because the
+  withdrawn EUR 72.00 a year is no longer in the whole-account figures and the room assessment keeps
+  the suite for its archive. 516 rows are higher, by EUR 15,220.80, because a standalone Exchange
+  Online Archiving add-on beside the suite is now reported as included in it (EUR 31.20 a year) and
+  guest rows are no longer netted off by it. No row is above the account's cost, and there are no
+  errors.
+
 - **The Microsoft Purview Suite is no longer reported as included in a frontline compliance add-on
   or in Enterprise Mobility + Security E5.** Before, the Microsoft Purview Suite (formerly
   Microsoft 365 E5 Compliance, EUR 10.40 a month) was reported as a duplicate "included in"
@@ -17,14 +52,15 @@ Pester test count the change was gated on. The current release is summarised in
   includes the suite: Microsoft's own service-plan lists show the suite and F5 Compliance each carry
   plans the other lacks, and EMS E5 carries two of the suite's 23 plans (Defender for Cloud Apps and
   Azure Information Protection Premium P2). Now those cards no longer appear. The same mechanism reported the Purview Suite (FLW) as included
-  in F5 Compliance (EUR 72.00 a year), the second known limit of v0.9.230. No Microsoft page gives
-  the Purview Suite (FLW) a plan list, so nothing is claimed between the two now. The Purview Suite
-  (FLW) and the Purview Suite for Business beside EMS E5 no longer produce a card either. Also no
+  in F5 Compliance (EUR 72.00 a year), the second known limit of v0.9.230. Nothing is claimed
+  between the two now (the Purview Suite FLW is Microsoft 365 F5 Compliance renamed: the entry
+  above). The Purview Suite FLW and the Purview Suite for Business beside EMS E5 no longer
+  produce a card either. Also no
   longer booked, by design: F5 Compliance beside Security and Compliance for Firstline Workers
   (Microsoft's plan list for that add-on lacks four of F5 Compliance's plans), EUR 88.80 a year
   before. Unchanged and still reported: beside Microsoft 365 E5, which includes every plan of the
-  suite, the Purview Suite (EUR 124.80), the Purview Suite (FLW) (EUR 72.00), the Purview Suite for
-  Business (EUR 72.00), F5 Compliance (EUR 88.80) and F5 Security + Compliance (EUR 144.00) are
+  suite, the Purview Suite (EUR 124.80), the Purview Suite for Business (EUR 72.00), F5 Compliance
+  (EUR 88.80) and F5 Security + Compliance (EUR 144.00) are
   still reported as included; F5 Compliance beside F5 Security + Compliance, which carries all of F5
   Compliance's plans, still books EUR 88.80. Where one of the withdrawn cards had been netted off a
   later finding on the same account (the guest review, the forwarding-mailbox conversion, the

@@ -19,11 +19,17 @@
 #      bundler check (Helpers' Test-SkuBundlesEntraP2) now also reads a spelling's own row when its
 #      profile names no Entra tier -- otherwise 070 removed a standalone P2 beside the add-on while
 #      200 downgraded the same P2.
-#   4. Microsoft Purview Suite (FLW) and Microsoft Purview Suite for Business are not on Learn's
+#   4. Microsoft Purview Suite FLW and Microsoft Purview Suite for Business are not on Learn's
 #      service plan reference at all. The Purview service description gives "Microsoft Purview Suite
 #      ... FLW" archive-mailbox RIGHTS, but that list is not a plan list (it names Microsoft Purview
 #      Suite too, whose Learn plan list -- String ID INFORMATION_PROTECTION_COMPLIANCE -- carries no
-#      archive plan), so neither row gains an archive token until Microsoft publishes a plan list.
+#      archive plan), so the Business suite's row gains no archive token until Microsoft publishes a
+#      plan list. 2026-10-14: the Purview Suite FLW is Microsoft 365 F5 Compliance renamed (Microsoft's
+#      Modern Work Plan Comparison, publish date 1 October 2026, lists Purview Suite FLW where F5
+#      Compliance stood and no F5 Compliance anywhere; the Purview service description carries only the
+#      new name), and F5 Compliance's Learn plan list has the archive plan, so the FLW row carries
+#      F5 Compliance's archive token. The catalogue's PURVIEW_SUITE_FLW part number is on no Microsoft
+#      page, so its price row is gone: it reads as paid at an unknown price until Microsoft lists it.
 #
 # The first Describe reads the catalogue SOURCE (a loader change must not mask it). The second runs
 # EVERY scenario, as the audit does, over seats holding these licences. The third pins the bundler
@@ -42,6 +48,8 @@ Describe 'Catalogue rows checked against Microsoft Learn on 2026-10-03 -- what t
         foreach ($p in $doc.mailboxQuotaOverrideGB.PSObject.Properties) { $script:clrQuota[$p.Name] = $p.Value }
         $script:clrCaps = @{}
         foreach ($p in $doc.planCapabilities.PSObject.Properties) { $script:clrCaps[$p.Name] = $p.Value }
+        $script:clrNames = @{}
+        foreach ($p in $doc.skuFriendlyNames.PSObject.Properties) { $script:clrNames[$p.Name] = [string]$p.Value }
         $script:clrPrices = @{}
         foreach ($r in (Import-Csv -LiteralPath (Join-Path $root 'M365SkuPricing.csv'))) { $script:clrPrices[$r.SkuPartNumber] = $r.MonthlyPriceEUR }
         $script:clrDonation = 'Microsoft_365_Business_Premium_Donation_(Non_Profit_Pricing)'
@@ -115,11 +123,19 @@ Describe 'Catalogue rows checked against Microsoft Learn on 2026-10-03 -- what t
         $script:clrCaps.ContainsKey('M365_SECURITY_COMPLIANCE_FOR_FLW') | Should -BeFalse -Because 'non-vacuity: the add-on has no capability profile, so its row is the only statement'
     }
 
-    It 'Purview Suite (FLW) and Purview Suite for Business carry no archive: Microsoft publishes no plan list for either' {
-        foreach ($sku in @('PURVIEW_SUITE_FLW', 'M365_PURVIEW_SUITE_BUSINESS')) {
-            $script:clrSi.ContainsKey($sku) | Should -BeTrue -Because "non-vacuity: $sku has a row"
-            $script:clrSi[$sku] | Should -Not -Contain 'EXCHANGE_ARCHIVE' -Because 'a rights list is not a plan list: add the token only once Microsoft publishes the plans'
-        }
+    It 'Purview Suite for Business carries no archive: Microsoft publishes no plan list for it' {
+        $script:clrSi.ContainsKey('M365_PURVIEW_SUITE_BUSINESS') | Should -BeTrue -Because 'non-vacuity: the Business suite has a row'
+        $script:clrSi['M365_PURVIEW_SUITE_BUSINESS'] | Should -Not -Contain 'EXCHANGE_ARCHIVE' -Because 'a rights list is not a plan list: add the token only once Microsoft publishes the plans'
+    }
+    It 'Purview Suite FLW is Microsoft 365 F5 Compliance renamed (2026-10-14): its row is F5 Compliance''s, archive included, and its part number carries no price' {
+        # Microsoft's Modern Work Plan Comparison (publish date 1 October 2026) and the Purview service
+        # description carry only the new name; F5 Compliance's own Learn plan list has EXCHANGE_S_ARCHIVE_ADDON.
+        @($script:clrSi['PURVIEW_SUITE_FLW'] | Sort-Object) | Should -Be @($script:clrSi['SPE_F5_COMP'] | Sort-Object) -Because 'one product, one row'
+        $script:clrSi['PURVIEW_SUITE_FLW'] | Should -Contain 'EXCHANGE_ARCHIVE'
+        $script:clrNames['PURVIEW_SUITE_FLW'] | Should -Be 'Microsoft Purview Suite FLW' -Because 'the Purview service description''s name for it'
+        $script:clrNames['SPE_F5_COMP'] | Should -Be 'Microsoft 365 F5 Compliance Add-on' -Because 'Learn''s licensing reference still carries the old name on the String ID, and names follow that page'
+        $script:clrPrices.ContainsKey('PURVIEW_SUITE_FLW') | Should -BeFalse -Because 'the part number is on no Microsoft page; the 6.00 row had no source'
+        $script:clrPrices.ContainsKey('SPE_F5_COMP') | Should -BeTrue -Because 'non-vacuity: the prices map is read'
     }
 }
 
@@ -308,12 +324,18 @@ Describe 'Catalogue rows checked against Microsoft Learn on 2026-10-03 -- what t
         }
     }
 
-    Context 'Microsoft Purview Suite (FLW)' {
-        It 'a standalone archiving add-on beside it is not called redundant: the catalogue states no archive for it' {
-            # MUTANT: give PURVIEW_SUITE_FLW the EXCHANGE_ARCHIVE token and the add-on reads as
-            # redundant (31.20) on the strength of a rights list.
+    Context 'Microsoft Purview Suite FLW' {
+        It 'a standalone archiving add-on beside it is put forward as included in it (2026-10-14: the FLW suite is F5 Compliance renamed and carries its archive)' {
+            # Until 2026-10-14 the row carried no archive and the add-on was not put forward: no plan list
+            # existed for the FLW part number. F5 Compliance's plan list is its plan list now.
             $seat = Invoke-ClbSeat -Skus @('PURVIEW_SUITE_FLW', 'EXCHANGEARCHIVE_ADDON')
-            @(Get-ClbClaims -Seat $seat -Sku 'EXCHANGEARCHIVE_ADDON' -Tags @('DUPLICATE', 'DUPLICATE_REVIEW')) | Should -BeNullOrEmpty
+            $dup = @(Get-ClbClaims -Seat $seat -Sku 'EXCHANGEARCHIVE_ADDON' -Tags @('DUPLICATE', 'DUPLICATE_REVIEW'))
+            $dup.Count | Should -Be 1
+            $dup[0].Savings | Should -Be (Get-ClbAnnual 'EXCHANGEARCHIVE_ADDON')
+            $dup[0].Text | Should -Match 'included in Microsoft Purview Suite FLW'
+            $f5 = @(Get-ClbClaims -Seat (Invoke-ClbSeat -Skus @('SPE_F5_COMP', 'EXCHANGEARCHIVE_ADDON')) -Sku 'EXCHANGEARCHIVE_ADDON' -Tags @('DUPLICATE', 'DUPLICATE_REVIEW'))
+            $f5.Count | Should -Be 1 -Because 'CONTROL: F5 Compliance beside the add-on reads the same way'
+            $f5[0].Savings | Should -Be $dup[0].Savings
         }
     }
 }
