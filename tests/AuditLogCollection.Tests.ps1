@@ -17,6 +17,55 @@ BeforeAll {
     Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force -DisableNameChecking
     Import-Module "$PSScriptRoot\..\modules\AuditLogCollection.psm1" -Force -DisableNameChecking
     $script:now = [datetime]::new(2026, 10, 18, 12, 0, 0, [DateTimeKind]::Utc)
+    # The module's own source, for the source pins (a $PSScriptRoot path does not resolve inside an It).
+    $script:auditLogModulePath = (Resolve-Path "$PSScriptRoot\..\modules\AuditLogCollection.psm1").Path
+    # The mutating Set-MgRequestContext mock: it applies the seconds it is given to the shared request-context double as
+    # TimeSpans, exactly as the real setter does to the real object, so the double's final state shows what a wrapper
+    # restored (harness H4 and H5 prove the real object and the double behave alike). It reads only the GLOBAL double, so
+    # it keeps working after the InModuleScope block returns (harness H1). Called from test code, so a script-scope
+    # function is enough.
+    function script:Install-MutatingSetMock {
+        InModuleScope AuditLogCollection {
+            Mock Set-MgRequestContext {
+                param([int]$MaxRetry, [int]$RetryDelay, [int]$RetriesTimeLimit, [int]$ClientTimeout)
+                $c = $global:LoaAuditTestCtx
+                if ($PSBoundParameters.ContainsKey('MaxRetry')) { $c.MaxRetry = $MaxRetry }
+                if ($PSBoundParameters.ContainsKey('RetryDelay')) { $c.RetryDelay = $RetryDelay }
+                if ($PSBoundParameters.ContainsKey('RetriesTimeLimit')) { $c.RetriesTimeLimit = [timespan]::FromSeconds($RetriesTimeLimit) }
+                if ($PSBoundParameters.ContainsKey('ClientTimeout')) { $c.ClientTimeout = [timespan]::FromSeconds($ClientTimeout) }
+            }
+        }
+    }
+    # Runs the private wrapper inside the module. $Arguments are its parameters (Method, Uri, Deadline ...); the fake clock
+    # and the advancing sleep are added, the sleep unless the caller supplies its own. Returns the outcome hashtable.
+    function script:Invoke-AuditRequest([hashtable]$Arguments, [scriptblock]$Sleep = $global:LoaAuditTestAdvance) {
+        InModuleScope AuditLogCollection -Parameters @{ callArguments = $Arguments; tick = $global:LoaAuditTestTick; sleepBlock = $Sleep } {
+            param($callArguments, $tick, $sleepBlock)
+            Invoke-AuditLogRequest @callArguments -Clock $tick -Sleep $sleepBlock
+        }
+    }
+    # Installs a module-scope Invoke-GraphWithRetry mock that plays a script: one step per call, the last step repeating.
+    # A step is @{ Status = <int>; RetryAfter = <int> } (throws that HTTP error, with a Retry-After header when above zero)
+    # or @{ Response = <object> } (returns it). Every call records what it saw: the SDK request context at that moment and
+    # the parameters it was given, in $global:LoaAuditTestCounter.seen. The mock reads only globals (harness H1, H2).
+    function script:Install-ScriptedGraphMock([object[]]$Steps) {
+        $global:LoaAuditTestCounter.steps = $Steps
+        $global:LoaAuditTestCounter.seen = [System.Collections.Generic.List[object]]::new()
+        InModuleScope AuditLogCollection {
+            Mock Invoke-GraphWithRetry {
+                $state = $global:LoaAuditTestCounter
+                $state.v++
+                $liveContext = $global:LoaAuditTestCtx
+                $state.seen.Add(@{
+                    MaxRetry = $liveContext.MaxRetry; RetriesTimeLimit = $liveContext.RetriesTimeLimit.TotalSeconds; ClientTimeout = $liveContext.ClientTimeout.TotalSeconds
+                    Method = $Method; Uri = $Uri; Body = $Body; MaxRetries = $MaxRetries; ContentType = $ContentType
+                })
+                $step = $state.steps[[math]::Min($state.v, $state.steps.Count) - 1]
+                if ($step.ContainsKey('Status')) { throw (New-LoaAuditTestGraphError $step.Status $step.RetryAfter) }
+                $step.Response
+            }
+        }
+    }
     # A Graph auditLogRecord shaped as Invoke-MgGraphRequest returns it (checked against Microsoft.Graph.Authentication
     # 2.36.1): a case-insensitive Hashtable whose createdDateTime is a [datetime] of Kind Utc and whose auditData is a nested
     # Hashtable. Called from test code only, so a script-scope function is enough (no module-scope mock reads it).
@@ -289,7 +338,7 @@ Describe 'Add-AuditLogRecord / Complete-AuditLogProfile' {
         $script:seen.Count | Should -Be 2
         (Complete-AuditLogProfile -Store $script:store).Count | Should -Be 0
     }
-    It 'reads createdDateTime as a UTC or zone-less datetime or as ISO text, always as UTC, and an unreadable one only costs the date' {
+    It 'reads createdDateTime as a UTC or zone-less datetime, as a datetimeoffset or as ISO text, always as UTC, and an unreadable one only costs the date' {
         $cases = @(
             @{ Value = [datetime]::new(2026, 10, 17, 12, 0, 0, [DateTimeKind]::Utc); Expected = '2026-10-17T12:00:00Z' },
             @{ Value = [datetime]::new(2026, 10, 17, 12, 0, 0, [DateTimeKind]::Unspecified); Expected = '2026-10-17T12:00:00Z' },
@@ -469,6 +518,431 @@ Describe 'The shared fixtures: PostedBodies' {
         Reset-LoaAuditTestFixtures -Now $script:now
         $global:LoaAuditTestFake.PostedBodies.Count | Should -Be 0 -Because 'a reset must not carry the previous test''s bodies'
         [object]::ReferenceEquals($first, $global:LoaAuditTestFake.PostedBodies) | Should -BeFalse
+    }
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Task 3: the deadline-aware request wrapper that owns the SDK's retries too
+# ---------------------------------------------------------------------------------------------------------------------
+# Every module-scope mock below reads GLOBAL fixtures only (harness H1, H2). The real Microsoft.Graph.Authentication is
+# imported by the container, and Get-MgRequestContext / Set-MgRequestContext are mocked in MODULE scope in every BeforeEach,
+# so no test of this Describe can touch the real request context (the final-state checks read the shared double).
+
+Describe 'Invoke-AuditLogRequest' {
+    BeforeEach {
+        Reset-LoaAuditTestFixtures -Now $script:now
+        InModuleScope AuditLogCollection { Mock Get-MgRequestContext { $global:LoaAuditTestCtx }; Mock Set-MgRequestContext {} }
+    }
+    It 'returns Ok on the first attempt, lowers the SDK context for the call and leaves it exactly as it found it' {
+        Install-MutatingSetMock
+        InModuleScope AuditLogCollection { Mock Invoke-GraphWithRetry { $c = $global:LoaAuditTestCtx; if ($c.MaxRetry -ne 0 -or $c.ClientTimeout.TotalSeconds -ne 120) { throw "context not lowered during the call: MaxRetry=$($c.MaxRetry) ClientTimeout=$($c.ClientTimeout)" }; @{ id = 'q1' } } }
+        $r = Invoke-AuditRequest @{ Method = 'POST'; Uri = 'u'; Body = '{}'; Deadline = $script:now.AddMinutes(2) }
+        $r.Ok | Should -BeTrue; $r.Response.id | Should -Be 'q1'
+        $global:LoaAuditTestCtx.MaxRetry | Should -Be 3; $global:LoaAuditTestCtx.RetryDelay | Should -Be 3; $global:LoaAuditTestCtx.RetriesTimeLimit | Should -Be ([timespan]::FromMinutes(3)); $global:LoaAuditTestCtx.ClientTimeout | Should -Be ([timespan]::FromMinutes(5))
+    }
+    It 'passes -MaxRetries 0 on every helper call (the lane owns retries)' {
+        InModuleScope AuditLogCollection { Mock Invoke-GraphWithRetry { @{} } }
+        Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddMinutes(2) } | Out-Null
+        Should -Invoke Invoke-GraphWithRetry -ModuleName AuditLogCollection -Times 1 -Exactly -ParameterFilter { $MaxRetries -eq 0 }
+    }
+    It 'restores the SDK context from its snapshot even when the call throws, and never from the live object' {
+        Install-MutatingSetMock
+        InModuleScope AuditLogCollection { Mock Invoke-GraphWithRetry { throw (New-LoaAuditTestGraphError 403 0) } }
+        Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddMinutes(2) } | Out-Null
+        $global:LoaAuditTestCtx.MaxRetry | Should -Be 3; $global:LoaAuditTestCtx.RetryDelay | Should -Be 3; $global:LoaAuditTestCtx.RetriesTimeLimit | Should -Be ([timespan]::FromMinutes(3)); $global:LoaAuditTestCtx.ClientTimeout | Should -Be ([timespan]::FromMinutes(5))
+    }
+    It 'waits Retry-After on a 429 inside the deadline and then succeeds' {
+        InModuleScope AuditLogCollection { Mock Invoke-GraphWithRetry { $global:LoaAuditTestCounter.v++; if ($global:LoaAuditTestCounter.v -eq 1) { throw (New-LoaAuditTestGraphError 429 30) }; @{ ok = 1 } } }
+        $r = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddMinutes(2) }
+        $r.Ok | Should -BeTrue; $global:LoaAuditTestSleeps | Should -Be @(30); $global:LoaAuditTestCounter.v | Should -Be 2
+    }
+    It 'rounds the timeout down to whole remaining seconds, capped at 300, and makes no attempt under one second' {
+        Install-MutatingSetMock
+        InModuleScope AuditLogCollection { Mock Invoke-GraphWithRetry { $global:LoaAuditTestCounter.v++; @{ seen = $global:LoaAuditTestCtx.ClientTimeout.TotalSeconds } } }
+        $r = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddSeconds(7.9) }
+        $r.Response.seen | Should -Be 7 -Because '7.9 s remaining is floored to 7, never raised to 8'
+        $r = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddSeconds(900) }
+        $r.Response.seen | Should -Be 300
+        $global:LoaAuditTestCounter.v = 0
+        $r = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddSeconds(0.2) }
+        $r.Throttled | Should -BeTrue; $global:LoaAuditTestCounter.v | Should -Be 0 -Because 'under one whole second no request may start'
+    }
+    It 'a wait past the deadline returns Throttled without sleeping and reports the not-before time' {
+        Mock Invoke-GraphWithRetry { throw (New-LoaAuditTestGraphError 429 600) } -ModuleName AuditLogCollection
+        $r = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddSeconds(90) }
+        $r.Ok | Should -BeFalse; $r.Throttled | Should -BeTrue; $r.NotBeforeUtc | Should -Be $script:now.AddSeconds(600); $global:LoaAuditTestSleeps.Count | Should -Be 0
+        $r.Status | Should -Be 429 -Because 'a Throttled outcome after a failed attempt keeps that attempt''s status'
+    }
+    It 'a deadline already passed returns Throttled before the first call' {
+        Mock Invoke-GraphWithRetry { throw 'must not be called' } -ModuleName AuditLogCollection
+        $r = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddSeconds(-1) }
+        $r.Throttled | Should -BeTrue; Should -Invoke Invoke-GraphWithRetry -ModuleName AuditLogCollection -Times 0
+        $r.Ok | Should -BeFalse; $r.NotBeforeUtc | Should -BeNullOrEmpty -Because 'nothing server-directed is outstanding, only the deadline'
+        Should -Invoke Get-MgRequestContext -ModuleName AuditLogCollection -Times 0 -Because 'no attempt, so no snapshot'
+        Should -Invoke Set-MgRequestContext -ModuleName AuditLogCollection -Times 0
+    }
+    It 'a not-before time inside the deadline is waited out before the first call; outside it returns Throttled' {
+        Mock Invoke-GraphWithRetry { @{ ok = 1 } } -ModuleName AuditLogCollection
+        $r = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddMinutes(5); NotBeforeUtc = $script:now.AddSeconds(45) }
+        $r.Ok | Should -BeTrue; $global:LoaAuditTestSleeps | Should -Be @(45)
+        $r2 = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddSeconds(60); NotBeforeUtc = $script:now.AddSeconds(900) }
+        $r2.Throttled | Should -BeTrue; $r2.NotBeforeUtc | Should -Be $script:now.AddSeconds(900)
+    }
+    It 'backs off 2,4,8 seconds on 503 without Retry-After and gives up at MaxAttempts' {
+        Mock Invoke-GraphWithRetry { throw (New-LoaAuditTestGraphError 503 0) } -ModuleName AuditLogCollection
+        $r = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddMinutes(10); MaxAttempts = 4 }
+        $r.Ok | Should -BeFalse; $r.Throttled | Should -BeTrue; $global:LoaAuditTestSleeps | Should -Be @(2,4,8)
+        Should -Invoke Invoke-GraphWithRetry -ModuleName AuditLogCollection -Times 4 -Exactly
+    }
+    It 'returns Failed with the status at once on 403, never sleeps, and the error carries no URI' {
+        Mock Invoke-GraphWithRetry { throw (New-LoaAuditTestGraphError 403 0) } -ModuleName AuditLogCollection
+        $r = Invoke-AuditRequest @{ Method = 'POST'; Uri = 'https://graph/secret-ZZ'; Body = '{"x":"ZZ"}'; Deadline = $script:now.AddMinutes(2) }
+        $r.Ok | Should -BeFalse; $r.Throttled | Should -BeFalse; $r.Status | Should -Be 403; $global:LoaAuditTestSleeps.Count | Should -Be 0; $r.Error | Should -Not -Match 'ZZ'
+        Should -Invoke Invoke-GraphWithRetry -ModuleName AuditLogCollection -Times 1 -Exactly
+    }
+
+    Context 'the SDK request context around each attempt' {
+        It 'lowers MaxRetry, RetriesTimeLimit and ClientTimeout together for each attempt and restores all four saved values after it' {
+            Install-ScriptedGraphMock @(@{ Status = 503; RetryAfter = 0 }, @{ Response = @{ ok = 1 } })
+            $r = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddMinutes(2) }
+            $r.Ok | Should -BeTrue
+            Should -Invoke Get-MgRequestContext -ModuleName AuditLogCollection -Times 2 -Exactly -Because 'one snapshot per attempt'
+            Should -Invoke Set-MgRequestContext -ModuleName AuditLogCollection -Times 4 -Exactly -Because 'a lowering and a restore per attempt, nothing else'
+            Should -Invoke Set-MgRequestContext -ModuleName AuditLogCollection -Times 1 -Exactly -ParameterFilter { $MaxRetry -eq 0 -and $RetriesTimeLimit -eq 0 -and $ClientTimeout -eq 120 }
+            Should -Invoke Set-MgRequestContext -ModuleName AuditLogCollection -Times 1 -Exactly -ParameterFilter { $MaxRetry -eq 0 -and $RetriesTimeLimit -eq 0 -and $ClientTimeout -eq 118 } -Because 'the second attempt starts after the 2 s back-off'
+            Should -Invoke Set-MgRequestContext -ModuleName AuditLogCollection -Times 2 -Exactly -ParameterFilter { $MaxRetry -eq 3 -and $RetryDelay -eq 3 -and $RetriesTimeLimit -eq 180 -and $ClientTimeout -eq 300 }
+        }
+        It 'is back at the original context while it waits between attempts, and lowered again for the next one' {
+            Install-MutatingSetMock
+            Install-ScriptedGraphMock @(@{ Status = 429; RetryAfter = 30 }, @{ Response = @{ ok = 1 } })
+            $watchingSleep = { param($s) $global:LoaAuditTestCounter.waitSaw = @{ MaxRetry = $global:LoaAuditTestCtx.MaxRetry; ClientTimeout = $global:LoaAuditTestCtx.ClientTimeout.TotalSeconds }; $global:LoaAuditTestSleeps.Add([int]$s); $global:LoaAuditTestClock.T = $global:LoaAuditTestClock.T.AddSeconds($s) }
+            $r = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddMinutes(2) } $watchingSleep
+            $r.Ok | Should -BeTrue
+            $seen = $global:LoaAuditTestCounter.seen
+            $seen.Count | Should -Be 2
+            $seen[0].MaxRetry | Should -Be 0; $seen[0].RetriesTimeLimit | Should -Be 0; $seen[0].ClientTimeout | Should -Be 120
+            $global:LoaAuditTestCounter.waitSaw.MaxRetry | Should -Be 3 -Because 'the context is restored before the wrapper waits'
+            $global:LoaAuditTestCounter.waitSaw.ClientTimeout | Should -Be 300
+            $seen[1].MaxRetry | Should -Be 0; $seen[1].RetriesTimeLimit | Should -Be 0; $seen[1].ClientTimeout | Should -Be 90 -Because '30 of the 120 seconds are gone'
+            $global:LoaAuditTestCtx.MaxRetry | Should -Be 3; $global:LoaAuditTestCtx.ClientTimeout | Should -Be ([timespan]::FromMinutes(5))
+        }
+        It 'takes its snapshot before EVERY attempt: what the context holds at that moment is what comes back' {
+            Install-MutatingSetMock
+            Install-ScriptedGraphMock @(@{ Status = 429; RetryAfter = 5 }, @{ Response = @{ ok = 1 } })
+            $changingSleep = { param($s) $global:LoaAuditTestSleeps.Add([int]$s); $global:LoaAuditTestClock.T = $global:LoaAuditTestClock.T.AddSeconds($s); $global:LoaAuditTestCtx.MaxRetry = 7 }
+            Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddMinutes(2) } $changingSleep | Out-Null
+            $global:LoaAuditTestCtx.MaxRetry | Should -Be 7 -Because 'the second attempt saw 7 and put 7 back; a snapshot taken once would put back the 3 the first attempt found'
+        }
+        It 'sends a body with its JSON content type and no body on a GET, passing the method and the URI through unchanged' {
+            Install-ScriptedGraphMock @(@{ Response = @{ ok = 1 } })
+            Invoke-AuditRequest @{ Method = 'POST'; Uri = 'https://graph.example/q'; Body = '{"a":1}'; Deadline = $script:now.AddMinutes(2) } | Out-Null
+            Invoke-AuditRequest @{ Method = 'GET'; Uri = 'https://graph.example/r'; Deadline = $script:now.AddMinutes(2) } | Out-Null
+            $seen = $global:LoaAuditTestCounter.seen
+            $seen.Count | Should -Be 2
+            $seen[0].Method | Should -Be 'POST'; $seen[0].Uri | Should -Be 'https://graph.example/q'; $seen[0].Body | Should -Be '{"a":1}'; $seen[0].ContentType | Should -Be 'application/json'; $seen[0].MaxRetries | Should -Be 0
+            $seen[1].Method | Should -Be 'GET'; $seen[1].Uri | Should -Be 'https://graph.example/r'; $seen[1].Body | Should -BeNullOrEmpty; $seen[1].ContentType | Should -BeNullOrEmpty; $seen[1].MaxRetries | Should -Be 0
+        }
+    }
+
+    Context 'through the real Invoke-GraphWithRetry' {
+        It 'the helper makes one attempt per call and never sleeps, the wrapper reads the 429 it rethrows, and the body reaches Invoke-MgGraphRequest' {
+            Mock Invoke-MgGraphRequest { $global:LoaAuditTestCounter.v++; if ($global:LoaAuditTestCounter.v -eq 1) { throw (New-LoaAuditTestGraphError 429 30) }; @{ ok = 1 } } -ModuleName Helpers
+            Mock Start-Sleep {} -ModuleName Helpers
+            Mock Write-Log {} -ModuleName Helpers
+            Mock Write-Host {} -ModuleName Helpers
+            $r = Invoke-AuditRequest @{ Method = 'POST'; Uri = 'https://graph.example/q'; Body = '{"a":1}'; Deadline = $script:now.AddMinutes(2) }
+            $r.Ok | Should -BeTrue; $r.Response.ok | Should -Be 1
+            $global:LoaAuditTestCounter.v | Should -Be 2 -Because 'one SDK call per wrapper attempt'
+            $global:LoaAuditTestSleeps | Should -Be @(30) -Because 'the wrapper waited the 429''s Retry-After itself'
+            Should -Invoke Start-Sleep -ModuleName Helpers -Times 0 -Because 'with -MaxRetries 0 the helper rethrows at once instead of sleeping and retrying'
+            Should -Invoke Invoke-MgGraphRequest -ModuleName Helpers -Times 2 -Exactly -ParameterFilter { $Method -eq 'POST' -and $Uri -eq 'https://graph.example/q' -and $Body -eq '{"a":1}' -and $ContentType -eq 'application/json' }
+        }
+    }
+
+    Context 'Retry-After and the back-off' {
+        It 'waits <Expected> s on a 429 whose Retry-After header reads <Header>' -ForEach @(
+            @{ Header = '1'; Expected = 1 }, @{ Header = '30'; Expected = 30 }, @{ Header = '120'; Expected = 120 },
+            @{ Header = 'soon'; Expected = 2 }, @{ Header = '0'; Expected = 2 }, @{ Header = '-5'; Expected = 2 }, @{ Header = '+5'; Expected = 2 }, @{ Header = '7.0'; Expected = 2 }, @{ Header = '2147483648'; Expected = 2 }
+        ) {
+            $global:LoaAuditTestCounter.header = $Header
+            InModuleScope AuditLogCollection {
+                Mock Invoke-GraphWithRetry {
+                    $global:LoaAuditTestCounter.v++
+                    if ($global:LoaAuditTestCounter.v -eq 1) {
+                        $response = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]429)
+                        [void]$response.Headers.TryAddWithoutValidation('X-Unrelated-Number', '99')
+                        [void]$response.Headers.TryAddWithoutValidation('Retry-After', [string]$global:LoaAuditTestCounter.header)
+                        throw [Microsoft.PowerShell.Commands.HttpResponseException]::new('HTTP 429 (test)', $response)
+                    }
+                    @{ ok = 1 }
+                }
+            }
+            $r = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddMinutes(10) }
+            $r.Ok | Should -BeTrue
+            $global:LoaAuditTestSleeps | Should -Be @($Expected) -Because 'a usable Retry-After is waited as given, even when shorter than the back-off; anything else falls back to the back-off'
+        }
+        It 'defaults to six attempts and backs off 2, 4, 8, 16 and 32 seconds' {
+            Install-ScriptedGraphMock @(@{ Status = 503; RetryAfter = 0 })
+            $r = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddMinutes(10) }
+            $r.Ok | Should -BeFalse; $r.Throttled | Should -BeTrue
+            $global:LoaAuditTestCounter.v | Should -Be 6
+            $global:LoaAuditTestSleeps | Should -Be @(2, 4, 8, 16, 32)
+        }
+        It 'makes exactly one attempt with MaxAttempts 1 and never sleeps' {
+            Install-ScriptedGraphMock @(@{ Status = 503; RetryAfter = 0 })
+            $r = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddMinutes(10); MaxAttempts = 1 }
+            $r.Throttled | Should -BeTrue; $global:LoaAuditTestCounter.v | Should -Be 1; $global:LoaAuditTestSleeps.Count | Should -Be 0
+        }
+        It 'gives up at MaxAttempts without a further wait and reports when another attempt could be made' {
+            Install-ScriptedGraphMock @(@{ Status = 429; RetryAfter = 5 })
+            $r = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddMinutes(10); MaxAttempts = 2 }
+            $r.Ok | Should -BeFalse; $r.Throttled | Should -BeTrue; $r.Status | Should -Be 429
+            $global:LoaAuditTestCounter.v | Should -Be 2; $global:LoaAuditTestSleeps | Should -Be @(5)
+            $r.NotBeforeUtc | Should -Be $script:now.AddSeconds(10) -Because 'the second 429 came 5 s into the run and asked for 5 s more'
+        }
+    }
+
+    Context 'the deadline and the not-before time' {
+        It 'takes a wait that leaves exactly one whole second of the deadline' {
+            Install-MutatingSetMock
+            Install-ScriptedGraphMock @(@{ Status = 429; RetryAfter = 30 }, @{ Response = @{ ok = 1 } })
+            $r = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddSeconds(31) }
+            $r.Ok | Should -BeTrue; $global:LoaAuditTestSleeps | Should -Be @(30)
+            $global:LoaAuditTestCounter.seen[1].ClientTimeout | Should -Be 1 -Because 'one whole second is left, so the request may start'
+        }
+        It 'refuses a wait that leaves less than one whole second of the deadline, without sleeping' {
+            Install-ScriptedGraphMock @(@{ Status = 429; RetryAfter = 30 }, @{ Response = @{ ok = 1 } })
+            $r = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddSeconds(30.9) }
+            $r.Ok | Should -BeFalse; $r.Throttled | Should -BeTrue; $r.NotBeforeUtc | Should -Be $script:now.AddSeconds(30)
+            $global:LoaAuditTestSleeps.Count | Should -Be 0 -Because 'a wait that would leave under a second is a wait for nothing'
+            $global:LoaAuditTestCounter.v | Should -Be 1
+        }
+        It 'does not start a request after a sleep that overran the deadline: the clock is read again after waiting' {
+            Install-ScriptedGraphMock @(@{ Status = 429; RetryAfter = 30 }, @{ Response = @{ ok = 1 } })
+            $overrunningSleep = { param($s) $global:LoaAuditTestSleeps.Add([int]$s); $global:LoaAuditTestClock.T = $global:LoaAuditTestClock.T.AddSeconds($s + 100) }
+            $r = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddSeconds(60) } $overrunningSleep
+            $r.Ok | Should -BeFalse; $r.Throttled | Should -BeTrue
+            $global:LoaAuditTestCounter.v | Should -Be 1 -Because 'the second attempt would start 70 s past the deadline'
+        }
+        It 'does not wait for a not-before time that is <Case>' -ForEach @(
+            @{ Case = 'unset'; Offset = $null }, @{ Case = 'five seconds past'; Offset = -5 }, @{ Case = 'exactly now'; Offset = 0 }
+        ) {
+            Mock Invoke-GraphWithRetry { @{ ok = 1 } } -ModuleName AuditLogCollection
+            $arguments = @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddMinutes(2); NotBeforeUtc = $null }
+            if ($null -ne $Offset) { $arguments.NotBeforeUtc = $script:now.AddSeconds($Offset) }
+            $r = Invoke-AuditRequest $arguments
+            $r.Ok | Should -BeTrue; $global:LoaAuditTestSleeps.Count | Should -Be 0
+        }
+        It 'rounds a fractional wait UP to whole seconds, so the request never starts before the not-before time' {
+            Mock Invoke-GraphWithRetry { @{ ok = 1 } } -ModuleName AuditLogCollection
+            $r = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddMinutes(5); NotBeforeUtc = $script:now.AddSeconds(44.3) }
+            $r.Ok | Should -BeTrue; $global:LoaAuditTestSleeps | Should -Be @(45)
+            $global:LoaAuditTestClock.T | Should -BeGreaterOrEqual $script:now.AddSeconds(44.3)
+        }
+        It 'does not report a not-before time that has already passed' {
+            Mock Invoke-GraphWithRetry { throw 'must not be called' } -ModuleName AuditLogCollection
+            $r = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddSeconds(-1); NotBeforeUtc = $script:now.AddSeconds(-30) }
+            $r.Throttled | Should -BeTrue; $r.NotBeforeUtc | Should -BeNullOrEmpty
+        }
+        It 'carries a not-before time it could not wait for, also when the deadline is already past' {
+            Mock Invoke-GraphWithRetry { throw 'must not be called' } -ModuleName AuditLogCollection
+            $r = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddSeconds(-1); NotBeforeUtc = $script:now.AddSeconds(30) }
+            $r.Throttled | Should -BeTrue; $r.NotBeforeUtc | Should -Be $script:now.AddSeconds(30)
+            Should -Invoke Invoke-GraphWithRetry -ModuleName AuditLogCollection -Times 0
+        }
+        It 'reads a Deadline and a NotBeforeUtc given as local time as the same instants' {
+            Install-MutatingSetMock
+            Install-ScriptedGraphMock @(@{ Response = @{ ok = 1 } })
+            $r = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddMinutes(2).ToLocalTime(); NotBeforeUtc = $script:now.AddSeconds(45).ToLocalTime() }
+            $r.Ok | Should -BeTrue; $global:LoaAuditTestSleeps | Should -Be @(45)
+            $global:LoaAuditTestCounter.seen[0].ClientTimeout | Should -Be 75 -Because '120 s of deadline minus the 45 s wait'
+        }
+    }
+
+    Context 'the outcome object and the Error text' {
+        It 'returns the same six keys with the same types on <Path>' -ForEach @(
+            @{ Path = 'a success'; Steps = @(@{ Response = @{ ok = 1 } }); Deadline = 120; Attempts = 6; Ok = $true; Throttled = $false; Status = 200 }
+            @{ Path = 'a non-retryable failure'; Steps = @(@{ Status = 403; RetryAfter = 0 }); Deadline = 120; Attempts = 6; Ok = $false; Throttled = $false; Status = 403 }
+            @{ Path = 'a wait past the deadline'; Steps = @(@{ Status = 429; RetryAfter = 600 }); Deadline = 90; Attempts = 6; Ok = $false; Throttled = $true; Status = 429 }
+            @{ Path = 'exhausted attempts'; Steps = @(@{ Status = 503; RetryAfter = 0 }); Deadline = 600; Attempts = 2; Ok = $false; Throttled = $true; Status = 503 }
+            @{ Path = 'a deadline already past'; Steps = @(@{ Response = @{ ok = 1 } }); Deadline = -1; Attempts = 6; Ok = $false; Throttled = $true; Status = 0 }
+        ) {
+            Install-ScriptedGraphMock $Steps
+            $r = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddSeconds($Deadline); MaxAttempts = $Attempts }
+            @($r.Keys | Sort-Object) | Should -Be @('Error', 'NotBeforeUtc', 'Ok', 'Response', 'Status', 'Throttled')
+            $r.Ok | Should -BeOfType [bool]; $r.Throttled | Should -BeOfType [bool]; $r.Status | Should -BeOfType [int]; $r.Error | Should -BeOfType [string]
+            $r.Ok | Should -Be $Ok; $r.Throttled | Should -Be $Throttled; $r.Status | Should -Be $Status
+            if ($Ok) { $r.Response.ok | Should -Be 1; $r.Error | Should -BeExactly ''; $r.NotBeforeUtc | Should -BeNullOrEmpty }
+            else { $r.Response | Should -BeNullOrEmpty }
+            if (-not $Throttled -and -not $Ok) { $r.NotBeforeUtc | Should -BeNullOrEmpty }
+        }
+        It 'treats <Status> as <Kind>' -ForEach @(
+            @{ Status = 400; Kind = 'Failed' }, @{ Status = 401; Kind = 'Failed' }, @{ Status = 403; Kind = 'Failed' }, @{ Status = 404; Kind = 'Failed' }, @{ Status = 451; Kind = 'Failed' },
+            @{ Status = 429; Kind = 'Throttled' }, @{ Status = 500; Kind = 'Throttled' }, @{ Status = 502; Kind = 'Throttled' }, @{ Status = 503; Kind = 'Throttled' }, @{ Status = 504; Kind = 'Throttled' }, @{ Status = 511; Kind = 'Throttled' }
+        ) {
+            Install-ScriptedGraphMock @(@{ Status = $Status; RetryAfter = 0 })
+            $r = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddMinutes(10); MaxAttempts = 2 }
+            $r.Ok | Should -BeFalse; $r.Status | Should -Be $Status
+            if ($Kind -eq 'Failed') { $r.Throttled | Should -BeFalse; $global:LoaAuditTestCounter.v | Should -Be 1; $global:LoaAuditTestSleeps.Count | Should -Be 0 }
+            else { $r.Throttled | Should -BeTrue; $global:LoaAuditTestCounter.v | Should -Be 2; $global:LoaAuditTestSleeps | Should -Be @(2) }
+            $r.Error | Should -BeExactly "HttpResponseException, status $Status"
+        }
+        It 'treats the exact edges of the 5xx range as written: <Status> is <Kind>' -ForEach @(
+            @{ Status = 499; Kind = 'Failed' }, @{ Status = 599; Kind = 'Throttled' }, @{ Status = 600; Kind = 'Failed' }
+        ) {
+            $global:LoaAuditTestCounter.status = $Status
+            InModuleScope AuditLogCollection {
+                Mock Invoke-GraphWithRetry {
+                    $global:LoaAuditTestCounter.v++
+                    # 499, 599 and 600 are not members of HttpStatusCode and PowerShell rejects a plain cast to an undefined member, so
+                    # the shared error factory cannot build them; Enum.ToObject can.
+                    $response = [System.Net.Http.HttpResponseMessage]::new([System.Enum]::ToObject([System.Net.HttpStatusCode], [int]$global:LoaAuditTestCounter.status))
+                    throw [Microsoft.PowerShell.Commands.HttpResponseException]::new('HTTP error (test)', $response)
+                }
+            }
+            $r = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddMinutes(10); MaxAttempts = 2 }
+            $r.Ok | Should -BeFalse; $r.Status | Should -Be $Status
+            if ($Kind -eq 'Failed') { $r.Throttled | Should -BeFalse; $global:LoaAuditTestCounter.v | Should -Be 1 }
+            else { $r.Throttled | Should -BeTrue; $global:LoaAuditTestCounter.v | Should -Be 2 }
+        }
+        It 'puts only the exception type name and the status into Error, never the message, the URI, the body or the response text: <Case>' -ForEach @(
+            @{ Case = 'a Failed 400'; Status = 400; Expected = 'HttpResponseException, status 400' }
+            @{ Case = 'a Throttled 503'; Status = 503; Expected = 'HttpResponseException, status 503' }
+            @{ Case = 'an exception without a response'; Status = 0; Expected = 'InvalidOperationException, status 0' }
+        ) {
+            $global:LoaAuditTestCounter.status = $Status
+            InModuleScope AuditLogCollection {
+                Mock Invoke-GraphWithRetry {
+                    $statusToThrow = [int]$global:LoaAuditTestCounter.status
+                    $message = 'Response status code does not indicate success for https://graph.example/secret-ZZ with body {"x":"ZZ"} and response text ZZ-detail'
+                    if ($statusToThrow -eq 0) { throw [System.InvalidOperationException]::new($message) }
+                    $response = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]$statusToThrow)
+                    $response.Content = [System.Net.Http.StringContent]::new('{"error":{"message":"ZZ-response-text"}}')
+                    throw [Microsoft.PowerShell.Commands.HttpResponseException]::new($message, $response)
+                }
+            }
+            $r = Invoke-AuditRequest @{ Method = 'POST'; Uri = 'https://graph.example/secret-ZZ'; Body = '{"x":"ZZ"}'; Deadline = $script:now.AddMinutes(10); MaxAttempts = 2 }
+            $r.Ok | Should -BeFalse
+            $r.Error | Should -BeExactly $Expected
+            $r.Error | Should -Not -Match 'ZZ'
+            $r.Error | Should -Not -Match 'graph\.example'
+        }
+        It 'retries an exception that carries no response as status 0, and the Error names its type' {
+            InModuleScope AuditLogCollection { Mock Invoke-GraphWithRetry { $global:LoaAuditTestCounter.v++; throw [System.TimeoutException]::new('the operation timed out') } }
+            $r = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddMinutes(10); MaxAttempts = 3 }
+            $r.Ok | Should -BeFalse; $r.Throttled | Should -BeTrue; $r.Status | Should -Be 0
+            $global:LoaAuditTestCounter.v | Should -Be 3; $global:LoaAuditTestSleeps | Should -Be @(2, 4)
+            $r.Error | Should -BeExactly 'TimeoutException, status 0'
+        }
+        It 'writes nothing to any stream beyond its outcome, on a success after a retry, a failure and a throttle' {
+            Install-ScriptedGraphMock @(@{ Status = 429; RetryAfter = 5 }, @{ Response = @{ ok = 1 } })
+            $emitted = @(Invoke-AuditRequest @{ Method = 'POST'; Uri = 'https://graph.example/secret-ZZ'; Body = '{"x":"ZZ"}'; Deadline = $script:now.AddMinutes(2) } *>&1)
+            $emitted.Count | Should -Be 1; $emitted[0].Ok | Should -BeTrue
+            Install-ScriptedGraphMock @(@{ Status = 403; RetryAfter = 0 })
+            $emitted = @(Invoke-AuditRequest @{ Method = 'POST'; Uri = 'https://graph.example/secret-ZZ'; Body = '{"x":"ZZ"}'; Deadline = $script:now.AddMinutes(2) } *>&1)
+            $emitted.Count | Should -Be 1; $emitted[0].Status | Should -Be 403
+            Install-ScriptedGraphMock @(@{ Status = 429; RetryAfter = 900 })
+            $emitted = @(Invoke-AuditRequest @{ Method = 'POST'; Uri = 'https://graph.example/secret-ZZ'; Body = '{"x":"ZZ"}'; Deadline = $script:now.AddMinutes(2) } *>&1)
+            $emitted.Count | Should -Be 1; $emitted[0].Throttled | Should -BeTrue
+        }
+    }
+
+    Context 'when the SDK request context cannot be read, set or restored' {
+        It 'makes no request and fails closed when the context cannot be read: <Case>' -ForEach @(
+            @{ Case = 'Get-MgRequestContext throws'; Mode = 'throw' }, @{ Case = 'Get-MgRequestContext returns nothing'; Mode = 'null' }
+        ) {
+            $global:LoaAuditTestCounter.mode = $Mode
+            InModuleScope AuditLogCollection { Mock Get-MgRequestContext { if ($global:LoaAuditTestCounter.mode -eq 'throw') { throw 'the SDK is not loaded ZZ' }; $null } }
+            Install-ScriptedGraphMock @(@{ Response = @{ ok = 1 } })
+            $r = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddMinutes(2) }
+            $r.Ok | Should -BeFalse; $r.Throttled | Should -BeFalse; $r.Status | Should -Be 0
+            $global:LoaAuditTestCounter.v | Should -Be 0 -Because 'a request that cannot run under the lowered context must not run at all'
+            Should -Invoke Set-MgRequestContext -ModuleName AuditLogCollection -Times 0
+            $global:LoaAuditTestSleeps.Count | Should -Be 0
+            $r.Error | Should -Match '^[A-Za-z]+, status 0$' -Because 'even here Error is an exception type name and a status, nothing from the failure'
+            $r.Error | Should -Not -Match 'ZZ'
+        }
+        It 'makes no request when lowering the context fails, and still puts back what it found' {
+            Install-ScriptedGraphMock @(@{ Response = @{ ok = 1 } })
+            $global:LoaAuditTestCounter.sets = 0
+            InModuleScope AuditLogCollection { Mock Set-MgRequestContext { $global:LoaAuditTestCounter.sets++; if ($global:LoaAuditTestCounter.sets -eq 1) { throw 'cannot set ZZ' } } }
+            $r = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'u'; Deadline = $script:now.AddMinutes(2) }
+            $r.Ok | Should -BeFalse; $r.Throttled | Should -BeFalse
+            $global:LoaAuditTestCounter.v | Should -Be 0
+            Should -Invoke Set-MgRequestContext -ModuleName AuditLogCollection -Times 1 -Exactly -ParameterFilter { $MaxRetry -eq 3 -and $RetryDelay -eq 3 -and $RetriesTimeLimit -eq 180 -and $ClientTimeout -eq 300 }
+            $r.Error | Should -Not -Match 'ZZ'
+        }
+        It 'keeps the outcome and does not throw when the context cannot be restored, and logs one warning that names nothing' {
+            Install-ScriptedGraphMock @(@{ Response = @{ ok = 1 } })
+            Mock Write-Log {} -ModuleName AuditLogCollection
+            $global:LoaAuditTestCounter.sets = 0
+            InModuleScope AuditLogCollection { Mock Set-MgRequestContext { $global:LoaAuditTestCounter.sets++; if ($global:LoaAuditTestCounter.sets -eq 2) { throw 'cannot restore ZZ' } } }
+            $r = Invoke-AuditRequest @{ Method = 'GET'; Uri = 'https://graph.example/secret-ZZ'; Deadline = $script:now.AddMinutes(2) }
+            $r.Ok | Should -BeTrue; $r.Response.ok | Should -Be 1
+            Should -Invoke Write-Log -ModuleName AuditLogCollection -Times 1 -Exactly -ParameterFilter { $Level -eq 'WARN' -and $Message -notmatch 'ZZ|graph\.example' }
+        }
+    }
+}
+
+# Source pins on the module text, read off the parse tree so a comment or a string that mentions a command never counts.
+Describe 'Invoke-AuditLogRequest source pins' {
+    BeforeAll {
+        $tokens = $null
+        $parseErrors = $null
+        $script:moduleAst = [System.Management.Automation.Language.Parser]::ParseFile($script:auditLogModulePath, [ref]$tokens, [ref]$parseErrors)
+        $script:moduleParseErrors = @($parseErrors)
+        $script:commandsNamed = {
+            param($Ast, [string]$Name)
+            @($Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq $Name }, $true))
+        }
+        $script:helperCalls = @(& $script:commandsNamed $script:moduleAst 'Invoke-GraphWithRetry')
+    }
+    It 'parses without errors and calls Invoke-GraphWithRetry at least once, so the pins below read something' {
+        $script:moduleParseErrors.Count | Should -Be 0
+        $script:helperCalls.Count | Should -BeGreaterThan 0
+    }
+    It 'carries a literal -MaxRetries 0 on every Invoke-GraphWithRetry call: as many occurrences as calls (a splat would hide it)' {
+        $calls = $script:helperCalls.Count
+        $calls | Should -BeGreaterThan 0 -Because 'a pin over no call proves nothing'
+        $withoutZero = [System.Collections.Generic.List[int]]::new()
+        foreach ($call in $script:helperCalls) {
+            $maxRetriesArgument = $null
+            $elements = $call.CommandElements
+            for ($i = 0; $i -lt $elements.Count; $i++) {
+                if ($elements[$i] -isnot [System.Management.Automation.Language.CommandParameterAst] -or $elements[$i].ParameterName -ne 'MaxRetries') { continue }
+                $maxRetriesArgument = $elements[$i].Argument
+                if ($null -eq $maxRetriesArgument -and ($i + 1) -lt $elements.Count) { $maxRetriesArgument = $elements[$i + 1] }
+            }
+            $isLiteralZero = ($maxRetriesArgument -is [System.Management.Automation.Language.ConstantExpressionAst]) -and ($maxRetriesArgument.Value -eq 0)
+            if (-not $isLiteralZero) { $withoutZero.Add($call.Extent.StartLineNumber) }
+        }
+        $withZero = $calls - $withoutZero.Count
+        $withZero | Should -Be $calls -Because "the module calls Invoke-GraphWithRetry $calls time(s) and $withZero carry a literal -MaxRetries 0; the lane owns every retry (no literal zero on line(s) $($withoutZero -join ', '))"
+    }
+    It 'makes every Invoke-GraphWithRetry call from a function that also reads and sets the SDK request context' {
+        $script:helperCalls.Count | Should -BeGreaterThan 0 -Because 'a pin over no call proves nothing'
+        foreach ($call in $script:helperCalls) {
+            $function = $call.Parent
+            while ($null -ne $function -and $function -isnot [System.Management.Automation.Language.FunctionDefinitionAst]) { $function = $function.Parent }
+            ($null -ne $function) | Should -BeTrue -Because "the call on line $($call.Extent.StartLineNumber) must sit inside a function"
+            @(& $script:commandsNamed $function 'Get-MgRequestContext').Count | Should -BeGreaterThan 0 -Because "$($function.Name) must snapshot the SDK request context"
+            @(& $script:commandsNamed $function 'Set-MgRequestContext').Count | Should -BeGreaterThan 0 -Because "$($function.Name) must lower the SDK request context for the call"
+        }
+    }
+    It 'never calls Invoke-MgGraphRequest itself: every Graph call of the lane goes through the one wrapper' {
+        @(& $script:commandsNamed $script:moduleAst 'Invoke-MgGraphRequest').Count | Should -Be 0
+    }
+    It 'defaults -Clock to the system UTC clock and -Sleep to Start-Sleep in seconds, the only parts an injected test cannot reach' {
+        $wrapper = $script:moduleAst.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Invoke-AuditLogRequest' }, $true)
+        ($null -ne $wrapper) | Should -BeTrue
+        $defaults = @{}
+        foreach ($parameter in $wrapper.Body.ParamBlock.Parameters) { $defaults[$parameter.Name.VariablePath.UserPath] = $parameter.DefaultValue.Extent.Text }
+        $defaults['Clock'] | Should -Match '^\{\s*\[datetime\]::UtcNow\s*\}$'
+        $defaults['Sleep'] | Should -Match '^\{\s*param\(\$s\)\s*Start-Sleep\s+-Seconds\s+\$s\s*\}$'
+    }
+    It 'keeps Invoke-AuditLogRequest private' {
+        (Get-Module AuditLogCollection).ExportedCommands.ContainsKey('Invoke-AuditLogRequest') | Should -BeFalse
+        InModuleScope AuditLogCollection { [bool](Get-Command Invoke-AuditLogRequest -ErrorAction SilentlyContinue) } | Should -BeTrue -Because 'the pin must see the function it keeps private'
     }
 }
 

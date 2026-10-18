@@ -13,10 +13,10 @@
 #
 # The window follows the run's -ReportPeriod (D7 / D30 / D90 / D180) and never exceeds the 180 days Audit (Standard)
 # keeps. It is cut into consecutive 7-day slices counted from the window's start (the newest is the shorter one when the
-# window is not a multiple of 7), and the slices are handled newest first, so a run that cannot finish has read the most
-# recent weeks. Each is searched on its own, because a single search stops at its record-count limit (baseline 1,000,000
-# records) and a busy tenant can reach that in one week of Copilot use. Adjacent slices share their boundary instant, so
-# a record stamped exactly on it can come back from two searches; the aggregation counts each record id once.
+# window is not a multiple of 7), and the slices are handled newest first, so a run that cannot finish has submitted the
+# most recent weeks first. Each is searched on its own, because a single search stops at its record-count limit (baseline
+# 1,000,000 records) and a busy tenant can reach that in one week of Copilot use. Adjacent slices share their boundary
+# instant, so a record stamped exactly on it can come back from two searches; the aggregation counts each record id once.
 #
 # A request body and its display name carry no tenant, user or resource value: the display name is
 # "LOA <family> <slice start date>".
@@ -24,9 +24,14 @@
 # Every returned record is classified before it is counted, and only a record whose actor is a user counts (user type
 # regular, admin or guest, with a user principal name): system, application and service-principal actors are skipped. A
 # record counts at most once, by its id. What reaches the per-user profile is counts, dates and host names. The resource
-# names, URLs and thread and message ids in a payload are read to be counted and dropped on the spot. App and plugin ids
-# are held only as distinct-count keys inside the store until the profile is finalized; never copied into it, logged or
-# exported.
+# names, URLs and thread and message ids in a payload are read to be counted and dropped on the spot. App names (or ids)
+# and plugin ids (or names) are held only as distinct-count keys inside the store, which is never returned, logged or
+# written; never copied into the profile.
+#
+# Every Graph call of the lane goes through the private Invoke-AuditLogRequest, which owns attempts, waits and the
+# deadline: it calls Invoke-GraphWithRetry with -MaxRetries 0 and under a lowered Graph SDK request context, so
+# neither the helper nor the SDK retries or sleeps on its own, and it never starts a request, or a wait, that would
+# run past the deadline.
 #
 # Refs (Microsoft Learn; the facts are section 2 of the design spec, read 2026-10-17; URLs confirmed 2026-10-18):
 #   Create auditLogQuery (body properties, recordTypeFilters, operationFilters)
@@ -537,8 +542,9 @@ function Add-AuditLogRecord {
         metric changed.
 
         Per user only counts, dates and host names are kept. The payload's resource names, URLs and thread and message
-        ids are read here and dropped. An app or plugin id is held only as a distinct-count key inside the store until
-        the profile is finalized, and Complete-AuditLogProfile never copies it out. Nothing is written to any stream.
+        ids are read here and dropped. App names (or ids) and plugin ids (or names) are held only as distinct-count keys
+        inside the store, which is never returned, logged or written; never copied into the profile. Nothing is written
+        to any stream.
     #>
     [CmdletBinding()]
     [OutputType([bool])]
@@ -655,6 +661,233 @@ function Complete-AuditLogProfile {
         $profileByUser[$pair.Key] = ConvertTo-AuditLogProfileEntry -Accumulator $pair.Value
     }
     return $profileByUser
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The request wrapper: every Graph call of the lane goes through Invoke-AuditLogRequest
+# ---------------------------------------------------------------------------------------------------------------------
+
+# The most seconds the SDK may spend on one request, however much of the deadline is left.
+$script:AuditLogMaxRequestTimeoutSeconds = 300
+# The back-off wait before the second attempt, in seconds. It doubles with every further attempt.
+$script:AuditLogBackoffBaseSeconds = 2
+
+# The one outcome shape every path of Invoke-AuditLogRequest returns. Status is the HTTP status of the last attempt,
+# 0 when there was none or it carried none. Error is the exception type name and that status, never anything from the
+# request or the response.
+function Initialize-AuditLogRequestOutcome {
+    [OutputType([hashtable])]
+    param(
+        [bool]$Ok = $false,
+        [int]$Status = 0,
+        $Response = $null,
+        [bool]$Throttled = $false,
+        $NotBeforeUtc = $null,
+        [string]$ErrorText = ''
+    )
+
+    return @{ Ok = $Ok; Status = $Status; Response = $Response; Throttled = $Throttled; NotBeforeUtc = $NotBeforeUtc; Error = $ErrorText }
+}
+
+# 429, any 5xx and a failure that carried no HTTP status at all (a timeout, a dropped connection) are worth another
+# attempt.
+function Test-AuditLogRetryableStatus {
+    [OutputType([bool])]
+    param([int]$Status)
+
+    return ($Status -eq 0) -or ($Status -eq 429) -or ($Status -ge 500 -and $Status -le 599)
+}
+
+# The seconds a failed request's Retry-After header asks for, or 0 when the response carries no usable one. Only a whole
+# number of seconds is read, digits alone (NumberStyles.None): an HTTP-date, text, a sign, a decimal point and a number
+# too large for an Int32 all fail to parse and read as 0, and so does a header of 0. The caller applies its back-off
+# whenever the answer is not above zero.
+function Get-AuditLogRetryAfterDelay {
+    [OutputType([int])]
+    param($Response)
+
+    if ($null -eq $Response) { return 0 }
+    foreach ($header in $Response.Headers) {
+        if ($header.Key -ne 'Retry-After') { continue }
+        $seconds = 0
+        $text = [string]($header.Value | Select-Object -First 1)
+        if ([int]::TryParse($text, [System.Globalization.NumberStyles]::None, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$seconds)) { return $seconds }
+        return 0
+    }
+    return 0
+}
+
+# One attempt at one request, under a lowered Graph SDK request context. A failure of the request or of the context is a
+# result, not an exception. Returns @{ Succeeded; Response; Status; ErrorName; RetryAfterSeconds; Retryable };
+# ErrorName is the exception type name only.
+#
+# The SDK keeps its retry and timeout settings in ONE mutable request-context object (Microsoft.Graph.Authentication
+# 2.36.1: Get-MgRequestContext returns the instance Set-MgRequestContext changes; ClientTimeout and RetriesTimeLimit are
+# TimeSpan on the object and whole seconds on the setter, and a TimeSpan passed to the setter fails to bind). The SDK
+# would retry a 429 or a 5xx by itself and sleep past the lane's deadline, so for the call the context is lowered to no
+# SDK retries, no retry time limit and the timeout the deadline leaves, and put back afterwards. The snapshot is taken
+# FIRST and holds four independent numbers, never the object: the object is live, so a snapshot taken after the
+# lowering, or a restore read from the object, would put the lowered values back. A request whose context cannot be
+# read or lowered is not made at all.
+function Invoke-AuditLogGraphAttempt {
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)][string]$Method,
+        [Parameter(Mandatory)][string]$Uri,
+        [string]$Body,
+        [Parameter(Mandatory)][int]$TimeoutSeconds
+    )
+
+    $attempt = @{ Succeeded = $false; Response = $null; Status = 0; ErrorName = ''; RetryAfterSeconds = 0; Retryable = $false }
+    $saved = $null
+    $callStarted = $false
+    try {
+        $context = Get-MgRequestContext
+        if ($null -eq $context) { throw [System.InvalidOperationException]::new('The Graph SDK request context is not available.') }
+        $saved = @{
+            MaxRetry         = [int]$context.MaxRetry
+            RetryDelay       = [int]$context.RetryDelay
+            RetriesTimeLimit = [int]$context.RetriesTimeLimit.TotalSeconds
+            ClientTimeout    = [int]$context.ClientTimeout.TotalSeconds
+        }
+        Set-MgRequestContext -MaxRetry 0 -RetriesTimeLimit 0 -ClientTimeout $TimeoutSeconds | Out-Null
+
+        # A body is JSON in this lane; the content type is stated because Invoke-MgGraphRequest documents no default.
+        $bodyArguments = @{}
+        if (-not [string]::IsNullOrEmpty($Body)) { $bodyArguments = @{ Body = $Body; ContentType = 'application/json' } }
+        $callStarted = $true
+        $attempt.Response = Invoke-GraphWithRetry -Method $Method -Uri $Uri -MaxRetries 0 @bodyArguments
+        $attempt.Succeeded = $true
+    }
+    catch {
+        $failure = $_
+        $httpResponse = $null
+        if ($failure.Exception.PSObject.Properties['Response']) { $httpResponse = $failure.Exception.Response }
+        if ($null -ne $httpResponse -and $null -ne $httpResponse.StatusCode) { $attempt.Status = [int]$httpResponse.StatusCode }
+        $attempt.ErrorName = $failure.Exception.GetType().Name
+        $attempt.RetryAfterSeconds = Get-AuditLogRetryAfterDelay -Response $httpResponse
+        $attempt.Retryable = $callStarted -and (Test-AuditLogRetryableStatus -Status $attempt.Status)
+    }
+    finally {
+        if ($null -ne $saved) {
+            try {
+                Set-MgRequestContext -MaxRetry $saved.MaxRetry -RetryDelay $saved.RetryDelay -RetriesTimeLimit $saved.RetriesTimeLimit -ClientTimeout $saved.ClientTimeout | Out-Null
+            }
+            catch {
+                Write-Log -Message "Audit log: the Graph SDK request context could not be put back ($($_.Exception.GetType().Name))." -Level WARN
+            }
+        }
+    }
+    return $attempt
+}
+
+function Invoke-AuditLogRequest {
+    <#
+    .SYNOPSIS
+        One Graph request of the audit-log lane, with the lane's own attempts, waits and deadline. Private.
+    .DESCRIPTION
+        Every Graph call of the lane, POST and GET, goes through this function. It makes each attempt through
+        Invoke-GraphWithRetry with -MaxRetries 0 and under a lowered Graph SDK request context
+        (Invoke-AuditLogGraphAttempt), so neither the helper nor the SDK retries or sleeps on its own: this function owns
+        every attempt, every wait and the deadline.
+
+        Before EVERY attempt, the first included, the clock is read:
+          - The remaining time is the whole seconds left to Deadline (rounded DOWN). When less than one whole second is
+            left no request starts and the outcome is Throttled. Otherwise the request timeout is the remaining seconds,
+            at most 300.
+          - A NotBeforeUtc still in the future is waited out, once, when that wait leaves at least one whole second of
+            the deadline. When it does not, nothing is waited and the outcome is Throttled, carrying that NotBeforeUtc
+            (the caller's drain honours it later). The clock is read again after a wait.
+
+        A failure of 429, of any 5xx, or with no HTTP status at all (a timeout) is retried, up to MaxAttempts attempts.
+        The wait is the Retry-After header's whole seconds when it has a usable one, otherwise 2 seconds doubling with
+        every attempt (2, 4, 8 ...), and it is treated exactly like a NotBeforeUtc, so a wait that would cross the
+        deadline is never started: the outcome is Throttled at once, with the time the wait would have ended as
+        NotBeforeUtc. After the last attempt the outcome is Throttled without a wait, with the time a further attempt
+        could have been made. Every other status (400, 401, 403, 404 ...) is a Failed outcome at once, with its status
+        and no retry. A request whose SDK request context cannot be read or lowered is not made and is a Failed outcome
+        with status 0.
+
+        A failure, a throttle, a passed deadline and an unusable SDK request context are all outcomes, never exceptions.
+        Returns @{ Ok [bool]; Status [int]; Response; Throttled [bool]; NotBeforeUtc [datetime or $null];
+        Error [string] }. On success Ok is $true, Status is 200 (Invoke-MgGraphRequest does not expose the success
+        status) and Response is what the call returned. Otherwise Response is $null, Status is the last attempt's HTTP
+        status (0 when it had none or no attempt was made) and Error holds that attempt's exception type name and status
+        ("HttpResponseException, status 403") and nothing else: never the URI, the body, the exception message or the
+        response text.
+    .PARAMETER Method
+        The HTTP method, GET or POST.
+    .PARAMETER Uri
+        The request URI. It is passed on and never returned or logged.
+    .PARAMETER Body
+        The JSON request body of a POST; none is sent when it is blank.
+    .PARAMETER Deadline
+        The UTC instant the whole request, waits included, must end by.
+    .PARAMETER NotBeforeUtc
+        A UTC instant before which no request may start (a server-directed wait carried over from an earlier outcome).
+    .PARAMETER MaxAttempts
+        The most attempts to make, 6 by default.
+    .PARAMETER Clock
+        Returns the current UTC time. A test seam; the default reads the system clock.
+    .PARAMETER Sleep
+        Waits the given number of whole seconds. A test seam; the default is Start-Sleep.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)][string]$Method,
+        [Parameter(Mandatory)][string]$Uri,
+        [string]$Body,
+        [Parameter(Mandatory)][datetime]$Deadline,
+        [Nullable[datetime]]$NotBeforeUtc,
+        [ValidateRange(1, 20)][int]$MaxAttempts = 6,
+        [scriptblock]$Clock = { [datetime]::UtcNow },
+        [scriptblock]$Sleep = { param($s) Start-Sleep -Seconds $s }
+    )
+
+    $deadlineUtc = $Deadline.ToUniversalTime()
+    $notBefore = $null
+    if ($null -ne $NotBeforeUtc) { $notBefore = ([datetime]$NotBeforeUtc).ToUniversalTime() }
+    $attemptNumber = 0
+    $lastStatus = 0
+    $lastError = ''
+
+    while ($true) {
+        $now = ([datetime](& $Clock)).ToUniversalTime()
+        if ($null -ne $notBefore -and $now -lt $notBefore) {
+            # Whole seconds, rounded UP so the wait never ends before the not-before time. A wait that would leave less
+            # than one whole second of the deadline is a wait for nothing: no sleep, the not-before time is handed back.
+            $waitSeconds = [math]::Ceiling(($notBefore - $now).TotalSeconds)
+            if ([math]::Floor(($deadlineUtc - $now).TotalSeconds - $waitSeconds) -lt 1) {
+                return Initialize-AuditLogRequestOutcome -Throttled $true -Status $lastStatus -NotBeforeUtc $notBefore -ErrorText $lastError
+            }
+            & $Sleep ([int]$waitSeconds) | Out-Null
+            $now = ([datetime](& $Clock)).ToUniversalTime()
+        }
+        $remaining = [math]::Floor(($deadlineUtc - $now).TotalSeconds)
+        if ($remaining -lt 1) {
+            return Initialize-AuditLogRequestOutcome -Throttled $true -Status $lastStatus -ErrorText $lastError
+        }
+
+        $attemptNumber++
+        $timeoutSeconds = [int][math]::Min($script:AuditLogMaxRequestTimeoutSeconds, $remaining)
+        $result = Invoke-AuditLogGraphAttempt -Method $Method -Uri $Uri -Body $Body -TimeoutSeconds $timeoutSeconds
+        if ($result.Succeeded) {
+            return Initialize-AuditLogRequestOutcome -Ok $true -Status 200 -Response $result.Response
+        }
+
+        $lastStatus = $result.Status
+        $lastError = "$($result.ErrorName), status $($result.Status)"
+        if (-not $result.Retryable) {
+            return Initialize-AuditLogRequestOutcome -Status $lastStatus -ErrorText $lastError
+        }
+        $backoffSeconds = [int]($script:AuditLogBackoffBaseSeconds * [math]::Pow(2, $attemptNumber - 1))
+        $waitSeconds = if ($result.RetryAfterSeconds -gt 0) { $result.RetryAfterSeconds } else { $backoffSeconds }
+        $notBefore = ([datetime](& $Clock)).ToUniversalTime().AddSeconds($waitSeconds)
+        if ($attemptNumber -ge $MaxAttempts) {
+            return Initialize-AuditLogRequestOutcome -Throttled $true -Status $lastStatus -NotBeforeUtc $notBefore -ErrorText $lastError
+        }
+    }
 }
 
 Export-ModuleMember -Function Get-AuditLogWindow, Get-AuditLogSlices, Get-AuditLogQueryBody, Get-AuditLogFamilies,
