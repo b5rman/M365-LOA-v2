@@ -94,6 +94,163 @@ BeforeAll {
             "$family $sliceEnd"
         })
     }
+
+    # ---- Task 5 fixtures: the submitted handle, the drain's fake Graph router and the per-test setup ---------------------
+    # A submitted handle as Start-AuditLogQueries leaves it, built from the module's own window and slice functions: $Slices
+    # weekly slices (or the slices of a $WindowDays-day window), NEWEST FIRST (Index 0 ends at $script:now), listed slice by
+    # slice and family by family as Start lists them, every slice 'submitted' and holding the search id "<family>-<index>".
+    # A test turns a slice into a pending one by setting its Status to 'pending' and its QueryId to '' (what Start leaves)
+    # or $null (what a hand-built handle may hold).
+    function script:New-Handle([string[]]$Families, [int]$Slices, [int]$WindowDays = 0) {
+        $days = if ($WindowDays -gt 0) { $WindowDays } else { 7 * $Slices }
+        $window = Get-AuditLogWindow -ReportPeriod "D$days" -Now $script:now
+        $listed = foreach ($cut in @(Get-AuditLogSlices -Window $window)) {
+            foreach ($family in $Families) {
+                @{ Family = $family; Index = $cut.Index; StartUtc = $cut.StartUtc; EndUtc = $cut.EndUtc; QueryId = "$family-$($cut.Index)"; Status = 'submitted' }
+            }
+        }
+        @{
+            Submitted = $true; SubmitThrottled = $false; NotBeforeUtc = $null; WindowDays = $window.WindowDays
+            WindowStartUtc = $window.StartUtc; WindowEndUtc = $window.EndUtc; IngestionEnabled = $true
+            Slices = @($listed); Pending = @(); SkipReason = ''
+        }
+    }
+    # The state the drain's fake Graph router keeps beside what Reset-LoaAuditTestFixtures creates in the shared fake. Call it
+    # right after that reset.
+    #   PostScript    one entry per POST CALL (a wrapper attempt is a call): $null accepts it, @{ Status; RetryAfter } fails it
+    #   PostCalls / PostTimes   every POST call and the fake clock at that call; Posts / PostedBodies count the accepted ones
+    #   CallLog       every call in order: 'POST', 'poll:<id>' and 'page:<id>' (one per page request)
+    #   PollCounts / PollLog    status polls per search id, and (id, clock) per poll call
+    #   Queries[id]   a queue of poll answers, the last repeating; @{ HttpStatus; RetryAfter } fails that poll;
+    #                 DefaultQuery answers an id with no entry (no entry and no default is a 404)
+    #   Records[id]   the pages of a search, served in order; 'FAIL' (a 500), @{ HttpStatus; RetryAfter } or $null/text answer
+    #   Cursor / PageRequests   which page the next nextLink request means, and how many page requests were made
+    #   PageCostSeconds   fake seconds each served page takes; Open / MaxOpen   accepted searches not yet read, and the peak
+    function script:Reset-DrainFake {
+        $fake = $global:LoaAuditTestFake
+        $fake.PostCalls = 0; $fake.PostScript = @(); $fake.PostTimes = [System.Collections.Generic.List[datetime]]::new(); $fake.CallLog = [System.Collections.Generic.List[string]]::new()
+        $fake.PollLog = [System.Collections.Generic.List[object]]::new(); $fake.PollCounts = @{}
+        $fake.DefaultQuery = $null; $fake.Cursor = $null; $fake.PageRequests = 0; $fake.PageCostSeconds = 0
+        $fake.Open = [System.Collections.Generic.HashSet[string]]::new(); $fake.MaxOpen = 0
+    }
+    # The fake Graph router: a module-scope Invoke-GraphWithRetry mock that answers the three kinds of request the drain makes
+    # (a POST that submits a search, a GET that polls it, a GET that reads a page of its records). It reads GLOBAL fixtures
+    # only (harness H1, H2). A nextLink is any GET that is neither a poll nor a first-page URI: it means the page after the
+    # one last delivered, and a retry of an undelivered page (the wrapper repeats the same URI) serves the same page again.
+    function script:Install-DrainRouter {
+        InModuleScope AuditLogCollection {
+            Mock Invoke-GraphWithRetry {
+                $fake = $global:LoaAuditTestFake
+                $at = $global:LoaAuditTestClock.T
+                if ($Method -eq 'POST') {
+                    $fake.PostCalls++
+                    $fake.PostTimes.Add($at)
+                    $fake.CallLog.Add('POST')
+                    $scripted = $null
+                    if (@($fake.PostScript).Count -ge $fake.PostCalls) { $scripted = @($fake.PostScript)[$fake.PostCalls - 1] }
+                    if ($scripted -is [hashtable]) { throw (New-LoaAuditTestGraphError $scripted.Status $scripted.RetryAfter) }
+                    $fake.Posts++
+                    $postedText = [string]$Body
+                    $fake.PostedBodies.Add(@{
+                        displayName         = [regex]::Match($postedText, '"displayName":"([^"]*)"').Groups[1].Value
+                        filterStartDateTime = [regex]::Match($postedText, '"filterStartDateTime":"([^"]*)"').Groups[1].Value
+                        filterEndDateTime   = [regex]::Match($postedText, '"filterEndDateTime":"([^"]*)"').Groups[1].Value
+                    })
+                    $postedId = "posted-$($fake.Posts)"
+                    [void]$fake.Open.Add($postedId)
+                    $fake.MaxOpen = [math]::Max($fake.MaxOpen, $fake.Open.Count)
+                    return @{ id = $postedId; status = 'notStarted' }
+                }
+                if ($Uri -match '/queries/([^/?]+)$') {
+                    $queryId = [uri]::UnescapeDataString($Matches[1])
+                    $fake.PollCounts[$queryId] = 1 + [int]$fake.PollCounts[$queryId]
+                    $fake.PollLog.Add(@{ Id = $queryId; At = $at })
+                    $fake.CallLog.Add("poll:$queryId")
+                    $queue = $fake.Queries[$queryId]
+                    if ($null -eq $queue) { $queue = $fake.DefaultQuery }
+                    if ($null -eq $queue) { throw (New-LoaAuditTestGraphError 404 0) }
+                    $queue = @($queue)
+                    $answer = $queue[[math]::Min($fake.PollCounts[$queryId], $queue.Count) - 1]
+                    if ($answer -is [hashtable] -and $answer.ContainsKey('HttpStatus')) { throw (New-LoaAuditTestGraphError $answer.HttpStatus $answer.RetryAfter) }
+                    return $answer
+                }
+                if ($Uri -match '/queries/([^/?]+)/records(\?|$)') {
+                    $fake.Cursor = @{ Id = [uri]::UnescapeDataString($Matches[1]); Index = 0; Delivered = $false }
+                    [void]$fake.Open.Remove($fake.Cursor.Id)
+                }
+                elseif ($null -ne $fake.Cursor) {
+                    if ($fake.Cursor.Delivered) { $fake.Cursor.Index++; $fake.Cursor.Delivered = $false }
+                }
+                else { throw 'router: a next page was requested before any first page' }
+                $fake.PageRequests++
+                $fake.CallLog.Add("page:$($fake.Cursor.Id)")
+                $pages = $fake.Records[$fake.Cursor.Id]
+                if ($null -eq $pages) { $pages = @(@{ value = @() }) }
+                $pages = @($pages)
+                if ($fake.Cursor.Index -ge $pages.Count) { throw (New-LoaAuditTestGraphError 404 0) }
+                $page = $pages[$fake.Cursor.Index]
+                if ($page -is [string] -and $page -ceq 'FAIL') { throw (New-LoaAuditTestGraphError 500 0) }
+                if ($page -is [hashtable] -and $page.ContainsKey('HttpStatus')) { throw (New-LoaAuditTestGraphError $page.HttpStatus $page.RetryAfter) }
+                $fake.Cursor.Delivered = $true
+                if ($fake.PageCostSeconds -gt 0) { $global:LoaAuditTestClock.T = $global:LoaAuditTestClock.T.AddSeconds($fake.PageCostSeconds) }
+                return $page
+            }
+        }
+    }
+    # What every Complete-AuditLogQueries test needs, called from the Describe's BeforeEach right after
+    # Reset-LoaAuditTestFixtures: the extra router state, the SDK request-context mocks, Write-Log / Write-Host / Write-Progress
+    # captured in $global:LoaAuditTestCounter (logs, console, progress), the router, and the fake clock and sleep as the
+    # defaults of -Clock and -Sleep. Each default is a block that RETURNS the scriptblock: a bare scriptblock value would be
+    # executed at bind time (measured on pwsh 7.6.4, plan revision 7a). The default clock is the fake clock behind a runaway
+    # guard: the fake clock moves only when something sleeps, so a drain that loops without ever sleeping (a regression that
+    # submits the same slice again and again, or that never closes a spent submission) would hang the suite instead of failing
+    # it. Each read through the default is counted, and the read past 5000 throws; the busiest test reads the clock 287 times
+    # (measured over the 165 drain tests). The drain contains the exception as it does any unexpected one, so the loop ends and
+    # the test fails on its assertions. A test that passes -Clock itself must pass this one, $global:LoaAuditDrainClock; the plain
+    # fake clock ($global:LoaAuditTestTick) would bypass the guard.
+    function script:Initialize-DrainTest {
+        Reset-DrainFake
+        $global:LoaAuditTestCounter.logs = [System.Collections.Generic.List[object]]::new()
+        $global:LoaAuditTestCounter.console = [System.Collections.Generic.List[string]]::new()
+        $global:LoaAuditTestCounter.progress = [System.Collections.Generic.List[object]]::new()
+        InModuleScope AuditLogCollection {
+            Mock Get-MgRequestContext { $global:LoaAuditTestCtx }; Mock Set-MgRequestContext {}
+            Mock Write-Log { $global:LoaAuditTestCounter.logs.Add(@{ Level = $Level; Message = $Message }) }
+            Mock Write-Host { $global:LoaAuditTestCounter.console.Add([string]$Object) }
+            Mock Write-Progress { $global:LoaAuditTestCounter.progress.Add(@{ Activity = $Activity; Status = $Status; Percent = $PercentComplete; Completed = [bool]$Completed; Preference = [string]$ProgressPreference }) }
+        }
+        Install-DrainRouter
+        $global:LoaAuditDrainClockReads = 0
+        $global:LoaAuditDrainClock = {
+            $global:LoaAuditDrainClockReads++
+            if ($global:LoaAuditDrainClockReads -gt 5000) { throw 'runaway: the fake clock was read more than 5000 times in one test' }
+            & $global:LoaAuditTestTick
+        }
+        $PSDefaultParameterValues['Complete-AuditLogQueries:Clock'] = { $global:LoaAuditDrainClock }
+        $PSDefaultParameterValues['Complete-AuditLogQueries:Sleep'] = { $global:LoaAuditTestAdvance }
+    }
+    function script:Remove-DrainSeams {
+        $PSDefaultParameterValues.Remove('Complete-AuditLogQueries:Clock'); $PSDefaultParameterValues.Remove('Complete-AuditLogQueries:Sleep')
+        Remove-Variable -Name LoaAuditDrainClock, LoaAuditDrainClockReads -Scope Global -ErrorAction SilentlyContinue
+    }
+    # The distinct .NET type names of every object reachable from $Root (dictionary keys and values, enumerable items), each
+    # object visited once. A result that holds a HashSet, a List or a store shows it here.
+    function script:Get-ObjectGraphTypes($Root) {
+        $typeNames = [System.Collections.Generic.HashSet[string]]::new()
+        $visited = [System.Collections.Generic.HashSet[object]]::new([System.Collections.Generic.ReferenceEqualityComparer]::Instance)
+        $pending = [System.Collections.Generic.Stack[object]]::new()
+        $pending.Push($Root)
+        while ($pending.Count -gt 0) {
+            $node = $pending.Pop()
+            if ($null -eq $node) { continue }
+            [void]$typeNames.Add($node.GetType().FullName)
+            if ($node -is [string] -or $node.GetType().IsValueType) { continue }
+            if (-not $visited.Add($node)) { continue }
+            if ($node -is [System.Collections.IDictionary]) { foreach ($key in $node.Keys) { $pending.Push($key); $pending.Push($node[$key]) } }
+            elseif ($node -is [System.Collections.IEnumerable]) { foreach ($item in $node) { $pending.Push($item) } }
+        }
+        , @($typeNames | Sort-Object)
+    }
 }
 
 Describe 'Get-AuditLogWindow' {
@@ -992,6 +1149,32 @@ Describe 'Invoke-AuditLogRequest source pins' {
         $defaults['Clock'] | Should -Match '^\{\s*\[datetime\]::UtcNow\s*\}$'
         $defaults['Sleep'] | Should -Match '^\{\s*param\(\$s\)\s*Start-Sleep\s+-Seconds\s+\$s\s*\}$'
     }
+    It 'defaults Complete-AuditLogQueries'' -Clock and -Sleep the same way, -WaitMinutes to 15 and -PollSeconds to 10' {
+        $drain = $script:moduleAst.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Complete-AuditLogQueries' }, $true)
+        ($null -ne $drain) | Should -BeTrue
+        $defaults = @{}
+        foreach ($parameter in $drain.Body.ParamBlock.Parameters) { if ($null -ne $parameter.DefaultValue) { $defaults[$parameter.Name.VariablePath.UserPath] = $parameter.DefaultValue.Extent.Text } }
+        $defaults['Clock'] | Should -Match '^\{\s*\[datetime\]::UtcNow\s*\}$'
+        $defaults['Sleep'] | Should -Match '^\{\s*param\(\$s\)\s*Start-Sleep\s+-Seconds\s+\$s\s*\}$'
+        $defaults['WaitMinutes'] | Should -Be '15'; $defaults['PollSeconds'] | Should -Be '10'
+    }
+    It 'caps the drain''s own submissions at the number Start-AuditLogQueries defaults MaxInFlight to' {
+        $starter = $script:moduleAst.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Start-AuditLogQueries' }, $true)
+        ($null -ne $starter) | Should -BeTrue
+        $startDefault = $null
+        foreach ($parameter in $starter.Body.ParamBlock.Parameters) { if ($parameter.Name.VariablePath.UserPath -eq 'MaxInFlight') { $startDefault = $parameter.DefaultValue.Extent.Text } }
+        $startDefault | Should -Be '40'
+        InModuleScope AuditLogCollection { $script:AuditLogDrainMaxInFlight } | Should -Be 40
+    }
+    It 'clears the drain''s progress bar from the finally block of Complete-AuditLogQueries, so a throw clears it too' {
+        $drain = $script:moduleAst.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Complete-AuditLogQueries' }, $true)
+        ($null -ne $drain) | Should -BeTrue
+        $isCompleted = { param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Write-Progress' -and @($node.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -eq 'Completed' }).Count -gt 0 }
+        $finallyBlocks = @($drain.FindAll({ param($node) $node -is [System.Management.Automation.Language.TryStatementAst] -and $null -ne $node.Finally }, $true) | ForEach-Object { $_.Finally })
+        $finallyBlocks.Count | Should -Be 1
+        @($finallyBlocks[0].FindAll($isCompleted, $true)).Count | Should -Be 1
+        @($drain.FindAll($isCompleted, $true)).Count | Should -Be 1 -Because 'the function clears the bar nowhere else'
+    }
     It 'keeps Invoke-AuditLogRequest private' {
         (Get-Module AuditLogCollection).ExportedCommands.ContainsKey('Invoke-AuditLogRequest') | Should -BeFalse
         InModuleScope AuditLogCollection { [bool](Get-Command Invoke-AuditLogRequest -ErrorAction SilentlyContinue) } | Should -BeTrue -Because 'the pin must see the function it keeps private'
@@ -1016,11 +1199,11 @@ Describe 'Start-AuditLogQueries' {
         @{ Path = 'a 400 on the first submission'; Ingestion = $true; Steps = @(@{ Status = 400; RetryAfter = 0 }); Names = @('powerapps', 'slice 0', 'status 400'); Submitted = $false; SkipReason = 'error'; Throttled = $false }
         @{ Path = 'a 401 on the first submission'; Ingestion = $true; Steps = @(@{ Status = 401; RetryAfter = 0 }); Names = @('powerapps', 'slice 0', 'status 401'); Submitted = $false; SkipReason = 'error'; Throttled = $false }
         @{ Path = 'an answer without a search id on the first submission'; Ingestion = $true; Steps = @(@{ Response = @{ status = 'notStarted' } }); Names = @('powerapps', 'slice 0', 'no search id'); Submitted = $false; SkipReason = 'error'; Throttled = $false }
-        @{ Path = 'a 429 on the first submission'; Ingestion = $true; Steps = @(@{ Status = 429; RetryAfter = 900 }); Names = @('throttled', 'powerapps', 'slice 0', 'status 429'); Submitted = $true; SkipReason = ''; Throttled = $true }
-        @{ Path = 'a 503 on the first submission, retried to the wrapper''s limit'; Ingestion = $true; Steps = @(@{ Status = 503; RetryAfter = 0 }); Names = @('throttled', 'powerapps', 'slice 0', 'status 503'); Submitted = $true; SkipReason = ''; Throttled = $true }
+        @{ Path = 'a 429 on the first submission'; Ingestion = $true; Steps = @(@{ Status = 429; RetryAfter = 900 }); Names = @('submission stopped at the powerapps search for slice 0: throttled, or the submit time budget ran out', 'status 429'); Submitted = $true; SkipReason = ''; Throttled = $true }
+        @{ Path = 'a 503 on the first submission, retried to the wrapper''s limit'; Ingestion = $true; Steps = @(@{ Status = 503; RetryAfter = 0 }); Names = @('submission stopped at the powerapps search for slice 0: throttled, or the submit time budget ran out', 'status 503'); Submitted = $true; SkipReason = ''; Throttled = $true }
         @{ Path = 'a 400 after the first acceptance'; Ingestion = $true; Steps = @(@{ IdPrefix = 'queryZZ-' }, @{ Status = 400; RetryAfter = 0 }); Names = @('flow', 'slice 0', 'status 400'); Submitted = $true; SkipReason = ''; Throttled = $false }
         @{ Path = 'an answer without a search id after the first acceptance'; Ingestion = $true; Steps = @(@{ IdPrefix = 'queryZZ-' }, @{ Response = @{ status = 'notStarted' } }); Names = @('flow', 'slice 0', 'no search id'); Submitted = $true; SkipReason = ''; Throttled = $false }
-        @{ Path = 'a 429 after the first acceptance'; Ingestion = $true; Steps = @(@{ IdPrefix = 'queryZZ-' }, @{ Status = 429; RetryAfter = 900 }); Names = @('throttled', 'flow', 'slice 0', 'status 429'); Submitted = $true; SkipReason = ''; Throttled = $true }
+        @{ Path = 'a 429 after the first acceptance'; Ingestion = $true; Steps = @(@{ IdPrefix = 'queryZZ-' }, @{ Status = 429; RetryAfter = 900 }); Names = @('submission stopped at the flow search for slice 0: throttled, or the submit time budget ran out', 'status 429'); Submitted = $true; SkipReason = ''; Throttled = $true }
     )
 
     BeforeEach {
@@ -1216,7 +1399,8 @@ Describe 'Start-AuditLogQueries' {
             $h.NotBeforeUtc | Should -BeNullOrEmpty -Because 'nothing server-directed is outstanding: the budget simply ran out'
             @($h.Slices | ForEach-Object Status) | Should -Be @('pending', 'pending', 'pending'); @($h.Pending).Count | Should -Be 3
             $global:LoaAuditTestCounter.v | Should -Be 0; $script:warn.Count | Should -Be 1
-            $script:warn[0] | Should -Match 'submit time budget'
+            $script:warn[0] | Should -Match 'submission stopped at the powerapps search for slice 0: throttled, or the submit time budget ran out'
+            $script:warn[0] | Should -Not -Match 'submission was throttled' -Because 'a spent budget is no throttle, so the lead must be true in both cases'
         }
         # The wrapper waits a Retry-After out only when at least one whole second of the deadline is left after it, so a budget of
         # 120 s takes a 119 s wait and refuses a 120 s one: the two default-budget rows pin the default at exactly 120.
@@ -1351,6 +1535,1028 @@ Describe 'Start-AuditLogQueries' {
                 InModuleScope AuditLogCollection -Parameters @{ name = $helper } { param($name) [bool](Get-Command $name -ErrorAction SilentlyContinue) } | Should -BeTrue -Because "the pin must see $helper, which the module is expected to define"
             }
         }
+    }
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Task 5: Complete-AuditLogQueries -- the drain: poll, submit the pending slices, page, aggregate, and the default result
+# ---------------------------------------------------------------------------------------------------------------------
+# The Graph helper is mocked in module scope by the fake router (Install-DrainRouter) and the real request wrapper sits above
+# it, so the drain sees the wrapper's outcomes exactly as production does. Every mock reads GLOBAL fixtures only (harness H1,
+# H2). The fake clock and the advancing sleep reach Complete-AuditLogQueries through $PSDefaultParameterValues (each value a
+# block that RETURNS the scriptblock, plan revision 7a), so no call can fall back to the real clock. Write-Log, Write-Host and
+# Write-Progress are captured in module scope. A query id the router knows is a key of $script:fake.Queries; a page list is a
+# key of $script:fake.Records; a POST during the drain is answered "posted-<n>".
+
+Describe 'Complete-AuditLogQueries' {
+    BeforeEach {
+        Reset-LoaAuditTestFixtures -Now $script:now; Initialize-DrainTest
+        $script:warn = [System.Collections.Generic.List[string]]::new(); $script:fake = $global:LoaAuditTestFake
+    }
+    AfterEach { Remove-DrainSeams }
+    It 'drains three succeeded slices into a complete result with the profile and per-family observation' {
+        foreach ($q in 'powerapps-0','flow-0','copilot-0') { $script:fake.Queries[$q] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }) }
+        $script:fake.Records['powerapps-0'] = @(@{ value = @((New-AuditRecord 'a' 'LaunchPowerApp' 'u@x' $script:now.AddDays(-1))) })
+        $script:fake.Records['flow-0'] = @(@{ value = @() }); $script:fake.Records['copilot-0'] = @(@{ value = @() })
+        $r = Complete-AuditLogQueries -Handle (New-Handle @('powerapps','flow','copilot') 1) -SkippedWarnings $script:warn
+        $r.AuditLogLoaded | Should -BeTrue; $r.AuditLogComplete | Should -BeTrue; $r.AuditLogDaysRead | Should -Be 7
+        $r.Families.powerapps.PipelineObserved | Should -BeTrue; $r.Families.flow.PipelineObserved | Should -BeFalse; $r.Families.flow.Loaded | Should -BeTrue
+        $r.AuditLogProfile['u@x'].AppLaunches | Should -Be 1
+    }
+    It 'follows nextLink pages and counts a record repeated across pages once' {
+        $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $rec = New-AuditRecord 'same' 'CreateFlow' 'u@x' $script:now
+        $script:fake.Records['flow-0'] = @(@{ value = @($rec); '@odata.nextLink' = 'next' }, @{ value = @($rec) })
+        $r = Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -SkippedWarnings $script:warn
+        $r.AuditLogProfile['u@x'].FlowAuthoringEvents | Should -Be 1; $r.Families.flow.RecordCount | Should -Be 1
+    }
+    It 'a slice whose second page fails keeps page-one positives: family Loaded, not Complete, DaysRead 0' {
+        $script:fake.Queries['copilot-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $script:fake.Records['copilot-0'] = @(@{ value = @((New-AuditRecord 'c' 'CopilotInteraction' 'u@x' $script:now.AddDays(-1) @{ CopilotEventData = @{ AppHost='Teams'; Messages = @(@{ Id='1'; isPrompt=$true }) } })); '@odata.nextLink' = 'next' }, 'FAIL')
+        $r = Complete-AuditLogQueries -Handle (New-Handle @('copilot') 1) -SkippedWarnings $script:warn
+        $r.Families.copilot.Loaded | Should -BeTrue; $r.Families.copilot.Complete | Should -BeFalse; $r.Families.copilot.DaysRead | Should -Be 0
+        $r.AuditLogLoaded | Should -BeTrue; $r.AuditLogProfile['u@x'].CopilotPrompts | Should -Be 1; $script:warn.Count | Should -Be 1
+    }
+    It 'a capped slice keeps positives and withholds zeros: family Complete false, DaysRead excludes it' {
+        $script:fake.Queries['copilot-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $true }); $script:fake.Queries['copilot-1'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $script:fake.Records['copilot-0'] = @(@{ value = @((New-AuditRecord 'c' 'CopilotInteraction' 'u@x' $script:now.AddDays(-10) @{ CopilotEventData = @{ AppHost='Teams' } })) }); $script:fake.Records['copilot-1'] = @(@{ value = @() })
+        $r = Complete-AuditLogQueries -Handle (New-Handle @('copilot') 2) -SkippedWarnings $script:warn
+        $r.Families.copilot.Complete | Should -BeFalse; $r.Families.copilot.DaysRead | Should -Be 7; $r.AuditLogComplete | Should -BeFalse; $r.AuditLogProfile['u@x'].CopilotInteractions | Should -Be 1
+    }
+    It 'polls a running slice, sleeping PollSeconds, until it succeeds' {
+        $script:fake.Queries['flow-0'] = @(@{ status = 'running' }, @{ status = 'running' }, @{ status = 'succeeded'; isRecordCountLimitExceeded = $false }); $script:fake.Records['flow-0'] = @(@{ value = @() })
+        $r = Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -PollSeconds 10 -SkippedWarnings $script:warn -Clock $global:LoaAuditDrainClock -Sleep $global:LoaAuditTestAdvance
+        $r.Families.flow.Complete | Should -BeTrue; $global:LoaAuditTestSleeps | Should -Be @(10,10)
+    }
+    It 'stops at the deadline: a still-running slice leaves its family unloaded and the drained ones intact' {
+        $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }); $script:fake.Records['flow-0'] = @(@{ value = @() })
+        $script:fake.Queries['copilot-0'] = @(@{ status = 'running' }) * 1000
+        $r = Complete-AuditLogQueries -Handle (New-Handle @('flow','copilot') 1) -WaitMinutes 1 -PollSeconds 20 -SkippedWarnings $script:warn -Clock $global:LoaAuditDrainClock -Sleep $global:LoaAuditTestAdvance
+        $r.Families.flow.Complete | Should -BeTrue; $r.Families.copilot.Complete | Should -BeFalse; $r.Families.copilot.Loaded | Should -BeFalse
+        $r.AuditLogLoaded | Should -BeTrue; $r.AuditLogComplete | Should -BeFalse; $script:warn.Count | Should -Be 1
+    }
+    It 'submits pending slices newest first: the next pending slice is always the most recent one left' {
+        $h = New-Handle @('flow') 3; foreach ($i in 1, 2) { $h.Slices[$i].QueryId = $null; $h.Slices[$i].Status = 'pending' }; $h.Pending = @($h.Slices[1], $h.Slices[2])
+        $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }); $script:fake.Records['flow-0'] = @(@{ value = @() })
+        foreach ($q in 'posted-1', 'posted-2') { $script:fake.Queries[$q] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }); $script:fake.Records[$q] = @(@{ value = @() }) }
+        Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn | Out-Null
+        $script:fake.Posts | Should -Be 2
+        @($script:fake.PostedBodies | ForEach-Object { $_.filterEndDateTime }) | Should -Be @($h.Slices[1].EndUtc.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture), $h.Slices[2].EndUtc.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture)) -Because 'pending slices are submitted newest first'
+    }
+    It 'submits pending slices as earlier ones reach a terminal state' {
+        $h = New-Handle @('flow') 2; $h.Slices[1].QueryId = $null; $h.Slices[1].Status = 'pending'; $h.Pending = @($h.Slices[1])
+        $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }); $script:fake.Records['flow-0'] = @(@{ value = @() })
+        $script:fake.Queries['posted-1'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }); $script:fake.Records['posted-1'] = @(@{ value = @() })
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn
+        $script:fake.Posts | Should -Be 1; $r.Families.flow.SlicesDrained | Should -Be 2; $r.Families.flow.Complete | Should -BeTrue
+    }
+    It 'the drain honours the handle''s not-before time: waits for it inside the deadline, skips submission beyond it' {
+        $h = New-Handle @('flow') 2; $h.Slices[1].QueryId = $null; $h.Slices[1].Status = 'pending'; $h.Pending = @($h.Slices[1]); $h.NotBeforeUtc = $script:now.AddSeconds(30)
+        $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }); $script:fake.Records['flow-0'] = @(@{ value = @() })
+        $script:fake.Queries['posted-1'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }); $script:fake.Records['posted-1'] = @(@{ value = @() })
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn -Clock $global:LoaAuditDrainClock -Sleep $global:LoaAuditTestAdvance
+        $script:fake.Posts | Should -Be 1; $global:LoaAuditTestSleeps | Should -Contain 30; $r.Families.flow.Complete | Should -BeTrue
+        $h2 = New-Handle @('flow') 2; $h2.Slices[1].QueryId = $null; $h2.Slices[1].Status = 'pending'; $h2.Pending = @($h2.Slices[1]); $h2.NotBeforeUtc = $script:now.AddMinutes(30)
+        $script:fake.Posts = 0; $global:LoaAuditTestClock.T = $script:now
+        $r2 = Complete-AuditLogQueries -Handle $h2 -WaitMinutes 1 -SkippedWarnings $script:warn -Clock $global:LoaAuditDrainClock -Sleep $global:LoaAuditTestAdvance
+        $script:fake.Posts | Should -Be 0; $r2.Families.flow.Complete | Should -BeFalse
+    }
+    It 'a failed query marks its family incomplete and unloaded, and the run continues' {
+        $script:fake.Queries['flow-0'] = @(@{ status = 'failed' })
+        $r = Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -SkippedWarnings $script:warn
+        $r.Families.flow.Complete | Should -BeFalse; $r.Families.flow.Loaded | Should -BeFalse; $r.AuditLogLoaded | Should -BeFalse
+    }
+    It 'zero records in every family with ingestion unread reads unread, not zero' {
+        foreach ($q in 'powerapps-0','flow-0','copilot-0') { $script:fake.Queries[$q] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }); $script:fake.Records[$q] = @(@{ value = @() }) }
+        $h = New-Handle @('powerapps','flow','copilot') 1; $h.IngestionEnabled = $null
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn
+        $r.AuditLogLoaded | Should -BeFalse; $r.SkipReason | Should -Be 'no-records-unverified'
+    }
+    It 'zero records in every family with ingestion confirmed stays loaded (a quiet tenant is a measurement)' {
+        foreach ($q in 'powerapps-0','flow-0','copilot-0') { $script:fake.Queries[$q] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }); $script:fake.Records[$q] = @(@{ value = @() }) }
+        $h = New-Handle @('powerapps','flow','copilot') 1; $h.IngestionEnabled = $true
+        (Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn).AuditLogLoaded | Should -BeTrue
+    }
+    It 'calls -Observe for every unique returned record before classification, with family, operation, host and hasMessages only' {
+        $script:fake.Queries['copilot-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $script:fake.Records['copilot-0'] = @(@{ value = @((New-AuditRecord 'z' 'CopilotInteraction' 'u@x' $script:now @{ CopilotEventData = @{ AppHost='Teams'; Messages=@(@{ Id='1'; isPrompt=$true }) } }), (New-AuditRecord 'z' 'CopilotInteraction' 'u@x' $script:now @{ CopilotEventData = @{ AppHost='Teams' } }), (New-AuditRecord 'y' 'CopilotInteraction' 'u@x' $script:now @{ CopilotEventData = @{ AppHost='Teams' } } 'system')) })
+        $seen = [System.Collections.Generic.List[object]]::new()
+        Complete-AuditLogQueries -Handle (New-Handle @('copilot') 1) -Observe { param($f,$o,$h,$m) $seen.Add(@($f,$o,$h,$m)) } | Out-Null
+        $seen.Count | Should -Be 2 -Because 'the duplicate id is observed once and the system-actor record is observed although it counts nothing'
+        $seen[0] | Should -Be @('copilot','CopilotInteraction','Teams',$true)
+    }
+    It 'an unfamiliar Power Apps operation is observed and counted as returned, and adds no launch' {
+        $script:fake.Queries['powerapps-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $script:fake.Records['powerapps-0'] = @(@{ value = @((New-AuditRecord 'u1' 'AppLaunched' 'u@x' $script:now)) })
+        $seen = [System.Collections.Generic.List[object]]::new()
+        $r = Complete-AuditLogQueries -Handle (New-Handle @('powerapps') 1) -Observe { param($f,$o,$h,$m) $seen.Add(@($f,$o,$h,$m)) }
+        $seen[0][1] | Should -Be 'AppLaunched'; $r.Families.powerapps.ReturnedCount | Should -Be 1; $r.Families.powerapps.PipelineObserved | Should -BeTrue
+        $r.AuditLogProfile.ContainsKey('u@x') | Should -BeFalse
+    }
+    It 'never writes a resource name, URL, thread id or UPN to the log, console or SkippedWarnings, on the success and the failure path' {
+        Mock Write-Log {} -ModuleName AuditLogCollection; Mock Write-Host {} -ModuleName AuditLogCollection
+        $script:fake.Queries['copilot-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $script:fake.Records['copilot-0'] = @(@{ value = @((New-AuditRecord 'z' 'CopilotInteraction' 'leak-ZZ@x' $script:now @{ CopilotEventData = @{ AppHost='Teams'; ThreadId='thread-ZZ'; AccessedResources=@(@{ Name='secret-ZZ.docx'; SiteUrl='https://zz.example' }) } })); '@odata.nextLink' = 'https://graph/next?token=ZZ' }, 'FAIL')
+        Complete-AuditLogQueries -Handle (New-Handle @('copilot') 1) -SkippedWarnings $script:warn | Out-Null
+        Should -Invoke Write-Log -ModuleName AuditLogCollection -Times 0 -ParameterFilter { $Message -match 'ZZ' }
+        Should -Invoke Write-Host -ModuleName AuditLogCollection -Times 0 -ParameterFilter { $Object -match 'ZZ' }
+        ($script:warn -join "`n") | Should -Not -Match 'ZZ'; $script:warn.Count | Should -BeGreaterThan 0
+    }
+}
+Describe 'Get-AuditLogDefaultResult' {
+    It 'carries every key of the drained result at its default' {
+        $d = Get-AuditLogDefaultResult
+        $d.AuditLogLoaded | Should -BeFalse; $d.AuditLogComplete | Should -BeTrue; $d.AuditLogDaysRead | Should -Be 0; $d.SkipReason | Should -Be 'SkipAuditLog'
+        foreach ($f in 'powerapps','flow','copilot') { $d.Families[$f].Loaded | Should -BeFalse; $d.Families[$f].Complete | Should -BeTrue; $d.Families[$f].PipelineObserved | Should -BeFalse; $d.Families[$f].DaysRead | Should -Be 0; $d.Families[$f].RecordCount | Should -Be 0; $d.Families[$f].ReturnedCount | Should -Be 0 }
+        $d.AuditLogProfile.Count | Should -Be 0
+    }
+}
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Task 5, beyond the plan's Its: the pending slices the drain submits itself (brief decisions 1, 2 and 3)
+# ---------------------------------------------------------------------------------------------------------------------
+
+Describe 'Complete-AuditLogQueries -- the pending slices the drain submits itself' {
+    BeforeEach {
+        Reset-LoaAuditTestFixtures -Now $script:now; Initialize-DrainTest
+        $script:warn = [System.Collections.Generic.List[string]]::new(); $script:fake = $global:LoaAuditTestFake
+    }
+    AfterEach { Remove-DrainSeams }
+
+    It 'submits a pending slice picked by its Status, whatever kind of blank its QueryId is: <Case>' -ForEach @(
+        @{ Case = 'an empty string, as Start leaves it'; Blank = '' }
+        @{ Case = 'null, as a hand-built handle may hold it'; Blank = $null }
+    ) {
+        $h = New-Handle @('flow') 2; $h.Slices[1].QueryId = $Blank; $h.Slices[1].Status = 'pending'; $h.Pending = @($h.Slices[1])
+        foreach ($q in 'flow-0', 'posted-1') { $script:fake.Queries[$q] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }) }
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn
+        $script:fake.Posts | Should -Be 1
+        $h.Slices[1].Status | Should -BeExactly 'submitted'; $h.Slices[1].QueryId | Should -BeExactly 'posted-1'
+        @($h.Pending).Count | Should -Be 0
+        $r.Families.flow.SlicesDrained | Should -Be 2; $r.Families.flow.Complete | Should -BeTrue
+    }
+    It 'trusts the Status of each slice, not the handle''s Pending list: <Case>' -ForEach @(
+        @{ Case = 'a pending slice missing from Pending is submitted'; Status = 'pending'; Listed = $false; Posts = 1 }
+        @{ Case = 'a not-submitted slice listed in Pending is not'; Status = 'not-submitted'; Listed = $true; Posts = 0 }
+    ) {
+        $h = New-Handle @('flow') 2; $h.Slices[1].QueryId = ''; $h.Slices[1].Status = $Status; $h.Pending = @(); if ($Listed) { $h.Pending = @($h.Slices[1]) }
+        foreach ($q in 'flow-0', 'posted-1') { $script:fake.Queries[$q] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }) }
+        Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn | Out-Null
+        $script:fake.Posts | Should -Be $Posts
+    }
+    It 'neither submits nor polls a slice whose Status is <Case>, whatever its QueryId' -ForEach @(
+        @{ Case = 'something else'; Status = 'weird' }, @{ Case = 'blank'; Status = '' }, @{ Case = 'null'; Status = $null }
+    ) {
+        $h = New-Handle @('flow') 2; $h.Slices[1].Status = $Status
+        $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn
+        $script:fake.PostCalls | Should -Be 0
+        @($script:fake.PollLog | ForEach-Object { $_.Id }) | Should -Be @('flow-0')
+        $r.Families.flow.SliceCount | Should -Be 2; $r.Families.flow.SlicesDrained | Should -Be 1; $r.Families.flow.Complete | Should -BeFalse
+    }
+    It 'ignores what is no slice: an entry that is no hashtable, a family it does not know, and a not-before time that is no date' {
+        $h = New-Handle @('flow') 1
+        $h.Slices = @($h.Slices[0], 'not-a-slice', $null, @{ Family = 'sharepoint'; Index = 0; StartUtc = $script:now.AddDays(-7); EndUtc = $script:now; QueryId = ''; Status = 'pending' })
+        $h.NotBeforeUtc = 'soon'
+        $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn
+        $script:fake.PostCalls | Should -Be 0
+        $r.Families.flow.SliceCount | Should -Be 1; $r.Families.flow.Complete | Should -BeTrue
+        @($r.Families.Keys | Sort-Object) | Should -Be @('copilot', 'flow', 'powerapps')
+        $script:warn.Count | Should -Be 0
+        $h.Slices[3].Status | Should -BeExactly 'pending' -Because 'a slice of a family the drain does not know is left exactly as it was found'
+        @($global:LoaAuditTestCounter.progress | Where-Object { -not $_.Completed })[0].Status | Should -BeExactly '1 of 1 slice(s) finished, 0 running, 0 waiting to be submitted' -Because 'what is no slice is not counted'
+    }
+    It 'does not submit a slice marked not-submitted, although its QueryId is as blank as a pending one''s' {
+        $h = New-Handle @('flow') 2; $h.Slices[1].QueryId = ''; $h.Slices[1].Status = 'not-submitted'
+        $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn
+        $script:fake.PostCalls | Should -Be 0
+        $h.Slices[1].Status | Should -BeExactly 'not-submitted'
+        $r.Families.flow.SliceCount | Should -Be 2; $r.Families.flow.SlicesDrained | Should -Be 1; $r.Families.flow.Complete | Should -BeFalse
+        $script:warn.Count | Should -Be 1; $script:warn[0] | Should -Match '1 not submitted'
+    }
+    It 'never polls a slice listed as submitted without a search id: it reads as not submitted' {
+        $h = New-Handle @('flow') 2; $h.Slices[1].QueryId = ''
+        $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn
+        @($script:fake.PollLog | ForEach-Object { $_.Id }) | Should -Be @('flow-0')
+        $r.Families.flow.SlicesDrained | Should -Be 1; $r.Families.flow.Complete | Should -BeFalse
+        $script:warn[0] | Should -Match '1 not submitted'
+    }
+    It 'keeps at most 40 searches in flight: of 78 pending slices it submits the first 40 when none of them finishes' {
+        $h = New-Handle @('powerapps', 'flow', 'copilot') 26
+        foreach ($s in $h.Slices) { $s.QueryId = ''; $s.Status = 'pending' }; $h.Pending = @($h.Slices)
+        $script:fake.DefaultQuery = @{ status = 'running' }
+        $r = Complete-AuditLogQueries -Handle $h -WaitMinutes 1 -SkippedWarnings $script:warn
+        @($h.Slices).Count | Should -Be 78
+        $script:fake.Posts | Should -Be 40; $script:fake.MaxOpen | Should -Be 40
+        @($h.Slices | Select-Object -First 40 | Where-Object { $_.Status -ne 'submitted' }).Count | Should -Be 0 -Because 'the first 40 of the handle''s order, newest slice first, are the ones submitted'
+        @($h.Slices | Select-Object -Skip 40 | Where-Object { $_.Status -ne 'pending' }).Count | Should -Be 0
+        @($h.Pending).Count | Should -Be 38
+        $r.AuditLogComplete | Should -BeFalse
+    }
+    It 'submits the next pending slice as each search finishes: all 78 are read, never more than 40 are open, in the handle''s order' {
+        $h = New-Handle @('powerapps', 'flow', 'copilot') 26
+        foreach ($s in $h.Slices) { $s.QueryId = ''; $s.Status = 'pending' }; $h.Pending = @($h.Slices)
+        $script:fake.DefaultQuery = @{ status = 'succeeded'; isRecordCountLimitExceeded = $false }
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn
+        $script:fake.Posts | Should -Be 78; $script:fake.MaxOpen | Should -BeLessOrEqual 40; $script:fake.MaxOpen | Should -BeGreaterThan 1
+        $inHandleOrder = @($h.Slices | ForEach-Object { 'LOA {0} {1}' -f $_.Family, $_.StartUtc.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture) })
+        @($script:fake.PostedBodies | ForEach-Object { $_.displayName }) | Should -Be $inHandleOrder
+        $r.AuditLogComplete | Should -BeTrue; $r.AuditLogDaysRead | Should -Be 180; $r.AuditLogWindowDays | Should -Be 180
+        foreach ($f in 'powerapps', 'flow', 'copilot') { $r.Families[$f].SliceCount | Should -Be 26; $r.Families[$f].SlicesDrained | Should -Be 26 }
+    }
+    It 'a throttled pending submission carries its not-before time: no new attempt before it, while the accepted searches are still read' {
+        $h = New-Handle @('flow') 3; foreach ($i in 1, 2) { $h.Slices[$i].QueryId = ''; $h.Slices[$i].Status = 'pending' }; $h.Pending = @($h.Slices[1], $h.Slices[2])
+        $script:fake.Queries['flow-0'] = @(@{ status = 'running' }) * 8 + @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        foreach ($q in 'posted-1', 'posted-2') { $script:fake.Queries[$q] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }) }
+        $script:fake.PostScript = @(1..6 | ForEach-Object { @{ Status = 503; RetryAfter = 0 } })
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn
+        $script:fake.PostCalls | Should -Be 8 -Because 'six attempts that fail with 503, which is the wrapper''s limit, then the two slices'
+        @($global:LoaAuditTestSleeps | Select-Object -First 5) | Should -Be @(2, 4, 8, 16, 32) -Because 'the wrapper''s own back-off between its six attempts'
+        $lastFailure = $script:fake.PostTimes[5]; $carried = $lastFailure.AddSeconds(64)
+        $script:fake.PostTimes[6] | Should -BeGreaterOrEqual $carried -Because 'the wrapper handed back "try again after 64 s"; the drain carries it to the next submission and makes none before'
+        @($script:fake.PollLog | Where-Object { $_.Id -eq 'flow-0' -and $_.At -gt $lastFailure -and $_.At -lt $carried }).Count | Should -BeGreaterThan 0 -Because 'the searches already accepted are read while the submission waits'
+        $script:fake.Posts | Should -Be 2
+        @($h.Slices | ForEach-Object Status) | Should -Be @('submitted', 'submitted', 'submitted'); @($h.Slices | ForEach-Object QueryId) | Should -Be @('flow-0', 'posted-1', 'posted-2')
+        $r.Families.flow.SlicesDrained | Should -Be 3; $r.Families.flow.Complete | Should -BeTrue
+    }
+    It 'a throttle that points past the drain deadline closes submission: the rest stay pending, their family incomplete, and nothing sleeps for it' {
+        $h = New-Handle @('flow') 3; foreach ($i in 1, 2) { $h.Slices[$i].QueryId = ''; $h.Slices[$i].Status = 'pending' }; $h.Pending = @($h.Slices[1], $h.Slices[2])
+        $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $script:fake.PostScript = @(@{ Status = 429; RetryAfter = 600 })
+        $r = Complete-AuditLogQueries -Handle $h -WaitMinutes 1 -SkippedWarnings $script:warn
+        $script:fake.PostCalls | Should -Be 1 -Because 'one attempt, a 429 asking for 600 s inside a 60 s drain, and no second submission'
+        @($h.Slices | ForEach-Object Status) | Should -Be @('submitted', 'pending', 'pending')
+        @($h.Pending).Count | Should -Be 2
+        [object]::ReferenceEquals($h.Pending[0], $h.Slices[1]) | Should -BeTrue -Because 'Pending stays the very objects Slices lists'; [object]::ReferenceEquals($h.Pending[1], $h.Slices[2]) | Should -BeTrue
+        $r.Families.flow.SliceCount | Should -Be 3; $r.Families.flow.SlicesDrained | Should -Be 1; $r.Families.flow.Complete | Should -BeFalse
+        $global:LoaAuditTestSleeps | Should -Not -Contain 600
+        $script:warn.Count | Should -Be 1; $script:warn[0] | Should -Match '2 not submitted'
+    }
+    It 'a pending submission that fails for good marks that slice not-submitted, and the next pending slice is still submitted' {
+        $h = New-Handle @('flow') 3; foreach ($i in 1, 2) { $h.Slices[$i].QueryId = ''; $h.Slices[$i].Status = 'pending' }; $h.Pending = @($h.Slices[1], $h.Slices[2])
+        foreach ($q in 'flow-0', 'posted-1') { $script:fake.Queries[$q] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }) }
+        $script:fake.PostScript = @(@{ Status = 400; RetryAfter = 0 })
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn
+        $script:fake.PostCalls | Should -Be 2; $script:fake.Posts | Should -Be 1
+        @($h.Slices | ForEach-Object Status) | Should -Be @('submitted', 'not-submitted', 'submitted')
+        $h.Slices[1].QueryId | Should -BeExactly ''; $h.Slices[2].QueryId | Should -BeExactly 'posted-1'
+        @($h.Pending).Count | Should -Be 0
+        $r.Families.flow.SliceCount | Should -Be 3; $r.Families.flow.SlicesDrained | Should -Be 2; $r.Families.flow.Complete | Should -BeFalse; $r.Families.flow.Loaded | Should -BeTrue
+        $script:warn.Count | Should -Be 1; $script:warn[0] | Should -Match '1 not submitted'
+    }
+    It 'keeps reading the accepted searches while a pending submission waits for the handle''s not-before time' {
+        $h = New-Handle @('flow') 2; $h.Slices[1].QueryId = ''; $h.Slices[1].Status = 'pending'; $h.Pending = @($h.Slices[1]); $h.NotBeforeUtc = $script:now.AddSeconds(25)
+        $script:fake.Queries['flow-0'] = @(@{ status = 'running' }, @{ status = 'running' }, @{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $script:fake.Queries['posted-1'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn
+        $global:LoaAuditTestSleeps | Should -Be @(10, 10, 5, 10) -Because 'two poll intervals while flow-0 runs, the last 5 s up to the not-before time, then one poll interval for the new search'
+        $script:fake.PostTimes[0] | Should -Be $script:now.AddSeconds(25)
+        @($script:fake.PollLog | Where-Object { $_.Id -eq 'flow-0' }).Count | Should -Be 3
+        $r.Families.flow.SlicesDrained | Should -Be 2; $r.Families.flow.Complete | Should -BeTrue
+    }
+    It 'submits the next pending slice as soon as a search ends, before the next running search is polled' {
+        $h = New-Handle @('powerapps', 'flow', 'copilot') 14
+        foreach ($i in 40, 41) { $h.Slices[$i].QueryId = ''; $h.Slices[$i].Status = 'pending' }; $h.Pending = @($h.Slices[40], $h.Slices[41])
+        $script:fake.DefaultQuery = @{ status = 'succeeded'; isRecordCountLimitExceeded = $false }
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn
+        $log = @($script:fake.CallLog)
+        $firstPost = $log.IndexOf('POST')
+        $firstPost | Should -BeGreaterThan 0 -Because '40 searches are in flight, so nothing is submitted before one ends'
+        $log[$firstPost - 1] | Should -Be 'page:powerapps-0' -Because 'the first search to end frees the place'
+        $log[$firstPost + 1] | Should -Be 'poll:flow-0' -Because 'the submission comes before the second running search is polled'
+        $script:fake.Posts | Should -Be 2; $r.AuditLogComplete | Should -BeTrue
+    }
+    It 'drains a real handle whose first submission was throttled: it waits for the not-before time, submits all three newest first and reads them' {
+        $script:fake.PostScript = @(@{ Status = 429; RetryAfter = 130 })
+        $h = Start-AuditLogQueries -ReportPeriod D7 -Now $script:now -IngestionEnabled $true -SkippedWarnings $script:warn -Clock $global:LoaAuditTestTick -Sleep $global:LoaAuditTestAdvance
+        $h.Submitted | Should -BeTrue; $h.SubmitThrottled | Should -BeTrue; $h.NotBeforeUtc | Should -Be $script:now.AddSeconds(130)
+        @($h.Slices | ForEach-Object Status) | Should -Be @('pending', 'pending', 'pending'); @($h.Slices | ForEach-Object QueryId) | Should -Be @('', '', '')
+        $warningsFromStart = $script:warn.Count
+        foreach ($q in 'posted-1', 'posted-2', 'posted-3') { $script:fake.Queries[$q] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }) }
+        $script:fake.Records['posted-1'] = @(@{ value = @((New-AuditRecord 'launch-1' 'LaunchPowerApp' 'u@x' $script:now.AddDays(-2) @{ AppName = 'A' })) })
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn
+        $global:LoaAuditTestSleeps | Should -Contain 130 -Because 'the wrapper waited for the handle''s not-before time before the first submission of the drain'
+        $script:fake.PostTimes[1] | Should -Be $script:now.AddSeconds(130)
+        @($h.Slices | ForEach-Object Status) | Should -Be @('submitted', 'submitted', 'submitted'); @($h.Slices | ForEach-Object QueryId) | Should -Be @('posted-1', 'posted-2', 'posted-3')
+        @($h.Slices | ForEach-Object Family) | Should -Be @('powerapps', 'flow', 'copilot'); @($h.Pending).Count | Should -Be 0
+        $r.AuditLogLoaded | Should -BeTrue; $r.AuditLogComplete | Should -BeTrue; $r.AuditLogDaysRead | Should -Be 7
+        $r.AuditLogProfile['u@x'].AppLaunches | Should -Be 1
+        $script:warn.Count | Should -Be $warningsFromStart -Because 'the drain read everything, so it adds no warning to the one Start wrote'
+    }
+}
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Task 5, beyond the plan's Its: polling, paging and the deadline (brief decision 4: a throttled or failed poll or page is an
+# outcome, never an exception). The rules chosen where the plan is silent are stated in the module's docstring and pinned here.
+# ---------------------------------------------------------------------------------------------------------------------
+
+Describe 'Complete-AuditLogQueries -- polling, paging and the deadline' {
+    BeforeEach {
+        Reset-LoaAuditTestFixtures -Now $script:now; Initialize-DrainTest
+        $script:warn = [System.Collections.Generic.List[string]]::new(); $script:fake = $global:LoaAuditTestFake
+    }
+    AfterEach { Remove-DrainSeams }
+
+    It 'a poll that is throttled is not repeated before its not-before time; the slice is then read' {
+        $script:fake.Queries['flow-0'] = @(1..6 | ForEach-Object { @{ HttpStatus = 503 } }) + @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $script:fake.Records['flow-0'] = @(@{ value = @((New-AuditRecord 'a' 'CreateFlow' 'u@x' $script:now.AddDays(-1))) })
+        $r = Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -SkippedWarnings $script:warn
+        $script:fake.PollLog.Count | Should -Be 7 -Because 'six attempts that fail with 503 (the wrapper''s limit), then one poll after the not-before time'
+        $carried = $script:fake.PollLog[5].At.AddSeconds(64)
+        $script:fake.PollLog[6].At | Should -BeGreaterOrEqual $carried -Because 'the wrapper handed back "try again after 64 s" and the slice is not polled before it'
+        $global:LoaAuditTestSleeps | Should -Be @(2, 4, 8, 16, 32, 64) -Because 'after the throttled poll the only slice is gated, so the drain sleeps straight to its not-before time'
+        $r.Families.flow.Complete | Should -BeTrue; $r.AuditLogProfile['u@x'].FlowAuthoringEvents | Should -Be 1
+    }
+    It 'a slice whose poll is throttled past the deadline reads as not finished, and the drain does not sleep for it' {
+        $script:fake.Queries['flow-0'] = @(@{ HttpStatus = 429; RetryAfter = 5000 })
+        $r = Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -SkippedWarnings $script:warn
+        $script:fake.PollLog.Count | Should -Be 1
+        $global:LoaAuditTestSleeps.Count | Should -Be 0
+        $r.Families.flow.Loaded | Should -BeFalse; $r.Families.flow.Complete | Should -BeFalse
+        $script:warn.Count | Should -Be 1; $script:warn[0] | Should -Match '1 not finished in time'
+    }
+    It 'a poll that fails for good ends that slice as failed, without a retry, and the other slices go on' {
+        $h = New-Handle @('flow') 2
+        $script:fake.Queries['flow-0'] = @(@{ HttpStatus = 404 })
+        $script:fake.Queries['flow-1'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn
+        $script:fake.PollCounts['flow-0'] | Should -Be 1; $global:LoaAuditTestSleeps.Count | Should -Be 0
+        $r.Families.flow.SliceCount | Should -Be 2; $r.Families.flow.SlicesDrained | Should -Be 1; $r.Families.flow.Complete | Should -BeFalse; $r.Families.flow.Loaded | Should -BeTrue
+        $script:warn[0] | Should -Match '1 search\(es\) failed'
+    }
+    It 'reads a search that ended <Status> as failed at once, without waiting for the deadline' -ForEach @(
+        @{ Status = 'failed' }, @{ Status = 'cancelled' }, @{ Status = 'FAILED' }
+    ) {
+        $script:fake.Queries['flow-0'] = @(@{ status = $Status })
+        $r = Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -SkippedWarnings $script:warn
+        $script:fake.PollCounts['flow-0'] | Should -Be 1; $global:LoaAuditTestSleeps.Count | Should -Be 0
+        $r.Families.flow.Loaded | Should -BeFalse; $r.Families.flow.Complete | Should -BeFalse
+        $script:warn[0] | Should -Match '1 search\(es\) failed'
+    }
+    It 'keeps a slice in flight until the deadline when its answer is <Case>, then reads it as not finished' -ForEach @(
+        @{ Case = 'a status the service may add later'; Answer = @{ status = 'unknownFutureValue' } }
+        @{ Case = 'a status this code does not know'; Answer = @{ status = 'queued' } }
+        @{ Case = 'an answer without a status'; Answer = @{ id = 'flow-0' } }
+        @{ Case = 'a status that is not text'; Answer = @{ status = 7 } }
+        @{ Case = 'notStarted'; Answer = @{ status = 'notStarted' } }
+    ) {
+        $script:fake.Queries['flow-0'] = @($Answer)
+        $r = Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -WaitMinutes 1 -SkippedWarnings $script:warn
+        $script:fake.PollCounts['flow-0'] | Should -BeGreaterThan 2
+        $r.Families.flow.Loaded | Should -BeFalse; $r.Families.flow.Complete | Should -BeFalse
+        $script:warn.Count | Should -Be 1; $script:warn[0] | Should -Match '1 not finished in time'
+    }
+    It 'reads a poll answer that is <Case>' -ForEach @(
+        @{ Case = 'an object with the status as a property'; Answer = ([pscustomobject]@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }); Drained = 1; Complete = $true }
+        @{ Case = 'an object that hit the record limit'; Answer = ([pscustomobject]@{ status = 'succeeded'; isRecordCountLimitExceeded = $true }); Drained = 0; Complete = $false }
+        @{ Case = 'a generic dictionary with no record-limit key'; Answer = (& { $answerDictionary = [System.Collections.Generic.Dictionary[string, object]]::new(); $answerDictionary['status'] = 'succeeded'; $answerDictionary }); Drained = 1; Complete = $true }
+        @{ Case = 'a generic dictionary with a failed status'; Answer = (& { $answerDictionary = [System.Collections.Generic.Dictionary[string, object]]::new(); $answerDictionary['status'] = 'failed'; $answerDictionary }); Drained = 0; Complete = $false }
+    ) {
+        $script:fake.Queries['flow-0'] = @($Answer)
+        $r = Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -SkippedWarnings $script:warn
+        $r.Families.flow.SlicesDrained | Should -Be $Drained; $r.Families.flow.Complete | Should -Be $Complete
+        $script:warn.Count | Should -Be $(if ($Complete) { 0 } else { 1 }) -Because 'the answer is read, never an exception'
+        @($script:warn | Where-Object { $_ -match 'unexpected error' }).Count | Should -Be 0
+    }
+    It 'reads the status and the record-limit flag from an answer wrapped in a value member, as the Learn sample shows it' {
+        $h = New-Handle @('flow') 2
+        $script:fake.Queries['flow-0'] = @(@{ value = @{ status = 'succeeded'; isRecordCountLimitExceeded = $false } })
+        $script:fake.Queries['flow-1'] = @(@{ value = @{ status = 'succeeded'; isRecordCountLimitExceeded = $true } })
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn
+        $r.Families.flow.SlicesDrained | Should -Be 1; $r.Families.flow.Complete | Should -BeFalse
+        $script:warn[0] | Should -Match '1 hit the record limit'
+    }
+    It 'reads only a boolean true as the record-limit flag: <Case> is not a capped slice' -ForEach @(
+        @{ Case = 'the text false'; Flag = 'false' }, @{ Case = 'the text no'; Flag = 'no' }, @{ Case = 'the number 0'; Flag = 0 }, @{ Case = 'null'; Flag = $null }, @{ Case = 'a missing flag'; Flag = 'MISSING' }
+    ) {
+        $answer = @{ status = 'succeeded' }; if ($Flag -ne 'MISSING') { $answer.isRecordCountLimitExceeded = $Flag }
+        $script:fake.Queries['flow-0'] = @($answer)
+        $r = Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -SkippedWarnings $script:warn
+        $r.Families.flow.Complete | Should -BeTrue; $r.Families.flow.DaysRead | Should -Be 7
+    }
+    It 'a page that cannot be read ends that slice and keeps the pages before it: <Case>' -ForEach @(
+        @{ Case = 'a 503 that outlasts the wrapper''s attempts'; Page = @{ HttpStatus = 503 } }
+        @{ Case = 'a 403'; Page = @{ HttpStatus = 403 } }
+        @{ Case = 'a 429 whose Retry-After points past the deadline'; Page = @{ HttpStatus = 429; RetryAfter = 5000 } }
+        @{ Case = 'an answer that is null'; Page = $null }
+        @{ Case = 'an answer that is text'; Page = 'not-a-page' }
+    ) {
+        $script:fake.Queries['copilot-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $first = @{ value = @((New-AuditRecord 'c' 'CopilotInteraction' 'u@x' $script:now.AddDays(-1) @{ CopilotEventData = @{ AppHost = 'Teams' } })); '@odata.nextLink' = 'next' }
+        $script:fake.Records['copilot-0'] = @($first, $Page)
+        $r = Complete-AuditLogQueries -Handle (New-Handle @('copilot') 1) -SkippedWarnings $script:warn
+        $r.Families.copilot.Loaded | Should -BeTrue; $r.Families.copilot.PipelineObserved | Should -BeTrue
+        $r.Families.copilot.Complete | Should -BeFalse; $r.Families.copilot.SlicesDrained | Should -Be 0; $r.Families.copilot.DaysRead | Should -Be 0
+        $r.Families.copilot.ReturnedCount | Should -Be 1; $r.Families.copilot.RecordCount | Should -Be 1
+        $r.AuditLogProfile['u@x'].CopilotInteractions | Should -Be 1
+        $script:warn.Count | Should -Be 1; $script:warn[0] | Should -Match '1 only partly read'
+    }
+    It 'skips a slice whose poll is gated while it polls the others, and polls it again at its not-before time' {
+        $h = New-Handle @('flow') 2
+        $script:fake.Queries['flow-0'] = @(1..6 | ForEach-Object { @{ HttpStatus = 503 } }) + @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $script:fake.Queries['flow-1'] = @(@{ status = 'running' }) * 20 + @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn
+        $gated = @($script:fake.PollLog | Where-Object { $_.Id -eq 'flow-0' })
+        $gated.Count | Should -Be 7
+        $carried = $gated[5].At.AddSeconds(64)
+        $gated[6].At | Should -BeGreaterOrEqual $carried -Because 'no poll of the gated slice before its not-before time'
+        @($script:fake.PollLog | Where-Object { $_.Id -eq 'flow-1' -and $_.At -gt $gated[5].At -and $_.At -lt $carried }).Count | Should -BeGreaterOrEqual 5 -Because 'the other slice is polled every round meanwhile'
+        $r.Families.flow.SlicesDrained | Should -Be 2; $r.Families.flow.Complete | Should -BeTrue
+    }
+    It 'a slice that hit the record limit and also lost a page reads as partly read, not as capped' {
+        $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $true })
+        $script:fake.Records['flow-0'] = @(@{ value = @((New-AuditRecord 'a' 'CreateFlow' 'u@x' $script:now)); '@odata.nextLink' = 'next' }, @{ HttpStatus = 403 })
+        Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -SkippedWarnings $script:warn | Out-Null
+        $script:warn[0] | Should -Match '\(1 only partly read\);'
+        $script:warn[0] | Should -Not -Match 'record limit'
+    }
+    It 'escapes the search id in the URIs it requests: an id with a slash, a question mark and a space is read like any other' {
+        $odd = 'id with/slash?and space'
+        $h = New-Handle @('flow') 1; $h.Slices[0].QueryId = $odd
+        $script:fake.Queries[$odd] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $script:fake.Records[$odd] = @(@{ value = @((New-AuditRecord 'a' 'CreateFlow' 'u@x' $script:now)) })
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn
+        $script:fake.PollCounts[$odd] | Should -Be 1
+        $r.Families.flow.Complete | Should -BeTrue; $r.AuditLogProfile['u@x'].FlowAuthoringEvents | Should -Be 1
+    }
+    It 'ends the paging at a next link that is <Case>' -ForEach @(
+        @{ Case = 'empty'; Link = '' }, @{ Case = 'blank'; Link = '   ' }, @{ Case = 'null'; Link = $null }, @{ Case = 'a number'; Link = 7 }
+    ) {
+        $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $script:fake.Records['flow-0'] = @(@{ value = @((New-AuditRecord 'a' 'CreateFlow' 'u@x' $script:now)); '@odata.nextLink' = $Link }, @{ value = @((New-AuditRecord 'b' 'CreateFlow' 'u@x' $script:now)) })
+        $r = Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -SkippedWarnings $script:warn
+        $script:fake.PageRequests | Should -Be 1; $r.Families.flow.ReturnedCount | Should -Be 1; $r.Families.flow.Complete | Should -BeTrue
+    }
+    It 'reads a drained slice once: the later rounds neither poll it nor read its pages again' {
+        $h = New-Handle @('flow') 2
+        $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $script:fake.Records['flow-0'] = @(@{ value = @((New-AuditRecord 'a' 'CreateFlow' 'u@x' $script:now)) })
+        $script:fake.Queries['flow-1'] = @(@{ status = 'running' }, @{ status = 'running' }, @{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn
+        $script:fake.PollCounts['flow-0'] | Should -Be 1; $script:fake.PollCounts['flow-1'] | Should -Be 3
+        @($script:fake.CallLog | Where-Object { $_ -eq 'page:flow-0' }).Count | Should -Be 1
+        $r.AuditLogProfile['u@x'].FlowAuthoringEvents | Should -Be 1; $r.Families.flow.Complete | Should -BeTrue
+    }
+    It 'contains an exception thrown by the request wrapper itself: the poll reads as failed, no fault is raised and the message is never written' {
+        Mock Invoke-AuditLogRequest { throw [System.InvalidOperationException]::new('boom-ZZ https://zz.example/secret') } -ParameterFilter { $Uri -match 'search-ZZ' } -ModuleName AuditLogCollection
+        $h = New-Handle @('flow') 2; $h.Slices[0].QueryId = 'search-ZZ-0'
+        $script:fake.Queries['flow-1'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn
+        $r.Families.flow.SlicesDrained | Should -Be 1 -Because 'the other slice is read'; $r.Families.flow.Complete | Should -BeFalse
+        $script:warn.Count | Should -Be 1; $script:warn[0] | Should -Match '1 search\(es\) failed'
+        foreach ($line in @($script:warn) + @($global:LoaAuditTestCounter.logs | ForEach-Object { $_.Message })) { $line | Should -Not -Match 'ZZ|boom|secret|zz\.example|unexpected error' }
+    }
+    It 'counts a slice whose bounds are not both dates as covering no day' {
+        $h = New-Handle @('flow') 2; $h.Slices[1].Remove('StartUtc')
+        foreach ($q in 'flow-0', 'flow-1') { $script:fake.Queries[$q] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }) }
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn
+        $r.Families.flow.SlicesDrained | Should -Be 2; $r.Families.flow.DaysRead | Should -Be 7 -Because 'the slice with a missing bound covers no day, the other covers seven'
+    }
+    It 'drains a submitted handle that has no slice at all to an empty result, with one full progress update and no fault' {
+        $h = New-Handle @('flow') 1; $h.Slices = @()
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn
+        $r.AuditLogLoaded | Should -BeFalse; $r.AuditLogComplete | Should -BeTrue; $r.AuditLogDaysRead | Should -Be 0; $r.SkipReason | Should -BeExactly ''
+        $script:warn.Count | Should -Be 0
+        $updates = @($global:LoaAuditTestCounter.progress | Where-Object { -not $_.Completed })
+        $updates.Count | Should -Be 1; $updates[0].Status | Should -BeExactly '0 of 0 slice(s) finished, 0 running, 0 waiting to be submitted'; $updates[0].Percent | Should -Be 100
+    }
+    It 'makes no submission when under a whole second of the drain is left, and closes submission instead of trying again' {
+        $h = New-Handle @('flow') 2; $h.Slices[1].QueryId = ''; $h.Slices[1].Status = 'pending'; $h.Pending = @($h.Slices[1]); $h.NotBeforeUtc = $script:now.AddSeconds(30)
+        $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }); $script:fake.PageCostSeconds = 59.5
+        $r = Complete-AuditLogQueries -Handle $h -WaitMinutes 1 -SkippedWarnings $script:warn
+        $script:fake.PostCalls | Should -Be 0
+        $h.Slices[1].Status | Should -BeExactly 'pending'; @($h.Pending).Count | Should -Be 1
+        $r.Families.flow.SlicesDrained | Should -Be 1; $r.Families.flow.Complete | Should -BeFalse
+        $script:warn.Count | Should -Be 1; $script:warn[0] | Should -Match '1 not submitted'
+    }
+    It 'a page failure on one slice does not stop the next slice' {
+        $h = New-Handle @('flow') 2
+        foreach ($q in 'flow-0', 'flow-1') { $script:fake.Queries[$q] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }) }
+        $script:fake.Records['flow-0'] = @(@{ value = @((New-AuditRecord 'f0' 'CreateFlow' 'u@x' $script:now)); '@odata.nextLink' = 'next' }, @{ HttpStatus = 403 })
+        $script:fake.Records['flow-1'] = @(@{ value = @((New-AuditRecord 'f1' 'EditFlow' 'u@x' $script:now.AddDays(-8))) })
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn
+        $r.Families.flow.SlicesDrained | Should -Be 1; $r.Families.flow.Complete | Should -BeFalse; $r.Families.flow.DaysRead | Should -Be 7
+        $r.Families.flow.ReturnedCount | Should -Be 2; $r.AuditLogProfile['u@x'].FlowAuthoringEvents | Should -Be 2
+    }
+    It 'stops paging when the drain deadline is reached: the pages already read are kept and the slice reads as partly read' {
+        $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $pages = @(1..10 | ForEach-Object { @{ value = @((New-AuditRecord "p$_" 'CreateFlow' 'u@x' $script:now)); '@odata.nextLink' = 'next' } })
+        $script:fake.Records['flow-0'] = $pages; $script:fake.PageCostSeconds = 25
+        $r = Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -WaitMinutes 1 -SkippedWarnings $script:warn
+        $script:fake.PageRequests | Should -Be 3 -Because 'pages at 0 s, 25 s and 50 s of a 60 s drain; the fourth would start with no whole second left'
+        $r.Families.flow.ReturnedCount | Should -Be 3; $r.AuditLogProfile['u@x'].FlowAuthoringEvents | Should -Be 3
+        $r.Families.flow.Loaded | Should -BeTrue; $r.Families.flow.Complete | Should -BeFalse; $r.Families.flow.DaysRead | Should -Be 0
+        $script:warn[0] | Should -Match '1 only partly read'
+    }
+    It 'never sleeps past its deadline: a poll interval longer than the time left ends the drain without that sleep' {
+        $script:fake.Queries['flow-0'] = @(@{ status = 'running' })
+        $r = Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -WaitMinutes 1 -PollSeconds 45 -SkippedWarnings $script:warn
+        $global:LoaAuditTestSleeps | Should -Be @(45)
+        $script:fake.PollCounts['flow-0'] | Should -Be 2
+        $global:LoaAuditTestClock.T | Should -BeLessOrEqual $script:now.AddMinutes(1)
+        $r.Families.flow.Complete | Should -BeFalse
+    }
+    It 'sleeps the poll interval between rounds while a slice is running, whatever the interval is: <Seconds> s' -ForEach @(@{ Seconds = 1 }, @{ Seconds = 30 }, @{ Seconds = 300 }) {
+        $script:fake.Queries['flow-0'] = @(@{ status = 'running' }, @{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $r = Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -PollSeconds $Seconds -SkippedWarnings $script:warn
+        $global:LoaAuditTestSleeps | Should -Be @($Seconds); $r.Families.flow.Complete | Should -BeTrue
+    }
+    It 'DaysRead adds up the days of the fully drained slices only: D30 (2, 7, 7, 7 and 7 days) with <Case>' -ForEach @(
+        @{ Case = 'every slice drained'; Failed = @(); Days = 30 }
+        @{ Case = 'the 2-day newest slice failed'; Failed = @(0); Days = 28 }
+        @{ Case = 'the oldest 7-day slice failed'; Failed = @(4); Days = 23 }
+        @{ Case = 'two slices failed'; Failed = @(1, 3); Days = 16 }
+        @{ Case = 'every slice failed'; Failed = @(0, 1, 2, 3, 4); Days = 0 }
+    ) {
+        $h = New-Handle @('flow') 5 30
+        foreach ($i in 0..4) { $script:fake.Queries["flow-$i"] = @(@{ status = $(if ($Failed -contains $i) { 'failed' } else { 'succeeded' }); isRecordCountLimitExceeded = $false }) }
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn
+        $r.Families.flow.DaysRead | Should -Be $Days; $r.Families.flow.DaysRead | Should -BeOfType [int]
+        $r.Families.flow.SlicesDrained | Should -Be (5 - $Failed.Count); $r.Families.flow.SliceCount | Should -Be 5
+        $r.AuditLogWindowDays | Should -Be 30
+    }
+    It 'reads a mixed run family by family: one drained, one failed, one never submitted' {
+        $h = New-Handle @('powerapps', 'flow', 'copilot') 1; $h.Slices[2].QueryId = ''; $h.Slices[2].Status = 'pending'; $h.Pending = @($h.Slices[2])
+        $script:fake.Queries['powerapps-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $script:fake.Records['powerapps-0'] = @(@{ value = @((New-AuditRecord 'a' 'LaunchPowerApp' 'u@x' $script:now)) })
+        $script:fake.Queries['flow-0'] = @(@{ status = 'failed' })
+        $script:fake.PostScript = @(@{ Status = 429; RetryAfter = 5000 })
+        $r = Complete-AuditLogQueries -Handle $h -WaitMinutes 1 -SkippedWarnings $script:warn
+        $r.Families.powerapps.Loaded | Should -BeTrue; $r.Families.powerapps.Complete | Should -BeTrue; $r.Families.powerapps.DaysRead | Should -Be 7
+        $r.Families.flow.Loaded | Should -BeFalse; $r.Families.flow.Complete | Should -BeFalse
+        $r.Families.copilot.Loaded | Should -BeFalse; $r.Families.copilot.Complete | Should -BeFalse; $r.Families.copilot.SliceCount | Should -Be 1; $r.Families.copilot.SlicesDrained | Should -Be 0
+        $r.AuditLogLoaded | Should -BeTrue -Because 'one family was read'; $r.AuditLogComplete | Should -BeFalse; $r.AuditLogDaysRead | Should -Be 0 -Because 'the minimum over the families'
+        $script:warn.Count | Should -Be 2
+        $script:warn[0] | Should -Match 'flow searches'; $script:warn[1] | Should -Match 'copilot searches'
+    }
+}
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Task 5, beyond the plan's Its: the records, the privacy rules and the shape of the result (brief decisions 5 to 9)
+# ---------------------------------------------------------------------------------------------------------------------
+
+Describe 'Complete-AuditLogQueries -- records, privacy and the shape of the result' {
+    BeforeEach {
+        Reset-LoaAuditTestFixtures -Now $script:now; Initialize-DrainTest
+        $script:warn = [System.Collections.Generic.List[string]]::new(); $script:fake = $global:LoaAuditTestFake
+    }
+    AfterEach { Remove-DrainSeams }
+
+    It 'builds the fixture the way the SDK returns it: case-insensitive hashtables, a UTC datetime, object[] collections, boolean flags' {
+        $local = [datetime]::new(2026, 10, 17, 12, 0, 0, [DateTimeKind]::Local)
+        $r = New-AuditRecord 'x' 'CopilotInteraction' 'u@x' $local @{ CopilotEventData = @{ AppHost = 'Teams'; Messages = @(@{ Id = '1'; isPrompt = $true }) } }
+        ($r -is [hashtable]) | Should -BeTrue; $r.ContainsKey('ID') | Should -BeTrue -Because 'Invoke-MgGraphRequest hands back case-insensitive hashtables'
+        ($r.createdDateTime -is [datetime]) | Should -BeTrue; $r.createdDateTime.Kind | Should -Be ([DateTimeKind]::Utc)
+        $eventData = $r.auditData.CopilotEventData
+        ($eventData -is [hashtable]) | Should -BeTrue; $eventData.ContainsKey('apphost') | Should -BeTrue
+        ($eventData.Messages -is [object[]]) | Should -BeTrue; ($eventData.Messages[0].isPrompt -is [bool]) | Should -BeTrue
+        $page = @{ value = @($r) }; ($page.value -is [object[]]) | Should -BeTrue
+        $handle = New-Handle @('powerapps', 'flow') 2
+        $handle.Slices[0].EndUtc | Should -Be $script:now -Because 'Index 0 is the newest slice and ends at the report window''s end'
+        @($handle.Slices | ForEach-Object { "$($_.Family)-$($_.Index)" }) | Should -Be @('powerapps-0', 'flow-0', 'powerapps-1', 'flow-1')
+        $handle.Slices[2].EndUtc | Should -Be $handle.Slices[0].StartUtc
+    }
+    It 'counts every unique returned record once in ReturnedCount, counted or not, across pages and slices, and never a record without an id' {
+        $h = New-Handle @('flow') 2
+        foreach ($q in 'flow-0', 'flow-1') { $script:fake.Queries[$q] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }) }
+        $script:fake.Records['flow-0'] = @(
+            @{ value = @((New-AuditRecord 'r1' 'CreateFlow' 'u@x' $script:now), (New-AuditRecord 'r2' 'DeleteFlow' 'u@x' $script:now), (New-AuditRecord 's1' 'CreateFlow' 'u@x' $script:now @{} 'system'), (New-AuditRecord '' 'CreateFlow' 'u@x' $script:now), @{ operation = 'CreateFlow'; userPrincipalName = 'u@x'; userType = 'regular' }); '@odata.nextLink' = 'next' }
+            @{ value = @((New-AuditRecord 'r1' 'CreateFlow' 'u@x' $script:now), (New-AuditRecord 'r3' 'EditFlow' 'u@x' $script:now)) }
+        )
+        $script:fake.Records['flow-1'] = @(@{ value = @((New-AuditRecord 'r3' 'EditFlow' 'u@x' $script:now), (New-AuditRecord 'r4' 'CreateFlow' 'u@x' $script:now.AddDays(-9))) })
+        $seen = [System.Collections.Generic.List[object]]::new()
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn -Observe { param($f, $o, $hostName, $m) $seen.Add(@($f, $o, $hostName, $m)) }
+        $r.Families.flow.ReturnedCount | Should -Be 5 -Because 'r1, r2, s1, r3 and r4: r1 and r3 came back twice, two records had no id'
+        $r.Families.flow.RecordCount | Should -Be 3 -Because 'r2 is a delete and s1 a system actor: returned, not counted'
+        $r.AuditLogProfile['u@x'].FlowAuthoringEvents | Should -Be 3
+        $seen.Count | Should -Be 5
+        @($seen | ForEach-Object { $_[1] }) | Should -Be @('CreateFlow', 'DeleteFlow', 'CreateFlow', 'EditFlow', 'CreateFlow')
+        $r.Families.flow.SlicesDrained | Should -Be 2; $r.Families.flow.Complete | Should -BeTrue
+    }
+    It 'a returned record the tables do not classify proves the pipeline even when its slice is not fully drained' {
+        $script:fake.Queries['powerapps-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $script:fake.Records['powerapps-0'] = @(@{ value = @((New-AuditRecord 'o1' 'AppLaunched' 'u@x' $script:now)); '@odata.nextLink' = 'next' }, @{ HttpStatus = 403 })
+        $r = Complete-AuditLogQueries -Handle (New-Handle @('powerapps') 1) -SkippedWarnings $script:warn
+        $r.Families.powerapps.ReturnedCount | Should -Be 1; $r.Families.powerapps.RecordCount | Should -Be 0
+        $r.Families.powerapps.Loaded | Should -BeTrue -Because 'Loaded reads what the service returned, not what contributed to a metric'
+        $r.Families.powerapps.PipelineObserved | Should -BeTrue
+        $r.Families.powerapps.Complete | Should -BeFalse; $r.Families.powerapps.DaysRead | Should -Be 0
+        $r.AuditLogProfile.Count | Should -Be 0
+    }
+    It 'folds the records of one user from all three families into one profile entry' {
+        foreach ($q in 'powerapps-0', 'flow-0', 'copilot-0') { $script:fake.Queries[$q] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }) }
+        # One record id in all three families: the sets of ids are per family, so each family still counts its record once.
+        $script:fake.Records['powerapps-0'] = @(@{ value = @((New-AuditRecord 'shared-id' 'LaunchPowerApp' 'User@Example.test' $script:now @{ AppName = 'A' })) })
+        $script:fake.Records['flow-0'] = @(@{ value = @((New-AuditRecord 'shared-id' 'CreateFlow' 'user@example.TEST' $script:now)) })
+        $script:fake.Records['copilot-0'] = @(@{ value = @((New-AuditRecord 'shared-id' 'CopilotInteraction' 'USER@example.test' $script:now @{ CopilotEventData = @{ AppHost = 'Word' } })) })
+        $r = Complete-AuditLogQueries -Handle (New-Handle @('powerapps', 'flow', 'copilot') 1) -SkippedWarnings $script:warn
+        $r.AuditLogProfile.Count | Should -Be 1
+        $e = $r.AuditLogProfile['user@example.test']
+        $e.AppLaunches | Should -Be 1; $e.FlowAuthoringEvents | Should -Be 1; $e.CopilotInteractions | Should -Be 1
+        foreach ($f in 'powerapps', 'flow', 'copilot') { $r.Families[$f].ReturnedCount | Should -Be 1 -Because "$f keeps its own set of ids"; $r.Families[$f].RecordCount | Should -Be 1 }
+    }
+    It 'a record that cannot be read marks its slice not fully drained, costs no other record and names nothing' {
+        $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $script:fake.Records['flow-0'] = @(@{ value = @((New-AuditRecord 'g1' 'CreateFlow' 'u@x' $script:now), 'text-record-ZZ', $null, (New-AuditRecord 'g2' 'EditFlow' 'u@x' $script:now)) })
+        $r = Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -SkippedWarnings $script:warn
+        $r.Families.flow.ReturnedCount | Should -Be 2; $r.Families.flow.RecordCount | Should -Be 2
+        $r.Families.flow.Complete | Should -BeFalse; $r.Families.flow.SlicesDrained | Should -Be 0; $r.Families.flow.DaysRead | Should -Be 0; $r.Families.flow.Loaded | Should -BeTrue
+        $r.AuditLogProfile['u@x'].FlowAuthoringEvents | Should -Be 2
+        $script:warn.Count | Should -Be 1; $script:warn[0] | Should -Match '2 record\(s\) could not be read'
+        foreach ($line in @($script:warn) + @($global:LoaAuditTestCounter.logs | ForEach-Object { $_.Message }) + @($global:LoaAuditTestCounter.console)) { $line | Should -Not -Match 'ZZ|text-record|Cannot|convert|argument' }
+    }
+    It 'a page whose only record cannot be read still marks its slice partly read: <Case>' -ForEach @(
+        @{ Case = 'a lone null'; Records = @($null) }, @{ Case = 'a lone text'; Records = @('text-record') }, @{ Case = 'a lone number'; Records = @(7) }
+    ) {
+        $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $script:fake.Records['flow-0'] = @(@{ value = $Records })
+        $r = Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -SkippedWarnings $script:warn
+        $r.Families.flow.Complete | Should -BeFalse; $r.Families.flow.ReturnedCount | Should -Be 0; $r.Families.flow.SlicesDrained | Should -Be 0
+        $script:warn[0] | Should -Match '1 record\(s\) could not be read'
+    }
+    It 'contains an exception thrown while a record is aggregated: that record is unread, the rest of the slice is counted, the message is never written' {
+        Mock Get-AuditLogRecordClass { throw 'boom-ZZ leak-ZZ@x https://zz.example/x' } -ParameterFilter { $Record['id'] -eq 'bad' } -ModuleName AuditLogCollection
+        $script:fake.Queries['powerapps-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $script:fake.Records['powerapps-0'] = @(@{ value = @((New-AuditRecord 'a' 'LaunchPowerApp' 'u@x' $script:now), (New-AuditRecord 'bad' 'LaunchPowerApp' 'leak-ZZ@x' $script:now), (New-AuditRecord 'c' 'LaunchPowerApp' 'u@x' $script:now)) })
+        $r = Complete-AuditLogQueries -Handle (New-Handle @('powerapps') 1) -SkippedWarnings $script:warn
+        $r.Families.powerapps.ReturnedCount | Should -Be 3 -Because 'its id was recorded before the failure'; $r.Families.powerapps.RecordCount | Should -Be 2
+        $r.AuditLogProfile['u@x'].AppLaunches | Should -Be 2; $r.AuditLogProfile.ContainsKey('leak-ZZ@x') | Should -BeFalse
+        $r.Families.powerapps.Complete | Should -BeFalse
+        $script:warn.Count | Should -Be 1; $script:warn[0] | Should -Match '1 record\(s\) could not be read'
+        foreach ($line in @($script:warn) + @($global:LoaAuditTestCounter.logs | ForEach-Object { $_.Message }) + @($global:LoaAuditTestCounter.console)) { $line | Should -Not -Match 'ZZ|boom|leak|zz\.example' }
+    }
+    It 'contains an exception thrown by the observer like any other unreadable record' {
+        $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $script:fake.Records['flow-0'] = @(@{ value = @((New-AuditRecord 'f1' 'CreateFlow' 'u@x' $script:now), (New-AuditRecord 'f2' 'CreateFlow' 'u@x' $script:now)) })
+        $r = Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -SkippedWarnings $script:warn -Observe { param($f, $o, $hostName, $m) throw 'observer-ZZ' }
+        $r.Families.flow.RecordCount | Should -Be 2; $r.Families.flow.ReturnedCount | Should -Be 2; $r.Families.flow.Complete | Should -BeFalse
+        $script:warn[0] | Should -Match '2 record\(s\) could not be read'; $script:warn[0] | Should -Not -Match 'ZZ'
+    }
+    It 'writes nothing anywhere that identifies a record, a user, a search or a link: every captured line, progress update and stream item' {
+        $script:fake.Queries['search-ZZ-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $script:fake.Queries['search-ZZ-1'] = @(@{ HttpStatus = 404 })
+        $payload = @{ CopilotEventData = @{ AppHost = 'Teams'; ThreadId = 'thread-ZZ'; Messages = @(@{ Id = 'msg-ZZ'; isPrompt = $true }); AccessedResources = @(@{ Name = 'secret-ZZ.docx'; SiteUrl = 'https://zz.example/x' }) } }
+        $script:fake.Records['search-ZZ-0'] = @(@{ value = @((New-AuditRecord 'rec-ZZ-1' 'CopilotInteraction' 'leak-ZZ@example.test' $script:now $payload), 'text-record-ZZ', $null); '@odata.nextLink' = 'https://graph.example/next?token=ZZ' }, 'FAIL')
+        $h = New-Handle @('copilot') 2; $h.Slices[0].QueryId = 'search-ZZ-0'; $h.Slices[1].QueryId = 'search-ZZ-1'
+        $VerbosePreference = 'Continue'; $InformationPreference = 'Continue'; $DebugPreference = 'Continue'; $WarningPreference = 'Continue'
+        $emitted = @(Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn *>&1)
+        $emitted.Count | Should -Be 1 -Because 'the result and no information, verbose, warning, debug or error record'
+        ($emitted[0] -is [hashtable]) | Should -BeTrue
+        $r = $emitted[0]
+        $r.Families.copilot.ReturnedCount | Should -Be 1; $r.AuditLogProfile['leak-ZZ@example.test'].CopilotInteractions | Should -Be 1 -Because 'the canary record must really be read, or the scan below proves nothing'
+        $r.Families.copilot.Complete | Should -BeFalse
+        $logged = @($global:LoaAuditTestCounter.logs | ForEach-Object { $_.Message })
+        $progress = @($global:LoaAuditTestCounter.progress | ForEach-Object { "$($_.Activity) $($_.Status)" })
+        $everyLine = @($script:warn) + $logged + @($global:LoaAuditTestCounter.console) + $progress
+        $everyLine.Count | Should -BeGreaterThan 4 -Because 'a scan over a few lines proves little'
+        foreach ($line in $everyLine) { $line | Should -Not -Match 'ZZ|leak|secret|thread|msg-|zz\.example|graph\.example|token|rec-|text-record|\.docx' }
+        $script:warn.Count | Should -BeGreaterThan 0
+    }
+    It 'hands out a result made of hashtables, integers, text and booleans alone: no store, no set, no list' {
+        foreach ($q in 'powerapps-0', 'flow-0', 'copilot-0') { $script:fake.Queries[$q] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }) }
+        $script:fake.Records['powerapps-0'] = @(@{ value = @((New-AuditRecord 'a' 'LaunchPowerApp' 'u@x' $script:now @{ AppName = 'A' })) })
+        $script:fake.Records['flow-0'] = @(@{ value = @((New-AuditRecord 'f' 'CreateFlow' 'u@x' $script:now)) })
+        $script:fake.Records['copilot-0'] = @(@{ value = @((New-AuditRecord 'c' 'CopilotInteraction' 'u@x' $script:now @{ CopilotEventData = @{ AppHost = 'Teams'; Messages = @(@{ Id = '1'; isPrompt = $true }); AISystemPlugin = @(@{ Id = 'p1'; Name = 'Plugin' }) } })) })
+        $r = Complete-AuditLogQueries -Handle (New-Handle @('powerapps', 'flow', 'copilot') 1) -SkippedWarnings $script:warn
+        $types = Get-ObjectGraphTypes $r
+        $allowed = 'System.Boolean', 'System.Collections.Hashtable', 'System.Int32', 'System.String'
+        $offenders = @($types | Where-Object { $allowed -notcontains $_ })
+        $offenders.Count | Should -Be 0 -Because "the result may hold only hashtables, integers, text and booleans; found: $($offenders -join ', ')"
+        $types | Should -Contain 'System.Collections.Hashtable'; $types | Should -Contain 'System.Int32'
+        ($r.AuditLogProfile -is [hashtable]) | Should -BeTrue; ($r.Families -is [hashtable]) | Should -BeTrue
+    }
+    It 'returns the same keys, at the same types, as the default result: top level and every family' {
+        $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $r = Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -SkippedWarnings $script:warn
+        $d = Get-AuditLogDefaultResult
+        @($r.Keys | Sort-Object) | Should -Be @($d.Keys | Sort-Object)
+        foreach ($k in $d.Keys) { if ($null -ne $d[$k]) { $r[$k].GetType() | Should -Be $d[$k].GetType() -Because "type of $k" } }
+        @($r.Families.Keys | Sort-Object) | Should -Be @('copilot', 'flow', 'powerapps')
+        foreach ($f in 'powerapps', 'flow', 'copilot') {
+            @($r.Families[$f].Keys | Sort-Object) | Should -Be @('Complete', 'DaysRead', 'Loaded', 'PipelineObserved', 'RecordCount', 'ReturnedCount', 'SliceCount', 'SlicesDrained')
+            @($r.Families[$f].Keys | Sort-Object) | Should -Be @($d.Families[$f].Keys | Sort-Object)
+            foreach ($k in $d.Families[$f].Keys) { $r.Families[$f][$k].GetType() | Should -Be $d.Families[$f][$k].GetType() -Because "type of $f.$k" }
+        }
+        $r.AuditLogWindowDays | Should -Be 7; $r.SkipReason | Should -BeExactly ''
+    }
+    It 'tells the observer a record carries message metadata exactly when the prompt figure counts it: <Case>' -ForEach @(
+        @{ Case = 'no Messages member'; EventData = @{ AppHost = 'Word' }; Expected = $false }
+        @{ Case = 'an empty Messages array'; EventData = @{ AppHost = 'Word'; Messages = @() }; Expected = $false }
+        @{ Case = 'a Messages array of text'; EventData = @{ AppHost = 'Word'; Messages = @('text only') }; Expected = $false }
+        @{ Case = 'a message without the flag'; EventData = @{ AppHost = 'Word'; Messages = @(@{ Id = 'm' }) }; Expected = $false }
+        @{ Case = 'the text yes as the flag'; EventData = @{ AppHost = 'Word'; Messages = @(@{ Id = 'm'; isPrompt = 'yes' }) }; Expected = $false }
+        @{ Case = 'the text false as the flag'; EventData = @{ AppHost = 'Word'; Messages = @(@{ Id = 'm'; isPrompt = 'false' }) }; Expected = $false }
+        @{ Case = 'the number 0 as the flag'; EventData = @{ AppHost = 'Word'; Messages = @(@{ Id = 'm'; isPrompt = 0 }) }; Expected = $false }
+        @{ Case = 'a null flag'; EventData = @{ AppHost = 'Word'; Messages = @(@{ Id = 'm'; isPrompt = $null }) }; Expected = $false }
+        @{ Case = 'a boolean true flag'; EventData = @{ AppHost = 'Word'; Messages = @(@{ Id = 'm'; isPrompt = $true }) }; Expected = $true }
+        @{ Case = 'a boolean false flag'; EventData = @{ AppHost = 'Word'; Messages = @(@{ Id = 'm'; isPrompt = $false }) }; Expected = $true }
+        @{ Case = 'text beside one flagged message'; EventData = @{ AppHost = 'Word'; Messages = @('text', @{ Id = 'm'; isPrompt = $false }) }; Expected = $true }
+    ) {
+        $script:fake.Queries['copilot-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $script:fake.Records['copilot-0'] = @(@{ value = @((New-AuditRecord 'm1' 'CopilotInteraction' 'm@x' $script:now @{ CopilotEventData = $EventData })) })
+        $seen = [System.Collections.Generic.List[object]]::new()
+        $r = Complete-AuditLogQueries -Handle (New-Handle @('copilot') 1) -SkippedWarnings $script:warn -Observe { param($f, $o, $hostName, $m) $seen.Add(@($f, $o, $hostName, $m)) }
+        $seen.Count | Should -Be 1; $seen[0][2] | Should -Be 'Word'
+        $seen[0][3] | Should -BeOfType [bool]; $seen[0][3] | Should -Be $Expected
+        $r.AuditLogProfile['m@x'].CopilotPromptsVerified | Should -Be $Expected -Because 'the observer''s flag and the prompt figure must follow one rule'
+    }
+    It 'hands the observer exactly four arguments, family, operation, host and hasMessages, and nothing else: no id, user, time, resource or payload' {
+        $script:fake.Queries['copilot-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $payload = @{ CopilotEventData = @{ AppHost = 'Teams'; ThreadId = 'thread-ZZ'; Messages = @(@{ Id = 'msg-ZZ'; isPrompt = $true }); AccessedResources = @(@{ Name = 'secret-ZZ.docx'; SiteUrl = 'https://zz.example/x' }) } }
+        $script:fake.Records['copilot-0'] = @(@{ value = @((New-AuditRecord 'rec-ZZ' 'CopilotInteraction' 'leak-ZZ@example.test' $script:now $payload)) })
+        $received = [System.Collections.Generic.List[object]]::new()
+        Complete-AuditLogQueries -Handle (New-Handle @('copilot') 1) -SkippedWarnings $script:warn -Observe { $received.Add(@($args)) } | Out-Null
+        $received.Count | Should -Be 1
+        $received[0].Count | Should -Be 4 -Because 'an observer that names four parameters would never see a fifth argument, so this one reads $args'
+        (@($received[0] | ForEach-Object { [string]$_ }) -join '|') | Should -BeExactly 'copilot|CopilotInteraction|Teams|True'
+    }
+    It 'tells the observer an empty host and no messages for a copilot record that carries no CopilotEventData' {
+        $script:fake.Queries['copilot-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $script:fake.Records['copilot-0'] = @(@{ value = @((New-AuditRecord 'b1' 'BotCreate' 'u@x' $script:now @{})) })
+        $seen = [System.Collections.Generic.List[object]]::new()
+        Complete-AuditLogQueries -Handle (New-Handle @('copilot') 1) -SkippedWarnings $script:warn -Observe { $seen.Add(@($args)) } | Out-Null
+        $seen.Count | Should -Be 1
+        $seen[0] | Should -Be @('copilot', 'BotCreate', '', $false)
+    }
+    It 'tells the observer no host and no messages for a record of the powerapps and flow families' {
+        foreach ($q in 'powerapps-0', 'flow-0') { $script:fake.Queries[$q] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }) }
+        $script:fake.Records['powerapps-0'] = @(@{ value = @((New-AuditRecord 'a' 'LaunchPowerApp' 'u@x' $script:now @{ AppName = 'A'; CopilotEventData = @{ AppHost = 'Teams'; Messages = @(@{ isPrompt = $true }) } })) })
+        $script:fake.Records['flow-0'] = @(@{ value = @((New-AuditRecord 'f' 'CreateFlow' 'u@x' $script:now)) })
+        $seen = [System.Collections.Generic.List[object]]::new()
+        Complete-AuditLogQueries -Handle (New-Handle @('powerapps', 'flow') 1) -SkippedWarnings $script:warn -Observe { $seen.Add(@($args)) } | Out-Null
+        $seen.Count | Should -Be 2
+        $seen[0] | Should -Be @('powerapps', 'LaunchPowerApp', '', $false); $seen[1] | Should -Be @('flow', 'CreateFlow', '', $false)
+    }
+    It 'a handle that was never submitted returns the default shape with its own skip reason and makes no request: <Case>' -ForEach @(
+        @{ Case = 'scope'; Reason = 'scope'; Expected = 'scope' }, @{ Case = 'auditing-off'; Reason = 'auditing-off'; Expected = 'auditing-off' }, @{ Case = 'no reason given'; Reason = ''; Expected = 'not-submitted' }
+    ) {
+        $h = @{ Submitted = $false; SubmitThrottled = $false; NotBeforeUtc = $null; WindowDays = 90; WindowStartUtc = $script:now.AddDays(-90); WindowEndUtc = $script:now; IngestionEnabled = $true; Slices = @(); Pending = @(); SkipReason = $Reason }
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn
+        $r.SkipReason | Should -BeExactly $Expected; $r.AuditLogLoaded | Should -BeFalse; $r.AuditLogComplete | Should -BeTrue
+        $r.AuditLogWindowDays | Should -Be 90; $r.AuditLogDaysRead | Should -Be 0; $r.AuditLogProfile.Count | Should -Be 0
+        $script:fake.PostCalls | Should -Be 0; $script:fake.PollLog.Count | Should -Be 0; $script:fake.PageRequests | Should -Be 0
+        $global:LoaAuditTestCounter.progress.Count | Should -Be 0; $global:LoaAuditTestCounter.logs.Count | Should -Be 0; $global:LoaAuditTestCounter.console.Count | Should -Be 0; $script:warn.Count | Should -Be 0
+    }
+    It 'contains an unexpected exception: the result is still returned with what was read before it, and the warning names the exception type only' {
+        $h = New-Handle @('flow') 2
+        $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $script:fake.Records['flow-0'] = @(@{ value = @((New-AuditRecord 'f0' 'CreateFlow' 'u@x' $script:now)) })
+        Mock Read-AuditLogSlice { throw [System.InvalidOperationException]::new('boom-ZZ leak-ZZ@x https://zz.example') } -ParameterFilter { $Item.QueryId -eq 'flow-1' } -ModuleName AuditLogCollection
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn
+        $r.Families.flow.SlicesDrained | Should -Be 1; $r.Families.flow.Complete | Should -BeFalse; $r.Families.flow.ReturnedCount | Should -Be 1
+        $r.AuditLogProfile['u@x'].FlowAuthoringEvents | Should -Be 1
+        $fault = @($script:warn | Where-Object { $_ -match 'unexpected error' })
+        $fault.Count | Should -Be 1
+        $fault[0] | Should -BeExactly 'Audit log - the drain stopped on an unexpected error (InvalidOperationException); the counts read so far are kept.'
+        foreach ($line in @($script:warn) + @($global:LoaAuditTestCounter.logs | ForEach-Object { $_.Message })) { $line | Should -Not -Match 'ZZ|boom|leak|zz\.example' }
+    }
+}
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Task 5, beyond the plan's Its: progress, the summary line and the warnings (brief decisions 11 and 12)
+# ---------------------------------------------------------------------------------------------------------------------
+
+Describe 'Complete-AuditLogQueries -- progress, the summary line and the warnings' {
+    BeforeEach {
+        Reset-LoaAuditTestFixtures -Now $script:now; Initialize-DrainTest
+        $script:warn = [System.Collections.Generic.List[string]]::new(); $script:fake = $global:LoaAuditTestFake
+    }
+    AfterEach { Remove-DrainSeams }
+
+    It 'writes one progress update per poll round and completes the bar once, last, on a normal exit' {
+        $script:fake.Queries['flow-0'] = @(@{ status = 'running' }, @{ status = 'running' }, @{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -SkippedWarnings $script:warn | Out-Null
+        $calls = @($global:LoaAuditTestCounter.progress)
+        $updates = @($calls | Where-Object { -not $_.Completed }); $completions = @($calls | Where-Object { $_.Completed })
+        $updates.Count | Should -Be 3 -Because 'one per poll round: running, running, succeeded'; $completions.Count | Should -Be 1
+        $calls[-1].Completed | Should -BeTrue -Because 'the bar is cleared last'
+        @($calls | ForEach-Object { $_.Activity } | Select-Object -Unique).Count | Should -Be 1
+        $calls[0].Activity | Should -Not -BeNullOrEmpty
+        foreach ($update in $updates) { $update.Status | Should -Match '^\d+ of \d+ slice\(s\) finished, \d+ running, \d+ waiting to be submitted$' }
+        $updates[0].Status | Should -BeExactly '0 of 1 slice(s) finished, 1 running, 0 waiting to be submitted'
+        $updates[-1].Status | Should -BeExactly '1 of 1 slice(s) finished, 0 running, 0 waiting to be submitted'
+        $updates[0].Percent | Should -Be 0; $updates[-1].Percent | Should -Be 100
+    }
+    It 'counts the slices still waiting to be submitted in the progress text, and the share finished in its percentage' {
+        $h = New-Handle @('flow') 3; foreach ($i in 1, 2) { $h.Slices[$i].QueryId = ''; $h.Slices[$i].Status = 'pending' }; $h.Pending = @($h.Slices[1], $h.Slices[2])
+        $script:fake.Queries['flow-0'] = @(@{ status = 'running' })
+        $script:fake.PostScript = @(@{ Status = 429; RetryAfter = 5000 })
+        Complete-AuditLogQueries -Handle $h -WaitMinutes 1 -PollSeconds 30 -SkippedWarnings $script:warn | Out-Null
+        $updates = @($global:LoaAuditTestCounter.progress | Where-Object { -not $_.Completed })
+        $updates.Count | Should -Be 2
+        $updates[0].Status | Should -BeExactly '0 of 3 slice(s) finished, 1 running, 2 waiting to be submitted'
+        $updates[0].Percent | Should -Be 0
+        $h2 = New-Handle @('flow') 3
+        $global:LoaAuditTestCounter.progress.Clear()
+        $script:fake.Queries['flow-1'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }); $script:fake.Queries['flow-2'] = @(@{ status = 'running' })
+        $script:fake.Queries['flow-0'] = @(@{ status = 'running' })
+        Complete-AuditLogQueries -Handle $h2 -WaitMinutes 1 -PollSeconds 30 -SkippedWarnings $script:warn | Out-Null
+        $updates = @($global:LoaAuditTestCounter.progress | Where-Object { -not $_.Completed })
+        $updates[0].Status | Should -BeExactly '1 of 3 slice(s) finished, 2 running, 0 waiting to be submitted'
+        $updates[0].Percent | Should -Be 33
+    }
+    It 'completes the progress bar when the drain ends at its deadline' {
+        $script:fake.Queries['flow-0'] = @(@{ status = 'running' })
+        Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -WaitMinutes 1 -PollSeconds 20 -SkippedWarnings $script:warn | Out-Null
+        $calls = @($global:LoaAuditTestCounter.progress)
+        @($calls | Where-Object { -not $_.Completed }).Count | Should -Be 3; @($calls | Where-Object { $_.Completed }).Count | Should -Be 1
+        $calls[-1].Completed | Should -BeTrue
+    }
+    It 'completes the progress bar when the drain stops on an unexpected exception' {
+        Mock Read-AuditLogSlice { throw 'boom' } -ModuleName AuditLogCollection
+        $script:fake.Queries['flow-0'] = @(@{ status = 'running' })
+        { Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -SkippedWarnings $script:warn | Out-Null } | Should -Not -Throw
+        $calls = @($global:LoaAuditTestCounter.progress)
+        @($calls | Where-Object { $_.Completed }).Count | Should -Be 1; $calls[-1].Completed | Should -BeTrue
+    }
+    It 'shows its own bar: Write-Progress runs under ProgressPreference Continue although the run silenced progress globally, as the orchestrator does' {
+        $script:fake.Queries['flow-0'] = @(@{ status = 'running' }, @{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $previousPreference = $global:ProgressPreference
+        $global:ProgressPreference = 'SilentlyContinue'
+        try { Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -SkippedWarnings $script:warn | Out-Null }
+        finally { $global:ProgressPreference = $previousPreference }
+        $calls = @($global:LoaAuditTestCounter.progress)
+        $calls.Count | Should -BeGreaterThan 1
+        foreach ($call in $calls) { $call.Preference | Should -Be 'Continue' }
+    }
+    It 'writes the summary line exactly once: one DarkGreen console line and the same text as one INFO line: <Case>' -ForEach @(
+        @{ Case = 'two records, two of three slices drained, a failed search'; Line = 'Audit log: 2 record(s), 2 of 3 slice(s) drained, 2 family(ies) complete, 7-day window'; Setup = 'mixed' }
+        @{ Case = 'a quiet tenant with ingestion confirmed'; Line = 'Audit log: 0 record(s), 3 of 3 slice(s) drained, 3 family(ies) complete, 7-day window'; Setup = 'quiet' }
+        @{ Case = 'the no-records rule'; Line = 'Audit log: 0 record(s), 3 of 3 slice(s) drained, 3 family(ies) complete, 7-day window'; Setup = 'unverified' }
+        @{ Case = 'a 30-day window of one family'; Line = 'Audit log: 0 record(s), 5 of 5 slice(s) drained, 3 family(ies) complete, 30-day window'; Setup = 'd30' }
+    ) {
+        $h = New-Handle @('powerapps', 'flow', 'copilot') 1
+        foreach ($q in 'powerapps-0', 'flow-0', 'copilot-0') { $script:fake.Queries[$q] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }) }
+        if ($Setup -eq 'd30') {
+            $h = New-Handle @('flow') 5 30
+            foreach ($i in 0..4) { $script:fake.Queries["flow-$i"] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }) }
+        }
+        if ($Setup -eq 'mixed') {
+            $script:fake.Queries['copilot-0'] = @(@{ status = 'failed' })
+            $script:fake.Records['powerapps-0'] = @(@{ value = @((New-AuditRecord 'a' 'LaunchPowerApp' 'u@x' $script:now), (New-AuditRecord 'b' 'LaunchPowerApp' 'u@x' $script:now)) })
+        }
+        if ($Setup -eq 'unverified') { $h.IngestionEnabled = $null }
+        Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn | Out-Null
+        @($global:LoaAuditTestCounter.console).Count | Should -Be 1
+        $global:LoaAuditTestCounter.console[0] | Should -BeExactly "    $Line"
+        Should -Invoke Write-Host -ModuleName AuditLogCollection -Times 1 -Exactly -ParameterFilter { $ForegroundColor -eq 'DarkGreen' }
+        $info = @(Get-LoggedMessages 'INFO'); $info.Count | Should -Be 1; $info[0] | Should -BeExactly $Line
+    }
+    It 'counts the records the service returned, not only the ones that fed a metric, in the summary line' {
+        $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $script:fake.Records['flow-0'] = @(@{ value = @((New-AuditRecord 'a' 'CreateFlow' 'u@x' $script:now), (New-AuditRecord 'b' 'DeleteFlow' 'u@x' $script:now), (New-AuditRecord 'c' 'CreateFlow' 'u@x' $script:now @{} 'system')) })
+        Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -SkippedWarnings $script:warn | Out-Null
+        @(Get-LoggedMessages 'INFO')[0] | Should -Match '^Audit log: 3 record\(s\), '
+    }
+    It 'warns once for a family that was not read completely, naming the counts and the causes in a fixed order and nothing else' {
+        $h = New-Handle @('flow') 6 42; $h.Slices[5].QueryId = ''; $h.Slices[5].Status = 'pending'; $h.Pending = @($h.Slices[5])
+        $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $script:fake.Queries['flow-1'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $true })
+        $script:fake.Queries['flow-2'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $script:fake.Records['flow-2'] = @(@{ value = @((New-AuditRecord 'k' 'CreateFlow' 'u@x' $script:now), 'text-record-ZZ'); '@odata.nextLink' = 'next' }, @{ HttpStatus = 403 })
+        $script:fake.Queries['flow-3'] = @(@{ status = 'failed' })
+        $script:fake.Queries['flow-4'] = @(@{ status = 'running' })
+        $script:fake.PostScript = @(@{ Status = 429; RetryAfter = 5000 })
+        Complete-AuditLogQueries -Handle $h -WaitMinutes 5 -PollSeconds 60 -SkippedWarnings $script:warn | Out-Null
+        $script:warn.Count | Should -Be 1
+        $script:warn[0] | Should -BeExactly 'Audit log - the flow searches were not read completely: 1 of 6 slice(s) fully read (1 hit the record limit, 1 only partly read, 1 search(es) failed, 1 not finished in time, 1 not submitted, 1 record(s) could not be read); counts already read are kept as lower bounds and a missing count is not read as zero.'
+    }
+    It 'writes the same text to the log as a WARN line and to SkippedWarnings, once per incomplete family and none for a complete one' {
+        $script:fake.Queries['powerapps-0'] = @(@{ status = 'failed' })
+        $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
+        $script:fake.Queries['copilot-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $true })
+        Complete-AuditLogQueries -Handle (New-Handle @('powerapps', 'flow', 'copilot') 1) -SkippedWarnings $script:warn | Out-Null
+        $script:warn.Count | Should -Be 2
+        $script:warn[0] | Should -Match '^Audit log - the powerapps searches were not read completely: 0 of 1 slice\(s\) fully read \(1 search\(es\) failed\);'
+        $script:warn[1] | Should -Match '^Audit log - the copilot searches were not read completely: 0 of 1 slice\(s\) fully read \(1 hit the record limit\);'
+        $logged = @(Get-LoggedMessages 'WARN'); $logged.Count | Should -Be 2
+        $logged[0] | Should -BeExactly $script:warn[0]; $logged[1] | Should -BeExactly $script:warn[1]
+    }
+    It 'logs the warnings and does not throw when no SkippedWarnings list is given' {
+        $script:fake.Queries['flow-0'] = @(@{ status = 'failed' })
+        { Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) | Out-Null } | Should -Not -Throw
+        @(Get-LoggedMessages 'WARN').Count | Should -Be 1
+    }
+    It 'adds its warnings at the end of a list that already holds lines, and changes nothing else in it' {
+        $script:warn.Add('an earlier warning')
+        $script:fake.Queries['flow-0'] = @(@{ status = 'failed' })
+        Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -SkippedWarnings $script:warn | Out-Null
+        $script:warn.Count | Should -Be 2; $script:warn[0] | Should -BeExactly 'an earlier warning'; $script:warn[1] | Should -Match 'flow searches'
+    }
+    It 'writes no warning for a run that read everything' {
+        foreach ($q in 'powerapps-0', 'flow-0', 'copilot-0') { $script:fake.Queries[$q] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }) }
+        $script:fake.Records['flow-0'] = @(@{ value = @((New-AuditRecord 'f' 'CreateFlow' 'u@x' $script:now)) })
+        Complete-AuditLogQueries -Handle (New-Handle @('powerapps', 'flow', 'copilot') 1) -SkippedWarnings $script:warn | Out-Null
+        $script:warn.Count | Should -Be 0; @(Get-LoggedMessages 'WARN').Count | Should -Be 0
+    }
+    It 'says why a run with no record at all and no confirmed ingestion reads as unread, once, and nothing else' {
+        foreach ($q in 'powerapps-0', 'flow-0', 'copilot-0') { $script:fake.Queries[$q] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }) }
+        $h = New-Handle @('powerapps', 'flow', 'copilot') 1; $h.IngestionEnabled = $null
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn
+        $script:warn.Count | Should -Be 1
+        $script:warn[0] | Should -BeExactly 'Audit log - no record was returned by any search and unified audit log ingestion could not be confirmed, so the audit log is treated as unread rather than as quiet.'
+        $r.AuditLogLoaded | Should -BeFalse; $r.SkipReason | Should -BeExactly 'no-records-unverified'
+        $r.AuditLogComplete | Should -BeTrue; $r.AuditLogDaysRead | Should -Be 7
+        $r.Families.flow.Loaded | Should -BeTrue -Because 'the families keep the facts: their slices were read; only the collection reads as unread'
+    }
+    It 'does not call a run that read nothing at all "no records": the skip reason stays empty and the failures are named' {
+        foreach ($q in 'powerapps-0', 'flow-0', 'copilot-0') { $script:fake.Queries[$q] = @(@{ status = 'failed' }) }
+        $h = New-Handle @('powerapps', 'flow', 'copilot') 1; $h.IngestionEnabled = $null
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn
+        $r.AuditLogLoaded | Should -BeFalse; $r.SkipReason | Should -BeExactly ''
+        $script:warn.Count | Should -Be 3; ($script:warn -join "`n") | Should -Not -Match 'no record was returned'
+    }
+    It 'applies the no-records rule when ingestion is not a boolean true, whatever it is: <Case>' -ForEach @(
+        @{ Case = 'null'; Value = $null }, @{ Case = 'the text True'; Value = 'True' }, @{ Case = 'the number 1'; Value = 1 }
+    ) {
+        foreach ($q in 'powerapps-0', 'flow-0', 'copilot-0') { $script:fake.Queries[$q] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }) }
+        $h = New-Handle @('powerapps', 'flow', 'copilot') 1; $h.IngestionEnabled = $Value
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn
+        $r.AuditLogLoaded | Should -BeFalse; $r.SkipReason | Should -BeExactly 'no-records-unverified'
+    }
+    It 'does not apply the no-records rule once any family returned a record, even an unclassified one' {
+        foreach ($q in 'powerapps-0', 'flow-0', 'copilot-0') { $script:fake.Queries[$q] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }) }
+        $script:fake.Records['powerapps-0'] = @(@{ value = @((New-AuditRecord 'o1' 'AppLaunched' 'u@x' $script:now)) })
+        $h = New-Handle @('powerapps', 'flow', 'copilot') 1; $h.IngestionEnabled = $null
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $script:warn
+        $r.AuditLogLoaded | Should -BeTrue; $r.SkipReason | Should -BeExactly ''; $script:warn.Count | Should -Be 0
+    }
+}
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Task 5: the module surface, the parameters and the reworded submit warning (brief decision 10)
+# ---------------------------------------------------------------------------------------------------------------------
+
+Describe 'Complete-AuditLogQueries -- parameters and the module surface' {
+    BeforeEach {
+        Reset-LoaAuditTestFixtures -Now $script:now; Initialize-DrainTest
+        $script:warn = [System.Collections.Generic.List[string]]::new(); $script:fake = $global:LoaAuditTestFake
+    }
+    AfterEach { Remove-DrainSeams }
+
+    It 'exports Complete-AuditLogQueries and Get-AuditLogDefaultResult' {
+        $exported = (Get-Module AuditLogCollection).ExportedCommands
+        $exported.ContainsKey('Complete-AuditLogQueries') | Should -BeTrue; $exported.ContainsKey('Get-AuditLogDefaultResult') | Should -BeTrue
+    }
+    It 'keeps <Helper> private, defined in the module' -ForEach (@(
+        'Get-AuditLogFamilyResult', 'Initialize-AuditLogDrainState', 'Invoke-AuditLogDrainLoop', 'Invoke-AuditLogDrainRequest', 'Submit-AuditLogPendingSlice', 'Read-AuditLogRunningSlice',
+        'Read-AuditLogSlice', 'Read-AuditLogSliceRecord', 'Add-AuditLogDrainedRecord', 'Wait-AuditLogDrain', 'Write-AuditLogDrainProgress', 'Get-AuditLogDrainResult',
+        'Get-AuditLogFamilyTally', 'Write-AuditLogDrainWarning', 'Write-AuditLogDrainSummary', 'Get-AuditLogObservation', 'Test-AuditLogPromptFlag', 'Get-AuditLogQueryUri',
+        'Get-AuditLogMember', 'Get-AuditLogQueryProgress', 'Get-AuditLogNextLink', 'Close-AuditLogDrainSlice', 'Get-AuditLogDrainNow'
+    ) | ForEach-Object { @{ Helper = $_ } }) {
+        (Get-Module AuditLogCollection).ExportedCommands.ContainsKey($Helper) | Should -BeFalse -Because "$Helper is a private helper"
+        InModuleScope AuditLogCollection -Parameters @{ name = $Helper } { param($name) [bool](Get-Command $name -ErrorAction SilentlyContinue) } | Should -BeTrue -Because "the pin must see $Helper, which the module is expected to define"
+    }
+    It 'takes the plan''s parameters, Handle mandatory' {
+        $command = Get-Command Complete-AuditLogQueries
+        foreach ($name in 'Handle', 'WaitMinutes', 'SkippedWarnings', 'Clock', 'Sleep', 'PollSeconds', 'Observe') { $command.Parameters.ContainsKey($name) | Should -BeTrue -Because $name }
+        @($command.Parameters['Handle'].Attributes | Where-Object { $_ -is [System.Management.Automation.ParameterAttribute] })[0].Mandatory | Should -BeTrue
+        $command.Parameters['Handle'].ParameterType | Should -Be ([hashtable])
+        $command.Parameters['SkippedWarnings'].ParameterType | Should -Be ([System.Collections.Generic.List[string]])
+        $command.Parameters['Observe'].ParameterType | Should -Be ([scriptblock])
+    }
+    It 'rejects <Case> before any request' -ForEach @(
+        @{ Case = 'a WaitMinutes of 0'; Arguments = @{ WaitMinutes = 0 } }, @{ Case = 'a WaitMinutes of 181'; Arguments = @{ WaitMinutes = 181 } },
+        @{ Case = 'a PollSeconds of 0'; Arguments = @{ PollSeconds = 0 } }, @{ Case = 'a PollSeconds of 301'; Arguments = @{ PollSeconds = 301 } }
+    ) {
+        { Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) @Arguments } | Should -Throw -ExpectedMessage '*Cannot validate argument on parameter*'
+        $script:fake.PollLog.Count | Should -Be 0; $script:fake.PostCalls | Should -Be 0
+    }
+    It 'stops a drain that loops without ever sleeping: its default fake clock throws past 5000 reads, so a runaway fails a test instead of hanging the suite' {
+        (& $global:LoaAuditDrainClock) | Should -Be $global:LoaAuditTestClock.T
+        $global:LoaAuditDrainClockReads | Should -Be 1
+        $global:LoaAuditDrainClockReads = 5000
+        { & $global:LoaAuditDrainClock } | Should -Throw -ExpectedMessage 'runaway*'
+        $global:LoaAuditDrainClockReads = 0
+        Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -SkippedWarnings $script:warn | Out-Null
+        $global:LoaAuditDrainClockReads | Should -BeGreaterThan 0 -Because 'the drain reads the default clock this guard wraps, so every read it makes is counted'
+    }
+}
+
+Describe 'Start-AuditLogQueries -- the throttle warning is true when the submit budget ran out too' {
+    BeforeEach {
+        Reset-LoaAuditTestFixtures -Now $script:now; Initialize-DrainTest
+        $script:warn = [System.Collections.Generic.List[string]]::new(); $script:fake = $global:LoaAuditTestFake
+    }
+    AfterEach { Remove-DrainSeams }
+
+    It 'says "submission stopped: throttled, or the submit time budget ran out" for a 429 and for a spent budget alike' {
+        $script:fake.PostScript = @(@{ Status = 429; RetryAfter = 900 })
+        Start-AuditLogQueries -ReportPeriod D7 -Now $script:now -IngestionEnabled $true -SkippedWarnings $script:warn -Clock $global:LoaAuditTestTick -Sleep $global:LoaAuditTestAdvance | Out-Null
+        $global:LoaAuditTestClock.T = $script:now.AddSeconds(500); $script:fake.PostScript = @()
+        Start-AuditLogQueries -ReportPeriod D7 -Now $script:now -IngestionEnabled $true -SkippedWarnings $script:warn -Clock $global:LoaAuditTestTick -Sleep $global:LoaAuditTestAdvance | Out-Null
+        $script:warn.Count | Should -Be 2
+        $script:warn[0] | Should -BeExactly 'Audit log - submission stopped at the powerapps search for slice 0: throttled, or the submit time budget ran out (HttpResponseException, status 429); the searches not yet submitted are left for the drain.'
+        $script:warn[1] | Should -BeExactly 'Audit log - submission stopped at the powerapps search for slice 0: throttled, or the submit time budget ran out (the submit time budget ran out); the searches not yet submitted are left for the drain.'
+        foreach ($line in $script:warn) { $line | Should -Not -Match 'submission was throttled' }
     }
 }
 

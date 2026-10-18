@@ -33,6 +33,11 @@
 # neither the helper nor the SDK retries or sleeps on its own, and it never starts a request, or a wait, that would
 # run past the deadline.
 #
+# The drain (Complete-AuditLogQueries) runs at the end of stage 3. It submits the slices Start left pending (newest first, never
+# more than 40 searches in flight), polls the running searches, pages each one that has succeeded and aggregates per user while
+# paging, so no raw record is kept. A slice that could not be read to its end keeps what its pages held but never counts as read:
+# positives survive a partial drain, and a zero is only ever read from a family whose slices were all read to their ends.
+#
 # Refs (Microsoft Learn; the facts are section 2 of the design spec, read 2026-10-17; URLs confirmed 2026-10-18):
 #   Create auditLogQuery (body properties, recordTypeFilters, operationFilters)
 #     https://learn.microsoft.com/graph/api/security-auditcoreroot-post-auditlogqueries
@@ -924,7 +929,8 @@ function Initialize-AuditLogHandle {
     }
 }
 
-# One WARN log line and one SkippedWarnings line, the same text, for a submission that was skipped, throttled or failed.
+# One WARN log line and one SkippedWarnings line, the same text, for a submission that was skipped, throttled or failed (the
+# drain writes its own warnings through it too).
 # The caller builds the message from the family, the slice index and the request wrapper's Error text only: nothing else
 # may reach it (no URI, request body, search id, date range or tenant value).
 function Write-AuditLogSubmitWarning {
@@ -950,7 +956,7 @@ function Format-AuditLogSubmitProblem {
 
     $search = '{0} search for slice {1}' -f $Slice.Family, $Slice.Index
     if ($Result.Kind -eq 'throttled') {
-        return "Audit log - submission was throttled at the $search ($($Result.Detail)); the searches not yet submitted are left for the drain."
+        return "Audit log - submission stopped at the ${search}: throttled, or the submit time budget ran out ($($Result.Detail)); the searches not yet submitted are left for the drain."
     }
     if ($NothingAccepted) {
         $permissionHint = ''
@@ -978,20 +984,22 @@ function Get-AuditLogResponseId {
 # (the wrapper met the submit deadline or used up its attempts: nothing was accepted, and NotBeforeUtc is the time it handed
 # back, or $null when the budget simply ran out) or 'failed' (anything else, an answer without a search id included). Detail
 # is the wrapper's Error text (an exception type name and a status) or a fixed sentence; an unexpected exception is reported
-# by its type name alone, because its message could carry a URI or a payload value.
+# by its type name alone, because its message could carry a URI or a payload value. NotBeforeUtc is the drain's: a time before
+# which no request starts, which the wrapper waits out inside the deadline or hands back (Start passes none).
 function Submit-AuditLogSlice {
     [OutputType([hashtable])]
     param(
         [Parameter(Mandatory)][hashtable]$Slice,
         [Parameter(Mandatory)][datetime]$Deadline,
         [Parameter(Mandatory)][scriptblock]$Clock,
-        [Parameter(Mandatory)][scriptblock]$Sleep
+        [Parameter(Mandatory)][scriptblock]$Sleep,
+        [Nullable[datetime]]$NotBeforeUtc = $null
     )
 
     $result = @{ Kind = 'failed'; QueryId = ''; Status = 0; NotBeforeUtc = $null; Detail = '' }
     try {
         $body = ConvertTo-Json -InputObject (Get-AuditLogQueryBody -Family $Slice.Family -Slice $Slice) -Depth $script:AuditLogBodyJsonDepth -Compress
-        $outcome = Invoke-AuditLogRequest -Method POST -Uri $script:AuditLogQueriesUri -Body $body -Deadline $Deadline -Clock $Clock -Sleep $Sleep
+        $outcome = Invoke-AuditLogRequest -Method POST -Uri $script:AuditLogQueriesUri -Body $body -Deadline $Deadline -NotBeforeUtc $NotBeforeUtc -Clock $Clock -Sleep $Sleep
     }
     catch {
         $result.Detail = "$($_.Exception.GetType().Name), unexpected error"
@@ -1157,7 +1165,688 @@ function Start-AuditLogQueries {
     return $handle
 }
 
+# ---------------------------------------------------------------------------------------------------------------------
+# Draining the searches: Complete-AuditLogQueries and the default result
+# ---------------------------------------------------------------------------------------------------------------------
+
+# The most searches the drain keeps queued or running at once when it submits the pending slices itself: the number
+# Start-AuditLogQueries defaults MaxInFlight to, below the service's baseline of 50 queued or running searches per tenant. The
+# handle does not carry the MaxInFlight Start was given, so a lower setting bounds Start's submissions only.
+$script:AuditLogDrainMaxInFlight = 40
+# The search states that end a search without records. Every other state (notStarted, running, unknownFutureValue, anything
+# else, or no state at all) leaves the search in flight until the drain's deadline.
+$script:AuditLogFailedQueryStatuses = [string[]]@('failed', 'cancelled')
+# The title of the drain's progress bar.
+$script:AuditLogProgressActivity = 'Reading the audit log'
+
+# One family's entry of the result. Every figure comes from the same few facts, so the default result (no slices at all) and a
+# drained one cannot drift apart. Loaded is "some data successfully read" (the service returned a record, or a slice was read
+# to its end), Complete is "every slice was read to its end" (a slice that hit the record limit was not), PipelineObserved is
+# "the service returned a record, whether or not any table classifies it".
+function Get-AuditLogFamilyResult {
+    [OutputType([hashtable])]
+    param(
+        [int]$SliceCount = 0,
+        [int]$SlicesDrained = 0,
+        [int]$DaysRead = 0,
+        [int]$ReturnedCount = 0,
+        [int]$RecordCount = 0
+    )
+
+    return @{
+        Loaded           = ($ReturnedCount -gt 0) -or ($SlicesDrained -gt 0)
+        Complete         = ($SlicesDrained -eq $SliceCount)
+        PipelineObserved = ($ReturnedCount -gt 0)
+        DaysRead         = $DaysRead
+        SlicesDrained    = $SlicesDrained
+        SliceCount       = $SliceCount
+        RecordCount      = $RecordCount
+        ReturnedCount    = $ReturnedCount
+    }
+}
+
+function Get-AuditLogDefaultResult {
+    <#
+    .SYNOPSIS
+        The audit-log result of a run that collected nothing: every key of the drained result at its default.
+    .DESCRIPTION
+        The orchestrator seeds its audit-log result with this before either call, so every key exists whatever happens. Nothing
+        is loaded, nothing was missed (Complete is $true: there was no slice to leave unread), no day was read, the profile is
+        empty and every family reads Loaded $false, Complete $true, PipelineObserved $false, DaysRead 0, SlicesDrained 0,
+        SliceCount 0, RecordCount 0 and ReturnedCount 0. Complete-AuditLogQueries returns exactly these keys, at exactly these
+        types.
+    .PARAMETER SkipReason
+        Why nothing was collected; 'SkipAuditLog' by default (the run was started with -SkipAuditLog).
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param([string]$SkipReason = 'SkipAuditLog')
+
+    $families = @{}
+    foreach ($family in @(Get-AuditLogFamilies)) { $families[$family] = Get-AuditLogFamilyResult }
+    return @{
+        AuditLogLoaded     = $false
+        AuditLogComplete   = $true
+        AuditLogWindowDays = 0
+        AuditLogDaysRead   = 0
+        AuditLogProfile    = @{}
+        SkipReason         = $SkipReason
+        Families           = $families
+    }
+}
+
+# The drain's working state. Items has one entry per slice of a known family: the handle's slice object, its family, the ticks
+# the slice covers, its search id, its Phase ('queued' = waiting to be submitted, 'running' = accepted and not read yet, 'done')
+# and, once done, its Outcome: drained (read to its end), capped (read to its end but the search hit the record limit), partial
+# (a page or a record could not be read, or the deadline ended the paging), failed (the search failed or was cancelled, or
+# could not be polled) or not-submitted (the submission failed, or Start gave it no search). A slice still queued or running when the drain
+# ends is counted as not submitted or not finished. Queue holds the queued items in the order they are submitted. NotBefore is
+# the instant before which the next submission is not made; SubmitClosed says no submission can follow in this drain.
+function Initialize-AuditLogDrainState {
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)][hashtable]$Handle,
+        [Parameter(Mandatory)][datetime]$Deadline,
+        [Parameter(Mandatory)][scriptblock]$Clock,
+        [Parameter(Mandatory)][scriptblock]$Sleep,
+        [Parameter(Mandatory)][int]$PollSeconds,
+        [scriptblock]$Observe
+    )
+
+    # One set of record ids per family for the whole drain, and nothing is put into it but by Add-AuditLogRecord: a pre-inserted
+    # id would make that function count nothing.
+    $seen = @{}
+    $recordCounts = @{}
+    $unreadable = @{}
+    foreach ($family in @(Get-AuditLogFamilies)) {
+        $seen[$family] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $recordCounts[$family] = 0
+        $unreadable[$family] = 0
+    }
+
+    $items = [System.Collections.Generic.List[hashtable]]::new()
+    $queue = [System.Collections.Generic.List[hashtable]]::new()
+    foreach ($slice in @($Handle.Slices)) {
+        if ($slice -isnot [hashtable] -or -not $script:AuditLogFamilyNames.Contains([string]$slice.Family)) { continue }
+        # The days a slice covers are only needed for DaysRead; a slice with no usable bounds covers none, and says so quietly.
+        $ticks = [long]0
+        if ($slice.StartUtc -is [datetime] -and $slice.EndUtc -is [datetime]) { $ticks = ([datetime]$slice.EndUtc).Ticks - ([datetime]$slice.StartUtc).Ticks }
+        $item = @{
+            Slice       = $slice
+            Family      = ([string]$slice.Family).ToLowerInvariant()
+            Ticks       = $ticks
+            QueryId     = ''
+            Phase       = 'done'
+            Outcome     = 'not-submitted'
+            NextPollUtc = $null
+        }
+        # The slice's Status says what it is; its QueryId is blank for a pending slice ('' from Start, $null in a hand-built
+        # handle) and for a not-submitted one alike, so the id alone would pick the wrong slices.
+        if ($slice.Status -eq 'pending') {
+            $item.Phase = 'queued'
+            $item.Outcome = ''
+            $queue.Add($item)
+        }
+        elseif ($slice.Status -eq 'submitted' -and -not [string]::IsNullOrEmpty([string]$slice.QueryId)) {
+            $item.Phase = 'running'
+            $item.Outcome = ''
+            $item.QueryId = [string]$slice.QueryId
+        }
+        $items.Add($item)
+    }
+
+    $notBefore = $null
+    if ($Handle.NotBeforeUtc -is [datetime]) { $notBefore = ([datetime]$Handle.NotBeforeUtc).ToUniversalTime() }
+    return @{
+        Handle       = $Handle
+        Deadline     = $Deadline.ToUniversalTime()
+        Clock        = $Clock
+        Sleep        = $Sleep
+        PollSeconds  = $PollSeconds
+        Observe      = $Observe
+        Items        = $items
+        Queue        = $queue
+        NotBefore    = $notBefore
+        SubmitClosed = $false
+        Store        = New-AuditLogProfileStore
+        Seen         = $seen
+        RecordCounts = $recordCounts
+        Unreadable   = $unreadable
+        Fault        = ''
+    }
+}
+
+function Get-AuditLogDrainNow {
+    [OutputType([datetime])]
+    param([Parameter(Mandatory)][hashtable]$State)
+
+    return ([datetime](& $State.Clock)).ToUniversalTime()
+}
+
+# A member of a Graph answer: the key of a dictionary or the property of an object, $null when it is not there (PowerShell's
+# index syntax returns $null for a missing key of any dictionary; only the .Item() method throws). The value comes back as it
+# is, an array included: the leading comma keeps a one-element array from being unrolled into its element.
+function Get-AuditLogMember {
+    param($Source, [Parameter(Mandatory)][string]$Name)
+
+    if ($null -eq $Source) { return $null }
+    if ($Source -is [System.Collections.IDictionary]) { return , $Source[$Name] }
+    $property = $Source.PSObject.Properties[$Name]
+    if ($null -ne $property) { return , $property.Value }
+    return $null
+}
+
+# The URI of one search, or of its records. The id is escaped: it comes from the service.
+function Get-AuditLogQueryUri {
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$QueryId, [switch]$Records)
+
+    $uri = $script:AuditLogQueriesUri + '/' + [uri]::EscapeDataString($QueryId)
+    if ($Records) { $uri += '/records' }
+    return $uri
+}
+
+# What a poll answer says: Status (the search state as text, '' when there is none or it is not text; it is only ever compared
+# with -eq and -contains, which ignore case) and Capped (the search stopped at its record limit: only a boolean true counts).
+# Learn's sample for the get call shows the search wrapped in a value member; an answer with no status of its own is read from
+# that member when it holds one.
+function Get-AuditLogQueryProgress {
+    [OutputType([hashtable])]
+    param($Response)
+
+    $source = $Response
+    if ($null -eq (Get-AuditLogMember -Source $source -Name 'status')) {
+        $wrapped = Get-AuditLogMember -Source $source -Name 'value'
+        if ($wrapped -is [System.Collections.IDictionary]) { $source = $wrapped }
+    }
+    $status = Get-AuditLogMember -Source $source -Name 'status'
+    $flag = Get-AuditLogMember -Source $source -Name 'isRecordCountLimitExceeded'
+    $text = ''
+    if ($status -is [string]) { $text = $status.Trim() }
+    return @{ Status = $text; Capped = (($flag -is [bool]) -and $flag) }
+}
+
+# The next page's URI, '' when there is none.
+function Get-AuditLogNextLink {
+    [OutputType([string])]
+    param($Page)
+
+    $next = Get-AuditLogMember -Source $Page -Name '@odata.nextLink'
+    if ($next -is [string] -and -not [string]::IsNullOrWhiteSpace($next)) { return $next }
+    return ''
+}
+
+# A GET of the drain through the lane's one request wrapper. The wrapper never throws; this adds the same promise for anything
+# unexpected (a failed request is an outcome, never an exception) and keeps the exception's message, which could carry a URI,
+# out of it: only its type name is kept.
+function Invoke-AuditLogDrainRequest {
+    [OutputType([hashtable])]
+    param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][string]$Uri)
+
+    try {
+        return Invoke-AuditLogRequest -Method GET -Uri $Uri -Deadline $State.Deadline -Clock $State.Clock -Sleep $State.Sleep
+    }
+    catch {
+        return Initialize-AuditLogRequestOutcome -ErrorText "$($_.Exception.GetType().Name), unexpected error"
+    }
+}
+
+function Close-AuditLogDrainSlice {
+    param([Parameter(Mandatory)][hashtable]$Item, [Parameter(Mandatory)][string]$Outcome)
+
+    $Item.Phase = 'done'
+    $Item.Outcome = $Outcome
+}
+
+# Whether a Messages value carries message metadata: at least one message object with a BOOLEAN isPrompt. The same rule
+# Add-AuditLogAccumulatorPrompt applies to the prompt figure, so the observer and the profile cannot disagree about it.
+function Test-AuditLogPromptFlag {
+    [OutputType([bool])]
+    param($Messages)
+
+    foreach ($message in @($Messages)) {
+        if ($message -is [System.Collections.IDictionary] -and $message['isPrompt'] -is [bool]) { return $true }
+    }
+    return $false
+}
+
+# What the observer is told about one returned record, and nothing else: the family, the operation, the Copilot AppHost ('' for
+# any other family or when the payload has none) and whether the record carries message metadata.
+function Get-AuditLogObservation {
+    [OutputType([object[]])]
+    param([Parameter(Mandatory)][string]$Family, [Parameter(Mandatory)][hashtable]$Record)
+
+    $appHost = ''
+    $hasMessages = $false
+    if ($Family -eq 'copilot') {
+        $eventData = Get-AuditLogCopilotEventData -Record $Record
+        if ($null -ne $eventData) {
+            $appHost = [string]$eventData['AppHost']
+            $hasMessages = Test-AuditLogPromptFlag -Messages $eventData['Messages']
+        }
+    }
+    return , @($Family, [string]$Record['operation'], $appHost, $hasMessages)
+}
+
+# One record of a page into the profile. Returns $false when the record could not be handled. Nothing of a failure is kept, not
+# even its message: a binding error or an exception from the observer can carry the user principal name or the payload. The
+# record is only counted as unread. The record parameter is deliberately untyped: a record that is not a hashtable must fail
+# INSIDE the try, not while this function's own arguments are bound. The set of ids grows inside Add-AuditLogRecord, so a grown set
+# means a record the service returned for the first time; the observer hears of exactly those, right after the add.
+function Add-AuditLogDrainedRecord {
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][string]$Family, $Record)
+
+    $seenIds = $State.Seen[$Family]
+    try {
+        $before = $seenIds.Count
+        if (Add-AuditLogRecord -Store $State.Store -Family $Family -Record $Record -SeenIds $seenIds) { $State.RecordCounts[$Family]++ }
+        if ($seenIds.Count -gt $before -and $null -ne $State.Observe) {
+            $observation = Get-AuditLogObservation -Family $Family -Record $Record
+            & $State.Observe @observation | Out-Null
+        }
+        return $true
+    }
+    catch {
+        $State.Unreadable[$Family]++
+        return $false
+    }
+}
+
+# The records of a succeeded search, page by page, into the profile; then the slice's outcome. A page that cannot be read (the
+# request failed or was throttled past the deadline, or the answer is no object) ends the paging and the slice is only
+# partly read: the pages before it stay counted, and the drain does not come back to it (the request wrapper has already made its
+# attempts). A record that cannot be read leaves the slice partly read too.
+function Read-AuditLogSliceRecord {
+    param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][hashtable]$Item, [Parameter(Mandatory)][bool]$Capped)
+
+    $uri = Get-AuditLogQueryUri -QueryId $Item.QueryId -Records
+    $readToTheEnd = $true
+    while (-not [string]::IsNullOrEmpty($uri)) {
+        $outcome = Invoke-AuditLogDrainRequest -State $State -Uri $uri
+        $page = $outcome.Response
+        if (-not $outcome.Ok -or $page -isnot [System.Collections.IDictionary]) {
+            $readToTheEnd = $false
+            break
+        }
+        $records = Get-AuditLogMember -Source $page -Name 'value'
+        foreach ($record in $records) {
+            if (-not (Add-AuditLogDrainedRecord -State $State -Family $Item.Family -Record $record)) { $readToTheEnd = $false }
+        }
+        $uri = Get-AuditLogNextLink -Page $page
+    }
+
+    $result = 'drained'
+    if (-not $readToTheEnd) { $result = 'partial' }
+    elseif ($Capped) { $result = 'capped' }
+    Close-AuditLogDrainSlice -Item $Item -Outcome $result
+}
+
+# One visit to a running slice: poll its search, and read its records at once when it has succeeded. A failed or cancelled
+# search ends the slice. A poll the wrapper could not get in (throttled past its attempts or the deadline) is not an error: the
+# slice is not polled again before the time the wrapper handed back (it hands back none only when the deadline has passed, and
+# then the drain is over). A poll that fails for good (a 404, a 403 ...) ends the slice as failed. Any other answer leaves the
+# search in flight.
+function Read-AuditLogSlice {
+    param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][hashtable]$Item)
+
+    $outcome = Invoke-AuditLogDrainRequest -State $State -Uri (Get-AuditLogQueryUri -QueryId $Item.QueryId)
+    if (-not $outcome.Ok) {
+        if (-not $outcome.Throttled) {
+            Close-AuditLogDrainSlice -Item $Item -Outcome 'failed'
+            return
+        }
+        if ($null -ne $outcome.NotBeforeUtc) { $Item.NextPollUtc = ([datetime]$outcome.NotBeforeUtc).ToUniversalTime() }
+        return
+    }
+
+    $Item.NextPollUtc = $null
+    $progress = Get-AuditLogQueryProgress -Response $outcome.Response
+    if ($progress.Status -eq 'succeeded') {
+        Read-AuditLogSliceRecord -State $State -Item $Item -Capped $progress.Capped
+    }
+    elseif ($script:AuditLogFailedQueryStatuses -contains $progress.Status) {
+        Close-AuditLogDrainSlice -Item $Item -Outcome 'failed'
+    }
+}
+
+# Submits the queued slices, newest first, while fewer than the in-flight limit are running. A slice that was submitted is
+# written back into the handle's own slice object (Status 'submitted' and its search id). A throttled submission keeps the
+# not-before time the wrapper handed back for the next one and stops the submitting until then; a throttle that points past the
+# drain's deadline closes submission for good, and the slices left stay pending. A submission that fails for good marks that
+# slice 'not-submitted' and the next queued slice is still tried. While searches are in flight a not-before time still ahead is
+# left alone (the round goes on reading them); with none in flight the submission carries the not-before time to the wrapper,
+# which waits it out inside the deadline or hands it back.
+function Submit-AuditLogPendingSlice {
+    param([Parameter(Mandatory)][hashtable]$State)
+
+    while ($State.Queue.Count -gt 0 -and -not $State.SubmitClosed) {
+        $running = @($State.Items | Where-Object { $_.Phase -eq 'running' }).Count
+        if ($running -ge $script:AuditLogDrainMaxInFlight) { return }
+        if ($null -ne $State.NotBefore -and $running -gt 0 -and (Get-AuditLogDrainNow -State $State) -lt $State.NotBefore) { return }
+
+        $item = $State.Queue[0]
+        $result = Submit-AuditLogSlice -Slice $item.Slice -Deadline $State.Deadline -Clock $State.Clock -Sleep $State.Sleep -NotBeforeUtc $State.NotBefore
+        if ($result.Kind -eq 'accepted') {
+            $State.Queue.RemoveAt(0)
+            $item.QueryId = $result.QueryId
+            $item.Slice.QueryId = $result.QueryId
+            $item.Slice.Status = 'submitted'
+            $item.Phase = 'running'
+        }
+        elseif ($result.Kind -eq 'throttled') {
+            if ($null -ne $result.NotBeforeUtc) { $State.NotBefore = ([datetime]$result.NotBeforeUtc).ToUniversalTime() }
+            if ($null -eq $result.NotBeforeUtc -or $State.NotBefore -gt $State.Deadline.AddSeconds(-1)) { $State.SubmitClosed = $true }
+            return
+        }
+        else {
+            $State.Queue.RemoveAt(0)
+            $item.Slice.Status = 'not-submitted'
+            Close-AuditLogDrainSlice -Item $item -Outcome 'not-submitted'
+        }
+    }
+}
+
+# One pass over the running slices, in the order they are listed. A slice whose poll was throttled is skipped until its not-before
+# time. Whenever a slice ends, a freed place goes to the next queued slice at once.
+function Read-AuditLogRunningSlice {
+    param([Parameter(Mandatory)][hashtable]$State)
+
+    foreach ($item in @($State.Items | Where-Object { $_.Phase -eq 'running' })) {
+        if ($null -ne $item.NextPollUtc -and (Get-AuditLogDrainNow -State $State) -lt $item.NextPollUtc) { continue }
+        Read-AuditLogSlice -State $State -Item $item
+        if ($item.Phase -eq 'done') { Submit-AuditLogPendingSlice -State $State }
+    }
+}
+
+# Sleeps until the next round and says whether there is one. With searches running the next round is a poll interval away (or the
+# earliest not-before time when every running slice is waiting for one); when that is not before the last whole second of the
+# drain's deadline there is no next round and nothing is slept. With nothing running the next round is the next submission, which
+# the request wrapper waits for itself, so there is no sleep here.
+function Wait-AuditLogDrain {
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][hashtable]$State)
+
+    $running = @($State.Items | Where-Object { $_.Phase -eq 'running' })
+    if ($running.Count -eq 0) { return ($State.Queue.Count -gt 0 -and -not $State.SubmitClosed) }
+
+    $now = Get-AuditLogDrainNow -State $State
+    $wake = $now.AddSeconds($State.PollSeconds)
+    $gates = @($running | Where-Object { $null -ne $_.NextPollUtc -and $_.NextPollUtc -gt $wake } | ForEach-Object { $_.NextPollUtc })
+    if ($gates.Count -eq $running.Count) { $wake = $gates | Sort-Object | Select-Object -First 1 }
+    if ($wake -gt $State.Deadline.AddSeconds(-1)) { return $false }
+    & $State.Sleep ([int][math]::Ceiling(($wake - $now).TotalSeconds)) | Out-Null
+    return $true
+}
+
+# The drain's progress bar, once per round: counts only. The title and the status carry no name, id or date.
+function Write-AuditLogDrainProgress {
+    param([Parameter(Mandatory)][hashtable]$State)
+
+    $total = $State.Items.Count
+    $finished = @($State.Items | Where-Object { $_.Phase -eq 'done' }).Count
+    $running = @($State.Items | Where-Object { $_.Phase -eq 'running' }).Count
+    $percent = 100
+    if ($total -gt 0) { $percent = [int][math]::Floor(100 * $finished / $total) }
+    $status = '{0} of {1} slice(s) finished, {2} running, {3} waiting to be submitted' -f $finished, $total, $running, $State.Queue.Count
+    Write-Progress -Activity $script:AuditLogProgressActivity -Status $status -PercentComplete $percent
+}
+
+# Rounds until nothing is left to submit or read, or the deadline leaves no room for another round.
+function Invoke-AuditLogDrainLoop {
+    param([Parameter(Mandatory)][hashtable]$State)
+
+    do {
+        Submit-AuditLogPendingSlice -State $State
+        Read-AuditLogRunningSlice -State $State
+        Write-AuditLogDrainProgress -State $State
+    } while (Wait-AuditLogDrain -State $State)
+}
+
+# How one family's slices ended. A slice still queued when the drain ends was never submitted; one still running was not
+# finished.
+function Get-AuditLogFamilyTally {
+    [OutputType([hashtable])]
+    param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][string]$Family)
+
+    $tally = @{ SliceCount = 0; Drained = 0; Capped = 0; Partial = 0; Failed = 0; Unfinished = 0; NotSubmitted = 0; DrainedTicks = [long]0 }
+    foreach ($item in $State.Items) {
+        if ($item.Family -ne $Family) { continue }
+        $tally.SliceCount++
+        $outcome = $item.Outcome
+        if ($item.Phase -eq 'running') { $outcome = 'unfinished' }
+        elseif ($item.Phase -eq 'queued') { $outcome = 'not-submitted' }
+        switch ($outcome) {
+            'drained' { $tally.Drained++; $tally.DrainedTicks += $item.Ticks }
+            'capped' { $tally.Capped++ }
+            'partial' { $tally.Partial++ }
+            'failed' { $tally.Failed++ }
+            'unfinished' { $tally.Unfinished++ }
+            default { $tally.NotSubmitted++ }
+        }
+    }
+    return $tally
+}
+
+# The result. The profile is finalized from the store and the store reference is dropped at once: the result holds hashtables,
+# integers, text and booleans, never the store or a set of ids.
+function Get-AuditLogDrainResult {
+    [OutputType([hashtable])]
+    param([Parameter(Mandatory)][hashtable]$State)
+
+    $families = @{}
+    $loaded = $false
+    $complete = $true
+    $recordsReturned = 0
+    $daysRead = [int]::MaxValue
+    foreach ($family in @(Get-AuditLogFamilies)) {
+        $tally = Get-AuditLogFamilyTally -State $State -Family $family
+        $figures = @{
+            SliceCount    = $tally.SliceCount
+            SlicesDrained = $tally.Drained
+            DaysRead      = [int][math]::Floor($tally.DrainedTicks / [double][TimeSpan]::TicksPerDay)
+            ReturnedCount = $State.Seen[$family].Count
+            RecordCount   = $State.RecordCounts[$family]
+        }
+        $entry = Get-AuditLogFamilyResult @figures
+        $families[$family] = $entry
+        if ($entry.Loaded) { $loaded = $true }
+        if (-not $entry.Complete) { $complete = $false }
+        $recordsReturned += $entry.ReturnedCount
+        if ($entry.DaysRead -lt $daysRead) { $daysRead = $entry.DaysRead }
+    }
+
+    # A run that read its searches to their ends and found no record at all, with auditing never confirmed as on, says nothing about
+    # the tenant: it reads as unread, not as quiet. Only a boolean true is a confirmation.
+    $skipReason = ''
+    $ingestionConfirmed = ($State.Handle.IngestionEnabled -is [bool]) -and $State.Handle.IngestionEnabled
+    if ($loaded -and $recordsReturned -eq 0 -and -not $ingestionConfirmed) {
+        $loaded = $false
+        $skipReason = 'no-records-unverified'
+    }
+
+    $profileByUser = Complete-AuditLogProfile -Store $State.Store
+    $State.Store = $null
+    return @{
+        AuditLogLoaded     = $loaded
+        AuditLogComplete   = $complete
+        AuditLogWindowDays = [int]$State.Handle.WindowDays
+        AuditLogDaysRead   = $daysRead
+        AuditLogProfile    = $profileByUser
+        SkipReason         = $skipReason
+        Families           = $families
+    }
+}
+
+# One WARN log line and one SkippedWarnings line (the same text) for an unexpected error, for every family that was not read
+# completely, and for the no-records rule. Only the family name, counts, the exception's type name and fixed words are in them.
+function Write-AuditLogDrainWarning {
+    param(
+        [Parameter(Mandatory)][hashtable]$State,
+        [Parameter(Mandatory)][hashtable]$Result,
+        [System.Collections.Generic.List[string]]$SkippedWarnings
+    )
+
+    if ($State.Fault -ne '') {
+        Write-AuditLogSubmitWarning -Message "Audit log - the drain stopped on an unexpected error ($($State.Fault)); the counts read so far are kept." -SkippedWarnings $SkippedWarnings
+    }
+    foreach ($family in @(Get-AuditLogFamilies)) {
+        if ($Result.Families[$family].Complete) { continue }
+        $tally = Get-AuditLogFamilyTally -State $State -Family $family
+        $causes = [System.Collections.Generic.List[string]]::new()
+        if ($tally.Capped -gt 0) { $causes.Add("$($tally.Capped) hit the record limit") }
+        if ($tally.Partial -gt 0) { $causes.Add("$($tally.Partial) only partly read") }
+        if ($tally.Failed -gt 0) { $causes.Add("$($tally.Failed) search(es) failed") }
+        if ($tally.Unfinished -gt 0) { $causes.Add("$($tally.Unfinished) not finished in time") }
+        if ($tally.NotSubmitted -gt 0) { $causes.Add("$($tally.NotSubmitted) not submitted") }
+        if ($State.Unreadable[$family] -gt 0) { $causes.Add("$($State.Unreadable[$family]) record(s) could not be read") }
+        $detail = ''
+        if ($causes.Count -gt 0) { $detail = ' (' + ($causes -join ', ') + ')' }
+        $message = 'Audit log - the {0} searches were not read completely: {1} of {2} slice(s) fully read{3}; counts already read are kept as lower bounds and a missing count is not read as zero.' -f $family, $tally.Drained, $tally.SliceCount, $detail
+        Write-AuditLogSubmitWarning -Message $message -SkippedWarnings $SkippedWarnings
+    }
+    if ($Result.SkipReason -eq 'no-records-unverified') {
+        Write-AuditLogSubmitWarning -Message 'Audit log - no record was returned by any search and unified audit log ingestion could not be confirmed, so the audit log is treated as unread rather than as quiet.' -SkippedWarnings $SkippedWarnings
+    }
+}
+
+# The one console line of a drained run, and the same text as an INFO line in the run log.
+function Write-AuditLogDrainSummary {
+    param([Parameter(Mandatory)][hashtable]$Result)
+
+    $records = 0
+    $drained = 0
+    $slices = 0
+    $complete = 0
+    foreach ($entry in $Result.Families.Values) {
+        $records += $entry.ReturnedCount
+        $drained += $entry.SlicesDrained
+        $slices += $entry.SliceCount
+        if ($entry.Complete) { $complete++ }
+    }
+    $line = 'Audit log: {0} record(s), {1} of {2} slice(s) drained, {3} family(ies) complete, {4}-day window' -f $records, $drained, $slices, $complete, $Result.AuditLogWindowDays
+    Write-Host "    $line" -ForegroundColor DarkGreen
+    Write-Log -Message $line -Level INFO
+}
+
+function Complete-AuditLogQueries {
+    <#
+    .SYNOPSIS
+        Reads the audit-log searches of a run to their ends and returns what they hold, per user and per family.
+    .DESCRIPTION
+        Runs at the end of stage 3, after the sign-in log. Handle is what Start-AuditLogQueries returned. The drain's deadline is
+        the moment it starts plus WaitMinutes; every request, wait and page below runs against it through Invoke-AuditLogRequest,
+        so nothing starts, or sleeps, past it. A handle that was never submitted returns the default result at once, with the
+        handle's skip reason ('not-submitted' when it has none).
+
+        Each round (1) submits the slices Start left pending, (2) polls every running search once and, for a search that has
+        succeeded, pages through its records at once, aggregating per user WHILE paging (no raw record is kept), and (3) sleeps
+        PollSeconds. It ends when nothing is left to submit or read, or when another round could not start before the
+        deadline's last whole second. The rules it follows:
+          - Pending slices are found by Status 'pending' (a QueryId is blank for a not-submitted slice too), submitted newest
+            first in the order the handle lists them, and never more than 40 searches are in flight. Each is written back into
+            the handle's own slice object (Status 'submitted', its QueryId); a slice whose submission fails for good becomes
+            'not-submitted' and the next one is still tried; Pending is rebuilt from the slices still pending.
+          - The handle's NotBeforeUtc is honoured through the request wrapper. While searches are in flight a submission that
+            must wait is left alone and the round goes on reading them; with none in flight the submission carries the time to the
+            wrapper, which waits for it inside the deadline or hands it back. A throttled submission keeps the time the wrapper
+            handed back for the next one and nothing is submitted before it; when it points past the deadline the slices left
+            stay pending for good.
+          - A poll the wrapper could not get in (throttled) is not repeated before the time it handed back; one that fails for
+            good ends the slice as failed. The states failed and cancelled end a search without records; every other state, or
+            none, leaves it in flight until the deadline. The state and the record-limit flag are read from the answer, or from
+            its value member when the answer has no state of its own.
+          - A page that cannot be read (failed, throttled, or no object) ends that slice's paging: the pages before it stay
+            counted, the slice is only partly read and the drain does not come back to it. A record that cannot be read (not a
+            hashtable, or any exception while it is aggregated or observed) is counted as unread, costs no other record and
+            leaves the slice partly read; nothing of the failure is kept or written.
+        An unexpected exception in the loop is contained: what was aggregated before it is kept, the unfinished slices read as not
+        finished, and one warning names the exception's type. A request, a page or a record that goes wrong never makes the call
+        throw.
+
+        Per family: ReturnedCount is the number of unique record ids the service returned from any page of any slice (one set of
+        ids per family for the whole drain, so a record on a slice boundary or repeated by a page counts once; before any
+        classification, a record with no id never); RecordCount is the subset that fed a user metric; PipelineObserved is
+        ReturnedCount above zero; Loaded is that or a slice read to its end; a slice is fully drained when its search succeeded,
+        did not hit the record limit, and every page and record was read; Complete is every slice fully drained (so a capped slice
+        is not); DaysRead adds up the days of the fully drained slices only (the short newest slice counts at its own length).
+        Collection level: AuditLogLoaded is any family Loaded, AuditLogComplete is every family Complete, AuditLogDaysRead is the
+        smallest DaysRead of the families and AuditLogWindowDays is the handle's window. The no-records rule: when the collection
+        would read Loaded but no family returned a record and ingestion was not confirmed as a boolean true, AuditLogLoaded is $false and
+        SkipReason 'no-records-unverified' (a quiet tenant is a measurement only when auditing is known to be on).
+
+        Observe, when given, is called for every unique record the service returned (right after Add-AuditLogRecord, when the
+        family's set of ids grew across that call, so a record the tables skip or do not classify is seen and a repeat or a
+        record without an id never is) with exactly four arguments: the family, the operation, the Copilot AppHost ('' outside
+        the copilot family) and whether the record carries message metadata. A test seam and the probe's window.
+
+        One WARN log line and one SkippedWarnings line (the same text) per family that was not read completely, naming the
+        counts and the causes only; one console line and one INFO line, "Audit log: R record(s), S of T slice(s) drained, F
+        family(ies) complete, D-day window". A progress bar shows once per round, with counts only, and is cleared on every exit.
+        The drain re-enables progress for its own scope, as Get-PstnData does; Invoke-GraphWithRetry suppresses it again inside
+        every Graph call.
+
+        Returns @{ AuditLogLoaded; AuditLogComplete; AuditLogWindowDays; AuditLogDaysRead; AuditLogProfile; SkipReason; Families }
+        with the keys and types of Get-AuditLogDefaultResult. The result holds hashtables, integers, text and booleans alone: the
+        profile store and the sets of ids are dropped before it is returned.
+    .PARAMETER Handle
+        What Start-AuditLogQueries returned.
+    .PARAMETER WaitMinutes
+        The minutes the whole drain may take, 1 to 180 (default 15).
+    .PARAMETER SkippedWarnings
+        The run's list of skipped-data warnings; none is written when it is not given.
+    .PARAMETER Clock
+        Returns the current UTC time. A test seam; the default reads the system clock.
+    .PARAMETER Sleep
+        Waits the given number of whole seconds. A test seam; the default is Start-Sleep.
+    .PARAMETER PollSeconds
+        The seconds between two polling rounds, 1 to 300 (default 10).
+    .PARAMETER Observe
+        A scriptblock called as (family, operation, appHost, hasMessages) for every unique record the service returned.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)][hashtable]$Handle,
+        [ValidateRange(1, 180)][int]$WaitMinutes = 15,
+        [System.Collections.Generic.List[string]]$SkippedWarnings,
+        [scriptblock]$Clock = { [datetime]::UtcNow },
+        [scriptblock]$Sleep = { param($s) Start-Sleep -Seconds $s },
+        [ValidateRange(1, 300)][int]$PollSeconds = 10,
+        [scriptblock]$Observe
+    )
+
+    if ($Handle.Submitted -isnot [bool] -or -not $Handle.Submitted) {
+        $reason = [string]$Handle.SkipReason
+        if ([string]::IsNullOrWhiteSpace($reason)) { $reason = 'not-submitted' }
+        $unread = Get-AuditLogDefaultResult -SkipReason $reason
+        $unread.AuditLogWindowDays = [int]$Handle.WindowDays
+        return $unread
+    }
+
+    # The orchestrator silences progress for the whole run and Invoke-GraphWithRetry silences it again inside every Graph call, so
+    # the drain's own bar needs this local opt-in (the pattern of Get-PstnData and Get-SignInLogData).
+    $ProgressPreference = 'Continue'
+    $startedUtc = ([datetime](& $Clock)).ToUniversalTime()
+    $state = Initialize-AuditLogDrainState -Handle $Handle -Deadline $startedUtc.AddMinutes($WaitMinutes) -Clock $Clock -Sleep $Sleep -PollSeconds $PollSeconds -Observe $Observe
+    try {
+        Invoke-AuditLogDrainLoop -State $state
+    }
+    catch {
+        $state.Fault = $_.Exception.GetType().Name
+    }
+    finally {
+        Write-Progress -Activity $script:AuditLogProgressActivity -Completed
+    }
+
+    $result = Get-AuditLogDrainResult -State $state
+    $Handle.Pending = @($Handle.Slices | Where-Object { $_.Status -eq 'pending' })
+    Write-AuditLogDrainWarning -State $state -Result $result -SkippedWarnings $SkippedWarnings
+    Write-AuditLogDrainSummary -Result $result
+    return $result
+}
+
 Export-ModuleMember -Function Get-AuditLogWindow, Get-AuditLogSlices, Get-AuditLogQueryBody, Get-AuditLogFamilies,
     Get-AuditLogRecordClass, Test-AuditLogUserActor, New-AuditLogProfileStore, Add-AuditLogRecord, Complete-AuditLogProfile,
     Get-AuditLogCopilotHosts, Get-AuditLogStudioHosts, Get-AuditLogLaunchOperations, Get-AuditLogFlowAuthoringOperations,
-    Start-AuditLogQueries
+    Start-AuditLogQueries, Complete-AuditLogQueries, Get-AuditLogDefaultResult
