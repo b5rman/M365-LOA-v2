@@ -26,7 +26,7 @@ function global:Reset-LoaAuditTestFixtures {
     $global:LoaAuditTestCounter = @{ v = 0 }
     $global:LoaAuditTestClock = @{ T = $Now }
     $global:LoaAuditTestSleeps = [System.Collections.Generic.List[int]]::new()
-    $global:LoaAuditTestFake = @{ Queries = @{}; Records = @{}; Posts = 0 }
+    $global:LoaAuditTestFake = @{ Queries = @{}; Records = @{}; Posts = 0; PostedBodies = [System.Collections.Generic.List[object]]::new() }
 }
 
 # The fake clock and the advancing sleep, as scriptblocks that read the globals (usable anywhere).

@@ -3,8 +3,8 @@
 # Collects per-user usage evidence that the Microsoft 365 usage reports do not carry, from the Microsoft Purview unified
 # audit log through the Microsoft Graph Audit Search API (security/auditLog/queries, application permission). A run
 # submits its asynchronous searches early and drains them late, aggregating per user while paging. Per user only counts,
-# dates and Copilot host names are kept: no resource name, URL, thread or message id, or app name leaves the aggregation
-# loop.
+# dates and Copilot host names are kept: no resource name, URL, thread or message id, or app name is copied into the
+# profile.
 #
 # Three families, one asynchronous search per weekly slice each:
 #   powerapps  record type powerAppsApp   canvas-app launches ("Launched app")
@@ -12,20 +12,28 @@
 #   copilot    operations CopilotInteraction plus the Copilot Studio Bot* authoring operations
 #
 # The window follows the run's -ReportPeriod (D7 / D30 / D90 / D180) and never exceeds the 180 days Audit (Standard)
-# keeps. It is cut into consecutive 7-day slices (the last one shorter when the window is not a multiple of 7), each
-# searched on its own, because a single search stops at its record-count limit (baseline 1,000,000 records) and a busy
-# tenant can reach that in one week of Copilot use. Adjacent slices share their boundary instant, so a record stamped
-# exactly on it can come back from two searches; the aggregation counts each record id once.
+# keeps. It is cut into consecutive 7-day slices counted from the window's start (the newest is the shorter one when the
+# window is not a multiple of 7), and the slices are handled newest first, so a run that cannot finish has read the most
+# recent weeks. Each is searched on its own, because a single search stops at its record-count limit (baseline 1,000,000
+# records) and a busy tenant can reach that in one week of Copilot use. Adjacent slices share their boundary instant, so
+# a record stamped exactly on it can come back from two searches; the aggregation counts each record id once.
 #
 # A request body and its display name carry no tenant, user or resource value: the display name is
 # "LOA <family> <slice start date>".
+#
+# Every returned record is classified before it is counted, and only a record whose actor is a user counts (user type
+# regular, admin or guest, with a user principal name): system, application and service-principal actors are skipped. A
+# record counts at most once, by its id. What reaches the per-user profile is counts, dates and host names. The resource
+# names, URLs and thread and message ids in a payload are read to be counted and dropped on the spot. App and plugin ids
+# are held only as distinct-count keys inside the store until the profile is finalized; never copied into it, logged or
+# exported.
 #
 # Refs (Microsoft Learn; the facts are section 2 of the design spec, read 2026-10-17; URLs confirmed 2026-10-18):
 #   Create auditLogQuery (body properties, recordTypeFilters, operationFilters)
 #     https://learn.microsoft.com/graph/api/security-auditcoreroot-post-auditlogqueries
 #   List auditLogRecords (paging the records; application permission AuditLogsQuery.Read.All)
 #     https://learn.microsoft.com/graph/api/security-auditlogquery-list-records
-#   Audit log query service limits (200 submissions per 24 h, 50 queued or running, 1,000,000 records per query)
+#   Audit log query service limits (baseline: at least 200 submissions per 24 h, at least 50 queued or running, at least 1,000,000 records per query)
 #     https://learn.microsoft.com/graph/throttling-limits#security-audit-log-query-service-limits
 #   Audit (Standard) retention of 180 days
 #     https://learn.microsoft.com/purview/audit-solutions-overview
@@ -67,6 +75,45 @@ $script:AuditLogFamilyDefinitions = @(
     }
 )
 
+# The operation, host and user-type tables that record classification reads. The strings are the ones the design spec names;
+# the first real run's probe confirms them as Graph returns them and calibrates the Copilot Studio list (empty until then).
+#
+# The "Launched app" operation of a canvas app.
+$script:AuditLogLaunchOperations = [string[]]@('LaunchPowerApp')
+# The Power Automate operations that are a person creating, editing or sharing a flow. Delete, permission-removal and trial
+# events, and any operation not listed, classify as 'other' and count nothing.
+$script:AuditLogFlowAuthoringOperations = [string[]]@('CreateFlow', 'EditFlow', 'EditPermissions', 'PutPermissions')
+# The AppHost values Microsoft documents for Microsoft 365 Copilot interactions, in the documented order.
+$script:AuditLogCopilotHostNames = [string[]]@(
+    'Bing', 'Teams', 'Outlook', 'Office', 'Word', 'Excel', 'PowerPoint', 'OneNote', 'SharePoint', 'Loop', 'Whiteboard',
+    'M365App', 'M365AdminCenter', 'Planner', 'VivaEngage', 'VivaCopilot', 'Stream', 'Assist365', 'VivaGoals', 'DevUI', 'BashTool'
+)
+# The label the per-user host list shows for a host: its own name, except that Bing and M365App are both Copilot Chat.
+$script:AuditLogCopilotHostLabelOverrides = @{ Bing = 'Chat'; M365App = 'Chat' }
+# AppHost values that mark a Copilot Studio or Agent Builder channel. Microsoft does not document them, so the list stays
+# empty until the first real run's probe has calibrated it.
+$script:AuditLogStudioHostNames = [string[]]@()
+# The plugin entry that marks Copilot's built-in web search; it is not counted as an enabled plugin.
+$script:AuditLogBuiltInPluginName = 'BuiltIn'
+$script:AuditLogWebSearchPluginId = 'BingWebSearch'
+# The user types of a person. system, application, servicePrincipal, blank and anything else are not people.
+$script:AuditLogUserTypes = [string[]]@('regular', 'admin', 'guest')
+
+# Lookups built once from the tables above and from the family definitions, all case-insensitive and ordinal.
+$script:AuditLogFamilyNames = [System.Collections.Generic.HashSet[string]]::new([string[]]@($script:AuditLogFamilyDefinitions.Name), [StringComparer]::OrdinalIgnoreCase)
+$script:AuditLogLaunchOperationSet = [System.Collections.Generic.HashSet[string]]::new($script:AuditLogLaunchOperations, [StringComparer]::OrdinalIgnoreCase)
+$script:AuditLogFlowAuthoringOperationSet = [System.Collections.Generic.HashSet[string]]::new($script:AuditLogFlowAuthoringOperations, [StringComparer]::OrdinalIgnoreCase)
+$script:AuditLogUserTypeSet = [System.Collections.Generic.HashSet[string]]::new($script:AuditLogUserTypes, [StringComparer]::OrdinalIgnoreCase)
+$script:AuditLogCopilotHostLabels = [System.Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($hostTableName in $script:AuditLogCopilotHostNames) {
+    $hostTableLabel = $hostTableName
+    if ($script:AuditLogCopilotHostLabelOverrides.ContainsKey($hostTableName)) { $hostTableLabel = $script:AuditLogCopilotHostLabelOverrides[$hostTableName] }
+    $script:AuditLogCopilotHostLabels.Add($hostTableName, $hostTableLabel)
+}
+Remove-Variable -Name hostTableName, hostTableLabel -ErrorAction SilentlyContinue
+# createdDateTime is read as UTC: an offset is converted and a value without a zone is taken as UTC.
+$script:AuditLogParseStyles = [System.Globalization.DateTimeStyles]::AdjustToUniversal -bor [System.Globalization.DateTimeStyles]::AssumeUniversal
+
 function Get-AuditLogFamilies {
     <#
     .SYNOPSIS
@@ -91,7 +138,8 @@ function Get-AuditLogWindow {
         modules' windows do.
 
         Returns @{ WindowDays [int]; StartUtc [datetime]; EndUtc [datetime] }, both instants UTC. Now is injectable
-        for deterministic testing.
+        for deterministic testing. Now is converted with ToUniversalTime, so a value of Unspecified kind is read as local
+        time.
     #>
     [CmdletBinding()]
     param(
@@ -121,11 +169,18 @@ function Get-AuditLogWindow {
 function Get-AuditLogSlices {
     <#
     .SYNOPSIS
-        Cuts a window into consecutive, non-overlapping slices of SliceDays days (7 by default).
+        Cuts a window into consecutive, non-overlapping slices of SliceDays days (7 by default), newest first.
     .DESCRIPTION
-        The slices tile the window exactly: the first starts at the window's start, each starts where the previous one
-        ended, and the last ends at the window's end (it is shorter than SliceDays when the window is not a multiple
-        of it, so D30 gives four 7-day slices and one 2-day slice). Index counts from 0 in time order.
+        The slices tile the window exactly. Their boundaries are those of the SliceDays tiling counted from the window's
+        start: the first cut falls SliceDays after the start, the next one SliceDays later, and so on, so the last cut
+        leaves a shorter slice when the window is not a multiple of SliceDays, and that short slice is the NEWEST one
+        (D30 is cut 7, 7, 7, 7 and 2 days from the start, the 2-day slice ending at the window's end).
+
+        The slices are returned NEWEST FIRST (owner decision 2026-10-18: recent positive evidence is the more useful
+        part of a run that cannot finish): Index 0 ends at the window's end, each next slice is the one immediately
+        older (it ends where the previous one started), and the last one starts at the window's start. Index counts
+        0, 1, 2 ... in that order. D30 gives durations of 2, 7, 7, 7 and 7 days, starting 28, 21, 14, 7 and 0 days
+        after the window's start.
 
         Returns @(@{ Index [int]; StartUtc [datetime]; EndUtc [datetime] }), one item per slice; wrap the call in @()
         where a single array is needed.
@@ -140,13 +195,19 @@ function Get-AuditLogSlices {
         throw 'The window must carry StartUtc and EndUtc.'
     }
     $endUtc = [datetime]$Window.EndUtc
-    $slices = [System.Collections.Generic.List[hashtable]]::new()
+    # Cut the window oldest to newest, which fixes the boundaries (counted from its start), then hand the slices out
+    # newest first.
+    $cuts = [System.Collections.Generic.List[hashtable]]::new()
     $cursor = [datetime]$Window.StartUtc
     while ($cursor -lt $endUtc) {
         $next = $cursor.AddDays($SliceDays)
         if ($next -gt $endUtc) { $next = $endUtc }
-        $slices.Add(@{ Index = $slices.Count; StartUtc = $cursor; EndUtc = $next })
+        $cuts.Add(@{ StartUtc = $cursor; EndUtc = $next })
         $cursor = $next
+    }
+    $slices = [System.Collections.Generic.List[hashtable]]::new()
+    for ($position = $cuts.Count - 1; $position -ge 0; $position--) {
+        $slices.Add(@{ Index = $slices.Count; StartUtc = $cuts[$position].StartUtc; EndUtc = $cuts[$position].EndUtc })
     }
     return $slices.ToArray()
 }
@@ -189,4 +250,413 @@ function Get-AuditLogQueryBody {
     return $body
 }
 
-Export-ModuleMember -Function Get-AuditLogWindow, Get-AuditLogSlices, Get-AuditLogQueryBody, Get-AuditLogFamilies
+function Get-AuditLogLaunchOperations {
+    <#
+    .SYNOPSIS
+        The Power Apps operation names that count as a canvas-app launch ("Launched app"): LaunchPowerApp.
+    .DESCRIPTION
+        One name per output item; wrap the call in @() where a single array is needed.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+    $script:AuditLogLaunchOperations
+}
+
+function Get-AuditLogFlowAuthoringOperations {
+    <#
+    .SYNOPSIS
+        The Power Automate operation names that count as a person authoring a flow: create, edit and share.
+    .DESCRIPTION
+        CreateFlow, EditFlow, EditPermissions and PutPermissions. A delete, a permission removal, a trial event and any
+        operation not listed is not authoring: it classifies as 'other' and counts nothing. One name per output item;
+        wrap the call in @() where a single array is needed.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+    $script:AuditLogFlowAuthoringOperations
+}
+
+function Get-AuditLogCopilotHosts {
+    <#
+    .SYNOPSIS
+        The AppHost values Microsoft documents for Microsoft 365 Copilot, in the documented order.
+    .DESCRIPTION
+        A copilot-family record whose AppHost is one of these (compared case-insensitively) is a Microsoft 365 Copilot
+        interaction. Bing and M365App both show as "Chat" in the per-user host list. One name per output item; wrap the
+        call in @() where a single array is needed.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+    $script:AuditLogCopilotHostNames
+}
+
+function Get-AuditLogStudioHosts {
+    <#
+    .SYNOPSIS
+        The AppHost values that mark a Copilot Studio or Agent Builder channel: none until the first real run calibrates them.
+    .DESCRIPTION
+        Microsoft does not document these values, so the list is empty and a record on such a channel classifies as
+        'other' until the probe has observed them and they are written here. One name per output item; wrap the call in
+        @() where a single array is needed.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+    $script:AuditLogStudioHostNames
+}
+
+function Test-AuditLogUserActor {
+    <#
+    .SYNOPSIS
+        Whether an audit record was caused by a person: it names a user principal name and a regular, admin or guest user type.
+    .DESCRIPTION
+        The user type compares case-insensitively. system, application and servicePrincipal actors, a blank or missing
+        user type or user principal name, and any other user type are not people: the record is skipped and counts
+        nothing.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][hashtable]$Record)
+
+    $upn = $Record['userPrincipalName']
+    $userType = $Record['userType']
+    if ($upn -isnot [string] -or [string]::IsNullOrWhiteSpace($upn)) { return $false }
+    if ($userType -isnot [string]) { return $false }
+    return $script:AuditLogUserTypeSet.Contains($userType)
+}
+
+# The CopilotEventData object of a record's auditData, or $null when the record carries none.
+function Get-AuditLogCopilotEventData {
+    param([hashtable]$Record)
+
+    $auditData = $Record['auditData']
+    if ($auditData -isnot [System.Collections.IDictionary]) { return $null }
+    $eventData = $auditData['CopilotEventData']
+    if ($eventData -isnot [System.Collections.IDictionary]) { return $null }
+    return $eventData
+}
+
+function Get-AuditLogRecordClass {
+    <#
+    .SYNOPSIS
+        Classifies one audit record of a family: launch, flowAuthoring, agentAuthoring, copilot, agent, other or skip.
+    .DESCRIPTION
+        A record is the Graph auditLogRecord: id, createdDateTime, operation, userPrincipalName, userType, service and
+        auditData. 'skip' comes before any family rule: the actor must be a user (Test-AuditLogUserActor) or the record
+        counts nothing, whatever its operation. Then, per family:
+          powerapps  launch when the operation is a canvas-app launch (Get-AuditLogLaunchOperations), else other.
+          flow       flowAuthoring when the operation is a create, edit or share (Get-AuditLogFlowAuthoringOperations),
+                     else other.
+          copilot    in this order: agentAuthoring when the operation is a Bot* authoring operation; copilot when
+                     auditData.CopilotEventData.AppHost is a documented Microsoft 365 Copilot host
+                     (Get-AuditLogCopilotHosts); agent when it is a Copilot Studio channel (Get-AuditLogStudioHosts);
+                     else other.
+        Operations and hosts compare case-insensitively. An unknown family throws, before the actor is looked at.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$Family,
+        [Parameter(Mandatory)][hashtable]$Record
+    )
+
+    if (-not $script:AuditLogFamilyNames.Contains($Family)) { throw "Unknown audit-log family '$Family'." }
+    if (-not (Test-AuditLogUserActor -Record $Record)) { return 'skip' }
+
+    $operation = [string]$Record['operation']
+    switch ($Family) {
+        'powerapps' {
+            if ($script:AuditLogLaunchOperationSet.Contains($operation)) { return 'launch' }
+            return 'other'
+        }
+        'flow' {
+            if ($script:AuditLogFlowAuthoringOperationSet.Contains($operation)) { return 'flowAuthoring' }
+            return 'other'
+        }
+        'copilot' {
+            if ($operation.StartsWith('Bot', [System.StringComparison]::OrdinalIgnoreCase)) { return 'agentAuthoring' }
+            $eventData = Get-AuditLogCopilotEventData -Record $Record
+            $appHost = ''
+            if ($null -ne $eventData) { $appHost = [string]$eventData['AppHost'] }
+            if ($script:AuditLogCopilotHostLabels.ContainsKey($appHost)) { return 'copilot' }
+            if (@(Get-AuditLogStudioHosts) -contains $appHost) { return 'agent' }
+            return 'other'
+        }
+        default { throw "No classification rule for audit-log family '$Family'." }
+    }
+}
+
+function New-AuditLogProfileStore {
+    <#
+    .SYNOPSIS
+        A new, empty per-user profile store: user principal name -> accumulator, keyed case-insensitively.
+    .DESCRIPTION
+        The store is the drain's working state. Add-AuditLogRecord fills it and Complete-AuditLogProfile turns it into
+        the finalized profile. It is never returned from the module and never written anywhere.
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Collections.Generic.Dictionary[string, hashtable]])]
+    param()
+    return [System.Collections.Generic.Dictionary[string, hashtable]]::new([StringComparer]::OrdinalIgnoreCase)
+}
+
+# A user's accumulator: counters, plus sets that exist only to count distinct apps, days and plugins.
+function Initialize-AuditLogUserAccumulator {
+    return @{
+        AppLaunches          = 0
+        AppIds               = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        AppLast              = $null
+        FlowAuthoringEvents  = 0
+        CopilotInteractions  = 0
+        MetadataRecords      = 0
+        PromptCount          = 0
+        Days                 = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        CopilotLast          = $null
+        HostCounts           = [System.Collections.Generic.Dictionary[string, int]]::new([StringComparer]::OrdinalIgnoreCase)
+        Grounded             = 0
+        Plugins              = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        AgentInteractions    = 0
+        AgentAuthoringEvents = 0
+        OtherInteractions    = 0
+    }
+}
+
+# A record's createdDateTime as a UTC [datetime], or $null when it cannot be read. Invoke-MgGraphRequest hands back a
+# [datetime] (Kind Utc for the service's trailing Z; checked against Microsoft.Graph.Authentication 2.36.1); a
+# [datetimeoffset] (read as its UTC instant) and an ISO 8601 string are read as well. A value without a zone is taken as
+# UTC, because audit timestamps always are. A record whose time cannot be read still counts; only its date contributions
+# are left out.
+function ConvertTo-AuditLogUtcDateTime {
+    param($Value)
+
+    if ($Value -is [datetimeoffset]) { return $Value.UtcDateTime }
+    if ($Value -is [datetime]) {
+        if ($Value.Kind -eq [System.DateTimeKind]::Unspecified) { return [datetime]::SpecifyKind($Value, [System.DateTimeKind]::Utc) }
+        return $Value.ToUniversalTime()
+    }
+    if ($Value -is [string]) {
+        $parsed = [datetime]::MinValue
+        if ([datetime]::TryParse($Value, [System.Globalization.CultureInfo]::InvariantCulture, $script:AuditLogParseStyles, [ref]$parsed)) { return $parsed }
+    }
+    return $null
+}
+
+# A canvas-app launch: the count, the distinct-app set and the last launch. The app key is the payload's app name, else the
+# record's own object id; it is put into the set only to be counted.
+function Add-AuditLogAccumulatorLaunch {
+    param([hashtable]$Accumulator, [hashtable]$Record, $TimeUtc)
+
+    $Accumulator.AppLaunches++
+    $appKey = ''
+    $auditData = $Record['auditData']
+    if ($auditData -is [System.Collections.IDictionary]) { $appKey = [string]$auditData['AppName'] }
+    if ([string]::IsNullOrWhiteSpace($appKey)) { $appKey = [string]$Record['objectId'] }
+    if (-not [string]::IsNullOrWhiteSpace($appKey)) { [void]$Accumulator.AppIds.Add($appKey) }
+    if ($null -ne $TimeUtc -and ($null -eq $Accumulator.AppLast -or $TimeUtc -gt $Accumulator.AppLast)) { $Accumulator.AppLast = $TimeUtc }
+}
+
+# The distinct plugin ids enabled on one interaction. The built-in web search is not a plugin anyone enabled, and a plugin
+# with no id is identified by its name.
+function Add-AuditLogAccumulatorPlugin {
+    param([hashtable]$Accumulator, $Plugins)
+
+    if ($null -eq $Plugins) { return }
+    foreach ($plugin in @($Plugins)) {
+        if ($plugin -isnot [System.Collections.IDictionary]) { continue }
+        $pluginName = [string]$plugin['Name']
+        $pluginId = [string]$plugin['Id']
+        if ([string]::IsNullOrWhiteSpace($pluginId)) { $pluginId = $pluginName }
+        if ([string]::IsNullOrWhiteSpace($pluginId)) { continue }
+        if ($pluginName -eq $script:AuditLogBuiltInPluginName -or $pluginId -eq $script:AuditLogWebSearchPluginId) { continue }
+        [void]$Accumulator.Plugins.Add($pluginId)
+    }
+}
+
+# Message metadata of one interaction. A message counts as metadata only when it is an object that carries a BOOLEAN
+# isPrompt (Invoke-MgGraphRequest hands the flag back as [bool]). A message without the flag, or with a flag that is
+# not a boolean (the text 'yes', the number 0), says nothing about prompts, so it never makes a verified zero: a prompt
+# figure is never inferred. An absent Messages key, an empty array and an array without such a message are the same
+# fact, no metadata. The flag is tested by type and never cast: a text 'false' casts to $true, and the text 'true' or
+# the number 1 must not count as a prompt either. A missing key reads $null, which is not a boolean, so no separate
+# test for the key is needed (and Contains is not callable on every dictionary type).
+function Add-AuditLogAccumulatorPrompt {
+    param([hashtable]$Accumulator, $Messages)
+
+    if ($null -eq $Messages) { return }
+    $carriesMetadata = $false
+    $prompts = 0
+    foreach ($message in @($Messages)) {
+        if ($message -isnot [System.Collections.IDictionary]) { continue }
+        if ($message['isPrompt'] -isnot [bool]) { continue }
+        $carriesMetadata = $true
+        if ($message['isPrompt'] -eq $true) { $prompts++ }
+    }
+    if ($carriesMetadata) {
+        $Accumulator.MetadataRecords++
+        $Accumulator.PromptCount += $prompts
+    }
+}
+
+# A Microsoft 365 Copilot interaction (class 2): the count, the UTC day and last time, the host label, whether it was
+# grounded in at least one accessed resource (Contexts are not counted), the enabled plugins and the prompt metadata.
+function Add-AuditLogAccumulatorCopilot {
+    param([hashtable]$Accumulator, [System.Collections.IDictionary]$EventData, $TimeUtc)
+
+    $Accumulator.CopilotInteractions++
+    if ($null -ne $TimeUtc) {
+        [void]$Accumulator.Days.Add($TimeUtc.ToString($script:AuditLogDateFormat, [System.Globalization.CultureInfo]::InvariantCulture))
+        if ($null -eq $Accumulator.CopilotLast -or $TimeUtc -gt $Accumulator.CopilotLast) { $Accumulator.CopilotLast = $TimeUtc }
+    }
+
+    $hostLabel = $script:AuditLogCopilotHostLabels[[string]$EventData['AppHost']]
+    $hostCount = 0
+    [void]$Accumulator.HostCounts.TryGetValue($hostLabel, [ref]$hostCount)
+    $Accumulator.HostCounts[$hostLabel] = $hostCount + 1
+
+    $resources = $EventData['AccessedResources']
+    if ($null -ne $resources -and @($resources).Count -gt 0) { $Accumulator.Grounded++ }
+
+    Add-AuditLogAccumulatorPlugin -Accumulator $Accumulator -Plugins $EventData['AISystemPlugin']
+    Add-AuditLogAccumulatorPrompt -Accumulator $Accumulator -Messages $EventData['Messages']
+}
+
+function Add-AuditLogRecord {
+    <#
+    .SYNOPSIS
+        Counts one audit record into the per-user profile store, at most once per record id.
+    .DESCRIPTION
+        The record's id goes into SeenIds first, whatever the record turns out to be, so SeenIds ends up holding every
+        unique record the service returned. A repeated id counts nothing and returns $false; a record without an id
+        cannot be told from a repeat and is not counted. The record is then classified (Get-AuditLogRecordClass):
+        'skip' (the actor is not a user) and, outside the copilot family, 'other' count nothing. Every other class adds
+        to the actor's entry, which is created by the first record that counts: a copilot-family record of an
+        unclassified host adds to CopilotOtherInteractions, which is for reporting only. Returns $true when a user
+        metric changed.
+
+        Per user only counts, dates and host names are kept. The payload's resource names, URLs and thread and message
+        ids are read here and dropped. An app or plugin id is held only as a distinct-count key inside the store until
+        the profile is finalized, and Complete-AuditLogProfile never copies it out. Nothing is written to any stream.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][System.Collections.Generic.Dictionary[string, hashtable]]$Store,
+        [Parameter(Mandatory)][string]$Family,
+        [Parameter(Mandatory)][hashtable]$Record,
+        [Parameter(Mandatory)][AllowEmptyCollection()][System.Collections.Generic.HashSet[string]]$SeenIds
+    )
+
+    $id = [string]$Record['id']
+    if ([string]::IsNullOrWhiteSpace($id)) { return $false }
+    if (-not $SeenIds.Add($id)) { return $false }
+
+    $class = Get-AuditLogRecordClass -Family $Family -Record $Record
+    if ($class -eq 'skip') { return $false }
+    if ($class -eq 'other' -and $Family -ne 'copilot') { return $false }
+
+    $upn = [string]$Record['userPrincipalName']
+    $accumulator = $null
+    if (-not $Store.TryGetValue($upn, [ref]$accumulator)) {
+        $accumulator = Initialize-AuditLogUserAccumulator
+        $Store.Add($upn, $accumulator)
+    }
+    $timeUtc = ConvertTo-AuditLogUtcDateTime -Value $Record['createdDateTime']
+
+    switch ($class) {
+        'launch' { Add-AuditLogAccumulatorLaunch -Accumulator $accumulator -Record $Record -TimeUtc $timeUtc }
+        'flowAuthoring' { $accumulator.FlowAuthoringEvents++ }
+        'agentAuthoring' { $accumulator.AgentAuthoringEvents++ }
+        'copilot' { Add-AuditLogAccumulatorCopilot -Accumulator $accumulator -EventData (Get-AuditLogCopilotEventData -Record $Record) -TimeUtc $timeUtc }
+        'agent' { $accumulator.AgentInteractions++ }
+        'other' { $accumulator.OtherInteractions++ }
+    }
+    return $true
+}
+
+# A UTC [datetime] as 'yyyy-MM-ddTHH:mm:ssZ', or '' when there is none.
+function Format-AuditLogUtcDateTime {
+    param($Value)
+
+    if ($Value -is [datetime]) { return $Value.ToString($script:AuditLogIsoFormat, [System.Globalization.CultureInfo]::InvariantCulture) }
+    return ''
+}
+
+# The per-host tally as "Chat 1; Teams 2", labels in ordinal-ignore-case order, or '' when there is none.
+function Format-AuditLogHostSummary {
+    param([System.Collections.Generic.Dictionary[string, int]]$Tally)
+
+    if ($Tally.Count -eq 0) { return '' }
+    $labels = [string[]]@($Tally.Keys)
+    [Array]::Sort($labels, [StringComparer]::OrdinalIgnoreCase)
+    $parts = foreach ($label in $labels) { $label + ' ' + $Tally[$label].ToString([System.Globalization.CultureInfo]::InvariantCulture) }
+    return $parts -join '; '
+}
+
+# One accumulator as a finalized entry: scalars only, so nothing in it references the store.
+function ConvertTo-AuditLogProfileEntry {
+    param([hashtable]$Accumulator)
+
+    $acc = $Accumulator
+    $interactions = [int]$acc.CopilotInteractions
+    $promptsVerified = ($interactions -gt 0) -and ([int]$acc.MetadataRecords -eq $interactions)
+    $prompts = ''
+    if ($acc.PromptCount -gt 0) { $prompts = [int]$acc.PromptCount }
+    elseif ($promptsVerified) { $prompts = 0 }
+
+    return @{
+        AppLaunches                 = [int]$acc.AppLaunches
+        AppsDistinct                = [int]$acc.AppIds.Count
+        AppLastLaunchUtc            = Format-AuditLogUtcDateTime -Value $acc.AppLast
+        FlowAuthoringEvents         = [int]$acc.FlowAuthoringEvents
+        CopilotInteractions         = $interactions
+        CopilotPrompts              = $prompts
+        CopilotPromptsVerified      = [bool]$promptsVerified
+        CopilotDaysActive           = [int]$acc.Days.Count
+        CopilotLastInteractionUtc   = Format-AuditLogUtcDateTime -Value $acc.CopilotLast
+        CopilotHosts                = Format-AuditLogHostSummary -Tally $acc.HostCounts
+        CopilotGroundedInteractions = [int]$acc.Grounded
+        CopilotPluginsEnabled       = [int]$acc.Plugins.Count
+        AgentInteractions           = [int]$acc.AgentInteractions
+        AgentAuthoringEvents        = [int]$acc.AgentAuthoringEvents
+        CopilotOtherInteractions    = [int]$acc.OtherInteractions
+    }
+}
+
+function Complete-AuditLogProfile {
+    <#
+    .SYNOPSIS
+        Turns the profile store into the finalized per-user profile: user principal name -> one flat entry.
+    .DESCRIPTION
+        Returns a new hashtable keyed by user principal name (case-insensitive). The store is not changed, so the call
+        may be repeated. Every entry carries the same fifteen keys: AppLaunches, AppsDistinct, AppLastLaunchUtc,
+        FlowAuthoringEvents, CopilotInteractions, CopilotPrompts, CopilotPromptsVerified, CopilotDaysActive,
+        CopilotLastInteractionUtc, CopilotHosts, CopilotGroundedInteractions, CopilotPluginsEnabled, AgentInteractions,
+        AgentAuthoringEvents and CopilotOtherInteractions. Counts are [int]; dates are UTC 'yyyy-MM-ddTHH:mm:ssZ' text or
+        ''; CopilotHosts is '' or "Chat 1; Teams 2" (Bing and M365App count as Chat). No name, URL, id or app name of the
+        payload, and no user principal name, is in an entry: the user principal name is only the key.
+
+        CopilotPrompts counts the messages with isPrompt = true. A positive count is kept whatever the user's other
+        interactions carried. It is 0 only when EVERY Microsoft 365 Copilot interaction of the user carried message
+        metadata (a Messages array holding at least one message object with a boolean isPrompt) and none held a
+        prompt, and it is '' otherwise: no metadata at all, or a mix of interactions without metadata and zero
+        prompts. CopilotPromptsVerified is $true exactly when the user has a Copilot interaction and every one of them
+        carried metadata, so a 0 can be told from a blank; a 0 is still a measured zero only after the shared absence
+        predicate says so.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param([Parameter(Mandatory)][System.Collections.Generic.Dictionary[string, hashtable]]$Store)
+
+    $profileByUser = [hashtable]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($pair in $Store.GetEnumerator()) {
+        $profileByUser[$pair.Key] = ConvertTo-AuditLogProfileEntry -Accumulator $pair.Value
+    }
+    return $profileByUser
+}
+
+Export-ModuleMember -Function Get-AuditLogWindow, Get-AuditLogSlices, Get-AuditLogQueryBody, Get-AuditLogFamilies,
+    Get-AuditLogRecordClass, Test-AuditLogUserActor, New-AuditLogProfileStore, Add-AuditLogRecord, Complete-AuditLogProfile,
+    Get-AuditLogCopilotHosts, Get-AuditLogStudioHosts, Get-AuditLogLaunchOperations, Get-AuditLogFlowAuthoringOperations
