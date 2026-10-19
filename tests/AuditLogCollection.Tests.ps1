@@ -3696,7 +3696,7 @@ Describe 'Get-UnifiedAuditLogIngestionState' {
         $global:LoaAuditTestCounter.logs.Count | Should -Be 1
         $global:LoaAuditTestCounter.logs[0].Level | Should -BeExactly 'WARN'
         $global:LoaAuditTestCounter.logs[0].Message | Should -BeExactly 'Audit log - the unified audit log ingestion state was not read because Exchange Online is not connected; it is treated as unread.'
-        $warnings.Count | Should -Be 0 -Because 'a skipped Exchange session is the operator''s choice, not a collection failure; the run log carries the WARN'
+        $warnings.Count | Should -Be 0 -Because 'an absent Exchange session (-SkipEXO, or a connection that the connection stage already reported as failed) is no failure of this read, so SkippedWarnings stays empty; the run log carries the WARN'
 
         $global:LoaAuditTestCounter.logs.Clear()
         Mock Get-AdminAuditLogConfig { throw 'denied ZZ user@example.test https://zz.example/secret' } -ModuleName ExoCollection
@@ -3935,11 +3935,10 @@ Describe 'Set-AuditLogContextFields -- the per-metric stamping table' {
             if ($name -in $Zeros) { Assert-StampedZero $ctx.$name $name } else { Assert-StampedBlank $ctx.$name $name }
         }
     }
-    It 'reads a zero-valued, negative, empty or missing count as no observed activity, and a numeric text as its number' -ForEach @(
-        # A negative count is no rule of the spec's (section 5 speaks of zero-valued, blank and missing fields): it keeps the reading it always had,
-        # the same as a zero. An UNREADABLE count is not in this table any more; the Its below it say what it is.
+    It 'reads a zero-valued, empty or missing count as no observed activity, and a numeric text as its number' -ForEach @(
+        # A NEGATIVE count is not in this table: counts are never negative, so a negative figure is an unknown and is unread whatever the family says (the Its below say
+        # what it is), and neither is an UNREADABLE count.
         @{ Raw = 0; Measurable = 'measurable'; Expect = 0 }, @{ Raw = 0; Measurable = 'partial'; Expect = '' }
-        @{ Raw = -3; Measurable = 'measurable'; Expect = 0 }, @{ Raw = -3; Measurable = 'partial'; Expect = '' }
         @{ Raw = ''; Measurable = 'measurable'; Expect = 0 }, @{ Raw = ''; Measurable = 'partial'; Expect = '' }
         @{ Raw = '   '; Measurable = 'measurable'; Expect = 0 }, @{ Raw = '   '; Measurable = 'partial'; Expect = '' }
         @{ Raw = $null; Measurable = 'measurable'; Expect = 0 }, @{ Raw = $null; Measurable = 'partial'; Expect = '' }
@@ -3963,6 +3962,9 @@ Describe 'Set-AuditLogContextFields -- the per-metric stamping table' {
         @{ Name = 'the boolean true'; Raw = $true }
         @{ Name = 'the boolean false'; Raw = $false }
         @{ Name = 'a list'; Raw = @(1, 2) }
+        @{ Name = 'an empty list'; Raw = @() }
+        @{ Name = 'a negative number'; Raw = -3 }
+        @{ Name = 'a negative number as text'; Raw = '-3' }
         @{ Name = 'a table'; Raw = @{ Count = 1 } }
         @{ Name = 'an object'; Raw = [pscustomobject]@{ Count = 1 } }
     ) {
@@ -3990,6 +3992,47 @@ Describe 'Set-AuditLogContextFields -- the per-metric stamping table' {
         $ctx2 = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx2 -Upn 'u@x' -Tenant (New-StampTenant @{ 'u@x' = $e } @{ powerapps = $partial; flow = $partial; copilot = $partial })
         Assert-StampedBlank $ctx2.PpAppLaunches 'PpAppLaunches (unreadable, partial)'; Assert-StampedBlank $ctx2.PpFlowAuthoringEvents 'PpFlowAuthoringEvents (zero, partial)'
         $ctx2.PpAppsDistinct | Should -Be 3
+    }
+    It 'a negative count is an unknown, because counts are never negative: unread in a family whose absence IS measurable, with its neighbours read on their own' {
+        $family = Get-FamilyState 'measurable'
+        $e = New-Entry; $e.AppLaunches = -3; $e.AppsDistinct = 2; $e.AppLastLaunchUtc = '2026-10-10T08:30:15Z'; $e.FlowAuthoringEvents = '-1'
+        $e.CopilotInteractions = -7; $e.CopilotDaysActive = 4; $e.CopilotLastInteractionUtc = '2026-10-17T09:15:00Z'; $e.CopilotHosts = 'Teams 3'; $e.AgentInteractions = -2
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant (New-StampTenant @{ 'u@x' = $e } @{ powerapps = $family; flow = $family; copilot = $family })
+        Assert-StampedBlank $ctx.PpAppLaunches 'PpAppLaunches (-3)'
+        Assert-StampedBlank $ctx.PpFlowAuthoringEvents 'PpFlowAuthoringEvents (the text -1)'
+        Assert-StampedBlank $ctx.CopilotInteractions 'CopilotInteractions (-7)'
+        Assert-StampedBlank $ctx.PpAgentInteractions 'PpAgentInteractions (-2)'
+        $ctx.PpAppsDistinct | Should -BeOfType ([int]); $ctx.PpAppsDistinct | Should -Be 2 -Because 'a positive beside an unknown count is still copied'
+        $ctx.CopilotDaysActive | Should -BeOfType ([int]); $ctx.CopilotDaysActive | Should -Be 4 -Because 'a positive day count is a count, whatever the interaction count says'
+        # A date and the host list are copied only beside a positive count, and an unknown count is none.
+        Assert-StampedBlank $ctx.PpAppLastLaunchUtc 'PpAppLastLaunchUtc (beside a negative launch count)'
+        Assert-StampedBlank $ctx.CopilotLastInteractionUtc 'CopilotLastInteractionUtc (beside a negative interaction count)'
+        Assert-StampedBlank $ctx.CopilotHosts 'CopilotHosts (beside a negative interaction count)'
+        # CONTROL: the same entry with zeros instead of the negatives is a measured zero in this family, so the blanks above come from the negative and not from the family.
+        $zeros = New-Entry
+        $ctxZero = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctxZero -Upn 'u@x' -Tenant (New-StampTenant @{ 'u@x' = $zeros } @{ powerapps = $family; flow = $family; copilot = $family })
+        Assert-StampedZero $ctxZero.PpAppLaunches 'PpAppLaunches (control: 0)'
+        Assert-StampedZero $ctxZero.PpFlowAuthoringEvents 'PpFlowAuthoringEvents (control: 0)'
+        Assert-StampedZero $ctxZero.CopilotInteractions 'CopilotInteractions (control: 0)'
+        Assert-StampedZero $ctxZero.PpAgentInteractions 'PpAgentInteractions (control: 0)'
+    }
+    It 'an empty list is a value that is there and cannot be read: unread, and never a missing key read as a measured zero (the pipeline used to unroll @() into nothing)' {
+        $family = Get-FamilyState 'measurable'
+        $e = New-Entry; $e.AppLaunches = @(); $e.FlowAuthoringEvents = @(); $e.CopilotInteractions = @(); $e.AgentInteractions = @(); $e.AppsDistinct = 3
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant (New-StampTenant @{ 'u@x' = $e } @{ powerapps = $family; flow = $family; copilot = $family })
+        Assert-StampedBlank $ctx.PpAppLaunches 'PpAppLaunches (an empty list)'
+        Assert-StampedBlank $ctx.PpFlowAuthoringEvents 'PpFlowAuthoringEvents (an empty list)'
+        Assert-StampedBlank $ctx.CopilotInteractions 'CopilotInteractions (an empty list)'
+        Assert-StampedBlank $ctx.PpAgentInteractions 'PpAgentInteractions (an empty list)'
+        $ctx.PpAppsDistinct | Should -BeOfType ([int]); $ctx.PpAppsDistinct | Should -Be 3 -Because 'a positive beside an unreadable count is still copied'
+        Assert-StampedZero $ctx.PpAgentAuthoringEvents 'PpAgentAuthoringEvents (a real zero beside unreadable neighbours)'
+        # CONTROL: a key that is NOT THERE is a different fact from a key that holds an empty list. It is no observed activity, a measured zero in this family.
+        $missing = New-Entry; foreach ($key in 'AppLaunches', 'FlowAuthoringEvents', 'CopilotInteractions', 'AgentInteractions') { $missing.Remove($key) }
+        $ctxMissing = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctxMissing -Upn 'u@x' -Tenant (New-StampTenant @{ 'u@x' = $missing } @{ powerapps = $family; flow = $family; copilot = $family })
+        Assert-StampedZero $ctxMissing.PpAppLaunches 'PpAppLaunches (control: the key is missing)'
+        Assert-StampedZero $ctxMissing.PpFlowAuthoringEvents 'PpFlowAuthoringEvents (control: the key is missing)'
+        Assert-StampedZero $ctxMissing.CopilotInteractions 'CopilotInteractions (control: the key is missing)'
+        Assert-StampedZero $ctxMissing.PpAgentInteractions 'PpAgentInteractions (control: the key is missing)'
     }
     It 'copies a date and the host list only beside a positive count, never beside a zero or an unread one' -ForEach @(@{ Measurable = 'measurable' }, @{ Measurable = 'partial' }) {
         $family = Get-FamilyState $Measurable

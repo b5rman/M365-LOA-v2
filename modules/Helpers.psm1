@@ -1543,6 +1543,10 @@ function Get-AuditLogDictionaryValue {
         $null, never an error under Set-StrictMode. The existence test is ContainsKey where the dictionary has one (a Hashtable has both;
         Dictionary[string, T] has only ContainsKey, its Contains being an explicit interface member the engine does not bind) and Contains
         otherwise (OrderedDictionary).
+
+        The value comes back EXACTLY as the dictionary holds it, an empty array included. A function that returns an empty array unrolls it
+        into nothing, so the caller got $null and read a key that holds an empty list as a key that is not there; the stamping then wrote a
+        measured 0 for a value it could not read. The comma in the last return keeps the array whole.
     #>
     param($Dictionary, [string]$Key)
     if ($Dictionary -isnot [System.Collections.IDictionary]) { return $null }
@@ -1550,7 +1554,7 @@ function Get-AuditLogDictionaryValue {
     if ($Dictionary.PSObject.Methods['ContainsKey']) { $found = $Dictionary.ContainsKey($Key) }
     elseif ($Dictionary.PSObject.Methods['Contains']) { $found = $Dictionary.Contains($Key) }
     if (-not $found) { return $null }
-    return $Dictionary[$Key]
+    return , $Dictionary[$Key]
 }
 
 function ConvertTo-AuditLogInt {
@@ -1559,7 +1563,8 @@ function ConvertTo-AuditLogInt {
         A count of the audit-log profile or tenant as an [int], or $null when it is blank, missing or not a whole number.
     .DESCRIPTION
         Private. InvariantCulture, integer styles only: a count of 3 given as the text '3' reads as 3, while '', 'many' and 3.5 read as
-        $null. A negative number is returned as it is; the callers read only a value above zero as an observation.
+        $null. A negative number is returned as it is, and each caller decides what it means: an entry count reads it as UNREADABLE
+        (Read-AuditLogEntryCount), a prompt figure as blank, and a window or a day count below one as "no day count to quote".
     #>
     param($Value)
     if ($null -eq $Value) { return $null }
@@ -1768,23 +1773,25 @@ function Test-HoldsCopilotLicence {
     return $false
 }
 
-# One count of a profile entry (private): @{ Number = the whole number, or $null; Unreadable = whether the entry HAS a value there that is no whole number }.
+# One count of a profile entry (private): @{ Number = the whole number, or $null; Unreadable = whether the entry HAS a value there that is no usable count }.
 # A count that is missing, $null or blank is "nothing recorded" (Number $null, not unreadable); a count that is there and cannot be read as a whole number
-# -- 'abc', 3.5, '1,234', a number beyond Int32, a boolean, a list, an object -- is UNREADABLE. A negative number is a number: it is returned as it is and,
-# like a zero, is read as "no observed activity" (the spec has no rule for it). The key is called Number and not Count because a hashtable has a Count of
-# its own, and a reader of $read.Count could not tell which one it got.
+# -- 'abc', 3.5, '1,234', a number beyond Int32, a boolean, an empty list or a list of several values, an object -- is UNREADABLE, and so is a NEGATIVE
+# number: counts are never negative, so a negative figure is an unknown and not "no observed activity" (a measured 0 would assert that nothing happened,
+# which the entry does not say). An unreadable count comes back with Number $null, so nothing downstream can mistake it for a figure. The key is called
+# Number and not Count because a hashtable has a Count of its own, and a reader of $read.Count could not tell which one it got.
 function Read-AuditLogEntryCount {
     param($Entry, [string]$Key)
     $raw = Get-AuditLogDictionaryValue -Dictionary $Entry -Key $Key
     $number = ConvertTo-AuditLogInt -Value $raw
     $blank = ($null -eq $raw) -or ($raw -is [string] -and [string]::IsNullOrWhiteSpace($raw))
+    if ($null -ne $number -and $number -lt 0) { $number = $null; $blank = $false }
     return @{ Number = $number; Unreadable = ($null -eq $number -and -not $blank) }
 }
 
 # One metric's stamped value (private): a positive count is kept, always. A count that is there but unreadable is unread (''), whatever the predicate says:
-# the entry holds something the stamping cannot read, which is not the fact "nothing was seen", and a measured 0 would assert that. Anything else -- 0,
-# blank, missing, negative -- is "no observed activity", which is a measured 0 only where Test-AuditLogAbsenceMeasurable said so for the metric's family,
-# else unread ('').
+# the entry holds something the stamping cannot read, which is not the fact "nothing was seen", and a measured 0 would assert that (a negative count is one
+# of those: Read-AuditLogEntryCount calls it unreadable). Anything else -- 0, blank, missing -- is "no observed activity", which is a measured 0 only where
+# Test-AuditLogAbsenceMeasurable said so for the metric's family, else unread ('').
 function Get-AuditLogMetricValue {
     param($Count, [bool]$AbsenceMeasurable, [bool]$Unreadable = $false)
     if ($Unreadable) { return '' }
@@ -1882,11 +1889,12 @@ function Set-AuditLogContextFields {
           - an observed positive (an [int] above zero after a TryParse) is ALWAYS copied, for every account, whatever the Copilot licence,
             the coverage switch or how much of the window was read: it is a lower bound when the family is not Complete. The CSV applies
             the Copilot holder rule (Test-HoldsCopilotLicence), not this function;
-          - a count the entry holds that is there but UNREADABLE ('abc', 3.5, '1,234', a number beyond Int32, a boolean, a list) is '' (unread),
-            whatever the predicate says: the entry says something is there that cannot be read, which is not the fact "nothing was seen", and
-            a measured 0 would assert that;
-          - anything else the entry holds for the metric (0, blank, missing, negative) is "no observed activity", which is a measured 0 only
-            when the family passes the predicate, and '' (unread) otherwise. A negative count has no rule in the spec and keeps this reading;
+          - a count the entry holds that is there but UNREADABLE ('abc', 3.5, '1,234', a number beyond Int32, a boolean, an empty list or a
+            list of several values) is '' (unread), whatever the predicate says: the entry says something is there that cannot be read, which
+            is not the fact "nothing was seen", and a measured 0 would assert that. A NEGATIVE count is unreadable too: counts are never
+            negative, so a negative figure is an unknown, never a measured 0 and never a positive;
+          - anything else the entry holds for the metric (0, blank, missing) is "no observed activity", which is a measured 0 only
+            when the family passes the predicate, and '' (unread) otherwise;
           - a date and the host list are copied only beside a positive count, dates re-read as UTC ISO text; a day count or a distinct-app
             count of 0 beside a positive base count is unread, not a zero;
           - CopilotPrompts: blank stays blank, a positive is kept, and a 0 is stamped only when the entry's CopilotPromptsVerified is a real

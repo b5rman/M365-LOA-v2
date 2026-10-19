@@ -16,10 +16,11 @@ using module .\Classes.psm1
 # an orchestrator run force-imports a fresh Helpers before this module, so its logging
 # state is never reset by this guard. Still never -Global.
 # The guard names EVERY Helpers function this module calls that a stale Helpers can lack: Get-WinningRecommendation (v0.9.138),
-# Test-SkuIsTenantLevel (Export-SkuInventoryCsv prices a tenant-level subscription on its units, 2026-10-12) and Get-SkuRetiredDate
-# (Export-SkuInventoryCsv writes the Retired column, 2026-10-13). A session that holds a Helpers from before any one of them has the
-# others, and a guard that names fewer would let it through to a call that does not exist.
-if (-not (Get-Command Get-WinningRecommendation -ErrorAction SilentlyContinue) -or -not (Get-Command Test-SkuIsTenantLevel -ErrorAction SilentlyContinue) -or -not (Get-Command Get-SkuRetiredDate -ErrorAction SilentlyContinue)) {
+# Test-SkuIsTenantLevel (Export-SkuInventoryCsv prices a tenant-level subscription on its units, 2026-10-12), Get-SkuRetiredDate
+# (Export-SkuInventoryCsv writes the Retired column, 2026-10-13) and Test-HoldsCopilotLicence (Build-UserRow blanks the Copilot
+# audit-log columns of an account that holds no Copilot licence, 2026-10-19). A session that holds a Helpers from before any one of
+# them has the others, and a guard that names fewer would let it through to a call that does not exist.
+if (-not (Get-Command Get-WinningRecommendation -ErrorAction SilentlyContinue) -or -not (Get-Command Test-SkuIsTenantLevel -ErrorAction SilentlyContinue) -or -not (Get-Command Get-SkuRetiredDate -ErrorAction SilentlyContinue) -or -not (Get-Command Test-HoldsCopilotLicence -ErrorAction SilentlyContinue)) {
     Import-Module "$PSScriptRoot\Helpers.psm1" -Force -DisableNameChecking
 }
 
@@ -44,7 +45,7 @@ function Build-UserRow {
         nor any window this tool chooses, and a period-derived label asserted otherwise.
         Optional -- defaults to 'D90'.
     .OUTPUTS
-        PSCustomObject with all 108 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier', columns 96-97 are 'CA Policy Scope' / 'DLP User Scope', column 98 is 'Savings Breakdown', column 99 is 'Mailbox Location', columns 100-103 are 'Power BI Role' / 'Power BI Events' / 'Power BI Last Activity' / 'Power BI Clients', column 104 is 'Power BI Entitlement', column 105 is 'Guest Invitation', column 106 is 'Archive Size (MB)', column 107 is 'Unassessed Licence Cost (EUR)', and column 108 is 'Unassessed Licence Claimed (EUR)').
+        PSCustomObject with all 121 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier', columns 96-97 are 'CA Policy Scope' / 'DLP User Scope', column 98 is 'Savings Breakdown', column 99 is 'Mailbox Location', columns 100-103 are 'Power BI Role' / 'Power BI Events' / 'Power BI Last Activity' / 'Power BI Clients', column 104 is 'Power BI Entitlement', column 105 is 'Guest Invitation', column 106 is 'Archive Size (MB)', column 107 is 'Unassessed Licence Cost (EUR)', column 108 is 'Unassessed Licence Claimed (EUR)', and columns 109-121 are the thirteen audit-log evidence columns, 'Power Apps Launches' to 'Copilot Other Interactions').
     #>
     [CmdletBinding()]
     param(
@@ -309,6 +310,12 @@ function Build-UserRow {
         $dlpUserScopeStr = "$dlpPolicies [$dlpWorkloads]"
     }
 
+    # -- Microsoft 365 Copilot licence holder, ONCE per row (the seven Copilot audit-log columns at the end of the row read it) --
+    # Test-HoldsCopilotLicence answers as scenario 100-CopilotAdoption does (its two canonical lists and its COPILOT residual) from the
+    # module-scope catalogue Initialize-SkuData loaded. This module keeps no list of Copilot part numbers of its own: with no catalogue
+    # loaded the answer is $false, and every doubt reads "not a holder", the direction that shows nothing.
+    $holdsCopilot = [bool](Test-HoldsCopilotLicence -SkuList @($ctx.SkuList))
+
     # -- Build row --
     return [PSCustomObject]@{
         'User Principal Name'              = $upn
@@ -482,6 +489,32 @@ function Build-UserRow {
         # as every column since 99 -- the CSV header is derived from row ZERO only. Needs no Missing-Data token: a zero is a
         # determination (no claim on this row), never an unmeasured value.
         'Unassessed Licence Claimed (EUR)' = $claimedUnassessed
+        # Columns 109-121 (2026-10-19, audit-log collector PR 1): the Purview unified audit log evidence, stamped on the context by Helpers'
+        # Set-AuditLogContextFields from the collector's profile and read here through the context alone. Each cell is an [int] count, a UTC
+        # ISO date text or the 'Teams 12; Word 3' host list, or '' when nothing was read. Emitted UNCONDITIONALLY for the same reason as every
+        # column since 99: the CSV header is derived from row ZERO only, so a conditional column would vanish from the whole file depending on
+        # which row sorted first. Each read is property-guarded like 'Archive Size (MB)' (a context from before the field reads '').
+        # Needs no Missing-Data token: '' IS the unread state, and a 0 is a MEASURED zero, which the stamping writes only where
+        # Test-AuditLogAbsenceMeasurable says the family may be read as measured. A blank must never be read as a zero.
+        #
+        # The first six (Power Apps, Power Automate, Copilot Studio agents) never depend on a licence. The last seven are the Microsoft 365
+        # Copilot columns, surfaced for an account that HOLDS a Copilot licence only (design spec section 1): $holdsCopilot, computed once
+        # above, blanks them for every other account WHATEVER the context holds, so an observed positive on an account without the licence
+        # reaches no column. The context's CopilotLastInteractionUtc has NO column here: the plan names thirteen columns, and the
+        # last-interaction date is not among them.
+        'Power Apps Launches'              = $(if ($ctx.PSObject.Properties['PpAppLaunches']) { $ctx.PpAppLaunches } else { '' })
+        'Power Apps Distinct'              = $(if ($ctx.PSObject.Properties['PpAppsDistinct']) { $ctx.PpAppsDistinct } else { '' })
+        'Power Apps Last Launch'           = $(if ($ctx.PSObject.Properties['PpAppLastLaunchUtc']) { $ctx.PpAppLastLaunchUtc } else { '' })
+        'Flow Authoring Events'            = $(if ($ctx.PSObject.Properties['PpFlowAuthoringEvents']) { $ctx.PpFlowAuthoringEvents } else { '' })
+        'Agent Interactions'               = $(if ($ctx.PSObject.Properties['PpAgentInteractions']) { $ctx.PpAgentInteractions } else { '' })
+        'Agent Authoring Events'           = $(if ($ctx.PSObject.Properties['PpAgentAuthoringEvents']) { $ctx.PpAgentAuthoringEvents } else { '' })
+        'Copilot Interactions'             = $(if ($holdsCopilot -and $ctx.PSObject.Properties['CopilotInteractions']) { $ctx.CopilotInteractions } else { '' })
+        'Copilot Prompts'                  = $(if ($holdsCopilot -and $ctx.PSObject.Properties['CopilotPrompts']) { $ctx.CopilotPrompts } else { '' })
+        'Copilot Days Active'              = $(if ($holdsCopilot -and $ctx.PSObject.Properties['CopilotDaysActive']) { $ctx.CopilotDaysActive } else { '' })
+        'Copilot Hosts'                    = $(if ($holdsCopilot -and $ctx.PSObject.Properties['CopilotHosts']) { $ctx.CopilotHosts } else { '' })
+        'Copilot Grounded Interactions'    = $(if ($holdsCopilot -and $ctx.PSObject.Properties['CopilotGroundedInteractions']) { $ctx.CopilotGroundedInteractions } else { '' })
+        'Copilot Plugins Enabled'          = $(if ($holdsCopilot -and $ctx.PSObject.Properties['CopilotPluginsEnabled']) { $ctx.CopilotPluginsEnabled } else { '' })
+        'Copilot Other Interactions'       = $(if ($holdsCopilot -and $ctx.PSObject.Properties['CopilotOtherInteractions']) { $ctx.CopilotOtherInteractions } else { '' })
     }
 }
 

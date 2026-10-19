@@ -1576,6 +1576,82 @@ Describe 'Get-AuditLogWindowPhrase' {
     }
 }
 
+Describe 'Get-AuditLogDictionaryValue and Read-AuditLogEntryCount -- what a profile entry holds is read as it is (audit-log collector PR 1, 2026-10-19)' {
+    BeforeAll {
+        # Both functions are private to Helpers and are reached through the module. Each probe runs INSIDE the module and hands back plain facts: a value that crosses
+        # a pipeline is unrolled again on the way out, which is the very thing under test.
+        function script:Get-ReaderFacts {
+            param($Dictionary, [string]$Key)
+            & (Get-Module Helpers) {
+                param($Dictionary, $Key)
+                $value = Get-AuditLogDictionaryValue -Dictionary $Dictionary -Key $Key
+                [pscustomobject]@{
+                    IsNull = ($null -eq $value)
+                    Type   = $(if ($null -eq $value) { '' } else { $value.GetType().Name })
+                    Count  = $(if ($null -eq $value) { -1 } else { @($value).Count })
+                }
+            } $Dictionary $Key
+        }
+        function script:Get-CountFacts {
+            param($Entry, [string]$Key)
+            & (Get-Module Helpers) {
+                param($Entry, $Key)
+                $read = Read-AuditLogEntryCount -Entry $Entry -Key $Key
+                [pscustomobject]@{ IsNull = ($null -eq $read.Number); Number = $read.Number; Unreadable = $read.Unreadable }
+            } $Entry $Key
+        }
+    }
+    It 'returns an empty list as an empty list, not as nothing: a key that holds a list is not a key that is missing' {
+        $facts = Get-ReaderFacts @{ Launches = @() } 'Launches'
+        $facts.IsNull | Should -BeFalse -Because 'the pipeline used to unroll @() into nothing, and the caller read that as a missing key'
+        $facts.Type | Should -Be 'Object[]'
+        $facts.Count | Should -Be 0
+    }
+    It 'returns a list of one value as a list, and every other value as the dictionary holds it: <Name>' -ForEach @(
+        @{ Name = 'a list of one value'; Table = @{ Launches = @(5) }; IsNull = $false; Type = 'Object[]'; Count = 1 }
+        @{ Name = 'zero'; Table = @{ Launches = 0 }; IsNull = $false; Type = 'Int32'; Count = 1 }
+        @{ Name = 'the empty text'; Table = @{ Launches = '' }; IsNull = $false; Type = 'String'; Count = 1 }
+        @{ Name = 'a table'; Table = @{ Launches = @{ a = 1 } }; IsNull = $false; Type = 'Hashtable'; Count = 1 }
+    ) {
+        $facts = Get-ReaderFacts $Table 'Launches'
+        $facts.IsNull | Should -Be $IsNull
+        $facts.Type | Should -Be $Type
+        $facts.Count | Should -Be $Count
+    }
+    It 'returns nothing for a key that is not there, a key that holds $null, and anything that is not a dictionary: <Name>' -ForEach @(
+        @{ Name = 'a missing key'; Table = @{ Other = 1 } }
+        @{ Name = 'a key that holds $null'; Table = @{ Launches = $null } }
+        @{ Name = 'text'; Table = 'Launches' }
+        @{ Name = 'a list'; Table = @('Launches') }
+    ) {
+        $facts = Get-ReaderFacts $Table 'Launches'
+        $facts.IsNull | Should -BeTrue
+    }
+    It 'reads a count entry: <Name>' -ForEach @(
+        @{ Name = 'a missing key is nothing recorded'; Entry = @{}; Expect = $null; Unreadable = $false }
+        @{ Name = 'a key that holds $null is nothing recorded'; Entry = @{ C = $null }; Expect = $null; Unreadable = $false }
+        @{ Name = 'blank text is nothing recorded'; Entry = @{ C = '   ' }; Expect = $null; Unreadable = $false }
+        @{ Name = 'zero'; Entry = @{ C = 0 }; Expect = 0; Unreadable = $false }
+        @{ Name = 'a positive number'; Entry = @{ C = 7 }; Expect = 7; Unreadable = $false }
+        @{ Name = 'a number as text'; Entry = @{ C = ' 7 ' }; Expect = 7; Unreadable = $false }
+        @{ Name = 'a negative number is an unknown (counts are never negative)'; Entry = @{ C = -3 }; Expect = $null; Unreadable = $true }
+        @{ Name = 'a negative number as text is an unknown'; Entry = @{ C = '-3' }; Expect = $null; Unreadable = $true }
+        @{ Name = 'an empty list is there and cannot be read'; Entry = @{ C = @() }; Expect = $null; Unreadable = $true }
+        @{ Name = 'a list of two values cannot be read'; Entry = @{ C = @(1, 2) }; Expect = $null; Unreadable = $true }
+        @{ Name = 'text cannot be read'; Entry = @{ C = 'abc' }; Expect = $null; Unreadable = $true }
+        @{ Name = 'a fraction cannot be read'; Entry = @{ C = 3.5 }; Expect = $null; Unreadable = $true }
+    ) {
+        $facts = Get-CountFacts $Entry 'C'
+        $facts.Unreadable | Should -BeOfType ([bool])
+        $facts.Unreadable | Should -Be $Unreadable
+        if ($null -eq $Expect) { $facts.IsNull | Should -BeTrue -Because 'no number comes back' }
+        else {
+            $facts.Number | Should -BeOfType ([int])
+            $facts.Number | Should -Be $Expect
+        }
+    }
+}
+
 Describe 'Test-HoldsCopilotLicence' {
     BeforeAll {
         $script:sd = @{ CopilotProductivitySkus = @('Microsoft_365_Copilot'); CopilotBusinessSkus = @('MICROSOFT_365_COPILOT_FOR_BUSINESS') }
@@ -1730,6 +1806,27 @@ Describe 'Test-HoldsCopilotLicence' {
         $residualTerms = @($andNodes | ForEach-Object { & $normalised $_.Extent.Text } | Sort-Object)
         $expectedTerms = @('$_ -match ''COPILOT''', '(Test-SkuIsAssessable -Sku $_)', '$_ -notin $copilotStudioSkus', '$_ -notin $copilotSecuritySkus', '$_ -notin $dynamicsCopilotSkus', '$_ -notin $copilotBusinessSkus', '$_ -notin $copilotProductivitySkus' | Sort-Object)
         $residualTerms | Should -Be $expectedTerms -Because 'a term added to, removed from or changed in scenario 100''s residual must reach the helper, or the CSV and the scenario disagree about who holds Copilot'
+
+        # Where scenario 100 USES $hasCopilotAny. Two decisions turn it into "scenario 100 assesses this account": the early return (an account that holds none of the five
+        # kinds of Copilot licence is not assessed at all) and the gate that opens the productivity / Business Copilot pipeline. A term dropped from either leaves the helper,
+        # and with it the CSV, counting a holder that scenario 100 never assesses, so both conditions are compared term by term. Each is FOUND by what it guards and not by
+        # its own text, so a condition edited down is still found, and then fails the comparison (a locator that read the condition would find nothing and say only "0").
+        $ifNodes = @($scenarioAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.IfStatementAst] }, $true))
+        $gates = @($ifNodes | Where-Object {
+                $firstStatement = @($_.Clauses[0].Item2.Statements)[0]
+                $firstStatement -is [System.Management.Automation.Language.AssignmentStatementAst] -and $firstStatement.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $firstStatement.Left.VariablePath.UserPath -eq 'copilotVariant'
+            })
+        $gates.Count | Should -Be 1 -Because 'one if opens the productivity / Business pipeline: the one whose body starts by choosing $copilotVariant'
+        $gateTerms = @(& $flatten $gates[0].Clauses[0].Item1.PipelineElements[0].Expression ([System.Management.Automation.Language.TokenKind]::Or) | ForEach-Object { & $normalised $_.Extent.Text } | Sort-Object)
+        $gateTerms | Should -Be @('$hasCopilotProd', '$hasCopilotBusiness', '$hasCopilotAny' | Sort-Object) -Because 'the gate admits a holder of the residual alone; one that drops $hasCopilotAny leaves the helper counting an account scenario 100 never assesses'
+        $earlyReturns = @($ifNodes | Where-Object {
+                $body = @($_.Clauses[0].Item2.Statements)
+                $body.Count -eq 1 -and $body[0] -is [System.Management.Automation.Language.ReturnStatementAst] -and
+                @($_.Clauses[0].Item1.FindAll({ param($inner) $inner -is [System.Management.Automation.Language.VariableExpressionAst] -and $inner.VariablePath.UserPath -eq 'hasCopilotProd' }, $true)).Count -gt 0
+            })
+        $earlyReturns.Count | Should -Be 1 -Because 'one if returns before anything is assessed: the lone return whose condition names $hasCopilotProd'
+        $earlyTerms = @(& $flatten $earlyReturns[0].Clauses[0].Item1.PipelineElements[0].Expression ([System.Management.Automation.Language.TokenKind]::And) | ForEach-Object { & $normalised $_.Extent.Text } | Sort-Object)
+        $earlyTerms | Should -Be @('-not $hasCopilotProd', '-not $hasCopilotBusiness', '-not $hasCopilotAny', '-not $hasCopilotSecurity', '-not $hasCopilotStudio' | Sort-Object) -Because 'the early return lets a holder of the residual alone through; one that drops -not $hasCopilotAny stops scenario 100 before it assesses an account the helper counts'
 
         # Behaviour, both ways: every literal scenario 100 excludes is not a holder here, and the same shape with a different name is.
         foreach ($literal in @($scenarioStudio) + @($scenarioSecurity) + @($scenarioSales)) {
