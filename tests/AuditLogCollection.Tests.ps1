@@ -1756,8 +1756,8 @@ Describe 'Invoke-AuditLogRequest source pins' {
         $namedParameters.Count | Should -Be 0 -Because "Export-ModuleMember carries a named parameter (-$($namedParameters.ParameterName -join ', -')); write the function list positionally"
         $listed = @($exportCalls[0].CommandElements | Select-Object -Skip 1 | ForEach-Object { if ($_ -is [System.Management.Automation.Language.ArrayLiteralAst]) { $_.Elements } else { $_ } } | ForEach-Object { $_.Value })
         $expected = @('Add-AuditLogRecord', 'Complete-AuditLogProfile', 'Complete-AuditLogQueries', 'Get-AuditLogCopilotHosts', 'Get-AuditLogDefaultResult', 'Get-AuditLogFamilies', 'Get-AuditLogFlowAuthoringOperations',
-            'Get-AuditLogLaunchOperations', 'Get-AuditLogQueryBody', 'Get-AuditLogRecordClass', 'Get-AuditLogSlices', 'Get-AuditLogWindow', 'New-AuditLogProfileStore', 'Start-AuditLogQueries', 'Test-AuditLogUserActor')
-        $expected.Count | Should -Be 15
+            'Get-AuditLogLaunchOperations', 'Get-AuditLogProbeSummary', 'Get-AuditLogQueryBody', 'Get-AuditLogRecordClass', 'Get-AuditLogSlices', 'Get-AuditLogWindow', 'New-AuditLogProfileStore', 'Start-AuditLogQueries', 'Test-AuditLogUserActor')
+        $expected.Count | Should -Be 16
         @($listed | Sort-Object) | Should -Be @($expected | Sort-Object) -Because 'the statement lists the plan''s functions and no other'
         $module = Get-Module AuditLogCollection
         @($module.ExportedFunctions.Keys | Sort-Object) | Should -Be @($expected | Sort-Object) -Because 'the imported module exports exactly those functions'
@@ -4395,6 +4395,924 @@ Describe 'Set-AuditLogContextFields -- what it must not do' {
     It 'is exported by Helpers together with the other three audit-log functions' {
         $exported = (Get-Module Helpers).ExportedFunctions.Keys
         foreach ($name in 'Set-AuditLogContextFields', 'Test-AuditLogAbsenceMeasurable', 'Get-AuditLogWindowPhrase', 'Test-HoldsCopilotLicence') { $exported | Should -Contain $name }
+    }
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Task 11: the probe's summary (Get-AuditLogProbeSummary) and the probe tool (tools/Invoke-AuditLogProbe.ps1)
+# ---------------------------------------------------------------------------------------------------------------------
+# The summary is built inside the module from the handle, the drain's result and the observations of the drain's -Observe seam. The tool runs
+# the whole collection through five INJECTED boundaries (connect, preflight, submit, drain, and the disconnect that ends the run) whose defaults are
+# the real functions, so these tests execute it with doubles for all five: nothing here connects to a tenant or calls Graph. Canary values contain
+# 'ZZ' and appear in the doubles'
+# payloads (a tenant name, a user, a search id, an identity); the printed output must never carry one.
+
+Describe 'Get-AuditLogProbeSummary' {
+    BeforeAll {
+        # The summary for the given inputs, joined with line feeds. Every input has a default, so a test names only what it varies; a $null
+        # that a test passes on purpose is kept (the defaults apply to an input that was not passed at all).
+        function script:Get-ProbeText {
+            param($Ingestion = $true, $Handle = $null, $Result = $null, $Observations = $null, $Elapsed = ([timespan]::FromSeconds(42)), $Warnings = @())
+            if (-not $PSBoundParameters.ContainsKey('Handle')) { $Handle = New-Handle @('powerapps', 'flow', 'copilot') 1 }
+            if (-not $PSBoundParameters.ContainsKey('Result')) { $Result = Get-AuditLogDefaultResult -SkipReason '' }
+            if (-not $PSBoundParameters.ContainsKey('Observations')) { $Observations = [System.Collections.Generic.List[object]]::new() }
+            $lines = Get-AuditLogProbeSummary -IngestionEnabled $Ingestion -Handle $Handle -Result $Result -Observations $Observations -Elapsed $Elapsed -Warnings $Warnings
+            ($lines -join "`n")
+        }
+        # A list of observation tuples, the type the drain's observer fills.
+        function script:New-Observations {
+            param([object[]]$Tuples)
+            $list = [System.Collections.Generic.List[object]]::new()
+            foreach ($tuple in $Tuples) { $list.Add($tuple) }
+            , $list
+        }
+    }
+
+    It 'summarises operations, hosts and metadata counts without any payload value, even when a value travels through locals' {
+        $leakUpn = 'leak-ZZ@x'; $leakHost = 'Teams'; $obs = [System.Collections.Generic.List[object]]::new()
+        $obs.Add(@('copilot','CopilotInteraction',$leakHost,$true,'microsoftCopilot','auditData')); $obs.Add(@('copilot','CopilotInteraction','StudioChan',$false,'absent','')); $obs.Add(@('powerapps','LaunchPowerApp','',$false,'',''))
+        $h = New-Handle @('powerapps','flow','copilot') 1; $h.IngestionEnabled = $true
+        $r = Get-AuditLogDefaultResult; $r.Families.copilot.RecordCount = 2; $r.Families.powerapps.RecordCount = 1
+        $r.AuditLogProfile = @{ $leakUpn = @{ CopilotInteractions = 2 } }
+        $lines = Get-AuditLogProbeSummary -IngestionEnabled $true -Handle $h -Result $r -Observations $obs -Elapsed ([timespan]::FromSeconds(42))
+        ($lines -join "`n") | Should -Match 'copilot.*CopilotInteraction.*2'; ($lines -join "`n") | Should -Match 'microsoftCopilot.*1'; ($lines -join "`n") | Should -Match 'auditData.*1'; ($lines -join "`n") | Should -Match 'Teams.*microsoftCopilot.*outside the fallback table'; ($lines -join "`n") | Should -Match 'StudioChan.*absent.*outside the fallback table'
+        ($lines -join "`n") | Should -Match 'with message metadata: 1'; ($lines -join "`n") | Should -Match 'without message metadata: 1'; ($lines -join "`n") | Should -Match 'LaunchPowerApp.*1'
+        ($lines -join "`n") | Should -Not -Match 'ZZ'
+    }
+
+    It 'is exported, takes the plan''s parameters, and keeps its helpers private' {
+        $command = Get-Command Get-AuditLogProbeSummary
+        $command.Module.Name | Should -Be 'AuditLogCollection'
+        foreach ($name in 'IngestionEnabled', 'Handle', 'Result', 'Observations', 'Elapsed', 'Warnings') { $command.Parameters.ContainsKey($name) | Should -BeTrue -Because $name }
+        foreach ($name in 'IngestionEnabled', 'Handle', 'Result', 'Observations', 'Elapsed') {
+            @($command.Parameters[$name].Attributes | Where-Object { $_ -is [System.Management.Automation.ParameterAttribute] })[0].Mandatory | Should -BeTrue -Because "$name is mandatory"
+        }
+        @($command.Parameters['Warnings'].Attributes | Where-Object { $_ -is [System.Management.Automation.ParameterAttribute] })[0].Mandatory | Should -BeFalse
+        $command.Parameters['Handle'].ParameterType | Should -Be ([hashtable]); $command.Parameters['Result'].ParameterType | Should -Be ([hashtable])
+        $command.Parameters['Observations'].ParameterType | Should -Be ([System.Collections.Generic.List[object]])
+        $command.Parameters['Elapsed'].ParameterType | Should -Be ([timespan]); $command.Parameters['Warnings'].ParameterType | Should -Be ([string[]])
+        $private = 'Format-AuditLogProbeText', 'Format-AuditLogProbeNumber', 'Format-AuditLogProbeFlag', 'Get-AuditLogProbeMember', 'Add-AuditLogProbeCount', 'Get-AuditLogProbeSortedKey', 'Get-AuditLogProbeOperationNote', 'Add-AuditLogProbeCopilotObservation', 'Get-AuditLogProbeTally', 'Get-AuditLogProbeSliceCount', 'Get-AuditLogProbeSubmissionLine', 'Get-AuditLogProbeCollectionLine', 'Get-AuditLogProbeWarningLine', 'Get-AuditLogProbeFamilyLine', 'Get-AuditLogProbeCopilotLine'
+        foreach ($name in $private) {
+            (Get-Module AuditLogCollection).ExportedCommands.ContainsKey($name) | Should -BeFalse -Because "$name is a private helper"
+            InModuleScope AuditLogCollection -Parameters @{ name = $name } { param($name) [bool](Get-Command $name -ErrorAction SilentlyContinue) } | Should -BeTrue -Because "the pin must see $name, which the module is expected to define"
+        }
+    }
+
+    It 'prints the ingestion state in words: <Expected>' -ForEach @(
+        @{ Value = $true; Expected = 'on' }, @{ Value = $false; Expected = 'off' },
+        @{ Value = $null; Expected = 'unread (the preflight could not read it)' }, @{ Value = 'True'; Expected = 'unread (the preflight could not read it)' }
+    ) {
+        $text = Get-ProbeText -Ingestion $Value
+        $text | Should -Match ('(?m)^Unified audit log ingestion \(preflight\): ' + [regex]::Escape($Expected) + '$')
+        @($text -split "`n")[0] | Should -BeExactly 'Audit log probe summary'
+        @($text -split "`n")[-1] | Should -BeExactly 'End of the audit log probe summary'
+    }
+
+    It 'prints the run''s warnings verbatim, one per line, and says none when there were none; a line break in one cannot forge a line' {
+        (Get-ProbeText) | Should -Match '(?m)^Warnings from the run: none$'
+        $warnings = @(('Audit log - the copilot searches were not read completely: 0 of 1 slice(s) fully read (1 search(es) failed); ' + $script:drainPermissionSentence + '; counts already read are kept as lower bounds and a missing count is not read as zero.'),
+            'Audit log - the unified audit log ingestion state could not be read (HttpResponseException); it is treated as unread.')
+        $text = Get-ProbeText -Warnings $warnings
+        $text | Should -Match '(?m)^Warnings from the run: 2$'
+        foreach ($warning in $warnings) { $text.Contains('  ' + $warning) | Should -BeTrue -Because 'verbatim, indented by two blanks' }
+        $text.Contains($script:drainPermissionSentence) | Should -BeTrue -Because 'the poll 403 sentence is how the first live run settles the permission route'
+        $forged = Get-ProbeText -Warnings @("first`nUnified audit log ingestion (preflight): off")
+        @($forged -split "`n" | Where-Object { $_ -like 'Unified audit log ingestion*' }).Count | Should -Be 1
+        $forged | Should -Match '(?m)^  first\?Unified audit log ingestion \(preflight\): off$'
+        (Get-ProbeText -Warnings @('', '   ', $null)) | Should -Match '(?m)^Warnings from the run: none$'
+    }
+
+    It 'counts the searches the service accepted against the ones planned, from the handle, in all and per family' {
+        $handle = New-Handle @('powerapps', 'flow', 'copilot') 3
+        $handle.SkipReason = 'x-skip'; $handle.SubmitThrottled = $true
+        ($handle.Slices | Where-Object { $_.Family -eq 'flow' -and $_.Index -eq 1 }).Status = 'pending'
+        ($handle.Slices | Where-Object { $_.Family -eq 'copilot' -and $_.Index -eq 2 }).Status = 'not-submitted'
+        $text = Get-ProbeText -Handle $handle
+        $text | Should -Match '(?m)^Submission: submitted yes, throttled yes, skip reason x-skip$'
+        $text | Should -Match '(?m)^Searches: 9 planned, 7 accepted by the service, 1 left pending, 1 not submitted$'
+        $text | Should -Match '(?m)^powerapps searches: 3 of 3 accepted by the service, 0 pending, 0 not submitted$'
+        $text | Should -Match '(?m)^flow searches: 2 of 3 accepted by the service, 1 pending, 0 not submitted$'
+        $text | Should -Match '(?m)^copilot searches: 2 of 3 accepted by the service, 0 pending, 1 not submitted$'
+        $skipped = Get-ProbeText -Handle (@{ Submitted = $false; SubmitThrottled = $false; SkipReason = 'scope'; Slices = @(); Pending = @() })
+        $skipped | Should -Match '(?m)^Submission: submitted no, throttled no, skip reason scope$'
+        $skipped | Should -Match '(?m)^Searches: 0 planned, 0 accepted by the service, 0 left pending, 0 not submitted$'
+        (Get-ProbeText) | Should -Match '(?m)^Submission: submitted yes, throttled no, skip reason none$'
+    }
+
+    It 'prints the result''s figures per family and for the collection, and says that the drain counts no pages' {
+        $result = Get-AuditLogDefaultResult
+        $result.AuditLogLoaded = $true; $result.AuditLogComplete = $false; $result.AuditLogWindowDays = 21; $result.AuditLogDaysRead = 14; $result.SkipReason = 'no-records-unverified'
+        $result.Families.copilot = @{ Loaded = $true; Complete = $false; PipelineObserved = $true; DaysRead = 14; SlicesDrained = 2; SliceCount = 3; RecordCount = 35; ReturnedCount = 40 }
+        $result.Families.flow = @{ Loaded = $false; Complete = $true; PipelineObserved = $false; DaysRead = 0; SlicesDrained = 0; SliceCount = 0; RecordCount = 0; ReturnedCount = 0 }
+        $text = Get-ProbeText -Result $result
+        $text | Should -Match '(?m)^Collection: loaded yes, complete no, 14 of 21 day\(s\) read, result skip reason no-records-unverified$'
+        $text | Should -Match '(?m)^copilot slices: 2 of 3 read to the end, 14 day\(s\) read; loaded yes, complete no, pipeline observed yes$'
+        $text | Should -Match '(?m)^copilot records: 40 returned, 35 counted$'
+        $text | Should -Match '(?m)^flow slices: 0 of 0 read to the end, 0 day\(s\) read; loaded no, complete yes, pipeline observed no$'
+        $text | Should -Match '(?m)^Note: the drain counts searches, slices and records; it does not count pages\.$'
+        (Get-ProbeText) | Should -Match '(?m)^Collection: loaded no, complete yes, 0 of 0 day\(s\) read$'
+        (Get-ProbeText) | Should -Not -Match 'result skip reason'
+    }
+
+    It 'prints the distinct operation strings with counts, most frequent first, and what the module does with each' {
+        $obs = New-Observations @(
+            @('powerapps', 'AppLaunched', '', $false, '', ''), @('powerapps', 'LaunchPowerApp', '', $false, '', ''), @('powerapps', 'LaunchPowerApp', '', $false, '', ''),
+            @('flow', 'CreateFlow', '', $false, '', ''), @('flow', 'DeleteFlow', '', $false, '', ''), @('flow', 'DeleteFlow', '', $false, '', ''),
+            @('copilot', 'CopilotInteraction', 'Word', $false, 'absent', ''), @('copilot', 'BotUpdateOperation-BotPublish', '', $false, 'studio', 'auditData'), @('copilot', 'FooBar', '', $false, 'other', 'auditData')
+        )
+        $text = Get-ProbeText -Observations $obs
+        $lines = $text -split "`n"
+        $lines | Should -Contain "powerapps operation 'LaunchPowerApp': 2 record(s) (counted as a canvas-app launch)"
+        $lines | Should -Contain "powerapps operation 'AppLaunched': 1 record(s) (unclassified: not in the module's operation tables)"
+        [array]::IndexOf($lines, "powerapps operation 'LaunchPowerApp': 2 record(s) (counted as a canvas-app launch)") | Should -BeLessThan ([array]::IndexOf($lines, "powerapps operation 'AppLaunched': 1 record(s) (unclassified: not in the module's operation tables)"))
+        $lines | Should -Contain "flow operation 'DeleteFlow': 2 record(s) (unclassified: not in the module's operation tables)"
+        $lines | Should -Contain "flow operation 'CreateFlow': 1 record(s) (counted as flow authoring)"
+        $lines | Should -Contain "copilot operation 'CopilotInteraction': 1 record(s) (an interaction, classified by its identity and then its host)"
+        $lines | Should -Contain "copilot operation 'BotUpdateOperation-BotPublish': 1 record(s) (counted as agent authoring)"
+        $lines | Should -Contain "copilot operation 'FooBar': 1 record(s) (unclassified: not in the module's operation tables)"
+        $lines | Should -Contain 'powerapps launch records returned (canvas-app launches): 2'
+        $none = (Get-ProbeText) -split "`n"
+        $none | Should -Contain 'powerapps operations: none returned'
+        $none | Should -Contain 'powerapps launch records returned (canvas-app launches): 0'
+    }
+
+    It 'counts the identity families, where the identity was found, and each AppHost per identity family against the fallback table' {
+        $obs = New-Observations @(
+            @('copilot', 'CopilotInteraction', 'Word', $false, 'absent', ''), @('copilot', 'CopilotInteraction', 'word', $false, 'absent', ''), @('copilot', 'CopilotInteraction', 'Word', $false, 'absent', ''),
+            @('copilot', 'CopilotInteraction', 'Teams', $true, 'studio', 'eventData'), @('copilot', 'CopilotInteraction', 'Teams', $false, 'studio', 'auditData'), @('copilot', 'CopilotInteraction', 'Teams', $false, 'studio', 'auditData'),
+            @('copilot', 'CopilotInteraction', '', $false, 'other', 'auditData'),
+            @('copilot', 'CopilotInteraction', 'BizChat', $true, 'microsoftCopilot', 'eventData'), @('copilot', 'CopilotInteraction', 'Excel', $true, 'microsoftCopilot', 'auditData')
+        )
+        $lines = (Get-ProbeText -Observations $obs) -split "`n"
+        $lines | Should -Contain 'copilot identity family absent: 3 record(s)'
+        $lines | Should -Contain 'copilot identity family studio: 3 record(s)'
+        $lines | Should -Contain 'copilot identity family microsoftCopilot: 2 record(s)'
+        $lines | Should -Contain 'copilot identity family other: 1 record(s)'
+        $lines | Should -Contain 'copilot identity found in auditData: 4 record(s)'
+        $lines | Should -Contain 'copilot identity found in eventData: 2 record(s)'
+        @($lines | Where-Object { $_ -like 'copilot identity found in *' }).Count | Should -Be 2 -Because 'an absent identity was found nowhere'
+        $lines | Should -Contain "copilot AppHost 'Word', identity absent: 2 record(s), in the fallback table"
+        $lines | Should -Contain "copilot AppHost 'word', identity absent: 1 record(s), in the fallback table"
+        $lines | Should -Contain "copilot AppHost 'Teams', identity studio: 3 record(s), outside the fallback table"
+        $lines | Should -Contain 'copilot AppHost (blank), identity other: 1 record(s), outside the fallback table'
+        $lines | Should -Contain "copilot AppHost 'BizChat', identity microsoftCopilot: 1 record(s), outside the fallback table"
+        $lines | Should -Contain "copilot AppHost 'Excel', identity microsoftCopilot: 1 record(s), in the fallback table"
+        [array]::IndexOf($lines, 'copilot identity family absent: 3 record(s)') | Should -BeLessThan ([array]::IndexOf($lines, 'copilot identity family studio: 3 record(s)')) -Because 'equal counts are ordered by name'
+        [array]::IndexOf($lines, 'copilot identity family studio: 3 record(s)') | Should -BeLessThan ([array]::IndexOf($lines, 'copilot identity family microsoftCopilot: 2 record(s)'))
+        ((Get-ProbeText) -split "`n") | Should -Contain 'copilot identity families: none observed'
+    }
+
+    It 'counts the records with and without message metadata, in all, among CopilotInteraction records and per identity family' {
+        $obs = New-Observations @(
+            @('copilot', 'CopilotInteraction', 'Word', $true, 'microsoftCopilot', 'auditData'), @('copilot', 'CopilotInteraction', 'Word', $true, 'microsoftCopilot', 'auditData'), @('copilot', 'CopilotInteraction', 'Word', $false, 'microsoftCopilot', 'auditData'),
+            @('copilot', 'CopilotInteraction', 'Teams', $false, 'studio', 'auditData'), @('copilot', 'BotCreate', '', $false, 'studio', 'auditData'), @('copilot', 'CopilotInteraction', 'Word', $false, 'absent', ''),
+            @('powerapps', 'LaunchPowerApp', '', $true, '', '')
+        )
+        $lines = (Get-ProbeText -Observations $obs) -split "`n"
+        $lines | Should -Contain 'copilot records with message metadata: 2'
+        $lines | Should -Contain 'copilot records without message metadata: 4'
+        $lines | Should -Contain 'copilot CopilotInteraction records with message metadata: 2 of 5'
+        $lines | Should -Contain 'copilot message metadata, identity microsoftCopilot: 2 with, 1 without'
+        $lines | Should -Contain 'copilot message metadata, identity studio: 0 with, 2 without'
+        $lines | Should -Contain 'copilot message metadata, identity absent: 0 with, 1 without'
+        $metadata = Get-ProbeText -Observations (New-Observations @(@('copilot', 'CopilotInteraction', 'Word', 'false', 'microsoftCopilot', 'auditData'), @('copilot', 'CopilotInteraction', 'Word', 1, 'microsoftCopilot', 'auditData')))
+        $metadata | Should -Match '(?m)^copilot records with message metadata: 0$' -Because 'a flag that is not a boolean is no metadata (the text false and the number 1 included)'
+    }
+
+    It 'cuts a value down to printable ASCII and 64 characters, so that it can neither start a line of its own nor run on' {
+        $long = 'A' * 200
+        $obs = New-Observations @(
+            @('copilot', 'CopilotInteraction', "Teams`nUnified audit log ingestion (preflight): off", $false, 'absent', ''),
+            @('copilot', 'CopilotInteraction', $long, $false, 'absent', ''),
+            @('copilot', ('Op' + [char]0x00E9 + 'ration'), ('Host' + [char]0x2603), $false, 'absent', '')
+        )
+        $text = Get-ProbeText -Observations $obs
+        $lines = $text -split "`n"
+        @($lines | Where-Object { $_ -like 'Unified audit log ingestion*' }).Count | Should -Be 1 -Because 'a host value with a line break cannot forge a line'
+        $lines | Should -Contain "copilot AppHost 'Teams?Unified audit log ingestion (preflight): off', identity absent: 1 record(s), outside the fallback table"
+        $lines | Should -Contain ("copilot AppHost '" + ('A' * 61) + "...', identity absent: 1 record(s), outside the fallback table")
+        $lines | Should -Contain "copilot AppHost 'Host?', identity absent: 1 record(s), outside the fallback table"
+        $lines | Should -Contain "copilot operation 'Op?ration': 1 record(s) (unclassified: not in the module's operation tables)"
+        [regex]::IsMatch($text, '[^\x20-\x7E\n]') | Should -BeFalse -Because 'every character of the summary is printable ASCII'
+    }
+
+    It 'withholds an operation or an AppHost that is not a label (an @, a / or a \ in it), prints a fixed placeholder, and counts it like any other value' {
+        $obs = New-Observations @(
+            @('copilot', 'CopilotInteraction', 'alice@contoso.example', $false, 'absent', ''),
+            @('copilot', 'CopilotInteraction', 'https://x.example/a', $true, 'studio', 'auditData'),
+            @('copilot', 'CopilotInteraction', 'C:\Users\alice\notes.docx', $false, 'absent', ''),
+            @('copilot', 'CopilotInteraction', 'Teams/Chat', $false, 'other', 'eventData'),
+            @('copilot', 'CopilotInteraction', 'Office.com', $false, 'absent', ''),
+            @('copilot', 'CopilotInteraction', 'Microsoft Teams (preview)', $false, 'absent', ''),
+            @('powerapps', 'bob@contoso.example', '', $false, '', ''),
+            @('flow', 'https://x.example/flow/1', '', $false, '', ''),
+            @('flow', 'CreateFlow', '', $false, '', '')
+        )
+        $text = Get-ProbeText -Observations $obs
+        $text | Should -Not -Match 'alice|bob|contoso|x\.example|https|Users|notes|Teams/Chat|/flow' -Because 'a value that is not a label never prints, whole or in part'
+        $lines = $text -split "`n"
+        $lines | Should -Contain 'copilot AppHost (not a label), identity studio: 1 record(s), outside the fallback table'
+        $lines | Should -Contain 'copilot AppHost (not a label), identity other: 1 record(s), outside the fallback table'
+        @($lines | Where-Object { $_ -eq 'copilot AppHost (not a label), identity absent: 1 record(s), outside the fallback table' }).Count | Should -Be 2 -Because 'each distinct value is still an entry of its own, counted like any other'
+        $lines | Should -Contain 'copilot identity family absent: 4 record(s)'
+        $lines | Should -Contain 'copilot identity family studio: 1 record(s)'
+        $lines | Should -Contain 'copilot records with message metadata: 1' -Because 'the record of a withheld value is still a record'
+        $lines | Should -Contain "powerapps operation (not a label): 1 record(s) (unclassified: not in the module's operation tables)"
+        $lines | Should -Contain 'powerapps launch records returned (canvas-app launches): 0'
+        $lines | Should -Contain "flow operation (not a label): 1 record(s) (unclassified: not in the module's operation tables)"
+        $lines | Should -Contain "flow operation 'CreateFlow': 1 record(s) (counted as flow authoring)"
+        $lines | Should -Contain "copilot AppHost 'Office.com', identity absent: 1 record(s), outside the fallback table" -Because 'control: a dot is no reason to withhold a label'
+        $lines | Should -Contain "copilot AppHost 'Microsoft Teams (preview)', identity absent: 1 record(s), outside the fallback table" -Because 'control: nor are a blank and parentheses'
+        # The check looks at the whole value, before any cut: a long value with the offending character far to the right is withheld, not shortened.
+        $far = Get-ProbeText -Observations (New-Observations @(@('copilot', 'CopilotInteraction', (('B' * 80) + '/path'), $false, 'absent', ''), @('flow', (('C' * 100) + '@x'), '', $false, '', '')))
+        $far | Should -Not -Match 'BBBB|CCCC|path'
+        ($far -split "`n") | Should -Contain 'copilot AppHost (not a label), identity absent: 1 record(s), outside the fallback table'
+        ($far -split "`n") | Should -Contain "flow operation (not a label): 1 record(s) (unclassified: not in the module's operation tables)"
+    }
+
+    It 'withholds labels only: the run''s warnings, which are the module''s own texts, still print as they are' {
+        $text = Get-ProbeText -Warnings @('Audit log - a fixed text with a / and an @ and a \ in it.')
+        $text.Contains('  Audit log - a fixed text with a / and an @ and a \ in it.') | Should -BeTrue
+        $text | Should -Not -Match 'not a label'
+        (Get-ProbeText -Observations (New-Observations @(, @('copilot', 'CopilotInteraction', 'Word', $false, 'absent', '')))) | Should -Not -Match 'not a label' -Because 'a plain label is never withheld'
+    }
+
+    It 'reads an observation that is not six values of a known family as ignored, and counts it in one line' {
+        $obs = New-Observations @(
+            @('copilot', 'CopilotInteraction', 'Teams', $true, 'studio', 'auditData'), 'text', @('only', 'two'), @('flow', 'CreateFlow', '', $false, ''), @('nonsense', 'CreateFlow', '', $false, '', ''),
+            @('flow', 'CreateFlow', '', $false, '', '')
+        )
+        $text = Get-ProbeText -Observations $obs
+        $text | Should -Match '(?m)^Observations ignored \(not six values of a known family\): 4$'
+        $text | Should -Match "(?m)^flow operation 'CreateFlow': 1 record\(s\)"
+        (Get-ProbeText -Observations (New-Observations @(, @('flow', 'CreateFlow', '', $false, '', '')))) | Should -Not -Match 'Observations ignored'
+        (Get-ProbeText -Observations (New-Observations @())) | Should -Match '(?m)^powerapps operations: none returned$'
+    }
+
+    It 'prints the elapsed time as hours, minutes and seconds: <Expected>' -ForEach @(
+        @{ Span = ([timespan]::FromSeconds(42)); Expected = '0:00:42' }, @{ Span = ([timespan]::FromSeconds(3725)); Expected = '1:02:05' },
+        @{ Span = ([timespan]::FromMilliseconds(59999)); Expected = '0:00:59' }, @{ Span = ([timespan]::Zero); Expected = '0:00:00' }, @{ Span = ([timespan]::FromSeconds(-5)); Expected = '0:00:00' }
+    ) {
+        (Get-ProbeText -Elapsed $Span) | Should -Match ('(?m)^Elapsed \(submitting and reading\): ' + [regex]::Escape($Expected) + '$')
+    }
+
+    It 'never prints a user, a search id, a date or time, a link or any other value of the handle or the result' {
+        $handle = New-Handle @('powerapps', 'flow', 'copilot') 2
+        foreach ($slice in $handle.Slices) { $slice.QueryId = "search-ZZ-$($slice.Family)-$($slice.Index)" }
+        $handle.NotBeforeUtc = $script:now.AddMinutes(5); $handle.SkipReason = ''
+        $result = Get-AuditLogDefaultResult
+        $result.AuditLogProfile = @{ 'leak-ZZ@example.test' = @{ CopilotHosts = 'Teams 3'; CopilotInteractions = 3; AppLastLaunchUtc = '2026-10-10T08:30:15Z' }; 'other-ZZ@example.test' = @{ AppLaunches = 1 } }
+        $result.Families.copilot.Leak = 'ZZ-extra-key'; $result.Leak = 'ZZ-extra-key'
+        $text = Get-ProbeText -Handle $handle -Result $result -Warnings @('Audit log - fixed text')
+        $text | Should -Not -Match 'ZZ|example\.test|leak|other-|search-'
+        $text | Should -Not -Match '\d{4}-\d{2}-\d{2}' -Because 'no date, so no date range'
+        $text | Should -Not -Match '\d{2}:\d{2}:\d{2}Z|T\d{2}:\d{2}' -Because 'no time of day'
+        $text | Should -Not -Match 'https?:|graph\.microsoft|@' -Because 'no link and no user principal name'
+    }
+
+    It 'returns strings only, writes to no other stream, and changes nothing it was given' {
+        $handle = New-Handle @('powerapps', 'flow', 'copilot') 1
+        $result = Get-AuditLogDefaultResult -SkipReason ''
+        $result.AuditLogProfile = @{ 'leak-ZZ@example.test' = @{ CopilotInteractions = 1 } }
+        $observations = New-Observations @(@('copilot', 'CopilotInteraction', 'Word', $true, 'microsoftCopilot', 'auditData'), @('flow', 'CreateFlow', '', $false, '', ''))
+        $warnings = [string[]]@('Audit log - fixed text')
+        $handleBefore = $handle | ConvertTo-Json -Depth 6 -Compress
+        $resultBefore = $result | ConvertTo-Json -Depth 6 -Compress
+        $VerbosePreference = 'Continue'; $InformationPreference = 'Continue'; $DebugPreference = 'Continue'; $WarningPreference = 'Continue'
+        $emitted = @(Get-AuditLogProbeSummary -IngestionEnabled $true -Handle $handle -Result $result -Observations $observations -Elapsed ([timespan]::FromSeconds(3)) -Warnings $warnings *>&1)
+        $emitted.Count | Should -BeGreaterThan 20
+        foreach ($item in $emitted) { $item | Should -BeOfType ([string]) }
+        ($handle | ConvertTo-Json -Depth 6 -Compress) | Should -BeExactly $handleBefore
+        ($result | ConvertTo-Json -Depth 6 -Compress) | Should -BeExactly $resultBefore
+        $observations.Count | Should -Be 2
+        $warnings.Count | Should -Be 1
+    }
+
+    It 'never throws on a handle or a result of the wrong shape, and reads each figure it cannot read as unknown' {
+        $odd = New-Observations @(@('copilot', 'CopilotInteraction', 'Teams', $true, 'studio', 'auditData'), 'text', @('only', 'two'))
+        { Get-AuditLogProbeSummary -IngestionEnabled $null -Handle @{} -Result @{} -Observations $odd -Elapsed ([timespan]::Zero) -Warnings $null } | Should -Not -Throw
+        $text = Get-ProbeText -Ingestion $null -Handle @{ Slices = @('text', $null, @{ Family = 'nonsense'; Status = 'submitted' }); Submitted = 'maybe' } -Result @{ Families = 'text'; AuditLogLoaded = 'maybe'; AuditLogDaysRead = 'many' } -Observations $odd
+        $text | Should -Match '(?m)^Submission: submitted unknown, throttled unknown, skip reason none$'
+        $text | Should -Match '(?m)^Searches: 0 planned'
+        $text | Should -Match '(?m)^Collection: loaded unknown, complete unknown, unknown of unknown day\(s\) read$'
+        $text | Should -Match '(?m)^powerapps slices: unknown of unknown read to the end, unknown day\(s\) read; loaded unknown, complete unknown, pipeline observed unknown$'
+        $text | Should -Match '(?m)^powerapps records: unknown returned, unknown counted$'
+        # Under strict mode a read of a missing key is an error, so the same calls run with it on.
+        $strict = InModuleScope AuditLogCollection -Parameters @{ odd = $odd } {
+            param($odd)
+            Set-StrictMode -Version Latest
+            try { @(Get-AuditLogProbeSummary -IngestionEnabled $null -Handle @{} -Result @{} -Observations $odd -Elapsed ([timespan]::Zero) -Warnings $null).Count }
+            finally { Set-StrictMode -Off }
+        }
+        $strict | Should -BeGreaterThan 20
+    }
+}
+
+Describe 'Get-AuditLogProbeSummary -- against what a real drain returns' {
+    BeforeEach {
+        Reset-LoaAuditTestFixtures -Now $script:now; Initialize-DrainTest
+        $script:warn = [System.Collections.Generic.List[string]]::new(); $script:fake = $global:LoaAuditTestFake
+    }
+    AfterEach { try { Assert-DrainStayedUnderCaps } finally { Remove-DrainSeams } }
+
+    It 'reads the keys and types the drain returns, counts each unique record once, and carries no raw identity, user or search id' {
+        foreach ($q in 'powerapps-0', 'flow-0', 'copilot-0') { $script:fake.Queries[$q] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false }) }
+        $upn = 'leak-ZZ@example.test'
+        $script:fake.Records['powerapps-0'] = @(@{ value = @(
+            (New-AuditRecord 'p1' 'LaunchPowerApp' $upn $script:now @{ AppName = 'app-ZZ' }), (New-AuditRecord 'p2' 'LaunchPowerApp' $upn $script:now @{ AppName = 'app-ZZ' }),
+            (New-AuditRecord 'p3' 'AppLaunched' $upn $script:now), (New-AuditRecord 'p4' 'LaunchPowerApp' 'svc@example.test' $script:now @{} 'system'), (New-AuditRecord 'p1' 'LaunchPowerApp' $upn $script:now)
+        ) })
+        $script:fake.Records['flow-0'] = @(@{ value = @((New-AuditRecord 'f1' 'CreateFlow' $upn $script:now), (New-AuditRecord 'f2' 'DeleteFlow' $upn $script:now)) })
+        $script:fake.Records['copilot-0'] = @(@{ value = @(
+            (New-AuditRecord 'c1' 'CopilotInteraction' $upn $script:now @{ AppIdentity = 'Copilot.MicrosoftCopilot.Microsoft365Copilot-ZZ'; CopilotEventData = @{ AppHost = 'Word'; Messages = @(@{ Id = 'm-ZZ'; isPrompt = $true }) } }),
+            (New-AuditRecord 'c2' 'CopilotInteraction' $upn $script:now @{ CopilotEventData = @{ AppHost = 'Word' } }),
+            (New-AuditRecord 'c3' 'CopilotInteraction' $upn $script:now @{ CopilotEventData = @{ AppHost = 'Teams'; AppIdentity = 'Copilot.Studio.00000000-ZZ' } }),
+            (New-AuditRecord 'c4' 'BotCreate' $upn $script:now @{ AppIdentity = 'Copilot.Studio.00000000-ZZ' })
+        ) })
+        $handle = New-Handle @('powerapps', 'flow', 'copilot') 1
+        $observed = [System.Collections.Generic.List[object]]::new()
+        $result = Complete-AuditLogQueries -Handle $handle -SkippedWarnings $script:warn -Observe { $observed.Add(@($args)) }
+        $result.Families.copilot.ReturnedCount | Should -Be 4 -Because 'the fixture must really be read, or the checks below prove nothing'
+        $text = Get-ProbeText -Handle $handle -Result $result -Observations $observed -Warnings @($script:warn) -Elapsed ([timespan]::FromSeconds(90))
+        $lines = $text -split "`n"
+        $lines | Should -Contain 'Unified audit log ingestion (preflight): on'
+        $lines | Should -Contain 'Searches: 3 planned, 3 accepted by the service, 0 left pending, 0 not submitted'
+        $lines | Should -Contain 'Collection: loaded yes, complete yes, 7 of 7 day(s) read'
+        $lines | Should -Contain 'powerapps records: 4 returned, 2 counted'
+        $lines | Should -Contain 'powerapps launch records returned (canvas-app launches): 3'
+        $lines | Should -Contain "powerapps operation 'LaunchPowerApp': 3 record(s) (counted as a canvas-app launch)"
+        $lines | Should -Contain "powerapps operation 'AppLaunched': 1 record(s) (unclassified: not in the module's operation tables)"
+        $lines | Should -Contain 'flow records: 2 returned, 1 counted'
+        $lines | Should -Contain 'copilot records: 4 returned, 4 counted'
+        $lines | Should -Contain 'copilot slices: 1 of 1 read to the end, 7 day(s) read; loaded yes, complete yes, pipeline observed yes'
+        $lines | Should -Contain 'copilot identity family studio: 2 record(s)'
+        $lines | Should -Contain 'copilot identity family microsoftCopilot: 1 record(s)'
+        $lines | Should -Contain 'copilot identity family absent: 1 record(s)'
+        $lines | Should -Contain 'copilot identity found in auditData: 2 record(s)'
+        $lines | Should -Contain 'copilot identity found in eventData: 1 record(s)'
+        $lines | Should -Contain "copilot AppHost 'Word', identity microsoftCopilot: 1 record(s), in the fallback table"
+        $lines | Should -Contain "copilot AppHost 'Word', identity absent: 1 record(s), in the fallback table"
+        $lines | Should -Contain "copilot AppHost 'Teams', identity studio: 1 record(s), outside the fallback table"
+        $lines | Should -Contain 'copilot AppHost (blank), identity studio: 1 record(s), outside the fallback table'
+        $lines | Should -Contain 'copilot records with message metadata: 1'
+        $lines | Should -Contain 'copilot records without message metadata: 3'
+        $lines | Should -Contain 'copilot CopilotInteraction records with message metadata: 1 of 3'
+        $lines | Should -Contain 'Elapsed (submitting and reading): 0:01:30'
+        $text | Should -Not -Match 'ZZ|Copilot\.Studio|Copilot\.MicrosoftCopilot|example\.test|svc@|search-|powerapps-0|flow-0|copilot-0' -Because 'no raw identity, no user, no search id'
+    }
+}
+
+Describe 'The module''s Graph surface is a POST of audit-log searches and GETs of one search and its records (Task 11 pin)' {
+    BeforeAll {
+        $tokens = $null
+        $parseErrors = $null
+        $script:graphAst = [System.Management.Automation.Language.Parser]::ParseFile($script:auditLogModulePath, [ref]$tokens, [ref]$parseErrors)
+        $script:graphCalls = {
+            param($Name)
+            @($script:graphAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq $Name }, $true))
+        }
+        $script:argumentOf = {
+            param($Call, [string]$Name)
+            $elements = $Call.CommandElements
+            for ($i = 0; $i -lt $elements.Count; $i++) {
+                if ($elements[$i] -isnot [System.Management.Automation.Language.CommandParameterAst] -or $elements[$i].ParameterName -ne $Name) { continue }
+                if ($null -ne $elements[$i].Argument) { return $elements[$i].Argument }
+                if (($i + 1) -lt $elements.Count) { return $elements[$i + 1] }
+            }
+            return $null
+        }
+        $script:functionOf = {
+            param($Node)
+            while ($null -ne $Node -and $Node -isnot [System.Management.Automation.Language.FunctionDefinitionAst]) { $Node = $Node.Parent }
+            if ($null -eq $Node) { return '' }
+            return $Node.Name
+        }
+    }
+
+    It 'asks the request wrapper for a literal GET or POST and nothing else: a PATCH, PUT or DELETE cannot be sent' {
+        $calls = @(& $script:graphCalls 'Invoke-AuditLogRequest')
+        $calls.Count | Should -Be 2 -Because 'one submission and one read; a third call site is a new kind of request'
+        $methods = @($calls | ForEach-Object {
+            $argument = & $script:argumentOf $_ 'Method'
+            ($argument -is [System.Management.Automation.Language.StringConstantExpressionAst]) | Should -BeTrue -Because 'the method is a literal, so no variable can carry a write verb in'
+            $argument.Value
+        })
+        @($methods | Sort-Object) | Should -Be @('GET', 'POST')
+        (Get-Content -LiteralPath $script:auditLogModulePath -Raw) | Should -Not -MatchExactly '\b(PATCH|PUT|DELETE)\b' -Because 'the module names no write verb anywhere'
+    }
+
+    It 'sends its one POST to the audit-log searches collection, from the submission function only' {
+        $post = @(& $script:graphCalls 'Invoke-AuditLogRequest' | Where-Object { (& $script:argumentOf $_ 'Method').Value -eq 'POST' })
+        $post.Count | Should -Be 1
+        (& $script:functionOf $post[0]) | Should -Be 'Submit-AuditLogSlice'
+        (& $script:argumentOf $post[0] 'Uri').Extent.Text | Should -Be '$script:AuditLogQueriesUri'
+        InModuleScope AuditLogCollection { $script:AuditLogQueriesUri } | Should -Be 'https://graph.microsoft.com/v1.0/security/auditLog/queries'
+    }
+
+    It 'sends its GETs from the drain''s request function, and reaches Graph through one call site of the retry helper' {
+        $get = @(& $script:graphCalls 'Invoke-AuditLogRequest' | Where-Object { (& $script:argumentOf $_ 'Method').Value -eq 'GET' })
+        $get.Count | Should -Be 1
+        (& $script:functionOf $get[0]) | Should -Be 'Invoke-AuditLogDrainRequest'
+        $helper = @(& $script:graphCalls 'Invoke-GraphWithRetry')
+        $helper.Count | Should -Be 1
+        (& $script:functionOf $helper[0]) | Should -Be 'Invoke-AuditLogGraphAttempt'
+        (& $script:argumentOf $helper[0] 'Method').Extent.Text | Should -Be '$Method' -Because 'the helper is handed the wrapper''s method, which the two literal call sites above bound to GET and POST'
+    }
+}
+
+Describe 'tools/Invoke-AuditLogProbe.ps1' {
+    BeforeAll {
+        $script:probePath = Join-Path $PSScriptRoot '..\tools\Invoke-AuditLogProbe.ps1'
+        $script:orchestratorPath = Join-Path $PSScriptRoot '..\M365-LOA-v08.ps1'
+        $script:probeRepoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+        # The script the Connect-LOA check below runs in a CHILD process: the repository's real Helpers and Connection modules, with every cmdlet
+        # Connect-LOA reaches for (the Graph and Exchange connections, the module lookups, the Graph request, the installers) replaced by a global
+        # function that only records its name. Connect-LOA is then called with the table the tool built; what the stubs recorded is printed.
+        $script:connectChildScript = @'
+param([string]$Root, [string]$TableFile, [string]$ConfigRoot)
+$ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $Root 'modules\Helpers.psm1') -Force -DisableNameChecking
+Import-Module (Join-Path $Root 'modules\Connection.psm1') -Force -DisableNameChecking
+$global:ProbeCalls = [System.Collections.Generic.List[string]]::new()
+function global:Get-Module { param([switch]$ListAvailable, [string]$Name) [pscustomobject]@{ Name = $Name; Version = [version]'3.7.2'; Path = ('C:\stub\' + $Name) } }
+function global:Import-Module { }
+function global:Connect-MgGraph { $global:ProbeCalls.Add('Connect-MgGraph') }
+function global:Get-MgContext { [pscustomobject]@{ TenantId = 'stub-tenant' } }
+function global:Get-MgOrganization { [pscustomobject]@{ DisplayName = 'Stub Org'; VerifiedDomains = @([pscustomobject]@{ IsInitial = $true; Name = 'stub.example' }) } }
+function global:Connect-ExchangeOnline { $global:ProbeCalls.Add('Connect-ExchangeOnline') }
+function global:Invoke-MgGraphRequest { param($Method, $Uri, $Body, $ContentType) $global:ProbeCalls.Add("Invoke-MgGraphRequest $Method"); if ($Method -eq 'GET') { @{ displayConcealedNames = $true } } }
+function global:Install-Module { $global:ProbeCalls.Add('Install-Module') }
+function global:Import-PfxCertificate { $global:ProbeCalls.Add('Import-PfxCertificate') }
+function global:Read-Host { $global:ProbeCalls.Add('Read-Host') }
+function global:Start-Sleep { }
+$table = Get-Content -LiteralPath $TableFile -Raw | ConvertFrom-Json -AsHashtable
+$table['ScriptRoot'] = $ConfigRoot
+$null = Connect-LOA -Params $table -Confirm:$false 6>$null 3>$null
+$global:ProbeCalls | ForEach-Object { $_ }
+'@
+        $script:parseErrors = $null; $script:probeTokens = $null
+        $script:probeAst = [System.Management.Automation.Language.Parser]::ParseFile($script:probePath, [ref]$script:probeTokens, [ref]$script:parseErrors)
+        $script:probeSource = Get-Content -LiteralPath $script:probePath -Raw
+
+        # The doubles record into GLOBAL variables on purpose. They run while the probe script is on the call stack, and then `$script:` in a
+        # double means the PROBE's script scope, not this file's (measured on Pester 5.7.1, pwsh 7.6.4: `$script:calls` read in a double fails
+        # with "The variable '$script:calls' cannot be retrieved because it has not been set" under the script's strict mode). For the same reason
+        # a double builds nothing with a helper that reads `$script:now` (New-Handle): the handle is built here, before the script runs.
+        $script:probeDoubles = @{
+            Connect   = {
+                param($Params)
+                $global:LoaAuditProbeCalls.Add(@('connect', $Params.ScriptRoot)); $global:LoaAuditProbeParams = $Params
+                if ($global:LoaAuditProbeChatty) { Write-Host 'Tenant: tenant-ZZ  App: app-ZZ'; Write-Warning 'Could not connect to Exchange Online: tenant-ZZ'; Write-Error 'Get-MgOrganization failed for tenant-ZZ' -ErrorAction Continue }
+                if ($global:LoaAuditProbeThrowAt -eq 'connect') { throw 'connect failure for tenant-ZZ leak-ZZ@x' }
+                @{ ExoConnected = $global:LoaAuditProbeExo; ExoAvailable = $true; ImportExcelAvailable = $false; PrivacyChanged = $false; TenantDisplayName = 'tenant-ZZ'; ClientId = 'client-ZZ'; TenantId = 'tenantid-ZZ'; CertificateThumbprint = 'thumb-ZZ' }
+            }
+            Preflight = {
+                param($ExoConnected, $Warn)
+                $global:LoaAuditProbeCalls.Add(@('preflight', $ExoConnected)); $global:LoaAuditProbeWarnRefs.Add($Warn)
+                if ($global:LoaAuditProbeThrowAt -eq 'preflight') { throw 'preflight failure for tenant-ZZ' }
+                $global:LoaAuditProbeIngestion
+            }
+            Submit    = {
+                param($Period, $Now, $Ingestion, $Warn)
+                $global:LoaAuditProbeCalls.Add(@('submit', $Period, $Ingestion)); $global:LoaAuditProbeWarnRefs.Add($Warn); $global:LoaAuditProbeSubmitNow = $Now
+                if ($global:LoaAuditProbeThrowAt -eq 'submit') { throw 'submit failure for tenant-ZZ' }
+                $Warn.Add('Audit log - a fixed warning text from the submission.')
+                $global:LoaAuditProbeHandle
+            }
+            Drain     = {
+                param($Handle, $Wait, $Warn, $Observe)
+                $global:LoaAuditProbeCalls.Add(@('drain', $Wait, @($Handle.Slices).Count)); $global:LoaAuditProbeWarnRefs.Add($Warn); $global:LoaAuditProbeObserveBlock = $Observe
+                if ($global:LoaAuditProbeDrainSleepMs -gt 0) { Start-Sleep -Milliseconds $global:LoaAuditProbeDrainSleepMs }
+                if ($global:LoaAuditProbeThrowAt -eq 'drain') { throw 'drain failure for tenant-ZZ leak-ZZ@x' }
+                foreach ($tuple in $global:LoaAuditProbeObservations) { & $Observe @tuple }
+                $global:LoaAuditProbeResult
+            }
+            Disconnect = {
+                $global:LoaAuditProbeCalls.Add(@('disconnect'))
+                if ($global:LoaAuditProbeChattyDisconnect) {
+                    # What Disconnect-MgGraph can write: the ended context names the tenant and the application. One item to every stream.
+                    'ended context for tenant-ZZ and app-ZZ'; Write-Host 'Disconnected tenant-ZZ'; Write-Warning 'ZZ warning'; Write-Verbose 'ZZ verbose' -Verbose; Write-Error 'ZZ error' -ErrorAction Continue
+                    $global:LoaAuditProbeDisconnectWrote = $true
+                }
+                if ($global:LoaAuditProbeDisconnectThrows) { throw 'disconnect failure for tenant-ZZ leak-ZZ@x' }
+            }
+        }
+        # Everything a double reads or writes, back to its starting state. The handle and the result are built here, in this file's scope.
+        function script:Reset-ProbeDoubles {
+            $global:LoaAuditProbeCalls = [System.Collections.Generic.List[object]]::new()
+            $global:LoaAuditProbeWarnRefs = [System.Collections.Generic.List[object]]::new()
+            $global:LoaAuditProbeParams = $null; $global:LoaAuditProbeSubmitNow = $null; $global:LoaAuditProbeObserveBlock = $null
+            $global:LoaAuditProbeChatty = $false; $global:LoaAuditProbeThrowAt = ''; $global:LoaAuditProbeExo = $true; $global:LoaAuditProbeIngestion = $true
+            $global:LoaAuditProbeChattyDisconnect = $false; $global:LoaAuditProbeDisconnectThrows = $false; $global:LoaAuditProbeDisconnectWrote = $false; $global:LoaAuditProbeDrainSleepMs = 0
+            $handle = New-Handle @('copilot') 1; $handle.IngestionEnabled = $true
+            $global:LoaAuditProbeHandle = $handle
+            $result = Get-AuditLogDefaultResult
+            $result.AuditLogProfile = @{ 'leak-ZZ@x' = @{ CopilotInteractions = 1 } }; $result.Families.copilot.RecordCount = 1; $result.Families.copilot.ReturnedCount = 1; $result.Families.powerapps.ReturnedCount = 1
+            $global:LoaAuditProbeResult = $result
+            $global:LoaAuditProbeObservations = @(
+                , @('copilot', 'CopilotInteraction', 'Teams', $true, 'microsoftCopilot', 'auditData')
+                , @('powerapps', 'AppLaunched', '', $false, '', '')
+            )
+        }
+        # Runs the tool in this process with the five doubles and the given arguments. Returns the streams (every record, in order), the text
+        # they render to and the exit code the tool set ($null when it ended without an exit statement).
+        function script:Invoke-ProbeTool {
+            param([hashtable]$Arguments = @{})
+            $global:LASTEXITCODE = $null
+            $doubles = $script:probeDoubles
+            $streams = @(& $script:probePath @Arguments @doubles *>&1)
+            @{ Streams = $streams; Text = ($streams | Out-String); ExitCode = $global:LASTEXITCODE }
+        }
+    }
+    BeforeEach { Reset-ProbeDoubles }
+    AfterAll {
+        foreach ($name in 'LoaAuditProbeCalls', 'LoaAuditProbeWarnRefs', 'LoaAuditProbeParams', 'LoaAuditProbeSubmitNow', 'LoaAuditProbeObserveBlock', 'LoaAuditProbeChatty', 'LoaAuditProbeThrowAt', 'LoaAuditProbeExo', 'LoaAuditProbeIngestion', 'LoaAuditProbeHandle', 'LoaAuditProbeResult', 'LoaAuditProbeObservations', 'LoaAuditProbeChattyDisconnect', 'LoaAuditProbeDisconnectThrows', 'LoaAuditProbeDisconnectWrote', 'LoaAuditProbeDrainSleepMs', 'LoaDisconnectStubCalls') {
+            Remove-Variable -Name $name -Scope Global -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'parses without errors and requires PowerShell 7' { $script:parseErrors.Count | Should -Be 0; (Get-Content $script:probePath -Raw) | Should -Match '#Requires -Version 7\.0' }
+    It 'calls each injected boundary with the expected arguments, in order, and prints the summary and no payload value' {
+        $out = (Invoke-ProbeTool @{ Days = 7; WaitMinutes = 1 }).Text
+        @($global:LoaAuditProbeCalls | ForEach-Object { $_[0] }) | Should -Be @('connect','preflight','submit','drain','disconnect')
+        $calls = $global:LoaAuditProbeCalls
+        $calls[1][1] | Should -BeTrue; $calls[2][1] | Should -Be 'D7'; $calls[2][2] | Should -BeTrue; $calls[3][1] | Should -Be 1; $calls[3][2] | Should -Be 1
+        $out | Should -Match "(?m)^copilot operation 'CopilotInteraction': 1 record\(s\)" -Because 'the operation LINE, which only a summary of the observations prints (the fixed metadata line holds the word too)'
+        $out | Should -Match "(?m)^copilot AppHost 'Teams', identity microsoftCopilot: 1 record\(s\)"
+        $out | Should -Match "(?m)^powerapps operation 'AppLaunched': 1 record\(s\) \(unclassified"
+        $out | Should -Not -Match 'ZZ'
+    }
+    It 'defaults its boundaries to the real functions once the modules are imported' {
+        (Get-Content $script:probePath -Raw) | Should -Match '\[scriptblock\]\$Connect\s*=\s*\{[^}]*Connect-LOA'
+        (Get-Content $script:probePath -Raw) | Should -Match '\[scriptblock\]\$Drain\s*=\s*\{[^}]*Complete-AuditLogQueries'
+    }
+    It 'defaults each of the five boundaries to exactly its real function, called with the arguments the script hands it' {
+        $defaults = @{}
+        foreach ($parameter in $script:probeAst.ParamBlock.Parameters) { if ($null -ne $parameter.DefaultValue) { $defaults[$parameter.Name.VariablePath.UserPath] = $parameter.DefaultValue.Extent.Text } }
+        $defaults['Connect'] | Should -Match '^\{\s*param\(\$Params\)\s*Connect-LOA\s+-Params\s+\$Params\s*\}$'
+        $defaults['Preflight'] | Should -Match '^\{\s*param\(\$ExoConnected,\s*\$Warn\)\s*Get-UnifiedAuditLogIngestionState\s+-ExoConnected\s+\$ExoConnected\s+-SkippedWarnings\s+\$Warn\s*\}$'
+        $defaults['Submit'] | Should -Match '^\{\s*param\(\$Period,\s*\$Now,\s*\$Ingestion,\s*\$Warn\)\s*Start-AuditLogQueries\s+-ReportPeriod\s+\$Period\s+-Now\s+\$Now\s+-IngestionEnabled\s+\$Ingestion\s+-SkippedWarnings\s+\$Warn\s*\}$'
+        $defaults['Drain'] | Should -Match '^\{\s*param\(\$Handle,\s*\$Wait,\s*\$Warn,\s*\$Observe\)\s*Complete-AuditLogQueries\s+-Handle\s+\$Handle\s+-WaitMinutes\s+\$Wait\s+-SkippedWarnings\s+\$Warn\s+-Observe\s+\$Observe\s*\}$'
+        $defaults['Disconnect'] | Should -Match '^\{\s*if \(Get-Command Disconnect-MgGraph -ErrorAction SilentlyContinue\) \{ Disconnect-MgGraph -ErrorAction SilentlyContinue \*>\$null \}\s*if \(Get-Command Disconnect-ExchangeOnline -ErrorAction SilentlyContinue\) \{ Disconnect-ExchangeOnline -Confirm:\$false -ErrorAction SilentlyContinue \*>\$null \}\s*\}$' -Because 'each session is ended only when its command exists, with every stream of the call discarded, as the orchestrator does at the end of a run'
+        foreach ($name in 'Connect', 'Preflight', 'Submit', 'Drain', 'Disconnect') {
+            $parameter = $script:probeAst.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq $name }
+            $parameter.StaticType.Name | Should -Be 'ScriptBlock' -Because "$name is an injectable boundary"
+        }
+    }
+    It 'runs the connect step only through the injected scriptblock, never as a direct call of the real function' {
+        $direct = @($script:probeAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -in @('Connect-LOA', 'Get-UnifiedAuditLogIngestionState', 'Start-AuditLogQueries', 'Complete-AuditLogQueries', 'Disconnect-MgGraph', 'Disconnect-ExchangeOnline') }, $true))
+        $direct.Count | Should -Be 6 -Because 'each real function is named once, inside the default of its own boundary (the fifth default names the two disconnect cmdlets)'
+        foreach ($call in $direct) {
+            $node = $call
+            while ($null -ne $node -and $node -isnot [System.Management.Automation.Language.ParameterAst]) { $node = $node.Parent }
+            ($node -is [System.Management.Automation.Language.ParameterAst]) | Should -BeTrue -Because "$($call.GetCommandName()) is called only from a parameter default"
+        }
+        $ran = Invoke-ProbeTool @{}
+        @($global:LoaAuditProbeCalls | ForEach-Object { $_[0] }) | Should -Be @('connect', 'preflight', 'submit', 'drain', 'disconnect') -Because 'a mutant that calls the real drain beside or instead of the injected one leaves no drain record'
+    }
+
+    It 'uses the defaults 7 days and 10 minutes, and passes the days as the collector''s own period token' {
+        Invoke-ProbeTool @{} | Out-Null
+        $global:LoaAuditProbeCalls[2][1] | Should -Be 'D7'
+        $global:LoaAuditProbeCalls[3][1] | Should -Be 10
+    }
+    It 'accepts -Days <Days> and hands the submission the period D<Days>' -ForEach @(@{ Days = 7 }, @{ Days = 30 }, @{ Days = 90 }, @{ Days = 180 }) {
+        Invoke-ProbeTool @{ Days = $Days } | Out-Null
+        $global:LoaAuditProbeCalls[2][1] | Should -Be "D$Days"
+    }
+    It 'rejects -Days <Days> before any boundary is called' -ForEach @(@{ Days = 14 }, @{ Days = 0 }, @{ Days = 365 }, @{ Days = 1 }, @{ Days = -7 }) {
+        { Invoke-ProbeTool @{ Days = $Days } } | Should -Throw -ExpectedMessage '*does not belong to the set*'
+        $global:LoaAuditProbeCalls.Count | Should -Be 0 -Because 'a rejected parameter ends the run before it connects'
+    }
+    It 'accepts -WaitMinutes <Minutes> and hands it to the drain' -ForEach @(@{ Minutes = 1 }, @{ Minutes = 45 }, @{ Minutes = 180 }) {
+        Invoke-ProbeTool @{ WaitMinutes = $Minutes } | Out-Null
+        $global:LoaAuditProbeCalls[3][1] | Should -Be $Minutes
+    }
+    It 'rejects -WaitMinutes <Minutes> before any boundary is called' -ForEach @(@{ Minutes = 0 }, @{ Minutes = 181 }, @{ Minutes = -1 }) {
+        { Invoke-ProbeTool @{ WaitMinutes = $Minutes } } | Should -Throw -ExpectedMessage '*Cannot validate argument*'
+        $global:LoaAuditProbeCalls.Count | Should -Be 0
+    }
+
+    It 'connects with the full parameter table the orchestrator builds, and with KeepHashedUPNs $true so that no report privacy setting is ever read or changed' {
+        Invoke-ProbeTool @{} | Out-Null
+        $params = $global:LoaAuditProbeParams
+        $params | Should -BeOfType ([hashtable])
+        @($params.Keys | Sort-Object) | Should -Be @('AutoInstallModules', 'CertificatePassword', 'CertificatePath', 'CertificateThumbprint', 'ClientId', 'KeepHashedUPNs', 'NoExcel', 'ScriptRoot', 'SkipEXO', 'TenantId')
+        $params['KeepHashedUPNs'] | Should -BeOfType ([bool]); $params['KeepHashedUPNs'] | Should -BeTrue -Because 'Connect-LOA lowers the tenant''s displayConcealedNames setting unless this is true'
+        $params['NoExcel'] | Should -BeOfType ([bool]); $params['NoExcel'] | Should -BeTrue
+        $params['AutoInstallModules'] | Should -BeOfType ([bool]); $params['AutoInstallModules'] | Should -BeFalse -Because 'the probe installs nothing'
+        $params['SkipEXO'] | Should -BeOfType ([bool]); $params['SkipEXO'] | Should -BeFalse -Because 'the preflight needs Exchange Online'
+        foreach ($name in 'ClientId', 'TenantId', 'CertificateThumbprint', 'CertificatePath', 'CertificatePassword') { $params[$name] | Should -BeNullOrEmpty -Because "$name is read from LOA-Connection.json by Connect-LOA, as in the orchestrator" }
+        $params['ScriptRoot'] | Should -Be $script:probeRepoRoot -Because 'LOA-Connection.json sits next to the orchestrator, one level above tools'
+        (Test-Path -LiteralPath (Join-Path $params['ScriptRoot'] 'M365-LOA-v08.ps1')) | Should -BeTrue
+    }
+    It 'builds that table with the same keys as the orchestrator''s Connect-LOA call, so that a key Connect-LOA starts to require cannot be missed' {
+        $orchestratorAst = [System.Management.Automation.Language.Parser]::ParseFile($script:orchestratorPath, [ref]$null, [ref]$null)
+        $connectCall = @($orchestratorAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Connect-LOA' }, $true))
+        $connectCall.Count | Should -Be 1
+        $orchestratorTable = @($connectCall[0].FindAll({ param($node) $node -is [System.Management.Automation.Language.HashtableAst] }, $true))[0]
+        $orchestratorKeys = @($orchestratorTable.KeyValuePairs | ForEach-Object { $_.Item1.Value } | Sort-Object)
+        $orchestratorKeys.Count | Should -Be 10
+        $tables = @($script:probeAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.HashtableAst] -and (@($node.KeyValuePairs | ForEach-Object { $_.Item1.Value }) -contains 'KeepHashedUPNs') }, $true))
+        $tables.Count | Should -Be 1 -Because 'the tool builds the connection table once'
+        @($tables[0].KeyValuePairs | ForEach-Object { $_.Item1.Value } | Sort-Object) | Should -Be $orchestratorKeys
+    }
+    It 'pins the safety values in the source: KeepHashedUPNs, NoExcel $true, AutoInstallModules and SkipEXO $false, the credentials $null' {
+        $table = @($script:probeAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.HashtableAst] -and (@($node.KeyValuePairs | ForEach-Object { $_.Item1.Value }) -contains 'KeepHashedUPNs') }, $true))[0]
+        $values = @{}
+        foreach ($pair in $table.KeyValuePairs) { $values[[string]$pair.Item1.Value] = $pair.Item2.Extent.Text }
+        $values['KeepHashedUPNs'] | Should -BeExactly '$true'
+        $values['NoExcel'] | Should -BeExactly '$true'
+        $values['AutoInstallModules'] | Should -BeExactly '$false'
+        $values['SkipEXO'] | Should -BeExactly '$false'
+        foreach ($name in 'ClientId', 'TenantId', 'CertificateThumbprint', 'CertificatePath', 'CertificatePassword') { $values[$name] | Should -BeExactly '$null' }
+    }
+    It 'sets no preference variable (a script started with -File shares the global scope with the audit''s module code) and stops on a module that fails to import' {
+        $assignments = @($script:probeAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $node.Left.VariablePath.UserPath -match '(?i)Preference$' }, $true))
+        $assignments.Count | Should -Be 0 -Because 'a preference set at script level reaches Connect-LOA and the collector when the tool runs under -File, where the orchestrator leaves them at their defaults'
+        $imports = @($script:probeAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Import-Module' }, $true))
+        $imports.Count | Should -BeGreaterThan 0
+        foreach ($import in $imports) {
+            $elements = @($import.CommandElements)
+            $index = -1
+            for ($i = 0; $i -lt $elements.Count; $i++) { if ($elements[$i] -is [System.Management.Automation.Language.CommandParameterAst] -and $elements[$i].ParameterName -eq 'ErrorAction') { $index = $i } }
+            $index | Should -BeGreaterThan 0 -Because 'every import states its error action'
+            $elements[$index + 1].Extent.Text | Should -BeExactly 'Stop'
+        }
+    }
+    It 'hands the real Connect-LOA a table under which it reads no report setting, changes nothing and installs nothing; the same run with KeepHashedUPNs $false does, so the check can fail' {
+        Invoke-ProbeTool @{} | Out-Null
+        $table = @{}
+        foreach ($key in $global:LoaAuditProbeParams.Keys) { $table[$key] = $global:LoaAuditProbeParams[$key] }
+        $childRoot = Join-Path $TestDrive 'connect-child'
+        New-Item -ItemType Directory -Path $childRoot -Force | Out-Null
+        # A made-up connection file in a made-up folder: nothing of the real package is read.
+        Set-Content -LiteralPath (Join-Path $childRoot 'LOA-Connection.json') -Value '{ "ClientId": "00000000-0000-0000-0000-000000000000", "TenantId": "contoso.example", "CertificateThumbprint": "0000000000000000000000000000000000000000" }' -Encoding ascii
+        $child = Join-Path $childRoot 'child.ps1'
+        Set-Content -LiteralPath $child -Value $script:connectChildScript -Encoding ascii
+        $runChild = {
+            param([hashtable]$Table, [string]$Name)
+            $tableFile = Join-Path $childRoot "$Name.json"
+            ($Table | ConvertTo-Json -Compress) | Set-Content -LiteralPath $tableFile -Encoding ascii
+            $outFile = Join-Path $childRoot "$Name.out.txt"; $errFile = Join-Path $childRoot "$Name.err.txt"
+            $arguments = @('-NoProfile', '-NonInteractive', '-File', ('"' + $child + '"'), '-Root', ('"' + $script:probeRepoRoot + '"'), '-TableFile', ('"' + $tableFile + '"'), '-ConfigRoot', ('"' + $childRoot + '"'))
+            $process = Start-Process -FilePath 'pwsh' -ArgumentList $arguments -PassThru -NoNewWindow -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+            if (-not $process.WaitForExit(120000)) { Stop-Process -Id $process.Id -Force; throw 'the child process timed out' }
+            if ($process.ExitCode -ne 0) { throw ('the child process failed: ' + (Get-Content -LiteralPath $errFile -Raw)) }
+            , @(Get-Content -LiteralPath $outFile | Where-Object { $_ })
+        }
+        $safe = & $runChild $table 'safe'
+        $safe | Should -Contain 'Connect-MgGraph' -Because 'non-vacuity: the real Connect-LOA ran as far as its connections'
+        $safe | Should -Contain 'Connect-ExchangeOnline'
+        @($safe | Where-Object { $_ -like 'Invoke-MgGraphRequest*' -or $_ -like 'Install-Module*' -or $_ -like 'Import-PfxCertificate*' -or $_ -like 'Read-Host*' }) | Should -BeNullOrEmpty -Because 'no report-settings read, no PATCH, no install, no certificate import and no prompt'
+        $table['KeepHashedUPNs'] = $false
+        $control = & $runChild $table 'control'
+        $control | Should -Contain 'Invoke-MgGraphRequest GET'
+        $control | Should -Contain 'Invoke-MgGraphRequest PATCH' -Because 'control: without KeepHashedUPNs the same Connect-LOA lowers displayConcealedNames'
+    }
+    It 'can only write to the console: a closed list of commands, no file or network command, no redirection to anything but $null' {
+        $allowed = @('Set-StrictMode', 'Split-Path', 'Join-Path', 'Import-Module', 'Write-Host', 'Get-AuditLogProbeSummary', 'Connect-LOA', 'Get-UnifiedAuditLogIngestionState', 'Start-AuditLogQueries', 'Complete-AuditLogQueries', 'Get-Command', 'Disconnect-MgGraph', 'Disconnect-ExchangeOnline')
+        $names = @($script:probeAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ })
+        $names.Count | Should -BeGreaterThan 8 -Because 'a closed list over no commands proves nothing'
+        @($names | Where-Object { $allowed -notcontains $_ } | Sort-Object -Unique) | Should -BeNullOrEmpty -Because 'every other command is a new way for the probe to write or to call out'
+        $dynamic = @($script:probeAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $null -eq $node.GetCommandName() }, $true) | Where-Object { $_.InvocationOperator -ne [System.Management.Automation.Language.TokenKind]::Ampersand })
+        $dynamic | Should -BeNullOrEmpty -Because 'a command named by a variable or an expression would escape the list; only the & calls of the five boundaries are allowed'
+        $calledByAmpersand = @($script:probeAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.InvocationOperator -eq [System.Management.Automation.Language.TokenKind]::Ampersand }, $true) | ForEach-Object { $_.CommandElements[0].Extent.Text })
+        @($calledByAmpersand | Sort-Object) | Should -Be @('$Connect', '$Disconnect', '$Drain', '$Preflight', '$Submit') -Because 'the only calls through a variable are the five boundaries'
+        $redirections = @($script:probeAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.FileRedirectionAst] }, $true))
+        foreach ($redirection in $redirections) { $redirection.Location.Extent.Text | Should -BeExactly '$null' -Because 'a redirection may only discard' }
+        $script:probeSource | Should -Not -Match '\b(Out-File|Set-Content|Add-Content|Export-|Tee-Object|New-Item|Remove-Item|Invoke-RestMethod|Invoke-WebRequest|Invoke-MgGraphRequest|Invoke-GraphWithRetry|Start-Process|Install-Module)\b'
+    }
+    It 'imports exactly Helpers, Connection, ExoCollection and AuditLogCollection from the modules folder' {
+        $imports = @($script:probeAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Import-Module' }, $true))
+        $imports.Count | Should -BeGreaterThan 0
+        $script:probeSource | Should -Match "'Helpers', 'Connection', 'ExoCollection', 'AuditLogCollection'"
+        $script:probeSource | Should -Match "'modules'"
+    }
+
+    It 'prints with Write-Host only: every stream record is an information record, and a tenant-naming console line or warning from the connect step is dropped' {
+        $global:LoaAuditProbeChatty = $true
+        $ran = Invoke-ProbeTool @{}
+        $ran.Streams.Count | Should -BeGreaterThan 20
+        foreach ($record in $ran.Streams) { $record | Should -BeOfType ([System.Management.Automation.InformationRecord]) -Because 'no pipeline object, warning, error, verbose or debug record' }
+        $ran.Text | Should -Not -Match 'ZZ|Tenant:|App:|Could not connect' -Because 'what the connect step prints or warns is not shown'
+        $ran.Text | Should -Match 'Audit log probe summary'
+        $ran.ExitCode | Should -BeNullOrEmpty
+    }
+    It 'prints its own progress lines, the summary the module builds from the handle, the result and the observations, and the elapsed time' {
+        $global:LoaAuditProbeThrowAt = ''
+        $global:LoaAuditProbeHandle.SkipReason = ''
+        $ran = Invoke-ProbeTool @{ WaitMinutes = 3 }
+        $lines = @($ran.Streams | ForEach-Object { "$_" })
+        $lines | Should -Contain 'Audit log probe: connecting to Microsoft Graph and Exchange Online (the connection''s own output is not shown).'
+        $lines | Should -Contain 'Audit log probe: connected; Exchange Online is connected.'
+        $lines | Should -Contain 'Audit log probe: submitting the searches and reading them back (at most 3 minute(s)).'
+        $observations = [System.Collections.Generic.List[object]]::new(); foreach ($tuple in $global:LoaAuditProbeObservations) { $observations.Add($tuple) }
+        $warnings = [string[]]@('Audit log - a fixed warning text from the submission.')
+        $expected = @(InModuleScope AuditLogCollection -Parameters @{ handle = $global:LoaAuditProbeHandle; result = $global:LoaAuditProbeResult; observations = $observations; warnings = $warnings } {
+            param($handle, $result, $observations, $warnings)
+            Get-AuditLogProbeSummary -IngestionEnabled $true -Handle $handle -Result $result -Observations $observations -Elapsed ([timespan]::Zero) -Warnings $warnings
+        })
+        $printed = @($lines | Where-Object { $_ -notlike 'Audit log probe: *' })
+        @($printed | Where-Object { $_ -notlike 'Elapsed (submitting and reading): *' }) | Should -Be @($expected | Where-Object { $_ -notlike 'Elapsed (submitting and reading): *' })
+        @($printed | Where-Object { $_ -like 'Elapsed (submitting and reading): *' }).Count | Should -Be 1
+    }
+    It 'hands the same warnings list to the preflight, the submission and the drain, and a line the submission adds is printed verbatim' {
+        $ran = Invoke-ProbeTool @{}
+        $global:LoaAuditProbeWarnRefs.Count | Should -Be 3
+        ($global:LoaAuditProbeWarnRefs[0] -is [System.Collections.Generic.List[string]]) | Should -BeTrue -Because 'a list, which a pipeline would unroll: it is not piped here'
+        [object]::ReferenceEquals($global:LoaAuditProbeWarnRefs[0], $global:LoaAuditProbeWarnRefs[1]) | Should -BeTrue
+        [object]::ReferenceEquals($global:LoaAuditProbeWarnRefs[1], $global:LoaAuditProbeWarnRefs[2]) | Should -BeTrue
+        $ran.Text | Should -Match '(?m)^\s*Warnings from the run: 1\s*$'
+        $ran.Text.Contains('  Audit log - a fixed warning text from the submission.') | Should -BeTrue
+    }
+    It 'gives the drain an observer that collects the six-value tuples, and the submission a UTC now' {
+        Invoke-ProbeTool @{} | Out-Null
+        $global:LoaAuditProbeObserveBlock | Should -BeOfType ([scriptblock])
+        $global:LoaAuditProbeSubmitNow | Should -BeOfType ([datetime])
+        ([datetime]$global:LoaAuditProbeSubmitNow).Kind | Should -Be ([DateTimeKind]::Utc)
+        [math]::Abs(([datetime]::UtcNow - [datetime]$global:LoaAuditProbeSubmitNow).TotalSeconds) | Should -BeLessThan 120
+    }
+    It 'passes the preflight''s answer to the submission as it is: <Answer> reads as <Seen>' -ForEach @(
+        @{ Answer = $true; Seen = $true }, @{ Answer = $false; Seen = $false }, @{ Answer = $null; Seen = $null }, @{ Answer = 'True'; Seen = $null }
+    ) {
+        $global:LoaAuditProbeIngestion = $Answer
+        $ran = Invoke-ProbeTool @{}
+        $global:LoaAuditProbeCalls[2][2] | Should -Be $Seen
+        if ($null -eq $Seen) { $ran.Text | Should -Match 'Unified audit log ingestion \(preflight\): unread' } else { $ran.Text | Should -Match ('Unified audit log ingestion \(preflight\): ' + $(if ($Seen) { 'on' } else { 'off' })) }
+    }
+    It 'tells the preflight that Exchange Online is not connected when the connection says so' {
+        $global:LoaAuditProbeExo = $false
+        $ran = Invoke-ProbeTool @{}
+        $global:LoaAuditProbeCalls[1][1] | Should -BeFalse
+        $ran.Text | Should -Match 'Exchange Online is not connected'
+    }
+    It 'writes no file: the working folder, the repository root and the folders the tool reads from hold the same files after a run' {
+        $folder = Join-Path $TestDrive 'probe-cwd'
+        New-Item -ItemType Directory -Path $folder -Force | Out-Null
+        # A listing of a folder: the name of each entry and, for a file, its size and last write time. The repository root and its tools and modules
+        # folders are listed one level deep (the root holds other folders whose files other work may touch). The system temp folder is NOT listed:
+        # every other process writes there, so a listing could fail for a file this run did not write. The closed lists of the next test are the
+        # check that holds for every place, the temp folder included: the tool names no command and no .NET type or member that could write a file.
+        $list = {
+            param([string]$Path, [bool]$Recurse)
+            $items = @(Get-ChildItem -LiteralPath $Path -Force -Recurse:$Recurse)
+            (@($items | ForEach-Object { if ($_.PSIsContainer) { 'D:' + $_.FullName } else { 'F:' + $_.FullName + ':' + $_.Length + ':' + $_.LastWriteTimeUtc.Ticks } } | Sort-Object) -join "`n")
+        }
+        $watched = @(
+            @{ Path = $folder; Recurse = $true }, @{ Path = $script:probeRepoRoot; Recurse = $false },
+            @{ Path = (Join-Path $script:probeRepoRoot 'tools'); Recurse = $false }, @{ Path = (Join-Path $script:probeRepoRoot 'modules'); Recurse = $false }
+        )
+        $before = @($watched | ForEach-Object { & $list $_.Path $_.Recurse })
+        Push-Location -LiteralPath $folder
+        try { Invoke-ProbeTool @{} | Out-Null } finally { Pop-Location }
+        $before[0] | Should -BeExactly '' -Because 'non-vacuity: the working folder started empty'
+        $before[1].Length | Should -BeGreaterThan 100 -Because 'non-vacuity: the repository root listing holds its files'
+        for ($i = 0; $i -lt $watched.Count; $i++) { (& $list $watched[$i].Path $watched[$i].Recurse) | Should -BeExactly $before[$i] -Because "nothing was created, changed or removed in $($watched[$i].Path)" }
+    }
+    It 'names no .NET type and calls no .NET member beyond a short closed list, none of which reaches the file system (a closed list of commands does not see [System.IO.File]::WriteAllText)' {
+        $typeNodes = @($script:probeAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.TypeExpressionAst] -or $node -is [System.Management.Automation.Language.TypeConstraintAst] }, $true))
+        $typeNames = @($typeNodes | ForEach-Object { $_.TypeName.FullName } | Sort-Object -Unique)
+        $allowedTypes = @('bool', 'datetime', 'int', 'scriptblock', 'System.Collections.Generic.List[object]', 'System.Collections.Generic.List[string]', 'System.Collections.IDictionary', 'System.Diagnostics.Stopwatch')
+        $typeNames.Count | Should -BeGreaterThan 5 -Because 'a closed list over no types proves nothing'
+        @($typeNames | Where-Object { $allowedTypes -notcontains $_ }) | Should -BeNullOrEmpty -Because 'every other type is a new way to reach the file system, the network or a process'
+        @($typeNames | Where-Object { $_ -match '^(System\.)?IO\.' }) | Should -BeNullOrEmpty -Because 'no System.IO type at all: File, Directory, StreamWriter and FileStream write, and Path is out too (GetTempFileName creates a file); the tool joins and splits paths with Join-Path and Split-Path'
+        $attributeNames = @($script:probeAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.AttributeAst] }, $true) | ForEach-Object { $_.TypeName.FullName } | Sort-Object -Unique)
+        @($attributeNames | Where-Object { @('CmdletBinding', 'ValidateSet', 'ValidateRange') -notcontains $_ }) | Should -BeNullOrEmpty
+        $memberCalls = @($script:probeAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.InvokeMemberExpressionAst] }, $true))
+        $memberNames = @($memberCalls | ForEach-Object { $_.Member.Extent.Text } | Sort-Object -Unique)
+        $allowedMembers = @('Add', 'GetType', 'new', 'StartNew', 'Stop', 'ToArray')
+        $memberNames.Count | Should -BeGreaterThan 3 -Because 'a closed list over no calls proves nothing'
+        @($memberNames | Where-Object { $allowedMembers -notcontains $_ }) | Should -BeNullOrEmpty -Because 'WriteAllText, InvokeScript, Start and every other member call is a new way to write or to call out'
+    }
+
+    It 'discards the error, warning and information streams of the connect step, and only those (what Connect-LOA prints and warns names the tenant and the app)' {
+        $connectCalls = @($script:probeAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.InvocationOperator -eq [System.Management.Automation.Language.TokenKind]::Ampersand -and $node.CommandElements[0].Extent.Text -eq '$Connect' }, $true))
+        $connectCalls.Count | Should -Be 1
+        @($connectCalls[0].Redirections | ForEach-Object { "$($_.FromStream)" } | Sort-Object) | Should -Be @('Error', 'Information', 'Warning') -Because 'a non-terminating error from the organization read carries its message, which can name the tenant; the output stream stays, it is the connection state'
+        foreach ($redirection in $connectCalls[0].Redirections) { $redirection.Location.Extent.Text | Should -BeExactly '$null' }
+    }
+
+    It 'prints the time the submission and the reading took: a reading of about a second shows as at least one second' {
+        $global:LoaAuditProbeDrainSleepMs = 1200
+        $ran = Invoke-ProbeTool @{}
+        $line = @($ran.Streams | ForEach-Object { "$_" } | Where-Object { $_ -like 'Elapsed (submitting and reading): *' })
+        $line.Count | Should -Be 1
+        $found = [regex]::Match($line[0], '^Elapsed \(submitting and reading\): (\d+):(\d{2}):(\d{2})$')
+        $found.Success | Should -BeTrue -Because "the line reads: $($line[0])"
+        $seconds = 3600 * [int]$found.Groups[1].Value + 60 * [int]$found.Groups[2].Value + [int]$found.Groups[3].Value
+        $seconds | Should -BeGreaterOrEqual 1 -Because 'the drain took about 1.2 seconds, so the printed time comes from the timer and is not a fixed value'
+        $seconds | Should -BeLessThan 120 -Because 'and it is the time of the submission and the reading, not of something much longer'
+    }
+    It 'starts its timer after the preflight and before the submission, stops it after the drain, and hands the summary the timer''s own elapsed time' {
+        $boundary = {
+            param([string]$Name)
+            $found = @($script:probeAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.InvocationOperator -eq [System.Management.Automation.Language.TokenKind]::Ampersand -and $node.CommandElements[0].Extent.Text -eq $Name }, $true))
+            $found.Count | Should -Be 1 -Because "$Name is called once"
+            $found[0]
+        }
+        $preflight = & $boundary '$Preflight'; $submit = & $boundary '$Submit'; $drain = & $boundary '$Drain'
+        $member = {
+            param([string]$Name)
+            $found = @($script:probeAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and $node.Member.Extent.Text -eq $Name }, $true))
+            $found.Count | Should -Be 1 -Because "$Name is called once"
+            $found[0]
+        }
+        $start = & $member 'StartNew'; $stop = & $member 'Stop'
+        $start.Extent.StartOffset | Should -BeGreaterThan $preflight.Extent.EndOffset -Because 'the connection and the preflight are not part of the time the label says is counted'
+        $start.Extent.EndOffset | Should -BeLessThan $submit.Extent.StartOffset -Because 'the submission is'
+        $stop.Extent.StartOffset | Should -BeGreaterThan $drain.Extent.EndOffset -Because 'and so is the reading'
+        $summary = @($script:probeAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Get-AuditLogProbeSummary' }, $true))
+        $summary.Count | Should -Be 1
+        $elements = @($summary[0].CommandElements)
+        $index = -1
+        for ($i = 0; $i -lt $elements.Count; $i++) { if ($elements[$i] -is [System.Management.Automation.Language.CommandParameterAst] -and $elements[$i].ParameterName -eq 'Elapsed') { $index = $i } }
+        $index | Should -BeGreaterThan 0
+        $elements[$index + 1].Extent.Text | Should -BeExactly '$timer.Elapsed'
+    }
+
+    It 'ends the Graph and Exchange Online sessions last: after a run that finished and after a step that failed (<Name>)' -ForEach @(
+        @{ Name = 'finished'; Step = '' }, @{ Name = 'connect failed'; Step = 'connect' }, @{ Name = 'preflight failed'; Step = 'preflight' }, @{ Name = 'submit failed'; Step = 'submit' }, @{ Name = 'drain failed'; Step = 'drain' }
+    ) {
+        $global:LoaAuditProbeThrowAt = $Step
+        $ran = Invoke-ProbeTool @{}
+        $names = @($global:LoaAuditProbeCalls | ForEach-Object { $_[0] })
+        @($names | Where-Object { $_ -eq 'disconnect' }).Count | Should -Be 1 -Because 'the sessions are ended once, whatever happened'
+        $names[-1] | Should -Be 'disconnect' -Because 'after every step that ran'
+        if ($Step -eq '') { $ran.ExitCode | Should -BeNullOrEmpty } else { $ran.ExitCode | Should -Be 1 }
+    }
+    It 'lets nothing the disconnect step writes reach the console: not its output, its host text, its warnings, its errors or its verbose lines' {
+        $global:LoaAuditProbeChattyDisconnect = $true
+        $ran = Invoke-ProbeTool @{}
+        $global:LoaAuditProbeDisconnectWrote | Should -BeTrue -Because 'non-vacuity: the double wrote to every stream'
+        foreach ($record in $ran.Streams) { $record | Should -BeOfType ([System.Management.Automation.InformationRecord]) -Because 'no pipeline object, warning, error or verbose record' }
+        $ran.Text | Should -Not -Match 'ZZ|ended context|Disconnected'
+        $ran.Text | Should -Match 'End of the audit log probe summary'
+    }
+    It 'ignores a disconnect that throws: the exit code stays the run''s own and its message is never printed (<Name>)' -ForEach @(
+        @{ Name = 'a run that finished'; Step = ''; Exit = $null }, @{ Name = 'a run whose connect step failed'; Step = 'connect'; Exit = 1 }
+    ) {
+        $global:LoaAuditProbeDisconnectThrows = $true
+        $global:LoaAuditProbeThrowAt = $Step
+        $ran = Invoke-ProbeTool @{}
+        if ($null -eq $Exit) { $ran.ExitCode | Should -BeNullOrEmpty } else { $ran.ExitCode | Should -Be $Exit }
+        $ran.Text | Should -Not -Match 'ZZ|leak|disconnect failure'
+        if ($Step -eq '') { $ran.Text | Should -Match 'End of the audit log probe summary' } else { $ran.Text | Should -Match "Audit log probe stopped at the $Step step" }
+        $ran.Text | Should -Not -Match 'stopped at the disconnect'
+        @($global:LoaAuditProbeCalls | ForEach-Object { $_[0] })[-1] | Should -Be 'disconnect'
+    }
+    It 'calls the disconnect boundary from a finally block, with every stream discarded' {
+        $calls = @($script:probeAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.InvocationOperator -eq [System.Management.Automation.Language.TokenKind]::Ampersand -and $node.CommandElements[0].Extent.Text -eq '$Disconnect' }, $true))
+        $calls.Count | Should -Be 1
+        @($calls[0].Redirections | ForEach-Object { "$($_.FromStream)" }) | Should -Be @('All')
+        $tries = @($script:probeAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.TryStatementAst] }, $true))
+        $inFinally = @($tries | Where-Object { $null -ne $_.Finally -and $_.Finally.Extent.StartOffset -le $calls[0].Extent.StartOffset -and $_.Finally.Extent.EndOffset -ge $calls[0].Extent.EndOffset })
+        $inFinally.Count | Should -Be 1 -Because 'a call at the end of the try block would be skipped by the first step that throws'
+        $guard = @($tries | Where-Object { $_.Body.Extent.StartOffset -le $calls[0].Extent.StartOffset -and $_.Body.Extent.EndOffset -ge $calls[0].Extent.EndOffset -and $_.CatchClauses.Count -gt 0 })
+        $guard.Count | Should -BeGreaterThan 0 -Because 'a disconnect that throws is caught where it is called'
+        foreach ($clause in $guard[0].CatchClauses) { $clause.Body.Statements.Count | Should -BeGreaterThan 0 -Because 'the catch block is not empty' }
+    }
+    It 'the default disconnect ends both sessions with every stream of both calls discarded, and skips a session whose command does not exist' {
+        $parameter = @($script:probeAst.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'Disconnect' })[0]
+        $default = $parameter.DefaultValue.ScriptBlock.GetScriptBlock()
+        $global:LoaDisconnectStubCalls = [System.Collections.Generic.List[string]]::new()
+        try {
+            # Stand-ins for the two cmdlets, in the global scope so that the default finds them; each writes something to every stream.
+            function global:Disconnect-MgGraph { [CmdletBinding()] param() $global:LoaDisconnectStubCalls.Add('graph'); 'ended context for tenant-ZZ'; Write-Host 'ZZ host'; Write-Warning 'ZZ warning'; Write-Error 'ZZ error' -ErrorAction Continue }
+            function global:Disconnect-ExchangeOnline { [CmdletBinding(SupportsShouldProcess)] param() $global:LoaDisconnectStubCalls.Add('exchange confirm=' + $ConfirmPreference); 'ZZ session'; Write-Host 'ZZ host'; Write-Warning 'ZZ warning' }
+            $leaked = @(& $default *>&1)
+            $leaked.Count | Should -Be 0 -Because 'nothing the two calls write reaches the pipeline or a stream'
+            @($global:LoaDisconnectStubCalls) | Should -Be @('graph', 'exchange confirm=None') -Because 'both sessions are ended, the Exchange one without a confirmation prompt'
+            # The same body with the two names changed to commands that do not exist: a bare call would throw CommandNotFound before -ErrorAction applies.
+            $text = $default.ToString().Replace('Disconnect-MgGraph', 'Disconnect-NoSuchGraphCommandZZ').Replace('Disconnect-ExchangeOnline', 'Disconnect-NoSuchExchangeCommandZZ')
+            $text | Should -Not -BeExactly $default.ToString() -Because 'non-vacuity: the names were replaced'
+            $absent = [scriptblock]::Create($text)
+            { & $absent } | Should -Not -Throw -Because 'each session is looked up first and skipped when its command does not exist'
+            @(& $absent *>&1).Count | Should -Be 0
+        }
+        finally { Remove-Item Function:\Disconnect-MgGraph, Function:\Disconnect-ExchangeOnline -ErrorAction SilentlyContinue }
+    }
+
+    It 'stops at the <Step> step with one fixed line that names the step and the exception type and nothing of its message, and exits with 1' -ForEach @(
+        @{ Step = 'connect'; After = @() }, @{ Step = 'preflight'; After = @('connect') }, @{ Step = 'submit'; After = @('connect', 'preflight') }, @{ Step = 'drain'; After = @('connect', 'preflight', 'submit') }
+    ) {
+        $global:LoaAuditProbeThrowAt = $Step
+        $ran = Invoke-ProbeTool @{}
+        $ran.ExitCode | Should -Be 1
+        $ran.Text | Should -Not -Match 'ZZ|leak|tenant' -Because 'the exception message carries the canaries and is never printed'
+        $ran.Text | Should -Match ("Audit log probe stopped at the $Step step \(RuntimeException\)\. Nothing more was run\.")
+        $ran.Text | Should -Match 'The error message is not printed, because a message can name the environment or a person'
+        @($global:LoaAuditProbeCalls | ForEach-Object { $_[0] }) | Should -Be @($After + $Step + 'disconnect') -Because 'no step after the failed one runs, and the sessions are ended last, whatever failed'
+        $ran.Text | Should -Not -Match 'Audit log probe summary' -Because 'no summary is printed for a run that did not finish'
+    }
+
+    It 'prints nothing of a record beyond its operation and host, and nothing at all of a user, tenant or search: no canary survives a full run' {
+        $global:LoaAuditProbeChatty = $true
+        $global:LoaAuditProbeResult.AuditLogProfile = @{ 'leak-ZZ@x' = @{ CopilotInteractions = 1; CopilotHosts = 'ZZ 1' }; 'tenant-ZZ' = @{} }
+        foreach ($slice in $global:LoaAuditProbeHandle.Slices) { $slice.QueryId = 'query-ZZ-1' }
+        $ran = Invoke-ProbeTool @{}
+        $ran.Text | Should -Not -Match 'ZZ'
+        $ran.Text | Should -Match "(?m)^copilot operation 'CopilotInteraction': 1 record\(s\)" -Because 'non-vacuity: the operation LINE is printed (the fixed metadata line holds the word too)'
     }
 }
 

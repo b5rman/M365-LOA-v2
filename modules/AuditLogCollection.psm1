@@ -47,6 +47,9 @@
 # pages held but never counts as read: positives survive a partial drain, and a zero is only ever read from a family whose slices
 # were all read to their ends.
 #
+# Get-AuditLogProbeSummary turns a drained run (the handle, the result and the observations the drain's -Observe seam delivered) into the lines
+# tools/Invoke-AuditLogProbe.ps1 prints on the first real run: counts, and Microsoft's own operation and AppHost labels, nothing else of a record.
+#
 # Refs (Microsoft Learn; the facts are section 2 of the design spec, read 2026-10-17; URLs confirmed 2026-10-18):
 #   Create auditLogQuery (body properties, recordTypeFilters, operationFilters)
 #     https://learn.microsoft.com/graph/api/security-auditcoreroot-post-auditlogqueries
@@ -2115,10 +2118,375 @@ function Complete-AuditLogQueries {
     return $result
 }
 
+# ---------------------------------------------------------------------------------------------------------------------
+# The first-run probe's summary: Get-AuditLogProbeSummary
+# ---------------------------------------------------------------------------------------------------------------------
+# tools/Invoke-AuditLogProbe.ps1 runs one small collection against a real tenant and prints this summary of what the drain found, after the
+# tool's own progress lines and the collector's own console lines (which carry counts only). The summary is built here, inside the module, so
+# that it can only hold what the module hands it: the handle, the drain's result and the observations the drain's -Observe seam delivered
+# (family, operation, AppHost, whether the record carries message metadata, the normalised identity family and where the identity was found).
+# The result's per-user profile, which is keyed by user principal name, is never looked at; no search id, date or time of the handle is read;
+# and the raw AppIdentity never reaches the observations in the first place. What is printed of a record is its operation and its AppHost,
+# which are Microsoft's own labels (a value that holds an '@', a '/' or a '\' is not one and is withheld), and counts.
+
+# The longest value (an operation, an AppHost, an identity family) printed before it is cut. Microsoft's labels are far shorter; the cut only
+# guards against a value that is something else.
+$script:AuditLogProbeMaxLabelLength = 64
+# What is printed for an operation or an AppHost that is empty or blank.
+$script:AuditLogProbeBlankLabel = '(blank)'
+# What is printed for an operation or an AppHost that is not a label: a value with an '@', a '/' or a '\' in it (a user name, a link, a path;
+# '://' holds a '/') can be something other than the name of a Microsoft service, and no Microsoft label has one.
+$script:AuditLogProbeNotALabel = '(not a label)'
+
+# One value of a record, or one warning line, as the probe prints it: cut down to printable ASCII (every other character, a line break
+# included, becomes '?', so a value can never start a line of its own) and, when MaxLength is above 3, cut to that length with a closing '...'.
+# Unless -Plain is given the value is a LABEL (an operation or an AppHost): it is put in single quotes, which make a trailing blank visible, and a
+# label that holds an '@', a '/' or a '\' is not printed at all but replaced by (not a label), judged on the whole value before any cut.
+# A blank value reads as (blank).
+function Format-AuditLogProbeText {
+    [OutputType([string])]
+    param([AllowNull()][AllowEmptyString()][string]$Text, [int]$MaxLength = 0, [switch]$Plain)
+
+    if ([string]::IsNullOrWhiteSpace($Text)) { return $script:AuditLogProbeBlankLabel }
+    if (-not $Plain -and $Text -match '[@/\\]') { return $script:AuditLogProbeNotALabel }
+    $clean = [regex]::Replace($Text, '[^\x20-\x7E]', '?')
+    if ($MaxLength -gt 3 -and $clean.Length -gt $MaxLength) { $clean = $clean.Substring(0, $MaxLength - 3) + '...' }
+    if ($Plain) { return $clean }
+    return "'" + $clean + "'"
+}
+
+# A whole number as text, or 'unknown' for anything the module would not have written there. The result is the module's own, so this is a guard
+# against a hand-built one and not a case the drain produces.
+function Format-AuditLogProbeNumber {
+    [OutputType([string])]
+    param($Value)
+
+    if ($Value -is [int] -or $Value -is [long]) { return ([long]$Value).ToString([System.Globalization.CultureInfo]::InvariantCulture) }
+    return 'unknown'
+}
+
+# A boolean as yes / no, or 'unknown' for anything else.
+function Format-AuditLogProbeFlag {
+    [OutputType([string])]
+    param($Value)
+
+    if ($Value -isnot [bool]) { return 'unknown' }
+    if ($Value) { return 'yes' }
+    return 'no'
+}
+
+# One member of a hashtable-like value, or $null when it is not a dictionary or has no such key.
+function Get-AuditLogProbeMember {
+    param($Source, [Parameter(Mandatory)][string]$Name)
+
+    if ($Source -isnot [System.Collections.IDictionary]) { return $null }
+    return $Source[$Name]
+}
+
+function Add-AuditLogProbeCount {
+    param(
+        [Parameter(Mandatory)][System.Collections.Generic.Dictionary[string, int]]$Table,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Key
+    )
+
+    $count = 0
+    [void]$Table.TryGetValue($Key, [ref]$count)
+    $Table[$Key] = $count + 1
+}
+
+# The keys of a tally, most frequent first and, among equal counts, in ordinal order, so the order never depends on the culture. One key per
+# output item.
+function Get-AuditLogProbeSortedKey {
+    [OutputType([string])]
+    param([Parameter(Mandatory)][System.Collections.Generic.Dictionary[string, int]]$Tally)
+
+    $keys = [string[]]@($Tally.Keys)
+    [Array]::Sort($keys, [StringComparer]::Ordinal)
+    $keys | Sort-Object -Property { $Tally[$_] } -Descending -Stable
+}
+
+# What the module does with an operation of a family, in words: the probe's first answer to "are the operation strings the tables expect the
+# strings Graph returns?". An operation the module's tables do not know is called unclassified.
+function Get-AuditLogProbeOperationNote {
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$Family, [AllowEmptyString()][string]$Operation)
+
+    switch ($Family) {
+        'powerapps' { if ($script:AuditLogLaunchOperationSet.Contains($Operation)) { return 'counted as a canvas-app launch' } }
+        'flow' { if ($script:AuditLogFlowAuthoringOperationSet.Contains($Operation)) { return 'counted as flow authoring' } }
+        'copilot' {
+            if ($Operation.StartsWith('Bot', [System.StringComparison]::OrdinalIgnoreCase)) { return 'counted as agent authoring' }
+            if ($Operation -ieq 'CopilotInteraction') { return 'an interaction, classified by its identity and then its host' }
+        }
+    }
+    return 'unclassified: not in the module''s operation tables'
+}
+
+# One copilot-family observation into the tallies that only that family has: the identity family, where the identity was found, the AppHost
+# per identity family and the message-metadata count per identity family.
+function Add-AuditLogProbeCopilotObservation {
+    param([Parameter(Mandatory)][hashtable]$Tally, [Parameter(Mandatory)][object[]]$Values)
+
+    $appHost = [string]$Values[2]
+    $hasMessages = ($Values[3] -is [bool]) -and $Values[3]
+    $identityFamily = [string]$Values[4]
+    $identitySource = [string]$Values[5]
+    Add-AuditLogProbeCount -Table $Tally.IdentityFamilies -Key $identityFamily
+    if ($identitySource.Length -gt 0) { Add-AuditLogProbeCount -Table $Tally.IdentitySources -Key $identitySource }
+    if (-not $Tally.HostsByIdentity.ContainsKey($identityFamily)) { $Tally.HostsByIdentity[$identityFamily] = [System.Collections.Generic.Dictionary[string, int]]::new([StringComparer]::Ordinal) }
+    Add-AuditLogProbeCount -Table $Tally.HostsByIdentity[$identityFamily] -Key $appHost
+    if (-not $Tally.MetadataByIdentity.ContainsKey($identityFamily)) { $Tally.MetadataByIdentity[$identityFamily] = @{ With = 0; Without = 0 } }
+    if ($hasMessages) { $Tally.MetadataByIdentity[$identityFamily].With++ } else { $Tally.MetadataByIdentity[$identityFamily].Without++ }
+    if ($hasMessages) { $Tally.MetadataWith++ } else { $Tally.MetadataWithout++ }
+    if (([string]$Values[1]) -ieq 'CopilotInteraction') {
+        $Tally.InteractionRecords++
+        if ($hasMessages) { $Tally.InteractionWithMetadata++ }
+    }
+}
+
+# The tallies of the observations, in one pass. An observation that is not six values of a known family is counted in Ignored and read no
+# further.
+function Get-AuditLogProbeTally {
+    [OutputType([hashtable])]
+    param([AllowNull()][System.Collections.IEnumerable]$Observations)
+
+    $tally = @{
+        Operations              = @{}
+        IdentityFamilies        = [System.Collections.Generic.Dictionary[string, int]]::new([StringComparer]::Ordinal)
+        IdentitySources         = [System.Collections.Generic.Dictionary[string, int]]::new([StringComparer]::Ordinal)
+        HostsByIdentity         = @{}
+        MetadataByIdentity      = @{}
+        MetadataWith            = 0
+        MetadataWithout         = 0
+        InteractionRecords      = 0
+        InteractionWithMetadata = 0
+        Ignored                 = 0
+    }
+    foreach ($family in @(Get-AuditLogFamilies)) { $tally.Operations[$family] = [System.Collections.Generic.Dictionary[string, int]]::new([StringComparer]::Ordinal) }
+    foreach ($observation in $Observations) {
+        $values = @($observation)
+        $family = ''
+        if ($values.Count -gt 0) { $family = ([string]$values[0]).ToLowerInvariant() }
+        if ($values.Count -ne 6 -or -not $script:AuditLogFamilyNames.Contains($family)) { $tally.Ignored++; continue }
+        Add-AuditLogProbeCount -Table $tally.Operations[$family] -Key ([string]$values[1])
+        if ($family -eq 'copilot') { Add-AuditLogProbeCopilotObservation -Tally $tally -Values $values }
+    }
+    return $tally
+}
+
+# How many of the handle's searches there are per status. 'submitted' is a search the service accepted (it answered with a search id),
+# 'pending' one that was never submitted, 'not-submitted' one whose submission failed. Family limits the count to one family; a slice of a family the
+# module does not know counts for none.
+function Get-AuditLogProbeSliceCount {
+    [OutputType([hashtable])]
+    param([Parameter(Mandatory)][hashtable]$Handle, [string]$Family = '')
+
+    $count = @{ Planned = 0; Accepted = 0; Pending = 0; NotSubmitted = 0 }
+    foreach ($slice in @($Handle['Slices'])) {
+        if ($slice -isnot [System.Collections.IDictionary]) { continue }
+        $sliceFamily = [string]$slice['Family']
+        if (-not $script:AuditLogFamilyNames.Contains($sliceFamily)) { continue }
+        if ($Family.Length -gt 0 -and $sliceFamily -ne $Family) { continue }
+        $count.Planned++
+        switch ([string]$slice['Status']) { 'submitted' { $count.Accepted++ } 'pending' { $count.Pending++ } 'not-submitted' { $count.NotSubmitted++ } }
+    }
+    return $count
+}
+
+# The "Submission" and "Searches" lines: what Start-AuditLogQueries and the drain did with the handle's searches.
+function Get-AuditLogProbeSubmissionLine {
+    [OutputType([string])]
+    param([Parameter(Mandatory)][hashtable]$Handle)
+
+    $submitted = Format-AuditLogProbeFlag -Value $Handle['Submitted']
+    $throttled = Format-AuditLogProbeFlag -Value $Handle['SubmitThrottled']
+    $reason = Format-AuditLogProbeText -Text ([string]$Handle['SkipReason']) -MaxLength $script:AuditLogProbeMaxLabelLength -Plain
+    if ($reason -eq $script:AuditLogProbeBlankLabel) { $reason = 'none' }
+    "Submission: submitted $submitted, throttled $throttled, skip reason $reason"
+    $count = Get-AuditLogProbeSliceCount -Handle $Handle
+    "Searches: $($count.Planned) planned, $($count.Accepted) accepted by the service, $($count.Pending) left pending, $($count.NotSubmitted) not submitted"
+}
+
+# The "Collection" line: what the whole drain made of it, from the result's own collection-level figures.
+function Get-AuditLogProbeCollectionLine {
+    [OutputType([string])]
+    param([Parameter(Mandatory)][hashtable]$Result)
+
+    $loaded = Format-AuditLogProbeFlag -Value $Result['AuditLogLoaded']
+    $complete = Format-AuditLogProbeFlag -Value $Result['AuditLogComplete']
+    $read = Format-AuditLogProbeNumber -Value $Result['AuditLogDaysRead']
+    $window = Format-AuditLogProbeNumber -Value $Result['AuditLogWindowDays']
+    $line = "Collection: loaded $loaded, complete $complete, $read of $window day(s) read"
+    $reason = [string]$Result['SkipReason']
+    if (-not [string]::IsNullOrWhiteSpace($reason)) { $line += ', result skip reason ' + (Format-AuditLogProbeText -Text $reason -MaxLength $script:AuditLogProbeMaxLabelLength -Plain) }
+    $line
+}
+
+# The run's warnings, verbatim, one per line (the module writes fixed texts only: a family name, a slice index, counts, an exception type name
+# and an HTTP status). Only the line-break and non-ASCII scrub of Format-AuditLogProbeText touches them.
+function Get-AuditLogProbeWarningLine {
+    [OutputType([string])]
+    param([AllowNull()][AllowEmptyCollection()][string[]]$Warnings)
+
+    $texts = @($Warnings | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($texts.Count -eq 0) { 'Warnings from the run: none'; return }
+    "Warnings from the run: $($texts.Count)"
+    foreach ($text in $texts) { '  ' + (Format-AuditLogProbeText -Text $text -Plain) }
+}
+
+# The three lines of one family from the handle and the result, and its operation lines from the observations.
+function Get-AuditLogProbeFamilyLine {
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$Family,
+        [Parameter(Mandatory)][hashtable]$Handle,
+        [Parameter(Mandatory)][hashtable]$Result,
+        [Parameter(Mandatory)][hashtable]$Tally
+    )
+
+    $count = Get-AuditLogProbeSliceCount -Handle $Handle -Family $Family
+    "$Family searches: $($count.Accepted) of $($count.Planned) accepted by the service, $($count.Pending) pending, $($count.NotSubmitted) not submitted"
+
+    $entry = Get-AuditLogProbeMember -Source (Get-AuditLogProbeMember -Source $Result -Name 'Families') -Name $Family
+    $drained = Format-AuditLogProbeNumber -Value (Get-AuditLogProbeMember -Source $entry -Name 'SlicesDrained')
+    $slices = Format-AuditLogProbeNumber -Value (Get-AuditLogProbeMember -Source $entry -Name 'SliceCount')
+    $days = Format-AuditLogProbeNumber -Value (Get-AuditLogProbeMember -Source $entry -Name 'DaysRead')
+    $loaded = Format-AuditLogProbeFlag -Value (Get-AuditLogProbeMember -Source $entry -Name 'Loaded')
+    $complete = Format-AuditLogProbeFlag -Value (Get-AuditLogProbeMember -Source $entry -Name 'Complete')
+    $observed = Format-AuditLogProbeFlag -Value (Get-AuditLogProbeMember -Source $entry -Name 'PipelineObserved')
+    "$Family slices: $drained of $slices read to the end, $days day(s) read; loaded $loaded, complete $complete, pipeline observed $observed"
+    $returned = Format-AuditLogProbeNumber -Value (Get-AuditLogProbeMember -Source $entry -Name 'ReturnedCount')
+    $counted = Format-AuditLogProbeNumber -Value (Get-AuditLogProbeMember -Source $entry -Name 'RecordCount')
+    "$Family records: $returned returned, $counted counted"
+
+    $operations = $Tally.Operations[$Family]
+    if ($Family -eq 'powerapps') {
+        $launches = 0
+        foreach ($operation in $operations.Keys) { if ($script:AuditLogLaunchOperationSet.Contains($operation)) { $launches += $operations[$operation] } }
+        "powerapps launch records returned (canvas-app launches): $launches"
+    }
+    if ($operations.Count -eq 0) { "$Family operations: none returned"; return }
+    foreach ($operation in @(Get-AuditLogProbeSortedKey -Tally $operations)) {
+        '{0} operation {1}: {2} record(s) ({3})' -f $Family, (Format-AuditLogProbeText -Text $operation -MaxLength $script:AuditLogProbeMaxLabelLength), $operations[$operation], (Get-AuditLogProbeOperationNote -Family $Family -Operation $operation)
+    }
+}
+
+# The copilot-only lines: the identity families, where the identity was found, the AppHost values per identity family against the fallback table,
+# and the message-metadata counts.
+function Get-AuditLogProbeCopilotLine {
+    [OutputType([string])]
+    param([Parameter(Mandatory)][hashtable]$Tally)
+
+    $identities = @(Get-AuditLogProbeSortedKey -Tally $Tally.IdentityFamilies)
+    if ($identities.Count -eq 0) { 'copilot identity families: none observed' }
+    foreach ($identity in $identities) {
+        'copilot identity family {0}: {1} record(s)' -f (Format-AuditLogProbeText -Text $identity -MaxLength $script:AuditLogProbeMaxLabelLength -Plain), $Tally.IdentityFamilies[$identity]
+    }
+    foreach ($source in @(Get-AuditLogProbeSortedKey -Tally $Tally.IdentitySources)) {
+        'copilot identity found in {0}: {1} record(s)' -f (Format-AuditLogProbeText -Text $source -MaxLength $script:AuditLogProbeMaxLabelLength -Plain), $Tally.IdentitySources[$source]
+    }
+    foreach ($identity in $identities) {
+        $hostTally = $Tally.HostsByIdentity[$identity]
+        foreach ($hostName in @(Get-AuditLogProbeSortedKey -Tally $hostTally)) {
+            $mark = 'outside the fallback table'
+            if ($script:AuditLogCopilotFallbackHostSet.Contains($hostName)) { $mark = 'in the fallback table' }
+            'copilot AppHost {0}, identity {1}: {2} record(s), {3}' -f (Format-AuditLogProbeText -Text $hostName -MaxLength $script:AuditLogProbeMaxLabelLength), (Format-AuditLogProbeText -Text $identity -MaxLength $script:AuditLogProbeMaxLabelLength -Plain), $hostTally[$hostName], $mark
+        }
+    }
+    "copilot records with message metadata: $($Tally.MetadataWith)"
+    "copilot records without message metadata: $($Tally.MetadataWithout)"
+    "copilot CopilotInteraction records with message metadata: $($Tally.InteractionWithMetadata) of $($Tally.InteractionRecords)"
+    foreach ($identity in $identities) {
+        $counts = $Tally.MetadataByIdentity[$identity]
+        'copilot message metadata, identity {0}: {1} with, {2} without' -f (Format-AuditLogProbeText -Text $identity -MaxLength $script:AuditLogProbeMaxLabelLength -Plain), $counts.With, $counts.Without
+    }
+}
+
+function Get-AuditLogProbeSummary {
+    <#
+    .SYNOPSIS
+        The summary lines tools/Invoke-AuditLogProbe.ps1 prints at the end of a probe run: counts, and Microsoft's own operation and AppHost labels, and nothing else of a record.
+    .DESCRIPTION
+        Built from the three things a drained run leaves (the handle Start-AuditLogQueries returned, the result Complete-AuditLogQueries
+        returned and the observations its -Observe seam delivered) plus the preflight's answer, the run's warnings and the elapsed time. Nothing else
+        enters the function, so nothing else can leave it. Returns one string per line; wrap the call in @() where an array is needed.
+
+        What it prints, in order:
+          - the ingestion state of the preflight (on, off or unread) and the submission (submitted, throttled, skip reason);
+          - the searches: how many were planned, accepted by the service (the handle's 'submitted'), left pending, not submitted;
+          - the collection: loaded, complete and the days read of the window;
+          - the run's warnings, verbatim, one per line (fixed texts only; a poll or page refused with 403 shows with its permission sentence);
+          - per family (powerapps, flow, copilot): its searches, its slices read to the end, days read, Loaded, Complete and PipelineObserved,
+            the records the service returned and the records counted, and the DISTINCT operation strings of the records returned, each with its
+            count and with what the module does with it ('counted as ...' or 'unclassified' when the module's tables do not know it); for
+            powerapps also the number of launch records returned;
+          - for the copilot family: the identity families seen (microsoftCopilot, studio, other, absent) with counts, where the identity was
+            found (auditData, eventData) with counts, the DISTINCT AppHost values per identity family with counts, each marked 'in the fallback
+            table' or 'outside the fallback table' (Get-AuditLogCopilotHosts; the mark is about the host alone, whether or not the record carries
+            an identity), and the records with and without message metadata (a message object with a boolean isPrompt): in all, among the
+            CopilotInteraction records and per identity family;
+          - a fixed note that the drain counts searches, slices and records and does not count pages (the result carries no page figure);
+          - the elapsed time.
+
+        What it never prints: the per-user profile or anything keyed by user principal name, a search id, a date or time (the handle's window
+        bounds and not-before time are never read), a URI, the tenant, a message, a file or app name, or the raw AppIdentity (it is not in the
+        observations). Operation and AppHost strings are Microsoft's own labels and are printed as they come, in single quotes, cut down to printable
+        ASCII and to 64 characters, so a value that is something else can neither start a line of its own nor run on. A value that holds an '@', a
+        '/' or a '\' (a user name, a link or a path; '://' holds a '/') is not a label: it is printed as (not a label) instead, one line for each
+        distinct value and counted like any other.
+
+        An observation that is not six values of a known family is not read and is counted in one line. A handle or result of the wrong shape
+        never throws: the figure it lacks reads 'unknown'.
+    .PARAMETER IngestionEnabled
+        The preflight's answer: $true (on), $false (off); anything else, $null included, reads as unread.
+    .PARAMETER Handle
+        What Start-AuditLogQueries returned, after the drain (the drain writes the status of the searches it submitted back into it).
+    .PARAMETER Result
+        What Complete-AuditLogQueries returned.
+    .PARAMETER Observations
+        The (family, operation, appHost, hasMessages, identityFamily, identitySource) tuples the drain's -Observe seam delivered, one per unique
+        record the service returned.
+    .PARAMETER Elapsed
+        The time the probe spent submitting and reading.
+    .PARAMETER Warnings
+        The run's SkippedWarnings lines.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][AllowNull()][AllowEmptyString()][object]$IngestionEnabled,
+        [Parameter(Mandatory)][hashtable]$Handle,
+        [Parameter(Mandatory)][hashtable]$Result,
+        [Parameter(Mandatory)][AllowEmptyCollection()][System.Collections.Generic.List[object]]$Observations,
+        [Parameter(Mandatory)][timespan]$Elapsed,
+        [AllowNull()][AllowEmptyCollection()][string[]]$Warnings = @()
+    )
+
+    $tally = Get-AuditLogProbeTally -Observations $Observations
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $lines.Add('Audit log probe summary')
+    $ingestion = 'unread (the preflight could not read it)'
+    if ($IngestionEnabled -is [bool]) { $ingestion = if ($IngestionEnabled) { 'on' } else { 'off' } }
+    $lines.Add("Unified audit log ingestion (preflight): $ingestion")
+    $lines.AddRange([string[]]@(Get-AuditLogProbeSubmissionLine -Handle $Handle))
+    $lines.AddRange([string[]]@(Get-AuditLogProbeCollectionLine -Result $Result))
+    $lines.AddRange([string[]]@(Get-AuditLogProbeWarningLine -Warnings $Warnings))
+    foreach ($family in @(Get-AuditLogFamilies)) {
+        $lines.AddRange([string[]]@(Get-AuditLogProbeFamilyLine -Family $family -Handle $Handle -Result $Result -Tally $tally))
+        if ($family -eq 'copilot') { $lines.AddRange([string[]]@(Get-AuditLogProbeCopilotLine -Tally $tally)) }
+    }
+    if ($tally.Ignored -gt 0) { $lines.Add("Observations ignored (not six values of a known family): $($tally.Ignored)") }
+    $lines.Add('Note: the drain counts searches, slices and records; it does not count pages.')
+    $seconds = [long][math]::Max(0, [math]::Floor($Elapsed.TotalSeconds))
+    $lines.Add(('Elapsed (submitting and reading): {0}:{1:00}:{2:00}' -f [long][math]::Floor($seconds / 3600), [long][math]::Floor(($seconds % 3600) / 60), ($seconds % 60)))
+    $lines.Add('End of the audit log probe summary')
+    return $lines.ToArray()
+}
+
 # The function list is positional on purpose. PSScriptAnalyzer 1.25.0 resolves a named Export-ModuleMember parameter with
 # CommandInfo.ResolveParameter from two rules that run in parallel, and one of them can then throw a NullReferenceException.
 # The positional form exports the same functions (Function is the first positional parameter) and the analyzer still reads the names.
 Export-ModuleMember Get-AuditLogWindow, Get-AuditLogSlices, Get-AuditLogQueryBody, Get-AuditLogFamilies,
     Get-AuditLogRecordClass, Test-AuditLogUserActor, New-AuditLogProfileStore, Add-AuditLogRecord, Complete-AuditLogProfile,
     Get-AuditLogCopilotHosts, Get-AuditLogLaunchOperations, Get-AuditLogFlowAuthoringOperations,
-    Start-AuditLogQueries, Complete-AuditLogQueries, Get-AuditLogDefaultResult
+    Start-AuditLogQueries, Complete-AuditLogQueries, Get-AuditLogDefaultResult, Get-AuditLogProbeSummary

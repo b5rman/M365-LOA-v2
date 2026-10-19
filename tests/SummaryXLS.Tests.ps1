@@ -1298,3 +1298,177 @@ Describe 'M365-SummaryXLS.ps1 -- one list of hidden columns also works in the mi
         $rows[0].'Display Name' | Should -Be 'Plain One'
     }
 }
+
+# A failed run leaves NO customer workbook under the finished name (audit-log collector PR 1, Task 10 review). The script used to copy the
+# source workbook straight to its finished name, M365_LicenseAssessment_<ts>.xlsx, and to edit that copy in three passes, so a pass that threw
+# left a half-finished workbook under the name a customer file carries: after Pass 3 failed the copy still held the thirteen audit-log columns,
+# and the warning did not say the file remained. The copy is now worked on under another name and takes the finished name only through the
+# rename that follows the last pass, so the finished name either does not exist or is a complete workbook.
+#
+# The failures are injected at the ImportExcel cmdlets the script itself calls (a mock in this scope is seen by the script, which runs in a
+# child scope; a call a cmdlet makes inside the ImportExcel module is not intercepted): the save that ends Pass 1 (the first
+# Close-ExcelPackage), the rebuild of a category tab in Pass 2 (Export-Excel), the save that ends Pass 3 (the second Close-ExcelPackage), the
+# rename itself (Move-Item) and the copy of the source workbook, cut short after it wrote part of the file (Copy-Item). Every mock records
+# the folder's file names at the moment it throws, so the test sees the run MID-WAY and not only after the cleanup.
+#
+# A mock that passes a call on must call the REAL cmdlet, and a module-qualified name in the mock body (ImportExcel\Close-ExcelPackage) does
+# not: on Pester 5.7.1 it resolves back to the mock, so ONE call ran the mock body three times and the throw meant for the second save fired
+# inside the first one (the Pass 3 case was Pass 1 again, and a copy that was renamed before Pass 3 went unnoticed). The real cmdlet is
+# therefore captured once, before the mock exists, and called through that object: & $sxState.RealClose @PesterBoundParameters.
+#
+# Each case also PROVES where it failed, so that none can fall back to an earlier pass and still pass: the line of the script that was running
+# when the error was thrown (the first frame of the error's script stack trace that belongs to the script) must be the call the case names,
+# and the progress lines the script had printed by then must be those of the passes before it and none of the passes after it. The CONTROL
+# below shows that a run without a failure prints every one of those lines, so a pattern that never matches cannot make a case vacuous.
+#
+# Mock state: a mock body runs while the script under test is on the call stack, so `$script:` in it means THAT script's scope and finds
+# nothing of this file's (measured on Pester 5.7.1, pwsh 7.6.4: "The variable '$script:...' cannot be retrieved because it has not been
+# set"). The state is one hashtable, `$sxState`, set in the It and read by the mock through the dynamic scope chain, which does work.
+Describe 'M365-SummaryXLS.ps1 -- a pass that fails leaves no customer workbook under the finished name' -Skip:(-not $script:hasImportExcel) {
+    BeforeAll {
+        # A source workbook with two of the audit-log columns (Power Apps Launches, Copilot Hosts) and the older Savings Breakdown column in it, and a stale Dormant tab so that Pass 2 rebuilds it.
+        function script:New-FailRunFixture {
+            param([string]$Folder)
+            New-Item -ItemType Directory -Path $Folder -Force | Out-Null
+            $source = Join-Path $Folder 'M365_LicenseOptimization_20990101_000000.xlsx'
+            @(
+                [PSCustomObject]@{
+                    'User Principal Name' = 'fail1@c.com'; 'Savings Breakdown' = 'DORMANT=104.40'; 'Display Name' = 'Dormant One'
+                    'Power Apps Launches' = 41; 'Assessment Category' = 'Dormant'; 'Copilot Hosts' = 'Teams 30'; 'All Tags' = 'DORMANT'
+                    'Assigned Licenses' = 'SPE_E3'; 'Annual License Cost (EUR)' = 200
+                }
+                [PSCustomObject]@{
+                    'User Principal Name' = 'fail2@c.com'; 'Savings Breakdown' = ''; 'Display Name' = 'Clean Two'
+                    'Power Apps Launches' = ''; 'Assessment Category' = 'No Findings'; 'Copilot Hosts' = ''; 'All Tags' = ''
+                    'Assigned Licenses' = 'SPE_E3'; 'Annual License Cost (EUR)' = 400
+                }
+            ) | Export-Excel -Path $source -WorksheetName 'User Report' -TableName 'UserReport' -TableStyle Medium6 -FreezeTopRow -AutoFilter
+            @(
+                [PSCustomObject]@{ 'User Principal Name' = 'stale1@c.com'; 'Power Apps Launches' = 1 }
+                [PSCustomObject]@{ 'User Principal Name' = 'stale2@c.com'; 'Power Apps Launches' = 1 }
+            ) | Export-Excel -Path $source -WorksheetName 'Dormant' -TableName 'Dormant' -TableStyle Medium6
+            return $source
+        }
+        # The file names in the folder right now, sorted, one per output item. Called by the injected mocks (a function of this file's scope).
+        function script:Get-FolderFileNames {
+            param([string]$Folder)
+            Get-ChildItem -LiteralPath $Folder -File | ForEach-Object { $_.Name } | Sort-Object
+        }
+        # The text of the line of the script under test that was running when an error was thrown: the first frame of the error's script stack
+        # trace that belongs to the script (the frames above it are the mock and Pester). '' when the trace holds no frame of the script.
+        function script:Get-ThrowSiteText {
+            param($ErrorRecord, [string]$ScriptPath)
+            $leaf = [regex]::Escape([System.IO.Path]::GetFileName($ScriptPath))
+            foreach ($frame in @("$($ErrorRecord.ScriptStackTrace)" -split '\r?\n')) {
+                $found = [regex]::Match($frame, $leaf + ': line (\d+)\s*$')
+                if ($found.Success) { return ((Get-Content -LiteralPath $ScriptPath)[[int]$found.Groups[1].Value - 1]).Trim() }
+            }
+            return ''
+        }
+        # Runs the script on a folder with every stream merged into one list, as it goes, so that what the script printed BEFORE an error is kept.
+        # Returns the error that ended the run ($null when none), the information lines and the warnings.
+        function script:Invoke-SummaryXlsScript {
+            param([string]$ScriptPath, [string]$Folder)
+            $out = [System.Collections.Generic.List[object]]::new()
+            $thrown = $null
+            try { & $ScriptPath -OutputFolder $Folder *>&1 | ForEach-Object { $out.Add($_) } }
+            catch { $thrown = $_ }
+            @{
+                Thrown   = $thrown
+                Progress = @($out | Where-Object { $_ -is [System.Management.Automation.InformationRecord] } | ForEach-Object { "$_" })
+                Warnings = @($out | Where-Object { $_ -is [System.Management.Automation.WarningRecord] } | ForEach-Object { "$($_.Message)" })
+            }
+        }
+        # The progress lines of the passes, by name. The CONTROL below proves that a run without a failure prints each of them.
+        $script:sxProgressPattern = @{
+            copy    = '^\[INFO\] Working copy: partial-M365_LicenseAssessment_'
+            rebuilt = 'rebuilt .* rows \(Export-Excel\)'
+            removed = 'removed \d+ column\(s\) the customer workbook does not show'
+            done    = '\[DONE\] Customer-facing XLSX created'
+        }
+    }
+
+    It 'leaves only the source workbook when <Pass> fails, fails where it says, never has the finished name while a pass is running, and says that no workbook was written' -ForEach @(
+        @{ Pass = 'Pass 1 (the save that ends it)'; Key = 'pass1'; Break = 'close'; On = 1
+            Site = '^Close-ExcelPackage \$pkg$'; Reached = @('copy'); NotReached = @('rebuilt', 'removed', 'done') }
+        @{ Pass = 'Pass 2 (a category-tab rebuild)'; Key = 'pass2'; Break = 'export'; On = 1
+            Site = 'Export-Excel -Path \$workXlsx -WorksheetName \$tabName'; Reached = @('copy'); NotReached = @('rebuilt', 'removed', 'done') }
+        @{ Pass = 'Pass 3 (the save that ends the hidden-column removal)'; Key = 'pass3'; Break = 'close'; On = 2
+            Site = '^Close-ExcelPackage \$hidePkg$'; Reached = @('copy', 'rebuilt', 'removed'); NotReached = @('done') }
+        @{ Pass = 'the rename that follows the last pass'; Key = 'rename'; Break = 'move'; On = 1
+            Site = '^Move-Item -LiteralPath \$workXlsx -Destination \$customerXlsx -Force$'; Reached = @('copy', 'rebuilt', 'removed'); NotReached = @('done') }
+        @{ Pass = 'the copy of the source workbook, cut short'; Key = 'copy'; Break = 'copy'; On = 1
+            Site = '^Copy-Item -Path \$sourceXlsx -Destination \$workXlsx -Force$'; Reached = @(); NotReached = @('copy', 'rebuilt', 'removed', 'done') }
+    ) {
+        $folder = Join-Path $TestDrive ('sxls-fail-' + $Key)
+        $source = New-FailRunFixture -Folder $folder
+        $sourceName = Split-Path -Leaf $source
+        $sourceHash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
+        # RealClose is the real cmdlet, captured BEFORE the mock exists (see the comment above the Describe).
+        $sxState = @{ Folder = $folder; Text = "injected failure in $Key"; On = $On; Calls = 0; Seen = $null; RealClose = (Get-Command -Name Close-ExcelPackage -Module ImportExcel) }
+        switch ($Break) {
+            'export' { Mock Export-Excel { $sxState.Seen = @(Get-FolderFileNames -Folder $sxState.Folder); throw $sxState.Text } }
+            'move' { Mock Move-Item { $sxState.Seen = @(Get-FolderFileNames -Folder $sxState.Folder); throw $sxState.Text } }
+            'copy' { Mock Copy-Item { [System.IO.File]::WriteAllBytes([string]$PesterBoundParameters.Destination, [byte[]]@(80, 75, 3, 4)); $sxState.Seen = @(Get-FolderFileNames -Folder $sxState.Folder); throw $sxState.Text } }
+            'close' {
+                Mock Close-ExcelPackage {
+                    $sxState.Calls++
+                    if ($sxState.Calls -eq $sxState.On) { $sxState.Seen = @(Get-FolderFileNames -Folder $sxState.Folder); throw $sxState.Text }
+                    & $sxState.RealClose @PesterBoundParameters
+                }
+            }
+        }
+
+        $ran = Invoke-SummaryXlsScript -ScriptPath $script:scriptPath -Folder $folder
+        $thrown = $ran.Thrown
+
+        $thrown | Should -Not -BeNullOrEmpty -Because 'the failure still reaches the orchestrator, whose own catch logs it'
+        "$($thrown.Exception.Message)" | Should -BeLike "*$($sxState.Text)*"
+        $sxState.Seen | Should -Not -BeNullOrEmpty -Because 'the injected failure ran, so the pass was reached'
+        if ($Break -eq 'close') { $sxState.Calls | Should -Be $On -Because 'the throw fired on the save this case names and not on an earlier one' }
+        (Get-ThrowSiteText -ErrorRecord $thrown -ScriptPath $script:scriptPath) | Should -Match $Site -Because 'the failure was thrown at the call this case names'
+        foreach ($name in $Reached) { @($ran.Progress | Where-Object { $_ -match $script:sxProgressPattern[$name] }).Count | Should -BeGreaterThan 0 -Because "the script had printed its '$name' line when the failure fired" }
+        foreach ($name in $NotReached) { @($ran.Progress | Where-Object { $_ -match $script:sxProgressPattern[$name] }).Count | Should -Be 0 -Because "the script had not printed its '$name' line when the failure fired" }
+        @($sxState.Seen | Where-Object { $_ -like 'M365_LicenseAssessment_*' }).Count | Should -Be 0 -Because 'the finished name does not exist while a pass is still running'
+        @($sxState.Seen | Where-Object { $_ -ne $sourceName }).Count | Should -Be 1 -Because 'the copy being edited sits under another name, so there is something to edit'
+        @(Get-FolderFileNames -Folder $folder) | Should -Be @($sourceName) -Because 'a failed run leaves no customer workbook and no working copy behind'
+        (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash | Should -Be $sourceHash -Because 'the source workbook is never touched'
+        @($ran.Warnings | Where-Object { $_ -like '*No customer workbook was written by this run*' }).Count | Should -Be 1 -Because 'the warning says that nothing was written'
+        @($ran.Warnings | Where-Object { $_ -like '*because a step of this post-processor failed*' }).Count | Should -Be 1 -Because 'the warning names a step, not only a pass: the copy and the rename can fail too'
+    }
+
+    It 'says so when the working copy cannot be removed, keeps the error that ended the run, and still leaves nothing under the finished name' {
+        $folder = Join-Path $TestDrive 'sxls-fail-locked'
+        $source = New-FailRunFixture -Folder $folder
+        $sourceName = Split-Path -Leaf $source
+        $sxState = @{ Text = 'injected failure in pass 2' }
+        Mock Export-Excel { throw $sxState.Text }
+        Mock Remove-Item { throw 'the file is locked' }
+        $ran = Invoke-SummaryXlsScript -ScriptPath $script:scriptPath -Folder $folder
+        "$($ran.Thrown.Exception.Message)" | Should -BeLike '*injected failure in pass 2*' -Because 'a failed clean-up must not replace the error that ended the run'
+        $names = @(Get-FolderFileNames -Folder $folder)
+        @($names | Where-Object { $_ -like 'M365_LicenseAssessment_*' }).Count | Should -Be 0 -Because 'whatever happens to the working copy, the finished name does not exist'
+        @($names | Where-Object { $_ -ne $sourceName }).Count | Should -Be 1 -Because 'the working copy that could not be removed is still there, under its own name'
+        @($ran.Warnings | Where-Object { $_ -like '*No customer workbook was written by this run*' }).Count | Should -Be 1
+        @($ran.Warnings | Where-Object { $_ -like '*could not be removed*' }).Count | Should -Be 1 -Because 'the leftover is named, so that it is deleted by hand'
+    }
+
+    It 'CONTROL: the same fixture without a failure ends with the finished workbook, complete, prints every progress line the cases above look for, and leaves nothing else beside the source' {
+        $folder = Join-Path $TestDrive 'sxls-fail-control'
+        $source = New-FailRunFixture -Folder $folder
+        $sourceName = Split-Path -Leaf $source
+        $ran = Invoke-SummaryXlsScript -ScriptPath $script:scriptPath -Folder $folder
+        $ran.Thrown | Should -BeNullOrEmpty
+        foreach ($name in 'copy', 'rebuilt', 'removed', 'done') { @($ran.Progress | Where-Object { $_ -match $script:sxProgressPattern[$name] }).Count | Should -BeGreaterThan 0 -Because "non-vacuity: a healthy run prints the '$name' line the cases above rely on" }
+        @($ran.Warnings | Where-Object { $_ -like '*No customer workbook*' }).Count | Should -Be 0 -Because 'a healthy run does not warn that nothing was written'
+        $names = @(Get-FolderFileNames -Folder $folder)
+        $finished = @($names | Where-Object { $_ -like 'M365_LicenseAssessment_*.xlsx' })
+        $finished.Count | Should -Be 1
+        $names.Count | Should -Be 2 -Because 'the source and the finished workbook, no working copy'
+        $names | Should -Contain $sourceName
+        $columns = @(Import-Excel -Path (Join-Path $folder $finished[0]) -WorksheetName 'User Report')[0].PSObject.Properties.Name
+        $columns | Should -Not -Contain 'Power Apps Launches' -Because 'non-vacuity: every pass ran to its end'
+        $columns | Should -Not -Contain 'Savings Breakdown'
+        $columns | Should -Contain 'Display Name'
+    }
+}

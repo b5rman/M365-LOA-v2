@@ -217,7 +217,7 @@ CLI override.
 | `-SkipArchiveSize` | Off | Skip the bounded Exchange Online archive-size collection stage. Existing or unknown archives remain blank and marked unmeasured; independently proven absence remains unmarked |
 | `-MaxArchiveMailboxes` | 2000 | Positive cap on the number of archive mailboxes selected for measurement. If the selected population exceeds the cap, the whole archive-size stage is skipped before mailbox statistics calls |
 | `-SkipAuditLog` | Off | Skip the Purview audit log collection (Power Apps, Power Automate and Copilot activity, read through Graph audit search). With the switch no audit search is submitted and the audit-log CSV columns stay blank (unread) |
-| `-AuditLogWaitMinutes` | 15 | Minutes the run may spend reading the submitted audit log searches back once the sign-in log stage has finished (1-180). What was read is kept; a week that was not read is reported as unread, never as zero |
+| `-AuditLogWaitMinutes` | 15 | Minutes the run may spend reading the submitted audit log searches back once the sign-in log stage has finished (1-180). What was read is kept; what was not read stays unread (a blank cell), never zero, and a warning names each area that was not read completely |
 | `-AuditLogMaxInFlight` | 40 | Most audit log searches submitted at once (1-50). Microsoft's baseline is at least 50 queued or running searches per tenant, shared with other applications, and the default stays below it |
 | `-PowerPlatformAuditCoverageConfirmed` | Off | The operator's statement that the customer confirmed that every relevant production environment logs to Purview for the audit window; obtain that confirmation from the customer before passing the switch. The run writes the statement to its log. It is necessary, not sufficient, for an absence of activity to be read as a measured zero: audit ingestion confirmed on, a complete read and an observed pipeline are needed too. Without it only observed activity is reported |
 | `-SkipCompliance` | Value of `-SkipEXO` | Skip Security & Compliance posture collection (DLP, sensitivity labels, retention) |
@@ -230,7 +230,7 @@ CLI override.
 Two notes on the audit log switches:
 
 - Each run submits one audit search per week of the window for each of the three areas (Power Apps, Power Automate, Copilot): 39 searches for D90, 78 for D180, against the tenant's daily allocation of at least 200 searches in a rolling 24 hours, which every other audit search in the tenant shares. A run that reaches it reads the weeks it could not search as unread, never as zero.
-- Do not pass `-PowerPlatformAuditCoverageConfirmed` on a tenant before the probe (`tools/Invoke-AuditLogProbe.ps1`) has confirmed the operation names there, because the switch is what lets an absence count as a measured zero.
+- Do not pass `-PowerPlatformAuditCoverageConfirmed` on a tenant before the probe (`tools/Invoke-AuditLogProbe.ps1`) has confirmed the operation names there. Without the switch no absence can count as a measured zero; with it an absence can (the switch is necessary, not sufficient), and an operation name that is wrong would then show as a measured zero.
 
 ## Output Files
 
@@ -449,6 +449,7 @@ tools/
   LoaSuite.psm1, LoaSuite.Worker.ps1     # Its planning and judging logic, and the per-shard worker
   LoaSuite.Timings.psd1                  # Per-file seconds the shards are balanced on (refresh with -UpdateTimings)
   Get-CiChangeScope.ps1                  # CI: a Markdown-only push skips the tests after a passing run, on a base that gained no code
+  Invoke-AuditLogProbe.ps1               # First-run probe of the audit-log collector: one small collection against a tenant; prints counts and the operation and host labels Microsoft returns (exactly what: see the script's help)
 tests/                                   # Pester test suite
   js/                                    # Node test suite for the two docx generators, 184 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
