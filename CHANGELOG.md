@@ -21,7 +21,10 @@ Pester test count the change was gated on. The current release is summarised in
   setups re-run the setup script to grant it. Only counts, dates and host names are kept per user;
   file names, URLs, message content and raw audit records are not kept, logged or exported. Known
   limit: until a tenant's first live run confirms the operation names and the search-status
-  permission, do not pass -PowerPlatformAuditCoverageConfirmed there.
+  permission, do not pass -PowerPlatformAuditCoverageConfirmed there; that first run is
+  tools/Invoke-AuditLogProbe.ps1, which the tenant owner runs once. The probe prints counts and
+  Microsoft's own operation and host labels, and nothing that identifies the tenant or a person; it
+  does not change the tenant's report privacy setting.
 
 - **The Purview Suite FLW is Microsoft 365 F5 Compliance under a new name, so the audit now counts
   it as carrying Exchange Online Archiving and withdraws its unsupported EUR 6.00 price.** Before,
