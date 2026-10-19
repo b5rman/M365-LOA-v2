@@ -8,6 +8,21 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
+- **The audit reads Power Apps, Power Automate and Copilot activity per user from the Microsoft
+  Purview audit log.** It writes thirteen new columns at the end of the user CSV: six Power Platform
+  columns, filled for every account, and seven Copilot columns, filled only for Microsoft 365
+  Copilot licence holders. No assessment, card or figure reads them yet; the customer workbook omits
+  them. A blank cell means not read; an observed count is always written. A 0 is a measured zero,
+  written only when audit ingestion is on, the area was read in full, the log was seen recording it,
+  and the operator passed -PowerPlatformAuditCoverageConfirmed, saying the customer confirmed every
+  relevant production environment logs to Purview for the audit window. A run that runs out of its
+  -AuditLogWaitMinutes (15 by default) keeps the newest weeks and reads the rest as not read, never
+  as zero. It needs one new read-only application permission, AuditLogsQuery.Read.All; existing
+  setups re-run the setup script to grant it. Only counts, dates and host names are kept per user;
+  file names, URLs, message content and raw audit records are not kept, logged or exported. Known
+  limit: until a tenant's first live run confirms the operation names and the search-status
+  permission, do not pass -PowerPlatformAuditCoverageConfirmed there.
+
 - **The Purview Suite FLW is Microsoft 365 F5 Compliance under a new name, so the audit now counts
   it as carrying Exchange Online Archiving and withdraws its unsupported EUR 6.00 price.** Before,
   the audit's catalogue treated the Purview Suite FLW as a separate product with no archive and a
