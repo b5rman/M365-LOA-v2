@@ -1633,16 +1633,24 @@ function Get-AuditLogWindowPhrase {
     .SYNOPSIS
         The words that say how much of the audit-log window a family read, for a card that quotes one of its figures.
     .DESCRIPTION
-        One helper, so the three forms cannot drift between the cards that use them (the Get-HumanPbiSignalPhrase idiom):
+        One helper, so the forms cannot drift between the cards that use them (the Get-HumanPbiSignalPhrase idiom):
           the family read the whole window     "in the last 90 days"
           it read less                         "in the 63 of the last 90 days the audit log covered"
+          it read exactly one day              "in the 1 day of the last 90 days the audit log covered"
+          it read no whole day, or the figure  "in the collected audit log window"
+            is not known
           -Partial (a positive kept from a read that was not complete; the caller decides)
                                                "observed in the collected portions of the last 90 days"
+          -Partial, and no whole day was read  "observed in the collected audit log window"
         W is the tenant's AuditLogWindowDays and D the family's DaysRead (days covered by its fully read searches only). A read at or
         above the window counts as the whole window. -Partial wins over a whole read, because it says the positive came from an
-        incomplete one. When the window, the family or (without -Partial) the days read are missing or unreadable, the phrase says "in the
-        collected audit log window" ("observed in ..." with -Partial) rather than inventing a day count -- Get-HumanPbiSignalPhrase's rule.
-        Day counts go through Get-LoaCountPhrase ("1 day", never "1 days"). Callers join the phrase to a sentence themselves.
+        incomplete one. A family whose DaysRead is 0 (or below) read no whole day, so there is no day count to quote and the phrase is
+        the generic one: "in the 0 of the last 90 days the audit log covered" would say the log covered nothing in the very sentence that
+        quotes a figure from it. When the window, the family or (without -Partial) the days read are missing or unreadable the phrase is
+        the generic one as well, "in the collected audit log window" ("observed in ..." with -Partial), rather than inventing a day count --
+        Get-HumanPbiSignalPhrase's rule. Day counts go through Get-LoaCountPhrase ("1 day", never "1 days"), and the one-day read says
+        "1 day of" where the others say "63 of", so that no branch reads "the 1 of the last 90 days". These phrases reach customer cards:
+        every branch is a true English clause. Callers join the phrase to a sentence themselves.
     .PARAMETER Family
         'powerapps', 'flow' or 'copilot'.
     .PARAMETER Tenant
@@ -1656,34 +1664,75 @@ function Get-AuditLogWindowPhrase {
     param([string]$Family, [AllowNull()] [hashtable]$Tenant, [switch]$Partial)
     $lead = 'in'
     if ($Partial) { $lead = 'observed in' }
+    $generic = "$lead the collected audit log window"
     $windowDays = ConvertTo-AuditLogInt -Value (Get-AuditLogDictionaryValue -Dictionary $Tenant -Key 'AuditLogWindowDays')
     $familyState = Get-AuditLogDictionaryValue -Dictionary (Get-AuditLogDictionaryValue -Dictionary $Tenant -Key 'AuditLogFamilies') -Key $Family
-    if ($null -eq $windowDays -or $windowDays -lt 1 -or $familyState -isnot [System.Collections.IDictionary]) { return "$lead the collected audit log window" }
+    if ($null -eq $windowDays -or $windowDays -lt 1 -or $familyState -isnot [System.Collections.IDictionary]) { return $generic }
+    $daysRead = ConvertTo-AuditLogInt -Value (Get-AuditLogDictionaryValue -Dictionary $familyState -Key 'DaysRead')
+    # No whole day was read: there is no day count to quote, whichever form was asked for.
+    if ($null -ne $daysRead -and $daysRead -lt 1) { return $generic }
     $windowText = Get-LoaCountPhrase -Count $windowDays -Singular 'day' -Plural 'days'
     if ($Partial) { return "observed in the collected portions of the last $windowText" }
-    $daysRead = ConvertTo-AuditLogInt -Value (Get-AuditLogDictionaryValue -Dictionary $familyState -Key 'DaysRead')
-    if ($null -eq $daysRead) { return 'in the collected audit log window' }
+    if ($null -eq $daysRead) { return $generic }
     if ($daysRead -ge $windowDays) { return "in the last $windowText" }
-    if ($daysRead -lt 0) { $daysRead = 0 }
+    if ($daysRead -eq 1) { return "in the 1 day of the last $windowText the audit log covered" }
     return "in the $daysRead of the last $windowText the audit log covered"
+}
+
+# The exclusions of scenario 100-CopilotAdoption's COPILOT residual (100-CopilotAdoption.ps1, $hasCopilotAny), in one place for Test-HoldsCopilotLicence:
+# the Copilot Studio and Security Copilot lists scenario 100 falls back to when the catalogue carries no such key, and the Dynamics-family Copilot add-on
+# it keeps scenario-local. Scenario 100 owns its own copy and is not edited by this change, so the two are compared off disk by tests/Helpers.Tests.ps1
+# ('keeps the residual's exclusions in lockstep with scenario 100').
+$script:CopilotHolderDefaults = @{
+    Studio   = [string[]]@('COPILOT_STUDIO', 'COPILOT_STUDIO_VIRAL')
+    Security = [string[]]@('MICROSOFT_SECURITY_COPILOT')
+    Sales    = [string[]]@('Microsoft_Copilot_for_Sales')
+}
+
+# One list of a catalogue as a case-insensitive set of clean part numbers (private; Test-HoldsCopilotLicence). A key the catalogue CARRIES is read as it is,
+# an empty or $null value included (scenario 100's rule is ContainsKey, not the value); a key it lacks gives the default. Entries are zero-width-stripped
+# and trimmed like every held part number, and the list may be an array, a list or a set. The set comes back inside a one-element array so that the
+# pipeline does not unroll it.
+function Get-CopilotCatalogueSet {
+    param($Catalogue, [string]$Key, [string[]]$Default)
+    $present = $false
+    if ($Catalogue.PSObject.Methods['ContainsKey']) { $present = $Catalogue.ContainsKey($Key) }
+    elseif ($Catalogue.PSObject.Methods['Contains']) { $present = $Catalogue.Contains($Key) }
+    $source = $Default
+    if ($present) { $source = $Catalogue[$Key] }
+    $set = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($item in @($source)) {
+        $cleanItem = ([string]$item -replace '[\u200B\uFEFF]', '').Trim()
+        if ($cleanItem.Length -gt 0) { [void]$set.Add($cleanItem) }
+    }
+    return , $set
 }
 
 function Test-HoldsCopilotLicence {
     <#
     .SYNOPSIS
-        Does this account hold a Microsoft 365 Copilot licence: any held part number on the Copilot productivity or Copilot Business list?
+        Does this account hold a Microsoft 365 Copilot licence, as scenario 100-CopilotAdoption counts one?
     .DESCRIPTION
         Copilot metrics are surfaced for licence holders only (design spec section 1), and the CSV blanks the Copilot columns of an account
-        for which this is false. It reads the two lists scenario 100-CopilotAdoption reads, SkuData.CopilotProductivitySkus and
-        SkuData.CopilotBusinessSkus (Initialize-SkuData's own canonical lists), and no other: Copilot Studio, Security Copilot, Copilot
-        for Sales and a Copilot-named part number that is on neither list are NOT Microsoft 365 Copilot licences here. Scenario 100's
-        extra "-match 'COPILOT'" residual for a spelling nobody has listed yet is deliberately not used: a spelling joins the answer by
-        joining the catalogue's list, in one place.
+        for which this is false. It answers as scenario 100 does (100-CopilotAdoption.ps1, $hasCopilotProd, $hasCopilotBusiness and
+        $hasCopilotAny), so the CSV and the scenario cannot disagree about who holds Copilot. A holder is an account with ANY held part number
+        that is
+          - on SkuData.CopilotProductivitySkus or SkuData.CopilotBusinessSkus (Initialize-SkuData's canonical lists), or
+          - the residual: matches 'COPILOT' (any case), is ASSESSABLE (Test-SkuIsAssessable: not a Dynamics 365 app licence and not a
+            tenant-level subscription, the class rule of 2026-10-12), and is none of: a Copilot Studio licence (SkuData.CopilotStudioSkus,
+            COPILOT_STUDIO and COPILOT_STUDIO_VIRAL when the catalogue has no such key), a Security Copilot licence (SkuData.CopilotSecuritySkus,
+            MICROSOFT_SECURITY_COPILOT when it has no such key) or Microsoft_Copilot_for_Sales.
+        So a spelling nobody has listed yet, such as Microsoft_365_Copilot_EDU, holds Copilot here exactly as it does in the scenario, and the
+        Studio, Security and Copilot for Sales licences alone do not. A list key the catalogue carries is read as it is, an empty or $null value
+        included, and only a key it lacks takes the default: that is scenario 100's ContainsKey rule, kept to the letter. Copilot for Sales is
+        scenario-local in 100 and local here; both exclusion sets are held in $script:CopilotHolderDefaults, which tests/Helpers.Tests.ps1
+        compares with scenario 100's own text.
 
-        A held part number is zero-width-stripped (U+200B, U+FEFF), trimmed and matched without case. A catalogue given with -SkuData
-        outranks the module-scope one (the one Initialize-SkuData loaded); with neither, or when the lists are missing, the answer is $false,
-        and so is an empty or $null list: every doubt reads "not a holder", the direction that surfaces nothing. The lists may be arrays,
-        lists or sets. The answer is always a real [bool].
+        A held part number is zero-width-stripped (U+200B, U+FEFF), trimmed and matched without case; scenario 100 compares the raw spelling, which
+        differs only for a zero-width character no Graph part number carries. A catalogue given with -SkuData outranks the module-scope one (the
+        one Initialize-SkuData loaded) and is the WHOLE truth: a list it lacks is empty or scenario 100's default, never the module-scope one.
+        With no catalogue at all, or an empty or $null list of held part numbers, the answer is $false: every doubt reads "not a holder", the
+        direction that surfaces nothing. The lists may be arrays, lists or sets. The answer is always a real [bool].
     .PARAMETER SkuList
         The account's held part numbers (ctx.SkuList).
     .PARAMETER SkuData
@@ -1698,24 +1747,47 @@ function Test-HoldsCopilotLicence {
     $catalogue = $SkuData
     if ($null -eq $catalogue) { $catalogue = Get-Variable -Name SkuData -Scope Script -ValueOnly -ErrorAction Ignore }
     if ($catalogue -isnot [System.Collections.IDictionary]) { return $false }
-    $copilotParts = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    foreach ($listName in 'CopilotProductivitySkus', 'CopilotBusinessSkus') {
-        foreach ($part in @(Get-AuditLogDictionaryValue -Dictionary $catalogue -Key $listName)) {
-            $cleanPart = ([string]$part -replace '[\u200B\uFEFF]', '').Trim()
-            if ($cleanPart.Length -gt 0) { [void]$copilotParts.Add($cleanPart) }
-        }
-    }
+    $listed = Get-CopilotCatalogueSet -Catalogue $catalogue -Key 'CopilotProductivitySkus' -Default @()
+    $listed.UnionWith((Get-CopilotCatalogueSet -Catalogue $catalogue -Key 'CopilotBusinessSkus' -Default @()))
+    # One pass over the held part numbers: a listed one answers at once; a COPILOT-named one waits for the exclusions, which are read only when there is one.
+    $named = [System.Collections.Generic.List[string]]::new()
     foreach ($held in @($SkuList)) {
         $cleanHeld = ([string]$held -replace '[\u200B\uFEFF]', '').Trim()
-        if ($cleanHeld.Length -gt 0 -and $copilotParts.Contains($cleanHeld)) { return $true }
+        if ($cleanHeld.Length -eq 0) { continue }
+        if ($listed.Contains($cleanHeld)) { return $true }
+        if ($cleanHeld -match 'COPILOT') { $named.Add($cleanHeld) }
+    }
+    if ($named.Count -eq 0) { return $false }
+    $excluded = Get-CopilotCatalogueSet -Catalogue $catalogue -Key 'CopilotStudioSkus' -Default $script:CopilotHolderDefaults.Studio
+    $excluded.UnionWith((Get-CopilotCatalogueSet -Catalogue $catalogue -Key 'CopilotSecuritySkus' -Default $script:CopilotHolderDefaults.Security))
+    $excluded.UnionWith($script:CopilotHolderDefaults.Sales)
+    foreach ($candidate in $named) {
+        if ($excluded.Contains($candidate)) { continue }
+        if (Test-SkuIsAssessable -Sku $candidate -SkuData $catalogue) { return $true }
     }
     return $false
 }
 
-# One metric's stamped value (private): a positive count is kept, always; anything else -- 0, blank, missing, unreadable -- is "no
-# observed activity", which is a measured 0 only where Test-AuditLogAbsenceMeasurable said so for the metric's family, else unread ('').
+# One count of a profile entry (private): @{ Number = the whole number, or $null; Unreadable = whether the entry HAS a value there that is no whole number }.
+# A count that is missing, $null or blank is "nothing recorded" (Number $null, not unreadable); a count that is there and cannot be read as a whole number
+# -- 'abc', 3.5, '1,234', a number beyond Int32, a boolean, a list, an object -- is UNREADABLE. A negative number is a number: it is returned as it is and,
+# like a zero, is read as "no observed activity" (the spec has no rule for it). The key is called Number and not Count because a hashtable has a Count of
+# its own, and a reader of $read.Count could not tell which one it got.
+function Read-AuditLogEntryCount {
+    param($Entry, [string]$Key)
+    $raw = Get-AuditLogDictionaryValue -Dictionary $Entry -Key $Key
+    $number = ConvertTo-AuditLogInt -Value $raw
+    $blank = ($null -eq $raw) -or ($raw -is [string] -and [string]::IsNullOrWhiteSpace($raw))
+    return @{ Number = $number; Unreadable = ($null -eq $number -and -not $blank) }
+}
+
+# One metric's stamped value (private): a positive count is kept, always. A count that is there but unreadable is unread (''), whatever the predicate says:
+# the entry holds something the stamping cannot read, which is not the fact "nothing was seen", and a measured 0 would assert that. Anything else -- 0,
+# blank, missing, negative -- is "no observed activity", which is a measured 0 only where Test-AuditLogAbsenceMeasurable said so for the metric's family,
+# else unread ('').
 function Get-AuditLogMetricValue {
-    param($Count, [bool]$AbsenceMeasurable)
+    param($Count, [bool]$AbsenceMeasurable, [bool]$Unreadable = $false)
+    if ($Unreadable) { return '' }
     if ($null -ne $Count -and $Count -gt 0) { return $Count }
     if ($AbsenceMeasurable) { return 0 }
     return ''
@@ -1727,21 +1799,22 @@ function Get-AuditLogPowerPlatformStamp {
     param($Entry, [hashtable]$Tenant)
     $appsMeasurable = Test-AuditLogAbsenceMeasurable -Family 'powerapps' -Tenant $Tenant
     $flowMeasurable = Test-AuditLogAbsenceMeasurable -Family 'flow' -Tenant $Tenant
-    $launches = ConvertTo-AuditLogInt -Value (Get-AuditLogDictionaryValue -Dictionary $Entry -Key 'AppLaunches')
-    $distinct = ConvertTo-AuditLogInt -Value (Get-AuditLogDictionaryValue -Dictionary $Entry -Key 'AppsDistinct')
-    $hasLaunches = ($null -ne $launches -and $launches -gt 0)
+    $launches = Read-AuditLogEntryCount -Entry $Entry -Key 'AppLaunches'
+    $distinct = Read-AuditLogEntryCount -Entry $Entry -Key 'AppsDistinct'
+    $flowEvents = Read-AuditLogEntryCount -Entry $Entry -Key 'FlowAuthoringEvents'
+    $hasLaunches = ($null -ne $launches.Number -and $launches.Number -gt 0)
     $lastLaunch = ''
     $distinctValue = ''
     if ($hasLaunches) {
         $lastLaunch = ConvertTo-AuditLogIsoDate -Value (Get-AuditLogDictionaryValue -Dictionary $Entry -Key 'AppLastLaunchUtc')
-        if ($null -ne $distinct -and $distinct -gt 0) { $distinctValue = $distinct }
+        if ($null -ne $distinct.Number -and $distinct.Number -gt 0) { $distinctValue = $distinct.Number }
     }
-    else { $distinctValue = Get-AuditLogMetricValue -Count $distinct -AbsenceMeasurable $appsMeasurable }
+    else { $distinctValue = Get-AuditLogMetricValue -Count $distinct.Number -AbsenceMeasurable $appsMeasurable -Unreadable $distinct.Unreadable }
     return @{
-        PpAppLaunches         = (Get-AuditLogMetricValue -Count $launches -AbsenceMeasurable $appsMeasurable)
+        PpAppLaunches         = (Get-AuditLogMetricValue -Count $launches.Number -AbsenceMeasurable $appsMeasurable -Unreadable $launches.Unreadable)
         PpAppsDistinct        = $distinctValue
         PpAppLastLaunchUtc    = $lastLaunch
-        PpFlowAuthoringEvents = (Get-AuditLogMetricValue -Count (ConvertTo-AuditLogInt -Value (Get-AuditLogDictionaryValue -Dictionary $Entry -Key 'FlowAuthoringEvents')) -AbsenceMeasurable $flowMeasurable)
+        PpFlowAuthoringEvents = (Get-AuditLogMetricValue -Count $flowEvents.Number -AbsenceMeasurable $flowMeasurable -Unreadable $flowEvents.Unreadable)
     }
 }
 
@@ -1775,21 +1848,21 @@ function Get-AuditLogCopilotStamp {
     }
     $stamp = @{}
     foreach ($property in $plainCounts.Keys) {
-        $observed = ConvertTo-AuditLogInt -Value (Get-AuditLogDictionaryValue -Dictionary $Entry -Key $plainCounts[$property])
-        $stamp[$property] = Get-AuditLogMetricValue -Count $observed -AbsenceMeasurable $measurable
+        $observed = Read-AuditLogEntryCount -Entry $Entry -Key $plainCounts[$property]
+        $stamp[$property] = Get-AuditLogMetricValue -Count $observed.Number -AbsenceMeasurable $measurable -Unreadable $observed.Unreadable
     }
     $stamp['CopilotPrompts'] = Get-AuditLogPromptValue -Entry $Entry -AbsenceMeasurable $measurable
-    $interactions = ConvertTo-AuditLogInt -Value (Get-AuditLogDictionaryValue -Dictionary $Entry -Key 'CopilotInteractions')
-    $daysActive = ConvertTo-AuditLogInt -Value (Get-AuditLogDictionaryValue -Dictionary $Entry -Key 'CopilotDaysActive')
+    $interactions = Read-AuditLogEntryCount -Entry $Entry -Key 'CopilotInteractions'
+    $daysActive = Read-AuditLogEntryCount -Entry $Entry -Key 'CopilotDaysActive'
     $stamp['CopilotLastInteractionUtc'] = ''
     $stamp['CopilotHosts'] = ''
-    if ($null -ne $interactions -and $interactions -gt 0) {
+    if ($null -ne $interactions.Number -and $interactions.Number -gt 0) {
         $stamp['CopilotLastInteractionUtc'] = ConvertTo-AuditLogIsoDate -Value (Get-AuditLogDictionaryValue -Dictionary $Entry -Key 'CopilotLastInteractionUtc')
         $stamp['CopilotHosts'] = ([string](Get-AuditLogDictionaryValue -Dictionary $Entry -Key 'CopilotHosts')).Trim()
         $stamp['CopilotDaysActive'] = ''
-        if ($null -ne $daysActive -and $daysActive -gt 0) { $stamp['CopilotDaysActive'] = $daysActive }
+        if ($null -ne $daysActive.Number -and $daysActive.Number -gt 0) { $stamp['CopilotDaysActive'] = $daysActive.Number }
     }
-    else { $stamp['CopilotDaysActive'] = Get-AuditLogMetricValue -Count $daysActive -AbsenceMeasurable $measurable }
+    else { $stamp['CopilotDaysActive'] = Get-AuditLogMetricValue -Count $daysActive.Number -AbsenceMeasurable $measurable -Unreadable $daysActive.Unreadable }
     return $stamp
 }
 
@@ -1809,15 +1882,21 @@ function Set-AuditLogContextFields {
           - an observed positive (an [int] above zero after a TryParse) is ALWAYS copied, for every account, whatever the Copilot licence,
             the coverage switch or how much of the window was read: it is a lower bound when the family is not Complete. The CSV applies
             the Copilot holder rule (Test-HoldsCopilotLicence), not this function;
-          - anything else the entry holds for the metric (0, blank, missing, negative, unreadable) is "no observed activity", which is a
-            measured 0 only when the family passes the predicate, and '' (unread) otherwise;
+          - a count the entry holds that is there but UNREADABLE ('abc', 3.5, '1,234', a number beyond Int32, a boolean, a list) is '' (unread),
+            whatever the predicate says: the entry says something is there that cannot be read, which is not the fact "nothing was seen", and
+            a measured 0 would assert that;
+          - anything else the entry holds for the metric (0, blank, missing, negative) is "no observed activity", which is a measured 0 only
+            when the family passes the predicate, and '' (unread) otherwise. A negative count has no rule in the spec and keeps this reading;
           - a date and the host list are copied only beside a positive count, dates re-read as UTC ISO text; a day count or a distinct-app
             count of 0 beside a positive base count is unread, not a zero;
           - CopilotPrompts: blank stays blank, a positive is kept, and a 0 is stamped only when the entry's CopilotPromptsVerified is a real
             $true (every interaction was identity-confirmed and carried message metadata) AND the copilot family passes the predicate.
         A collection that is not loaded (AuditLogLoaded is not a real $true: -SkipAuditLog, a failed or empty-and-unverified drain) stamps
-        nothing: every field keeps its '' default. The entry is found by the dictionary's own comparer, so a profile keyed
-        case-insensitively (Complete-AuditLogProfile's is) finds an account whose user principal name differs in case.
+        nothing: every field keeps its '' default. So does a collection whose AuditLogProfile is not a dictionary ($null, text, an array, an
+        object that is no table, or a tenant with no such key) beside AuditLogLoaded $true: a profile nobody can read is a collection nobody
+        can read, and taking it for "nobody did anything" would stamp a measured 0 on EVERY user of the tenant. An empty dictionary is a
+        profile (a quiet tenant). The entry is found by the dictionary's own comparer, so a profile keyed case-insensitively
+        (Complete-AuditLogProfile's is) finds an account whose user principal name differs in case.
     .PARAMETER Ctx
         The account's [UserContext].
     .PARAMETER Upn
@@ -1830,8 +1909,10 @@ function Set-AuditLogContextFields {
     if ($null -eq $Ctx -or $null -eq $Tenant) { return }
     $loaded = Get-AuditLogDictionaryValue -Dictionary $Tenant -Key 'AuditLogLoaded'
     if ($loaded -isnot [bool] -or -not $loaded) { return }
+    $auditProfile = Get-AuditLogDictionaryValue -Dictionary $Tenant -Key 'AuditLogProfile'
+    if ($auditProfile -isnot [System.Collections.IDictionary]) { return }
     $entry = $null
-    if (-not [string]::IsNullOrWhiteSpace($Upn)) { $entry = Get-AuditLogDictionaryValue -Dictionary (Get-AuditLogDictionaryValue -Dictionary $Tenant -Key 'AuditLogProfile') -Key $Upn }
+    if (-not [string]::IsNullOrWhiteSpace($Upn)) { $entry = Get-AuditLogDictionaryValue -Dictionary $auditProfile -Key $Upn }
     foreach ($stamp in @((Get-AuditLogPowerPlatformStamp -Entry $entry -Tenant $Tenant), (Get-AuditLogCopilotStamp -Entry $entry -Tenant $Tenant))) {
         foreach ($fieldName in $stamp.Keys) { $Ctx.$fieldName = $stamp[$fieldName] }
     }
@@ -4694,7 +4775,10 @@ function Get-AvailableDataTokens {
           the token yet; a scenario that does will declare it in DependsOn.
         Without -ReportLoadStatus (legacy callers/tests), falls back to the old
         rows-present heuristic on the lookups. A WARN is logged whenever a token
-        is withheld. Always returns a [string[]] array (never a scalar string) --
+        is withheld, with ONE exception: AuditLogData when -AuditLogLoaded is not
+        passed at all (the caller said nothing about the audit log, so nothing is
+        withheld on its behalf and nothing is logged). Always returns a [string[]]
+        array (never a scalar string) --
         ScenarioEngine iterates the tokens into a HashSet and a concatenated scalar
         would silently disable every ActivityData-gated scenario.
     #>

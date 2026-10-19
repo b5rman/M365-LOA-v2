@@ -3935,13 +3935,16 @@ Describe 'Set-AuditLogContextFields -- the per-metric stamping table' {
             if ($name -in $Zeros) { Assert-StampedZero $ctx.$name $name } else { Assert-StampedBlank $ctx.$name $name }
         }
     }
-    It 'reads a zero-valued, negative, empty, missing or unreadable count as no observed activity, and a numeric text as its number' -ForEach @(
+    It 'reads a zero-valued, negative, empty or missing count as no observed activity, and a numeric text as its number' -ForEach @(
+        # A negative count is no rule of the spec's (section 5 speaks of zero-valued, blank and missing fields): it keeps the reading it always had,
+        # the same as a zero. An UNREADABLE count is not in this table any more; the Its below it say what it is.
         @{ Raw = 0; Measurable = 'measurable'; Expect = 0 }, @{ Raw = 0; Measurable = 'partial'; Expect = '' }
         @{ Raw = -3; Measurable = 'measurable'; Expect = 0 }, @{ Raw = -3; Measurable = 'partial'; Expect = '' }
         @{ Raw = ''; Measurable = 'measurable'; Expect = 0 }, @{ Raw = ''; Measurable = 'partial'; Expect = '' }
+        @{ Raw = '   '; Measurable = 'measurable'; Expect = 0 }, @{ Raw = '   '; Measurable = 'partial'; Expect = '' }
         @{ Raw = $null; Measurable = 'measurable'; Expect = 0 }, @{ Raw = $null; Measurable = 'partial'; Expect = '' }
-        @{ Raw = 'abc'; Measurable = 'measurable'; Expect = 0 }, @{ Raw = 'abc'; Measurable = 'partial'; Expect = '' }
         @{ Raw = '7'; Measurable = 'measurable'; Expect = 7 }, @{ Raw = '7'; Measurable = 'partial'; Expect = 7 }
+        @{ Raw = ' 7 '; Measurable = 'measurable'; Expect = 7 }
     ) {
         $family = Get-FamilyState $Measurable
         $e = New-Entry; $e.AppLaunches = $Raw; $e.FlowAuthoringEvents = $Raw
@@ -3949,6 +3952,44 @@ Describe 'Set-AuditLogContextFields -- the per-metric stamping table' {
         if ($Expect -is [string]) { Assert-StampedBlank $ctx.PpAppLaunches 'PpAppLaunches'; Assert-StampedBlank $ctx.PpFlowAuthoringEvents 'PpFlowAuthoringEvents' }
         elseif ($Expect -eq 0) { Assert-StampedZero $ctx.PpAppLaunches 'PpAppLaunches'; Assert-StampedZero $ctx.PpFlowAuthoringEvents 'PpFlowAuthoringEvents' }
         else { $ctx.PpAppLaunches | Should -BeOfType ([int]); $ctx.PpAppLaunches | Should -Be $Expect; $ctx.PpFlowAuthoringEvents | Should -Be $Expect }
+    }
+    It 'reads a count that is there but unreadable as unread, never as a measured zero, even in a family whose absence IS measurable: <Name>' -ForEach @(
+        @{ Name = 'text'; Raw = 'abc' }
+        @{ Name = 'a fraction'; Raw = 3.5 }
+        @{ Name = 'a fraction as text'; Raw = '3.5' }
+        @{ Name = 'a number with a thousands separator'; Raw = '1,234' }
+        @{ Name = 'a number beyond Int32'; Raw = [long]3000000000 }
+        @{ Name = 'a number beyond Int32, as text'; Raw = '2147483648' }
+        @{ Name = 'the boolean true'; Raw = $true }
+        @{ Name = 'the boolean false'; Raw = $false }
+        @{ Name = 'a list'; Raw = @(1, 2) }
+        @{ Name = 'a table'; Raw = @{ Count = 1 } }
+        @{ Name = 'an object'; Raw = [pscustomobject]@{ Count = 1 } }
+    ) {
+        # Every count field of the entry holds the same unreadable value. The predicate says absence is measurable, and still none of them may become 0:
+        # the entry says something is there that the stamping cannot read, which is not the same fact as "nothing was seen".
+        $family = Get-FamilyState 'measurable'
+        $e = New-Entry
+        foreach ($key in 'AppLaunches', 'AppsDistinct', 'FlowAuthoringEvents', 'AgentInteractions', 'AgentAuthoringEvents', 'CopilotInteractions', 'CopilotDaysActive', 'CopilotGroundedInteractions', 'CopilotPluginsEnabled', 'CopilotOtherInteractions', 'CopilotPrompts') { $e[$key] = $Raw }
+        $e.CopilotPromptsVerified = $true
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant (New-StampTenant @{ 'u@x' = $e } @{ powerapps = $family; flow = $family; copilot = $family })
+        foreach ($fieldName in $script:auditFieldNames) { Assert-StampedBlank $ctx.$fieldName "$fieldName (every count unreadable)" }
+    }
+    It 'reads each metric on its own when a neighbour is unreadable: a zero beside it is still a measured zero, a positive beside it is still copied, and a partial family stays blank' {
+        $family = Get-FamilyState 'measurable'
+        $e = New-Entry; $e.AppLaunches = 'abc'; $e.AppsDistinct = 3; $e.FlowAuthoringEvents = 0; $e.CopilotInteractions = 2.5; $e.CopilotDaysActive = 4; $e.AgentInteractions = '1,000'
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant (New-StampTenant @{ 'u@x' = $e } @{ powerapps = $family; flow = $family; copilot = $family })
+        Assert-StampedBlank $ctx.PpAppLaunches 'PpAppLaunches (unreadable)'
+        $ctx.PpAppsDistinct | Should -BeOfType ([int]); $ctx.PpAppsDistinct | Should -Be 3 -Because 'a positive beside an unreadable launch count is still copied'
+        Assert-StampedZero $ctx.PpFlowAuthoringEvents 'PpFlowAuthoringEvents (a real zero in a measurable family)'
+        Assert-StampedBlank $ctx.CopilotInteractions 'CopilotInteractions (unreadable)'
+        $ctx.CopilotDaysActive | Should -BeOfType ([int]); $ctx.CopilotDaysActive | Should -Be 4 -Because 'a positive day count is a count, whatever the interaction count says'
+        Assert-StampedBlank $ctx.PpAgentInteractions 'PpAgentInteractions (unreadable)'
+        Assert-StampedZero $ctx.PpAgentAuthoringEvents 'PpAgentAuthoringEvents (a real zero beside unreadable neighbours)'
+        $partial = Get-FamilyState 'partial'
+        $ctx2 = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx2 -Upn 'u@x' -Tenant (New-StampTenant @{ 'u@x' = $e } @{ powerapps = $partial; flow = $partial; copilot = $partial })
+        Assert-StampedBlank $ctx2.PpAppLaunches 'PpAppLaunches (unreadable, partial)'; Assert-StampedBlank $ctx2.PpFlowAuthoringEvents 'PpFlowAuthoringEvents (zero, partial)'
+        $ctx2.PpAppsDistinct | Should -Be 3
     }
     It 'copies a date and the host list only beside a positive count, never beside a zero or an unread one' -ForEach @(@{ Measurable = 'measurable' }, @{ Measurable = 'partial' }) {
         $family = Get-FamilyState $Measurable
@@ -4067,13 +4108,47 @@ Describe 'Set-AuditLogContextFields -- the per-metric stamping table' {
                 (New-StampTenant @{ 'someone.else@x' = (New-FullEntry) } $families),
                 (New-StampTenant @{ 'u@x' = 'not an entry' } $families),
                 (New-StampTenant @{ 'u@x' = $null } $families),
-                (New-StampTenant $null $families),
-                (New-StampTenant 'not a profile' $families))) {
+                (New-StampTenant @{} $families))) {
             $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant $tenant
             Assert-StampedZero $ctx.PpAppLaunches 'PpAppLaunches'; Assert-StampedBlank $ctx.CopilotPrompts 'CopilotPrompts'
         }
         $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn '' -Tenant (New-StampTenant @{ '' = (New-FullEntry) } $families)
         Assert-StampedZero $ctx.PpAppLaunches 'PpAppLaunches for a blank UPN'
+    }
+    It 'reads a profile that is not a dictionary as a collection that is not loaded, every field blank, never a measured zero for every user: <Name>' -ForEach @(
+        @{ Name = 'null'; ProfileValue = $null }
+        @{ Name = 'text'; ProfileValue = 'not a profile' }
+        @{ Name = 'an array'; ProfileValue = @('u@x', 'v@x') }
+        @{ Name = 'an empty array'; ProfileValue = @() }
+        @{ Name = 'a PSCustomObject'; ProfileValue = [pscustomobject]@{ 'u@x' = @{ AppLaunches = 4 } } }
+        @{ Name = 'a number'; ProfileValue = 0 }
+        @{ Name = 'a boolean'; ProfileValue = $true }
+    ) {
+        # The collection says it is loaded and every family is measurable, so a profile the stamping cannot read would, if it were taken for "nobody did
+        # anything", stamp a measured 0 on every user of the tenant. A profile nobody can read is a collection nobody can read.
+        $family = New-Fam $true $true
+        $families = @{ powerapps = $family; flow = $family; copilot = $family }
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant (New-StampTenant $ProfileValue $families)
+        foreach ($fieldName in $script:auditFieldNames) { Assert-StampedBlank $ctx.$fieldName "$fieldName (profile is $Name)" }
+        # The control: a real, empty profile (a quiet tenant) beside the same families is the measured zero this must not be mistaken for.
+        $control = [UserContext]::new(); Set-AuditLogContextFields -Ctx $control -Upn 'u@x' -Tenant (New-StampTenant @{} $families)
+        Assert-StampedZero $control.PpAppLaunches 'PpAppLaunches (an empty dictionary is a quiet tenant)'
+    }
+    It 'reads a loaded collection whose tenant carries no profile key at all as not loaded: every field blank' {
+        $family = New-Fam $true $true
+        $tenant = New-StampTenant @{} @{ powerapps = $family; flow = $family; copilot = $family }
+        $tenant.Remove('AuditLogProfile')
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant $tenant
+        foreach ($fieldName in $script:auditFieldNames) { Assert-StampedBlank $ctx.$fieldName "$fieldName (no AuditLogProfile key)" }
+    }
+    It 'reads the profile as a dictionary of any kind: a hashtable, an ordered dictionary and a typed dictionary all stamp the measured zero of a quiet tenant' -ForEach @(
+        @{ Kind = 'a hashtable'; Make = { @{} } }
+        @{ Kind = 'an ordered dictionary'; Make = { [ordered]@{} } }
+        @{ Kind = 'a typed dictionary'; Make = { [System.Collections.Generic.Dictionary[string, hashtable]]::new([StringComparer]::OrdinalIgnoreCase) } }
+    ) {
+        $family = New-Fam $true $true
+        $ctx = [UserContext]::new(); Set-AuditLogContextFields -Ctx $ctx -Upn 'u@x' -Tenant (New-StampTenant (& $Make) @{ powerapps = $family; flow = $family; copilot = $family })
+        Assert-StampedZero $ctx.PpAppLaunches "PpAppLaunches ($Kind)"
     }
 }
 
@@ -4232,8 +4307,13 @@ Describe 'Set-AuditLogContextFields -- what it must not do' {
     It 'runs clean under Set-StrictMode -Version Latest, which turns a read of a missing key into an error' {
         $ctx = [UserContext]::new()
         $sparseCtx = [UserContext]::new()
-        $result = InModuleScope Helpers -Parameters @{ context = $ctx; sparseContext = $sparseCtx; tenant = (New-HygieneTenant); sparse = @{ AuditLogLoaded = $true } } {
-            param($context, $sparseContext, $tenant, $sparse)
+        $unreadableCtx = [UserContext]::new()
+        $badProfileCtx = [UserContext]::new()
+        $oneFamily = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90; RecordCount = 1 }
+        $unreadableTenant = @{ AuditLogLoaded = $true; AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $true; AuditLogWindowDays = 90; AuditLogProfile = @{ 'u@x' = @{ AppLaunches = 'abc'; CopilotInteractions = 3.5; CopilotPrompts = 'many' } }; AuditLogFamilies = @{ powerapps = $oneFamily; flow = $oneFamily; copilot = $oneFamily } }
+        $badProfileTenant = @{ AuditLogLoaded = $true; AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $true; AuditLogWindowDays = 90; AuditLogProfile = 'not a profile'; AuditLogFamilies = @{ powerapps = $oneFamily; flow = $oneFamily; copilot = $oneFamily } }
+        $result = InModuleScope Helpers -Parameters @{ context = $ctx; sparseContext = $sparseCtx; tenant = (New-HygieneTenant); sparse = @{ AuditLogLoaded = $true }; unreadableContext = $unreadableCtx; unreadable = $unreadableTenant; badProfileContext = $badProfileCtx; badProfile = $badProfileTenant } {
+            param($context, $sparseContext, $tenant, $sparse, $unreadableContext, $unreadable, $badProfileContext, $badProfile)
             # Before Initialize-SkuData has run the module-scope variable does not exist at all, and a bare read of it throws under strict
             # mode. Put the module back as it was afterwards.
             $hadCatalogue = [bool](Get-Variable -Name SkuData -Scope Script -ErrorAction Ignore)
@@ -4247,6 +4327,9 @@ Describe 'Set-AuditLogContextFields -- what it must not do' {
                 Get-AuditLogWindowPhrase -Family flow -Tenant $sparse
                 Test-HoldsCopilotLicence -SkuList @('Microsoft_365_Copilot') -SkuData @{}
                 Test-HoldsCopilotLicence -SkuList @('Microsoft_365_Copilot')
+                Test-HoldsCopilotLicence -SkuList @('SPE_E3') -SkuData @{}
+                Set-AuditLogContextFields -Ctx $unreadableContext -Upn 'u@x' -Tenant $unreadable
+                Set-AuditLogContextFields -Ctx $badProfileContext -Upn 'u@x' -Tenant $badProfile
             }
             finally {
                 Set-StrictMode -Off
@@ -4255,11 +4338,16 @@ Describe 'Set-AuditLogContextFields -- what it must not do' {
         }
         $ctx.PpAppLaunches | Should -Be 2 -Because 'the strict-mode call stamped'
         ([string]$sparseCtx.PpAppLaunches).Length | Should -Be 0 -Because 'a sparse tenant reads as unread'
-        @($result).Count | Should -Be 4
+        ([string]$unreadableCtx.PpAppLaunches).Length | Should -Be 0 -Because 'an unreadable count reads as unread under strict mode too'
+        ([string]$unreadableCtx.CopilotInteractions).Length | Should -Be 0
+        $unreadableCtx.PpFlowAuthoringEvents | Should -BeOfType ([int]); $unreadableCtx.PpFlowAuthoringEvents | Should -Be 0 -Because 'a missing count in a measurable family is still the measured zero'
+        ([string]$badProfileCtx.PpAppLaunches).Length | Should -Be 0 -Because 'a profile that is not a dictionary reads as not loaded under strict mode too'
+        @($result).Count | Should -Be 5
         $result[0] | Should -BeOfType ([bool]); $result[0] | Should -BeFalse
         $result[1] | Should -BeExactly 'in the collected audit log window'
-        $result[2] | Should -BeOfType ([bool]); $result[2] | Should -BeFalse
+        $result[2] | Should -BeOfType ([bool]); $result[2] | Should -BeTrue -Because 'a Copilot-named assessable part number is a holder by scenario 100''s residual, whatever the catalogue lists'
         $result[3] | Should -BeOfType ([bool]); $result[3] | Should -BeFalse -Because 'no catalogue given and none loaded: not a holder, and no error'
+        $result[4] | Should -BeOfType ([bool]); $result[4] | Should -BeFalse -Because 'SPE_E3 is no Copilot licence under any catalogue'
     }
     It 'is exported by Helpers together with the other three audit-log functions' {
         $exported = (Get-Module Helpers).ExportedFunctions.Keys

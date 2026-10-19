@@ -495,6 +495,318 @@ Describe 'Orchestrator wiring -- Power BI activity collection (Task 3)' {
     }
 }
 
+Describe 'Orchestrator wiring -- audit-log collection (PR 1)' {
+    # The audit-log lane (modules/AuditLogCollection.psm1): the orchestrator submits the Purview audit searches right after the connection,
+    # drains them after the sign-in stage, threads eight tenant keys and stamps the fourteen context fields once per user. Nothing reads the
+    # new fields yet, so these pins are what keeps the wiring honest until a consumer does. The first eight Its are the plan's; the rest pin
+    # what the plan's text implies (the order against the compliance stage, the crash-safe wrap, real booleans, the call signatures) and run
+    # the extracted blocks against stand-ins, because a source-shape pin alone passes on a block that does the wrong thing.
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force -DisableNameChecking
+        Import-Module "$PSScriptRoot\..\modules\ExoCollection.psm1" -Force -DisableNameChecking
+        Import-Module "$PSScriptRoot\..\modules\AuditLogCollection.psm1" -Force -DisableNameChecking
+    }
+
+    It 'Imports AuditLogCollection.psm1 with -DisableNameChecking' { $script:orchestratorSource | Should -Match 'Import-Module\s+"\$PSScriptRoot\\modules\\AuditLogCollection\.psm1"\s+-Force\s+-DisableNameChecking' }
+    It 'Declares the four audit-log parameters' {
+        $script:orchestratorSource | Should -Match '\[switch\]\$SkipAuditLog\s*,'
+        $script:orchestratorSource | Should -Match '\[ValidateRange\(1,\s*180\)\]\s*\[int\]\$AuditLogWaitMinutes\s*=\s*15'
+        $script:orchestratorSource | Should -Match '\[ValidateRange\(1,\s*50\)\]\s*\[int\]\$AuditLogMaxInFlight\s*=\s*40'
+        $script:orchestratorSource | Should -Match '\[switch\]\$PowerPlatformAuditCoverageConfirmed'
+    }
+    It 'Creates $SkippedWarnings before the preflight, then runs preflight and submit after Connect-LOA and before Get-GraphReports, guarded by -not $SkipAuditLog' {
+        $sw = $script:orchestratorSource.IndexOf('$SkippedWarnings = [System.Collections.Generic.List[string]]::new()'); $connect = $script:orchestratorSource.IndexOf('$ConnectionState = Connect-LOA'); $pre = $script:orchestratorSource.IndexOf('Get-UnifiedAuditLogIngestionState -ExoConnected'); $sub = $script:orchestratorSource.IndexOf('Start-AuditLogQueries -ReportPeriod'); $rep = $script:orchestratorSource.IndexOf('Get-GraphReports -ReportPeriod')
+        $connect | Should -BeLessThan $sw; $sw | Should -BeLessThan $pre; $pre | Should -BeLessThan $sub; $sub | Should -BeLessThan $rep
+        ([regex]::Matches($script:orchestratorSource, 'Start-AuditLogQueries\s+-ReportPeriod')).Count | Should -Be 1
+        $script:orchestratorSource | Should -Match '(?s)if\s*\(\s*-not\s+\$SkipAuditLog\s*\)\s*\{[^}]*Get-UnifiedAuditLogIngestionState\s+-ExoConnected[^}]*Start-AuditLogQueries\s+-ReportPeriod\s+\$ReportPeriod[^}]*-IngestionEnabled\s+\$AuditLogIngestion[^}]*-MaxInFlight\s+\$AuditLogMaxInFlight'
+    }
+    It 'Runs the drain after Get-SignInLogData, only when the handle was submitted' {
+        $signIn = $script:orchestratorSource.IndexOf('Get-SignInLogData -CandidateUpns'); $drain = $script:orchestratorSource.IndexOf('Complete-AuditLogQueries -Handle')
+        $signIn | Should -BeLessThan $drain
+        $script:orchestratorSource | Should -Match '(?s)if\s*\(\s*\$AuditLogHandle\.Submitted\s+-eq\s+\$true\s*\)\s*\{[^}]*Complete-AuditLogQueries\s+-Handle\s+\$AuditLogHandle\s+-WaitMinutes\s+\$AuditLogWaitMinutes'
+    }
+    It 'Seeds the default result from Get-AuditLogDefaultResult before either call' { $script:orchestratorSource.IndexOf('$AuditLogData = Get-AuditLogDefaultResult') | Should -BeLessThan $script:orchestratorSource.IndexOf('Start-AuditLogQueries -ReportPeriod') }
+    It 'Writes the coverage switch to the run log with the sentence it asserts' { $script:orchestratorSource | Should -Match 'PowerPlatformAuditCoverageConfirmed.*confirmed that every relevant production environment logs to Purview' }
+    It 'Passes -AuditLogLoaded into the token call and threads the eight tenant keys' {
+        $script:orchestratorSource | Should -Match 'Get-AvailableDataTokens\s+.*-AuditLogLoaded\s+\(\$AuditLogData\.AuditLogLoaded\s+-eq\s+\$true\)'
+        $tenantBlock = [regex]::Match($script:orchestratorSource, '(?ms)^\$TenantContext\s*=\s*@\{.*?^\}').Value
+        $tenantBlock | Should -Match 'AuditLogProfile\s*=\s*\$AuditLogData\.AuditLogProfile'
+        $tenantBlock | Should -Match 'AuditLogLoaded\s*=\s*\(\$AuditLogData\.AuditLogLoaded\s+-eq\s+\$true\)'
+        $tenantBlock | Should -Match 'AuditLogComplete\s*=\s*\(\$AuditLogData\.AuditLogComplete\s+-ne\s+\$false\)'
+        $tenantBlock | Should -Match 'AuditLogWindowDays\s*=\s*\[int\]\$AuditLogData\.AuditLogWindowDays'
+        $tenantBlock | Should -Match 'AuditLogDaysRead\s*=\s*\[int\]\$AuditLogData\.AuditLogDaysRead'
+        $tenantBlock | Should -Match 'AuditLogFamilies\s*=\s*\$AuditLogData\.Families'
+        $tenantBlock | Should -Match 'AuditLogIngestionEnabled\s*=\s*\$AuditLogIngestion'
+        $tenantBlock | Should -Match 'AuditLogCoverageConfirmed\s*=\s*\(\$PowerPlatformAuditCoverageConfirmed\.IsPresent\)'
+    }
+    It 'Stamps the audit-log fields once per user through Set-AuditLogContextFields' { ([regex]::Matches($script:orchestratorSource, 'Set-AuditLogContextFields\s+-Ctx\s+\$ctx\s+-Upn\s+\$upn\s+-Tenant\s+\$TenantContext')).Count | Should -Be 1 }
+
+    # ---- what the plan's text implies ------------------------------------------------------------------------------------------------
+    It 'Reads the ingestion state BEFORE the compliance stage can connect Security & Compliance PowerShell, whose copy of the cmdlet always reports it off' {
+        # Microsoft Learn (Get-AdminAuditLogConfig): in Security & Compliance PowerShell, UnifiedAuditLogIngestionEnabled is always False. The compliance stage
+        # (Get-CompliancePosture -> Connect-IPPSSession) runs in stage 3, so a preflight that moved after it would read EVERY tenant as switched off and
+        # stop the whole lane with 'auditing-off'. The plan's ordering pin (preflight < submit < reports) already implies this; this one names the reason.
+        $preflight = $script:orchestratorSource.IndexOf('Get-UnifiedAuditLogIngestionState -ExoConnected')
+        $compliance = $script:orchestratorSource.IndexOf('Get-CompliancePosture -ConnectionState')
+        $preflight | Should -BeGreaterThan -1 -Because 'non-vacuity: the preflight call must be found'
+        $compliance | Should -BeGreaterThan -1 -Because 'non-vacuity: the compliance stage call must be found'
+        $preflight | Should -BeLessThan $compliance -Because 'the Security & Compliance PowerShell copy of Get-AdminAuditLogConfig always reports ingestion off'
+    }
+    It 'Sits inside the Stage 3-6 crash-safe wrap, so an unexpected throw still gets the opt-in privacy restore' {
+        $connectIdx = $script:orchestratorSource.IndexOf('Write-Log "Connected to tenant:')
+        $wrapIdx = $script:orchestratorSource.IndexOf('try {', $connectIdx)
+        $stage6Idx = $script:orchestratorSource.IndexOf('# STAGE 6: POST-PROCESSORS')
+        $connectIdx | Should -BeGreaterThan -1; $wrapIdx | Should -BeGreaterThan $connectIdx; $stage6Idx | Should -BeGreaterThan $wrapIdx
+        foreach ($anchor in 'Get-UnifiedAuditLogIngestionState -ExoConnected', 'Start-AuditLogQueries -ReportPeriod', 'Complete-AuditLogQueries -Handle') {
+            $at = $script:orchestratorSource.IndexOf($anchor)
+            $at | Should -BeGreaterThan $wrapIdx -Because "$anchor must come after the wrap opens"
+            $at | Should -BeLessThan $stage6Idx -Because "$anchor must come before the wrap closes"
+        }
+    }
+    It 'Stamps the fields after the context is built and before the scenarios run, outside the two Power BI blocks other Describes extract' {
+        $loop = $script:orchestratorSource.IndexOf('foreach ($upn in $allUPNs)')
+        $build = $script:orchestratorSource.IndexOf('$ctx = Build-UserContext')
+        $stamp = $script:orchestratorSource.IndexOf('Set-AuditLogContextFields -Ctx $ctx')
+        $pbiActivity = $script:orchestratorSource.IndexOf('# -- Power BI activity evidence (pre-computed, Stage 3f-bis) --')
+        $scenarios = $script:orchestratorSource.IndexOf('$recommendations = Invoke-Scenarios')
+        $row = $script:orchestratorSource.IndexOf('$row = Build-UserRow')
+        $loop | Should -BeGreaterThan -1
+        $build | Should -BeGreaterThan $loop
+        $stamp | Should -BeGreaterThan $build -Because 'the context must exist before it is stamped'
+        $stamp | Should -BeLessThan $pbiActivity -Because 'the Power BI activity and entitlement blocks are extracted from their markers by other Describes, which run them without Helpers'
+        $scenarios | Should -BeGreaterThan $pbiActivity
+        $stamp | Should -BeLessThan $scenarios -Because 'the fields are stamped before the scenarios and the CSV row read the context'
+        $row | Should -BeGreaterThan $scenarios
+    }
+    It 'Declares the parameters with the types, defaults and ranges the module accepts' {
+        $parameters = @{}
+        foreach ($parameter in $script:orchestratorAst.ParamBlock.Parameters) { $parameters[$parameter.Name.VariablePath.UserPath] = $parameter }
+        foreach ($switchName in 'SkipAuditLog', 'PowerPlatformAuditCoverageConfirmed') {
+            $parameters[$switchName] | Should -Not -BeNullOrEmpty -Because "$switchName must be declared"
+            $parameters[$switchName].StaticType | Should -Be ([System.Management.Automation.SwitchParameter])
+        }
+        foreach ($case in @(@{ Name = 'AuditLogWaitMinutes'; Default = 15; Command = 'Complete-AuditLogQueries'; Parameter = 'WaitMinutes' }, @{ Name = 'AuditLogMaxInFlight'; Default = 40; Command = 'Start-AuditLogQueries'; Parameter = 'MaxInFlight' })) {
+            $declared = $parameters[$case.Name]
+            $declared | Should -Not -BeNullOrEmpty -Because "$($case.Name) must be declared"
+            $declared.StaticType | Should -Be ([int])
+            $declared.DefaultValue.SafeGetValue() | Should -Be $case.Default
+            $range = $declared.Attributes | Where-Object { $_.TypeName.FullName -eq 'ValidateRange' }
+            $range | Should -Not -BeNullOrEmpty
+            $moduleRange = (Get-Command $case.Command).Parameters[$case.Parameter].Attributes | Where-Object { $_ -is [System.Management.Automation.ValidateRangeAttribute] }
+            $moduleRange | Should -Not -BeNullOrEmpty -Because "the module validates $($case.Parameter)"
+            $range.PositionalArguments[0].SafeGetValue() | Should -Be $moduleRange.MinRange -Because 'the orchestrator must not accept a value the module would refuse'
+            $range.PositionalArguments[1].SafeGetValue() | Should -Be $moduleRange.MaxRange -Because 'the orchestrator must not accept a value the module would refuse'
+            (Get-Command $case.Command).Parameters[$case.Parameter].ParameterType | Should -Be ([int])
+        }
+    }
+    It 'Passes only parameters that exist on the real functions, and every mandatory one: the call sites cannot drift from the signatures' {
+        $names = 'Get-UnifiedAuditLogIngestionState', 'Start-AuditLogQueries', 'Complete-AuditLogQueries', 'Set-AuditLogContextFields', 'Get-AuditLogDefaultResult'
+        $calls = @($script:orchestratorAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -in @('Get-UnifiedAuditLogIngestionState', 'Start-AuditLogQueries', 'Complete-AuditLogQueries', 'Set-AuditLogContextFields', 'Get-AuditLogDefaultResult') }, $true))
+        @($calls | ForEach-Object { $_.GetCommandName() } | Sort-Object -Unique) | Should -Be @($names | Sort-Object) -Because 'every one of the five functions is called, so this guard reads all of them'
+        foreach ($call in $calls) {
+            $command = Get-Command $call.GetCommandName()
+            $passed = @($call.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] } | ForEach-Object { $_.ParameterName })
+            foreach ($name in $passed) { @($command.Parameters.Keys) | Should -Contain $name -Because "$($call.GetCommandName()) has no parameter -$name" }
+            foreach ($parameter in $command.Parameters.Values) {
+                $mandatory = @($parameter.Attributes | Where-Object { $_ -is [System.Management.Automation.ParameterAttribute] -and $_.Mandatory })
+                if ($mandatory.Count -gt 0) { $passed | Should -Contain $parameter.Name -Because "$($call.GetCommandName()) requires -$($parameter.Name)" }
+            }
+        }
+    }
+    It 'Hands the token call the audit-log flag as the drain left it: AuditLogData for a loaded collection, and the one WARN (not silence) for the default result' {
+        # The call is lifted out of the TenantContext literal and run against stand-ins for the variables it reads, so a call that stops passing the
+        # flag is caught by what it DOES: an omitted flag gives neither the token nor the WARN, which is how a run that lost its audit log would look.
+        $tenantBlock = [regex]::Match($script:orchestratorSource, '(?ms)^\$TenantContext\s*=\s*@\{.*?^\}').Value
+        $call = [regex]::Match($tenantBlock, '(?m)^\s*AvailableData\s*=\s*(Get-AvailableDataTokens\s.*?)\s*$').Groups[1].Value
+        $call | Should -Match '^Get-AvailableDataTokens ' -Because 'non-vacuity: the call must be found'
+        Mock Write-Log {} -ModuleName Helpers
+        $evaluate = {
+            param($CallText, $AuditLogData)
+            $Lookups = @{}
+            $SkuInventoryData = @{ SignInDataLoaded = $true }
+            $Reports = @{ ReportLoadStatus = @{ emailActivity = $true; teamsActivity = $true; oneDriveActivity = $true; sharePointActivity = $true; activations = $true; copilotUsage = $true; m365AppDetail = $true; emailAppUsage = $true; teamsDeviceUsage = $true } }
+            $PstnData = @{ PstnDataLoaded = $true }
+            $SignInLogData = @{ SignInLogLoaded = $true }
+            $PbiData = @{ PbiActivityLoaded = $true }
+            Invoke-Expression $CallText
+        }
+        $loaded = & $evaluate $call @{ AuditLogLoaded = $true }
+        @($loaded) | Should -Contain 'AuditLogData'
+        Should -Invoke Write-Log -ModuleName Helpers -Times 0 -Exactly -ParameterFilter { $Level -eq 'WARN' }
+        $unloaded = & $evaluate $call (Get-AuditLogDefaultResult)
+        @($unloaded) | Should -Not -Contain 'AuditLogData'
+        Should -Invoke Write-Log -ModuleName Helpers -Times 1 -Exactly -ParameterFilter { $Level -eq 'WARN' -and $Message -like '*AuditLogData withheld*' }
+    }
+    It 'Evaluates the eight tenant keys to the types the absence predicate demands: real booleans (the switch through IsPresent), integers, the preflight answer untouched' {
+        $tenantBlock = [regex]::Match($script:orchestratorSource, '(?ms)^\$TenantContext\s*=\s*@\{.*?^\}').Value
+        $tenantBlock | Should -Not -BeNullOrEmpty -Because 'the TenantContext hashtable must be findable, or this guard checks nothing'
+        $expressions = @{}
+        foreach ($key in 'AuditLogProfile', 'AuditLogLoaded', 'AuditLogComplete', 'AuditLogWindowDays', 'AuditLogDaysRead', 'AuditLogFamilies', 'AuditLogIngestionEnabled', 'AuditLogCoverageConfirmed') {
+            $found = [regex]::Match($tenantBlock, '(?m)^\s*' + $key + '\s*=\s*(\S.*?)\s*$')
+            $found.Success | Should -BeTrue -Because "$key must be a one-line entry of the TenantContext literal"
+            $expressions[$key] = $found.Groups[1].Value
+        }
+        $evaluate = {
+            param($Expressions, $AuditLogData, $AuditLogIngestion, [switch]$PowerPlatformAuditCoverageConfirmed)
+            $values = @{}
+            foreach ($expressionKey in $Expressions.Keys) { $values[$expressionKey] = Invoke-Expression $Expressions[$expressionKey] }
+            $values
+        }
+        $families = @{ flow = @{ Loaded = $true; Complete = $true; PipelineObserved = $true; DaysRead = 90 } }
+        $profileMap = @{ 'a@example.test' = @{ AppLaunches = 1 } }
+        $drained = @{ AuditLogLoaded = $true; AuditLogComplete = $false; AuditLogWindowDays = 90; AuditLogDaysRead = 63; AuditLogProfile = $profileMap; Families = $families }
+
+        $on = & $evaluate $expressions $drained $true -PowerPlatformAuditCoverageConfirmed
+        $on.AuditLogLoaded | Should -BeOfType ([bool]); $on.AuditLogLoaded | Should -BeTrue
+        $on.AuditLogComplete | Should -BeOfType ([bool]); $on.AuditLogComplete | Should -BeFalse
+        $on.AuditLogWindowDays | Should -BeOfType ([int]); $on.AuditLogWindowDays | Should -Be 90
+        $on.AuditLogDaysRead | Should -BeOfType ([int]); $on.AuditLogDaysRead | Should -Be 63
+        [object]::ReferenceEquals($on.AuditLogProfile, $profileMap) | Should -BeTrue -Because 'the profile is passed on, not copied or re-typed'
+        [object]::ReferenceEquals($on.AuditLogFamilies, $families) | Should -BeTrue -Because 'the per-family block is passed on from the result key Families'
+        $on.AuditLogIngestionEnabled | Should -BeOfType ([bool]); $on.AuditLogIngestionEnabled | Should -BeTrue
+        $on.AuditLogCoverageConfirmed | Should -BeOfType ([bool]) -Because 'a switch OBJECT is not a boolean: the predicate refuses it, which would silently disable every measured zero'
+        $on.AuditLogCoverageConfirmed | Should -BeTrue
+        # End to end: the values the orchestrator threads make the REAL absence predicate true when all four conditions hold.
+        Test-AuditLogAbsenceMeasurable -Family flow -Tenant $on | Should -BeTrue
+        # ... and each of the two operator-side inputs withdraws it on its own.
+        $withoutSwitch = & $evaluate $expressions $drained $true
+        $withoutSwitch.AuditLogCoverageConfirmed | Should -BeOfType ([bool]); $withoutSwitch.AuditLogCoverageConfirmed | Should -BeFalse
+        Test-AuditLogAbsenceMeasurable -Family flow -Tenant $withoutSwitch | Should -BeFalse
+        $unreadPreflight = & $evaluate $expressions $drained $null -PowerPlatformAuditCoverageConfirmed
+        ($null -eq $unreadPreflight.AuditLogIngestionEnabled) | Should -BeTrue -Because 'an unread preflight stays null: it is not off and not on'
+        Test-AuditLogAbsenceMeasurable -Family flow -Tenant $unreadPreflight | Should -BeFalse
+        $switchedOff = & $evaluate $expressions $drained $false -PowerPlatformAuditCoverageConfirmed
+        $switchedOff.AuditLogIngestionEnabled | Should -BeOfType ([bool]); $switchedOff.AuditLogIngestionEnabled | Should -BeFalse
+
+        # The default result of a run that collected nothing: loaded false, complete true (nothing was left unread), zero days, no profile.
+        $nothing = & $evaluate $expressions (Get-AuditLogDefaultResult) $null
+        $nothing.AuditLogLoaded | Should -BeOfType ([bool]); $nothing.AuditLogLoaded | Should -BeFalse
+        $nothing.AuditLogComplete | Should -BeOfType ([bool]); $nothing.AuditLogComplete | Should -BeTrue
+        $nothing.AuditLogWindowDays | Should -Be 0; $nothing.AuditLogDaysRead | Should -Be 0
+        $nothing.AuditLogProfile | Should -BeOfType ([hashtable]); $nothing.AuditLogProfile.Count | Should -Be 0
+        @($nothing.AuditLogFamilies.Keys | Sort-Object) | Should -Be @('copilot', 'flow', 'powerapps')
+
+        # A result that is not a clean boolean is still threaded as one: the text 'yes' is not true, an absent completeness flag is complete (the -ne $false idiom).
+        $odd = & $evaluate $expressions @{ AuditLogLoaded = 'yes'; AuditLogWindowDays = '90'; AuditLogDaysRead = '7'; AuditLogProfile = @{}; Families = @{} } $null
+        $odd.AuditLogLoaded | Should -BeOfType ([bool]); $odd.AuditLogLoaded | Should -BeFalse
+        $odd.AuditLogComplete | Should -BeOfType ([bool]); $odd.AuditLogComplete | Should -BeTrue
+        $odd.AuditLogWindowDays | Should -BeOfType ([int]); $odd.AuditLogWindowDays | Should -Be 90
+        $odd.AuditLogDaysRead | Should -BeOfType ([int]); $odd.AuditLogDaysRead | Should -Be 7
+    }
+
+    Context 'the preflight and submission block, run against stand-ins' {
+        BeforeAll {
+            $startAt = $script:orchestratorSource.IndexOf('# 3-0. Purview unified audit log')
+            $endAt = $script:orchestratorSource.IndexOf('# 3a. Graph reports')
+            $startAt | Should -BeGreaterThan -1 -Because 'non-vacuity: the block marker must be found'
+            $endAt | Should -BeGreaterThan $startAt
+            $script:submitBlock = [scriptblock]::Create($script:orchestratorSource.Substring($startAt, $endAt - $startAt))
+            # The stand-ins take the REAL parameter names; a call with a parameter they lack fails to bind, and the signature It above checks the real functions.
+            function script:Invoke-SubmitBlock {
+                param([switch]$SkipAuditLog, [switch]$PowerPlatformAuditCoverageConfirmed, $Preflight = $true, [bool]$ExoConnected = $true)
+                $calls = [System.Collections.Generic.List[object]]::new()
+                $logs = [System.Collections.Generic.List[object]]::new()
+                $ReportPeriod = 'D30'
+                $AuditLogMaxInFlight = 25
+                $SkippedWarnings = [System.Collections.Generic.List[string]]::new()
+                $ConnectionState = @{ ExoConnected = $ExoConnected }
+                function Get-AuditLogDefaultResult { $calls.Add(@{ Name = 'default' }); @{ Marker = 'default' } }
+                function Get-UnifiedAuditLogIngestionState { param([bool]$ExoConnected, $SkippedWarnings) $calls.Add(@{ Name = 'preflight'; ExoConnected = $ExoConnected; Warnings = $SkippedWarnings }); $Preflight }
+                function Start-AuditLogQueries { param($ReportPeriod, $Now, $IngestionEnabled, $MaxInFlight, $SkippedWarnings) $calls.Add(@{ Name = 'start'; ReportPeriod = $ReportPeriod; Now = $Now; IngestionEnabled = $IngestionEnabled; MaxInFlight = $MaxInFlight; Warnings = $SkippedWarnings }); @{ Submitted = $true; Marker = 'handle' } }
+                function Write-Log { param([string]$Message, [string]$Level = 'INFO') $logs.Add(@{ Level = $Level; Message = $Message }) }
+                . $script:submitBlock
+                @{ Calls = $calls; Logs = $logs; Ingestion = $AuditLogIngestion; Handle = $AuditLogHandle; Data = $AuditLogData; Warnings = $SkippedWarnings }
+            }
+        }
+        It 'seeds the defaults, reads the preflight and hands its answer to the submission, with the run''s own list of warnings' {
+            $before = [datetime]::UtcNow
+            $ran = Invoke-SubmitBlock -Preflight $true
+            @($ran.Calls | ForEach-Object { $_.Name }) | Should -Be @('default', 'preflight', 'start')
+            $preflight = $ran.Calls[1]; $start = $ran.Calls[2]
+            $preflight.ExoConnected | Should -BeTrue
+            $start.IngestionEnabled | Should -BeOfType ([bool]); $start.IngestionEnabled | Should -BeTrue
+            $start.ReportPeriod | Should -Be 'D30'; $start.MaxInFlight | Should -Be 25
+            $start.Now | Should -BeOfType ([datetime]); $start.Now.Kind | Should -Be ([System.DateTimeKind]::Utc)
+            $start.Now | Should -BeGreaterOrEqual $before.AddSeconds(-1); $start.Now | Should -BeLessOrEqual ([datetime]::UtcNow.AddSeconds(1))
+            [object]::ReferenceEquals($preflight.Warnings, $ran.Warnings) | Should -BeTrue -Because 'the preflight appends to the run''s own list'
+            [object]::ReferenceEquals($start.Warnings, $ran.Warnings) | Should -BeTrue -Because 'so does the submission'
+            $ran.Handle.Marker | Should -Be 'handle'; $ran.Data.Marker | Should -Be 'default'
+            $ran.Ingestion | Should -BeTrue
+            @($ran.Logs | Where-Object { $_.Level -eq 'WARN' }).Count | Should -Be 0
+        }
+        It 'passes an unread preflight (no Exchange session) on as null and adds no warning of its own' {
+            $ran = Invoke-SubmitBlock -Preflight $null -ExoConnected $false
+            $ran.Calls[1].ExoConnected | Should -BeFalse -Because 'the connection state is read as it is'
+            ($null -eq $ran.Calls[2].IngestionEnabled) | Should -BeTrue -Because 'null is unread: the module still submits'
+            ($null -eq $ran.Ingestion) | Should -BeTrue
+            @($ran.Logs | Where-Object { $_.Level -eq 'WARN' }).Count | Should -Be 0 -Because 'the preflight writes its own WARN for a missing Exchange session'
+            $ran.Warnings.Count | Should -Be 0
+        }
+        It 'passes a switched-off preflight on untouched: stopping the lane is the module''s decision' {
+            $ran = Invoke-SubmitBlock -Preflight $false
+            $ran.Calls[2].IngestionEnabled | Should -BeOfType ([bool]); $ran.Calls[2].IngestionEnabled | Should -BeFalse
+        }
+        It 'with -SkipAuditLog calls neither the preflight nor the submission and leaves the defaults, with one WARN' {
+            $ran = Invoke-SubmitBlock -SkipAuditLog
+            @($ran.Calls | ForEach-Object { $_.Name }) | Should -Be @('default')
+            $ran.Handle.Submitted | Should -BeOfType ([bool]); $ran.Handle.Submitted | Should -BeFalse
+            $ran.Data.Marker | Should -Be 'default'
+            ($null -eq $ran.Ingestion) | Should -BeTrue
+            $warns = @($ran.Logs | Where-Object { $_.Level -eq 'WARN' })
+            $warns.Count | Should -Be 1
+            $warns[0].Message | Should -BeExactly 'Audit log collection skipped (-SkipAuditLog)'
+        }
+        It 'writes the coverage assertion to the run log once when the switch is passed, and nothing when it is not' {
+            $with = Invoke-SubmitBlock -PowerPlatformAuditCoverageConfirmed
+            $lines = @($with.Logs | Where-Object { $_.Message -match 'PowerPlatformAuditCoverageConfirmed' })
+            $lines.Count | Should -Be 1
+            $lines[0].Message | Should -BeExactly 'Operator asserted -PowerPlatformAuditCoverageConfirmed: the customer confirmed that every relevant production environment logs to Purview for the audit window'
+            $lines[0].Level | Should -Be 'INFO'
+            $without = Invoke-SubmitBlock
+            @($without.Logs | Where-Object { $_.Message -match 'PowerPlatformAuditCoverageConfirmed' }).Count | Should -Be 0
+        }
+    }
+
+    Context 'the drain block, run against stand-ins' {
+        BeforeAll {
+            $startAt = $script:orchestratorSource.IndexOf('# 3h. Purview unified audit log')
+            $startAt | Should -BeGreaterThan -1 -Because 'non-vacuity: the block marker must be found'
+            $endAt = $script:orchestratorSource.IndexOf('if ($SkippedWarnings.Count -gt 0) {', $startAt)
+            $endAt | Should -BeGreaterThan $startAt
+            $script:drainBlock = [scriptblock]::Create($script:orchestratorSource.Substring($startAt, $endAt - $startAt))
+            function script:Invoke-DrainBlock {
+                param($Handle)
+                $calls = [System.Collections.Generic.List[object]]::new()
+                $AuditLogHandle = $Handle
+                $AuditLogWaitMinutes = 7
+                $AuditLogData = @{ Marker = 'default' }
+                $SkippedWarnings = [System.Collections.Generic.List[string]]::new()
+                function Complete-AuditLogQueries { param($Handle, $WaitMinutes, $SkippedWarnings) $calls.Add(@{ Handle = $Handle; WaitMinutes = $WaitMinutes; Warnings = $SkippedWarnings }); @{ Marker = 'drained' } }
+                . $script:drainBlock
+                @{ Calls = $calls; Data = $AuditLogData; Warnings = $SkippedWarnings }
+            }
+        }
+        It 'drains a submitted handle once, with the handle, the wait and the run''s list of warnings, and keeps the result' {
+            $handle = @{ Submitted = $true; Marker = 'handle' }
+            $ran = Invoke-DrainBlock -Handle $handle
+            $ran.Calls.Count | Should -Be 1
+            [object]::ReferenceEquals($ran.Calls[0].Handle, $handle) | Should -BeTrue
+            $ran.Calls[0].WaitMinutes | Should -Be 7
+            [object]::ReferenceEquals($ran.Calls[0].Warnings, $ran.Warnings) | Should -BeTrue
+            $ran.Data.Marker | Should -Be 'drained'
+        }
+        It 'does not drain a handle that was not submitted, whatever else it holds' -ForEach @(
+            @{ Name = 'the seeded default handle'; Handle = @{ Submitted = $false } }
+            @{ Name = 'a skipped lane that reports a reason'; Handle = @{ Submitted = $false; SkipReason = 'auditing-off' } }
+            @{ Name = 'a handle with no Submitted key'; Handle = @{ SkipReason = 'scope' } }
+        ) {
+            $ran = Invoke-DrainBlock -Handle $Handle
+            $ran.Calls.Count | Should -Be 0 -Because $Name
+            $ran.Data.Marker | Should -Be 'default' -Because 'the seeded result stays in place'
+        }
+    }
+}
+
 Describe 'M365-LOA-v08.ps1 -KeepHashedUPNs CLI switch (v0.7->v0.8 regression, #7)' {
     # v0.7.1's monolith exposed -KeepHashedUPNs so an operator could opt OUT of the
     # automatic privacy-unhide behavior; the v0.8 orchestrator dropped the parameter but
@@ -855,6 +1167,12 @@ Describe 'M365-LOA-v08.ps1 stale-[UserContext]-class probe stays in step with th
         # whole audit -- the abort the probe exists to pre-empt.
         $script:probeList | Should -Contain 'UnassessedAnnualCost'
         $script:probeList | Should -Contain 'UnassessedSkus'
+    }
+
+    It 'Includes the fourteen audit-log fields' {
+        # The per-user loop ASSIGNS all fourteen through Set-AuditLogContextFields, so a long-lived session holding the older class would throw
+        # "The property 'PpAppLaunches' cannot be found on this object" for every user in the tenant -- the abort the probe exists to pre-empt.
+        foreach ($p in @('PpAppLaunches','PpAppsDistinct','PpAppLastLaunchUtc','PpFlowAuthoringEvents','PpAgentInteractions','PpAgentAuthoringEvents','CopilotInteractions','CopilotPrompts','CopilotDaysActive','CopilotLastInteractionUtc','CopilotHosts','CopilotGroundedInteractions','CopilotPluginsEnabled','CopilotOtherInteractions')) { $script:probeList | Should -Contain $p }
     }
 
     It 'the declaration scan reads array-typed and generic-typed fields, so the probe can name them (UnassessedSkus is [string[]])' {

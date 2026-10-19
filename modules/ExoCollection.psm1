@@ -27,7 +27,9 @@ function Get-UnifiedAuditLogIngestionState {
     .DESCRIPTION
         Runs right after the connection and before Start-AuditLogQueries (modules/AuditLogCollection.psm1), which takes the answer as
         -IngestionEnabled. With an Exchange Online session it calls Get-AdminAuditLogConfig (organisation configuration) and reads
-        UnifiedAuditLogIngestionEnabled.
+        UnifiedAuditLogIngestionEnabled. It must run BEFORE Connect-IPPSSession (the orchestrator's compliance stage) connects Security &
+        Compliance PowerShell, because that session's copy of Get-AdminAuditLogConfig always reports UnifiedAuditLogIngestionEnabled = False
+        (Microsoft Learn, Get-AdminAuditLogConfig) and would read as auditing switched off on every tenant.
 
         Returns $true (ingestion is on), $false (it is switched off) or $null (unread). The value is compared as TEXT, "$value" -eq 'True'
         or 'False' in any letter case, never cast: Exchange can hand the setting back as the text 'False', and [bool]'False' is $true,
@@ -38,8 +40,8 @@ function Get-UnifiedAuditLogIngestionState {
 
         Unread comes with one WARN log line. When the cmdlet failed or answered without a usable value there is also one SkippedWarnings
         line with the same text. A failure is named by its exception type alone: an Exchange message can carry a user or tenant name.
-        Without an Exchange session (-SkipEXO, or a connection that failed) the cmdlet is not called and only the WARN line is written: a
-        skipped session is the operator's choice, not a collection failure.
+        Without an Exchange session (-SkipEXO, or a connection that failed) the cmdlet is not called and only the WARN line is written: an
+        absent session is no failure of this read (the operator skipped Exchange, or the connection stage already reported that it failed).
     .PARAMETER ExoConnected
         Whether the Exchange Online session is connected. Not connected, or omitted, reads as unread without any call.
     .PARAMETER SkippedWarnings

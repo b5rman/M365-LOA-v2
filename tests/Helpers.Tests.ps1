@@ -1502,13 +1502,54 @@ Describe 'Get-AuditLogWindowPhrase' {
         $tenant.AuditLogFamilies.flow.DaysRead = 120
         Get-AuditLogWindowPhrase -Family flow -Tenant $tenant | Should -BeExactly 'in the last 90 days'
     }
-    It 'says "day" for a one-day window and "0 of" for a family that read nothing' {
+    It 'says "day" for a one-day window' {
         $tenant = New-AuditTenant $true $true $true $true
         $tenant.AuditLogWindowDays = 1; $tenant.AuditLogFamilies.flow.DaysRead = 1
         Get-AuditLogWindowPhrase -Family flow -Tenant $tenant | Should -BeExactly 'in the last 1 day'
+    }
+    It 'takes the generic phrase, never "in the 0 of the last ...", for a family that read no whole day: <Name>' -ForEach @(
+        @{ Name = 'DaysRead 0'; DaysRead = 0 }
+        @{ Name = 'DaysRead the text 0'; DaysRead = '0' }
+        @{ Name = 'a negative DaysRead'; DaysRead = -3 }
+    ) {
+        # Nothing was read to its end, so there is no day count to quote: "in the 0 of the last 90 days the audit log covered" would say the log
+        # covered nothing in the very sentence that quotes a figure from it. A positive kept from such a read still says what it is: observed in what was collected.
         $tenant = New-AuditTenant $true $false $true $true
-        $tenant.AuditLogFamilies.flow.DaysRead = 0
-        Get-AuditLogWindowPhrase -Family flow -Tenant $tenant | Should -BeExactly 'in the 0 of the last 90 days the audit log covered'
+        $tenant.AuditLogFamilies.flow.DaysRead = $DaysRead
+        Get-AuditLogWindowPhrase -Family flow -Tenant $tenant | Should -BeExactly 'in the collected audit log window'
+        Get-AuditLogWindowPhrase -Family flow -Tenant $tenant -Partial | Should -BeExactly 'observed in the collected audit log window'
+    }
+    It 'reads a family that read exactly one day of a longer window as a correct singular, whole read or partial' {
+        $tenant = New-AuditTenant $true $false $true $true
+        $tenant.AuditLogFamilies.flow.DaysRead = 1
+        Get-AuditLogWindowPhrase -Family flow -Tenant $tenant | Should -BeExactly 'in the 1 day of the last 90 days the audit log covered'
+        Get-AuditLogWindowPhrase -Family flow -Tenant $tenant -Partial | Should -BeExactly 'observed in the collected portions of the last 90 days'
+        $tenant.AuditLogFamilies.flow.DaysRead = 2
+        Get-AuditLogWindowPhrase -Family flow -Tenant $tenant | Should -BeExactly 'in the 2 of the last 90 days the audit log covered'
+        $tenant.AuditLogWindowDays = 2; $tenant.AuditLogFamilies.flow.DaysRead = 1
+        Get-AuditLogWindowPhrase -Family flow -Tenant $tenant | Should -BeExactly 'in the 1 day of the last 2 days the audit log covered'
+    }
+    It 'reads as plain English at every branch: no "0 of", no "1 days", no "the 1 of", no negative or doubled words' {
+        # This text reaches customer cards. Every window x days-read x -Partial combination is rendered and held against the same few mistakes.
+        $phrases = foreach ($window in 1, 2, 7, 90) {
+            foreach ($daysRead in 0, 1, 2, ($window - 1), $window, ($window + 30), -1, $null, '', 'many') {
+                foreach ($partial in $false, $true) {
+                    $tenant = New-AuditTenant $true $false $true $true
+                    $tenant.AuditLogWindowDays = $window; $tenant.AuditLogFamilies.flow.DaysRead = $daysRead
+                    if ($partial) { Get-AuditLogWindowPhrase -Family flow -Tenant $tenant -Partial } else { Get-AuditLogWindowPhrase -Family flow -Tenant $tenant }
+                }
+            }
+        }
+        @($phrases).Count | Should -Be 80 -Because 'non-vacuity: 4 windows x 10 days-read values x 2 forms were rendered'
+        foreach ($phrase in @($phrases | Sort-Object -Unique)) {
+            $phrase | Should -Match '^(observed )?in the ' -Because $phrase
+            $phrase | Should -Not -Match '\b0 of\b' -Because "$phrase names a count of nothing"
+            $phrase | Should -Not -Match '\b1 days\b' -Because "$phrase pluralises one"
+            $phrase | Should -Not -Match '\bthe 1 of\b' -Because "$phrase leaves the unit off a count of one"
+            $phrase | Should -Not -Match '-\d' -Because "$phrase carries a negative number"
+            $phrase | Should -Not -Match '\s{2,}|\bthe the\b|\bof of\b' -Because "$phrase doubles a word"
+            $phrase | Should -Not -Match '\.\s*$' -Because "$phrase is a clause that the card's sentence continues, not a sentence of its own"
+        }
     }
     It 'never invents a day count: an unknown family, a missing window or a missing read gives the generic phrase' {
         $generic = 'in the collected audit log window'
@@ -1538,8 +1579,9 @@ Describe 'Get-AuditLogWindowPhrase' {
 Describe 'Test-HoldsCopilotLicence' {
     BeforeAll {
         $script:sd = @{ CopilotProductivitySkus = @('Microsoft_365_Copilot'); CopilotBusinessSkus = @('MICROSOFT_365_COPILOT_FOR_BUSINESS') }
-        # The lists scenario 100 reads, plus the neighbouring Copilot lists a holder predicate must NOT read.
+        # The lists scenario 100 reads (its productivity and Business lists make a holder; its Studio and Security lists are excluded from the COPILOT residual).
         $script:sdAll = @{ CopilotProductivitySkus = @('Microsoft_365_Copilot', 'M365_Copilot'); CopilotBusinessSkus = @('Microsoft_365_Copilot_Business', 'MICROSOFT_365_COPILOT_FOR_BUSINESS'); CopilotStudioSkus = @('COPILOT_STUDIO'); CopilotSecuritySkus = @('MICROSOFT_SECURITY_COPILOT') }
+        $script:scenario100Path = (Resolve-Path "$PSScriptRoot\..\scenarios\100-CopilotAdoption.ps1").Path
     }
     It 'is true for a productivity or business Copilot part number, zero-width stripped' {
         Test-HoldsCopilotLicence -SkuList @('SPE_E3','Microsoft_365_Copilot') -SkuData $script:sd | Should -BeTrue
@@ -1566,22 +1608,145 @@ Describe 'Test-HoldsCopilotLicence' {
         Test-HoldsCopilotLicence -SkuList @('SPE_E5', 'EXCHANGEENTERPRISE', 'microsoft_365_copilot_for_business') -SkuData $script:sd | Should -BeTrue
         Test-HoldsCopilotLicence -SkuList @("$([char]0xFEFF)Microsoft_365_Copilot ") -SkuData $script:sd | Should -BeTrue -Because 'a byte-order mark and padding are stripped like a zero-width space'
     }
-    It 'reads the two lists scenario 100 reads and no other Copilot list: Studio, Security and a Copilot-named part number outside both are not a holder' {
+    It 'counts a list member, and never the Studio, Security or Copilot for Sales licences: the exclusions of scenario 100''s COPILOT residual' {
         foreach ($spelling in 'Microsoft_365_Copilot', 'M365_Copilot', 'Microsoft_365_Copilot_Business', 'MICROSOFT_365_COPILOT_FOR_BUSINESS') {
             Test-HoldsCopilotLicence -SkuList @('SPE_E3', $spelling) -SkuData $script:sdAll | Should -BeTrue -Because "$spelling is on a list scenario 100 reads"
         }
-        foreach ($spelling in 'COPILOT_STUDIO', 'MICROSOFT_SECURITY_COPILOT', 'Microsoft_Copilot_for_Sales', 'SOME_FUTURE_COPILOT_SPELLING') {
-            Test-HoldsCopilotLicence -SkuList @('SPE_E3', $spelling) -SkuData $script:sdAll | Should -BeFalse -Because "$spelling is on neither list"
+        foreach ($spelling in 'COPILOT_STUDIO', 'MICROSOFT_SECURITY_COPILOT', 'Microsoft_Copilot_for_Sales') {
+            Test-HoldsCopilotLicence -SkuList @('SPE_E3', $spelling) -SkuData $script:sdAll | Should -BeFalse -Because "$spelling is excluded from the residual"
+            Test-HoldsCopilotLicence -SkuList @($spelling) -SkuData $script:sdAll | Should -BeFalse -Because "$spelling alone is no Microsoft 365 Copilot licence"
         }
     }
+    It 'counts a Copilot-named part number on neither list, as scenario 100 does with its COPILOT residual: <Spelling>' -ForEach @(
+        @{ Spelling = 'Microsoft_365_Copilot_EDU' }, @{ Spelling = 'microsoft_365_copilot_faculty' }, @{ Spelling = 'SOME_FUTURE_COPILOT_SPELLING' }, @{ Spelling = "Microsoft_365_Copilot_EDU$([char]0x200B)" }
+    ) {
+        Test-HoldsCopilotLicence -SkuList @('SPE_E3', $Spelling) -SkuData $script:sdAll | Should -BeTrue
+        Test-HoldsCopilotLicence -SkuList @($Spelling) -SkuData @{} | Should -BeTrue -Because 'the residual needs no list at all'
+    }
+    It 'applies scenario 100''s own defaults for an exclusion list the catalogue lacks, and the catalogue''s list as it is when it has one' {
+        foreach ($spelling in 'COPILOT_STUDIO', 'COPILOT_STUDIO_VIRAL', 'MICROSOFT_SECURITY_COPILOT', 'Microsoft_Copilot_for_Sales') {
+            Test-HoldsCopilotLicence -SkuList @($spelling) -SkuData @{} | Should -BeFalse -Because "$spelling is excluded by default when the catalogue carries no list"
+        }
+        Test-HoldsCopilotLicence -SkuList @('COPILOT_STUDIO_VIRAL') -SkuData @{ CopilotStudioSkus = @('COPILOT_STUDIO') } | Should -BeTrue -Because 'a Studio list that is there is read as it is, and COPILOT_STUDIO_VIRAL is not on it'
+        Test-HoldsCopilotLicence -SkuList @('MICROSOFT_SECURITY_COPILOT') -SkuData @{ CopilotSecuritySkus = @() } | Should -BeTrue -Because 'an empty Security list excludes nothing'
+        Test-HoldsCopilotLicence -SkuList @('COPILOT_STUDIO') -SkuData @{ CopilotStudioSkus = $null } | Should -BeTrue -Because 'a Studio key that holds nothing excludes nothing'
+        Test-HoldsCopilotLicence -SkuList @('SOMETHING_STUDIO_COPILOT') -SkuData @{ CopilotStudioSkus = @('something_studio_copilot') } | Should -BeFalse -Because 'the exclusion matches without regard to case'
+        Test-HoldsCopilotLicence -SkuList @('Microsoft_Copilot_for_Sales') -SkuData @{ CopilotStudioSkus = @(); CopilotSecuritySkus = @() } | Should -BeFalse -Because 'Copilot for Sales is scenario-local in 100 and no catalogue key brings it back'
+    }
+    It 'does not count a COPILOT-named part number the audit does not assess (Test-SkuIsAssessable): a Dynamics 365 app licence or a tenant-level subscription' {
+        Test-HoldsCopilotLicence -SkuList @('DYN365_COPILOT_TEST') -SkuData @{} | Should -BeFalse -Because 'a Dynamics 365 app part number is counted in spend and never assessed'
+        Test-HoldsCopilotLicence -SkuList @('Dynamics_365_Copilot_Test') -SkuData @{} | Should -BeFalse
+        Test-HoldsCopilotLicence -SkuList @('TENANT_COPILOT_CAPACITY') -SkuData @{ TenantLevelSkus = @('TENANT_COPILOT_CAPACITY') } | Should -BeFalse -Because 'a tenant-level subscription is never assigned to a person'
+        # Controls: the same name is a holder where it is assessable, and an assessable Copilot beside a non-assessable one still counts.
+        Test-HoldsCopilotLicence -SkuList @('TENANT_COPILOT_CAPACITY') -SkuData @{} | Should -BeTrue
+        Test-HoldsCopilotLicence -SkuList @('DYN365_COPILOT_TEST', 'Microsoft_365_Copilot_EDU') -SkuData @{} | Should -BeTrue
+    }
+    It 'reads a list from any kind of dictionary, a key that is there as it is and a key that is not as the default (the private reader)' {
+        # Test-HoldsCopilotLicence takes a [hashtable], so the other two kinds reach the reader only through the module-scope variable; it is exercised here
+        # directly so that neither path is code nothing runs.
+        $typed = [System.Collections.Generic.Dictionary[string, string[]]]::new(); $typed['K'] = [string[]]@('A', 'B'); $typed['EMPTY'] = $null
+        $kinds = [ordered]@{
+            'a hashtable'          = @{ K = @('A', 'B'); EMPTY = $null }
+            'an ordered dictionary' = [ordered]@{ K = @('A', 'B'); EMPTY = $null }
+            'a typed dictionary'   = $typed
+        }
+        foreach ($kind in $kinds.Keys) {
+            $found = & (Get-Module Helpers) { param($catalogue) Get-CopilotCatalogueSet -Catalogue $catalogue -Key 'K' -Default @('D') } $kinds[$kind]
+            @($found | Sort-Object) | Should -Be @('A', 'B') -Because "$kind holds the key"
+            $absent = & (Get-Module Helpers) { param($catalogue) Get-CopilotCatalogueSet -Catalogue $catalogue -Key 'NOPE' -Default @('D') } $kinds[$kind]
+            @($absent) | Should -Be @('D') -Because "$kind lacks the key, so the default applies"
+            $empty = & (Get-Module Helpers) { param($catalogue) Get-CopilotCatalogueSet -Catalogue $catalogue -Key 'EMPTY' -Default @('D') } $kinds[$kind]
+            @($empty).Count | Should -Be 0 -Because "$kind holds the key with nothing in it, which is read as it is and not as the default"
+        }
+    }
+    It 'strips a zero-width space and a byte-order mark before every comparison: a listed spelling, an excluded spelling and the held part number alike' {
+        # The COPILOT residual would count a Copilot-named spelling whether or not the strip worked, so the first group uses a listed spelling that does not
+        # say Copilot: only the list, read through the strip, can make it a holder.
+        $zwsp = [string][char]0x200B; $bom = [string][char]0xFEFF
+        $custom = @{ CopilotProductivitySkus = @("LISTED_PRODUCT$zwsp"); CopilotBusinessSkus = @() }
+        Test-HoldsCopilotLicence -SkuList @('LISTED_PRODUCT') -SkuData $custom | Should -BeTrue -Because 'a zero-width character in the CATALOGUE entry is stripped'
+        Test-HoldsCopilotLicence -SkuList @("LISTED_PRODUCT$bom") -SkuData $custom | Should -BeTrue -Because 'a byte-order mark on the HELD spelling is stripped'
+        Test-HoldsCopilotLicence -SkuList @("$zwsp LISTED_PRODUCT ") -SkuData $custom | Should -BeTrue -Because 'a zero-width character and padding together'
+        # An excluded spelling that carries one is still excluded, and is not counted through the residual instead.
+        foreach ($excluded in 'COPILOT_STUDIO', 'MICROSOFT_SECURITY_COPILOT', 'Microsoft_Copilot_for_Sales') {
+            Test-HoldsCopilotLicence -SkuList @("$excluded$zwsp") -SkuData @{} | Should -BeFalse -Because "$excluded with a zero-width space is still excluded"
+            Test-HoldsCopilotLicence -SkuList @("$bom$excluded") -SkuData @{} | Should -BeFalse -Because "$excluded behind a byte-order mark is still excluded"
+        }
+        # An exclusion entry of the catalogue that carries one still excludes.
+        Test-HoldsCopilotLicence -SkuList @('SOME_COPILOT_X') -SkuData @{ CopilotStudioSkus = @("SOME_COPILOT_X$zwsp") } | Should -BeFalse -Because 'a zero-width character in a catalogue exclusion is stripped'
+        Test-HoldsCopilotLicence -SkuList @('SOME_COPILOT_X') -SkuData @{ CopilotStudioSkus = @('SOME_OTHER') } | Should -BeTrue -Because 'control: without the exclusion it is a holder'
+    }
+    It 'keeps the residual''s exclusions in lockstep with scenario 100: the same lists, the same literals, the same test' {
+        # The helper answers "does this account hold a Copilot licence" as scenario 100-CopilotAdoption does (100-CopilotAdoption.ps1, $hasCopilotAny).
+        # Scenario 100 is not edited by this change and keeps its own copy of the exclusions, so this reads ITS text off disk and compares.
+        $tokens = $null; $parseErrors = $null
+        $scenarioAst = [System.Management.Automation.Language.Parser]::ParseFile($script:scenario100Path, [ref]$tokens, [ref]$parseErrors)
+        @($parseErrors).Count | Should -Be 0
+        $assignmentTo = {
+            param([string]$VariableName)
+            @($scenarioAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $node.Left.VariablePath.UserPath -eq $VariableName }, $true))
+        }
+        $stringsIn = { param($node) @($node.FindAll({ param($inner) $inner -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { [string]$_.Value }) }
+
+        # The two lists the catalogue may carry: the key tested, and the default used when it is absent.
+        $studio = & $assignmentTo 'copilotStudioSkus'; $security = & $assignmentTo 'copilotSecuritySkus'; $sales = & $assignmentTo 'dynamicsCopilotSkus'
+        $studio.Count | Should -Be 1; $security.Count | Should -Be 1; $sales.Count | Should -Be 1
+        $studio[0].Right | Should -BeOfType ([System.Management.Automation.Language.IfStatementAst]); $security[0].Right | Should -BeOfType ([System.Management.Automation.Language.IfStatementAst])
+        $studio[0].Right.Clauses[0].Item1.Extent.Text | Should -Match "ContainsKey\('CopilotStudioSkus'\)"
+        $security[0].Right.Clauses[0].Item1.Extent.Text | Should -Match "ContainsKey\('CopilotSecuritySkus'\)"
+        $scenarioStudio = & $stringsIn $studio[0].Right.ElseClause
+        $scenarioSecurity = & $stringsIn $security[0].Right.ElseClause
+        $scenarioSales = & $stringsIn $sales[0].Right
+
+        $helperDefaults = & (Get-Module Helpers) { $script:CopilotHolderDefaults }
+        @($helperDefaults.Studio | Sort-Object) | Should -Be @($scenarioStudio | Sort-Object) -Because 'the Studio default'
+        @($helperDefaults.Security | Sort-Object) | Should -Be @($scenarioSecurity | Sort-Object) -Because 'the Security default'
+        @($helperDefaults.Sales | Sort-Object) | Should -Be @($scenarioSales | Sort-Object) -Because 'the Copilot for Sales list'
+        @($scenarioStudio).Count | Should -BeGreaterThan 0; @($scenarioSecurity).Count | Should -BeGreaterThan 0; @($scenarioSales).Count | Should -BeGreaterThan 0
+
+        # The holder lists: the same two catalogue keys, and a member of either is a holder.
+        $normalised = { param([string]$text) ($text -replace '\s+', ' ').Trim() }
+        & $normalised (& $assignmentTo 'copilotProductivitySkus')[0].Right.Extent.Text | Should -BeExactly '$tenant.SkuData.CopilotProductivitySkus'
+        & $normalised (& $assignmentTo 'copilotBusinessSkus')[0].Right.Extent.Text | Should -BeExactly '$tenant.SkuData.CopilotBusinessSkus'
+        & $normalised (& $assignmentTo 'hasCopilotProd')[0].Right.Extent.Text | Should -BeExactly '@($ctx.SkuList | Where-Object { $_ -in $copilotProductivitySkus }).Count -gt 0'
+        & $normalised (& $assignmentTo 'hasCopilotBusiness')[0].Right.Extent.Text | Should -BeExactly '@($ctx.SkuList | Where-Object { $_ -in $copilotBusinessSkus }).Count -gt 0'
+
+        # The residual itself, term by term: $hasCopilotAny is the two list tests or the residual, and the residual is a COPILOT match, assessable, and
+        # in none of exactly these five lists. Any added, removed or changed term (an inline literal, another operator, another variable) is a difference.
+        $flatten = {
+            param($node, $operator)
+            if ($node -is [System.Management.Automation.Language.BinaryExpressionAst] -and $node.Operator -eq $operator) { & $flatten $node.Left $operator; & $flatten $node.Right $operator }
+            else { $node }
+        }
+        $any = & $assignmentTo 'hasCopilotAny'
+        $any.Count | Should -Be 1
+        $orNodes = @(& $flatten $any[0].Right.Expression ([System.Management.Automation.Language.TokenKind]::Or))
+        $orNodes.Count | Should -Be 3 -Because 'hasCopilotProd, hasCopilotBusiness and the residual'
+        & $normalised $orNodes[0].Extent.Text | Should -BeExactly '$hasCopilotProd'
+        & $normalised $orNodes[1].Extent.Text | Should -BeExactly '$hasCopilotBusiness'
+        $filters = @($orNodes[2].FindAll({ param($inner) $inner -is [System.Management.Automation.Language.ScriptBlockExpressionAst] }, $true))
+        $filters.Count | Should -Be 1 -Because 'the residual is one Where-Object filter'
+        $andNodes = @(& $flatten $filters[0].ScriptBlock.EndBlock.Statements[0].PipelineElements[0].Expression ([System.Management.Automation.Language.TokenKind]::And))
+        $residualTerms = @($andNodes | ForEach-Object { & $normalised $_.Extent.Text } | Sort-Object)
+        $expectedTerms = @('$_ -match ''COPILOT''', '(Test-SkuIsAssessable -Sku $_)', '$_ -notin $copilotStudioSkus', '$_ -notin $copilotSecuritySkus', '$_ -notin $dynamicsCopilotSkus', '$_ -notin $copilotBusinessSkus', '$_ -notin $copilotProductivitySkus' | Sort-Object)
+        $residualTerms | Should -Be $expectedTerms -Because 'a term added to, removed from or changed in scenario 100''s residual must reach the helper, or the CSV and the scenario disagree about who holds Copilot'
+
+        # Behaviour, both ways: every literal scenario 100 excludes is not a holder here, and the same shape with a different name is.
+        foreach ($literal in @($scenarioStudio) + @($scenarioSecurity) + @($scenarioSales)) {
+            Test-HoldsCopilotLicence -SkuList @($literal) -SkuData @{} | Should -BeFalse -Because "$literal is excluded by scenario 100"
+        }
+        Test-HoldsCopilotLicence -SkuList @('Microsoft_365_Copilot_EDU') -SkuData @{} | Should -BeTrue -Because 'non-vacuity: a Copilot-named part number outside the exclusions is a holder'
+    }
     It 'accepts the lists as a set or a list as well as an array' {
+        # The first two answers are decided by the residual as well as the list (the name says Copilot); the last three use part numbers without the
+        # word, so only list membership can make them holders.
         $asSet = @{ CopilotProductivitySkus = [System.Collections.Generic.HashSet[string]]::new([string[]]@('Microsoft_365_Copilot'), [StringComparer]::OrdinalIgnoreCase); CopilotBusinessSkus = [System.Collections.Generic.List[string]]::new() }
         Test-HoldsCopilotLicence -SkuList @('Microsoft_365_Copilot') -SkuData $asSet | Should -BeTrue
-        Test-HoldsCopilotLicence -SkuList @('MICROSOFT_365_COPILOT_FOR_BUSINESS') -SkuData $asSet | Should -BeFalse
-    }
-    It 'is false for a catalogue that has neither list' {
-        Test-HoldsCopilotLicence -SkuList @('Microsoft_365_Copilot') -SkuData @{} | Should -BeFalse
-        Test-HoldsCopilotLicence -SkuList @('Microsoft_365_Copilot') -SkuData @{ CopilotProductivitySkus = $null; CopilotBusinessSkus = $null } | Should -BeFalse
+        Test-HoldsCopilotLicence -SkuList @('SPE_E3') -SkuData $asSet | Should -BeFalse
+        $listed = @{ CopilotProductivitySkus = [System.Collections.Generic.HashSet[string]]::new([string[]]@('SOME_PRODUCT_WITHOUT_THE_WORD'), [StringComparer]::OrdinalIgnoreCase); CopilotBusinessSkus = [System.Collections.Generic.List[string]]@('ANOTHER_ONE') }
+        Test-HoldsCopilotLicence -SkuList @('SOME_PRODUCT_WITHOUT_THE_WORD') -SkuData $listed | Should -BeTrue -Because 'a set is read as a list'
+        Test-HoldsCopilotLicence -SkuList @('another_one') -SkuData $listed | Should -BeTrue -Because 'a list is read as a list, without regard to case'
+        Test-HoldsCopilotLicence -SkuList @('SPE_E3') -SkuData $listed | Should -BeFalse
     }
     Context 'without -SkuData it reads the module-scope catalogue Initialize-SkuData loaded' {
         BeforeAll {
@@ -1598,11 +1763,36 @@ Describe 'Test-HoldsCopilotLicence' {
             }
             Test-HoldsCopilotLicence -SkuList @('SPE_E3', 'COPILOT_STUDIO') | Should -BeFalse
             Test-HoldsCopilotLicence -SkuList @('SPE_E3', 'MICROSOFT_SECURITY_COPILOT') | Should -BeFalse
+            Test-HoldsCopilotLicence -SkuList @('SPE_E3', 'Microsoft_Copilot_for_Sales') | Should -BeFalse
             Test-HoldsCopilotLicence -SkuList @('SPE_E3') | Should -BeFalse
         }
+        It 'counts a Copilot-named part number the real catalogue does not list, through the residual: Microsoft_365_Copilot_EDU' {
+            Test-HoldsCopilotLicence -SkuList @('SPE_E3', 'Microsoft_365_Copilot_EDU') | Should -BeTrue
+            Test-HoldsCopilotLicence -SkuList @('Microsoft_365_Copilot_EDU') | Should -BeTrue
+        }
         It 'prefers a catalogue it is given to the module-scope one' {
-            Test-HoldsCopilotLicence -SkuList @('Microsoft_365_Copilot') -SkuData @{ CopilotProductivitySkus = @('SOMETHING_ELSE'); CopilotBusinessSkus = @() } | Should -BeFalse
+            # SOMETHING_ELSE is on no list of the module-scope catalogue and matches no residual: only a catalogue that lists it can make it a holder.
+            Test-HoldsCopilotLicence -SkuList @('SOMETHING_ELSE') | Should -BeFalse
             Test-HoldsCopilotLicence -SkuList @('SOMETHING_ELSE') -SkuData @{ CopilotProductivitySkus = @('SOMETHING_ELSE'); CopilotBusinessSkus = @() } | Should -BeTrue
+            Test-HoldsCopilotLicence -SkuList @('SOMETHING_ELSE') -SkuData @{ CopilotProductivitySkus = @('Microsoft_365_Copilot'); CopilotBusinessSkus = @() } | Should -BeFalse
+        }
+        It 'reads a given catalogue as the whole truth: a list it lacks is empty (or scenario 100''s default), never the module-scope one just loaded' {
+            # The BeforeAll above ran Initialize-SkuData, so the module-scope catalogue HOLDS the real lists whenever this Context runs, alone or not. A given
+            # catalogue that lacked a list and fell back to it would answer from them. Preconditions first, so the probes below stay discriminating.
+            $loaded = & (Get-Module Helpers) { $script:SkuData }
+            @($loaded.CopilotProductivitySkus) | Should -Contain 'M365_Copilot' -Because 'precondition: the loaded catalogue lists M365_Copilot as a productivity licence'
+            @($loaded.CopilotStudioSkus) | Should -Not -Contain 'COPILOT_STUDIO_VIRAL' -Because 'precondition: the loaded Studio list lacks the _VIRAL spelling scenario 100''s default names'
+            # SPE_E3 is on no list anywhere and matches no residual.
+            Test-HoldsCopilotLicence -SkuList @('SPE_E3') -SkuData @{} | Should -BeFalse
+            Test-HoldsCopilotLicence -SkuList @('SPE_E3') -SkuData @{ CopilotProductivitySkus = $null; CopilotBusinessSkus = $null } | Should -BeFalse
+            # Listed by the loaded catalogue, excluded as a Studio / Security licence by the given one (which lists nothing): a fall-back to the loaded lists says yes.
+            Test-HoldsCopilotLicence -SkuList @('M365_Copilot') -SkuData @{ CopilotStudioSkus = @('M365_Copilot') } | Should -BeFalse
+            Test-HoldsCopilotLicence -SkuList @('Microsoft_365_Copilot_Business') -SkuData @{ CopilotSecuritySkus = @('Microsoft_365_Copilot_Business') } | Should -BeFalse
+            # The default for an absent Studio key names COPILOT_STUDIO_VIRAL; the loaded catalogue's own Studio list does not.
+            Test-HoldsCopilotLicence -SkuList @('COPILOT_STUDIO_VIRAL') -SkuData @{} | Should -BeFalse
+            # Control: the loaded catalogue itself answers the other way on the first probe. (The second one needs no control line: its precondition above
+            # is the control, and pinning what the real catalogue does with the _VIRAL spelling would present scenario 100's reading of it as intended.)
+            Test-HoldsCopilotLicence -SkuList @('M365_Copilot') | Should -BeTrue
         }
         It 'is false, not an error, when no catalogue was loaded at all' {
             & (Get-Module Helpers) { $script:SkuData = $null }
