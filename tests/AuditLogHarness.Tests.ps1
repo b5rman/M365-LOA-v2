@@ -22,7 +22,8 @@ BeforeAll {
 
     $script:hasGraphAuth = [bool](Get-Module -ListAvailable -Name Microsoft.Graph.Authentication)
     if (-not (Get-Command Invoke-MgGraphRequest -ErrorAction SilentlyContinue)) {
-        if ($script:hasGraphAuth) { Import-Module Microsoft.Graph.Authentication -ErrorAction Stop }
+        # Pinned like pester.yml and the suite runner: a by-name import loads a newer installed SDK beside the pin.
+        if ($script:hasGraphAuth) { Import-Module Microsoft.Graph.Authentication -RequiredVersion 2.36.1 -ErrorAction Stop }
         else { function global:Invoke-MgGraphRequest { param($Method, $Uri, $Body, $ContentType, $OutputFilePath, $OutputType, $Headers) } }
     }
 }
@@ -103,7 +104,8 @@ Describe 'Harness H4: the real Graph SDK request context (Microsoft.Graph.Authen
     # checks silently on every host. The SDK is required (CI installs 2.36.1, pester.yml); a missing module fails the
     # container with a named cause.
     BeforeAll {
-        Import-Module Microsoft.Graph.Authentication -ErrorAction Stop
+        # Pinned like pester.yml and the suite runner: a by-name import loads a newer installed SDK beside the pin.
+        Import-Module Microsoft.Graph.Authentication -RequiredVersion 2.36.1 -ErrorAction Stop
         $c = Get-MgRequestContext
         $script:origSdk = @{ MaxRetry = [int]$c.MaxRetry; RetryDelay = [int]$c.RetryDelay; RetriesTimeLimit = [int]$c.RetriesTimeLimit.TotalSeconds; ClientTimeout = [int]$c.ClientTimeout.TotalSeconds }
     }

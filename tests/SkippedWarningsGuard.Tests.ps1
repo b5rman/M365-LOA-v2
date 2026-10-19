@@ -175,4 +175,30 @@ Describe 'Source invariant: collection modules use the $null-ne guard, never bar
         ([regex]'if\s*\(\s*\$null\s+-ne\s+\$SkippedWarnings\s*\)').Matches($raw).Count |
             Should -BeGreaterThan 6 -Because 'the module header documents the guard shape verbatim, which is exactly why the strip is needed'
     }
+
+    It 'AuditLogCollection.psm1 carries exactly 1 RUNTIME $null-ne guard (the shared total cannot see a per-module regression)' {
+        # The tenant-wide floor above is a SUM, and the live total already sits well over it (47 counted
+        # against a floor of 26 when this pin was added): deleting the audit-log collector's one guard
+        # leaves it green. Every submit, throttle, failure and drain warning of that collector goes
+        # through ONE helper, Write-AuditLogSubmitWarning, so this single guard has two jobs: its
+        # $null-ne form lets the FIRST warning of a run reach the end-of-run rollup (the list is still
+        # empty then), and its presence lets a caller pass no accumulator at all.
+        #
+        # COMMENT LINES ARE STRIPPED FIRST, with the same filter as the Power BI It above, so prose that
+        # quotes the guard shape can never cover for a deleted guard. Today this module's comments do not
+        # quote it (the raw scan reads 1 too), so unlike the Power BI It there is no raw-greater-than-
+        # stripped comparison to make here; the strip is the defence against a comment that quotes the
+        # shape later. The count is pinned EXACTLY rather than as a floor.
+        # Mutation: delete the guard (the Add then runs unguarded) or turn it into a bare
+        # `if ($SkippedWarnings)` -> the count drops to 0 and this It fails, while the floor above stays
+        # green. Adding a genuinely new guarded exit is a deliberate bump of this number, made in the
+        # same commit as the guard.
+        $codeLines = @(Get-Content (Join-Path $script:modulesDir 'AuditLogCollection.psm1') |
+            Where-Object { $_ -notmatch '^\s*#' })
+        $code = $codeLines -join "`n"
+        $code | Should -Not -Match '(?m)^\s*#' -Because 'the comment strip must actually remove comment lines, or this guard is back to scanning prose'
+
+        ([regex]'if\s*\(\s*\$null\s+-ne\s+\$SkippedWarnings\s*\)').Matches($code).Count |
+            Should -Be 1 -Because 'every submit and drain warning of the audit-log collector reaches the end-of-run rollup through its one guarded helper, Write-AuditLogSubmitWarning'
+    }
 }

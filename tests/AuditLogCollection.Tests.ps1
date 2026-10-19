@@ -17,7 +17,8 @@ using module ..\modules\Classes.psm1
 
 BeforeAll {
     . "$PSScriptRoot\AuditLogTestFixtures.ps1"
-    Import-Module Microsoft.Graph.Authentication -ErrorAction Stop
+    # Pinned like pester.yml and the suite runner: a by-name import loads a newer installed SDK beside the pin.
+    Import-Module Microsoft.Graph.Authentication -RequiredVersion 2.36.1 -ErrorAction Stop
     Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force -DisableNameChecking
     Import-Module "$PSScriptRoot\..\modules\AuditLogCollection.psm1" -Force -DisableNameChecking
     $script:now = [datetime]::new(2026, 10, 18, 12, 0, 0, [DateTimeKind]::Utc)

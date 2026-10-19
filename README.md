@@ -534,19 +534,23 @@ Current: **v0.9.230** -- latest change below; the full history (235 entries) is 
   Purview audit log.** It writes thirteen new columns at the end of the user CSV: six Power Platform
   columns, filled for every account, and seven Copilot columns, filled only for Microsoft 365
   Copilot licence holders. No assessment, card or figure reads them yet; the customer workbook omits
-  them. A blank cell means not read; an observed count is always written. A 0 is a measured zero,
-  written only when audit ingestion is on, the area was read in full, the log was seen recording it,
-  and the operator passed -PowerPlatformAuditCoverageConfirmed, saying the customer confirmed every
-  relevant production environment logs to Purview for the audit window. A run that runs out of its
-  -AuditLogWaitMinutes (15 by default) keeps the newest weeks and reads the rest as not read, never
-  as zero. It needs one new read-only application permission, AuditLogsQuery.Read.All; existing
-  setups re-run the setup script to grant it. Only counts, dates and host names are kept per user;
-  file names, URLs, message content and raw audit records are not kept, logged or exported. Known
-  limit: until a tenant's first live run confirms the operation names and the search-status
-  permission, do not pass -PowerPlatformAuditCoverageConfirmed there; that first run is
-  tools/Invoke-AuditLogProbe.ps1, which the tenant owner runs once. The probe prints counts and
-  Microsoft's own operation and host labels, and nothing that identifies the tenant or a person; it
-  does not change the tenant's report privacy setting.
+  them. In the count columns a blank cell means not read, and an observed count is always written.
+  Power Apps Last Launch and Copilot Hosts are filled only beside a positive count. Copilot Prompts
+  is 0 only when, besides the conditions in the next sentence, the account had Copilot interactions
+  and every one of them was identified as Microsoft 365 Copilot and carried prompt metadata;
+  otherwise a zero stays blank. A 0 is a measured zero, written only when audit ingestion is on, the
+  area was read in full, the log was seen recording it, and the operator passed
+  -PowerPlatformAuditCoverageConfirmed, saying the customer confirmed every relevant production
+  environment logs to Purview for the audit window. A run that runs out of its -AuditLogWaitMinutes
+  (15 by default) keeps the newest weeks and reads the rest as not read, never as zero. It needs
+  one new read-only application permission, AuditLogsQuery.Read.All; existing setups re-run the
+  setup script to grant it. Only counts, dates and host names are kept per user; file names, URLs,
+  message content and raw audit records are not kept, logged or exported. Known limit: until a
+  tenant's first live run confirms the operation names and the search-status permission, do not pass
+  -PowerPlatformAuditCoverageConfirmed there; that first run is tools/Invoke-AuditLogProbe.ps1,
+  which the tenant owner runs once. The probe prints counts and Microsoft's own operation and host
+  labels, and nothing that identifies the tenant or a person; it does not change the tenant's report
+  privacy setting.
 
 - **The Purview Suite FLW is Microsoft 365 F5 Compliance under a new name, so the audit now counts
   it as carrying Exchange Online Archiving and withdraws its unsupported EUR 6.00 price.** Before,
