@@ -99,43 +99,15 @@ Describe 'Harness H3: the error factory produces the shape Invoke-GraphWithRetry
     }
 }
 
-Describe 'Harness H4: the real Graph SDK request context (Microsoft.Graph.Authentication)' {
-    # NO skip path: -Skip:() is evaluated at DISCOVERY, before BeforeAll runs, so a run-time flag would skip these
-    # checks silently on every host. The SDK is required (CI installs 2.36.1, pester.yml); a missing module fails the
-    # container with a named cause.
-    BeforeAll {
-        # Pinned like pester.yml and the suite runner: a by-name import loads a newer installed SDK beside the pin.
-        Import-Module Microsoft.Graph.Authentication -RequiredVersion 2.36.1 -ErrorAction Stop
-        $c = Get-MgRequestContext
-        $script:origSdk = @{ MaxRetry = [int]$c.MaxRetry; RetryDelay = [int]$c.RetryDelay; RetriesTimeLimit = [int]$c.RetriesTimeLimit.TotalSeconds; ClientTimeout = [int]$c.ClientTimeout.TotalSeconds }
-    }
-    AfterAll {
-        Set-MgRequestContext -MaxRetry $script:origSdk.MaxRetry -RetryDelay $script:origSdk.RetryDelay -RetriesTimeLimit $script:origSdk.RetriesTimeLimit -ClientTimeout $script:origSdk.ClientTimeout | Out-Null
-    }
-    It 'runs against the Graph Authentication version this evidence was verified on (2.36.1)' {
-        (Get-Module Microsoft.Graph.Authentication).Version.ToString() | Should -Be '2.36.1' -Because 'the SDK facts below are version-sensitive: a new version must be re-verified before this pin moves'
-    }
-    It 'Get-MgRequestContext returns the one mutable object Set-MgRequestContext changes' {
-        $c = Get-MgRequestContext
-        Set-MgRequestContext -ClientTimeout 42 | Out-Null
-        $c.ClientTimeout.TotalSeconds | Should -Be 42
-        [object]::ReferenceEquals($c, (Get-MgRequestContext)) | Should -BeTrue
-    }
-    It 'durations are TimeSpan on the object and Int32 on the setter; a TimeSpan passed back fails to bind' {
-        $c = Get-MgRequestContext
-        $c.ClientTimeout | Should -BeOfType [timespan]; $c.RetriesTimeLimit | Should -BeOfType [timespan]
-        $p = (Get-Command Set-MgRequestContext).Parameters
-        foreach ($n in 'MaxRetry', 'RetryDelay', 'RetriesTimeLimit', 'ClientTimeout') { $p[$n].ParameterType | Should -Be ([int]) }
-        { Set-MgRequestContext -ClientTimeout $c.ClientTimeout } | Should -Throw -ExceptionType ([System.Management.Automation.ParameterBindingException])
-    }
-    It 'a scalar snapshot taken BEFORE lowering restores the exact original values' {
-        $c = Get-MgRequestContext
-        $snap = @{ MaxRetry = [int]$c.MaxRetry; RetryDelay = [int]$c.RetryDelay; RetriesTimeLimit = [int]$c.RetriesTimeLimit.TotalSeconds; ClientTimeout = [int]$c.ClientTimeout.TotalSeconds }
-        try { Set-MgRequestContext -MaxRetry 0 -RetriesTimeLimit 0 -ClientTimeout 7 | Out-Null; $c.MaxRetry | Should -Be 0 }
-        finally { Set-MgRequestContext -MaxRetry $snap.MaxRetry -RetryDelay $snap.RetryDelay -RetriesTimeLimit $snap.RetriesTimeLimit -ClientTimeout $snap.ClientTimeout | Out-Null }
-        $c.MaxRetry | Should -Be $snap.MaxRetry; [int]$c.ClientTimeout.TotalSeconds | Should -Be $snap.ClientTimeout; [int]$c.RetriesTimeLimit.TotalSeconds | Should -Be $snap.RetriesTimeLimit
-    }
-}
+# Harness H4 (the real Graph SDK request context: Get-MgRequestContext and Set-MgRequestContext, checked against Microsoft.Graph.Authentication
+# 2.36.1) was retired by plan revision 8d (2026-10-20). Nothing in the lane reads or changes the SDK request context any more, so there is no
+# behaviour left for it to pin, and it changed the REAL context of the test process (its AfterAll had to put the values back). Why the lane leaves
+# the context alone is in the SDK source (2.36.1, unchanged in 2.41.1): Set-MgRequestContext sets GraphSession.Instance.GraphHttpClient to null
+# (SetMgRequestContext.cs); the next call rebuilds the client from GraphSession.Instance.Environment, and an Invoke-MgGraphRequest call with an
+# absolute URI replaces that environment with one that has no AzureADEndpoint and does not restore it (InvokeMgGraphRequest.cs, PrepareUri and
+# ResetGraphSessionEnvironment), so the authority URL of the rebuilt client is invalid (AuthenticationHelpers.cs GetAuthorityUrl, HttpHelpers.cs
+# GetGraphHttpClient). tests/AuditLogCollection.Tests.ps1 pins the replacement: the lane makes no call to either cmdlet, and no production
+# PowerShell file calls Set-MgRequestContext.
 
 Describe 'Harness H5: the request-context double is faithful to the real object' {
     It 'has the real object''s four members with the real types' {

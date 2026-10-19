@@ -37,9 +37,11 @@
 # reaches the profile, a log line, a stream or the probe, which sees only its normalised family and where it was found.
 #
 # Every Graph call of the lane goes through the private Invoke-AuditLogRequest, which owns attempts, waits and the
-# deadline: it calls Invoke-GraphWithRetry with -MaxRetries 0 and under a lowered Graph SDK request context, so
-# neither the helper nor the SDK retries or sleeps on its own, and it never starts a request, or a wait, that would
-# run past the deadline.
+# deadline: it calls Invoke-GraphWithRetry with -MaxRetries 0 (the helper makes one attempt and never sleeps on its own)
+# and checks the deadline before EVERY attempt. The deadline limits when a call STARTS, not when it ends: no new call starts
+# once it has passed and none of the wrapper's own waits crosses it, but a call already in progress may keep waiting or
+# retrying inside the Graph SDK until it completes or times out (the SDK's own default, 300 seconds over the whole call). The
+# lane never reads or changes the SDK's request context (revision 8d); Invoke-AuditLogGraphAttempt says why.
 #
 # The drain (Complete-AuditLogQueries) runs at the end of stage 3. It submits the slices Start left pending (newest first, never more
 # searches in flight than the handle's MaxInFlight, 40 when it names none), polls the running searches, pages each one that has
@@ -806,8 +808,6 @@ function Complete-AuditLogProfile {
 # The request wrapper: every Graph call of the lane goes through Invoke-AuditLogRequest
 # ---------------------------------------------------------------------------------------------------------------------
 
-# The most seconds the SDK may spend on one request, however much of the deadline is left.
-$script:AuditLogMaxRequestTimeoutSeconds = 300
 # The back-off wait before the second attempt, in seconds. It doubles with every further attempt.
 $script:AuditLogBackoffBaseSeconds = 2
 
@@ -877,46 +877,34 @@ function Get-AuditLogRetryAfterDelay {
     return 0
 }
 
-# One attempt at one request, under a lowered Graph SDK request context. A failure of the request or of the context is a
-# result, not an exception. Returns @{ Succeeded; Response; Status; ErrorName; FailedResponse; Retryable }; ErrorName is the exception
-# type name only. FailedResponse is the HTTP response of a failed request ($null when there was none), kept for the caller to read its
-# Retry-After header against a clock reading of its own, taken after the attempt; it is never copied into an outcome, an error text or a log.
+# One attempt at one request, through Invoke-GraphWithRetry with -MaxRetries 0: the helper makes exactly one attempt and does not
+# sleep. A failure of the request is a result, not an exception. Returns @{ Succeeded; Response; Status; ErrorName; FailedResponse;
+# Retryable }; ErrorName is the exception type name only. FailedResponse is the HTTP response of a failed request ($null when there
+# was none), kept for the caller to read its Retry-After header against a clock reading of its own, taken after the attempt; it is
+# never copied into an outcome, an error text or a log.
 #
-# The SDK keeps its retry and timeout settings in ONE mutable request-context object (Microsoft.Graph.Authentication
-# 2.36.1: Get-MgRequestContext returns the instance Set-MgRequestContext changes; ClientTimeout and RetriesTimeLimit are
-# TimeSpan on the object and whole seconds on the setter, and a TimeSpan passed to the setter fails to bind). The SDK
-# would retry a 429 or a 5xx by itself and sleep past the lane's deadline, so for the call the context is lowered to no
-# SDK retries, no retry time limit and the timeout the deadline leaves, and put back afterwards. The snapshot is taken
-# FIRST and holds four independent numbers, never the object: the object is live, so a snapshot taken after the
-# lowering, or a restore read from the object, would put the lowered values back. A request whose context cannot be
-# read or lowered is not made at all.
+# Revision 8d (2026-10-20): the attempt never reads or changes the Graph SDK request context (Get-MgRequestContext,
+# Set-MgRequestContext). The SDK keeps its own defaults inside the call, its retries and its timeout (Microsoft.Graph.Authentication
+# 2.36.1: 3 retries, a retry delay of 3 seconds and a client timeout of 300 seconds that covers the whole call, retries included), so
+# a call that has started can keep waiting or retrying beyond the deadline until it completes or times out; what the lane guarantees
+# is that none STARTS after the deadline (Invoke-AuditLogRequest). The context is left alone because changing it breaks later calls: in
+# 2.36.1 (unchanged in 2.41.1) Set-MgRequestContext makes the SDK discard its cached HTTP client, and the next call rebuilds it from the
+# SDK's session environment, which a request with an absolute URI replaces with one that has no sign-in authority and does not
+# restore. On the first probe run, when the lane still lowered the context for each call, every Graph call after the first accepted
+# search failed with a UriFormatException. Leaving the context alone removes the trigger the lane added; it does not repair the SDK.
 function Invoke-AuditLogGraphAttempt {
     [OutputType([hashtable])]
     param(
         [Parameter(Mandatory)][string]$Method,
         [Parameter(Mandatory)][string]$Uri,
-        [string]$Body,
-        [Parameter(Mandatory)][int]$TimeoutSeconds
+        [string]$Body
     )
 
     $attempt = @{ Succeeded = $false; Response = $null; Status = 0; ErrorName = ''; FailedResponse = $null; Retryable = $false }
-    $saved = $null
-    $callStarted = $false
     try {
-        $context = Get-MgRequestContext
-        if ($null -eq $context) { throw [System.InvalidOperationException]::new('The Graph SDK request context is not available.') }
-        $saved = @{
-            MaxRetry         = [int]$context.MaxRetry
-            RetryDelay       = [int]$context.RetryDelay
-            RetriesTimeLimit = [int]$context.RetriesTimeLimit.TotalSeconds
-            ClientTimeout    = [int]$context.ClientTimeout.TotalSeconds
-        }
-        Set-MgRequestContext -MaxRetry 0 -RetriesTimeLimit 0 -ClientTimeout $TimeoutSeconds | Out-Null
-
         # A body is JSON in this lane; the content type is stated because Invoke-MgGraphRequest documents no default.
         $bodyArguments = @{}
         if (-not [string]::IsNullOrEmpty($Body)) { $bodyArguments = @{ Body = $Body; ContentType = 'application/json' } }
-        $callStarted = $true
         $attempt.Response = Invoke-GraphWithRetry -Method $Method -Uri $Uri -MaxRetries 0 @bodyArguments
         $attempt.Succeeded = $true
     }
@@ -927,17 +915,7 @@ function Invoke-AuditLogGraphAttempt {
         if ($null -ne $httpResponse -and $null -ne $httpResponse.StatusCode) { $attempt.Status = [int]$httpResponse.StatusCode }
         $attempt.ErrorName = $failure.Exception.GetType().Name
         $attempt.FailedResponse = $httpResponse
-        $attempt.Retryable = $callStarted -and (Test-AuditLogRetryableStatus -Status $attempt.Status)
-    }
-    finally {
-        if ($null -ne $saved) {
-            try {
-                Set-MgRequestContext -MaxRetry $saved.MaxRetry -RetryDelay $saved.RetryDelay -RetriesTimeLimit $saved.RetriesTimeLimit -ClientTimeout $saved.ClientTimeout | Out-Null
-            }
-            catch {
-                Write-Log -Message "Audit log: the Graph SDK request context could not be put back ($($_.Exception.GetType().Name))." -Level WARN
-            }
-        }
+        $attempt.Retryable = Test-AuditLogRetryableStatus -Status $attempt.Status
     }
     return $attempt
 }
@@ -965,14 +943,15 @@ function Invoke-AuditLogRequest {
         One Graph request of the audit-log lane, with the lane's own attempts, waits and deadline. Private.
     .DESCRIPTION
         Every Graph call of the lane, POST and GET, goes through this function. It makes each attempt through
-        Invoke-GraphWithRetry with -MaxRetries 0 and under a lowered Graph SDK request context
-        (Invoke-AuditLogGraphAttempt), so neither the helper nor the SDK retries or sleeps on its own: this function owns
-        every attempt, every wait and the deadline.
+        Invoke-GraphWithRetry with -MaxRetries 0 (Invoke-AuditLogGraphAttempt), so the helper makes one attempt and never
+        sleeps: this function owns every attempt, every wait and the deadline. It never reads or changes the Graph SDK request
+        context (revision 8d).
 
-        Before EVERY attempt, the first included, the clock is read:
+        The deadline limits when a request STARTS, not when it ends. Before EVERY attempt, the first included, the clock is read:
           - The remaining time is the whole seconds left to Deadline (rounded DOWN). When less than one whole second is
-            left no request starts and the outcome is Throttled. Otherwise the request timeout is the remaining seconds,
-            at most 300.
+            left no request starts and the outcome is Throttled. A request that has started is not cut short: the Graph SDK
+            keeps its own default retries and timeout inside it (300 seconds over the whole call), so it can end after the
+            deadline.
           - A NotBeforeUtc still in the future is waited out, once, when that wait leaves at least one whole second of
             the deadline (Measure-AuditLogWait: whole seconds, rounded up; the drain applies the same rule). When it does
             not, nothing is waited and the outcome is Throttled, carrying that NotBeforeUtc (the caller's drain honours it
@@ -985,10 +964,9 @@ function Invoke-AuditLogRequest {
         deadline is never started: the outcome is Throttled at once, with the time the wait would have ended as
         NotBeforeUtc. After the last attempt the outcome is Throttled without a wait, with the time a further attempt
         could have been made. Every other status (400, 401, 403, 404 ...) is a Failed outcome at once, with its status
-        and no retry. A request whose SDK request context cannot be read or lowered is not made and is a Failed outcome
-        with status 0.
+        and no retry.
 
-        A failure, a throttle, a passed deadline and an unusable SDK request context are all outcomes, never exceptions.
+        A failure, a throttle and a passed deadline are all outcomes, never exceptions.
         Returns @{ Ok [bool]; Status [int]; Response; Throttled [bool]; NotBeforeUtc [datetime or $null];
         Error [string] }. On success Ok is $true, Status is 200 by convention (Invoke-GraphWithRetry does not pass the
         HTTP status through, although Invoke-MgGraphRequest has -StatusCodeVariable and the queries POST answers 201) and
@@ -1051,8 +1029,7 @@ function Invoke-AuditLogRequest {
         }
 
         $attemptNumber++
-        $timeoutSeconds = [int][math]::Min($script:AuditLogMaxRequestTimeoutSeconds, $remaining)
-        $result = Invoke-AuditLogGraphAttempt -Method $Method -Uri $Uri -Body $Body -TimeoutSeconds $timeoutSeconds
+        $result = Invoke-AuditLogGraphAttempt -Method $Method -Uri $Uri -Body $Body
         if ($result.Succeeded) {
             return Initialize-AuditLogRequestOutcome -Ok $true -Status 200 -Response $result.Response
         }
@@ -1242,7 +1219,7 @@ function Start-AuditLogQueries {
         copilot, then slice 1 ...), so every family gets its most recent weeks first. At most MaxInFlight searches are
         submitted here, below the service's baseline of 50 queued or running; the rest stay queued in the handle for the
         drain, which submits them as earlier ones finish. The step's deadline is Now plus SubmitBudgetSeconds: the wrapper
-        never starts a request, or waits, past it.
+        starts no request once it has passed and none of its own waits crosses it; a request already running can end later.
 
         IngestionEnabled is the preflight's answer. $false (auditing is off) stops the lane before any call: Submitted is
         $false and SkipReason 'auditing-off'. Any other value submits: $true, and $null (unread, for example under -SkipEXO);
@@ -1282,7 +1259,8 @@ function Start-AuditLogQueries {
         The most searches submitted by this step, 1 to 50 (default 40, below the service's baseline of 50). It is stored on the handle
         (MaxInFlight), and the drain keeps at most that many searches in flight.
     .PARAMETER SubmitBudgetSeconds
-        The seconds of the submit step, waits included (default 120).
+        The seconds the submit step may spend, waits included (default 120). It limits when a request starts: none starts after
+        it, and a request already running can end later.
     .PARAMETER SkippedWarnings
         The run's list of skipped-data warnings; none is written when it is not given.
     .PARAMETER Clock
@@ -1995,7 +1973,8 @@ function Complete-AuditLogQueries {
     .DESCRIPTION
         Runs at the end of stage 3, after the sign-in log. Handle is what Start-AuditLogQueries returned. The drain's deadline is
         the moment it starts plus WaitMinutes; every request, wait and page below runs against it through Invoke-AuditLogRequest,
-        so nothing starts, or sleeps, past it. A handle that was never submitted returns the default result at once, with the
+        so no request starts, and none of the drain's own waits runs, past it; a request already running is not cut short and can
+        end later. A handle that was never submitted returns the default result at once, with the
         handle's skip reason ('not-submitted' when it has none).
 
         Each round (1) submits the slices Start left pending, (2) polls every running search once and, for a search that has
@@ -2063,7 +2042,8 @@ function Complete-AuditLogQueries {
     .PARAMETER Handle
         What Start-AuditLogQueries returned.
     .PARAMETER WaitMinutes
-        The minutes the whole drain may take, 1 to 180 (default 15).
+        The minutes the drain may spend, 1 to 180 (default 15). It limits when a request starts: none starts after it, and a
+        request already running can end later.
     .PARAMETER SkippedWarnings
         The run's list of skipped-data warnings; none is written when it is not given.
     .PARAMETER Clock
