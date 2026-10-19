@@ -38,14 +38,14 @@ using module .\modules\Classes.psm1
     Without it, 176 is skipped and the SKU-only Power BI checks (095/175) remain.
 .PARAMETER SkipAuditLog
     Skip the Purview unified audit log collection (Power Apps, Power Automate and Copilot activity, read through Graph audit search).
-    Without it the audit-log evidence stays blank.
+    With this switch no audit search is submitted and the audit-log columns of the CSV stay blank (unread).
 .PARAMETER AuditLogWaitMinutes
     Minutes the drain at the end of stage 3 may spend reading the audit log searches, 1 to 180. Default: 15.
 .PARAMETER AuditLogMaxInFlight
-    Most audit log searches submitted at once, 1 to 50 (the service allows 50 queued or running searches per tenant). Default: 40.
+    Most audit log searches submitted at once, 1 to 50. Microsoft's baseline is at least 50 queued or running searches per tenant, shared with other applications, and the default stays below it. Default: 40.
 .PARAMETER PowerPlatformAuditCoverageConfirmed
     The operator's statement that the customer confirmed every relevant production environment logs to Purview for the audit window.
-    It is what lets an absence of activity in the audit log be read as a measured zero; without it only observed activity is reported.
+    It is necessary, not sufficient, for an absence of activity in the audit log to be read as a measured zero: audit ingestion confirmed on, a complete read and an observed pipeline are needed too. Without it only observed activity is reported.
 .PARAMETER SkipCompliance
     Skip Security & Compliance posture collection (DLP, sensitivity labels, retention). Defaults to the value of -SkipEXO if not specified.
 .PARAMETER VerboseLog
@@ -96,7 +96,7 @@ param(
     [ValidateRange(1, 50)]
     [int]$AuditLogMaxInFlight = 40,
     # The operator's statement that the customer confirmed every relevant production environment logs to Purview for the window: the one fact the
-    # collector cannot establish itself, and the condition that lets a zero in the audit log be read as a measured zero.
+    # collector cannot establish itself, and a necessary (not sufficient) condition for reading a zero in the audit log as a measured zero.
     [switch]$PowerPlatformAuditCoverageConfirmed,
     [switch]$SkipCompliance,
     [switch]$VerboseLog,

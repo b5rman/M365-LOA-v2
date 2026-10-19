@@ -599,6 +599,32 @@ Describe 'Orchestrator wiring -- audit-log collection (PR 1)' {
             (Get-Command $case.Command).Parameters[$case.Parameter].ParameterType | Should -Be ([int])
         }
     }
+    It 'Describes the three audit-log switches truthfully in its comment-based help: a baseline of at least 50, a skip that says what it does, a coverage switch that is necessary and not sufficient' {
+        # Task 8 review. -AuditLogMaxInFlight said "the service allows 50" (Learn's figure is a BASELINE of at least 50 queued or running searches per tenant,
+        # shared with other applications). -SkipAuditLog said "Without it the audit-log evidence stays blank", which reads as the absence of the switch and is
+        # the opposite of what the switch does. -PowerPlatformAuditCoverageConfirmed said it "is what lets" an absence be read as a measured zero; it is
+        # NECESSARY, not sufficient: audit ingestion confirmed on, a complete read and an observed pipeline are the absence predicate's other three conditions.
+        $help = [regex]::Match($script:orchestratorSource, '(?s)^<#.*?^#>', [System.Text.RegularExpressions.RegexOptions]::Multiline).Value
+        $help | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the comment-based help block must be found'
+        $section = { param($Name) [regex]::Match($help, "(?s)\.PARAMETER $Name\s*\r?\n(.*?)(?=\r?\n\.PARAMETER |\r?\n#>)").Groups[1].Value }
+        $maxInFlight = & $section 'AuditLogMaxInFlight'
+        $maxInFlight | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the -AuditLogMaxInFlight help must be found'
+        $maxInFlight | Should -Match 'at least 50'
+        $maxInFlight | Should -Match 'shared with other'
+        $maxInFlight | Should -Not -Match 'the service allows'
+        $skip = & $section 'SkipAuditLog'
+        $skip | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the -SkipAuditLog help must be found'
+        $skip | Should -Match 'no audit search is submitted'
+        $skip | Should -Match 'stay blank'
+        $skip | Should -Not -Match 'Without it'
+        $coverage = & $section 'PowerPlatformAuditCoverageConfirmed'
+        $coverage | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the -PowerPlatformAuditCoverageConfirmed help must be found'
+        $coverage | Should -Match 'necessary, not sufficient'
+        $coverage | Should -Match 'ingestion'
+        $coverage | Should -Match 'complete read'
+        $coverage | Should -Match 'observed pipeline'
+        $coverage | Should -Not -Match 'It is what lets'
+    }
     It 'Passes only parameters that exist on the real functions, and every mandatory one: the call sites cannot drift from the signatures' {
         $names = 'Get-UnifiedAuditLogIngestionState', 'Start-AuditLogQueries', 'Complete-AuditLogQueries', 'Set-AuditLogContextFields', 'Get-AuditLogDefaultResult'
         $calls = @($script:orchestratorAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -in @('Get-UnifiedAuditLogIngestionState', 'Start-AuditLogQueries', 'Complete-AuditLogQueries', 'Set-AuditLogContextFields', 'Get-AuditLogDefaultResult') }, $true))

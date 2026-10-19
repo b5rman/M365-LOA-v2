@@ -3,6 +3,8 @@
 # so a finding whose primary slot went to a higher-priority scenario vanished from its
 # tab -- a real run's Compliance Gap tab showed 36 of 46 compliance-gap holders.
 # Follows ExcelWriter.Tests.ps1's ImportExcel self-skip idiom (optional dependency).
+# The audit-log column Describes at the end build real Build-UserRow rows, which need the [UserContext] and [Recommendation] classes.
+using module ..\modules\Classes.psm1
 
 # Evaluated at Pester DISCOVERY time (file scope, not inside BeforeAll) so the -Skip
 # parameter on the Describe block below can actually see it.
@@ -1042,5 +1044,257 @@ Describe 'M365-SummaryXLS.ps1 -- a rebuilt category tab keeps its fills' -Skip:(
         $rebuilt.TierRgb     | Should -Not -BeNullOrEmpty
         $rebuilt.CategoryRgb | Should -BeExactly $master.CategoryRgb -Because 'the same finding must not read as two colours on two tabs'
         $rebuilt.TierRgb     | Should -BeExactly $master.TierRgb
+    }
+}
+
+# The thirteen audit-log evidence columns (audit-log collector, PR 1) stay out of the CUSTOMER-FACING workbook.
+# OutputWriter appends 'Power Apps Launches' ... 'Copilot Other Interactions' after column 108, and the INTERNAL workbook
+# (modules/ExcelWriter.psm1) keeps them on 'User Report' and on every category tab it writes. The workbook this script produces
+# leaves them out on every sheet (owner decision 2026-10-19, plan revision 8c), the way it leaves out 'Savings Breakdown', until a
+# later PR explains them on a card. The fixture is the real pipeline up to this script: Build-UserRow rows -> Export-LicenseOptimizationXlsx
+# -> M365-SummaryXLS.ps1, so the column order, the one table per sheet, the conditional formats and the category tabs are the ones a run
+# produces. Three kinds of sheet carry the columns and each needs its own proof: 'User Report'; a category tab this script KEEPS as it is
+# ('Dormant': the recomputed membership equals the old row count); and a tab it REBUILDS ('Compliance Gap': a tag-based member joins it).
+# 'Guest Account Review' is a category tab ExcelWriter writes and this script does not manage at all.
+Describe 'M365-SummaryXLS.ps1 -- the audit-log evidence columns stay out of the customer workbook' -Skip:(-not $script:hasImportExcel) {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force -DisableNameChecking
+        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        Import-Module "$PSScriptRoot\..\modules\ExcelWriter.psm1" -Force -DisableNameChecking
+        Import-Module ImportExcel -DisableNameChecking -Force
+
+        # Listed here on purpose, not read from the script: the test states what the customer workbook must not show.
+        $script:auditColumns = @(
+            'Power Apps Launches', 'Power Apps Distinct', 'Power Apps Last Launch', 'Flow Authoring Events', 'Agent Interactions',
+            'Agent Authoring Events', 'Copilot Interactions', 'Copilot Prompts', 'Copilot Days Active', 'Copilot Hosts',
+            'Copilot Grounded Interactions', 'Copilot Plugins Enabled', 'Copilot Other Interactions'
+        )
+        $script:neighbourColumns = @('Annual License Cost (EUR)', 'Estimated Annual Savings (EUR)', 'Archive Size (MB)', 'Unassessed Licence Cost (EUR)', 'Unassessed Licence Claimed (EUR)')
+
+        function script:New-AuditColumnsContext {
+            param([string]$Upn, [string[]]$Skus, [string]$UserType = 'Member')
+            $ctx = [UserContext]::new()
+            $ctx.UPN = $Upn; $ctx.DisplayName = 'Example User'; $ctx.Department = 'IT'; $ctx.UserType = $UserType
+            $ctx.IsAccountEnabled = $true; $ctx.IsLicensed = $true
+            $ctx.AssignedSkus = ($Skus -join ';'); $ctx.LicenseFriendly = 'Microsoft 365 E3'; $ctx.SkuList = $Skus
+            $ctx.MonthlyCost = 36; $ctx.AnnualCost = 432
+            $ctx.DesktopApps = @(); $ctx.WebApps = @(); $ctx.MobileApps = @(); $ctx.HasUnknownSku = $false
+            $ctx.EmailIntensity = 'Medium'; $ctx.TeamsIntensity = 'Medium'
+            # Every audit-log field carries a value, so a column that survives into the customer workbook shows data and not an empty cell.
+            $ctx.PpAppLaunches = 41; $ctx.PpAppsDistinct = 3; $ctx.PpAppLastLaunchUtc = '2026-10-10T08:30:15Z'; $ctx.PpFlowAuthoringEvents = 5
+            $ctx.PpAgentInteractions = 2; $ctx.PpAgentAuthoringEvents = 1
+            $ctx.CopilotInteractions = 47; $ctx.CopilotPrompts = 12; $ctx.CopilotDaysActive = 9; $ctx.CopilotLastInteractionUtc = '2026-10-17T09:15:00Z'
+            $ctx.CopilotHosts = 'Teams 30; Word 17'; $ctx.CopilotGroundedInteractions = 8; $ctx.CopilotPluginsEnabled = 2; $ctx.CopilotOtherInteractions = 4
+            return $ctx
+        }
+        function script:New-AuditColumnsRec {
+            param([string]$Tag, [string]$Category, [decimal]$Savings, [int]$Tier)
+            $rec = [Recommendation]::new()
+            $rec.Tag = $Tag; $rec.Text = "$Tag - fixture"; $rec.Category = $Category; $rec.Savings = $Savings; $rec.Tier = $Tier; $rec.Priority = 40; $rec.Confidence = 'High'
+            return $rec
+        }
+        function script:Get-SheetHeaders {
+            param([string]$Path, [string]$Sheet)
+            $package = Open-ExcelPackage -Path $Path
+            try {
+                $ws = $package.Workbook.Worksheets[$Sheet]
+                if ($null -eq $ws -or -not $ws.Dimension) { return $null }
+                return , @(1..$ws.Dimension.End.Column | ForEach-Object { $ws.Cells[1, $_].Text })
+            }
+            finally { Close-ExcelPackage $package -NoSave }
+        }
+
+        $inventory = @{ LkpCloudPcType = @{}; LkpCloudPcLastActive = @{}; LkpCloudPcDeviceName = @{}; CloudLicensingData = $null; UserDisabledPlansMap = @{} }
+        $dormant = { New-AuditColumnsRec -Tag 'DORMANT' -Category 'Dormant' -Savings 104.40 -Tier 1 }
+        $caGap = { New-AuditColumnsRec -Tag 'RISK_CA_COMPLIANCE' -Category 'Compliance Gap' -Savings 0 -Tier 3 }
+        $rows = @(
+            (Build-UserRow -Context (New-AuditColumnsContext 'holder@example.test' @('SPE_E3', 'Microsoft_365_Copilot')) -Recommendations @(& $dormant) -PrimaryCategory 'Dormant' -SkuInventoryData $inventory)
+            (Build-UserRow -Context (New-AuditColumnsContext 'plain@example.test' @('SPE_E3')) -Recommendations @(& $dormant) -PrimaryCategory 'Dormant' -SkuInventoryData $inventory)
+            # Dormant first, and carrying a CA-family tag: it joins the Compliance Gap tab by tag, which is what makes that tab differ and be rebuilt.
+            (Build-UserRow -Context (New-AuditColumnsContext 'dormca@example.test' @('SPE_E3')) -Recommendations @((& $dormant), (& $caGap)) -PrimaryCategory 'Dormant' -SkuInventoryData $inventory)
+            (Build-UserRow -Context (New-AuditColumnsContext 'ca@example.test' @('SPE_E3')) -Recommendations @(& $caGap) -PrimaryCategory 'Compliance Gap' -SkuInventoryData $inventory)
+            (Build-UserRow -Context (New-AuditColumnsContext 'guest@example.test' @('SPE_E3') -UserType 'Guest') -Recommendations @((New-AuditColumnsRec -Tag 'GUEST_REVIEW' -Category 'Guest Account Review' -Savings 432 -Tier 1)) -PrimaryCategory 'Guest Account Review' -SkuInventoryData $inventory)
+            (Build-UserRow -Context (New-AuditColumnsContext 'clean@example.test' @('SPE_E3')) -Recommendations @() -PrimaryCategory '' -SkuInventoryData $inventory)
+        )
+        $summary = @(
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Total Annual M365 Spend'; Users = ''; 'Annual Amount (EUR)' = 2592; 'Pct of Spend' = '' }
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Estimated Optimization Potential'; Users = ''; 'Annual Amount (EUR)' = 1210.8; 'Pct of Spend' = '' }
+        )
+        $script:folder = Join-Path $TestDrive 'sxls-audit-columns'
+        New-Item -ItemType Directory -Path $script:folder -Force | Out-Null
+        $script:internalFile = Export-LicenseOptimizationXlsx -UserRows $rows -SummaryRows $summary -OutputFolder $script:folder -Timestamp '20990101_000000' 6>$null
+        $script:sxLog = (& $script:scriptPath -OutputFolder $script:folder *>&1 | Out-String)
+        $script:customerFile = (Get-ChildItem $script:folder -Filter 'M365_LicenseAssessment_*.xlsx' | Select-Object -First 1).FullName
+    }
+
+    It 'Produces the customer-facing copy, and the fixture really exercises a KEPT tab and a REBUILT tab' {
+        $script:internalFile | Should -Not -BeNullOrEmpty
+        $script:customerFile | Should -Not -BeNullOrEmpty
+        $script:sxLog | Should -Match "Tab 'Dormant': 3 rows\W+already matches" -Because 'the Dormant tab is the one this script keeps as ExcelWriter wrote it'
+        $script:sxLog | Should -Match "Tab 'Compliance Gap': rebuilt 1\W+2 rows" -Because 'the Compliance Gap tab is the one this script deletes and re-exports'
+    }
+
+    It 'CONTROL: the internal workbook still carries all thirteen, together and in the CSV order, on every sheet that lists users' {
+        foreach ($sheet in @('User Report', 'Dormant', 'Compliance Gap', 'Guest Account Review')) {
+            $headers = Get-SheetHeaders -Path $script:internalFile -Sheet $sheet
+            $headers | Should -Not -BeNullOrEmpty -Because "non-vacuity: the internal workbook has a '$sheet' sheet"
+            $first = [array]::IndexOf($headers, $script:auditColumns[0])
+            $first | Should -BeGreaterThan 0 -Because "'$sheet' of the internal workbook must keep $($script:auditColumns[0])"
+            @($headers[$first..($first + 12)]) | Should -Be $script:auditColumns -Because "'$sheet' of the internal workbook keeps the thirteen together, in the CSV order"
+        }
+    }
+
+    It 'User Report has none of the thirteen and keeps every other column in its order' {
+        $internal = Get-SheetHeaders -Path $script:internalFile -Sheet 'User Report'
+        $customer = Get-SheetHeaders -Path $script:customerFile -Sheet 'User Report'
+        @($customer | Where-Object { $script:auditColumns -contains $_ }) | Should -BeNullOrEmpty
+        $customer.Count | Should -Be ($internal.Count - 13)
+        $customer | Should -Be @($internal | Where-Object { $script:auditColumns -notcontains $_ })
+    }
+
+    It 'A category tab this script keeps (Dormant) has none of the thirteen and keeps every other column in its order' {
+        $internal = Get-SheetHeaders -Path $script:internalFile -Sheet 'Dormant'
+        $customer = Get-SheetHeaders -Path $script:customerFile -Sheet 'Dormant'
+        $customer | Should -Not -BeNullOrEmpty
+        @($customer | Where-Object { $script:auditColumns -contains $_ }) | Should -BeNullOrEmpty
+        $customer | Should -Be @($internal | Where-Object { $script:auditColumns -notcontains $_ })
+    }
+
+    It 'A category tab this script rebuilds (Compliance Gap) has none of the thirteen and keeps every other column in its order' {
+        $internal = Get-SheetHeaders -Path $script:internalFile -Sheet 'Compliance Gap'
+        $customer = Get-SheetHeaders -Path $script:customerFile -Sheet 'Compliance Gap'
+        $customer | Should -Not -BeNullOrEmpty
+        @($customer | Where-Object { $script:auditColumns -contains $_ }) | Should -BeNullOrEmpty
+        $customer | Should -Be @($internal | Where-Object { $script:auditColumns -notcontains $_ })
+    }
+
+    It 'A category tab this script does not manage (Guest Account Review) has none of the thirteen either' {
+        $internal = Get-SheetHeaders -Path $script:internalFile -Sheet 'Guest Account Review'
+        $customer = Get-SheetHeaders -Path $script:customerFile -Sheet 'Guest Account Review'
+        $customer | Should -Not -BeNullOrEmpty
+        @($customer | Where-Object { $script:auditColumns -contains $_ }) | Should -BeNullOrEmpty
+        $customer | Should -Be @($internal | Where-Object { $script:auditColumns -notcontains $_ })
+    }
+
+    It 'Leaves the rows and the neighbouring columns intact on User Report and on the kept tab' {
+        foreach ($sheet in @('User Report', 'Dormant')) {
+            $internalRows = @(Import-Excel -Path $script:internalFile -WorksheetName $sheet)
+            $customerRows = @(Import-Excel -Path $script:customerFile -WorksheetName $sheet)
+            $customerRows.Count | Should -Be $internalRows.Count -Because "'$sheet' keeps every row"
+            $differences = [System.Collections.Generic.List[string]]::new()
+            foreach ($row in $customerRows) {
+                $same = @($internalRows | Where-Object { $_.'User Principal Name' -eq $row.'User Principal Name' })
+                $same.Count | Should -Be 1
+                foreach ($column in $script:neighbourColumns) {
+                    if ("$($row.$column)" -ne "$($same[0].$column)") { $differences.Add("$sheet / $($row.'User Principal Name') / $column") }
+                }
+            }
+            @($differences) | Should -BeNullOrEmpty -Because 'the columns next to the removed block hold the values they held'
+        }
+    }
+
+    It 'Every table still matches its sheet: declared column count, column names and range all agree with the header row' {
+        $package = Open-ExcelPackage -Path $script:customerFile
+        try {
+            $checked = 0
+            foreach ($ws in $package.Workbook.Worksheets) {
+                foreach ($table in $ws.Tables) {
+                    $headers = @(1..$ws.Dimension.End.Column | ForEach-Object { $ws.Cells[1, $_].Text })
+                    $namespaces = [System.Xml.XmlNamespaceManager]::new($table.TableXml.NameTable)
+                    $namespaces.AddNamespace('d', 'http://schemas.openxmlformats.org/spreadsheetml/2006/main')
+                    $columns = $table.TableXml.SelectSingleNode('/d:table/d:tableColumns', $namespaces)
+                    $names = @($columns.SelectNodes('d:tableColumn', $namespaces) | ForEach-Object { $_.GetAttribute('name') })
+                    [int]$columns.GetAttribute('count') | Should -Be $names.Count -Because "the declared column count of table $($table.Name) on '$($ws.Name)' must be the number of columns it lists"
+                    ($table.Address.End.Column - $table.Address.Start.Column + 1) | Should -Be $names.Count -Because "the range of table $($table.Name) on '$($ws.Name)'"
+                    $names | Should -Be $headers -Because "the column names of table $($table.Name) on '$($ws.Name)' must be its header cells, in order"
+                    $checked++
+                }
+            }
+            $checked | Should -BeGreaterThan 3 -Because 'non-vacuity: User Report, the category tabs and the summary tabs all carry a table'
+        }
+        finally { Close-ExcelPackage $package -NoSave }
+    }
+}
+
+# One list of hidden columns: a column in the MIDDLE of a table. A legacy workbook still carries 'Savings Breakdown' (column 98 of a pre-fix
+# workbook), and this script already leaves it out of a rebuilt category tab; the same list now takes it, and the audit-log columns, off
+# 'User Report' too. Here both sit between retained columns of a real table, so the columns after them must move left, the table must shrink
+# with them and every value must stay in its own column.
+Describe 'M365-SummaryXLS.ps1 -- one list of hidden columns also works in the middle of a table' -Skip:(-not $script:hasImportExcel) {
+    BeforeAll {
+        $script:midFolder = Join-Path $TestDrive 'sxls-hidden-middle'
+        New-Item -ItemType Directory -Path $script:midFolder -Force | Out-Null
+        $midSource = Join-Path $script:midFolder 'M365_LicenseOptimization_20990101_000000.xlsx'
+        @(
+            [PSCustomObject]@{
+                'User Principal Name' = 'mid1@c.com'; 'Savings Breakdown' = 'DORMANT=104.40;INACTIVE_ADDON=27.72'; 'Display Name' = 'Dormant One'
+                'Power Apps Launches' = 41; 'Assessment Category' = 'Dormant'; 'Copilot Hosts' = 'Teams 30'; 'All Tags' = 'DORMANT'
+                'Assigned Licenses' = 'SPE_E3'; 'Annual License Cost (EUR)' = 200; 'Estimated Annual Savings (EUR)' = 104.40
+            }
+            [PSCustomObject]@{
+                'User Principal Name' = 'mid2@c.com'; 'Savings Breakdown' = ''; 'Display Name' = 'Clean Two'
+                'Power Apps Launches' = ''; 'Assessment Category' = 'No Findings'; 'Copilot Hosts' = ''; 'All Tags' = ''
+                'Assigned Licenses' = 'SPE_E3'; 'Annual License Cost (EUR)' = 400; 'Estimated Annual Savings (EUR)' = 0
+            }
+        ) | Export-Excel -Path $midSource -WorksheetName 'User Report' -TableName 'UserReport' -TableStyle Medium6 -FreezeTopRow -AutoFilter
+        # A seeded tab with a different row count, so that the Dormant tab is rebuilt from the (still unstripped) User Report in Pass 2.
+        @(
+            [PSCustomObject]@{ 'User Principal Name' = 'stale1@c.com'; 'Savings Breakdown' = 'x'; 'Power Apps Launches' = 1 }
+            [PSCustomObject]@{ 'User Principal Name' = 'stale2@c.com'; 'Savings Breakdown' = 'x'; 'Power Apps Launches' = 1 }
+        ) | Export-Excel -Path $midSource -WorksheetName 'Dormant' -TableName 'Dormant' -TableStyle Medium6
+        # A plain sheet with no table at all, which the script neither keeps in its category map nor rebuilds: the removal must not depend on a table.
+        @(
+            [PSCustomObject]@{ 'User Principal Name' = 'plain1@c.com'; 'Power Apps Launches' = 7; 'Display Name' = 'Plain One' }
+        ) | Export-Excel -Path $midSource -WorksheetName 'Guest Account Review'
+        & $script:scriptPath -OutputFolder $script:midFolder *> $null
+        $script:midOut = (Get-ChildItem $script:midFolder -Filter 'M365_LicenseAssessment_*.xlsx' | Select-Object -First 1).FullName
+    }
+
+    It 'Takes both the legacy and the audit-log column off User Report, keeps the others in order, and each value in its own column' {
+        $script:midOut | Should -Not -BeNullOrEmpty
+        $rows = @(Import-Excel -Path $script:midOut -WorksheetName 'User Report')
+        $rows.Count | Should -Be 2
+        $rows[0].PSObject.Properties.Name | Should -Be @('User Principal Name', 'Display Name', 'Assessment Category', 'All Tags', 'Assigned Licenses', 'Annual License Cost (EUR)', 'Estimated Annual Savings (EUR)')
+        $rows[0].'Display Name' | Should -Be 'Dormant One'
+        $rows[0].'Assessment Category' | Should -Be 'Dormant'
+        [double]$rows[0].'Annual License Cost (EUR)' | Should -Be 200
+        [double]$rows[0].'Estimated Annual Savings (EUR)' | Should -Be 104.40
+        $rows[1].'Assessment Category' | Should -Be 'No Findings'
+        [double]$rows[1].'Annual License Cost (EUR)' | Should -Be 400
+    }
+
+    It 'Shrinks the table of User Report with its columns, so the declared count, the range and the names agree' {
+        $package = Open-ExcelPackage -Path $script:midOut
+        try {
+            $ws = $package.Workbook.Worksheets['User Report']
+            $ws.Tables.Count | Should -Be 1
+            $table = $ws.Tables[0]
+            $headers = @(1..$ws.Dimension.End.Column | ForEach-Object { $ws.Cells[1, $_].Text })
+            $namespaces = [System.Xml.XmlNamespaceManager]::new($table.TableXml.NameTable)
+            $namespaces.AddNamespace('d', 'http://schemas.openxmlformats.org/spreadsheetml/2006/main')
+            $columns = $table.TableXml.SelectSingleNode('/d:table/d:tableColumns', $namespaces)
+            $names = @($columns.SelectNodes('d:tableColumn', $namespaces) | ForEach-Object { $_.GetAttribute('name') })
+            $headers.Count | Should -Be 7
+            [int]$columns.GetAttribute('count') | Should -Be 7
+            $names | Should -Be $headers
+            ($table.Address.End.Column - $table.Address.Start.Column + 1) | Should -Be 7
+        }
+        finally { Close-ExcelPackage $package -NoSave }
+    }
+
+    It 'Leaves both off the rebuilt Dormant tab as well' {
+        $tab = @(Import-Excel -Path $script:midOut -WorksheetName 'Dormant')
+        $tab | Should -Not -BeNullOrEmpty
+        $tab[0].PSObject.Properties.Name | Should -Not -Contain 'Savings Breakdown'
+        $tab[0].PSObject.Properties.Name | Should -Not -Contain 'Power Apps Launches'
+        $tab[0].PSObject.Properties.Name | Should -Not -Contain 'Copilot Hosts'
+        @($tab | Where-Object { $_.'User Principal Name' -eq 'mid1@c.com' }).Count | Should -Be 1
+    }
+
+    It 'Also takes the column off a sheet that has no table at all' {
+        $rows = @(Import-Excel -Path $script:midOut -WorksheetName 'Guest Account Review')
+        $rows.Count | Should -Be 1
+        $rows[0].PSObject.Properties.Name | Should -Be @('User Principal Name', 'Display Name')
+        $rows[0].'Display Name' | Should -Be 'Plain One'
     }
 }

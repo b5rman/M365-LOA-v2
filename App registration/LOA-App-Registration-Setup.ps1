@@ -156,7 +156,8 @@ $graphPermissions = @(
     "CloudPC.Read.All",                           # Cloud PC usage hours, last active time, device type (dormant CPC detection)
 
     # PSTN Call Records (Teams calling-plan tier rightsizing + Direct Routing telephony evidence)
-    "CallRecords.Read.All"                        # getPstnCalls + getDirectRoutingCalls call logs (calling-plan rightsize scenario 106; Direct Routing usage evidence for 090/180/250)
+    "CallRecords.Read.All",                       # getPstnCalls + getDirectRoutingCalls call logs (calling-plan rightsize scenario 106; Direct Routing usage evidence for 090/180/250)
+    "AuditLogsQuery.Read.All"                     # Purview audit log: Power Apps launches, flow and agent authoring, Copilot interactions (counts only)
 )
 
 # Single source of truth for the human-readable descriptions shown to the
@@ -183,6 +184,7 @@ $graphPermissionDescriptions = @{
     "DeviceManagementManagedDevices.Read.All" = "enrolled device count per user (Intune shelfware detection)"
     "CloudPC.Read.All"                        = "Cloud PC usage hours, last active time, device type (dormant CPC detection)"
     "CallRecords.Read.All"                    = "PSTN + Direct Routing call logs for calling-plan rightsizing and telephony usage evidence"
+    "AuditLogsQuery.Read.All"                 = "Purview audit log: Power Apps launches, flow and agent authoring, Copilot interactions -- reads audit records to count activity and does not retain, log or export file names, URLs, message content or any raw audit content"
 }
 
 # Finding 3 (cubic PR #108): per-permission GRANT OUTCOME map, keyed off $graphPermissions

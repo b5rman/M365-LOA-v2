@@ -67,6 +67,7 @@ by UPN and generates per-user assessments.
 | Copilot Usage Detail | Graph Beta | Per-user Copilot activity across M365 apps |
 | PSTN Call Records | Graph v1.0 (`getPstnCalls`) | Per-user domestic vs. international PSTN call volume for calling-plan right-sizing |
 | Power BI activity log | Power BI Admin REST (`activityevents`, `capacities`, `groups`) | Author vs viewer classification of Power BI Pro holders over the configured reporting period, capped at 27 days (one day inside Microsoft's 28-day retention), plus workspace-to-capacity mapping and each viewed report's semantic-model placement for the Free-viewer rule, the per-user role, event count, last-activity date and client list carried on the report, shared-capacity activity by accounts holding no Power BI license, and whether a Premium Per User holder's recorded activity touched a Premium Per User workspace, for Premium Per User right-sizing |
+| Purview audit log (Graph Audit Search) | Graph v1.0 (`security/auditLog/queries`) | Per-user counts of canvas-app launches, flow authoring events, Copilot Studio agent activity and Microsoft 365 Copilot interactions over the reporting period (capped at 180 days), read in weekly searches and carried to thirteen CSV columns after `Unassessed Licence Claimed (EUR)`: counts, dates and Copilot host names only, never file names, URLs or message content, and the Copilot columns only for accounts that hold a Copilot licence. No assessment reads these columns yet, and the customer-facing workbook leaves them out |
 | Cloud PC Provisioning | Graph v1.0 | Provisioned Windows 365 Cloud PCs per user |
 | Cloud PC Usage Reports | Graph Beta | Remote connection hours over the report's own recent window (aggregated; not scoped by -ReportPeriod) |
 | Assigned Licenses | Graph v1.0 | SKU IDs and disabled plans per user |
@@ -135,6 +136,7 @@ and re-run.
 | CloudPC.Read.All | Windows 365 Cloud PC provisioning and usage reports |
 | CloudLicensing.Read.All | Subscription trial state, assignment errors, capacity queue. This is a beta-only preview API -- a 403 on every run does not necessarily mean this scope's consent failed. Directory.Read.All (already requested above) is a valid Graph-accepted fallback credential for the same endpoint, so a customer who re-consents for that permission may see this warning disappear as a side effect. Degrades gracefully either way |
 | CallRecords.Read.All | PSTN call log (`getPstnCalls`) for calling-plan right-sizing — domestic vs. international call volume. **New in this release; existing app registrations must re-run the setup script and re-consent before this data is collected.** Calling-plan scenarios degrade gracefully (skip / fall back) without it |
+| AuditLogsQuery.Read.All | Purview audit log (Graph Audit Search): per-user Power Apps launches, flow and agent authoring events and Copilot interactions. Reads audit records to count activity and does not retain, log or export file names, URLs, message content or any raw audit content. Existing app registrations must re-run the setup script and re-consent before this data is collected; without it the collection is skipped with a warning and the audit-log columns stay blank. Microsoft's page for reading a search's status names `ThreatIntelligence.Read.All` instead, which this audit does not request: the first live run settles the route, and a refused status read shows as a warning naming the permission, never as a zero |
 | Fabric tenant setting "Service principals can access read-only admin APIs" (scoped to the `M365-LOA Fabric Admin API` security group) | Power BI activity events and capacity inventory. Enabled by a Fabric administrator in the admin portal — the setup script creates the group and prints the steps. Without it the Power BI activity scenario is skipped and the SKU-only Power BI checks remain |
 | ReportSettings.ReadWrite.All | Microsoft 365 usage reports hash UPNs by default; this permission flips the tenant setting to show real UPNs so the script can match usage to users. The customer must manually re-enable hashing after the assessment if desired |
 
@@ -214,12 +216,21 @@ CLI override.
 | `-SkipEXO` | Off | Run without Exchange Online (skips mailbox type/litigation hold/MDO) |
 | `-SkipArchiveSize` | Off | Skip the bounded Exchange Online archive-size collection stage. Existing or unknown archives remain blank and marked unmeasured; independently proven absence remains unmarked |
 | `-MaxArchiveMailboxes` | 2000 | Positive cap on the number of archive mailboxes selected for measurement. If the selected population exceeds the cap, the whole archive-size stage is skipped before mailbox statistics calls |
+| `-SkipAuditLog` | Off | Skip the Purview audit log collection (Power Apps, Power Automate and Copilot activity, read through Graph audit search). With the switch no audit search is submitted and the audit-log CSV columns stay blank (unread) |
+| `-AuditLogWaitMinutes` | 15 | Minutes the run may spend reading the submitted audit log searches back once the sign-in log stage has finished (1-180). What was read is kept; a week that was not read is reported as unread, never as zero |
+| `-AuditLogMaxInFlight` | 40 | Most audit log searches submitted at once (1-50). Microsoft's baseline is at least 50 queued or running searches per tenant, shared with other applications, and the default stays below it |
+| `-PowerPlatformAuditCoverageConfirmed` | Off | The operator's statement that the customer confirmed that every relevant production environment logs to Purview for the audit window; obtain that confirmation from the customer before passing the switch. The run writes the statement to its log. It is necessary, not sufficient, for an absence of activity to be read as a measured zero: audit ingestion confirmed on, a complete read and an observed pipeline are needed too. Without it only observed activity is reported |
 | `-SkipCompliance` | Value of `-SkipEXO` | Skip Security & Compliance posture collection (DLP, sensitivity labels, retention) |
 | `-VerboseLog` | Off | Enable DEBUG-level logging for per-user/per-scenario tracing |
 | `-NoHeatmap` | Off | Skip automatic heatmap HTML generation after CSV export |
 | `-RestorePrivacySetting` | Off | Restore the tenant report privacy setting (`displayConcealedNames = true`) at run completion. Leave off for every run except the engagement's last — `displayConcealedNames` changes take time to propagate into Graph usage reports, so restoring after every run would return hashed UPNs on the *next* run. Pass this switch only on the final run of an engagement (GDPR: the unhidden state should not outlive the engagement) |
 | `-KeepHashedUPNs` | Off | Skip unhiding user data in Graph usage reports (leave `displayConcealedNames` as-is). By default the setting is unhidden automatically, same as v0.7.1. Pass this switch to opt OUT on a run where hashed/pseudonymized UPNs are acceptable or required |
 | `-PriorReportPath` | (none) | Previous run's main CSV for delta analysis |
+
+Two notes on the audit log switches:
+
+- Each run submits one audit search per week of the window for each of the three areas (Power Apps, Power Automate, Copilot): 39 searches for D90, 78 for D180, against the tenant's daily allocation of at least 200 searches in a rolling 24 hours, which every other audit search in the tenant shares. A run that reaches it reads the weeks it could not search as unread, never as zero.
+- Do not pass `-PowerPlatformAuditCoverageConfirmed` on a tenant before the probe (`tools/Invoke-AuditLogProbe.ps1`) has confirmed the operation names there, because the switch is what lets an absence count as a measured zero.
 
 ## Output Files
 
@@ -411,6 +422,7 @@ modules/
   PstnCollection.psm1                    # Per-user PSTN call profile (getPstnCalls) for calling-plan right-sizing
   PbiActivityCollection.psm1             # Power BI Admin activity log + capacity inventory for Pro right-sizing (scenario 176)
   SignInLogCollection.psm1               # Non-interactive sign-in log profiling (beta, 7-day window) -- automation vs. user-device signature
+  AuditLogCollection.psm1                # Purview unified audit log (Graph Audit Search): per-user Power Apps, Power Automate and Copilot activity counts
   SkuInventory.psm1                      # SKU maps, Cloud PC usage, pricing, license assignment states
   ExoCollection.psm1                     # Exchange Online mailbox types, MDO policy coverage
   EntraCollection.psm1                   # PIM roles, admin roles, CA policies, Intune device data
